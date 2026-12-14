@@ -143,6 +143,13 @@ Skip button beside two C# ones, driving the C# skip controller.
 
 ### The PC menu (lane B7)
 
+- **Settings button groups (lanes B318, B357).** Short fixed-choice enums and booleans in `OptionsPanel` use
+  `ChoiceRow(...)` (`PcMenuChoiceRow`) so every option is visible at once without cycling through `‹ value ›`. Keep
+  `Choice(...)` steppers only for actions ("Open", "Reload"), numeric/percentage steps, dynamic lists (resolutions,
+  monitors), or lists exceeding ~6 choices / 2 wrapped lines at 1280×720. On **Settings › Mods**, each mod renders as an
+  animated card (`PcMenuModCard`) with a checkbox, version, optional `mod.toml` description, error banner, disclosure
+  arrow, collapsible settings drawer (with `PcMenuChoiceRow` for `bool`/`choice` mod settings), and an animated off-mod
+  warning when open while disabled.
 - **What Escape does** is decided in one place, `PcMenuRouting.Route`. During
   play (the field, cutscenes and battle, where the game's own Esc menu opened
   too) it opens the PC menu. On the game's screens with a back action (the save

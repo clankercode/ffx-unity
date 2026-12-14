@@ -39,6 +39,7 @@ id = "hello-ffxu"        # required: lowercase letters, digits, - and _ (64 at m
 name = "Hello FFXU"      # required: shown on the Mods page
 version = "1.0.0"        # required: any text
 api = 1                  # required: the mod API it needs (this FFXU runs 17; a higher number is refused)
+description = "..."      # optional: one-line description shown on the mod's card in Settings › Mods
 entry = "main.lua"       # optional, main.lua by default: a .lua file inside the folder
 enabled = true           # optional, true by default: on until the player switches it
 keep_store = false       # optional (API 2): save ffxu.store beside settings.json, read at the next start
@@ -776,9 +777,12 @@ fallback enemy Overdrive gauge. Turning the claiming mod off or ending its claim
 ### Declarative Settings › Mods rows (`ffxu.ui.settings`)
 
 An API 14 mod can declare typed settings (`kind = "bool" | "choice" | "int"`, with `key`, `label`, `description`,
-`choices`, `labels`, `min`, `max`, `step`, `default`, `on_change`). FFXU renders them directly under the mod's row in
-**Settings › Mods**, updates `ffxu.settings[key]` immediately, calls `on_change(key, value)`, and persists user changes
-to `<data>/mod-settings/<id>.toml`.
+`choices`, `labels`, `min`, `max`, `step`, `default`, `on_change`). FFXU renders them inside the mod's collapsible card
+in **Settings › Mods**: `choice` and `bool` settings draw as button groups (`PcMenuChoiceRow`, with `bool` defaulting to
+`[ Off ] [ On ]` or the mod's 2-element `labels`), while `int` settings stay steppers. Changing a value updates
+`ffxu.settings[key]` immediately, calls `on_change(key, value)` when the mod is running, and persists user changes
+to `<data>/mod-settings/<id>.toml` (even while the mod is toggled off, with a warning banner noting the settings apply
+when the mod is turned back on).
 
 ### New read-only battle state fields (API 14)
 

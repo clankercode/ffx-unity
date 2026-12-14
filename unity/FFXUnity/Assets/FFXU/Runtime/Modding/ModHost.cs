@@ -153,7 +153,7 @@ end";
 
         public sealed partial class Mod
         {
-            public string Id = "", Folder = "", Name = "", Version = "";
+            public string Id = "", Folder = "", Name = "", Version = "", Description = "";
             public ModManifest Manifest;
             /// <summary>The player's choice (or the manifest's default): run it or not.</summary>
             public bool Enabled;
@@ -275,7 +275,7 @@ end";
             var m = Find(id);
             if (m == null) return;
             if (on) { Reload(id); return; }
-            Stop(m);
+            Stop(m, keepSettings: true);
             m.Enabled = false;
             m.Error = "";
             Version++;
@@ -316,6 +316,7 @@ end";
             if (m.Manifest == null) { m.Enabled = _choice(id) ?? true; return Fail(m, error); }
             m.Name = m.Manifest.Name;
             m.Version = m.Manifest.Version;
+            m.Description = m.Manifest.Description;
             m.Enabled = _choice(id) ?? m.Manifest.Enabled;
             if (!m.Enabled) return m;
             string defaultEntryPath = Path.Combine(m.Folder, m.Manifest.Entry.Replace('/', Path.DirectorySeparatorChar));
@@ -924,7 +925,7 @@ end";
         }
 
         /// <summary>Stops a mod: its handlers, panel and pause go, and its Lua state with them.</summary>
-        private void Stop(Mod m)
+        private void Stop(Mod m, bool keepSettings = false)
         {
             bool was = m.Running || m.Script != null;
             if (m.Script != null && m.Store != null) KeepStore(m);
@@ -933,7 +934,7 @@ end";
             StopApi5(m);
             StopApi6(m);
             StopApi12(m); // lane B290
-            StopApi14(m); // lane B320
+            StopApi14(m, keepSettings); // lane B320 / B357
             m.Running = false;
             for (int i = 0; i < m.Handlers.Length; i++) m.Handlers[i] = null;
             m.Required.Clear();

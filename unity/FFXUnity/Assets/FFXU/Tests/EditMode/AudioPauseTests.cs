@@ -435,26 +435,28 @@ namespace FFXU.Tests
             _view.Open(host, null!, settings: true);
             Assert.That(AudioPause.Mask, Is.EqualTo(AudioBusMask.NonMusic));
 
-            var buttons = _view.Layer.Query<Button>().ToList();
-            var row = buttons.FirstOrDefault(b => b.text != null && b.text.StartsWith("Music in the Esc menu", StringComparison.Ordinal));
-            Assert.That(row, Is.Not.Null, "Settings > Audio has 'Music in the Esc menu' row");
-            Assert.That(row!.text, Does.Contain("Keeps playing"));
+            Assert.That(_view.Options.TryRowTextForTest(OptionsPanel.AudioPage, "Music in the Esc menu", out string rowText), Is.True,
+                "Settings > Audio has 'Music in the Esc menu' row");
+            Assert.That(rowText, Does.Contain("Keeps playing"));
 
             // Toggling the row live while Esc is open immediately updates AudioPause.Mask to All and back.
             _view.Options.StepRowForTest(OptionsPanel.AudioPage, "Music in the Esc menu", 1);
             Assert.That(UserSettings.Current.PauseMusicInEscMenu, Is.True);
-            Assert.That(row.text, Does.Contain("Pauses"));
+            Assert.That(_view.Options.TryRowTextForTest(OptionsPanel.AudioPage, "Music in the Esc menu", out rowText), Is.True);
+            Assert.That(rowText, Does.Contain("Pauses"));
             Assert.That(AudioPause.Mask, Is.EqualTo(AudioBusMask.All), "toggling to Pauses takes effect immediately while Esc is open");
 
             _view.Options.StepRowForTest(OptionsPanel.AudioPage, "Music in the Esc menu", 1);
             Assert.That(UserSettings.Current.PauseMusicInEscMenu, Is.False);
-            Assert.That(row.text, Does.Contain("Keeps playing"));
+            Assert.That(_view.Options.TryRowTextForTest(OptionsPanel.AudioPage, "Music in the Esc menu", out rowText), Is.True);
+            Assert.That(rowText, Does.Contain("Keeps playing"));
             Assert.That(AudioPause.Mask, Is.EqualTo(AudioBusMask.NonMusic), "toggling back to Keeps playing resumes music immediately");
 
             // Command-line override pins the row with "(this run)" and ignores steps.
             OptionsPanel.EscMusicArgForTest = "pause";
             _view.Options.RefreshForTest(OptionsPanel.AudioPage);
-            Assert.That(row.text, Does.Contain("Pauses (this run)"));
+            Assert.That(_view.Options.TryRowTextForTest(OptionsPanel.AudioPage, "Music in the Esc menu", out rowText), Is.True);
+            Assert.That(rowText, Does.Contain("Pauses (this run)"));
             _view.Options.StepRowForTest(OptionsPanel.AudioPage, "Music in the Esc menu", 1);
             Assert.That(UserSettings.Current.PauseMusicInEscMenu, Is.False, "CLI override prevents mutating saved pref");
 

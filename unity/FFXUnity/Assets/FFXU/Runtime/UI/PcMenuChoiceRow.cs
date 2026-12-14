@@ -1,4 +1,4 @@
-// FFXU (lane B318 speed-16x): a Settings row with a button per choice (first the Game speed row), for other rows too.
+// FFXU (lane B318 speed-16x; lane B357 mods-ui): a Settings row with a button per choice across Settings & Mods.
 #nullable enable
 using System;
 using System.Collections.Generic;
@@ -17,17 +17,30 @@ namespace FFXU.Runtime.UI
     /// name; where they don't fit beside it they go under it; where the buttons from <paramref name="split"/> on don't fit on
     /// that line, they make a second one. A button is never made narrower than its label: the self-check reads it back
     /// (<see cref="LayoutReport"/>).</para>
+    /// <para>Lane B357: switching the chosen button animates the selection mark smoothly over ~120 ms on unscaled time
+    /// (<see cref="Tick"/>) and does zero per-frame work once settled.</para>
     /// </summary>
     internal sealed class PcMenuChoiceRow
     {
+        internal const double SelectionAnimDuration = 0.12;
+
         internal readonly VisualElement Root;
         private readonly Label _name;
+        private readonly Label _note;
+        private readonly VisualElement _line;
+        private readonly VisualElement _mark;
         private readonly Button[] _buttons;
         private readonly Func<int> _read;
         private readonly Action<int> _write;
         private readonly Action<int>? _onPick;
         private readonly bool _wrap;
         private int _marked = -1;
+        private string? _shownNote;
+
+        // Selection transition animation (120 ms, cubic ease-out, unscaled time, 0 alloc).
+        private bool _animating;
+        private int _animFrom = -1, _animTo = -1;
+        private double _animStart;
 
         internal string Name { get; }
         /// <summary>The number of buttons (the choices).</summary>
@@ -35,30 +48,46 @@ namespace FFXU.Runtime.UI
         /// <summary>The index chosen now (<see paramref name="read"/>), kept to the buttons there are.</summary>
         internal int Chosen => Keep(_read(), _buttons.Length);
         /// <summary>The chosen button's label: the row's value, as tests read it.</summary>
-        internal string ValueText => _buttons[Chosen].text;
+        internal string ValueText => _buttons.Length > 0 ? _buttons[Chosen].text : "";
         /// <summary>The buttons, in order.</summary>
         internal IReadOnlyList<Button> Buttons => _buttons;
+        /// <summary>True while the selection mark is mid-transition.</summary>
+        internal bool IsAnimating => _animating;
 
         /// <param name="read">The index chosen now.</param>
         /// <param name="write">Applies the index picked.</param>
-        /// <param name="split">Where the row is narrow, the buttons from this index go on a line of their own (none: -1).</param>
+        /// <param name="split">Where the row is narrow, the buttons from this index go on a line of their own (none: -1; auto-balanced when -1 and labels are wide).</param>
         /// <param name="suffix">Added to the name (the Settings pages' "(command line)").</param>
         /// <param name="onPick">A button was clicked: the page's own way of applying it (none: the click applies it here).</param>
         /// <param name="wrap">Left at the first choice is the last, and Right at the last the first (as the other Settings rows).</param>
         internal PcMenuChoiceRow(VisualElement parent, string name, string[] labels, Func<int> read, Action<int> write,
-            int split = -1, string? suffix = null, Action<int>? onPick = null, bool wrap = true)
+            int split = -1, string? suffix = null, Action<int>? onPick = null, bool wrap = true, bool wheelSteps = true)
         {
             Name = name; _read = read; _write = write; _onPick = onPick; _wrap = wrap;
             Root = new VisualElement { name = "choice-" + name.ToLowerInvariant().Replace(' ', '-') };
             Root.AddToClassList("pc-setting");
             Root.AddToClassList("pc-choice-row");
+
+            var nameBox = new VisualElement { pickingMode = PickingMode.Ignore };
+            nameBox.AddToClassList("pc-choice-header");
+            Root.Add(nameBox);
+
             _name = new Label(string.IsNullOrEmpty(suffix) ? name : name + suffix) { enableRichText = false, pickingMode = PickingMode.Ignore };
             _name.AddToClassList("pc-choice-name");
-            Root.Add(_name);
-            var line = new VisualElement { pickingMode = PickingMode.Ignore };
-            line.AddToClassList("pc-choice-line");
-            Root.Add(line);
-            int count = labels.Length, first = split > 0 && split < count ? split : count;
+            nameBox.Add(_name);
+
+            _note = new Label("") { enableRichText = false, pickingMode = PickingMode.Ignore };
+            _note.AddToClassList("pc-choice-note");
+            _note.style.display = DisplayStyle.None;
+            nameBox.Add(_note);
+
+            _line = new VisualElement { pickingMode = PickingMode.Ignore };
+            _line.AddToClassList("pc-choice-line");
+            Root.Add(_line);
+
+            int count = labels.Length;
+            int resolvedSplit = ResolveSplit(labels, split);
+            int first = resolvedSplit > 0 && resolvedSplit < count ? resolvedSplit : count;
             _buttons = new Button[count];
             VisualElement? group = null;
             for (int i = 0; i < count; i++)
@@ -67,10 +96,10 @@ namespace FFXU.Runtime.UI
                 {
                     group = new VisualElement { pickingMode = PickingMode.Ignore };
                     group.AddToClassList("pc-choice-group");
-                    line.Add(group);
+                    _line.Add(group);
                 }
                 int index = i;
-                var button = new Button { text = labels[i], tooltip = name + ": " + labels[i], focusable = false, usageHints = UsageHints.DynamicColor };
+                var button = new Button { text = labels[i], tooltip = name + ": " + labels[i], enableRichText = false, focusable = false, usageHints = UsageHints.DynamicColor };
                 button.AddToClassList("pc-choice");
                 // A click is the ClickEvent the panel sends after a press and a release on the same button (mouse, pen or
                 // touch), handled as the page's other rows handle theirs.
@@ -78,13 +107,45 @@ namespace FFXU.Runtime.UI
                 group.Add(button);
                 _buttons[i] = button;
             }
-            Root.RegisterCallback<WheelEvent>(e =>
+
+            _mark = new VisualElement { pickingMode = PickingMode.Ignore, usageHints = UsageHints.DynamicTransform | UsageHints.DynamicColor };
+            _mark.AddToClassList("pc-choice-mark");
+            _mark.style.display = DisplayStyle.None;
+            _line.Add(_mark);
+
+            if (wheelSteps)
             {
-                if (Wheel(e.delta.y)) e.StopPropagation();
-            });
+                Root.RegisterCallback<WheelEvent>(e =>
+                {
+                    if (Wheel(e.delta.y)) e.StopPropagation();
+                });
+            }
             FfxuKeys.DisableFocusRecursive(Root);
             parent.Add(Root);
             Refresh();
+        }
+
+        private static int ResolveSplit(string[] labels, int requested)
+        {
+            if (requested > 0 && requested < labels.Length) return requested;
+            int count = labels.Length;
+            if (count < 3) return -1;
+            int totalChars = 0;
+            for (int i = 0; i < count; i++) totalChars += labels[i]?.Length ?? 0;
+            // Balanced two-group wrap when labels are wide enough that one rigid row would squeeze at 1280x720.
+            if (count >= 4 && totalChars >= 28) return (count + 1) / 2;
+            if (count == 3 && totalChars >= 30) return 2;
+            return -1;
+        }
+
+        /// <summary>Optional muted status tag beside the row name (e.g. "Classic look", "Unsupported"); null/empty hides it.</summary>
+        internal void SetNote(string? note)
+        {
+            string normalized = note ?? "";
+            if (string.Equals(_shownNote, normalized, StringComparison.Ordinal)) return;
+            _shownNote = normalized;
+            _note.text = normalized;
+            _note.style.display = normalized.Length > 0 ? DisplayStyle.Flex : DisplayStyle.None;
         }
 
         /// <summary>An index kept to the choices there are (0 when there are none).</summary>
@@ -125,8 +186,9 @@ namespace FFXU.Runtime.UI
         internal void Pick(int index)
         {
             index = Keep(index, _buttons.Length);
+            int prev = _marked;
             _write(index);
-            _marked = -1;
+            _marked = prev;
             Refresh();
         }
 
@@ -140,13 +202,79 @@ namespace FFXU.Runtime.UI
         /// <summary>Tests and the self-check: as a click on button <paramref name="index"/> (through the page, as the mouse's is).</summary>
         internal void ClickForTest(int index) => Click(index);
 
-        /// <summary>Marks the chosen button (nothing to do while it is the one marked).</summary>
-        internal void Refresh()
+        /// <summary>Marks the chosen button (nothing to do while it is the one marked; starts the 120 ms transition on change when <paramref name="animate"/> is true).</summary>
+        internal void Refresh(bool animate = true)
         {
             int chosen = Chosen;
             if (chosen == _marked) return;
+            int prev = _marked;
+            if (_animating)
+            {
+                if (_animTo >= 0 && _animTo < _buttons.Length) _buttons[_animTo].style.opacity = StyleKeyword.Null;
+                if (_animFrom >= 0 && _animFrom < _buttons.Length) _buttons[_animFrom].style.opacity = StyleKeyword.Null;
+                _mark.style.display = DisplayStyle.None;
+                _animating = false;
+            }
             for (int i = 0; i < _buttons.Length; i++) _buttons[i].EnableInClassList("pc-choice-on", i == chosen);
             _marked = chosen;
+            if (animate && prev >= 0 && prev < _buttons.Length && chosen >= 0 && chosen < _buttons.Length)
+            {
+                _animFrom = prev;
+                _animTo = chosen;
+                _animStart = -1;
+                _animating = true;
+            }
+        }
+
+        /// <summary>Advances the ~120 ms selection indicator transition on unscaled real time. Returns true while still animating.</summary>
+        internal bool Tick(double now)
+        {
+            if (!_animating) return false;
+            if (_animStart < 0) _animStart = now;
+            double elapsed = now - _animStart;
+            float u = elapsed <= 0 ? 0f : (float)(elapsed / SelectionAnimDuration);
+            if (u >= 1f)
+            {
+                _animating = false;
+                if (_animTo >= 0 && _animTo < _buttons.Length) _buttons[_animTo].style.opacity = StyleKeyword.Null;
+                if (_animFrom >= 0 && _animFrom < _buttons.Length) _buttons[_animFrom].style.opacity = StyleKeyword.Null;
+                _mark.style.display = DisplayStyle.None;
+                return false;
+            }
+            float inv = 1f - u;
+            float eased = 1f - inv * inv * inv;
+            if (_animTo >= 0 && _animTo < _buttons.Length)
+                _buttons[_animTo].style.opacity = 0.72f + 0.28f * eased;
+            if (_animFrom >= 0 && _animFrom < _buttons.Length && _animTo >= 0 && _animTo < _buttons.Length)
+            {
+                var lineRect = _line.worldBound;
+                var fromRect = _buttons[_animFrom].worldBound;
+                var toRect = _buttons[_animTo].worldBound;
+                if (lineRect.width > 1f && fromRect.width > 1f && toRect.width > 1f)
+                {
+                    float fx = fromRect.xMin - lineRect.xMin;
+                    float tx = toRect.xMin - lineRect.xMin;
+                    float fy = fromRect.yMax - lineRect.yMin - 3f;
+                    float ty = toRect.yMax - lineRect.yMin - 3f;
+                    bool sameLine = Math.Abs(fromRect.yMin - toRect.yMin) < 4f;
+                    _mark.style.display = DisplayStyle.Flex;
+                    if (sameLine)
+                    {
+                        _mark.style.left = fx + (tx - fx) * eased;
+                        _mark.style.top = ty;
+                        _mark.style.width = fromRect.width + (toRect.width - fromRect.width) * eased;
+                        _mark.style.opacity = 1f - 0.3f * u;
+                    }
+                    else
+                    {
+                        _mark.style.left = tx;
+                        _mark.style.top = ty;
+                        _mark.style.width = toRect.width;
+                        _mark.style.opacity = eased;
+                    }
+                }
+            }
+            return true;
         }
 
         /// <summary>The row's selection (the keyboard's and the pad's cursor is on it).</summary>
