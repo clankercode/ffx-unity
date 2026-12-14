@@ -98,9 +98,7 @@ namespace FFXU.Runtime.Looks.ModelDetail
             var rest = new List<Quaternion>(wanted.Count);
             foreach (var t in root.GetComponentsInChildren<Transform>(true))
             {
-                const string prefix = "SkeletonNode_";
-                if (!t.name.StartsWith(prefix, StringComparison.Ordinal)) continue;
-                if (!int.TryParse(t.name.AsSpan(prefix.Length), out int elem) || !wanted.Contains(elem)) continue;
+                if (!StateView3D.BoneDriver.TryParseSkeletonElement(t.name, out int elem) || !wanted.Contains(elem)) continue;
                 found.Add(t);
                 rest.Add(t.localRotation);
             }

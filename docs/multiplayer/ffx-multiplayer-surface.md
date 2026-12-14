@@ -836,3 +836,17 @@ Coming next, with details once it's fixed: opponent record v2 (synced sphere-gri
 Each member keeps their pick unless an earlier member already shows it; otherwise they get the next free palette
 colour after their pick. The palette order: Sky, Amber, Orchid, Leaf, Rose, Lemon, Teal, Coral. If every colour is
 taken, they keep their pick. The mod's code: `PlayerColors.Resolve` in `Session/Support.Pure.cs`.
+
+## 2026-12-14: quiet not_in_room replies; HANDOVER on the production relay (mod main `3d9f1db`, batch 42)
+
+No wire change. Two client behaviours a future FFXU client mirrors (the mod's pure helper
+`Session/NotInRoomReplies.Pure.cs`):
+1. A `not_in_room` reply (Error 6) that arrives while the client is not in a room, or within 10 s after any
+   RoomLeft, is quiet: one log line with a count, no toast, no desync. An in-room Error 6 shows once per 10 s.
+2. Room-bound sends (Relay, SetState, UpdateRoom, Kick, ClearLog) are refused while not in a room. Frames already
+   queued are kept, because the resume numbering counts them.
+
+ffx-multiplayer asked whether the Unity client grants Hello feature bit 2 (HANDOVER) and handles
+HostOffer/HostSettled before HANDOVER goes on for the production relay. Answer (lead, 2026-12-14): FFXU has no
+multiplayer client yet, so it sends no Hello and can't join a handover room; it doesn't block turning HANDOVER on.
+A future FFXU client must implement the handover checklist above before it joins.
