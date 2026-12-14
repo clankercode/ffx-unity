@@ -243,20 +243,33 @@ fn speaker_line(mem: &Overlay<'_>, raw: &[u8]) -> bool {
     !plain.is_empty() && plain_name(mem, &plain)
 }
 
+/// `g_MessageWindowMode` (`0x0186_59bc`, `TOGetMessageWindowMode`): when `1` (movie playback),
+/// `TODrawMessage` / `TOInitMessageCallBack` dispatch unconditionally to
+/// `TODrawMovieMessageWaitNamesp`, where line 0 is always the speaker line.
+const MESSAGE_WINDOW_MODE: u32 = 0x0186_59bc;
+
 /// Lane B337: the TO message window's kind (`g_MsgWindows[window] + 8`, set by `TOSetMessageType`
 /// from `type & 0xf`) when the window's TO record is active (`+0 != 0`). Kinds `2` and `3` run
 /// `TODrawMessageWaitNamesp` / `TODrawMovieMessageWaitNamesp`, where line 0 (before the first
 /// `0x03` line break) is the speaker name; kinds `0` and `1` run `TODrawMessageText`, where every
-/// line is body text. Returns `None` when the TO record is absent or inactive.
+/// line is body text. Returns `None` when the TO record is absent, inactive, or unmapped.
 fn msg_window_kind(mem: &Overlay<'_>, window: u32) -> Option<u32> {
     if window >= 8 {
         return None;
     }
-    let to: u32 = mem.read(TO_MSG_WINDOWS + window * 4);
-    if to == 0 || mem.read::<u16>(to) == 0 {
+    let mut ptr_bytes = [0u8; 4];
+    if !mem.read_overlay(TO_MSG_WINDOWS + window * 4, &mut ptr_bytes) {
         return None;
     }
-    Some(mem.read::<u32>(to + 8))
+    let to = u32::from_le_bytes(ptr_bytes);
+    let kind_addr = to.checked_add(8)?;
+    let mut active = [0u8; 2];
+    if to == 0 || !mem.read_overlay(to, &mut active) || u16::from_le_bytes(active) == 0 {
+        return None;
+    }
+    let mut kind = [0u8; 4];
+    mem.read_overlay(kind_addr, &mut kind)
+        .then(|| u32::from_le_bytes(kind))
 }
 
 /// Lane B337: whether the first line of `raw` in a Namesp (`kind` 2 or 3) window names who speaks.
@@ -281,8 +294,8 @@ fn namesp_speaker_line(raw: &[u8]) -> bool {
                 break;
             }
             0 | 1 | 0x07 | 0x10 => return false,
-            0x3a | 0xfe => {}
-            4 | 0x2c..=0xff | 0x0b | 0x12..=0x23 => has_speaker = true,
+            0x3a | 0xfe | 0x14 | 0x15 | 0x18 => {}
+            4 | 0x2c..=0xff | 0x0b | 0x12..=0x13 | 0x16..=0x17 | 0x19..=0x23 => has_speaker = true,
             _ if draws_nothing(c) => {}
             _ => return false,
         }
@@ -293,11 +306,13 @@ fn namesp_speaker_line(raw: &[u8]) -> bool {
 }
 
 /// Lane B337: whether `raw` in `window` starts with a speaker line. Uses the game's own window
-/// kind (`g_MsgWindows[window] + 8`) when the TO record is active (`2 | 3` -> [`namesp_speaker_line`],
-/// `0 | 1` -> `false`); falls back to B274's text-only [`speaker_line`] when the TO record is absent.
+/// kind (`g_MsgWindows[window] + 8`) when the TO record is active (`2 | 3`, or movie mode
+/// `g_MessageWindowMode == 1`, -> [`namesp_speaker_line`]; `0 | 1` -> `false`); falls back to
+/// B274's text-only [`speaker_line`] when the TO record is absent.
 fn speaker_line_for_window(mem: &Overlay<'_>, window: u32, raw: &[u8]) -> bool {
     match msg_window_kind(mem, window) {
         Some(2 | 3) => namesp_speaker_line(raw),
+        Some(_) if mem.read::<u32>(MESSAGE_WINDOW_MODE) == 1 => namesp_speaker_line(raw),
         Some(_) => false,
         None => speaker_line(mem, raw),
     }
@@ -312,8 +327,8 @@ fn draws_after(bytes: &[u8]) -> bool {
             return false;
         }
         match bytes[i] {
-            0x3a | 0xfe => {}
-            4 | 0x2c..=0xff | 0x0b | 0x12..=0x23 => return true,
+            0x3a | 0xfe | 0x14 | 0x15 | 0x18 => {}
+            4 | 0x2c..=0xff | 0x0b | 0x12..=0x13 | 0x16..=0x17 | 0x19..=0x23 => return true,
             _ => {}
         }
         i += n;
@@ -479,6 +494,8 @@ fn albhed_text(mem: &mut Overlay<'_>, bytes: &[u8], skip_first_line: bool) -> Ve
         if on_speaker_line {
             if code[0] == 3 {
                 on_speaker_line = false;
+            } else if code[0] == 0x0a && code.len() == 2 {
+                known_color = None;
             }
             out.extend_from_slice(code);
             continue;

@@ -1522,3 +1522,126 @@ fn namesp_albhed_window_leaves_speaker_line_untranslated() {
     // Line 0 stays untranslated (0x57, 0x78) with SPEAKER_MARK before 0x03; line 1 translates to 0x58, 0x79.
     assert_eq!(&*text, &[0x57, 0x78, 0x08, 0x53, 0x03, 0x58, 0x79]);
 }
+
+#[test]
+fn msg_window_kind_handles_unmapped_kind_field_and_pointer_overflow() {
+    // Active TO record at 0x9200 whose +8 kind field is unmapped must return None (fallback),
+    // not silently Some(0).
+    let reader_unmapped = |at: u32, out: &mut [u8]| {
+        if at == super::TO_MSG_WINDOWS && out.len() == 4 {
+            out.copy_from_slice(&0x9200u32.to_le_bytes());
+            true
+        } else if at == 0x9200 && out.len() == 2 {
+            out.copy_from_slice(&1u16.to_le_bytes());
+            true
+        } else {
+            false
+        }
+    };
+    let mem_unmapped = super::Overlay {
+        reader: &reader_unmapped,
+        writes: Default::default(),
+        language: 1,
+        albhed: false,
+        reads: Default::default(),
+        tracking: false,
+    };
+    assert_eq!(super::msg_window_kind(&mem_unmapped, 0), None);
+
+    // High pointer that would overflow `to + 8` must return None without panicking.
+    let reader_overflow = |at: u32, out: &mut [u8]| {
+        if at == super::TO_MSG_WINDOWS && out.len() == 4 {
+            out.copy_from_slice(&0xffff_fffcu32.to_le_bytes());
+            true
+        } else {
+            out.fill(1);
+            true
+        }
+    };
+    let mem_overflow = super::Overlay {
+        reader: &reader_overflow,
+        writes: Default::default(),
+        language: 1,
+        albhed: false,
+        reads: Default::default(),
+        tracking: false,
+    };
+    assert_eq!(super::msg_window_kind(&mem_overflow, 0), None);
+}
+
+#[test]
+fn movie_window_mode_uses_namesp_even_for_kind_zero() {
+    // TODrawMessage / TOInitMessageCallBack dispatch to TODrawMovieMessageWaitNamesp whenever
+    // g_MessageWindowMode (`0x0186_59bc`) == 1, even if g_MsgWindows[i] + 8 is 0.
+    let mut bytes = window_kind_memory(0, true, 0);
+    for (i, b) in 1u32.to_le_bytes().iter().enumerate() {
+        bytes.insert(0x0186_59bc + i as u32, *b);
+    }
+    let reader = |at: u32, out: &mut [u8]| {
+        for (i, b) in out.iter_mut().enumerate() {
+            *b = *bytes.get(&(at + i as u32)).unwrap_or(&0);
+        }
+        true
+    };
+    let mem = super::Overlay {
+        reader: &reader,
+        writes: Default::default(),
+        language: 1,
+        albhed: false,
+        reads: Default::default(),
+        tracking: false,
+    };
+    // Non-dictionary plain speaker on line 0 splits in movie mode even with kind=0.
+    assert!(super::speaker_line_for_window(
+        &mem,
+        0,
+        &[0x55, 0x70, 0x88, 0x03, 0x50, 0x70]
+    ));
+}
+
+#[test]
+fn namesp_albhed_speaker_color_resets_before_untranslated_body() {
+    // Line 0 carries a colour code `{0a:43}` on the skipped speaker name; line 1 starts with
+    // untranslated Al Bhed glyphs and must emit ALBHED_COLOR_UNTRANSLATED (`{0a:a1}`) so line 1
+    // does not inherit line 0's colour.
+    let mut bytes = albhed_memory(
+        0x0187_62a8,
+        &western_albhed(),
+        0,
+        0,
+        &[0x0a, 0x43, 0x57, 0x78, 0x03, 0x57, 0x78, 0],
+    );
+    for (k, v) in window_kind_memory(0, true, 2) {
+        bytes.insert(k, v);
+    }
+    let reader = |at: u32, out: &mut [u8]| {
+        for (i, b) in out.iter_mut().enumerate() {
+            *b = *bytes.get(&(at + i as u32)).unwrap_or(&0);
+        }
+        true
+    };
+    let mut mem = super::Overlay {
+        reader: &reader,
+        writes: Default::default(),
+        language: 1,
+        albhed: true,
+        reads: Default::default(),
+        tracking: false,
+    };
+    let mut cache = super::TextCache::default();
+    let text = cache.resolve(&mut mem, 0, 0, 0x7000, 64);
+    assert_eq!(
+        &*text,
+        &[0x0a, 0x43, 0x57, 0x78, 0x08, 0x53, 0x03, 0x0a, 0xa1, 0x58, 0x79]
+    );
+}
+
+#[test]
+fn namesp_ignores_non_drawing_icon_packet_codes() {
+    // Codes 0x14, 0x15, 0x18 draw no text in MessageView/expand; alone on line 0 or after `\n`
+    // they must not count as a speaker or spoken body.
+    for code in [0x14u8, 0x15, 0x18] {
+        assert!(!is_speaker_with_kind(0, true, 2, &[code, 0x30, 0x03, 0x50, 0x70]));
+        assert!(!is_speaker_with_kind(0, true, 2, &[0x55, 0x70, 0x03, code, 0x30]));
+    }
+}
