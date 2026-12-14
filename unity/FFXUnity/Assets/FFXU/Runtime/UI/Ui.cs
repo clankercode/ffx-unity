@@ -36,6 +36,8 @@ namespace FFXU.Runtime.UI
         internal bool StoppedSavesOpen => _stoppedSaves;
         private bool _stoppedSaves;
         internal Cloister.CloisterView Cloister { get; private set; }
+        /// <summary>Lane B332: auto Tech Copy's hold on the host's auto-input while the native core holds its Confirm.</summary>
+        private readonly AutoInputHold _techCopyInput = new("auto Tech Copy");
         internal NameEntryView NameEntry { get; private set; }
         internal Shop.ShopView Shop { get; private set; }
         internal FieldMenuView Field => _field;
@@ -583,6 +585,9 @@ namespace FFXU.Runtime.UI
             if (_autoTechCopy != autoTechCopy) { _autoTechCopy = autoTechCopy; game.SetBlitzAutoTechCopy(autoTechCopy); }
             try
             {
+                // Lane B332 review: first thing, before any early return (a room load's frames are clean ticks). The host
+                // counts the ticks: its switched-off input comes back after a run of clean ones (GameHost.UiTickBegan).
+                GameHost.Instance?.UiTickBegan();
                 if (!_startup)
                 {
                     _startup = true;
@@ -591,11 +596,15 @@ namespace FFXU.Runtime.UI
                 }
                 double now = Time.realtimeSinceStartupAsDouble;
                 _saveController.TickGuard(game);
+                // Lane B332 review: while the PC menu is up the opening's view does not tick, so nothing would send the
+                // logo's Start or let its hold go: the tick the view does not get lets it go, and its next tick takes it
+                // again if the logo is still being skipped
                 if (!Pause.Blocking)
                 {
                     Flash.Poll(game, now);
                     _opening.Tick(host, game, Flash, now);
                 }
+                else _opening.NotTicked();
                 _introSkipHint?.TickVisual(now, Looks.LiveLook.Classic, !PictureUp ? _bootCurtain : null);
                 if (!_warmUpStarted)
                 {
@@ -641,6 +650,10 @@ namespace FFXU.Runtime.UI
                     Battle.Render(s, _text);
                     bool blitzBlocked = Pause.Blocking || _menuSaves || _menuRename;
                     Blitz.Render(s, game, blitzBlocked);
+                    // Lane B332: while the native core holds Confirm for a Tech Copy the match record says so, read here once
+                    // per game update: the hold is taken the update it starts and let go the update it ends (a match that ends
+                    // clears the record, and a failed host drops every hold)
+                    _techCopyInput.Sync(host, FFXU.Runtime.UI.Blitz.BlitzAutoTechCopy.SendsInput(Blitz.State));
                     // lane B283: a line for each auto Tech Copy result (the game's own message doesn't name the tech)
                     if (_techCopyResults.Step(Blitz.State, _techCopyName) is { } techCopyLine) Notice(techCopyLine);
                     if (MessageView.IsBlitzEvent(s.World.Event)) BlitzCards.Render(Blitz.State, s, _text, blitzBlocked);
@@ -743,6 +756,18 @@ namespace FFXU.Runtime.UI
             }
             catch (Exception e)
             {
+                // Lane B332 review: a failure that goes on keeps the views after its line from ever ticking, so a run of FFXU's
+                // own input there could never let its hold go. The host switches that input off and drops every hold when this
+                // tick and the one before it both failed (GameHost.UiTickFailed), and lets it come back after clean ticks. A
+                // failure that stands alone switches nothing off: the views all tick again. The once-only flag below is not
+                // asked here (the battle's followers share it: one of theirs, then this tick's first failure, is no pair), so
+                // the tick that switches the input off is logged whatever was logged before it.
+                if (GameHost.Instance is { } failed && failed.UiTickFailed() && !failed.AutoInputOff)
+                {
+                    Debug.LogException(e);
+                    failed.DisableAutoInput();
+                    return;
+                }
                 if (_reportedFailure) return;
                 _reportedFailure = true;
                 Debug.LogException(e);

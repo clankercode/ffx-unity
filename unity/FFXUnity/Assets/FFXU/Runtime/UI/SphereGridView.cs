@@ -593,6 +593,13 @@ namespace FFXU.Runtime.UI
         internal SphereGridBoard Board => _board;
         internal SphereGridCanvas Canvas => _canvas;
         internal SphereGridDriver Driver => _driver;
+        /// <summary>Lane B332: the view's hold on the host's auto-input, kept while a goal of <see cref="Driver"/> runs, so
+        /// its taps go on in an unfocused window (<see cref="Pump"/> keeps it in step every frame the grid is up).</summary>
+        private readonly AutoInputHold _input = new("the Sphere Grid");
+        /// <summary>For the checks (lane B332): true while the view holds the host's auto-input for a running goal.</summary>
+        internal bool AutoInputHeld => _input.Held;
+        /// <summary>Lane B332: the hold follows the driver: taken while a goal runs, let go the tick it ends.</summary>
+        internal void SyncAutoInput(GameHost host) => _input.Sync(host, _driver.Active);
         internal bool Open => _open;
         internal bool DriverActive => _driver.Active;
         internal Vector2 ViewCenter => _center;
@@ -796,6 +803,8 @@ namespace FFXU.Runtime.UI
             if (!_open || !s.SphereGrid.Open || blocked)
             {
                 if (_driver.Active) _driver.Cancel();
+                // Lane B332: the grid is closed, gone or blocked, or the goal was stopped: the hold goes with the run
+                SyncAutoInput(host);
                 return;
             }
 
@@ -817,6 +826,10 @@ namespace FFXU.Runtime.UI
                 && (GameInput.LastPollHadRealKey || GameInput.LastPollHadRealPadButton || GameInput.LastPollHadRealStick);
             bool wasActive = _driver.Active;
             _driver.Tick(_board, _panel, blocked, playerActed, now, _tapUpdatesDel!, _scanBusyDel);
+            // Lane B332: FFXU's own taps go on while the window is unfocused. The view holds the host's auto-input from the
+            // tick a goal (a sweep, a move, a use, a character switch, a panel row) starts to the tick it ends, is cancelled
+            // or gives up, so the game is never left told active with nobody sending input.
+            SyncAutoInput(host);
             if (wasActive && !_driver.Active && !string.IsNullOrEmpty(_driver.LastNotice))
             {
                 ShowToast(_driver.LastNotice, now);
@@ -983,6 +996,7 @@ namespace FFXU.Runtime.UI
                     _hasVisualHash = false;
                     _lastMode = SphereGridMode.Closed;
                     _driver.Reset();
+                    _input.Release(); // lane B332: the grid closed under a running goal
                     if (_lastVanillaBg)
                     {
                         _canvas.VanillaBackdrop.Release();
@@ -2566,6 +2580,7 @@ namespace FFXU.Runtime.UI
         public void Dispose()
         {
             _driver.Reset();
+            _input.Release();
             _canvas.Dispose();
         }
 

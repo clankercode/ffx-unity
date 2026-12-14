@@ -254,7 +254,7 @@ namespace FFXU.Tests
         [Test]
         public void AHiddenMultipartTargetStaysListed()
         {
-            // a Sinscale or Gate Lock: STAT_EXIST_FLAG (0x10) and the turn order (0x01) clear, cursor kept
+            // a Sinscale: STAT_EXIST_FLAG (0x10) and the turn order (0x01) clear, cursor kept, STAT_EVENT_CHR clear
             var sinscale = new BattlerInfo { Index = 21, Flags = 0 };
             Assert.That(sinscale.NotTarget, Is.False);
             Assert.That(sinscale.Listed, Is.True, "B92: parts that clear +0xdd2 stay targets");
@@ -263,6 +263,66 @@ namespace FFXU.Tests
             // a party member is listed only when shown; an older library's 0x80 is always clear
             Assert.That(new BattlerInfo { Index = 0, Flags = 0 }.Listed, Is.False);
             Assert.That(new BattlerInfo { Index = 0, Flags = 0x10 }.Listed, Is.True);
+        }
+
+        [Test]
+        public void SpectralKeeperGlyphCirclesAreExcludedFromListedAndGaugesWhileKeeperStays()
+        {
+            // Lane B334: Spectral Keeper (#20, m129) is a real target; glyph circles (#21..#27, m146) set
+            // STAT_EVENT_CHR (+0xddd = 1, Move-only +0xdde = 0x3103), so native battle.rs sets bit 0x80 (NotTarget),
+            // even while STAT_CURSOR (+0xdd9) is 1 and even when a Glyph Mine puts the circle in the CTB order (bit 0x01).
+            var keeper = new BattlerInfo { Index = 20, Id = 0x1000 + 129, Flags = 0x11 }; // InOrder | Shown
+            Assert.That(keeper.NotTarget, Is.False);
+            Assert.That(keeper.Listed, Is.True, "Spectral Keeper stays listed for boss bars and encounters");
+
+            for (int slot = 21; slot <= 27; slot++)
+            {
+                // Plain circle (not in CTB) and mined circle (bit 0x01 InOrder set) both carry bit 0x80
+                var circle = new BattlerInfo { Index = slot, Id = 0x1000 + 146, Flags = slot == 22 ? 0x81 : 0x80, Limit = 10, LimitMax = 20 };
+                Assert.That(circle.NotTarget, Is.True, $"circle #{slot} marked NotTarget via STAT_EVENT_CHR");
+                Assert.That(circle.Listed, Is.False, $"circle #{slot} excluded from shared battler list (boss-bars, encounters, capture-helper)");
+                Assert.That(EnemyLimitRules.ShouldShow(circle, battleActive: true, magicId: -1), Is.False, $"circle #{slot} gets no enemy OD gauge");
+            }
+        }
+
+        [Test]
+        public void EventObjectBattlerParsedFromBattleViewSetsNotTargetAndKeepsB292Targets()
+        {
+            // Lane B334: verify FXBV binary wire decoding preserves bit 0x80 on event objects (circles/crane/gate locks)
+            // while keeping normal bosses and hidden combat parts (Sinscales) listed.
+            const int header = 76, battlerBytes = 88, count = 3;
+            byte[] buf = new byte[header + count * battlerBytes + 64 * 4 + 16 * 4];
+            buf[0] = (byte)'F'; buf[1] = (byte)'X'; buf[2] = (byte)'B'; buf[3] = (byte)'V';
+            buf[4] = 6; buf[5] = 0;       // version 6
+            buf[6] = header; buf[7] = 0;  // header size
+            buf[12] = 1;                  // in_battle
+            buf[30] = count;              // battler count
+            buf[31] = 32;                 // turns per list
+            buf[40] = battlerBytes;       // battler record bytes
+            buf[48] = 16;                 // window rows
+            buf[75] = 2;                  // battle_active
+
+            void PutBattler(int k, byte index, byte flags, ushort id)
+            {
+                int o = header + k * battlerBytes;
+                buf[o + 0] = index;
+                buf[o + 1] = flags;
+                buf[o + 4] = (byte)(id & 0xff);
+                buf[o + 5] = (byte)(id >> 8);
+            }
+
+            PutBattler(0, 20, 0x11, 0x1000 + 129); // Spectral Keeper
+            PutBattler(1, 21, 0x80, 0x1000 + 146); // Circle A (STAT_EVENT_CHR -> bit 0x80)
+            PutBattler(2, 22, 0x00, 0x1000 + 115); // Sinscale (B92/B292 hidden combat target)
+
+            var view = new BattleView();
+            Assert.That(view.Parse(buf, buf.Length), Is.True);
+            Assert.That(view.BattlerCount, Is.EqualTo(3));
+            Assert.That(view.Battlers[0].Listed, Is.True, "Spectral Keeper listed");
+            Assert.That(view.Battlers[1].NotTarget, Is.True, "Circle A decoded as NotTarget");
+            Assert.That(view.Battlers[1].Listed, Is.False, "Circle A excluded from Listed");
+            Assert.That(view.Battlers[2].NotTarget, Is.False, "Sinscale stays target");
+            Assert.That(view.Battlers[2].Listed, Is.True, "Sinscale stays Listed");
         }
 
         [Test]

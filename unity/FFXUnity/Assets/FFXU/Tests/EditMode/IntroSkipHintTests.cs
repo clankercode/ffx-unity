@@ -335,7 +335,7 @@ namespace FFXU.Tests
         [Test]
         public void QueuedStartTapIsClearedImmediatelyOnPhaseExitAndNeverLeaksToTitle()
         {
-            var input = new GameInput();
+            using var input = new GameInput();
             var controller = new IntroSkipHintController();
 
             // Enter IntroMap (0x15d) and queue a Start skip tap via TapUpdatesIfIdle.

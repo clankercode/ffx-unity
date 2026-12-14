@@ -23,6 +23,14 @@ pub extern "C" fn ffxu_enable_atel_stall_check() {
     ATEL_STALL.store(true, Relaxed);
 }
 
+/// Lane B333 (double-input-speed): drains opt-in per-update pad trace samples
+/// (collected only when `FFXU_INPUT_TRACE=1` was set before `ffxu_start`).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_input_trace_drain(buf: *mut c_char, cap: u32) -> i32 {
+    let text = crate::input_trace::drain_text(cap as usize);
+    unsafe { write_text(buf, cap, &text) }
+}
+
 pub(crate) fn atel_stall_enabled() -> bool {
     ATEL_STALL.swap(false, Relaxed)
 }

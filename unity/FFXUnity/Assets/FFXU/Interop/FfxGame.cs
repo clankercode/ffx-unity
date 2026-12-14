@@ -79,6 +79,7 @@ namespace FFXU.Interop
 
         /// <summary>Requests an Atel wait report if scripts stop progressing after boot.</summary>
         public static void EnableAtelStallCheck() => ffxu_enable_atel_stall_check();
+        public static string DrainInputTrace() => ReadText((b, n) => ffxu_input_trace_drain(b, n));
 
         /// <summary>
         /// Development only: what the host has used of the game's memory, as JSON (the heap's high-water mark and

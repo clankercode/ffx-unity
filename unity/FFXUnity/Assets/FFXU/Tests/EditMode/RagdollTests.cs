@@ -6,7 +6,9 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 using System.Reflection.Emit;
+using FFXU.Api;
 using FFXU.Runtime;
+using FFXU.Runtime.Allocation;
 using FFXU.Runtime.Battle.Ragdolls;
 using NUnit.Framework;
 using UnityEngine;
@@ -1188,6 +1190,176 @@ namespace FFXU.Tests
                 if (rigs.Count > 4) { rigs[0].Destroy(); rigs.RemoveAt(0); }
             }
             foreach (var r in rigs) r.Destroy();
+        }
+
+        // ---- lane B334: physical KO hit force & direction -----------------------------------------------------------
+
+        [Test]
+        public void PhysicalDirectHitGetsStrongerPushThanMagicAndScalesWithHitSize()
+        {
+            // Yuna (3475 MaxHP) hit by Spectral Keeper's physical attack (1415 dmg) vs magic vs heavy blow (2757 dmg)
+            float phys1415 = RagdollDirector.HitPushSpeed(1415, 3475, physical: true, directHit: true);
+            float magic1415 = RagdollDirector.HitPushSpeed(1415, 3475, physical: false, directHit: true);
+            float splash1415 = RagdollDirector.HitPushSpeed(1415, 3475, physical: true, directHit: false);
+            Assert.That(phys1415, Is.GreaterThan(magic1415 * 1.3f), "physical direct hit packs more kinetic energy than magic");
+            Assert.That(phys1415, Is.GreaterThan(24f), "1415 physical KO push is noticeably stronger than the old ~14 u/s");
+            Assert.That(splash1415, Is.EqualTo(Mathf.Log10(1415) * 0.45f * RagdollDirector.UnitsPerMetre).Within(1e-3f), "nearby splash keeps original curve");
+
+            // Scales monotonically with damage and share of MaxHP, and stays safely bounded below MostSpeed
+            float phys300 = RagdollDirector.HitPushSpeed(300, 600, physical: true, directHit: true);
+            float phys2757 = RagdollDirector.HitPushSpeed(2757, 3475, physical: true, directHit: true);
+            float phys9999 = RagdollDirector.HitPushSpeed(9999, 3475, physical: true, directHit: true);
+            float phys99999 = RagdollDirector.HitPushSpeed(99999, 9999, physical: true, directHit: true);
+            Assert.That(phys300, Is.GreaterThan(18f), "sub-1000 direct lethal physical hit still gets a real push");
+            Assert.That(phys2757, Is.GreaterThan(phys1415));
+            Assert.That(phys9999, Is.GreaterThan(phys2757));
+            Assert.That(phys99999, Is.LessThanOrEqualTo(44f), "clamped within arena-safe speed");
+            Assert.That(RagdollDirector.HitPushSpeed(0, 3475, physical: true, directHit: true), Is.EqualTo(0f));
+
+            // Relative MaxHP share: same damage hits a fragile target harder than a high-HP tank
+            float fragile = RagdollDirector.HitPushSpeed(1500, 1500, physical: true, directHit: true);
+            float tank = RagdollDirector.HitPushSpeed(1500, 9999, physical: true, directHit: true);
+            Assert.That(fragile, Is.GreaterThan(tank), "a full-HP lethal blow transfers more knockback than a small chip");
+        }
+
+        [Test]
+        public void DirectHitPushesAwayFromAttackerWhileSplashPushesOutwardFromImpact()
+        {
+            var keeper = new Vector3(0f, 0f, 0f);
+            var yuna = new Vector3(64f, 0f, 36f);
+            var yunaHips = new Vector3(64f, 9f, 36f); // directly above her feet (targetPos)
+            var expectedAway = new Vector3(64f, 0f, 36f).normalized;
+
+            // Direct hit: pushes cleanly away from Spectral Keeper instead of degenerate (hips - feet) -> Vector3.forward
+            var directDir = RagdollDirector.HitPushDirection(yunaHips, yuna, keeper, directHit: true);
+            Assert.That(Vector3.Dot(directDir, expectedAway), Is.GreaterThan(0.999f), "direct hit pushes away from attacker");
+
+            // Splash on a different nearby body: pushes radially outward from the impact point
+            var tidusHips = new Vector3(64f, 9f, -36f);
+            var splashDir = RagdollDirector.HitPushDirection(tidusHips, yuna, keeper, directHit: false);
+            Assert.That(Vector3.Dot(splashDir, Vector3.back), Is.GreaterThan(0.999f), "splash pushes outward from impact");
+        }
+
+        [Test]
+        public void HitPushSpeedAndDirectionHandleEdgeCasesWithoutNaNOrAllocation()
+        {
+            // Zero and negative damage (including misses/int.MinValue) never push
+            foreach (int d in new[] { 0, -1, int.MinValue })
+            {
+                Assert.That(RagdollDirector.HitPushSpeed(d, 0, true, true), Is.EqualTo(0f));
+                Assert.That(RagdollDirector.HitPushSpeed(d, 1, false, true), Is.EqualTo(0f));
+                Assert.That(RagdollDirector.HitPushSpeed(d, 9999, true, false), Is.EqualTo(0f));
+            }
+
+            // Tiny damage (1) and huge damage (int.MaxValue) with maxHp = 0, 1, negative, normal: finite and bounded
+            foreach (int dmg in new[] { 1, 9, 10, 500, 9999, 99999, int.MaxValue })
+            foreach (int maxHp in new[] { -10, 0, 1, 500, 9999, int.MaxValue })
+            foreach (bool phys in new[] { true, false })
+            {
+                float direct = RagdollDirector.HitPushSpeed(dmg, maxHp, phys, directHit: true);
+                float splash = RagdollDirector.HitPushSpeed(dmg, maxHp, phys, directHit: false);
+                Assert.That(RagdollGuard.Finite(direct) && direct >= 8f && direct <= 44f, Is.True,
+                    $"direct speed out of range for dmg={dmg} maxHp={maxHp} phys={phys}: {direct}");
+                Assert.That(RagdollGuard.Finite(splash) && splash >= 6f && splash <= 22f, Is.True,
+                    $"splash speed out of range for dmg={dmg} maxHp={maxHp} phys={phys}: {splash}");
+            }
+
+            // Attacker at victim's exact spot (zero horizontal vector) and null attacker fall back to a finite unit vector
+            var spot = new Vector3(64f, 0f, 36f);
+            var hips = new Vector3(64f, 9f, 36f);
+            var zeroVecDir = RagdollDirector.HitPushDirection(hips, spot, spot, directHit: true);
+            Assert.That(zeroVecDir, Is.EqualTo(Vector3.forward));
+            var nullAttackerDir = RagdollDirector.HitPushDirection(hips, spot, null, directHit: true);
+            Assert.That(nullAttackerDir, Is.EqualTo(Vector3.forward));
+
+            // Non-finite (NaN, Infinity) and huge (overflowing sqrMagnitude) coordinates never produce NaN or zero vector
+            var badInputs = new[]
+            {
+                new Vector3(float.NaN, 0f, 0f),
+                new Vector3(float.PositiveInfinity, 0f, 0f),
+                new Vector3(float.NegativeInfinity, 0f, 10f),
+                new Vector3(1e20f, 0f, 1e20f),
+            };
+            foreach (var bad in badInputs)
+            {
+                var d1 = RagdollDirector.HitPushDirection(bad, spot, Vector3.zero, directHit: true);
+                var d2 = RagdollDirector.HitPushDirection(hips, spot, bad, directHit: true);
+                var d3 = RagdollDirector.HitPushDirection(hips, bad, Vector3.zero, directHit: false);
+                foreach (var dir in new[] { d1, d2, d3 })
+                {
+                    Assert.That(RagdollGuard.Finite(dir), Is.True, $"non-finite direction {dir} for input {bad}");
+                    Assert.That(dir.magnitude, Is.EqualTo(1f).Within(1e-3f), $"non-unit direction {dir} for input {bad}");
+                    Assert.That(dir.y, Is.EqualTo(0f), "push direction is horizontal");
+                }
+            }
+
+            // Zero allocations per call
+            if (AllocCounter.Available)
+            {
+                // Warm up JIT
+                float acc = RagdollDirector.HitPushSpeed(1415, 3475, true, true);
+                Vector3 v = RagdollDirector.HitPushDirection(hips, spot, Vector3.zero, true);
+                long b0 = AllocCounter.TotalBytes();
+                for (int i = 0; i < 1000; i++)
+                {
+                    acc += RagdollDirector.HitPushSpeed(1415 + i, 3475, (i & 1) == 0, (i & 2) == 0);
+                    v += RagdollDirector.HitPushDirection(hips, spot, Vector3.zero, (i & 1) == 0);
+                }
+                long used = AllocCounter.Since(b0);
+                Assert.That(used, Is.EqualTo(0), $"HitPushSpeed/HitPushDirection must allocate 0 B (got {used} B, {acc}, {v})");
+            }
+        }
+
+        [Test]
+        public void HitNumberClassificationHandlesMultiHitMissesMpAndCatchup()
+        {
+            static BattleNumber Num(byte battler, int value, byte digits, byte colour, byte word, byte age, byte life = 30) =>
+                new BattleNumber { Battler = battler, Value = value, Digits = digits, Colour = colour, Word = word, Age = age, Life = life };
+
+            var empty = new List<BattleNumber>();
+
+            // Miss, Immune, Overkill text, MP loss, Heal, 0-damage, and expired numbers never push
+            var ignored = new List<BattleNumber>
+            {
+                Num(1, -1, 0, 0, 0x3b, 0),   // Miss
+                Num(1, -1, 0, 0, 0x3c, 0),   // Immune
+                Num(1, -1, 0, 2, 0x3d, 0),   // Overkill word
+                Num(1, 120, 3, 0, 0x3a, 0),  // MP drain (value > 0, colour 0, word 0x3a)
+                Num(1, 1500, 4, 1, 0, 0),    // Heal (colour 1)
+                Num(1, 0, 1, 0, 0, 0),       // 0 damage
+                Num(1, 999, 3, 0, 0, 30, 30), // Expired (Age >= Life)
+            };
+            foreach (var n in ignored)
+                Assert.That(RagdollDirector.ClassifyHitNumber(n, ignored, empty, true, 0, 100, 100).Push, Is.False,
+                    $"non-HP-damage number (val={n.Value} col={n.Colour} word=0x{n.Word:x} age={n.Age}) must not push");
+
+            // Multi-hit with repeated identical damage values (e.g. 9999 then 9999): second hit (Age=0) is not shadowed by first (Age=3 -> 4)
+            var prevMulti = new List<BattleNumber> { Num(1, 9999, 4, 0, 0, 3) };
+            var curMulti = new List<BattleNumber> { Num(1, 9999, 4, 0, 0, 4), Num(1, 9999, 4, 0, 0, 0) };
+            Assert.That(RagdollDirector.ClassifyHitNumber(curMulti[0], curMulti, prevMulti, true, 1, 105, 100).Push, Is.False, "aged first hit stays seen");
+            var secondHit = RagdollDirector.ClassifyHitNumber(curMulti[1], curMulti, prevMulti, true, 1, 105, 100);
+            Assert.That(secondHit.Push, Is.True, "second identical multi-hit (Age=0) must push");
+            Assert.That(secondHit.CatchupLethal, Is.False);
+
+            // Multi-hit lethal catch-up: earlier non-lethal hit (Age=4) must yield to the younger lethal hit (Age=1)
+            var prevCatchup = new List<BattleNumber> { Num(1, 100, 3, 0, 0, 3), Num(1, 2500, 4, 0, 0, 0) };
+            var curCatchup = new List<BattleNumber> { Num(1, 100, 3, 0, 0, 4), Num(1, 2500, 4, 0, 0, 1) };
+            Assert.That(RagdollDirector.ClassifyHitNumber(curCatchup[0], curCatchup, prevCatchup, true, 0, 110, 110).Push, Is.False,
+                "older non-lethal hit must not steal catch-up push");
+            var lethalCatchup = RagdollDirector.ClassifyHitNumber(curCatchup[1], curCatchup, prevCatchup, true, 0, 110, 110);
+            Assert.That(lethalCatchup.Push, Is.True, "youngest lethal hit delivers catch-up push");
+            Assert.That(lethalCatchup.CatchupLethal, Is.True);
+
+            // Zero allocations per call
+            if (AllocCounter.Available)
+            {
+                var r = RagdollDirector.ClassifyHitNumber(curMulti[1], curMulti, prevMulti, true, 1, 105, 100);
+                long b0 = AllocCounter.TotalBytes();
+                for (int i = 0; i < 1000; i++)
+                    r = RagdollDirector.ClassifyHitNumber(curCatchup[i & 1], curCatchup, prevCatchup, true, 0, 110, 110);
+                long used = AllocCounter.Since(b0);
+                Assert.That(used, Is.EqualTo(0), $"ClassifyHitNumber must allocate 0 B (got {used} B, {r})");
+            }
         }
     }
 }
