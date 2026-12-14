@@ -690,6 +690,7 @@ namespace FFXU.Modding
 
         private int _ntChecks;
         private double _ntNextWait;
+        private uint _ntLastNumUpdate;
 
         private void TickNotTarget(GameHost host, Snapshot s, double now)
         {
@@ -698,6 +699,13 @@ namespace FFXU.Modding
             var m = s.Menus;
             var mr = ModRuntime.Instance;
             if (!EnterBattle(host, s, now)) return;
+            if (s.Update != _ntLastNumUpdate && s.Effects.Numbers.Count > 0)
+            {
+                _ntLastNumUpdate = s.Update;
+                foreach (var n in s.Effects.Numbers)
+                    if (n.Age <= 1 && n.Value > 0)
+                        Debug.Log($"ffx battle-info: hit upd={s.Update} battler={n.Battler} val={n.Value} col={n.Colour} magic={s.Effects.Magic} acting={v.ActingActor} cmd=0x{v.ActingCommand:x4}");
+            }
             if (now >= _ntNextWait)
             {
                 _ntNextWait = now + 5.0;
@@ -707,20 +715,23 @@ namespace FFXU.Modding
             }
             if (mr == null || !mr.On || !data.Available || !v.InBattle) return;
             if (m.BattleWindow == 0 || m.BattleDepth != 0 || v.ActingActor != BattleView.NoActor || now - _phaseAt < 1.5) return;
-            // every update: no actor the game won't aim at is listed, labelled or given a gauge; every real target is listed
-            int hidden = 0, kept = 0;
+            // every update: no actor the game won't aim at is listed, labelled, plated or given a gauge; every real target is listed
+            int hidden = 0, kept = 0, mined = 0;
             var line = new System.Text.StringBuilder();
             for (int i = 0; i < v.BattlerCount; i++)
             {
                 var b = v.Battlers[i];
                 if (!b.Monster) continue;
-                bool listed = false, labelled = mr.DrawnTitle("encounters", "hp" + b.Index) != null;
+                bool listed = false, labelled = mr.DrawnTitle("encounters", "hp" + b.Index) != null, plated = false;
                 foreach (var mb in mr.State.Battlers) if (mb.Index == b.Index) { listed = true; break; }
-                line.Append($" #{b.Index}:{(b.NotTarget ? "not-target" : "target")}{(listed ? ",listed" : "")}{(labelled ? ",label" : "")}");
+                string plateId = "fiend_p_" + b.Index;
+                foreach (var p in mr.Host.HudPlates) if (p.ModId == "boss-bars" && p.Visible && p.Id == plateId) { plated = true; break; }
+                if (b.NotTarget && b.InOrder) mined++;
+                line.Append($" #{b.Index}(m{b.Id & 0xfff:d3},f=0x{b.Flags:x2}):{(b.NotTarget ? "not-target" : "target")}{(listed ? ",listed" : "")}{(labelled ? ",label" : "")}{(plated ? ",plate" : "")}{(b.InOrder ? ",ctb" : "")}");
                 if (b.NotTarget)
                 {
                     hidden++;
-                    if (listed || labelled || EnemyLimitRules.ShouldShow(b, v.BattleActive, s.Effects.Magic))
+                    if (listed || labelled || plated || EnemyLimitRules.ShouldShow(b, v.BattleActive, s.Effects.Magic))
                     { Finish(false, $"not-target #{b.Index} shown:{line}"); return; }
                 }
                 else if (!b.Dead)
@@ -729,10 +740,11 @@ namespace FFXU.Modding
                     if (!listed) { Finish(false, $"target #{b.Index} missing from ffxu.state.battlers:{line}"); return; }
                 }
             }
+            bool bossBar = mr.HudView != null && mr.HudView.TryGetGroupShown("boss-bars", "boss", out _, out _);
             switch (_phase)
             {
                 case 0:
-                    Debug.Log($"ffx battle-info: not-target hidden={hidden} kept={kept} windows={mr.WindowsShown}:{line}");
+                    Debug.Log($"ffx battle-info: not-target hidden={hidden} kept={kept} windows={mr.WindowsShown} plates={mr.HudPlatesShown} bossBar={bossBar}:{line}");
                     if (hidden == 0 && GameSettings.Flag("not-target-expect")) { Finish(false, "no not-target slot in this battle:" + line); return; }
                     Shot("not-target-remastered", 6);
                     Go(1, now);
@@ -745,7 +757,36 @@ namespace FFXU.Modding
                 case 2:
                     LiveLook.Set(false, "selftest");
                     if (++_ntChecks < 3) { Go(2, now); _phaseAt = now - 1.0; return; }
-                    Finish(true, $"not-target PASS (hidden={hidden} kept={kept}{line})");
+                    if (GameSettings.Flag("not-target-mines"))
+                    {
+                        Go(3, now);
+                        break;
+                    }
+                    Finish(true, $"not-target PASS (hidden={hidden} kept={kept} plates={mr.HudPlatesShown} bossBar={bossBar}{line})");
+                    break;
+                case 3:
+                    // Wait for Spectral Keeper to lay Glyph Mines (mined circles enter CTB order with InOrder=true while staying NotTarget)
+                    if (mined > 0)
+                    {
+                        var eff = new System.Text.StringBuilder();
+                        foreach (var e in s.Effects.Running)
+                            eff.Append($" [{e.Slot}:id=0x{e.Id:x8},chr={e.Character},k={e.Kind},end={e.Ended}]");
+                        Debug.Log($"ffx battle-info: mines active mined={mined} running={s.Effects.Running.Count} magic={s.Effects.Magic} plates={mr.HudPlatesShown} bossBar={bossBar}:{eff} |{line}");
+                        Shot("mines-remastered", 6);
+                        Go(4, now);
+                        break;
+                    }
+                    // Pass party turn with Defend (0x2f) so Spectral Keeper gets its turn quickly
+                    Tap(host, s, Defend, now, 0.5);
+                    break;
+                case 4:
+                    LiveLook.Set(true, "selftest");
+                    Shot("mines-classic", 8);
+                    Go(5, now);
+                    break;
+                case 5:
+                    LiveLook.Set(false, "selftest");
+                    Finish(true, $"not-target+mines PASS (hidden={hidden} kept={kept} mined={mined} plates={mr.HudPlatesShown} bossBar={bossBar}{line})");
                     break;
             }
         }

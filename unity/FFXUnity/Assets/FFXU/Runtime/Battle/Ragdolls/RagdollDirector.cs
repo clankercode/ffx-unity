@@ -557,11 +557,11 @@ namespace FFXU.Runtime.Battle.Ragdolls
             var rig = new RagdollRig(plan, body.Bones, _world!.transform, false, BodyMass, _material);
             if (rig.Broken != null) { Refuse(a.Slot, a.Id, a.Model, rig.Broken); rig.Destroy(); return false; }
             body.Rig = rig;
-            // what the body was doing (the game's own motion of its root), and a stagger away from the fiends
+            // what the body was doing (the game's own motion of its root), and a stagger away from the attacker (or fiends)
             var velocity = Vector3.zero;
             if (view.Previous is { } prev && FindActor(prev, a.Slot, a.Id) is { } before && view.Interpolates(before, a))
                 velocity = (GameStateView.FieldPoint(a.Position) - GameStateView.FieldPoint(before.Position)) / UpdateSeconds(s, prev);
-            var away = AwayFromFiends(s, a);
+            var away = AwayFromAttackerOrFiends(s, a, battler);
             if (away.sqrMagnitude > 1e-6f) velocity += away * (.8f * rig.Size) + Vector3.up * (.35f * rig.Size);
             if (_before.Length < plan.Bodies.Length) { _before = new Vector3[plan.Bodies.Length]; _beforeTurn = new Quaternion[plan.Bodies.Length]; }
             rig.Sample(_before, _beforeTurn);
@@ -583,6 +583,18 @@ namespace FFXU.Runtime.Battle.Ragdolls
                 + $"floor {body.Floor:F2}, from {root.position:F1}{(body.WeaponCount > 0 ? $", holding {WeaponNames(body)}" : "")}"
                 + $"{((SimulatedKo & 1u << battler) != 0 ? " (a drawing-only KO of the self-check; the game's fighter is not KO'd)" : "")}");
             return true;
+        }
+
+        /// <summary>The horizontal way from the current attacker (when known and drawn) or the fiends' middle to the fighter.</summary>
+        private static Vector3 AwayFromAttackerOrFiends(Snapshot s, Actor victim, int victimBattler)
+        {
+            int acting = BattleData.Shared.View.ActingActor;
+            if (acting != BattleView.NoActor && acting != victimBattler && BattleHudView.ActorOf(s, acting) is { } attacker && GameStateView.Drawn(attacker))
+            {
+                var d = GameStateView.FieldPoint(victim.Position) - GameStateView.FieldPoint(attacker.Position); d.y = 0;
+                if (d.sqrMagnitude > 1e-6f) return d.normalized;
+            }
+            return AwayFromFiends(s, victim);
         }
 
         /// <summary>The horizontal way from the fiends' middle to the fighter (zero without fiends).</summary>
@@ -788,50 +800,117 @@ namespace FFXU.Runtime.Battle.Ragdolls
             _drop.Clear();
             foreach (var slot in _aeons.Keys) if (FindSlot(s, slot) is not { Kind: 3 }) _drop.Add(slot);
             foreach (var slot in _drop) _aeons.Remove(slot);
-            // new damage numbers: in the newest snapshot, not in the one before
+            // new damage numbers: in the newest snapshot, not in the one before; also catch a lethal hit whose number
+            // landed 1-3 updates before Dead flipped (when _bodies was empty so Forces did not run on that update)
             if (view.Previous is not { } prev || s.Update == _numbersUpdate) return;
             _numbersUpdate = s.Update;
             int acting = BattleData.Shared.View.ActingActor;
-            bool aeonActs = acting != BattleView.NoActor && BattleHudView.ActorOf(s, acting) is { Kind: 3 };
+            Actor? attackerActor = acting != BattleView.NoActor ? BattleHudView.ActorOf(s, acting) : null;
+            bool aeonActs = attackerActor is { Kind: 3 };
+            bool physical = s.Effects.Magic < 0;
+            Vector3? attackerPos = attackerActor != null && GameStateView.Drawn(attackerActor) ? GameStateView.FieldPoint(attackerActor.Position) : (Vector3?)null;
             foreach (var n in s.Effects.Numbers)
             {
-                if (n.Age > 3 || n.Colour == 1) continue;
+                if (n.Colour == 1 || n.Value <= 0) continue;
                 bool seen = false;
                 foreach (var o in prev.Effects.Numbers) if (o.Battler == n.Battler && o.Value == n.Value && o.Word == n.Word) { seen = true; break; }
-                if (seen || !aeonActs && n.Value < 1000) continue;
+                var directBody = Find(n.Battler);
+                bool catchupLethal = seen && directBody is { Limp: true, Pushes: 0 } && s.Update - directBody.KoUpdate <= 4 && n.Age <= 6;
+                if (!catchupLethal && (seen || n.Age > 3)) continue;
                 if (BattleHudView.ActorOf(s, n.Battler) is not { } target) continue;
-                float speed = Mathf.Clamp(Mathf.Log10(Mathf.Max(10, n.Value)) * .45f, .6f, 2.2f) * UnitsPerMetre;
-                Blast(GameStateView.FieldPoint(target.Position), 90f, speed, $"a hit of {n.Value} on battler {n.Battler}");
+                var targetPos = GameStateView.FieldPoint(target.Position);
+                int maxHp = MaxHpOf(s, n.Battler);
+                if (directBody is { Limp: true })
+                {
+                    float directSpeed = HitPushSpeed(n.Value, maxHp, physical, directHit: true);
+                    Vector3? from = acting != n.Battler ? attackerPos : null;
+                    if (!from.HasValue)
+                    {
+                        var away = AwayFromFiends(s, target);
+                        if (away.sqrMagnitude > 1e-6f) from = targetPos - away;
+                    }
+                    Blast(targetPos, 90f, directSpeed, $"a {(physical ? "physical" : "magic")} hit of {n.Value} on battler {n.Battler}",
+                        directBattler: n.Battler, attackerPos: from, splashSpeed: (aeonActs || n.Value >= 1000) && !catchupLethal ? HitPushSpeed(n.Value, maxHp, physical, directHit: false) : 0f);
+                }
+                else if (!catchupLethal && (aeonActs || n.Value >= 1000))
+                {
+                    float splashSpeed = HitPushSpeed(n.Value, maxHp, physical, directHit: false);
+                    Blast(targetPos, 90f, splashSpeed, $"a {(physical ? "physical" : "magic")} hit of {n.Value} on battler {n.Battler}");
+                }
             }
         }
 
+        private static int MaxHpOf(Snapshot s, int battler)
+        {
+            foreach (var b in s.Battlers) if (b.Index == battler) return b.MaxHp;
+            return 0;
+        }
+
+        /// <summary>
+        /// Lane B334: push speed (game units/s) for a battle hit. Nearby splash keeps the original log10 shockwave
+        /// (6..22 u/s). A direct hit on the struck KO'd fighter scales with both damage magnitude and share of MaxHP,
+        /// with a kinetic boost for physical blows (no magic effect active) so heavy physical KOs don't feel limp.
+        /// </summary>
+        internal static float HitPushSpeed(int damage, int maxHp, bool physical, bool directHit)
+        {
+            if (damage <= 0) return 0f;
+            if (!directHit)
+                return Mathf.Clamp(Mathf.Log10(Mathf.Max(10, damage)) * .45f, .6f, 2.2f) * UnitsPerMetre;
+            float baseSpeed = Mathf.Clamp(Mathf.Log10(Mathf.Max(10, damage)) * .55f, .8f, 2.8f) * UnitsPerMetre;
+            float share = maxHp > 0 ? Mathf.Clamp01((float)damage / maxHp) : 0.5f;
+            float weight = 1f + .35f * share;
+            float kind = physical ? 1.45f : 1.0f;
+            return Mathf.Clamp(baseSpeed * weight * kind, 8f, 44f);
+        }
+
+        /// <summary>
+        /// Lane B334: horizontal push direction. A direct hit pushes the struck body away from the attacker (instead
+        /// of from its own feet, which is near-zero/arbitrary); splash pushes nearby bodies radially outward from the hit.
+        /// </summary>
+        internal static Vector3 HitPushDirection(Vector3 bodyPos, Vector3 targetPos, Vector3? attackerPos, bool directHit)
+        {
+            if (directHit && attackerPos.HasValue)
+            {
+                var fromAttacker = bodyPos - attackerPos.Value; fromAttacker.y = 0;
+                if (fromAttacker.sqrMagnitude > 1e-6f) return fromAttacker.normalized;
+            }
+            var d = bodyPos - targetPos; d.y = 0;
+            return d.sqrMagnitude > 1e-6f ? d.normalized : Vector3.forward;
+        }
+
         /// <summary>Pushes the bodies within <paramref name="reach"/> of <paramref name="at"/> outward and a little up.</summary>
-        internal void Blast(Vector3 at, float reach, float speed, string why)
+        internal void Blast(Vector3 at, float reach, float speed, string why, int directBattler = -1, Vector3? attackerPos = null, float splashSpeed = -1f)
         {
             // lane B278: a push from a place, reach or speed PhysX can't take is not given (a NaN kick crashes the step)
             if (RagdollGuard.On && (!RagdollGuard.Place(at) || !RagdollGuard.Finite(reach) || !RagdollGuard.Finite(speed) || reach <= 0)) return;
             bool any = false;
+            float loggedSpeed = speed;
             foreach (var body in _bodies)
             {
                 if (body.Rig is not { } rig || body.Returning || rig.Broken != null) continue;
-                var d = rig.Parts[0].Body.position - at; d.y = 0;
+                bool isDirect = directBattler >= 0 && body.Battler == directBattler;
+                float bodySpeed = isDirect ? speed : (splashSpeed >= 0f ? splashSpeed : speed);
+                if (bodySpeed <= 0f) continue;
+                var hipsPos = rig.Parts[0].Body.position;
+                var d = hipsPos - at; d.y = 0;
                 float distance = d.magnitude;
-                if (distance > reach) continue;
-                var dir = distance > 1e-3f ? d / distance : Vector3.forward;
-                float falloff = 1 - .6f * distance / reach;
-                var kick = (dir + Vector3.up * .55f).normalized * (speed * falloff);
+                if (!isDirect && distance > reach) continue;
+                var dir = HitPushDirection(hipsPos, at, attackerPos, isDirect);
+                float falloff = isDirect ? 1f : 1 - .6f * distance / reach;
+                var kick = (dir + Vector3.up * .55f).normalized * (bodySpeed * falloff);
                 if (RagdollGuard.On && !RagdollGuard.Speed(kick, RagdollGuard.MostSpeed)) continue;
                 foreach (var part in rig.Parts) part.Body.AddForce(kick, ForceMode.VelocityChange);
                 // a tumble: the trunk spins about the axis across the push, and the joints carry the rest along
                 rig.Parts[0].Body.AddTorque(Vector3.Cross(Vector3.up, dir) * (5f * falloff), ForceMode.VelocityChange);
                 body.Pushes++;
                 body.PushedSpeed = Mathf.Max(body.PushedSpeed, kick.magnitude);
+                if (isDirect) loggedSpeed = bodySpeed;
                 any = true;
             }
             if (!any) return;
             Impulses++;
             LastImpulse = why;
-            Debug.Log($"ffx ragdolls: push from {at:F1} ({why}), reach {reach:F0}, speed {speed:F0}");
+            Debug.Log($"ffx ragdolls: push from {at:F1} ({why}), reach {reach:F0}, speed {loggedSpeed:F0}");
         }
 
         /// <summary>
