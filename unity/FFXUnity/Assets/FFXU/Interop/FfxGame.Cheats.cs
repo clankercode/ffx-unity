@@ -20,11 +20,22 @@ namespace FFXU.Interop
         [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         private static extern int ffxu_grant_items_result(IntPtr g, long ticket, [Out] byte[] buf, uint cap);
 
+        [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        private static extern int ffxu_airship_destinations(IntPtr g);
+
+        [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        private static extern long ffxu_unlock_airship_destinations(IntPtr g, uint mask);
+
+        [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        private static extern int ffxu_unlock_airship_destinations_result(IntPtr g, long ticket, [Out] byte[] buf, uint cap);
+
         /// <summary>The most one grant may give a member.</summary>
         public const uint GrantApMax = 99_999_999;
         /// <summary>Valid standard inventory item IDs and per-slot cap.</summary>
         public const uint GrantItemMin = 0x2000, GrantItemMax = 0x206f, GrantItemMaxAmount = 99;
         public const int GrantItemsMaxCount = 16;
+        /// <summary>The 9 discoverable airship destination bits in SaveData + 0xc81 (Search + Password).</summary>
+        public const uint AirshipDiscoverableMask = 0x07f5;
 
         /// <summary>The answer to a <see cref="GrantAp"/> or <see cref="GrantItems"/> ticket.</summary>
         public enum GrantState { Pending, Done, Unknown }
@@ -59,6 +70,33 @@ namespace FFXU.Interop
 
         /// <summary>The ticket's JSON once the game thread ran it (see the header for its fields).</summary>
         public GrantState GrantItemsResult(long ticket, out string json) => ReadCheatResult(ticket, ffxu_grant_items_result, out json);
+
+        /// <summary>
+        /// Read-only query of the save's discoverable airship destination bits (<c>SaveData + 0xc81 &amp; 0x07f5</c>).
+        /// Returns <c>0..0x07f5</c>, or <c>-1</c> when no game is loaded.
+        /// </summary>
+        public int AirshipDestinations()
+        {
+            if (_game == IntPtr.Zero) return -1;
+            try { return ffxu_airship_destinations(_game); }
+            catch (EntryPointNotFoundException) { return -1; }
+        }
+
+        /// <summary>
+        /// Queues unlocking the discoverable airship destinations in <paramref name="mask"/> (subset of
+        /// <see cref="AirshipDiscoverableMask"/>) on the game thread at the next frame boundary.
+        /// Returns a ticket, or 0 with <see cref="LastError"/> set when refused at once.
+        /// </summary>
+        public long UnlockAirshipDestinations(uint mask)
+        {
+            if (_game == IntPtr.Zero) return 0;
+            try { return ffxu_unlock_airship_destinations(_game, mask); }
+            catch (EntryPointNotFoundException) { return 0; }
+        }
+
+        /// <summary>The ticket's JSON once the game thread ran it (see the header for its fields).</summary>
+        public GrantState UnlockAirshipDestinationsResult(long ticket, out string json) =>
+            ReadCheatResult(ticket, ffxu_unlock_airship_destinations_result, out json);
 
         private delegate int CheatResultFn(IntPtr g, long ticket, byte[] buf, uint cap);
 
