@@ -563,6 +563,60 @@ namespace FFXU.Tests
             rig.Destroy();
         }
 
+        [Test]
+        public void RestPoseAppliesAndRestoresBoneScaleForScaledAndMirroredBones()
+        {
+            // B345 review: RestPlaces must apply each bone's rest localScale and restore the fall pose's localScale.
+            // A non-unit localScale in the fall pose (e.g. a squashed/scaled bone) must not corrupt RestSpread,
+            // and a negative-determinant rest matrix (decomposed by StateView3D.Pose into Rotation * (-|S|)) must
+            // apply its negative Scale too so child positions are not flipped upside down.
+            using var scene = new Scene();
+            var k = Humanoid();
+            var plan = RagdollPlan.Build(k.Parents.ToArray(), k.Bind, k.Skin, 18f);
+
+            var baseHolder = new GameObject("base"); scene.Owned.Add(baseHolder);
+            var baseBones = Bones(k, baseHolder.transform, scene);
+            var rest = new List<Matrix4x4>(baseBones.Count);
+            foreach (var t in baseBones) rest.Add(Matrix4x4.TRS(t.localPosition, t.localRotation, t.localScale));
+            var baseRig = new RagdollRig(plan, baseBones, baseHolder.transform, false, 70, null, rest);
+            float expectedSpread = baseRig.RestSpread;
+            baseRig.Destroy();
+
+            // 1. Fall pose has scaled thighs and spine (while rest is unit scale): RestSpread must match the true rest
+            // pose and the fall pose's localScale must be restored afterwards.
+            var holder = new GameObject("scaled-fall"); scene.Owned.Add(holder);
+            var bones = Bones(k, holder.transform, scene);
+            var fallThighScale = new Vector3(1f, 0.25f, 1f);
+            var fallSpineScale = new Vector3(1f, 0.25f, 1f);
+            foreach (var t in bones.Where(t => t.name == "thigh")) t.localScale = fallThighScale;
+            var spine = bones.First(t => t.name == "spine");
+            spine.localScale = fallSpineScale;
+
+            var rig = new RagdollRig(plan, bones, holder.transform, false, 70, null, rest);
+            Assert.That(rig.FromRest, Is.True);
+            Assert.That(rig.RestSpread, Is.EqualTo(expectedSpread).Within(1e-3f),
+                "fall-pose localScale must not distort the rest pose's RestSpread");
+            foreach (var t in bones.Where(t => t.name == "thigh"))
+                Assert.That(t.localScale, Is.EqualTo(fallThighScale), "fall-pose thigh localScale restored");
+            Assert.That(spine.localScale, Is.EqualTo(fallSpineScale), "fall-pose spine localScale restored");
+            rig.Destroy();
+
+            // 2. A single-axis mirrored rest matrix (-1, 1, 1) on spine: StateView3D.Pose decomposes it into a 180° X
+            // rotation paired with scale (-1, -1, -1). Applying Rotation without Scale flips the upper body upside down
+            // onto the hips and shrinks RestSpread; applying Scale keeps the upper body upright.
+            var mirrorHolder = new GameObject("mirrored-rest"); scene.Owned.Add(mirrorHolder);
+            var mirrorBones = Bones(k, mirrorHolder.transform, scene);
+            int spineIdx = mirrorBones.FindIndex(t => t.name == "spine");
+            var mirroredRest = new List<Matrix4x4>(rest);
+            mirroredRest[spineIdx] = Matrix4x4.TRS(mirrorBones[spineIdx].localPosition, Quaternion.identity, new Vector3(-1f, 1f, 1f));
+            var mirrorRig = new RagdollRig(plan, mirrorBones, mirrorHolder.transform, false, 70, null, mirroredRest);
+            Assert.That(mirrorRig.FromRest, Is.True);
+            Assert.That(mirrorRig.RestSpread, Is.EqualTo(expectedSpread).Within(0.1f),
+                "mirrored rest matrix must keep its paired negative Scale during RestPlaces");
+            Assert.That(mirrorBones[spineIdx].localScale, Is.EqualTo(Vector3.one), "original fall localScale restored");
+            mirrorRig.Destroy();
+        }
+
         // ---- time: physics on the game's clock ----------------------------------------------------------------------
 
         /// <summary>
