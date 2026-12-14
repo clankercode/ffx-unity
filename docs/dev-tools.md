@@ -408,6 +408,8 @@ render thread and the GPU (mean/p95/p99), as `ffxu intro-fire bench` log lines a
 measures the fire on once per firelight reach (lane B65; 56 is the old pass, 30 the default). `--fire-light-reach=N`
 sets the campfire's reach for a whole run.
 
+`--selftest-intro-skip-hint` (lane B323, `Runtime/SelfTests/IntroSkipHintSelfTest.cs`): with `--skip-intro=off --language=en --assume-focus [--intro-hint-wait-campfire] [--intro-hint-ui-scale=PCT] [--intro-hint-shot-dir=DIR]` tests the cold-start intro (`0x15c`/`0x15d`), verifies the bottom-right hint is hidden until a non-skip press, shows the live keyboard (`B`) and pad (`Menu`) badges, refreshes without stacking, and skips cleanly to the idle Title menu with zero leaked input; with `--devsave=7 --language=en --assume-focus` triggers Game Over (`SavesTestHook(1)` / `AtelJumpGameOver`) and verifies the same flow on the re-entered intro; with `--intro-hint-fmv --devsave=22 --language=en --assume-focus [--intro-hint-ui-scale=PCT] [--intro-hint-shot-dir=DIR]` tests the FMV phase (keyboard badge `End`, mouse-click suffix with `Skip FMV` visible bottom-left, and pad Start skip).
+
 `--selftest-torch-bob=DIR` (dev builds, lane B97) logs per-frame Remastered fire bases and raw capture bounds across
 game speeds (`--torch-bob-speeds=1,2,4`, `--torch-bob-always1x=both|on|off`, `--torch-bob-frames=N`,
 `--torch-bob-map=M,E`, `--torch-bob-campfire`) to `DIR/frames.jsonl` and `DIR/summary.txt`. Add `--torch-bob-clip` to
@@ -1024,6 +1026,7 @@ Run two player processes sequentially under `timeout` in private GUI isolation. 
 - `--selftest-sensor=always-toggle --devsave=7 --battle=6,0,0`: aims without Sensor (asserts hidden), cancels aim, opens Settings › Game, toggles the Sensor row from Off to Always on, resumes, and aims again (asserts HP and Sensor help show live without a restart).
 - `--selftest-sensor=on`: verifies Sensor on a battle that already has a Sensor weapon (e.g. `--devsave=12 --battle=34,0,0`) or a `--loadpack` save (e.g. save 51 `bsil05_50` Valefor vs Garuda, with `--sensor-walk`).
 - `--selftest-sensor=scan --devsave=52 --battle=34,0,0 --party=03010504ff000206`: casts Kimahri's Scan, checks the Scan popup window, closes it, and checks that aiming at the scanned fiend afterwards shows HP, affinities, active status and help.
+- Overkill line (lane B319): wherever the checks read the HP they also read the overkill line. Each aim's `ffx sensor:` log line carries `overkill=<threshold> line='Overkill <n>' noOverkill=<bool> monster=<id> kernel=<n> box=<w>x<h>`, and the Scan popup's carries `overkill=<n> line='Overkill <n>'`. The check fails when the line is not what the state formats, when the overkill row's visibility disagrees with whether a line is shown, and, unless the battle has `NO_OVERKILL`, when the threshold differs from the aimed fiend's monster record: its `overkill` value is read from the game's files by the enemy editor's reader (`FfxGame.EditorMonsterGet`, on a worker, at most 15 s). Pass `--sensor-cycle` to step the aim to a second fiend, verify its overkill and assert the box width stays unchanged (`sensor-on-2-<look>.png`). A `--loadpack` that edits that record therefore fails the check.
 
 Pictures go to `--sensor-shots=DIR` (under the data folder). Fails in about 5 s if updates freeze or an open menu stalls.
 
