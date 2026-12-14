@@ -50,13 +50,13 @@ unsafe extern "C" {
     fn ffxu_scan_input(g: *mut Game, scan: i64, down: i32);
     fn ffxu_set_speed(g: *mut Game, speed: f32) -> i32;
     fn ffxu_battle_view(g: *mut Game, out: *mut Buf) -> i32;
-    fn ffxu_actor_hsv(g: *mut Game, update: u32, out: *mut Buf) -> i32;
+    fn ffxu_actor_hsv(g: *mut Game, update: i64, out: *mut Buf) -> i32;
     fn ffxu_dev_set_battle_status(
         g: *mut Game,
         actor: u32,
-        status1: u16,
-        stone: u8,
-        status2: u16,
+        status1: u32,
+        stone: u32,
+        status2: u32,
     ) -> i32;
 }
 
@@ -100,7 +100,7 @@ fn in_battle(g: *mut Game) -> bool {
     &bytes[..4] == b"FXBV" && bytes[12] != 0
 }
 
-fn read_ahs2(g: *mut Game, update: u32) -> Vec<DecodedEntry> {
+fn read_ahs2(g: *mut Game, update: i64) -> Vec<DecodedEntry> {
     let mut buf = Buf {
         ptr: std::ptr::null(),
         len: 0,
@@ -200,7 +200,7 @@ fn actor_status_tint_field_neutral_and_natural_zombie_pulse() {
             (unsafe { ffxu_snapshot_update(g) }) >= settled
                 && state()["event_frame"].as_u64().is_some_and(|n| n > 20)
         });
-        let upd = unsafe { ffxu_snapshot_update(g) } as u32;
+        let upd = unsafe { ffxu_snapshot_update(g) };
         let entries = read_ahs2(g, upd);
         let tinted: Vec<_> = entries
             .iter()
@@ -230,7 +230,7 @@ fn actor_status_tint_field_neutral_and_natural_zombie_pulse() {
     assert_eq!(unsafe { ffxu_request_battle(g, 70, 0, 1) }, 1);
     wait_for(g, 60, "Zanarkand Dome battle", || in_battle(g));
     sleep(Duration::from_millis(250));
-    let upd = unsafe { ffxu_snapshot_update(g) } as u32;
+    let upd = unsafe { ffxu_snapshot_update(g) };
     let battle_neutral = read_ahs2(g, upd);
     assert!(
         battle_neutral.iter().all(|e| (e.flags & FLAG_TINT_ACTIVE) == 0),
@@ -253,7 +253,7 @@ fn actor_status_tint_field_neutral_and_natural_zombie_pulse() {
             unsafe { ffxu_scan_input(g, TRIANGLE_SCAN, 0) };
             last_tap = Instant::now();
         }
-        let u = unsafe { ffxu_snapshot_update(g) } as u32;
+        let u = unsafe { ffxu_snapshot_update(g) };
         let entries = read_ahs2(g, u);
         if let Some(slot) = zombie_slot {
             if let Some(e) = entries.iter().find(|e| e.slot == slot && (e.flags & FLAG_TINT_ACTIVE) != 0) {

@@ -20,7 +20,7 @@
 //! `next.call`. At each update boundary we combine the observed HSV state,
 //! live read-only `Ch` shade colour fades, live battle stone flags
 //! (`BtlChr +0xdce` / `+0x606` bit 2), and VFX stone lock (`g_EtChr +0x17` bit 0)
-//! into an 8-update ring buffer keyed by `g_ChrArray` slot.
+//! into a 32-update ring buffer keyed by `g_ChrArray` slot.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
@@ -398,9 +398,9 @@ pub fn encode_into(
     true
 }
 
-/// How many updates' records are kept (8 so ×4 speed interpolation always finds
+/// How many updates' records are kept (32 so ×8/×16 speed interpolation always finds
 /// `view.Previous.Update` even if a render frame skips multiple game updates).
-const KEPT: usize = 8;
+const KEPT: usize = 32;
 
 #[derive(Default)]
 struct Slot {
@@ -517,7 +517,8 @@ pub fn set_battle_status_for_self_check(
         return Err(format!("status set: actor {actor_index} out of range"));
     }
     let (actor, chr) = {
-        let read = reader(exec.arena());
+        let arena = exec.arena();
+        let read = reader(arena);
         if u8_at(&read, BTL_STATUS).unwrap_or(0) == 0 {
             return Err("status set: not in battle".into());
         }
@@ -525,6 +526,12 @@ pub fn set_battle_status_for_self_check(
             return Err("status set: no battle actors".into());
         };
         let actor = top.wrapping_add(actor_index * BTL_ACTOR_SIZE);
+        if !arena.is_mapped(actor, BTL_ACTOR_SIZE as usize) {
+            return Err(format!("status set: actor {actor_index} record not mapped"));
+        }
+        if u8_at(&read, actor.wrapping_add(BTL_IN_BATTLE)).unwrap_or(0) == 0 {
+            return Err(format!("status set: actor {actor_index} not in battle"));
+        }
         let Some(chr) = u32_at(&read, actor).filter(|&p| p != 0) else {
             return Err(format!("status set: actor {actor_index} has no character handle"));
         };
@@ -791,13 +798,13 @@ mod tests {
     }
 
     #[test]
-    fn ring_buffer_keeps_eight_updates_for_fast_speed_interpolation() {
+    fn ring_buffer_keeps_thirty_two_updates_for_fast_speed_interpolation() {
         let mut m = game(2, true);
         let chr0 = character(&mut m, 0, 0x2000);
         let mut hsv = HashMap::new();
         let mut ring = Kept::default();
-        for u in 10u32..18u32 {
-            let v = 1.0 - (u - 10) as f32 * 0.05;
+        for u in 10u32..42u32 {
+            let v = 1.0 - (u - 10) as f32 * 0.01;
             m.f32(chr0 + FADE_SHADE_COL_R, v);
             ring.record(&|a, b| m.read(a, b), u, &mut hsv);
         }
@@ -805,7 +812,28 @@ mod tests {
         assert!(ring.copy_into(Some(11), &mut buf));
         assert_eq!(u32::from_le_bytes(buf[4..8].try_into().unwrap()), 11);
         let r11 = f32::from_le_bytes(buf[32..36].try_into().unwrap());
-        assert!((r11 - 0.95).abs() < 1e-5, "got {r11}");
+        assert!((r11 - 0.99).abs() < 1e-5, "got {r11}");
+    }
+
+    #[test]
+    fn non_finite_and_out_of_range_shade_tints_are_clamped_safely() {
+        let mut m = game(3, true);
+        let nan_chr = character(&mut m, 0, 0x3000);
+        m.f32(nan_chr + FADE_SHADE_COL_R, f32::NAN);
+
+        let hi_chr = character(&mut m, 1, 0x3001);
+        m.f32(hi_chr + FADE_SHADE_COL_R, 5.0);
+        m.f32(hi_chr + FADE_SHADE_COL_G, -2.0);
+        m.f32(hi_chr + FADE_SHADE_COL_B, 1.0);
+
+        let mut hsv = HashMap::new();
+        let mut out = Vec::new();
+        assert!(encode_into(&|a, b| m.read(a, b), 99, &mut hsv, &mut out));
+        assert_eq!(u32::from_le_bytes(out[8..12].try_into().unwrap()), 1);
+        assert_eq!(u16::from_le_bytes(out[12..14].try_into().unwrap()), 1);
+        assert_eq!(f32::from_le_bytes(out[32..36].try_into().unwrap()), 2.0);
+        assert_eq!(f32::from_le_bytes(out[36..40].try_into().unwrap()), 0.0);
+        assert_eq!(f32::from_le_bytes(out[40..44].try_into().unwrap()), 1.0);
     }
 
     #[test]

@@ -41,13 +41,14 @@ pub unsafe extern "C" fn ffxu_dev_set_battle_status(
 ) -> i32 {
     unsafe {
         with_game(g, |g| {
-            #[allow(clippy::cast_possible_truncation)]
-            i32::from(g.dev_set_battle_status(
-                actor,
-                status1 as u16,
-                stone as u8,
-                status2 as u16,
-            ))
+            let (Ok(s1), Ok(st), Ok(s2)) = (
+                u16::try_from(status1),
+                u8::try_from(stone),
+                u16::try_from(status2),
+            ) else {
+                return 0;
+            };
+            i32::from(g.dev_set_battle_status(actor, s1, st, s2))
         })
     }
 }
