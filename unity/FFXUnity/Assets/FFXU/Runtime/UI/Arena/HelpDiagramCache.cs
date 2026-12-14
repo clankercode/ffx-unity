@@ -28,18 +28,7 @@ namespace FFXU.Runtime.UI.Arena
         /// Maps FFX's <c>World.Language</c> byte to the <c>ps3data</c> help folder name used by
         /// <c>getSa_MenuTextureName</c> (<c>ffx-system/src/files.rs</c>).
         /// </summary>
-        internal static string FolderForLanguage(int language) => language switch
-        {
-            0 => "help",
-            1 => "help_us",
-            2 => "help_fr",
-            3 => "help_es",
-            4 => "help_de",
-            5 => "help_it",
-            9 => "help_kr",
-            10 => "help_ch",
-            _ => "help_us",
-        };
+        internal static string FolderForLanguage(int language) => LocalizedAssets.HelpFolderForLanguage(language);
 
         /// <summary>VBF archive path for localized help illustration <paramref name="picId"/> (<c>5..16</c>).</summary>
         internal static string ArchivePath(int language, int picId) =>
