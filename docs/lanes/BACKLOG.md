@@ -3388,3 +3388,10 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   caught, sweep 3/3, cost flat. Owner checks 213 and 259 updated. Follow-ups: devsave 7 `=choice` ends at Control
   not Choice (self-test exits 1); `CloisterView` and Blitz Tech Copy's held key still wait for focus (same class as
   bug 1321, the Sphere Grid sweep: use the hold); a failed host leaves the skip's speed raised (older).
+- **B326 zombie-pulse landed e9e5d87e2** (owner bug; agy Neon lane, agy Neon review: land, 4 fix commits: AHS2 ring 8 →
+  32 updates for ×8/×16 + guarded dev writes and exact FFI types 898df0c27, `ActorStoneLook` no-previous-update
+  blend, room change, F7 mesh swaps and reserve portraits 9661895d1, self-test ×8 and spells e5a3475d8, Berserk +
+  Zombie alternate as the game does d938ba6e4). The game's `Ch_DrawMain` shade colour (`Ch +0x330..+0x348` × `+0x360`)
+  now tints `ClassicSurface` characters in both looks: Zombie, Berserk, Curse and script/spell shades. Native ring
+  `actor_hsv.rs` (ABI `AHS2`). Cost flat (main −0.02 ms, GPU 0, 0 B/frame). Native 638, sweep 3/3. Owner check 295.
+  Follow-up: `ColorMask RGB` on subtractive `ClassicEffect.shader` passes (dark-smoke readback alpha).

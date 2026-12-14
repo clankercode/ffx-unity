@@ -2165,6 +2165,13 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      (left edge, ~70% wide) instead of ours (centred, ~50%)?
      Result:
 
+295. **Zombie, Berserk and Curse pulse on the character** (B326 zombie-pulse, e9e5d87e2). In a battle in both looks, at
+     ×1 and ×2/×4: Zombie (Yunalesca's Hellbiter or the Zanarkand Dome Fallen Monks) pulses the whole character
+     green (body, face, hair, cloth, weapon, and the turn-order portrait); Berserk (Spectral Keeper) red; Curse dark.
+     With Zombie and Berserk at once it alternates red and green, as the game does. Cured or after the battle, the
+     colour goes back to normal. Spells that shade an enemy (e.g. a Flan casting Water) brighten it, then return.
+     Result:
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a
