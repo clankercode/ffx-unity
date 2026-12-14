@@ -1138,6 +1138,7 @@ fn run_game(
     census.track("input_trace", &mut table, crate::input_trace::register); // lane B333: opt-in per-pad-tick trace (FFXU_INPUT_TRACE=1 only)
     census.track("msg_skip", &mut table, crate::msg_skip::register); // lane B98: message lock diagnostics and fast dismiss
     census.track("ap_share", &mut table, crate::ap_share::register); // optional full-party AP share at battle end
+    census.track("speed_up", &mut table, crate::speed_up::register); // lane B351: speed above x1 folds ticks in every room (before host_cost, which counts its answer)
     census.track("host_cost", &mut table, crate::host_cost::register); // lane N3: only with FFXU_HOST_COST=1
     census.track("load_stalls", &mut table, crate::load_stalls::register); // lane B206: load-stall diagnostics & fixes
     census.track("world_skip", &mut table, crate::world_skip::register); // lane N3: the game's world draw, which FFXU never shows
