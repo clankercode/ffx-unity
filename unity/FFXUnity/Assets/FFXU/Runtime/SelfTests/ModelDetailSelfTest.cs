@@ -76,6 +76,7 @@ namespace FFXU.Runtime
         private bool _leakSwapX2;
         private bool _lowHpBattle;
         private bool _extraPoses;
+        private bool _victoryBattle;
         private float _costSeconds;
         private int _roomLeakCount;
         private int _jumpMap = -1, _jumpEnt, _jumpTargetMap = -1;
@@ -115,6 +116,7 @@ namespace FFXU.Runtime
             _leakSwapX2 = GameSettings.Flag("md-leak-swap-x2");
             _lowHpBattle = GameSettings.Flag("md-low-hp");
             _extraPoses = GameSettings.Flag("md-extra-poses");
+            _victoryBattle = GameSettings.Flag("md-victory");
             if (float.TryParse(GameSettings.Arg("md-cost"), NumberStyles.Float, CultureInfo.InvariantCulture, out float cs) && cs > 0f)
                 _costSeconds = cs;
             _roomLeakCount = Math.Max(0, GameSettings.Int("md-room-leak", 0));
@@ -235,7 +237,9 @@ namespace FFXU.Runtime
                 if (_readySince < 0) _readySince = now;
                 if (now - _readySince < 2.0) return;
                 _running = true;
-                StartCoroutine(_lowHpBattle ? LowHpBattleSequence(host, world) : CaptureSequence(host, world, true));
+                StartCoroutine(_lowHpBattle ? LowHpBattleSequence(host, world)
+                    : _victoryBattle ? VictoryBattleSequence(host, world)
+                    : CaptureSequence(host, world, true));
             }
             else if (_phase == 2)
             {
@@ -927,6 +931,82 @@ namespace FFXU.Runtime
             }
 
             Finish(true, $"low-HP battle verification complete (prefix {_prefix}, hits={hits})");
+        }
+
+        private IEnumerator VictoryBattleSequence(GameHost host, StateView3D world)
+        {
+            if (_shotDir.Length > 0) Directory.CreateDirectory(_shotDir);
+            var ui = UI.Ui.Instance;
+            var data = BattleData.Shared;
+            if (ui?.Battle == null || data == null)
+            {
+                Finish(false, "battle UI or BattleData unavailable for --md-victory");
+                yield break;
+            }
+            const int ConfirmKey = 0x1c;
+            double deadline = Time.realtimeSinceStartupAsDouble + 60.0;
+            double nextTap = 0, targetOpenAt = -1, aimedAt = -10;
+            bool sawLivingEnemy = false;
+            bool captured = false;
+            while (Time.realtimeSinceStartupAsDouble < deadline)
+            {
+                yield return null;
+                double now = Time.realtimeSinceStartupAsDouble;
+                if (host.View.Current is not { } es) continue;
+                if (!es.World.Battle && !es.Menus.BattleEnd.Open) break;
+                int enemyTarget = -1;
+                foreach (var b in es.Battlers)
+                    if (b.Exists && !b.Dead && b.Index >= 20) { enemyTarget = b.Index; sawLivingEnemy = true; break; }
+                if (sawLivingEnemy && enemyTarget < 0 && !captured)
+                {
+                    captured = true;
+                    // Wait for the 3D victory pose to begin before BattleEnd fades in.
+                    double settle = now + 2.2;
+                    while (Time.realtimeSinceStartupAsDouble < settle)
+                    {
+                        yield return null;
+                        if (host.View.Current is { } cs && cs.Menus.BattleEnd.Open) break;
+                    }
+                    LogHipLegGaps(world, host.View.Current, "victory-x2");
+                    if (_shotDir.Length > 0 && host.View.Current is { } vs)
+                    {
+                        world.CloseUp = null;
+                        yield return new WaitForEndOfFrame();
+                        yield return SavePng(Path.Combine(Path.GetFullPath(_shotDir), $"{_prefix}-victory-x2-full.png"));
+                        if (FindActor(vs, "c002") is { } vy)
+                            yield return CaptureSingleActor(host, world, vs, vy, $"{_prefix}-victory-x2-c002-body.png", "victory");
+                        if (FindActor(vs, "c007") is { } vr)
+                            yield return CaptureSingleActor(host, world, vs, vr, $"{_prefix}-victory-x2-c007-body.png", "victory");
+                    }
+                    break;
+                }
+                if (es.Messages.Count > 0)
+                {
+                    if (now >= nextTap) { host.Tap(ConfirmKey); nextTap = now + 0.25; }
+                    continue;
+                }
+                if (es.Menus.BattleTarget.Open && ui.Battle.TargetOpen)
+                {
+                    if (targetOpenAt < 0) { targetOpenAt = now; continue; }
+                    if (enemyTarget >= 0 && now - targetOpenAt > 0.2 && now - aimedAt > 1.2)
+                    {
+                        aimedAt = now;
+                        data.PickTarget?.Invoke(enemyTarget, true);
+                    }
+                    continue;
+                }
+                targetOpenAt = -1;
+                aimedAt = -10;
+                if (es.Menus.BattleWindow == 0 || es.Menus.BattleDepth != 0 || data.View.ActingActor != BattleView.NoActor || !ui.Battle.PanelOpen)
+                    continue;
+                if (now >= nextTap)
+                {
+                    if (ui.Battle.Commands.Cursor > 0) host.Tap(CommandList.Up);
+                    else host.Tap(ConfirmKey);
+                    nextTap = now + 0.25;
+                }
+            }
+            Finish(captured, captured ? $"victory pose captured (prefix {_prefix})" : "did not reach victory pose");
         }
 
         private IEnumerator CaptureSingleActor(GameHost host, StateView3D world, Snapshot snap, Actor actor, string fileName, string label)
