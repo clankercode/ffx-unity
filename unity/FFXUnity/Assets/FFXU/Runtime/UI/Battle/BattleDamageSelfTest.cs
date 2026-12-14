@@ -21,6 +21,10 @@ namespace FFXU.Runtime.UI.Battle
     /// <item><c>--selftest-damage-numbers --devsave=7 --battle=F,G,N [--damage-shots=DIR]</c>: requests a normal
     /// battle, confirms Attack on the first foe, logs the damage number placement, and captures a picture.</item>
     /// </list>
+    /// Lane B330: at every speed it also times each number's real on-screen life (the frames it is drawn, first to
+    /// last): one <c>ffx dmg: LIFE</c> line a number and one <c>ffx dmg: LIVES</c> summary. The first number must stay
+    /// <c>--damage-linger-min-ms</c> (850) on screen, so a run above ×1 fails where numbers fade at the game's pace;
+    /// the check waits for the first number to leave the screen before it ends (not with <c>--damage-probe-only</c>).
     /// </summary>
     [DefaultExecutionOrder(200)]
     internal sealed class BattleDamageSelfTest : MonoBehaviour
@@ -41,6 +45,20 @@ namespace FFXU.Runtime.UI.Battle
         private readonly List<Renderer> _renderers = new List<Renderer>();
         private bool _capturing;
 
+        /// <summary>Lane B330: one number as it stayed on screen: from its first drawn frame to its last.</summary>
+        private sealed class Life
+        {
+            internal int Battler, Number, Frames, Misses, GameAgeFirst = -1, GameAgeLast = -1;
+            internal uint UpdateFirst, UpdateLast;
+            internal string Text = "";
+            internal double First, Last;
+            internal bool Closed;
+        }
+        private readonly List<Life> _lives = new List<Life>();
+        private Life? _firstLife;
+        private int _lingerMinMs, _lifeCount, _shortLives;
+        private double _shotDoneAt = -1;
+
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install()
         {
@@ -56,6 +74,7 @@ namespace FFXU.Runtime.UI.Battle
             _sinFinMode = GameSettings.Arg("loadpack") != null || GameSettings.Arg("damage-mode") == "sinfin";
             _probeOnly = GameSettings.Flag("damage-probe-only");
             _look = Looks.LiveLook.Classic ? "classic" : "remastered";
+            _lingerMinMs = GameSettings.Int("damage-linger-min-ms", 850);
             _started = Time.realtimeSinceStartupAsDouble;
         }
 
@@ -120,19 +139,21 @@ namespace FFXU.Runtime.UI.Battle
                 _lastLoggedUpdate = s.Update;
                 LogNumbers(s, ui, hud, data);
             }
+            if (hud != null) TrackLives(s, hud, now);
 
             if (_capturing) return;
 
-            if (_sinFinMode && _luluDone && _wakkaDone)
+            bool livesDone = LivesDone(now);
+            if (_sinFinMode && _luluDone && _wakkaDone && livesDone)
             {
                 bool ok = _probeOnly || (_finNumbersSeen >= 2 && _finNumbersVisible == _finNumbersSeen && _luluShot && _wakkaShot);
-                Finish(ok, $"sinfin ({_look}): finNumbers={_finNumbersSeen} visible={_finNumbersVisible} luluShot={_luluShot} wakkaShot={_wakkaShot}");
+                Finish(ok && LivesOk(), $"sinfin ({_look}): finNumbers={_finNumbersSeen} visible={_finNumbersVisible} luluShot={_luluShot} wakkaShot={_wakkaShot} {LivesText()}");
                 return;
             }
-            if (!_sinFinMode && _normalDone)
+            if (!_sinFinMode && _normalDone && livesDone)
             {
                 bool ok = _probeOnly || (_normalNumbersSeen >= 1 && _normalNumbersVisible == _normalNumbersSeen && _normalShot);
-                Finish(ok, $"normal ({_look}): numbers={_normalNumbersSeen} visible={_normalNumbersVisible} shot={_normalShot}");
+                Finish(ok && LivesOk(), $"normal ({_look}): numbers={_normalNumbersSeen} visible={_normalNumbersVisible} shot={_normalShot} {LivesText()}");
                 return;
             }
 
@@ -253,14 +274,14 @@ namespace FFXU.Runtime.UI.Battle
                         _luluShot = true;
                         _finNumbersSeen++;
                         if (onScreen) _finNumbersVisible++;
-                        StartCoroutine(Capture($"sinfin-lulu-thunder-{_look}.png", () => _luluDone = true));
+                        StartCoroutine(Capture($"sinfin-lulu-thunder-{_look}.png", () => { _luluDone = true; ShotDone(); }));
                     }
                     else if (_action == "wakka-attack" && !_wakkaShot)
                     {
                         _wakkaShot = true;
                         _finNumbersSeen++;
                         if (onScreen) _finNumbersVisible++;
-                        StartCoroutine(Capture($"sinfin-wakka-attack-{_look}.png", () => _wakkaDone = true));
+                        StartCoroutine(Capture($"sinfin-wakka-attack-{_look}.png", () => { _wakkaDone = true; ShotDone(); }));
                     }
                 }
                 else if (!_sinFinMode && n.Battler >= BattleHudView.FirstMonster && n.Age >= 4 && n.Age < n.Life - 4 && !_normalShot)
@@ -268,9 +289,112 @@ namespace FFXU.Runtime.UI.Battle
                     _normalShot = true;
                     _normalNumbersSeen++;
                     if (onScreen) _normalNumbersVisible++;
-                    StartCoroutine(Capture($"normal-battle-damage-{_look}.png", () => _normalDone = true));
+                    StartCoroutine(Capture($"normal-battle-damage-{_look}.png", () => { _normalDone = true; ShotDone(); }));
                 }
             }
+        }
+
+        private void ShotDone() => _shotDoneAt = Time.realtimeSinceStartupAsDouble;
+
+        /// <summary>Lane B330: frames a number may go undrawn (a missed frame, a menu) before its life counts as over.</summary>
+        private const int MissFrames = 4;
+
+        /// <summary>
+        /// Lane B330: every frame, the numbers drawn now (<see cref="BattleHudView.VisibleNumbers"/>), each matched to
+        /// the life it continues by its battler and text; a life ends after <see cref="MissFrames"/> frames without it
+        /// and logs its real on-screen time.
+        /// </summary>
+        private void TrackLives(Snapshot s, BattleHudView hud, double now)
+        {
+            for (int k = 0; k < _lives.Count; k++) if (!_lives[k].Closed) _lives[k].Misses++;
+            int count = hud.VisibleNumbers;
+            for (int i = 0; i < count; i++)
+            {
+                if (!hud.PopInfo(i, out int battler, out string text, out _, out _, out _, out _)) continue;
+                int gameAge = GameAgeOf(s, battler, text);
+                Life? life = null;
+                for (int k = _lives.Count - 1; k >= 0; k--)
+                {
+                    var c = _lives[k];
+                    // Misses 0: drawn already in this frame, so this is another number with the same text
+                    if (!c.Closed && c.Misses > 0 && c.Misses <= MissFrames && c.Battler == battler && c.Text == text) { life = c; break; }
+                }
+                if (life == null)
+                {
+                    life = new Life { Battler = battler, Text = text, Number = ++_lifeCount, First = now, UpdateFirst = s.Update, GameAgeFirst = gameAge };
+                    _lives.Add(life);
+                    if (_firstLife == null) _firstLife = life;
+                }
+                life.Last = now; life.UpdateLast = s.Update; life.Frames++; life.Misses = 0;
+                if (gameAge >= 0) life.GameAgeLast = gameAge;
+            }
+            for (int k = 0; k < _lives.Count; k++)
+            {
+                var c = _lives[k];
+                if (c.Closed || c.Misses <= MissFrames) continue;
+                c.Closed = true;
+                int span = SpanMs(c);
+                if (span < _lingerMinMs) _shortLives++;
+                Debug.Log(string.Format(CultureInfo.InvariantCulture,
+                    "ffx dmg: LIFE n={0} battler={1} text='{2}' u={3}..{4} t={5:F3}..{6:F3} span={7}ms frames={8} gameAge={9}..{10}{11}",
+                    c.Number, c.Battler, c.Text, c.UpdateFirst, c.UpdateLast, c.First - _started, c.Last - _started, span, c.Frames,
+                    c.GameAgeFirst, c.GameAgeLast, span < _lingerMinMs ? " SHORT" : ""));
+            }
+        }
+
+        private static int SpanMs(Life life) => (int)((life.Last - life.First) * 1000 + 0.5);
+
+        /// <summary>The game's age of the newest number this pop draws (its battler and text), -1 none.</summary>
+        private static int GameAgeOf(Snapshot s, int battler, string text)
+        {
+            int best = -1;
+            for (int i = 0; i < s.Effects.Numbers.Count; i++)
+            {
+                var n = s.Effects.Numbers[i];
+                if (n.Battler != battler || n.Age < 1 || n.Age >= n.Life) continue;
+                string word = n.Word switch { 0x3a => "MP", 0x3b => "Miss", 0x3c => "Immune", 0x3d => "Overkill", _ => "" };
+                string shown = n.Digits == 0 ? word : word.Length == 0 ? n.Value.ToString() : $"{n.Value} {word}";
+                if (shown != text) continue;
+                if (best < 0 || n.Age < best) best = n.Age;
+            }
+            return best;
+        }
+
+        private bool _livesStuck;
+
+        /// <summary>Lane B330: the first number has left the screen (or never came, or stayed 6 s past the shot).</summary>
+        private bool LivesDone(double now)
+        {
+            if (_probeOnly || _firstLife == null || _firstLife.Closed) return true;
+            if (_shotDoneAt < 0 || now - _shotDoneAt < 6.0) return false;
+            _livesStuck = true;
+            for (int k = 0; k < _lives.Count; k++)
+            {
+                var c = _lives[k];
+                if (!c.Closed) { c.Closed = true; c.Misses = MissFrames + 1; }
+            }
+            return true;
+        }
+
+        private bool LivesOk() => _probeOnly || _firstLife == null || !_livesStuck && SpanMs(_firstLife) >= _lingerMinMs;
+
+        private string LivesText()
+        {
+            int closed = 0, min = int.MaxValue, max = 0;
+            double sum = 0;
+            for (int k = 0; k < _lives.Count; k++)
+            {
+                var c = _lives[k];
+                if (!c.Closed || c.Misses > MissFrames) continue;
+                int span = SpanMs(c);
+                closed++; sum += span;
+                if (span < min) min = span;
+                if (span > max) max = span;
+            }
+            return string.Format(CultureInfo.InvariantCulture, "lives={0} closed={1} short={2} first={3}ms min={4}ms mean={5:F0}ms max={6}ms speed={7:F2}{8}",
+                _lives.Count, closed, _shortLives, _firstLife != null ? SpanMs(_firstLife) : -1, closed > 0 ? min : -1,
+                closed > 0 ? sum / closed : 0, max, FFXU.Runtime.Effects.RunningSpeedNow.Of(GameHost.Instance?.Game),
+                _livesStuck ? " STUCK" : "");
         }
 
         private IEnumerator Capture(string fileName, Action onDone)
