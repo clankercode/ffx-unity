@@ -37,15 +37,16 @@ namespace FFXU.Runtime.UI.Battle
         private const double StallSeconds = 5.0;
 
         private enum Mode { Both, None, On, Scan, AlwaysToggle }
-        private enum Phase { Start, AimOff, Summon, ToggleSetting, AimOn, FindScan, WaitScanPopup, CloseScan, AimScanned, Capturing, Done }
+        private enum Phase { Start, AimOff, Summon, ToggleSetting, AimOn, AimOnSecond, FindScan, WaitScanPopup, CloseScan, AimScanned, Capturing, Done }
 
         private Mode _mode;
         private Phase _phase;
         private string _dir = "", _tag = "", _look = "remastered";
-        private bool _walk, _finish, _holdingUp, _passingTurn;
+        private bool _walk, _cycle, _finish, _holdingUp, _passingTurn;
         private double _started, _readySince = -1, _updateAt, _stepAt, _nextTap, _aimSettledAt = -1;
         private uint _lastUpdate, _tapAt;
-        private int _frame, _scannedActor = -1, _scanSubMenu;
+        private int _frame, _scannedActor = -1, _scanSubMenu, _firstTarget = -1;
+        private float _firstBoxWidth;
         private string _lastStepKey = "", _menuSeen = "", _offSummary = "", _onSummary = "", _loggedMenu = "";
         private UnityEngine.Vector3 _lastWalkPos;
         private double _walkPosAt;
@@ -80,6 +81,7 @@ namespace FFXU.Runtime.UI.Battle
             _tag = GameSettings.Arg("sensor-tag") ?? "";
             _look = Looks.LiveLook.Classic ? "classic" : "remastered";
             _walk = GameSettings.Flag("sensor-walk");
+            _cycle = GameSettings.Flag("sensor-cycle");
             _started = _updateAt = _stepAt = Time.realtimeSinceStartupAsDouble;
         }
 
@@ -163,6 +165,7 @@ namespace FFXU.Runtime.UI.Battle
                     RunToggleSetting(host, ui, s, now);
                     break;
                 case Phase.AimOn:
+                case Phase.AimOnSecond:
                     RunAimCheck(host, ui, s, data, expectShown: true, now);
                     break;
                 case Phase.FindScan:
@@ -319,6 +322,13 @@ namespace FFXU.Runtime.UI.Battle
                 Tap(host, s, Right, now, 0.5);
                 return;
             }
+            if (_phase == Phase.AimOnSecond && _firstTarget >= 0 && targetChr == _firstTarget)
+            {
+                _aimSettledAt = -1;
+                int stepKey = view.CursorType >= 2 ? Right : Down;
+                Tap(host, s, stepKey, now, 0.5);
+                return;
+            }
 
             if (_aimSettledAt < 0) { _aimSettledAt = now; return; }
             if (now - _aimSettledAt < 0.45) return;
@@ -368,11 +378,24 @@ namespace FFXU.Runtime.UI.Battle
                     Finish(false, $"expected Sensor help text in help box, got '{shownHelp}' (vis={helpBoxVisible})");
                     return;
                 }
-                // lane B319: the overkill line is the state's number, and that number is the monster record's own
+                // lane B319: the overkill line is the state's number, the row is hidden when blank, and its number
+                // matches the monster record's own value
                 string expectedOverkill = SensorModel.FormatOverkill(sensor.TargetOverkill);
                 if (shownOverkill != expectedOverkill)
                 {
                     Finish(false, $"overkill line on {rowName}: expected '{expectedOverkill}' ({sensor.TargetOverkill}), got '{shownOverkill}'");
+                    return;
+                }
+                var overkillRow = ui.Battle.HelpBox.Q(className: "sensor-overkill");
+                bool overkillRowShown = overkillRow != null && overkillRow.style.display.value != DisplayStyle.None;
+                if (overkillRowShown != (shownOverkill.Length > 0))
+                {
+                    Finish(false, $"overkill row visibility on {rowName}: shown={overkillRowShown}, line='{shownOverkill}'");
+                    return;
+                }
+                if (_phase == Phase.AimOnSecond && Mathf.Abs(box.width - _firstBoxWidth) > 0.5f)
+                {
+                    Finish(false, $"Sensor box width changed between targets: {_firstBoxWidth:F1} -> {box.width:F1}");
                     return;
                 }
                 if (!sensor.NoOverkill)
@@ -388,14 +411,25 @@ namespace FFXU.Runtime.UI.Battle
                         return;
                     }
                 }
-                _onSummary = $"with {(sensor.TargetScanned && !sensor.PartySensor ? "Scan" : "Sensor")}: {rowName} '{rowHp}'"
+                string thisSummary = $"with {(sensor.TargetScanned && !sensor.PartySensor ? "Scan" : "Sensor")}: {rowName} '{rowHp}'"
                     + (shownOverkill.Length > 0 ? $" overkill '{shownOverkill}'" : " no overkill line")
                     + (sensor.NoOverkill ? " (the battle has no overkills)" : shownOverkill.Length > 0 ? $" = monster {monsterId}'s value" : "")
                     + (shownMeta.Length > 0 ? $" [{shownMeta}]" : "")
                     + (shownHelp.Length > 0 ? $" help='{shownHelp}'" : "");
-                string file = ShotName(_phase == Phase.AimScanned ? "scanned-aim" : "on");
-                _phase = Phase.Capturing;
-                StartCoroutine(CaptureThen(file, Phase.Done));
+                _onSummary = _onSummary.Length == 0 ? thisSummary : _onSummary + "; " + thisSummary;
+                if (_phase == Phase.AimOn && _cycle)
+                {
+                    _firstTarget = targetChr;
+                    _firstBoxWidth = box.width;
+                    _phase = Phase.Capturing;
+                    StartCoroutine(CaptureThen(ShotName("on"), Phase.AimOnSecond));
+                }
+                else
+                {
+                    string file = ShotName(_phase == Phase.AimScanned ? "scanned-aim" : _phase == Phase.AimOnSecond ? "on-2" : "on");
+                    _phase = Phase.Capturing;
+                    StartCoroutine(CaptureThen(file, Phase.Done));
+                }
             }
         }
 
