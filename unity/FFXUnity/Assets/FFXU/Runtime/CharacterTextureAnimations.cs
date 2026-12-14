@@ -128,7 +128,8 @@ namespace FFXU.Runtime
         }
 
         private byte[] _buffer = new byte[1024];
-        private long _readKey = -1;
+        private long _readDecoded = -1;
+        private uint _readUpdate;
         private readonly Dictionary<ushort, List<TargetState>> _bySlot = new();
         private readonly Stack<List<TargetState>> _listPool = new();
         private readonly Stack<TargetState> _targetPool = new();
@@ -136,6 +137,7 @@ namespace FFXU.Runtime
         private readonly List<(Task<TextureResult?> Work, ModelBank Bank, int Index)> _loads = new();
         private readonly List<ModelBank> _loadingBanks = new();
         private readonly MaterialPropertyBlock _block = new();
+        private readonly List<Material> _sharedMaterialsScratch = new();
         private readonly Dictionary<ushort, string> _lastTraced = new();
         private int _uploadRevision = 1;
 
@@ -252,9 +254,9 @@ namespace FFXU.Runtime
             if (fetch != null && (_loads.Count > 0 || _loadingBanks.Count > 0))
                 Pump(fetch);
 
-            long key = decoded * 1_000_003L + update;
-            if (key == _readKey) return;
-            _readKey = key;
+            if (decoded == _readDecoded && update == _readUpdate) return;
+            _readDecoded = decoded;
+            _readUpdate = update;
             int length = game.CharTextureAnimationsInto(update, ref _buffer);
             Parse(_buffer, length);
         }
@@ -317,7 +319,7 @@ namespace FFXU.Runtime
 
             if (!_bySlot.TryGetValue(slot, out var states) || states.Count == 0)
             {
-                if (appliedHash != 0) ClearInstance(instance, ref appliedHash);
+                if (appliedHash != 0) ClearInstance(instance, ref appliedHash, bank);
                 return;
             }
 
@@ -358,25 +360,46 @@ namespace FFXU.Runtime
             }
         }
 
-        /// <summary>Clears all CTA property-block overrides on a character instance (e.g. before returning to pool).</summary>
-        internal void ClearInstance(ClassicLibrary.Instance? instance, ref ulong appliedHash)
+        /// <summary>Clears CTA property-block overrides on CTA submeshes only (preserves SRP batching on non-CTA submeshes).</summary>
+        internal void ClearInstance(ClassicLibrary.Instance? instance, ref ulong appliedHash, ModelBank? bank = null)
         {
             appliedHash = 0;
             if (instance == null) return;
             var parts = instance.Parts;
             for (int p = 0; p < parts.Count; p++)
             {
-                var renderer = parts[p].Renderer;
-                if (renderer == null) continue;
-                int count = parts[p].MaterialIndices.Length;
+                var part = parts[p];
+                var renderer = part.Renderer;
+                if (renderer == null || !renderer.HasPropertyBlock()) continue;
+                int count = part.MaterialIndices.Length;
                 if (count == 0) continue;
-                for (int sub = 0; sub < count; sub++)
-                    ClearSubmesh(renderer, sub);
+                if (bank != null)
+                {
+                    for (int sub = 0; sub < count; sub++)
+                    {
+                        if (bank.TargetMaterials.Contains(part.MaterialIndices[sub]))
+                            ClearSubmesh(renderer, sub);
+                    }
+                }
+                else
+                {
+                    _sharedMaterialsScratch.Clear();
+                    renderer.GetSharedMaterials(_sharedMaterialsScratch);
+                    int matCount = Math.Min(count, _sharedMaterialsScratch.Count);
+                    for (int sub = 0; sub < matCount; sub++)
+                    {
+                        var m = _sharedMaterialsScratch[sub];
+                        if (m != null && m.IsKeywordEnabled("FFX_CHAR_CTA"))
+                            ClearSubmesh(renderer, sub);
+                    }
+                    _sharedMaterialsScratch.Clear();
+                }
             }
         }
 
         private void ClearSubmesh(Renderer renderer, int submesh)
         {
+            if (!renderer.HasPropertyBlock()) return;
             renderer.GetPropertyBlock(_block, submesh);
             _block.SetVector(Weights0Id, Vector4.zero);
             _block.SetVector(Weights1Id, Vector4.zero);
@@ -449,7 +472,7 @@ namespace FFXU.Runtime
         {
             renderer.GetPropertyBlock(_block, submesh);
             Vector4 w0 = Vector4.zero;
-            Vector4 w1 = new Vector4(0f, 0f, state.IsUvMode ? 1f : 0f, 0f);
+            Vector4 w1 = Vector4.zero;
 
             int layerLimit = Math.Min(state.LayerCount, MaxLayers);
             for (int l = 0; l < layerLimit; l++)

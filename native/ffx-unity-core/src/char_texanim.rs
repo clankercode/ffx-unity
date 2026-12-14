@@ -13,17 +13,30 @@
 //!   order before `textureAnimationChar.ags.phyre`).
 //! - `+0x6c/+0x70`: array of `12`-byte live character instances (`+0` set
 //!   index, `+4` Phyre character render instance pointer = `Ch + 0x830`,
-//!   `+8` pointer to `PArray` of 8-byte `(params*, target*)` slots).
+//!   `+8` pointer to `PSharray` of 8-byte `(params*, target*)` slots).
 //!
-//! Each `Mat_CTA` target slot holds up to 6 active overlay layers (or a single
-//! scrolling UV layer when `params + 0x70 != 0`), updated by the game's own
-//! `chr_texanim` (`TexAnim_SetMaterialsChar_0077fbf0` ->
-//! `TextureAnimationManager_setAnimatedMaterialsChar` -> `update_target`
-//! `0x006b3660`, and `TextureAnimationManager_setMaterialUV_006b33c0`).
+//! Each `Mat_CTA` material's `ShaderParamBuffer` holds the exact state the
+//! game's `PhyreChrLitShader.fx` pixel shader samples on up to 6 ordered layers:
+//! - `AnimSampler`..`AnimSampler6` (`params + 0x04..+0x18`): 16-byte sampler
+//!   record whose word `+12` is the bound `PTexture2D*`.
+//! - `layer1`..`layer6` (`params + 0x20..+0x34`): `f32` layer weights (`0.0`
+//!   or `1.0`), initialized to `0.0` in `addAnimatedMaterials`, set by
+//!   `TextureAnimation_updateTarget_006b3660` and
+//!   `TextureAnimationManager_setMaterialUV_006b33c0`, and cleared by
+//!   `graphicCharacterClearSummonLayers_0063dad0`.
+//! - `AnimTranslate_GAME`..`GAME6` (`+0x38..+0x4c`) & `AnimScale_GAME`..`GAME6`
+//!   (`+0x50..+0x64`): per-layer `(tx, ty)` / `(sx, sy)` rects for both
+//!   multi-layer patch animations and 2-layer vertical UV scrolls
+//!   (`setMaterialUV`).
+//! - `AnimTranslate_MAYA` (`+0x68`) & `AnimScale_MAYA` (`+0x6c`): baked eye
+//!   rect used when `CHR_TEXTURE_ANIMATION_UV` (`params + 0x70 != 0`) is set
+//!   on the shader (PCs `c001`..`c008`, `c043`).
 //!
-//! Read-only snapshot observer at each update boundary, stored in a 4-update
-//! ring buffer so any drawn update (at ×1, ×2, ×4, or higher speed) gets its
-//! exact layer state.
+//! Reading the live `ShaderParamBuffer` directly matches every game write path
+//! (`setAnimatedMaterialsChar`, `setMaterialUV`, `clearSummonLayers`) and the
+//! actual D3D11 pixel shader. Snapshot observer at each update boundary, stored
+//! in a 4-update ring buffer so any drawn update (at ×1..×4+) gets its exact
+//! layer state.
 
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
@@ -52,10 +65,10 @@ const MAX_SETS: u32 = 256;
 const MAX_INSTS: u32 = 256;
 const MAX_TEXTURES: u32 = 256;
 const MAX_TARGETS: u32 = 64;
-const MAX_ENTRIES: i32 = 64;
+const MAX_LAYERS: usize = 6;
 const MASK: u32 = 0x7fff_ffff;
 
-/// Target record flag: `CHR_TEXTURE_ANIMATION_UV` scrolling-UV mode (`params + 0x70 != 0`).
+/// Target record flag: `CHR_TEXTURE_ANIMATION_UV` material (`params + 0x70 != 0`, MAYA rect mode).
 pub const FLAG_UV_MODE: u8 = 1;
 
 /// The encoding's first four bytes.
@@ -98,10 +111,11 @@ fn parray_data(read: Read, array: u32) -> Option<(u32, u32)> {
     Some((count, data))
 }
 
-/// Reads two floats `(x, y)` from a `PMaterial`'s `ShaderParamBuffer` using a
-/// parameter descriptor (`param + 8` byte offset, `param + 0xa` size & 0x1fff).
-fn read_param_vec2(read: Read, chr: u32, mesh: u32, mat: u32, param: u32) -> Option<(f32, f32)> {
-    if param == 0 {
+/// Resolves a character render instance's `(mesh, mat)` `PMaterial` parameter
+/// buffer `(buf_addr, buf_size)`, checking both mesh and material array bounds.
+fn material_param_buffer(read: Read, chr: u32, mesh: u32, mat: u32) -> Option<(u32, u32)> {
+    let mesh_count = u32_at(read, chr)? & MASK;
+    if mesh >= mesh_count {
         return None;
     }
     let objs = u32_at(read, chr.wrapping_add(4))?;
@@ -112,9 +126,9 @@ fn read_param_vec2(read: Read, chr: u32, mesh: u32, mat: u32, param: u32) -> Opt
     if obj == 0 {
         return None;
     }
-    let textures = u32_at(read, obj.wrapping_add(0x10))?;
-    let (n, data) = parray_data(read, textures)?;
-    if data == 0 || mat >= n {
+    let materials = u32_at(read, obj.wrapping_add(0x10))?;
+    let (mat_count, data) = parray_data(read, materials)?;
+    if data == 0 || mat >= mat_count {
         return None;
     }
     let material = u32_at(read, data.wrapping_add(mat.wrapping_mul(4)))?;
@@ -126,22 +140,58 @@ fn read_param_vec2(read: Read, chr: u32, mesh: u32, mat: u32, param: u32) -> Opt
         return None;
     }
     let buf_size = u32_at(read, buf)?;
-    let offset = u32::from(u16_at(read, param.wrapping_add(8))?);
-    if offset < 4 || offset.saturating_add(8) > buf_size {
+    Some((buf, buf_size))
+}
+
+/// Validates a `PShaderParameterDefinition` (`+8` byte offset, `+0xa & 0x1fff`
+/// byte size) against `buf_size` for a read of `need` bytes and returns its
+/// offset in `buf`.
+fn param_offset(read: Read, param: u32, buf_size: u32, need: u32) -> Option<u32> {
+    if param == 0 {
         return None;
     }
+    let offset = u32::from(u16_at(read, param.wrapping_add(8))?);
+    let size = u32::from(u16_at(read, param.wrapping_add(0xa))? & 0x1fff);
+    if offset < 4 || size < need || offset.saturating_add(size) > buf_size {
+        return None;
+    }
+    Some(offset)
+}
+
+fn read_param_f32(read: Read, buf: u32, buf_size: u32, param: u32) -> Option<f32> {
+    let offset = param_offset(read, param, buf_size, 4)?;
+    let v = f32_at(read, buf.wrapping_add(offset))?;
+    v.is_finite().then_some(v)
+}
+
+fn read_param_vec2(read: Read, buf: u32, buf_size: u32, param: u32) -> Option<(f32, f32)> {
+    let offset = param_offset(read, param, buf_size, 8)?;
     let x = f32_at(read, buf.wrapping_add(offset))?;
     let y = f32_at(read, buf.wrapping_add(offset.wrapping_add(4)))?;
     (x.is_finite() && y.is_finite()).then_some((x, y))
 }
 
-#[derive(Clone, Copy)]
+/// Reads the `PTexture2D*` from a 16-byte sampler record (`+0` kind, `+4` 0,
+/// `+8` sampler state, `+12` texture pointer) written by
+/// `Render_SurfaceFormat_0066e4f0`.
+fn read_param_texture(read: Read, buf: u32, buf_size: u32, param: u32) -> Option<u32> {
+    let offset = param_offset(read, param, buf_size, 16)?;
+    u32_at(read, buf.wrapping_add(offset.wrapping_add(12))).filter(|&p| p != 0)
+}
+
+#[derive(Clone, Copy, Default)]
 struct Layer {
     tex: u16,
     tx: f32,
     ty: f32,
     sx: f32,
     sy: f32,
+}
+
+#[derive(Default)]
+struct Scratch {
+    active: Vec<(u32, u16)>,
+    tex_ptrs: Vec<u32>,
 }
 
 /// Reads active character texture animation overlay layers for all active
@@ -153,8 +203,13 @@ struct Layer {
 ///   `tex_idx` (`u16`), `pad` (`u16`), `tx` (`f32`), `ty` (`f32`), `sx` (`f32`), `sy` (`f32`).
 ///
 /// Returns false (with `out` empty) when there are no active layers.
-#[allow(clippy::too_many_lines)]
 pub fn read_into(read: Read, update: u32, out: &mut Vec<u8>) -> bool {
+    let mut scratch = Scratch::default();
+    read_into_with_scratch(read, update, out, &mut scratch)
+}
+
+#[allow(clippy::too_many_lines)]
+fn read_into_with_scratch(read: Read, update: u32, out: &mut Vec<u8>, scratch: &mut Scratch) -> bool {
     out.clear();
     let Some(manager) = u32_at(read, MANAGER).filter(|&m| m != 0) else {
         return false;
@@ -179,7 +234,7 @@ pub fn read_into(read: Read, update: u32, out: &mut Vec<u8>) -> bool {
     }
 
     // Active render-instance -> g_ChrArray slot lookup.
-    let mut active: Vec<(u32, u16)> = Vec::new();
+    scratch.active.clear();
     for slot in 0..chr_count.min(MAX_SLOTS) {
         let ch = chr_base.wrapping_add(slot * CHR_SIZE);
         if u8_at(read, ch.wrapping_add(CHR_ACTIVE)).unwrap_or(0) == 0 {
@@ -187,16 +242,15 @@ pub fn read_into(read: Read, update: u32, out: &mut Vec<u8>) -> bool {
         }
         if let Some(inst) = u32_at(read, ch.wrapping_add(CHR_RENDER_INSTANCE)).filter(|&p| p != 0) {
             #[allow(clippy::cast_possible_truncation)] // slot < MAX_SLOTS
-            active.push((inst, slot as u16));
+            scratch.active.push((inst, slot as u16));
         }
     }
-    if active.is_empty() {
+    if scratch.active.is_empty() {
         return false;
     }
 
-    let mut tex_ptrs: Vec<u32> = Vec::new();
     let mut cached_set: Option<u32> = None;
-    let mut layers: Vec<Layer> = Vec::with_capacity(6);
+    let mut layers = [Layer::default(); MAX_LAYERS];
     let mut kept = 0u32;
 
     for k in 0..inst_count.min(MAX_INSTS) {
@@ -211,22 +265,24 @@ pub fn read_into(read: Read, update: u32, out: &mut Vec<u8>) -> bool {
         if chr == 0 || slots_ptr == 0 || set_idx >= set_count.min(MAX_SETS) {
             continue;
         }
-        let Some(&(_, actor_slot)) = active.iter().find(|&&(inst, _)| inst == chr) else {
+        let Some(&(_, actor_slot)) = scratch.active.iter().find(|&&(inst, _)| inst == chr) else {
             continue;
         };
 
         if cached_set != Some(set_idx) {
-            tex_ptrs.clear();
+            scratch.tex_ptrs.clear();
             cached_set = Some(set_idx);
             let set = set_base.wrapping_add(set_idx * SET_SIZE);
             let tc = u32_at(read, set).unwrap_or(0) & MASK;
             if let Some(ta) = u32_at(read, set.wrapping_add(4)).filter(|&p| p != 0) {
                 for t in 0..tc.min(MAX_TEXTURES) {
-                    tex_ptrs.push(u32_at(read, ta.wrapping_add(t * 4)).unwrap_or(0));
+                    scratch
+                        .tex_ptrs
+                        .push(u32_at(read, ta.wrapping_add(t * 4)).unwrap_or(0));
                 }
             }
         }
-        if tex_ptrs.is_empty() {
+        if scratch.tex_ptrs.is_empty() {
             continue;
         }
 
@@ -238,14 +294,9 @@ pub fn read_into(read: Read, update: u32, out: &mut Vec<u8>) -> bool {
         };
         for s in 0..slot_count.min(MAX_TARGETS) {
             let pair = slot_entries.wrapping_add(s * 8);
-            let (Some(params), Some(target)) =
-                (u32_at(read, pair), u32_at(read, pair.wrapping_add(4)))
-            else {
+            let Some(params) = u32_at(read, pair).filter(|&p| p != 0) else {
                 continue;
             };
-            if params == 0 || target == 0 {
-                continue;
-            }
             let (Some(mat_u), Some(mesh_u)) = (
                 u32_at(read, params.wrapping_add(0x74)),
                 u32_at(read, params.wrapping_add(0x78)),
@@ -253,116 +304,88 @@ pub fn read_into(read: Read, update: u32, out: &mut Vec<u8>) -> bool {
                 continue;
             };
             #[allow(clippy::cast_possible_wrap)]
-            if (mat_u as i32) < 0 || (mesh_u as i32) < 0 || mat_u > u32::from(u16::MAX) || mesh_u > u32::from(u16::MAX) {
+            if (mat_u as i32) < 0
+                || (mesh_u as i32) < 0
+                || mat_u > u32::from(u16::MAX)
+                || mesh_u > u32::from(u16::MAX)
+            {
                 continue;
             }
-            let (Some(begin), Some(end), Some(entries_end)) = (
-                u32_at(read, target),
-                u32_at(read, target.wrapping_add(8)),
-                u32_at(read, target.wrapping_add(0xc)),
-            ) else {
+            let Some((buf, buf_size)) = material_param_buffer(read, chr, mesh_u, mat_u) else {
                 continue;
             };
-            if entries_end == 0 {
-                continue;
-            }
-            #[allow(clippy::cast_possible_wrap)]
-            let n = (end.wrapping_sub(begin) as i32) >> 2;
-            if n <= 0 || n > MAX_ENTRIES {
-                continue;
-            }
 
             let uv_mode = u8_at(read, params.wrapping_add(0x70)).unwrap_or(0) != 0;
-            let wide = u8_at(read, params.wrapping_add(0x71)).unwrap_or(0) != 0;
-            layers.clear();
+            let mut layer_count = 0usize;
 
-            if uv_mode {
-                let entry = entries_end.wrapping_sub(0x14);
-                let Some(found) = u32_at(read, entry).filter(|&p| p != 0) else {
+            // Read the exact 6-layer state from the PMaterial's ShaderParamBuffer, matching
+            // PhyreChrLitShader.fx across setAnimatedMaterialsChar, setMaterialUV, and
+            // graphicCharacterClearSummonLayers.
+            for l in 0..MAX_LAYERS {
+                #[allow(clippy::cast_possible_truncation)]
+                let off = (l as u32) * 4;
+                let Some(weight_param) =
+                    u32_at(read, params.wrapping_add(0x20 + off)).filter(|&p| p != 0)
+                else {
                     continue;
                 };
-                let Some(tex_idx) = tex_ptrs.iter().position(|&p| p == found) else {
+                let Some(weight) = read_param_f32(read, buf, buf_size, weight_param) else {
                     continue;
                 };
-                // CHR_TEXTURE_ANIMATION_UV materials use either AnimTranslate_GAME / AnimScale_GAME
-                // (params +0x38 / +0x50, written by TextureAnimationManager_setMaterialUV_006b33c0)
-                // or baked Maya eye-rect params AnimTranslate_MAYA / AnimScale_MAYA (params +0x68 / +0x6c,
-                // used by PCs c001/c002/c003/c005/c006/c007). Never fall back to full-UV (0,0)/(1,1):
-                // that would smear an eye patch across the whole face.
-                let game_rect = (|| {
-                    let tp = u32_at(read, params.wrapping_add(0x38)).filter(|&p| p != 0)?;
-                    let sp = u32_at(read, params.wrapping_add(0x50)).filter(|&p| p != 0)?;
-                    let (tx, ty) = read_param_vec2(read, chr, mesh_u, mat_u, tp)?;
-                    let (sx, sy) = read_param_vec2(read, chr, mesh_u, mat_u, sp)?;
+                if weight <= 1e-3 {
+                    continue;
+                }
+                let Some(sampler_param) =
+                    u32_at(read, params.wrapping_add(0x04 + off)).filter(|&p| p != 0)
+                else {
+                    continue;
+                };
+                let Some(tex_ptr) = read_param_texture(read, buf, buf_size, sampler_param) else {
+                    continue;
+                };
+                let Some(tex_idx) = scratch.tex_ptrs.iter().position(|&p| p == tex_ptr) else {
+                    continue;
+                };
+
+                let game_rect = || {
+                    let tp = u32_at(read, params.wrapping_add(0x38 + off)).filter(|&p| p != 0)?;
+                    let sp = u32_at(read, params.wrapping_add(0x50 + off)).filter(|&p| p != 0)?;
+                    let (tx, ty) = read_param_vec2(read, buf, buf_size, tp)?;
+                    let (sx, sy) = read_param_vec2(read, buf, buf_size, sp)?;
                     (sx.abs() > 1e-4 && sy.abs() > 1e-4).then_some((tx, ty, sx, sy))
-                })();
+                };
                 let maya_rect = || {
+                    if l != 0 {
+                        return None;
+                    }
                     let tp = u32_at(read, params.wrapping_add(0x68)).filter(|&p| p != 0)?;
                     let sp = u32_at(read, params.wrapping_add(0x6c)).filter(|&p| p != 0)?;
-                    let (tx, ty) = read_param_vec2(read, chr, mesh_u, mat_u, tp)?;
-                    let (sx, sy) = read_param_vec2(read, chr, mesh_u, mat_u, sp)?;
+                    let (tx, ty) = read_param_vec2(read, buf, buf_size, tp)?;
+                    let (sx, sy) = read_param_vec2(read, buf, buf_size, sp)?;
                     (sx.abs() > 1e-4 && sy.abs() > 1e-4).then_some((tx, ty, sx, sy))
                 };
-                let Some((tx, ty, sx, sy)) = game_rect.or_else(maya_rect) else {
+                let rect = if uv_mode {
+                    maya_rect().or_else(game_rect)
+                } else {
+                    game_rect()
+                };
+                let Some((tx, ty, sx, sy)) = rect else {
                     continue;
                 };
                 #[allow(clippy::cast_possible_truncation)]
-                layers.push(Layer {
-                    tex: tex_idx as u16,
-                    tx,
-                    ty,
-                    sx,
-                    sy,
-                });
-            } else {
-                // Exact mirror of TextureAnimation_updateTarget_006b3660 (ffx-prender/src/h3_glue43.rs).
-                let flag: i32 = if wide { 3 } else { 0 };
-                let caps = [flag + 2, flag + 1, flag, 2, 1, 0];
-                let max_layers = if wide { 6 } else { 3 };
-                for (l, &cap) in caps.iter().take(max_layers).enumerate() {
-                    #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)]
-                    let l_i = l as i32;
-                    if n < l_i + 1 {
-                        break;
-                    }
-                    let back = n - (l_i + 1);
-                    let idx = back.min(cap);
-                    #[allow(clippy::cast_sign_loss)]
-                    let entry = entries_end.wrapping_sub((idx as u32 + 1).wrapping_mul(0x14));
-                    let (Some(found), Some(tx), Some(ty), Some(sx), Some(sy)) = (
-                        u32_at(read, entry),
-                        f32_at(read, entry.wrapping_add(4)),
-                        f32_at(read, entry.wrapping_add(8)),
-                        f32_at(read, entry.wrapping_add(12)),
-                        f32_at(read, entry.wrapping_add(16)),
-                    ) else {
-                        continue;
-                    };
-                    if found == 0
-                        || !tx.is_finite()
-                        || !ty.is_finite()
-                        || !sx.is_finite()
-                        || !sy.is_finite()
-                        || sx.abs() <= 1e-4
-                        || sy.abs() <= 1e-4
-                    {
-                        continue;
-                    }
-                    let Some(tex_idx) = tex_ptrs.iter().position(|&p| p == found) else {
-                        continue;
-                    };
-                    #[allow(clippy::cast_possible_truncation)]
-                    layers.push(Layer {
+                {
+                    layers[layer_count] = Layer {
                         tex: tex_idx as u16,
                         tx,
                         ty,
                         sx,
                         sy,
-                    });
+                    };
+                    layer_count += 1;
                 }
             }
 
-            if layers.is_empty() {
+            if layer_count == 0 {
                 continue;
             }
             if kept == 0 {
@@ -376,9 +399,9 @@ pub fn read_into(read: Read, update: u32, out: &mut Vec<u8>) -> bool {
                 out.extend_from_slice(&(mesh_u as u16).to_le_bytes());
                 out.extend_from_slice(&(mat_u as u16).to_le_bytes());
                 out.push(if uv_mode { FLAG_UV_MODE } else { 0 });
-                out.push(layers.len() as u8);
+                out.push(layer_count as u8);
             }
-            for layer in &layers {
+            for layer in &layers[..layer_count] {
                 out.extend_from_slice(&layer.tex.to_le_bytes());
                 out.extend_from_slice(&0u16.to_le_bytes());
                 out.extend_from_slice(&layer.tx.to_le_bytes());
@@ -413,6 +436,7 @@ struct Kept {
     slots: [Slot; KEPT],
     next: usize,
     last: Option<u32>,
+    scratch: Scratch,
 }
 
 impl Kept {
@@ -425,7 +449,7 @@ impl Kept {
         self.next = (self.next + 1) % KEPT;
         slot.update = update;
         slot.filled = true;
-        read_into(read, update, &mut slot.bytes);
+        read_into_with_scratch(read, update, &mut slot.bytes, &mut self.scratch);
     }
 
     fn copy_into(&self, update: Option<u32>, out: &mut Vec<u8>) -> bool {
@@ -585,102 +609,190 @@ mod tests {
         }
     }
 
+    /// Minimal fixture with 1 character slot, 1 texture set (11 textures), 1 mesh/material
+    /// with a `ShaderParamBuffer` and parameter descriptors for all 6 layers + MAYA params.
+    struct Fixture {
+        m: Memory,
+        params: u32,
+        pbuf: u32,
+        chr_inst: u32,
+        next_desc: u32,
+        next_pbuf_off: u16,
+    }
+
+    impl Fixture {
+        fn new(slot: u32, mesh: u32, mat: u32, uv_mode: bool) -> Self {
+            let mut m = Memory::new();
+            m.alloc(MANAGER, 16);
+            m.alloc(CHR_COUNT, 16);
+            let mgr = 0x1000_0000;
+            let sets = 0x1000_1000;
+            let tex_ptrs = 0x1000_1200;
+            let insts = 0x1000_2000;
+            let slots_arr = 0x1000_2200;
+            let slots_entries = 0x1000_2400;
+            let params = 0x1000_3000;
+            let target = 0x1000_3200;
+            let descs = 0x1000_4000;
+            let chrs = 0x2000_0000;
+            let chr_inst = 0x3000_0000;
+            let objs = 0x3000_1000;
+            let obj0 = 0x3000_1200;
+            let mat_arr = 0x3000_1400;
+            let mat_ptrs = 0x3000_1600;
+            let mat_obj = 0x3000_1800;
+            let pbuf = 0x3000_2000;
+            for (base, sz) in [
+                (mgr, 0x200),
+                (sets, 0x200),
+                (tex_ptrs, 0x200),
+                (insts, 0x200),
+                (slots_arr, 0x200),
+                (slots_entries, 0x200),
+                (params, 0x200),
+                (target, 0x200),
+                (descs, 0x1000),
+                (chr_inst, 0x200),
+                (objs, 0x200),
+                (obj0, 0x200),
+                (mat_arr, 0x200),
+                (mat_ptrs, 0x200),
+                (mat_obj, 0x200),
+                (pbuf, 0x400),
+            ] {
+                m.alloc(base, sz);
+            }
+            m.alloc(chrs, (CHR_SIZE * (slot + 2)) as usize);
+
+            m.put_u32(CHR_COUNT, slot + 2);
+            m.put_u32(CHR_ARRAY, chrs);
+            let ch = chrs + slot * CHR_SIZE;
+            m.put_u8(ch + CHR_ACTIVE, 1);
+            m.put_u32(ch + CHR_RENDER_INSTANCE, chr_inst);
+
+            m.put_u32(MANAGER, mgr);
+            m.put_u32(mgr + SET_COUNT, 1 | 0x8000_0000);
+            m.put_u32(mgr + SET_BASE, sets);
+            m.put_u32(mgr + INST_COUNT, 1);
+            m.put_u32(mgr + INST_BASE, insts);
+
+            m.put_u32(sets, 11 | 0x8000_0000);
+            m.put_u32(sets + 4, tex_ptrs);
+            for t in 0..11u32 {
+                m.put_u32(tex_ptrs + 4 * t, Self::tex_ptr(t));
+            }
+
+            m.put_u32(insts, 0);
+            m.put_u32(insts + 4, chr_inst);
+            m.put_u32(insts + 8, slots_arr);
+
+            m.put_u32(slots_arr, 1);
+            m.put_u32(slots_arr + 4, slots_entries);
+            m.put_u32(slots_entries, params);
+            m.put_u32(slots_entries + 4, target);
+
+            m.put_u8(params + 0x70, u8::from(uv_mode));
+            m.put_u8(params + 0x71, 1);
+            m.put_u32(params + 0x74, mat);
+            m.put_u32(params + 0x78, mesh);
+
+            m.put_u32(chr_inst, mesh + 1);
+            m.put_u32(chr_inst + 4, objs);
+            m.put_u32(objs + mesh * 4, obj0);
+            m.put_u32(obj0 + 0x10, mat_arr);
+            m.put_u32(mat_arr, mat + 2);
+            m.put_u32(mat_arr + 4, mat_ptrs);
+            m.put_u32(mat_ptrs + mat * 4, mat_obj);
+            m.put_u32(mat_obj + 4, pbuf);
+            m.put_u32(pbuf, 0x400);
+
+            Self {
+                m,
+                params,
+                pbuf,
+                chr_inst,
+                next_desc: descs,
+                next_pbuf_off: 0x10,
+            }
+        }
+
+        const fn tex_ptr(idx: u32) -> u32 {
+            0x4000_0000 + idx * 0x100
+        }
+
+        fn alloc_param(&mut self, size: u16) -> (u32, u32) {
+            let desc = self.next_desc;
+            self.next_desc += 0x20;
+            let off = self.next_pbuf_off;
+            self.next_pbuf_off += size;
+            self.m.put_u16(desc + 8, off);
+            self.m.put_u16(desc + 0xa, size);
+            (desc, self.pbuf + u32::from(off))
+        }
+
+        fn set_game_layer(&mut self, l: u32, weight: f32, tex: u32, rect: [f32; 4]) {
+            let (wd, w_at) = self.alloc_param(4);
+            self.m.put_u32(self.params + 0x20 + 4 * l, wd);
+            self.m.put_f32(w_at, weight);
+
+            let (sd, s_at) = self.alloc_param(16);
+            self.m.put_u32(self.params + 0x04 + 4 * l, sd);
+            self.m.put_u32(s_at, 0x42);
+            self.m.put_u32(s_at + 12, tex);
+
+            let (td, t_at) = self.alloc_param(8);
+            self.m.put_u32(self.params + 0x38 + 4 * l, td);
+            self.m.put_f32(t_at, rect[0]);
+            self.m.put_f32(t_at + 4, rect[1]);
+
+            let (scd, sc_at) = self.alloc_param(8);
+            self.m.put_u32(self.params + 0x50 + 4 * l, scd);
+            self.m.put_f32(sc_at, rect[2]);
+            self.m.put_f32(sc_at + 4, rect[3]);
+        }
+
+        fn set_maya_layer0(&mut self, weight: f32, tex: u32, rect: [f32; 4]) {
+            let (wd, w_at) = self.alloc_param(4);
+            self.m.put_u32(self.params + 0x20, wd);
+            self.m.put_f32(w_at, weight);
+
+            let (sd, s_at) = self.alloc_param(16);
+            self.m.put_u32(self.params + 0x04, sd);
+            self.m.put_u32(s_at, 0x42);
+            self.m.put_u32(s_at + 12, tex);
+
+            let (td, t_at) = self.alloc_param(8);
+            self.m.put_u32(self.params + 0x68, td);
+            self.m.put_f32(t_at, rect[0]);
+            self.m.put_f32(t_at + 4, rect[1]);
+
+            let (scd, sc_at) = self.alloc_param(8);
+            self.m.put_u32(self.params + 0x6c, scd);
+            self.m.put_f32(sc_at, rect[2]);
+            self.m.put_f32(sc_at + 4, rect[3]);
+        }
+    }
+
     #[test]
     fn reads_multi_layer_overlay_in_oldest_to_newest_order() {
-        let mut m = Memory::new();
-        m.alloc(MANAGER, 16);
-        m.alloc(CHR_COUNT, 16);
-        let mgr = 0x1000_0000;
-        let sets = 0x1000_1000;
-        let tex_ptrs = 0x1000_1200;
-        let insts = 0x1000_2000;
-        let slots_arr = 0x1000_2200;
-        let slots_entries = 0x1000_2300;
-        let params = 0x1000_3000;
-        let target = 0x1000_3200;
-        let ids = 0x1000_3400;
-        let entries = 0x1000_3600;
-        let chrs = 0x2000_0000;
-        let chr_inst = 0x3000_0000;
-        for base in [
-            mgr,
-            sets,
-            tex_ptrs,
-            insts,
-            slots_arr,
-            slots_entries,
-            params,
-            target,
-            ids,
-            entries,
-        ] {
-            m.alloc(base, 0x200);
-        }
-        m.alloc(chrs, (CHR_SIZE * 10) as usize);
+        let mut f = Fixture::new(8, 0, 3, false);
+        // Layer 0 = tex 6 (crying brow), layer 1 = off (weight 0), layer 2 = tex 9 (crying eye),
+        // layer 3 = dummy shadow map (unknown ptr -> skipped).
+        f.set_game_layer(0, 1.0, Fixture::tex_ptr(6), [0.0, 0.0, 0.25, 0.5]);
+        f.set_game_layer(1, 0.0, Fixture::tex_ptr(1), [0.0, 0.0, 0.25, 0.5]);
+        f.set_game_layer(2, 1.0, Fixture::tex_ptr(9), [0.125, 0.25, 0.25, 0.25]);
+        f.set_game_layer(3, 1.0, 0xDEAD_BEEF, [0.0, 0.0, 0.25, 0.5]);
 
-        // Cid in slot 8
-        m.put_u32(CHR_COUNT, 10);
-        m.put_u32(CHR_ARRAY, chrs);
-        let cid = chrs + 8 * CHR_SIZE;
-        m.put_u8(cid + CHR_ACTIVE, 1);
-        m.put_u32(cid + CHR_RENDER_INSTANCE, chr_inst);
-
-        // Manager with 1 set (11 textures) and 1 instance (Cid)
-        m.put_u32(MANAGER, mgr);
-        m.put_u32(mgr + SET_COUNT, 1 | 0x8000_0000);
-        m.put_u32(mgr + SET_BASE, sets);
-        m.put_u32(mgr + INST_COUNT, 1);
-        m.put_u32(mgr + INST_BASE, insts);
-
-        m.put_u32(sets, 11 | 0x8000_0000);
-        m.put_u32(sets + 4, tex_ptrs);
-        for t in 0..11u32 {
-            m.put_u32(tex_ptrs + 4 * t, 0x4000_0000 + t * 0x100);
-        }
-
-        m.put_u32(insts, 0);
-        m.put_u32(insts + 4, chr_inst);
-        m.put_u32(insts + 8, slots_arr);
-
-        // PArray<Pair> of 1 slot (always out-of-line pointer at +4, matching h3_glue43.rs:532-538)
-        m.put_u32(slots_arr, 1);
-        m.put_u32(slots_arr + 4, slots_entries);
-        m.put_u32(slots_entries, params);
-        m.put_u32(slots_entries + 4, target);
-
-        m.put_u8(params + 0x70, 0); // overlay mode
-        m.put_u8(params + 0x71, 1); // wide (up to 6 layers)
-        m.put_u32(params + 0x74, 3); // mat 3
-        m.put_u32(params + 0x78, 0); // mesh 0
-
-        // 2 active layers: oldest = tex 6 (crying brow), newest = tex 9 (crying eye)
-        m.put_u32(target, ids);
-        m.put_u32(target + 8, ids + 8);
-        m.put_u32(target + 0xc, entries + 0x28);
-        // entry 0 (older)
-        m.put_u32(entries, 0x4000_0000 + 6 * 0x100);
-        m.put_f32(entries + 4, 0.0);
-        m.put_f32(entries + 8, 0.0);
-        m.put_f32(entries + 12, 0.25);
-        m.put_f32(entries + 16, 0.5);
-        // entry 1 (newer)
-        m.put_u32(entries + 0x14, 0x4000_0000 + 9 * 0x100);
-        m.put_f32(entries + 0x18, 0.125);
-        m.put_f32(entries + 0x1c, 0.25);
-        m.put_f32(entries + 0x20, 0.25);
-        m.put_f32(entries + 0x24, 0.25);
-
-        let read = |at: u32, out: &mut [u8]| m.read(at, out);
         let mut out = Vec::new();
-        assert!(read_into(&read, 4923, &mut out));
+        assert!(read_into(&|at, buf| f.m.read(at, buf), 4923, &mut out));
         assert_eq!(&out[0..4], b"CTXA");
         assert_eq!(u32::from_le_bytes(out[4..8].try_into().unwrap()), 4923);
         assert_eq!(u32::from_le_bytes(out[8..12].try_into().unwrap()), 1);
         assert_eq!(u16::from_le_bytes(out[12..14].try_into().unwrap()), 8); // slot
         assert_eq!(u16::from_le_bytes(out[14..16].try_into().unwrap()), 0); // mesh
         assert_eq!(u16::from_le_bytes(out[16..18].try_into().unwrap()), 3); // mat
-        assert_eq!(out[18], 0); // overlay flags
-        assert_eq!(out[19], 2); // 2 layers
+        assert_eq!(out[18], 0); // GAME overlay flags
+        assert_eq!(out[19], 2); // 2 active layers
         // layer 0 = older (tex 6)
         assert_eq!(u16::from_le_bytes(out[20..22].try_into().unwrap()), 6);
         assert_eq!(f32::from_le_bytes(out[32..36].try_into().unwrap()), 0.25);
@@ -690,135 +802,98 @@ mod tests {
     }
 
     #[test]
-    fn reads_uv_scroll_mode_from_shader_param_buffer() {
-        let mut m = Memory::new();
-        m.alloc(MANAGER, 16);
-        m.alloc(CHR_COUNT, 16);
-        let mgr = 0x1000_0000;
-        let sets = 0x1000_1000;
-        let tex_ptrs = 0x1000_1200;
-        let insts = 0x1000_2000;
-        let slots_arr = 0x1000_2200;
-        let slots_entries = 0x1000_2400;
-        let params = 0x1000_3000;
-        let target = 0x1000_3200;
-        let ids = 0x1000_3400;
-        let entries = 0x1000_3600;
-        let chrs = 0x2000_0000;
-        let chr_inst = 0x3000_0000;
-        let objs = 0x3000_1000;
-        let obj0 = 0x3000_1200;
-        let mat_arr = 0x3000_1400;
-        let mat_ptrs = 0x3000_1600;
-        let mat2 = 0x3000_1800;
-        let pbuf = 0x3000_2000;
-        let t_param = 0x3000_2400;
-        let s_param = 0x3000_2600;
-        for base in [
-            mgr,
-            sets,
-            tex_ptrs,
-            insts,
-            slots_arr,
-            slots_entries,
-            params,
-            target,
-            ids,
-            entries,
-            chr_inst,
-            objs,
-            obj0,
-            mat_arr,
-            mat_ptrs,
-            mat2,
-            pbuf,
-            t_param,
-            s_param,
-        ] {
-            m.alloc(base, 0x200);
-        }
-        m.alloc(chrs, (CHR_SIZE * 2) as usize);
-
-        m.put_u32(CHR_COUNT, 2);
-        m.put_u32(CHR_ARRAY, chrs);
-        m.put_u8(chrs + CHR_ACTIVE, 1);
-        m.put_u32(chrs + CHR_RENDER_INSTANCE, chr_inst);
-
-        m.put_u32(MANAGER, mgr);
-        m.put_u32(mgr + SET_COUNT, 1);
-        m.put_u32(mgr + SET_BASE, sets);
-        m.put_u32(mgr + INST_COUNT, 1);
-        m.put_u32(mgr + INST_BASE, insts);
-
-        m.put_u32(sets, 2);
-        m.put_u32(sets + 4, tex_ptrs);
-        m.put_u32(tex_ptrs, 0x4000_0000);
-        m.put_u32(tex_ptrs + 4, 0x4000_0100);
-
-        m.put_u32(insts, 0);
-        m.put_u32(insts + 4, chr_inst);
-        m.put_u32(insts + 8, slots_arr);
-
-        // PArray count = 2 (out-of-line pointer at +4)
-        m.put_u32(slots_arr, 2 | 0x8000_0000);
-        m.put_u32(slots_arr + 4, slots_entries);
-        m.put_u32(slots_entries, params);
-        m.put_u32(slots_entries + 4, target);
-
-        m.put_u32(params + 0x38, t_param);
-        m.put_u32(params + 0x50, s_param);
-        m.put_u8(params + 0x70, 1); // UV mode
-        m.put_u32(params + 0x74, 2); // mat 2
-        m.put_u32(params + 0x78, 0); // mesh 0
-
-        m.put_u32(chr_inst + 4, objs);
-        m.put_u32(objs, obj0);
-        m.put_u32(obj0 + 0x10, mat_arr);
-        m.put_u32(mat_arr, 3);
-        m.put_u32(mat_arr + 4, mat_ptrs);
-        m.put_u32(mat_ptrs + 8, mat2);
-        m.put_u32(mat2 + 4, pbuf);
-        m.put_u32(pbuf, 0x80);
-        m.put_u16(t_param + 8, 0x20);
-        m.put_u16(s_param + 8, 0x28);
-        m.put_f32(pbuf + 0x20, 0.35);
-        m.put_f32(pbuf + 0x24, 0.72);
-        m.put_f32(pbuf + 0x28, 1.02);
-        m.put_f32(pbuf + 0x2c, 1.02);
-
-        m.put_u32(target, ids);
-        m.put_u32(target + 8, ids + 4);
-        m.put_u32(target + 0xc, entries + 0x14);
-        m.put_u32(entries, 0x4000_0100); // tex 1
+    fn reads_set_material_uv_two_layer_scroll_even_with_empty_target() {
+        // Mirrors TextureAnimationManager_setMaterialUV_006b33c0: writes layer 0 (u', v')
+        // and layer 1 (u', v' - 1.0) at scale (1.02, 1.02) directly to ShaderParamBuffer
+        // without populating target's history vector.
+        let mut f = Fixture::new(0, 0, 2, false);
+        f.set_game_layer(0, 1.0, Fixture::tex_ptr(1), [0.35, 0.72, 1.02, 1.02]);
+        f.set_game_layer(1, 1.0, Fixture::tex_ptr(1), [0.35, -0.28, 1.02, 1.02]);
 
         let mut out = Vec::new();
-        assert!(read_into(&|at, buf| m.read(at, buf), 99, &mut out));
+        assert!(read_into(&|at, buf| f.m.read(at, buf), 99, &mut out));
+        assert_eq!(out[18], 0);
+        assert_eq!(out[19], 2);
+        assert_eq!(u16::from_le_bytes(out[20..22].try_into().unwrap()), 1);
+        assert!((f32::from_le_bytes(out[24..28].try_into().unwrap()) - 0.35).abs() < 1e-6);
+        assert!((f32::from_le_bytes(out[28..32].try_into().unwrap()) - 0.72).abs() < 1e-6);
+        assert_eq!(u16::from_le_bytes(out[40..42].try_into().unwrap()), 1);
+        assert!((f32::from_le_bytes(out[48..52].try_into().unwrap()) - (-0.28)).abs() < 1e-6);
+    }
+
+    #[test]
+    fn reads_maya_uv_mode_and_omits_when_rects_or_weights_absent() {
+        // PCs c001/c002/c003/c005/c006/c007: CHR_TEXTURE_ANIMATION_UV uses baked
+        // AnimTranslate_MAYA / AnimScale_MAYA (params +0x68 / +0x6c) on layer 0 only.
+        let mut f = Fixture::new(0, 0, 2, true);
+        f.set_maya_layer0(1.0, Fixture::tex_ptr(1), [0.004, 0.535, 0.133, 0.172]);
+
+        let mut out = Vec::new();
+        assert!(read_into(&|at, buf| f.m.read(at, buf), 100, &mut out));
         assert_eq!(out[18], FLAG_UV_MODE);
         assert_eq!(out[19], 1);
         assert_eq!(u16::from_le_bytes(out[20..22].try_into().unwrap()), 1);
-        assert_eq!(f32::from_le_bytes(out[24..28].try_into().unwrap()), 0.35);
-        assert_eq!(f32::from_le_bytes(out[28..32].try_into().unwrap()), 0.72);
-
-        // When GAME params (+0x38/+0x50) are null, fall back to MAYA params (+0x68/+0x6c),
-        // matching PCs like c001/c006 whose eye rect is baked in AnimTranslate_MAYA/AnimScale_MAYA.
-        m.put_u32(params + 0x38, 0);
-        m.put_u32(params + 0x50, 0);
-        m.put_u32(params + 0x68, t_param);
-        m.put_u32(params + 0x6c, s_param);
-        m.put_f32(pbuf + 0x20, 0.004);
-        m.put_f32(pbuf + 0x24, 0.535);
-        m.put_f32(pbuf + 0x28, 0.133);
-        m.put_f32(pbuf + 0x2c, 0.172);
-        assert!(read_into(&|at, buf| m.read(at, buf), 100, &mut out));
         assert!((f32::from_le_bytes(out[24..28].try_into().unwrap()) - 0.004).abs() < 1e-6);
         assert!((f32::from_le_bytes(out[28..32].try_into().unwrap()) - 0.535).abs() < 1e-6);
         assert!((f32::from_le_bytes(out[32..36].try_into().unwrap()) - 0.133).abs() < 1e-6);
         assert!((f32::from_le_bytes(out[36..40].try_into().unwrap()) - 0.172).abs() < 1e-6);
 
-        // When neither GAME nor MAYA params exist, omit the target instead of smearing full UV.
-        m.put_u32(params + 0x68, 0);
-        m.put_u32(params + 0x6c, 0);
-        assert!(!read_into(&|at, buf| m.read(at, buf), 101, &mut out));
+        // graphicCharacterClearSummonLayers zeroes layer1 -> target disappears cleanly.
+        f.set_maya_layer0(0.0, Fixture::tex_ptr(1), [0.004, 0.535, 0.133, 0.172]);
+        assert!(!read_into(&|at, buf| f.m.read(at, buf), 101, &mut out));
         assert!(out.is_empty());
+
+        // Missing MAYA & GAME rect descriptors -> omit target instead of smearing full UV.
+        f.set_maya_layer0(1.0, Fixture::tex_ptr(1), [0.004, 0.535, 0.133, 0.172]);
+        f.m.put_u32(f.params + 0x68, 0);
+        f.m.put_u32(f.params + 0x6c, 0);
+        assert!(!read_into(&|at, buf| f.m.read(at, buf), 102, &mut out));
+        assert!(out.is_empty());
+    }
+
+    #[test]
+    fn enforces_mesh_bounds_and_ring_buffer_update_lookup() {
+        let mut f = Fixture::new(2, 0, 1, false);
+        f.set_game_layer(0, 1.0, Fixture::tex_ptr(4), [0.1, 0.2, 0.3, 0.4]);
+
+        // Out-of-bounds mesh index must be rejected cleanly without out-of-range reads.
+        f.m.put_u32(f.chr_inst, 0); // 0 meshes
+        let mut out = Vec::new();
+        assert!(!read_into(&|at, buf| f.m.read(at, buf), 1, &mut out));
+        assert!(out.is_empty());
+
+        // Restore valid mesh count and test Kept ring buffer across 4+ updates (x1..x4 speed).
+        f.m.put_u32(f.chr_inst, 1);
+        let mut kept = Kept::default();
+        for u in 10..16u32 {
+            f.set_game_layer(0, 1.0, Fixture::tex_ptr(u % 11), [0.1, 0.2, 0.3, 0.4]);
+            kept.record(&|at, buf| f.m.read(at, buf), u);
+        }
+        // Kept holds 12..=15.
+        assert!(kept.copy_into(Some(14), &mut out));
+        assert_eq!(u32::from_le_bytes(out[4..8].try_into().unwrap()), 14);
+        assert_eq!(u16::from_le_bytes(out[20..22].try_into().unwrap()), 3); // 14 % 11
+
+        assert!(kept.copy_into(None, &mut out));
+        assert_eq!(u32::from_le_bytes(out[4..8].try_into().unwrap()), 15);
+
+        // Older than ring buffer falls back to oldest kept (12).
+        assert!(kept.copy_into(Some(5), &mut out));
+        assert_eq!(u32::from_le_bytes(out[4..8].try_into().unwrap()), 12);
+
+        // Update counter moving backwards (new game / reload) clears stale history.
+        f.set_game_layer(0, 1.0, Fixture::tex_ptr(2), [0.1, 0.2, 0.3, 0.4]);
+        kept.record(&|at, buf| f.m.read(at, buf), 2);
+        assert!(kept.copy_into(Some(15), &mut out));
+        assert_eq!(u32::from_le_bytes(out[4..8].try_into().unwrap()), 2);
+        assert_eq!(u16::from_le_bytes(out[20..22].try_into().unwrap()), 2);
+
+        // Turn state machine: Idle -> Read -> Drop -> Idle.
+        let wanted = AtomicU32::new(0);
+        assert_eq!(turn(&wanted), Turn::Idle);
+        wanted.store(2, Ordering::Release);
+        assert_eq!(turn(&wanted), Turn::Read);
+        assert_eq!(turn(&wanted), Turn::Drop);
+        assert_eq!(turn(&wanted), Turn::Idle);
     }
 }
