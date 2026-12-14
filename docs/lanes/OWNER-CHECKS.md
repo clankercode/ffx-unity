@@ -2112,6 +2112,12 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      brighter flash; (4) at ×2/×4 the screen animates at normal speed.
      Result:
 
+287. **Speed buttons, ×3, ×12 and ×16** (B318 speed-16x, 28c8ff3da). (1) Settings › Game: click and mouse-wheel the
+     ten speed buttons (¼× to 16×) at normal and large Interface scale, both looks; step with `[` `]`. (2) Try ×3, ×12
+     and ×16 in the field, a battle and a cutscene: sound keeps pitch, nothing stalls. (3) The cutscene skip still
+     runs at ×8.
+     Result:
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a

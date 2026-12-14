@@ -132,7 +132,9 @@ namespace FFXU.Runtime.Media
             var host = GameHost.Instance;
             bool paused = game.IsPaused || host?.View.Current?.World.Paused == true;
             if (paused) { if (_video.isPlaying) _video.Pause(); return; }
-            float speed = Mathf.Clamp((float)Effects.RunningSpeedNow.Of(game), .1f, 8f);
+            // lane B318 (speed-16x): the list's top speed (x16), not a copy of the old x8 limit; Unity documents no
+            // maximum for playbackSpeed.
+            float speed = Mathf.Clamp((float)Effects.RunningSpeedNow.Of(game), .1f, (float)UserSettings.MaxSpeed);
             if (_video.canSetPlaybackSpeed && Mathf.Abs(_video.playbackSpeed - speed) > .01f) _video.playbackSpeed = speed;
             if (!_video.isPlaying) _video.Play();
         }
