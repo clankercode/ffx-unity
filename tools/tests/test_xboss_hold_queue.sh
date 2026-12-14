@@ -666,4 +666,110 @@ fi
 kill "$p_wrap9" 2>/dev/null || true
 wait "$p_wrap9" 2>/dev/null || true
 
-printf 'xboss hold queue test: PASS (9 cases)\n'
+# --------------------------------------------------------------------------------
+# Case 10: Older state-*.json in same data_dir, dirty tmc stop, and game_pid reuse
+# --------------------------------------------------------------------------------
+c10=$tmp/case10
+mkdir -p "$c10/home/.ffxu-mp-hold.q" "$c10/tmc-state"
+mpq10=$c10/queue.md
+printf '%s\n' '- 10:00 mp1 HOLDS 24 (test hold)' > "$mpq10"
+
+sleep 30 &
+p_live10=$!; bg_pids+=("$p_live10")
+_xboss_pid_info "$p_live10"
+live10_start=$_xboss_proc_start
+data10="$c10/reused/data"
+now10=$(date +%s)
+
+# 10a: Older exited state-40.json for the same data_dir (launched & exited BEFORE holder acquired) must NOT evict live holder.
+cat > "$c10/tmc-state/state-40.json" <<EOF
+{"game":"ffxu","phase":"exited","exit_code":0,"launched_epoch":$((now10 - 120)),"ended_epoch":$((now10 - 90)),"argv":["/player","--data-dir=$data10"]}
+EOF
+cat > "$c10/home/.ffxu-mp-hold.q/.holder" <<EOF
+$p_live10 $live10_start new-holder-same-dir
+acquired=$now10
+data_dir=$data10
+EOF
+FFXU_XBOSS_TMC_STATE_DIR="$c10/tmc-state" FFXU_XBOSS_HOLD_GRACE=1 _xboss_read_holder "$c10/home/.ffxu-mp-hold.q"
+if [[ $_xboss_current_holder != "new-holder-same-dir" || ! -f $c10/home/.ffxu-mp-hold.q/.holder ]]; then
+    printf 'FAIL case 10a (older state file evicted new live holder): current=(%s) stale=(%s)\n' \
+        "$_xboss_current_holder" "$_xboss_stale_holder" >&2
+    exit 1
+fi
+
+# 10b: Same older exited state-40.json must NOT evict a live queued waiter ticket in _xboss_scan_queue.
+cat > "$c10/home/.ffxu-mp-hold.q/1-0000000001" <<EOF
+$p_live10 $live10_start queued-waiter-same-dir
+created=$now10
+data_dir=$data10
+EOF
+cat > "$c10/home/.ffxu-mp-hold.q/1-0000000002" <<EOF
+$$ $(_xboss_pid_info "$$"; printf '%s' "$_xboss_proc_start") self-waiter
+created=$now10
+EOF
+FFXU_XBOSS_TMC_STATE_DIR="$c10/tmc-state" FFXU_XBOSS_HOLD_GRACE=1 _xboss_scan_queue "$c10/home/.ffxu-mp-hold.q" "$c10/home/.ffxu-mp-hold.q/1-0000000002"
+if [[ $_xboss_my_pos != 2 || $_xboss_first_note != "queued-waiter-same-dir" || ! -f $c10/home/.ffxu-mp-hold.q/1-0000000001 ]]; then
+    printf 'FAIL case 10b (older state file evicted queued waiter): pos=%s first=(%s) exists=%s\n' \
+        "$_xboss_my_pos" "$_xboss_first_note" "$(test -f "$c10/home/.ffxu-mp-hold.q/1-0000000001" && echo yes || echo no)" >&2
+    exit 1
+fi
+rm -f -- "$c10/home/.ffxu-mp-hold.q/1-0000000001" "$c10/home/.ffxu-mp-hold.q/1-0000000002"
+
+# 10c: Dirty tmc stop with a still-alive remaining_pids entry must NOT be treated as exited.
+sleep 30 &
+p_rem10=$!; bg_pids+=("$p_rem10")
+cat > "$c10/tmc-state/state-40.json" <<EOF
+{"game":"ffxu","phase":"stopped","exit_code":null,"dirty":true,"remaining_pids":[$p_rem10],"launched_epoch":$((now10 - 20)),"stopped_at":"$(date -d "@$((now10 - 10))" +%Y-%m-%dT%H:%M:%S)","argv":["/player","--data-dir=$data10"]}
+EOF
+cat > "$c10/home/.ffxu-mp-hold.q/.holder" <<EOF
+$p_live10 $live10_start dirty-stop-holder
+acquired=$((now10 - 25))
+data_dir=$data10
+EOF
+FFXU_XBOSS_TMC_STATE_DIR="$c10/tmc-state" FFXU_XBOSS_HOLD_GRACE=1 _xboss_read_holder "$c10/home/.ffxu-mp-hold.q"
+if [[ $_xboss_current_holder != "dirty-stop-holder" || ! -f $c10/home/.ffxu-mp-hold.q/.holder ]]; then
+    printf 'FAIL case 10c (dirty stop with live remaining pid evicted holder): current=(%s) stale=(%s)\n' \
+        "$_xboss_current_holder" "$_xboss_stale_holder" >&2
+    exit 1
+fi
+kill "$p_rem10" 2>/dev/null || true
+wait "$p_rem10" 2>/dev/null || true
+
+# 10d: PID reuse on game_pid (started_epoch 120s ago, but game_pid was spawned just now) IS detected as game_dead,
+# while a live game_pid with matching started_epoch is kept active.
+sleep 30 &
+p_game10=$!; bg_pids+=("$p_game10")
+now10d=$(date +%s)
+cat > "$c10/tmc-state/state-40.json" <<EOF
+{"game":"ffxu","phase":"running","game_pid":$p_game10,"launched_epoch":$((now10d - 1)),"started_epoch":$now10d,"argv":["/player","--data-dir=$data10"]}
+EOF
+cat > "$c10/home/.ffxu-mp-hold.q/.holder" <<EOF
+$p_live10 $live10_start live-game-holder
+acquired=$((now10d - 2))
+data_dir=$data10
+EOF
+FFXU_XBOSS_TMC_STATE_DIR="$c10/tmc-state" FFXU_XBOSS_HOLD_GRACE=0 _xboss_read_holder "$c10/home/.ffxu-mp-hold.q"
+if [[ $_xboss_current_holder != "live-game-holder" || ! -f $c10/home/.ffxu-mp-hold.q/.holder ]]; then
+    printf 'FAIL case 10d (live game with matching started_epoch wrongly skipped): current=(%s) stale=(%s)\n' \
+        "$_xboss_current_holder" "$_xboss_stale_holder" >&2
+    exit 1
+fi
+# Now simulate PID reuse: state says game started 120s ago, while p_game10 actually started now.
+cat > "$c10/tmc-state/state-40.json" <<EOF
+{"game":"ffxu","phase":"running","game_pid":$p_game10,"launched_epoch":$((now10d - 125)),"started_epoch":$((now10d - 120)),"argv":["/player","--data-dir=$data10"]}
+EOF
+cat > "$c10/home/.ffxu-mp-hold.q/.holder" <<EOF
+$p_live10 $live10_start reused-pid-holder
+acquired=$((now10d - 130))
+data_dir=$data10
+EOF
+FFXU_XBOSS_TMC_STATE_DIR="$c10/tmc-state" FFXU_XBOSS_HOLD_GRACE=0 _xboss_read_holder "$c10/home/.ffxu-mp-hold.q"
+if [[ -n $_xboss_current_holder || -e $c10/home/.ffxu-mp-hold.q/.holder || $_xboss_stale_holder != *"player pid $p_game10 exited"* ]]; then
+    printf 'FAIL case 10d (PID reuse on game_pid not detected): current=(%s) stale=(%s)\n' \
+        "$_xboss_current_holder" "$_xboss_stale_holder" >&2
+    exit 1
+fi
+kill "$p_game10" "$p_live10" 2>/dev/null || true
+wait "$p_game10" "$p_live10" 2>/dev/null || true
+
+printf 'xboss hold queue test: PASS (10 cases)\n'

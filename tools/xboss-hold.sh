@@ -73,10 +73,10 @@ _xboss_log_stderr() {
 }
 
 _xboss_write_entry_body() {
-    local note=$1 acquired=${2:-}
+    local note=$1 ts_key=${2:-} ts_val=${3:-}
     printf '%s %s %s\n' "$_XBOSS_HOLD_PID" "$_XBOSS_HOLD_START" "$note"
-    if [[ -n $acquired ]]; then
-        printf 'acquired=%s\n' "$acquired"
+    if [[ -n $ts_key && -n $ts_val ]]; then
+        printf '%s=%s\n' "$ts_key" "$ts_val"
     fi
     if [[ -n ${_XBOSS_HOLD_DATA_DIR:-} ]]; then
         printf 'data_dir=%s\n' "$_XBOSS_HOLD_DATA_DIR"
@@ -97,6 +97,9 @@ _xboss_parse_entry() {
     _xboss_entry_data_dir=""
     _xboss_entry_player_pid=""
     _xboss_entry_player_start=""
+    _xboss_entry_acquired=""
+    _xboss_entry_created=""
+    _xboss_entry_min_epoch=""
     {
         IFS=' ' read -r _xboss_entry_pid _xboss_entry_start _xboss_entry_note || return 1
         while IFS= read -r line || [[ -n $line ]]; do
@@ -104,22 +107,77 @@ _xboss_parse_entry() {
             key=${line%%=*}
             val=${line#*=}
             case $key in
+                acquired) _xboss_entry_acquired=$val ;;
+                created) _xboss_entry_created=$val ;;
                 data_dir) _xboss_entry_data_dir=$val ;;
                 player_pid) _xboss_entry_player_pid=$val ;;
                 player_start) _xboss_entry_player_start=$val ;;
             esac
         done
     } < "$f" 2>/dev/null || return 1
+    _xboss_entry_min_epoch=${_xboss_entry_acquired:-$_xboss_entry_created}
     [[ -n $_xboss_entry_pid ]]
 }
 
 _xboss_tmc_state_check() {
-    local tmc_dir=$1 data_dir=$2
+    local tmc_dir=$1 data_dir=$2 min_epoch=${3:-}
     [[ -n $data_dir && -d $tmc_dir ]] || return 1
-    python3 -I - "$tmc_dir" "$data_dir" 7>&- 2>/dev/null <<'PY'
+    python3 -I - "$tmc_dir" "$data_dir" "$min_epoch" 7>&- 2>/dev/null <<'PY'
 import glob, json, os, sys, time
 
 tmc_dir, data_dir = sys.argv[1], sys.argv[2]
+min_ep = None
+if len(sys.argv) > 3 and sys.argv[3]:
+    try:
+        min_ep = float(sys.argv[3])
+    except ValueError:
+        min_ep = None
+
+def boot_time():
+    try:
+        with open("/proc/stat", encoding="utf-8") as fh:
+            for line in fh:
+                if line.startswith("btime "):
+                    return float(line.split()[1])
+    except (OSError, ValueError, IndexError):
+        pass
+    return None
+
+_BTIME = None
+_CLK_TCK = None
+
+def pid_alive(pid, expected_started_ep=None):
+    global _BTIME, _CLK_TCK
+    try:
+        with open(f"/proc/{pid}/stat", encoding="utf-8") as fh:
+            stat_line = fh.read()
+        rest = stat_line.rsplit(") ", 1)[1].split()
+        if not rest or rest[0] in ("Z", "X", "x"):
+            return False
+        if expected_started_ep is not None and len(rest) > 19:
+            if _BTIME is None:
+                _BTIME = boot_time()
+            if _CLK_TCK is None:
+                try:
+                    _CLK_TCK = float(os.sysconf("SC_CLK_TCK"))
+                except (OSError, ValueError):
+                    _CLK_TCK = 0.0
+            if _BTIME is not None and _CLK_TCK:
+                proc_start = _BTIME + int(rest[19]) / _CLK_TCK
+                if proc_start < expected_started_ep - 5.0 or proc_start > expected_started_ep + 30.0:
+                    return False
+        return True
+    except (OSError, IndexError, ValueError):
+        return False
+
+def parse_iso_local(ts):
+    if isinstance(ts, str) and ts:
+        try:
+            return time.mktime(time.strptime(ts, "%Y-%m-%dT%H:%M:%S"))
+        except ValueError:
+            pass
+    return None
+
 want = "--data-dir=" + data_dir
 best = None
 best_key = (-1.0, "")
@@ -134,11 +192,21 @@ for path in sorted(glob.glob(os.path.join(tmc_dir, "state-*.json"))):
     argv = d.get("argv") or []
     if want not in argv:
         continue
-    launched = d.get("launched_epoch")
-    try:
-        lval = float(launched) if launched is not None else os.path.getmtime(path)
-    except (TypeError, ValueError, OSError):
-        lval = 0.0
+    lval = None
+    for fld in ("launched_epoch", "started_epoch"):
+        v = d.get(fld)
+        if isinstance(v, (int, float)):
+            lval = float(v)
+            break
+    if lval is None:
+        lval = parse_iso_local(d.get("launched_at"))
+    if lval is None:
+        try:
+            lval = os.path.getmtime(path)
+        except OSError:
+            lval = 0.0
+    if min_ep is not None and lval < min_ep - 2.0:
+        continue
     key = (lval, path)
     if key >= best_key:
         best_key = key
@@ -150,6 +218,12 @@ if best is None:
 
 path, d = best
 inst = os.path.basename(path)
+if d.get("dirty"):
+    for rp in (d.get("remaining_pids") or []):
+        if isinstance(rp, int) and rp > 0 and pid_alive(rp):
+            print("active")
+            sys.exit(0)
+
 phase = d.get("phase") or ""
 if "exit_code" in d or "stopped_at" in d or phase in ("exited", "stopped"):
     exit_ep = None
@@ -157,34 +231,25 @@ if "exit_code" in d or "stopped_at" in d or phase in ("exited", "stopped"):
         exit_ep = float(d["ended_epoch"])
     else:
         for fld in ("ended_at", "stopped_at"):
-            ts = d.get(fld)
-            if isinstance(ts, str) and ts:
-                try:
-                    exit_ep = time.mktime(time.strptime(ts, "%Y-%m-%dT%H:%M:%S"))
-                    break
-                except ValueError:
-                    pass
+            exit_ep = parse_iso_local(d.get(fld))
+            if exit_ep is not None:
+                break
     if exit_ep is None:
         try:
             exit_ep = os.path.getmtime(path)
         except OSError:
             exit_ep = time.time()
+    if min_ep is not None and exit_ep < min_ep:
+        print("none")
+        sys.exit(0)
     age = int(max(0.0, time.time() - exit_ep))
     print(f"exited {age} {inst}")
     sys.exit(0)
 
 gpid = d.get("game_pid")
 if phase == "running" and isinstance(gpid, int) and gpid > 0:
-    alive = False
-    try:
-        with open(f"/proc/{gpid}/stat", encoding="utf-8") as fh:
-            stat_line = fh.read()
-        rest = stat_line.rsplit(") ", 1)[1].split()
-        if rest and rest[0] not in ("Z", "X", "x"):
-            alive = True
-    except (OSError, IndexError):
-        alive = False
-    if not alive:
+    started_ep = float(d["started_epoch"]) if isinstance(d.get("started_epoch"), (int, float)) else None
+    if not pid_alive(gpid, started_ep):
         print(f"game_dead {gpid} {inst}")
         sys.exit(0)
 
@@ -207,7 +272,7 @@ _xboss_dead_age_check() {
 }
 
 _xboss_entry_exited_past_grace() {
-    local qdir=$1 epid=$2 estart=$3 data_dir=$4 player_pid=$5 player_start=$6
+    local qdir=$1 epid=$2 estart=$3 data_dir=$4 player_pid=$5 player_start=$6 min_epoch=${7:-}
     local grace=${FFXU_XBOSS_HOLD_GRACE:-15}
     local tmc_dir=${FFXU_XBOSS_TMC_STATE_DIR:-$HOME/.local/share/ffxu-multibox}
     local st kind a b
@@ -227,7 +292,7 @@ _xboss_entry_exited_past_grace() {
     fi
 
     if [[ -n $data_dir && -d $tmc_dir ]]; then
-        st=$(_xboss_tmc_state_check "$tmc_dir" "$data_dir" || true)
+        st=$(_xboss_tmc_state_check "$tmc_dir" "$data_dir" "$min_epoch" || true)
         kind=${st%% *}
         case $kind in
             exited)
@@ -257,10 +322,10 @@ _xboss_entry_exited_past_grace() {
 
 _xboss_take_ticket() {
     local qdir=$1 prio=$2 note=$3
-    local cfd seq ticket tmp
+    local cfd seq ticket tmp created
     mkdir -p -- "$qdir"
     exec {cfd}>"$qdir/.counter.lock"
-    flock -x "$cfd"
+    flock -x "$cfd" 7>&-
     seq=0
     if [[ -f $qdir/.counter ]]; then
         IFS= read -r seq < "$qdir/.counter" || true
@@ -269,19 +334,22 @@ _xboss_take_ticket() {
     seq=$((seq + 1))
     printf '%s\n' "$seq" > "$qdir/.counter"
     printf -v ticket '%s/%d-%010d' "$qdir" "$prio" "$seq"
+    created=$(date +%s 2>/dev/null || echo 0)
     tmp="$qdir/.tmp.${_XBOSS_HOLD_PID}"
-    _xboss_write_entry_body "$note" > "$tmp"
+    _xboss_write_entry_body "$note" created "$created" > "$tmp"
     mv -f -- "$tmp" "$ticket"
-    flock -u "$cfd"
+    flock -u "$cfd" 7>&-
     exec {cfd}>&-
     _XBOSS_HOLD_TICKET=$ticket
 }
 
 _xboss_write_holder() {
-    local qdir=$1 note=$2 tmp acquired
+    local qdir=$1 note=$2 tmp
     tmp="$qdir/.holder.tmp.${_XBOSS_HOLD_PID}"
-    acquired=$(date +%s 2>/dev/null || echo 0)
-    _xboss_write_entry_body "$note" "$acquired" > "$tmp"
+    if [[ -z ${_XBOSS_HOLD_ACQUIRED:-} ]]; then
+        _XBOSS_HOLD_ACQUIRED=$(date +%s 2>/dev/null || echo 0)
+    fi
+    _xboss_write_entry_body "$note" acquired "$_XBOSS_HOLD_ACQUIRED" > "$tmp"
     mv -f -- "$tmp" "$qdir/.holder"
     _XBOSS_HOLD_HOLDER_FILE="$qdir/.holder"
 }
@@ -312,7 +380,7 @@ _xboss_read_holder() {
         return 0
     fi
     if _xboss_entry_exited_past_grace "$qdir" "$_xboss_entry_pid" "$_xboss_entry_start" \
-        "$_xboss_entry_data_dir" "$_xboss_entry_player_pid" "$_xboss_entry_player_start"; then
+        "$_xboss_entry_data_dir" "$_xboss_entry_player_pid" "$_xboss_entry_player_start" "$_xboss_entry_min_epoch"; then
         _xboss_stale_holder="${_xboss_entry_note:-pid-$_xboss_entry_pid} (pid $_xboss_entry_pid, $_xboss_stale_reason)"
         rm -f -- "$qdir/.holder" "$qdir/.dead.${_xboss_entry_pid}.${_xboss_entry_start}.pid" \
             "$qdir/.dead.${_xboss_entry_pid}.${_xboss_entry_start}.tmc" 2>/dev/null || true
@@ -348,6 +416,7 @@ xboss_hold_cleanup() {
         fi
     fi
     _XBOSS_HOLD_HOLDER_FILE=""
+    _XBOSS_HOLD_ACQUIRED=""
 }
 
 xboss_hold_release() {
@@ -380,7 +449,7 @@ _xboss_scan_queue() {
         if [[ $f != "$my_ticket" ]]; then
             if ! _xboss_pid_alive "$_xboss_entry_pid" "$_xboss_entry_start" || \
                 _xboss_entry_exited_past_grace "$qdir" "$_xboss_entry_pid" "$_xboss_entry_start" \
-                    "$_xboss_entry_data_dir" "$_xboss_entry_player_pid" "$_xboss_entry_player_start"; then
+                    "$_xboss_entry_data_dir" "$_xboss_entry_player_pid" "$_xboss_entry_player_start" "$_xboss_entry_min_epoch"; then
                 rm -f -- "$f" "$qdir/.dead.${_xboss_entry_pid}.${_xboss_entry_start}.pid" \
                     "$qdir/.dead.${_xboss_entry_pid}.${_xboss_entry_start}.tmc" 2>/dev/null || true
                 continue
@@ -417,6 +486,7 @@ xboss_hold_acquire() {
     _XBOSS_HOLD_QDIR=$qdir
     _XBOSS_HOLD_TICKET=""
     _XBOSS_HOLD_HOLDER_FILE=""
+    _XBOSS_HOLD_ACQUIRED=""
     _XBOSS_SLEEP_PID=""
     _XBOSS_HOLD_DATA_DIR=${FFXU_XBOSS_HOLD_DATA_DIR:-}
     _XBOSS_HOLD_PLAYER_PID=${FFXU_XBOSS_HOLD_PLAYER_PID:-}
