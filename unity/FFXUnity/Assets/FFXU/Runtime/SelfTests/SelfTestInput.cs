@@ -451,6 +451,21 @@ namespace FFXU.Runtime
         }
 
         /// <summary>
+        /// Lane B313: queues one update-paced tap of <paramref name="scan"/> only when no tap of that key is already
+        /// queued, held, in its release gap, or active as a wall-timed tap (<see cref="GameHost.IsScanTapBusy"/>).
+        /// Returns true when a press was queued, so timed re-tap loops only advance their retry clock when a press
+        /// actually went out and cannot double-queue a toggle/confirm on a slow box.
+        /// </summary>
+        public static bool TapIfIdle(GameHost host, int scan, int updates = 2) =>
+            host.TapUpdatesIfIdle(scan, updates);
+
+        internal static bool TapIfIdle(GameInput input, int scan, int updates = 2) =>
+            input.TapUpdatesIfIdle(scan, updates);
+
+        internal static bool TapIfIdle(GameInput input, int scan, int updates, double now) =>
+            input.TapUpdatesIfIdle(scan, updates, now);
+
+        /// <summary>
         /// Update-paced retry gate for self-tests that inject a DirectInput scan tap (via
         /// <see cref="GameHost.TapUpdates"/>) or a UI pointer action and wait for the game to act on it. A single tap
         /// can land while a menu is still fading in (for example <c>TkMenuCtrlMain</c>'s 28-tick fade or
@@ -497,10 +512,14 @@ namespace FFXU.Runtime
 
             public bool TryTap(GameHost host, int step, int scan, uint update, double now,
                 int holdUpdates = 3, uint retryUpdates = DefaultRetryUpdates, double retrySeconds = DefaultRetrySeconds)
+                => TryTap(host.Input, step, scan, update, now, holdUpdates, retryUpdates, retrySeconds);
+
+            internal bool TryTap(GameInput input, int step, int scan, uint update, double now,
+                int holdUpdates = 3, uint retryUpdates = DefaultRetryUpdates, double retrySeconds = DefaultRetrySeconds)
             {
+                if (input.IsScanTapBusy(scan, now)) return false;
                 if (!ShouldFire(step, scan, update, now, retryUpdates, retrySeconds)) return false;
-                host.TapUpdates(scan, holdUpdates);
-                return true;
+                return input.TapUpdatesIfIdle(scan, holdUpdates, now);
             }
         }
 

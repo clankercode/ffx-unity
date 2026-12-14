@@ -267,7 +267,7 @@ namespace FFXU.Runtime
                         _error = $"{name}: stuck in a scene at {(stood.HasValue ? stood.Value.ToString("F0") : "?")} in {from} (no progress for {Stuck:F0}s)";
                         break;
                     }
-                    if (now - tapped > 0.6) { host.TapUpdates(0x1c, 2); tapped = now; }
+                    if (now - tapped > 0.6 && SelfTestInput.TapIfIdle(host, 0x1c, 2)) tapped = now;
                     yield return null;
                     continue;
                 }

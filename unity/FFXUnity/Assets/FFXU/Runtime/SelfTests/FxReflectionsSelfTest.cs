@@ -643,7 +643,7 @@ namespace FFXU.Runtime.SelfTests
         {
             double now = Time.realtimeSinceStartupAsDouble;
             if (now < _nextTap) return;
-            host.TapUpdates(key, 2);
+            if (!SelfTestInput.TapIfIdle(host, key, 2)) return;
             _nextTap = now + cooldown;
         }
 

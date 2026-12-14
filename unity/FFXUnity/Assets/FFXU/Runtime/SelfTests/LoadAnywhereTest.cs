@@ -270,7 +270,7 @@ namespace FFXU.Runtime
                 case Place.FieldMenu:
                     if (s.Menus.MainMask != 0) return game.LoadAvailability is 7 or 1;
                     // as FormationSelfTest opens it: a tap over two game updates, again every 1.5 s until it shows
-                    if (now - _at > 1 && now - _lastTap > 1.5) { _host!.TapUpdates(Triangle); _lastTap = now; }
+                    if (now - _at > 1 && now - _lastTap > 1.5 && SelfTestInput.TapIfIdle(_host!, Triangle)) _lastTap = now;
                     return false;
                 case Place.Battle:
                     // the battle shown and the game saying so (its intro messages may still run: the route is the same)
@@ -280,9 +280,8 @@ namespace FFXU.Runtime
                     return game.LoadAvailability == 5 || w.MapChange;
                 case Place.Title:
                     if (w.Map == TitleMap && game.LoadAvailability == 1) return true;
-                    if (w.Map == OpeningMap && now - _lastTap > 1.0)
+                    if (w.Map == OpeningMap && now - _lastTap > 1.0 && SelfTestInput.TapIfIdle(_host!, StartScan))
                     {
-                        _host!.TapUpdates(StartScan);
                         _lastTap = now;
                     }
                     return false;
