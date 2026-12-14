@@ -102,7 +102,8 @@ namespace FFXU.Runtime.Effects
         private bool AtOneReplaced(int drawIndex, string id, Draw d) =>
             FallTaken(id, d)
             || (Looks.Underwater.UnderwaterRuntime.Replaces && IsUnderwaterOverlay(id, d, out _))
-            || Remaster.EffectReplacements.IsSkipped(id, FxOwner(drawIndex));
+            || Remaster.EffectReplacements.IsSkipped(id, FxOwner(drawIndex))
+            || Remaster.EffectReplacements.IsDrawSkipped(drawIndex);
 
         private void FlickerReset()
         {
@@ -505,6 +506,7 @@ namespace FFXU.Runtime.Effects
             }
             Revision++;
             ApplyGrowthHold();
+            EnsureDrawFiltersCaptured();
             FlickerObserve();
             AtOneTakeAt(ticks, _flicker.Changed);
         }
