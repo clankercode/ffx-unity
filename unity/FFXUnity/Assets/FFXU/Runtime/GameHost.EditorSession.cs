@@ -17,7 +17,7 @@ namespace FFXU.Runtime
             if (Game is not { } game || game.EditorHandle == IntPtr.Zero) return;
             _input.ReleaseHeld(game);
             for (int slot = 0; slot < 4; slot++) game.PadRemoved(slot);
-            _input = new GameInput();
+            _input.Dispose();
             _captors.Clear();
             _autoInput.Clear(); // lane B322 review: no hold outlives the game it was taken for
             game.SetFocus(false);
