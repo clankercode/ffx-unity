@@ -385,7 +385,7 @@ namespace FFXU.Runtime.UI.Battle
             for (int k = 0; k < _lives.Count; k++)
             {
                 var c = _lives[k];
-                if (!c.Closed || c.Misses > MissFrames) continue;
+                if (!c.Closed) continue;
                 int span = SpanMs(c);
                 closed++; sum += span;
                 if (span < min) min = span;
