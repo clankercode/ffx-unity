@@ -1047,15 +1047,17 @@ end)
             view.SyncAndConsumeForTest(12.1);
             Assert.That(view.DetachedFloatCount(12.1), Is.EqualTo(0), "disabling mod must clear detached floats");
 
-            // Fade hold keeps a battle-only group visible across battle_end while kill/overkill floats still play
+            // Fade hold keeps an in-battle group visible while kill/overkill floats still play, then drops immediately once battle ends
             var fade = new HudFadeAnim();
             Assert.That(fade.Update(true, false, 0.0, 0.3, 1.5, 0.0), Is.EqualTo(0f).Within(1e-4f));
             Assert.That(fade.Update(true, false, 0.4, 0.3, 1.5, 0.0), Is.EqualTo(1f).Within(1e-4f));
-            bool hold = HudFadeAnim.ShouldHold(showPlace: false, visible: true, hidden: false, keepForFloats: true, keepSec: 3.42, everShown: true);
-            Assert.That(hold, Is.True, "battle-end must hold a shown KeepForFloats group while floats remain");
-            Assert.That(fade.Update(hold, true, 1.0, 0.3, 1.5, 3.42), Is.EqualTo(1f).Within(1e-4f));
-            Assert.That(fade.Update(hold, true, 4.0, 0.3, 1.5, 0.42), Is.EqualTo(1f).Within(1e-4f));
-            bool done = HudFadeAnim.ShouldHold(showPlace: false, visible: true, hidden: false, keepForFloats: true, keepSec: 0.0, everShown: true);
+            bool holdInBattle = HudFadeAnim.ShouldHold(showPlace: true, visible: false, hidden: false, keepForFloats: true, keepSec: 3.42, everShown: true);
+            Assert.That(holdInBattle, Is.True, "in-battle hidden KeepForFloats group must hold while floats remain");
+            Assert.That(fade.Update(holdInBattle, true, 1.0, 0.3, 1.5, 3.42), Is.EqualTo(1f).Within(1e-4f));
+            Assert.That(fade.Update(holdInBattle, true, 4.0, 0.3, 1.5, 0.42), Is.EqualTo(1f).Within(1e-4f));
+            bool afterBattle = HudFadeAnim.ShouldHold(showPlace: false, visible: true, hidden: false, keepForFloats: true, keepSec: 3.42, everShown: true);
+            Assert.That(afterBattle, Is.False, "nothing may be held once showPlace is false (battle ended)");
+            bool done = HudFadeAnim.ShouldHold(showPlace: true, visible: false, hidden: false, keepForFloats: true, keepSec: 0.0, everShown: true);
             Assert.That(done, Is.False);
             Assert.That(fade.Update(done, true, 5.0, 0.3, 1.5, 0.0), Is.EqualTo(0f).Within(1e-4f));
         }
@@ -1477,6 +1479,114 @@ end)
             Assert.That(view.TryFindLiveFloat("boss-bars", 35.55, out var wave2Kill, ModHudFloatKind.Kill), Is.True,
                 "wave 2 plain kill must emit Kill, not stale Overkill from wave 1");
             Assert.That(wave2Kill.Value, Is.EqualTo(100));
+        }
+
+        [Test]
+        public void HoldsAndPoolsDoNotLeakAcrossBattleEndReloadClearOrMissedPromote()
+        {
+            // 1. Battle-only group must NOT hold once showPlace is false (battle ended -> field/menu)
+            Assert.That(
+                HudFadeAnim.ShouldHold(showPlace: false, visible: true, hidden: false, keepForFloats: true, keepSec: 3.42, everShown: true),
+                Is.False, "nothing may be drawn after the battle ends (showPlace == false)");
+            Assert.That(
+                HudFadeAnim.ShouldHold(showPlace: true, visible: false, hidden: false, keepForFloats: true, keepSec: 3.42, everShown: true),
+                Is.True, "in-battle hidden group still holds while kill/overkill floats remain");
+
+            // 2. Missed promote = true on a channel with no live kill/overkill must NOT spawn a duplicate float
+            var ch = new HudFloatChannel();
+            ch.Spawn(9999, ModHudFloatKind.Overkill, 0, 1f, 0f, 0f, 1.0, promote: true);
+            Assert.That(ch.Remaining(1.0), Is.EqualTo(0.0), "promote=true with no active kill float must not spawn a new float");
+
+            // 3. Lua reload and ffxu.draw.clear() must immediately clear detached floats (zero leaks across reload or new battle)
+            WriteMod("leakcheck", 14, @"
+ffxu.draw.group('g', { anchor = 'top', show = 'battle', width = 400, height = 80, visible = true, keep_for_floats = true })
+ffxu.on('update', function()
+  if ffxu.state.game_time == 50 then
+    ffxu.draw.float('g', { channel = 'c', value = 5555, kind = 'overkill', overkill_style = 0 })
+  elseif ffxu.state.game_time == 51 then
+    ffxu.draw.clear()
+  end
+end)
+");
+            var host = CreateHost();
+            var view = new ModHudView(host);
+            view.SyncAndConsumeForTest(1.0);
+
+            _state.GameTime = 50.0;
+            host.Fire(ModEvent.Update);
+            view.SyncAndConsumeForTest(2.0);
+            Assert.That(view.LiveFloatCount(2.1), Is.EqualTo(1));
+
+            // Reload while overkill is active -> must clear, never detach stale pre-reload floats
+            host.Reload("leakcheck");
+            view.SyncAndConsumeForTest(2.2);
+            Assert.That(view.DetachedFloatCount(2.2), Is.EqualTo(0), "Lua reload must not leave detached floats behind");
+            Assert.That(view.LiveFloatCount(2.2), Is.EqualTo(0), "Lua reload must clear live floats");
+
+            // Trigger overkill then call ffxu.draw.clear() (as on battle_start) -> must clear, never detach into next battle
+            _state.GameTime = 50.0;
+            host.Fire(ModEvent.Update);
+            view.SyncAndConsumeForTest(5.0, battle: true, map: 10);
+            Assert.That(view.LiveFloatCount(5.1), Is.EqualTo(1));
+
+            _state.GameTime = 51.0;
+            host.Fire(ModEvent.Update);
+            view.SyncAndConsumeForTest(5.2, battle: true, map: 10);
+            Assert.That(view.DetachedFloatCount(5.2), Is.EqualTo(0), "ffxu.draw.clear() must clear floats rather than detaching them into the next battle");
+
+            // 4. Battle end (battle: false) and room change (map change) immediately clear battle floats
+            host.Reload("leakcheck");
+            view.SyncAndConsumeForTest(8.0, battle: true, map: 10);
+            _state.GameTime = 50.0;
+            host.Fire(ModEvent.Update);
+            view.SyncAndConsumeForTest(8.1, battle: true, map: 10);
+            Assert.That(view.LiveFloatCount(8.2), Is.EqualTo(1));
+            view.SyncAndConsumeForTest(8.3, battle: false, map: 10);
+            Assert.That(view.LiveFloatCount(8.3), Is.EqualTo(0), "leaving battle must clear all battle floats immediately");
+            Assert.That(view.DetachedFloatCount(8.3), Is.EqualTo(0), "leaving battle must clear all detached battle floats");
+
+            _state.GameTime = 50.0;
+            host.Fire(ModEvent.Update);
+            view.SyncAndConsumeForTest(12.0, battle: true, map: 10);
+            Assert.That(view.LiveFloatCount(12.1), Is.EqualTo(1));
+            view.SyncAndConsumeForTest(12.2, battle: true, map: 20);
+            Assert.That(view.LiveFloatCount(12.2), Is.EqualTo(0), "room change must clear battle floats");
+
+            // 5. Real-time animation clock pauses cleanly on Esc (paused=true) and resumes at exact ms
+            double t0 = view.StepClockForTest(100.0, paused: false);
+            double t1 = view.StepClockForTest(100.2, paused: false);
+            Assert.That(t1 - t0, Is.EqualTo(0.2).Within(1e-6));
+            double tPaused1 = view.StepClockForTest(100.4, paused: true);
+            double tPaused2 = view.StepClockForTest(105.0, paused: true);
+            Assert.That(tPaused1, Is.EqualTo(t1).Within(1e-6), "Esc pause must freeze real-time animation clock");
+            Assert.That(tPaused2, Is.EqualTo(t1).Within(1e-6), "long Esc pause must not expire animations");
+            double tResume = view.StepClockForTest(105.1, paused: false);
+            Assert.That(tResume - t1, Is.EqualTo(0.1).Within(1e-6), "unpausing resumes animation at exact millisecond");
+
+            // 6. Multi-channel simultaneous floats carry cached Text and allocate 0 bytes across 120 frames
+            var channels = new HudFloatChannel[4];
+            for (int i = 0; i < channels.Length; i++)
+            {
+                channels[i] = new HudFloatChannel();
+                channels[i].Spawn(1000 + i * 333, i == 0 ? ModHudFloatKind.Overkill : ModHudFloatKind.Kill, 0, 1f, 0f, 0f, 1.0);
+                Assert.That(channels[i].Sample(0, 1.1, out var s0), Is.True);
+                Assert.That(s0.Text, Is.EqualTo($"-{(1000 + i * 333):N0}"));
+            }
+            if (AllocCounter.Available)
+            {
+                long before = AllocCounter.TotalBytes();
+                for (int f = 0; f < 120; f++)
+                {
+                    double now = 1.0 + f * (1.0 / 60.0);
+                    for (int i = 0; i < channels.Length; i++)
+                    {
+                        if (channels[i].Sample(0, now, out var sample) && sample.Text == null)
+                            Assert.Fail("cached Text must stay non-null");
+                    }
+                }
+                long alloc = AllocCounter.TotalBytes() - before;
+                Assert.That(alloc, Is.EqualTo(0), $"multi-group simultaneous floats must allocate 0 B/frame (allocated {alloc} B)");
+            }
         }
     }
 }
