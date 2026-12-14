@@ -1891,7 +1891,9 @@ through the game's Set Mark menu, and the second half can then show Tech Copy wi
   colour darkened and every marker is back to normal after, and ends there. From developer save 24:
   `--devsave=24 --assume-focus --mute --selftest-blitz --blitz-sleep --blitz-drill=0 --blitz-warp=62,0
   --blitz-warp-story=440 --blitz-seconds=240 --blitz-shots=sleep`. Any match logs `sleep change:` lines when the game
-  puts a swimmer to sleep or wakes him.
+  puts a swimmer to sleep or wakes him (and captures `real-sleep` once with `--blitz-shots`); `--blitz-exhibition=TEAM`
+  picks Exhibition -> opponent row `TEAM` in `bltz0200` (e.g. `2` = Al Bhed Psyches, whose starting lineup carries Nap
+  Shot, Nap Pass and Nap Tackle).
 - `--blitz-talk=MAP:WORKER|MAP@X;Y;Z,...` takes each story step once, when the player has control in that map.
   `MAP:WORKER` walks (click-to-move) to that worker's talk point and presses Confirm. `MAP@X;Y;Z` walks to a point
   given in game space and presses Confirm on arrival, for the game's point triggers (type-3 workers), which run their

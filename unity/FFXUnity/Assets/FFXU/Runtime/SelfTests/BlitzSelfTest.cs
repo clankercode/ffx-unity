@@ -74,7 +74,8 @@ namespace FFXU.Runtime.SelfTests
         private int _drill = 3;
         private bool _drillPicked;
         private bool _kickoffLogged;
-        private bool _sleep, _sleepDone; // lane B362: --blitz-sleep and whether its drill ran
+        private bool _sleep, _sleepDone, _realSleepShot; // lane B362: --blitz-sleep and whether its drill ran
+        private int _exhibition = -1; // lane B362: --blitz-exhibition=TEAM (0..4 in bltz0200 msg 8)
         private string _asleepKey = "";
         private long _matchKey = -1;
         private bool _sizesOnBare;
@@ -169,6 +170,7 @@ namespace FFXU.Runtime.SelfTests
             _menus = GameSettings.Flag("blitz-menus");
             _markAll = GameSettings.Flag("blitz-mark-all"); // lane B283
             _sleep = GameSettings.Flag("blitz-sleep"); // lane B362: the sleep marker's drill, which ends the run
+            _exhibition = GameSettings.Int("blitz-exhibition", -1);
             if (GameSettings.Arg("blitz-test-line") is { Length: > 0 } testLine) _testLine = testLine;
             if (GameSettings.Arg("blitz-battle") is { Length: > 0 } battleArg)
             {
@@ -395,7 +397,15 @@ namespace FFXU.Runtime.SelfTests
                     Log($"tick u{s.Update} map {s.World.Map} ev {s.World.Event} story {s.World.Story} ctl {s.World.PlayerControl}"
                         + $" fade {s.World.Fading} mask 0x{s.Menus.MainMask:x} msgs {s.Messages.Count} fx {PassCounts()}");
                     if (ui?.Blitz is { } radar && radar.State.Active) Log(DescribeMatch(radar));
-                    if (ui?.Blitz is { } sr && sr.State.Active) LogSleepChange(sr);
+                    if (ui?.Blitz is { } sr && sr.State.Active)
+                    {
+                        LogSleepChange(sr);
+                        if (!_sleep && !_realSleepShot && AsleepNow(sr.State) > 0 && _shots != null)
+                        {
+                            _realSleepShot = true;
+                            yield return Capture("real-sleep");
+                        }
+                    }
                 }
                 if (now >= nextShot && (sawMatch || inBltz))
                 {
@@ -422,7 +432,7 @@ namespace FFXU.Runtime.SelfTests
                     if (tour == 0 && _markAll && ui != null && s.World.Map == HalftimeRoom && _halftimeVisits == 1)
                         tour = MarkAllKey(s, ui);
                     bool pickedDrill = false;
-                    int scan = tour == Hold ? 0 : tour != 0 ? tour : KeyFor(s, ui, _drillPicked ? -1 : _drill, out pickedDrill);
+                    int scan = tour == Hold ? 0 : tour != 0 ? tour : KeyFor(s, ui, _drillPicked ? -1 : _drill, _exhibition, out pickedDrill);
                     if (pickedDrill) { _drillPicked = true; Log($"tutorial: topic {_drill} picked"); }
                     if (scan != 0)
                     {
@@ -646,9 +656,23 @@ namespace FFXU.Runtime.SelfTests
 
         private const int DownScan = 0xd0, UpScan = 0xc8, TriangleScan = 0x2f;
 
+        /// <summary>
+        /// Navigates <c>bltz0200</c>'s stadium menu (msg 0/1 -> row 2 Exhibition) and opponent list (msg 8 ->
+        /// <paramref name="team"/>, e.g. 2 = Al Bhed Psyches) when <c>--blitz-exhibition=TEAM</c> is set.
+        /// </summary>
+        internal static int ExhibitionKey(int msg, int choice, int rows, int team)
+        {
+            if (team < 0 || choice < 0) return 0;
+            if ((msg == 0 || msg == 1) && rows >= 3)
+                return choice < 2 ? DownScan : choice > 2 ? UpScan : ConfirmScan;
+            if (msg == 8 && team < rows)
+                return choice < team ? DownScan : choice > team ? UpScan : ConfirmScan;
+            return 0;
+        }
+
         // The key the game waits for: in the tutorial's topic list (bltz0005, the last row ends it) the drill's row
         // once, then the last row; a "press [V]" prompt gets Triangle (V); any other choice or waiting window Confirm.
-        private static int KeyFor(Snapshot s, Ui? ui, int drill, out bool pickedDrill)
+        private static int KeyFor(Snapshot s, Ui? ui, int drill, int exhibition, out bool pickedDrill)
         {
             pickedDrill = false;
             bool tutorial = s.World.Event.IndexOf("bltz0005", StringComparison.Ordinal) >= 0;
@@ -656,6 +680,11 @@ namespace FFXU.Runtime.SelfTests
             {
                 if (m.State != 2) continue;
                 int rows = (int)(m.Flags >> 8);
+                if (exhibition >= 0 && ui?.Blitz.State is { SetUp: true } setup)
+                {
+                    int exKey = ExhibitionKey(setup.MessageIn(m.Window), m.Choice, rows, exhibition);
+                    if (exKey != 0) return exKey;
+                }
                 if (tutorial && m.Choice >= 0 && rows > 4)
                 {
                     // one topic first (its drill shows the swimmers), then the last row
