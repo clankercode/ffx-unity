@@ -1930,14 +1930,18 @@ namespace FFXU.Modding
             // Back stroke label (dark outline + soft outer drop shadow behind full-weight glyphs; never eats inward into fill!)
             float ow = HudHeraldStyle.BackingOutlineWidth(size, outline, watermark);
             bool wantStroke = outline || watermark;
+            bool strokeReenabled = wantStroke && !(pl.Outline || pl.Watermark);
             bool strokeStyleDirty = pl.Outline != outline || watermarkChanged || Mathf.Abs(pl.OutlineWidth - ow) > 0.05f
                 || Mathf.Abs(pl.StrokeSize - size) > 0.05f
                 || Mathf.Abs(pl.HaloRadius - haloRadius) > 0.08f || ((watermark || haloRadius > 0.3f) && pl.HaloColor != (watermark ? rgb : haloColor));
             if (wantStroke)
             {
                 if (pl.Stroke.style.display != DisplayStyle.Flex) pl.Stroke.style.display = DisplayStyle.Flex;
+                if (strokeReenabled && !needFont)
+                    fontDef = watermark ? ModFontRegistry.ResolveWatermark(font) : ModFontRegistry.Resolve(font);
                 ApplyLabelMetrics(pl.Stroke, text, fontDef, size, ls, ta, maxW,
-                    textChanged, needFont, sizeChanged, lsChanged, alignChanged, maxWChanged);
+                    strokeReenabled || textChanged, strokeReenabled || needFont, strokeReenabled || sizeChanged,
+                    strokeReenabled || lsChanged, strokeReenabled || alignChanged, strokeReenabled || maxWChanged);
                 if (strokeStyleDirty)
                 {
                     pl.Outline = outline;
@@ -2024,11 +2028,12 @@ namespace FFXU.Modding
                     }
                     wmCreated = true;
                 }
-                bool wmMetrics = wmCreated || textChanged || needFont || sizeChanged || lsChanged || alignChanged || maxWChanged;
+                bool wmFull = wmCreated || watermarkChanged;
+                bool wmMetrics = wmFull || textChanged || needFont || sizeChanged || lsChanged || alignChanged || maxWChanged;
                 bool wmStyle = wmCreated || strokeStyleDirty;
-                if (wmMetrics || wmStyle || watermarkChanged)
+                if (wmMetrics || wmStyle)
                 {
-                    if (wmCreated && !needFont) fontDef = ModFontRegistry.ResolveWatermark(font);
+                    if (wmFull && !needFont) fontDef = ModFontRegistry.ResolveWatermark(font);
                     float blur = HudHeraldStyle.WatermarkBlurRadius(size);
                     for (int ri = 0; ri < pl.WatermarkCopies.Length; ri++)
                     {
@@ -2038,8 +2043,8 @@ namespace FFXU.Modding
                         if (wmMetrics)
                         {
                             ApplyLabelMetrics(rl, text, fontDef, size, ls, ta, maxW,
-                                wmCreated || textChanged, wmCreated || needFont, wmCreated || sizeChanged,
-                                wmCreated || lsChanged, wmCreated || alignChanged, wmCreated || maxWChanged);
+                                wmFull || textChanged, wmFull || needFont, wmFull || sizeChanged,
+                                wmFull || lsChanged, wmFull || alignChanged, wmFull || maxWChanged);
                         }
                         if (wmStyle)
                         {
@@ -2074,7 +2079,8 @@ namespace FFXU.Modding
                 }
                 if (pl.Fill.style.display != DisplayStyle.Flex) pl.Fill.style.display = DisplayStyle.Flex;
                 ApplyLabelMetrics(pl.Fill, text, fontDef, size, ls, ta, maxW,
-                    textChanged, needFont, sizeChanged, lsChanged, alignChanged, maxWChanged);
+                    watermarkChanged || textChanged, needFont, watermarkChanged || sizeChanged,
+                    watermarkChanged || lsChanged, watermarkChanged || alignChanged, watermarkChanged || maxWChanged);
 
                 bool wasGrad = pl.HasGrad;
                 bool colChanged = pl.Color != rgb || pl.ColorMid != colorMid || pl.ColorLow != colorLow || pl.ColorBot != colorBot || pl.HasGrad != gradient;
@@ -3102,6 +3108,7 @@ namespace FFXU.Modding
             _canvas = null;
             _frontCanvas = null;
             HudGlassBackdrop.Dispose();
+            ModFontRegistry.ClearCache();
         }
     }
 }
