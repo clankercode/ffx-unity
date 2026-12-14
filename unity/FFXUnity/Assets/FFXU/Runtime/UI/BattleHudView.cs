@@ -63,6 +63,8 @@ namespace FFXU.Runtime.UI
         private int _popCount;
         private bool _battle;
         internal int VisibleNumbers => _popCount;
+        /// <summary>For the checks (lane B330): the speed the game is taken to run at, above 0 (else its own).</summary>
+        internal float SpeedForTest;
         /// <summary>For the checks: a live damage number's battler, text, visibility and placed position/box.</summary>
         internal bool PopInfo(int index, out int battler, out string text, out bool shown, out Rect bound, out float left, out float top)
         {
@@ -178,6 +180,21 @@ namespace FFXU.Runtime.UI
                 }
             for (int i = _popCount; i < _pops.Count; i++) Ui.Show(_pops[i].Label, false);
         }
+
+        /// <summary>Lane B330: FFXU's copies of dropped numbers at most this many; over it, the oldest go first.</summary>
+        internal const int MaxLingering = 32;
+
+        /// <summary>For the checks (lane B330): one frame of the numbers' own clock (none before the rule).</summary>
+        internal void TickPops(long update, float dt) { }
+
+        /// <summary>For the checks (lane B330): the age drawn this frame of number <paramref name="index"/>, -1 none.</summary>
+        internal float PopAge(int index) => (uint)index < (uint)_popCount ? _pops[index].DrawnAge() : -1f;
+
+        /// <summary>For the checks (lane B330): whether number <paramref name="index"/> is still the game's own.</summary>
+        internal bool PopLive(int index) => (uint)index < (uint)_popCount;
+
+        /// <summary>For the checks (lane B330): how many numbers number <paramref name="index"/> stacks over, -1 none.</summary>
+        internal int PopAbove(int index) => (uint)index < (uint)_popCount ? _pops[index].Above : -1;
 
         /// <summary>Thresholds above which a battler is treated as a large target (placed on its visible renderer box).</summary>
         internal const float LargeTargetHeight = 60f, LargeTargetSpan = 80f, PopStackStep = 36f;
@@ -783,6 +800,9 @@ namespace FFXU.Runtime.UI
                 AgeRise = age * 1.2f;
                 Label.style.opacity = Mathf.Clamp01((_life - age) / 5f);
             }
+            /// <summary>For the checks (lane B330): the age drawn this frame, blended as <see cref="Follow"/> draws it.</summary>
+            internal float DrawnAge() => BlendedPopAge(_prevAge, _age, GameHost.Instance?.View.Alpha ?? 1f, GameHost.Instance?.View.Cut ?? true, BattlerPoints.Legacy);
+
             internal void Update(Actor a, BattleNumber n, int above)
             {
                 // a pop is reused by list position: another battler, another value or a younger age is a new number
