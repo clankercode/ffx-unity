@@ -2273,6 +2273,11 @@ and room). Grouped by cause; started lanes first.
      **Fixed (lead, 2026-12-12):** `Start` waits (at most 2 s) for the spinner's first count; test
      `StartWaitsForTheSpinnersFirstCount` delays that count 300 ms and fails without the wait (1 failed
      with it removed, 11/11 with it).
+     **Done by B327 `gcpause-test` (landed cdae6483c;** glm54 lane, glm54 review: land with follow-ups, 2 test fixes
+     0caa5b737 / 9ea777816): the Step logic is tested without threads (9 broken Steps each fail 3-8 tests), the
+     smoke test skips only when the spinner took no long-stall turn after the collect, the floor pinned at 0.2 ms.
+     Follow-up (player change): the spinner doesn't time the gap between two turns, so a stop landing there is
+     missed (probe: 98/100; 100/100 with each turn timed from the previous turn's last reading).
   5. `--shot` with `--loadpack` writes black pictures (release 067 player). Done by B133 `alloc-counter` (landed
      02ff1346): the shot waits for the loaded room (bsil00 98.5% non-black).
   6. `--selftest-aspects --aspect-scene=battle --battle=8,0,4` fails ("the battle's command menu never came"), on 067
