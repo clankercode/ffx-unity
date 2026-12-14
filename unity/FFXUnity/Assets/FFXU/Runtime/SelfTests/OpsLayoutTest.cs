@@ -93,8 +93,8 @@ namespace FFXU.Runtime
             Debug.Log($"ffx selftest operations-layout: {Screen.width}x{Screen.height}, look {(Looks.LiveLook.Classic ? "Classic" : "Remastered")}");
             CameraModes.Instance!.Ask(CameraMode.Third);
             yield return _input.WaitUntil(() => !string.IsNullOrEmpty(OperationRows.Said), 2.0, () => Progress("waiting for Third person line"));
-            yield return _input.DoubleTapAndWait(Key.Backslash, () => OperationsMenu.Open, 5.0, onFrame: () => Progress("opening operations menu"));
-            Verdict(OperationsMenu.Open, "a double tap of \\ opened the menu");
+            yield return _input.TapAndWait(Key.Backslash, () => OperationsMenu.Open, 5.0, onFrame: () => Progress("opening operations menu"));
+            Verdict(OperationsMenu.Open, "a tap of \\ opened the menu");
             if (!OperationsMenu.Open) { Finish(false, "the menu did not open"); yield break; }
             Progress("menu open");
             int rows = OperationRows.Rows.Count;
