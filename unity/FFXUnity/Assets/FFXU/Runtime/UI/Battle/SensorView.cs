@@ -9,13 +9,16 @@ namespace FFXU.Runtime.UI.Battle
 {
     /// <summary>
     /// Lane B48: renders Sensor details in the aiming help box (elemental affinities, active statuses, Sensor help
-    /// line) and the full Scan (Libra) popup window in both Remastered and Classic looks.
+    /// line) and the full Scan (Libra) popup window in both Remastered and Classic looks. Lane B319 adds the
+    /// fiend's overkill threshold to both.
     /// </summary>
     internal sealed class SensorView
     {
         private readonly VisualElement _helpBox;
         private readonly Label _helpLabel;
         private readonly VisualElement _metaBox;
+        private readonly VisualElement _overkillRow;
+        private readonly Label _overkillTag, _overkillVal;
         private readonly VisualElement _elemRow;
         private readonly VisualElement _statusPillRow;
         private readonly Label _statusLabel;
@@ -32,6 +35,8 @@ namespace FFXU.Runtime.UI.Battle
         private readonly VisualElement _scanHpFill;
         private readonly Label _scanStr;
         private readonly Label _scanMag;
+        private readonly VisualElement _scanOverkillBox;
+        private readonly Label _scanOverkill;
         private readonly VisualElement[][] _scanLamps = new VisualElement[4][];
         private readonly VisualElement _scanImmunityBox;
         private readonly Label _scanImmunities;
@@ -45,10 +50,13 @@ namespace FFXU.Runtime.UI.Battle
         private bool _useMaskCache;
         private bool _odShownCache, _odFullCache, _odBrightCache;
         private int _odLimitCache = -1, _odMaxCache = -1;
+        // lane B319: the overkill line's number last drawn (its text is built only when it changes)
+        private int _overkillCache = int.MinValue;
+        private string _overkillText = "";
         private string _helpCache = "";
         private bool _scanShown;
         private int _scanKey = -1;
-        private string _scanNameCache = "", _scanHelpCache = "", _scanImmCache = "";
+        private string _scanNameCache = "", _scanHelpCache = "", _scanImmCache = "", _scanOverkillText = "";
         // the decoded texts and the native arrays they came from (SensorState keeps an array while its bytes stay)
         private string? _textLanguage;
         private byte[]? _helpSrc;
@@ -68,6 +76,15 @@ namespace FFXU.Runtime.UI.Battle
         internal string ShownHelp => _helpCache;
         /// <summary>For checks: the aiming Sensor affinity/status summary shown right now ("" none).</summary>
         internal string ShownMeta { get; private set; } = "";
+        /// <summary>
+        /// For checks (lane B319): the overkill line the aiming box shows right now ("Overkill 1234"; "" when the
+        /// box shows no Sensor info or the fiend has no threshold).
+        /// </summary>
+        internal string ShownOverkill => _overkillText.Length == 0 ? "" : SensorModel.OverkillLabel + " " + _overkillText;
+        /// <summary>For checks (lane B319): the Scan popup's overkill stat ("Overkill 1234"; "" when it shows none).</summary>
+        internal string ShownScanOverkill => _scanOverkillText.Length == 0
+            ? ""
+            : SensorModel.OverkillLabel + " " + _scanOverkillText;
         /// <summary>For checks (lane B272): the active displayed status mask shown in the aiming strip.</summary>
         internal ulong ShownStatusMask { get; private set; }
         /// <summary>For checks (lane B272): whether the enemy Overdrive gauge is currently shown in the aiming strip.</summary>
@@ -97,6 +114,12 @@ namespace FFXU.Runtime.UI.Battle
             // lasting statuses on party/enemy, or an enemy overdrive gauge).
             _metaBox = new VisualElement { name = "sensor-meta", pickingMode = PickingMode.Ignore };
             _metaBox.AddToClassList("sensor-meta");
+            // lane B319: the overkill line is the strip's first row. It is laid out whenever Sensor info shows,
+            // blank when the fiend has no threshold, so the box keeps its height from fiend to fiend.
+            _overkillRow = Box(_metaBox, "sensor-overkill");
+            _overkillTag = Ui.Label(_overkillRow, "sensor-overkill-tag");
+            _overkillVal = Ui.Label(_overkillRow, "sensor-overkill-val");
+            Ui.Show(_overkillRow, false);
             _enemyOdRow = Box(_metaBox, "sensor-od");
             Ui.Label(_enemyOdRow, "sensor-od-tag", "OVERDRIVE");
             var odTrack = Box(_enemyOdRow, "sensor-od-meter");
@@ -142,6 +165,12 @@ namespace FFXU.Runtime.UI.Battle
             var magBox = Box(stats, "scan-stat");
             Ui.Label(magBox, "scan-tag", "MAG");
             _scanMag = Ui.Label(magBox, "scan-stat-val");
+            // lane B319: the same line next to Strength and Magic, for a monster with a threshold
+            _scanOverkillBox = Box(stats, "scan-stat");
+            _scanOverkillBox.AddToClassList("scan-stat-last");
+            Ui.Label(_scanOverkillBox, "scan-tag", SensorModel.OverkillLabel.ToUpperInvariant());
+            _scanOverkill = Ui.Label(_scanOverkillBox, "scan-stat-val");
+            Ui.Show(_scanOverkillBox, false);
 
             var elems = Box(left, "scan-elem-table");
             string[] rowNames = { "Weak", "Absorb", "Immune", "Half" };
@@ -193,9 +222,12 @@ namespace FFXU.Runtime.UI.Battle
             _odShownCache = _odFullCache = _odBrightCache = false;
             _odLimitCache = _odMaxCache = -1;
             EnemyOdFill = 0f;
+            Ui.Show(_overkillRow, false);
             Ui.Show(_enemyOdRow, false);
             Ui.Show(_statusPillRow, false);
             Ui.Show(_metaBox, false);
+            _overkillCache = int.MinValue;
+            _overkillText = "";
             Ui.Show(_helpLabel, true);
             _helpBox.EnableInClassList("battle-help-sensor", false);
             _helpLabel.EnableInClassList("battle-help-sensor-text", false);
@@ -296,16 +328,30 @@ namespace FFXU.Runtime.UI.Battle
                 }
             }
 
+            // lane B319: the overkill line follows the HP's rule (Sensor or Scan info shows). Its number is read
+            // with the HP and is 0 when there is none (NO_OVERKILL or threshold <= 0); hidden when 0 so no blank
+            // gap or phantom empty box appears. The text is built only when the number changes.
+            int overkill = showInfo && !sensor.NoOverkill && sensor.TargetOverkill > 0 ? sensor.TargetOverkill : 0;
+            bool hasOverkill = overkill > 0;
+            if (overkill != _overkillCache)
+            {
+                _overkillCache = overkill;
+                _overkillText = hasOverkill ? SensorModel.FormatNumber(overkill) : "";
+                Ui.Text(_overkillTag, hasOverkill ? SensorModel.OverkillLabel : "");
+                Ui.Text(_overkillVal, _overkillText);
+                Ui.Show(_overkillRow, hasOverkill);
+            }
+
             int elemBits = showInfo
                 ? (sensor.TargetWeak | (sensor.TargetAbsorb << 4) | (sensor.TargetImmune << 8) | (sensor.TargetHalf << 12))
                 : 0;
             bool hasElems = elemBits != 0;
             bool hasMaskStatuses = useMask && statusMask != 0;
             bool hasTextStatuses = !useMask && statuses.Length > 0;
-            bool hasMeta = showOd || hasElems || hasMaskStatuses || hasTextStatuses;
+            bool hasMeta = showOd || hasOverkill || hasElems || hasMaskStatuses || hasTextStatuses;
             bool visible = hasMeta || help.Length > 0;
 
-            int key = (visible ? 1 : 0) | (showOd ? 2 : 0) | (elemBits << 2);
+            int key = (visible ? 1 : 0) | (showOd ? 2 : 0) | (hasOverkill ? 4 : 0) | (elemBits << 3);
             if (key != _metaKey || useMask != _useMaskCache
                 || (useMask ? statusMask != _statusMaskCache : statuses != _statusCache))
             {
@@ -460,8 +506,11 @@ namespace FFXU.Runtime.UI.Battle
             }
             string name = _scanNameText, help = _scanHelpText, imm = _scanImmText;
 
-            int key = HashCode.Combine(sensor.ScanActor, sensor.ScanHp, sensor.ScanMaxHp, sensor.ScanStr, sensor.ScanMag,
-                sensor.ScanWeak, sensor.ScanAbsorb, (sensor.ScanImmune << 4) | sensor.ScanHalf);
+            int scanOverkill = !sensor.NoOverkill && sensor.ScanOverkill > 0 ? sensor.ScanOverkill : 0;
+            int key = HashCode.Combine(
+                HashCode.Combine(sensor.ScanActor, sensor.ScanHp, sensor.ScanMaxHp, sensor.ScanStr, sensor.ScanMag,
+                    sensor.ScanWeak, sensor.ScanAbsorb, (sensor.ScanImmune << 4) | sensor.ScanHalf),
+                scanOverkill);
             if (key == _scanKey && name == _scanNameCache && help == _scanHelpCache && imm == _scanImmCache)
                 return;
             _scanKey = key;
@@ -475,6 +524,11 @@ namespace FFXU.Runtime.UI.Battle
             _scanHpFill.style.width = Length.Percent(ratio * 100f);
             Ui.Text(_scanStr, sensor.ScanStr.ToString());
             Ui.Text(_scanMag, sensor.ScanMag.ToString());
+            // lane B319: no stat for a party member, a battle without overkills or a threshold of 0
+            bool hasOverkill = scanOverkill > 0;
+            _scanOverkillText = hasOverkill ? SensorModel.FormatNumber(scanOverkill) : "";
+            Ui.Text(_scanOverkill, _scanOverkillText);
+            Ui.Show(_scanOverkillBox, hasOverkill);
 
             _scanMasks[0] = sensor.ScanWeak; _scanMasks[1] = sensor.ScanAbsorb;
             _scanMasks[2] = sensor.ScanImmune; _scanMasks[3] = sensor.ScanHalf;
