@@ -273,7 +273,8 @@ namespace FFXU.Runtime
                     if (speed > 0) host.Game!.SetSpeed(speed);
                     QualitySettings.vSyncCount = 0;
                     Application.targetFrameRate = fps > 0 ? fps : -1;
-                    for (float t = 0; t < 1.5f; t += Time.unscaledDeltaTime) yield return null;
+                    float settle = speeds[0] > 0 ? 2.5f : 1.5f;
+                    for (float t = 0; t < settle; t += Time.unscaledDeltaTime) yield return null;
                     yield return Measure(host, fps, seconds, shots, summary, speed);
                 }
             if (speeds[0] > 0) host.Game!.SetSpeed(1);
@@ -450,8 +451,9 @@ namespace FFXU.Runtime
             double lastLook = double.NaN, lastListed = double.NaN;
             int lookChanges = 0, listedChanges = 0, listedFrames = 0, fallTakenFrames = 0, fallTakenDraws = 0;
             double listedFrom = draw?.AtOneTicks ?? 0; long lastSource = draw?.AtOneSource ?? 0;
-            int sourceChanges = 0, jumpsFrom = draw?.AtOneJumps ?? 0;
-            // the source state's game ticks, played forward (steps of at most 10 ticks: a jump to the newest not counted)
+            int sourceChanges = 0, jumpsFrom = draw?.AtOneJumps ?? 0, prevJumps = jumpsFrom;
+            // the source state's game ticks, played forward (steps between consecutive non-jump states, even when a
+            // busy headless x4 update folds >10 ticks)
             double sourceTicks = 0, lastSourceTicks = double.NaN;
             bool probe = GameSettings.Flag("room-anim-probe");
             var probeStats = probe ? new Dictionary<string, EffectProbe>(StringComparer.Ordinal) : null;
@@ -520,7 +522,9 @@ namespace FFXU.Runtime
                 long source = draw?.AtOneSource ?? 0;
                 if (frames > 0 && source != lastSource) sourceChanges++;
                 double st = draw?.AtOneSourceTicks ?? double.NaN;
-                if (!double.IsNaN(st) && !double.IsNaN(lastSourceTicks) && st > lastSourceTicks && st - lastSourceTicks <= 10) sourceTicks += st - lastSourceTicks;
+                int curJumps = draw?.AtOneJumps ?? prevJumps;
+                if (!double.IsNaN(st) && !double.IsNaN(lastSourceTicks) && curJumps == prevJumps && st > lastSourceTicks && st - lastSourceTicks <= 30) sourceTicks += st - lastSourceTicks;
+                prevJumps = curJumps;
                 if (!double.IsNaN(st)) lastSourceTicks = st;
                 lastSource = source;
                 csv.Append(',').Append((s?.GameTime ?? 0).ToString("F4", CultureInfo.InvariantCulture))

@@ -787,16 +787,22 @@ tools/test-box.sh (not published) run --timeout 300 -- --devsave=52 --language=e
 
 Measure frame rates with a GPU run on test-box (the plain `run` above): hidden runs share the GPU, so their frame rates say nothing.
 
-### Always 1× (lane B43)
+### Always 1× (lanes B43, B331)
 
-The always-1x list (`Runtime/AlwaysAtOne.cs`) names the effects that play at the game's normal rate whatever the game speed: the Besaid temple's flames (`bsyt03-fp0`..`fp4`) and the Besaid falls (`bsil05_a-fp*` in battle, `bsil05-fp*` in the field). An effect's id is `<level>-fp<n>` (its room or battle map, and its field program); the room check lists every drawn effect's id, its draws, vertices and textures, and whether it is on the list. To add one, find its id that way and add an `Entry` with the owner's words as its reason. Settings › Game › "Flickering lights at normal speed" (default on) switches the list; `--always-1x=on|off` sets it for a run.
+`Runtime/AlwaysAtOne.cs` keeps flickering lights and listed effects playing at the game's normal 1× rate (30 ticks a wall second) whatever the game speed:
+- **General flickering-light rule (lane B331, `Runtime/Effects/FlickerLightClassifier.cs`):** automatically picks static map field-program effects (`<level>-fp<n>`, never `magic-*` battle spells, unowned draws, or `PlacedByMatrix` `0x10f` actor-attached/script-placed effects) that draw predominantly additive light geometry (not room-wide flat water sheets), stay stationary in world space, and loop in emitted brightness (`MinSamples = 10`, `MinReversals = 2`, `MinCv = 0.035`), via either a persistent fixed-vertex-count pulsing light draw or a compact stationary additive emitter. Works in both Classic and Remastered (Remastered fire/water/underwater replacements keep priority before `AlwaysAtOne`, so nothing double-draws), with zero per-capture allocations.
+- **Hand list (`AlwaysAtOne.Entries`, lane B43):** kept for what the rule cannot see — the Besaid falls (`bsil05_a-fp*` in battle, `bsil05-fp*` in the field) alongside the Besaid temple entries (`bsyt03-fp0`..`fp4`).
+
+An effect's id is `<level>-fp<n>` (its room or battle map, and its field program); the room check lists every drawn effect's id, its draws, vertices, textures, hand-list membership, and flicker-rule status. Settings › Game › "Flickering lights at normal speed" (default on) switches both the rule and the hand list; `--always-1x=on|off` sets it for a run.
 
 ```sh
 tools/test-box.sh (not published) --host local-box run --headless --timeout 300 -- --loadpack=PACK --language=en --assume-focus \
   --selftest-room-anim=garuda --battle=8,0,4 --room-anim-speeds=1,1.5,2,4 --room-anim-fps=60 --room-anim-seconds=5
 ```
 
-- `--room-anim-speeds=1,4` measures each cap at each game speed. Each measurement reports the game's clock, the logic ticks an update, the light values' changes, and the listed effects' source: how many game ticks a wall second it advanced and how often it jumped to the newest state. The check fails when a speed's listed rate differs from ×1's by more than 10%, when the game's clock did not take the speed, or when nothing on the list was drawn.
+- `--room-anim-speeds=1,4` measures each cap at each game speed. Each measurement reports the game's clock, the logic ticks an update, the light values' changes, and the listed effects' source: how many game ticks a wall second it advanced, its estimated real-time flicker period (in seconds and Hz), and how often it jumped to the newest state. The check fails when a speed's listed rate differs from ×1's by more than 10%, when the game's clock did not take the speed, or when nothing on the list was drawn.
+- `--room-anim-warp=MAP[,ENT]` warps directly from the loaded developer save (once the starting room settles) to map `MAP` (optional entrance `ENT`) before measuring. `--room-anim-probe` logs per-effect draw/vertex/motion/luminance summaries at the end of each measurement.
+- `--selftest-flicker-census=DIR` (dev-only) surveys `--flicker-census-all` (shardable with `--flicker-census-shard=K/N`, dwell `--flicker-census-dwell=S`) or `--flicker-census-rooms=SAVE:MAP[:ENT],...` and writes `rooms.tsv`, `effects.tsv`, and `texanims.tsv`.
 - `--battle=F,G,N` asks for that battle (the encounter table's field record, group and formation) once the walk is done, and measures in it. The Valefor and Garuda battle (`bsil05_50`) is `8,0,4`: field 8 is bsil05, whose one group lists formations 0, 1, 2, 3, 50, 51, 52. `--room-anim-battle-wait=S` waits S seconds after it starts (default 6; 0 records the opening camera sweep). `--room-anim-battle` measures a battle the run starts in.
 - The walk from developer save 8 to room 146 stops at bsvr02 (Tidus against a bed in a hut, step 10) since early December. The owner's save 7 (the great hall) with `--room-anim-walk=146` gets there, but lanes never
   take an owner save themselves: only the lead hands one over (RULES). Without it, measure the Besaid falls from
