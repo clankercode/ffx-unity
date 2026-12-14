@@ -155,9 +155,6 @@ namespace FFXU.Runtime.Media
         private StockAsk? _ask;
         /// <summary>The view told the ask to end: its answer is dropped, and the file asked for again once its thread has ended.</summary>
         private bool _stockStopped;
-        /// <summary>Lane B226: the ask of a movie the view closed while its thread still ran. Nothing it brings is used, but no
-        /// other ask begins until its thread has ended: never two reads of one file at a time.</summary>
-        private Task<StockImport>? _left;
         /// <summary>When the stock file may be asked for: one ask at a time (<see cref="OneAsk"/>).</summary>
         private readonly OneAsk _asks = new();
         /// <summary>The ask's read as last seen while it goes on (polled each update).</summary>
@@ -617,11 +614,12 @@ namespace FFXU.Runtime.Media
                         _read = ReadProgress(); // the read's last count (a file in the cache counts whole at its end)
                         _stockTook = Math.Max(0, Time.realtimeSinceStartupAsDouble - _stockAt);
                     }
-                    bool again = false;
+                    bool gotFile = false, again = false;
                     if (_replacement == null)
                     {
                         if (!stopped && path != null && File.Exists(path))
                         {
+                            gotFile = true;
                             _stockPath = path;
                             if (_stockTook >= LatePictureSeconds)
                                 Debug.LogWarning(FormattableString.Invariant($"ffx: movies: {MovieName}: its stock file came after {_stockTook:F1} s ({ReadText(_read)}; {ThreadPoolWorkers()})"));
@@ -641,10 +639,12 @@ namespace FFXU.Runtime.Media
                     _stock = null;
                     _stockStopped = false;
                     _ask = null;
-                    _asks.Ended(again);
+                    if (gotFile) _asks.Satisfied();
+                    else _asks.Ended(again);
                 }
             }
             AskStock();
+            WatchAsk(); // lane B347: a movie whose file nobody reads is asked for it anyway
             // lane B223: the game's movie plays on while FFXU's picture is missing, so every stage that can stand
             // without one is watched (NoPictureWatch); a hidden window is left alone (its picture is not wanted now)
             if (!_skipping && !_failed && state.playing && !_everPicture && BackgroundPower.State != WindowState.Hidden)
@@ -1426,22 +1426,54 @@ namespace FFXU.Runtime.Media
         }
 
         /// <summary>Lane B226: when the stock file may be asked for. One ask at a time: the file is asked for when wanted
-        /// (<see cref="Want"/>) and no ask of the view is live (<see cref="TakeTurn"/>), and one is live until its thread has
-        /// ended, told to or not (<see cref="Ended"/>): never two reads of one file at a time, not even across two movies.
-        /// Free of Unity objects, for the EditMode tests.</summary>
+        /// (<see cref="Want"/>) and no read is going on (<see cref="TakeTurn"/>): the view's own ask, live until its thread has
+        /// ended, told to or not (<see cref="Ended"/>), or the read of a movie the view closed (<see cref="Park"/>), until its
+        /// task has ended: never two reads of one file at a time, not even across two movies. Lane B347: the gate itself
+        /// lets the parked read go when its task ends; before, the view dropped it and left <see cref="Live"/> true for the
+        /// rest of the session, and no later movie's file was asked for. Free of Unity objects, for the EditMode tests.</summary>
         internal sealed class OneAsk
         {
             private bool _wanted;
-            /// <summary>An ask's thread has begun and not ended.</summary>
+            /// <summary>The read of a movie the view closed while its thread still ran (<see cref="Park"/>), and its file.</summary>
+            private Task? _left;
+            private string _leftFile = "";
+            /// <summary>The view's own ask's thread has begun and not ended.</summary>
             internal bool Live { get; private set; }
             /// <summary>The asks begun since <see cref="NewMovie"/>.</summary>
             internal int Count { get; private set; }
-            /// <summary>The stock file is (to be) asked for: now, or when the ask that is live has ended.</summary>
+            /// <summary>A read is going on: the view's own, or one it parked whose task has not ended.</summary>
+            internal bool Busy => Live || _left is { IsCompleted: false };
+            /// <summary>The gate rightly waits: no ask of the view is live, and a closed movie's read still runs (the next
+            /// ask begins the turn after it ends). The watchdog holds off then.</summary>
+            internal bool WaitsOnParked { get { Settle(); return !Live && _left != null; } }
+            /// <summary>The stock file is (to be) asked for: now, or when the read going on has ended.</summary>
             internal void Want() => _wanted = true;
-            /// <summary>The view's turn: true when an ask is to begin now (one is wanted and none is live).</summary>
+            /// <summary>The view closes its movie: <paramref name="read"/> is its ask's read still going on (null: none). Nothing
+            /// it brings is used, but it is the one read until its task has ended (the gate watches it from now: the view's
+            /// ask is no longer live). With none, no ask of the view is live either, whatever a path forgot to say.</summary>
+            internal void Park(Task? read, string file = "")
+            {
+                Live = false;
+                // a close with no read of its own keeps an older parked read (two closes in a row); a close with one cannot
+                // find an older one still running (its ask began only after that one had ended)
+                if (read == null || read.IsCompleted) { Forget(read); return; }
+                _left = read;
+                _leftFile = file;
+            }
+            /// <summary>A parked read whose task has ended is let go (its fault, if any, is no news).</summary>
+            private void Settle()
+            {
+                if (_left is { IsCompleted: true } left) { Forget(left); _left = null; _leftFile = ""; }
+            }
+            private static void Forget(Task? read)
+            {
+                if (read is { IsCompleted: true }) _ = read.Exception;
+            }
+            /// <summary>The view's turn: true when an ask is to begin now (one is wanted and no read is going on).</summary>
             internal bool TakeTurn()
             {
-                if (!_wanted || Live) return false;
+                Settle();
+                if (!_wanted || Busy) return false;
                 _wanted = false;
                 Live = true;
                 Count++;
@@ -1454,26 +1486,86 @@ namespace FFXU.Runtime.Media
                 Live = false;
                 _wanted |= again;
             }
+            /// <summary>The ask's thread brought the stock file: the gate is free and any queued want for the same movie is
+            /// satisfied (e.g. a refused skip or replacement fallback that called <see cref="Want"/> while this read ran).</summary>
+            internal void Satisfied() => (Live, _wanted) = (false, false);
             /// <summary>Another movie: the count starts over. An ask still live stays live until its thread ends.</summary>
             internal void NewMovie() => (_wanted, Count) = (false, 0);
+            /// <summary>The gate as it stands, for the log.</summary>
+            internal string State()
+            {
+                Settle();
+                return $"wanted {_wanted}, the view's ask live {Live}, "
+                    + (_left != null ? $"the read of {(_leftFile.Length > 0 ? _leftFile : "a closed movie")} still going on" : "no closed movie's read going on")
+                    + $", {Count} ask(s) in this movie";
+            }
+            /// <summary>Lane B347's watchdog: the open movie has no read going on that the view knows of and no picture on its
+            /// way. A gate that says an ask of the view is live is wrong then (a path that ended its read without
+            /// <see cref="Ended"/>): it is freed. The file is wanted either way. True when an ask may begin now; false while a
+            /// closed movie's read still runs (the ask then begins the turn after it ends: never two reads at a time).
+            /// <paramref name="state"/> is the gate as the watchdog found it.</summary>
+            internal bool Unstick(out string state)
+            {
+                state = State();
+                Live = false;
+                _wanted = true;
+                return !Busy;
+            }
         }
 
         private void AskStock()
         {
-            // lane B226: the read a closed movie left behind goes on until its thread has ended (its fault, if any, is no
-            // news): no other begins before it
-            if (_left != null)
-            {
-                if (!_left.IsCompleted) return;
-                _ = _left.Exception;
-                _left = null;
-            }
+            // lane B226: the read a closed movie left behind goes on until its thread has ended: no other begins before it
+            // (the gate keeps it, OneAsk.Park)
             if (_game == null || _active == null || !_asks.TakeTurn()) return;
             _stockAt = Time.realtimeSinceStartupAsDouble;
             _stockTook = -1;
             _read = default;
             _watch.Asked();
-            _stock = Import();
+            try { _stock = Import(); }
+            catch (Exception e)
+            {
+                // lane B347: the ask never began (no thread runs): the gate must not stay shut on it. Asked again once,
+                // and failed on the second throw (matching a read that fails twice), so the watchdog does not retry a third time
+                _stock = null;
+                _ask = null;
+                string why = e.GetBaseException().Message;
+                if (StockStartFailed(_asks, _watch))
+                {
+                    Debug.LogWarning($"ffx: movies: {MovieName}: its stock file could not be asked for ({why}), asked for twice; ending the movie");
+                    _failed = true;
+                }
+                else
+                    Debug.LogWarning($"ffx: movies: {MovieName}: its stock file could not be asked for ({why}); asking for it again");
+            }
+        }
+
+        /// <summary>Lane B347: an ask whose read failed to start (<see cref="AskStock"/>): frees the gate, asks again once
+        /// (<see cref="NoPictureWatch.AskAgain"/>), and returns true when the movie has failed (asked twice, no more tries).</summary>
+        internal static bool StockStartFailed(OneAsk asks, NoPictureWatch watch)
+        {
+            bool again = watch.AskAgain();
+            asks.Ended(again);
+            return !again;
+        }
+
+        /// <summary>Lane B347: a movie open this many wall seconds with no read of its stock file going on, no replacement, no
+        /// stock file and no decoder asked to prepare is asked for its file anyway (<see cref="WatchAsk"/>).</summary>
+        internal const double AskWatchSeconds = 3;
+        private bool _askWatched;
+
+        /// <summary>Lane B347's belt: a movie that should be reading its stock file and is not (the gate shut by a path that
+        /// forgot to open it) says so once, with the gate's state, and asks anyway; a closed movie's read still going on is
+        /// waited for first (never two reads of one file at a time).</summary>
+        private void WatchAsk()
+        {
+            if (_askWatched || _active == null || _game == null || !_requested || _failed || _skipping) return;
+            if (_replacement != null || _stock != null || _stockPath != null || _prepareDeadline > 0 || _video.isPrepared) return;
+            if (OpenFor < AskWatchSeconds || _asks.WaitsOnParked) return; // a long parked read is no stall: keep the watch
+            _askWatched = true;
+            bool now = _asks.Unstick(out string state);
+            Debug.LogWarning(FormattableString.Invariant($"ffx: movies: {MovieName}: open {OpenFor:F1} s with no read of its stock file going on, no replacement and the decoder not asked to prepare ({state}); asking for the file {(now ? "now" : "as soon as that read ends")}"));
+            AskStock();
         }
 
         /// <summary>Asks for the open movie's stock file on a thread of its own (lane B223: not the thread pool, where other
@@ -1616,6 +1708,13 @@ namespace FFXU.Runtime.Media
         /// <summary>Asks for the open movie's stock file (again: see <see cref="AskStock"/>).</summary>
         private void ImportStock()
         {
+            // This movie already has an unstopped read running (e.g. skip refused or replacement failed mid-read): keep
+            // waiting on it and re-arm the stalled-read watch after ClearPicture() rather than queueing a second read.
+            if (_stock != null && !_stockStopped)
+            {
+                _watch.Asked();
+                return;
+            }
             _asks.Want();
             AskStock();
         }
@@ -1825,8 +1924,10 @@ namespace FFXU.Runtime.Media
                 + (_longestSeek >= 0 ? FormattableString.Invariant($"; its longest seek took {_longestSeek:F3} s") : "")
                 + (StockAsks > 0 ? $"; the stock file asked for {StockAsks} time(s){(StockStops > 0 ? $", {StockStops} read(s) ended" : "")}" : "") + ")");
             // lane B226: a read still going on is not wanted (its thread ends by itself; nothing it brings is used), but it
-            // is the one read that goes on until its thread has ended
-            if (_stock != null) { StopRead(); _left = _stock; }
+            // is the one read that goes on until its thread has ended. Lane B347: the gate watches it from here and lets it
+            // go when its task ends (the view used to drop it and leave the gate shut for good)
+            if (_stock != null) StopRead();
+            _asks.Park(_stock, MovieName);
             (LastStockAsks, LastStockStops, LastStalls) = (StockAsks, StockStops, Stalls);
             (LastStillAfter, LastStillFor, LastStill) = (_stillAfter, _stillFor, _stillEver);
             HideStill();
@@ -1851,6 +1952,7 @@ namespace FFXU.Runtime.Media
             _stockPath = null;
             _stockStopped = false;
             _asks.NewMovie();
+            _askWatched = false;
             StockStops = Stalls = 0;
             _stillShown = false;
             Still = _stillEver = StillKind.None;

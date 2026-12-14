@@ -1,6 +1,7 @@
 // FFXU (lane B320, boss-bars / API 14): pure deterministic real-time animations, geometry, and layout math for HUD elements.
 // Adapts the animation curves, palettes, and layout rules of fflocal-boxbars (Unlicense OR CC0-1.0). Zero per-frame heap allocations.
 using System;
+using FFXU.Runtime.UI;
 using UnityEngine;
 
 namespace FFXU.Modding
@@ -178,19 +179,46 @@ namespace FFXU.Modding
             return n;
         }
 
+        // Measured Cinzel-Bold A..Z em advances (from bundled Cinzel-Bold.ttf) for accurate layout and shrink-to-fit.
+        private static readonly float[] CinzelUpperEm =
+        {
+            0.72f, 0.67f, 0.78f, 0.83f, 0.63f, 0.60f, 0.84f, 0.86f, 0.39f, 0.39f, 0.76f, 0.62f, 0.95f,
+            0.86f, 0.88f, 0.66f, 0.88f, 0.75f, 0.58f, 0.67f, 0.82f, 0.73f, 0.97f, 0.73f, 0.70f, 0.66f,
+        };
+
         /// <summary>Approximate pixel width of a HUD text string for layout and suffix alignment (zero alloc).</summary>
-        public static float EstimateTextWidth(string text, float size, float ls)
+        public static float EstimateTextWidth(string text, float size, float ls) =>
+            EstimateTextWidth(text, size, ls, false);
+
+        /// <summary>Approximate pixel width of a HUD text string, using measured Cinzel Bold advances when <paramref name="cinzel"/> is true.</summary>
+        public static float EstimateTextWidth(string text, float size, float ls, bool cinzel)
         {
             if (string.IsNullOrEmpty(text)) return 0f;
             float sum = 0f;
-            for (int i = 0; i < text.Length; i++)
+            if (cinzel)
             {
-                char c = text[i];
-                sum += (c == ' ' || c == ',' || c == '.' || c == ':' || c == '/') ? size * 0.25f
-                     : (c >= '0' && c <= '9') ? size * 0.46f
-                     : (c == 'I' || c == 'i' || c == 'l') ? size * 0.34f
-                     : (c == 'W' || c == 'M') ? size * 0.80f
-                     : size * 0.60f;
+                for (int i = 0; i < text.Length; i++)
+                {
+                    char c = text[i];
+                    if (c >= 'A' && c <= 'Z') sum += size * CinzelUpperEm[c - 'A'];
+                    else if (c >= 'a' && c <= 'z') sum += size * CinzelUpperEm[c - 'a'] * 0.92f;
+                    else if (c == ' ') sum += size * 0.25f;
+                    else if (c == '\'' || c == ',' || c == '.' || c == ':') sum += size * 0.22f;
+                    else if (c >= '0' && c <= '9') sum += size * 0.56f;
+                    else sum += size * 0.66f;
+                }
+            }
+            else
+            {
+                for (int i = 0; i < text.Length; i++)
+                {
+                    char c = text[i];
+                    sum += (c == ' ' || c == ',' || c == '.' || c == ':' || c == '/') ? size * 0.25f
+                         : (c >= '0' && c <= '9') ? size * 0.46f
+                         : (c == 'I' || c == 'i' || c == 'l') ? size * 0.34f
+                         : (c == 'W' || c == 'M') ? size * 0.80f
+                         : size * 0.60f;
+                }
             }
             return sum + Math.Max(0, text.Length - 1) * ls;
         }
@@ -543,7 +571,7 @@ namespace FFXU.Modding
         public const double BurnTotal = BurnSpan + BurnLen, AshDur = 0.70, IgniteAt = 0.56, IgniteDur = 0.70;
         public const uint BurnHot = 0xFF8A2A, BurnAsh = 0x5A1A08;
         public const float BurnHotAt = 0.45f;
-        public const double StrikeAt = 0.82, StrikeTotal = 0.70, FlareAt = 0.82, FlareDur = 0.90, FlareFade = 0.22;
+        public const double StrikeAt = 0.82, StrikeTotal = 0.70, WatermarkFadeDur = 0.60, FlareAt = 0.82, FlareDur = 0.90, FlareFade = 0.22;
         public const double SweepFade = 0.20, DeathFlashDur = 0.52, ShatterDur = 1.20;
         public const double SurgeAt = HudBarAnim.RefillDelay + HudBarAnim.RefillDuration; // 2.60 s
         public const double SurgeDur = 0.62, ShakeDur = 0.26, ShakePx = 3.5;
@@ -602,6 +630,9 @@ namespace FFXU.Modding
             heat < BurnHotAt
                 ? HudGeom.MixRgb(rgb, BurnHot, heat / BurnHotAt)
                 : HudGeom.MixRgb(BurnHot, BurnAsh, (heat - BurnHotAt) / (1f - BurnHotAt));
+
+        /// <summary>Final-form watermark fade-in on phase transition (BarRenderer.HpBars.cs: smooth((pt - STRIKE_AT) / 600)).</summary>
+        public static float WatermarkFade(double pt) => HudGeom.Smooth((pt - StrikeAt) / WatermarkFadeDur);
 
         public static float DeathFlash(double tz) => tz < 0.0 || tz >= DeathFlashDur ? 0f : 0.5f * (float)(1.0 - tz / DeathFlashDur);
 
@@ -1290,7 +1321,7 @@ namespace FFXU.Modding
         }
     }
 
-    /// <summary>Pure front-to-back fiend plate placement with HUD avoidance, boss-band avoidance, and overlap resolution.</summary>
+    /// <summary>Pure front-to-back fiend plate placement using the shared smooth <see cref="HudAvoidance"/> rule.</summary>
     public static class HudFollowLayout
     {
         public struct Input
@@ -1298,7 +1329,10 @@ namespace FFXU.Modding
             public int Slot;
             public float HeadX, HeadY, Width, Height, Depth;
             public float PrevOffset;
+            public float PrevOffsetX;
             public bool WasPlaced;
+            public ModHudAvoidHud AvoidHud;
+            public bool HasAvoidHud;
         }
 
         public struct Output
@@ -1307,12 +1341,25 @@ namespace FFXU.Modding
             public Rect Rect;
             public float Alpha;
             public float Offset;
+            public float OffsetX;
             public bool Placed;
         }
 
-        public static float EaseAlpha(double dtSec) => 1f - Mathf.Exp(-18f * (float)Math.Max(0.0, dtSec));
+        public static float EaseAlpha(double dtSec) => HudAvoidance.EaseAlpha(dtSec);
 
         public static int Place(Input[] inputs, int count, Rect[] hudRects, int hudCount, bool hasBossBand, Rect bossBand,
+            float layerW, float layerH, float gap, float inset, ModHudOverlap overlap, ModHudAvoidHud hudMode, float hudFade,
+            float motion, Output[] outputs)
+        {
+            int hc = hudRects != null ? Math.Min(hudCount, Math.Min(hudRects.Length, 32)) : 0;
+            Span<HudKeepOut> hudKeepOuts = stackalloc HudKeepOut[hc];
+            for (int i = 0; i < hc; i++)
+                hudKeepOuts[i] = new HudKeepOut(hudRects[i], HudAvoidDir.Up, screenEdge: true);
+            return Place(inputs, count, hudKeepOuts, hasBossBand, bossBand, layerW, layerH, gap, inset,
+                overlap, hudMode, hudFade, motion, outputs);
+        }
+
+        public static int Place(Input[] inputs, int count, ReadOnlySpan<HudKeepOut> hudKeepOuts, bool hasBossBand, Rect bossBand,
             float layerW, float layerH, float gap, float inset, ModHudOverlap overlap, ModHudAvoidHud hudMode, float hudFade,
             float motion, Output[] outputs)
         {
@@ -1331,6 +1378,22 @@ namespace FFXU.Modding
                 inputs[i] = cur;
             }
 
+            float margin = HudAvoidance.DefaultMargin(gap);
+            var viewport = new Rect(inset, inset, Mathf.Max(0f, layerW - 2f * inset), Mathf.Max(0f, layerH - 2f * inset));
+            int hudCount = hudKeepOuts.Length;
+
+            // Stack-allocated keep-out list: [0..hudValidCount) are HUD chrome keep-outs, [hudValidCount..staticCount)
+            // is bossBand, [staticCount..totalKeepOuts) are previously placed fiend plates (zero heap alloc).
+            const int MaxKeepOuts = 64;
+            Span<HudKeepOut> keepOuts = stackalloc HudKeepOut[MaxKeepOuts];
+            int hudValidCount = 0;
+            for (int h = 0; h < hudCount && hudValidCount < MaxKeepOuts; h++)
+                if (hudKeepOuts[h].IsValid)
+                    keepOuts[hudValidCount++] = hudKeepOuts[h];
+            int staticCount = hudValidCount;
+            if (hasBossBand && bossBand.width > 0.5f && bossBand.height > 0.5f && staticCount < MaxKeepOuts)
+                keepOuts[staticCount++] = new HudKeepOut(bossBand, HudAvoidDir.Vertical, screenEdge: false);
+
             int n = 0;
             for (int k = 0; k < count && n < outputs.Length; k++)
             {
@@ -1339,47 +1402,33 @@ namespace FFXU.Modding
                 if (half <= 0f || layerH < 2f * inset + b.Height) continue;
                 float cx = Mathf.Clamp(b.HeadX, inset + half, layerW - inset - half);
                 float baseTop = Mathf.Clamp(b.HeadY - gap - b.Height, inset, layerH - inset - b.Height);
-                float y = baseTop;
-                if (b.WasPlaced) y = Mathf.Clamp(baseTop + b.PrevOffset * (1f - motion), inset, layerH - inset - b.Height);
+                var baseRect = new Rect(cx - half, baseTop, half * 2f, b.Height);
 
-                bool blocked = false;
-                for (int iter = 0; iter < 12; iter++)
+                var mode = b.HasAvoidHud ? b.AvoidHud : hudMode;
+                int totalKeepOuts = staticCount;
+                if (overlap == ModHudOverlap.Stack)
                 {
-                    float nextY = y;
-                    var r = new Rect(cx - half, y, half * 2f, b.Height);
-                    if (hasBossBand && Intersects(r, bossBand))
-                    {
-                        // Push below boss band if near top, else above
-                        float above = bossBand.yMin - gap - b.Height;
-                        float below = bossBand.yMax + gap;
-                        nextY = above >= inset ? above : below;
-                    }
-                    if (hudMode == ModHudAvoidHud.MoveUp)
-                    {
-                        for (int h = 0; h < hudCount; h++)
-                            if (Intersects(r, hudRects[h]))
-                                nextY = Mathf.Min(nextY, hudRects[h].yMin - gap - b.Height);
-                    }
-                    if (overlap == ModHudOverlap.Stack)
-                    {
-                        for (int p = 0; p < n; p++)
-                            if (Intersects(r, outputs[p].Rect))
-                                nextY = Mathf.Min(nextY, outputs[p].Rect.yMin - gap - b.Height);
-                    }
-                    if (Mathf.Abs(nextY - y) < 0.1f) break;
-                    if (nextY < inset) { blocked = true; break; }
-                    y = nextY;
+                    for (int p = 0; p < n && totalKeepOuts < MaxKeepOuts; p++)
+                        keepOuts[totalKeepOuts++] = new HudKeepOut(outputs[p].Rect, HudAvoidDir.Vertical, screenEdge: false);
                 }
-                if (blocked) continue;
 
-                var finalRect = new Rect(cx - half, y, half * 2f, b.Height);
+                // Stateless target offset from baseRect -> temporally eased over dt (zero feedback oscillation).
+                var activeKeepOuts = mode == ModHudAvoidHud.MoveUp
+                    ? keepOuts.Slice(0, totalKeepOuts)
+                    : keepOuts.Slice(hudValidCount, totalKeepOuts - hudValidCount);
+                Vector2 targetOff = HudAvoidance.Resolve(baseRect, activeKeepOuts, viewport,
+                    gap, margin, b.PrevOffset, b.WasPlaced);
+                Vector2 curOff = HudAvoidance.StepOffset(new Vector2(b.PrevOffsetX, b.PrevOffset), targetOff, b.WasPlaced, motion);
+                var finalRect = HudAvoidance.ClampToViewport(
+                    new Rect(baseRect.x + curOff.x, baseRect.y + curOff.y, baseRect.width, baseRect.height), viewport);
+
                 float alpha = 1f;
-                if (hudMode == ModHudAvoidHud.Fade || hudMode == ModHudAvoidHud.Hide)
+                if (mode == ModHudAvoidHud.Fade || mode == ModHudAvoidHud.Hide)
                 {
                     for (int h = 0; h < hudCount; h++)
                     {
-                        if (!Intersects(finalRect, hudRects[h])) continue;
-                        alpha = hudMode == ModHudAvoidHud.Hide ? 0f : hudFade;
+                        if (!hudKeepOuts[h].IsValid || !Intersects(finalRect, hudKeepOuts[h].Bounds)) continue;
+                        alpha = mode == ModHudAvoidHud.Hide ? 0f : hudFade;
                         break;
                     }
                 }
@@ -1394,15 +1443,15 @@ namespace FFXU.Modding
                     Slot = b.Slot,
                     Rect = finalRect,
                     Alpha = alpha,
-                    Offset = y - baseTop,
+                    Offset = finalRect.y - baseRect.y,
+                    OffsetX = finalRect.x - baseRect.x,
                     Placed = true,
                 };
             }
             return n;
         }
 
-        public static bool Intersects(Rect a, Rect b) =>
-            a.xMin < b.xMax && a.xMax > b.xMin && a.yMin < b.yMax && a.yMax > b.yMin;
+        public static bool Intersects(Rect a, Rect b) => HudAvoidance.Intersects(a, b);
     }
 
     /// <summary>
@@ -1415,7 +1464,10 @@ namespace FFXU.Modding
         // Fonts & design-unit sizes (1080p)
         public const string EpithetFont = "cinzel";
         public const float EpithetSize = 15.6f;
-        public const float EpithetLetterSpacing = 5.0f;
+        public const float EpithetReferenceLetterSpacing = 5.0f;
+        public const float EpithetLetterSpacing = 7.5f; // 1.5x reference gap so Cinzel subtitle clearly breathes
+        public const float EpithetMargin = 40.0f;
+        public const float EpithetMinScale = 0.6f;
 
         public const string NameFont = "cinzel";
         public const float NameSize = 36.0f;
@@ -1431,6 +1483,22 @@ namespace FFXU.Modding
         public const string WatermarkFont = "cinzel";
         public const float WatermarkSize = 54.0f;
         public const float WatermarkLetterSpacing = 14.0f;
+        // Soft staggered 9-copy SDF blur stack (1 center + 4 inner @ 1.8 + 4 outer @ 3.3, 45-deg staggered) matching
+        // reference BarRenderer.HpBars.cs watermark() (17 copies across 2.2 / 4.4 rings) in Unity URP Linear space.
+        // Each copy uses faceAlpha = 0.50 * shadowAlpha so UIElements' face-over-underlay SDF composite is C0
+        // continuous across every glyph edge (no crisp front fill and no hollow interior punch-out).
+        public const int WatermarkRingCopies = 8;
+        public const int WatermarkTotalCopies = 1 + WatermarkRingCopies;
+        public const float WatermarkInnerRing = 1.8f;
+        public const float WatermarkOuterRing = 3.3f;
+        public const float WatermarkBlurRatio = 0.09f;
+        public const float WatermarkFaceAlphaRatio = 0.50f;
+        public const float WatermarkCenterShadowAlpha = 0.46f;
+        public const float WatermarkInnerShadowAlpha = 0.28f;
+        public const float WatermarkOuterShadowAlpha = 0.05f;
+        // Precomputed unit directions for the 8 staggered ring copies (4 cardinal inner + 4 diagonal outer; zero trig/alloc).
+        private static readonly float[] WatermarkDirX = { 1f, 0f, -1f, 0f, 0.70710678f, -0.70710678f, -0.70710678f, 0.70710678f };
+        private static readonly float[] WatermarkDirY = { 0f, 1f, 0f, -1f, 0.70710678f, 0.70710678f, -0.70710678f, -0.70710678f };
 
         public const string FiendNameFont = "cinzel";
         public const float FiendNameSize = 12.5f;
@@ -1473,6 +1541,46 @@ namespace FFXU.Modding
         /// <summary>Backing stroke width placed behind the full-weight fill label (never on the fill label itself).</summary>
         public static float BackingOutlineWidth(float fontSize, bool outline, bool watermark) =>
             (!outline || watermark) ? 0f : Mathf.Clamp(fontSize * 0.085f, 1.1f, 2.8f);
+
+        /// <summary>Soft SDF shadow blur radius (panel px) for a watermark label of <paramref name="fontSizePx"/>.</summary>
+        public static float WatermarkBlurRadius(float fontSizePx) =>
+            Mathf.Max(1.5f, fontSizePx * WatermarkBlurRatio);
+
+        /// <summary>Offset (panel px) and shadow alpha for ring copy <paramref name="ringIdx"/> (0..7) of a soft watermark.</summary>
+        public static void WatermarkRingCopy(int ringIdx, float fontSizePx, out float ox, out float oy, out float shadowAlpha)
+        {
+            float scale = fontSizePx / WatermarkSize;
+            bool outer = ringIdx >= 4;
+            float r = (outer ? WatermarkOuterRing : WatermarkInnerRing) * scale;
+            ox = WatermarkDirX[ringIdx] * r;
+            oy = WatermarkDirY[ringIdx] * r;
+            shadowAlpha = outer ? WatermarkOuterShadowAlpha : WatermarkInnerShadowAlpha;
+        }
+
+        /// <summary>
+        /// Converts desired letter-spacing in UI panel pixels (<paramref name="lsPx"/>) at <paramref name="fontSizePx"/>
+        /// into Unity UI Toolkit TextCore's <c>characterSpacing</c> units (1/100 em): <c>UITKTextHandle</c> forwards
+        /// <c>style.letterSpacing.value</c> verbatim into <c>characterSpacing</c>, which <c>TextGenerator</c> multiplies
+        /// by <c>fontSize * 0.01f</c>.
+        /// </summary>
+        public static float LetterSpacingToTextCoreUnits(float lsPx, float fontSizePx) =>
+            fontSizePx > 0.001f ? lsPx * (100f / fontSizePx) : 0f;
+
+        /// <summary>Actual drawn pixel gap produced by a TextCore <c>style.letterSpacing.value</c> at <paramref name="fontSizePx"/>.</summary>
+        public static float DrawnLetterSpacingPx(float styleLetterSpacingValue, float fontSizePx) =>
+            styleLetterSpacingValue * (fontSizePx * 0.01f);
+
+        /// <summary>
+        /// Shrink-to-fit scale for a centred subtitle inside a plate <paramref name="plateW"/> wide, keeping
+        /// <paramref name="margin"/> * <paramref name="s"/> clear at each end, clamped to [<paramref name="minScale"/>, 1].
+        /// </summary>
+        public static float FitPlateScale(float plateW, float textW, float s, float margin = EpithetMargin, float minScale = EpithetMinScale)
+        {
+            if (textW <= 0f || plateW <= 0f) return 1f;
+            float room = plateW - 2f * margin * s;
+            if (room <= 0f) return minScale;
+            return Mathf.Clamp(room / textW, minScale, 1f);
+        }
 
         /// <summary>Computes the 4-stop vertical silver-to-theme boss name gradient (HpHerald.name_tint).</summary>
         public static void NameGradient(uint themeTop, uint themeMid, out uint top, out uint mid, out uint low, out uint bottom)

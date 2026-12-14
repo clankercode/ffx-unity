@@ -32,8 +32,13 @@ namespace FFXU.Runtime.UI
             ("default", "Lato-Regular"),
         };
 
+        public const int WatermarkSamplingPointSize = 64;
+        public const int WatermarkAtlasPadding = 16;
+
         private static readonly Dictionary<string, FontAsset> ByResource = new Dictionary<string, FontAsset>(StringComparer.Ordinal);
         private static readonly Dictionary<string, StyleFontDefinition> Definitions = new Dictionary<string, StyleFontDefinition>(StringComparer.OrdinalIgnoreCase);
+        private static readonly Dictionary<string, FontAsset> WatermarkByResource = new Dictionary<string, FontAsset>(StringComparer.Ordinal);
+        private static readonly Dictionary<string, StyleFontDefinition> WatermarkDefinitions = new Dictionary<string, StyleFontDefinition>(StringComparer.OrdinalIgnoreCase);
 
         /// <summary>Returns the canonical resource name for a requested font alias, or null when unknown.</summary>
         public static string ResourceName(string name)
@@ -67,6 +72,35 @@ namespace FFXU.Runtime.UI
         /// <summary>Number of cached style font definitions (bounded to the known bundled fonts; for tests).</summary>
         internal static int CachedDefinitionCount => Definitions.Count;
 
+        /// <summary>Number of cached soft-SDF watermark font assets (bounded to the known bundled fonts; for tests).</summary>
+        internal static int CachedWatermarkCount => WatermarkByResource.Count;
+
+        /// <summary>
+        /// Resolves <paramref name="name"/> to a wide-padding dynamic SDF <see cref="StyleFontDefinition"/>
+        /// (<c>64 pt, 16 px</c> padding = 0.25 em spread) so soft watermark shadows blur across the entire stroke
+        /// without clipping against the normal 9/90 crisp atlas boundary.
+        /// </summary>
+        public static StyleFontDefinition ResolveWatermark(string name)
+        {
+            string resource = ResourceName(name) ?? "Lato-Regular";
+            if (WatermarkDefinitions.TryGetValue(resource, out var cached)) return cached;
+
+            var asset = LoadWatermarkAsset(resource);
+            if (asset == null && resource != "Lato-Regular") asset = LoadWatermarkAsset("Lato-Regular");
+            var def = asset != null
+                ? new StyleFontDefinition(FontDefinition.FromSDFFont(asset))
+                : Resolve(name);
+            WatermarkDefinitions[resource] = def;
+            return def;
+        }
+
+        /// <summary>Returns the underlying soft-SDF watermark <see cref="FontAsset"/> for <paramref name="name"/>, or null.</summary>
+        public static FontAsset ResolveWatermarkAsset(string name)
+        {
+            string resource = ResourceName(string.IsNullOrEmpty(name) ? "default" : name) ?? "Lato-Regular";
+            return LoadWatermarkAsset(resource) ?? (resource != "Lato-Regular" ? LoadWatermarkAsset("Lato-Regular") : null);
+        }
+
         /// <summary>Returns the underlying SDF <see cref="FontAsset"/> for <paramref name="name"/> (or Lato fallback), or null.</summary>
         public static FontAsset ResolveAsset(string name)
         {
@@ -82,12 +116,17 @@ namespace FFXU.Runtime.UI
             {
                 if (asset != null) asset.fallbackFontAssetTable = fallbacks;
             }
+            foreach (var asset in WatermarkByResource.Values)
+            {
+                if (asset != null) asset.fallbackFontAssetTable = fallbacks;
+            }
         }
 
         /// <summary>Clears cached SDF font assets (for EditMode tests or domain teardown).</summary>
         public static void ClearCache()
         {
             Definitions.Clear();
+            WatermarkDefinitions.Clear();
             foreach (var asset in ByResource.Values)
             {
                 if (asset == null) continue;
@@ -95,6 +134,36 @@ namespace FFXU.Runtime.UI
                 else UnityEngine.Object.DestroyImmediate(asset);
             }
             ByResource.Clear();
+            foreach (var asset in WatermarkByResource.Values)
+            {
+                if (asset == null) continue;
+                if (Application.isPlaying) UnityEngine.Object.Destroy(asset);
+                else UnityEngine.Object.DestroyImmediate(asset);
+            }
+            WatermarkByResource.Clear();
+        }
+
+        private static FontAsset LoadWatermarkAsset(string resource)
+        {
+            if (WatermarkByResource.TryGetValue(resource, out var existing)) return existing;
+            var ttf = Resources.Load<Font>(resource);
+            if (ttf == null)
+            {
+                WatermarkByResource[resource] = null;
+                return null;
+            }
+            var asset = FontAsset.CreateFontAsset(ttf, WatermarkSamplingPointSize, WatermarkAtlasPadding, GlyphRenderMode.SDFAA, 512, 512)
+                ?? FontAsset.CreateFontAsset(ttf);
+            if (asset != null)
+            {
+                // Disable dynamic GPOS pair-adjustment import: Unity 6.3 TextCore can tag dynamically added pairs
+                // with IgnoreSpacingAdjustments (flag 256), randomly zeroing letterSpacing on arbitrary letter pairs.
+                asset.getFontFeatures = false;
+                var fallbacks = Ui.Instance?.CjkFallbacks;
+                if (fallbacks != null && fallbacks.Count > 0) asset.fallbackFontAssetTable = fallbacks;
+            }
+            WatermarkByResource[resource] = asset;
+            return asset;
         }
 
         private static FontAsset LoadAsset(string resource)
@@ -112,6 +181,8 @@ namespace FFXU.Runtime.UI
                 ?? FontAsset.CreateFontAsset(ttf);
             if (asset != null)
             {
+                // Disable dynamic GPOS pair-adjustment import so Unity 6.3 TextCore never drops letterSpacing on pairs.
+                asset.getFontFeatures = false;
                 var fallbacks = Ui.Instance?.CjkFallbacks;
                 if (fallbacks != null && fallbacks.Count > 0) asset.fallbackFontAssetTable = fallbacks;
             }

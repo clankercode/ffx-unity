@@ -195,6 +195,7 @@ ffxu.ui.window("counter", {
   width = 230,               -- 0 or none: as wide as its contents; height likewise
   show = "field",            -- "field", "battle", "menus" (the game's own menus), "always", or a table of them
   follow = nil,              -- a battler's index: the window floats over its drawn head instead, each frame (area "full" suits it)
+  avoid_hud = nil,           -- smooth HUD keep-out avoidance: defaults to false for fixed anchors, true for follow windows
   on_key = function(key) end, -- keys pressed while the pointer is over the window ("H", "Digit1", "Space")
   items = {
     {"text", "Hello", size = 18, color = "gold", bold = true, align = "center"},
@@ -301,7 +302,8 @@ end)
 
 ### The bundled mod: Encounter counter
 
-`StreamingAssets/mods/encounters` is FFXU's first element built in Lua: a window in the field with the battles fought,
+`StreamingAssets/mods/encounters` is FFXU's first element built in Lua: a left-side field window (`anchor = "top_left"`,
+clear of the top-right minimap and pushed smoothly below FPS HUD / booster badges when shown) with the battles fought,
 won, fled and lost, the gil they brought and the last result, a Reset button, and in battle an HP bar over each enemy
 Sensor or Scan has shown. H shows or hides it. Its totals live in `ffxu.store` (`keep_store`), so editing its
 `main.lua` while the game runs reloads it with the counts intact. Turn it on in Settings › Mods.
@@ -722,10 +724,16 @@ end)
 
 ### The bundled mod: Capture helper
 
-`StreamingAssets/mods/capture-helper` floats "Captured x/10" (`follow = enemy.index`, `area = "full"`) over each
-living enemy in battle that the arena lists with fewer than 10 captures, while one of the first three party members
-has a Capture weapon. Fiends at 10 and enemies the arena doesn't list show nothing. It redraws on `battle_start`,
-`enemies_changed` and `captures_changed` and does no per-update work. It is off by default; Settings › Mods turns it on.
+`StreamingAssets/mods/capture-helper` shows a compact left-side battle panel (`anchor = "top_left"`, `show = "battle"`,
+clear of fiend health bars, command menu, and minimap) listing each living arena fiend species in the battle with fewer
+than 10 captures (`Name  x/10`), while one of the first three party members has a Capture weapon. Fiends at 10 and
+enemies the arena doesn't list show nothing. It redraws on `battle_start`, `enemies_changed` and `captures_changed` and
+does no per-update work. It is off by default; Settings › Mods turns it on.
+
+All mod windows (`ModWindows`) and retained HUD groups (`ModHudView`) share `HudAvoidance`: each standing HUD piece
+(command menu, tabs, help box, party HP, CTB bar, battle camera bar, boss bar, minimap, FPS HUD, booster badges, and
+anchored mod windows) declares a directional keep-out rectangle, and nearby movable pieces receive a smooth push that is
+0 beyond a margin and ramps continuously as they approach, temporally eased over time so pieces never snap or jitter.
 
 ## API version 14
 
@@ -746,7 +754,7 @@ disabled in Classic and when idle), and pools SDF labels with named bundled font
 | `ffxu.draw.group(id, spec)` | creates or updates a HUD group (screen-anchored via `anchor`, parented via `parent`, or head-anchored via `follow = battler_index`) with host-driven fade/hold (`fade`, `hold`, `ending`, `keep_for_floats`), smooth width/height slide (`slide`, `auto_width`, `min_width`, `max_width`), radial scrim (`scrim`), punch shake (`shake`), crowd/HUD avoidance (`avoid_hud`, `overlap`, `gap`, `is_boss_band`), and optional battler ownership (`owns`) |
 | `ffxu.draw.bar(id, spec)` | creates or updates a vector gauge inside `group`: `"tapered"` (pointed hexagon blade), `"rounded"`, or `"slanted"` shape; 3-stop vertical or horizontal gradient fill (`fill`, `fill_left`/`fill_right`, `full_color`, `full_glow`); frosted glass (`"glass"`, `"tinted_glass"`) or solid track (`track`); lagging ember chip with rising sparks (`chip`, `chip_sparks`); smooth heal/drain (`smooth_rise`, `smooth_fall`); quarter notches and phase gems (`notches`, `stage`, `stages`, `gems`, `final_form`); form refill & 0-HP shatter triggers (`refill`, `shatter`, `snap`); and `hide_fill = true` to draw frame/track/gems without fill |
 | `ffxu.draw.plate(id, spec)` | creates or updates a compact enemy/helper/co-boss plate (`style = "ink" \| "tile" \| "numbers" \| "bare" \| "co_boss"`) with smooth compact expansion, bottom lip fill, optional gem and Overdrive line, and `hide_fill` |
-| `ffxu.draw.text(id, spec)` | creates or updates styled SDF text (`font`, `size`, `letter_spacing`, `uppercase`, `align`, `suffix`, `watermark`) with optional Herald ornamental rules (`flourish`, `flourish_curls`), form-refill count-up (`use_count`, `count_bar`), and glyph-burn/strike phase transitions (`phase`, `old_text`) |
+| `ffxu.draw.text(id, spec)` | creates or updates styled SDF text (`font`, `size`, `letter_spacing` in design px, `plate_margin`, `min_scale`, `uppercase`, `align`, `suffix`, `watermark`) with optional Herald ornamental rules (`flourish`, `flourish_curls`), form-refill count-up (`use_count`, `count_bar`), and glyph-burn/strike phase transitions (`phase`, `old_text`) |
 | `ffxu.draw.float(group_id, spec)` | triggers a real-time floating cue (`value`, `kind = "hit" \| "heal" \| "kill" \| "overkill"`, `overkill_style = 0..3`, `channel`, `scale`, optional `promote = true` to upgrade a recent `kill` to `overkill`); hits within 150 ms merge cleanly and live kill/overkill floats outlive removed bars or groups |
 | `ffxu.draw.update(id, patch)` | patches an existing group, bar, plate, or text without resending unchanged fields |
 | `ffxu.draw.remove(id)` | removes one element (removing a group removes its children and releases its claim) |
