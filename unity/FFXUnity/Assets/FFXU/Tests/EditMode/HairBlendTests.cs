@@ -454,5 +454,24 @@ namespace FFXU.Tests
             }
             finally { Object.DestroyImmediate(plain); }
         }
+
+        [Test]
+        public void CharacterAndClothShadersUsePorterDuffAlphaBlendForStackedFringes()
+        {
+            // Review (B336): with ZWrite Off on ordered card fringes, multiple fringes can blend over the same pixel
+            // on transparent offscreen canvases (PartyPickerStage, BattlePortraits). Standard Blend SrcAlpha
+            // OneMinusSrcAlpha applies SrcAlpha to the alpha channel too, driving interior coverage from 1.0 down to
+            // 0.75 -> 0.625 (< PortraitOutlineMask.InsideDivisor 0.7) and writing a^2 over clear pixels (brightening
+            // halos in PartyPickerComposite's unpremultiply). Separate alpha blend `One [_DstBlend]` keeps Porter-Duff
+            // Source-Over coverage exact (1.0 over opaque cores, exact alpha over clear canvas) while leaving opaque
+            // (`One Zero`) bit-identical.
+            foreach (var name in new[] { "ClassicCharacter.shader", "ClassicCloth.shader" })
+            {
+                string path = System.IO.Path.Combine(Application.dataPath, "FFXU/Runtime/Shaders/Resources", name);
+                string src = System.IO.File.ReadAllText(path);
+                Assert.That(src, Does.Contain("Blend [_SrcBlend] [_DstBlend], One [_DstBlend]"),
+                    $"{name} UniversalForward must use separate Porter-Duff alpha blend for stacked ZWrite Off fringes");
+            }
+        }
     }
 }

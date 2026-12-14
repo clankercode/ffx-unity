@@ -77,7 +77,9 @@ Shader "FFXU/Classic/Cloth"
             Cull [_Cull]
             ZTest [_ZTest]
             ZWrite [_ZWrite]
-            Blend [_SrcBlend] [_DstBlend]
+            // review (B336): separate Porter-Duff alpha blend keeps interior coverage 1.0 across stacked ZWrite Off
+            // card fringes and exact coverage over clear offscreen canvases (PartyPickerStage, BattlePortraits).
+            Blend [_SrcBlend] [_DstBlend], One [_DstBlend]
             BlendOp [_BlendOp]
             AlphaToMask [_AlphaToMask]
             // lane B185: mark bit 128 on rendered character cloth pixels so FfxuGroundShadow never projects
