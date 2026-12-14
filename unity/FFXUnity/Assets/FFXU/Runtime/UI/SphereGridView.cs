@@ -26,8 +26,6 @@ namespace FFXU.Runtime.UI
         internal const float BaseScale = 2.4f;
         internal const float MinScale = 0.18f;
         internal const float MaxScale = 3.20f;
-        /// <summary>Minimum zoom scale at which the floating keyboard/pad cursor card is shown (hidden at Fit zoom since the footer already shows it).</summary>
-        internal const float CursorCardMinScale = 0.55f;
         /// <summary>Seconds of the view's ease toward the cursor and the zoom level.</summary>
         internal const float EaseTime = 0.075f;
 
@@ -100,6 +98,10 @@ namespace FFXU.Runtime.UI
         private readonly VisualElement _inspSwatch;
         private readonly Label _inspTitle;
         private readonly Label _inspSub;
+        private readonly VisualElement _inspUnlockedWrap;
+        private readonly Label _inspUnlockedLabel;
+        private readonly UnlockChip[] _inspUnlockChips = new UnlockChip[SphereGridBoard.MaxCharacters];
+        private readonly UnlockedChipRow _inspChipRow;
         private readonly Label _inspCost;
         private readonly Label _inspSweepDetail;
         private readonly Label _inspSpheres;
@@ -113,7 +115,7 @@ namespace FFXU.Runtime.UI
         private readonly VisualElement _panelRowsHost;
         private readonly List<PanelRow> _rows = new List<PanelRow>(MaxRows);
 
-        // Hover tooltip (pointer hover + keyboard/pad cursor card)
+        // Hover tooltip (pointer hover only; current cursor details live in the lower-left footer)
         private readonly VisualElement _hoverBox;
         private readonly Label _hoverTitle;
         private readonly Label _hoverSub;
@@ -121,6 +123,7 @@ namespace FFXU.Runtime.UI
         private readonly Label _hoverUnlockedLabel;
         private readonly VisualElement _hoverUnlockedChipsHost;
         private readonly UnlockChip[] _hoverUnlockChips = new UnlockChip[SphereGridBoard.MaxCharacters];
+        private readonly UnlockedChipRow _hoverChipRow;
 
         // Bottom-left cursor info & hints
         private readonly VisualElement _footerLeft;
@@ -128,8 +131,8 @@ namespace FFXU.Runtime.UI
         private readonly Label _footerHelp;
         private readonly VisualElement _footerUnlockedWrap;
         private readonly Label _footerUnlockedLabel;
-        private readonly VisualElement _footerUnlockedChipsHost;
         private readonly UnlockChip[] _footerUnlockChips = new UnlockChip[SphereGridBoard.MaxCharacters];
+        private readonly UnlockedChipRow _footerChipRow;
         private readonly Label _footerHints;
         private readonly int[] _unlockedScratch = new int[SphereGridBoard.MaxCharacters];
 
@@ -212,7 +215,7 @@ namespace FFXU.Runtime.UI
         private string _lastStatusDetail = "";
         private string _lastToastShown = "";
         private double _toastUntil;
-        private (int Node, ushort Kind, int Character, byte Activation, string? Language, bool FromCursor)? _hoverKey;
+        private (int Node, ushort Kind, int Character, byte Activation, string? Language)? _hoverKey;
         private bool _lastVanillaBg;
         private float _lastMaxHeightArea = -1f;
         private float _lastFooterMaxAreaW = -1f;
@@ -263,6 +266,7 @@ namespace FFXU.Runtime.UI
             _canvasEl.RegisterCallback<PointerCaptureOutEvent>(OnPointerCaptureOut);
             _canvasEl.RegisterCallback<PointerLeaveEvent>(OnPointerLeave);
             _canvasEl.RegisterCallback<WheelEvent>(OnWheel);
+            _canvasEl.RegisterCallback<GeometryChangedEvent>(e => SyncFooterMaxWidth(e.newRect.width));
             _root.Add(_canvasEl);
 
             // 2. Pooled world-space labels layer
@@ -434,6 +438,17 @@ namespace FFXU.Runtime.UI
             _inspSub.AddToClassList("sg-insp-sub");
             _inspectorBox.Add(_inspSub);
 
+            _inspUnlockedWrap = new VisualElement { name = "sphere-insp-unlocked", pickingMode = PickingMode.Ignore };
+            _inspUnlockedWrap.AddToClassList("sg-insp-unlocked");
+            _inspUnlockedLabel = new Label { name = "sphere-insp-unlocked-label", pickingMode = PickingMode.Ignore };
+            _inspUnlockedLabel.AddToClassList("sg-hover-unlocked-label");
+            _inspUnlockedWrap.Add(_inspUnlockedLabel);
+            for (int c = 0; c < SphereGridBoard.MaxCharacters; c++)
+                _inspUnlockChips[c] = new UnlockChip(_inspUnlockedWrap, $"sphere-insp-unlock-{c}");
+            Ui.Show(_inspUnlockedWrap, false);
+            _inspectorBox.Add(_inspUnlockedWrap);
+            _inspChipRow = new UnlockedChipRow(_inspectorBox, _inspUnlockedWrap, _inspUnlockChips, _inspUnlockedLabel);
+
             var rule = new VisualElement { pickingMode = PickingMode.Ignore };
             rule.AddToClassList("sg-insp-rule");
             _inspectorBox.Add(rule);
@@ -486,10 +501,11 @@ namespace FFXU.Runtime.UI
             Ui.Show(_panelBox, false);
             _dockArea.Add(_panelBox);
 
-            // 8. Lightweight hover tooltip (pointer hover + keyboard/pad cursor)
+            // 8. Lightweight hover tooltip (pointer hover only)
             _hoverBox = new VisualElement { name = "sphere-hover", pickingMode = PickingMode.Ignore };
             _hoverBox.AddToClassList("sg-hover");
             _hoverBox.usageHints = UsageHints.DynamicTransform;
+            _hoverBox.RegisterCallback<GeometryChangedEvent>(_ => { if (_hoverVisible) PositionHoverBox(); });
             _hoverTitle = new Label { name = "sphere-hover-title", pickingMode = PickingMode.Ignore };
             _hoverTitle.AddToClassList("sg-hover-title");
             _hoverBox.Add(_hoverTitle);
@@ -509,6 +525,7 @@ namespace FFXU.Runtime.UI
                 _hoverUnlockChips[c] = new UnlockChip(_hoverUnlockedChipsHost, $"sphere-hover-unlock-{c}");
             Ui.Show(_hoverUnlockedWrap, false);
             _hoverBox.Add(_hoverUnlockedWrap);
+            _hoverChipRow = new UnlockedChipRow(_hoverBox, _hoverUnlockedChipsHost, _hoverUnlockChips, null);
 
             Ui.Show(_hoverBox, false);
             _root.Add(_hoverBox);
@@ -528,13 +545,11 @@ namespace FFXU.Runtime.UI
             _footerUnlockedLabel = new Label { name = "sphere-footer-unlocked-label", pickingMode = PickingMode.Ignore };
             _footerUnlockedLabel.AddToClassList("sg-hover-unlocked-label");
             _footerUnlockedWrap.Add(_footerUnlockedLabel);
-            _footerUnlockedChipsHost = new VisualElement { name = "sphere-footer-unlocked-chips", pickingMode = PickingMode.Ignore };
-            _footerUnlockedChipsHost.AddToClassList("sg-hover-unlocked-chips");
-            _footerUnlockedWrap.Add(_footerUnlockedChipsHost);
             for (int c = 0; c < SphereGridBoard.MaxCharacters; c++)
-                _footerUnlockChips[c] = new UnlockChip(_footerUnlockedChipsHost, $"sphere-footer-unlock-{c}");
+                _footerUnlockChips[c] = new UnlockChip(_footerUnlockedWrap, $"sphere-footer-unlock-{c}");
             Ui.Show(_footerUnlockedWrap, false);
             _footerLeft.Add(_footerUnlockedWrap);
+            _footerChipRow = new UnlockedChipRow(_footerLeft, _footerUnlockedWrap, _footerUnlockChips, _footerUnlockedLabel);
 
             _footerHints = new Label("Drag: Pan  ·  Scroll: Zoom  ·  Click Node: Route & Sweep  ·  L1/R1: Switch  ·  Esc: Back")
             {
@@ -601,6 +616,7 @@ namespace FFXU.Runtime.UI
         /// <summary>Lane B332: the hold follows the driver: taken while a goal runs, let go the tick it ends.</summary>
         internal void SyncAutoInput(GameHost host) => _input.Sync(host, _driver.Active);
         internal bool Open => _open;
+        internal bool HoverVisible => _hoverVisible;
         internal bool DriverActive => _driver.Active;
         internal Vector2 ViewCenter => _center;
         internal float ViewScale => _scale;
@@ -1139,10 +1155,19 @@ namespace FFXU.Runtime.UI
         {
             if (areaWidth <= 100f || Mathf.Abs(areaWidth - _lastFooterMaxAreaW) <= 1f) return;
             _lastFooterMaxAreaW = areaWidth;
-            // Reserve room for the bottom-right zoom toolbar (~340px + 18px margin) so footer chips never collide
-            // at 4:3 or high Interface scale (e.g. 150%).
-            float maxW = Mathf.Clamp(Mathf.Min(areaWidth * 0.60f, areaWidth - 380f), 220f, Mathf.Max(220f, areaWidth - 36f));
-            _footerLeft.style.maxWidth = maxW;
+            // Reserve room for the bottom-right zoom toolbar (~340px + 18px margin) while letting the footer expand
+            // rightwards up to the cap at every aspect ratio and Interface scale.
+            float footerMaxW = Mathf.Clamp(areaWidth - 380f, 220f, Mathf.Max(220f, areaWidth - 36f));
+            _footerLeft.style.maxWidth = footerMaxW;
+            _footerChipRow.SetBoxMaxWidth(footerMaxW);
+
+            float hoverMaxW = Mathf.Max(220f, areaWidth - 24f);
+            _hoverBox.style.maxWidth = hoverMaxW;
+            _hoverChipRow.SetBoxMaxWidth(hoverMaxW);
+
+            float inspMaxW = Mathf.Clamp(areaWidth - 392f, 300f, Mathf.Max(300f, areaWidth - 36f));
+            _inspectorBox.style.maxWidth = inspMaxW;
+            _inspChipRow.SetBoxMaxWidth(inspMaxW);
         }
 
         private bool SyncDockLayout(Rect area, float dockWorldY)
@@ -1328,32 +1353,26 @@ namespace FFXU.Runtime.UI
             string nodeName = NodeDisplayName(text, node.Kind, hasKind, kind);
             Ui.Text(_inspTitle, nodeName);
 
-            // Subtitle: activation status & owner list
-            _sb.Clear();
+            // Subtitle: lock/empty note, or intact unlocked-character chips (never splitting names mid-word).
             if (hasKind && kind.IsLock)
             {
+                _sb.Clear();
                 _sb.Append("Lv.").Append(kind.LockLevel).Append(" Lock  ·  Skipped automatically by Move & Sweep");
+                Ui.Text(_inspSub, _sb.ToString());
+                Ui.Show(_inspSub, true);
+                Ui.Show(_inspUnlockedWrap, false);
             }
             else if (hasKind && kind.IsEmpty)
             {
-                _sb.Append("Empty socket node");
+                Ui.Text(_inspSub, "Empty socket node");
+                Ui.Show(_inspSub, true);
+                Ui.Show(_inspUnlockedWrap, false);
             }
             else
             {
-                bool litBySelf = node.IsActivatedBy(chr);
-                _sb.Append(litBySelf ? "Activated by " : "Unactivated  ·  ");
-                int owners = 0;
-                for (int c = 0; c < SphereGridBoard.MaxCharacters; c++)
-                {
-                    if ((node.ActMask & (1 << c)) == 0) continue;
-                    if (owners > 0) _sb.Append(", ");
-                    else if (!litBySelf) _sb.Append("Lit by ");
-                    _sb.Append(_chrNames[c]);
-                    owners++;
-                }
-                if (owners == 0) _sb.Append("Nobody yet");
+                Ui.Show(_inspSub, false);
+                PopulateUnlockedRow(_inspUnlockedWrap, _inspUnlockedLabel, null, _inspUnlockChips, _inspChipRow, target, chr);
             }
-            Ui.Text(_inspSub, _sb.ToString());
 
             int slvHave = (uint)chr < SphereGridBoard.MaxCharacters ? _board.Characters[chr].SlvAvail : 0;
             bool standingHere = _previewMove != null && _previewMove.Already;
@@ -1584,8 +1603,8 @@ namespace FFXU.Runtime.UI
                 string named = NodeDisplayName(text, (ushort)kind, hasKind, bkind);
                 Ui.Text(_footerNode, $"{_chrNames[Math.Clamp(activeChr, 0, 6)]}   ▸   {named}");
 
-                PopulateUnlockedRow(_footerUnlockedWrap, _footerUnlockedLabel, _footerUnlockedChipsHost,
-                    _footerUnlockChips, cursorNode, activeChr);
+                PopulateUnlockedRow(_footerUnlockedWrap, _footerUnlockedLabel, null,
+                    _footerUnlockChips, _footerChipRow, cursorNode, activeChr);
 
                 string hints = _mode == SphereGridMode.ChooseMoveTarget
                     ? "Confirm: Move  ·  Z / □: Move & Sweep  ·  Drag: Pan  ·  Scroll: Zoom  ·  Esc: Cancel"
@@ -1818,112 +1837,36 @@ namespace FFXU.Runtime.UI
 
         private void UpdateHoverTooltip(UiText text, int activeChr)
         {
-            if (_dragging)
+            if (_dragging || !_pointerInside || _hoveredNode < 0 || _hoveredNode >= _board.NodeCount || _hoveredNode == _inspectedNode)
             {
                 HideHoverBox();
                 return;
             }
 
-            Rect area = _canvasEl.contentRect;
-            bool hasLayout = area.width > 1f && area.height > 1f;
-            float topSafe = Mathf.Max(68f, _lastDockTop > 0f ? _lastDockTop : 68f);
-
-            int targetNode = -1;
-            bool fromCursor = false;
-            Vector2 anchorPos = _lastPointerPos;
-
-            if (_pointerInside && _hoveredNode >= 0 && _hoveredNode < _board.NodeCount && _hoveredNode != _inspectedNode)
-            {
-                targetNode = _hoveredNode;
-                fromCursor = false;
-            }
-            else if (!_driver.Active && _mode != SphereGridMode.QuitConfirm && _scale >= CursorCardMinScale)
-            {
-                int cursorNode = _board.CursorNode;
-                if (cursorNode >= 0 && cursorNode < _board.NodeCount && cursorNode != _inspectedNode)
-                {
-                    var cn = _board.Nodes[cursorNode];
-                    if (cn.Valid)
-                    {
-                        if (hasLayout)
-                        {
-                            Vector2 origin = CanvasOrigin(area);
-                            Vector2 at = Map(new Vector2(cn.X, cn.Y), _center, _scale, origin);
-                            if (at.x >= -16f && at.x <= area.width + 16f && at.y >= topSafe - 16f && at.y <= area.height - 24f)
-                            {
-                                targetNode = cursorNode;
-                                fromCursor = true;
-                                anchorPos = at;
-                            }
-                        }
-                        else
-                        {
-                            targetNode = cursorNode;
-                            fromCursor = true;
-                        }
-                    }
-                }
-            }
-
-            if (targetNode < 0 || targetNode >= _board.NodeCount)
-            {
-                HideHoverBox();
-                return;
-            }
-
-            var node = _board.Nodes[targetNode];
+            var node = _board.Nodes[_hoveredNode];
             if (!node.Valid) { HideHoverBox(); return; }
 
             // Hashing node and kind with XOR first made (0, 0) and (1, 1) identical.
-            var key = (targetNode, node.Kind, activeChr, node.ActMask, text.Language, fromCursor);
+            var key = (_hoveredNode, node.Kind, activeChr, node.ActMask, text.Language);
             if (key != _hoverKey)
             {
                 _hoverKey = key;
                 bool hasKind = _board.TryGetKind(node.Kind, out var bkind);
                 Ui.Text(_hoverTitle, NodeDisplayName(text, node.Kind, hasKind, bkind));
                 if (hasKind && bkind.IsLock)
-                    Ui.Text(_hoverSub, fromCursor ? $"Lv.{bkind.LockLevel} Lock" : $"Lv.{bkind.LockLevel} Lock  ·  Click to inspect");
+                    Ui.Text(_hoverSub, $"Lv.{bkind.LockLevel} Lock  ·  Click to inspect");
                 else if (hasKind && bkind.IsEmpty)
-                    Ui.Text(_hoverSub, fromCursor ? "Empty socket node" : "Empty node  ·  Click to preview route");
+                    Ui.Text(_hoverSub, "Empty node  ·  Click to preview route");
                 else if (node.IsActivatedBy(activeChr))
-                    Ui.Text(_hoverSub, fromCursor ? "Activated" : "Activated  ·  Click to preview route");
+                    Ui.Text(_hoverSub, "Activated  ·  Click to preview route");
                 else
-                    Ui.Text(_hoverSub, fromCursor ? "Unactivated" : "Click to preview route & Move/Sweep");
+                    Ui.Text(_hoverSub, "Click to preview route & Move/Sweep");
 
                 PopulateUnlockedRow(_hoverUnlockedWrap, _hoverUnlockedLabel, _hoverUnlockedChipsHost,
-                    _hoverUnlockChips, targetNode, activeChr);
+                    _hoverUnlockChips, _hoverChipRow, _hoveredNode, activeChr);
             }
 
-            float cardW = _hoverBox.layout.width > 10f ? _hoverBox.layout.width : 260f;
-            float cardH = _hoverBox.layout.height > 10f ? _hoverBox.layout.height : 88f;
-            float tx;
-            float ty;
-            if (fromCursor)
-            {
-                float nodeR = SphereGridCanvas.NodeRadiusForScale(_scale);
-                float rightLimit = _panelBox.style.display != DisplayStyle.None && _panel.Shown && _panel.EntryCount > 0
-                    ? Mathf.Max(12f, area.width - 372f)
-                    : Mathf.Max(12f, area.width - 14f);
-                tx = anchorPos.x + nodeR + 22f;
-                if (tx + cardW > rightLimit)
-                    tx = anchorPos.x - nodeR - 22f - cardW;
-                tx = Mathf.Clamp(tx, 12f, Mathf.Max(12f, area.width - cardW - 12f));
-                ty = Mathf.Clamp(anchorPos.y - 14f, topSafe, Mathf.Max(topSafe, area.height - cardH - 120f));
-            }
-            else
-            {
-                tx = anchorPos.x + 18f;
-                if (hasLayout && tx + cardW > area.width - 12f)
-                    tx = anchorPos.x - 18f - cardW;
-                tx = Mathf.Clamp(tx, 12f, Mathf.Max(12f, area.width - cardW - 12f));
-                ty = Mathf.Clamp(anchorPos.y - 12f, topSafe, Mathf.Max(topSafe, area.height - cardH - 14f));
-            }
-            if (!_hoverVisible || Mathf.Abs(tx - _lastHoverTx) > 0.25f || Mathf.Abs(ty - _lastHoverTy) > 0.25f)
-            {
-                _lastHoverTx = tx;
-                _lastHoverTy = ty;
-                _hoverBox.style.translate = new Translate(tx, ty);
-            }
+            PositionHoverBox();
             if (!_hoverVisible)
             {
                 _hoverVisible = true;
@@ -1931,8 +1874,39 @@ namespace FFXU.Runtime.UI
             }
         }
 
-        private void PopulateUnlockedRow(VisualElement wrap, Label label, VisualElement chipsHost,
-            UnlockChip[] chips, int nodeIdx, int activeChr)
+        private void PositionHoverBox()
+        {
+            Rect area = _canvasEl.contentRect;
+            bool hasLayout = area.width > 1f && area.height > 1f;
+            float topSafe = Mathf.Max(68f, _lastDockTop > 0f ? _lastDockTop : 68f);
+            float cardW = _hoverBox.layout.width > 10f ? _hoverBox.layout.width : 260f;
+            float cardH = _hoverBox.layout.height > 10f ? _hoverBox.layout.height : 88f;
+
+            float tx = _lastPointerPos.x + 18f;
+            if (hasLayout && tx + cardW > area.width - 12f)
+                tx = _lastPointerPos.x - 18f - cardW;
+            if (hasLayout)
+            {
+                tx = Mathf.Clamp(tx, 12f, Mathf.Max(12f, area.width - cardW - 12f));
+            }
+            else
+            {
+                tx = Mathf.Max(12f, tx);
+            }
+            float ty = hasLayout
+                ? Mathf.Clamp(_lastPointerPos.y - 12f, topSafe, Mathf.Max(topSafe, area.height - cardH - 14f))
+                : Mathf.Max(topSafe, _lastPointerPos.y - 12f);
+
+            if (!_hoverVisible || Mathf.Abs(tx - _lastHoverTx) > 0.25f || Mathf.Abs(ty - _lastHoverTy) > 0.25f)
+            {
+                _lastHoverTx = tx;
+                _lastHoverTy = ty;
+                _hoverBox.style.translate = new Translate(tx, ty);
+            }
+        }
+
+        private void PopulateUnlockedRow(VisualElement wrap, Label label, VisualElement? chipsHost,
+            UnlockChip[] chips, UnlockedChipRow chipRow, int nodeIdx, int activeChr)
         {
             if ((uint)nodeIdx >= (uint)_board.NodeCount || !_board.Nodes[nodeIdx].Valid)
             {
@@ -1955,13 +1929,14 @@ namespace FFXU.Runtime.UI
             {
                 Ui.Text(label, "Not yet unlocked");
                 label.EnableInClassList("sg-hover-unlocked-none", true);
-                Ui.Show(chipsHost, false);
+                if (chipsHost != null) Ui.Show(chipsHost, false);
+                chipRow.ResetForContentChange();
                 return;
             }
 
             Ui.Text(label, "Unlocked by");
             label.EnableInClassList("sg-hover-unlocked-none", false);
-            Ui.Show(chipsHost, true);
+            if (chipsHost != null) Ui.Show(chipsHost, true);
             for (int i = 0; i < count; i++)
             {
                 int c = _unlockedScratch[i];
@@ -1969,6 +1944,7 @@ namespace FFXU.Runtime.UI
                 chips[c].Set(_chrNames[c], SphereGridBoard.CharacterColor(c), c == activeChr);
                 Ui.Show(chips[c].Root, true);
             }
+            chipRow.ResetForContentChange();
         }
 
         // ---- Pointer & Mouse Control Callbacks ----
@@ -2585,6 +2561,121 @@ namespace FFXU.Runtime.UI
         }
 
         // ---- Lightweight pooled UI sub-widgets ----
+
+        /// <summary>
+        /// Single-row-first layout controller for an "Unlocked by" label and/or character chips.
+        /// Keeps <c>flex-wrap: nowrap</c> whenever all visible items fit within the enclosing box's max inner width
+        /// (preventing Unity UI Toolkit Yoga's sub-pixel false-wrap and vertical-overflow bug on auto-width containers
+        /// at non-1.0 panel scales such as 0.80), and switches to definite-width <c>flex-wrap: wrap</c> only when the
+        /// total single-line width exceeds the box's cap so wrapping occurs cleanly between whole chips.
+        /// </summary>
+        private sealed class UnlockedChipRow
+        {
+            private readonly VisualElement _box;
+            private readonly VisualElement _row;
+            private float _boxMaxWidth;
+            private bool _wrapping;
+
+            internal UnlockedChipRow(VisualElement box, VisualElement row, UnlockChip[] chips, Label? prefixLabel)
+            {
+                _box = box;
+                _row = row;
+                _box.RegisterCallback<GeometryChangedEvent>(OnGeometryChanged);
+                _row.RegisterCallback<GeometryChangedEvent>(OnGeometryChanged);
+                if (prefixLabel != null)
+                    prefixLabel.RegisterCallback<GeometryChangedEvent>(OnGeometryChanged);
+                for (int i = 0; i < chips.Length; i++)
+                    chips[i].Root.RegisterCallback<GeometryChangedEvent>(OnGeometryChanged);
+            }
+
+            internal void SetBoxMaxWidth(float maxWidth)
+            {
+                if (maxWidth <= 1f || Mathf.Abs(maxWidth - _boxMaxWidth) <= 0.5f) return;
+                _boxMaxWidth = maxWidth;
+                Evaluate();
+            }
+
+            internal void ResetForContentChange()
+            {
+                if (_wrapping)
+                {
+                    _wrapping = false;
+                    _row.RemoveFromClassList("sg-unlocked-chips-wrap");
+                    _row.style.width = StyleKeyword.Auto;
+                }
+                Evaluate();
+            }
+
+            private void OnGeometryChanged(GeometryChangedEvent evt) => Evaluate();
+
+            internal void Evaluate()
+            {
+                if (_box.resolvedStyle.display == DisplayStyle.None || _row.resolvedStyle.display == DisplayStyle.None)
+                    return;
+
+                float maxBoxW = _boxMaxWidth;
+                if (maxBoxW <= 1f)
+                {
+                    var smw = _box.resolvedStyle.maxWidth;
+                    if (smw.keyword == StyleKeyword.Undefined && smw.value > 1f)
+                        maxBoxW = smw.value;
+                    else
+                        return;
+                }
+
+                float padL = _box.resolvedStyle.paddingLeft;
+                float padR = _box.resolvedStyle.paddingRight;
+                float bdrL = _box.resolvedStyle.borderLeftWidth;
+                float bdrR = _box.resolvedStyle.borderRightWidth;
+                float horizInset = (float.IsNaN(padL) ? 14f : padL) + (float.IsNaN(padR) ? 14f : padR)
+                    + (float.IsNaN(bdrL) ? 2f : bdrL) + (float.IsNaN(bdrR) ? 2f : bdrR);
+                float maxInnerW = Mathf.Max(80f, maxBoxW - horizInset);
+
+                float neededW = 0f;
+                int visibleCount = 0;
+                int childCount = _row.childCount;
+                for (int i = 0; i < childCount; i++)
+                {
+                    var child = _row[i];
+                    if (child.resolvedStyle.display == DisplayStyle.None) continue;
+                    float cw = child.layout.width;
+                    if (float.IsNaN(cw) || cw <= 0.1f) return;
+                    float ml = child.resolvedStyle.marginLeft;
+                    float mr = child.resolvedStyle.marginRight;
+                    neededW += cw + (float.IsNaN(ml) ? 0f : ml) + (float.IsNaN(mr) ? 0f : mr);
+                    visibleCount++;
+                }
+
+                if (visibleCount <= 1)
+                {
+                    if (_wrapping)
+                    {
+                        _wrapping = false;
+                        _row.RemoveFromClassList("sg-unlocked-chips-wrap");
+                        _row.style.width = StyleKeyword.Auto;
+                    }
+                    return;
+                }
+
+                bool needWrap = neededW > maxInnerW + 0.5f;
+                if (needWrap)
+                {
+                    if (!_wrapping)
+                    {
+                        _wrapping = true;
+                        _row.AddToClassList("sg-unlocked-chips-wrap");
+                    }
+                    if (_row.style.width.keyword != StyleKeyword.Undefined || Mathf.Abs(_row.style.width.value.value - maxInnerW) > 0.5f)
+                        _row.style.width = maxInnerW;
+                }
+                else if (_wrapping)
+                {
+                    _wrapping = false;
+                    _row.RemoveFromClassList("sg-unlocked-chips-wrap");
+                    _row.style.width = StyleKeyword.Auto;
+                }
+            }
+        }
 
         private sealed class UnlockChip
         {

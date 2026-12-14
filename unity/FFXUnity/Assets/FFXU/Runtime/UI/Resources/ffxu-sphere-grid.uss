@@ -70,6 +70,7 @@
     -unity-font-style: bold;
     color: #eef5f0;
     white-space: nowrap;
+    flex-shrink: 0;
 }
 
 .sg-chr-tag-active > .sg-chr-tag-name {
@@ -106,7 +107,7 @@
     position: absolute;
     left: 0;
     top: 0;
-    width: 112px;
+    min-width: 112px;
     margin: 0;
     padding: 3px 10px;
     font-size: 16px;
@@ -418,6 +419,8 @@
     border-width: 1px;
     border-color: rgba(240, 120, 120, 0.7);
     border-radius: 4px;
+    white-space: nowrap;
+    flex-shrink: 0;
 }
 
 .sg-sweep-stop:hover {
@@ -477,7 +480,7 @@
 
 .sg-panel-compact {
     width: auto;
-    max-width: 240px;
+    max-width: 420px;
     padding: 4px 10px;
     border-top-width: 1px;
     background-color: rgba(9, 20, 30, 0.72);
@@ -490,6 +493,7 @@
     letter-spacing: 1px;
     -unity-font-style: bold;
     color: #a8dcd0;
+    white-space: nowrap;
 }
 
 .sg-panel-rows {
@@ -544,6 +548,7 @@
     padding: 0;
     font-size: 16px;
     color: #f0c97a;
+    white-space: nowrap;
 }
 
 .sg-panel-label {
@@ -569,6 +574,7 @@
     font-size: 14px;
     color: #b4d8d2;
     flex-shrink: 0;
+    white-space: nowrap;
 }
 
 /* ---- Node Inspector & Route / Sweep Preview Card (Left-Side or Right-Side Dock) ---- */
@@ -576,8 +582,8 @@
     position: absolute;
     left: 0;
     top: 0;
-    width: 356px;
-    max-width: 44%;
+    min-width: 300px;
+    max-width: 65%;
     max-height: 100%;
     padding: 12px 14px;
     background-color: rgba(9, 21, 31, 0.92);
@@ -664,6 +670,7 @@
     letter-spacing: 1px;
     -unity-font-style: bold;
     color: #84c8ba;
+    white-space: nowrap;
 }
 
 .sg-insp-cost {
@@ -712,6 +719,7 @@
     border-width: 1px;
     border-color: rgba(132, 200, 186, 0.55);
     border-radius: 5px;
+    white-space: nowrap;
 }
 
 .sg-btn:hover {
@@ -748,12 +756,12 @@
     opacity: 0.42;
 }
 
-/* ---- Hover Tooltip (lightweight floating card near pointer or keyboard/pad cursor) ---- */
+/* ---- Hover Tooltip (pointer hover only; grows rightwards to fit, capped at screen edge) ---- */
 .sg-hover {
     position: absolute;
     left: 0;
     top: 0;
-    max-width: 300px;
+    max-width: 96%;
     padding: 6px 10px;
     background-color: rgba(7, 16, 26, 0.94);
     border-width: 1px;
@@ -767,7 +775,9 @@
     font-size: 14px;
     -unity-font-style: bold;
     color: #f6e6c4;
-    white-space: normal;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
 }
 
 .sg-hover-sub {
@@ -775,7 +785,9 @@
     padding: 0;
     font-size: 12px;
     color: #a8d4ce;
-    white-space: normal;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
 }
 
 .sg-hover-unlocked {
@@ -784,13 +796,23 @@
     border-top-width: 1px;
     border-top-color: rgba(132, 200, 186, 0.24);
     flex-direction: column;
+    align-items: flex-start;
+}
+
+.sg-insp-unlocked {
+    margin: 0 0 8px 0;
+    flex-direction: row;
+    flex-wrap: nowrap;
+    align-items: center;
+    align-self: flex-start;
 }
 
 .sg-footer-unlocked {
     margin-top: 4px;
     flex-direction: row;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
     align-items: center;
+    align-self: flex-start;
 }
 
 .sg-hover-unlocked-label {
@@ -800,6 +822,7 @@
     -unity-font-style: bold;
     color: #88bcb4;
     white-space: nowrap;
+    flex-shrink: 0;
 }
 
 .sg-hover-unlocked-none {
@@ -809,13 +832,20 @@
 
 .sg-hover-unlocked-chips {
     flex-direction: row;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
     align-items: center;
+    align-self: flex-start;
+}
+
+.sg-unlocked-chips-wrap {
+    flex-wrap: wrap;
+    align-content: flex-start;
 }
 
 .sg-unlock-chip {
     flex-direction: row;
     align-items: center;
+    flex-shrink: 0;
     margin: 2px 4px 1px 0;
     padding: 1px 6px 1px 5px;
     background-color: rgba(14, 34, 48, 0.84);
@@ -843,6 +873,7 @@
     font-size: 11px;
     color: #e4f2ee;
     white-space: nowrap;
+    flex-shrink: 0;
 }
 
 .sg-unlock-chip-active > .sg-unlock-name {
@@ -855,7 +886,7 @@
     position: absolute;
     left: 18px;
     bottom: 14px;
-    max-width: 60%;
+    max-width: 85%;
     padding: 7px 14px;
     background-color: rgba(9, 20, 30, 0.84);
     border-width: 1px;
@@ -917,6 +948,7 @@
     border-width: 1px;
     border-color: rgba(110, 164, 172, 0.30);
     border-radius: 12px;
+    white-space: nowrap;
 }
 
 .sg-tool-btn:hover {
