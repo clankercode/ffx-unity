@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using FFXU.Api;
+using FFXU.Runtime.Allocation;
 using FFXU.Runtime.Looks;
 using FFXU.Runtime.UI;
 using NUnit.Framework;
@@ -455,6 +456,35 @@ namespace FFXU.Tests
                 rig.Update();
                 rig.Hud.TickPops(rig.Snap.Update, FrameTime);
             });
+        }
+
+        [Test]
+        public void ThePlayersAllocationCounterSeesTheNumbersCodeAllocateNothingOnceBuilt()
+        {
+            if (!AllocCounter.Available) Assert.Ignore("this editor has no allocation counter");
+            long planted = AllocCounter.TotalBytes();
+            var block = new byte[256 * 1024];
+            Assert.That(AllocCounter.Since(planted), Is.GreaterThan(0), "the counter counts here, so a zero below is a real one");
+            GC.KeepAlive(block);
+
+            var rig = new Rig(4f);
+            rig.Hits.Add(new Hit(rig.Next, Foe, 321));
+            rig.Update();
+            Assert.That(rig.RunUntil(() => rig.Snap.Effects.Numbers.Count == 0), Is.True, "a copy on screen, its label built");
+            rig.Hud.CountAllocations = true;
+            // the counter covers every thread of the editor: what another thread allocated falls into one window,
+            // not into all three (as Allocations.Least reasons)
+            var windows = new List<long>();
+            for (int i = 0; i < 3; i++)
+            {
+                long before = rig.Hud.AllocatedBytes;
+                rig.RunTo(rig.Time + 0.1f);
+                windows.Add(rig.Hud.AllocatedBytes - before);
+            }
+            Assert.That(rig.Hud.VisibleNumbers, Is.EqualTo(1), "the copy still on screen");
+            long least = long.MaxValue;
+            foreach (long bytes in windows) least = Math.Min(least, bytes);
+            Assert.That(least, Is.Zero, "six frames with a copy on screen, by the player's counter (the windows read " + string.Join(", ", windows) + ")");
         }
     }
 }

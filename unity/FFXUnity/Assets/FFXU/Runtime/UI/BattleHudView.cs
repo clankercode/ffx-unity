@@ -176,15 +176,40 @@ namespace FFXU.Runtime.UI
 
             // lane B330: the numbers, tracked from one update to the next; nothing is shown here, only hidden
             // (<see cref="PlaceFollowers"/> shows a number's label in the frame it places it)
+            NumbersBefore();
             double speed = SpeedForTest > 0f ? SpeedForTest : Effects.RunningSpeedNow.Of(text.Game);
             bool fast = Effects.UpdateCursor.Steps(speed);
             ReadPops(s, fast, battle, GameHost.Instance?.View.Alpha ?? 1f, GameHost.Instance?.View.Cut ?? true);
             bool any = _popCount != 0;
             for (int i = 0; i < _pops.Count; i++) if (!any || !_pops[i].Drawn) Ui.Show(_pops[i].Label, false);
+            NumbersAfter();
         }
 
         /// <summary>Lane B330: FFXU's copies of dropped numbers at most this many; over it, the oldest go first.</summary>
         internal const int MaxLingering = 32;
+
+        /// <summary>
+        /// Lane B330, for the damage-number check (<c>--selftest-damage-numbers</c>): on, the numbers' own code (their
+        /// reading in <see cref="Render"/>, <see cref="TickPops"/> and <see cref="PlaceFollowers"/>) adds what it
+        /// allocated (<see cref="AllocCounter"/>) to <see cref="AllocatedBytes"/> and counts its frames in
+        /// <see cref="AllocFrames"/>; the bytes read -1 in a build that cannot count. Off (the game), none of it runs.
+        /// </summary>
+        internal bool CountAllocations;
+        /// <summary>With <see cref="CountAllocations"/>: bytes the numbers' code allocated so far (-1: not measurable).</summary>
+        internal long AllocatedBytes;
+        /// <summary>With <see cref="CountAllocations"/>: the frames in which numbers were placed.</summary>
+        internal int AllocFrames;
+        private long _allocMark;
+
+        private void NumbersBefore() { if (CountAllocations) _allocMark = AllocCounter.TotalBytes(); }
+
+        private void NumbersAfter()
+        {
+            if (!CountAllocations) return;
+            long allocated = AllocCounter.Since(_allocMark);
+            if (allocated >= 0) { if (AllocatedBytes >= 0) AllocatedBytes += allocated; }
+            else AllocatedBytes = -1;
+        }
 
         /// <summary>
         /// Lane B330: reads the game's numbers for a new snapshot (<see cref="TrackNumbers"/>) after what ends them: a
@@ -346,8 +371,10 @@ namespace FFXU.Runtime.UI
         /// </summary>
         internal void TickPops(long update, float dt)
         {
+            NumbersBefore();
             if (_tracked.Count == 0) _popClock.Reset();
             else _popClock.Tick(update, dt);
+            NumbersAfter();
         }
 
         /// <summary>Lane B330: the age drawn this frame: the real clock's, or the game's blended between updates.</summary>
@@ -660,6 +687,7 @@ namespace FFXU.Runtime.UI
         internal void PlaceFollowers()
         {
             if (_popCount == 0 || Ui.Camera == null) return;
+            NumbersBefore();
             var panelSize = new Vector2(_root.layout.width, _root.layout.height);
             if (!(panelSize.x > 0) || !(panelSize.y > 0)) return;
             var safeEl = _safe.parent; // BattleLayout.Container sits in the safe area (Ui.Safe), so no query a frame
@@ -699,6 +727,8 @@ namespace FFXU.Runtime.UI
                 p.Label.style.left = pos.x;
                 p.Label.style.top = pos.y;
             }
+            NumbersAfter();
+            if (CountAllocations) AllocFrames++;
         }
 
         /// <summary>

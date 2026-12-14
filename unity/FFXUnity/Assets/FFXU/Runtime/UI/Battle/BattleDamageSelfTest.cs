@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using FFXU.Api;
+using FFXU.Runtime.Allocation;
 using FFXU.Runtime.Media;
 using UnityEngine;
 using UnityEngine.UIElements;
@@ -28,7 +29,9 @@ namespace FFXU.Runtime.UI.Battle
     /// </c> summary. The first number must stay <c>--damage-linger-min-ms</c> (850) on screen, so a run above ×1
     /// fails where numbers fade at the game's pace; the check waits for the first number to leave the screen before
     /// it ends (not with <c>--damage-probe-only</c>). A number's place (its "visible" count) is judged at the first
-    /// frame its label is laid out: one first shown in the logged frame has no layout yet (lane B330).
+    /// frame its label is laid out: one first shown in the logged frame has no layout yet (lane B330). One
+    /// <c>ffx dmg: ALLOC</c> line, before the first LIFE line, says what the numbers' code allocated over that
+    /// number's life after its first frame (the player's allocation counter; 0 once the label is built).
     /// </summary>
     [DefaultExecutionOrder(200)]
     internal sealed class BattleDamageSelfTest : MonoBehaviour
@@ -71,6 +74,14 @@ namespace FFXU.Runtime.UI.Battle
         private bool _placePending, _placePendingSinFin;
         private int _placeBattler;
         private string _placeText = "";
+        /// <summary>
+        /// Lane B330: the numbers' code counts what it allocates (<see cref="BattleHudView.CountAllocations"/>); what
+        /// matters is what came after the first number's second frame (its label built, the picture of the hit taken
+        /// at the end of its first), logged (<c>ffx dmg: ALLOC</c>) as that number's life ends.
+        /// </summary>
+        private bool _allocOn;
+        private long _allocStart;
+        private int _allocFramesStart;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install()
@@ -145,6 +156,16 @@ namespace FFXU.Runtime.UI.Battle
             }
             var hud = BattleHudView.Current;
             var data = BattleData.Shared;
+            // lane B330: the numbers' code counts what it allocates; the count that matters starts at the first
+            // number's second frame, and is logged as its life ends (the first frame builds the label)
+            if (hud != null)
+            {
+                if (!hud.CountAllocations) hud.CountAllocations = true;
+                else if (_firstLife != null && !_allocOn)
+                {
+                    _allocOn = true; _allocStart = hud.AllocatedBytes; _allocFramesStart = hud.AllocFrames;
+                }
+            }
 
             // Log any damage numbers produced by the game on every new update.
             if (s.Effects.Numbers.Count > 0 && s.Update != _lastLoggedUpdate && hud != null)
@@ -405,6 +426,7 @@ namespace FFXU.Runtime.UI.Battle
                 var c = _lives[k];
                 if (c.Closed || c.Misses <= MissFrames) continue;
                 c.Closed = true;
+                if (c == _firstLife) LogAlloc();
                 int span = SpanMs(c), clock = ClockMs(c);
                 if (span < _lingerMinMs) _shortLives++;
                 Debug.Log(string.Format(CultureInfo.InvariantCulture,
@@ -415,6 +437,23 @@ namespace FFXU.Runtime.UI.Battle
         }
 
         private static int SpanMs(Life life) => (int)((life.Last - life.First) * 1000 + 0.5);
+
+        /// <summary>
+        /// Lane B330: what the numbers' code allocated from the first number's second frame to its last (its label
+        /// built by then): the player's allocation counter (<see cref="AllocCounter"/>) on the battle view's reading,
+        /// clock and placing of numbers, read before this line's own text is made.
+        /// </summary>
+        private void LogAlloc()
+        {
+            _allocOn = false;
+            var hud = BattleHudView.Current;
+            if (hud == null) return;
+            long bytes = hud.AllocatedBytes - _allocStart;
+            int frames = hud.AllocFrames - _allocFramesStart;
+            Debug.Log(hud.AllocatedBytes < 0 || _allocStart < 0
+                ? $"ffx dmg: ALLOC life=1 frames={frames} {AllocCounter.NotMeasurable}"
+                : $"ffx dmg: ALLOC life=1 frames={frames} bytes={bytes} ({(frames > 0 ? (double)bytes / frames : 0):F2} B a frame; the numbers' code from the number's second frame; {AllocCounter.SourceName})");
+        }
 
         /// <summary>Lane B330: the number's own clock over its life, in ms (its drawn age, 30 ticks a second).</summary>
         private static int ClockMs(Life life) => (int)((life.AgeLast - life.AgeFirst) * (1000.0 / 30.0) + 0.5);
