@@ -11,7 +11,7 @@
 /* the head: title and the phase */
 .br-head { flex-direction: row; align-items: center; justify-content: space-between; margin-bottom: 6px; }
 /* when the panel is full only the spoils give way (they clip): the head, the rows, the call-out and the controls keep their height */
-.br-head, .br-section-head, .br-members, .br-full, .br-hint { flex-shrink: 0; }
+.br-head, .br-section-head, .br-members, .br-full-box, .br-full, .br-hint { flex-shrink: 0; }
 .br-root .br-head .ui-title { margin-bottom: 0; font-size: 22px; }
 .br-phase {
     font-size: 14px; color: #b1dccc; padding: 2px 10px 3px 10px;
@@ -26,8 +26,14 @@
 .br-bonus { font-size: 15px; color: #f3c787; }
 .br-members.br-section-active .br-label { color: #ffe1aa; }
 
-/* a character's row */
-.br-root .br-member { min-height: 46px; padding-right: 6px; transition-property: background-color; transition-duration: 120ms; }
+/* a character's row (height driven smoothly by BattleEndView via ResultsSizeAnimator) */
+.br-ap-rows { flex-direction: column; overflow: hidden; flex-shrink: 0; }
+.br-root .br-member { position: relative; min-height: 0; padding-left: 0; padding-right: 0; transition-property: background-color; transition-duration: 120ms; }
+.br-member-body {
+    position: absolute; left: 0; right: 0; top: 0;
+    flex-direction: row; align-items: center;
+    padding-left: 10px; padding-right: 6px;
+}
 .br-root .br-member.br-front { border-left-color: #426a70; }
 .br-flash { position: absolute; left: 0; top: 0; right: 0; bottom: 0; background-color: #f3c787; opacity: 0; }
 .br-name {
@@ -36,7 +42,8 @@
 }
 .br-front .br-name { color: #f4f5ec; }
 .br-growth { flex-grow: 1; flex-shrink: 1; flex-direction: row; align-items: center; min-width: 0; }
-.br-level { min-width: 70px; flex-shrink: 0; font-size: 17px; color: #b1dccc; }
+/* fixed widths with Lato tabular digits so counting numbers never shuffle sibling elements */
+.br-level { width: 78px; min-width: 78px; flex-shrink: 0; font-size: 17px; color: #b1dccc; white-space: nowrap; }
 .br-bar {
     flex-grow: 1; min-width: 60px; height: 10px; margin: 0 10px 0 4px;
     background-color: #1b363c; border-width: 1px; border-color: #345960; border-radius: 5px; overflow: hidden;
@@ -48,9 +55,9 @@
     background-color: #f3c787; border-width: 1px; border-color: #ffe1aa;
 }
 .br-more { font-size: 15px; color: #ffe1aa; -unity-font-style: bold; margin-left: 4px; }
-.br-next { min-width: 124px; flex-shrink: 0; font-size: 15px; color: #9fbfb8; -unity-text-align: middle-right; }
-/* wide enough for six digits; a longer amount widens its own row's cell instead of running over "to next" */
-.br-ap-cell { min-width: 148px; flex-shrink: 0; align-items: flex-end; justify-content: center; }
+.br-next { width: 138px; min-width: 138px; flex-shrink: 0; font-size: 15px; color: #9fbfb8; -unity-text-align: middle-right; white-space: nowrap; }
+/* wide enough for six digits; min-width prevents horizontal shuffling while still letting 7-digit AP grow */
+.br-ap-cell { min-width: 152px; flex-shrink: 0; align-items: flex-end; justify-content: center; }
 
 /* "+N AP" and "+N gil": a dim copy and a bright one clipped to the count's progress */
 .br-amount { flex-direction: row; align-self: flex-start; flex-shrink: 0; }
@@ -69,75 +76,80 @@
 
 /* many characters: tighter rows so the spoils and the controls still fit at 16:9 */
 .br-members { flex-shrink: 0; }
-/* (a fixed height: a label's own margins would otherwise decide it) */
-.br-root .br-dense .br-member, .br-root .br-compact .br-member { height: 32px; min-height: 0; }
+/* height is animated smoothly via inline style; labels keep zero vertical margin so row height is exact */
+.br-root .br-dense .br-member, .br-root .br-compact .br-member { min-height: 0; }
 .br-dense .br-member Label, .br-compact .br-member Label { margin-top: 0; margin-bottom: 0; padding-top: 0; padding-bottom: 0; }
 .br-dense .br-name, .br-compact .br-name { font-size: 18px; }
 .br-compact .br-ap .br-amount-dim, .br-compact .br-ap .br-amount-lit { font-size: 19px; }
 /* in the exchange: name and AP only, two to a line (three with many characters) */
-.br-compact { flex-direction: row; flex-wrap: wrap; }
-.br-compact .br-section-head { width: 100%; }
+.br-compact .br-ap-rows { flex-direction: row; flex-wrap: wrap; }
 .br-root .br-compact .br-member { width: 50%; }
 .br-root .br-compact.br-dense .br-member { width: 33.3%; }
 .br-compact .br-name { width: auto; min-width: 0; flex-grow: 1; flex-shrink: 1; }
-.br-compact .br-ap-cell { min-width: 0; }
+.br-compact .br-ap-cell { width: auto; min-width: 0; }
 .br-dense .br-ap .br-amount-dim, .br-dense .br-ap .br-amount-lit { font-size: 19px; }
 
 /* the spoils: gil, items, gear won; in the exchange the gear held and the gear won */
+/* left pane glides 2/3 <-> 1/2 while [Gil|Items] and [Equipment held] cross-fade without crushing column widths */
 .br-spoils { flex-direction: row; align-items: stretch; margin: 10px -6px 0 -6px; flex-shrink: 1; min-height: 0; overflow: hidden; }
-.br-exchange .br-col-gil, .br-exchange .br-col-items { display: none; }
+.br-spoils-left { position: relative; flex-direction: row; flex-grow: 2; flex-basis: 0; flex-shrink: 1; min-width: 0; overflow: hidden; }
+.br-spoils-normal { flex-direction: row; flex-grow: 1; flex-basis: 0; flex-shrink: 1; min-width: 0; height: 100%; }
+.br-col-held { position: absolute; left: 0; right: 0; top: 0; bottom: 0; }
 .br-col {
     flex-grow: 1; flex-basis: 0; flex-shrink: 1; min-width: 0; margin: 0 6px; padding: 7px 10px 8px 10px; overflow: hidden;
     background-color: rgba(6, 21, 28, 0.42); border-radius: 4px; border-top-width: 2px; border-top-color: #345960;
     transition-property: border-top-color, background-color; transition-duration: 180ms;
 }
 .br-col.br-section-active { border-top-color: #f3c787; background-color: rgba(33, 70, 77, 0.55); }
-.br-col-title { padding-bottom: 3px; margin-bottom: 6px; border-bottom-width: 1px; border-bottom-color: #345960; }
+.br-col-title { padding-bottom: 3px; margin-bottom: 6px; border-bottom-width: 1px; border-bottom-color: #345960; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .br-col-title.br-col-title-active { color: #ffe1aa; border-bottom-color: #f3c787; }
 .br-col.br-section-active > .br-col-title { color: #ffe1aa; }
 
 .br-party { flex-direction: row; justify-content: space-between; align-items: center; margin-top: 8px; }
-.br-party-label { font-size: 15px; color: #9fbfb8; }
-.br-party-value { font-size: 22px; color: #f4f5ec; }
-.br-counted { font-size: 14px; color: #9fbfb8; margin-top: 4px; white-space: normal; }
+.br-party-label { font-size: 15px; color: #9fbfb8; white-space: nowrap; }
+.br-party-value { min-width: 112px; font-size: 22px; color: #f4f5ec; -unity-text-align: middle-right; white-space: nowrap; }
+.br-counted-box { overflow: hidden; flex-shrink: 0; }
+.br-counted { font-size: 14px; color: #9fbfb8; margin: 0; white-space: normal; min-height: 36px; }
 
-/* item rows and gear rows are one height, so the columns' rows line up */
+/* item rows and gear rows are one height, driven smoothly via ResultsSizeAnimator */
 .br-item {
-    flex-direction: row; justify-content: space-between; align-items: center; height: 36px; flex-shrink: 0;
-    padding: 0 4px; border-bottom-width: 1px; border-bottom-color: rgba(52, 89, 96, 0.6);
+    position: relative; min-height: 0; flex-shrink: 0; padding: 0;
+    border-bottom-width: 1px; border-bottom-color: rgba(52, 89, 96, 0.6);
+}
+.br-item-body {
+    position: absolute; left: 0; right: 0; top: 0;
+    flex-direction: row; justify-content: space-between; align-items: center;
+    padding: 0 4px 0 7px;
 }
 .br-item:hover { background-color: #27535b; }
 .br-item-name { font-size: 18px; flex-grow: 1; flex-shrink: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.br-item-icon { width: 17px; height: 20px; margin-right: 7px; flex-shrink: 0; }
-.br-tight .br-item-icon { width: 15px; height: 18px; margin-right: 6px; }
+.br-item-icon-slot { width: 17px; height: 20px; margin-right: 7px; flex-shrink: 0; align-items: center; justify-content: center; }
+.br-tight .br-item-icon-slot { width: 15px; height: 18px; margin-right: 6px; }
+.br-item-icon { width: 100%; height: 100%; margin: 0; flex-shrink: 0; }
 .br-item-count { font-size: 18px; color: #ffe1aa; -unity-font-style: bold; margin-left: 8px; flex-shrink: 0; }
-.br-empty { font-size: 16px; color: #7f9e9a; margin-top: 2px; }
-#spoils-gear .ui-row, #spoils-held .ui-row { height: 36px; min-height: 0; padding-left: 4px; padding-right: 6px; }
+.br-empty { font-size: 16px; color: #7f9e9a; margin-top: 2px; overflow: hidden; flex-shrink: 0; }
+.br-gear-box { overflow: hidden; flex-shrink: 0; }
+#spoils-gear .ui-row, #spoils-held .ui-row { min-height: 0; padding-left: 4px; padding-right: 6px; overflow: hidden; }
 .br-item Label, #spoils-gear .ui-row Label, #spoils-held .ui-row Label { margin-top: 0; margin-bottom: 0; padding-top: 0; padding-bottom: 0; }
-/* many characters: lower rows, so the game's most (eight items, and the exchange's six rows) still fit under them */
-.br-tight .br-item, .br-tight #spoils-gear .ui-row, .br-tight #spoils-held .ui-row { height: 28px; }
-.br-tight.br-exchange #spoils-gear .ui-row, .br-tight.br-exchange #spoils-held .ui-row { height: 32px; }
-.br-tight .br-head { margin-bottom: 0; }
-/* the gear won starts level with the gear held, under the line that says how much more is above */
-.br-exchange #spoils-gear { margin-top: 24px; }
 #spoils-gear Label, #spoils-held Label { font-size: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #spoils-gear .ui-row > Label, #spoils-held .ui-row > Label { flex-shrink: 1; }
 #spoils-gear .ui-cursor, #spoils-held .ui-cursor { flex-shrink: 0; }
 /* the gear won has no cursor until the exchange: its names start where the items' do (a row's left border is 3) */
 #spoils-gear .ui-cursor { display: none; }
 .br-exchange #spoils-gear .ui-cursor { display: flex; }
-.br-item { padding-left: 7px; }
 /* how much more of the gear held there is above and below the six rows; a click scrolls */
 .br-more-rows { height: 24px; flex-shrink: 0; margin: 0; font-size: 14px; color: #9fbfb8; padding: 0 6px; -unity-text-align: middle-center; border-radius: 3px; }
 .br-more-rows:hover { background-color: #27535b; color: #ffe1aa; }
 
 /* the exchange call-out and the controls */
+.br-full-box { position: relative; overflow: hidden; flex-shrink: 0; }
 .br-full {
-    margin-top: 8px; padding: 5px 10px 6px 10px; font-size: 16px; color: #ffe1aa; white-space: normal;
+    position: absolute; left: 0; right: 0; top: 0;
+    margin: 0; padding: 5px 10px 6px 10px; font-size: 16px; color: #ffe1aa; white-space: normal;
     background-color: rgba(243, 199, 135, 0.14); border-left-width: 3px; border-left-color: #f3c787;
 }
 .br-hint {
-    flex-direction: row; justify-content: space-between; align-items: center;
+    flex-direction: row; justify-content: space-between; align-items: center; min-height: 44px;
     margin-top: 10px; padding-top: 6px; border-top-width: 1px; border-top-color: #345960;
 }
 .br-hint-key { font-size: 15px; color: #b1dccc; }
@@ -158,7 +170,7 @@
    covered the last equipment rows once the panel was full (review: six members, eight rows at 1861x1024) */
 .br-col-gear > * { flex-shrink: 0; }
 .br-models { flex-shrink: 0; overflow: hidden; margin-top: 8px; }
-.br-spoil-grid { flex-direction: row; flex-wrap: wrap; align-items: flex-start; }
+.br-spoil-grid { flex-direction: row; flex-wrap: wrap; align-items: flex-start; transform-origin: 0% 0%; }
 .br-spoil-card { flex-direction: column; align-items: center; flex-shrink: 0; overflow: hidden; }
 .br-spoil-frame {
     background-color: rgba(10, 30, 40, 0.92);
