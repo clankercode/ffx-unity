@@ -146,51 +146,106 @@ namespace FFXU.Runtime.UI
             int n = Math.Min(count, MaxStack);
             Span<int> idx = stackalloc int[n];
 
-            // 1. Bottom-anchored Up keep-outs (sorted bottom-to-top: largest yMin first so stacked bottom panels cascade once)
-            int kCount = 0;
-            for (int i = 0; i < n; i++)
-                if (keepOuts[i].IsValid && keepOuts[i].Dir == HudAvoidDir.Up)
-                    idx[kCount++] = i;
-            SortDescYMin(idx, kCount, keepOuts);
-            for (int i = 0; i < kCount; i++)
-                ApplyUp(ref r, keepOuts[idx[i]], gap, m);
+            // 1-4. Edge keep-outs (Up, Down, Left, Right). Run up to 2 passes so a horizontal push (Left/Right) that
+            // moves r into a vertical keep-out's X span (or vice versa) still clears both keep-outs cleanly.
+            for (int pass = 0; pass < 2; pass++)
+            {
+                float x0 = r.x, y0 = r.y;
 
-            // 2. Top-anchored Down keep-outs (sorted top-to-bottom: smallest yMax first so stacked top panels cascade once)
-            kCount = 0;
-            for (int i = 0; i < n; i++)
-                if (keepOuts[i].IsValid && keepOuts[i].Dir == HudAvoidDir.Down)
-                    idx[kCount++] = i;
-            SortAscYMax(idx, kCount, keepOuts);
-            for (int i = 0; i < kCount; i++)
-                ApplyDown(ref r, keepOuts[idx[i]], gap, m);
+                // 1. Bottom-anchored Up keep-outs (sorted bottom-to-top: largest yMin first so stacked bottom panels cascade once)
+                int kCount = 0;
+                for (int i = 0; i < n; i++)
+                    if (keepOuts[i].IsValid && keepOuts[i].Dir == HudAvoidDir.Up)
+                        idx[kCount++] = i;
+                SortDescYMin(idx, kCount, keepOuts);
+                for (int i = 0; i < kCount; i++)
+                    ApplyUp(ref r, keepOuts[idx[i]], gap, m);
 
-            // 3. Right-edge Left keep-outs (CTB bar), sorted right-to-left (largest xMin first)
-            kCount = 0;
-            for (int i = 0; i < n; i++)
-                if (keepOuts[i].IsValid && keepOuts[i].Dir == HudAvoidDir.Left)
-                    idx[kCount++] = i;
-            SortDescXMin(idx, kCount, keepOuts);
-            for (int i = 0; i < kCount; i++)
-                ApplyLeft(ref r, keepOuts[idx[i]], gap, m);
+                // 2. Top-anchored Down keep-outs (sorted top-to-bottom: smallest yMax first so stacked top panels cascade once)
+                kCount = 0;
+                for (int i = 0; i < n; i++)
+                    if (keepOuts[i].IsValid && keepOuts[i].Dir == HudAvoidDir.Down)
+                        idx[kCount++] = i;
+                SortAscYMax(idx, kCount, keepOuts);
+                for (int i = 0; i < kCount; i++)
+                    ApplyDown(ref r, keepOuts[idx[i]], gap, m);
 
-            // 4. Left-edge Right keep-outs (left-side capture/counter panels), sorted left-to-right (smallest xMax first)
-            kCount = 0;
-            for (int i = 0; i < n; i++)
-                if (keepOuts[i].IsValid && keepOuts[i].Dir == HudAvoidDir.Right)
-                    idx[kCount++] = i;
-            SortAscXMax(idx, kCount, keepOuts);
-            for (int i = 0; i < kCount; i++)
-                ApplyRight(ref r, keepOuts[idx[i]], gap, m);
+                float xBeforeHoriz = r.x;
 
-            // 5. Mid-screen Vertical keep-outs (boss band, already-placed fiend plates), sorted bottom-to-top,
-            // evaluated at the final horizontal position after Left/Right edge avoidance.
-            kCount = 0;
+                // 3. Right-edge Left keep-outs (CTB bar), sorted right-to-left (largest xMin first)
+                kCount = 0;
+                for (int i = 0; i < n; i++)
+                    if (keepOuts[i].IsValid && keepOuts[i].Dir == HudAvoidDir.Left)
+                        idx[kCount++] = i;
+                SortDescXMin(idx, kCount, keepOuts);
+                for (int i = 0; i < kCount; i++)
+                    ApplyLeft(ref r, keepOuts[idx[i]], gap, m);
+
+                // 4. Left-edge Right keep-outs (left-side capture/counter panels), sorted left-to-right (smallest xMax first)
+                kCount = 0;
+                for (int i = 0; i < n; i++)
+                    if (keepOuts[i].IsValid && keepOuts[i].Dir == HudAvoidDir.Right)
+                        idx[kCount++] = i;
+                SortAscXMax(idx, kCount, keepOuts);
+                for (int i = 0; i < kCount; i++)
+                    ApplyRight(ref r, keepOuts[idx[i]], gap, m);
+
+                // Only need a second edge pass when Left/Right moved r horizontally (could enter an Up/Down X span).
+                if (Mathf.Abs(r.x - xBeforeHoriz) <= 0.01f) break;
+                if (pass == 0 && Mathf.Abs(r.x - x0) <= 0.01f && Mathf.Abs(r.y - y0) <= 0.01f) break;
+            }
+
+            // 5. Mid-screen Vertical keep-outs (boss band, already-placed fiend plates), evaluated at the horizontal
+            // position after Left/Right edge avoidance. Bottom-to-top cascades upward pushes; if any obstacle pushes
+            // downward (e.g. top-of-screen or below boss band), follow with a top-to-bottom downward cascade so r
+            // cannot land on a lower Vertical obstacle that was already processed.
+            int vCount = 0;
             for (int i = 0; i < n; i++)
                 if (keepOuts[i].IsValid && keepOuts[i].Dir == HudAvoidDir.Vertical)
-                    idx[kCount++] = i;
-            SortDescYMin(idx, kCount, keepOuts);
-            for (int i = 0; i < kCount; i++)
-                ApplyVertical(ref r, keepOuts[idx[i]], keepOuts, n, viewport, gap, m, prevOffsetY, wasPlaced);
+                    idx[vCount++] = i;
+            if (vCount > 0)
+            {
+                float yBeforeVert = r.y;
+                SortDescYMin(idx, vCount, keepOuts);
+                bool pushedDown = false;
+                for (int i = 0; i < vCount; i++)
+                {
+                    ApplyVertical(ref r, keepOuts[idx[i]], keepOuts, n, viewport, gap, m, prevOffsetY, wasPlaced, out bool down);
+                    if (down) pushedDown = true;
+                }
+                if (pushedDown && vCount > 1)
+                {
+                    SortAscYMax(idx, vCount, keepOuts);
+                    for (int i = 0; i < vCount; i++)
+                    {
+                        ref readonly var k = ref keepOuts[idx[i]];
+                        // Only cascade downward past lower Vertical obstacles that r actually entered or sits below
+                        // (never pull r downward through an obstacle it already sits cleanly above).
+                        if (r.yMax > k.Bounds.yMin)
+                            ApplyDown(ref r, k, gap, m);
+                    }
+                }
+
+                // If Vertical moved r vertically into a Left/Right edge keep-out's Y span, re-clear Left/Right once.
+                if (Mathf.Abs(r.y - yBeforeVert) > 0.01f)
+                {
+                    int kCount = 0;
+                    for (int i = 0; i < n; i++)
+                        if (keepOuts[i].IsValid && keepOuts[i].Dir == HudAvoidDir.Left)
+                            idx[kCount++] = i;
+                    SortDescXMin(idx, kCount, keepOuts);
+                    for (int i = 0; i < kCount; i++)
+                        ApplyLeft(ref r, keepOuts[idx[i]], gap, m);
+
+                    kCount = 0;
+                    for (int i = 0; i < n; i++)
+                        if (keepOuts[i].IsValid && keepOuts[i].Dir == HudAvoidDir.Right)
+                            idx[kCount++] = i;
+                    SortAscXMax(idx, kCount, keepOuts);
+                    for (int i = 0; i < kCount; i++)
+                        ApplyRight(ref r, keepOuts[idx[i]], gap, m);
+                }
+            }
 
             // 6. Keep whole inside viewport
             r = ClampToViewport(r, viewport);
@@ -202,7 +257,7 @@ namespace FFXU.Runtime.UI
             float sepX = Mathf.Max(r.xMin - k.Bounds.xMax, k.Bounds.xMin - r.xMax);
             float wx = SmoothProximity(sepX, margin);
             if (wx <= 0f) return;
-            if (k.ScreenEdge == 0 && r.yMin >= k.Bounds.yMax + margin) return;
+            if (k.ScreenEdge == 0 && r.yMin >= k.Bounds.yMax) return;
             float p = r.yMax - (k.Bounds.yMin - margin);
             if (p <= 0f) return;
             float push = wx * SmoothPush(p, gap, margin);
@@ -214,7 +269,7 @@ namespace FFXU.Runtime.UI
             float sepX = Mathf.Max(r.xMin - k.Bounds.xMax, k.Bounds.xMin - r.xMax);
             float wx = SmoothProximity(sepX, margin);
             if (wx <= 0f) return;
-            if (k.ScreenEdge == 0 && r.yMax <= k.Bounds.yMin - margin) return;
+            if (k.ScreenEdge == 0 && r.yMax <= k.Bounds.yMin) return;
             float p = (k.Bounds.yMax + margin) - r.yMin;
             if (p <= 0f) return;
             float push = wx * SmoothPush(p, gap, margin);
@@ -226,7 +281,7 @@ namespace FFXU.Runtime.UI
             float sepY = Mathf.Max(r.yMin - k.Bounds.yMax, k.Bounds.yMin - r.yMax);
             float wy = SmoothProximity(sepY, margin);
             if (wy <= 0f) return;
-            if (k.ScreenEdge == 0 && r.xMin >= k.Bounds.xMax + margin) return;
+            if (k.ScreenEdge == 0 && r.xMin >= k.Bounds.xMax) return;
             float p = r.xMax - (k.Bounds.xMin - margin);
             if (p <= 0f) return;
             float push = wy * SmoothPush(p, gap, margin);
@@ -238,7 +293,7 @@ namespace FFXU.Runtime.UI
             float sepY = Mathf.Max(r.yMin - k.Bounds.yMax, k.Bounds.yMin - r.yMax);
             float wy = SmoothProximity(sepY, margin);
             if (wy <= 0f) return;
-            if (k.ScreenEdge == 0 && r.xMax <= k.Bounds.xMin - margin) return;
+            if (k.ScreenEdge == 0 && r.xMax <= k.Bounds.xMin) return;
             float p = (k.Bounds.xMax + margin) - r.xMin;
             if (p <= 0f) return;
             float push = wy * SmoothPush(p, gap, margin);
@@ -246,8 +301,9 @@ namespace FFXU.Runtime.UI
         }
 
         private static void ApplyVertical(ref Rect r, in HudKeepOut k, ReadOnlySpan<HudKeepOut> all, int count,
-            Rect viewport, float gap, float margin, float prevOffsetY, bool wasPlaced)
+            Rect viewport, float gap, float margin, float prevOffsetY, bool wasPlaced, out bool pushedDown)
         {
+            pushedDown = false;
             float sepX = Mathf.Max(r.xMin - k.Bounds.xMax, k.Bounds.xMin - r.xMax);
             float wx = SmoothProximity(sepX, margin);
             if (wx <= 0f) return;
@@ -273,13 +329,13 @@ namespace FFXU.Runtime.UI
             bool pushUp;
             if (sepAbove > 0f)
             {
-                // Approaching cleanly from above
-                pushUp = canUp || !canDown;
+                // Approaching cleanly from above with no overlap: keep pushing gently upward (never teleport across k)
+                pushUp = true;
             }
             else if (sepBelow > 0f)
             {
-                // Approaching cleanly from below
-                pushUp = !canDown && canUp;
+                // Approaching cleanly from below with no overlap: keep pushing gently downward (never teleport across k)
+                pushUp = false;
             }
             else
             {
@@ -301,7 +357,11 @@ namespace FFXU.Runtime.UI
             else
             {
                 float p = (k.Bounds.yMax + margin) - r.yMin;
-                if (p > 0f) r.y += wx * SmoothPush(p, gap, margin);
+                if (p > 0f)
+                {
+                    r.y += wx * SmoothPush(p, gap, margin);
+                    pushedDown = true;
+                }
             }
         }
 

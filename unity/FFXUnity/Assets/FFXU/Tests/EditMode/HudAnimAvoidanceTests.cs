@@ -482,5 +482,162 @@ namespace FFXU.Tests.EditMode
             long alloc = AllocCounter.TotalBytes() - before;
             Assert.That(alloc, Is.EqualTo(0), $"HudAvoidance.Resolve must allocate 0 bytes in steady state (allocated {alloc} B)");
         }
+
+        [Test]
+        public void ResolveClearsTwoSimultaneousKeepOutsAcrossAxesAndVerticalStacks()
+        {
+            var viewport = new Rect(8f, 8f, 1584f, 884f);
+            const float gap = 8f, margin = 24f;
+
+            // 1. Left keep-out pushes piece horizontally into Up keep-out's X span -> must clear BOTH
+            var leftAndUp = new[]
+            {
+                new HudKeepOut(new Rect(24f, 440f, 600f, 260f), HudAvoidDir.Up, true),
+                new HudKeepOut(new Rect(800f, 24f, 150f, 576f), HudAvoidDir.Left, true),
+            };
+            var baseLU = new Rect(630f, 460f, 200f, 26f);
+            var offLU = HudAvoidance.Resolve(baseLU, leftAndUp, viewport, gap, margin);
+            var resLU = new Rect(baseLU.x + offLU.x, baseLU.y + offLU.y, baseLU.width, baseLU.height);
+            Assert.That(HudAvoidance.Intersects(resLU, leftAndUp[0].Bounds), Is.False, $"must clear Up keep-out after Left push (got {resLU})");
+            Assert.That(HudAvoidance.Intersects(resLU, leftAndUp[1].Bounds), Is.False, $"must clear Left keep-out (got {resLU})");
+
+            // 2. Right keep-out pushes piece horizontally into Up keep-out's X span -> must clear BOTH
+            var rightAndUp = new[]
+            {
+                new HudKeepOut(new Rect(16f, 72f, 230f, 448f), HudAvoidDir.Right, true),
+                new HudKeepOut(new Rect(260f, 440f, 360f, 260f), HudAvoidDir.Up, true),
+            };
+            var baseRU = new Rect(50f, 460f, 200f, 26f);
+            var offRU = HudAvoidance.Resolve(baseRU, rightAndUp, viewport, gap, margin);
+            var resRU = new Rect(baseRU.x + offRU.x, baseRU.y + offRU.y, baseRU.width, baseRU.height);
+            Assert.That(HudAvoidance.Intersects(resRU, rightAndUp[0].Bounds), Is.False, $"must clear Right keep-out (got {resRU})");
+            Assert.That(HudAvoidance.Intersects(resRU, rightAndUp[1].Bounds), Is.False, $"must clear Up keep-out after Right push (got {resRU})");
+
+            // 3. Two Vertical keep-outs stacked at top of viewport -> upper forces down, must cascade past lower too
+            var topStack = new[]
+            {
+                new HudKeepOut(new Rect(500f, 8f, 200f, 26f), HudAvoidDir.Vertical, false),
+                new HudKeepOut(new Rect(500f, 42f, 200f, 26f), HudAvoidDir.Vertical, false),
+            };
+            var baseTop = new Rect(500f, 10f, 200f, 26f);
+            var offTop = HudAvoidance.Resolve(baseTop, topStack, viewport, gap, margin);
+            var resTop = new Rect(baseTop.x + offTop.x, baseTop.y + offTop.y, baseTop.width, baseTop.height);
+            Assert.That(HudAvoidance.Intersects(resTop, topStack[0].Bounds), Is.False, $"must clear top Vertical keep-out (got {resTop})");
+            Assert.That(HudAvoidance.Intersects(resTop, topStack[1].Bounds), Is.False, $"must cascade past second Vertical keep-out (got {resTop})");
+
+            // 4. Boss band + fiend below boss band -> fiend near bottom of boss band pushed down must clear fiend below
+            var bossAndFiend = new[]
+            {
+                new HudKeepOut(new Rect(400f, 100f, 720f, 100f), HudAvoidDir.Vertical, false),
+                new HudKeepOut(new Rect(660f, 208f, 200f, 26f), HudAvoidDir.Vertical, false),
+            };
+            var baseBF = new Rect(660f, 180f, 200f, 26f);
+            var offBF = HudAvoidance.Resolve(baseBF, bossAndFiend, viewport, gap, margin);
+            var resBF = new Rect(baseBF.x + offBF.x, baseBF.y + offBF.y, baseBF.width, baseBF.height);
+            Assert.That(HudAvoidance.Intersects(resBF, bossAndFiend[0].Bounds), Is.False, $"must clear boss band (got {resBF})");
+            Assert.That(HudAvoidance.Intersects(resBF, bossAndFiend[1].Bounds), Is.False, $"must clear fiend below boss band (got {resBF})");
+        }
+
+        [Test]
+        public void FloatingFarSideAndTopBlockedVerticalApproachesDoNotSnap()
+        {
+            var viewport = new Rect(8f, 8f, 1584f, 884f);
+            const float gap = 8f, margin = 24f;
+
+            // 1. ScreenEdge == false Down keep-out: a piece sitting cleanly ABOVE it (no overlap) must stay above it
+            // with zero push rather than jumping 170+ px through it at yMax = k.yMin - margin.
+            var floatingDown = new[] { new HudKeepOut(new Rect(100f, 200f, 200f, 120f), HudAvoidDir.Down, screenEdge: false) };
+            for (float y = 120f; y <= 174f; y += 0.5f) // yMax = 146..200 (strictly above k.yMin = 200)
+            {
+                var r = new Rect(100f, y, 200f, 26f);
+                var off = HudAvoidance.Resolve(r, floatingDown, viewport, gap, margin);
+                Assert.That(off.y, Is.EqualTo(0f).Within(1e-4f), $"piece cleanly above floating Down keep-out must not jump into it at y={y}");
+            }
+
+            // 2. Top-blocked Vertical keep-out (Down blocker above it so canUp == false): approaching from above
+            // while still strictly clear (sepAbove > 0) must not teleport downward across k before contact.
+            var topBlocked = new[]
+            {
+                new HudKeepOut(new Rect(100f, 8f, 200f, 40f), HudAvoidDir.Down, screenEdge: true),
+                new HudKeepOut(new Rect(100f, 70f, 200f, 40f), HudAvoidDir.Vertical, screenEdge: false),
+            };
+            float prevY = float.NaN;
+            float maxJump = 0f;
+            for (float y = 30f; y <= 43.5f; y += 0.5f) // yMax = 56..69.5 (sepAbove = 14..0.5 > 0)
+            {
+                var r = new Rect(100f, y, 200f, 26f);
+                var off = HudAvoidance.Resolve(r, topBlocked, viewport, gap, margin);
+                float finalY = y + off.y;
+                if (!float.IsNaN(prevY)) maxJump = Mathf.Max(maxJump, Mathf.Abs(finalY - prevY));
+                prevY = finalY;
+            }
+            Assert.That(maxJump, Is.LessThan(4f), $"top-blocked Vertical approach above k must not teleport across k (max jump {maxJump:F2} px)");
+        }
+
+        [Test]
+        public void NoPiecePushedOffScreenAt720p21x9And2625x1347PanelScale080()
+        {
+            var cases = new[]
+            {
+                (1280, 720, 0.80f),
+                (2560, 1080, 0.80f),
+                (2625, 1347, 0.80f),
+                (1280, 720, 1.00f),
+            };
+            foreach (var (physW, physH, panelScale) in cases)
+            {
+                float ppu = InterfaceScale.PixelsPerUnit(physW, physH) * panelScale;
+                float w = physW / ppu;
+                float h = physH / ppu;
+                float s = Mathf.Max(0.35f, h / 1080f);
+                float gap = 8f * s;
+                float inset = 8f * s;
+                var viewport = new Rect(inset, inset, w - 2f * inset, h - 2f * inset);
+
+                var cmdMenu = new Rect(24f, h - 260f, 340f, 236f);
+                var helpBox = new Rect(24f, h - 320f, 340f, 52f);
+                var partyHp = new Rect(w - 380f, h - 180f, 356f, 156f);
+                var ctbBar = new Rect(w - 170f, 24f, 146f, h - 220f);
+                var camBar = new Rect(w * 0.5f - 70f, 4f, 140f, 24f);
+                var capPanel = new Rect(16f, 72f, 230f, 120f);
+                var bossBand = new Rect(w * 0.5f - 300f * s, 116f * s, 600f * s, 104f * s);
+                var keepOuts = new[]
+                {
+                    new HudKeepOut(cmdMenu, HudAvoidDir.Up, true),
+                    new HudKeepOut(helpBox, HudAvoidDir.Up, true),
+                    new HudKeepOut(partyHp, HudAvoidDir.Up, true),
+                    new HudKeepOut(ctbBar, HudAvoidDir.Left, true),
+                    new HudKeepOut(camBar, HudAvoidDir.Down, true),
+                    new HudKeepOut(capPanel, HudAvoidDir.Right, true),
+                };
+
+                var inputs = new[]
+                {
+                    new HudFollowLayout.Input { Slot = 0, HeadX = 120f, HeadY = h - 200f, Width = 200f * s, Height = 26f * s, Depth = 10f },
+                    new HudFollowLayout.Input { Slot = 1, HeadX = w - 60f, HeadY = h - 100f, Width = 200f * s, Height = 26f * s, Depth = 12f },
+                    new HudFollowLayout.Input { Slot = 2, HeadX = 80f, HeadY = 120f, Width = 200f * s, Height = 26f * s, Depth = 14f },
+                    new HudFollowLayout.Input { Slot = 3, HeadX = w * 0.5f, HeadY = 12f, Width = 200f * s, Height = 26f * s, Depth = 16f },
+                    new HudFollowLayout.Input { Slot = 4, HeadX = w * 0.5f, HeadY = 180f * s, Width = 200f * s, Height = 26f * s, Depth = 18f },
+                };
+                var outputs = new HudFollowLayout.Output[inputs.Length];
+                int n = HudFollowLayout.Place(inputs, inputs.Length, keepOuts, true, bossBand, w, h, gap, inset,
+                    ModHudOverlap.Stack, ModHudAvoidHud.MoveUp, 0.4f, 1f, outputs);
+
+                Assert.That(n, Is.EqualTo(inputs.Length), $"all fiends placed at {physW}x{physH}@{panelScale:F2} (logical {w:F0}x{h:F0})");
+                for (int i = 0; i < n; i++)
+                {
+                    var r = outputs[i].Rect;
+                    Assert.That(r.xMin, Is.GreaterThanOrEqualTo(inset - 0.5f), $"fiend {i} off left at {physW}x{physH}@{panelScale:F2}");
+                    Assert.That(r.xMax, Is.LessThanOrEqualTo(w - inset + 0.5f), $"fiend {i} off right at {physW}x{physH}@{panelScale:F2}");
+                    Assert.That(r.yMin, Is.GreaterThanOrEqualTo(inset - 0.5f), $"fiend {i} off top at {physW}x{physH}@{panelScale:F2}");
+                    Assert.That(r.yMax, Is.LessThanOrEqualTo(h - inset + 0.5f), $"fiend {i} off bottom at {physW}x{physH}@{panelScale:F2}");
+                    for (int k = 0; k < keepOuts.Length; k++)
+                        Assert.That(HudAvoidance.Intersects(r, keepOuts[k].Bounds), Is.False,
+                            $"fiend {i} overlaps keep-out {k} at {physW}x{physH}@{panelScale:F2}");
+                    Assert.That(HudAvoidance.Intersects(r, bossBand), Is.False,
+                        $"fiend {i} overlaps boss band at {physW}x{physH}@{panelScale:F2}");
+                }
+            }
+        }
     }
 }
