@@ -35,15 +35,35 @@ namespace FFXU.Runtime.Effects
         public byte[] Bytes = new byte[4096];
         private int _count;
         private readonly Dictionary<(uint, string), string> _ids = new(128);
+        private readonly Dictionary<uint, uint> _flags = new(128);
+        /// <summary>Matches <c>fxowner.rs</c> <c>PLACED_BY_MATRIX</c> (<c>0x10f</c>): stuck to a character/object (<c>0x0f</c>) or placed by script matrix (<c>0x100</c>).</summary>
+        internal const uint PlacedByMatrixMask = 0x10fu;
 
         public bool Index(int length, int expected)
         {
             _count = 0;
+            _flags.Clear();
             if (length < 4 || length > Bytes.Length) return false;
             uint n = EffectDrawView.U32(Bytes, 0);
             if (n != expected || n > (length - 4) / 4 || (length - 4 - 4L * n) % 20 != 0) return false;
             _count = (int)n;
+            int at = 4 + 4 * _count;
+            while (at + 20 <= length)
+            {
+                uint word = EffectDrawView.U32(Bytes, at);
+                uint flags = EffectDrawView.U32(Bytes, at + 16);
+                _flags[word] = flags;
+                at += 20;
+            }
             return true;
+        }
+
+        /// <summary>Whether draw <paramref name="index"/>'s field-program owner is placed by display matrix (stuck to actor/object or script-placed). Zero allocations.</summary>
+        public bool PlacedByMatrixAt(int index)
+        {
+            if (index < 0 || index >= _count || _flags.Count == 0) return false;
+            uint word = EffectDrawView.U32(Bytes, 4 + 4 * index);
+            return _flags.TryGetValue(word, out uint flags) && (flags & PlacedByMatrixMask) != 0;
         }
 
         // The wire order is the capture draw order, not the actor or position order.
