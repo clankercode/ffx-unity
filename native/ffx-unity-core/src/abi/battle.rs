@@ -199,4 +199,9 @@ mod tests {
         crate::spoil_gear::reset();
         assert!(crate::spoil_gear::newest_gear().as_slice().is_empty());
     }
+
+    #[test]
+    fn battle_scene_returns_zero_without_a_game() {
+        assert_eq!(unsafe { ffxu_battle_scene(ptr::null_mut()) }, 0);
+    }
 }
