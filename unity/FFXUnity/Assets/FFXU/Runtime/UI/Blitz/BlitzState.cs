@@ -50,6 +50,11 @@ namespace FFXU.Runtime.UI.Blitz
         /// ticks run out).</summary>
         public const byte StatusAsleep = 0x01;
 
+        /// <summary>Lane B368: <see cref="Movement"/> values (<c>bltz0000</c> v215 / <c>bltz0002</c> v213).</summary>
+        public const byte MovementAuto = 0;
+        public const byte MovementManualA = 1;
+        public const byte MovementManualB = 2;
+
         /// <summary>The team menus' stat rows, in the record's order (the game's Team Data panel draws them so).</summary>
         public enum SetupStat { HP = 0, SP = 1, EN = 2, AT = 3, PA = 4, BL = 5, SH = 6, CA = 7 }
 
@@ -95,6 +100,13 @@ namespace FFXU.Runtime.UI.Blitz
         public readonly byte[] Status = new byte[Slots];
         /// <summary>Each swimmer's ticks left asleep (800 when a sleep tech lands), 0 awake.</summary>
         public readonly ushort[] Sleep = new ushort[Slots];
+        // lane B368: runtime camera yaw from the game's Snapshot.Camera (not part of the wire record)
+        /// <summary>
+        /// The blitz camera's ground-plane forward yaw (radians, <c>atan2(target.z - eye.z, target.x - eye.x)</c>,
+        /// matching <see cref="Yaw"/>), or <c>float.NaN</c> when unavailable. Updated on each match update alongside
+        /// <see cref="Decode"/> so both <see cref="BlitzRadar"/> and Lua (<c>ffxu.blitz.state().camera_yaw</c>) read it.
+        /// </summary>
+        public float CameraYaw = float.NaN;
 
         public BlitzState() { Clear(); }
 
@@ -108,6 +120,8 @@ namespace FFXU.Runtime.UI.Blitz
         public bool HasYaw(int slot) => (uint)slot < Slots && (YawMask & (1 << slot)) != 0;
         /// <summary>The game has the swimmer asleep: the radar darkens his marker until he wakes.</summary>
         public bool Asleep(int slot) => (uint)slot < Slots && (Status[slot] & StatusAsleep) != 0;
+        /// <summary>Lane B368: whether <see cref="CameraYaw"/> holds a finite camera-forward angle.</summary>
+        public bool HasCameraYaw => !float.IsNaN(CameraYaw) && !float.IsInfinity(CameraYaw);
         public short SetupOf(SetupStat stat, int slot) =>
             (uint)slot < Slots ? Setup[(int)stat * Slots + slot] : (short)0;
         /// <summary>The message window <paramref name="window"/> shows, -1 none.</summary>
@@ -141,6 +155,7 @@ namespace FFXU.Runtime.UI.Blitz
             TechCopyChances = TechCopyPresses = TechCopyCopied = TechCopyMissed = 0;
             TechCopyLastTech = 0; TechCopyLastPlayer = 0xff; TechCopyFlags = 0; TechCopyPhase = 0;
             Array.Clear(Status, 0, Slots); Array.Clear(Sleep, 0, Slots);
+            CameraYaw = float.NaN;
         }
 
         /// <summary>
