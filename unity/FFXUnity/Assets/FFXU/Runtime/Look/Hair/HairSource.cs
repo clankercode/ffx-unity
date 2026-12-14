@@ -172,8 +172,10 @@ namespace FFXU.Runtime.Looks.Hair
             internal readonly int[] Slots;
             internal readonly HashSet<int> Acquired;
             internal readonly LoopSubdivider.SubdividedMeshData Data;
-            internal Surface(int part, int[] slots, HashSet<int> acquired, LoopSubdivider.SubdividedMeshData data)
-            { Part = part; Slots = slots; Acquired = acquired; Data = data; }
+            /// <summary>Lane B305: the part's hanging strands (null: none).</summary>
+            internal readonly HairStrandSet? Strands;
+            internal Surface(int part, int[] slots, HashSet<int> acquired, LoopSubdivider.SubdividedMeshData data, HairStrandSet? strands = null)
+            { Part = part; Slots = slots; Acquired = acquired; Data = data; Strands = strands; }
         }
 
         /// <summary>What a material is to the hair analysis (the renderer's materials, as the synchronous path reads them).</summary>
@@ -342,8 +344,11 @@ namespace FFXU.Runtime.Looks.Hair
                 }
                 HairPrepCost.Add(HairPrepCost.Pins, pins);
             }
+            long strandsAt = HairPrepCost.Mark();
+            var strands = HairSurface.Strands(request, built, head);
+            HairPrepCost.Add(HairPrepCost.Strands, strandsAt);
             var surfaces = new Surface[built.Length];
-            for (int k = 0; k < built.Length; k++) surfaces[k] = new Surface(indices[k], request[k].Slots, request[k].Acquired, built[k]);
+            for (int k = 0; k < built.Length; k++) surfaces[k] = new Surface(indices[k], request[k].Slots, request[k].Acquired, built[k], strands[k]);
             return surfaces;
         }
 
