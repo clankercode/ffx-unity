@@ -650,6 +650,197 @@ pub(crate) fn run_items(exec: &mut ffx_host::exec::Exec, requests: &[(u32, u32)]
     out.to_string()
 }
 
+// ---- Al Bhed primers (lane B365) -------------------------------------------------------------------------------
+
+/// Where a save file (`0x6900` bytes) keeps the 26 known-letter bits: a `u32` at `+0x3d50`, the game state block's
+/// `+0x3d10` (`unlocked_primers` in ffx-rust's `docs/formats/save.md`). The developers' saves pin it (the test below):
+/// its low 26 bits are exactly the held primer key items `0xa004..=0xa01d`.
+pub const PRIMER_FILE_OFFSET: u32 = 0x3d50;
+/// The 26 known-letter bits (`g_SaveData + 0x3d10`): the word `TOConvAlbhedWord` reads and `TOSetCollectBit` sets.
+pub const PRIMER_KNOWN: u32 = SAVE_DATA_BASE + (PRIMER_FILE_OFFSET - 0x40);
+/// The 26 letters.
+pub const PRIMER_ALL: u32 = 0x03ff_ffff;
+/// `TkMsImportantSet(n)` (`0x0088e790`, cdecl): what picking up the primer of letter `i` runs
+/// (`Native_010d_ImportantSetIndexed(i)` calls it with `0xa004 + i`): the primer's key item (`MsImportantSet`), then the
+/// letter's bit (`TOSetCollectBit`; its achievement call stops at once without Steam). The compilation sphere's own merge
+/// ends with the same calls (`AtelFlushAlbhedDic`).
+pub const TK_MS_IMPORTANT_SET: u32 = 0x0088_e790;
+/// Key item of the primer of letter `bit` (`0..=25`).
+const PRIMER_KEY_ITEM: u32 = 0xa004;
+
+/// What learning primers did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct PrimerGrant {
+    pub mask_asked: u32,
+    pub mask_before: u32,
+    pub mask_after: u32,
+    /// Letters asked for that the job made known.
+    pub added: u32,
+    /// Letters asked for that were known already.
+    pub already: u32,
+}
+
+/// The save [`learn_primers`] works on: the known-letter word, and the game's `TkMsImportantSet`.
+pub trait PrimerSave {
+    fn primers_known(&mut self) -> u32;
+    /// `TkMsImportantSet(0xa004 + bit)`: the pickup of the primer of letter `bit`.
+    fn pick_up(&mut self, bit: u32) -> Result<(), String>;
+}
+
+/// Checks a primer request before it is queued: a non-empty subset of the 26 letters.
+pub fn check_primer_request(mask: u32) -> Result<(), String> {
+    if mask == 0 || (mask & !PRIMER_ALL) != 0 {
+        return Err(format!("invalid primer mask 0x{mask:08x} (letters are bits 0..=25)"));
+    }
+    Ok(())
+}
+
+/// Reads the 26 known-letter bits, or `None` when no game is loaded.
+#[must_use]
+pub fn read_primers(src: &impl Source) -> Option<u32> {
+    use crate::map_jump::CURRENT_MAP;
+    let map = read_u32(src, CURRENT_MAP)?;
+    if map == 0 || map == 23 || map == 0x15c || map == 0x15d {
+        return None;
+    }
+    Some(read_u32(src, PRIMER_KNOWN)? & PRIMER_ALL)
+}
+
+/// Whether a game is loaded (`CURRENT_MAP` is a playable map); the tests' twin of the ABI's `read_primers(..).is_some()`.
+#[cfg(test)]
+fn game_loaded(src: &impl Source) -> bool {
+    use crate::map_jump::CURRENT_MAP;
+    matches!(read_u32(src, CURRENT_MAP), Some(map) if map != 0 && map != 23 && map != 0x15c && map != 0x15d)
+}
+
+/// Learns the letters in `mask` as picking up their primers does: `TkMsImportantSet(0xa004 + bit)` for each letter not
+/// known yet. Letters known already are left alone, and nothing else is written.
+pub fn learn_primers(save: &mut impl PrimerSave, mask: u32) -> Result<PrimerGrant, String> {
+    check_primer_request(mask)?;
+    let mask_before = save.primers_known() & PRIMER_ALL;
+    let mut missing = mask & !mask_before;
+    for bit in 0..26u32 {
+        if missing & (1 << bit) != 0 {
+            save.pick_up(bit)?;
+        }
+    }
+    let mask_after = save.primers_known() & PRIMER_ALL;
+    missing &= !mask_after;
+    if missing != 0 {
+        return Err(format!("the game did not learn primer {}", missing.trailing_zeros() + 1));
+    }
+    // the pickup sets one letter: anything else it set would not be the primer's
+    if mask_after & !mask_before & !mask != 0 {
+        return Err("the game learned letters that were not asked for".into());
+    }
+    Ok(PrimerGrant {
+        mask_asked: mask,
+        mask_before,
+        mask_after,
+        added: mask_after & !mask_before,
+        already: mask & mask_before,
+    })
+}
+
+/// Why primers can't be learned now, or `None` when they can. Game menus are allowed (the helper's panel sits on the
+/// compilation sphere's own screen), and so is the sphere's list while it waits for the player (`g_SaveMachineState`
+/// `0x15..=0x17`, `0x19..=0x1b`); not the update that reads the file the player picked (`0x18`).
+#[must_use]
+pub fn gate_primers(src: &impl Source) -> Option<&'static str> {
+    use crate::map_jump::{BATTLE, BATTLE_PENDING, CURRENT_MAP, JUMP_REQUEST};
+    let Some(map) = read_u32(src, CURRENT_MAP) else {
+        return Some("the game is not running");
+    };
+    // 0 before init, 23 the title, 0x15c/0x15d the opening and the attract movie
+    if map == 0 || map == 23 || map == 0x15c || map == 0x15d {
+        return Some("no game is loaded");
+    }
+    if read_u8(src, BATTLE).is_some_and(|v| v != 0) || read_u8(src, BATTLE_PENDING).is_some_and(|v| v != 0) {
+        return Some("not in battle");
+    }
+    if read_u32(src, SPHERE_GRID_RUNNING).is_some_and(|v| v != 0) {
+        return Some("not while the sphere grid is open");
+    }
+    let machine = read_u32(src, SAVE_MACHINE_STATE).unwrap_or(0);
+    let sphere_waits = matches!(machine, 0x15..=0x17 | 0x19..=0x1b);
+    let save_screen = !sphere_waits
+        && read_u32(src, SAVE_SCREEN_STATE).is_some_and(|v| v != 0)
+        && read_u32(src, SAVE_SCREEN_IS_SAVE).is_some_and(|v| v == 1);
+    // a save being written or loaded, or the sphere reading the chosen file: the save is not touched mid-transfer
+    if matches!(machine, 1..=6 | 0xb..=0x11 | 0x18) || save_screen {
+        return Some("not while a save is written or loaded");
+    }
+    if read_u32(src, JUMP_REQUEST).is_some_and(|v| v != 0) {
+        return Some("not during a room change");
+    }
+    None
+}
+
+/// `achievementUnlockAchievement` as it is without Steam: it stops before writing anything (tests' stand-in for the call).
+#[cfg(test)]
+fn no_achievement<M: Mem>(_: &mut M, _: u32, _: &[u32]) -> u32 {
+    0
+}
+
+#[cfg(test)]
+impl<M: Mem> PrimerSave for MemSave<M> {
+    fn primers_known(&mut self) -> u32 {
+        self.0.read(PRIMER_KNOWN)
+    }
+    fn pick_up(&mut self, bit: u32) -> Result<(), String> {
+        // `TkMsImportantSet(0xa004 + bit)` as ffx-rust ports it (`tk::tk_ms_important_set`): `MsImportantSet`, then
+        // for a primer `TOSetCollectBit(bit)`; the job test below runs the routine itself through the host's table
+        ffx_battle::save::bridge::ms_important_set(&mut self.0, PRIMER_KEY_ITEM + bit);
+        ffx_system::tolib::bridge::collect_bit(&mut self.0, bit, no_achievement::<M>);
+        Ok(())
+    }
+}
+
+impl PrimerSave for ExecSave<'_> {
+    fn primers_known(&mut self) -> u32 {
+        self.0.mem().read(PRIMER_KNOWN)
+    }
+    fn pick_up(&mut self, bit: u32) -> Result<(), String> {
+        self.0
+            .call_cdecl(TK_MS_IMPORTANT_SET, &[PRIMER_KEY_ITEM + bit])
+            .map(|_| ())
+            .map_err(|e| format!("TkMsImportantSet failed: {e}"))
+    }
+}
+
+/// The primer job: the gate, then one pickup per letter not known yet, on the game thread.
+pub(crate) fn run_learn_primers(exec: &mut ffx_host::exec::Exec, mask: u32) -> String {
+    if let Some(why) = gate_primers(exec.arena()) {
+        return json!({ "ok": false, "error": why }).to_string();
+    }
+    let save = &mut ExecSave(&mut *exec);
+    match learn_primers(save, mask) {
+        Ok(g) => {
+            eprintln!(
+                "ffx cheats: learn primers mask=0x{:07x}: before=0x{:07x} after=0x{:07x} added={} already={}",
+                g.mask_asked,
+                g.mask_before,
+                g.mask_after,
+                g.added.count_ones(),
+                g.already.count_ones()
+            );
+            json!({
+                "ok": true,
+                "mask_asked": g.mask_asked,
+                "mask_before": g.mask_before,
+                "mask_after": g.mask_after,
+                "added": g.added,
+                "already": g.already,
+            })
+            .to_string()
+        }
+        Err(e) => {
+            let after = save.primers_known() & PRIMER_ALL;
+            json!({ "ok": false, "error": e, "mask_after": after }).to_string()
+        }
+    }
+}
+
 // ---- tickets ---------------------------------------------------------------------------------------------------
 
 /// Results kept for the asker to pick up (older ones are forgotten).
@@ -913,6 +1104,23 @@ mod tests {
         assert!(gate(&f).unwrap().contains("no game"));
     }
 
+    /// Every `ffxu.cheats` write and reader refuses every map that is not a loaded game, not only the title (review
+    /// of B365: the older gates were pinned at map 23 alone): 0 before init, 23 the title, 0x15c/0x15d the opening and
+    /// the attract movie.
+    #[test]
+    fn every_cheat_gate_refuses_every_no_game_map() {
+        for map in [0u32, 23, 0x15c, 0x15d] {
+            let mut f = Fake::field();
+            f.put32(crate::map_jump::CURRENT_MAP, map);
+            assert_eq!(gate(&f), Some("no game is loaded"), "grant_ap, map {map:#x}");
+            assert_eq!(gate_items(&f), Some("no game is loaded"), "grant_items, map {map:#x}");
+            assert_eq!(gate_airship(&f), Some("no game is loaded"), "unlock_airship, map {map:#x}");
+            assert_eq!(gate_primers(&f), Some("no game is loaded"), "learn_primers, map {map:#x}");
+            assert_eq!(read_airship_destinations(&f), None, "airship destinations, map {map:#x}");
+            assert_eq!(read_primers(&f), None, "primers, map {map:#x}");
+        }
+    }
+
     #[test]
     fn the_gate_refuses_the_save_screen_and_a_save_being_written() {
         for state in [1u32, 6, 0x15, 0x1b] {
@@ -1145,5 +1353,254 @@ mod tests {
         assert_eq!((var::storage(v5), var::kind(v5), var::offset(v5)), (0, var::U8, 0x0265));
         assert_eq!(SAVE_DATA_BASE + 0x1ec + var::offset(v3), AIRSHIP_DEST_FLAGS);
         assert_eq!(SAVE_DATA_BASE + 0x1ec + var::offset(v5), AIRSHIP_PASSWORD_FLAGS);
+    }
+
+    // ---- Al Bhed primers (lane B365) ------------------------------------------------------------------------------
+
+    /// A save knowing the letters in `bits`: their primers are held key items, and so are two other key items. The
+    /// game's own primer counter (`AlBhedPrimersFound`) and tutorial flag are set as a later save holds them.
+    fn primer_save(bits: u32) -> MemSave<VecMem> {
+        let mut m = VecMem::new(BASE, 0x30000);
+        m.write(PRIMER_KNOWN, bits);
+        for bit in 0..26u32 {
+            if bits & (1 << bit) != 0 {
+                ffx_battle::save::bridge::ms_important_set(&mut m, PRIMER_KEY_ITEM + bit);
+            }
+        }
+        ffx_battle::save::bridge::ms_important_set(&mut m, 3);
+        ffx_battle::save::bridge::ms_important_set(&mut m, 0x50);
+        m.write(SAVE_DATA_BASE + 0xc4c, u8::try_from(bits.count_ones()).expect("at most 26"));
+        m.write(SAVE_DATA_BASE + 0xc86, 1u8);
+        MemSave(m)
+    }
+
+    /// A save whose pickups never take (the game's routine did nothing).
+    struct NoTake(u32);
+    impl PrimerSave for NoTake {
+        fn primers_known(&mut self) -> u32 {
+            self.0
+        }
+        fn pick_up(&mut self, _bit: u32) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn primer_requests_accept_only_the_26_letters() {
+        assert_eq!(PRIMER_ALL, 0x03ff_ffff);
+        assert_eq!(PRIMER_KNOWN, 0x0113_07a0, "the word TOConvAlbhedWord reads");
+        assert_eq!(PRIMER_FILE_OFFSET, 0x3d50);
+        assert_eq!(PRIMER_KNOWN - SAVE_DATA_BASE, PRIMER_FILE_OFFSET - 0x40, "file +0x3d50 is SaveData + 0x3d10");
+        assert!(check_primer_request(1).is_ok());
+        assert!(check_primer_request(1 << 25).is_ok());
+        assert!(check_primer_request(PRIMER_ALL).is_ok());
+        assert!(check_primer_request(0).is_err());
+        for forbidden in [26u32, 27, 31] {
+            assert!(check_primer_request(1 << forbidden).is_err(), "bit {forbidden}");
+        }
+        assert!(check_primer_request(PRIMER_ALL | (1 << 26)).is_err());
+        assert!(check_primer_request(u32::MAX).is_err());
+    }
+
+    #[test]
+    fn learning_a_primer_is_its_pickup_and_changes_nothing_else() {
+        let have = (1 << 0) | (1 << 3);
+        let ask = (1 << 1) | (1 << 3) | (1 << 5) | (1 << 25);
+        let mut s = primer_save(have);
+        // the same bytes by hand: the letters' bits and the picked-up primers' key items, nothing more
+        let mut want = s.0.clone();
+        want.write(PRIMER_KNOWN, have | ask);
+        for bit in [1u32, 5, 25] {
+            ffx_battle::save::bridge::ms_important_set(&mut want, PRIMER_KEY_ITEM + bit);
+        }
+        let g = learn_primers(&mut s, ask).unwrap();
+        assert_eq!((g.mask_asked, g.mask_before, g.mask_after), (ask, have, have | ask));
+        assert_eq!((g.added, g.already), ((1 << 1) | (1 << 5) | (1 << 25), 1 << 3));
+        assert_eq!(s.0.bytes, want.bytes, "a letter's bit and its primer's key item: nothing else of the save");
+        assert_eq!(ffx_battle::save::bridge::ms_important_get(&s.0, 3), 1, "other key items stay held");
+        assert_eq!(ffx_battle::save::bridge::ms_important_get(&s.0, 0x50), 1);
+        for bit in [2u32, 4, 24] {
+            assert_eq!(
+                ffx_battle::save::bridge::ms_important_get(&s.0, PRIMER_KEY_ITEM + bit),
+                0,
+                "primer {bit} was not picked up"
+            );
+        }
+    }
+
+    #[test]
+    fn learning_goes_from_none_to_some_to_all_and_repeats_as_known() {
+        let mut s = primer_save(0);
+        assert_eq!(s.primers_known(), 0);
+        let g = learn_primers(&mut s, 0x7).unwrap();
+        assert_eq!((g.mask_before, g.mask_after, g.added, g.already), (0, 0x7, 0x7, 0));
+        let g = learn_primers(&mut s, PRIMER_ALL).unwrap();
+        assert_eq!((g.mask_after, g.added, g.already), (PRIMER_ALL, PRIMER_ALL & !0x7, 0x7));
+        let g = learn_primers(&mut s, PRIMER_ALL).unwrap();
+        assert_eq!((g.added, g.already, g.mask_after), (0, PRIMER_ALL, PRIMER_ALL));
+        for bit in 0..26u32 {
+            assert_eq!(ffx_battle::save::bridge::ms_important_get(&s.0, PRIMER_KEY_ITEM + bit), 1, "primer {bit}");
+        }
+        assert!(learn_primers(&mut s, 1 << 26).is_err());
+    }
+
+    #[test]
+    fn a_letter_the_game_did_not_learn_is_reported() {
+        let e = learn_primers(&mut NoTake(0), 1 << 4).unwrap_err();
+        assert!(e.contains('5'), "names the primer by number: {e}");
+    }
+
+    #[test]
+    fn reading_primers_gives_the_26_letters_or_nothing_without_a_game() {
+        let mut f = Fake::field();
+        f.put32(PRIMER_KNOWN, PRIMER_ALL | (1 << 26) | (1 << 31));
+        assert_eq!(read_primers(&f), Some(PRIMER_ALL));
+        let mut f = Fake::field();
+        f.put32(PRIMER_KNOWN, (1 << 4) | (1 << 19));
+        assert_eq!(read_primers(&f), Some((1 << 4) | (1 << 19)));
+        assert!(game_loaded(&Fake::field()));
+        for map in [0u32, 23, 0x15c, 0x15d] {
+            let mut f = Fake::field();
+            f.put32(crate::map_jump::CURRENT_MAP, map);
+            assert_eq!(read_primers(&f), None, "map {map}");
+            assert!(!game_loaded(&f), "map {map}");
+        }
+    }
+
+    #[test]
+    fn the_primer_gate_allows_menus_and_the_sphere_screen_and_refuses_the_rest() {
+        assert_eq!(gate_primers(&Fake::field()), None);
+        // a game menu (the Triangle menu, or the menu the sphere's screen runs in) is allowed
+        for mask in [2u32, 0x4000] {
+            let mut f = Fake::field();
+            f.put32(crate::map_jump::MENU_ACTIVE_MASK, mask);
+            assert_eq!(gate_primers(&f), None, "menu mask {mask:#x}");
+        }
+        // the compilation sphere's list while it waits for the player, with its Flash screen up
+        for state in [0x15u32, 0x16, 0x17, 0x19, 0x1a, 0x1b] {
+            let mut f = Fake::field();
+            f.put32(SAVE_MACHINE_STATE, state);
+            f.put32(SAVE_SCREEN_STATE, 1);
+            f.put32(SAVE_SCREEN_IS_SAVE, 1);
+            f.put32(crate::map_jump::MENU_ACTIVE_MASK, 0x4000);
+            assert_eq!(gate_primers(&f), None, "the sphere's screen, save machine state {state:#x}");
+        }
+        // the sphere reading the file the player picked
+        let mut f = Fake::field();
+        f.put32(SAVE_MACHINE_STATE, 0x18);
+        assert!(gate_primers(&f).unwrap().contains("save"));
+        // a save being written or loaded
+        for state in [1u32, 4, 6, 0xb, 0xe, 0x11] {
+            let mut f = Fake::field();
+            f.put32(SAVE_MACHINE_STATE, state);
+            assert!(gate_primers(&f).unwrap().contains("save"), "save machine state {state:#x}");
+        }
+        // a save sphere's screen
+        let mut f = Fake::field();
+        f.put32(SAVE_SCREEN_STATE, 1);
+        f.put32(SAVE_SCREEN_IS_SAVE, 1);
+        assert!(gate_primers(&f).unwrap().contains("save"));
+        let mut f = Fake::field();
+        f.0.insert(crate::map_jump::BATTLE, 1);
+        assert_eq!(gate_primers(&f), Some("not in battle"));
+        let mut f = Fake::field();
+        f.0.insert(crate::map_jump::BATTLE_PENDING, 1);
+        assert_eq!(gate_primers(&f), Some("not in battle"));
+        let mut f = Fake::field();
+        f.put32(SPHERE_GRID_RUNNING, 1);
+        assert!(gate_primers(&f).unwrap().contains("sphere grid"));
+        let mut f = Fake::field();
+        f.put32(crate::map_jump::JUMP_REQUEST, 1);
+        assert!(gate_primers(&f).unwrap().contains("room"));
+        for map in [0u32, 23, 0x15c, 0x15d] {
+            let mut f = Fake::field();
+            f.put32(crate::map_jump::CURRENT_MAP, map);
+            assert_eq!(gate_primers(&f), Some("no game is loaded"), "map {map}");
+        }
+    }
+
+    /// The developers' saves pin the field: in every one the word at file `+0x3d50` has no bit above the 26 letters,
+    /// as many bits as `AlBhedPrimersFound` (`+0xc8c`) says, and exactly the held primer key items (`+0x44cc`).
+    #[test]
+    fn developer_saves_keep_the_primer_bits_at_0x3d50() {
+        let Some(dir) = crate::test_support::game_dir("cheats::developer_saves_keep_the_primer_bits_at_0x3d50") else {
+            return;
+        };
+        let imp = ffx_import::Importer::open(&dir).expect("open importer");
+        let mut checked = 0u32;
+        let mut union = 0u32;
+        for n in 1..=110u16 {
+            let Ok(b) = imp.read(&format!("ffx_data/gamedata/ps3data/savesforviewer/{n}")) else {
+                continue;
+            };
+            assert_eq!(b.len(), 0x64f8, "developer save {n}: header and block without the tail");
+            let u32_at = |o: usize| u32::from_le_bytes([b[o], b[o + 1], b[o + 2], b[o + 3]]);
+            let bits = u32_at(PRIMER_FILE_OFFSET as usize);
+            assert_eq!(bits & !PRIMER_ALL, 0, "developer save {n}: bits above the 26 letters");
+            assert_eq!(bits.count_ones(), u32::from(b[0xc8c]), "developer save {n}: AlBhedPrimersFound");
+            let mut held = 0u32;
+            for i in 0..26u32 {
+                let id = (PRIMER_KEY_ITEM + i) & 0xfff;
+                let at = 0x44cc + 2 * (id / 16) as usize;
+                let word = u16::from_le_bytes([b[at], b[at + 1]]);
+                if word & (1 << (id % 16)) != 0 {
+                    held |= 1 << i;
+                }
+            }
+            assert_eq!(held, bits, "developer save {n}: primer key items");
+            union |= bits;
+            checked += 1;
+        }
+        assert!(checked > 0, "no developer save in the archive");
+        assert_ne!(union, 0, "the developers' saves between them know letters");
+    }
+
+    /// The job over the game's own routine (`TkMsImportantSet` and what it calls), through the host's table.
+    #[test]
+    fn the_job_learns_through_the_games_own_routine_and_refuses_without_a_game() {
+        use crate::map_jump::{BATTLE, CURRENT_MAP, MENU_ACTIVE_MASK, MENU_RESERVE};
+        use ffx_host::table::{Args, Conv, Entry, Port, Ret};
+        // the one call of the pickup's path that has no port (it runs from the game's code, which the test image lacks):
+        // saving is on, as it is in play, so the achievement call goes on to its no-Steam return
+        fn saving_on(_: &mut ffx_host::exec::Exec, _: &Args) -> Ret {
+            Ret::eax(1)
+        }
+        let mut table = ffx_host::ports::table();
+        table.register(
+            0x006f_2190,
+            Entry { name: "SaveDataManager_isSaveEnabled", conv: Conv::Thiscall, words: 0, port: Port::Exec(saving_on) },
+        );
+        let mut exec = crate::test_support::test_exec(table);
+        // nothing written with no game loaded: before the game runs, the title, the opening, the attract movie
+        for map in [0u32, 23, 0x15c, 0x15d] {
+            exec.mem().write(CURRENT_MAP, map);
+            let out = run_learn_primers(&mut exec, PRIMER_ALL);
+            assert!(out.contains("\"ok\":false") && out.contains("no game is loaded"), "map {map}: {out}");
+            assert_eq!(exec.mem().read::<u32>(PRIMER_KNOWN), 0, "map {map}");
+        }
+        // a game in a room, a menu open, the compilation sphere's list waiting: learned as a pickup does
+        let have = (1 << 0) | (1 << 25);
+        let ask = (1 << 0) | (1 << 7) | (1 << 12) | (1 << 25);
+        exec.mem().write(CURRENT_MAP, 66u32);
+        exec.mem().write(MENU_ACTIVE_MASK, 0x4000u32);
+        exec.mem().write(MENU_RESERVE, u32::MAX);
+        exec.mem().write(SAVE_MACHINE_STATE, 0x16u32);
+        exec.mem().write(PRIMER_KNOWN, have);
+        let out = run_learn_primers(&mut exec, ask);
+        assert!(out.contains("\"ok\":true"), "{out}");
+        assert_eq!(exec.mem().read::<u32>(PRIMER_KNOWN), ask);
+        // the two picked-up primers are held key items now; the letters known already are left alone
+        for (bit, held) in [(0u32, false), (7, true), (12, true), (13, false), (25, false)] {
+            assert_eq!(
+                ffx_battle::save::bridge::ms_important_get(&exec.mem(), PRIMER_KEY_ITEM + bit),
+                u32::from(held),
+                "primer {bit}"
+            );
+        }
+        // in battle: refused, nothing written
+        exec.mem().write(BATTLE, 1u8);
+        let out = run_learn_primers(&mut exec, 1 << 3);
+        assert!(out.contains("not in battle"), "{out}");
+        assert_eq!(exec.mem().read::<u32>(PRIMER_KNOWN) & (1 << 3), 0);
     }
 }

@@ -3600,3 +3600,10 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   camera yaw (the game's latched yaw would need an FXBZ v4 bump and goes stale off-possession), Lua `movement` and
   `camera_yaw` on `ffxu.blitz.state()` (API 7, additive), 2° Manual A probe gate. 220/220, sweep 3/3. Owner check
   333. Follow-up: `--blitz-diagonals-mode=shots` should assert all 3 mode captures ran.
+- **B365 primer-scan landed** (6fa47cb65 + lead merge b1bc4ad3d; Opus-high review: land with follow-ups, 1 fix 3b9f5ea42:
+  the scan skips saves whose check word fails, so a damaged file can't feed "learn all"; class test 0b1b5b69c pins
+  every cheat gate to all four no-game maps). Primers = u32 at save +0x3d50, bits 0-25, granted through the game's
+  own `TkMsImportantSet(0xa004+n)`. Mod API 18 + Primer Helper mod (off by default, cheat-gated). Native 736 pass,
+  EditMode 180/0/1, devsave 32 live PASS, sweep 3/3. Owner check 332. Follow-ups: (a) cheats-off refusal toast is
+  cut before its reason and its count (25) differs from the button (18); (b) one helper for the no-game map list
+  in `cheats.rs` (5 copies); (c) the devsave timing test needs a C# path to the archived saves.
