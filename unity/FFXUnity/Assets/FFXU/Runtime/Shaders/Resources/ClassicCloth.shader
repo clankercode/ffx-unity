@@ -44,6 +44,7 @@ Shader "FFXU/Classic/Cloth"
         _FfxuHairHead("Remastered hair head sphere (xyz center, w radius)", Vector) = (0,0,0,0)
         _FfxuHsvScale("Game HSV pass scale (lane B193)", Vector) = (0,0,0,-1)
         _FfxuStoneParams("Remastered stone surface (lane B193)", Vector) = (0,0,0,0)
+        _FfxuActorTint("Game actor shade colour (lane B326)", Vector) = (1,1,1,1)
         [Enum(UnityEngine.Rendering.CullMode)] _Cull("Cull", Float) = 2
         [Enum(UnityEngine.Rendering.CompareFunction)] _ZTest("Depth test", Float) = 4
         [Toggle] _ZWrite("Depth write", Float) = 1
