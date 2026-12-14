@@ -3,6 +3,7 @@
 using System;
 using System.Collections;
 using System.IO;
+using FFXU.Runtime.Media;
 using FFXU.Runtime.UI;
 using UnityEngine;
 using UnityEngine.InputSystem;
@@ -33,8 +34,11 @@ namespace FFXU.Runtime
         private const double SkipSettleSeconds = 12.0;
 
         private bool _devsaveMode;
+        private bool _fmvMode;
         private bool _waitCampfire;
+        private float? _uiScale;
         private string? _shotDir;
+        private Mouse? _mouse;
         private bool _done;
         private readonly SelfTestInput _input = new("IntroSkipHintKb", "IntroSkipHintPad");
         private readonly SelfTestProgress _stall = new("IntroSkipHint");
@@ -49,13 +53,15 @@ namespace FFXU.Runtime
         private void Awake()
         {
             _devsaveMode = GameSettings.Int("devsave", 0) > 0;
+            _fmvMode = GameSettings.Flag("intro-hint-fmv");
             _waitCampfire = GameSettings.Flag("intro-hint-wait-campfire");
+            _uiScale = InterfaceScale.Parse(GameSettings.Arg("intro-hint-ui-scale"));
             string? dir = GameSettings.Arg("intro-hint-shot-dir");
             if (!string.IsNullOrEmpty(dir))
                 _shotDir = Path.IsPathRooted(dir) ? dir : Path.Combine(Paths.Data, dir);
         }
 
-        private void Start() => StartCoroutine(Run());
+        private void Start() => StartCoroutine(_fmvMode ? RunFmv() : Run());
 
         private IEnumerator Run()
         {
@@ -85,6 +91,11 @@ namespace FFXU.Runtime
             var game = host.Game!;
             var ui = Ui.Instance!;
             var hint = ui.IntroSkipHint!;
+            if (_uiScale is float scale)
+            {
+                UserSettings.Current.UiScale = scale;
+                ui.SetScale(scale);
+            }
 
             if (_devsaveMode)
             {
@@ -258,6 +269,110 @@ namespace FFXU.Runtime
                 $"mode={mode} look={look} introMap={enteredMap:x} kb='B' pad='Menu' bounds=({boxBound.x:F0},{boxBound.y:F0},{boxBound.width:F0}x{boxBound.height:F0}) titleCursor={ui.Messages.TitleChoices.Cursor}");
         }
 
+        private IEnumerator RunFmv()
+        {
+            string look = Looks.LiveLook.Classic ? "classic" : "remastered";
+            double started = Time.realtimeSinceStartupAsDouble;
+            double timeout = GameSettings.Int("selftest-timeout", 120);
+            bool TimedOut() => Time.realtimeSinceStartupAsDouble - started > timeout;
+
+            while (GameHost.Instance is not { Started: true, Game: { } } || Ui.Instance is not { IntroSkipHint: { } })
+            {
+                if (GameHost.Instance is { Error: { Length: > 0 } } bad) { Finish(false, bad.Error); yield break; }
+                if (TimedOut()) { Finish(false, "timed out waiting for GameHost/Ui"); yield break; }
+                yield return null;
+            }
+
+            var ui = Ui.Instance!;
+            var hint = ui.IntroSkipHint!;
+            if (_uiScale is float scale)
+            {
+                UserSettings.Current.UiScale = scale;
+                ui.SetScale(scale);
+            }
+
+            // Wait for an active FMV picture (e.g. --devsave=22 LCI_us).
+            MovieView? movie = null;
+            while (true)
+            {
+                double now = Time.realtimeSinceStartupAsDouble;
+                if (GameHost.Instance is { Error: { Length: > 0 } } bad) { Finish(false, bad.Error); yield break; }
+                movie = MovieView.Instance;
+                if (movie != null && movie.IsActive && movie.PictureVisible && movie.Playback.playing
+                    && !movie.Playback.ended && hint.ActivePhase == IntroSkipPhase.Movie && movie.Playback.frame >= 45)
+                    break;
+                if (TimedOut() || now - started > PhaseWaitSeconds)
+                {
+                    Finish(false, $"no active skippable FMV within {PhaseWaitSeconds:F0}s (phase={hint.ActivePhase})");
+                    yield break;
+                }
+                yield return null;
+            }
+
+            // 1. Press a non-skip keyboard key (Space) and verify FMV badge 'End' appears (also configures SelfTestInput).
+            yield return _input.Tap(Key.Space, holdSeconds: 0.08, releaseSeconds: 0.05);
+            yield return _input.WaitUntil(() => hint.Visible && hint.Alpha >= 0.95f && hint.BadgeText == "End", timeoutSeconds: 2.0);
+            if (!hint.Visible || hint.BadgeText != "End")
+            {
+                Finish(false, $"FMV keyboard hint unexpected (visible={hint.Visible}, badge='{hint.BadgeText}')");
+                yield break;
+            }
+
+            // 2. Move mouse to reveal Skip FMV button bottom-left, then click outside it (screen centre) so both
+            //    Skip FMV (bottom-left) and the mouse FMV skip hint (bottom-right) show together without overlap.
+            _mouse = InputSystem.AddDevice<Mouse>();
+            _mouse.MakeCurrent();
+            var centre = new Vector2(Screen.width * 0.5f, Screen.height * 0.5f);
+            InputSystem.QueueStateEvent(_mouse, new MouseState { position = centre });
+            yield return Frames(2);
+            InputSystem.QueueStateEvent(_mouse, new MouseState { position = centre + new Vector2(30, 10), delta = new Vector2(30, 10) });
+            yield return Frames(4);
+
+            var skipBtn = SkipFmvButton.Instance;
+            if (skipBtn == null || !skipBtn.IsVisible || skipBtn.ButtonElement == null)
+            {
+                Finish(false, "SkipFmvButton did not appear after mouse move during FMV");
+                yield break;
+            }
+
+            InputSystem.QueueStateEvent(_mouse, new MouseState { position = centre + new Vector2(30, 10), buttons = 1 });
+            yield return Frames(3);
+            InputSystem.QueueStateEvent(_mouse, new MouseState { position = centre + new Vector2(30, 10), buttons = 0 });
+            yield return _input.WaitUntil(() => hint.Visible && hint.Alpha >= 0.95f, timeoutSeconds: 2.0);
+            if (!hint.Visible || hint.BadgeText != "End" || !hint.SuffixLabelText.Contains("Skip FMV"))
+            {
+                Finish(false, $"FMV mouse hint unexpected (visible={hint.Visible}, badge='{hint.BadgeText}', suffix='{hint.SuffixLabelText}')");
+                yield break;
+            }
+
+            var hintBound = hint.Bounds;
+            var skipBound = skipBtn.ButtonElement.worldBound;
+            if (hintBound.Overlaps(skipBound))
+            {
+                Finish(false, $"FMV hint {hintBound} overlapped SkipFmvButton {skipBound}");
+                yield break;
+            }
+
+            if (_shotDir != null)
+            {
+                yield return CaptureShot(Path.Combine(_shotDir, $"intro-skip-hint-fmv-mouse-{look}.png"));
+            }
+
+            // 2. Tap pad Start (Menu) to skip the FMV via MovieView.Skip().
+            yield return _input.TapPad(GamepadButton.Start, holdSeconds: 0.12, releaseSeconds: 0.05);
+            double skipAt = Time.realtimeSinceStartupAsDouble;
+            while (movie!.IsActive && Time.realtimeSinceStartupAsDouble - skipAt < SkipSettleSeconds)
+                yield return null;
+            if (movie.IsActive)
+            {
+                Finish(false, "pad Start did not skip active FMV");
+                yield break;
+            }
+
+            Finish(true,
+                $"mode=fmv look={look} movie={movie.MovieName} badge='{hint.BadgeText}' skipBtn=({skipBound.x:F0},{skipBound.y:F0},{skipBound.width:F0}x{skipBound.height:F0}) hint=({hintBound.x:F0},{hintBound.y:F0},{hintBound.width:F0}x{hintBound.height:F0})");
+        }
+
         private static IEnumerator Frames(int count)
         {
             for (int i = 0; i < count; i++) yield return null;
@@ -300,6 +415,10 @@ namespace FFXU.Runtime
             SelfTestExit.Quit(pass ? 0 : 1);
         }
 
-        private void OnDestroy() => _input.Dispose();
+        private void OnDestroy()
+        {
+            if (_mouse != null) { InputSystem.RemoveDevice(_mouse); _mouse = null; }
+            _input.Dispose();
+        }
     }
 }

@@ -226,7 +226,14 @@ namespace FFXU.Tests
             c.NotifyNonSkip(endAt + 1.0);
             c.Tick(endAt + 1.5);
             Assert.That(c.Visible, Is.True);
-            bool left = c.SyncPhase(IntroSkipPhase.None, PcMenuRouting.TitleMap);
+
+            // Entering loopdemo (0x15d) from memochek (0x15c) while visible refreshes the hold timer.
+            int refreshesBeforeMapSwitch = c.RefreshCount;
+            Assert.That(c.SyncPhase(IntroSkipPhase.IntroMap, OpeningView.LoopDemoMap, endAt + 4.0), Is.False);
+            Assert.That(c.RefreshCount, Is.EqualTo(refreshesBeforeMapSwitch + 1), "0x15c -> 0x15d restarts hold while visible");
+            Assert.That(c.Tick(endAt + 4.0 + IntroSkipHintController.HoldSeconds - 0.1), Is.EqualTo(1f).Within(1e-4f));
+
+            bool left = c.SyncPhase(IntroSkipPhase.None, PcMenuRouting.TitleMap, endAt + 5.0);
             Assert.That(left, Is.True, "leaving skippable phase signals held-input barrier");
             Assert.That(c.Visible, Is.False, "hint never lingers into Title");
             Assert.That(c.Alpha, Is.EqualTo(0f));

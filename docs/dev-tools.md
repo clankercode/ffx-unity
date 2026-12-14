@@ -397,12 +397,13 @@ for before-and-after pictures.
 ## Opening campfire check
 
 `--selftest-intro-fire=DIR` (dev builds) starts a New Game, waits for the opening campfire and keeps four pictures
-- `--selftest-intro-skip-hint` (lane B323, `Runtime/SelfTests/IntroSkipHintSelfTest.cs`): with `--skip-intro=off --language=en --assume-focus [--intro-hint-wait-campfire] [--intro-hint-shot-dir=DIR]` tests the cold-start intro (`0x15c`/`0x15d`), verifies the bottom-right hint is hidden until a non-skip press, shows the live keyboard (`B`) and pad (`Menu`) badges, refreshes without stacking, and skips cleanly to the idle Title menu with zero leaked input; with `--devsave=7 --language=en --assume-focus` triggers Game Over (`SavesTestHook(1)` / `AtelJumpGameOver`) and verifies the same flow on the re-entered intro.
 (black credits, halfway fade, fire off, fire on). With `--intro-fire-bench=FILE` it then measures the fire off, on
 and off again (`--intro-bench-seconds=S` a phase, uncapped; use `--exclusive`): main-thread work minus waits, the
 render thread and the GPU (mean/p95/p99), as `ffxu intro-fire bench` log lines and JSON. `--intro-bench-reaches=56,30`
 measures the fire on once per firelight reach (lane B65; 56 is the old pass, 30 the default). `--fire-light-reach=N`
 sets the campfire's reach for a whole run.
+
+`--selftest-intro-skip-hint` (lane B323, `Runtime/SelfTests/IntroSkipHintSelfTest.cs`): with `--skip-intro=off --language=en --assume-focus [--intro-hint-wait-campfire] [--intro-hint-ui-scale=PCT] [--intro-hint-shot-dir=DIR]` tests the cold-start intro (`0x15c`/`0x15d`), verifies the bottom-right hint is hidden until a non-skip press, shows the live keyboard (`B`) and pad (`Menu`) badges, refreshes without stacking, and skips cleanly to the idle Title menu with zero leaked input; with `--devsave=7 --language=en --assume-focus` triggers Game Over (`SavesTestHook(1)` / `AtelJumpGameOver`) and verifies the same flow on the re-entered intro; with `--intro-hint-fmv --devsave=22 --language=en --assume-focus [--intro-hint-ui-scale=PCT] [--intro-hint-shot-dir=DIR]` tests the FMV phase (keyboard badge `End`, mouse-click suffix with `Skip FMV` visible bottom-left, and pad Start skip).
 
 `--selftest-torch-bob=DIR` (dev builds, lane B97) logs per-frame Remastered fire bases and raw capture bounds across
 game speeds (`--torch-bob-speeds=1,2,4`, `--torch-bob-always1x=both|on|off`, `--torch-bob-frames=N`,

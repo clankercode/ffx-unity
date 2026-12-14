@@ -176,9 +176,9 @@ namespace FFXU.Runtime.UI
     /// </summary>
     internal sealed class IntroSkipHintController
     {
-        internal const double FadeInSeconds = 0.20;
-        internal const double HoldSeconds = 4.0;
-        internal const double FadeOutSeconds = 0.45;
+        internal const double FadeInSeconds = 0.25;
+        internal const double HoldSeconds = 5.0;
+        internal const double FadeOutSeconds = 0.50;
 
         internal enum Stage : byte { Hidden, FadeIn, Hold, FadeOut }
 
@@ -207,24 +207,22 @@ namespace FFXU.Runtime.UI
 
         /// <summary>
         /// Synchronizes the current phase and map. Leaving a skippable phase hides the hint immediately so it never
-        /// lingers on the Title menu or gameplay. Returns true when transitioning OUT of a skippable phase
-        /// (callers use this to install a held-input release barrier).
+        /// lingers on the Title menu or gameplay. Entering the opening (<c>0x15d</c>) directly from the project logo
+        /// (<c>0x15c</c>) refreshes an already-visible hint's hold. Returns true when transitioning OUT of a skippable
+        /// phase (callers use this to install a held-input release barrier).
         /// </summary>
-        internal bool SyncPhase(IntroSkipPhase phase, int map)
+        internal bool SyncPhase(IntroSkipPhase phase, int map, double now = double.NaN)
         {
             bool wasSkippable = _phase != IntroSkipPhase.None;
             bool leftSkippable = wasSkippable && phase == IntroSkipPhase.None;
-            if (phase != _phase || (phase == IntroSkipPhase.IntroMap && _phaseMap >= 0 && map != _phaseMap))
+            if (phase == IntroSkipPhase.None || phase != _phase)
             {
-                if (phase == IntroSkipPhase.None)
-                {
-                    HideImmediate();
-                }
-                else if (_phase != phase)
-                {
-                    // Switching between StartupNotice / IntroMap / Movie clears any stale hint from the prior phase.
-                    HideImmediate();
-                }
+                HideImmediate();
+            }
+            else if (phase == IntroSkipPhase.IntroMap && _phaseMap >= 0 && map != _phaseMap
+                && _stage != Stage.Hidden && !double.IsNaN(now))
+            {
+                NotifyNonSkip(now, MouseFmvHint);
             }
             _phase = phase;
             _phaseMap = map;
@@ -421,7 +419,7 @@ namespace FFXU.Runtime.UI
                 mapChange,
                 uiBlocked || !host.Focused);
 
-            bool leftPhase = _controller.SyncPhase(phase, map);
+            bool leftPhase = _controller.SyncPhase(phase, map, now);
             if (leftPhase)
             {
                 // Drop any pending Start tap immediately and block held keys so nothing leaks into the Title menu.
@@ -637,7 +635,7 @@ namespace FFXU.Runtime.UI
             bool classic,
             double now)
         {
-            _controller.SyncPhase(phase, map);
+            _controller.SyncPhase(phase, map, now);
             if (nonSkipPress)
             {
                 SyncLabel(UserSettings.Current, phase, device, movieSkipKey, mouseFmvHint);
