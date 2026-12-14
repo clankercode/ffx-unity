@@ -126,7 +126,7 @@ namespace FFXU.Tests
             double[] framePeriods = { 1.0 / 60.0, 1.0 / 15.0, 1.0 / 10.0 };
             foreach (double dt in framePeriods)
             {
-                var input = new GameInput();
+                using var input = new GameInput();
                 var state = new MsgSkipTest.DoublePressState();
                 state.Reset(firstPressAt: 0.050);
 

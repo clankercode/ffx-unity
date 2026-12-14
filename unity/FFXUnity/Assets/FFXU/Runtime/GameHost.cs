@@ -693,14 +693,16 @@ namespace FFXU.Runtime
 
         private void OnDestroy()
         {
-            _input.Dispose();
-            if (Instance != this) return;
+            if (Instance == this)
+            {
 #if UNITY_EDITOR
-            SuspendEditorGame();
+                SuspendEditorGame();
 #else
-            StopGame();
+                StopGame();
 #endif
-            Instance = null;
+                Instance = null;
+            }
+            _input.Dispose();
         }
 
         private void StopGame()
