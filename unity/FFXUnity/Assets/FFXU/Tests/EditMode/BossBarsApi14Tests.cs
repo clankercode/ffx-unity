@@ -612,5 +612,55 @@ ffxu.draw.group('gf', { anchor = 'top', show = 'field', width = 200, height = 40
             host.LoadAll(_modsDir, _bundledDir);
             Assert.That(host.Claims.AnyClaim(21, ModClaimKind.All, out _, out _), Is.False, "field-only group must not hold an active battle claim");
         }
+
+        // ---- 8. Native wire ABI compatibility for BattlerInfo.ExtraFlags (byte 11) ----------------------------------
+
+        [Test]
+        public void BattleViewParseDecodesExtraFlagsAndOldPluginZeroPadding()
+        {
+            static byte[] MakeView(int recordSize, byte[] extraFlagsPerBattler)
+            {
+                const int header = 48;
+                int n = extraFlagsPerBattler.Length;
+                var buf = new byte[header + n * recordSize];
+                buf[0] = (byte)'F'; buf[1] = (byte)'X'; buf[2] = (byte)'B'; buf[3] = (byte)'V';
+                buf[4] = 1; buf[5] = 0; // version 1
+                buf[6] = header; buf[7] = 0; // header size
+                buf[12] = 1; // in_battle
+                buf[30] = (byte)n; // battlers count
+                buf[40] = (byte)recordSize; // battler record stride
+                for (int i = 0; i < n; i++)
+                {
+                    int o = header + i * recordSize;
+                    buf[o] = (byte)(20 + i); // monster index
+                    buf[o + 1] = 1; // listed
+                    buf[o + 4] = 0x82; buf[o + 5] = 0x10; // id = 0x1082
+                    buf[o + 11] = extraFlagsPerBattler[i];
+                }
+                return buf;
+            }
+
+            // Old plug-in (byte 11 == 0) & new plug-in (bits 0, 1, 3) with full 80-byte stride
+            var view = new FFXU.Runtime.UI.Battle.BattleView();
+            byte[] full = MakeView(80, new byte[] { 0, 1, 2, 3 });
+            Assert.That(view.Parse(full, full.Length), Is.True);
+            Assert.That(view.BattlerCount, Is.EqualTo(4));
+            Assert.That(view.Battlers[0].ExtraFlags, Is.EqualTo(0));
+            Assert.That(view.Battlers[0].Overkill, Is.False);
+            Assert.That(view.Battlers[1].OverkillFlag, Is.True);
+            Assert.That(view.Battlers[1].OverkillSpent, Is.False);
+            Assert.That(view.Battlers[1].Overkill, Is.True);
+            Assert.That(view.Battlers[2].OverkillFlag, Is.False);
+            Assert.That(view.Battlers[2].OverkillSpent, Is.True);
+            Assert.That(view.Battlers[2].Overkill, Is.True);
+            Assert.That(view.Battlers[3].OverkillFlag, Is.True);
+            Assert.That(view.Battlers[3].OverkillSpent, Is.True);
+
+            // Minimum older record size (12 bytes) still parses byte 11 safely without out-of-range reads
+            byte[] minimal = MakeView(12, new byte[] { 2 });
+            Assert.That(view.Parse(minimal, minimal.Length), Is.True);
+            Assert.That(view.Battlers[0].ExtraFlags, Is.EqualTo(2));
+            Assert.That(view.Battlers[0].OverkillSpent, Is.True);
+        }
     }
 }
