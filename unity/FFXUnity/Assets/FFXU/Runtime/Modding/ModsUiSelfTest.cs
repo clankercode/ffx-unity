@@ -77,10 +77,10 @@ namespace FFXU.Modding
 
         private void AddFreshMod()
         {
-            string fresh = Path.Combine(_modsFolder, "fresh-demo");
+            string fresh = Path.Combine(_modsFolder, "ba-fresh-demo");
             Directory.CreateDirectory(fresh);
             File.WriteAllText(Path.Combine(fresh, "mod.toml"),
-                "id = \"fresh-demo\"\n" +
+                "id = \"ba-fresh-demo\"\n" +
                 "name = \"Fresh Demo\"\n" +
                 "version = \"1.0.0\"\n" +
                 "api = 14\n" +
@@ -99,23 +99,40 @@ namespace FFXU.Modding
             var ui = Ui.Instance;
             var mods = ModRuntime.Instance;
             if (host == null || ui?.Pause == null || mods == null) return;
-            if (!host.Started || host.View.Current == null || !ui.Pause.Warm || !mods.On) return;
+            if (!host.Started || host.View.Current is not { } s || !s.World.PlayerControl || s.World.Battle) return;
+            if (!ui.Pause.Warm || !mods.On) return;
             _started = true;
             StartCoroutine(Run(host, ui, mods));
         }
 
+        private static float MeanBrightness(Texture2D t)
+        {
+            var p = t.GetPixels32();
+            long sum = 0;
+            for (int i = 0; i < p.Length; i += 7) sum += (p[i].r + p[i].g + p[i].b) / 3;
+            return p.Length > 0 ? sum * 7f / p.Length : 0f;
+        }
+
         private IEnumerator Run(GameHost host, Ui ui, ModRuntime mods)
         {
-            // Let ModRuntime finish loading bundled + synthetic mods and publish ModsPage.Cards.
+            // Wait for the field room to fade in and show a lit, steady picture before opening Settings
+            // (Settings captures its blurred backdrop from the live world on open).
             double waitStart = Time.realtimeSinceStartupAsDouble;
-            while (ModsPage.Cards.Count < 2)
+            float lastLit = -100f;
+            while (true)
             {
-                if (Time.realtimeSinceStartupAsDouble - waitStart > 10.0)
+                yield return new WaitForEndOfFrame();
+                var probe = ScreenCapture.CaptureScreenshotAsTexture();
+                float lit = MeanBrightness(probe);
+                Destroy(probe);
+                if (lit >= 6f && Mathf.Abs(lit - lastLit) < 1f && ModsPage.Cards.Count >= 2) break;
+                lastLit = lit;
+                if (Time.realtimeSinceStartupAsDouble - waitStart > 45.0)
                 {
-                    Finish(false, $"timed out waiting for ModsPage.Cards (got {ModsPage.Cards.Count})");
+                    Finish(false, $"timed out waiting for lit field and ModsPage.Cards (lit={lit:F1}, cards={ModsPage.Cards.Count})");
                     yield break;
                 }
-                yield return null;
+                yield return WaitSeconds(0.25);
             }
             for (int i = 0; i < 6; i++) yield return null;
 
@@ -133,26 +150,27 @@ namespace FFXU.Modding
 
             // 1. Visit every Settings page, verify LayoutReport for every visible ChoiceRow, and capture stills.
             int totalChecked = 0;
-            for (int page = 0; page < options.PageCount; page++)
-            {
-                ui.Pause.SetCategoryForTest(page);
-                for (int f = 0; f < 5; f++) yield return null;
-                var choices = options.ChoiceRowsOnPageForTest(page);
-                for (int c = 0; c < choices.Count; c++)
+                for (int page = 0; page < options.PageCount; page++)
                 {
-                    var row = choices[c];
-                    if (row.Root.resolvedStyle.display == DisplayStyle.None) continue;
-                    totalChecked++;
-                    string rep = row.LayoutReport(out bool fits);
-                    if (!fits)
+                    ui.Pause.SetCategoryForTest(page);
+                    for (int f = 0; f < 5; f++) yield return null;
+                    var choices = options.ChoiceRowsOnPageForTest(page);
+                    for (int c = 0; c < choices.Count; c++)
                     {
-                        Finish(false, $"ChoiceRow overflow on {OptionsPanel.Categories[page]} / {row.Name} at {Screen.width}x{Screen.height}: {rep}");
-                        yield break;
+                        var row = choices[c];
+                        if (row.Root.resolvedStyle.display == DisplayStyle.None) continue;
+                        totalChecked++;
+                        string rep = row.LayoutReport(out bool fits);
+                        if (!fits)
+                        {
+                            Finish(false, $"ChoiceRow overflow on {OptionsPanel.Categories[page]} / {row.Name} at {Screen.width}x{Screen.height}: {rep}");
+                            yield break;
+                        }
                     }
+                    string slug = OptionsPanel.Categories[page].ToLowerInvariant();
+                    yield return CaptureStill($"{_prefix}settings-{slug}.png");
+                    if (_done) yield break;
                 }
-                string slug = OptionsPanel.Categories[page].ToLowerInvariant();
-                yield return CaptureStill($"{_prefix}settings-{slug}.png");
-            }
             Debug.Log($"ffx selftest mods-ui: ok   all {totalChecked} Settings ChoiceRows fit at {Screen.width}x{Screen.height}");
 
             // 2. Settings › Mods: keyboard-only walk + boss-bars open + off-mod warning + error card verification.
@@ -335,9 +353,16 @@ namespace FFXU.Modding
         {
             yield return new WaitForEndOfFrame();
             string path = Path.Combine(_shotsDir, fileName);
-            ScreenCapture.CaptureScreenshot(path);
-            Debug.Log($"ffx selftest mods-ui: picture {path}");
-            yield return null;
+            var tex = ScreenCapture.CaptureScreenshotAsTexture();
+            float mean = MeanBrightness(tex);
+            File.WriteAllBytes(path, tex.EncodeToPNG());
+            Destroy(tex);
+            Debug.Log($"ffx selftest mods-ui: picture {path} (mean={mean:F1})");
+            if (mean < 6f)
+            {
+                Finish(false, $"black screenshot captured: {fileName} (mean={mean:F1})");
+                yield break;
+            }
             yield return null;
         }
 

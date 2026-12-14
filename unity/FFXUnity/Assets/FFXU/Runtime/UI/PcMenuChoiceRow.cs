@@ -40,7 +40,7 @@ namespace FFXU.Runtime.UI
         // Selection transition animation (120 ms, cubic ease-out, unscaled time, 0 alloc).
         private bool _animating;
         private int _animFrom = -1, _animTo = -1;
-        private double _animStart, _lastNow;
+        private double _animStart;
 
         internal string Name { get; }
         /// <summary>The number of buttons (the choices).</summary>
@@ -202,19 +202,26 @@ namespace FFXU.Runtime.UI
         /// <summary>Tests and the self-check: as a click on button <paramref name="index"/> (through the page, as the mouse's is).</summary>
         internal void ClickForTest(int index) => Click(index);
 
-        /// <summary>Marks the chosen button (nothing to do while it is the one marked; starts the 120 ms transition on change).</summary>
-        internal void Refresh()
+        /// <summary>Marks the chosen button (nothing to do while it is the one marked; starts the 120 ms transition on change when <paramref name="animate"/> is true).</summary>
+        internal void Refresh(bool animate = true)
         {
             int chosen = Chosen;
             if (chosen == _marked) return;
             int prev = _marked;
+            if (_animating)
+            {
+                if (_animTo >= 0 && _animTo < _buttons.Length) _buttons[_animTo].style.opacity = StyleKeyword.Null;
+                if (_animFrom >= 0 && _animFrom < _buttons.Length) _buttons[_animFrom].style.opacity = StyleKeyword.Null;
+                _mark.style.display = DisplayStyle.None;
+                _animating = false;
+            }
             for (int i = 0; i < _buttons.Length; i++) _buttons[i].EnableInClassList("pc-choice-on", i == chosen);
             _marked = chosen;
-            if (prev >= 0 && prev < _buttons.Length && chosen >= 0 && chosen < _buttons.Length)
+            if (animate && prev >= 0 && prev < _buttons.Length && chosen >= 0 && chosen < _buttons.Length)
             {
                 _animFrom = prev;
                 _animTo = chosen;
-                _animStart = _lastNow > 0 ? _lastNow : -1;
+                _animStart = -1;
                 _animating = true;
             }
         }
@@ -222,7 +229,6 @@ namespace FFXU.Runtime.UI
         /// <summary>Advances the ~120 ms selection indicator transition on unscaled real time. Returns true while still animating.</summary>
         internal bool Tick(double now)
         {
-            _lastNow = now;
             if (!_animating) return false;
             if (_animStart < 0) _animStart = now;
             double elapsed = now - _animStart;
