@@ -252,16 +252,20 @@ namespace FFXU.Tests
             uint first = rig.Next;
             for (int i = 0; i <= 96; i++) rig.Hits.Add(new Hit(first + (uint)i, Foe, 1000 + i));
             Assert.That(rig.RunUntil(() => rig.Snap.Update >= first + 96), Is.True);
-            Assert.That(rig.Snap.Effects.Numbers.Count, Is.EqualTo(29), "the game's numbers: 29");
+            // a frame holds two updates at x4, so the run may stop one update past the 97th
+            int past = (int)(rig.Snap.Update - (first + 96));
+            int live = 29 - past, cap = BattleHudView.MaxLingering;
+            Assert.That(past, Is.InRange(0, 1));
+            Assert.That(rig.Snap.Effects.Numbers.Count, Is.EqualTo(live), "the game's numbers: 29, one fewer at each end for an update past");
 
-            Assert.That(rig.Hud.VisibleNumbers, Is.EqualTo(BattleHudView.MaxLingering + 29), "the game's numbers and at most the cap of copies");
-            Assert.That(rig.TextAt(0), Is.EqualTo("1036"), "the oldest copy kept is the 32nd youngest: the older ones went first");
+            Assert.That(rig.Hud.VisibleNumbers, Is.EqualTo(cap + live), "the game's numbers and at most the cap of copies");
+            Assert.That(rig.TextAt(0), Is.EqualTo((1036 + past).ToString()), "the oldest copy kept is the 32nd youngest: the older ones went first");
             Assert.That(rig.Hud.PopLive(0), Is.False);
-            Assert.That(rig.TextAt(BattleHudView.MaxLingering - 1), Is.EqualTo("1067"), "the youngest copy: the one the game just dropped");
-            Assert.That(rig.TextAt(BattleHudView.MaxLingering), Is.EqualTo("1068"), "then the game's oldest number");
-            Assert.That(rig.Hud.PopLive(BattleHudView.MaxLingering), Is.True);
-            Assert.That(rig.TextAt(BattleHudView.MaxLingering + 28), Is.EqualTo("1096"), "the game's newest, last");
-            Assert.That(rig.Hud.PopAbove(BattleHudView.MaxLingering + 28), Is.EqualTo(BattleHudView.MaxLingering + 28),
+            Assert.That(rig.TextAt(cap - 1), Is.EqualTo((1067 + past).ToString()), "the youngest copy: the one the game just dropped");
+            Assert.That(rig.TextAt(cap), Is.EqualTo((1068 + past).ToString()), "then the game's oldest number");
+            Assert.That(rig.Hud.PopLive(cap), Is.True);
+            Assert.That(rig.TextAt(cap + live - 1), Is.EqualTo("1096"), "the game's newest, last");
+            Assert.That(rig.Hud.PopAbove(cap + live - 1), Is.EqualTo(cap + live - 1),
                 "it stacks over every older number of its battler");
         }
 
@@ -282,7 +286,8 @@ namespace FFXU.Tests
             rig.Update();
             Assert.That(rig.Hud.VisibleNumbers, Is.Zero, "the battle's end clears the copy and the game's number alike");
 
-            // a battle in the same room after it starts clean: nothing comes back
+            // a battle in the same room after it starts clean: the game lists none of the last battle's numbers
+            rig.Hits.Clear();
             rig.Snap.Menus.BattleEnd.Open = false;
             rig.Snap.World.Battle = true;
             rig.Update();
@@ -380,6 +385,7 @@ namespace FFXU.Tests
             Assert.That(rig.Hud.PopLive(0), Is.True);
             rig.Frame();
             float age = rig.Hud.PopAge(0);
+            Assert.That(age, Is.InRange(6.4f, 8.1f), "at x4 after 0.2 s the number is 7 real ticks old, not the game's 27");
 
             rig.Speed = 1f;
             rig.RunTo(rig.Time + 1f / 30f);
