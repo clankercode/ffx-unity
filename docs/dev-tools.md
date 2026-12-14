@@ -846,6 +846,69 @@ tools/xleft.sh fetch <stamp>/data/ab1
 - Matched effect draws blend their positions and colours (never UVs) from the capture shown before at every speed, ×1 included (lane B36). A particle (a quad of a draw made of quads; a whole draw otherwise) any of whose vertices moved more than 50 units times the ticks folded since that capture is drawn as the game has it, while the rest of its draw still moves: a respawned particle or a teleport doesn't smear (review of B36: the first check took a whole draw's middle, which one respawned particle in a batch of ten barely moves). `--no-smooth-3d` blends the effects above ×1 only, as lane B27 left it (the before clip). `--no-fx-blend` never blends them.
 - Both looks blend the same (lane B36): Classic and Remastered draw the same effect geometry, characters, camera and map objects between updates. What steps on purpose, in both: texture animation frames and effect UVs (a flipbook frame is a picture, not a place; halfway between two frames is a third picture the game never drew), and a cut or a jump past the warp limits. Measured at ×1, 60 fps, on x-left (lane B36): Baaj's falling rocks (owner save 30) still in 66% of their moving frames before, 16% after (the rest is the host's own updates, 3.5 a second in the slowest 2 s of the fall, about 180 ms each); Besaid's Swordplay effect draws 411 of 411 stepping before, 0 of 202 after; cost on minus off +0.058 ms a frame at ×1, +0.008 ms at ×4 (exclusive).
 
+### Damage numbers at speed (lane B330)
+
+A damage number's age and life are game ticks (30 a second, a life of 30, the fade over the last 5), so above ×1 it
+used to leave the screen in a fraction of its ×1 time (measured on x-left: 950 ms at ×1, 468 at ×2, 269 at ×4, one
+frame at ×8; with the rule and the GPU to the run: 986 ms at ×1, 1008 at ×2, 1014 at ×4, and at ×8 1165 ms on
+the lane's build, then 1104 and 1155 ms after its review). At ×1 and below nothing changed. Above ×1
+`BattleHudView` times every number (the digits, and the
+words MP, Miss, Immune and Overkill) on FFXU's real clock, and once the game drops a number it keeps its own copy
+until the clock reaches the number's life: the 29 ticks the number has at ×1. A new number of the same text is
+another number, stacking over the copies; at most 32 copies, the oldest going first; a room change or the battle's
+end clears every number. The clock holds (the numbers stay as they are) while the game gives no update for
+0.05 s or twice the longest gap between two of its updates that the clock remembers (about 0.1 s at ×8, where
+they come about 58 ms apart: a pause, a load, a stall), and all the time under the game's own menu. The clock
+watches the game's pace every frame, numbers on screen or not, so the first number of a battle finds it known.
+
+`--selftest-damage-numbers` times each number's real on-screen life at any `--speed=` (take battle `6,0,0`:
+`8,0,4`, Garuda, never reaches a command menu for this self-test). Measure with `--exclusive` (at most
+`--timeout 300`) to quote a figure: other players on x-left slow the game thread and the frames, and the hold
+then follows the game's own pace:
+
+```sh
+tools/xleft.sh run --exclusive --timeout 240 -- --devsave=7 --battle=6,0,0 --selftest-damage-numbers --speed=4 \
+  --assume-focus --language=en
+```
+
+- One `ffx dmg: LIFE n=.. battler=.. text='..' u=a..b t=.. span=..ms frames=.. clock=..ms held=..ms updates=..
+  gameAge=a..b maxGap=..ms [SHORT]` line a number: its first to its last drawn frame. `span` is its real
+  on-screen time; `clock` the number's own clock over it (at ×1 the game's ticks, above ×1 FFXU's real clock,
+  which holds while the game gives no update for longer than 0.05 s or twice the longest gap between two of
+  its updates that the clock remembers, about 0.1 s at ×8); `held` the rest: the frames at the number's two
+  ends, a pause, a stalling game, and a gap longer than twice the game's usual frame. `maxGap` is the longest
+  time between two of the game's updates over the number: one long gap is a stall or a hitch, many short
+  ones with a large `held` is the clock holding in every gap (what a fixed 0.05 s did at ×8 before the
+  review). A copy stays listed, at opacity 0, until the game's next update after its clock reaches its
+  life, so at ×8 up to one of the game's frames of a span is invisible. `SHORT` marks a span under
+  `--damage-linger-min-ms` (850). A number's place is judged at the first frame its label is laid out.
+  Measured on the review's build (x-left, windowed, the GPU to the run but a headless browser on the box
+  at 13-15% of it): `span=937ms clock=928ms held=9ms maxGap=210ms` at ×1,
+  `span=1069ms clock=961ms held=108ms maxGap=217ms` at ×4 and
+  `span=1104ms clock=992ms held=112ms maxGap=240ms` at ×8 (two runs each at ×4 and ×8, within 20 ms). The game's
+  updates came 78-85 ms apart over those numbers (25 at ×4 and 20 at ×8 in the lane's runs: the box was shared), and
+  every run has one gap of 210-280 ms, at ×1 too: the self-test's own screenshot (a GPU read-back, a PNG encode and
+  a file write on the main thread) is taken while the number is on screen, and at ×4 and ×8 it is that gap the clock
+  holds for.
+- The PASS/FAIL line ends in `lives=.. closed=.. short=.. first=..ms clock=..ms held=..ms min=..ms mean=..ms
+  max=..ms speed=..`. The first number must reach the minimum, so a run above ×1 fails where numbers leave at the
+  game's pace.
+- One `ffx dmg: ALLOC life=1 frames=.. changed=.. bytes=.. steady=.. bytes=.. busy=.. at=[..]` line comes before
+  the first LIFE line: what the numbers' code allocated from the first number's second frame (its label is built by
+  then) to its last, frame by frame, counted by the player's `AllocCounter` (the collector's total over every
+  thread) on the battle view's reading, clock and placing of numbers. A `changed` frame made a label, set its text
+  or hid it (a number born or gone). A new label costs its making and its first two style writes, UI
+  Toolkit's, about 3.5 KB once, in the frame that makes it: the numbers' code makes those writes there, so
+  a label's first placing does not; its first hide costs one more (the first write of `display`), in the frame
+  the number ends. A `steady` frame did none of that and allocates nothing.
+  `busy` counts the steady frames with bytes (another
+  thread's) and `at` lists the first as `frame:bytes:number`. Measured (x-left, exclusive): `changed=0 bytes=0
+  steady=134 bytes=0 busy=0` at ×4, and the same with 130 frames at ×1 and 133 at ×2. On the review's build,
+  where a new label's first style writes are paid where it is made:
+  `changed=1 bytes=480 steady=132 bytes=0 busy=0` at ×8. The `changed` frame is the one both numbers end in
+  (two labels' first hides, 240 B each as the lane measured); the lane's build read one steady frame with
+  240 B at ×8.
+
 ## Sound buses at game speed
 
 The game's mix comes out one bus at a time: music, ambience (a `loop`-group event whose wave loops: the game's own loop test), voice, effects and the movie's stream (the carried patch `docs/upstream/ffx-sound-mix-buses.patch`). Above 1× the music and ambience buses mix `1600 / speed` frames an update and play in real time, at their own tempo and pitch, unless Settings > Audio's "Music speed" or "Ambience speed" is "Game speed". Voice, effects and the movie are time-stretched to the game's speed, one stretch each (`native/ffx-unity-core/src/buses.rs`). `--selftest-audio` checks them:
