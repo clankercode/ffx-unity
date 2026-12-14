@@ -3363,3 +3363,10 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   302 of 312 person rigs; FFX-2 Yuna/Rikku keep hips and legs together at low HP. Cost flat, sweep 3/3. Owner
   check 292. Follow-up: Yuna's braid (`Cloth.0`) drapes forward over her chest in the deep low-HP kneel
   (`ClothChainDriver` side preservation, not retargeting).
+- **B329 airship-list-language landed a7d696834** (670149289; owner bug, urgent; agy Neon lane, agy Neon review: land,
+  4 fixes: no per-frame allocations in the language lookup 53999319d, `RebuiltRoom` keeps the logical level
+  48aac7102, fallback dedupe + retry d88934ff2, AllocCounter tests 2efbfe593). The game swaps `hiku21` for
+  `hiku21`..`hiku30` by language in `graphicFieldMapLoad`; FFXU always drew `hiku21` (Japanese). New
+  `LocalizedAssets` picks the asset folder by `World.Language` and keeps the logical map level; the same class fixed
+  for `menu*` icon sheets, `help*` diagrams and Chinese Overdrive slot textures. Census 71,979 VBF files. Owner
+  check 293. Note: concurrent windowed players on x-left can steal focus during Save Sphere input in self-tests.

@@ -2149,6 +2149,12 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      too, and an HD field room. Known: Yuna's braid still falls forward over her chest in the deep kneel.
      Result:
 
+293. **Airship destination list in English** (B329 airship-list-language, a7d696834). With Text language on "the game's
+     default" (English), talk to Cid on the airship bridge in both looks: the NavMap buttons read List / Input /
+     Search and the destination rows are English. Switch Text language to French or Japanese (restart): their own
+     words show. Item icons and help pictures follow the language too.
+     Result:
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a
