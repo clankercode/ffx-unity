@@ -166,8 +166,10 @@ namespace FFXU.Runtime.Effects
                 if (s.Count <= 0) continue;
                 var m = new Material(materials[i]);
                 int queue = m.renderQueue;
+                bool corePass = materials[i].GetShaderPassEnabled(ClassicMaterials.CardCorePassName);
                 m.shader = _shader;
                 m.renderQueue = queue;
+                m.SetShaderPassEnabled(ClassicMaterials.CardCorePassName, corePass);
                 m.SetFloat("_ClothUV", s.UV);
                 materials[i] = m;
                 model.Cloth.Add(new Binding { Renderer = renderer, Submesh = i, Instance = (int)(meta.Instance ?? -1), Surface = s, Material = m });
@@ -198,8 +200,10 @@ namespace FFXU.Runtime.Effects
                     continue;
                 var m = new Material(materials[i]);
                 int queue = m.renderQueue;
+                bool corePass = materials[i].GetShaderPassEnabled(ClassicMaterials.CardCorePassName);
                 m.shader = _shader;
                 m.renderQueue = queue;
+                m.SetShaderPassEnabled(ClassicMaterials.CardCorePassName, corePass);
                 m.SetFloat("_ClothUV", 2f);
                 materials[i] = m;
                 model.Cloth.Add(new Binding

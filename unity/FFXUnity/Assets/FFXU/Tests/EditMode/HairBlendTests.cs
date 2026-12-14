@@ -34,13 +34,22 @@ namespace FFXU.Tests
         private static Material Card(MaterialExtras x, int rank = -1, int count = 0, bool actor = true) =>
             ClassicMaterials.Apply(x, null, 0, actor, false, rank, count);
 
-        private static void Blended(Material m)
+        private static void Blended(Material m, bool writesDepth = false)
         {
             Assert.That(m.IsKeywordEnabled("FFX_CHAR_GLASS"), Is.True);
             Assert.That(m.GetFloat("_SrcBlend"), Is.EqualTo((float)BlendMode.SrcAlpha));
             Assert.That(m.GetFloat("_DstBlend"), Is.EqualTo((float)BlendMode.OneMinusSrcAlpha));
-            Assert.That(m.GetFloat("_ZWrite"), Is.EqualTo(1));
+            Assert.That(m.GetFloat("_ZWrite"), Is.EqualTo(writesDepth ? 1 : 0));
             Assert.That(m.GetFloat("_ZTest"), Is.EqualTo((float)CompareFunction.LessEqual));
+        }
+
+        private static void TwoPassCard(Material m)
+        {
+            Blended(m, writesDepth: false);
+            Assert.That(m.FindPass("FFXU_CardCore"), Is.GreaterThanOrEqualTo(0), "character shader must provide FFXU_CardCore opaque core pass");
+            Assert.That(m.GetShaderPassEnabled("FFXU_CardCore"), Is.True, "ordered character card must enable FFXU_CardCore");
+            Assert.That(m.HasProperty("_CardCoreCut"), Is.True, "character shader must declare _CardCoreCut");
+            Assert.That(m.GetFloat("_CardCoreCut"), Is.InRange(0.5f, 0.99f));
         }
 
         private static void Opaque(Material m)
@@ -62,7 +71,7 @@ namespace FFXU.Tests
             var m = Card(x);
             try
             {
-                Blended(m);
+                TwoPassCard(m);
                 Assert.That(m.GetFloat("_Cull"), Is.EqualTo((float)CullMode.Back));
                 Assert.That(m.GetFloat("_AlphaThreshold"), Is.EqualTo(.35f).Within(1e-5));
                 // no rank at hand: the game's blended queue, where the lens drew before (queue 3100 for render order 0)
@@ -85,7 +94,8 @@ namespace FFXU.Tests
             var m = Card(x, 13, 14);
             try
             {
-                Blended(m);
+                Blended(m, writesDepth: true);
+                if (m.FindPass("FFXU_CardCore") >= 0) Assert.That(m.GetShaderPassEnabled("FFXU_CardCore"), Is.False, "a lens keeps single-pass B40 state");
                 Assert.That(m.GetFloat("_AlphaThreshold"), Is.EqualTo(.521f).Within(1e-4));
                 Assert.That(m.renderQueue, Is.EqualTo(3100), "the game's blended queue, where the lens drew before lane B225: after every card");
             }
@@ -102,8 +112,8 @@ namespace FFXU.Tests
             var m = Card(x);
             try
             {
-                // the texture's alpha is the coverage: blended, depth written like the pass, cut only where no sample is covered
-                Blended(m);
+                // lane B336: solid core writes depth in FFXU_CardCore; soft coverage fringe blends without writing depth
+                TwoPassCard(m);
                 Assert.That(m.GetFloat("_Cull"), Is.EqualTo((float)CullMode.Back), "cull FRONT, front_ccw: Unity's Back");
                 Assert.That(m.GetFloat("_AlphaThreshold"), Is.EqualTo(ClassicMaterials.CoverageFloor));
                 Assert.That(ClassicMaterials.CharacterCut(x), Is.Not.EqualTo(.8f), "the material's AlphaThreshold is not the cut");
@@ -218,7 +228,8 @@ namespace FFXU.Tests
             var m = Card(Extras(Pass("postTransparent", blend: true), "\"ALPHA_ENABLED\":\"1\""), 2, 3);
             try
             {
-                Blended(m);
+                Blended(m, writesDepth: true);
+                if (m.FindPass("FFXU_CardCore") >= 0) Assert.That(m.GetShaderPassEnabled("FFXU_CardCore"), Is.False, "postTransparent card stays single-pass");
                 Assert.That(m.renderQueue, Is.EqualTo(3800), "after the picture as before, not in the card band");
             }
             finally { Object.DestroyImmediate(m); }
@@ -320,7 +331,7 @@ namespace FFXU.Tests
                 copy = materials[0]; coveredCopy = materials[2];
                 Assert.That(copy, Is.Not.SameAs(hair));
                 Assert.That(copy.shader.name, Is.EqualTo("FFXU/Classic/Cloth"));
-                Blended(copy);
+                TwoPassCard(copy);
                 Assert.That(copy.renderQueue, Is.EqualTo(hair.renderQueue), "its own queue in model order");
                 Assert.That(copy.renderQueue, Is.EqualTo(ClassicMaterials.CardQueue(5, 14)));
                 Assert.That(copy.GetFloat("_AlphaThreshold"), Is.EqualTo(.35f).Within(1e-5), "the pass's cut");
@@ -329,7 +340,7 @@ namespace FFXU.Tests
                 Assert.That(copy.GetShaderPassEnabled("ShadowCaster"), Is.True);
                 Assert.That(copy.GetFloat("_ClothUV"), Is.EqualTo(2));
                 Assert.That(coveredCopy.shader.name, Is.EqualTo("FFXU/Classic/Cloth"));
-                Blended(coveredCopy);
+                TwoPassCard(coveredCopy);
                 Assert.That(coveredCopy.renderQueue, Is.EqualTo(ClassicMaterials.CardQueue(0, 14)));
                 Assert.That(coveredCopy.GetFloat("_AlphaThreshold"), Is.EqualTo(ClassicMaterials.CoverageFloor), "no hard cut");
                 Assert.That(coveredCopy.GetShaderPassEnabled("ShadowCaster"), Is.True);
@@ -339,6 +350,52 @@ namespace FFXU.Tests
                 Object.DestroyImmediate(hair); Object.DestroyImmediate(body); Object.DestroyImmediate(covered);
                 if (copy != null && copy != hair) Object.DestroyImmediate(copy);
                 if (coveredCopy != null && coveredCopy != covered) Object.DestroyImmediate(coveredCopy);
+                Object.DestroyImmediate(go);
+            }
+        }
+
+        [Test]
+        public void X2AlphaCardsUseTwoPassDepthCoreAndNonDepthWritingBlendedFringe()
+        {
+            // Lane B336: FFX-2 Yuna (x2_c001/x2_c201) UATFOPQ hair/cloth coverage cards and Rikku (x2_c026/x2_c202)
+            // ALPHA_ENABLED hair/scarf cards must split solid core (FFXU_CardCore, ZWrite On) from soft fringe
+            // (UniversalForward, ZWrite Off) so front cards never punch depth holes through back hair or characters.
+            var x2YunaHair = Extras(CoveragePass(), "\"ADDITIONAL_ZPREPASS\":\"1\",\"UATFOPQ\":\"1\"", .8);
+            var x2YunaCloth = Extras(CoveragePass(), "\"ADDITIONAL_ZPREPASS\":\"1\",\"UATFOPQ\":\"1\",\"ZOIZPP\":\"1\"", .41);
+            var x2RikkuHair = Extras(HairPass(), "\"ADDITIONAL_ZPREPASS\":\"1\",\"ALPHA_ENABLED\":\"1\"", .45);
+            var opaque = Extras(Pass("Opaque"), "\"ADDITIONAL_ZPREPASS\":\"1\"", 0.0);
+            var mHair = Card(x2YunaHair, 1, 13);
+            var mCloth = Card(x2YunaCloth, 6, 13);
+            var mRikku = Card(x2RikkuHair, 0, 6);
+            var mOpaque = Card(opaque, -1, 13);
+            var go = new GameObject("fader card test");
+            var fader = new ActorFader();
+            try
+            {
+                TwoPassCard(mHair);
+                TwoPassCard(mCloth);
+                TwoPassCard(mRikku);
+                Opaque(mOpaque);
+                if (mOpaque.FindPass("FFXU_CardCore") >= 0)
+                    Assert.That(mOpaque.GetShaderPassEnabled("FFXU_CardCore"), Is.False, "opaque parts do not draw in FFXU_CardCore");
+
+                // When ActorFader fades a character below 1.0, FFXU_CardCore must turn off so the whole card fades cleanly.
+                var r = go.AddComponent<MeshRenderer>();
+                r.sharedMaterials = new[] { mHair, mOpaque };
+                fader.Apply(go, 0.5f);
+                var faded = r.sharedMaterials;
+                Assert.That(faded[0], Is.Not.SameAs(mHair));
+                Assert.That(faded[0].GetFloat("_ZWrite"), Is.EqualTo(0f));
+                if (faded[0].FindPass("FFXU_CardCore") >= 0)
+                    Assert.That(faded[0].GetShaderPassEnabled("FFXU_CardCore"), Is.False, "faded card must disable opaque core pass");
+                if (faded[0].HasProperty("_CardCoreCut"))
+                    Assert.That(faded[0].GetFloat("_CardCoreCut"), Is.GreaterThan(1.5f), "faded card must not clip core in UniversalForward");
+            }
+            finally
+            {
+                fader.Dispose();
+                Object.DestroyImmediate(mHair); Object.DestroyImmediate(mCloth);
+                Object.DestroyImmediate(mRikku); Object.DestroyImmediate(mOpaque);
                 Object.DestroyImmediate(go);
             }
         }
