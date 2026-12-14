@@ -80,27 +80,65 @@ namespace FFXU.Tests
         [Test]
         public void SpeedHotkeysStepThroughTheListAndStopAtTheEnds()
         {
-            Assert.That(UserSettings.Speeds, Is.EqualTo(new[] { 0.25, 0.5, 1, 1.5, 2, 4, 8 }));
+            Assert.That(UserSettings.Speeds, Is.EqualTo(new[] { 0.25, 0.5, 1, 1.5, 2, 3, 4, 8, 12, 16 }), "lane B318: x3 between x2 and x4, then x12 and x16");
             Assert.That(UserSettings.SpeedNotices.Length, Is.EqualTo(UserSettings.Speeds.Length));
-            Assert.That(UserSettings.SpeedNotices[UserSettings.SpeedIndex(1.5)], Is.EqualTo("Game speed ×1.5"));
+            Assert.That(UserSettings.SpeedNotices, Is.EqualTo(new[] { "Game speed ×0.25", "Game speed ×0.5", "Game speed ×1", "Game speed ×1.5", "Game speed ×2", "Game speed ×3", "Game speed ×4", "Game speed ×8", "Game speed ×12", "Game speed ×16" }));
+            Assert.That(UserSettings.SpeedLabels, Is.EqualTo(new[] { "¼×", "½×", "1×", "1.5×", "2×", "3×", "4×", "8×", "12×", "16×" }), "the Game page's buttons, one per speed");
             double Step(double from, int direction) => UserSettings.Speeds[UserSettings.StepSpeed(from, direction)];
             Assert.That(Step(1, 1), Is.EqualTo(1.5), "x1.5 sits between x1 and x2");
             Assert.That(Step(1.5, 1), Is.EqualTo(2));
             Assert.That(Step(2, -1), Is.EqualTo(1.5));
             Assert.That(Step(1.5, -1), Is.EqualTo(1));
-            Assert.That(Step(8, 1), Is.EqualTo(8), "the fast end stays put");
+            Assert.That(Step(2, 1), Is.EqualTo(3), "x3 sits between x2 and x4 (the owner, 2026-12-14)");
+            Assert.That(Step(3, 1), Is.EqualTo(4));
+            Assert.That(Step(4, -1), Is.EqualTo(3));
+            Assert.That(Step(4, 1), Is.EqualTo(8));
+            Assert.That(Step(8, 1), Is.EqualTo(12));
+            Assert.That(Step(12, 1), Is.EqualTo(16));
+            Assert.That(Step(16, 1), Is.EqualTo(16), "the fast end stays put");
             Assert.That(Step(0.25, -1), Is.EqualTo(0.25), "the slow end stays put");
-            // A value not in the list (a hand-edited file, --speed=3) snaps to the nearest before stepping.
-            Assert.That(UserSettings.SpeedIndex(3), Is.EqualTo(Array.IndexOf(UserSettings.Speeds, 2.0)));
+            // A value not in the list (a hand-edited file, --speed=6) is the nearest entry, and steps from there; as far
+            // from two, the slower.
+            Assert.That(UserSettings.SpeedIndex(6), Is.EqualTo(Array.IndexOf(UserSettings.Speeds, 4.0)));
+            Assert.That(UserSettings.SpeedIndex(10), Is.EqualTo(Array.IndexOf(UserSettings.Speeds, 8.0)));
+            Assert.That(UserSettings.SpeedIndex(14), Is.EqualTo(Array.IndexOf(UserSettings.Speeds, 12.0)));
             Assert.That(UserSettings.SpeedIndex(1.2), Is.EqualTo(Array.IndexOf(UserSettings.Speeds, 1.0)));
             Assert.That(UserSettings.SpeedIndex(100), Is.EqualTo(UserSettings.Speeds.Length - 1));
             Assert.That(UserSettings.SpeedIndex(0), Is.EqualTo(0));
-            Assert.That(Step(3, 1), Is.EqualTo(4));
+            Assert.That(Step(6, 1), Is.EqualTo(8));
+            Assert.That(Step(6, -1), Is.EqualTo(3), "x6 is shown and stepped as x4: Left is x3");
             // A saved x1.5 survives the clamp and the reload.
             var settings = UserSettings.Load(_dir);
             settings.Speed = 1.5;
             settings.Save(_dir);
             Assert.That(UserSettings.Load(_dir).Speed, Is.EqualTo(1.5));
+        }
+
+        /// <summary>Lane B318 (speed-16x): the saved speed's range is the list's (to x16), every speed of the list survives a
+        /// save and a load, anything past the ends loads as the nearest end, and a mod's request is refused outside it.</summary>
+        [Test]
+        public void ASavedSpeedLoadsToTheNearestEntryAndKeepsToTheListsRange()
+        {
+            Assert.That((UserSettings.MinSpeed, UserSettings.MaxSpeed), Is.EqualTo((0.25, 16.0)));
+            Assert.That(UserSettings.SpeedRangeNotice, Is.EqualTo("the speed must be from 0.25 to 16"));
+            foreach (double speed in UserSettings.Speeds)
+            {
+                var settings = UserSettings.Load(_dir);
+                settings.Speed = speed;
+                settings.Save(_dir);
+                double loaded = UserSettings.Load(_dir).Speed;
+                Assert.That(loaded, Is.EqualTo(speed), $"x{speed} survives a save and a load");
+                Assert.That(UserSettings.Speeds[UserSettings.SpeedIndex(loaded)], Is.EqualTo(speed), "and is the entry itself");
+            }
+            foreach (var (saved, loaded) in new[] { (20.0, 16.0), (100.0, 16.0), (16.0, 16.0), (0.1, 0.25), (-3.0, 0.25) })
+            {
+                File.WriteAllText(Path.Combine(_dir, "settings.json"), "{\"Speed\":" + saved.ToString(System.Globalization.CultureInfo.InvariantCulture) + "}");
+                Assert.That(UserSettings.Load(_dir).Speed, Is.EqualTo(loaded), $"x{saved} loads as the list's nearest end");
+            }
+            File.WriteAllText(Path.Combine(_dir, "settings.json"), "{\"Speed\":6}");
+            double between = UserSettings.Load(_dir).Speed;
+            Assert.That(between, Is.EqualTo(6.0), "a hand-edited value between two is kept, as before");
+            Assert.That(UserSettings.Speeds[UserSettings.SpeedIndex(between)], Is.EqualTo(4.0), "and is shown and stepped as the nearest entry");
         }
 
         [Test]
