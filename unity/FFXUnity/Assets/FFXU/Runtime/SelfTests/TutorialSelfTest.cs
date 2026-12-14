@@ -171,7 +171,7 @@ namespace FFXU.Runtime
                     if (AnyWaiting(s))
                     {
                         _stableAt = 0;
-                        if (now >= _nextTap) { host.TapUpdates(Confirm, 2); _taps++; _nextTap = now + 0.6; }
+                        if (now >= _nextTap && SelfTestInput.TapIfIdle(host, Confirm, 2)) { _taps++; _nextTap = now + 0.6; }
                         return;
                     }
                     if (!FieldReady(s)) { _stableAt = 0; return; }
@@ -198,9 +198,8 @@ namespace FFXU.Runtime
             bool results = (s.Menus.MainMask & ResultsBit) != 0; // the duel's results screen waits on Confirm
             if (AnyWaiting(s) || results)
             {
-                if (now < _nextTap) return;
+                if (now < _nextTap || !SelfTestInput.TapIfIdle(host, Confirm, 2)) return;
                 if (CutsceneSkip.HasChoice(s)) Debug.Log("ffx selftest tutorial: answering a choice with its first answer");
-                host.TapUpdates(Confirm, 2);
                 _taps++;
                 _nextTap = now + 0.6;
                 return;
@@ -284,9 +283,8 @@ namespace FFXU.Runtime
                     if (_skipAfterSeconds > 0 && now - _tutorialAt < _skipAfterSeconds)
                     {
                         // advance the tutorial until the requested mid-tutorial moment before skipping
-                        if (now >= _nextTap && AnyWaiting(s))
+                        if (now >= _nextTap && AnyWaiting(s) && SelfTestInput.TapIfIdle(host, Confirm, 2))
                         {
-                            host.TapUpdates(Confirm, 2);
                             _taps++;
                             _nextTap = now + 0.8;
                         }
@@ -312,17 +310,19 @@ namespace FFXU.Runtime
                     break;
                 default:
                     if (now < _nextTap) break;
-                    _nextTap = now + 0.8;
                     if (now - _probeAt > 6 && !AnyWaiting(s))
                     {
-                        host.TapUpdates(Cancel, 2);
-                        _cancels++;
-                        _probeAt = now; // one Cancel per quiet spell
-                        Debug.Log("ffx selftest tutorial: step quiet for 6 s, tapping Cancel");
+                        if (SelfTestInput.TapIfIdle(host, Cancel, 2))
+                        {
+                            _nextTap = now + 0.8;
+                            _cancels++;
+                            _probeAt = now; // one Cancel per quiet spell
+                            Debug.Log("ffx selftest tutorial: step quiet for 6 s, tapping Cancel");
+                        }
                     }
-                    else
+                    else if (SelfTestInput.TapIfIdle(host, Confirm, 2))
                     {
-                        host.TapUpdates(Confirm, 2);
+                        _nextTap = now + 0.8;
                         _taps++;
                     }
                     break;

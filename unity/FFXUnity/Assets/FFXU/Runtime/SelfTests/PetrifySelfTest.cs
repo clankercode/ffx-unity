@@ -186,9 +186,8 @@ namespace FFXU.Runtime
             var view = BattleData.Shared.View;
             if (m.BattleWindow == 0 || view.ActingActor != BattleView.NoActor)
             {
-                if (now - _stepSince > 1.5 && now >= _nextTap)
+                if (now - _stepSince > 1.5 && now >= _nextTap && SelfTestInput.TapIfIdle(host, Confirm, 1))
                 {
-                    host.TapUpdates(Confirm, 1);
                     _nextTap = now + 0.5;
                 }
                 return;
@@ -314,9 +313,9 @@ namespace FFXU.Runtime
             var m = s.Menus;
             if (m.BattleWindow == 0 || view.ActingActor != BattleView.NoActor)
             {
-                if (now - _stepSince > 1.5 && now >= _nextTap && s.Messages.Count > 0)
+                if (now - _stepSince > 1.5 && now >= _nextTap && s.Messages.Count > 0
+                    && SelfTestInput.TapIfIdle(host, Confirm, 1))
                 {
-                    host.TapUpdates(Confirm, 1);
                     _tapAt = s.Update;
                     _nextTap = now + 0.5;
                 }

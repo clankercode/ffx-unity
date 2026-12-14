@@ -419,12 +419,11 @@ namespace FFXU.Runtime.SelfTests
             {
                 if (picker.State.InputReady && picker.State.Cursor != from) return true;
                 double t = Time.realtimeSinceStartupAsDouble;
-                if (picker.State.InputReady && t >= retap)
+                if (picker.State.InputReady && t >= retap && SelfTestInput.TapIfIdle(host, DownScan))
                 {
                     if (retap > 0 && host.View.Current is { } rs)
                         Debug.Log($"ffx selftest picker: re-tap Down: update {rs.Update} game time {rs.GameTime:F2} picker update "
                             + $"{picker.State.Update} cursor {picker.State.Cursor} paused {rs.World.Paused} native paused {host.Game?.IsPaused}");
-                    host.TapUpdates(DownScan);
                     retap = t + 0.6;
                 }
                 return false;
@@ -575,8 +574,8 @@ namespace FFXU.Runtime.SelfTests
                             && gridPanel.Panel == SphereGridPanel.ConfirmPanel && gridPanel.Handler != 0)
                             scan = gridPanel.Cursor == 0 ? ConfirmScan : UpScan;
                     }
-                    host.TapUpdates(scan);
-                    next = now + (grid ? 0.6 : 0.4);
+                    if (SelfTestInput.TapIfIdle(host, scan))
+                        next = now + (grid ? 0.6 : 0.4);
                 }
                 if (_stall.Check(now, $"leave page bit {bit}", serial, "back to the option list")) { Finish(false, _stall.Message); yield break; }
                 yield return null;
@@ -601,7 +600,7 @@ namespace FFXU.Runtime.SelfTests
             while (Time.realtimeSinceStartupAsDouble < until && picker.State.Mode != PickerMode.Target)
             {
                 yield return WaitSeconds(0.45);
-                if (picker.State.Mode != PickerMode.Target) host.TapUpdates(ConfirmScan);
+                if (picker.State.Mode != PickerMode.Target) SelfTestInput.TapIfIdle(host, ConfirmScan);
             }
             if (picker.State.Mode != PickerMode.Target)
             {
@@ -655,7 +654,7 @@ namespace FFXU.Runtime.SelfTests
             while (host.View.Current is { } cs && (cs.Menus.MainMask & (1u << 3)) != 0)
             {
                 double now = Time.realtimeSinceStartupAsDouble;
-                if (now >= next) { host.TapUpdates(CancelScan); next = now + 0.4; }
+                if (now >= next && SelfTestInput.TapIfIdle(host, CancelScan)) next = now + 0.4;
                 if (_stall.Check(now, "leave Items", serial, "Items closes")) { Finish(false, _stall.Message); yield break; }
                 yield return null;
             }
@@ -902,7 +901,7 @@ namespace FFXU.Runtime.SelfTests
                     break;
                 if (cs.Messages.Count > 0)
                 {
-                    if (now >= nextTap) { host.TapUpdates(ConfirmScan); nextTap = now + 0.15; }
+                    if (now >= nextTap && SelfTestInput.TapIfIdle(host, ConfirmScan)) nextTap = now + 0.15;
                     yield return null;
                     continue;
                 }
@@ -924,9 +923,8 @@ namespace FFXU.Runtime.SelfTests
                 {
                     int actor = data.View.List.Actor;
                     victim = PickHurtAllyTarget(cs, actor);
-                    if (victim >= 0)
+                    if (victim >= 0 && SelfTestInput.TapIfIdle(host, ui.Battle.Commands.Cursor > 0 ? UpScan : ConfirmScan))
                     {
-                        host.TapUpdates(ui.Battle.Commands.Cursor > 0 ? UpScan : ConfirmScan);
                         nextTap = now + 0.15;
                     }
                 }
@@ -945,9 +943,9 @@ namespace FFXU.Runtime.SelfTests
                     break;
                 double now = Time.realtimeSinceStartupAsDouble;
                 if (now > returnDeadline) { host.Game.SetSpeed(1.0); Finish(false, "timed out returning to field after battle"); yield break; }
-                if (cs != null && (cs.World.Battle || cs.Menus.BattleEnd.Open) && now - lastTap > 0.2)
+                if (cs != null && (cs.World.Battle || cs.Menus.BattleEnd.Open) && now - lastTap > 0.2
+                    && SelfTestInput.TapIfIdle(host, ConfirmScan, 2))
                 {
-                    host.TapUpdates(ConfirmScan, 2);
                     lastTap = now;
                 }
                 yield return null;
