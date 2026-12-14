@@ -858,6 +858,9 @@ tools/xleft.sh run --exclusive --timeout 240 -- --devsave=7 --battle=6,0,0 --sel
 - The PASS/FAIL line ends in `lives=.. closed=.. short=.. first=..ms clock=..ms held=..ms min=..ms mean=..ms
   max=..ms speed=..`. The first number must reach the minimum, so a run above ×1 fails where numbers leave at the
   game's pace.
+- One `ffx dmg: ALLOC life=1 frames=.. bytes=..` line comes before the first LIFE line: what the numbers' code
+  allocated from the first number's second frame (its label is built by then) to its last, counted by the player's
+  `AllocCounter` on the battle view's reading, clock and placing of numbers. Once the label is built it is 0.
 
 ## Sound buses at game speed
 
