@@ -101,6 +101,31 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void WheelRoutesThroughThePageHandlerAndRespectsWrap()
+        {
+            int chosen = 1, told = -1, toldCount = 0;
+            var row = new PcMenuChoiceRow(new VisualElement(), "Things", new[] { "a", "b", "c" }, () => chosen, i => chosen = i, -1, null, i => { told = i; toldCount++; }, wrap: true);
+            Assert.That(row.Wheel(0f), Is.False, "no vertical wheel delta is ignored");
+            Assert.That(row.Wheel(-1f), Is.True, "wheel up steps forward");
+            Assert.That((told, toldCount, chosen), Is.EqualTo((2, 1, 1)), "wheel up notifies the page handler instead of bypassing it");
+            chosen = 0;
+            Assert.That(row.Wheel(1f), Is.True, "wheel down at index 0 wraps to last");
+            Assert.That((told, toldCount), Is.EqualTo((2, 2)));
+            // non-wrapping row at an end consumes the wheel notch without calling the page handler
+            int clampedChosen = 0, clampedTold = 0;
+            var clamped = new PcMenuChoiceRow(new VisualElement(), "Clamped", new[] { "a", "b" }, () => clampedChosen, i => clampedChosen = i, -1, null, _ => clampedTold++, wrap: false);
+            Assert.That(clamped.Wheel(1f), Is.True);
+            Assert.That(clampedTold, Is.EqualTo(0));
+            // on the live Game speed row, wheel updates speed and focuses the row through OptionsPanel.PickChoice
+            var options = _view.Options;
+            options.Show(null, null);
+            options.SetSpeed(2);
+            Assert.That(options.SpeedRowForTest.Wheel(-1f), Is.True);
+            Assert.That(UserSettings.Current.Speed, Is.EqualTo(3.0));
+            Assert.That(options.SpeedRowForTest.Root.ClassListContains("ui-row-selected"), Is.True, "wheel focuses the Game speed row through PickChoice");
+        }
+
+        [Test]
         public void TheGameSpeedRowHasAButtonPerSpeedAndStepsThroughTheList()
         {
             var options = _view.Options;
@@ -160,10 +185,10 @@ namespace FFXU.Tests
             var parent = new VisualElement();
             int chosen = 2;
             var row = new PcMenuChoiceRow(parent, "Speed", UserSettings.SpeedLabels, () => chosen, i => chosen = i, 5);
-            row.Step(1); row.Step(-1); row.Refresh(); row.Select(true); row.Select(false);
+            row.Step(1); row.Step(-1); row.Wheel(-1f); row.Wheel(1f); row.Refresh(); row.Select(true); row.Select(false);
             Assert.That(Allocations.Least(() =>
             {
-                row.Step(1); row.Step(-1); row.Pick(0); row.Pick(9); row.Refresh(); row.Select(true); row.Select(false);
+                row.Step(1); row.Step(-1); row.Wheel(-1f); row.Wheel(1f); row.Pick(0); row.Pick(9); row.Refresh(); row.Select(true); row.Select(false);
             }), Is.Zero);
             Assert.That(row.Count, Is.EqualTo(10));
         }

@@ -80,8 +80,7 @@ namespace FFXU.Runtime.UI
             }
             Root.RegisterCallback<WheelEvent>(e =>
             {
-                int d = PcMenuAudioRow.WheelStep(e.delta.y);
-                if (d != 0) { Step(d); e.StopPropagation(); }
+                if (Wheel(e.delta.y)) e.StopPropagation();
             });
             FfxuKeys.DisableFocusRecursive(Root);
             parent.Add(Root);
@@ -103,12 +102,23 @@ namespace FFXU.Runtime.UI
             return wrap ? (next + count) % count : Math.Max(0, Math.Min(count - 1, next));
         }
 
-        /// <summary>Left/Right, the pad or the wheel: picks the neighbour and applies it.</summary>
+        /// <summary>Left/Right or the pad: picks the neighbour and applies it.</summary>
         internal void Step(int direction)
         {
             if (direction == 0 || _buttons.Length == 0) return;
             int chosen = Chosen, next = Step(chosen, direction, _buttons.Length, _wrap);
             if (next != chosen) Pick(next); // kept at an end it does not wrap from: nothing changes, nothing is applied
+        }
+
+        /// <summary>One wheel notch of <paramref name="deltaY"/>: steps through the page's handler when it has one (so
+        /// row availability, cursor focus and saving match a click), else applies the step here.</summary>
+        internal bool Wheel(float deltaY)
+        {
+            int direction = PcMenuAudioRow.WheelStep(deltaY);
+            if (direction == 0 || _buttons.Length == 0) return false;
+            int chosen = Chosen, next = Step(chosen, direction, _buttons.Length, _wrap);
+            if (next != chosen) Click(next);
+            return true;
         }
 
         /// <summary>Picks the choice <paramref name="index"/> (kept to the buttons there are) and marks it.</summary>
