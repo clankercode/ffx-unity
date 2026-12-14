@@ -156,6 +156,8 @@ double ffxu_set_speed(ffxu_game *g, double speed);
 double ffxu_speed(ffxu_game *g);
 /* The speed the game runs at now: ffxu_speed, or a full-screen movie's cap below it. */
 double ffxu_speed_running(ffxu_game *g);
+/* Process-wide menu directional hold-repeat speed preset (0 Normal, 1 Fast [default], 2 Fastest; lane B359). */
+int32_t ffxu_set_menu_repeat_speed(int32_t preset);
 /* ffxu_minigame_state (lane B163): whether one of the game's timed mini-games runs in the newest update,
  * from the game's own markers (native/ffx-unity-core/src/minigame.rs), so the frontend can run it at x1.
  * Low byte: 0 none, 1 a field worker polls the raw pad in a loop (the Jecht Shot), 2 an Overdrive window is open, 3 a map where the game's speed booster stays off (blitzball,

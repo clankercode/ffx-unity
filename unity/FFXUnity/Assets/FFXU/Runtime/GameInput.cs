@@ -604,6 +604,22 @@ namespace FFXU.Runtime
             return pad.buttonNorth.wasPressedThisFrame ? 32768 : 0;
         }
 
+        /// <summary>Held directional input from D-pad or left stick (1 Up, 2 Down, 4 Left, 8 Right, 0 None; lane B359).</summary>
+        internal static int HeldPadDir(Gamepad pad)
+        {
+            if (pad == null) return 0;
+            if (pad.dpad.up.isPressed) return 1;
+            if (pad.dpad.down.isPressed) return 2;
+            if (pad.dpad.left.isPressed) return 4;
+            if (pad.dpad.right.isPressed) return 8;
+            var stick = pad.leftStick.ReadValue();
+            if (stick.y > 0.55f) return 1;
+            if (stick.y < -0.55f) return 2;
+            if (stick.x < -0.55f) return 4;
+            if (stick.x > 0.55f) return 8;
+            return 0;
+        }
+
         /// <summary>The game's actions on the Controls page's Gameplay column, by their default key (harness.md, "Input
         /// facts"): the scan code each sends.</summary>
         internal static readonly (int Action, string Name)[] KeyActions =

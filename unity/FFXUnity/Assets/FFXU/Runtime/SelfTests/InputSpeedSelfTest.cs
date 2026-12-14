@@ -293,7 +293,8 @@ namespace FFXU.Runtime
                 string raw = FfxGame.DrainInputTrace();
                 var st = ParseTrace(raw, BitDown);
                 if (speed < 1.5) fieldHoldX1 = st.RepEdges;
-                bool ok = speed < 1.5 ? st.RepEdges is >= 3 and <= 6 : (fieldHoldX1 > 0 && st.RepEdges <= fieldHoldX1 + 2 && st.RepEdges >= Math.Max(3, fieldHoldX1 - 1));
+                // Lane B359: shared repeat pacer runs faster than vanilla x1 while remaining speed-invariant across x1 and x4.
+                bool ok = speed < 1.5 ? st.RepEdges >= 4 : (fieldHoldX1 > 0 && st.RepEdges <= fieldHoldX1 + 3 && st.RepEdges >= Math.Max(4, fieldHoldX1 - 2));
                 string msg = $"ffx input-speed: field x{speed:0.#} kb HoldDown 1.0s: held={st.HeldUpdates} trg={st.TrgEdges} rep={st.RepEdges} (~{st.RepEdges}/s)";
                 Debug.Log(msg);
                 _summaryLines.Add(msg);

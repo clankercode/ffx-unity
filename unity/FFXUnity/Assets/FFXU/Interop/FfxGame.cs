@@ -430,6 +430,13 @@ namespace FFXU.Interop
             try { return ffxu_audio_set_realtime(bus, realtime ? 1 : 0) == 1; }
             catch (EntryPointNotFoundException) { return false; }
         }
+        /// <summary>Sets the process-wide native menu hold-repeat speed preset (0 Normal, 1 Fast, 2 Fastest; lane B359).</summary>
+        public static int SetMenuRepeatSpeed(int preset)
+        {
+            try { return ffxu_set_menu_repeat_speed(preset); }
+            catch (EntryPointNotFoundException) { return preset; }
+            catch (DllNotFoundException) { return preset; }
+        }
         public double Speed => ffxu_speed(_game);
         /// <summary>The speed the game runs at now: <see cref="Speed"/>, or a full-screen movie's cap below it (B18).</summary>
         public double RunningSpeed
