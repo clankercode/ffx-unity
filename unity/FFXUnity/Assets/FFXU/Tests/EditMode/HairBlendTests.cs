@@ -50,6 +50,8 @@ namespace FFXU.Tests
             Assert.That(m.GetShaderPassEnabled("FFXU_CardCore"), Is.True, "ordered character card must enable FFXU_CardCore");
             Assert.That(m.HasProperty("_CardCoreCut"), Is.True, "character shader must declare _CardCoreCut");
             Assert.That(m.GetFloat("_CardCoreCut"), Is.InRange(0.5f, 0.99f));
+            Assert.That(ClassicPost.CardCoreEvent, Is.EqualTo(UnityEngine.Rendering.Universal.RenderPassEvent.BeforeRenderingTransparents),
+                "FFXU_CardCore must run after AfterOpaque SSAO and before RenderTransparents");
         }
 
         private static void Opaque(Material m)

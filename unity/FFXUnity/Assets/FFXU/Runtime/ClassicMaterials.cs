@@ -127,8 +127,9 @@ namespace FFXU.Runtime
 
         /// <summary>
         /// Lane B336: two-pass ordered character card rendering. Solid core pixels (<c>c.a * MaterialColour.a >= CardCoreCut</c>)
-        /// draw opaque with depth write in <see cref="CardCorePassName"/> (<see cref="CardCoreQueue"/>, after opaques) so
-        /// overlapping hair/cloth layers sort by real depth across submeshes and characters. Soft fringe pixels
+        /// draw opaque with depth write in <see cref="CardCorePassName"/> (<see cref="CardCoreQueue"/>, before transparents /
+        /// after AfterOpaque SSAO) so overlapping hair/cloth layers sort by real depth across submeshes and characters
+        /// without catching background wall SSAO creases. Soft fringe pixels
         /// (<c>_AlphaThreshold &lt;= alpha &lt; CardCoreCut</c>) blend in <c>UniversalForward</c> with depth write off
         /// (<see cref="CardQueue"/>), preventing semi-transparent edges from punching depth holes through layers behind them.
         /// </summary>
