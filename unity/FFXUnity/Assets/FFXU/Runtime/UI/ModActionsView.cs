@@ -1,5 +1,6 @@
-// FFXU (lane B290, mod-actions): the Esc menu's Mods page: the mods that added actions, each one's actions, and a
-// filter over all of them. Drawn in the menu's page area (Esc › Mods, Settings › Mods › Mod actions).
+// FFXU (lane B290, mod-actions; API 16 collapsible sections & inline button rows): the Esc menu's Mods page:
+// the mods that added actions, each one's actions (with optional collapsible sections and inline button rows),
+// and a filter over all of them. Drawn in the menu's page area (Esc › Mods, Settings › Mods › Mod actions).
 using System;
 using System.Collections.Generic;
 using UnityEngine;
@@ -9,10 +10,11 @@ namespace FFXU.Runtime.UI
 {
     /// <summary>
     /// The Mods page (<see cref="ModActions"/>): first the mods that have actions, by name, each with its count; a mod
-    /// opens its list of actions; Confirm runs one. With many actions a filter box over the list finds an action by any
-    /// word of its mod's name, its label or its description (keyboard: Tab or a click; Esc or Enter leaves it). Every
-    /// list scrolls, and takes the mouse (hover, click, wheel), the keys and the pad. Built once; nothing runs while the
-    /// page is not shown.
+    /// opens its list of actions (plain rows, collapsible sections, and inline button rows); Confirm runs one or toggles
+    /// a section, Left/Right picks inline buttons or folds/unfolds a section. With many actions a filter box over the
+    /// list finds an action or button by any word of its mod's name, section, label or description (keyboard: Tab or a
+    /// click; Esc or Enter leaves it). Every list scrolls, and takes the mouse (hover, click, wheel), the keys and the
+    /// pad. Built once; nothing runs while the page is not shown.
     /// </summary>
     internal sealed class ModActionsView
     {
@@ -20,26 +22,45 @@ namespace FFXU.Runtime.UI
         internal const int FilterAt = 12;
         internal enum Level { Mods, Actions, Filter }
 
+        private enum RowKind { SectionHeader, Action, ButtonRow }
+
+        private sealed class VisibleRow
+        {
+            internal RowKind Kind;
+            internal ModActionSection Section;
+            internal ModAction Action;
+            internal string Text = "";
+            internal VisualElement Element;
+            internal Button[] Buttons;
+        }
+
         private readonly VisualElement _root;
         private readonly TextField _filter;
         private readonly ScrollView _scroll;
         private readonly MenuList _list;
+        private readonly VisualElement _rich;
         private readonly Label _empty, _description, _note;
         private readonly Action<int, bool> _select;
         private readonly List<string> _rows = new List<string>(), _counts = new List<string>();
-        private readonly List<(ModActionGroup Group, ModAction Action)> _found = new List<(ModActionGroup, ModAction)>();
+        private readonly List<ModActionMatch> _found = new List<ModActionMatch>();
         private readonly List<string> _countTexts = new List<string>();
+        private readonly List<VisibleRow> _visible = new List<VisibleRow>();
+        private readonly Dictionary<string, bool> _collapsed = new Dictionary<string, bool>(StringComparer.Ordinal);
         private ModActionGroup _group;
         private Level _level;
-        private int _cursor, _version = -1, _noteVersion = -1, _modCursor;
-        private bool _shown, _filterOn;
+        private int _cursor, _buttonCursor, _version = -1, _noteVersion = -1, _modCursor;
+        private bool _shown, _filterOn, _richMode;
         private string _filterText = "";
 
         internal VisualElement Root => _root;
         internal Level Current => _level;
         internal int Cursor => _cursor;
-        internal int RowCount => _rows.Count;
-        internal string RowText(int i) => (uint)i < (uint)_rows.Count ? _rows[i] : "";
+        internal int ButtonCursor => _buttonCursor;
+        internal bool IsRichActions => _level == Level.Actions && _richMode;
+        internal int RowCount => _richMode ? _visible.Count : _rows.Count;
+        internal string RowText(int i) => _richMode
+            ? ((uint)i < (uint)_visible.Count ? _visible[i].Text : "")
+            : ((uint)i < (uint)_rows.Count ? _rows[i] : "");
         internal string Title => _level == Level.Actions && _group != null ? _group.Name : "Mods";
         internal bool FilterShown => _filterOn;
         internal string Description => _description.text;
@@ -79,6 +100,10 @@ namespace FFXU.Runtime.UI
             _root.Add(_scroll);
             _select = Select;
             _list = ui.Menu(_scroll.contentContainer, "pc-mod-actions-rows");
+            _rich = new VisualElement { name = "pc-mod-actions-rich", pickingMode = PickingMode.Ignore };
+            _rich.AddToClassList("pc-mod-rich");
+            Ui.Show(_rich, false);
+            _scroll.contentContainer.Add(_rich);
             _empty = Ui.Label(_scroll.contentContainer, "ui-copy", "");
             _description = Ui.Label(_root, "ui-copy", "");
             _description.AddToClassList("pc-mods-description");
@@ -95,8 +120,11 @@ namespace FFXU.Runtime.UI
             _filterText = "";
             _filter.SetValueWithoutNotify("");
             _modCursor = 0;
-            Rebuild(true);
+            _buttonCursor = 0;
+            _level = Level.Mods;
+            _group = null;
             if (ModActions.Groups.Count == 1) OpenGroup(ModActions.Groups[0]);
+            else Rebuild(true);
             OptionsPanel.Move(_root, true);
         }
 
@@ -127,15 +155,22 @@ namespace FFXU.Runtime.UI
         }
 
         /// <summary>One frame's moves. <paramref name="toggle"/> (Tab) puts the keys in the filter box.</summary>
-        internal void Navigate(bool up, bool down, bool confirm, bool toggle)
+        internal void Navigate(bool up, bool down, bool confirm, bool toggle) =>
+            Navigate(up, down, false, false, confirm, toggle);
+
+        /// <summary>One frame's moves, including Left/Right for inline buttons and section folding.</summary>
+        internal void Navigate(bool up, bool down, bool left, bool right, bool confirm, bool toggle)
         {
             if (FilterHasKeys)
             {
-                if (confirm || down) { BlurFilter(); if (_rows.Count > 0) Move(0); }
+                if (confirm || down) { BlurFilter(); if (RowCount > 0) Move(0); }
                 return;
             }
             if (toggle && _filterOn) { FocusFilter(); return; }
-            if ((up || down) && _rows.Count > 0) Move((_cursor + (up ? _rows.Count - 1 : 1)) % _rows.Count);
+            int count = RowCount;
+            if ((up || down) && count > 0) Move((_cursor + (up ? count - 1 : 1)) % count);
+            if ((left || right) && _richMode && (uint)_cursor < (uint)_visible.Count)
+                StepRowHorizontal(_visible[_cursor], right ? 1 : -1);
             if (confirm) Select(_cursor, true);
         }
 
@@ -149,15 +184,21 @@ namespace FFXU.Runtime.UI
             _level = Level.Mods;
             _group = null;
             Rebuild(true);
-            Move(Math.Min(_modCursor, Math.Max(0, _rows.Count - 1)));
+            Move(Math.Min(_modCursor, Math.Max(0, RowCount - 1)));
             return true;
         }
 
         internal void Select(int row, bool confirm)
         {
-            if ((uint)row >= (uint)_rows.Count) return;
+            int count = RowCount;
+            if ((uint)row >= (uint)count) return;
             Move(row);
             if (!confirm) return;
+            if (_richMode)
+            {
+                ActivateRichRow(_visible[row]);
+                return;
+            }
             switch (_level)
             {
                 case Level.Mods:
@@ -165,12 +206,41 @@ namespace FFXU.Runtime.UI
                     if (row < ModActions.Groups.Count) OpenGroup(ModActions.Groups[row]);
                     break;
                 case Level.Actions:
-                    if (_group != null && row < _group.Actions.Count) Run(_group, _group.Actions[row]);
+                    if (_group != null && row < _group.Actions.Count) Run(_group, _group.Actions[row], null);
                     break;
                 case Level.Filter:
-                    if (row < _found.Count) Run(_found[row].Group, _found[row].Action);
+                    if (row < _found.Count) Run(_found[row].Group, _found[row].Action, _found[row].Button);
                     break;
             }
+        }
+
+        /// <summary>Tests: whether <paramref name="sectionId"/> of the open mod is currently collapsed.</summary>
+        internal bool IsSectionCollapsed(string sectionId)
+        {
+            if (_group == null || string.IsNullOrEmpty(sectionId)) return false;
+            foreach (var s in _group.Sections)
+                if (s.Id == sectionId) return IsCollapsed(_group.ModId, s);
+            return false;
+        }
+
+        /// <summary>Tests: clicks button <paramref name="buttonIndex"/> of rich row <paramref name="row"/>.</summary>
+        internal bool ClickButtonForTest(int row, int buttonIndex)
+        {
+            if (!_richMode || (uint)row >= (uint)_visible.Count) return false;
+            var r = _visible[row];
+            if (r.Kind != RowKind.ButtonRow || r.Action == null || (uint)buttonIndex >= (uint)r.Action.Buttons.Count) return false;
+            _cursor = row;
+            _buttonCursor = buttonIndex;
+            Present();
+            Run(_group, r.Action, r.Action.Buttons[buttonIndex]);
+            return true;
+        }
+
+        /// <summary>Tests: the inline buttons of rich row <paramref name="row"/> (empty if not a button row).</summary>
+        internal IReadOnlyList<Button> RowButtonsForTest(int row)
+        {
+            if (!_richMode || (uint)row >= (uint)_visible.Count || _visible[row].Buttons == null) return Array.Empty<Button>();
+            return _visible[row].Buttons;
         }
 
         /// <summary>Tests and the filter box: what the filter says now.</summary>
@@ -187,22 +257,88 @@ namespace FFXU.Runtime.UI
             SetFilter(text);
         }
 
-        private static void Run(ModActionGroup group, ModAction action)
+        private static void Run(ModActionGroup group, ModAction action, ModActionButton button)
         {
             int before = ModActions.NoteVersion;
+            string label = button != null ? $"{action.Label}: {button.Label}" : action.Label;
+            Func<string> fn = button != null ? button.Run : action.Run;
             string why;
-            try { why = action.Run?.Invoke(); }
+            try { why = fn?.Invoke(); }
             catch (Exception e) { why = e.Message; Debug.LogException(e); }
-            if (why != null) ModActions.SetNote($"{group.Name}: {action.Label}: {why}");
+            if (why != null) ModActions.SetNote($"{group.Name}: {label}: {why}");
             // the action's own word (a mod toast while the menu is open, ModRuntime.Toast) stays; else what ran
-            else if (ModActions.NoteVersion == before) ModActions.SetNote($"{group.Name}: {action.Label}");
+            else if (ModActions.NoteVersion == before) ModActions.SetNote($"{group.Name}: {label}");
         }
 
         private void OpenGroup(ModActionGroup group)
         {
             _group = group;
             _level = Level.Actions;
+            _buttonCursor = 0;
             Rebuild(true);
+        }
+
+        private static bool NeedsRichLayout(ModActionGroup group)
+        {
+            if (group == null) return false;
+            if (group.Sections.Count > 0) return true;
+            for (int i = 0; i < group.Actions.Count; i++)
+                if (group.Actions[i].Buttons.Count > 0) return true;
+            return false;
+        }
+
+        private string SectionKey(string modId, string sectionId) => modId + "\0" + sectionId;
+
+        private bool IsCollapsed(string modId, ModActionSection section)
+        {
+            string key = SectionKey(modId, section.Id);
+            return _collapsed.TryGetValue(key, out bool val) ? val : section.Collapsed;
+        }
+
+        private void SetCollapsed(string modId, ModActionSection section, bool collapsed)
+        {
+            _collapsed[SectionKey(modId, section.Id)] = collapsed;
+            Rebuild(false);
+        }
+
+        private void StepRowHorizontal(VisibleRow row, int dir)
+        {
+            if (row.Kind == RowKind.SectionHeader && row.Section != null && _group != null)
+            {
+                bool collapsed = IsCollapsed(_group.ModId, row.Section);
+                if (dir > 0 && collapsed) SetCollapsed(_group.ModId, row.Section, false);
+                else if (dir < 0 && !collapsed) SetCollapsed(_group.ModId, row.Section, true);
+                return;
+            }
+            if (row.Kind == RowKind.ButtonRow && row.Action != null && row.Action.Buttons.Count > 1)
+            {
+                int n = row.Action.Buttons.Count;
+                int cur = Math.Max(0, Math.Min(n - 1, _buttonCursor));
+                _buttonCursor = (cur + (dir > 0 ? 1 : n - 1)) % n;
+                Present();
+            }
+        }
+
+        private void ActivateRichRow(VisibleRow row)
+        {
+            if (_group == null) return;
+            switch (row.Kind)
+            {
+                case RowKind.SectionHeader:
+                    if (row.Section != null)
+                        SetCollapsed(_group.ModId, row.Section, !IsCollapsed(_group.ModId, row.Section));
+                    break;
+                case RowKind.Action:
+                    if (row.Action != null) Run(_group, row.Action, null);
+                    break;
+                case RowKind.ButtonRow:
+                    if (row.Action != null && row.Action.Buttons.Count > 0)
+                    {
+                        int idx = Math.Max(0, Math.Min(row.Action.Buttons.Count - 1, _buttonCursor));
+                        Run(_group, row.Action, row.Action.Buttons[idx]);
+                    }
+                    break;
+            }
         }
 
         private void Rebuild(bool resetCursor)
@@ -226,33 +362,209 @@ namespace FFXU.Runtime.UI
             }
             if (_filterText.Trim().Length > 0) _level = Level.Filter;
             else if (_level == Level.Filter) _level = Level.Mods;
-            _rows.Clear(); _counts.Clear();
+
+            _richMode = _level == Level.Actions && NeedsRichLayout(_group);
+            Ui.Show(_list.Root, !_richMode);
+            Ui.Show(_rich, _richMode);
+
+            _rows.Clear();
+            _counts.Clear();
+            _visible.Clear();
+            _rich.Clear();
             string empty = "";
-            switch (_level)
+
+            if (_richMode)
             {
-                case Level.Mods:
-                    foreach (var g in groups)
-                    {
-                        _rows.Add(g.Name);
-                        _counts.Add(CountText(g.Actions.Count));
-                    }
-                    if (groups.Count == 0)
-                        empty = "No mod has added an action. Mods add them with ffxu.menu.action (mod API 12, docs/modding.md); "
-                            + "turn mods on in Settings › Mods.";
-                    break;
-                case Level.Actions:
-                    foreach (var a in _group.Actions) { _rows.Add(a.Label); _counts.Add(""); }
-                    break;
-                case Level.Filter:
-                    ModActions.Filter(groups, _filterText, _found);
-                    foreach (var (g, a) in _found) { _rows.Add(g.Name + "  ›  " + a.Label); _counts.Add(""); }
-                    if (_found.Count == 0) empty = "No action matches \"" + _filterText.Trim() + "\".";
-                    break;
+                BuildRichActions(_group);
+            }
+            else
+            {
+                switch (_level)
+                {
+                    case Level.Mods:
+                        foreach (var g in groups)
+                        {
+                            _rows.Add(g.Name);
+                            _counts.Add(CountText(g.ActionCount));
+                        }
+                        if (groups.Count == 0)
+                            empty = "No mod has added an action. Mods add them with ffxu.menu.action (mod API 12, docs/modding.md); "
+                                + "turn mods on in Settings › Mods.";
+                        break;
+                    case Level.Actions:
+                        foreach (var a in _group.Actions) { _rows.Add(a.Label); _counts.Add(""); }
+                        break;
+                    case Level.Filter:
+                        ModActions.FilterItems(groups, _filterText, _found);
+                        foreach (var m in _found) { _rows.Add(m.DisplayLabel); _counts.Add(""); }
+                        if (_found.Count == 0) empty = "No action matches \"" + _filterText.Trim() + "\".";
+                        break;
+                }
             }
             Ui.Text(_empty, empty);
             Ui.Show(_empty, empty.Length > 0);
-            if (resetCursor || _cursor >= _rows.Count) _cursor = 0;
+            int count = RowCount;
+            if (resetCursor || _cursor >= count) _cursor = 0;
             Present();
+        }
+
+        private void BuildRichActions(ModActionGroup group)
+        {
+            var knownSections = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var s in group.Sections) knownSections.Add(s.Id);
+
+            // 1. Unsectioned actions first (or actions whose section was removed/undeclared).
+            foreach (var a in group.Actions)
+                if (string.IsNullOrEmpty(a.SectionId) || !knownSections.Contains(a.SectionId))
+                    AddRichActionRow(a, false);
+
+            // 2. Declared sections in registration order, each with its header and (when expanded) its actions.
+            foreach (var section in group.Sections)
+            {
+                int actionCount = 0;
+                foreach (var a in group.Actions)
+                    if (a.SectionId == section.Id) actionCount += a.ActionCount;
+                if (actionCount == 0) continue;
+
+                bool collapsed = IsCollapsed(group.ModId, section);
+                AddSectionHeaderRow(section, collapsed, actionCount);
+                if (!collapsed)
+                {
+                    foreach (var a in group.Actions)
+                        if (a.SectionId == section.Id)
+                            AddRichActionRow(a, true);
+                }
+            }
+        }
+
+        private void AddSectionHeaderRow(ModActionSection section, bool collapsed, int actionCount)
+        {
+            int rowIndex = _visible.Count;
+            var header = new VisualElement { name = "mod-section-" + section.Id };
+            header.AddToClassList("pc-mod-section");
+            if (collapsed) header.AddToClassList("pc-mod-section-collapsed");
+
+            string glyph = collapsed ? "▸ " : "▾ ";
+            var title = new Label(glyph + section.Label) { enableRichText = false, pickingMode = PickingMode.Ignore };
+            title.AddToClassList("pc-mod-section-title");
+            header.Add(title);
+
+            var badge = new Label(CountText(actionCount)) { enableRichText = false, pickingMode = PickingMode.Ignore };
+            badge.AddToClassList("pc-mod-section-count");
+            header.Add(badge);
+
+            header.RegisterCallback<PointerEnterEvent>(_ =>
+            {
+                if (_cursor != rowIndex) Move(rowIndex);
+            });
+            header.RegisterCallback<ClickEvent>(e =>
+            {
+                Select(rowIndex, true);
+                e.StopPropagation();
+            });
+            FfxuKeys.DisableFocusRecursive(header);
+            _rich.Add(header);
+
+            _visible.Add(new VisibleRow
+            {
+                Kind = RowKind.SectionHeader,
+                Section = section,
+                Text = glyph + section.Label,
+                Element = header,
+            });
+        }
+
+        private void AddRichActionRow(ModAction action, bool inSection)
+        {
+            int rowIndex = _visible.Count;
+            if (action.Buttons.Count > 0)
+            {
+                var row = new VisualElement { name = "mod-row-" + action.Id };
+                row.AddToClassList("pc-mod-btn-row");
+                if (inSection) row.AddToClassList("pc-mod-in-section");
+
+                var name = new Label(action.Label) { enableRichText = false, pickingMode = PickingMode.Ignore };
+                name.AddToClassList("pc-mod-btn-name");
+                row.Add(name);
+
+                var line = new VisualElement { pickingMode = PickingMode.Ignore };
+                line.AddToClassList("pc-mod-btn-line");
+                row.Add(line);
+
+                var buttons = new Button[action.Buttons.Count];
+                for (int i = 0; i < action.Buttons.Count; i++)
+                {
+                    int btnIdx = i;
+                    var b = action.Buttons[i];
+                    var btn = new Button { text = b.Label, tooltip = string.IsNullOrEmpty(b.Description) ? action.Description : b.Description, focusable = false, usageHints = UsageHints.DynamicColor };
+                    btn.AddToClassList("pc-mod-btn");
+                    btn.RegisterCallback<PointerEnterEvent>(_ =>
+                    {
+                        if (_cursor != rowIndex || _buttonCursor != btnIdx)
+                        {
+                            _cursor = rowIndex;
+                            _buttonCursor = btnIdx;
+                            Present();
+                        }
+                    });
+                    btn.RegisterCallback<ClickEvent>(e =>
+                    {
+                        _cursor = rowIndex;
+                        _buttonCursor = btnIdx;
+                        Present();
+                        if (_group != null) Run(_group, action, b);
+                        e.StopPropagation();
+                    });
+                    line.Add(btn);
+                    buttons[i] = btn;
+                }
+
+                row.RegisterCallback<PointerEnterEvent>(_ =>
+                {
+                    if (_cursor != rowIndex) Move(rowIndex);
+                });
+                FfxuKeys.DisableFocusRecursive(row);
+                _rich.Add(row);
+
+                _visible.Add(new VisibleRow
+                {
+                    Kind = RowKind.ButtonRow,
+                    Action = action,
+                    Text = action.Label,
+                    Element = row,
+                    Buttons = buttons,
+                });
+            }
+            else
+            {
+                var row = new VisualElement { name = "mod-action-" + action.Id };
+                row.AddToClassList("pc-mod-action-row");
+                if (inSection) row.AddToClassList("pc-mod-in-section");
+
+                var label = new Label(action.Label) { enableRichText = false, pickingMode = PickingMode.Ignore };
+                label.AddToClassList("pc-mod-action-label");
+                row.Add(label);
+
+                row.RegisterCallback<PointerEnterEvent>(_ =>
+                {
+                    if (_cursor != rowIndex) Move(rowIndex);
+                });
+                row.RegisterCallback<ClickEvent>(e =>
+                {
+                    Select(rowIndex, true);
+                    e.StopPropagation();
+                });
+                FfxuKeys.DisableFocusRecursive(row);
+                _rich.Add(row);
+
+                _visible.Add(new VisibleRow
+                {
+                    Kind = RowKind.Action,
+                    Action = action,
+                    Text = action.Label,
+                    Element = row,
+                });
+            }
         }
 
         private string CountText(int n)
@@ -265,22 +577,63 @@ namespace FFXU.Runtime.UI
         {
             _cursor = row;
             Present();
-            if (_scroll.panel != null && _list.RowElement(row) is { } e) _scroll.ScrollTo(e);
+            if (_scroll.panel == null) return;
+            VisualElement e = _richMode
+                ? ((uint)row < (uint)_visible.Count ? _visible[row].Element : null)
+                : _list.RowElement(row);
+            if (e != null) _scroll.ScrollTo(e);
         }
 
         private void Present()
         {
-            _list.Present(_rows, _rows.Count == 0 ? -1 : _cursor, 0x6d6f64, null, _select, _counts, null);
+            if (_richMode)
+            {
+                for (int i = 0; i < _visible.Count; i++)
+                {
+                    bool selected = i == _cursor;
+                    var v = _visible[i];
+                    v.Element.EnableInClassList("ui-row-selected", selected);
+                    if (v.Buttons != null && v.Buttons.Length > 0)
+                    {
+                        int focusIdx = selected ? Math.Max(0, Math.Min(v.Buttons.Length - 1, _buttonCursor)) : -1;
+                        for (int b = 0; b < v.Buttons.Length; b++)
+                            v.Buttons[b].EnableInClassList("pc-mod-btn-focused", b == focusIdx);
+                    }
+                }
+            }
+            else
+            {
+                _list.Present(_rows, _rows.Count == 0 ? -1 : _cursor, 0x6d6f64, null, _select, _counts, null);
+            }
             Ui.Text(_description, SelectedDescription());
         }
 
         private string SelectedDescription()
         {
-            if ((uint)_cursor >= (uint)_rows.Count) return "";
+            int count = RowCount;
+            if ((uint)_cursor >= (uint)count) return "";
+            if (_richMode)
+            {
+                var r = _visible[_cursor];
+                switch (r.Kind)
+                {
+                    case RowKind.SectionHeader:
+                        return r.Section != null ? r.Section.Description : "";
+                    case RowKind.Action:
+                        return r.Action != null ? r.Action.Description : "";
+                    case RowKind.ButtonRow:
+                        if (r.Action == null || r.Action.Buttons.Count == 0) return "";
+                        int idx = Math.Max(0, Math.Min(r.Action.Buttons.Count - 1, _buttonCursor));
+                        string bDesc = r.Action.Buttons[idx].Description;
+                        return !string.IsNullOrEmpty(bDesc) ? bDesc : r.Action.Description;
+                    default:
+                        return "";
+                }
+            }
             switch (_level)
             {
                 case Level.Actions: return _group != null && _cursor < _group.Actions.Count ? _group.Actions[_cursor].Description : "";
-                case Level.Filter: return _cursor < _found.Count ? _found[_cursor].Action.Description : "";
+                case Level.Filter: return _cursor < _found.Count ? _found[_cursor].Description : "";
                 default: return "";
             }
         }
