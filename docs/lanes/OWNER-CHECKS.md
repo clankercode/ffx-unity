@@ -2230,6 +2230,22 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      the Esc menu, save screens, room map, F12, name entry or a bug report; Settings › Controls shows it fixed.
      Result:
 
+308. **Sin's fins, Gemini B and the airship in the CTB bar** (B339 sin-airship, 3b577de47). Sin's Right Fin is drawn
+     upright and solid outside the airship, not inside-out; mirrored fiends such as Gemini B face left/right, not
+     upside down. In every fight on the airship with Cid (Evrae, Sin's fins, Sin's head, Overdrive Sin) his CTB
+     slot shows the Fahrenheit. Both looks.
+     Result:
+
+309. **FINAL FORM is soft all over** (B340 final-form-blur, 4dce11290). In a multi-form boss (Yunalesca), FINAL
+     FORM behind the last form is blurred all over like the PC boss-bars reference, with no crisp front letters;
+     boss subtitles keep even letter spacing. Both looks.
+     Result:
+
+310. **Mod sections and grant buttons** (grant-ap-spheres, your request; review fixes 7c242c30e). With the bundled
+     grant-ap mod and cheat mods allowed: the mod actions page shows collapsible sections with inline buttons;
+     grants refuse while a save is loading; clicking a button while the filter box has focus moves focus off it.
+     Result:
+
 ## Done
 
 291. **Zanarkand cloister skip lands you at Spectral Keeper** (B321 zanarkand-cloister, 0c1f5f322). Enter the Zanarkand

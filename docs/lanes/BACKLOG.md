@@ -3482,3 +3482,23 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   fight (build 179). A movie closed mid-read (a quick load at 0.5 s) parks its read in `MovieView._left`, and
   `AskStock()` drops it without `_asks.Ended()`: the one-ask gate stays live, so no later movie is ever asked for
   (name card, ended at 10 s). From B226 movie-watch (2871994f9, 12-11), in every build since.
+- **grant-ap-spheres review landed 7c242c30e** (d5e7662ac was the owner's request; agy Neon quick review: land, 3
+  fixes: AP/item grants refused during an active save load, fresh state pushed before menu action and cheat
+  callbacks, the filter box loses focus on rich clicks). Batch 6 POSTLAND OK (native + compile + union EditMode).
+  Owner check 310.
+- **B339 sin-airship landed 3b577de47** (96fe6a296; agy Neon review: land with follow-ups, 5 fix commits; 235/235,
+  sweep 3/3): mirrored actor roots (det < 0) no longer turn a left/right mirror into an up/down flip (Sin's Right
+  Fin, Gemini B: owner 2154); per-actor winding on mirrored skinned bones (`SkinMirrorCull`, O(1) when nothing is
+  mirrored); Cid's CTB slot shows the airship (icon type 0x17). Follow-ups: Overdrive Sin attack live check plus the
+  boss-bars gallery; a single submesh mixing both bone parities would need splitting. Owner check 308.
+- **B340 final-form-blur landed 4dce11290** (5ff69bcad; agy Neon quick review: land, 2 fixes: mod/watermark SDF
+  atlases freed on HUD teardown and quit, pooled labels refresh metrics when switching watermark/normal). Owner
+  check 309.
+- **Owner reports 2026-12-14 21:21-22:33 (build 179, 20):** movies → B347 (ready, in review); Gemini B upside down →
+  B339 (landed); Sphere Grid labels (2214/2218/2227) → **B348 sphere-grid-labels** (agy); fiend bar vs command
+  menu jitter, capture counter overlaps (2147/2157 + the build-171 counter/minimap note) → **B349 hud-overlaps**
+  (agy); Triangle-menu mouse Back, scroll bars, overdrive hover text (2121/2133/2205) → **B350 menu-chrome** (agy).
+  Queued: Sin water harsh edges and too reflective in Remastered (sins00 2143 x2); game speed has no effect in the
+  sins02 field (2211, cause unproven); Leaping Swing ground-effect texture error and similar moves (2233); Anima's
+  CTB avatar too wide from her chains (2148); map fog of war + forced-direction waterfalls (2150, feature); recheck
+  Sinspawn Genais kill/overkill on bars after B338 (1919, build 177).
