@@ -356,6 +356,51 @@ namespace FFXU.Tests
             Assert.That(OptionsPanel.LuaModsStatusNote(saved: true, effective: false, commandLinePinned: true), Is.Null);
         }
 
+        [Test]
+        public void ChoiceRowWithCommandLineSuffixWrapsInsteadOfOverflowingAtMaxScale()
+        {
+            // Reproduces live 1280x720 @ 162% scale overflow when "(command line)" widens .pc-choice-header so
+            // header + button group barely exceeds the row width: .pc-choice-line must wrap under the header
+            // rather than shrinking and letting its flex-shrink:0 button group protrude past the row's right edge.
+            OptionsPanel.SetRunDisplayForTest(new DisplayChoice(1280, 720, 1, -1, true, true, false));
+            InterfaceScale.WindowForTest = new Vector2Int(1280, 720);
+            UserSettings.Current.UiScale = InterfaceScale.Max;
+            float panelScale = InterfaceScale.Panel(InterfaceScale.Max, 1280, 720);
+            float ppu = InterfaceScale.PixelsPerUnit(1280, 720);
+            int logicalW = Mathf.RoundToInt(1280f / (ppu * panelScale));
+            int logicalH = Mathf.RoundToInt(720f / (ppu * panelScale));
+
+            using var panel = new MenuPanel(logicalW, logicalH);
+            var go = new GameObject("cli wrap layout test");
+            PauseView view = null;
+            try
+            {
+                var ui = go.AddComponent<Ui>();
+                view = new PauseView(panel.Root, ui);
+                view.OpenForTest();
+                var options = view.Options;
+                options.SuppressSaveForTest = true;
+                options.Show(null, null);
+                options.SetCategory(OptionsPanel.DisplayPage);
+                view.FitShell();
+                panel.Layout();
+
+                foreach (var row in options.ChoiceRowsOnPageForTest(OptionsPanel.DisplayPage))
+                {
+                    if (row.Root.resolvedStyle.display == DisplayStyle.None) continue;
+                    string report = row.LayoutReport(out bool fits);
+                    Assert.That(fits, Is.True, $"Display / {row.Name} overflowed at 1280x720@162%: {report}");
+                }
+            }
+            finally
+            {
+                InterfaceScale.WindowForTest = default;
+                OptionsPanel.ResetDisplayForTest();
+                view?.Dispose();
+                UnityEngine.Object.DestroyImmediate(go);
+            }
+        }
+
         [TestCase(1024, 768, 1.0f, false)]
         [TestCase(1024, 768, 1.62f, false)]
         [TestCase(1024, 768, 1.62f, true)]

@@ -149,7 +149,7 @@ Button.pc-setting:hover, Button.pc-setting:focus, .pc-setting.ui-row-selected { 
 }
 .pc-choice-line {
     position: relative; flex-direction: row; flex-wrap: wrap; align-items: center;
-    flex-grow: 1; flex-shrink: 1; flex-basis: auto; min-width: 0; margin: 0 -2px;
+    flex-grow: 1; flex-shrink: 0; flex-basis: auto; max-width: 100%; margin: 0 -2px;
 }
 .pc-choice-group { flex-direction: row; flex-grow: 1; flex-shrink: 0; flex-basis: auto; margin: 2px 0; }
 .pc-choice {
