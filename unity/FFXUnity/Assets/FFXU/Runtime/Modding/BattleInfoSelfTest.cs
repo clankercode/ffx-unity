@@ -688,9 +688,11 @@ namespace FFXU.Modding
 
         // ---- Mode 5: not-target (lane B292: no label, gauge or Lua row over an actor the game won't let you aim at) --
 
-        private int _ntChecks;
+        private int _ntChecks, _ntHidden, _ntKept, _ntTriggerActor = -1, _ntTriggerCmd = -1, _ntLoggedDepth = -1;
+        private bool _ntLoggedTargetPick;
         private double _ntNextWait;
         private uint _ntLastNumUpdate;
+        private readonly List<int> _ntTargets = new(), _ntOtherTargets = new();
 
         private void TickNotTarget(GameHost host, Snapshot s, double now)
         {
@@ -714,6 +716,11 @@ namespace FFXU.Modding
                           $"battlers={v.BattlerCount} phase={_phase}");
             }
             if (mr == null || !mr.On || !data.Available || !v.InBattle) return;
+            if (_phase >= 6)
+            {
+                TickNotTargetTrigger(host, s, v, m, now);
+                return;
+            }
             if (m.BattleWindow == 0 || m.BattleDepth != 0 || v.ActingActor != BattleView.NoActor || now - _phaseAt < 1.5) return;
             // every update: no actor the game won't aim at is listed, labelled, plated or given a gauge; every real target is listed
             int hidden = 0, kept = 0, mined = 0;
@@ -757,9 +764,16 @@ namespace FFXU.Modding
                 case 2:
                     LiveLook.Set(false, "selftest");
                     if (++_ntChecks < 3) { Go(2, now); _phaseAt = now - 1.0; return; }
+                    _ntHidden = hidden;
+                    _ntKept = kept;
                     if (GameSettings.Flag("not-target-mines"))
                     {
                         Go(3, now);
+                        break;
+                    }
+                    if (GameSettings.Flag("not-target-trigger"))
+                    {
+                        Go(6, now);
                         break;
                     }
                     Finish(true, $"not-target PASS (hidden={hidden} kept={kept} plates={mr.HudPlatesShown} bossBar={bossBar}{line})");
@@ -789,7 +803,121 @@ namespace FFXU.Modding
                     break;
                 case 5:
                     LiveLook.Set(false, "selftest");
+                    if (GameSettings.Flag("not-target-trigger"))
+                    {
+                        Go(6, now);
+                        break;
+                    }
                     Finish(true, $"not-target+mines PASS (hidden={hidden} kept={kept} mined={mined} plates={mr.HudPlatesShown} bossBar={bossBar}{line})");
+                    break;
+            }
+        }
+
+        private void TickNotTargetTrigger(GameHost host, Snapshot s, BattleView v, Menus m, double now)
+        {
+            if (now - _phaseAt > 25.0)
+            {
+                Finish(false, $"not-target-trigger stalled in phase={_phase} window={m.BattleWindow} depth={m.BattleDepth} targetOpen={m.BattleTarget.Open} acting={v.ActingActor} cmd=0x{v.ActingCommand:x4}");
+                return;
+            }
+            // Observe Trigger Command execution as soon as the actor begins it
+            if (_phase >= 7 && v.ActingActor != BattleView.NoActor && v.ActingCommand != 0xffff
+                && (v.ActingCommand == _ntTriggerCmd || (v.ActingCommand >= 0x3100 && v.ActingCommand < 0x3200)))
+            {
+                Debug.Log($"ffx battle-info: trigger used actor={v.ActingActor} cmd=0x{v.ActingCommand:x4} targets=0x{v.ActingTargets:x8}");
+                Finish(true, $"not-target+trigger PASS (hidden={_ntHidden} kept={_ntKept} actor={v.ActingActor} trigger=0x{v.ActingCommand:x4} targets=0x{v.ActingTargets:x8})");
+                return;
+            }
+            switch (_phase)
+            {
+                case 6:
+                    // Wait for a party turn with TriggerReady (Defend other turns, e.g. Yuna before Tidus in Oblitzerator/Evrae Altana)
+                    if (m.BattleWindow == 0 || v.ActingActor != BattleView.NoActor) return;
+                    if (m.BattleDepth >= 1 && v.List.Open)
+                    {
+                        Go(7, now);
+                        break;
+                    }
+                    var active = v.Find(m.BattleCharacter);
+                    if (active == null) return;
+                    if (active.TriggerReady)
+                    {
+                        _ntTriggerActor = active.Index;
+                        _ntTriggerCmd = -1;
+                        _ntLoggedDepth = -1;
+                        _ntLoggedTargetPick = false;
+                        Tap(host, s, Left, now, 0.45);
+                    }
+                    else
+                    {
+                        Tap(host, s, Defend, now, 0.45);
+                    }
+                    break;
+                case 7:
+                    // Left page / Trigger Command list open: choose the usable non-Overdrive Trigger Command cell
+                    if (m.BattleTarget.Open)
+                    {
+                        Go(8, now);
+                        break;
+                    }
+                    if (!v.List.Open || v.List.Count <= 0) return;
+                    int want = -1;
+                    for (int i = 0; i < v.List.Count; i++)
+                    {
+                        var c = v.List.Cells[i];
+                        if (c.Id == ListCell.Empty || c.Usable < 0 || c.Overdrive) continue;
+                        if (c.Id >= 0x3100 && c.Id < 0x3200) { want = i; break; }
+                        if (want < 0) want = i;
+                    }
+                    if (want < 0)
+                    {
+                        Finish(false, $"not-target-trigger: no usable Trigger Command cell in depth={m.BattleDepth} win=0x{v.List.Window:x} count={v.List.Count}");
+                        return;
+                    }
+                    var chosen = v.List.Cells[want];
+                    if (chosen.Id >= 0x3100 && chosen.Id < 0x3200) _ntTriggerCmd = chosen.Id;
+                    if (_ntLoggedDepth != m.BattleDepth)
+                    {
+                        _ntLoggedDepth = m.BattleDepth;
+                        Debug.Log($"ffx battle-info: trigger menu actor={_ntTriggerActor} depth={m.BattleDepth} win=0x{v.List.Window:x} count={v.List.Count} cursor={v.List.Cursor} want={want} id=0x{chosen.Id:x4}");
+                    }
+                    if (v.List.Cursor < want) Tap(host, s, Down, now, 0.35);
+                    else if (v.List.Cursor > want) Tap(host, s, Up, now, 0.35);
+                    else Tap(host, s, Confirm, now, 0.45);
+                    break;
+                case 8:
+                    // Target selection open: confirm at least one NotTarget event prop is targetable, then confirm the command
+                    if (!m.BattleTarget.Open)
+                    {
+                        Go(9, now);
+                        break;
+                    }
+                    if (!_ntLoggedTargetPick)
+                    {
+                        TargetList.Build(v, m.BattleTarget, s.Battlers, _ntTargets, _ntOtherTargets);
+                        int ntCount = 0;
+                        var tsb = new System.Text.StringBuilder();
+                        for (int i = 0; i < _ntTargets.Count; i++)
+                        {
+                            int idx = _ntTargets[i];
+                            var bi = v.Find(idx);
+                            if (bi != null && bi.NotTarget) ntCount++;
+                            if (i > 0) tsb.Append(',');
+                            tsb.Append('#').Append(idx);
+                            if (bi != null && bi.NotTarget) tsb.Append("(not-target)");
+                        }
+                        Debug.Log($"ffx battle-info: trigger target-pick actor={_ntTriggerActor} cmd=0x{_ntTriggerCmd:x4} side={m.BattleTarget.Side} targets=[{tsb}] notTarget={ntCount}");
+                        _ntLoggedTargetPick = true;
+                        if (ntCount == 0)
+                        {
+                            Finish(false, $"not-target-trigger: no NotTarget event prop in target list [{tsb}] for cmd=0x{_ntTriggerCmd:x4}");
+                            return;
+                        }
+                    }
+                    Tap(host, s, Confirm, now, 0.45);
+                    break;
+                case 9:
+                    // Waiting for ActingCommand to reflect the confirmed Trigger Command
                     break;
             }
         }
