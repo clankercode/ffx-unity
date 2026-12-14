@@ -63,6 +63,17 @@ The game UI bundles Lato Regular, Lato Semibold and Lato Bold (the subtitles and
 Łukasz Dziedzic, under the
 [SIL Open Font License 1.1](unity/FFXUnity/Assets/FFXU/Runtime/UI/Lato-LICENSE.txt).
 
+The mod HUD font registry (API 14, lane B320) additionally bundles:
+- **Cinzel Bold**, copyright 2020 The Cinzel Project Authors, under the
+  [SIL Open Font License 1.1](unity/FFXUnity/Assets/FFXU/Runtime/UI/Cinzel-OFL.txt).
+- **Barlow Semi Condensed SemiBold and Bold**, copyright 2017 The Barlow Project Authors, under the
+  [SIL Open Font License 1.1](unity/FFXUnity/Assets/FFXU/Runtime/UI/BarlowSemiCondensed-OFL.txt).
+- **Rubik SemiBold**, copyright 2015 The Rubik Project Authors, under the
+  [SIL Open Font License 1.1](unity/FFXUnity/Assets/FFXU/Runtime/UI/Rubik-OFL.txt).
+
+The bundled `boss-bars` Lua mod (`unity/FFXUnity/Assets/StreamingAssets/mods/boss-bars/`) adapts the design,
+boss catalog, palettes, and layout rules of `fflocal-boxbars` (Unlicense OR CC0-1.0).
+
 ## Standalone C# readers
 
 `FFXU.Game.Archive`, `FFXU.Game.Atel`, and the save field names in

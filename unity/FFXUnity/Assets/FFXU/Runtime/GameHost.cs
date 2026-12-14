@@ -267,7 +267,7 @@ namespace FFXU.Runtime
                 Started = true;
                 _devsave = reattached ? 0 : devsave > 0 ? devsave : GameSettings.Int("devsave", 0);
                 BootsToDevSave = _devsave > 0;
-                game.SetFocus(_focused || StartupPackPending);
+                TellGameFocus();
                 SendWindow(game);
                 // --mute runs without the game's output at all (the sweep's and bench's timing): the core's feeder
                 // follows the wall clock. Other muted runs (headless by default, AudioPolicy) still pull the mix, so
@@ -372,7 +372,9 @@ namespace FFXU.Runtime
                     || (UI.Ui.Instance?.Pause?.Blocking ?? false)
                     || RoomMap.MapView.Active || StateOverlay.FullOpen;
                 UI.Ui.Instance?.Field?.SyncHorizontalNav(View.Current, game, inputBlocked);
-                _input.Poll(game, _focused || StartupPackPending, StartupPackPending || _captors.Count != 0, View.Current?.Update ?? -1L, paused);
+                // Lane B322: FFXU's own taps go on while the window is unfocused (a cutscene skip); the player's keys wait.
+                _input.Poll(game, _focused || StartupPackPending, StartupPackPending || _captors.Count != 0, View.Current?.Update ?? -1L, paused,
+                    ffxuInput: _autoInput.Held);
                 if (!StartupPackPending) _selfTest?.Tick(this);
             }
             catch (Exception e) { Fail(e.Message); }
@@ -427,7 +429,7 @@ namespace FFXU.Runtime
                         string message = FfxGame.SaveResponseText(result);
                         if (code != 1) return FailStartupPack(message);
                         _startupPackResult = null;
-                        game.SetFocus(_focused);
+                        TellGameFocus();
                         Debug.Log($"ffx: --loadpack: {message}");
                         return true;
                     }
@@ -518,9 +520,34 @@ namespace FFXU.Runtime
             _settingFocus = true;
             try { FocusChanged?.Invoke(focused); }
             finally { _settingFocus = false; }
-            if (!Started || Game == null) return;
-            if (!focused && !StartupPackPending) _input.ReleaseHeld(Game);
-            Game.SetFocus(focused || StartupPackPending);
+            if (!focused && !StartupPackPending && !_autoInput.Held) ReleaseHeldGame();
+            TellGameFocus();
+        }
+
+        /// <summary>Lets go of everything held and queued (lane B322: only while nothing stands in for the window's
+        /// focus; see <see cref="HoldAutoInput"/>).</summary>
+        private void ReleaseHeldGame()
+        {
+            if (Started && Game != null) _input.ReleaseHeld(Game);
+        }
+
+        /// <summary>
+        /// The EditMode tests' record of the focus the native game is given (null in a player), told each time it is
+        /// worked out, started or not.
+        /// </summary>
+        internal static Action<bool>? FocusSentForTest;
+
+        /// <summary>
+        /// Tells the native game the focus it is given: the window's own, or (lane B322) FFXU's own input standing in
+        /// while a cutscene skip runs unfocused. Without the focus the core answers the game's DirectInput with
+        /// "another application has priority", so no key it is sent is read (<c>platform.rs</c>,
+        /// <c>the_keyboard_reads_only_with_the_focus</c>). One place for all callers, so nothing forgets a hold.
+        /// </summary>
+        private void TellGameFocus()
+        {
+            bool focused = GameFocused;
+            FocusSentForTest?.Invoke(focused);
+            if (Started) Game?.SetFocus(focused);
         }
 
         /// <summary>
@@ -532,7 +559,7 @@ namespace FFXU.Runtime
             if (on)
             {
                 if (_captors.Add(who) && _captors.Count == 1 && Started && Game != null)
-                    _input.ReleaseForCapture(Game, _focused, View.Current?.Update ?? -1L);
+                    _input.ReleaseForCapture(Game, _focused, View.Current?.Update ?? -1L, _autoInput.Held);
             }
             // FFXU's hotkeys held at release stay quiet until let go; the game's own keys are not blocked here (a
             // direction or stick held through the loading screen walks on after it), views that want that call
@@ -557,7 +584,7 @@ namespace FFXU.Runtime
         {
             var captors = new System.Text.StringBuilder();
             foreach (var c in _captors) { if (captors.Length > 0) captors.Append(", "); captors.Append(c.GetType().Name); }
-            return $"focused {_focused}, captors [{captors}], pause held {_pausers.Held} ({_pausers.Others(null)}), native paused {Game?.IsPaused}, " +
+            return $"focused {_focused}, auto input {(_autoInput.Held ? "held" : "off")}, captors [{captors}], pause held {_pausers.Held} ({_pausers.Others(null)}), native paused {Game?.IsPaused}, " +
                 $"startup pack pending {StartupPackPending}, {_input.Describe()}";
         }
 
@@ -579,6 +606,52 @@ namespace FFXU.Runtime
             if (flip && Game != null && Started) refused = !Game.SetPaused(on);
             return changed;
         }
+
+        private readonly PauseHolds _autoInput = new();
+        /// <summary>
+        /// Lane B322: true while FFXU itself sends input to the game (a running cutscene skip's Confirm taps). The game
+        /// is then told its window is active, and the taps go on whether or not the player's window has the focus. The
+        /// player's own keys, mouse and pads still wait for it (<see cref="GameInput.Gates"/> keeps the two apart), and
+        /// FFXU's hotkeys too (<see cref="Focused"/> is not changed).
+        /// </summary>
+        internal bool AutoInputHeld => _autoInput.Held;
+        /// <summary>
+        /// Lane B322: lets FFXU's own taps reach the game while the window is unfocused, for <paramref name="owner"/> (the
+        /// cutscene skip; as <see cref="StartupPackPending"/> does for <c>--loadpack</c>). While any owner holds it the
+        /// native game is told its window is active; when the last one lets go of an unfocused window, what is held is
+        /// let go, as a focus loss does, and the game is told the focus it really has. Returns whether the set changed.
+        /// </summary>
+        /// <summary>A self-check's planted fault (<c>--selftest-cutscene-skip --skip-unfocused --skip-plant-hold</c>):
+        /// every hold is refused, as before lane B322, so that check must fail its unfocused skip.</summary>
+        internal static bool PlantNoAutoInput;
+        internal bool HoldAutoInput(object owner, bool on)
+        {
+            if (PlantNoAutoInput) return false;
+            if (!_autoInput.Set(owner, on, out bool flip)) return false;
+            if (!flip) return true;
+            if (!on && !_focused && !StartupPackPending) ReleaseHeldGame();
+            TellGameFocus();
+            return true;
+        }
+        /// <summary>
+        /// Lane B322 review: every owner's auto-input hold lets go at once, as the last owner's release would, without
+        /// asking the owners: for <see cref="Fail"/>, after which nothing ticks that could (an exception in a frame's
+        /// work while a cutscene skip ran unfocused left the game told active and the unfocused frame limit lifted for
+        /// as long as the window stayed open). Returns whether anything was held.
+        /// </summary>
+        internal bool DropAutoInput()
+        {
+            if (!_autoInput.Clear()) return false;
+            if (!_focused && !StartupPackPending) ReleaseHeldGame();
+            TellGameFocus();
+            return true;
+        }
+        /// <summary>The EditMode tests' way in to <see cref="Fail"/> (it logs an error, as a failed host does).</summary>
+        internal void FailForTest(string why) => Fail(why);
+        /// <summary>The EditMode tests' way in to <see cref="StopGame"/> (without a game it only lets the holds go).</summary>
+        internal void StopGameForTest() => StopGame();
+        /// <summary>The focus the native game is told it has: the window's, or FFXU's own input standing in.</summary>
+        private bool GameFocused => _focused || StartupPackPending || _autoInput.Held;
         /// <summary>Raised when the window gains or loses focus (after <c>--assume-focus</c> is applied).</summary>
         internal static event Action<bool>? FocusChanged;
 
@@ -586,7 +659,8 @@ namespace FFXU.Runtime
         /// <summary>
         /// One press of a DirectInput scan code held for <paramref name="updates"/> of the game's updates and released
         /// for at least two before the key's next queued press (paced by the snapshots' update numbers, not wall time).
-        /// Presses queue: two calls make two distinct presses. Cleared when the window loses focus (not when a view captures).
+        /// Presses queue: two calls make two distinct presses. Cleared when the window loses focus (not when a view
+        /// captures, and not while <see cref="HoldAutoInput">FFXU's own input holds</see> the game's focus).
         /// </summary>
         public void TapUpdates(int scan, int updates = 2) => _input.TapUpdates(scan, updates);
         internal bool TapUpdatesIfIdle(int scan, int updates = 2) => _input.TapUpdatesIfIdle(scan, updates);
@@ -597,6 +671,9 @@ namespace FFXU.Runtime
         private bool Fail(string why)
         {
             Error = why;
+            // The host does not tick again after a failure, so no view would let go of FFXU's own input hold (a cutscene
+            // skip that was running): it goes here (lane B322 review, <see cref="DropAutoInput"/>).
+            DropAutoInput();
             if (_selfTest != null) _selfTest.Finish(false, why);
             else Debug.LogError($"ffx: {why}");
             return false;
@@ -625,6 +702,8 @@ namespace FFXU.Runtime
         private void StopGame()
         {
             _audio?.Detach();
+            // Lane B322 review: nobody sends input to a game that is going (a cutscene skip's auto-input hold goes with it)
+            _autoInput.Clear();
             if (Game == null) return;
             try { _input.ReleaseHeld(Game); }
             finally

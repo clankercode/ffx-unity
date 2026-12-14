@@ -1,20 +1,26 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // FFXU (lane B193, petrify-look).
 
-//! Per-character HSV pass state and Petrify (stone) status.
+//! Per-character HSV pass state, shade colour tint/pulse, and Petrify (stone) status.
 //!
-//! The HD game colours petrified (and other HSV-effect) characters through
-//! PhyreEngine's `HSVPass`: `op_chara_hsv_make` / `op_chara_hsv` call
-//! `graphicEnableHSV(inst, 1)` (`0x0064_0100`) and
-//! `graphicSetHSVParam(inst, h, s, v, w)` (`0x0064_3340`) on the character's
-//! render instance (`Ch + 0x830`), and `Ch_ClutDispose` / `graphicResetHSV`
-//! clears them (`w = -1`, `on = 0`) when the status ends.
+//! The HD game colours characters through two `PhyreChrLitShader` paths:
+//! 1. `HSVPass` (lane B193, Petrify): `op_chara_hsv_make` / `op_chara_hsv` call
+//!    `graphicEnableHSV(inst, 1)` (`0x0064_0100`) and
+//!    `graphicSetHSVParam(inst, h, s, v, w)` (`0x0064_3340`) on the character's
+//!    render instance (`Ch + 0x830`), cleared by `Ch_ClutDispose` / `graphicResetHSV`.
+//! 2. `MaterialColour` (lane B326, Zombie / Berserk / Curse / spell & script tints):
+//!    `op_et_astatus_effect_change` (`0x007f_aed0`, battle oef2 group 0 part `0x40`),
+//!    `opus_chara_status_rgb_set` (`Ch_SetShadeColEffect`, `+0x0bc..+0x0c4` &
+//!    fade targets `+0x334/+0x340/+0x34c`), `Ch_SetShadeCol` (`+0x330/+0x33c/+0x348`),
+//!    and `Ch_SetShade` (`+0x360/+0x364`) drive the per-character RGB shade fades
+//!    that `Ch_DrawMain::shade` (`0x0082_f64c`) multiplies into `MaterialColour`
+//!    every update (excluding the field walkmesh light scalar at `+0x36c`).
 //!
 //! Both hooks are strictly read-only observers that forward straight to
-//! `next.call`. At each update boundary we combine the observed HSV state with
-//! live read-only battle stone flags (`BtlChr +0xdce` / `+0x606` bit 2) and
-//! VFX stone lock (`g_EtChr +0x17` bit 0) into a 4-update ring buffer keyed by
-//! `g_ChrArray` slot.
+//! `next.call`. At each update boundary we combine the observed HSV state,
+//! live read-only `Ch` shade colour fades, live battle stone flags
+//! (`BtlChr +0xdce` / `+0x606` bit 2), and VFX stone lock (`g_EtChr +0x17` bit 0)
+//! into a 32-update ring buffer keyed by `g_ChrArray` slot.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
@@ -36,6 +42,11 @@ const MAX_SLOTS: u32 = 256;
 /// A `Ch` record's size and fields (`ffx-chara/src/layout.rs`).
 const CHR_SIZE: u32 = 0x880;
 const ACTIVE: u32 = 0x002;
+const FADE_SHADE_COL_R: u32 = 0x330;
+const FADE_SHADE_COL_G: u32 = 0x33c;
+const FADE_SHADE_COL_B: u32 = 0x348;
+const FADE_SHADE_CUR: u32 = 0x360;
+const FADE_SHADE_TGT: u32 = 0x364;
 const RENDER_INSTANCE: u32 = 0x830;
 
 /// Battle status (`g_BtlStatus`, nonzero in battle) and battle actor array.
@@ -61,9 +72,18 @@ pub const FLAG_STONE_BATTLE: u16 = 2;
 pub const FLAG_STONE_ET: u16 = 4;
 /// Entry flag: `hsv_scale.w >= 0.0` (active HSV transform in `PhyreChrLitShader`).
 pub const FLAG_HSV_VALID: u16 = 8;
+/// Entry flag (lane B326): character shade colour tint (`Ch +0x330/+0x33c/+0x348`,
+/// scaled by active `Ch +0x360` fade) differs from neutral `(1, 1, 1)`.
+pub const FLAG_TINT_ACTIVE: u16 = 16;
 
-/// The encoding's first four bytes.
-pub const MAGIC: [u8; 4] = *b"AHSV";
+/// The encoding's first four bytes (`AHS2`: 32 bytes per entry with RGB shade tint).
+pub const MAGIC: [u8; 4] = *b"AHS2";
+/// Byte size of one encoded slot entry in `"AHS2"`.
+pub const ENTRY_BYTES: usize = 32;
+/// Minimum deviation from 1.0 on any RGB channel before emitting `FLAG_TINT_ACTIVE`.
+const TINT_EPSILON: f32 = 1e-4;
+/// Upper safety clamp for character shade tint (`Ch_SetShadeCol` caps at 1.3; allow headroom for fade combos).
+const TINT_MAX: f32 = 2.0;
 
 /// Maximum tracked render instances before refusing new entries (defensive bound).
 const MAX_TRACKED: usize = 256;
@@ -79,6 +99,50 @@ fn u32_at(read: Read, at: u32) -> Option<u32> {
 fn u16_at(read: Read, at: u32) -> Option<u16> {
     let mut b = [0; 2];
     read(at, &mut b).then(|| u16::from_le_bytes(b))
+}
+
+fn f32_at(read: Read, at: u32) -> Option<f32> {
+    let mut b = [0; 4];
+    read(at, &mut b).then(|| f32::from_le_bytes(b))
+}
+
+/// Reads the character's dynamic shade colour (`Ch +0x330/+0x33c/+0x348`, times
+/// `Ch +0x360` while `Ch +0x360 != +0x364`, matching `Ch_DrawMain::shade` without
+/// the field walkmesh light scalar at `+0x36c`). Returns `(tint_active, rgb)`.
+#[allow(clippy::float_cmp)] // exact compare matching Ch_DrawMain::shade (`fucompp`)
+fn read_shade_tint(read: Read, chr: u32) -> (bool, [f32; 3]) {
+    let (Some(mut r), Some(mut g), Some(mut b)) = (
+        f32_at(read, chr.wrapping_add(FADE_SHADE_COL_R)),
+        f32_at(read, chr.wrapping_add(FADE_SHADE_COL_G)),
+        f32_at(read, chr.wrapping_add(FADE_SHADE_COL_B)),
+    ) else {
+        return (false, [1.0; 3]);
+    };
+    if !r.is_finite() || !g.is_finite() || !b.is_finite() {
+        return (false, [1.0; 3]);
+    }
+    if let (Some(sh_cur), Some(sh_tgt)) = (
+        f32_at(read, chr.wrapping_add(FADE_SHADE_CUR)),
+        f32_at(read, chr.wrapping_add(FADE_SHADE_TGT)),
+    ) && sh_cur.is_finite()
+        && sh_tgt.is_finite()
+        && sh_cur != sh_tgt
+    {
+        r *= sh_cur;
+        g *= sh_cur;
+        b *= sh_cur;
+    }
+    r = r.clamp(0.0, TINT_MAX);
+    g = g.clamp(0.0, TINT_MAX);
+    b = b.clamp(0.0, TINT_MAX);
+    let active = (r - 1.0).abs() > TINT_EPSILON
+        || (g - 1.0).abs() > TINT_EPSILON
+        || (b - 1.0).abs() > TINT_EPSILON;
+    if active {
+        (true, [r, g, b])
+    } else {
+        (false, [1.0; 3])
+    }
 }
 
 fn u8_at(read: Read, at: u32) -> Option<u8> {
@@ -197,10 +261,11 @@ fn slot_of(base: u32, count: u32, chr: u32) -> Option<usize> {
     (slot < count).then_some(slot as usize)
 }
 
-/// Combines observed HSV state with live battle/VFX stone flags for active
-/// `g_ChrArray` slots, prunes stale render instances from `hsv`, and encodes
-/// non-empty slots into `out` (cleared first): [`MAGIC`], `update`, `count`
-/// (`u32` LE), then 20 bytes per slot (`u16 slot`, `u16 flags`, 4 × `f32`).
+/// Combines observed HSV state, live `Ch` shade colour tints, and live battle/VFX
+/// stone flags for active `g_ChrArray` slots, prunes stale render instances from
+/// `hsv`, and encodes non-empty slots into `out` (cleared first): [`MAGIC`],
+/// `update`, `count` (`u32` LE), then 32 bytes per slot (`u16 slot`, `u16 flags`,
+/// 4 × `f32` HSV, 3 × `f32` tint RGB).
 #[allow(clippy::too_many_lines)]
 pub fn encode_into(
     read: Read,
@@ -220,16 +285,22 @@ pub fn encode_into(
     }
 
     let n = count as usize;
-    let mut stone_flags = [0u16; MAX_SLOTS as usize];
+    let mut slot_flags = [0u16; MAX_SLOTS as usize];
+    let mut slot_tint = [[1.0f32; 3]; MAX_SLOTS as usize];
     let mut active_inst = [0u32; MAX_SLOTS as usize];
 
-    for (slot_idx, slot_inst) in active_inst.iter_mut().enumerate().take(n) {
+    for slot_idx in 0..n {
         #[allow(clippy::cast_possible_truncation)] // slot_idx < MAX_SLOTS <= u32::MAX
         let at = base.wrapping_add((slot_idx as u32) * CHR_SIZE);
         if u8_at(read, at.wrapping_add(ACTIVE)).unwrap_or(0) == 0 {
             continue;
         }
-        *slot_inst = u32_at(read, at.wrapping_add(RENDER_INSTANCE)).unwrap_or(0);
+        active_inst[slot_idx] = u32_at(read, at.wrapping_add(RENDER_INSTANCE)).unwrap_or(0);
+        let (tinted, rgb) = read_shade_tint(read, at);
+        if tinted {
+            slot_flags[slot_idx] |= FLAG_TINT_ACTIVE;
+            slot_tint[slot_idx] = rgb;
+        }
     }
 
     // Prune tracked render instances that no active character currently owns.
@@ -256,7 +327,7 @@ pub fn encode_into(
             if let Some(chr) = u32_at(read, a)
                 && let Some(slot) = slot_of(base, count, chr)
             {
-                stone_flags[slot] |= FLAG_STONE_BATTLE;
+                slot_flags[slot] |= FLAG_STONE_BATTLE;
             }
         }
     }
@@ -274,19 +345,20 @@ pub fn encode_into(
             if (u8_at(read, rec.wrapping_add(ET_CHR_STONE)).unwrap_or(0) & 1) != 0
                 && let Some(slot) = slot_of(base, count, chr)
             {
-                stone_flags[slot] |= FLAG_STONE_ET;
+                slot_flags[slot] |= FLAG_STONE_ET;
             }
         }
     }
 
     let mut kept = 0u32;
-    for (slot, (&inst, &sflags)) in active_inst[..n].iter().zip(stone_flags[..n].iter()).enumerate() {
+    for slot in 0..n {
+        let inst = active_inst[slot];
         let rec = if inst != 0 {
             hsv.get(&inst).copied()
         } else {
             None
         };
-        let mut flags = sflags;
+        let mut flags = slot_flags[slot];
         let param = if let Some(r) = rec {
             if r.enabled {
                 flags |= FLAG_HSV_ENABLED;
@@ -312,18 +384,23 @@ pub fn encode_into(
         for f in param {
             out.extend_from_slice(&f.to_le_bytes());
         }
+        for c in slot_tint[slot] {
+            out.extend_from_slice(&c.to_le_bytes());
+        }
         kept += 1;
     }
 
     if kept == 0 {
         return false;
     }
+    debug_assert_eq!(out.len(), 12 + (kept as usize) * ENTRY_BYTES);
     out[8..12].copy_from_slice(&kept.to_le_bytes());
     true
 }
 
-/// How many updates' records are kept (matches `vfx_actors.rs` and `parts.rs`).
-const KEPT: usize = 4;
+/// How many updates' records are kept (32 so ×8/×16 speed interpolation always finds
+/// `view.Previous.Update` even if a render frame skips multiple game updates).
+const KEPT: usize = 32;
 
 #[derive(Default)]
 struct Slot {
@@ -397,7 +474,7 @@ fn reader(arena: &Arena) -> impl Fn(u32, &mut [u8]) -> bool + '_ {
 }
 
 /// Registers the update-boundary observer before `snapshots::observe` so every
-/// decoded snapshot sees its matching actor HSV / stone state.
+/// decoded snapshot sees its matching actor HSV / tint / stone state.
 pub fn observe(shared: &Arc<Shared>) {
     let weak = Arc::downgrade(shared.arena());
     shared.observers.add(Arc::new(move |snap| {
@@ -405,6 +482,91 @@ pub fn observe(shared: &Arc<Shared>) {
         let mut hsv = live_map();
         kept().record(&reader(&arena), snap.update, &mut hsv);
     }));
+}
+
+/// True when the status-tint live self-check (`--selftest-status-tint`) is running.
+pub fn status_tint_check_running(args: impl IntoIterator<Item = impl AsRef<std::ffi::OsStr>>) -> bool {
+    args.into_iter().any(|a| {
+        let s = a.as_ref().to_string_lossy();
+        s == "--selftest-status-tint" || s.starts_with("--selftest-status-tint=")
+    })
+}
+
+/// `op_et_astatus_effect_off(chr)` (`0x007f_b000`) and `MsStatusEffectCheck(actor)` (`0x0079_eff0`).
+const OP_ET_ASTATUS_OFF: u32 = 0x007f_b000;
+const MS_STATUS_EFFECT_CHECK: u32 = 0x0079_eff0;
+
+/// Development self-test only (lane B326): sets battle actor `actor_index`'s
+/// status flags (`+0x606`, `+0xdce`, `+0x616`) on the game main thread and calls
+/// `op_et_astatus_effect_off` + `MsStatusEffectCheck` so the game's own status
+/// colour/VFX programs run. Fail-closed unless both `dev_allowed` (latched at
+/// start by dev builds) and `--selftest-status-tint` are active.
+pub fn set_battle_status_for_self_check(
+    exec: &mut Exec,
+    dev_allowed: bool,
+    check_running: bool,
+    actor_index: u32,
+    status1: u16,
+    stone: u8,
+    status2: u16,
+) -> Result<String, String> {
+    if !dev_allowed || !check_running {
+        return Err("status set refused: development status-tint self-check only".into());
+    }
+    if actor_index >= BTL_ACTORS {
+        return Err(format!("status set: actor {actor_index} out of range"));
+    }
+    let (actor, chr) = {
+        let arena = exec.arena();
+        let read = reader(arena);
+        if u8_at(&read, BTL_STATUS).unwrap_or(0) == 0 {
+            return Err("status set: not in battle".into());
+        }
+        let Some(top) = u32_at(&read, BTL_CHR_TOP).filter(|&p| p != 0) else {
+            return Err("status set: no battle actors".into());
+        };
+        let actor = top.wrapping_add(actor_index * BTL_ACTOR_SIZE);
+        if !arena.is_mapped(actor, BTL_ACTOR_SIZE as usize) {
+            return Err(format!("status set: actor {actor_index} record not mapped"));
+        }
+        if u8_at(&read, actor.wrapping_add(BTL_IN_BATTLE)).unwrap_or(0) == 0 {
+            return Err(format!("status set: actor {actor_index} not in battle"));
+        }
+        let Some(chr) = u32_at(&read, actor).filter(|&p| p != 0) else {
+            return Err(format!("status set: actor {actor_index} has no character handle"));
+        };
+        (actor, chr)
+    };
+    let arena = exec.arena();
+    arena.write_bytes(actor.wrapping_add(BTL_STATUS1), &0u16.to_le_bytes());
+    arena.write_bytes(actor.wrapping_add(0x608), &[0u8; 13]);
+    arena.write_bytes(actor.wrapping_add(0x616), &0u16.to_le_bytes());
+    arena.write_bytes(actor.wrapping_add(BTL_STONE), &[0u8]);
+    arena.write_bytes(actor.wrapping_add(0x6fc), &0xffff_ffffu32.to_le_bytes());
+    let call_args = |w: u32| Args {
+        ecx: 0,
+        edx: 0,
+        stack: vec![w],
+        slots: 0,
+    };
+    let _ = exec.call(OP_ET_ASTATUS_OFF, ffx_host::table::Conv::Cdecl, &call_args(chr));
+    let _ = exec.call(
+        MS_STATUS_EFFECT_CHECK,
+        ffx_host::table::Conv::Cdecl,
+        &call_args(actor_index),
+    );
+    let arena = exec.arena();
+    arena.write_bytes(actor.wrapping_add(BTL_STATUS1), &status1.to_le_bytes());
+    arena.write_bytes(actor.wrapping_add(BTL_STONE), &[stone]);
+    arena.write_bytes(actor.wrapping_add(0x616), &status2.to_le_bytes());
+    let _ = exec.call(
+        MS_STATUS_EFFECT_CHECK,
+        ffx_host::table::Conv::Cdecl,
+        &call_args(actor_index),
+    );
+    Ok(format!(
+        "status set actor={actor_index} s1={status1:#06x} stone={stone} s2={status2:#06x}"
+    ))
 }
 
 #[cfg(test)]
@@ -424,6 +586,9 @@ mod tests {
             self.put(at, &v.to_le_bytes());
         }
         fn u16(&mut self, at: u32, v: u16) {
+            self.put(at, &v.to_le_bytes());
+        }
+        fn f32(&mut self, at: u32, v: f32) {
             self.put(at, &v.to_le_bytes());
         }
         fn read(&self, at: u32, out: &mut [u8]) -> bool {
@@ -464,6 +629,11 @@ mod tests {
         let at = BASE + slot * CHR_SIZE;
         m.put(at + ACTIVE, &[1]);
         m.u32(at + RENDER_INSTANCE, instance);
+        m.f32(at + FADE_SHADE_COL_R, 1.0);
+        m.f32(at + FADE_SHADE_COL_G, 1.0);
+        m.f32(at + FADE_SHADE_COL_B, 1.0);
+        m.f32(at + FADE_SHADE_CUR, 1.0);
+        m.f32(at + FADE_SHADE_TGT, 1.0);
         at
     }
 
@@ -513,9 +683,9 @@ mod tests {
         assert_eq!(&out[0..4], &MAGIC);
         assert_eq!(u32::from_le_bytes(out[4..8].try_into().unwrap()), 42);
         assert_eq!(u32::from_le_bytes(out[8..12].try_into().unwrap()), 2);
-        assert_eq!(out.len(), 12 + 2 * 20);
+        assert_eq!(out.len(), 12 + 2 * ENTRY_BYTES);
 
-        // Slot 3: all 4 flags + (-256, -16, 256)
+        // Slot 3: all 4 HSV/stone flags + neutral tint (1,1,1)
         assert_eq!(u16::from_le_bytes(out[12..14].try_into().unwrap()), 3);
         assert_eq!(
             u16::from_le_bytes(out[14..16].try_into().unwrap()),
@@ -524,13 +694,66 @@ mod tests {
         assert_eq!(f32::from_le_bytes(out[20..24].try_into().unwrap()), -256.0);
         assert_eq!(f32::from_le_bytes(out[24..28].try_into().unwrap()), -16.0);
         assert_eq!(f32::from_le_bytes(out[28..32].try_into().unwrap()), 256.0);
+        assert_eq!(f32::from_le_bytes(out[32..36].try_into().unwrap()), 1.0);
 
         // Slot 4: HSV only
-        assert_eq!(u16::from_le_bytes(out[32..34].try_into().unwrap()), 4);
+        let s4 = 12 + ENTRY_BYTES;
+        assert_eq!(u16::from_le_bytes(out[s4..s4 + 2].try_into().unwrap()), 4);
         assert_eq!(
-            u16::from_le_bytes(out[34..36].try_into().unwrap()),
+            u16::from_le_bytes(out[s4 + 2..s4 + 4].try_into().unwrap()),
             FLAG_HSV_ENABLED | FLAG_HSV_VALID
         );
+    }
+
+    #[test]
+    fn encodes_zombie_berserk_curse_shade_tints_and_active_shade_fade() {
+        let mut m = game(6, true);
+        let zombie = character(&mut m, 0, 0x1000);
+        m.f32(zombie + FADE_SHADE_COL_R, 0.5625);
+        m.f32(zombie + FADE_SHADE_COL_G, 1.0);
+        m.f32(zombie + FADE_SHADE_COL_B, 0.5625);
+
+        let berserk = character(&mut m, 1, 0x1001);
+        m.f32(berserk + FADE_SHADE_COL_R, 1.0);
+        m.f32(berserk + FADE_SHADE_COL_G, 0.5625);
+        m.f32(berserk + FADE_SHADE_COL_B, 0.5625);
+
+        let curse = character(&mut m, 2, 0x1002);
+        m.f32(curse + FADE_SHADE_COL_R, 0.125);
+        m.f32(curse + FADE_SHADE_COL_G, 0.125);
+        m.f32(curse + FADE_SHADE_COL_B, 0.125);
+
+        // Slot 3: neutral (1,1,1) with steady shade cur==tgt==0.5 (Ch_DrawMain ignores cur==tgt!)
+        let steady = character(&mut m, 3, 0x1003);
+        m.f32(steady + FADE_SHADE_CUR, 0.5);
+        m.f32(steady + FADE_SHADE_TGT, 0.5);
+
+        // Slot 4: neutral col but actively fading shade cur!=tgt (0.5 -> 1.0)
+        let fading = character(&mut m, 4, 0x1004);
+        m.f32(fading + FADE_SHADE_CUR, 0.5);
+        m.f32(fading + FADE_SHADE_TGT, 1.0);
+
+        let mut hsv = HashMap::new();
+        let mut out = Vec::new();
+        assert!(encode_into(&|a, b| m.read(a, b), 77, &mut hsv, &mut out));
+        assert_eq!(u32::from_le_bytes(out[8..12].try_into().unwrap()), 4);
+        assert_eq!(out.len(), 12 + 4 * ENTRY_BYTES);
+
+        let entry = |idx: usize| {
+            let at = 12 + idx * ENTRY_BYTES;
+            let slot = u16::from_le_bytes(out[at..at + 2].try_into().unwrap());
+            let flags = u16::from_le_bytes(out[at + 2..at + 4].try_into().unwrap());
+            let r = f32::from_le_bytes(out[at + 20..at + 24].try_into().unwrap());
+            let g = f32::from_le_bytes(out[at + 24..at + 28].try_into().unwrap());
+            let b = f32::from_le_bytes(out[at + 28..at + 32].try_into().unwrap());
+            (slot, flags, [r, g, b])
+        };
+
+        assert_eq!(entry(0), (0, FLAG_TINT_ACTIVE, [0.5625, 1.0, 0.5625]));
+        assert_eq!(entry(1), (1, FLAG_TINT_ACTIVE, [1.0, 0.5625, 0.5625]));
+        assert_eq!(entry(2), (2, FLAG_TINT_ACTIVE, [0.125, 0.125, 0.125]));
+        // Slot 3 omitted (neutral), Slot 4 emitted with active shade fade 0.5
+        assert_eq!(entry(3), (4, FLAG_TINT_ACTIVE, [0.5, 0.5, 0.5]));
     }
 
     #[test]
@@ -572,5 +795,51 @@ mod tests {
         let mut out = Vec::new();
         assert!(!encode_into(&|a, b| m.read(a, b), 60, &mut hsv, &mut out));
         assert!(out.is_empty());
+    }
+
+    #[test]
+    fn ring_buffer_keeps_thirty_two_updates_for_fast_speed_interpolation() {
+        let mut m = game(2, true);
+        let chr0 = character(&mut m, 0, 0x2000);
+        let mut hsv = HashMap::new();
+        let mut ring = Kept::default();
+        for u in 10u32..42u32 {
+            let v = 1.0 - (u - 10) as f32 * 0.01;
+            m.f32(chr0 + FADE_SHADE_COL_R, v);
+            ring.record(&|a, b| m.read(a, b), u, &mut hsv);
+        }
+        let mut buf = Vec::new();
+        assert!(ring.copy_into(Some(11), &mut buf));
+        assert_eq!(u32::from_le_bytes(buf[4..8].try_into().unwrap()), 11);
+        let r11 = f32::from_le_bytes(buf[32..36].try_into().unwrap());
+        assert!((r11 - 0.99).abs() < 1e-5, "got {r11}");
+    }
+
+    #[test]
+    fn non_finite_and_out_of_range_shade_tints_are_clamped_safely() {
+        let mut m = game(3, true);
+        let nan_chr = character(&mut m, 0, 0x3000);
+        m.f32(nan_chr + FADE_SHADE_COL_R, f32::NAN);
+
+        let hi_chr = character(&mut m, 1, 0x3001);
+        m.f32(hi_chr + FADE_SHADE_COL_R, 5.0);
+        m.f32(hi_chr + FADE_SHADE_COL_G, -2.0);
+        m.f32(hi_chr + FADE_SHADE_COL_B, 1.0);
+
+        let mut hsv = HashMap::new();
+        let mut out = Vec::new();
+        assert!(encode_into(&|a, b| m.read(a, b), 99, &mut hsv, &mut out));
+        assert_eq!(u32::from_le_bytes(out[8..12].try_into().unwrap()), 1);
+        assert_eq!(u16::from_le_bytes(out[12..14].try_into().unwrap()), 1);
+        assert_eq!(f32::from_le_bytes(out[32..36].try_into().unwrap()), 2.0);
+        assert_eq!(f32::from_le_bytes(out[36..40].try_into().unwrap()), 0.0);
+        assert_eq!(f32::from_le_bytes(out[40..44].try_into().unwrap()), 1.0);
+    }
+
+    #[test]
+    fn status_tint_self_check_flag_detects_exact_and_parameterized() {
+        assert!(!status_tint_check_running(["ffxu", "--devsave=7"]));
+        assert!(status_tint_check_running(["ffxu", "--selftest-status-tint"]));
+        assert!(status_tint_check_running(["ffxu", "--selftest-status-tint=all"]));
     }
 }

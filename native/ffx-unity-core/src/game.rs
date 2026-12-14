@@ -829,6 +829,37 @@ impl Game {
         self.enqueue(Job::WinBattle)
     }
 
+    /// Lane B326 (zombie-pulse): development self-test only; sets a battle
+    /// actor's status flags via `op_et_astatus_effect_off` + `MsStatusEffectCheck`
+    /// on the game main thread. Refused unless both `dev_battle_win` was enabled
+    /// at start and `--selftest-status-tint` is active.
+    pub(crate) fn dev_set_battle_status(
+        &mut self,
+        actor_index: u32,
+        status1: u16,
+        stone: u8,
+        status2: u16,
+    ) -> bool {
+        let dev_allowed = self.dev_battle_win;
+        let check_running = crate::actor_hsv::status_tint_check_running(std::env::args_os());
+        if !dev_allowed || !check_running {
+            let reason = "status set refused: development status-tint self-check only";
+            eprintln!("ffx: {reason}");
+            return self.fail(reason);
+        }
+        self.enqueue_boundary_job(move |exec| {
+            crate::actor_hsv::set_battle_status_for_self_check(
+                exec,
+                dev_allowed,
+                check_running,
+                actor_index,
+                status1,
+                stone,
+                status2,
+            )
+        })
+    }
+
     pub(crate) fn request_battle_leave(&mut self) -> bool {
         self.enqueue(Job::LeaveBattle)
     }

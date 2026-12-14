@@ -63,15 +63,121 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void TheDefaultIsOneFortyAndIsAMultiplierOnTopOfInterfaceScaleLikeAnyOtherSize()
+        {
+            // Lane B322: the default setting and 100% are no longer the same value.
+            Assert.That(SubtitleScale.Default, Is.EqualTo(1.4f));
+            Assert.That(new UserSettings().SubtitleScale, Is.EqualTo(1.4f), "new settings start at 140%");
+            Assert.That(new UserSettings().SubtitleScaleVersion, Is.EqualTo(1));
+            Assert.That(SubtitleScale.IsDefault(1.4f), Is.True);
+            Assert.That(SubtitleScale.IsDefault(1f), Is.False, "100% is a size of its own now");
+            Assert.That(SubtitleScale.IsUnscaled(1f), Is.True);
+            Assert.That(SubtitleScale.IsUnscaled(1.4f), Is.False, "the default is a scaled size");
+            Assert.That(SubtitleScale.IsDefault(float.NaN), Is.True, "an invalid value gives the default (Clamp)");
+            Assert.That(SubtitleScale.IsUnscaled(float.NaN), Is.False);
+
+            // The default takes the same path as any other size: Interface scale x 1.4, unclamped where that fits.
+            foreach (var (w, h) in new[] { (1280, 720), (1920, 1080), (2560, 1080), (3440, 1440), (1024, 768), (3840, 2160) })
+            {
+                float panel = InterfaceScale.Panel(1f, w, h);
+                Assert.That(SubtitleScale.Effective(1f, SubtitleScale.Default, w, h), Is.EqualTo(panel * 1.4f).Within(1e-5f), $"{w}x{h}");
+                Assert.That(SubtitleScale.Multiplier(1f, SubtitleScale.Default, w, h), Is.EqualTo(1.4f).Within(1e-5f), $"{w}x{h}");
+                Assert.That(SubtitleScale.Capped(1f, SubtitleScale.Default, w, h), Is.False, $"{w}x{h}: the default fits");
+            }
+            // At the largest Interface scale (162% -> panel 1.296) the default still fits under the 2.0 ceiling on 16:9.
+            float topPanel = InterfaceScale.Panel(4f, 1920, 1080);
+            Assert.That(topPanel * 1.4f, Is.LessThan(SubtitleScale.MaxCombinedScale));
+            Assert.That(SubtitleScale.Effective(4f, SubtitleScale.Default, 1920, 1080), Is.EqualTo(topPanel * 1.4f).Within(1e-5f));
+            Assert.That(SubtitleScale.Capped(4f, SubtitleScale.Default, 1920, 1080), Is.False);
+            Assert.That(PcMenuSubtitleScaleRow.Label(SubtitleScale.Default, 4f, 1920, 1080), Is.EqualTo("140%"));
+
+            // 100% chosen by hand is exactly what it was: the multiplier is 1 and nothing is capped.
+            Assert.That(SubtitleScale.Multiplier(1f, SubtitleScale.Unscaled, 1920, 1080), Is.EqualTo(1f).Within(1e-6f));
+            Assert.That(SubtitleScale.Multiplier(4f, SubtitleScale.Unscaled, 1080, 1920), Is.EqualTo(1f).Within(1e-6f));
+            Assert.That(PcMenuSubtitleScaleRow.Label(SubtitleScale.Unscaled, 1f, 1920, 1080), Is.EqualTo("100%"));
+        }
+
+        [Test]
+        public void TheDefaultSizesTheWindowThroughTheInlineStyleOnce()
+        {
+            // 140% is not 100%: it sizes the window through the inline style (written on a change, never per frame),
+            // exactly as 150% or 200% do.
+            SubtitleScale.ScreenSizeForTest = new Vector2Int(1920, 1080);
+            _host = new GameObject("Subtitle default view test");
+            var ui = _host.AddComponent<Ui>();
+            var view = new MessageView(new VisualElement(), ui);
+            UserSettings.ResetForTest(); // the saved setting is the default
+            Assert.That(UserSettings.Current.SubtitleScale, Is.EqualTo(SubtitleScale.Default));
+            UserSettings.Current.UiScale = 1f;
+            view.ShowForTest("Sample subtitle line.", 256, 448, bare: true);
+            Assert.That(view.IsSubtitleForTest(15), Is.True);
+            Assert.That(view.HasInlineFontSizeForTest(15), Is.True, "the default overrides the USS size");
+            // 1080p: 22 pt x 1.4 x 1.2 px/pt = 36.96 px, snapped to 37 px = 30.833 pt
+            Assert.That(view.BodyFontSizeForTest(15), Is.EqualTo(37f / 1.2f).Within(1e-3f));
+            Assert.That(view.FillFontSizeForTest(15), Is.EqualTo(view.BodyFontSizeForTest(15)).Within(1e-4f), "stroke and fill match");
+            // the band's outset grows with the text: 40 x 1.4 = 56, 32 x 1.4 = 44.8 -> 45
+            Assert.That(view.BandOutsetForTest(15), Is.EqualTo(new Vector2(56f, 45f)));
+
+            // 100% picked from the row clears the inline style again: the USS defaults draw it, as before
+            UserSettings.Current.SubtitleScale = SubtitleScale.Unscaled;
+            view.SyncSubtitleScale();
+            Assert.That(view.HasInlineFontSizeForTest(15), Is.False, "100% leaves USS untouched");
+            Assert.That(view.BodyFontSizeForTest(15), Is.EqualTo(22f));
+            Assert.That(view.BandOutsetForTest(15), Is.EqualTo(new Vector2(MessageView.BandOutsetX, MessageView.BandOutsetY)));
+        }
+
+        [Test]
+        public void TheSubtitlesMultiplierIsWorkedOutWhenAnInputChangesAndOnlyComparedPerFrame()
+        {
+            // Lane B322: MessageView asks for the pair every frame and for every window the game updates; with the
+            // default at 140% that pair comes from the fit clamp, so it is cached on its four inputs.
+            SubtitleScale.ScreenSizeForTest = new Vector2Int(1920, 1080);
+            _host = new GameObject("Subtitle multiplier cache test");
+            var ui = _host.AddComponent<Ui>();
+            var view = new MessageView(new VisualElement(), ui);
+            var screens = new[] { new Vector2Int(1920, 1080), new Vector2Int(1024, 768), new Vector2Int(1080, 1920) };
+            var layouts = new[] { UiLayout.FullWidth, UiLayout.Box21x9, UiLayout.Box16x9 };
+            foreach (float uiScale in new[] { 1f, 1.25f, 4f })
+            {
+                UserSettings.Current.UiScale = uiScale;
+                foreach (float setting in new[] { SubtitleScale.Default, SubtitleScale.Unscaled, 2f, 0.5f })
+                {
+                    UserSettings.Current.SubtitleScale = setting;
+                    foreach (var screen in screens)
+                    {
+                        SubtitleScale.ScreenSizeForTest = screen;
+                        foreach (var layout in layouts)
+                        {
+                            SafeArea.SetLayout(layout);
+                            var now = view.SubtitleScaleNowForTest();
+                            float panel = ui.CurrentPanelScale;
+                            Assert.That(now.Multiplier,
+                                Is.EqualTo(SubtitleScale.MultiplierForPanel(panel, setting, screen.x, screen.y)).Within(1e-6f),
+                                $"ui={uiScale} sub={setting} {screen.x}x{screen.y} {layout}");
+                            Assert.That(now.PxPerPt,
+                                Is.EqualTo(SubtitleScale.PixelsPerPoint(panel, screen.x, screen.y)).Within(1e-6f));
+                            // Nothing changed in between: the same pair comes back
+                            Assert.That(view.SubtitleScaleNowForTest(), Is.EqualTo(now));
+                        }
+                    }
+                }
+            }
+            SafeArea.SetLayout(UiLayout.FullWidth);
+            // A command-line pin is an input like the others
+            SubtitleScale.ScreenSizeForTest = screens[0];
+            SubtitleScale.CliOverrideForTest = 1.6f;
+            Assert.That(view.SubtitleScaleNowForTest().Multiplier,
+                Is.EqualTo(SubtitleScale.MultiplierForPanel(ui.CurrentPanelScale, 1.6f, 1920, 1080)).Within(1e-6f));
+        }
+
+        [Test]
         public void ClampsAtFitCeilingPortraitWidthAndPhysicalFloor()
         {
-            // Setting clamp: 50%-200%, invalid -> 100%
+            // Setting clamp: 50%-200%, invalid -> the default (lane B322: 140%, as any other setting falls back to its default)
             Assert.That(SubtitleScale.Clamp(0.2f), Is.EqualTo(0.5f).Within(1e-6f));
             Assert.That(SubtitleScale.Clamp(3.5f), Is.EqualTo(2f).Within(1e-6f));
-            Assert.That(SubtitleScale.Clamp(float.NaN), Is.EqualTo(1f));
-            Assert.That(SubtitleScale.Clamp(float.PositiveInfinity), Is.EqualTo(1f));
-            Assert.That(SubtitleScale.Clamp(-1f), Is.EqualTo(1f));
-            Assert.That(SubtitleScale.Clamp(0f), Is.EqualTo(1f));
+            foreach (float bad in new[] { float.NaN, float.PositiveInfinity, float.NegativeInfinity, -1f, 0f })
+                Assert.That(SubtitleScale.Clamp(bad), Is.EqualTo(SubtitleScale.Default), $"clamp of {bad}");
 
             // Interface at its largest (lane B280: the window's top stop, 162% -> panel 1.296 at 16:9) + Subtitle 200%
             // (unclamped 2.59) clamps to MaxCombinedScale (2.0)
@@ -140,10 +246,10 @@ namespace FFXU.Tests
         [Test]
         public void SettingsPersistenceAndCommandLineOverrideWork()
         {
-            // Old settings file without SubtitleScale defaults to 100%
+            // A settings file from before lane B282 (no SubtitleScale field) gets the default, 140% (lane B322)
             File.WriteAllText(Path.Combine(_dir, "settings.json"), "{\"UiScale\":1.0}");
             var loaded = UserSettings.Load(_dir);
-            Assert.That(loaded.SubtitleScale, Is.EqualTo(1f).Within(1e-6f));
+            Assert.That(loaded.SubtitleScale, Is.EqualTo(SubtitleScale.Default).Within(1e-6f));
 
             // Save and reload 150%
             loaded.SubtitleScale = 1.5f;
@@ -161,6 +267,58 @@ namespace FFXU.Tests
             var run = saved.WithOverrides(k => k == "subtitle-scale" ? "160" : null, _ => false);
             Assert.That(run.SubtitleScale, Is.EqualTo(1.6f).Within(1e-6f));
             Assert.That(saved.SubtitleScale, Is.EqualTo(1f).Within(1e-6f));
+            // With no --subtitle-scale the run uses the saved size, the default for a new settings object
+            Assert.That(new UserSettings().WithOverrides(_ => null, _ => false).SubtitleScale, Is.EqualTo(SubtitleScale.Default));
+            Assert.That(SubtitleScale.Parse("140"), Is.EqualTo(1.4f), "--subtitle-scale=140 parses to the default");
+        }
+
+        [Test]
+        public void SavedSettingsStillAtTheOldDefaultMoveToOneFortyOnce()
+        {
+            // Lane B322: every file saved since B282 holds 100% (the old default), so a file without the version
+            // field that still holds it gets 140% once; a size the player picked stays; 100% chosen afterwards stays.
+            string path = Path.Combine(_dir, "settings.json");
+            File.WriteAllText(path, "{\"UiScale\":1.0,\"SubtitleScale\":1.0}");
+            var moved = UserSettings.Load(_dir);
+            Assert.That(moved.SubtitleScale, Is.EqualTo(SubtitleScale.Default).Within(1e-6f), "the old default moves once");
+            Assert.That(moved.SubtitleScaleVersion, Is.EqualTo(1));
+
+            // The move is saved with the settings (JsonUtility writes 1.4f as 1.399999976158142, which reads back as
+            // 1.4f), and the saved file loads back without moving anything again
+            moved.Save(_dir);
+            string saved = File.ReadAllText(path);
+            Assert.That(saved, Does.Contain("\"SubtitleScaleVersion\": 1"));
+            Assert.That(JsonUtility.FromJson<UserSettings>(saved).SubtitleScale, Is.EqualTo(SubtitleScale.Default).Within(1e-6f));
+            Assert.That(UserSettings.Load(_dir).SubtitleScale, Is.EqualTo(SubtitleScale.Default).Within(1e-6f));
+
+            // 100% picked again after the move is the player's: it survives save and load (the file says version 1)
+            var again = UserSettings.Load(_dir);
+            again.SubtitleScale = SubtitleScale.Unscaled;
+            again.Save(_dir);
+            Assert.That(UserSettings.Load(_dir).SubtitleScale, Is.EqualTo(1f).Within(1e-6f), "100% chosen again stays");
+            UserSettings.Load(_dir).Save(_dir);
+            Assert.That(UserSettings.Load(_dir).SubtitleScale, Is.EqualTo(1f).Within(1e-6f), "and stays through the next save");
+
+            // A file the current build writes at 100% (version 1) is never moved
+            File.WriteAllText(path, "{\"SubtitleScale\":1.0,\"SubtitleScaleVersion\":1}");
+            Assert.That(UserSettings.Load(_dir).SubtitleScale, Is.EqualTo(1f).Within(1e-6f));
+
+            // Any other size in an old file was the player's pick and stays where it was
+            foreach (float pick in new[] { 0.5f, 0.95f, 1.5f, 2f })
+            {
+                File.WriteAllText(path, "{\"SubtitleScale\":" + pick.ToString(System.Globalization.CultureInfo.InvariantCulture) + "}");
+                var kept = UserSettings.Load(_dir);
+                Assert.That(kept.SubtitleScale, Is.EqualTo(pick).Within(1e-6f), $"pick {pick}");
+                Assert.That(kept.SubtitleScaleVersion, Is.EqualTo(1));
+            }
+
+            // The other one-time moves in the same load still run (a file from before B63 and the FSR 3 default)
+            File.WriteAllText(path, "{\"SubtitleScale\":1.0,\"AntiAliasing\":0}");
+            var all = UserSettings.Load(_dir);
+            Assert.That(all.SubtitleScale, Is.EqualTo(SubtitleScale.Default).Within(1e-6f));
+            Assert.That(all.AntiAliasingVersion, Is.EqualTo(1));
+            Assert.That(all.MovieFrameGen, Is.True);
+            Assert.That(all.MovieFrameGenVersion, Is.EqualTo(1));
         }
 
         [Test]
@@ -244,6 +402,38 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void ANewSettingsFileShowsOneFortyOnTheRowWithAnIdleReset()
+        {
+            // Lane B322: a fresh install (no saved size) opens Settings on 140%; the slider's own stops lead there
+            UserSettings.ResetForTest();
+            Assert.That(Paths.IsTemporary(Paths.Data), Is.True, "the test runs on a temporary data folder");
+            Assert.That(UserSettings.Current.SubtitleScale, Is.EqualTo(SubtitleScale.Default).Within(1e-6f));
+            UserSettings.Current.UiScale = 1f;
+            _host = new GameObject("Subtitle fresh settings row test");
+            var ui = _host.AddComponent<Ui>();
+            _pause = new PauseView(new VisualElement(), ui);
+            _pause.OpenForTest();
+            var options = _pause.Options;
+            options.SuppressSaveForTest = true;
+            options.Show(null, null);
+            Assert.That(options.TryRowTextForTest(OptionsPanel.InterfacePage, "Subtitle size", out string text), Is.True);
+            Assert.That(text, Is.EqualTo("140%"));
+            Assert.That(options.SubtitleScaleRowForTest.ResetEnabledForTest, Is.False, "at the default Reset has nothing to do");
+
+            // Left and Right step the same stops as before: 130% below the default, 150% two stops above
+            Assert.That(options.FocusAndStepRowForTest(OptionsPanel.InterfacePage, "Subtitle size", -1), Is.True);
+            Assert.That(UserSettings.Current.SubtitleScale, Is.EqualTo(1.3f).Within(1e-6f));
+            Assert.That(options.SubtitleScaleRowForTest.ValueText, Is.EqualTo("130%"));
+            Assert.That(options.SubtitleScaleRowForTest.ResetEnabledForTest, Is.True);
+            Assert.That(options.FocusAndStepRowForTest(OptionsPanel.InterfacePage, "Subtitle size", 1), Is.True);
+            Assert.That(UserSettings.Current.SubtitleScale, Is.EqualTo(SubtitleScale.Default).Within(1e-6f), "140% is a stop");
+            Assert.That(options.SubtitleScaleRowForTest.ResetEnabledForTest, Is.False);
+            Assert.That(options.FocusAndStepRowForTest(OptionsPanel.InterfacePage, "Subtitle size", 1), Is.True);
+            Assert.That(UserSettings.Current.SubtitleScale, Is.EqualTo(1.5f).Within(1e-6f));
+            Assert.That(options.SubtitleScaleRowForTest.ValueText, Is.EqualTo("150%"));
+        }
+
+        [Test]
         public void SettingsRowStepsDragsResetsAndLocksOnCommandLineOverride()
         {
             UserSettings.Current.UiScale = 1f;
@@ -264,6 +454,7 @@ namespace FFXU.Tests
             Assert.That(options.TryRowEnabledForTest(OptionsPanel.InterfacePage, "Subtitle size", out bool enabled, out bool greyed), Is.True);
             Assert.That(enabled, Is.True);
             Assert.That(greyed, Is.False);
+            Assert.That(row.ResetEnabledForTest, Is.True, "100% is no longer the default: Reset has work to do (lane B322)");
 
             // Step down and up
             Assert.That(options.FocusAndStepRowForTest(OptionsPanel.InterfacePage, "Subtitle size", -1), Is.True);
@@ -273,16 +464,26 @@ namespace FFXU.Tests
             Assert.That(UserSettings.Current.SubtitleScale, Is.EqualTo(2f).Within(1e-6f));
             Assert.That(row.ValueText, Is.EqualTo("200%"));
 
-            // Reset returns to 100%
+            // Reset returns to the default, 140% (lane B322; 100% before), where the button goes idle
             row.Reset();
-            Assert.That(UserSettings.Current.SubtitleScale, Is.EqualTo(1f).Within(1e-6f));
-            Assert.That(row.ValueText, Is.EqualTo("100%"));
+            Assert.That(UserSettings.Current.SubtitleScale, Is.EqualTo(SubtitleScale.Default).Within(1e-6f));
+            Assert.That(row.ValueText, Is.EqualTo("140%"));
+            Assert.That(row.ResetEnabledForTest, Is.False, "nothing to reset at the default");
 
-            // confirm on the row (Enter, the pad's South) resets to 100% as well (lane B280's Confirm dispatch)
+            // confirm on the row (Enter, the pad's South) resets to 140% as well (lane B280's Confirm dispatch)
             row.Dragged(1f);
             Assert.That(options.ConfirmRowForTest(OptionsPanel.InterfacePage, "Subtitle size"), Is.True);
-            Assert.That(UserSettings.Current.SubtitleScale, Is.EqualTo(1f).Within(1e-6f), "confirm resets to 100%");
+            Assert.That(UserSettings.Current.SubtitleScale, Is.EqualTo(SubtitleScale.Default).Within(1e-6f), "confirm resets to the default");
+            Assert.That(row.ValueText, Is.EqualTo("140%"));
+
+            // 100% picked by hand is kept: the slider's exact middle, and Reset lights up again
+            row.Dragged(SubtitleScale.ToPosition(SubtitleScale.Unscaled));
+            Assert.That(UserSettings.Current.SubtitleScale, Is.EqualTo(1f).Within(1e-6f));
             Assert.That(row.ValueText, Is.EqualTo("100%"));
+            Assert.That(row.ResetEnabledForTest, Is.True);
+            row.Dragged(SubtitleScale.ToPosition(SubtitleScale.Default));
+            Assert.That(UserSettings.Current.SubtitleScale, Is.EqualTo(SubtitleScale.Default).Within(1e-6f), "140% is a slider stop");
+            Assert.That(row.ResetEnabledForTest, Is.False);
 
             // Command-line override greys and locks the row and leaves saved setting untouched
             _pause.Dispose(); _pause = null;
@@ -314,7 +515,8 @@ namespace FFXU.Tests
             var ui = _host.AddComponent<Ui>();
             var view = new MessageView(new VisualElement(), ui);
             view.ShowForTest("Sample subtitle line.", 256, 448, bare: true);
-            foreach (float scale in new[] { 0.5f, 1f, 2f })
+            // the default (140%, lane B322) included: a scaled size allocates no more per frame than 100%
+            foreach (float scale in new[] { 0.5f, 1f, SubtitleScale.Default, 2f })
             {
                 UserSettings.Current.SubtitleScale = scale;
                 for (int i = 0; i < 4; i++) view.Tick(1f / 60f); // settle

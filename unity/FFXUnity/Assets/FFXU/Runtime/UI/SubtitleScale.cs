@@ -11,15 +11,23 @@ namespace FFXU.Runtime.UI
     /// One place that turns the saved <see cref="UserSettings.SubtitleScale"/> (1 = "100%") and the active
     /// <see cref="InterfaceScale"/> panel scale into the effective subtitle scale, clamped to what fits the window.
     /// Kept separate from <see cref="InterfaceScale"/> so UI-scale work merges cleanly.
-    /// <para>At 100% the relative multiplier is strictly <c>1.0</c>, leaving every subtitle property on its USS
-    /// defaults (exact match to before lane B282). At any other size, the effective combined scale is
+    /// <para>At 100% (<see cref="Unscaled"/>) the relative multiplier is strictly <c>1.0</c>, leaving every subtitle
+    /// property on its USS defaults (exact match to before lane B282). At any other size, the effective combined scale is
     /// <c>panelScale × subtitleScale</c>, clamped between a physical readability floor (<see cref="MinPhysicalFontPx"/>)
     /// and a window-fit ceiling (<see cref="MaxCombined"/>), and font sizes snap to whole physical pixels so smaller
     /// subtitles stay crisp with no half-pixel blur.</para>
+    /// <para>Lane B322: the default is 140%. <see cref="Default"/> is the setting new settings start from and the row's
+    /// Reset returns to; <see cref="Unscaled"/> is 100%, the size that needs no inline style at all. The two are no longer
+    /// the same value, so the fast paths ask <see cref="IsUnscaled"/> and the row asks <see cref="IsDefault"/>.</para>
     /// </summary>
     public static class SubtitleScale
     {
-        public const float Default = 1f, Min = 0.5f, Max = 2f;
+        /// <summary>The default Subtitle size for new settings and the row's Reset and Confirm: 140% (lane B322, the owner
+        /// 2026-12-14: "set default subtitle size to 140%"; 100% before).</summary>
+        public const float Default = 1.4f, Min = 0.5f, Max = 2f;
+        /// <summary>100%: the relative multiplier is exactly 1, so no subtitle property is overridden. The default before
+        /// lane B322, which a saved settings file that still holds it leaves once (<see cref="UserSettings.Load"/>).</summary>
+        public const float Unscaled = 1f;
         /// <summary>Base body font size in UI points (matches <c>.ui-game</c> in <c>ffxu.uss</c>).</summary>
         public const float BaseBodyFontSize = 22f;
         /// <summary>Base heavy-style outline width in UI points (matches <c>.message-bare.message-heavy Label</c>).</summary>
@@ -91,12 +99,18 @@ namespace FFXU.Runtime.UI
         /// <summary>The active subtitle size setting for this run (CLI override over <see cref="UserSettings.SubtitleScale"/>).</summary>
         public static float EffectiveSetting => CliOverride ?? Clamp(UserSettings.Current.SubtitleScale);
 
-        /// <summary>Clamps a stored or parsed setting to [50%, 200%]; NaN, infinity and non-positive give 100%.</summary>
+        /// <summary>Clamps a stored or parsed setting to [50%, 200%]; NaN, infinity and non-positive values are not a
+        /// size the player picked and give the default.</summary>
         public static float Clamp(float setting) =>
             float.IsNaN(setting) || float.IsInfinity(setting) || setting <= 0f ? Default : Mathf.Clamp(setting, Min, Max);
 
-        /// <summary>True when <paramref name="setting"/> is effectively 100% (no scaling override needed).</summary>
+        /// <summary>True when <paramref name="setting"/> is the default size (<see cref="Default"/>, 140%): the row's
+        /// Reset has nothing to do.</summary>
         public static bool IsDefault(float setting) => Mathf.Abs(Clamp(setting) - Default) < 1e-4f;
+
+        /// <summary>True when <paramref name="setting"/> is 100%: no scaling override is needed, so the fast paths of
+        /// <see cref="EffectiveForPanel"/> and <see cref="MultiplierForPanel"/> return without the fit clamp.</summary>
+        public static bool IsUnscaled(float setting) => Mathf.Abs(Clamp(setting) - Unscaled) < 1e-4f;
 
         /// <summary>Screen pixels per reference unit before <see cref="InterfaceScale"/> panel scale (<c>Expand</c>).</summary>
         internal static float ReferenceExpand(int width, int height)
@@ -139,14 +153,15 @@ namespace FFXU.Runtime.UI
         /// <summary>
         /// Effective combined subtitle scale (<c>InterfaceScale.Panel × subtitleSetting</c>), clamped to what fits the
         /// <paramref name="width"/>×<paramref name="height"/> window. At 100% returns <paramref name="panelScale"/>
-        /// unchanged so 100% is identical to today at every Interface scale.
+        /// unchanged so 100% is identical to before lane B282 at every Interface scale. Every other size, the default
+        /// included, takes the same clamp (a dozen float operations, nothing allocated).
         /// </summary>
         public static float EffectiveForPanel(float panelScale, float subtitleSetting, int width, int height)
         {
             float sub = Clamp(subtitleSetting);
             if (!(panelScale > 0f) || !float.IsFinite(panelScale)) panelScale = InterfaceScale.Base;
             float combined = panelScale * sub;
-            if (IsDefault(sub)) return combined;
+            if (IsUnscaled(sub)) return combined;
             float hi = MaxCombined(width, height);
             float lo = Mathf.Min(MinCombined(width, height), hi);
             return Mathf.Clamp(combined, lo, hi);
@@ -161,13 +176,13 @@ namespace FFXU.Runtime.UI
             Effective(uiScale, subtitleSetting, Screen.width, Screen.height);
 
         /// <summary>
-        /// Multiplier applied inside the already-scaled UI panel (<c>1.0</c> at 100%). Every subtitle path uses this
-        /// single helper so body text, speaker label, stroke, band and wrapping stay in lockstep.
+        /// Multiplier applied inside the already-scaled UI panel (<see cref="Unscaled"/> at 100%). Every subtitle path uses
+        /// this single helper so body text, speaker label, stroke, band and wrapping stay in lockstep.
         /// </summary>
         public static float MultiplierForPanel(float panelScale, float subtitleSetting, int width, int height)
         {
             float sub = Clamp(subtitleSetting);
-            if (IsDefault(sub)) return Default;
+            if (IsUnscaled(sub)) return Unscaled;
             if (!(panelScale > 0f) || !float.IsFinite(panelScale)) panelScale = InterfaceScale.Base;
             return EffectiveForPanel(panelScale, sub, width, height) / panelScale;
         }
@@ -184,7 +199,7 @@ namespace FFXU.Runtime.UI
         public static bool Capped(float uiScale, float subtitleSetting, int width, int height)
         {
             float sub = Clamp(subtitleSetting);
-            if (IsDefault(sub)) return false;
+            if (IsUnscaled(sub)) return false;
             float panel = InterfaceScale.Panel(uiScale, width, height);
             return panel * sub > MaxCombined(width, height) + 1e-4f;
         }
@@ -200,11 +215,11 @@ namespace FFXU.Runtime.UI
         /// <summary>
         /// Scales a base UI-point font size by <paramref name="multiplier"/> and snaps it to a whole physical pixel
         /// at <paramref name="pxPerPt"/> so smaller subtitles stay crisp without half-pixel blur. At multiplier 1.0
-        /// returns <paramref name="basePoints"/> unchanged.
+        /// (100%) returns <paramref name="basePoints"/> unchanged.
         /// </summary>
         public static float CrispFontSize(float basePoints, float multiplier, float pxPerPt)
         {
-            if (Mathf.Abs(multiplier - Default) < 1e-4f) return basePoints;
+            if (Mathf.Abs(multiplier - Unscaled) < 1e-4f) return basePoints;
             float raw = basePoints * multiplier;
             if (!(pxPerPt > 0f) || !float.IsFinite(pxPerPt)) return Mathf.Round(raw);
             float phys = Mathf.Max(MinPhysicalFontPx, Mathf.Round(raw * pxPerPt));
