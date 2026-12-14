@@ -199,7 +199,10 @@ namespace FFXU.Runtime.UI.Battle.Overdrive
                 return;
             }
 
-            _atlas.EnsureLoading(w.SlotsMagicId);
+            int language = GameHost.Instance?.View.Current is { } snap && snap.World.Language != LocalizedAssets.UnknownLanguage
+                ? snap.World.Language
+                : 1;
+            _atlas.EnsureLoading(w.SlotsMagicId, language);
             if (_atlas.Poll() || _atlas.Version != _atlasVersion)
             {
                 _atlasVersion = _atlas.Version;
