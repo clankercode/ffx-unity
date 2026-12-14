@@ -3578,3 +3578,15 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   marker and arrow draw at 65% in both looks. `--blitz-exhibition` picks the opponent for live runs. Owner check 327.
   Follow-up (optional): poison (`v70`/`v226`/`v281`) and wither (`v71`-`v76`/`v227`) are separate Atel arrays; the
   game's own minimap ignores them.
+- **B354 ground-effects landed add6fbba9** (94595a5b1; agy Neon review: land, global `_ffx_effect_copy` cleared after
+  effect passes). RWTT ground shatter and 7 special VSP forms (Leaping Swing, Double Reaper and kin), Z-clears, NClip
+  culling, alpha clip; textured petrify shards. Native 574/0/4, sweep 3/3, Vulkan + OpenGL live. Owner check 329.
+- **B360 results-gear landed 683e787ad** (7113a7d11; agy Neon review: land, fix 49d426014 + dab3ea134: sell prices
+  read from the game's `arms_rate.bin` at boot, no shop visit needed). Battle results show slot dots and sell value
+  per won item. Follow-up: a file mod that overrides `arms_rate.bin` reaches battle results only after a weapon shop
+  opens once. Owner check 330.
+- **B363 editmode-corruption landed e612bf0a9** (a4894c7d4; Opus-medium review: land, fix 6d9b84f8c). The build-185
+  EditMode crashes were a test (`ResumeControlTests`, B42) re-running `GameInput`'s static constructor; compiled
+  code kept the freed arrays. Tests only: the check reads the initialiser's IL, a census bans static-constructor
+  re-runs in FFXU code, and `StaticTablesGuard` fails any test that swaps GameInput's tables. 3 full runs 4131/0,
+  review run 4154/0. Open: the MessageViewBare 1440 B allocation flake has another cause.

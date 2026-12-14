@@ -2346,6 +2346,17 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      the killing blow and the overkill animation plays.
      Result:
 
+329. **Leaping Swing / Double Reaper ground effect drawn right** (B354 ground-effects, add6fbba9). In battle on Sin
+     (`sins02`), let Gemini use Leaping Swing or Double Reaper and play a few turns after it ends, in both looks (F7)
+     and also at 21:9, MSAA 4× and 50% render scale + FSR1: the floor lifts into textured blue slabs with a seamless
+     collar, no grey polygon and no edge marks after the move. Kill an Iron Giant (or a petrified fiend): its shards
+     are textured grey. Cast Water and summon Ifrit: ordinary magic and summons look as before.
+     Result:
+330. **Battle results: slot dots and sell value for won equipment** (B360 results-gear, 683e787ad). Win a battle that
+     drops equipment without having opened a shop first: each "Equipment won" row shows the field menu's slot dots
+     (`●`/`○`) and its sell value right-aligned by the owner (`9,999 G`, `10k G`, `123k G`, `1.2M G`); hovering the row
+     shows the exact gil.
+     Result:
 ## Done
 
 291. **Zanarkand cloister skip lands you at Spectral Keeper** (B321 zanarkand-cloister, 0c1f5f322). Enter the Zanarkand
