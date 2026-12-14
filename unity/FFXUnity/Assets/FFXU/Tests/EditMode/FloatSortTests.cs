@@ -180,6 +180,83 @@ namespace FFXU.Tests.EditMode
             }
         }
 
+        // values with what Mono's sorts order and a heapsort's "<" does not: NaN, infinities and both zeros among numbers
+        private static float SpecialValue(System.Random rng) => rng.Next(6) switch
+        {
+            0 => float.NaN,
+            1 => float.PositiveInfinity,
+            2 => float.NegativeInfinity,
+            3 => rng.Next(2) == 0 ? -0f : 0f,
+            4 => rng.Next(-3, 4),
+            _ => AnyValue(rng),
+        };
+
+        [Test]
+        public void FloatSortOrdersNaNAsMonoSortsDo()
+        {
+            // Review B315: Mono's comparer puts a NaN before every number; a heapsort's "<" leaves it anywhere (one NaN
+            // of nine came out at a median's place in 236 of 2000 arrays, where Mono's never did). With a NaN in the
+            // range FloatSort gives Mono's own order, bit for bit (a signed zero's place included), so every caller
+            // reads what it read before. The NaN is put inside the sorted range: outside it the range takes the heap's
+            // own path, where a -0 beside a +0 may stand in either order (the test above)
+            var rng = new Random(318);
+            foreach (int n in Lengths)
+            for (int round = 0; round < 12; round++)
+            {
+                var values = new float[n + 3];
+                for (int i = 0; i < values.Length; i++) values[i] = SpecialValue(rng);
+                if (n > 0) values[rng.Next(n)] = float.NaN;
+                var got = (float[])values.Clone();
+                var want = (float[])values.Clone();
+                FloatSort.Sort(got, n);
+                Array.Sort(want, 0, n);
+                SameBits(got, want, $"{n} values with NaN, round {round}");
+            }
+
+            foreach (int n in Lengths)
+            for (int round = 0; round < 12; round++)
+            {
+                var got = new List<float>(n);
+                var want = new List<float>(n);
+                for (int i = 0; i < n; i++) { float v = SpecialValue(rng); got.Add(v); want.Add(v); }
+                if (n > 0) { int at = rng.Next(n); got[at] = float.NaN; want[at] = float.NaN; }
+                FloatSort.Sort(got);
+                want.Sort();
+                SameBits(got.ToArray(), want.ToArray(), $"{n} list values with NaN, round {round}");
+            }
+
+            // infinities and repeats, no NaN and no -0: the heap's own path, the floats where Array.Sort puts them
+            foreach (int n in Lengths)
+            for (int round = 0; round < 12; round++)
+            {
+                var values = new float[n + 3];
+                for (int i = 0; i < values.Length; i++)
+                    values[i] = rng.Next(5) switch { 0 => float.PositiveInfinity, 1 => float.NegativeInfinity, 2 => 7f, _ => AnyValue(rng) };
+                var got = (float[])values.Clone();
+                var want = (float[])values.Clone();
+                FloatSort.Sort(got, n);
+                Array.Sort(want, 0, n);
+                SameBits(got, want, $"{n} values with infinities, round {round}");
+            }
+        }
+
+        [Test]
+        public void FireDetectorMedianOfNaNIsWhatArraySortGave()
+        {
+            // the detector's measure and the fire sizes' rolling median sort samples; with a NaN among them the median
+            // is what Array.Sort gave before (a number while fewer than half are NaN), never the NaN by the heap's chance
+            var rng = new Random(319);
+            for (int round = 0; round < 1000; round++)
+            {
+                int count = 1 + rng.Next(64);
+                var values = new float[2048];
+                for (int i = 0; i < count; i++) values[i] = rng.Next(5) == 0 ? float.NaN : AnyValue(rng);
+                float got = FireDetector.MedianInPlace((float[])values.Clone(), count);
+                Assert.That(BitConverter.SingleToInt32Bits(got), Is.EqualTo(BitConverter.SingleToInt32Bits(Before(values, count))),
+                    $"round {round}, count {count}");
+            }
+        }
+
         [Test]
         public void FireDetectorMedianAllocatesNothing()
         {
