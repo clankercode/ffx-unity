@@ -116,10 +116,15 @@ it presses, it reads the game's windows again and refuses when any open window i
 (`g_AtelMsgWindows +0x1d` bits `0x62`, a choice count in `+0x16 >> 8`, a text box record with rows, or the pad
 handler `TOFuncPadMessageSelect` / `TOFuncPadMessageInputValue`), when a battle runs or is pending, a menu slot is
 open (name entry, save points, the tutorial's screens), the Triangle menu, Esc menu or pause runs, the message bank
-is not the field's, or the player has control. One Confirm on a choice picks its row, which is why the check is on
-the update itself and not a Unity snapshot; it is also reported (`ffxu_cutscene_skip_choice_seen`) and the skip stops
-as `StopReason.Choice` and hands the choice back. While the skip runs the per-page lock of `msg_skip` is waived (no
-1/10 lock, no 150 ms floor, in Classic too): a line ends as soon as the game takes the press, and a page with another
+is not the field's, the map is the title/boot room or a Blitzball match (0x17, 0x15c, 62: the match HUD reads as
+open messages), C# holds it (`ffxu_set_cutscene_skip_ui_hold`: a movie plays or FFXU's own UI is up, pushed each
+frame so the updates before C#'s next frame never press), or the player has control. Each skip has its own press
+count (`started()` bumps a generation; a stop and restart inside one update starts from 0), and the native active
+flag is cleared when a game stops (`msg_skip::reset`), so a new game never starts with the skip on. One Confirm on
+a choice picks its row, which is why the check is on the update itself and not a Unity snapshot; it is also
+reported (`ffxu_cutscene_skip_choice_seen`) and the skip stops as `StopReason.Choice` and hands the choice back.
+While the skip runs the per-page lock of `msg_skip` is waived (no 1/10 lock, no 150 ms floor, in Classic too): a line
+ends as soon as the game takes the press, and a page with another
 after it still turns one page per press. C# keeps the tutorial path (the pacer leaves the menu slots alone), the stop
 rules and the speed, and taps a plain line itself only when one waits `NativeFallbackUpdates` (32) with no native
 press; with an older plug-in (`-1` presses) it taps as before. `CutsceneSkip.IsChoice` now counts mode `0x40` (number

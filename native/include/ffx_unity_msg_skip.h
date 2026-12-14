@@ -30,5 +30,7 @@ int32_t ffxu_message_voice_x1_ms(ffxu_game *g, uint32_t window, int32_t closed);
  * skip started; and 1 when a choice or number entry was open on the last update the skip ran. Safe with NULL g. */
 uint32_t ffxu_cutscene_skip_presses(ffxu_game *g);
 int32_t ffxu_cutscene_skip_choice_seen(ffxu_game *g);
+/* Lane B344 review: 1 while FFXU's skip sees a movie or an FFXU screen owning input; the pacer then never presses. */
+void ffxu_set_cutscene_skip_ui_hold(ffxu_game *g, int32_t hold);
 
 #endif

@@ -22,7 +22,11 @@ namespace FFXU.Interop
         [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         private static extern int ffxu_cutscene_skip_choice_seen(IntPtr g);
 
+        [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        private static extern void ffxu_set_cutscene_skip_ui_hold(IntPtr g, int hold);
+
         private bool _noCutsceneSkipPacer;
+        private bool _noCutsceneSkipUiHold;
         private bool _noMessageSkip;
         private bool _noCutsceneSkipActive;
         private bool _noMessageVoiceX1Ms;
@@ -69,6 +73,17 @@ namespace FFXU.Interop
             if (_noCutsceneSkipPacer) return false;
             try { return ffxu_cutscene_skip_choice_seen(_game) != 0; }
             catch (EntryPointNotFoundException) { _noCutsceneSkipPacer = true; return false; }
+        }
+
+        /// <summary>
+        /// Lane B344 review: tells the native pacer that the skip sees a movie or an FFXU screen owning input, so it
+        /// presses nothing from the game's next update instead of a Unity frame later. Old plug-ins: no-op.
+        /// </summary>
+        public void SetCutsceneSkipUiHold(bool hold)
+        {
+            if (_noCutsceneSkipUiHold) return;
+            try { ffxu_set_cutscene_skip_ui_hold(_game, hold ? 1 : 0); }
+            catch (EntryPointNotFoundException) { _noCutsceneSkipUiHold = true; }
         }
 
         /// <summary>
