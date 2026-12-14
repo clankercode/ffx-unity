@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using UnityEngine;
+using UnityEngine.Experimental.Rendering;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.RenderGraphModule;
 using UnityEngine.Rendering.RenderGraphModule.Util;
@@ -10,6 +12,7 @@ namespace FFXU.Runtime.Effects
     internal sealed class EffectRenderPasses : IDisposable
     {
         private readonly Material _screen;
+        private readonly RwttPass _rwtt = new();
         private readonly GeometryPass _main = new(EffectDrawView.PassMain, RenderPassEvent.AfterRenderingTransparents);
         private readonly GeometryPass _dtt = new(EffectDrawView.PassDtt, (RenderPassEvent)((int)RenderPassEvent.AfterRenderingTransparents + 2));
         private readonly GeometryPass _after = new(EffectDrawView.PassAfterPost, (RenderPassEvent)((int)RenderPassEvent.BeforeRenderingPostProcessing + 1));
@@ -27,6 +30,7 @@ namespace FFXU.Runtime.Effects
         {
             var view = EffectsRuntime.Instance;
             if (view == null) return;
+            if (view.Draw.NeedsRwttRender) renderer.EnqueuePass(_rwtt);
             if (view.Draw.HasPass(EffectDrawView.PassMain)) renderer.EnqueuePass(_main);
             if (view.Draw.HasPass(EffectDrawView.PassDtt)) renderer.EnqueuePass(_dtt);
             if (view.Draw.HasPass(EffectDrawView.PassAfterPost)) renderer.EnqueuePass(_after);
@@ -34,6 +38,142 @@ namespace FFXU.Runtime.Effects
                 renderer.EnqueuePass(_overlay);
         }
         public void Dispose() => CoreUtils.Destroy(_screen);
+
+        /// <summary>
+        /// Lane B354: renders the active battle map from the game's top-down orthographic RWTT camera into
+        /// <see cref="RwttTarget"/>'s 512x512 RenderTexture. Enqueued only on the single frame RWTT turns on,
+        /// changes generation, or switches look (zero per-frame cost otherwise). Runs at
+        /// <see cref="RenderPassEvent.BeforeRendering"/> so URP restores all main-camera shader globals before
+        /// opaques, transparents, and effects draw.
+        /// </summary>
+        private sealed class RwttPass : ScriptableRenderPass
+        {
+            private static readonly int WaterReflectId = Shader.PropertyToID("_FfxuWaterReflect");
+            private readonly List<(Renderer Renderer, Material Material, int Submesh)> _opaque = new(128);
+            private readonly List<(Renderer Renderer, Material Material, int Submesh)> _transparent = new(64);
+            private readonly HashSet<Renderer> _skySet = new();
+            private readonly Plane[] _frustumPlanes = new Plane[6];
+            private readonly Vector4[] _clipPlanes = new Vector4[6];
+
+            internal RwttPass() { renderPassEvent = RenderPassEvent.BeforeRendering; }
+
+            private sealed class Data
+            {
+                public TextureHandle Color;
+                public OffscreenCameraGlobals.Params Globals;
+                public Plane[] FrustumPlanes;
+                public Vector4[] ClipPlanes;
+                public List<(Renderer Renderer, Material Material, int Submesh)> Opaque;
+                public List<(Renderer Renderer, Material Material, int Submesh)> Transparent;
+                public OffscreenRoomClip.Saved SavedRoomClip;
+                public Vector4 SavedWaterReflect;
+            }
+
+            public override void RecordRenderGraph(RenderGraph graph, ContextContainer frameData)
+            {
+                var view = EffectsRuntime.Instance;
+                var world = StateView3D.Instance;
+                if (view == null || world == null || !view.Draw.NeedsRwttRender) return;
+
+                var rwtt = view.Draw.Rwtt;
+                var state = rwtt.State;
+                var handle = rwtt.EnsureColorHandle();
+                if (handle == null || handle.rt == null) return;
+
+                _opaque.Clear();
+                _transparent.Clear();
+                _skySet.Clear();
+                var skies = world.SkyRenderers;
+                for (int i = 0; i < skies.Count; i++)
+                    if (skies[i] != null) _skySet.Add(skies[i]);
+
+                var parts = world.MapParts;
+                for (int i = 0; i < parts.Count; i++)
+                {
+                    var r = parts[i].Renderer;
+                    if (r == null || !r.enabled || !r.gameObject.activeInHierarchy) continue;
+                    if (r.gameObject.layer == StateView3D.HiddenLayer || _skySet.Contains(r)) continue;
+                    var mats = r.sharedMaterials;
+                    if (mats == null) continue;
+                    for (int s = 0; s < mats.Length; s++)
+                    {
+                        var mat = mats[s];
+                        if (mat == null) continue;
+                        if (mat.renderQueue < (int)RenderQueue.Transparent)
+                            _opaque.Add((r, mat, s));
+                        else
+                            _transparent.Add((r, mat, s));
+                    }
+                }
+
+                RwttCamera.Build(in state, out var viewMat, out var projMat, out var eye, out float orthoSize);
+                var color = graph.ImportTexture(handle, new ImportResourceParams
+                {
+                    clearOnFirstUse = true,
+                    clearColor = new Color(0f, 0f, 0f, 1f),
+                    discardOnLastUse = false,
+                });
+                var depthDesc = new TextureDesc(RwttTarget.Size, RwttTarget.Size)
+                {
+                    name = "FFXU RWTT depth",
+                    format = GraphicsFormatUtility.GetDepthStencilFormat(24),
+                    filterMode = FilterMode.Point,
+                    wrapMode = TextureWrapMode.Clamp,
+                    clearBuffer = true,
+                    clearColor = Color.clear,
+                };
+                var depth = graph.CreateTexture(depthDesc);
+
+                using var builder = graph.AddRasterRenderPass<Data>("FFX RWTT floor snapshot", out var pass);
+                pass.Color = color;
+                pass.Globals = new OffscreenCameraGlobals.Params(
+                    viewMat, projMat, eye, RwttCamera.NearPlane, RwttCamera.FarPlane,
+                    RwttTarget.Size, RwttTarget.Size, msaaSamples: 1,
+                    Time.time, Time.deltaTime, Time.smoothDeltaTime,
+                    orthographic: true, orthoSize: orthoSize, aspect: 1f);
+                pass.FrustumPlanes = _frustumPlanes;
+                pass.ClipPlanes = _clipPlanes;
+                pass.Opaque = _opaque;
+                pass.Transparent = _transparent;
+                pass.SavedRoomClip = OffscreenRoomClip.Capture();
+                pass.SavedWaterReflect = Shader.GetGlobalVector(WaterReflectId);
+
+                // Write / ReadWrite (not WriteAll, which sets Discard and skips LoadAction.Clear — leaving
+                // forward-Z OpenGL depth at 0.0 and failing every LEqual fragment).
+                builder.SetRenderAttachment(color, 0, AccessFlags.Write);
+                builder.SetRenderAttachmentDepth(depth, AccessFlags.ReadWrite);
+                builder.AllowPassCulling(false);
+                builder.AllowGlobalStateModification(true);
+                builder.SetRenderFunc(static (Data p, RasterGraphContext ctx) =>
+                {
+                    var cmd = ctx.cmd;
+                    cmd.ClearRenderTarget(true, true, new Color(0f, 0f, 0f, 1f));
+                    bool yFlipped = SystemInfo.graphicsUVStartsAtTop
+                        && ctx.GetTextureUVOrigin(p.Color) == TextureUVOrigin.BottomLeft;
+                    OffscreenRoomClip.Begin(cmd);
+                    cmd.SetGlobalVector(WaterReflectId, Vector4.zero);
+                    OffscreenCameraGlobals.Apply(cmd, in p.Globals, yFlipped, p.FrustumPlanes, p.ClipPlanes);
+
+                    for (int i = 0; i < p.Opaque.Count; i++)
+                    {
+                        var d = p.Opaque[i];
+                        if (d.Renderer != null && d.Material != null)
+                            cmd.DrawRenderer(d.Renderer, d.Material, d.Submesh, 0);
+                    }
+                    for (int i = 0; i < p.Transparent.Count; i++)
+                    {
+                        var d = p.Transparent[i];
+                        if (d.Renderer != null && d.Material != null)
+                            cmd.DrawRenderer(d.Renderer, d.Material, d.Submesh, 0);
+                    }
+
+                    OffscreenRoomClip.End(cmd, in p.SavedRoomClip);
+                    cmd.SetGlobalVector(WaterReflectId, p.SavedWaterReflect);
+                });
+
+                rwtt.MarkRendered(state.Generation, world.MapLevel, Looks.LiveLook.Classic);
+            }
+        }
 
         private sealed class GeometryPass : ScriptableRenderPass
         {
