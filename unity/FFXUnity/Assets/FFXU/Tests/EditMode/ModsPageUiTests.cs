@@ -454,6 +454,80 @@ namespace FFXU.Tests
             Assert.That(Allocations.Least(() => options.Tick(true, 5.0)), Is.Zero, "idle Mods page frame must allocate 0 bytes");
         }
 
+        [Test]
+        public void ModDescriptionAndSettingLabelsCapLengthStripNewlinesAndDisableRichText()
+        {
+            string modsDir = Path.Combine(_tempDir, "mods-sanitize");
+            string modDir = Path.Combine(modsDir, "markup-mod");
+            Directory.CreateDirectory(modDir);
+            string longDesc = "<b>" + new string('D', 240) + "</b>";
+            File.WriteAllText(Path.Combine(modDir, "mod.toml"),
+                "id = \"markup-mod\"\n" +
+                "name = \"<color=red>Markup Mod</color>\"\n" +
+                "version = \"<b>1.0</b>\"\n" +
+                "api = 14\n" +
+                "enabled = true\n" +
+                "description = \"" + longDesc + "\"\n");
+            string longLabel = "<color=red>A\\nB</color>" + new string('x', 80);
+            File.WriteAllText(Path.Combine(modDir, "main.lua"),
+                "ffxu.ui.settings({\n" +
+                "  { key = \"flag\", label = \"<b>Flag\\nTitle</b>\", kind = \"bool\", default = true, labels = { \"" + longLabel + "\", \"<i>On\\nNow</i>\" } },\n" +
+                "  { key = \"mode\", label = \"Mode\", kind = \"choice\", choices = { \"a\", \"b\" }, labels = { \"<size=80>Alpha\\n1</size>\", \"Beta\" }, default = \"a\" },\n" +
+                "  { key = \"num\", label = \"<color=yellow>Count\\nRows</color>\", kind = \"int\", min = 1, max = 5, step = 1, default = 2 },\n" +
+                "})\n");
+
+            var host = new ModHost(new StubServices(), new ModState(), _ => null);
+            host.LoadAll(modsDir);
+            var mod = host.Find("markup-mod");
+            Assert.That(mod, Is.Not.Null);
+            Assert.That(mod.Running, Is.True);
+            Assert.That(mod.Description.Length, Is.LessThanOrEqualTo(200), "mod.toml description must be capped at 200 chars");
+            Assert.That(mod.DeclaredSettings.Count, Is.EqualTo(3));
+
+            var boolDef = mod.DeclaredSettings[0];
+            Assert.That(boolDef.Label.IndexOf('\n'), Is.LessThan(0), "setting label must be single-line");
+            Assert.That(boolDef.ChoiceLabels[0].Length, Is.LessThanOrEqualTo(48), "Bool label must be capped at 48 chars");
+            Assert.That(boolDef.ChoiceLabels[0].IndexOf('\n'), Is.LessThan(0), "Bool label must strip newlines");
+            Assert.That(boolDef.ChoiceLabels[1].IndexOf('\n'), Is.LessThan(0), "Bool label must strip newlines");
+
+            var choiceDef = mod.DeclaredSettings[1];
+            Assert.That(choiceDef.ChoiceLabels[0].IndexOf('\n'), Is.LessThan(0), "Choice label must strip newlines");
+
+            var intDef = mod.DeclaredSettings[2];
+            Assert.That(intDef.Label.IndexOf('\n'), Is.LessThan(0), "Int setting label must strip newlines");
+
+            // Render card in OptionsPanel and verify rich text is disabled on every label and button.
+            ModsPage.SetCards(new[]
+            {
+                new ModsPage.ModCard
+                {
+                    Id = mod.Id,
+                    Name = mod.Name,
+                    Version = mod.Version,
+                    Description = mod.Description,
+                    IsEnabled = () => true,
+                    IsRunning = () => true,
+                    Settings = new[]
+                    {
+                        new ModsPage.ModSetting { Key = boolDef.Key, Label = boolDef.Label, Kind = ModsPage.SettingKind.Bool, Labels = boolDef.ChoiceLabels.ToArray(), ReadIndex = () => 1 },
+                        new ModsPage.ModSetting { Key = choiceDef.Key, Label = choiceDef.Label, Kind = ModsPage.SettingKind.Choice, Labels = choiceDef.ChoiceLabels.ToArray(), ReadIndex = () => 0 },
+                        new ModsPage.ModSetting { Key = intDef.Key, Label = intDef.Label, Kind = ModsPage.SettingKind.Int, ReadText = () => "2" },
+                    },
+                },
+            }, Array.Empty<ModsPage.Row>(), "1 running");
+
+            var options = _view.Options;
+            options.Show(null, null);
+            options.SetCategory(OptionsPanel.ModsPageIndex);
+            options.Tick(true, 1.0);
+
+            var card = options.ModCardsForTest[0];
+            foreach (var lbl in card.Root.Query<Label>().ToList())
+                Assert.That(lbl.enableRichText, Is.False, $"Label '{lbl.text}' must disable rich text to block markup injection");
+            foreach (var btn in card.Root.Query<Button>().ToList())
+                Assert.That(btn.enableRichText, Is.False, $"Button '{btn.text}' must disable rich text to block markup injection");
+        }
+
         private sealed class StubServices : IModServices
         {
             public void Log(string modId, string text, bool error) { }

@@ -589,7 +589,7 @@ namespace FFXU.Modding
                 if (row.Type != DataType.Table) throw new ScriptRuntimeException($"ffxu.ui.settings: entry {i} must be a table");
                 var rt = row.Table;
                 string key = Text(rt, "key", "");
-                string label = Clip(Text(rt, "label", key), 48);
+                string label = Clip(OneLine(Text(rt, "label", key)), 48);
                 if (!IsSafeSettingKey(key))
                     throw new ScriptRuntimeException($"ffxu.ui.settings: entry {i} key must be 1 to 64 ASCII letters, digits, '_' or '-'");
                 string kindStr = Text(rt, "kind", "bool");
@@ -597,7 +597,7 @@ namespace FFXU.Modding
                 {
                     Key = key,
                     Label = label,
-                    Description = Clip(Text(rt, "description", ""), 160),
+                    Description = Clip(OneLine(Text(rt, "description", "")), 160),
                     OnChange = Function(rt, "on_change", new Where($"ffxu.ui.settings[{i}]")),
                 };
                 if (kindStr == "bool")
@@ -607,8 +607,8 @@ namespace FFXU.Modding
                     var lbls = rt.Get("labels");
                     if (lbls.Type == DataType.Table && !lbls.Table.Get(1).IsNil() && !lbls.Table.Get(2).IsNil())
                     {
-                        def.ChoiceLabels.Add(Clip(lbls.Table.Get(1).ToPrintString(), 48));
-                        def.ChoiceLabels.Add(Clip(lbls.Table.Get(2).ToPrintString(), 48));
+                        def.ChoiceLabels.Add(Clip(OneLine(lbls.Table.Get(1).ToPrintString()), 48));
+                        def.ChoiceLabels.Add(Clip(OneLine(lbls.Table.Get(2).ToPrintString()), 48));
                     }
                 }
                 else if (kindStr == "choice")
@@ -620,12 +620,12 @@ namespace FFXU.Modding
                     var lbls = rt.Get("labels");
                     for (int k = 1; k <= ch.Table.Length && k <= 16; k++)
                     {
-                        string v = Clip(ch.Table.Get(k).ToPrintString(), 48);
+                        string v = Clip(OneLine(ch.Table.Get(k).ToPrintString()), 48);
                         def.Choices.Add(v);
-                        string lv = lbls.Type == DataType.Table && !lbls.Table.Get(k).IsNil() ? Clip(lbls.Table.Get(k).ToPrintString(), 48) : v;
+                        string lv = lbls.Type == DataType.Table && !lbls.Table.Get(k).IsNil() ? Clip(OneLine(lbls.Table.Get(k).ToPrintString()), 48) : v;
                         def.ChoiceLabels.Add(lv);
                     }
-                    string defChoice = Clip(Text(rt, "default", def.Choices[0]), 48);
+                    string defChoice = Clip(OneLine(Text(rt, "default", def.Choices[0])), 48);
                     def.DefaultValue = def.Choices.Contains(defChoice) ? defChoice : def.Choices[0];
                 }
                 else if (kindStr == "int")

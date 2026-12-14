@@ -203,7 +203,7 @@ namespace FFXU.Runtime.UI
             Header.AddToClassList("pc-mod-card-header");
             CardBox.Add(Header);
 
-            Checkbox = new Button { name = "mod-checkbox-" + Id, text = "", focusable = false, usageHints = UsageHints.DynamicColor };
+            Checkbox = new Button { name = "mod-checkbox-" + Id, text = "", enableRichText = false, focusable = false, usageHints = UsageHints.DynamicColor };
             Checkbox.AddToClassList("pc-mod-checkbox");
             TickMark = new VisualElement { pickingMode = PickingMode.Ignore, usageHints = UsageHints.DynamicTransform };
             TickMark.AddToClassList("pc-mod-checkbox-tick");
@@ -635,7 +635,7 @@ namespace FFXU.Runtime.UI
             }
             else
             {
-                var button = new Button { name = "mod-setting-" + def.Key, focusable = false, usageHints = UsageHints.DynamicColor };
+                var button = new Button { name = "mod-setting-" + def.Key, enableRichText = false, focusable = false, usageHints = UsageHints.DynamicColor };
                 button.AddToClassList("pc-setting");
                 button.AddToClassList("pc-mod-setting-row");
                 clip.Add(button);
