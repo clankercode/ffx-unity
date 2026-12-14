@@ -233,7 +233,7 @@ namespace FFXU.Runtime.UI.Cloister
                 _speedHeld = true;
             }
             _startPendingUntil = Time.realtimeSinceStartupAsDouble + 1.0;
-            _game.SetSpeed(CutsceneSkip.SkipSpeed);
+            _game.SetSpeed(CutsceneSkip.CloisterSkipSpeed);
             ShowNotice(takePrize ? "Opening the Destruction Sphere chest…" : "Skipping the trial…", 0);
             Debug.Log($"ffx cloister: started skip (room {_state.Room}, takePrize={takePrize}, savedSpeed={_savedSpeed})");
             return true;
@@ -256,7 +256,7 @@ namespace FFXU.Runtime.UI.Cloister
             if (!_speedHeld) return;
             _speedHeld = false;
             _startPendingUntil = 0;
-            if (game != null && Math.Abs(game.Speed - CutsceneSkip.SkipSpeed) <= 1e-6)
+            if (game != null && Math.Abs(game.Speed - CutsceneSkip.CloisterSkipSpeed) <= 1e-6)
                 game.SetSpeed(_savedSpeed);
         }
 
@@ -340,7 +340,7 @@ namespace FFXU.Runtime.UI.Cloister
                 {
                     _savedSpeed = game.Speed > 0 ? game.Speed : 1.0;
                     _speedHeld = true;
-                    game.SetSpeed(CutsceneSkip.SkipSpeed);
+                    game.SetSpeed(CutsceneSkip.CloisterSkipSpeed);
                 }
 
                 string progress = CloisterRules.ProgressLine(_state);

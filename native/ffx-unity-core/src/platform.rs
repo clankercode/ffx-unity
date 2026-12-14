@@ -2063,6 +2063,10 @@ impl Platform for UnityPlatform {
                 if let Some(k) = crate::blitz_techcopy::held_key() {
                     s[usize::from(k)] |= 0x80;
                 }
+                // lane B344: the cutscene skip's Confirm, one update down and one up
+                if let Some(k) = crate::cutscene_skip::held_key() {
+                    s[usize::from(k)] |= 0x80;
+                }
                 s.resize(size, 0);
                 Ok(s)
             }
@@ -3277,6 +3281,48 @@ mod tests {
         assert_eq!(n, 0);
         assert!(out.iter().all(|&s| s == 0.0));
         assert_eq!(q.underruns(), 0);
+    }
+
+    #[test]
+    fn bridge_key_and_pad_latches_add_at_most_one_poll_to_first_repeat() {
+        const DIK_DOWN: u8 = 0xd0;
+        const PAD_DOWN: u16 = 0x0002;
+
+        // 1. KeyLatch: continuous hold delivers down on poll 0 and every subsequent poll (0 extra polls).
+        let mut kl = KeyLatch::default();
+        kl.set(DIK_DOWN, true);
+        assert_eq!(kl.poll()[usize::from(DIK_DOWN)], 0x80, "continuous hold delivers on poll 0");
+        assert_eq!(kl.poll()[usize::from(DIK_DOWN)], 0x80, "continuous hold stays down on poll 1");
+
+        // 2. KeyLatch: release+repress between two polls adds at most 1 poll (poll 0 = release, poll 1 = repress).
+        kl.set(DIK_DOWN, false);
+        kl.set(DIK_DOWN, true);
+        assert_eq!(kl.poll()[usize::from(DIK_DOWN)], 0x00, "latched release delivered on poll 0");
+        assert_eq!(kl.poll()[usize::from(DIK_DOWN)], 0x80, "new hold delivered on poll 1 (<= 1 poll added)");
+        assert_eq!(kl.poll()[usize::from(DIK_DOWN)], 0x80, "hold stays unbroken on poll 2");
+
+        // 3. PadSlot: continuous hold delivers down on poll 0 and every subsequent poll (0 extra polls).
+        let mut ps = PadSlot::default();
+        let down_pad = Pad {
+            buttons: PAD_DOWN,
+            ..Pad::default()
+        };
+        let idle_pad = Pad::default();
+        ps.update(1, Some(down_pad));
+        let p0 = ps.poll().expect("pad present");
+        assert_eq!(u16::from_le_bytes([p0[4], p0[5]]), PAD_DOWN, "pad continuous hold delivers on poll 0");
+        let p1 = ps.poll().expect("pad present");
+        assert_eq!(u16::from_le_bytes([p1[4], p1[5]]), PAD_DOWN, "pad continuous hold stays down on poll 1");
+
+        // 4. PadSlot: release+repress between two polls adds at most 1 poll.
+        ps.update(2, Some(idle_pad));
+        ps.update(3, Some(down_pad));
+        let p2 = ps.poll().expect("pad present");
+        assert_eq!(u16::from_le_bytes([p2[4], p2[5]]), 0, "pad latched release delivered on poll 0");
+        let p3 = ps.poll().expect("pad present");
+        assert_eq!(u16::from_le_bytes([p3[4], p3[5]]), PAD_DOWN, "pad new hold delivered on poll 1 (<= 1 poll added)");
+        let p4 = ps.poll().expect("pad present");
+        assert_eq!(u16::from_le_bytes([p4[4], p4[5]]), PAD_DOWN, "pad hold stays unbroken on poll 2");
     }
 }
 

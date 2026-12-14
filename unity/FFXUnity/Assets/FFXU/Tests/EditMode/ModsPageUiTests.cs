@@ -1,0 +1,672 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using FFXU.Modding;
+using FFXU.Runtime;
+using FFXU.Runtime.UI;
+using NUnit.Framework;
+using UnityEngine;
+using UnityEngine.UIElements;
+
+namespace FFXU.Tests
+{
+    /// <summary>
+    /// Lane B357 (mods-ui), Slice 1: Settings › Mods card layout, checkboxes, collapsible settings panels,
+    /// disabled-mod warning, unscaled-time animations, in-place updates (no ModsPage.Version rebuild on toggle/expand),
+    /// and keyboard/pad navigation.
+    /// </summary>
+    public sealed class ModsPageUiTests
+    {
+        private GameObject _hostGo;
+        private PauseView _view;
+        private VisualElement _root;
+        private string _tempDir;
+
+        [SetUp]
+        public void SetUp()
+        {
+            _tempDir = Path.Combine(Path.GetTempPath(), "ffxu-mods-ui-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(_tempDir);
+            _hostGo = new GameObject("mods ui test");
+            var ui = _hostGo.AddComponent<Ui>();
+            _root = new VisualElement();
+            _view = new PauseView(_root, ui);
+            _view.OpenForTest();
+            _view.Options.SuppressSaveForTest = true;
+        }
+
+        [TearDown]
+        public void TearDown()
+        {
+            ModsPage.SetCards(Array.Empty<ModsPage.ModCard>(), Array.Empty<ModsPage.Row>(), "");
+            _view?.Dispose();
+            _view = null;
+            if (_hostGo != null) UnityEngine.Object.DestroyImmediate(_hostGo);
+            if (!string.IsNullOrEmpty(_tempDir) && Directory.Exists(_tempDir))
+                try { Directory.Delete(_tempDir, true); } catch (IOException) { }
+        }
+
+        [Test]
+        public void DisablingRunningModPreservesDeclaredSettingsAndAllowsSavingWhileOff()
+        {
+            string modsDir = Path.Combine(_tempDir, "mods");
+            string settingsDir = Path.Combine(_tempDir, "mod-settings");
+            string modDir = Path.Combine(modsDir, "demo-mod");
+            Directory.CreateDirectory(modDir);
+            File.WriteAllText(Path.Combine(modDir, "mod.toml"),
+                "id = \"demo-mod\"\n" +
+                "name = \"Demo Mod\"\n" +
+                "version = \"1.2.3\"\n" +
+                "api = 14\n" +
+                "enabled = true\n" +
+                "description = \"One line description for testing.\"\n");
+            File.WriteAllText(Path.Combine(modDir, "main.lua"),
+                "ffxu.ui.settings({\n" +
+                "  { key = \"hp_mode\", label = \"HP visibility\", kind = \"choice\", choices = { \"all\", \"sensor\" }, labels = { \"Show all HP\", \"Only with Sensor/Scan\" }, default = \"all\" },\n" +
+                "  { key = \"flag\", label = \"Show banner\", kind = \"bool\", default = true },\n" +
+                "  { key = \"count\", label = \"Crowd size\", kind = \"int\", min = 0, max = 8, step = 1, default = 4 },\n" +
+                "})\n");
+
+            bool enabledChoice = true;
+            var host = new ModHost(new StubServices(), new ModState(), id => id == "demo-mod" ? enabledChoice : (bool?)null);
+            host.SettingsFolder = settingsDir;
+            host.LoadAll(modsDir);
+
+            var mod = host.Find("demo-mod");
+            Assert.That(mod, Is.Not.Null);
+            Assert.That(mod.Running, Is.True);
+            Assert.That(mod.Description, Is.EqualTo("One line description for testing."));
+            Assert.That(mod.DeclaredSettings.Count, Is.EqualTo(3));
+            Assert.That(host.FormatModSetting("demo-mod", "hp_mode"), Is.EqualTo("Show all HP"));
+
+            // Turning the mod off preserves its declared settings so an open settings panel stays editable
+            // with the off-mod warning, and edits persist for when the mod is turned back on.
+            enabledChoice = false;
+            host.SetEnabled("demo-mod", false);
+            Assert.That(mod.Enabled, Is.False);
+            Assert.That(mod.Running, Is.False);
+            Assert.That(mod.DeclaredSettings.Count, Is.EqualTo(3), "disabling a mod must preserve its declared settings");
+            Assert.That(host.StepModSetting("demo-mod", "hp_mode", 1), Is.True, "settings should remain editable while mod is off");
+            Assert.That(host.FormatModSetting("demo-mod", "hp_mode"), Is.EqualTo("Only with Sensor/Scan"));
+
+            // Re-enabling loads the value saved while the mod was off.
+            enabledChoice = true;
+            host.SetEnabled("demo-mod", true);
+            var reloaded = host.Find("demo-mod");
+            Assert.That(reloaded.Running, Is.True);
+            Assert.That(host.FormatModSetting("demo-mod", "hp_mode"), Is.EqualTo("Only with Sensor/Scan"));
+        }
+
+        [Test]
+        public void ModsPageBuildsCardElementsWithCheckboxDescriptionDisclosureAndError()
+        {
+            bool bossOn = true;
+            ModsPage.SetCards(new[]
+            {
+                new ModsPage.ModCard
+                {
+                    Id = "boss-bars",
+                    Name = "Boss bars",
+                    Version = "1.0.0",
+                    Description = "Herald boss HP bars and fiend plates.",
+                    IsEnabled = () => bossOn,
+                    IsRunning = () => bossOn,
+                    Toggle = () => bossOn = !bossOn,
+                    Settings = new[]
+                    {
+                        new ModsPage.ModSetting { Key = "hp_visibility", Label = "HP visibility", Kind = ModsPage.SettingKind.Choice, Labels = new[] { "Show all HP", "Only with Sensor/Scan" }, ReadText = () => "Show all HP" },
+                    },
+                },
+                new ModsPage.ModCard
+                {
+                    Id = "plain-mod",
+                    Name = "Plain mod",
+                    Version = "0.5.0",
+                    Description = "",
+                    IsEnabled = () => false,
+                    IsRunning = () => false,
+                },
+                new ModsPage.ModCard
+                {
+                    Id = "broken-mod",
+                    Name = "Broken mod",
+                    Version = "0.1.0",
+                    IsEnabled = () => true,
+                    IsRunning = () => false,
+                    StatusBadge = () => "Error",
+                    Error = () => "Last error: syntax error near 'end'",
+                },
+            }, new[]
+            {
+                new ModsPage.Row { Name = "Reload all mods", Read = () => "Reload" },
+            }, "1 of 3 mods running.");
+
+            var options = _view.Options;
+            options.Show(null, null);
+            options.SetCategory(OptionsPanel.ModsPageIndex);
+            options.Tick(true, 1.0);
+
+            Assert.That(options.ModCardsForTest.Count, Is.EqualTo(3));
+            var boss = options.ModCardsForTest[0];
+            var plain = options.ModCardsForTest[1];
+            var broken = options.ModCardsForTest[2];
+
+            Assert.That(boss.Checkbox.ClassListContains("pc-mod-checkbox-on"), Is.True);
+            Assert.That(boss.HasSettings, Is.True);
+            Assert.That(boss.Arrow.parent.style.display.value, Is.EqualTo(DisplayStyle.Flex));
+            Assert.That(boss.CardBox.Q<Label>(className: "pc-mod-desc").style.display.value, Is.EqualTo(DisplayStyle.Flex));
+            Assert.That(boss.CardBox.Q<Label>(className: "pc-mod-desc").text, Is.EqualTo("Herald boss HP bars and fiend plates."));
+
+            Assert.That(plain.Checkbox.ClassListContains("pc-mod-checkbox-on"), Is.False);
+            Assert.That(plain.HasSettings, Is.False);
+            Assert.That(plain.Arrow.parent.style.display.value, Is.EqualTo(DisplayStyle.None), "no disclosure arrow without settings");
+            Assert.That(plain.CardBox.Q<Label>(className: "pc-mod-desc").style.display.value, Is.EqualTo(DisplayStyle.None), "no description line when empty");
+
+            Assert.That(broken.HasError, Is.True);
+            Assert.That(broken.Checkbox.ClassListContains("pc-mod-checkbox-error"), Is.True);
+            Assert.That(broken.ErrorClip.style.display.value, Is.EqualTo(DisplayStyle.Flex));
+            Assert.That(broken.ErrorLabel.text, Is.EqualTo("Last error: syntax error near 'end'"));
+        }
+
+        [Test]
+        public void ToggleAndExpandUpdateElementsInPlaceWithoutModsPageVersionRebuild()
+        {
+            bool enabled = true;
+            int settingVal = 0;
+            ModsPage.SetCards(new[]
+            {
+                new ModsPage.ModCard
+                {
+                    Id = "boss-bars",
+                    Name = "Boss bars",
+                    Version = "1.0.0",
+                    IsEnabled = () => enabled,
+                    IsRunning = () => enabled,
+                    Toggle = () => { enabled = !enabled; ModsPage.SetStatus(enabled ? "1 running" : "0 running"); },
+                    Settings = new[]
+                    {
+                        new ModsPage.ModSetting
+                        {
+                            Key = "hp_visibility",
+                            Label = "HP visibility",
+                            Kind = ModsPage.SettingKind.Choice,
+                            Labels = new[] { "Show all HP", "Only with Sensor/Scan" },
+                            ReadText = () => settingVal == 0 ? "Show all HP" : "Only with Sensor/Scan",
+                            Step = dir => settingVal = (settingVal + 2 + Math.Sign(dir)) % 2,
+                        },
+                    },
+                },
+            }, Array.Empty<ModsPage.Row>(), "1 running");
+
+            var options = _view.Options;
+            options.Show(null, null);
+            options.SetCategory(OptionsPanel.ModsPageIndex);
+            options.Tick(true, 10.0);
+
+            int versionBefore = ModsPage.Version;
+            var cardBefore = options.ModCardsForTest[0];
+            var rootBefore = cardBefore.Root;
+            var checkboxBefore = cardBefore.Checkbox;
+            var drawerBefore = cardBefore.DrawerClip;
+
+            // Enter rows and move down to Boss bars card (Lua mods -> Allow cheat mods -> Boss bars; Mod actions is disabled when count == 0)
+            options.Navigate(false, false, false, true, false); // into rows (Lua mods)
+            options.Navigate(false, true, false, false, false); // Allow cheat mods
+            options.Navigate(false, true, false, false, false); // Boss bars card
+            Assert.That(options.FocusedModCardForTest, Is.SameAs(cardBefore));
+
+            // Right expands in place
+            options.Navigate(false, false, false, true, false);
+            Assert.That(cardBefore.Expanded, Is.True);
+            Assert.That(ModsPage.Version, Is.EqualTo(versionBefore), "expand must not bump ModsPage.Version");
+            Assert.That(options.ModCardsForTest[0], Is.SameAs(cardBefore));
+            Assert.That(options.ModCardsForTest[0].Root, Is.SameAs(rootBefore));
+            Assert.That(options.ModCardsForTest[0].Checkbox, Is.SameAs(checkboxBefore));
+            Assert.That(options.ModCardsForTest[0].DrawerClip, Is.SameAs(drawerBefore));
+
+            // Confirm toggles mod in place (stays on same card, same VisualElements, no Version bump)
+            options.Navigate(false, false, false, false, true);
+            Assert.That(enabled, Is.False);
+            Assert.That(ModsPage.Version, Is.EqualTo(versionBefore), "toggle must not bump ModsPage.Version");
+            Assert.That(options.ModCardsForTest[0], Is.SameAs(cardBefore));
+            Assert.That(options.ModCardsForTest[0].Root, Is.SameAs(rootBefore));
+            Assert.That(options.ModCardsForTest[0].Checkbox, Is.SameAs(checkboxBefore));
+            Assert.That(options.FocusedModCardForTest, Is.SameAs(cardBefore), "cursor stays put on the toggled card");
+        }
+
+        [Test]
+        public void WarningShownIffPanelOpenAndModOffAndAnimatesOnUnscaledTime()
+        {
+            bool enabled = true;
+            ModsPage.SetCards(new[]
+            {
+                new ModsPage.ModCard
+                {
+                    Id = "boss-bars",
+                    Name = "Boss bars",
+                    IsEnabled = () => enabled,
+                    IsRunning = () => enabled,
+                    Toggle = () => enabled = !enabled,
+                    Settings = new[]
+                    {
+                        new ModsPage.ModSetting { Key = "k1", Label = "Option 1", ReadText = () => "On" },
+                    },
+                },
+            }, Array.Empty<ModsPage.Row>(), "1 running");
+
+            var options = _view.Options;
+            options.Show(null, null);
+            options.SetCategory(OptionsPanel.ModsPageIndex);
+            options.Tick(true, 1.0);
+
+            var card = options.ModCardsForTest[0];
+            Assert.That(card.WarningLabel.text, Is.EqualTo(PcMenuModCard.DisabledWarningText));
+
+            // Panel closed & mod on -> warning hidden
+            Assert.That(card.WarnClip.style.display.value, Is.EqualTo(DisplayStyle.None));
+
+            // Focus card
+            options.Navigate(false, false, false, true, false);
+            options.Navigate(false, true, false, false, false);
+            options.Navigate(false, true, false, false, false);
+            Assert.That(options.FocusedModCardForTest, Is.SameAs(card));
+
+            // Open panel while mod is on -> drawer animates open, warning stays hidden
+            options.Navigate(false, false, false, true, false);
+            Assert.That(card.Expanded, Is.True);
+            options.Tick(true, 1.08);
+            Assert.That(card.DrawerProgressForTest, Is.GreaterThan(0f).And.LessThan(1f), "drawer animates smoothly mid-flight");
+            options.Tick(true, 1.30);
+            Assert.That(card.DrawerProgressForTest, Is.EqualTo(1f).Within(1e-4f));
+            Assert.That(card.WarnClip.style.display.value, Is.EqualTo(DisplayStyle.None), "warning hidden when open and mod on");
+
+            // Turn mod off while panel is open -> warning animates IN, checkbox tick animates OUT
+            options.Navigate(false, false, false, false, true);
+            Assert.That(enabled, Is.False);
+            options.Tick(true, 1.37);
+            Assert.That(card.WarnProgressForTest, Is.GreaterThan(0f).And.LessThan(1f), "warning animates in");
+            Assert.That(card.TickProgressForTest, Is.GreaterThan(0f).And.LessThan(1f), "tick animates out");
+            options.Tick(true, 1.60);
+            Assert.That(card.WarnProgressForTest, Is.EqualTo(1f).Within(1e-4f));
+            Assert.That(card.WarnClip.style.display.value, Is.EqualTo(DisplayStyle.Flex), "warning shown when open and mod off");
+
+            // Turn mod back on while panel is open -> warning animates OUT
+            options.Navigate(false, false, false, false, true);
+            Assert.That(enabled, Is.True);
+            options.Tick(true, 1.68);
+            Assert.That(card.WarnProgressForTest, Is.GreaterThan(0f).And.LessThan(1f), "warning animates out");
+            options.Tick(true, 1.90);
+            Assert.That(card.WarnProgressForTest, Is.EqualTo(0f).Within(1e-4f));
+            Assert.That(card.WarnClip.style.display.value, Is.EqualTo(DisplayStyle.None), "warning hidden after turning mod back on");
+
+            // Turn mod off again, then collapse panel -> warning hidden when panel is closed
+            options.Navigate(false, false, false, false, true);
+            options.Tick(true, 2.20);
+            Assert.That(card.WarnClip.style.display.value, Is.EqualTo(DisplayStyle.Flex));
+            options.Navigate(false, false, true, false, false); // Left collapses
+            options.Tick(true, 2.50);
+            Assert.That(card.Expanded, Is.False);
+            Assert.That(card.WarnClip.style.display.value, Is.EqualTo(DisplayStyle.None), "warning hidden when panel closed and mod off");
+            Assert.That(card.DrawerClip.style.display.value, Is.EqualTo(DisplayStyle.None));
+        }
+
+        [Test]
+        public void KeyboardAndPadNavigationWalksCardsAndOpenSettingsNeverLandsInClosedPanel()
+        {
+            bool modAOn = true, modBOn = false;
+            int optVal = 0;
+            ModsPage.SetCards(new[]
+            {
+                new ModsPage.ModCard
+                {
+                    Id = "mod-a",
+                    Name = "Mod A",
+                    IsEnabled = () => modAOn,
+                    IsRunning = () => modAOn,
+                    Toggle = () => modAOn = !modAOn,
+                    Settings = new[]
+                    {
+                        new ModsPage.ModSetting
+                        {
+                            Key = "s1",
+                            Label = "Setting 1",
+                            Kind = ModsPage.SettingKind.Choice,
+                            Labels = new[] { "First", "Second" },
+                            ReadIndex = () => optVal,
+                            WriteIndex = i => optVal = i,
+                            ReadText = () => optVal == 0 ? "First" : "Second",
+                            Step = d => optVal = (optVal + 2 + Math.Sign(d)) % 2,
+                        },
+                        new ModsPage.ModSetting { Key = "s2", Label = "Setting 2", Kind = ModsPage.SettingKind.Int, ReadText = () => "Val2" },
+                    },
+                },
+                new ModsPage.ModCard
+                {
+                    Id = "mod-b",
+                    Name = "Mod B",
+                    IsEnabled = () => modBOn,
+                    IsRunning = () => modBOn,
+                    Toggle = () => modBOn = !modBOn,
+                },
+            }, new[]
+            {
+                new ModsPage.Row { Name = "Reload all mods", Read = () => "Reload" },
+            }, "1 of 2 running.");
+
+            var options = _view.Options;
+            options.Show(null, null);
+            options.SetCategory(OptionsPanel.ModsPageIndex);
+            options.Tick(true, 1.0);
+
+            // Enter rows: Lua mods -> Allow cheat mods -> Mod A -> Mod B -> Reload all mods (never Mod A's closed settings!)
+            options.Navigate(false, false, false, true, false);
+            Assert.That(options.FocusedRowNameForTest, Is.EqualTo("Lua mods"));
+            options.Navigate(false, true, false, false, false);
+            Assert.That(options.FocusedRowNameForTest, Is.EqualTo("Allow cheat mods"));
+            options.Navigate(false, true, false, false, false);
+            Assert.That(options.FocusedRowNameForTest, Is.EqualTo("Mod A"));
+            options.Navigate(false, true, false, false, false);
+            Assert.That(options.FocusedRowNameForTest, Is.EqualTo("Mod B"), "closed settings must be skipped");
+            options.Navigate(false, true, false, false, false);
+            Assert.That(options.FocusedRowNameForTest, Is.EqualTo("Reload all mods"));
+
+            // Back up to Mod A and expand via Right
+            options.Navigate(true, false, false, false, false); // Mod B
+            options.Navigate(true, false, false, false, false); // Mod A
+            Assert.That(options.FocusedRowNameForTest, Is.EqualTo("Mod A"));
+            options.Navigate(false, false, false, true, false); // Right opens settings
+            Assert.That(options.ModCardsForTest[0].Expanded, Is.True);
+
+            // Down now walks Setting 1 -> Setting 2 -> Mod B
+            options.Navigate(false, true, false, false, false);
+            Assert.That(options.FocusedModSettingKeyForTest, Is.EqualTo("s1"));
+            // Right on Setting 1 steps it
+            options.Navigate(false, false, false, true, false);
+            Assert.That(optVal, Is.EqualTo(1));
+
+            options.Navigate(false, true, false, false, false);
+            Assert.That(options.FocusedModSettingKeyForTest, Is.EqualTo("s2"));
+
+            // Toggle (Tab / Pad X) while focused on an inner setting collapses the card and focuses the card header
+            options.Navigate(false, false, false, false, false, toggle: true);
+            Assert.That(options.ModCardsForTest[0].Expanded, Is.False);
+            Assert.That(options.FocusedModCardForTest, Is.SameAs(options.ModCardsForTest[0]));
+            Assert.That(options.FocusedModSettingKeyForTest, Is.Null, "focus never stays inside a closed panel");
+
+            // Toggle again opens it; Left closes it
+            options.Navigate(false, false, false, false, false, toggle: true);
+            Assert.That(options.ModCardsForTest[0].Expanded, Is.True);
+            options.Navigate(false, false, true, false, false);
+            Assert.That(options.ModCardsForTest[0].Expanded, Is.False);
+        }
+
+        [Test]
+        public void ReloadDiffAnimatesAddedAndRemovedCardsAndIdleAllocatesZero()
+        {
+            var cardA = new ModsPage.ModCard { Id = "a", Name = "Alpha", IsEnabled = () => true, IsRunning = () => true };
+            var cardB = new ModsPage.ModCard { Id = "b", Name = "Beta", IsEnabled = () => true, IsRunning = () => true };
+            ModsPage.SetCards(new[] { cardA, cardB }, Array.Empty<ModsPage.Row>(), "2 running");
+
+            var options = _view.Options;
+            options.Show(null, null);
+            options.SetCategory(OptionsPanel.ModsPageIndex);
+            options.Tick(true, 1.0);
+
+            var existingA = options.ModCardsForTest[0];
+            Assert.That(existingA.Id, Is.EqualTo("a"));
+
+            // Reload removes Beta and adds Gamma: Alpha stays the exact same instance, Gamma animates in, Beta animates out then detaches
+            var cardC = new ModsPage.ModCard { Id = "c", Name = "Gamma", IsEnabled = () => true, IsRunning = () => true };
+            ModsPage.SetCards(new[] { cardA, cardC }, Array.Empty<ModsPage.Row>(), "2 running");
+            options.Tick(true, 2.0);
+
+            Assert.That(options.ModCardsForTest.Count, Is.EqualTo(3), "leaving Beta stays briefly to animate out");
+            PcMenuModCard foundA = null, foundB = null, foundC = null;
+            foreach (var c in options.ModCardsForTest)
+            {
+                if (c.Id == "a") foundA = c;
+                else if (c.Id == "b") foundB = c;
+                else if (c.Id == "c") foundC = c;
+            }
+            Assert.That(foundA, Is.SameAs(existingA), "surviving card is preserved in place");
+            Assert.That(foundB.Leaving, Is.True);
+            Assert.That(foundC.CardAppearProgressForTest, Is.EqualTo(0f).Within(1e-4f));
+
+            options.Tick(true, 2.09);
+            Assert.That(foundC.CardAppearProgressForTest, Is.GreaterThan(0f).And.LessThan(1f), "added card animates in");
+            Assert.That(foundB.CardAppearProgressForTest, Is.GreaterThan(0f).And.LessThan(1f), "removed card animates out");
+
+            options.Tick(true, 2.30);
+            Assert.That(options.ModCardsForTest.Count, Is.EqualTo(2), "leaving card detaches once finished");
+            Assert.That(foundC.CardAppearProgressForTest, Is.EqualTo(1f).Within(1e-4f));
+
+            // Mod settings appearing when a mod starts animate in place without rebuilding the card
+            cardA.Settings = new[] { new ModsPage.ModSetting { Key = "k", Label = "New opt", ReadText = () => "On" } };
+            cardA.SettingsRevision++;
+            ModsPage.NotifyCardStateChanged();
+            options.Tick(true, 3.0);
+            Assert.That(foundA.HasSettings, Is.True);
+            Assert.That(options.ModCardsForTest[0], Is.SameAs(existingA));
+            options.Tick(true, 3.30);
+
+            // Once settled, idle ticks on the open Mods page allocate 0 bytes.
+            options.Tick(true, 4.0);
+            Assert.That(Allocations.Least(() => options.Tick(true, 5.0)), Is.Zero, "idle Mods page frame must allocate 0 bytes");
+        }
+
+        [Test]
+        public void ModDescriptionAndSettingLabelsCapLengthStripNewlinesAndDisableRichText()
+        {
+            string modsDir = Path.Combine(_tempDir, "mods-sanitize");
+            string modDir = Path.Combine(modsDir, "markup-mod");
+            Directory.CreateDirectory(modDir);
+            string longDesc = "<b>" + new string('D', 240) + "</b>";
+            File.WriteAllText(Path.Combine(modDir, "mod.toml"),
+                "id = \"markup-mod\"\n" +
+                "name = \"<color=red>Markup Mod</color>\"\n" +
+                "version = \"<b>1.0</b>\"\n" +
+                "api = 14\n" +
+                "enabled = true\n" +
+                "description = \"" + longDesc + "\"\n");
+            string longLabel = "<color=red>A\\nB</color>" + new string('x', 80);
+            File.WriteAllText(Path.Combine(modDir, "main.lua"),
+                "ffxu.ui.settings({\n" +
+                "  { key = \"flag\", label = \"<b>Flag\\nTitle</b>\", kind = \"bool\", default = true, labels = { \"" + longLabel + "\", \"<i>On\\nNow</i>\" } },\n" +
+                "  { key = \"mode\", label = \"Mode\", kind = \"choice\", choices = { \"a\", \"b\" }, labels = { \"<size=80>Alpha\\n1</size>\", \"Beta\" }, default = \"a\" },\n" +
+                "  { key = \"num\", label = \"<color=yellow>Count\\nRows</color>\", kind = \"int\", min = 1, max = 5, step = 1, default = 2 },\n" +
+                "})\n");
+
+            var host = new ModHost(new StubServices(), new ModState(), _ => null);
+            host.LoadAll(modsDir);
+            var mod = host.Find("markup-mod");
+            Assert.That(mod, Is.Not.Null);
+            Assert.That(mod.Running, Is.True);
+            Assert.That(mod.Description.Length, Is.LessThanOrEqualTo(200), "mod.toml description must be capped at 200 chars");
+            Assert.That(mod.DeclaredSettings.Count, Is.EqualTo(3));
+
+            var boolDef = mod.DeclaredSettings[0];
+            Assert.That(boolDef.Label.IndexOf('\n'), Is.LessThan(0), "setting label must be single-line");
+            Assert.That(boolDef.ChoiceLabels[0].Length, Is.LessThanOrEqualTo(48), "Bool label must be capped at 48 chars");
+            Assert.That(boolDef.ChoiceLabels[0].IndexOf('\n'), Is.LessThan(0), "Bool label must strip newlines");
+            Assert.That(boolDef.ChoiceLabels[1].IndexOf('\n'), Is.LessThan(0), "Bool label must strip newlines");
+
+            var choiceDef = mod.DeclaredSettings[1];
+            Assert.That(choiceDef.ChoiceLabels[0].IndexOf('\n'), Is.LessThan(0), "Choice label must strip newlines");
+
+            var intDef = mod.DeclaredSettings[2];
+            Assert.That(intDef.Label.IndexOf('\n'), Is.LessThan(0), "Int setting label must strip newlines");
+
+            // Render card in OptionsPanel and verify rich text is disabled on every label and button.
+            ModsPage.SetCards(new[]
+            {
+                new ModsPage.ModCard
+                {
+                    Id = mod.Id,
+                    Name = mod.Name,
+                    Version = mod.Version,
+                    Description = mod.Description,
+                    IsEnabled = () => true,
+                    IsRunning = () => true,
+                    Settings = new[]
+                    {
+                        new ModsPage.ModSetting { Key = boolDef.Key, Label = boolDef.Label, Kind = ModsPage.SettingKind.Bool, Labels = boolDef.ChoiceLabels.ToArray(), ReadIndex = () => 1 },
+                        new ModsPage.ModSetting { Key = choiceDef.Key, Label = choiceDef.Label, Kind = ModsPage.SettingKind.Choice, Labels = choiceDef.ChoiceLabels.ToArray(), ReadIndex = () => 0 },
+                        new ModsPage.ModSetting { Key = intDef.Key, Label = intDef.Label, Kind = ModsPage.SettingKind.Int, ReadText = () => "2" },
+                    },
+                },
+            }, Array.Empty<ModsPage.Row>(), "1 running");
+
+            var options = _view.Options;
+            options.Show(null, null);
+            options.SetCategory(OptionsPanel.ModsPageIndex);
+            options.Tick(true, 1.0);
+
+            var card = options.ModCardsForTest[0];
+            foreach (var lbl in card.Root.Query<Label>().ToList())
+                Assert.That(lbl.enableRichText, Is.False, $"Label '{lbl.text}' must disable rich text to block markup injection");
+            foreach (var btn in card.Root.Query<Button>().ToList())
+                Assert.That(btn.enableRichText, Is.False, $"Button '{btn.text}' must disable rich text to block markup injection");
+        }
+
+        [Test]
+        public void BackClosesOpenModDrawerBeforeLeavingRowsAndSettings()
+        {
+            ModsPage.SetCards(new[]
+            {
+                new ModsPage.ModCard
+                {
+                    Id = "boss-bars",
+                    Name = "Boss bars",
+                    IsEnabled = () => true,
+                    IsRunning = () => true,
+                    Settings = new[]
+                    {
+                        new ModsPage.ModSetting
+                        {
+                            Key = "hp_visibility",
+                            Label = "HP visibility",
+                            Kind = ModsPage.SettingKind.Choice,
+                            Labels = new[] { "Show all HP", "Only with Sensor/Scan" },
+                            ReadIndex = () => 0,
+                        },
+                    },
+                },
+            }, Array.Empty<ModsPage.Row>(), "1 running");
+
+            _view.SelectHome(PauseView.HomeRow.Settings);
+            _view.SetCategoryForTest(OptionsPanel.ModsPageIndex);
+            var options = _view.Options;
+            options.Tick(true, 1.0);
+
+            // Enter rows -> Boss bars -> expand -> Down into inner setting.
+            _view.HandleOpenInput(new PauseView.MenuKeys { Right = true }); // Lua mods
+            _view.HandleOpenInput(new PauseView.MenuKeys { Down = true });  // Allow cheat mods
+            _view.HandleOpenInput(new PauseView.MenuKeys { Down = true });  // Boss bars
+            _view.HandleOpenInput(new PauseView.MenuKeys { Right = true }); // expand
+            _view.HandleOpenInput(new PauseView.MenuKeys { Down = true });  // hp_visibility
+            Assert.That(options.ModCardsForTest[0].Expanded, Is.True);
+            Assert.That(options.FocusedModSettingKeyForTest, Is.EqualTo("hp_visibility"));
+
+            // 1st Back (Esc / pad B / mouse-back) closes the open drawer and focuses the card header.
+            _view.HandleOpenInput(new PauseView.MenuKeys { Back = true });
+            Assert.That(_view.Screen, Is.EqualTo("Options"));
+            Assert.That(options.ModCardsForTest[0].Expanded, Is.False, "Back from inside a mod drawer must close the drawer first");
+            Assert.That(options.FocusedModCardForTest, Is.SameAs(options.ModCardsForTest[0]), "focus returns to the card header");
+            Assert.That(options.FocusedModSettingKeyForTest, Is.Null);
+
+            // Expand again (focused on card header, as after mouse click) -> Back closes drawer first.
+            _view.HandleOpenInput(new PauseView.MenuKeys { Right = true });
+            Assert.That(options.ModCardsForTest[0].Expanded, Is.True);
+            _view.HandleOpenInput(new PauseView.MenuKeys { Back = true });
+            Assert.That(options.ModCardsForTest[0].Expanded, Is.False, "Back on an expanded card header must close its drawer first");
+            Assert.That(options.FocusedRowIndexForTest, Is.GreaterThanOrEqualTo(0), "focus stays on card header in rows");
+
+            // Next Back leaves rows to category rail; final Back returns to Home.
+            _view.HandleOpenInput(new PauseView.MenuKeys { Back = true });
+            Assert.That(_view.Screen, Is.EqualTo("Options"));
+            Assert.That(options.FocusedRowIndexForTest, Is.EqualTo(-1), "second Back returns to category rail");
+            _view.HandleOpenInput(new PauseView.MenuKeys { Back = true });
+            Assert.That(_view.Screen, Is.EqualTo("Home"), "third Back closes Settings back to Home");
+        }
+
+        [Test]
+        public void CardWithNoSettingsNeverStartsExpandedOrShowsOffWarning()
+        {
+            ModsPage.SetCards(new[]
+            {
+                new ModsPage.ModCard
+                {
+                    Id = "boss-bars",
+                    Name = "Boss bars",
+                    IsEnabled = () => true,
+                    IsRunning = () => true,
+                    Settings = new[] { new ModsPage.ModSetting { Key = "k1", Label = "Opt", ReadText = () => "On" } },
+                },
+            }, Array.Empty<ModsPage.Row>(), "1 running");
+
+            var options = _view.Options;
+            options.Show(null, null);
+            options.SetCategory(OptionsPanel.ModsPageIndex);
+            options.Tick(true, 1.0);
+
+            // Expand boss-bars so its id is remembered in _expandedModIds.
+            options.Navigate(false, false, false, true, false); // Lua mods
+            options.Navigate(false, true, false, false, false);  // Allow cheat mods
+            options.Navigate(false, true, false, false, false);  // Boss bars
+            options.Navigate(false, false, false, true, false);  // expand
+            Assert.That(options.ModCardsForTest[0].Expanded, Is.True);
+
+            // Simulate reload removing then re-adding the mod disabled with 0 settings (e.g. off after restart / error).
+            ModsPage.SetCards(Array.Empty<ModsPage.ModCard>(), Array.Empty<ModsPage.Row>(), "0 running");
+            options.Tick(true, 2.0);
+            options.Tick(true, 3.0); // detach leaving card
+
+            ModsPage.SetCards(new[]
+            {
+                new ModsPage.ModCard
+                {
+                    Id = "boss-bars",
+                    Name = "Boss bars",
+                    IsEnabled = () => false,
+                    IsRunning = () => false,
+                    Settings = Array.Empty<ModsPage.ModSetting>(),
+                },
+            }, Array.Empty<ModsPage.Row>(), "0 running");
+            options.Tick(true, 4.0);
+
+            var recreated = options.ModCardsForTest[0];
+            Assert.That(recreated.HasSettings, Is.False);
+            Assert.That(recreated.Expanded, Is.False, "card with no settings must never start in expanded state");
+            Assert.That(recreated.CardBox.ClassListContains("pc-mod-card-open"), Is.False);
+            Assert.That(recreated.WarnClip.style.display.value, Is.EqualTo(DisplayStyle.None), "off-mod warning must stay hidden when there is no drawer");
+        }
+
+        private sealed class StubServices : IModServices
+        {
+            public void Log(string modId, string text, bool error) { }
+            public void Toast(string modId, string text, bool error) { }
+            public void SetPanel(string modId, string title, IReadOnlyList<string> lines) { }
+            public string RequestSpeed(double speed) => null;
+            public string RequestPause(object owner, bool on) => null;
+            public string RequestQuickSave() => null;
+            public string BindKey(string modId, string modName, string name, string key, string label) => null;
+            public void ReleaseKeys(string modId) { }
+            public string ReadMonsterJson(int id) => null;
+            public string RegisterFileOverride(string modId, string archivePath, string hostPath) => null;
+            public bool ClearFileOverride(string modId, string archivePath) => false;
+            public void ClearFileOverrides(string modId) { }
+            public string ReadKernelJson(string table, int id, out string error) { error = "stub"; return null; }
+            public string ReadMessage(string document, string key, out string error) { error = "stub"; return null; }
+            public ModFireState ReadFireState() => default;
+            public FFXU.Runtime.UI.Blitz.BlitzState ReadBlitzState() => null;
+            public FFXU.Runtime.UI.FieldMenu.ExtraMenusState ReadExtraMenusState() => null;
+            public string SetFireTuning(string modId, float? brightness, float? warmth, bool? weaponFire, bool? bladeFire = null, bool? gearFire = null, string bladeStyle = null) => null;
+            public void ClearFireTuning(string modId) { }
+            public int RegisterClipOverride(string modId, ModClipRequest request, out string error) { error = "stub"; return 0; }
+            public bool ClearClipOverride(string modId, int id) => false;
+            public void ClearClipOverrides(string modId) { }
+            public bool ReadRig(string model, out IReadOnlyList<string> bones, out IReadOnlyList<string> sockets, out string kind, out string error) { bones = null; sockets = null; kind = null; error = "stub"; return false; }
+            public bool ReadSocket(int slot, string name, out ModSocket frame, out string error) { frame = default; error = "stub"; return false; }
+        }
+    }
+}

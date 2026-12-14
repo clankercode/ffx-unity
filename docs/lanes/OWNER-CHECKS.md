@@ -2279,6 +2279,57 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      both looks: Anima's turn-order portrait shows her head and shoulders, not a tiny figure lost in her chains.
      Valefor keeps her wings, Mindy her sisters' framing, Ixion his tail; party portraits look as before.
      Result:
+317. **Inside Sin runs faster at ×2 and ×4** (B351 sins-speed, 0fb5a83f5). In `sins02` (inside Sin, the corridor after
+     the airship), walk around at ×2 and ×4: it runs clearly faster than ×1 (×4 about 3×, held back by the room's own
+     cost). Timed mini-games (the icicles in `sins05`, Bikanel's sand clocks) still drop to ×1 with their toast.
+     Result:
+318. **KO'd party members float underwater; Rikku doesn't stay curled** (B345 ragdoll-float, f5d614684). In an underwater
+     battle (Gagazet's Submerged Passage, `mtgz07`), let a party member be KO'd: the body drifts and tumbles slowly
+     as if weightless, stays in view and comes to rest before the battle ends, instead of dropping to the floor. On
+     land, Rikku KO'd from her low-HP kneel goes limp and lies out, not stuck curled in her kneel.
+     Result:
+319. **Music keeps playing in the Esc menu** (B356 esc-music, 2892b3817). Open Esc in Besaid Village, in a cutscene
+     and in a movie: music and ambience keep playing while voices, effects and the movie pause; closing Esc keeps the
+     movie's lips in sync. Settings › Audio › "Music in the Esc menu" = Pauses silences everything at once. With
+     "Pause while minimized" on, minimizing with Esc open silences everything and restoring brings back only the
+     music and ambience.
+     Result:
+320. **Holding a direction in menus scrolls and speeds up** (B359 hold-repeat, c0d30ba15). In a shop, Items,
+     Settings and a battle with several enemies, at ×1 and ×4: hold Up or Down for 2 s. Repeats start after about
+     200 ms, speed up after about 0.9 s and feel the same at ×1 and ×4. A single tap still moves exactly one row (at
+     ×8 too, and while holding the other axis); walking on the field at ×4 is unchanged. Try Settings › Controls ›
+     "Menu repeat speed" (Normal / Fast / Fastest).
+     Result:
+321. **Extra spheres shown in the Sphere Grid** (B358 sphere-stock, 76df6a870). Open the Sphere Grid on a late save:
+     every non-basic sphere you hold (Lv. key spheres, Teleport, Friend, attribute spheres and so on) shows as a
+     short chip with its count, right-aligned beside the stats, with no overlap at any size or Interface scale.
+     Hover a chip for its full name; using a sphere updates or hides its chip at once. Try a non-English game
+     language too.
+     Result:
+322. **Faster cutscene skip with a Skip cutscene button** (B344 cutscene-skip-fast, f8e39e7f8). In an in-engine
+     cutscene, including multi-page unvoiced talk (Calm Lands workers), move the mouse after about 4 s and click
+     "Skip cutscene" (or press Ctrl+Shift+Right): the scene runs at ×16 and pages of text advance by themselves, but
+     it stops at any choice, number entry, save screen, battle or menu without answering it, and your game speed
+     comes back exactly as it was.
+     Result:
+323. **Sin's back: water and clouds without cut-outs** (B352 sin-water, f7ecfbbf6). In `sins00` (Sin, near the
+     airship; both the save-sphere camera and the overhead one after walking forward), press F7 between Remastered and
+     Classic with Shadows High and Off: the water and rolling clouds match Classic, with no polygon holes or bright
+     sky/airship patch. In rebuilt rooms (`kami01`, `luca04`) character shadows stay single and feet don't sink
+     into the floor.
+     Result:
+324. **Airship Helper mod: show passwords and unlock destinations** (B355 airship-unlocks, 458da50cf). Turn on
+     **Airship Helper** in Settings › Mods (and **Allow cheat mods** for unlocks). On the bridge, talk to Cid and open
+     Input (Enter Password): click **Show passwords** on the helper at the right while typing, then unlock one or all
+     destinations, fly to one, and quick-save and reload: the unlocks stay.
+     Result:
+325. **Settings › Mods as cards; button groups across Settings** (B357 mods-ui, df8b04e1e). Open Esc › Settings ›
+     Mods: each mod is a card with a checkbox; open a card's drawer, change a setting, turn the mod off and on again
+     (and after a restart): its settings come back. Esc inside an open drawer closes the drawer first. Browse every
+     Settings page at Interface scale 100% and the largest: rows are button groups (including "Skip cutscene
+     button", "Music in the Esc menu" and "Menu repeat speed") with nothing clipped or overlapping, by keyboard, pad
+     and mouse.
+     Result:
 
 ## Done
 

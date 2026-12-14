@@ -33,7 +33,6 @@ namespace FFXU.Runtime.Operations
         internal const int BackslashScan = 0x2b;
         /// <summary>For the tests: <c>\</c> is one of FFXU's own withheld keys (never reaches the game), and it is DIK 0x2b.</summary>
         internal static bool BackslashWithheld => GameInput.OwnKey(Key.Backslash) && ScanCode.Of(Key.Backslash) == BackslashScan;
-        private const double RepeatDelay = .4, RepeatEvery = .11;
 
         private bool _open, _captured, _built;
         private VisualElement? _layer;
@@ -43,8 +42,8 @@ namespace FFXU.Runtime.Operations
         private Button? _close;
         private ScrollView? _scroll;
         private int _cursor, _version = -1, _saidSeq = -1, _shownCursor = -1;
-        private double _nextRefresh, _repeatAt;
-        private int _repeatDir;
+        private double _nextRefresh;
+        private MenuRepeatState _repeat;
         private readonly List<string> _names = new List<string>(), _values = new List<string>();
         private Action<int, bool>? _local;
         private Func<bool>? _previousClaim, _claim;
@@ -134,7 +133,7 @@ namespace FFXU.Runtime.Operations
             Ui.Show(_layer, true);
             // lane B280: the box follows the Interface scale
             if (_box != null) UI.ScaledBox.FitCorner(_box, 0.36f, 0.84f);
-            _version = -1; _saidSeq = -1; _repeatDir = 0;
+            _version = -1; _saidSeq = -1; _repeat.Reset();
             Present();
             Debug.Log("ffx operations: menu opened");
         }
@@ -224,9 +223,7 @@ namespace FFXU.Runtime.Operations
             bool right = keys != null && (keys.rightArrowKey.isPressed || keys.dKey.isPressed) || pad != null && (pad.dpad.right.isPressed || pad.leftStick.ReadValue().x > .6f);
             int dir = up ? 1 : down ? 2 : left ? 3 : right ? 4 : 0;
             double now = Time.realtimeSinceStartupAsDouble;
-            bool fire = false;
-            if (dir != _repeatDir) { _repeatDir = dir; _repeatAt = now + RepeatDelay; fire = dir != 0; }
-            else if (dir != 0 && now >= _repeatAt) { _repeatAt = now + RepeatEvery; fire = true; }
+            bool fire = _repeat.Step(dir, now);
             if (fire)
                 switch (dir)
                 {

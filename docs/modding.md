@@ -38,7 +38,8 @@ tables, multi-line strings or `[[arrays of tables]]`.
 id = "hello-ffxu"        # required: lowercase letters, digits, - and _ (64 at most), and the folder's name
 name = "Hello FFXU"      # required: shown on the Mods page
 version = "1.0.0"        # required: any text
-api = 1                  # required: the mod API it needs (this FFXU runs 16; a higher number is refused)
+api = 1                  # required: the mod API it needs (this FFXU runs 17; a higher number is refused)
+description = "..."      # optional: one-line description shown on the mod's card in Settings › Mods
 entry = "main.lua"       # optional, main.lua by default: a .lua file inside the folder
 enabled = true           # optional, true by default: on until the player switches it
 keep_store = false       # optional (API 2): save ffxu.store beside settings.json, read at the next start
@@ -102,7 +103,7 @@ Everything is in the global table `ffxu`, which is read-only, as are its tables.
 
 | Name | Since | What it does |
 | --- | --- | --- |
-| `ffxu.api` | 1 | the API version this FFXU runs (16) |
+| `ffxu.api` | 1 | the API version this FFXU runs (17) |
 | `ffxu.id`, `ffxu.name`, `ffxu.version` | 1 | the mod's own, from `mod.toml` |
 | `ffxu.log(...)` | 1 | a line in the player log, `[mod <id>] text` (arguments joined by tabs) |
 | `ffxu.on(event, fn)` | 1 | calls `fn` on each `event` (below); several handlers run in the order added |
@@ -776,9 +777,12 @@ fallback enemy Overdrive gauge. Turning the claiming mod off or ending its claim
 ### Declarative Settings › Mods rows (`ffxu.ui.settings`)
 
 An API 14 mod can declare typed settings (`kind = "bool" | "choice" | "int"`, with `key`, `label`, `description`,
-`choices`, `labels`, `min`, `max`, `step`, `default`, `on_change`). FFXU renders them directly under the mod's row in
-**Settings › Mods**, updates `ffxu.settings[key]` immediately, calls `on_change(key, value)`, and persists user changes
-to `<data>/mod-settings/<id>.toml`.
+`choices`, `labels`, `min`, `max`, `step`, `default`, `on_change`). FFXU renders them inside the mod's collapsible card
+in **Settings › Mods**: `choice` and `bool` settings draw as button groups (`PcMenuChoiceRow`, with `bool` defaulting to
+`[ Off ] [ On ]` or the mod's 2-element `labels`), while `int` settings stay steppers. Changing a value updates
+`ffxu.settings[key]` immediately, calls `on_change(key, value)` when the mod is running, and persists user changes
+to `<data>/mod-settings/<id>.toml` (even while the mod is toggled off, with a warning banner noting the settings apply
+when the mod is turned back on).
 
 ### New read-only battle state fields (API 14)
 
@@ -915,6 +919,50 @@ ffxu.menu.row("basic-spheres", "Add 99", {
 }, { section = "spheres" })
 ```
 
+## API version 17
+
+`api = 17` in `mod.toml` (lane B355, airship-unlocks). Everything in API 1 to 16 stays; API 1 to 16 mods see none of
+the API 17 additions.
+
+### Read-only airship destination state (`ffxu.airship`)
+
+No cheat gate is required to inspect the save's discoverable airship destinations. Destination names and passwords are
+read from the game's localized text archives (`scene:hiku2100` and `macro:macrodic`) at run time.
+
+| Name | What it does |
+| --- | --- |
+| `ffxu.airship.destinations()` | Read-only array of the 9 discoverable destinations (6 Search + 3 Password), or `nil, reason` when no game is loaded. Each entry is `{ id, bit, name, method, x?, y?, password_num?, password?, found }`: `bit` is its `SaveData + 0xc81` (`hiku2100` `v3`) flag bit (`0, 2, 7, 8, 9, 10` for Search; `5, 4, 6` for Password), `method` is `"search"` (with `x`, `y` coordinates) or `"password"` (with `password_num` `1..3` and localized `password`), and `found` is live from the save. The read-only table is cached per mod until the save's mask or localized text changes. |
+| `ffxu.state.password_entry` | `true` while FFXU's airship password screen (`NameEntryView` with `target < 0`) is open, `false` otherwise. |
+| Event `airship_changed` | Fires when the save's discoverable destination bitmask, `ffxu.state.password_entry`, or cheat-mod allowance changes — so helper mods stay event-driven with zero per-frame work in `update`. |
+
+### Showing a mod window beside the airship password screen
+
+`ffxu.ui.window` accepts `"password"` in `show` (e.g. `show = { "field", "password" }`). Windows with `"password"` stay
+visible (and clickable) beside FFXU's airship password dialog (`target < 0`), while still hiding during character/aeon
+renaming, Esc/PC menus, movies, maps, developer panels, and save screens.
+
+### `ffxu.cheats.unlock_airship`: unlock discoverable airship destinations
+
+Requires `cheats = true` in `mod.toml` and Settings › Mods › **Allow cheat mods** (the same gate, waiting cap, and
+one-log / one-toast audit rule as `grant_ap` and `grant_item`). Applied on the game thread at the next frame boundary,
+setting the game's exact `SaveData + 0xc81` (`hiku2100` `v3`) destination bit — and for the 3 password destinations,
+the matching `SaveData + 0x451..0x452` (`hiku2100` `v5`) deciphered bit — leaving story/superboss bits (Sin,
+Highbridge, Penance) and visited flags untouched. Refused in battle, non-password game menus, the sphere grid, during
+a room change, while saving/loading, or with no game loaded.
+
+| Call | What it does |
+| --- | --- |
+| `ffxu.cheats.unlock_airship(which[, done])` | `which` is `"all"`, one destination id (`"search_1"`..`"search_6"`, `"password_1"`..`"password_3"`) or bit (`0, 2, 4, 5, 6, 7, 8, 9, 10`), or an array table of ids/bits. Returns `true` (queued) or `false, reason`. |
+
+`done(result)` receives `{ ok, error?, mask_asked, mask_before, mask_after, added, already, added_count, already_count, unlocked = { { id, bit, name, added }, ... } }`.
+
+### The bundled mod: Airship Helper
+
+`StreamingAssets/mods/airship-helper` (`api = 17`, `enabled = false`, `cheats = true`) shows a helper window on the
+airship NavMap (`hiku21`, map 382), on the airship password screen, and when toggled from Esc › Mods. It lists all 9
+discoverable destinations with live found state, Search coordinates, and password hints (with an optional "Show
+passwords" toggle), plus cheat-gated buttons to unlock one destination or all of them.
+
 ## Live reload
 
 A file watcher notes a change to any file in a mod's folder (the player's and the bundled one); a poll of each mod folder every 2 s stands behind it,
@@ -955,6 +1003,16 @@ end)
 
 ## Checks
 
+- EditMode `ModdingTests` (API 17, `ModdingApi17Tests.cs`): `ffxu.airship.destinations()` (read-only, no cheat gate,
+  live found state, Search coordinates and Password entries, nil when no game loaded), `ffxu.cheats.unlock_airship`
+  (single id/bit, batch, `"all"`, story/superboss bit rejection, cheat gates, one log/toast per grant, callback,
+  native refusal), `show = "password"` and `ffxu.state.password_entry` (API 16 isolation, `ModWindowVisibility` showing
+  beside airship password screen only and never during character/aeon rename), `AirshipDestinationText.ExtractLocatedName`,
+  and bundled `airship-helper` visibility, gating, password toggle, and unlock checks; native `cheats` tests verify
+  `SaveData + 0xc81` (`v3`) and `SaveData + 0x451..0x452` (`v5`) writes, story/visited bit preservation, safety gate
+  refusals, and `hiku2100.ebp` script variable offsets; `--selftest-airship-helper` on `--devsave=108` verifies the
+  live helper window, cheat-off refusal, unlock one, unlock all, password screen helper, and flying to an unlocked
+  destination.
 - EditMode `ModdingTests` (API 16, `ModdingApi16Tests.cs`) & `ModActionsViewTests`: `ffxu.menu.section`, `ffxu.menu.row`,
   sectioned `ffxu.menu.action`, `ffxu.menu.remove` on sections/rows, `ffxu.cheats.grant_item` (single item, sphere aliases,
   batch list, `{item, amount}` pairs, gates, refusal, callback, summary, API 15 isolation), collapsible section folding

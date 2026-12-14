@@ -16,7 +16,7 @@ namespace FFXU.Runtime.UI
     /// </summary>
     internal sealed class NameEntryView
     {
-        private const double RepeatInitial = 0.35, RepeatRate = 0.09, ReleaseGuardCap = 0.5;
+        private const double ReleaseGuardCap = 0.5;
         private const float StickDeadzone = 0.55f;
 
         private const string KeyboardHelp = "Type a name or click keys · [Enter] Confirm · Blank uses default";
@@ -47,8 +47,9 @@ namespace FFXU.Runtime.UI
 
         private uint _activeSeq;
         private bool _open, _manual, _releasing, _suppressFilter, _padMode, _playStation, _inActions, _wasBlockedByPause;
-        private int _pageIndex, _keyIndex, _actionIndex, _lastDx, _lastDy, _enterHandledFrame = -1, _cancelHandledFrame = -1, _openedFrame = -1, _manualClosedFrame = -1;
-        private double _nextRepeat, _releaseUntil;
+        private int _pageIndex, _keyIndex, _actionIndex, _enterHandledFrame = -1, _cancelHandledFrame = -1, _openedFrame = -1, _manualClosedFrame = -1;
+        private double _releaseUntil;
+        private MenuRepeatState _padRepeat;
         private string _lastError = "";
 
         internal bool Open => _open;
@@ -263,8 +264,7 @@ namespace FFXU.Runtime.UI
             _pageIndex = 0;
             _keyIndex = 0;
             _inActions = false;
-            _lastDx = 0;
-            _lastDy = 0;
+            _padRepeat.Reset();
 
             host?.Capture(this, true);
 
@@ -497,22 +497,14 @@ namespace FFXU.Runtime.UI
             if (pad.dpad.up.isPressed || pad.leftStick.y.ReadValue() > StickDeadzone) dy = -1;
             else if (pad.dpad.down.isPressed || pad.leftStick.y.ReadValue() < -StickDeadzone) dy = 1;
 
+            int dirCode = (dx + 1) + (dy + 1) * 3; // 4 = neutral (0, 0)
+            int repeatDir = (dx != 0 || dy != 0) ? dirCode + 1 : 0;
             int moveDx = 0, moveDy = 0;
-            if (dx != 0 || dy != 0)
+            if (_padRepeat.Step(repeatDir, now))
             {
-                if (dx != _lastDx || dy != _lastDy)
-                {
-                    moveDx = dx; moveDy = dy;
-                    _nextRepeat = now + RepeatInitial;
-                }
-                else if (now >= _nextRepeat)
-                {
-                    moveDx = dx; moveDy = dy;
-                    _nextRepeat = now + RepeatRate;
-                }
+                moveDx = dx;
+                moveDy = dy;
             }
-            _lastDx = dx;
-            _lastDy = dy;
 
             bool south = pad.buttonSouth.wasPressedThisFrame;
             bool east = pad.buttonEast.wasPressedThisFrame || pad.buttonWest.wasPressedThisFrame;
@@ -746,6 +738,14 @@ namespace FFXU.Runtime.UI
                 _gridScroll.ScrollTo(_keyButtons[_keyIndex]);
         }
 
+        /// <summary>Keeps keyboard focus in the text field after a click on an adjacent mod overlay (API 17).</summary>
+        internal void RestoreFocusAfterOverlayClick()
+        {
+            if (!_open || _padMode) return;
+            if (_host != null && !_host.Focused) return;
+            FocusInputEnd();
+        }
+
         private void FocusInputEnd()
         {
             _input.Focus();
@@ -794,5 +794,7 @@ namespace FFXU.Runtime.UI
 
         internal void PadStepForTest(int dx, int dy, bool south = false, bool east = false, bool north = false, bool start = false, int pageStep = 0)
             => ApplyPadStep(dx, dy, south, east, north, start, pageStep);
+        internal int KeyIndexForTest => _inActions ? 1000 + _actionIndex : _keyIndex;
+        internal int KeyCountForTest => _keyButtons.Count;
     }
 }

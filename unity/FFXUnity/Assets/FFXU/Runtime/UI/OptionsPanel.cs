@@ -21,6 +21,27 @@ namespace FFXU.Runtime.UI
         private static readonly int Glow = Shader.PropertyToID("_ffx_glow");
         private static readonly FullScreenMode[] Modes = { FullScreenMode.FullScreenWindow, FullScreenMode.Windowed, FullScreenMode.ExclusiveFullScreen };
         private static readonly string[] ModeNames = { "Borderless", "Windowed", "Fullscreen" };
+        private static readonly string[] OffOnLabels = { "Off", "On" };
+        private static readonly string[] BackgroundLabels = { "Save power", "Full speed" };
+        private static readonly string[] UnfocusedFpsLabels = { "15 fps", "30 fps", "60 fps", "90 fps", "Unlimited" };
+        private static readonly string[] LookLabels = { "Remastered", "Classic" };
+        private static readonly string[] PyreflyLabels = { "Smoke", "Classic" };
+        private static readonly string[] Quality3Labels = { "Off", "Low", "High" };
+        private static readonly string[] UnderwaterLabels = { "Clear", "Atmospheric", "Off (the game's)" };
+        private static readonly string[] FallingWaterLabels = { "Classic", "Remastered" };
+        private static readonly string[] WaterLabels = { "Classic", "Clear", "Clear with reflections" };
+        private static readonly string[] OutfitLabels = { "FFX", "FFX-2" };
+        private static readonly string[] AaNoMsaaLabels = { "Off", "FXAA", "SMAA" };
+        private static readonly string[] BusSpeedLabels = { "Normal", "Game speed" };
+        private static readonly string[] EscMusicLabels = { "Keeps playing", "Pauses" };
+        private static readonly string[] RagdollLabels = { "Classic", "Ragdoll" };
+        private static readonly string[] SensorLabels = { "Off", "Always on" };
+        private static readonly string[] PickupsLabels = { "Classic message", "Toast" };
+        private static readonly string[] MessageSkipLabels = { "Classic", "Fast (1/10)" };
+        private static readonly string[] CloisterLabels = { "Off", "Ask" };
+        private static readonly string[] TutorialLabels = { "Show", "Skip" };
+        private static readonly string[] LightningLabels = { "Player's speed", "Speed x1" };
+        private static readonly string[] SaveAnywhereLabels = { "Off · pure run", "On" };
         // lane R3: the Developer page is the last category, in dev builds only (DeveloperPage.Available).
         internal static readonly string[] Categories = DeveloperPage.Pages(
             new[] { "Display", "Graphics", "Audio", "Game", "Controls", "Interface", "Mods" }, DeveloperPage.Available);
@@ -45,9 +66,12 @@ namespace FFXU.Runtime.UI
         }
         private readonly List<Row>[] _rows = new List<Row>[Categories.Length];
         private readonly List<PcMenuAudioRow> _audio = new();
+        private readonly List<PcMenuChoiceRow> _choiceRows = new();
+        private bool _choicesAnimating;
         private PcMenuScaleRow _scale; // lane B273
         private PcMenuSubtitleScaleRow _subtitleScale; // lane B282
         private PcMenuChoiceRow _speed; // lane B318: the Game speed buttons
+        private PcMenuChoiceRow _repeatSpeed; // lane B359: Settings › Controls › Menu repeat speed buttons
         private readonly List<DisplayInfo> _monitors = new();
         private readonly List<Vector2Int> _resolutions = new();
         private readonly UserSettings _prefs = UserSettings.Current;
@@ -84,7 +108,10 @@ namespace FFXU.Runtime.UI
             internal PcMenuAudioRow Audio;
             internal PcMenuScaleRow Scale; // lane B273: the Interface scale slider
             internal PcMenuSubtitleScaleRow SubtitleScale; // lane B282: the Subtitle size slider
-            internal PcMenuChoiceRow Choice; // lane B318: the button row (a button per choice)
+            internal PcMenuChoiceRow Choice; // lane B318 / B357: the button row (a button per choice)
+            internal Func<string> StatusText; // lane B357: disabled/override reason shown as note & returned by TryRowTextForTest
+            internal PcMenuModCard ModCard; // lane B357: a Settings › Mods card (header or inner setting)
+            internal PcMenuModCard.SettingEntry ModSetting; // lane B357: non-null for an inner setting row
             internal string Name, Value, Text, Override;
             internal int Source;
             internal bool Pad, Enabled = true, BaseEnabled = true, IsVisible = true, CommandLine;
@@ -137,12 +164,17 @@ namespace FFXU.Runtime.UI
                 else Sizes.Expect(size.x, size.y);
                 ApplyWindow(_prefs);
             }, commandLine: runDisplay.SizeFromCommandLine);
-            Choice(0, "Window mode", () => RunDisplay.ModeFromCommandLine
-                ? (RunDisplay.WindowMode < 0 ? ModeName(Screen.fullScreenMode) : ModeNames[RunDisplay.WindowMode])
-                : _prefs.WindowMode < 0 ? ModeName(Screen.fullScreenMode) : ModeNames[_prefs.WindowMode], d =>
+            ChoiceRow(0, "Window mode", ModeNames, () =>
+            {
+                int m = RunDisplay.ModeFromCommandLine ? RunDisplay.WindowMode : _prefs.WindowMode;
+                if (m >= 0 && m < Modes.Length) return m;
+                var live = Screen.fullScreenMode == FullScreenMode.MaximizedWindow ? FullScreenMode.Windowed : Screen.fullScreenMode;
+                int idx = Array.IndexOf(Modes, live);
+                return idx >= 0 ? idx : 0;
+            }, i =>
             {
                 if (RunDisplay.ModeFromCommandLine) return;
-                _prefs.WindowMode = Cycle(_prefs.WindowMode, d, Modes.Length); ApplyWindow(_prefs);
+                _prefs.WindowMode = i; ApplyWindow(_prefs);
             }, commandLine: runDisplay.ModeFromCommandLine);
             Choice(0, "Monitor", () => runDisplay.MonitorFromCommandLine
                 ? (runDisplay.Monitor >= 0 && runDisplay.Monitor < _monitors.Count ? _monitors[runDisplay.Monitor].name : "Current")
@@ -151,183 +183,224 @@ namespace FFXU.Runtime.UI
                 if (runDisplay.MonitorFromCommandLine || _monitors.Count == 0) return;
                 _prefs.Monitor = Cycle(_prefs.Monitor, d, _monitors.Count); MoveWindow(_prefs.Monitor);
             }, commandLine: runDisplay.MonitorFromCommandLine);
-            Choice(0, "VSync", () => OnOff(_prefs.VSync), _ => { _prefs.VSync = !_prefs.VSync; ApplyFrameLimit(Run()); }, "vsync");
+            ChoiceRow(0, "VSync", OffOnLabels, () => _prefs.VSync ? 1 : 0, i => { _prefs.VSync = i != 0; ApplyFrameLimit(Run()); }, overrideArg: "vsync");
             Choice(0, "Frame limit", () => _prefs.FrameLimit < 0 ? "Unlimited" : $"{_prefs.FrameLimit} fps", d =>
             { var caps = UserSettings.FrameLimits; _prefs.FrameLimit = caps[Cycle(Array.IndexOf(caps, _prefs.FrameLimit), d, caps.Length)]; ApplyFrameLimit(Run()); }, "frame-limit");
             // lane B61 (background-power): minimized or behind another window, Save power paces Unity's frame down (read live)
-            Choice(0, "In the background", () => BackgroundPolicy.Label(BackgroundPower.FullSpeed),
-                _ => { if (BackgroundPower.CommandLineFullSpeed != null) return; _prefs.BackgroundFullSpeed = !_prefs.BackgroundFullSpeed; },
+            ChoiceRow(0, "In the background", BackgroundLabels, () => BackgroundPower.FullSpeed ? 1 : 0,
+                i => { if (BackgroundPower.CommandLineFullSpeed != null) return; _prefs.BackgroundFullSpeed = i != 0; },
                 commandLine: BackgroundPower.CommandLineFullSpeed != null);
             // lane B81 (min-pause): pause game and sound while minimized, and configurable unfocused frame limit (read live)
             bool pauseMinimizedPinned = BackgroundPower.CommandLinePauseMinimized != null;
-            Choice(DisplayPage, "Pause while minimized", () => OnOff(BackgroundPower.PauseWhileMinimized),
-                _ => { if (BackgroundPower.CommandLinePauseMinimized != null) return; _prefs.PauseWhileMinimized = !_prefs.PauseWhileMinimized; },
+            ChoiceRow(DisplayPage, "Pause while minimized", OffOnLabels, () => BackgroundPower.PauseWhileMinimized ? 1 : 0,
+                i => { if (BackgroundPower.CommandLinePauseMinimized != null) return; _prefs.PauseWhileMinimized = i != 0; },
                 commandLine: pauseMinimizedPinned);
             SettingNote(DisplayPage, "Pauses the game and its sound while minimized. Unfocused visible windows keep running.");
             bool unfocusedFpsPinned = BackgroundPower.CommandLineUnfocusedFps != null;
-            Choice(DisplayPage, "Frame limit when unfocused", () => BackgroundPolicy.UnfocusedLabel(BackgroundPower.UnfocusedFps),
-                d =>
+            ChoiceRow(DisplayPage, "Frame limit when unfocused", UnfocusedFpsLabels, () => UnfocusedCapIndex(BackgroundPower.UnfocusedFps),
+                i =>
                 {
                     if (BackgroundPower.CommandLineUnfocusedFps != null || BackgroundPower.FullSpeed) return;
-                    _prefs.UnfocusedFrameLimit = BackgroundPolicy.StepUnfocusedCap(_prefs.UnfocusedFrameLimit, d);
+                    _prefs.UnfocusedFrameLimit = UserSettings.UnfocusedFrameLimits[i];
                 },
                 commandLine: unfocusedFpsPinned,
-                enabledWhen: unfocusedFpsPinned ? null : () => !BackgroundPower.FullSpeed);
+                enabledWhen: unfocusedFpsPinned ? null : () => !BackgroundPower.FullSpeed,
+                statusText: () => BackgroundPower.UnfocusedFps > 0 && Array.IndexOf(UserSettings.UnfocusedFrameLimits, BackgroundPower.UnfocusedFps) < 0
+                    ? BackgroundPolicy.UnfocusedLabel(BackgroundPower.UnfocusedFps) : null);
             SettingNote(DisplayPage, "Caps the frame rate while behind another window under Save power; never above Frame limit.");
             // lane B11 (viewport): how wide a cutscene is drawn on a wider window; past it the strips are dimmed and soft
-            Choice(0, "Cutscene width", () => Viewport.CutsceneWidthNames[Mathf.Clamp(Run().CutsceneWidth, 0, 2)], d =>
-            { _prefs.CutsceneWidth = Cycle(_prefs.CutsceneWidth, d, 3); ApplyGraphics(Run()); }, "cutscene-width");
+            ChoiceRow(0, "Cutscene width", Viewport.CutsceneWidthNames, () => Mathf.Clamp(Run().CutsceneWidth, 0, 2), i =>
+            { _prefs.CutsceneWidth = i; ApplyGraphics(Run()); }, overrideArg: "cutscene-width");
             // lane B84 (battle-hud): how wide the UI lays out on landscape widescreen (live on change; portrait/below 4:3 stay B11)
             bool uiLayoutPinned = SafeArea.ParseLayout(GameSettings.Arg("ui-layout") ?? GameSettings.Arg("ui-width")) != null;
-            Choice(0, "UI layout", () => SafeArea.LayoutNames[Mathf.Clamp(Run().UiLayout, 0, SafeArea.LayoutNames.Length - 1)], d =>
-            { if (uiLayoutPinned) return; _prefs.UiLayout = Cycle(_prefs.UiLayout, d, SafeArea.LayoutNames.Length); ApplyGraphics(Run()); },
-                commandLine: uiLayoutPinned);
+            ChoiceRow(0, "UI layout", SafeArea.LayoutNames, () => Mathf.Clamp(Run().UiLayout, 0, SafeArea.LayoutNames.Length - 1), i =>
+            { if (uiLayoutPinned) return; _prefs.UiLayout = i; ApplyGraphics(Run()); },
+                split: 2, commandLine: uiLayoutPinned);
             // lane B67 (live-look): the whole game's look, as F7; the frame after a step is already the other look
-            Choice(GraphicsPage, "Look", () => Looks.LiveLook.Label, _ => Looks.LiveLook.Toggle("Settings"),
+            ChoiceRow(GraphicsPage, "Look", LookLabels, () => Looks.LiveLook.Classic ? 1 : 0, i =>
+            { if ((i == 1) != Looks.LiveLook.Classic) Looks.LiveLook.Toggle("Settings"); },
                 commandLine: Looks.LiveLook.Pinned);
             // Below 100%: uses the active upscaler when Apply to == Movies and the game, otherwise plain bilinear stretch.
             Choice(1, "Render scale", RenderScaleText, d =>
             { _prefs.RenderScale = Mathf.Clamp(Mathf.Round((_prefs.RenderScale + d * 0.05f) * 20) / 20, 0.5f, 1); ApplyGraphics(Run()); }, "render-scale");
-            Choice(1, "Glow", () => OnOff(_prefs.Glow), _ => { _prefs.Glow = !_prefs.Glow; RestoreGlow(); });
+            ChoiceRow(1, "Glow", OffOnLabels, () => _prefs.Glow ? 1 : 0, i => { _prefs.Glow = i != 0; RestoreGlow(); });
             // lane R1b / B75: read every frame by the effects; greyed and unchangeable while Classic is on
-            Choice(GraphicsPage, "Pyreflies", () => Effects.Remaster.PyreflyLook.Label(_prefs),
-                _ => { if (Looks.LiveLook.Classic) return; _prefs.ClassicPyreflies = !_prefs.ClassicPyreflies; },
-                "pyreflies", enabledWhen: () => !Looks.LiveLook.Classic);
+            ChoiceRow(GraphicsPage, "Pyreflies", PyreflyLabels, () => Looks.LiveLook.Classic ? 1 : (Effects.Remaster.PyreflyLook.Smoke(_prefs) ? 0 : 1),
+                i => { if (Looks.LiveLook.Classic) return; _prefs.ClassicPyreflies = i != 0; },
+                overrideArg: "pyreflies", enabledWhen: () => !Looks.LiveLook.Classic,
+                statusText: () => Looks.LiveLook.Classic ? Effects.Remaster.PyreflyLook.Label(_prefs) : null);
             // lane R6 / B75: read every frame by the foliage runtime; greyed and unchangeable while Classic is on
-            Choice(GraphicsPage, "Foliage", () => Looks.Foliage.FoliageRuntime.Label(_prefs),
-                d => { if (Looks.LiveLook.Classic) return; _prefs.Foliage = (Looks.Foliage.FoliageQuality)Cycle((int)_prefs.Foliage, d, 3); },
-                "foliage", enabledWhen: () => !Looks.LiveLook.Classic);
+            ChoiceRow(GraphicsPage, "Foliage", Quality3Labels, () => Looks.LiveLook.Classic ? 0 : Mathf.Clamp((int)(Looks.Foliage.FoliageRuntime.Forced ?? _prefs.Foliage), 0, 2),
+                i => { if (Looks.LiveLook.Classic) return; _prefs.Foliage = (Looks.Foliage.FoliageQuality)i; },
+                overrideArg: "foliage", enabledWhen: () => !Looks.LiveLook.Classic,
+                statusText: () => Looks.LiveLook.Classic ? Looks.Foliage.FoliageRuntime.Label(_prefs) : null);
             // lane R12 (kilika-woods): live-switchable hanging/climbing vines and path relief + joint plants (Remastered only)
-            Choice(GraphicsPage, "Vines", () => Looks.Foliage.FoliageRuntime.VinesLabel(_prefs),
-                _ => { if (Looks.LiveLook.Classic || Looks.Foliage.FoliageRuntime.ForcedVines.HasValue) return; _prefs.Vines = !_prefs.Vines; },
-                "vines", enabledWhen: () => !Looks.LiveLook.Classic);
-            Choice(GraphicsPage, "Path detail", () => Looks.Foliage.FoliageRuntime.PathDetailLabel(_prefs),
-                _ => { if (Looks.LiveLook.Classic || Looks.Foliage.FoliageRuntime.ForcedPathDetail.HasValue) return; _prefs.PathDetail = !_prefs.PathDetail; },
-                "path-detail", enabledWhen: () => !Looks.LiveLook.Classic);
+            ChoiceRow(GraphicsPage, "Vines", OffOnLabels, () => Looks.LiveLook.Classic ? 0 : ((Looks.Foliage.FoliageRuntime.ForcedVines ?? _prefs.Vines) ? 1 : 0),
+                i => { if (Looks.LiveLook.Classic || Looks.Foliage.FoliageRuntime.ForcedVines.HasValue) return; _prefs.Vines = i != 0; },
+                overrideArg: "vines", enabledWhen: () => !Looks.LiveLook.Classic,
+                statusText: () => Looks.LiveLook.Classic ? Looks.Foliage.FoliageRuntime.VinesLabel(_prefs) : null);
+            ChoiceRow(GraphicsPage, "Path detail", OffOnLabels, () => Looks.LiveLook.Classic ? 0 : ((Looks.Foliage.FoliageRuntime.ForcedPathDetail ?? _prefs.PathDetail) ? 1 : 0),
+                i => { if (Looks.LiveLook.Classic || Looks.Foliage.FoliageRuntime.ForcedPathDetail.HasValue) return; _prefs.PathDetail = i != 0; },
+                overrideArg: "path-detail", enabledWhen: () => !Looks.LiveLook.Classic,
+                statusText: () => Looks.LiveLook.Classic ? Looks.Foliage.FoliageRuntime.PathDetailLabel(_prefs) : null);
             // lane R7 / B75: real-time shadows (Remastered); applied at once, greyed and unchangeable while Classic is on
-            Choice(GraphicsPage, "Shadows", () => Looks.ShadowSettings.Label((_run ?? Run()).Shadows, Looks.LiveLook.Classic, GameSettings.Arg("shadows") != null), d =>
-            { if (Looks.LiveLook.Classic) return; _prefs.Shadows = Cycle(_prefs.Shadows, d, 3); ApplyGraphics(Run()); },
-                "shadows", enabledWhen: () => !Looks.LiveLook.Classic);
+            ChoiceRow(GraphicsPage, "Shadows", Quality3Labels, () => Looks.LiveLook.Classic ? 0 : Mathf.Clamp((_run ?? Run()).Shadows, 0, 2), i =>
+            { if (Looks.LiveLook.Classic) return; _prefs.Shadows = i; ApplyGraphics(Run()); },
+                overrideArg: "shadows", enabledWhen: () => !Looks.LiveLook.Classic,
+                statusText: () => Looks.LiveLook.Classic ? Looks.ShadowSettings.Label((_run ?? Run()).Shadows, true, false) : null);
             // lane B124 (ssao-normals): screen-space ambient occlusion (Remastered only); greyed and off while Classic is on
             bool aoCommandLine = Looks.AmbientOcclusion.AmbientOcclusionSettings.CommandLineOverride().HasValue;
-            Choice(GraphicsPage, "Ambient occlusion",
-                () => Looks.AmbientOcclusion.AmbientOcclusionSettings.Label((_run ?? Run()).AmbientOcclusion, Looks.LiveLook.Classic, aoCommandLine),
-                _ =>
+            ChoiceRow(GraphicsPage, "Ambient occlusion", OffOnLabels,
+                () => Looks.LiveLook.Classic ? 0 : ((_run ?? Run()).AmbientOcclusion ? 1 : 0),
+                i =>
                 {
                     if (Looks.LiveLook.Classic || aoCommandLine) return;
-                    _prefs.AmbientOcclusion = !_prefs.AmbientOcclusion;
+                    _prefs.AmbientOcclusion = i != 0;
                     ApplyGraphics(Run());
-                }, commandLine: aoCommandLine, enabled: !Looks.LiveLook.ClassicOnly, enabledWhen: () => !Looks.LiveLook.Classic);
+                }, commandLine: aoCommandLine, enabled: !Looks.LiveLook.ClassicOnly, enabledWhen: () => !Looks.LiveLook.Classic,
+                statusText: () => Looks.LiveLook.Classic ? Looks.AmbientOcclusion.AmbientOcclusionSettings.Label((_run ?? Run()).AmbientOcclusion, true, aoCommandLine) : null);
             SettingNote(GraphicsPage, Looks.AmbientOcclusion.AmbientOcclusionSettings.CostNote);
             // lane R8 / B75 / B93: read every frame by the underwater look (Clear, Atmospheric, Off: the game's);
             // greyed and unchangeable while Classic is on
-            Choice(GraphicsPage, "Underwater", () => Looks.Underwater.UnderwaterRuntime.Label(_prefs),
-                d => { if (Looks.LiveLook.Classic) return; _prefs.Underwater = Looks.Underwater.UnderwaterRuntime.Next(_prefs.Underwater, d); },
-                "underwater", enabledWhen: () => !Looks.LiveLook.Classic);
+            ChoiceRow(GraphicsPage, "Underwater", UnderwaterLabels,
+                () => UnderwaterIndex(Looks.LiveLook.Classic ? Looks.Underwater.UnderwaterLook.Off : (Looks.Underwater.UnderwaterRuntime.Forced ?? _prefs.Underwater)),
+                i => { if (Looks.LiveLook.Classic) return; _prefs.Underwater = UnderwaterByIndex(i); },
+                overrideArg: "underwater", enabledWhen: () => !Looks.LiveLook.Classic,
+                statusText: () => Looks.LiveLook.Classic ? Looks.Underwater.UnderwaterRuntime.Label(_prefs) : null);
             // lane R10 / B75: read every frame by the falling-water look; greyed and unchangeable while Classic is on
-            Choice(GraphicsPage, "Falling water", () => Looks.FallingWater.FallingWaterRuntime.Label(_prefs), _ =>
-            {
-                if (Looks.LiveLook.Classic) return;
-                _prefs.FallingWater = _prefs.FallingWater == Looks.FallingWater.FallingWaterLook.Remastered
-                    ? Looks.FallingWater.FallingWaterLook.Classic : Looks.FallingWater.FallingWaterLook.Remastered;
-            }, "falling-water", enabledWhen: () => !Looks.LiveLook.Classic);
+            ChoiceRow(GraphicsPage, "Falling water", FallingWaterLabels,
+                () => Looks.LiveLook.Classic ? 0 : ((Looks.FallingWater.FallingWaterRuntime.Forced ?? _prefs.FallingWater) == Looks.FallingWater.FallingWaterLook.Remastered ? 1 : 0),
+                i =>
+                {
+                    if (Looks.LiveLook.Classic) return;
+                    _prefs.FallingWater = i != 0 ? Looks.FallingWater.FallingWaterLook.Remastered : Looks.FallingWater.FallingWaterLook.Classic;
+                }, overrideArg: "falling-water", enabledWhen: () => !Looks.LiveLook.Classic,
+                statusText: () => Looks.LiveLook.Classic ? Looks.FallingWater.FallingWaterRuntime.Label(_prefs) : null);
             // lane R11: the water (read every frame by Looks.Water.WaterRuntime); greyed and unchangeable while Classic is on
-            Choice(GraphicsPage, "Water", () => Looks.Water.WaterRuntime.Label(_prefs), d =>
-            {
-                if (Looks.LiveLook.Classic || Looks.Water.WaterRuntime.Forced.HasValue) return;
-                _prefs.Water = Looks.Water.WaterRules.Next(_prefs.Water, d);
-            }, "water", enabledWhen: () => !Looks.LiveLook.Classic);
+            ChoiceRow(GraphicsPage, "Water", WaterLabels,
+                () => Looks.LiveLook.Classic ? 0 : Mathf.Clamp((int)(Looks.Water.WaterRuntime.Forced ?? _prefs.Water), 0, 2),
+                i =>
+                {
+                    if (Looks.LiveLook.Classic || Looks.Water.WaterRuntime.Forced.HasValue) return;
+                    _prefs.Water = (Looks.Water.WaterLook)i;
+                }, overrideArg: "water", enabledWhen: () => !Looks.LiveLook.Classic,
+                statusText: () => Looks.LiveLook.Classic ? Looks.Water.WaterRuntime.Label(_prefs) : null);
             // lane B127: no "Reflection quality" row; Low (a quarter-size mirror) cost no less than High on x-left (the
             // second camera's own work dominates), so the one choice left is the Water row's reflections on or off
             // lane B116 (hands-smooth): load-time hand subdivision (Remastered default On, live-switchable)
             // and experimental cutscene models in field rooms only (default Off, battle always normal).
             bool smoothHandsPinned = Looks.ModelDetail.ModelDetailSettings.SmoothHandsCommandLine;
-            Choice(GraphicsPage, "Smooth hands", () => Looks.ModelDetail.ModelDetailSettings.SmoothHandsLabel(_prefs), _ =>
-            {
-                if (Looks.LiveLook.Classic || smoothHandsPinned) return;
-                _prefs.SmoothHands = !_prefs.SmoothHands;
-                Looks.ModelDetail.ModelDetailSettings.NotifyChanged();
-            }, commandLine: smoothHandsPinned, enabledWhen: () => !Looks.LiveLook.Classic);
+            ChoiceRow(GraphicsPage, "Smooth hands", OffOnLabels,
+                () => Looks.LiveLook.Classic ? 0 : (Looks.ModelDetail.ModelDetailSettings.SmoothHandsLabel(_prefs).StartsWith("On", StringComparison.Ordinal) ? 1 : 0),
+                i =>
+                {
+                    if (Looks.LiveLook.Classic || smoothHandsPinned) return;
+                    _prefs.SmoothHands = i != 0;
+                    Looks.ModelDetail.ModelDetailSettings.NotifyChanged();
+                }, commandLine: smoothHandsPinned, enabledWhen: () => !Looks.LiveLook.Classic,
+                statusText: () => Looks.LiveLook.Classic ? Looks.ModelDetail.ModelDetailSettings.SmoothHandsLabel(_prefs) : null);
             bool highDetailPinned = Looks.ModelDetail.ModelDetailSettings.HighDetailCommandLine;
-            Choice(GraphicsPage, "High-detail field models", () => Looks.ModelDetail.ModelDetailSettings.HighDetailFieldLabel(_prefs), _ =>
-            {
-                if (Looks.LiveLook.Classic || highDetailPinned) return;
-                _prefs.HighDetailFieldModels = !_prefs.HighDetailFieldModels;
-                Looks.ModelDetail.ModelDetailSettings.NotifyChanged();
-            }, commandLine: highDetailPinned, enabledWhen: () => !Looks.LiveLook.Classic);
+            ChoiceRow(GraphicsPage, "High-detail field models", OffOnLabels,
+                () => Looks.LiveLook.Classic ? 0 : (Looks.ModelDetail.ModelDetailSettings.HighDetailFieldLabel(_prefs).StartsWith("On", StringComparison.Ordinal) ? 1 : 0),
+                i =>
+                {
+                    if (Looks.LiveLook.Classic || highDetailPinned) return;
+                    _prefs.HighDetailFieldModels = i != 0;
+                    Looks.ModelDetail.ModelDetailSettings.NotifyChanged();
+                }, commandLine: highDetailPinned, enabledWhen: () => !Looks.LiveLook.Classic,
+                statusText: () => Looks.LiveLook.Classic ? Looks.ModelDetail.ModelDetailSettings.HighDetailFieldLabel(_prefs) : null);
             SettingNote(GraphicsPage, "Uses cutscene party models in field rooms (battle keeps normal models). Cloth is static (sleeves/skirts stay rigid) and Kimahri's fingers stay in rest pose.");
             // lane B302 (x2-models): Settings > Graphics > Character models (Yuna / Rikku FFX vs FFX-2 default outfits, both looks).
             SectionHeader(GraphicsPage, "Character models");
             bool x2YunaPinned = Looks.ModelDetail.ModelDetailSettings.YunaOutfitCommandLine;
-            Choice(GraphicsPage, "Yuna", () => Looks.ModelDetail.ModelDetailSettings.YunaOutfitLabel(_prefs), _ =>
-            {
-                if (!Looks.ModelDetail.ModelDetailSettings.X2ArchiveAvailable || x2YunaPinned) return;
-                _prefs.YunaModel = Looks.ModelDetail.ModelDetailSettings.ToggleYunaOutfit(_prefs.YunaModel);
-                Looks.ModelDetail.ModelDetailSettings.NotifyChanged();
-            }, commandLine: x2YunaPinned && Looks.ModelDetail.ModelDetailSettings.X2ArchiveAvailable,
-                enabledWhen: () => Looks.ModelDetail.ModelDetailSettings.X2ArchiveAvailable);
+            ChoiceRow(GraphicsPage, "Yuna", OutfitLabels,
+                () => Looks.ModelDetail.ModelDetailSettings.YunaOutfitLabel(_prefs) == "FFX-2" ? 1 : 0,
+                i =>
+                {
+                    if (!Looks.ModelDetail.ModelDetailSettings.X2ArchiveAvailable || x2YunaPinned) return;
+                    _prefs.YunaModel = i != 0 ? Looks.ModelDetail.ModelDetailSettings.OutfitX2YunaGunner : Looks.ModelDetail.ModelDetailSettings.OutfitFfx;
+                    Looks.ModelDetail.ModelDetailSettings.NotifyChanged();
+                }, commandLine: x2YunaPinned && Looks.ModelDetail.ModelDetailSettings.X2ArchiveAvailable,
+                enabledWhen: () => Looks.ModelDetail.ModelDetailSettings.X2ArchiveAvailable,
+                statusText: () => !Looks.ModelDetail.ModelDetailSettings.X2ArchiveAvailable ? Looks.ModelDetail.ModelDetailSettings.MissingX2DataLabel : null);
             bool x2RikkuPinned = Looks.ModelDetail.ModelDetailSettings.RikkuOutfitCommandLine;
-            Choice(GraphicsPage, "Rikku", () => Looks.ModelDetail.ModelDetailSettings.RikkuOutfitLabel(_prefs), _ =>
-            {
-                if (!Looks.ModelDetail.ModelDetailSettings.X2ArchiveAvailable || x2RikkuPinned) return;
-                _prefs.RikkuModel = Looks.ModelDetail.ModelDetailSettings.ToggleRikkuOutfit(_prefs.RikkuModel);
-                Looks.ModelDetail.ModelDetailSettings.NotifyChanged();
-            }, commandLine: x2RikkuPinned && Looks.ModelDetail.ModelDetailSettings.X2ArchiveAvailable,
-                enabledWhen: () => Looks.ModelDetail.ModelDetailSettings.X2ArchiveAvailable);
+            ChoiceRow(GraphicsPage, "Rikku", OutfitLabels,
+                () => Looks.ModelDetail.ModelDetailSettings.RikkuOutfitLabel(_prefs) == "FFX-2" ? 1 : 0,
+                i =>
+                {
+                    if (!Looks.ModelDetail.ModelDetailSettings.X2ArchiveAvailable || x2RikkuPinned) return;
+                    _prefs.RikkuModel = i != 0 ? Looks.ModelDetail.ModelDetailSettings.OutfitX2RikkuThief : Looks.ModelDetail.ModelDetailSettings.OutfitFfx;
+                    Looks.ModelDetail.ModelDetailSettings.NotifyChanged();
+                }, commandLine: x2RikkuPinned && Looks.ModelDetail.ModelDetailSettings.X2ArchiveAvailable,
+                enabledWhen: () => Looks.ModelDetail.ModelDetailSettings.X2ArchiveAvailable,
+                statusText: () => !Looks.ModelDetail.ModelDetailSettings.X2ArchiveAvailable ? Looks.ModelDetail.ModelDetailSettings.MissingX2DataLabel : null);
             SettingNote(GraphicsPage, "Uses Yuna (Gunner) and Rikku (Thief) from FFX2_Data.vbf in both Remastered and Classic looks. Story-specific FFX outfits keep their FFX model.");
             Choice(1, "Brightness", () => Mathf.RoundToInt(_prefs.Brightness * 100) + "%", d =>
             { _prefs.Brightness = Mathf.Clamp(Mathf.Round((_prefs.Brightness + d * 0.05f) * 20) / 20, 0.5f, 1.5f); _brightness = _prefs.Brightness; });
             // lane B63 / B75 (anti-aliasing): Remastered only; "Off (Classic look)", greyed and unchangeable while Classic is on
             bool aaCommandLine = Looks.AntiAliasing.AntiAliasingSettings.TryParse(GameSettings.Arg("aa"), out _);
-            Choice(GraphicsPage, "Anti-aliasing",
-                () => Looks.AntiAliasing.AntiAliasingSettings.Label((_run ?? Run()).AntiAliasing, Looks.LiveLook.Classic, false, Looks.AntiAliasing.AntiAliasingSettings.MsaaSupported),
-                d =>
+            bool aaMsaa = Looks.AntiAliasing.AntiAliasingSettings.MsaaSupported;
+            ChoiceRow(GraphicsPage, "Anti-aliasing", aaMsaa ? Looks.AntiAliasing.AntiAliasingSettings.ModeNames : AaNoMsaaLabels,
+                () => Looks.LiveLook.Classic ? 0 : (int)Looks.AntiAliasing.AntiAliasingSettings.ResolveForDevice(
+                    (Looks.AntiAliasing.AntiAliasingMode)Looks.AntiAliasing.AntiAliasingSettings.Clamp((_run ?? Run()).AntiAliasing), aaMsaa),
+                i =>
                 {
                     if (Looks.LiveLook.Classic || aaCommandLine) return;
-                    _prefs.AntiAliasing = Looks.AntiAliasing.AntiAliasingSettings.Step(_prefs.AntiAliasing, d, Looks.AntiAliasing.AntiAliasingSettings.MsaaSupported);
+                    _prefs.AntiAliasing = i;
                     ApplyGraphics(Run());
-                }, commandLine: aaCommandLine, enabled: !Looks.LiveLook.ClassicOnly, enabledWhen: () => !Looks.LiveLook.Classic);
+                }, commandLine: aaCommandLine, enabled: !Looks.LiveLook.ClassicOnly, enabledWhen: () => !Looks.LiveLook.Classic,
+                statusText: () => AntiAliasingStatusNote((_run ?? Run()).AntiAliasing, Looks.LiveLook.Classic, aaMsaa));
             // lane B45 (upscalers): Settings > Graphics > Upscalers section
             SectionHeader(GraphicsPage, "Upscalers");
-            Choice(GraphicsPage, "Upscaler", () => Run().Upscale.ShortName, d =>
-            {
-                int n = Looks.Upscale.UpscaleSettings.UpscalerNames.Length;
-                _prefs.Upscale.Kind = (Looks.Upscale.UpscalerKind)Cycle((int)_prefs.Upscale.Kind, d, n);
-                ApplyGraphics(Run());
-            }, "upscaler");
+            ChoiceRow(GraphicsPage, "Upscaler", Looks.Upscale.UpscaleSettings.UpscalerNames,
+                () => Mathf.Clamp((int)Run().Upscale.Kind, 0, Looks.Upscale.UpscaleSettings.UpscalerNames.Length - 1),
+                i =>
+                {
+                    _prefs.Upscale.Kind = (Looks.Upscale.UpscalerKind)i;
+                    ApplyGraphics(Run());
+                }, split: 3, overrideArg: "upscaler");
             Choice(GraphicsPage, "Sharpness", () => Mathf.RoundToInt(Run().Upscale.Sharpness * 100) + "%", d =>
             {
                 _prefs.Upscale.Sharpness = Mathf.Clamp01(Mathf.Round((_prefs.Upscale.Sharpness + d * 0.05f) * 20f) / 20f);
                 ApplyGraphics(Run());
             }, "upscaler-sharpness", visible: () => Looks.Upscale.UpscaleSettings.UsesSharpness(Run().Upscale.Kind));
-            Choice(GraphicsPage, "Anime4K quality", () => Looks.Upscale.UpscaleSettings.Anime4kVariantNames[(int)Run().Upscale.Anime4kQuality], d =>
-            {
-                int n = Looks.Upscale.UpscaleSettings.Anime4kVariantNames.Length;
-                _prefs.Upscale.Anime4kQuality = (Looks.Upscale.Anime4kVariant)Cycle((int)_prefs.Upscale.Anime4kQuality, d, n);
-                ApplyGraphics(Run());
-            }, "upscaler-variant", visible: () => Looks.Upscale.UpscaleSettings.UsesAnime4kVariant(Run().Upscale.Kind));
-            Choice(GraphicsPage, "Apply to", () => Looks.Upscale.UpscaleSettings.ScopeNames[(int)Run().Upscale.Scope], d =>
-            {
-                int n = Looks.Upscale.UpscaleSettings.ScopeNames.Length;
-                _prefs.Upscale.Scope = (Looks.Upscale.UpscaleScope)Cycle((int)_prefs.Upscale.Scope, d, n);
-                ApplyGraphics(Run());
-            }, commandLine: GameSettings.Flag("upscale-game") || GameSettings.Arg("upscale-game") != null);
+            ChoiceRow(GraphicsPage, "Anime4K quality", Looks.Upscale.UpscaleSettings.Anime4kVariantNames,
+                () => Mathf.Clamp((int)Run().Upscale.Anime4kQuality, 0, Looks.Upscale.UpscaleSettings.Anime4kVariantNames.Length - 1),
+                i =>
+                {
+                    _prefs.Upscale.Anime4kQuality = (Looks.Upscale.Anime4kVariant)i;
+                    ApplyGraphics(Run());
+                }, overrideArg: "upscaler-variant", visible: () => Looks.Upscale.UpscaleSettings.UsesAnime4kVariant(Run().Upscale.Kind));
+            ChoiceRow(GraphicsPage, "Apply to", Looks.Upscale.UpscaleSettings.ScopeNames,
+                () => Mathf.Clamp((int)Run().Upscale.Scope, 0, Looks.Upscale.UpscaleSettings.ScopeNames.Length - 1),
+                i =>
+                {
+                    _prefs.Upscale.Scope = (Looks.Upscale.UpscaleScope)i;
+                    ApplyGraphics(Run());
+                }, commandLine: GameSettings.Flag("upscale-game") || GameSettings.Arg("upscale-game") != null);
             // lane B60 (skip-fmv): "Skip FMV" button in the lower left while a movie plays (after the mouse moves)
             SectionHeader(GraphicsPage, "Movies");
-            Choice(GraphicsPage, "Skip FMV button", () => OnOff(SkipFmvEffective()),
-                _ => { if (SkipFmvOverridden) return; _prefs.SkipFmvButton = !_prefs.SkipFmvButton; },
+            ChoiceRow(GraphicsPage, "Skip FMV button", OffOnLabels, () => SkipFmvEffective() ? 1 : 0,
+                i => { if (SkipFmvOverridden) return; _prefs.SkipFmvButton = i != 0; },
                 commandLine: SkipFmvOverridden);
+            // lane B344 (cutscene-skip-fast): "Skip cutscene" button over in-engine cutscenes (after 4 s, while the mouse moves)
+            ChoiceRow(GraphicsPage, "Skip cutscene button", OffOnLabels, () => SkipCutsceneEffective() ? 1 : 0,
+                i => { if (SkipCutsceneOverridden) return; _prefs.SkipCutsceneButton = i != 0; },
+                commandLine: SkipCutsceneOverridden);
             // lane B119 (movie-fsr3): live AMD FSR 3 30 -> 60 fps movie frame generation (default On, Remastered only)
             bool movieFgCli = Looks.FrameGen.MovieFrameGenRuntime.CliOverride.HasValue;
-            Choice(GraphicsPage, "60 fps movies",
-                () => Looks.FrameGen.MovieFrameGenRuntime.Label(_prefs, Looks.FrameGen.MovieFrameGenResources.HasComputeSupport),
-                _ =>
+            ChoiceRow(GraphicsPage, "60 fps movies", OffOnLabels,
+                () => (Looks.LiveLook.Classic || !Looks.FrameGen.MovieFrameGenResources.HasComputeSupport) ? 0
+                    : (Looks.FrameGen.MovieFrameGenRuntime.Label(_prefs, true).StartsWith("On", StringComparison.Ordinal) ? 1 : 0),
+                i =>
                 {
                     if (Looks.LiveLook.Classic || movieFgCli || !Looks.FrameGen.MovieFrameGenResources.HasComputeSupport) return;
-                    _prefs.MovieFrameGen = !_prefs.MovieFrameGen;
+                    _prefs.MovieFrameGen = i != 0;
                     Looks.FrameGen.MovieFrameGenRuntime.Apply(Run().MovieFrameGen);
                 }, commandLine: movieFgCli,
-                enabledWhen: () => !Looks.LiveLook.Classic && Looks.FrameGen.MovieFrameGenResources.HasComputeSupport);
+                enabledWhen: () => !Looks.LiveLook.Classic && Looks.FrameGen.MovieFrameGenResources.HasComputeSupport,
+                statusText: () => (Looks.LiveLook.Classic || !Looks.FrameGen.MovieFrameGenResources.HasComputeSupport)
+                    ? Looks.FrameGen.MovieFrameGenRuntime.Label(_prefs, Looks.FrameGen.MovieFrameGenResources.HasComputeSupport) : null);
             Audio("Master", () => _prefs.Master, () => _prefs.MuteMaster, (v, m) => { _prefs.Master = v; _prefs.MuteMaster = m; }, "master-volume");
             Audio("Music", () => _prefs.Music, () => _prefs.MuteMusic, (v, m) => { _prefs.Music = v; _prefs.MuteMusic = m; });
             Audio("Sound effects", () => _prefs.Effects, () => _prefs.MuteEffects, (v, m) => { _prefs.Effects = v; _prefs.MuteEffects = m; });
@@ -335,18 +408,21 @@ namespace FFXU.Runtime.UI
             Audio("Movies", () => _prefs.Movies, () => _prefs.MuteMovies, (v, m) => { _prefs.Movies = v; _prefs.MuteMovies = m; });
             Audio("Background volume", () => _prefs.Background, () => _prefs.MuteBackground, (v, m) => { _prefs.Background = v; _prefs.MuteBackground = m; });
             // lane B24 (audio-buses): music and ambience in real time (Normal) or at the game's speed; live
-            Choice(AudioPage, "Music speed", () => BusSpeedText(Run().MusicAtGameSpeed, "music-speed"),
-                _ => { _prefs.MusicAtGameSpeed = !_prefs.MusicAtGameSpeed; ApplyBusSpeeds(Run()); }, "music-speed");
-            Choice(AudioPage, "Ambience speed", () => BusSpeedText(Run().AmbienceAtGameSpeed, "ambience-speed"),
-                _ => { _prefs.AmbienceAtGameSpeed = !_prefs.AmbienceAtGameSpeed; ApplyBusSpeeds(Run()); }, "ambience-speed");
+            ChoiceRow(AudioPage, "Music speed", BusSpeedLabels, () => Run().MusicAtGameSpeed ? 1 : 0,
+                i => { _prefs.MusicAtGameSpeed = i != 0; ApplyBusSpeeds(Run()); }, overrideArg: "music-speed");
+            ChoiceRow(AudioPage, "Ambience speed", BusSpeedLabels, () => Run().AmbienceAtGameSpeed ? 1 : 0,
+                i => { _prefs.AmbienceAtGameSpeed = i != 0; ApplyBusSpeeds(Run()); }, overrideArg: "ambience-speed");
             // lane B356 (esc-music): music and ambience keep playing in the Esc menu by default; live
-            Choice(AudioPage, "Music in the Esc menu", () => EscMusicText(EscMusicPausedEffective(), EscMusicOverridden),
-                _ =>
+            ChoiceRow(AudioPage, "Music in the Esc menu", EscMusicLabels, () => EscMusicPausedEffective() ? 1 : 0,
+                i =>
                 {
                     if (EscMusicOverridden) return;
-                    _prefs.PauseMusicInEscMenu = !_prefs.PauseMusicInEscMenu;
+                    bool pause = i != 0;
+                    if (_prefs.PauseMusicInEscMenu == pause) return;
+                    _prefs.PauseMusicInEscMenu = pause;
                     EscMusicChanged?.Invoke();
-                }, commandLine: EscMusicOverridden);
+                }, commandLine: EscMusicOverridden,
+                statusText: () => EscMusicOverridden ? EscMusicText(EscMusicPausedEffective(), true) : null);
             Ui.Label(_pages[AudioPage], "ui-copy", "At a game speed above 1×, Normal keeps the music and the room's ambience at their own tempo and pitch. "
                 + "Voices and sound effects always follow the game. A movie's soundtrack has its music mixed in, so it plays at the movie's speed. "
                 + "Keeps playing leaves background music and ambience playing in the Esc menu while voices, sound effects and movies pause.");
@@ -357,54 +433,58 @@ namespace FFXU.Runtime.UI
             {
                 _prefs.Speed = UserSettings.Speeds[index];
                 _game?.SetSpeed(Run().Speed);
-            }, UserSettings.Speeds.Length / 2, "speed");
+            }, UserSettings.Speeds.Length / 2, "speed", wheelSteps: true);
             // lane B43 (always-1x): read every frame by the effects, so it takes effect at once
-            Choice(3, "Flickering lights at normal speed", () => OnOff(AlwaysAtOne.On) + (GameSettings.Arg("always-1x") != null ? " (this run)" : ""),
-                _ => _prefs.AlwaysAtOne = !_prefs.AlwaysAtOne, "always-1x");
+            ChoiceRow(3, "Flickering lights at normal speed", OffOnLabels, () => AlwaysAtOne.On ? 1 : 0,
+                i => _prefs.AlwaysAtOne = i != 0, overrideArg: "always-1x");
             // lane R5 / B75: read every game update; Classic turns ragdolls off, greyed and unchangeable while Classic is on
             bool? ragdollArg = ParseRagdollArg(GameSettings.Arg("ragdolls"));
-            Choice(GamePage, "KO'd fighters", () => RagdollLabel(_prefs, Looks.LiveLook.Classic, ragdollArg),
-                _ => { if (Looks.LiveLook.Classic || ragdollArg.HasValue) return; _prefs.Ragdolls = !_prefs.Ragdolls; },
-                "ragdolls", enabledWhen: () => !Looks.LiveLook.Classic);
+            ChoiceRow(GamePage, "KO'd fighters", RagdollLabels, () => Looks.LiveLook.Classic ? 0 : ((ragdollArg ?? _prefs.Ragdolls) ? 1 : 0),
+                i => { if (Looks.LiveLook.Classic || ragdollArg.HasValue) return; _prefs.Ragdolls = i != 0; },
+                overrideArg: "ragdolls", enabledWhen: () => !Looks.LiveLook.Classic,
+                statusText: () => Looks.LiveLook.Classic ? RagdollLabel(_prefs, true, ragdollArg) : null);
             // lane B52 (battle-cameras): the battle camera toolbar, read by the battle's HUD every update, so it takes effect at once
-            Choice(3, "Battle camera controls", () => FFXU.Runtime.UI.Battle.BattleCameraBar.Forced is { } cameraForced ? OnOff(cameraForced) + " (this run)"
-                : OnOff(_prefs.BattleCameras), _ => _prefs.BattleCameras = !_prefs.BattleCameras, "battle-cameras");
+            ChoiceRow(3, "Battle camera controls", OffOnLabels,
+                () => (FFXU.Runtime.UI.Battle.BattleCameraBar.Forced ?? _prefs.BattleCameras) ? 1 : 0,
+                i => _prefs.BattleCameras = i != 0, overrideArg: "battle-cameras");
             // Optional full-party AP share (default Off): gives all party members AP at end of battle as if they had participated.
-            Choice(GamePage, "AP share", () => ApShare.Label(ApShareEffective()),
-                _ => { if (ApShareOverridden) return; _prefs.ApShare = !_prefs.ApShare; },
+            ChoiceRow(GamePage, "AP share", OffOnLabels, () => ApShareEffective() ? 1 : 0,
+                i => { if (ApShareOverridden) return; _prefs.ApShare = i != 0; },
                 commandLine: ApShareOverridden);
             SettingNote(GamePage, "Gives all party members AP at the end of battle as if they had participated.");
             // lane B281 (always-sensor): optional always-on Sensor (default Off), display-only.
-            Choice(GamePage, "Sensor", () => AlwaysSensor.Label(AlwaysSensorEffective()),
-                _ => { if (AlwaysSensorOverridden) return; _prefs.AlwaysSensor = !_prefs.AlwaysSensor; },
+            ChoiceRow(GamePage, "Sensor", SensorLabels, () => AlwaysSensorEffective() ? 1 : 0,
+                i => { if (AlwaysSensorOverridden) return; _prefs.AlwaysSensor = i != 0; },
                 commandLine: AlwaysSensorOverridden);
             SettingNote(GamePage, "Shows fiend HP, elements, statuses, and Sensor hints while aiming without a Sensor weapon. Fiends hidden from Sensor still need Scan.");
             // lane B16 / B75: Classic turns pickup toasts off (unless --pickups=toast forces them), greyed and unchangeable while Classic is on
-            Choice(GamePage, "Item pickups", () => PickupsLabel(_prefs, Looks.LiveLook.Classic, PickupToasts.Forced),
-                _ => { if (Looks.LiveLook.Classic && PickupToasts.Forced != true) return; _prefs.ClassicPickups = !_prefs.ClassicPickups; },
-                "pickups", enabledWhen: () => !(Looks.LiveLook.Classic && PickupToasts.Forced != true));
+            ChoiceRow(GamePage, "Item pickups", PickupsLabels,
+                () => (Looks.LiveLook.Classic && PickupToasts.Forced != true) ? 0 : ((PickupToasts.Forced ?? !_prefs.ClassicPickups) ? 1 : 0),
+                i => { if (Looks.LiveLook.Classic && PickupToasts.Forced != true) return; _prefs.ClassicPickups = i == 0; },
+                overrideArg: "pickups", enabledWhen: () => !(Looks.LiveLook.Classic && PickupToasts.Forced != true),
+                statusText: () => (Looks.LiveLook.Classic && PickupToasts.Forced != true) ? PickupsLabel(_prefs, true, PickupToasts.Forced) : null);
             // lane B98 (msg-skip): Fast (1/10) (default) cuts unvoiced dialogue locks to 1/10 with a 0.15 s floor; Classic keeps the game's own
-            Choice(GamePage, "Message skip", () => MessageSkip.Label(MessageSkipFastEffective()),
-                _ => { if (MessageSkipOverridden) return; _prefs.ClassicMessageSkip = !_prefs.ClassicMessageSkip; },
+            ChoiceRow(GamePage, "Message skip", MessageSkipLabels, () => MessageSkipFastEffective() ? 1 : 0,
+                i => { if (MessageSkipOverridden) return; _prefs.ClassicMessageSkip = i == 0; },
                 commandLine: MessageSkipOverridden);
             // lane B33 (cloister-skip): Ask (default) offers the panel on entering an unfinished Cloister of Trials; Off hides it
-            Choice(3, "Cloister of Trials", () => Cloister.CloisterRules.AskEnabled ? "Ask" : "Off",
-                _ => _prefs.CloisterSkipAsk = !_prefs.CloisterSkipAsk, "cloister-skip");
+            ChoiceRow(3, "Cloister of Trials", CloisterLabels, () => Cloister.CloisterRules.AskEnabled ? 1 : 0,
+                i => _prefs.CloisterSkipAsk = i != 0, overrideArg: "cloister-skip");
             // lane B196 (aeon-tutorial): Skip (default) skips a story tutorial as it opens; Show plays it with a Skip button
-            Choice(3, "Story tutorials", () => _prefs.AutoSkipTutorials ? "Skip" : "Show",
-                _ => _prefs.AutoSkipTutorials = !_prefs.AutoSkipTutorials, "tutorial-skip");
+            ChoiceRow(3, "Story tutorials", TutorialLabels, () => _prefs.AutoSkipTutorials ? 1 : 0,
+                i => _prefs.AutoSkipTutorials = i != 0, overrideArg: "tutorial-skip");
             // lane B248: the lightning dodge keeps the player's speed by default; x1 holds it like the other mini-games
-            Choice(3, "Lightning dodge", () => _prefs.LightningDodgeAtOne ? "Speed x1" : "Player's speed",
-                _ => _prefs.LightningDodgeAtOne = !_prefs.LightningDodgeAtOne, "lightning-dodge-1x");
+            ChoiceRow(3, "Lightning dodge", LightningLabels, () => _prefs.LightningDodgeAtOne ? 1 : 0,
+                i => _prefs.LightningDodgeAtOne = i != 0, overrideArg: "lightning-dodge-1x");
             // lane B283 (blitz-techcopy): Blitzball section; auto Tech Copy (default Off)
             SectionHeader(GamePage, "Blitzball");
-            Choice(GamePage, Blitz.BlitzAutoTechCopy.RowName, () => Blitz.BlitzAutoTechCopy.Label(BlitzAutoTechCopyEffective()),
-                _ => { if (BlitzAutoTechCopyOverridden) return; _prefs.BlitzAutoTechCopy = !_prefs.BlitzAutoTechCopy; },
+            ChoiceRow(GamePage, Blitz.BlitzAutoTechCopy.RowName, OffOnLabels, () => BlitzAutoTechCopyEffective() ? 1 : 0,
+                i => { if (BlitzAutoTechCopyOverridden) return; _prefs.BlitzAutoTechCopy = i != 0; },
                 commandLine: BlitzAutoTechCopyOverridden);
             SettingNote(GamePage, Blitz.BlitzAutoTechCopy.Note);
-            Choice(3, "Skip intro · next launch", () => OnOff(_prefs.SkipIntro), _ => _prefs.SkipIntro = !_prefs.SkipIntro, "skip-intro");
+            ChoiceRow(3, "Skip intro · next launch", OffOnLabels, () => _prefs.SkipIntro ? 1 : 0, i => _prefs.SkipIntro = i != 0, overrideArg: "skip-intro");
             // lane B14 (save-anywhere)
-            Choice(3, "Save anywhere", () => _prefs.AnywhereSaves ? "On" : "Off · pure run", _ => _prefs.AnywhereSaves = !_prefs.AnywhereSaves);
+            ChoiceRow(3, "Save anywhere", SaveAnywhereLabels, () => _prefs.AnywhereSaves ? 1 : 0, i => _prefs.AnywhereSaves = i != 0);
             Choice(3, "Quick save slots", () => _prefs.QuickSlots.ToString(System.Globalization.CultureInfo.InvariantCulture), d =>
                 _prefs.QuickSlots = QuickSlotChoices[Cycle(Array.IndexOf(QuickSlotChoices, NearestQuickSlots(_prefs.QuickSlots)), d, QuickSlotChoices.Length)]);
             Choice(3, "Text language · restart", () => _prefs.TextLanguage.Length == 0 ? "Game default" : _prefs.TextLanguage.ToUpperInvariant(), d =>
@@ -416,71 +496,78 @@ namespace FFXU.Runtime.UI
             Choice(3, "Game folder", () => FolderChangeAvailable ? "Change…" : "After the game starts", _ => ChangeFolder());
             Ui.Label(_pages[3], "ui-copy", "Voice follows the game language. Story dialogue keeps its in-game settings.");
             // lane B39 (first-person-turn): the leader faces where the First person view looks
-            Choice(4, "First person turns the leader", () => OnOff(_prefs.FirstPersonTurnsLeader),
-                _ => _prefs.FirstPersonTurnsLeader = !_prefs.FirstPersonTurnsLeader);
+            ChoiceRow(4, "First person turns the leader", OffOnLabels, () => _prefs.FirstPersonTurnsLeader ? 1 : 0,
+                i => _prefs.FirstPersonTurnsLeader = i != 0);
             // lane B70 (click-to-move): click/tap floor to walk, click NPC/object to talk
-            Choice(4, "Click to move", () => Field.ClickToMove.ClickToMoveController.Forced is { } clickForced
-                ? OnOff(clickForced) + " (this run)" : OnOff(_prefs.ClickToMove),
-                _ => _prefs.ClickToMove = !_prefs.ClickToMove, "click-to-move");
+            ChoiceRow(4, "Click to move", OffOnLabels,
+                () => (Field.ClickToMove.ClickToMoveController.Forced ?? _prefs.ClickToMove) ? 1 : 0,
+                i => _prefs.ClickToMove = i != 0, overrideArg: "click-to-move");
+            // lane B359 (hold-repeat): button row (Normal / Fast / Fastest, default Fast) live-applied to every FFXU and native menu
+            _repeatSpeed = ChoiceRow(ControlsPage, "Menu repeat speed", MenuRepeat.Labels,
+                () => (int)(MenuRepeat.CliOverride ?? MenuRepeat.Clamp(_prefs.MenuRepeatSpeed)),
+                index =>
+                {
+                    if (MenuRepeat.CliOverride.HasValue) return;
+                    _prefs.MenuRepeatSpeed = (int)MenuRepeat.Clamp(index);
+                    MenuRepeat.Apply(_prefs.MenuRepeatSpeed);
+                }, -1, overrideArg: "menu-repeat", commandLine: MenuRepeat.CliOverride.HasValue);
             BuildControlColumns();
             // lane B273/B280: the window's range (InterfaceScale), 100% = 0.8x of the size before
             ScaleRow(InterfacePage, "Interface scale");
-            Choice(5, "Auto-hide cursor", () => OnOff(_prefs.AutoHideCursor), _ => _prefs.AutoHideCursor = !_prefs.AutoHideCursor);
-            Choice(5, "Show FPS", () => OnOff(FpsHud.Visible), _ => { FpsHud.Visible = !FpsHud.Visible; _prefs.ShowFps = FpsHud.Visible; });
+            ChoiceRow(5, "Auto-hide cursor", OffOnLabels, () => _prefs.AutoHideCursor ? 1 : 0, i => _prefs.AutoHideCursor = i != 0);
+            ChoiceRow(5, "Show FPS", OffOnLabels, () => FpsHud.Visible ? 1 : 0, i => { FpsHud.Visible = i != 0; _prefs.ShowFps = FpsHud.Visible; });
             // lane R3: the backdrop reads the mode each frame, so a change shows behind the menu at once.
-            Choice(5, "Menu background", () => Looks.MenuBackgroundSettings.ModeNames[(int)PcMenuBackdrop.Settings.Mode], d =>
+            ChoiceRow(5, "Menu background", Looks.MenuBackgroundSettings.ModeNames, () => (int)PcMenuBackdrop.Settings.Mode, i =>
             {
-                int modes = Looks.MenuBackgroundSettings.ModeNames.Length;
-                PcMenuBackdrop.Settings.Mode = (Looks.MenuBackground)(((int)PcMenuBackdrop.Settings.Mode + d + modes) % modes);
-            }, "menu-background");
+                PcMenuBackdrop.Settings.Mode = (Looks.MenuBackground)i;
+            }, overrideArg: "menu-background");
             // lane B107 / B121 (drops-3d / spoils-classic): turning 3D models for dropped equipment on the battle results screen (both looks)
             bool spoils3dCli = Battle.SpoilsModelRules.CliOverride().HasValue;
-            Choice(InterfacePage, "3D spoils", () => Battle.SpoilsModelRules.Label(_prefs),
-                _ => { if (spoils3dCli) return; _prefs.Spoils3D = !_prefs.Spoils3D; },
-                overrideArg: null, commandLine: spoils3dCli);
+            ChoiceRow(InterfacePage, "3D spoils", OffOnLabels, () => (Battle.SpoilsModelRules.CliOverride() ?? _prefs.Spoils3D) ? 1 : 0,
+                i => { if (spoils3dCli) return; _prefs.Spoils3D = i != 0; },
+                commandLine: spoils3dCli);
             // lane B96: map number beside the room map's place name (default on with F12 dev tools, off in release)
             bool? roomNumberArg = RoomMap.MapSettings.ParseSwitch(GameSettings.Arg("minimap-room-number"));
-            Choice(InterfacePage, "Show room number",
-                () => OnOff(roomNumberArg ?? _prefs.Minimap.ShowsRoomNumber(BuildFlavor.IsDev)),
-                _ =>
+            ChoiceRow(InterfacePage, "Show room number", OffOnLabels,
+                () => (roomNumberArg ?? _prefs.Minimap.ShowsRoomNumber(BuildFlavor.IsDev)) ? 1 : 0,
+                i =>
                 {
                     if (roomNumberArg.HasValue) return;
-                    _prefs.Minimap.RoomNumber = _prefs.Minimap.ShowsRoomNumber(BuildFlavor.IsDev) ? 0 : 1;
-                }, overrideArg: null, commandLine: roomNumberArg.HasValue);
+                    _prefs.Minimap.RoomNumber = i != 0 ? 1 : 0;
+                }, commandLine: roomNumberArg.HasValue);
             // Vanilla Sphere Grid background (default Off: shares Remastered field menu backdrop; On: deep-space cosmos)
-            Choice(InterfacePage, "Vanilla sphere grid bg",
-                () => SphereGridBackgroundRules.Label(_prefs.VanillaSphereGridBackground, SphereGridBackgroundRules.CliOverride),
-                _ =>
+            ChoiceRow(InterfacePage, "Vanilla sphere grid bg", OffOnLabels,
+                () => SphereGridBackgroundRules.Enabled(_prefs.VanillaSphereGridBackground, SphereGridBackgroundRules.CliOverride) ? 1 : 0,
+                i =>
                 {
                     if (SphereGridBackgroundRules.CliPinned) return;
-                    _prefs.VanillaSphereGridBackground = !_prefs.VanillaSphereGridBackground;
+                    _prefs.VanillaSphereGridBackground = i != 0;
                 },
                 overrideArg: "vanilla-sphere-grid-bg", commandLine: SphereGridBackgroundRules.CliPinned);
             // lane B184 (subtitle-look): the soft dark band behind subtitles and other bare lines (off by default; in
             // both looks since lane B216)
             bool subtitleBgCli = MessageView.SubtitleBackgroundArg.HasValue;
-            Choice(InterfacePage, "Subtitle background",
-                () => OnOff(MessageView.SubtitleBackground),
-                _ =>
+            ChoiceRow(InterfacePage, "Subtitle background", OffOnLabels,
+                () => MessageView.SubtitleBackground ? 1 : 0,
+                i =>
                 {
                     if (subtitleBgCli) return;
-                    _prefs.SubtitleBackground = !_prefs.SubtitleBackground;
+                    _prefs.SubtitleBackground = i != 0;
                     _ui.Messages?.SyncBands();
-                }, overrideArg: null, commandLine: subtitleBgCli);
-            Choice(InterfacePage, "Subtitle speaker",
-                () => MessageView.SubtitleNameStyles[MessageView.SubtitleNameStyle(_prefs.SubtitleNameStyle)],
-                d => _prefs.SubtitleNameStyle = (MessageView.SubtitleNameStyle(_prefs.SubtitleNameStyle)
-                    + Math.Sign(d) + MessageView.SubtitleNameStyles.Length) % MessageView.SubtitleNameStyles.Length);
+                }, commandLine: subtitleBgCli);
+            ChoiceRow(InterfacePage, "Subtitle speaker", MessageView.SubtitleNameStyles,
+                () => MessageView.SubtitleNameStyle(_prefs.SubtitleNameStyle),
+                i => _prefs.SubtitleNameStyle = i);
             SubtitleScaleRow(InterfacePage, "Subtitle size"); // lane B282: 50%-200% on top of Interface scale
             // lane B217 (autosave-chocobo): Chocobo (default), Text ("Autosaving…"), or Off
             bool autosaveIndicatorCli = AutosaveChocobo.CliPinned;
-            Choice(InterfacePage, "Autosave indicator",
-                () => AutosaveChocobo.ModeName(AutosaveChocobo.EffectiveMode(_prefs)),
-                d =>
+            ChoiceRow(InterfacePage, "Autosave indicator", AutosaveChocobo.ModeNames,
+                () => (int)AutosaveChocobo.EffectiveMode(_prefs),
+                i =>
                 {
                     if (autosaveIndicatorCli) return;
-                    _prefs.AutosaveIndicator = Cycle(_prefs.AutosaveIndicator, d, AutosaveChocobo.ModeNames.Length);
-                }, overrideArg: null, commandLine: autosaveIndicatorCli);
+                    _prefs.AutosaveIndicator = i;
+                }, commandLine: autosaveIndicatorCli);
             BuildModsPage(); // lane B62
             if (DeveloperPageIndex >= 0)
             {
@@ -535,6 +622,12 @@ namespace FFXU.Runtime.UI
         private bool SkipFmvEffective() => SkipFmvArgForTest != null
             ? SkipFmvButton.SettingEnabled(_prefs.SkipFmvButton, SkipFmvArgForTest)
             : Run().SkipFmvButton;
+
+        internal static string SkipCutsceneArgForTest;
+        private static bool SkipCutsceneOverridden => (SkipCutsceneArgForTest ?? GameSettings.Arg("skip-cutscene-button")) != null;
+        private bool SkipCutsceneEffective() => SkipCutsceneArgForTest != null
+            ? SkipCutsceneButton.SettingEnabled(_prefs.SkipCutsceneButton, SkipCutsceneArgForTest)
+            : Run().SkipCutsceneButton;
 
         internal static string MessageSkipArgForTest;
         private static bool MessageSkipOverridden => MessageSkip.ParseClassic(MessageSkipArgForTest ?? GameSettings.Arg("message-skip")).HasValue;
@@ -614,21 +707,79 @@ namespace FFXU.Runtime.UI
             _rows[page].Add(row); _pages[page].Add(button);
         }
 
-        /// <summary>
-        /// Lane B318 (speed-16x): a row of buttons, one per choice (<see cref="PcMenuChoiceRow"/>). Left/Right, the pad and
-        /// the wheel pick the neighbour and apply it at once, as every Settings row changes on Left/Right (round the ends);
-        /// confirm takes the next; a click picks at once (<see cref="PickChoice"/>). <paramref name="read"/> is the index chosen
-        /// now, <paramref name="write"/> applies one, <paramref name="split"/> puts the buttons from that index on a line of
-        /// their own where the row is narrow, and <paramref name="overrideArg"/> marks the name while the command line sets it.
-        /// </summary>
-        private PcMenuChoiceRow ChoiceRow(int page, string name, string[] labels, Func<int> read, Action<int> write, int split = -1, string overrideArg = null)
+        internal static string AntiAliasingStatusNote(int setting, bool classic, bool msaaSupported)
         {
-            var row = new Row { Name = name };
-            if (overrideArg != null && GameSettings.Arg(overrideArg) != null) row.Override = FromCommandLine;
-            row.Choice = new PcMenuChoiceRow(_pages[page], name, labels, read, write, split, row.Override, index => PickChoice(page, row, index));
+            if (classic) return "Off (Classic look)";
+            var requested = (Looks.AntiAliasing.AntiAliasingMode)Looks.AntiAliasing.AntiAliasingSettings.Clamp(setting);
+            return Looks.AntiAliasing.AntiAliasingSettings.ResolveForDevice(requested, msaaSupported) != requested
+                ? "MSAA unavailable" : null;
+        }
+
+        internal static string LuaModsStatusNote(bool saved, bool effective, bool commandLinePinned) =>
+            !commandLinePinned && effective != saved ? (effective ? "On (this run)" : "Off (this run)") : null;
+
+        private static int UnfocusedCapIndex(int cap)
+        {
+            var caps = UserSettings.UnfocusedFrameLimits;
+            int idx = Array.IndexOf(caps, cap);
+            if (idx >= 0) return idx;
+            if (cap <= 0) return caps.Length - 1;
+            int best = 0, diff = int.MaxValue;
+            for (int i = 0; i < caps.Length; i++)
+            {
+                if (caps[i] <= 0) continue;
+                int d = Math.Abs(caps[i] - cap);
+                if (d < diff) { diff = d; best = i; }
+            }
+            return best;
+        }
+
+        private static int UnderwaterIndex(Looks.Underwater.UnderwaterLook look) => look switch
+        {
+            Looks.Underwater.UnderwaterLook.Atmospheric => 1,
+            Looks.Underwater.UnderwaterLook.Off => 2,
+            _ => 0,
+        };
+
+        private static Looks.Underwater.UnderwaterLook UnderwaterByIndex(int idx) => idx switch
+        {
+            1 => Looks.Underwater.UnderwaterLook.Atmospheric,
+            2 => Looks.Underwater.UnderwaterLook.Off,
+            _ => Looks.Underwater.UnderwaterLook.On,
+        };
+
+        /// <summary>
+        /// Lane B318 / B357: a row of buttons, one per choice (<see cref="PcMenuChoiceRow"/>). Left/Right, the pad and
+        /// the wheel pick the neighbour and apply it at once, as every Settings row changes on Left/Right (round the ends);
+        /// confirm takes the next; a click picks at once (<see cref="PickChoice"/>).
+        /// </summary>
+        private PcMenuChoiceRow ChoiceRow(int page, string name, string[] labels, Func<int> read, Action<int> write,
+            int split = -1, string overrideArg = null, bool commandLine = false, Func<bool> visible = null,
+            bool enabled = true, Func<bool> enabledWhen = null, Func<string> statusText = null, bool wheelSteps = false)
+        {
+            bool initialEnabled = enabled && (enabledWhen == null || enabledWhen());
+            var row = new Row
+            {
+                Name = name,
+                Visible = visible,
+                EnabledWhen = enabledWhen,
+                BaseEnabled = enabled,
+                Enabled = initialEnabled,
+                CommandLine = commandLine,
+                StatusText = statusText,
+            };
+            if (enabled && (commandLine || overrideArg != null && GameSettings.Arg(overrideArg) != null)) row.Override = FromCommandLine;
+            row.Choice = new PcMenuChoiceRow(_pages[page], name, labels, read, write, split, row.Override, index => PickChoice(page, row, index), wrap: true, wheelSteps: wheelSteps);
             row.Element = row.Choice.Root;
             row.Element.usageHints |= UsageHints.DynamicColor; // the selection recolours it: no re-tessellation
-            row.Change = d => row.Choice.Step(d);
+            if (!initialEnabled || commandLine) row.Element.AddToClassList("pc-binding-fixed");
+            row.Change = d =>
+            {
+                if (!RowAvailable(row) || row.CommandLine) return;
+                row.Choice.Step(d);
+                if (row.Choice.IsAnimating) _choicesAnimating = true;
+            };
+            _choiceRows.Add(row.Choice);
             _rows[page].Add(row);
             return row.Choice;
         }
@@ -636,9 +787,10 @@ namespace FFXU.Runtime.UI
         /// <summary>A click on one of a button row's buttons: the cursor goes to the row, the choice applies and is saved, as a step is.</summary>
         private void PickChoice(int page, Row row, int index)
         {
-            if (!RowAvailable(row) || row.Choice == null) return;
+            if (!RowAvailable(row) || row.CommandLine || row.Choice == null) return;
             FocusRow(page, row);
             row.Choice.Pick(index);
+            if (row.Choice.IsAnimating) _choicesAnimating = true;
             if (_binding == null) Persist(true);
             Refresh(page, false);
         }
@@ -868,6 +1020,8 @@ namespace FFXU.Runtime.UI
 
         internal int ControlRowsForTest(int column) { int n = 0; foreach (var r in _rows[ControlsPage]) if (r.Column == column) n++; return n; }
         internal int SelectedColumnForTest => _inRows && _row < _rows[_page].Count ? _rows[_page][_row].Column : -2;
+        internal int SelectedRowForTest => _inRows ? _row : -1;
+        internal int RowCountForTest => _rows[_page].Count;
 
         /// <summary>Left or right on a binding row: the row at the same height in the other column.</summary>
         private bool SwitchColumn(int step)
@@ -908,7 +1062,11 @@ namespace FFXU.Runtime.UI
             if (!RowAvailable(row)) return;
             row.Change(step);
             if (_binding == null) Persist(row.Audio == null && row.Scale == null && row.SubtitleScale == null);
-            if (_page == ModsPageIndex && _modsVersion != ModsPage.Version) { BuildModsPage(); Refresh(ModsPageIndex, true); return; } // lane B62
+            if (_page == ModsPageIndex)
+            {
+                if (_modsVersion != ModsPage.Version) { ReconcileModsPage(animate: _open, Now()); Refresh(ModsPageIndex, true); return; }
+                if (_modsCardStateVersion != ModsPage.CardStateVersion) { SyncModsCardsInPlace(animate: _open, Now()); Refresh(ModsPageIndex, false); return; }
+            }
             // Only the changed page is re-read; bindings swap, so a binding change re-reads its whole page.
             Refresh(_page, false);
         }
@@ -918,10 +1076,11 @@ namespace FFXU.Runtime.UI
             _game = game; _closeMenu = closeMenu;
             _run = UserSettings.Effective();
             if (DeveloperPageIndex >= 0 && _developerVersion != DeveloperPage.Version) { BuildDeveloperPage(); Refresh(DeveloperPageIndex, true); }
-            if (_modsVersion != ModsPage.Version) { BuildModsPage(); Refresh(ModsPageIndex, true); } // lane B62
+            if (_modsVersion != ModsPage.Version) { ReconcileModsPage(animate: false, Now()); Refresh(ModsPageIndex, true); }
+            else if (_modsCardStateVersion != ModsPage.CardStateVersion) { SyncModsCardsInPlace(animate: false, Now()); Refresh(ModsPageIndex, false); }
             RefreshModKeys(); // lane B91
             // Values that change outside the menu (Show FPS on '-', the window mode, bindings) are read once per open.
-            for (int i = 0; i < _pages.Length; i++) Refresh(i, false);
+            for (int i = 0; i < _pages.Length; i++) Refresh(i, false, animate: false);
             for (int i = 0; i < _audio.Count; i++) _audio[i].Refresh();
             _scale?.Refresh(); // lane B273
             _subtitleScale?.Refresh(); // lane B282
@@ -947,7 +1106,7 @@ namespace FFXU.Runtime.UI
         }
         internal int PageCount => _pages.Length;
 
-        internal void Navigate(bool up, bool down, bool left, bool right, bool confirm)
+        internal void Navigate(bool up, bool down, bool left, bool right, bool confirm, bool toggle = false)
         {
             if (!_inRows)
             {
@@ -956,6 +1115,7 @@ namespace FFXU.Runtime.UI
                 return;
             }
             var rows = _rows[_page];
+            if (rows.Count == 0) return;
             if (up || down)
             {
                 int n = rows.Count;
@@ -969,6 +1129,26 @@ namespace FFXU.Runtime.UI
                 Highlight();
             }
             var row = rows[_row];
+            if (row.ModCard != null)
+            {
+                if (row.ModSetting == null)
+                {
+                    if (confirm) OnModCardToggle(row.ModCard);
+                    else if (right) SetModCardExpanded(row.ModCard, true);
+                    else if (left) SetModCardExpanded(row.ModCard, false);
+                    else if (toggle) OnModCardExpandToggle(row.ModCard);
+                }
+                else
+                {
+                    if (toggle)
+                    {
+                        SetModCardExpanded(row.ModCard, false);
+                    }
+                    else if (left || right) OnModSettingStep(row.ModCard, row.ModSetting, left ? -1 : 1);
+                    else if (confirm) OnModSettingStep(row.ModCard, row.ModSetting, 1);
+                }
+                return;
+            }
             if ((left || right) && row.Column >= 0) SwitchColumn(left ? -1 : 1);
             else if (left || right) Change(row, left ? -1 : 1);
             else if (confirm) Confirm(row);
@@ -976,6 +1156,15 @@ namespace FFXU.Runtime.UI
         internal bool Back()
         {
             if (!_inRows) return false;
+            if (_page == ModsPageIndex && _row >= 0 && _row < _rows[_page].Count)
+            {
+                var cur = _rows[_page][_row];
+                if (cur.ModCard != null && cur.ModCard.Expanded)
+                {
+                    SetModCardExpanded(cur.ModCard, false);
+                    return true;
+                }
+            }
             _inRows = false; Highlight(); return true;
         }
         /// <summary>Lane B273: the Interface scale row, for tests.</summary>
@@ -984,7 +1173,27 @@ namespace FFXU.Runtime.UI
         internal PcMenuSubtitleScaleRow SubtitleScaleRowForTest => _subtitleScale;
         /// <summary>Lane B318: the Game speed button row, for tests and the self-check.</summary>
         internal PcMenuChoiceRow SpeedRowForTest => _speed;
+        /// <summary>Lane B359: the Menu repeat speed button row on Controls, for tests.</summary>
+        internal PcMenuChoiceRow RepeatSpeedRowForTest => _repeatSpeed;
         internal string SpeedRowLayout(out bool fits) => _speed.LayoutReport(out fits);
+        internal IReadOnlyList<PcMenuChoiceRow> ChoiceRowsOnPageForTest(int page)
+        {
+            var list = new List<PcMenuChoiceRow>();
+            foreach (var r in _rows[page])
+                if (r.Choice != null) list.Add(r.Choice);
+            if (page == ModsPageIndex)
+            {
+                for (int i = 0; i < _modCards.Count; i++)
+                {
+                    var card = _modCards[i];
+                    if (card.Leaving || !card.Expanded) continue;
+                    var settings = card.ActiveSettings;
+                    for (int k = 0; k < settings.Count; k++)
+                        if (settings[k].Choice != null) list.Add(settings[k].Choice);
+                }
+            }
+            return list;
+        }
         internal void ToggleCursorForTest() => Change(_rows[InterfacePage][1], 1);
         internal static bool? ParseRagdollArg(string arg) => arg is "on" or "On" or "true" ? true : arg is "off" or "Off" or "false" ? false : (bool?)null;
 
@@ -1003,7 +1212,22 @@ namespace FFXU.Runtime.UI
         internal bool TryRowTextForTest(int page, string name, out string text)
         {
             foreach (var r in _rows[page])
-                if (r.Name == name) { text = r.Button?.text ?? r.Choice?.ValueText ?? r.Scale?.ValueText ?? r.SubtitleScale?.ValueText ?? r.Text ?? ""; return true; }
+                if (r.Name == name)
+                {
+                    if (r.Choice != null)
+                    {
+                        string status = r.StatusText?.Invoke();
+                        if (!string.IsNullOrEmpty(status))
+                            text = r.Override != null ? $"{r.Name}{r.Override}  {status}" : status;
+                        else if (r.Override != null)
+                            text = $"{r.Name}{r.Override}  {r.Choice.ValueText}";
+                        else
+                            text = r.Choice.ValueText;
+                        return true;
+                    }
+                    text = r.Button?.text ?? r.Scale?.ValueText ?? r.SubtitleScale?.ValueText ?? r.Text ?? "";
+                    return true;
+                }
             text = null; return false;
         }
         internal bool TryRowEnabledForTest(int page, string name, out bool enabled, out bool greyed)
@@ -1062,7 +1286,7 @@ namespace FFXU.Runtime.UI
         }
 
         /// <summary>Rebuilds the labels whose value changed (all of the page's when <paramref name="all"/>).</summary>
-        private void Refresh(int page, bool all)
+        private void Refresh(int page, bool all, bool animate = true)
         {
             var rows = _rows[page];
             for (int i = 0; i < rows.Count; i++)
@@ -1087,7 +1311,16 @@ namespace FFXU.Runtime.UI
                         row.Element.style.display = vis ? DisplayStyle.Flex : DisplayStyle.None;
                     }
                 }
-                row.Choice?.Refresh(); // lane B318: its button follows the value (the speed keys change it too)
+                if (row.Choice != null)
+                {
+                    row.Choice.Refresh(animate && _open); // lane B318 / B357: its button follows the value (the speed keys and F7 change it too)
+                    if (row.Choice.IsAnimating) _choicesAnimating = true;
+                    if (row.StatusText != null)
+                    {
+                        string st = row.StatusText();
+                        row.Choice.SetNote(!string.IsNullOrEmpty(st) ? st : null);
+                    }
+                }
                 if (row.Button == null || !row.IsVisible) continue;
                 string value = row.Read();
                 if (!all && row.Text != null && value == row.Value) continue;
@@ -1118,6 +1351,7 @@ namespace FFXU.Runtime.UI
                 else if (rows[i].Scale != null) rows[i].Scale.Select(selected);
                 else if (rows[i].SubtitleScale != null) rows[i].SubtitleScale.Select(selected);
                 else if (rows[i].Choice != null) rows[i].Choice.Select(selected); // lane B318
+                else if (rows[i].ModCard != null && rows[i].ModSetting == null) rows[i].ModCard.SelectHeader(selected);
                 else rows[i].Element.EnableInClassList("ui-row-selected", selected);
             }
         }
@@ -1157,7 +1391,6 @@ namespace FFXU.Runtime.UI
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             { Debug.LogWarning($"ffx: could not save settings ({e.GetType().Name})"); }
         }
-        private static string OnOff(bool on) => on ? "On" : "Off";
         internal static readonly int[] QuickSlotChoices = { 3, 5, 10, 15, 20, 30, 50 };
         internal static int NearestQuickSlots(int slots)
         {
@@ -1165,12 +1398,6 @@ namespace FFXU.Runtime.UI
             foreach (int choice in QuickSlotChoices) if (Math.Abs(choice - slots) < Math.Abs(best - slots)) best = choice;
             return best;
         }
-        private static string ModeName(FullScreenMode mode) => mode switch
-        {
-            FullScreenMode.FullScreenWindow => "Borderless",
-            FullScreenMode.Windowed or FullScreenMode.MaximizedWindow => "Windowed",
-            _ => "Fullscreen",
-        };
         private static int Cycle(int i, int d, int n) => i < 0 ? d > 0 ? 0 : n - 1 : (i + d + n) % n;
 
         // ---- Applying settings ----
@@ -1299,6 +1526,7 @@ namespace FFXU.Runtime.UI
         internal static void ApplyBeforeGame(UserSettings settings)
         {
             ApplyFrameLimit(settings); ApplyGraphics(settings); ApplyAudio(settings);
+            MenuRepeat.Apply(settings.MenuRepeatSpeed);
         }
 
         /// <summary>The native per-channel levels; call once the game runs, and on change only.</summary>
@@ -1623,7 +1851,8 @@ namespace FFXU.Runtime.UI
                 return;
             }
             // A runtime copy of the pipeline asset: the tracked asset is never changed (the editor would save it).
-            if (!_pipelineCopied && GraphicsSettings.currentRenderPipeline is UniversalRenderPipelineAsset shipped)
+            // Never overwrite ProjectSettings' pipeline references outside Play mode (EditMode tests would serialize {fileID: 0}).
+            if (Application.isPlaying && !_pipelineCopied && GraphicsSettings.currentRenderPipeline is UniversalRenderPipelineAsset shipped)
             {
                 var copy = UnityEngine.Object.Instantiate(shipped);
                 copy.name = shipped.name + " (runtime)";
@@ -1647,8 +1876,6 @@ namespace FFXU.Runtime.UI
         }
         private static bool _focused = true;
         private static void OnFocus(bool focused) { _focused = focused; ApplyAudio(UserSettings.Effective()); }
-        private static string BusSpeedText(bool gameSpeed, string arg) =>
-            (gameSpeed ? "Game speed" : "Normal") + (GameSettings.Arg(arg) != null ? " (this run)" : "");
 
         /// <summary>Music and ambience in real time or at the game's speed (process-wide, applied at the next block).</summary>
         internal static void ApplyBusSpeeds(UserSettings s)
@@ -1694,43 +1921,454 @@ namespace FFXU.Runtime.UI
             if (_prefs.Glow && GameHost.Instance?.View.Current is { } s) ClassicMaterials.SetLook(s.Look);
         }
 
-        // ---- lane B62 (lua-mods): Settings › Mods ----
+        // ---- lane B62 / B357 (lua-mods / mods-ui): Settings › Mods ----
 
-        // The page's rows are the "Lua mods" switch and what the mod loader (FFXU.Modding) put in ModsPage: one row per
-        // mod (on, off or error, with its last error on a line under it), Reload all and the folder. Rebuilt when the
-        // loader's rows change (ModsPage.Version), read like the other pages' rows otherwise.
-        private int _modsVersion = -1;
+        // Fixed top controls ("Lua mods", status, "Mod actions", "Allow cheat mods"), an animated card container
+        // (one PcMenuModCard per mod, reconciled in place by Id), and footer rows ("Reload all mods", "Mods folder").
+        // Toggle and expand never bump ModsPage.Version and never destroy existing card VisualElements.
+        private int _modsVersion = -1, _modsCardStateVersion = -1;
+        private bool _modsShellBuilt, _modsAnimating;
         private Label _modsStatus;
-        private readonly List<(Func<string> Read, Label Label, string Shown)> _modNotes = new();
+        private VisualElement _modCardsHost, _modFooterHost;
+        private readonly List<Row> _modsTopRows = new();
+        private readonly List<PcMenuModCard> _modCards = new();
+        private readonly List<Row> _modsFooterRows = new();
+        private readonly HashSet<string> _expandedModIds = new(StringComparer.Ordinal);
+        private PcMenuModCard _scrollOpeningCard;
+        private double _lastTickNow;
+
+        private double Now() => _lastTickNow > 0 ? _lastTickNow : Time.realtimeSinceStartupAsDouble;
+
+        internal IReadOnlyList<PcMenuModCard> ModCardsForTest => _modCards;
+        internal int FocusedRowIndexForTest => _inRows ? _row : -1;
+        internal string FocusedRowNameForTest => _inRows && _row >= 0 && _row < _rows[_page].Count ? _rows[_page][_row].Name : "";
+        internal PcMenuModCard FocusedModCardForTest => _inRows && _row >= 0 && _row < _rows[_page].Count ? _rows[_page][_row].ModCard : null;
+        internal string FocusedModSettingKeyForTest => _inRows && _row >= 0 && _row < _rows[_page].Count ? _rows[_page][_row].ModSetting?.Key : null;
 
         private void BuildModsPage()
         {
-            int page = ModsPageIndex;
-            _modsVersion = ModsPage.Version;
-            bool keepRow = _page == page && _inRows;
-            int row = _row;
-            _pages[page].Clear(); _rows[page].Clear(); _modNotes.Clear();
-            Choice(page, "Lua mods", ModsSwitchText, _ => _prefs.Mods = !_prefs.Mods,
-                commandLine: GameSettings.Flag("no-mods") || GameSettings.Flag("mods"));
-            _modsStatus = Ui.Label(_pages[page], "ui-copy", ModsPage.Status);
-            // lane B290: the mods' actions (the same page as Esc › Mods) and the cheat gate
-            Choice(page, "Mod actions", ModActionsText, _ => OpenModActions?.Invoke(), enabledWhen: () => ModActions.Count > 0);
-            _modActionsRow = _rows[page][_rows[page].Count - 1];
-            Choice(page, "Allow cheat mods", () => _prefs.AllowCheatMods ? "On" : GameSettings.Flag("allow-cheat-mods") ? "On (this run)" : "Off",
-                _ => _prefs.AllowCheatMods = !_prefs.AllowCheatMods, commandLine: GameSettings.Flag("allow-cheat-mods"));
-            foreach (var mod in ModsPage.Rows)
+            if (!_modsShellBuilt)
             {
-                Choice(page, mod.Name, mod.Read, mod.Change);
-                if (mod.Note == null) continue;
-                var note = Ui.Label(_pages[page], "ui-copy", "");
-                note.style.color = new Color(1f, 0.62f, 0.55f);
-                note.style.marginLeft = 18;
-                note.style.display = DisplayStyle.None;
-                _modNotes.Add((mod.Note, note, null));
+                int page = ModsPageIndex;
+                _pages[page].Clear();
+                _rows[page].Clear();
+                _modsTopRows.Clear();
+                bool modsCliPinned = GameSettings.Flag("no-mods") || GameSettings.Flag("mods");
+                ChoiceRow(page, "Lua mods", OffOnLabels,
+                    () => UserSettings.ModsForRun(_prefs.Mods, GameSettings.Arg, GameSettings.Flag, UserSettings.Automated) ? 1 : 0,
+                    i => { if (modsCliPinned) return; _prefs.Mods = i != 0; },
+                    commandLine: modsCliPinned,
+                    statusText: () => LuaModsStatusNote(_prefs.Mods,
+                        UserSettings.ModsForRun(_prefs.Mods, GameSettings.Arg, GameSettings.Flag, UserSettings.Automated),
+                        modsCliPinned));
+                _modsTopRows.Add(_rows[page][_rows[page].Count - 1]);
+                _modsStatus = Ui.Label(_pages[page], "ui-copy", ModsPage.Status);
+                // lane B290: the mods' actions (the same page as Esc › Mods) and the cheat gate
+                Choice(page, "Mod actions", ModActionsText, _ => OpenModActions?.Invoke(), enabledWhen: () => ModActions.Count > 0);
+                _modActionsRow = _rows[page][_rows[page].Count - 1];
+                _modsTopRows.Add(_modActionsRow);
+                ChoiceRow(page, "Allow cheat mods", OffOnLabels,
+                    () => (_prefs.AllowCheatMods || GameSettings.Flag("allow-cheat-mods")) ? 1 : 0,
+                    i => { if (GameSettings.Flag("allow-cheat-mods")) return; _prefs.AllowCheatMods = i != 0; },
+                    commandLine: GameSettings.Flag("allow-cheat-mods"));
+                _modsTopRows.Add(_rows[page][_rows[page].Count - 1]);
+
+                _modCardsHost = new VisualElement { name = "mods-cards-host" };
+                _modCardsHost.AddToClassList("pc-mod-cards-host");
+                _pages[page].Add(_modCardsHost);
+
+                _modFooterHost = new VisualElement { name = "mods-footer-host" };
+                _modFooterHost.AddToClassList("pc-mod-footer-host");
+                _pages[page].Add(_modFooterHost);
+
+                Ui.Label(_pages[page], "ui-copy", "Mods are Lua scripts in the mods folder of FFXU's data folder. They read the game's state, "
+                    + "show a panel or a toast, and can change the game speed, pause or quick save. A broken mod stops alone; its error shows here.");
+                _modsShellBuilt = true;
             }
-            Ui.Label(_pages[page], "ui-copy", "Mods are Lua scripts in the mods folder of FFXU's data folder. They read the game's state, "
-                + "show a panel or a toast, and can change the game speed, pause or quick save. A broken mod stops alone; its error shows here.");
-            if (keepRow) { _row = Math.Min(row, Math.Max(0, _rows[page].Count - 1)); Highlight(); }
+            ReconcileModsPage(animate: false, Now());
+        }
+
+        private void CaptureModsFocus(out string cardId, out string settingKey, out string rowName)
+        {
+            cardId = null; settingKey = null; rowName = null;
+            if (_page != ModsPageIndex || !_inRows || _row < 0 || _row >= _rows[ModsPageIndex].Count) return;
+            var cur = _rows[ModsPageIndex][_row];
+            if (cur.ModCard != null)
+            {
+                cardId = cur.ModCard.Id;
+                settingKey = cur.ModSetting?.Key;
+            }
+            else
+            {
+                rowName = cur.Name;
+            }
+        }
+
+        private void ReconcileModsPage(bool animate, double now)
+        {
+            if (!_modsShellBuilt) { BuildModsPage(); return; }
+            CaptureModsFocus(out string focusCardId, out string focusSettingKey, out string focusRowName);
+            _modsVersion = ModsPage.Version;
+            _modsCardStateVersion = ModsPage.CardStateVersion;
+
+            // Support both structured ModsPage.Cards and legacy ModsPage.Set(rows, status).
+            IReadOnlyList<ModsPage.ModCard> incomingCards;
+            IReadOnlyList<ModsPage.Row> incomingFooter;
+            if (ModsPage.Cards.Count > 0 || ModsPage.FooterRows.Count > 0 || ModsPage.Rows.Count == 0)
+            {
+                incomingCards = ModsPage.Cards;
+                incomingFooter = ModsPage.FooterRows;
+            }
+            else
+            {
+                var wrapped = new List<ModsPage.ModCard>(ModsPage.Rows.Count);
+                for (int i = 0; i < ModsPage.Rows.Count; i++)
+                {
+                    var r = ModsPage.Rows[i];
+                    wrapped.Add(new ModsPage.ModCard
+                    {
+                        Id = "row-" + i,
+                        Name = r.Name ?? "",
+                        IsEnabled = () => !string.Equals(r.Read?.Invoke(), "Off", StringComparison.OrdinalIgnoreCase),
+                        IsRunning = () => string.Equals(r.Read?.Invoke(), "On", StringComparison.OrdinalIgnoreCase),
+                        Error = r.Note,
+                        Toggle = () => r.Change?.Invoke(1),
+                    });
+                }
+                incomingCards = wrapped;
+                incomingFooter = Array.Empty<ModsPage.Row>();
+            }
+
+            // 1. Mark removed cards as leaving (animated out when open, detached immediately when closed/initial).
+            for (int i = _modCards.Count - 1; i >= 0; i--)
+            {
+                var existing = _modCards[i];
+                if (existing.Leaving) continue;
+                bool keep = false;
+                for (int j = 0; j < incomingCards.Count; j++)
+                    if (incomingCards[j].Id == existing.Id) { keep = true; break; }
+                if (!keep)
+                {
+                    if (animate)
+                    {
+                        existing.StartDisappear(now);
+                    }
+                    else
+                    {
+                        existing.Root.RemoveFromHierarchy();
+                        _modCards.RemoveAt(i);
+                    }
+                }
+            }
+
+            // 2. Reconcile existing & added cards in incoming order, preserving existing VisualElements in place.
+            int hostCursor = 0, listCursor = 0;
+            for (int j = 0; j < incomingCards.Count; j++)
+            {
+                var model = incomingCards[j];
+                PcMenuModCard found = null;
+                int foundIdx = -1;
+                for (int i = 0; i < _modCards.Count; i++)
+                {
+                    if (!_modCards[i].Leaving && _modCards[i].Id == model.Id) { found = _modCards[i]; foundIdx = i; break; }
+                }
+                if (found != null)
+                {
+                    found.SyncFromModel(model, now, animate);
+                    if (foundIdx >= 0) listCursor = Math.Max(listCursor, foundIdx + 1);
+                    int idx = _modCardsHost.IndexOf(found.Root);
+                    if (idx >= 0) hostCursor = Math.Max(hostCursor, idx + 1);
+                }
+                else
+                {
+                    bool wantOpen = _expandedModIds.Contains(model.Id ?? "");
+                    var created = new PcMenuModCard(model, OnModCardToggle, OnModCardExpandToggle, OnModSettingStep, OnModSettingPick,
+                        wantOpen, animateAppear: animate, now);
+                    int listAt = Math.Min(listCursor, _modCards.Count);
+                    _modCards.Insert(listAt, created);
+                    listCursor = listAt + 1;
+                    int insertAt = Math.Min(hostCursor, _modCardsHost.childCount);
+                    _modCardsHost.Insert(insertAt, created.Root);
+                    hostCursor = insertAt + 1;
+                }
+            }
+
+            // Keep _modCards in visual order (non-leaving cards sorted to match incoming order, leaving cards kept until detached).
+            RebuildFooterRows(incomingFooter);
+            RebuildModNavRows(focusCardId, focusSettingKey, focusRowName);
+            _modsAnimating = AnyModCardAnimating();
+        }
+
+        private void RebuildFooterRows(IReadOnlyList<ModsPage.Row> footer)
+        {
+            bool same = _modsFooterRows.Count == footer.Count;
+            if (same)
+            {
+                for (int i = 0; i < footer.Count; i++)
+                    if (_modsFooterRows[i].Name != footer[i].Name) { same = false; break; }
+            }
+            if (same)
+            {
+                for (int i = 0; i < footer.Count; i++)
+                {
+                    _modsFooterRows[i].Read = footer[i].Read;
+                    _modsFooterRows[i].Change = footer[i].Change;
+                }
+                return;
+            }
+            _modFooterHost.Clear();
+            _modsFooterRows.Clear();
+            for (int i = 0; i < footer.Count; i++)
+            {
+                var f = footer[i];
+                var row = new Row { Name = f.Name, Read = f.Read, Change = f.Change, BaseEnabled = true, Enabled = true };
+                var button = new Button { focusable = false, usageHints = UsageHints.DynamicColor };
+                row.Element = row.Button = button;
+                button.AddToClassList("pc-setting");
+                button.RegisterCallback<ClickEvent>(e =>
+                {
+                    if (!RowAvailable(row)) return;
+                    FocusRow(ModsPageIndex, row);
+                    Change(row, e.localPosition.x < button.layout.width / 3 ? -1 : 1);
+                    e.StopPropagation();
+                });
+                _modFooterHost.Add(button);
+                _modsFooterRows.Add(row);
+            }
+        }
+
+        private void SyncModsCardsInPlace(bool animate, double now)
+        {
+            _modsCardStateVersion = ModsPage.CardStateVersion;
+            CaptureModsFocus(out string focusCardId, out string focusSettingKey, out string focusRowName);
+            bool navChanged = false;
+            for (int i = 0; i < _modCards.Count; i++)
+            {
+                var card = _modCards[i];
+                if (card.Leaving) continue;
+                if (card.SyncFromModel(card.Model, now, animate)) navChanged = true;
+            }
+            if (navChanged) RebuildModNavRows(focusCardId, focusSettingKey, focusRowName);
+            if (_modsStatus != null) Ui.Text(_modsStatus, ModsPage.Status);
+            _modsAnimating = AnyModCardAnimating();
+        }
+
+        private void RebuildModNavRows(string focusCardId, string focusSettingKey, string focusRowName)
+        {
+            var rows = _rows[ModsPageIndex];
+            rows.Clear();
+            for (int i = 0; i < _modsTopRows.Count; i++) rows.Add(_modsTopRows[i]);
+            for (int i = 0; i < _modCards.Count; i++)
+            {
+                var card = _modCards[i];
+                if (card.Leaving) continue;
+                rows.Add(new Row
+                {
+                    Name = card.Model.Name ?? card.Id,
+                    Element = card.Header,
+                    ModCard = card,
+                    Enabled = true,
+                    BaseEnabled = true,
+                    IsVisible = true,
+                    Change = _ => OnModCardToggle(card),
+                });
+                if (card.Expanded)
+                {
+                    var settings = card.ActiveSettings;
+                    for (int k = 0; k < settings.Count; k++)
+                    {
+                        var s = settings[k];
+                        rows.Add(new Row
+                        {
+                            Name = s.Model.Label,
+                            Element = s.FocusElement,
+                            ModCard = card,
+                            ModSetting = s,
+                            Enabled = true,
+                            BaseEnabled = true,
+                            IsVisible = true,
+                            Change = dir => OnModSettingStep(card, s, dir),
+                        });
+                    }
+                }
+            }
+            for (int i = 0; i < _modsFooterRows.Count; i++) rows.Add(_modsFooterRows[i]);
+
+            if (_page == ModsPageIndex && _inRows)
+            {
+                int restored = -1;
+                if (focusCardId != null)
+                {
+                    if (focusSettingKey != null)
+                    {
+                        for (int i = 0; i < rows.Count; i++)
+                            if (rows[i].ModCard != null && rows[i].ModCard.Id == focusCardId && rows[i].ModSetting?.Key == focusSettingKey)
+                            { restored = i; break; }
+                    }
+                    if (restored < 0)
+                    {
+                        for (int i = 0; i < rows.Count; i++)
+                            if (rows[i].ModCard != null && rows[i].ModCard.Id == focusCardId && rows[i].ModSetting == null)
+                            { restored = i; break; }
+                    }
+                }
+                else if (focusRowName != null)
+                {
+                    for (int i = 0; i < rows.Count; i++)
+                        if (rows[i].ModCard == null && rows[i].Name == focusRowName)
+                        { restored = i; break; }
+                }
+                if (restored >= 0) _row = restored;
+                else _row = Math.Min(_row, Math.Max(0, rows.Count - 1));
+                if (rows.Count > 0 && !RowAvailable(rows[_row])) _row = FirstEnabled(ModsPageIndex);
+                Highlight();
+            }
+        }
+
+        private void FocusModCardHeader(PcMenuModCard card)
+        {
+            var rows = _rows[ModsPageIndex];
+            for (int i = 0; i < rows.Count; i++)
+            {
+                if (rows[i].ModCard == card && rows[i].ModSetting == null)
+                {
+                    _page = ModsPageIndex;
+                    _row = i;
+                    _inRows = true;
+                    Highlight();
+                    return;
+                }
+            }
+        }
+
+        private void FocusModSetting(PcMenuModCard card, PcMenuModCard.SettingEntry entry)
+        {
+            var rows = _rows[ModsPageIndex];
+            for (int i = 0; i < rows.Count; i++)
+            {
+                if (rows[i].ModCard == card && rows[i].ModSetting == entry)
+                {
+                    _page = ModsPageIndex;
+                    _row = i;
+                    _inRows = true;
+                    Highlight();
+                    return;
+                }
+            }
+        }
+
+        private void OnModCardToggle(PcMenuModCard card)
+        {
+            if (card.Leaving) return;
+            FocusModCardHeader(card);
+            card.Model.Toggle?.Invoke();
+            double now = Now();
+            if (_modsVersion != ModsPage.Version)
+            {
+                ReconcileModsPage(animate: _open, now);
+                Refresh(ModsPageIndex, true);
+                return;
+            }
+            // Refresh card in place (checkbox tick, warning banner, badge, error, any newly appeared settings).
+            if (_modsCardStateVersion != ModsPage.CardStateVersion)
+            {
+                SyncModsCardsInPlace(animate: _open, now);
+            }
+            else
+            {
+                card.SyncFromModel(card.Model, now, animate: _open);
+                _modsAnimating = AnyModCardAnimating();
+            }
+            Refresh(ModsPageIndex, false);
+        }
+
+        private void OnModCardExpandToggle(PcMenuModCard card) => SetModCardExpanded(card, !card.Expanded);
+
+        private void SetModCardExpanded(PcMenuModCard card, bool expand)
+        {
+            if (card.Leaving || !card.HasSettings) return;
+            if (card.Expanded == expand) { FocusModCardHeader(card); return; }
+            if (expand) _expandedModIds.Add(card.Id);
+            else _expandedModIds.Remove(card.Id);
+            double now = Now();
+            card.SetExpanded(expand, now, animate: _open);
+            RebuildModNavRows(card.Id, null, null);
+            FocusModCardHeader(card);
+            if (expand) _scrollOpeningCard = card;
+            _modsAnimating = AnyModCardAnimating();
+            if (_pages[ModsPageIndex].panel != null && _inRows && _row >= 0 && _row < _rows[ModsPageIndex].Count)
+                _pages[ModsPageIndex].ScrollTo(_rows[ModsPageIndex][_row].Element);
+        }
+
+        private void OnModSettingStep(PcMenuModCard card, PcMenuModCard.SettingEntry entry, int dir)
+        {
+            if (card.Leaving || entry.Leaving) return;
+            FocusModSetting(card, entry);
+            if (entry.Choice != null)
+            {
+                entry.Choice.Step(dir);
+                if (entry.Choice.IsAnimating) _modsAnimating = true;
+            }
+            else
+            {
+                entry.Model.Step?.Invoke(dir);
+            }
+            card.RefreshSettingValues(force: false);
+            Refresh(ModsPageIndex, false);
+        }
+
+        private void OnModSettingPick(PcMenuModCard card, PcMenuModCard.SettingEntry entry, int index)
+        {
+            if (card.Leaving || entry.Leaving || entry.Choice == null) return;
+            FocusModSetting(card, entry);
+            entry.Choice.Pick(index);
+            if (entry.Choice.IsAnimating) _modsAnimating = true;
+            card.RefreshSettingValues(force: false);
+            Refresh(ModsPageIndex, false);
+        }
+
+        private bool AnyModCardAnimating()
+        {
+            for (int i = 0; i < _modCards.Count; i++)
+                if (_modCards[i].IsAnimating || _modCards[i].Leaving) return true;
+            return false;
+        }
+
+        private void TickChoiceRows(double now)
+        {
+            if (!_choicesAnimating) return;
+            bool anyLeft = false;
+            for (int i = 0; i < _choiceRows.Count; i++)
+                if (_choiceRows[i].Tick(now)) anyLeft = true;
+            _choicesAnimating = anyLeft;
+        }
+
+        private void TickModCards(double now)
+        {
+            if (!_modsAnimating) return;
+            bool anyLeft = false;
+            for (int i = _modCards.Count - 1; i >= 0; i--)
+            {
+                var card = _modCards[i];
+                card.Tick(now);
+                if (card.ReadyToDetach)
+                {
+                    card.Root.RemoveFromHierarchy();
+                    _modCards.RemoveAt(i);
+                }
+                else if (card.IsAnimating || card.Leaving)
+                {
+                    anyLeft = true;
+                }
+            }
+            if (_scrollOpeningCard != null)
+            {
+                if (_page == ModsPageIndex && _pages[ModsPageIndex].panel != null && _inRows && _row >= 0 && _row < _rows[ModsPageIndex].Count)
+                    _pages[ModsPageIndex].ScrollTo(_rows[ModsPageIndex][_row].Element);
+                if (!_scrollOpeningCard.DrawerAnimatingOpen)
+                    _scrollOpeningCard = null;
+            }
+            _modsAnimating = anyLeft;
         }
 
         private static readonly string[] ActionCounts = new string[33];
@@ -1746,31 +2384,23 @@ namespace FFXU.Runtime.UI
         /// <summary>Lane B290: back from the Mods page, the cursor on "Mod actions".</summary>
         internal void FocusModActionsRow()
         {
-            if (_modsVersion != ModsPage.Version) { BuildModsPage(); Refresh(ModsPageIndex, true); }
+            if (_modsVersion != ModsPage.Version) { ReconcileModsPage(animate: false, Now()); Refresh(ModsPageIndex, true); }
+            else if (_modsCardStateVersion != ModsPage.CardStateVersion) { SyncModsCardsInPlace(animate: false, Now()); Refresh(ModsPageIndex, false); }
             if (_page != ModsPageIndex) SetCategory(ModsPageIndex);
             if (_modActionsRow != null) FocusRow(ModsPageIndex, _modActionsRow);
         }
 
-        private string ModsSwitchText()
-        {
-            bool on = UserSettings.ModsForRun(_prefs.Mods, GameSettings.Arg, GameSettings.Flag, UserSettings.Automated);
-            if (on == _prefs.Mods) return on ? "On" : "Off";
-            return on ? "On (this run)" : "Off (this run)";
-        }
-
-        /// <summary>The status line and each mod's error line, rebuilt only when their text changed.</summary>
+        /// <summary>The status line and each mod card's live state, updated in place without allocating when unchanged.</summary>
         private void RefreshModNotes()
         {
             if (_modsStatus != null) Ui.Text(_modsStatus, ModsPage.Status);
-            for (int i = 0; i < _modNotes.Count; i++)
+            double now = Now();
+            for (int i = 0; i < _modCards.Count; i++)
             {
-                var (read, label, shown) = _modNotes[i];
-                string text = read();
-                if (ReferenceEquals(text, shown)) continue;
-                _modNotes[i] = (read, label, text);
-                Ui.Show(label, text != null);
-                if (text != null) Ui.Text(label, text);
+                if (_modCards[i].Leaving) continue;
+                _modCards[i].RefreshLiveState(now, animate: _open);
             }
+            if (AnyModCardAnimating()) _modsAnimating = true;
         }
 
         /// <summary>Per frame: a settled save, the Resolution and Window mode rows when the window changes, and glow off when it is off (the cursor is <see cref="Ui"/>'s).</summary>
@@ -1778,6 +2408,7 @@ namespace FFXU.Runtime.UI
         private FullScreenMode _shownMode = (FullScreenMode)(-1);
         internal void Tick(bool open, double now)
         {
+            _lastTickNow = now;
             // Only when the window size, mode or the command-line hold changed: an idle open frame must not allocate.
             bool holdEnded = _rows[DisplayPage].Count > 0 && !CommandLineOwnsSize && _rows[DisplayPage][0].Override != null;
             bool moved = Sizes.Live && (Sizes.LiveWidth != _shownW || Sizes.LiveHeight != _shownH);
@@ -1786,7 +2417,13 @@ namespace FFXU.Runtime.UI
             if (moved) { _shownW = Sizes.LiveWidth; _shownH = Sizes.LiveHeight; }
             if (modeChanged) _shownMode = Screen.fullScreenMode;
             if (open && (holdEnded || moved || modeChanged)) Refresh(DisplayPage, false);
-            if (open && _modsVersion != ModsPage.Version) { BuildModsPage(); Refresh(ModsPageIndex, true); } // lane B62
+            if (open)
+            {
+                if (_modsVersion != ModsPage.Version) { ReconcileModsPage(animate: true, now); Refresh(ModsPageIndex, true); }
+                else if (_modsCardStateVersion != ModsPage.CardStateVersion) { SyncModsCardsInPlace(animate: true, now); Refresh(ModsPageIndex, false); }
+                if (_modsAnimating) TickModCards(now);
+                if (_choicesAnimating) TickChoiceRows(now);
+            }
             if (open) RefreshModKeys(); // lane B91
             if (open) _scale?.Tick(PointerHeld(), now); // lane B273, B280
             else _scale?.Release(); // lane B280: a menu closed mid-drag keeps the stop it was on

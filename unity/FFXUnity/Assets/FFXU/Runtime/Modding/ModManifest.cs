@@ -14,11 +14,11 @@ namespace FFXU.Modding
     public sealed class ModManifest
     {
         /// <summary>The mod API this FFXU runs. A mod asking for a newer one is refused; older ones load.</summary>
-        public const int CurrentApi = 16;
+        public const int CurrentApi = 17;
         public const string FileName = "mod.toml", DefaultEntry = "main.lua";
         private static readonly Regex IdPattern = new Regex("^[a-z0-9][a-z0-9_-]{0,63}$", RegexOptions.CultureInvariant);
 
-        public string Id = "", Name = "", Version = "", Entry = DefaultEntry;
+        public string Id = "", Name = "", Version = "", Description = "", Entry = DefaultEntry;
         public int Api;
         public bool Enabled = true;
         /// <summary>True when mod.toml explicitly specified an entry script.</summary>
@@ -50,6 +50,11 @@ namespace FFXU.Modding
             if (apiNumber > CurrentApi) { error = $"mod.toml: the mod needs mod API {apiNumber}; this FFXU runs API {CurrentApi}"; return null; }
             if (apiNumber < 1) { error = $"mod.toml: api {apiNumber} is not a mod API (the first is 1)"; return null; }
             m.Api = (int)apiNumber;
+            if (toml.TryGetValue("description", out var desc))
+            {
+                if (desc is not string descText) { error = "mod.toml: 'description' must be text in quotes"; return null; }
+                m.Description = CleanDescription(descText);
+            }
             if (toml.TryGetValue("entry", out var entry))
             {
                 if (entry is not string entryText || entryText.Length == 0) { error = "mod.toml: 'entry' must be a file name in quotes"; return null; }
@@ -109,6 +114,8 @@ namespace FFXU.Modding
                 m.Name = nameText.Trim();
             if (toml.TryGetValue("version", out var verObj) && verObj is string verText)
                 m.Version = verText.Trim();
+            if (toml.TryGetValue("description", out var descObj) && descObj is string descStr)
+                m.Description = CleanDescription(descStr);
             if (toml.TryGetValue("enabled", out var enObj))
             {
                 if (enObj is not bool on) { error = "mod.toml: 'enabled' must be true or false"; return null; }
@@ -116,6 +123,12 @@ namespace FFXU.Modding
             }
             error = null;
             return m;
+        }
+
+        private static string CleanDescription(string raw)
+        {
+            string trimmed = raw.Replace('\r', ' ').Replace('\n', ' ').Trim();
+            return trimmed.Length > 200 ? trimmed.Substring(0, 200) : trimmed;
         }
 
         private static string Text(Dictionary<string, object> toml, string key, ref string into)

@@ -32,7 +32,6 @@ namespace FFXU.Runtime.DebugTools
         public static bool Open => Instance != null && (Instance._open || Instance._captured);
         /// <summary>The <c>`</c>/<c>~</c> key's DirectInput scan code; the game's default table binds nothing to it.</summary>
         internal const int TildeScan = 0x29;
-        private const double RepeatDelay = .4, RepeatEvery = .11;
 
         private bool _open, _captured, _built;
         private VisualElement? _layer;
@@ -44,8 +43,8 @@ namespace FFXU.Runtime.DebugTools
         private Button? _close;
         private readonly List<RowView> _views = new List<RowView>();
         private int _cursor, _version = -1;
-        private double _repeatAt, _nextRefresh;
-        private int _repeatDir;
+        private double _nextRefresh;
+        private MenuRepeatState _repeat;
         private Action? _pending;
         private string _said = "";
         private Func<bool>? _previousClaim, _claim;
@@ -130,7 +129,7 @@ namespace FFXU.Runtime.DebugTools
             Ui.Show(_layer, true);
             // lane B280: the box follows the Interface scale
             if (_box != null) UI.ScaledBox.FitCorner(_box, 0.36f, 0.88f);
-            _version = -1; _repeatDir = 0; _said = "";
+            _version = -1; _repeat.Reset(); _said = "";
             Present();
             Debug.Log("ffx launcher: opened");
         }
@@ -214,9 +213,7 @@ namespace FFXU.Runtime.DebugTools
                 bool up = keys != null && (keys.upArrowKey.isPressed || keys.wKey.isPressed) || pad != null && (pad.dpad.up.isPressed || pad.leftStick.ReadValue().y > .6f);
                 bool down = keys != null && (keys.downArrowKey.isPressed || keys.sKey.isPressed) || pad != null && (pad.dpad.down.isPressed || pad.leftStick.ReadValue().y < -.6f);
                 int dir = up ? 1 : down ? 2 : 0;
-                bool fire = false;
-                if (dir != _repeatDir) { _repeatDir = dir; _repeatAt = now + RepeatDelay; fire = dir != 0; }
-                else if (dir != 0 && now >= _repeatAt) { _repeatAt = now + RepeatEvery; fire = true; }
+                bool fire = _repeat.Step(dir, now);
                 if (fire) { _cursor = dir == 1 ? (_cursor - 1 + rows) % rows : (_cursor + 1) % rows; Present(); }
                 bool choose = keys != null && (keys.enterKey.wasPressedThisFrame || keys.numpadEnterKey.wasPressedThisFrame || keys.spaceKey.wasPressedThisFrame)
                     || pad != null && pad.buttonSouth.wasPressedThisFrame;

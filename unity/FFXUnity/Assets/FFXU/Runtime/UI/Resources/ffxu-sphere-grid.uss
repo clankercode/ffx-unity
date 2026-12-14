@@ -120,21 +120,50 @@
     white-space: nowrap;
 }
 
-.sg-stats {
+.sg-topbar-subrow {
     flex-direction: row;
-    flex-wrap: nowrap;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
     flex-shrink: 0;
-    overflow: hidden;
     margin-top: 5px;
     padding-top: 4px;
     border-top-width: 1px;
     border-top-color: rgba(132, 200, 186, 0.28);
 }
 
+.sg-stats {
+    flex-direction: row;
+    flex-wrap: nowrap;
+    flex-shrink: 0;
+    overflow: hidden;
+    align-items: center;
+}
+
+.sg-extra-stock-bar {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    flex-grow: 1;
+    flex-shrink: 1;
+    flex-basis: 260px;
+    min-width: 0;
+}
+
+.sg-extra-stock-bar .sg-stock-chip {
+    margin: 1px 0 1px 3px;
+}
+
+.sg-extra-stock-bar .sg-stock-group-start {
+    margin-left: 8px;
+}
+
 .sg-stat-cell { flex-direction: row; align-items: flex-end; flex-shrink: 0; margin-right: 12px; }
 .sg-stat-name { margin: 0 4px 0 0; padding: 0; font-size: 12px; color: #a7c9c3; white-space: nowrap; }
 .sg-stat-value { margin: 0; padding: 0; font-size: 14px; color: #fff0ce; -unity-font-style: bold; white-space: nowrap; }
 .sg-classic .sg-stat-name { color: #c9cde8; }
+.sg-classic .sg-topbar-subrow { border-top-color: rgba(124, 132, 180, 0.36); }
 
 /* ---- Top HUD Column (_topBar + _dockArea in flex flow) ---- */
 .sg-hud-column {
@@ -318,11 +347,17 @@
     border-radius: 4px;
 }
 
+.sg-stock-chip:hover {
+    background-color: rgba(24, 52, 66, 0.92);
+    border-color: #f0c97a;
+}
+
 .sg-stock-dot {
     width: 6px;
     height: 6px;
     border-radius: 3px;
     margin-right: 3px;
+    flex-shrink: 0;
 }
 
 .sg-stock-text {
@@ -335,6 +370,37 @@
 
 .sg-stock-zero {
     opacity: 0.42;
+}
+
+/* Lightweight hover tooltip for sphere stock chips (full game name + count) */
+.sg-stock-tooltip {
+    position: absolute;
+    left: 0;
+    top: 0;
+    flex-direction: row;
+    align-items: center;
+    padding: 4px 9px;
+    background-color: rgba(7, 16, 26, 0.95);
+    border-width: 1px;
+    border-color: rgba(132, 200, 186, 0.62);
+    border-radius: 5px;
+}
+
+.sg-stock-tooltip-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 4px;
+    margin-right: 6px;
+    flex-shrink: 0;
+}
+
+.sg-stock-tooltip-text {
+    margin: 0;
+    padding: 0;
+    font-size: 12px;
+    -unity-font-style: bold;
+    color: #f6e6c4;
+    white-space: nowrap;
 }
 
 /* Responsive topbar density tiers (lane B293): tighten spacing/fonts on narrow or high-UI-scale windows
@@ -353,6 +419,8 @@
 .sg-topbar-compact .sg-party-slv { margin-left: 2px; font-size: 10px; }
 .sg-topbar-compact .sg-stock-bar { margin-left: 4px; }
 .sg-topbar-compact .sg-stock-chip { margin: 0 0 0 2px; padding: 1px 4px; }
+.sg-topbar-compact .sg-extra-stock-bar .sg-stock-chip { margin: 1px 0 1px 2px; }
+.sg-topbar-compact .sg-extra-stock-bar .sg-stock-group-start { margin-left: 6px; }
 .sg-topbar-compact .sg-stock-dot { width: 5px; height: 5px; margin-right: 2px; }
 .sg-topbar-compact .sg-stock-text { font-size: 10px; }
 .sg-topbar-compact .sg-stat-cell { margin-right: 7px; }
@@ -373,6 +441,8 @@
 .sg-topbar-tight .sg-party-slv { margin-left: 2px; font-size: 9px; }
 .sg-topbar-tight .sg-stock-bar { margin-left: 3px; }
 .sg-topbar-tight .sg-stock-chip { margin: 0 0 0 1px; padding: 1px 3px; }
+.sg-topbar-tight .sg-extra-stock-bar .sg-stock-chip { margin: 1px 0 1px 1px; }
+.sg-topbar-tight .sg-extra-stock-bar .sg-stock-group-start { margin-left: 4px; }
 .sg-topbar-tight .sg-stock-dot { width: 4px; height: 4px; margin-right: 2px; }
 .sg-topbar-tight .sg-stock-text { font-size: 9px; }
 .sg-topbar-tight .sg-stat-cell { margin-right: 5px; }
@@ -1006,6 +1076,7 @@
 .sg-classic .sg-footer-left,
 .sg-classic .sg-toolbar,
 .sg-classic .sg-hover,
+.sg-classic .sg-stock-tooltip,
 .sg-classic .sg-sweep-pill,
 .sg-classic .sg-toast,
 .sg-classic .sg-chr-tag,
@@ -1028,6 +1099,7 @@
 .sg-classic .sg-footer-left,
 .sg-classic .sg-toolbar,
 .sg-classic .sg-hover,
+.sg-classic .sg-stock-tooltip,
 .sg-classic .sg-sweep-pill,
 .sg-classic .sg-toast {
     background-color: rgba(10, 14, 42, 0.94);
@@ -1053,6 +1125,7 @@
 .sg-classic .sg-insp-title,
 .sg-classic .sg-footer-node,
 .sg-classic .sg-hover-title,
+.sg-classic .sg-stock-tooltip-text,
 .sg-classic .sg-panel-row-selected > .sg-panel-label,
 .sg-classic .sg-panel-mark,
 .sg-classic .sg-slv-pill,
@@ -1096,7 +1169,8 @@
 .sg-classic .sg-btn:hover,
 .sg-classic .sg-tool-btn:hover,
 .sg-classic .sg-party-pill:hover,
-.sg-classic .sg-chr-tag:hover {
+.sg-classic .sg-chr-tag:hover,
+.sg-classic .sg-stock-chip:hover {
     background-color: rgba(34, 46, 112, 0.96);
     border-color: #fff27a;
 }

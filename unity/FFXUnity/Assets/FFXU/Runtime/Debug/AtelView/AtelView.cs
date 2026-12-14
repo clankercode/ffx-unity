@@ -32,8 +32,6 @@ namespace FFXU.Runtime.DebugTools
         private const float WorkerRowHeight = 46f;
         private const float DisasmRowHeight = 22f;
         private const int MaxEntryPills = 24;
-        private const double RepeatDelay = 0.36;
-        private const double RepeatEvery = 0.08;
 
         // Palette (harmonized with RoomGraphView / FFXU dark-teal, cream, and gold dev styling).
         private static readonly Color BgColor = new Color32(0x0b, 0x1b, 0x24, 248);
@@ -88,9 +86,7 @@ namespace FFXU.Runtime.DebugTools
         private ulong _lastHandledHitSeq;
         private bool _lastPausedShown;
         private byte _watchWidth = 2;
-        private int _repeatDir;
-        private double _repeatAt;
-        private bool _padUpWas, _padDownWas;
+        private MenuRepeatState _kbRepeat, _padRepeat;
 
         // Cost diagnostics for self-test / profiling.
         private double _lastPollWorkersMs;
@@ -185,7 +181,8 @@ namespace FFXU.Runtime.DebugTools
             FfxuKeys.SetInputFocusable(_watchOffsetField, true);
             _lastPcLine = -1;
             _lastRenderedSeq = 0;
-            _repeatDir = 0;
+            _kbRepeat.Reset();
+            _padRepeat.Reset();
 
             ReloadDisasm(host);
             PollLiveWorkers(host, forceUiSync: true);
@@ -198,7 +195,8 @@ namespace FFXU.Runtime.DebugTools
         {
             if (!_open) return;
             _open = false;
-            _repeatDir = 0;
+            _kbRepeat.Reset();
+            _padRepeat.Reset();
             // Instruction breakpoints always clear on close so every written byte is restored.
             if (GameHost.Instance is { Game: { } g })
             {
@@ -625,7 +623,7 @@ namespace FFXU.Runtime.DebugTools
             }
             else if (gp == null)
             {
-                _repeatDir = 0;
+                _kbRepeat.Reset();
             }
 
             // Gamepad controls.
@@ -642,22 +640,8 @@ namespace FFXU.Runtime.DebugTools
                 bool upNow = gp.dpad.up.isPressed || ly > 0.55f;
                 bool downNow = gp.dpad.down.isPressed || ly < -0.55f;
                 int padDir = upNow ? -1 : (downNow ? 1 : 0);
-                if (padDir != 0)
-                {
-                    if ((padDir < 0 && !_padUpWas) || (padDir > 0 && !_padDownWas))
-                    {
-                        StepWorkerSelection(padDir);
-                        _repeatDir = padDir;
-                        _repeatAt = Time.realtimeSinceStartupAsDouble + RepeatDelay;
-                    }
-                    else if (Time.realtimeSinceStartupAsDouble >= _repeatAt)
-                    {
-                        StepWorkerSelection(padDir);
-                        _repeatAt = Time.realtimeSinceStartupAsDouble + RepeatEvery;
-                    }
-                }
-                _padUpWas = upNow;
-                _padDownWas = downNow;
+                if (_padRepeat.Step(padDir, Time.realtimeSinceStartupAsDouble))
+                    StepWorkerSelection(padDir);
 
                 float ry = gp.rightStick.y.ReadValue();
                 if (Mathf.Abs(ry) > 0.25f) ScrollDisasmByPixels(-ry * 420f * Time.unscaledDeltaTime);
@@ -667,23 +651,8 @@ namespace FFXU.Runtime.DebugTools
 
         private void StepWorkerWithRepeat(int dir)
         {
-            if (dir == 0)
-            {
-                _repeatDir = 0;
-                return;
-            }
-            double now = Time.realtimeSinceStartupAsDouble;
-            if (dir != _repeatDir)
-            {
-                _repeatDir = dir;
-                _repeatAt = now + RepeatDelay;
+            if (_kbRepeat.Step(dir, Time.realtimeSinceStartupAsDouble))
                 StepWorkerSelection(dir);
-            }
-            else if (now >= _repeatAt)
-            {
-                _repeatAt = now + RepeatEvery;
-                StepWorkerSelection(dir);
-            }
         }
 
         private void StepWorkerSelection(int delta)

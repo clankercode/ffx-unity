@@ -3527,3 +3527,35 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
 - **B353 ctb-chains landed 900270f4f** (2f3fbe881; agy Neon review: land, 2 fixes: outlier pruning only above 4x the
   median radius, so 9 of 10 aeons keep every point; Core run once per update with 0 B alloc, 55/97 us). Anima's CTB
   portrait 22% -> 83%. 82/82, sweep 3/3. Owner check 316.
+- **B351 sins-speed landed 0fb5a83f5** (Opus-high review: land with follow-ups, 2 fixes). Inside Sin and the other
+  rooms the game holds at x1 now speed up, except the booster's own story points, timed mini-games and battle magic.
+  Owner check 317. Follow-ups: add the mihn00/07/08 level hashes to `room()` (log prints room `-`); sins02's x4 is
+  capped by the room's own ~96 ms update cost (a cost lane if the owner wants a true x4 there).
+- **B345 ragdoll-float landed f5d614684** (agy Neon review: land with follow-ups, 3 fixes: bone scale in
+  `RestPlaces`, swing/twist `Widen` split (Rikku 8.5° -> 6.6°), RestHeight clamp + unsettle + game-time census).
+  KO'd bodies drift underwater; Rikku no longer stays curled. 334/334, sweep 3/3. Owner check 318. Follow-ups:
+  re-capture a low-HP Rikku KO without Sleep; `--ragdoll-cost` lying phase should wait `Medium.Settle` (9 s) in water.
+- **B356 esc-music landed 2892b3817** (agy Neon review: land, per-bus native pause/fade + `--esc-music`). Music and
+  ambience keep playing in the Esc menu. Owner check 319. Follow-up: the per-bus Music slider doesn't reach native
+  music while Esc is open (`AudioReplacementView.Update` returns early on an unchanged snapshot).
+- **B359 hold-repeat landed c0d30ba15** (agy Neon review: land, 3 fixes: stale first-press double trigger +
+  `InputManager_ClearHoldTimers` hook, hold timer across `ctrl == 0` gaps + dummy controller, self-test coverage).
+  Held directions repeat and speed up the same at every game speed. Owner check 320.
+- **B358 sphere-stock landed 76df6a870** (agy Neon review: land, 2 fixes: short tags in all 8 languages, hovered-chip
+  tooltip + pool hygiene). 87/87, sweep 3/3. Owner check 321. Polish: at 162% a row-1 chip's tooltip can cover a
+  row-2 chip while hovered (anchor below `#sphere-topbar`).
+- **B344 cutscene-skip-fast landed f8e39e7f8** (two agy Neon reviews; second: land, R1 native refusals on save
+  screens and movies, R2 multi-page unvoiced lines; 785/0/4 native, 413/0/1, sweep 3/3). Lead resolved a
+  `RealDataIsolation.cs` conflict with B356 (both reset lines). Owner check 322. Note: `bvyt10` (devsave 72) passes
+  at speed only with B351, now landed.
+- **B352 sin-water landed f7ecfbbf6** (agy Neon review: land with follow-ups, 1 fix 4871ef427: per-caster stencil
+  dedup for floor shadows + hybrid box pass). Rebuilt 2D floors no longer write depth: sins00 cut-outs gone, 12/78
+  rooms fixed, 0 regressions. Owner check 323. Follow-ups: room lists in `Rooms3D/README.md`, `FfxuRoomFloor.shader`
+  and `WaterRulesTests.cs` name the wrong 4 rooms; Footprints need a floor pass if a 2D-only room ever gets sand
+  prints; track mcyt04's crystal-pedestal layer diff and foreground `FireReplacement.LightPass` diffs under Rooms3D.
+- **B355 airship-unlocks landed 458da50cf** (agy Neon review: land, 2 fixes: password overlay z-order and clicks,
+  idle `update` 0 B via API 17 `airship_changed`). 228/228, live x-left, sweep 3/3. Owner check 324. Polish: password
+  destinations #2/#3 are named from `macrodic` with " #1/#2" suffixes, not the NavMap list's wording.
+- **B357 mods-ui landed df8b04e1e** (agy Neon review: land, rich-text and newline injection in mod labels fixed
+  f51b681dd; reviewer merged ffxu-dev and moved the new B344/B355/B356/B359 rows and the Airship card to button
+  groups). Owner check 325. No follow-ups.

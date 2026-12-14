@@ -21,8 +21,13 @@ gd-ffx's R7b (`RebuiltRoom.cs`, MIT OR Apache-2.0).
   shadows never shear off at a razor edge, lane B149), drawn with `FfxuRoomFloor` (queue 2450) inside the painting's
   bounds (`_FfxuRoomPainting`): `FloorShadow` multiplies the real-time shadow into the painting with stencil
   deduplication (never double-darkening overlapping skirts) and `Offset 1, 1` (`_FloorPull = 0`, so characters' boots,
-  foreground occluders, and coplanar 3D map floors win depth), then `FloorDepth` writes depth for the core floor and
-  inner collar (`edgeAlpha >= 0.85`) so water and ground shadows read real floor depth without extending over drop-offs.
+  foreground occluders, and coplanar 3D map floors win depth). Lane B352 removed the `FloorDepth` (`UniversalForward`)
+  and `DepthOnly` depth-writing passes from `FfxuRoomFloor`: writing the invisible walk mesh into `activeDepthTexture`
+  depth-clipped 3D FXDR floor/water/cloud/caustic effects at or below y 0 to the walk-mesh polygon (`sins00`, `mtgz03`,
+  `znkd12`, `znkd13`, `bvyt03`, `bvyt04`, `guad03`, `bsvr06`, `azit00/05/06/07`, `mcyt04`). Soft ground shadows when
+  Shadows are Off or falling back (`GroundShadowView`) now project directly onto the active walk-mesh floor via
+  `FfxuGroundShadow`'s `GroundShadowFloor` pass (`ZTest LEqual`, `Offset 1, 1`, character stencil bit 128 rejected)
+  without writing walk-mesh depth into `activeDepthTexture`.
 - **When it draws.** Only in Remastered, once built, while the game's live camera is the scene camera
   (0.05 units, 0.02°, 0.02° of field of view). Otherwise the flat layers draw as before. While it draws, the
   flat renderers move to Unity layer 28 (`RebuiltRoom.FlatLayer`), which the camera culls; B51's side fill still
