@@ -1360,3 +1360,165 @@ fn a_plain_name_line_keeps_no_dictionary_reads_as_cache_dependencies() {
     assert!(reads.iter().any(|d| d.addr == super::MACRO_DIC), "the table pointer is a dependency");
     assert!(!reads.iter().any(|d| (0xa000 - 0x4c..0xa300).contains(&d.addr)), "dictionary reads were kept");
 }
+
+// Lane B337: the game's own speaker-name signal (`g_MsgWindows[window] + 8` in 2..=3, i.e.
+// `TOSetMessageType` -> `TODrawMessageWaitNamesp` / `TODrawMovieMessageWaitNamesp`). Synthetic
+// bytes only (`0x50` 'A', `0x70` 'a', `0x3a` space, `0x03` line break).
+fn window_kind_memory(window: u32, active: bool, msg_kind: u32) -> BTreeMap<u32, u8> {
+    let mut m = speaker_memory();
+    let rec = 0x9200u32 + window * 0x130;
+    let mut put = |at: u32, data: &[u8]| {
+        for (i, b) in data.iter().enumerate() {
+            m.insert(at + i as u32, *b);
+        }
+    };
+    put(super::TO_MSG_WINDOWS + window * 4, &rec.to_le_bytes());
+    put(rec, &u16::from(active).to_le_bytes());
+    put(rec + 8, &msg_kind.to_le_bytes());
+    m
+}
+
+fn is_speaker_with_kind(window: u32, active: bool, msg_kind: u32, raw: &[u8]) -> bool {
+    let bytes = window_kind_memory(window, active, msg_kind);
+    let reader = |at: u32, out: &mut [u8]| {
+        for (i, b) in out.iter_mut().enumerate() {
+            *b = *bytes.get(&(at + i as u32)).unwrap_or(&0);
+        }
+        true
+    };
+    let mem = super::Overlay {
+        reader: &reader,
+        writes: Default::default(),
+        language: 1,
+        albhed: false,
+        reads: Default::default(),
+        tracking: false,
+    };
+    super::speaker_line_for_window(&mem, window, raw)
+}
+
+#[test]
+fn namesp_kind_2_and_3_mark_any_non_empty_first_line_as_speaker() {
+    // Plain non-dictionary speaker (not in macrodic or party)
+    assert!(is_speaker_with_kind(0, true, 2, &[0x55, 0x70, 0x88, 0x03, 0x50, 0x70]));
+    assert!(is_speaker_with_kind(0, true, 3, &[0x55, 0x70, 0x88, 0x03, 0x50, 0x70]));
+    // Non-zero windows (e.g. Window 1 & Window 2 cutscenes)
+    assert!(is_speaker_with_kind(1, true, 2, &[0x55, 0x70, 0x88, 0x03, 0x50, 0x70]));
+    assert!(is_speaker_with_kind(2, true, 2, &[0x55, 0x70, 0x88, 0x03, 0x50, 0x70]));
+    // Variable macro `{12:30}` as speaker (e.g. dynamic speaker slots)
+    assert!(is_speaker_with_kind(0, true, 2, &[0x12, 0x30, 0x03, 0x50, 0x70]));
+    // Leading spaces before a name macro (`"   {13:30}\nAa"`)
+    assert!(is_speaker_with_kind(0, true, 2, &[0x3a, 0x3a, 0x3a, 0x13, 0x30, 0x03, 0x50, 0x70]));
+    // Word + name macro (`"Aa {19:30}\nAa"` and `"{19:30} Aa\nAa"`)
+    assert!(is_speaker_with_kind(0, true, 2, &[0x50, 0x70, 0x3a, 0x19, 0x30, 0x03, 0x50, 0x70]));
+    assert!(is_speaker_with_kind(0, true, 2, &[0x19, 0x30, 0x3a, 0x50, 0x70, 0x03, 0x50, 0x70]));
+    // Colour code around speaker
+    assert!(is_speaker_with_kind(0, true, 2, &[0x0a, 0x43, 0x55, 0x70, 0x0a, 0x41, 0x03, 0x50]));
+}
+
+#[test]
+fn plain_kind_0_and_1_never_mark_even_dictionary_or_macro_first_lines() {
+    for kind in [0u32, 1] {
+        // Plain dictionary entry "Ari" on line 0 of a kind 0/1 box (e.g. choice/tutorial heading)
+        assert!(!is_speaker_with_kind(0, true, kind, &[0x50, 0x81, 0x78, 0x03, 0x50, 0x70]));
+        // Party name "Tee" on line 0
+        assert!(!is_speaker_with_kind(0, true, kind, &[0x63, 0x74, 0x74, 0x03, 0x50, 0x70]));
+        // Name macros `{13:30}` and `{19:30}` on line 0
+        assert!(!is_speaker_with_kind(0, true, kind, &[0x13, 0x30, 0x03, 0x50, 0x70]));
+        assert!(!is_speaker_with_kind(0, true, kind, &[0x19, 0x30, 0x03, 0x50, 0x70]));
+    }
+    // Inactive TO record (`+0 == 0`) falls back to B274's text-only rule
+    assert!(is_speaker_with_kind(0, false, 0, &[0x50, 0x81, 0x78, 0x03, 0x50, 0x70]));
+    assert!(!is_speaker_with_kind(0, false, 2, &[0x55, 0x70, 0x88, 0x03, 0x50, 0x70]));
+}
+
+#[test]
+fn namesp_refuses_empty_first_line_single_line_spaces_choices_and_pen_moves() {
+    // Empty first line (narration, speakerless movie subtitle, map label)
+    assert!(!is_speaker_with_kind(0, true, 2, &[0x03, 0x50, 0x70]));
+    assert!(!is_speaker_with_kind(0, true, 2, &[0x09, 0x3f, 0x03, 0x50, 0x70]));
+    // Spaces only on line 0
+    assert!(!is_speaker_with_kind(0, true, 2, &[0x3a, 0x3a, 0x03, 0x50, 0x70]));
+    // Single-line message (no newline) or page break before newline
+    assert!(!is_speaker_with_kind(0, true, 2, &[0x55, 0x70, 0x88]));
+    assert!(!is_speaker_with_kind(0, true, 2, &[0x55, 0x70, 0x01, 0x50, 0x03, 0x51]));
+    // Nothing drawn after the line break (only control codes or spaces)
+    assert!(!is_speaker_with_kind(0, true, 2, &[0x55, 0x70, 0x03, 0x09, 0x30]));
+    assert!(!is_speaker_with_kind(0, true, 2, &[0x55, 0x70, 0x03, 0x3a, 0x3a]));
+    // Choice row or pen move on line 0
+    assert!(!is_speaker_with_kind(0, true, 2, &[0x10, 0x30, 0x55, 0x70, 0x03, 0x50]));
+    assert!(!is_speaker_with_kind(0, true, 2, &[0x07, 0x40, 0x55, 0x70, 0x03, 0x50]));
+}
+
+#[test]
+fn changing_window_msg_kind_invalidates_text_cache() {
+    use std::cell::Cell;
+    let kind = Cell::new(0u32);
+    let raw = [0x55u8, 0x70, 0x88, 0x03, 0x50, 0x70, 0];
+    let reader = |at: u32, out: &mut [u8]| {
+        let mut rec = [0u8; 12];
+        rec[0..2].copy_from_slice(&1u16.to_le_bytes());
+        rec[8..12].copy_from_slice(&kind.get().to_le_bytes());
+        for (i, b) in out.iter_mut().enumerate() {
+            let a = at + i as u32;
+            *b = if (0x7000..0x7000 + raw.len() as u32).contains(&a) {
+                raw[(a - 0x7000) as usize]
+            } else if (super::TO_MSG_WINDOWS..super::TO_MSG_WINDOWS + 4).contains(&a) {
+                0x9200u32.to_le_bytes()[(a - super::TO_MSG_WINDOWS) as usize]
+            } else if (0x9200..0x920c).contains(&a) {
+                rec[(a - 0x9200) as usize]
+            } else {
+                0
+            };
+        }
+        true
+    };
+    let mut mem = super::Overlay {
+        reader: &reader,
+        writes: Default::default(),
+        language: 1,
+        albhed: false,
+        reads: Default::default(),
+        tracking: false,
+    };
+    let mut cache = super::TextCache::default();
+    let plain = cache.resolve(&mut mem, 0, 0, 0x7000, 32);
+    assert!(!plain.windows(2).any(|w| w == super::SPEAKER_MARK), "{plain:02x?}");
+    kind.set(2);
+    let marked = cache.resolve(&mut mem, 0, 0, 0x7000, 32);
+    assert!(marked.windows(2).any(|w| w == super::SPEAKER_MARK), "{marked:02x?}");
+    // Warm hit with active Namesp record allocates nothing and never reads MACRO_DIC.
+    let reads = &cache.windows[0].as_ref().expect("cached").reads;
+    assert!(!reads.iter().any(|d| d.addr == super::MACRO_DIC));
+    let (allocs, warm) = allocations_in(|| cache.resolve(&mut mem, 0, 0, 0x7000, 32));
+    assert_eq!(allocs, 0);
+    assert!(std::sync::Arc::ptr_eq(&marked, &warm));
+}
+
+#[test]
+fn namesp_albhed_window_leaves_speaker_line_untranslated() {
+    // Line 0 "Hi" (0x57, 0x78) is the speaker in a kind-2 Al Bhed window; line 1 "Hi" is body.
+    // With Western table + known=0, H->I (0x58) and i->j (0x79) on line 1, while line 0 stays "Hi".
+    let mut bytes = albhed_memory(0x0187_62a8, &western_albhed(), 0, 0, &[0x57, 0x78, 0x03, 0x57, 0x78, 0]);
+    for (k, v) in window_kind_memory(0, true, 2) {
+        bytes.insert(k, v);
+    }
+    let reader = |at: u32, out: &mut [u8]| {
+        for (i, b) in out.iter_mut().enumerate() {
+            *b = *bytes.get(&(at + i as u32)).unwrap_or(&0);
+        }
+        true
+    };
+    let mut mem = super::Overlay {
+        reader: &reader,
+        writes: Default::default(),
+        language: 1,
+        albhed: true,
+        reads: Default::default(),
+        tracking: false,
+    };
+    let mut cache = super::TextCache::default();
+    let text = cache.resolve(&mut mem, 0, 0, 0x7000, 64);
+    // Line 0 stays untranslated (0x57, 0x78) with SPEAKER_MARK before 0x03; line 1 translates to 0x58, 0x79.
+    assert_eq!(&*text, &[0x57, 0x78, 0x08, 0x53, 0x03, 0x58, 0x79]);
+}

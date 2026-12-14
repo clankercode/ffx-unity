@@ -102,6 +102,31 @@ namespace FFXU.Tests
         public void AMarkedSpeakerSplitsInEveryScript(string name, string said) =>
             Assert.That(Split(name + "{08:53}\n" + said), Is.EqualTo((name, said)));
 
+        [Test]
+        public void CutsceneSubtitlesOnNonZeroWindowsAreSpeakerEligibleAndNotBorderlessLabels()
+        {
+            var centred = new FFXU.Interop.MessageWindowFrame { Known = true, Kind = 1, Anchor = 4, State = 2 };
+            var corner = new FFXU.Interop.MessageWindowFrame { Known = true, Kind = 1, Anchor = 0, State = 2 };
+            var boxed = new FFXU.Interop.MessageWindowFrame { Known = true, Kind = 0, Anchor = 4, State = 2 };
+            Assert.That(MessageView.IsSpeakerEligible(true, centred, false, -1, 0, false), Is.True);
+            Assert.That(MessageView.IsBorderlessLabel(false, 1, centred, 0), Is.False);
+            Assert.That(MessageView.IsBorderlessLabel(false, 2, centred, 0), Is.False);
+            Assert.That(MessageView.IsBorderlessLabel(false, 1, corner, 0), Is.True);
+            Assert.That(MessageView.IsSpeakerEligible(true, boxed, false, -1, 0, false), Is.False);
+            Assert.That(MessageView.IsSpeakerEligible(true, centred, false, 0, 0, false), Is.False);
+            Assert.That(MessageView.IsSpeakerEligible(true, centred, false, -1, 2, false), Is.False);
+        }
+
+        [Test]
+        public void BlitzballCentredSubtitlesAreSpeakerEligibleWhileCornerTagsAndPitchedLogsAreNot()
+        {
+            var centred = new FFXU.Interop.MessageWindowFrame { Known = true, Kind = 1, Anchor = 4, State = 2 };
+            var corner = new FFXU.Interop.MessageWindowFrame { Known = true, Kind = 1, Anchor = 3, State = 2 };
+            Assert.That(MessageView.IsSpeakerEligible(true, centred, blitz: true, -1, 0, pitched: false), Is.True);
+            Assert.That(MessageView.IsSpeakerEligible(true, corner, blitz: true, -1, 0, pitched: false), Is.False);
+            Assert.That(MessageView.IsSpeakerEligible(true, centred, blitz: true, -1, 0, pitched: true), Is.False);
+        }
+
         [TestCase(null, -1)]
         [TestCase("", -1)]
         [TestCase("badge", 1)]

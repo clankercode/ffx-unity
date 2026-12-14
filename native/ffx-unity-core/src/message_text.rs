@@ -243,7 +243,67 @@ fn speaker_line(mem: &Overlay<'_>, raw: &[u8]) -> bool {
     !plain.is_empty() && plain_name(mem, &plain)
 }
 
-/// Whether `bytes` draw a character or a macro before their end.
+/// Lane B337: the TO message window's kind (`g_MsgWindows[window] + 8`, set by `TOSetMessageType`
+/// from `type & 0xf`) when the window's TO record is active (`+0 != 0`). Kinds `2` and `3` run
+/// `TODrawMessageWaitNamesp` / `TODrawMovieMessageWaitNamesp`, where line 0 (before the first
+/// `0x03` line break) is the speaker name; kinds `0` and `1` run `TODrawMessageText`, where every
+/// line is body text. Returns `None` when the TO record is absent or inactive.
+fn msg_window_kind(mem: &Overlay<'_>, window: u32) -> Option<u32> {
+    if window >= 8 {
+        return None;
+    }
+    let to: u32 = mem.read(TO_MSG_WINDOWS + window * 4);
+    if to == 0 || mem.read::<u16>(to) == 0 {
+        return None;
+    }
+    Some(mem.read::<u32>(to + 8))
+}
+
+/// Lane B337: whether the first line of `raw` in a Namesp (`kind` 2 or 3) window names who speaks.
+/// Mirrors `TkMenuMessageLayout2_008de5d0` / `TODrawMessageWaitNamesp`: the first line (before the
+/// first `0x03` line break) is the speaker whenever it draws at least one non-space glyph or macro,
+/// contains no pen move (`0x07`) or choice marker (`0x10`), and something is drawn after the break.
+/// An empty first line (`\n...` or control codes only, as narration, map labels and speakerless
+/// movie subtitles use) or a single-line message has no speaker.
+fn namesp_speaker_line(raw: &[u8]) -> bool {
+    let mut i = 0;
+    let mut has_speaker = false;
+    let mut line_end = None;
+    while i < raw.len() {
+        let n = msg::skip_code(|j| raw.get(i + j as usize).copied().unwrap_or(0)) as usize;
+        if n == 0 || i + n > raw.len() {
+            return false;
+        }
+        let c = raw[i];
+        match c {
+            3 => {
+                line_end = Some(i + n);
+                break;
+            }
+            0 | 1 | 0x07 | 0x10 => return false,
+            0x3a | 0xfe => {}
+            4 | 0x2c..=0xff | 0x0b | 0x12..=0x23 => has_speaker = true,
+            _ if draws_nothing(c) => {}
+            _ => return false,
+        }
+        i += n;
+    }
+    let Some(rest) = line_end else { return false };
+    has_speaker && draws_after(&raw[rest..])
+}
+
+/// Lane B337: whether `raw` in `window` starts with a speaker line. Uses the game's own window
+/// kind (`g_MsgWindows[window] + 8`) when the TO record is active (`2 | 3` -> [`namesp_speaker_line`],
+/// `0 | 1` -> `false`); falls back to B274's text-only [`speaker_line`] when the TO record is absent.
+fn speaker_line_for_window(mem: &Overlay<'_>, window: u32, raw: &[u8]) -> bool {
+    match msg_window_kind(mem, window) {
+        Some(2 | 3) => namesp_speaker_line(raw),
+        Some(_) => false,
+        None => speaker_line(mem, raw),
+    }
+}
+
+/// Whether `bytes` draw a non-space character or a macro before their end.
 fn draws_after(bytes: &[u8]) -> bool {
     let mut i = 0;
     while i < bytes.len() {
@@ -252,6 +312,7 @@ fn draws_after(bytes: &[u8]) -> bool {
             return false;
         }
         match bytes[i] {
+            0x3a | 0xfe => {}
             4 | 0x2c..=0xff | 0x0b | 0x12..=0x23 => return true,
             _ => {}
         }
@@ -387,7 +448,7 @@ fn albhed_test_override() -> Option<(Option<u32>, Option<i32>)> {
 /// are not translated and use the game's known-letter colour (`0x56`). Known
 /// letters (`TOConvAlbhedWord` == 2) are marked with `{0a:97}` (`pen + 0x1b = 0x56`)
 /// and untranslated/Al Bhed glyphs (0 or 1) return to `{0a:a1}` (`0x60`).
-fn albhed_text(mem: &mut Overlay<'_>, bytes: &[u8]) -> Vec<u8> {
+fn albhed_text(mem: &mut Overlay<'_>, bytes: &[u8], skip_first_line: bool) -> Vec<u8> {
     if let Some((mask, switch)) = albhed_test_override() {
         if let Some(m) = mask {
             mem.write_bytes(ALBHED_KNOWN, &m.to_le_bytes());
@@ -404,6 +465,9 @@ fn albhed_text(mem: &mut Overlay<'_>, bytes: &[u8]) -> Vec<u8> {
     // of the text's own (the game sets the pen again at every letter of an Al Bhed window, so such a code never
     // colours a letter: the next letter states its colour whatever it is).
     let mut known_color = Some(false);
+    // Lane B337: `TODrawMessageWaitNamesp` / `TODrawMovieMessageWaitNamesp` never pass line 0
+    // (the speaker name) through `TOConvAlbhedWord`; Al Bhed translation starts after the first break.
+    let mut on_speaker_line = skip_first_line;
     let mut i = 0;
     while i < bytes.len() {
         let n = msg::skip_code(|j| bytes.get(i + j as usize).copied().unwrap_or(0)) as usize;
@@ -412,6 +476,13 @@ fn albhed_text(mem: &mut Overlay<'_>, bytes: &[u8]) -> Vec<u8> {
         }
         let code = &bytes[i..i + n];
         i += n;
+        if on_speaker_line {
+            if code[0] == 3 {
+                on_speaker_line = false;
+            }
+            out.extend_from_slice(code);
+            continue;
+        }
         let grp = msg::group(u32::from(code[0]));
         // (a run of 0x47, the dash, is one code to TOSkipCode but no letter in any language: kept whole, not
         // shortened to the one character the conversion writes)
@@ -649,10 +720,10 @@ impl TextCache {
         mem.tracking = true;
         let mut out = Vec::new();
         if let Some(mut raw) = read_game_text(mem, at, limit) {
-            // Lane B274: read on the game's own bytes, before Al Bhed or macros change them.
-            let speaker = slot < 16 && speaker_line(mem, &raw);
+            // Lane B274/B337: decide on the game's own bytes and TO window kind, before Al Bhed or macros run.
+            let speaker = slot < 16 && speaker_line_for_window(mem, window, &raw);
             if mem.albhed {
-                raw = albhed_text(mem, &raw);
+                raw = albhed_text(mem, &raw, speaker);
             }
             out.reserve(raw.len() + SPEAKER_MARK.len());
             let mut budget = MAX_MACROS;
