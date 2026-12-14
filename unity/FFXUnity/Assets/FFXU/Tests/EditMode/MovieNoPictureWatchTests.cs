@@ -777,6 +777,24 @@ namespace FFXU.Tests.EditMode
             Assert.That(asks.Live, Is.True);
         }
 
+        [Test]
+        public void AStockReadThatFailsToStartTwiceFailsTheMovieAndLeavesTheGateOpen()
+        {
+            var asks = new MovieView.OneAsk();
+            var watch = new MovieView.NoPictureWatch();
+            asks.Want();
+            Assert.That(asks.TakeTurn(), Is.True);
+            Assert.That(MovieView.StockStartFailed(asks, watch), Is.False, "first failure retries once");
+            Assert.That(asks.Live, Is.False);
+            Assert.That(asks.TakeTurn(), Is.True, "second attempt takes its turn");
+            Assert.That(MovieView.StockStartFailed(asks, watch), Is.True, "second failure marks the movie failed");
+            Assert.That(asks.Live, Is.False, "gate is open");
+            Assert.That(asks.TakeTurn(), Is.False, "no third ask for the same movie");
+            asks.NewMovie();
+            asks.Want();
+            Assert.That(asks.TakeTurn(), Is.True, "next movie asks freely");
+        }
+
         // lane B226: what the native side tells of a read
 
         [Test]
