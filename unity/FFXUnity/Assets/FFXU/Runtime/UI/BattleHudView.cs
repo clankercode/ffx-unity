@@ -471,21 +471,22 @@ namespace FFXU.Runtime.UI
         /// <summary>
         /// Lane B330: one frame of <see cref="Place"/>: the real clock of the numbers FFXU times. It runs while the
         /// game's updates keep coming (<paramref name="update"/> is the snapshot's); with none for
-        /// <see cref="PopClock.Hold"/> (paused, loading, held) the numbers hold, as the game's own do, and under the
-        /// game's own menu too (<see cref="_popTimed"/>).
+        /// <see cref="PopClock.HoldFor"/> (paused, loading, held) the numbers hold, as the game's own do, and under the
+        /// game's own menu too (<see cref="_popTimed"/>). The game's pace is watched every frame, numbers or none, so
+        /// the first number of a battle finds it known.
         /// </summary>
         internal void TickPops(long update, float dt)
         {
-            // lane B330: the allocation count of the frame just ended, then the next one's
-            if (CountAllocations)
+            // lane B330: the allocation count of the frame just ended, then the next one's (while a number is tracked)
+            if (CountAllocations && (_tracked.Count != 0 || _allocOpen))
             {
                 if (_allocOpen) CloseAllocFrame();
-                _allocOpen = true;
+                _allocOpen = _tracked.Count != 0;
             }
             NumbersBefore();
             // under the game's own menu the clock is not ticked: the numbers hold from its last read
-            if (_tracked.Count == 0) _popClock.Reset();
-            else if (_popTimed) _popClock.Tick(update, dt);
+            if (_tracked.Count != 0 && _popTimed) _popClock.Tick(update, dt);
+            else _popClock.Watch(update, dt);
             NumbersAfter();
         }
 
@@ -505,34 +506,69 @@ namespace FFXU.Runtime.UI
 
         /// <summary>
         /// Lane B330: the real clock of the numbers FFXU times above ×1, in game ticks (30 a second, the pace of ×1).
-        /// It runs while the game's updates keep coming: with none for <see cref="Hold"/> seconds (paused, a load, a
+        /// It runs while the game's updates keep coming: with none for <see cref="HoldFor"/> seconds (paused, a load, a
         /// hold) the numbers hold, as the game's own do. One frame adds at most <see cref="Step"/> seconds, so a hitch
-        /// or a stall takes no time off a number.
+        /// or a stall takes little time off a number.
         /// </summary>
         internal struct PopClock
         {
             /// <summary>The game's ticks a second at ×1.</summary>
             internal const float TicksPerSecond = 30f;
-            /// <summary>Seconds without a new update after which the game counts as stopped.</summary>
+            /// <summary>Seconds without a new update after which the game counts as stopped, at least.</summary>
             internal const float Hold = 0.05f;
+            /// <summary>How many of the game's usual gaps between two updates it may miss before it counts as stopped.</summary>
+            internal const float GapFactor = 2f;
+            /// <summary>A gap between two updates longer than this was a stall, a pause or a load, not the game's pace: it is not learned.</summary>
+            internal const float LongGap = 0.25f;
+            /// <summary>
+            /// How fast the remembered gap wears down while the game's gaps are shorter, in seconds a second of them:
+            /// a burst of updates in a row wears it for a few milliseconds, a game settled at a faster pace wears it
+            /// down to that in about a second. A longer gap is taken at once.
+            /// </summary>
+            internal const float GapWear = 0.05f;
             /// <summary>The most one frame adds.</summary>
             internal const float Step = 0.1f;
 
             internal float Ticks;
             private long _update;
-            private float _since;
+            private bool _watching;
+            private float _since, _gap;
 
-            internal void Reset()
+            /// <summary>
+            /// Seconds without a new update after which the game counts as stopped: <see cref="Hold"/>, or the game's
+            /// remembered gap between two updates (<see cref="Watch"/>) <see cref="GapFactor"/> times where that is
+            /// longer. At ×8 the host hands a
+            /// frame over only every 57 ms or so, each running several of the game's ticks: with the hold at 0.05 s alone
+            /// the clock stopped at the end of every one of those gaps, and a number's 29 ticks took 1165 ms on test-box
+            /// for 1014 at ×4 (review of lane B330).
+            /// </summary>
+            internal float HoldFor => System.Math.Max(Hold, GapFactor * _gap);
+
+            /// <summary>
+            /// One frame's look at the game (<paramref name="update"/> its newest, <paramref name="dt"/> the frame's
+            /// seconds): the time since that update first came, and at each new update the gap before it, the game's
+            /// pace: taken at once when it is the longest remembered, worn down by <see cref="GapWear"/> over the time
+            /// the update took to come when it is shorter, and not at all when it was long (<see cref="LongGap"/>).
+            /// </summary>
+            internal void Watch(long update, float dt)
             {
-                Ticks = 0f; _update = long.MinValue; _since = 0f;
+                if (!(dt > 0f)) return;
+                if (_watching && update == _update) { _since += dt; return; }
+                float gap = _since;
+                bool learned = _watching && gap <= LongGap;
+                _update = update; _since = 0f; _watching = true;
+                if (learned) _gap = System.Math.Max(gap, _gap - GapWear * gap);
             }
 
+            /// <summary>
+            /// One frame while numbers are timed: <see cref="Watch"/>, then the clock's ticks unless the game counts as
+            /// stopped.
+            /// </summary>
             internal void Tick(long update, float dt)
             {
                 if (!(dt > 0f)) return;
-                if (update != _update) { _update = update; _since = 0f; }
-                else _since += dt;
-                if (_since < Hold) Ticks += System.Math.Min(dt, Step) * TicksPerSecond;
+                Watch(update, dt);
+                if (_since < HoldFor) Ticks += System.Math.Min(dt, Step) * TicksPerSecond;
             }
 
             /// <summary>The ticks run since the last take, then starts again.</summary>
@@ -766,9 +802,9 @@ namespace FFXU.Runtime.UI
         /// <summary>Every frame: the bar's motion, the request for the avatars due, and the damage numbers over their battlers.</summary>
         internal void Place()
         {
-            // lane B330: the real clock of the numbers FFXU times (nothing to do without one)
+            // lane B330: the real clock of the numbers FFXU times, and its watch of the game's pace (every frame)
             var current = GameHost.Instance?.View.Current;
-            if (_tracked.Count != 0) TickPops(current != null ? current.Update : -1L, Time.unscaledDeltaTime);
+            TickPops(current != null ? current.Update : -1L, Time.unscaledDeltaTime);
             long ticks = 0, bytes = 0;
             if (Measure) { ticks = System.Diagnostics.Stopwatch.GetTimestamp(); bytes = AllocCounter.TotalBytes(); }
             _bar.Tick(Time.unscaledDeltaTime);
