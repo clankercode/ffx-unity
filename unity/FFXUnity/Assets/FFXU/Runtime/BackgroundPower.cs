@@ -67,14 +67,16 @@ namespace FFXU.Runtime
 
         /// <summary>The pace for <paramref name="state"/>: the player's own when focused or when "In the background" is
         /// Full speed; else capped to <paramref name="unfocusedCap"/> (unfocused, never above the player's own limit;
-        /// &lt;= 0 means Unlimited, keeping the player's pace) or nearly not drawn (hidden).</summary>
+        /// &lt;= 0 means Unlimited, keeping the player's pace) or nearly not drawn (hidden). <paramref name="autoInput"/>
+        /// (lane B322): FFXU itself is sending input to the game (a cutscene skip's taps, decided once per frame), so
+        /// an unfocused window keeps the player's pace until it stops; a hidden window is paced as before.</summary>
         public static FramePace Plan(WindowState state, bool savePower, FramePace player, bool movie = false,
-            int unfocusedCap = DefaultUnfocusedCap, bool pauseWhenMinimized = false)
+            int unfocusedCap = DefaultUnfocusedCap, bool pauseWhenMinimized = false, bool autoInput = false)
         {
             if (!savePower || state == WindowState.Focused) return player;
             if (state == WindowState.Unfocused)
             {
-                if (unfocusedCap <= 0) return player;
+                if (autoInput || unfocusedCap <= 0) return player;
                 return new FramePace(player.TargetFrameRate > 0 ? Math.Min(player.TargetFrameRate, unfocusedCap) : unfocusedCap, 0, 1);
             }
             int rate = movie && !pauseWhenMinimized ? HiddenMovieLoopRate : HiddenLoopRate;
@@ -185,6 +187,12 @@ namespace FFXU.Runtime
         /// (<see cref="WindowState.Hidden"/>) with "Pause while minimized" on; never while unfocused.</summary>
         public static bool GamePaused(WindowState state, bool pauseWhenMinimized) =>
             pauseWhenMinimized && state == WindowState.Hidden;
+
+        /// <summary>Lane B322: whether <see cref="Plan"/> gives an unfocused window the player's pace because FFXU is
+        /// sending input, where it would otherwise cap it (false for a hidden window, Full speed, or an Unlimited cap,
+        /// where nothing is lifted).</summary>
+        public static bool Lifted(WindowState state, bool savePower, int unfocusedCap, bool autoInput) =>
+            savePower && state == WindowState.Unfocused && autoInput && unfocusedCap > 0;
     }
 
     /// <summary>
@@ -345,11 +353,17 @@ namespace FFXU.Runtime
             _player = new FramePace(frameLimit, vsync ? 1 : 0, 1);
             _playerSet = true;
             // written even when unchanged, as before lane B61: a check may have set its own pace meanwhile
-            Apply(Instance == null ? _player : BackgroundPolicy.Plan(State, !FullSpeed, _player, MovieOpen, UnfocusedFps, PauseWhileMinimized), force: true);
+            Apply(Instance == null ? _player : BackgroundPolicy.Plan(State, !FullSpeed, _player, MovieOpen, UnfocusedFps, PauseWhileMinimized, AutoInput), force: true);
         }
 
         private void OnFocusChanged(bool focused) { if (focused) _lastGained = Time.realtimeSinceStartupAsDouble; }
         private void OnApplicationFocus(bool focused) { if (focused) _lastGained = Time.realtimeSinceStartupAsDouble; }
+
+        /// <summary>Lane B322: FFXU itself is sending input to the game (a cutscene skip running). Its taps are decided
+        /// once per frame, so the unfocused frame limit would slow a skip in another window to a tap every few frames;
+        /// while it runs the window keeps the player's pace.</summary>
+        internal static bool AutoInput => GameHost.Instance is { AutoInputHeld: true };
+        private bool _liftLogged;
 
         private void Update()
         {
@@ -358,8 +372,16 @@ namespace FFXU.Runtime
             if (InputHere()) _lastInput = now;
             bool savePower = !FullSpeed, pauseMinimized = PauseWhileMinimized;
             int unfocusedCap = UnfocusedFps;
+            bool autoInput = AutoInput;
+            if (autoInput != _liftLogged)
+            {
+                _liftLogged = autoInput;
+                Debug.Log(autoInput
+                    ? $"ffx: background: FFXU is sending input to the game (a cutscene skip): the unfocused frame limit is lifted until it stops"
+                    : $"ffx: background: FFXU's input stopped: the window's own pace applies again (unfocused limit {BackgroundPolicy.UnfocusedLabel(unfocusedCap)})");
+            }
             // while the player's pace is in force, a pace someone else set (a bench, a check) becomes the one to come back to
-            if (_applied.Equals(BackgroundPolicy.Plan(State, savePower, _player, MovieOpen, unfocusedCap, pauseMinimized)) && _applied.Equals(_player))
+            if (_applied.Equals(BackgroundPolicy.Plan(State, savePower, _player, MovieOpen, unfocusedCap, pauseMinimized, autoInput)) && _applied.Equals(_player))
             {
                 var real = new FramePace(Application.targetFrameRate, QualitySettings.vSyncCount, OnDemandRendering.renderFrameInterval);
                 if (!real.Equals(_applied)) { _player = real; _applied = real; }
@@ -382,12 +404,13 @@ namespace FFXU.Runtime
                 State = state;
                 ChangedFrame = Time.frameCount;
                 ChangedAt = leavingHidden ? Time.realtimeSinceStartupAsDouble : now;
-                var pace = BackgroundPolicy.Plan(state, savePower, _player, MovieOpen, unfocusedCap, pauseMinimized);
+                var pace = BackgroundPolicy.Plan(state, savePower, _player, MovieOpen, unfocusedCap, pauseMinimized, autoInput);
                 string pauseNote = BackgroundPolicy.GamePaused(state, pauseMinimized) ? "; game paused" : "";
-                Debug.Log($"ffx: background: {state} at frame {Time.frameCount} (focus {unityFocused}, window {probe}) -> {pace}{pauseNote}");
+                string liftNote = BackgroundPolicy.Lifted(state, savePower, unfocusedCap, autoInput) ? "; limit lifted (FFXU is sending input)" : "";
+                Debug.Log($"ffx: background: {state} at frame {Time.frameCount} (focus {unityFocused}, window {probe}) -> {pace}{pauseNote}{liftNote}");
             }
             // every frame: changes to the Display rows take effect at once; Apply/Tell* return when unchanged
-            Apply(BackgroundPolicy.Plan(State, savePower, _player, MovieOpen, unfocusedCap, pauseMinimized));
+            Apply(BackgroundPolicy.Plan(State, savePower, _player, MovieOpen, unfocusedCap, pauseMinimized, autoInput));
             TellPause(BackgroundPolicy.GamePaused(State, pauseMinimized));
             TellGame(BackgroundPolicy.GameHidden(State, savePower, pauseMinimized));
         }

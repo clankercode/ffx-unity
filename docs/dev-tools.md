@@ -1681,7 +1681,15 @@ Lane B322 (the owner, 2026-12-14: "set default subtitle size to 140%"): the defa
 (`SubtitleScale.Default`; it was 100%). 100% is a size of its own (`SubtitleScale.Unscaled`): it draws exactly as
 before and `--subtitle-scale=100` still pins it. A `settings.json` saved before the change that still holds the old
 default 100% moves to 140% once (`UserSettings.SubtitleScaleVersion`, as `MovieFrameGenVersion` does); any other saved
-value stays, and 100% picked after the move stays too.
+value stays, and 100% picked after the move stays too. `--selftest-subtitle-scale=cost` also measures the default
+(140%) beside 100%, 200% and 50%.
+
+Lane B322, part 2 (the owner, 2026-12-14: the cutscene skip keeps its speed and its taps while another window has the
+focus; the player's own keys still wait for it). `--selftest-cutscene-skip --skip-unfocused` loses the window's focus
+right after the skip starts and keeps it unfocused for the whole skip (`--skip-plant-hold` plants the old behaviour,
+a refused hold, which the check must fail); with `--background=save` the run also has the background frame limit,
+which the skip lifts for an unfocused window and gives back after it. The rules and their reasons are in
+`Runtime/UI/README.md` (the cutscene skip section).
 
 Lane B283 (the owner: auto Tech Copy). Settings › Game › Blitzball › "Auto Tech Copy: Off / On" (off by default,
 `UserSettings.BlitzAutoTechCopy`; `--blitz-auto-techcopy=on|off`, or the bare flag for On, overrides it for one run

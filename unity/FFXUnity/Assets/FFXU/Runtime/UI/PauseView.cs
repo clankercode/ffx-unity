@@ -124,9 +124,8 @@ namespace FFXU.Runtime.UI
         private readonly MinigameSpeed _minigame = new MinigameSpeed();
         internal MinigameSpeed Minigame => _minigame;
         internal const string MinigameNotice = "Game speed ×1 for the mini-game";
-        /// <summary>The cutscene skip's notice, and the same while it waits for the window's focus (lane B215).</summary>
+        /// <summary>The cutscene skip's notice.</summary>
         internal const string SkipNoticeText = "Skipping…";
-        internal const string SkipHeldNotice = "Skipping… waits while the window is unfocused";
         private const double SpeedNoticeSeconds = 1.5;
         private static readonly bool SelfEnding = Boot.IsSelfEnding(Environment.GetCommandLineArgs());
         private GameHost _host;
@@ -160,7 +159,9 @@ namespace FFXU.Runtime.UI
         internal bool SpeedNoticeShown => IsShown(_speedNotice);
         internal string SpeedNotice => _speedNotice.text;
         internal bool Skipping => _skip.Active;
-        internal bool SkipHeld => _skip.Held;
+        /// <summary>Lane B322: true while this view holds the host's auto-input for a running skip (its Confirm taps
+        /// and its speed go on in an unfocused window; the player's own keys still wait for the focus).</summary>
+        internal bool SkipInputHeld => _skipInput;
         /// <summary>
         /// Lane B215: a speed chosen by hand while a cutscene skip runs (the operations menu's Speed row, a mod's
         /// speed request, the developer panel's field): the skip leaves it alone and it stays when the skip ends.
@@ -700,15 +701,30 @@ namespace FFXU.Runtime.UI
             {
                 _speedNoticeUntil = 0;
                 Shown(_speedNotice, false);
-                if (_skipNoticeHeld) { _skipNoticeHeld = false; Ui.Text(_skipNotice, SkipNoticeText); }
                 Shown(_skipNotice, true);
             }
             else if (result == CutsceneSkip.TriggerResult.Cancelled)
             {
                 Shown(_skipNotice, false);
             }
+            SyncSkipInput();
             return result;
         }
+
+        /// <summary>
+        /// Lane B322: FFXU's own taps (the skip's Confirm) reach the game while the window is unfocused. The host's
+        /// auto-input hold is taken when a skip runs and given back the moment it ends, however it ends (a stop, the
+        /// chord again, Esc, the PC menu, the game stopping, this view's end), so the game is never left told its
+        /// window is active with nobody sending input.
+        /// </summary>
+        private void SyncSkipInput()
+        {
+            bool want = _skip.Active && _host != null;
+            if (want == _skipInput) return;
+            _skipInput = want;
+            _host?.HoldAutoInput(this, want);
+        }
+        private bool _skipInput;
 
         /// <summary>
         /// Lane B196: "Skip tutorial" (its button, End, L3, or the auto-skip setting). Starts the cutscene skip's tutorial
@@ -728,6 +744,7 @@ namespace FFXU.Runtime.UI
             double? currentSpeed = game != null ? game.Speed : (double?)null;
             bool cancelled = _skip.Cancel(_setSpeed, reason, _clearTap, currentSpeed);
             if (cancelled) Shown(_skipNotice, false);
+            SyncSkipInput();
             return cancelled;
         }
         /// <summary>One step from the game's live speed: applied, saved like the Game page's row, and shown.</summary>
@@ -870,13 +887,11 @@ namespace FFXU.Runtime.UI
             bool uiBlocked = _open || host.Captured || PcMenuRouting.Claimed || game.SaveScreen != 0
                 || Ui.Instance?.Cloister?.SkipActive == true;
             uint hiddenMessages = s != null && PickupToasts.Active ? game.PickupHidden(s.Update) : 0u;
-            _skip.Tick(s, movieActive, uiBlocked, host.Focused, hiddenMessages, _setSpeed, _tapConfirm, _clearTap, _skipMovie, game.Speed);
-            // lane B215: the notice says when the skip waits for the window's focus (its text changes only at the change)
-            bool held = _skip.Held;
-            if (held != _skipNoticeHeld) { _skipNoticeHeld = held; Ui.Text(_skipNotice, held ? SkipHeldNotice : SkipNoticeText); }
+            _skip.Tick(s, movieActive, uiBlocked, hiddenMessages, _setSpeed, _tapConfirm, _clearTap, _skipMovie, game.Speed);
+            // the skip may have ended in that tick (control, a choice, a menu): its input hold goes with it
+            SyncSkipInput();
             Shown(_skipNotice, _skip.Active && !_open);
         }
-        private bool _skipNoticeHeld;
 
         internal void Tick(GameHost host, FfxGame game, Snapshot s, UiText text)
         {
@@ -1171,6 +1186,13 @@ namespace FFXU.Runtime.UI
             _host.CapturePcMenu(false);
             PcMenuCore.Pause(_host, false);
         }
-        public void Dispose() { if (_skip.Active) _skip.Cancel(_setSpeed, CutsceneSkip.StopReason.GameStopped, _clearTap); if (_open) Resume(); _background.Dispose(); Measurements?.Dispose(); }
+        public void Dispose()
+        {
+            if (_skip.Active) _skip.Cancel(_setSpeed, CutsceneSkip.StopReason.GameStopped, _clearTap);
+            if (_skipInput) { _skipInput = false; _host?.HoldAutoInput(this, false); }
+            if (_open) Resume();
+            _background.Dispose();
+            Measurements?.Dispose();
+        }
     }
 }
