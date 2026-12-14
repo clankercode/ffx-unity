@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 using System;
+using System.Reflection;
+using System.Runtime.InteropServices;
+using FFXU.Interop;
 using FFXU.Runtime;
+using FFXU.Runtime.Allocation;
 using NUnit.Framework;
 using UnityEngine;
 
@@ -230,16 +234,190 @@ namespace FFXU.Tests
                         Is.EqualTo(new Vector4(0.5625f, 1f, 0.5625f, 1f)));
                     Assert.That(check.GetFloat(alphaId), Is.EqualTo(0.42f).Within(1e-4f));
 
-                    // ResetModel returns _FfxuActorTint to neutral (1,1,1,1).
+                    // ResetModel returns _FfxuActorTint to neutral (1,1,1,1) without instancing materials.
                     ActorStoneLook.ResetModel(inst);
                     mr.GetPropertyBlock(check, 0);
                     Assert.That(check.GetVector(ActorStoneLook.ActorTintId), Is.EqualTo(ActorStoneLook.DefaultTint));
+                    Assert.That(mr.sharedMaterial, Is.SameAs(mat), "Apply/ResetModel must never instance materials");
                 }
                 finally
                 {
                     UnityEngine.Object.DestroyImmediate(go);
                     UnityEngine.Object.DestroyImmediate(mesh);
                     UnityEngine.Object.DestroyImmediate(mat);
+                }
+            }
+        }
+
+        [Test]
+        public void SingleUpdateWithoutPreviousDoesNotBlendFromWhite()
+        {
+            var look = new ActorStoneLook();
+            var cur = EncodeV2(10, (0, ActorStoneLook.FlagTintActive, 0f, 0f, 0f, -1f, 0.5625f, 1f, 0.5625f));
+            look.LoadForTest(cur, cur.Length);
+            look.BeginFrame(inBattle: true, level: "/btlmap/dome/dome06_a/", gameTime: 1.0, paused: false, cut: false);
+
+            // With no distinct previous snapshot (e.g. previousUpdate == update), blend < 1 must not lerp from (1,1,1).
+            look.Evaluate(0, inBattle: true, classic: false, blend: 0.25f, cut: false, invScale: 1f,
+                out _, out _, out var tint);
+            Assert.That(tint, Is.EqualTo(new Vector4(0.5625f, 1f, 0.5625f, 1f)));
+        }
+
+        [Test]
+        public void RoomChangeClearsPreviousTintWithoutLeakingIntoNextRoom()
+        {
+            var look = new ActorStoneLook();
+            var roomA = EncodeV2(100, (0, ActorStoneLook.FlagTintActive, 0f, 0f, 0f, -1f, 0.25f, 0.25f, 0.25f));
+            var roomBNeutral = EncodeV2(101);
+            look.LoadForTest(roomBNeutral, roomBNeutral.Length, roomA, roomA.Length);
+            look.BeginFrame(inBattle: false, level: "/map/bsil/bsil01/", gameTime: 1.0, paused: false, cut: true);
+
+            // Transitioning from room A to room B clears _prev so room A's cutscene tint cannot bleed into room B.
+            look.LoadForTest(roomBNeutral, roomBNeutral.Length, roomA, roomA.Length);
+            look.BeginFrame(inBattle: false, level: "/map/bsil/bsil02/", gameTime: 1.1, paused: false, cut: false);
+            look.Evaluate(0, inBattle: false, classic: false, blend: 0.5f, cut: false, invScale: 1f,
+                out _, out _, out var tint);
+            Assert.That(tint, Is.EqualTo(ActorStoneLook.DefaultTint));
+        }
+
+        [Test]
+        public void ApplyForceRewritesAfterMeshSwapAndAllocatesZeroBytes()
+        {
+            var shader = Resources.Load<Shader>("ClassicCharacter");
+            Assert.That(shader, Is.Not.Null);
+            var mat = new Material(shader);
+            var mesh = new Mesh();
+            var go = new GameObject("StatusTintAllocTest");
+            try
+            {
+                var mr = go.AddComponent<MeshRenderer>();
+                mr.sharedMaterial = mat;
+                var inst = new ClassicLibrary.Instance(go);
+                inst.Parts.Add(new ClassicLibrary.Part(mr, mesh, default, 0, 0));
+
+                var look = new ActorStoneLook();
+                var prev = EncodeV2(50, (0, ActorStoneLook.FlagTintActive, 0f, 0f, 0f, -1f, 0.80f, 1f, 0.80f));
+                var cur = EncodeV2(51, (0, ActorStoneLook.FlagTintActive, 0f, 0f, 0f, -1f, 0.60f, 1f, 0.60f));
+                var neutral = EncodeV2(52);
+                var appliedHsv = ActorStoneLook.DefaultHsv;
+                var appliedStone = Vector4.zero;
+                var appliedTint = ActorStoneLook.DefaultTint;
+
+                // Force rewrite reapplies an identical tint after an in-place mesh/submesh swap (e.g. F7 hair swap).
+                look.LoadForTest(cur, cur.Length, prev, prev.Length);
+                look.BeginFrame(inBattle: true, level: "/btlmap/bsil/bsil01_a/", gameTime: 2.0, paused: false, cut: false);
+                look.Apply(0, inst, inBattle: true, classic: false, blend: 1f, cut: false,
+                    ref appliedHsv, ref appliedStone, ref appliedTint);
+                // Clear renderer MPB as a newly added submesh would appear, then verify force:true restores it.
+                mr.SetPropertyBlock(null, 0);
+                look.Apply(0, inst, inBattle: true, classic: false, blend: 1f, cut: false,
+                    ref appliedHsv, ref appliedStone, ref appliedTint, force: true);
+                var check = new MaterialPropertyBlock();
+                mr.GetPropertyBlock(check, 0);
+                Assert.That(check.GetVector(ActorStoneLook.ActorTintId), Is.EqualTo(new Vector4(0.60f, 1f, 0.60f, 1f)));
+                Assert.That(mr.sharedMaterial, Is.SameAs(mat));
+
+                // Warm up dictionaries & MPB, then assert strictly 0 managed bytes allocated per frame.
+                if (AllocCounter.TotalBytes() < 0) Assert.Ignore(AllocCounter.NotMeasurable);
+                for (int w = 0; w < 4; w++)
+                {
+                    look.LoadForTest(cur, cur.Length, prev, prev.Length);
+                    look.BeginFrame(inBattle: true, level: "/btlmap/bsil/bsil01_a/", gameTime: 2.1 + w * 0.016, paused: false, cut: false);
+                    look.Apply(0, inst, inBattle: true, classic: false, blend: 0.25f * w, cut: false,
+                        ref appliedHsv, ref appliedStone, ref appliedTint);
+                }
+
+                long bestPulsing = long.MaxValue;
+                for (int trial = 0; trial < 8; trial++)
+                {
+                    float b = (trial & 1) == 0 ? 0.3f : 0.7f;
+                    long mem0 = AllocCounter.TotalBytes();
+                    look.LoadForTest(cur, cur.Length, prev, prev.Length);
+                    look.BeginFrame(inBattle: true, level: "/btlmap/bsil/bsil01_a/", gameTime: 3.0 + trial * 0.016, paused: false, cut: false);
+                    look.Apply(0, inst, inBattle: true, classic: false, blend: b, cut: false,
+                        ref appliedHsv, ref appliedStone, ref appliedTint);
+                    long bytes = AllocCounter.Since(mem0);
+                    if (bytes >= 0 && bytes < bestPulsing) bestPulsing = bytes;
+                }
+                Assert.That(bestPulsing, Is.EqualTo(0L), "active status pulse Apply must allocate 0 bytes/frame");
+
+                // Neutral steady state must also allocate 0 bytes/frame.
+                look.LoadForTest(neutral, neutral.Length, neutral, neutral.Length);
+                look.BeginFrame(inBattle: true, level: "/btlmap/bsil/bsil01_a/", gameTime: 4.0, paused: false, cut: false);
+                look.Apply(0, inst, inBattle: true, classic: false, blend: 1f, cut: false,
+                    ref appliedHsv, ref appliedStone, ref appliedTint);
+                long bestNeutral = long.MaxValue;
+                for (int trial = 0; trial < 8; trial++)
+                {
+                    long mem0 = AllocCounter.TotalBytes();
+                    look.LoadForTest(neutral, neutral.Length, neutral, neutral.Length);
+                    look.BeginFrame(inBattle: true, level: "/btlmap/bsil/bsil01_a/", gameTime: 4.1 + trial * 0.016, paused: false, cut: false);
+                    look.Apply(0, inst, inBattle: true, classic: false, blend: 1f, cut: false,
+                        ref appliedHsv, ref appliedStone, ref appliedTint);
+                    long bytes = AllocCounter.Since(mem0);
+                    if (bytes >= 0 && bytes < bestNeutral) bestNeutral = bytes;
+                }
+                Assert.That(bestNeutral, Is.EqualTo(0L), "neutral steady state must allocate 0 bytes/frame");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(go);
+                UnityEngine.Object.DestroyImmediate(mesh);
+                UnityEngine.Object.DestroyImmediate(mat);
+            }
+        }
+
+        [Test]
+        public void TruncatedInvalidAndNonFiniteAhs2BuffersAreHandledSafely()
+        {
+            var look = new ActorStoneLook();
+            // Wrong version magic ("AHS9") is ignored.
+            var badMagic = EncodeV2(1, (0, ActorStoneLook.FlagTintActive, 0f, 0f, 0f, -1f, 0.5f, 1f, 0.5f));
+            badMagic[3] = (byte)'9';
+            look.LoadForTest(badMagic, badMagic.Length);
+            Assert.That(look.TintSlotCount, Is.EqualTo(0));
+
+            // Negative count is ignored.
+            var negCount = EncodeV2(2);
+            BitConverter.GetBytes(-5).CopyTo(negCount, 8);
+            look.LoadForTest(negCount, negCount.Length);
+            Assert.That(look.TintSlotCount, Is.EqualTo(0));
+
+            // Non-finite tint clears FlagTintActive while keeping valid HSV; truncated second entry is skipped safely.
+            var two = EncodeV2(
+                3,
+                (0, (ushort)(ActorStoneLook.FlagTintActive | ActorStoneLook.FlagHsvEnabled | ActorStoneLook.FlagHsvValid), 0f, -128f, 0f, 128f, float.NaN, 1f, 1f),
+                (1, ActorStoneLook.FlagTintActive, 0f, 0f, 0f, -1f, 0.5f, 1f, 0.5f)
+            );
+            look.LoadForTest(two, 12 + 32 + 10); // second entry truncated
+            Assert.That(look.TintSlotCount, Is.EqualTo(0));
+            look.Evaluate(0, inBattle: true, classic: true, blend: 1f, cut: true, invScale: 1f,
+                out var hsv, out _, out var tint);
+            Assert.That(hsv.y, Is.EqualTo(-128f).Within(1e-3f));
+            Assert.That(tint, Is.EqualTo(ActorStoneLook.DefaultTint));
+        }
+
+        [Test]
+        public void DevSetBattleStatusRefusesWhenDevFlagIsOffAndStaysIsolatedToInterop()
+        {
+            using var releaseGame = new FfxGame(allowDevBattleWin: false);
+            Assert.That(releaseGame.DevSetBattleStatus(0, 0x0002, 0, 0), Is.False);
+
+            // Only FFXU.Interop.FfxGame may declare a DllImport for ffxu_dev_set_battle_status.
+            foreach (var asm in AppDomain.CurrentDomain.GetAssemblies())
+            {
+                string name = asm.GetName().Name ?? "";
+                if (!name.StartsWith("FFXU", StringComparison.Ordinal)) continue;
+                foreach (var type in asm.GetTypes())
+                {
+                    foreach (var m in type.GetMethods(BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly))
+                    {
+                        var dll = m.GetCustomAttribute<DllImportAttribute>();
+                        if (dll == null) continue;
+                        string entry = string.IsNullOrEmpty(dll.EntryPoint) ? m.Name : dll.EntryPoint;
+                        if (entry == "ffxu_dev_set_battle_status")
+                            Assert.That(type, Is.EqualTo(typeof(FfxGame)), "ffxu_dev_set_battle_status P/Invoke must stay in FfxGame");
+                    }
                 }
             }
         }

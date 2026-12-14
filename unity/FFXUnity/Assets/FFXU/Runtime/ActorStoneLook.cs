@@ -88,6 +88,7 @@ namespace FFXU.Runtime
         private static readonly List<Material> SharedMaterialsScratch = new(16);
         private long _decoded = -1;
         private uint _curUpdate;
+        private bool _hasPrevFrame;
         private double _lastGameTime = -1.0;
         private string _lastLevel = "";
         private bool _lastInBattle;
@@ -140,15 +141,18 @@ namespace FFXU.Runtime
                 var swap = _prev;
                 _prev = _cur;
                 _cur = swap;
+                _hasPrevFrame = true;
             }
             else if (previousUpdate != update)
             {
                 int prevLen = game.ActorHsvInto(previousUpdate, ref _buffer);
                 Parse(_buffer, prevLen, _prev);
+                _hasPrevFrame = true;
             }
             else
             {
                 _prev.Clear();
+                _hasPrevFrame = false;
             }
             int length = game.ActorHsvInto(update, ref _buffer);
             Parse(_buffer, length, _cur);
@@ -159,6 +163,7 @@ namespace FFXU.Runtime
         internal void LoadForTest(byte[]? currentBytes, int currentLength, byte[]? previousBytes = null, int previousLength = 0)
         {
             _prev.Clear();
+            _hasPrevFrame = previousBytes != null;
             if (previousBytes != null) Parse(previousBytes, previousLength, _prev);
             if (currentBytes != null) Parse(currentBytes, currentLength, _cur);
             else _cur.Clear();
@@ -175,6 +180,7 @@ namespace FFXU.Runtime
             else return;
             int stride = v2 ? 32 : 20;
             int count = BitConverter.ToInt32(b, 8);
+            if (count <= 0) return;
             for (int i = 0, at = 12; i < count && at + stride <= length; i++, at += stride)
             {
                 ushort slot = BitConverter.ToUInt16(b, at);
@@ -233,16 +239,15 @@ namespace FFXU.Runtime
         /// </summary>
         public void BeginFrame(bool inBattle, string level, double gameTime, bool paused, bool cut)
         {
-            bool levelChanged = !string.Equals(_lastLevel, level, StringComparison.Ordinal);
+            bool levelChanged = _lastLevel.Length > 0 && !string.Equals(_lastLevel, level, StringComparison.Ordinal);
             bool leftBattle = _lastInBattle && !inBattle;
             if (levelChanged || leftBattle)
             {
                 _transitions.Clear();
+                _prev.Clear();
+                _hasPrevFrame = false;
                 if (leftBattle)
-                {
                     _cur.Clear();
-                    _prev.Clear();
-                }
                 _lastLevel = level;
                 _lastInBattle = inBattle;
                 _lastGameTime = gameTime;
@@ -364,9 +369,10 @@ namespace FFXU.Runtime
             }
             else
             {
+                bool blendPrev = !cut && _hasPrevFrame;
                 Vector3 curTint = (hasCur && cur.HasTint) ? cur.Tint : Vector3.one;
-                Vector3 prevTint = (hasPrev && prev.HasTint) ? prev.Tint : Vector3.one;
-                Vector3 rgb = cut ? curTint : Vector3.Lerp(prevTint, curTint, Mathf.Clamp01(blend));
+                Vector3 prevTint = (blendPrev && hasPrev && prev.HasTint) ? prev.Tint : Vector3.one;
+                Vector3 rgb = blendPrev ? Vector3.Lerp(prevTint, curTint, Mathf.Clamp01(blend)) : curTint;
                 actorTint = new Vector4(rgb.x, rgb.y, rgb.z, 1f);
             }
 
@@ -453,11 +459,12 @@ namespace FFXU.Runtime
             ref Vector4 appliedHsv,
             ref Vector4 appliedStone,
             ref Vector4 appliedTint,
-            int holderSlot = -1)
+            int holderSlot = -1,
+            bool force = false)
         {
             float invScale = (!classic && inBattle && _transitions.Count > 0) ? StoneInvScaleOf(model) : 1f;
             Evaluate(slot, inBattle, classic, blend, cut, invScale, out var hsv, out var stone, out var tint, holderSlot);
-            if (NearlyEqual(hsv, appliedHsv) && NearlyEqual(stone, appliedStone) && NearlyEqual(tint, appliedTint))
+            if (!force && NearlyEqual(hsv, appliedHsv) && NearlyEqual(stone, appliedStone) && NearlyEqual(tint, appliedTint))
                 return;
             WriteModel(model, _block, hsv, stone, tint);
             appliedHsv = hsv;

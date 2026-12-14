@@ -13,11 +13,13 @@ namespace FFXU.Interop
         [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         private static extern int ffxu_actor_hsv(IntPtr g, long update, out NativeMethods.Buffer result);
 
+        private bool _noActorHsv;
+#if !FFXU_RELEASE || UNITY_EDITOR
         [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         private static extern int ffxu_dev_set_battle_status(IntPtr g, uint actor, uint status1, uint stone, uint status2);
 
-        private bool _noActorHsv;
         private bool _noDevSetBattleStatus;
+#endif
 
         /// <summary>
         /// The active characters' HSV pass state, shade colour tint, and Petrify (stone)
@@ -47,10 +49,10 @@ namespace FFXU.Interop
         /// </summary>
         public bool DevSetBattleStatus(uint actor, ushort status1, byte stone, ushort status2)
         {
-#if FFXU_RELEASE
+#if FFXU_RELEASE && !UNITY_EDITOR
             return false;
 #else
-            if (_game == IntPtr.Zero || _noDevSetBattleStatus) return false;
+            if (!_allowDevBattleWin || _game == IntPtr.Zero || _noDevSetBattleStatus) return false;
             try
             {
                 return ffxu_dev_set_battle_status(_game, actor, status1, stone, status2) == 1;
