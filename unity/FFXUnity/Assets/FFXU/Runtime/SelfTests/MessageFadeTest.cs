@@ -108,9 +108,10 @@ namespace FFXU.Runtime.SelfTests
                     // held open a second, so the clip shows it at rest, then confirmed the way a player does (again
                     // after 1.5 s if the game took no tap)
                     if (now - _openSince < 1 || now < _nextPress) return;
-                    if (++_confirms > 4) { Finish(false, $"choice window {_windows + 1} took no confirm"); return; }
-                    if (_confirms == 1 && ++_windows > 6) { Finish(false, "more than 6 choice windows"); return; }
-                    host.TapUpdates(0x1c);
+                    if (_confirms >= 4) { Finish(false, $"choice window {_windows + 1} took no confirm"); return; }
+                    if (_confirms == 0 && _windows >= 6) { Finish(false, "more than 6 choice windows"); return; }
+                    if (!SelfTestInput.TapIfIdle(host, 0x1c)) return;
+                    if (++_confirms == 1) _windows++;
                     _nextPress = now + 1.5;
                     Debug.Log($"ffx: message-fade: confirm {_confirms} in choice window {_windows}");
                     return;

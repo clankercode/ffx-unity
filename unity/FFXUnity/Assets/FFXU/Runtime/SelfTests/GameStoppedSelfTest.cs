@@ -482,10 +482,10 @@ namespace FFXU.Runtime
                         Say($"control regained on map 257 (story={s.World.Story}, update={s.Update})");
                         break;
                     }
-                    if (now >= nextTap && !s.World.PlayerControl && !s.World.MapChange && !s.World.MapLoading)
+                    if (now >= nextTap && !s.World.PlayerControl && !s.World.MapChange && !s.World.MapLoading
+                        && SelfTestInput.TapIfIdle(GameHost.Instance!, 0x2e, 2))
                     {
                         // Tap Confirm (C / Enter -> game confirm) periodically to advance cutscene dialogue lines.
-                        GameHost.Instance!.TapUpdates(0x2e, 2);
                         nextTap = now + 0.35;
                     }
                 }

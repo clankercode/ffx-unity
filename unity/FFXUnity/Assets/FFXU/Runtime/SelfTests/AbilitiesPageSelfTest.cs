@@ -410,7 +410,7 @@ namespace FFXU.Runtime.SelfTests
                 if (AnyBattlerHurt(cs) && cs.Menus.BattleWindow != 0 && BattleData.Shared.View.ActingActor == BattleView.NoActor) break;
                 if (cs.Messages.Count > 0)
                 {
-                    if (now >= nextTap) { host.TapUpdates(ConfirmScan); nextTap = now + 0.35; }
+                    if (now >= nextTap && SelfTestInput.TapIfIdle(host, ConfirmScan)) nextTap = now + 0.35;
                     yield return null;
                     continue;
                 }
@@ -428,7 +428,7 @@ namespace FFXU.Runtime.SelfTests
                     victim = -1;
                     foreach (var b in cs.Battlers)
                         if (b.Exists && b.Index < BattleHudView.FirstMonster && !b.Dead && b.MaxHp > 0 && b.Index != actor) { victim = b.Index; break; }
-                    if (victim >= 0) { host.TapUpdates(ui.Battle.Commands.Cursor > 0 ? UpScan : ConfirmScan); nextTap = now + 0.35; }
+                    if (victim >= 0 && SelfTestInput.TapIfIdle(host, ui.Battle.Commands.Cursor > 0 ? UpScan : ConfirmScan)) nextTap = now + 0.35;
                 }
                 yield return null;
             }
@@ -442,7 +442,8 @@ namespace FFXU.Runtime.SelfTests
                 if (FieldReady(cs)) break;
                 double now = Time.realtimeSinceStartupAsDouble;
                 if (now > back) { Finish(false, "timed out returning to the field after the win"); yield break; }
-                if (cs != null && (cs.World.Battle || cs.Menus.BattleEnd.Open) && now - lastTap > 0.5) { host.TapUpdates(ConfirmScan, 2); lastTap = now; }
+                if (cs != null && (cs.World.Battle || cs.Menus.BattleEnd.Open) && now - lastTap > 0.5
+                    && SelfTestInput.TapIfIdle(host, ConfirmScan, 2)) { lastTap = now; }
                 yield return null;
             }
             yield return WaitSeconds(0.5);

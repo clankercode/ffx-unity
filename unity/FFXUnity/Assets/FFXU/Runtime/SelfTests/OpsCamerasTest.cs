@@ -296,10 +296,9 @@ namespace FFXU.Runtime
                 if (s.World.Battle || !s.World.PlayerControl || s.Menus.BattleEnd.Open || s.World.MapChange) Progress($"ending the battle (battle {s.World.Battle}, results {s.Menus.BattleEnd.Open}, drawn {modes.Drawn}, waiting on {modes.Suspended})");
                 if (now >= nextTap)
                 {
-                    nextTap = now + .5;
-                    if (s.World.Battle && !s.Boosters.Powerup) Host.Tap(0x3c);
-                    else if (s.World.Battle && !s.Boosters.AutoBattle) Host.Tap(0x3e);
-                    else Host.TapUpdates(0x1c, 2);
+                    if (s.World.Battle && !s.Boosters.Powerup) { Host.Tap(0x3c); nextTap = now + .5; }
+                    else if (s.World.Battle && !s.Boosters.AutoBattle) { Host.Tap(0x3e); nextTap = now + .5; }
+                    else if (SelfTestInput.TapIfIdle(Host, 0x1c, 2)) nextTap = now + .5;
                 }
                 yield return null;
             }
@@ -331,7 +330,7 @@ namespace FFXU.Runtime
             double drawnBy = Time.realtimeSinceStartupAsDouble + 30;
             while (modes.Drawn != mode && Time.realtimeSinceStartupAsDouble < drawnBy && !_finish)
             {
-                if (State is { } w && !w.World.PlayerControl && Time.realtimeSinceStartupAsDouble % 1 < .02) Host.TapUpdates(0x1c, 2);
+                if (State is { } w && !w.World.PlayerControl && Time.realtimeSinceStartupAsDouble % 1 < .02) SelfTestInput.TapIfIdle(Host, 0x1c, 2);
                 Progress($"{tag}: waiting to be drawn ({modes.Suspended})");
                 yield return null;
             }
@@ -856,7 +855,7 @@ namespace FFXU.Runtime
             double drawnBy = Time.realtimeSinceStartupAsDouble + 30;
             while (modes.Drawn != CameraMode.First && Time.realtimeSinceStartupAsDouble < drawnBy && !_finish)
             {
-                if (State is { } w && !w.World.PlayerControl && Time.realtimeSinceStartupAsDouble % 1 < .02) Host.TapUpdates(0x1c, 2);
+                if (State is { } w && !w.World.PlayerControl && Time.realtimeSinceStartupAsDouble % 1 < .02) SelfTestInput.TapIfIdle(Host, 0x1c, 2);
                 Progress($"{tag}: waiting for First person ({modes.Suspended})");
                 yield return null;
             }
@@ -975,7 +974,7 @@ namespace FFXU.Runtime
                 }
                 else suspendedWrites = uint.MaxValue;
                 bool ok = State is { } s && s.World.PlayerControl && s.Messages.Count == 0 && modes.Drawn == CameraMode.First;
-                if (!ok) { since = -1; if (now >= next && State is { } w && (w.Messages.Count > 0 || !w.World.PlayerControl)) { next = now + .6; Host.TapUpdates(0x2e, 2); } }
+                if (!ok) { since = -1; if (now >= next && State is { } w && (w.Messages.Count > 0 || !w.World.PlayerControl) && SelfTestInput.TapIfIdle(Host, 0x2e, 2)) { next = now + .6; } }
                 else if (since < 0) since = now;
                 Progress($"{tag}: waiting for the control ({modes.Suspended})");
                 if (since >= 0 && now - since >= 1) yield break;

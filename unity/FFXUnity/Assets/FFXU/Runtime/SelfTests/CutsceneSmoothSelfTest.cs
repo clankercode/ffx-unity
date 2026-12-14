@@ -429,7 +429,7 @@ namespace FFXU.Runtime
                     if (tapConfirm)
                     {
                         double now = Time.realtimeSinceStartupAsDouble;
-                        if (now - lastTap >= 0.30) { lastTap = now; host.TapUpdates(0x1c, 2); }
+                        if (now - lastTap >= 0.30 && SelfTestInput.TapIfIdle(host, 0x1c, 2)) lastTap = now;
                     }
                     yield return null;
                 }
@@ -448,8 +448,8 @@ namespace FFXU.Runtime
             if (s.World.PlayerControl) return;
             double now = Time.realtimeSinceStartupAsDouble;
             if (now - _lastInput < 0.45) return;
+            if (!SelfTestInput.TapIfIdle(host, 0x1c, 2)) return;
             _lastInput = now;
-            host.TapUpdates(0x1c, 2);
         }
 
         private IEnumerator MeasureEntry(GameHost host, PlanEntry entry, int clipMax, int clipScale, List<string> outLine)

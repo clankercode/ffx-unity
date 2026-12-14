@@ -588,8 +588,10 @@ namespace FFXU.Runtime
         /// Presses queue: two calls make two distinct presses. Cleared when the window loses focus (not when a view captures).
         /// </summary>
         public void TapUpdates(int scan, int updates = 2) => _input.TapUpdates(scan, updates);
+        internal bool TapUpdatesIfIdle(int scan, int updates = 2) => _input.TapUpdatesIfIdle(scan, updates);
         internal void ClearTap(int scan) => _input.ClearTap(scan);
         internal bool IsScanTapBusy(int scan) => _input.IsScanTapBusy(scan);
+        internal GameInput Input => _input;
 
         private bool Fail(string why)
         {
