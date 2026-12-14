@@ -71,6 +71,8 @@ function M.battle_start(st, scene, now_ms)
   st.fiends = {}
   st.fiend_seen = {}
   st.events = {}
+  st._by_slot = {}
+  st._active_slots = {}
 end
 
 function M.battle_end(st)
@@ -94,6 +96,8 @@ function M.drop(st)
   st.fiends = {}
   st.fiend_seen = {}
   st.events = {}
+  st._by_slot = {}
+  st._active_slots = {}
 end
 
 function M.is_hp_visible(hp_visibility, revealed)
@@ -385,10 +389,13 @@ end
 
 -- enemies: array of { slot, monster_id, name, hp, max_hp, revealed, targetable, targeted, overkill, od, od_max, od_shown, on_screen }
 function M.update(st, enemies, now_ms)
-  st.events = {}
+  local ev = st.events
+  for i = #ev, 1, -1 do ev[i] = nil end
   if not st.open then return false end
 
-  local by_slot = {}
+  local by_slot = st._by_slot
+  if not by_slot then by_slot = {}; st._by_slot = by_slot end
+  for k in pairs(by_slot) do by_slot[k] = nil end
   for i = 1, #enemies do
     by_slot[enemies[i].slot] = enemies[i]
   end
@@ -466,7 +473,9 @@ function M.update(st, enemies, now_ms)
   update_od(st, enemies)
 
   -- Fiends: ordinary enemies (not latched boss/co/helper, not listed boss/pagoda)
-  local active_slots = {}
+  local active_slots = st._active_slots
+  if not active_slots then active_slots = {}; st._active_slots = active_slots end
+  for k in pairs(active_slots) do active_slots[k] = nil end
   for i = 1, #enemies do
     local a = enemies[i]
     local is_boss_actor = is_boss_slot(st, a.slot) or is_helper_slot(st, a.slot)
@@ -498,19 +507,40 @@ function M.update(st, enemies, now_ms)
             st.events[#st.events + 1] = { type = "heal", role = "fiend", slot = a.slot, value = delta, revealed = a.revealed == true }
           end
         end
-        st.fiends[a.slot] = {
-          slot = a.slot,
-          monster_id = a.monster_id,
-          name = a.name or "",
-          hp = a.hp,
-          max_hp = a.max_hp,
-          live = true,
-          revealed = a.revealed == true,
-          targeted = a.targeted == true,
-          on_screen = a.on_screen == true,
-          seen = seen.seen,
-        }
-        changed = true
+        local name = a.name or ""
+        local rev = a.revealed == true
+        local targ = a.targeted == true
+        local on_scr = a.on_screen == true
+        if prev then
+          if prev.monster_id ~= a.monster_id or prev.name ~= name or prev.hp ~= a.hp
+              or prev.max_hp ~= a.max_hp or not prev.live or prev.revealed ~= rev
+              or prev.targeted ~= targ or prev.on_screen ~= on_scr or prev.seen ~= seen.seen then
+            prev.monster_id = a.monster_id
+            prev.name = name
+            prev.hp = a.hp
+            prev.max_hp = a.max_hp
+            prev.live = true
+            prev.revealed = rev
+            prev.targeted = targ
+            prev.on_screen = on_scr
+            prev.seen = seen.seen
+            changed = true
+          end
+        else
+          st.fiends[a.slot] = {
+            slot = a.slot,
+            monster_id = a.monster_id,
+            name = name,
+            hp = a.hp,
+            max_hp = a.max_hp,
+            live = true,
+            revealed = rev,
+            targeted = targ,
+            on_screen = on_scr,
+            seen = seen.seen,
+          }
+          changed = true
+        end
       elseif prev and prev.live and prev.monster_id == a.monster_id then
         local dealt = st.dmg_accum[a.slot] or 0
         st.dmg_accum[a.slot] = 0
