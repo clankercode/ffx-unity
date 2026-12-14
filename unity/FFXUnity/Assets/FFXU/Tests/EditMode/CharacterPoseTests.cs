@@ -1053,5 +1053,324 @@ namespace FFXU.Tests.EditMode
                 Object.DestroyImmediate(rigidMesh);
             }
         }
+
+        [TestCase("SkeletonNode_0", true, 0, true)]
+        [TestCase("SkeletonNode_22", true, 22, true)]
+        [TestCase("SkeletonNode_2147483647", true, int.MaxValue, true)]
+        [TestCase("SkeletonNode2_0", true, 0, false)]
+        [TestCase("SkeletonNode2_22", true, 22, false)]
+        [TestCase("SkeletonNode2_25", true, 25, false)]
+        [TestCase("SkeletonNode12_480", true, 480, false)]
+        [TestCase("SkeletonNode_", false, -1, false)]
+        [TestCase("SkeletonNode2_", false, -1, false)]
+        [TestCase("SkeletonNode_-1", false, -1, false)]
+        [TestCase("SkeletonNode_ 1", false, -1, false)]
+        [TestCase("SkeletonNode_2147483648", false, -1, false)]
+        [TestCase("SkeletonNode_9999999999", false, -1, false)]
+        [TestCase("SkeletonNodeA_1", false, -1, false)]
+        [TestCase("MeshNode2Shape", false, -1, false)]
+        [TestCase("", false, -1, false)]
+        [TestCase(null, false, -1, false)]
+        public void TryParseSkeletonElementMatchesPrimaryAndNumberedCopyNames(
+            string name, bool expectedOk, int expectedElement, bool expectedPrimary)
+        {
+            bool ok = StateView3D.BoneDriver.TryParseSkeletonElement(name, out int element, out bool isPrimary);
+            Assert.That(ok, Is.EqualTo(expectedOk));
+            Assert.That(element, Is.EqualTo(expectedElement));
+            Assert.That(isPrimary, Is.EqualTo(expectedPrimary));
+        }
+
+        [Test]
+        public void TryParseSkeletonElementAndDualSkeletonPosingAllocateZeroBytes()
+        {
+            long probe = FFXU.Runtime.Allocation.AllocCounter.TotalBytes();
+            if (probe < 0) Assert.Ignore(FFXU.Runtime.Allocation.AllocCounter.NotMeasurable);
+
+            string[] samples =
+            {
+                "SkeletonNode_0", "SkeletonNode_22", "SkeletonNode2_25", "SkeletonNode12_480",
+                "SkeletonNode_", "SkeletonNode_9999999999", "MeshNode2Shape", "persp", ""
+            };
+            // Warm up JIT
+            for (int i = 0; i < samples.Length; i++)
+                StateView3D.BoneDriver.TryParseSkeletonElement(samples[i], out _, out _);
+
+            long beforeParse = FFXU.Runtime.Allocation.AllocCounter.TotalBytes();
+            int sum = 0;
+            for (int rep = 0; rep < 200; rep++)
+                for (int i = 0; i < samples.Length; i++)
+                    if (StateView3D.BoneDriver.TryParseSkeletonElement(samples[i], out int e, out _)) sum += e;
+            long parseBytes = FFXU.Runtime.Allocation.AllocCounter.Since(beforeParse);
+            Assert.That(sum, Is.GreaterThan(0));
+            Assert.That(parseBytes, Is.EqualTo(0L), "TryParseSkeletonElement must allocate 0 bytes");
+
+            var rootGo = new GameObject("m130-alloc");
+            var mesh0 = new Mesh();
+            var mesh2 = new Mesh();
+            try
+            {
+                Transform[] MakeTree(string prefix)
+                {
+                    var b0 = new GameObject(prefix + "0").transform; b0.SetParent(rootGo.transform, false);
+                    var b1 = new GameObject(prefix + "1").transform; b1.SetParent(b0, false); b1.localPosition = new Vector3(0.5f, 0.25f, -0.5f);
+                    var b2 = new GameObject(prefix + "2").transform; b2.SetParent(b1, false); b2.localPosition = new Vector3(-0.25f, 0.75f, 0.25f);
+                    return new[] { b0, b1, b2 };
+                }
+                var primary = MakeTree("SkeletonNode_");
+                var secondary = MakeTree("SkeletonNode2_");
+                var go0 = new GameObject("MeshNode0Shape"); go0.transform.SetParent(rootGo.transform, false);
+                var skin0 = go0.AddComponent<SkinnedMeshRenderer>(); skin0.bones = primary;
+                var go2 = new GameObject("MeshNode2Shape"); go2.transform.SetParent(rootGo.transform, false);
+                var skin2 = go2.AddComponent<SkinnedMeshRenderer>(); skin2.bones = secondary;
+                var inst = new ClassicLibrary.Instance(rootGo);
+                inst.Parts.Add(new ClassicLibrary.Part(skin0, mesh0, default, 0, 0));
+                inst.Parts.Add(new ClassicLibrary.Part(skin2, mesh2, default, 1, 0));
+
+                var driver = new StateView3D.BoneDriver(inst);
+                var a1 = SkinnedActor(
+                    GameElement(new Vector3(1f, 15f, -4f), Quaternion.Euler(10f, 25f, -5f)),
+                    GameElement(new Vector3(3f, 22f, -6f), Quaternion.Euler(-15f, 45f, 20f)),
+                    GameElement(new Vector3(5f, 30f, -8f), Quaternion.Euler(20f, -30f, 15f)));
+                var a2 = SkinnedActor(
+                    GameElement(new Vector3(2f, 16f, -3f), Quaternion.Euler(15f, 35f, 0f)),
+                    GameElement(new Vector3(4f, 24f, -5f), Quaternion.Euler(-10f, 60f, 10f)),
+                    GameElement(new Vector3(7f, 32f, -7f), Quaternion.Euler(25f, -15f, 5f)));
+
+                // Warm up managed Tick
+                driver.Tick(a1, null, 1, 1f);
+                driver.Tick(a2, a1, 2, 0.5f);
+                long beforeTick = FFXU.Runtime.Allocation.AllocCounter.TotalBytes();
+                for (int f = 0; f < 20; f++)
+                    driver.Tick(a2, a1, 2, (f & 1) == 0 ? 0.25f : 0.75f);
+                Assert.That(FFXU.Runtime.Allocation.AllocCounter.Since(beforeTick), Is.EqualTo(0L),
+                    "steady-state dual-skeleton BoneDriver.Tick must allocate 0 bytes");
+
+                // Warm up Burst PoseBatch (roster + scratch buffers)
+                using (var batch = new PoseBatch())
+                {
+                    batch.BeginFrame();
+                    batch.Enqueue(driver, a1, null, decoded: 3, alpha: 1f, over: null);
+                    batch.Execute();
+                    batch.BeginFrame();
+                    batch.Enqueue(driver, a2, a1, decoded: 4, alpha: 0.5f, over: null);
+                    batch.Execute();
+
+                    long beforeBatch = FFXU.Runtime.Allocation.AllocCounter.TotalBytes();
+                    for (int f = 0; f < 20; f++)
+                    {
+                        batch.BeginFrame();
+                        batch.Enqueue(driver, a2, a1, decoded: 4, alpha: (f & 1) == 0 ? 0.25f : 0.75f, over: null);
+                        batch.Execute();
+                    }
+                    Assert.That(FFXU.Runtime.Allocation.AllocCounter.Since(beforeBatch), Is.EqualTo(0L),
+                        "steady-state dual-skeleton PoseBatch.Execute must allocate 0 bytes");
+                }
+            }
+            finally
+            {
+                Object.DestroyImmediate(rootGo);
+                Object.DestroyImmediate(mesh0);
+                Object.DestroyImmediate(mesh2);
+            }
+        }
+
+        [Test]
+        public void NumberedDuplicateSkeletonHierarchyIsPosedAlongsidePrimarySkeleton()
+        {
+            // Lane B325 (owner bug 2026-12-14, Yunalesca Phase 3 eyes): m130's MeshNode2Shape (eyes + tongue) binds
+            // a numbered copy of the skeleton named SkeletonNode2_<element>, while MeshNode0Shape (body + head shell)
+            // binds SkeletonNode_<element>. The game (ChrMeshInstances_buildSuffixes_006a2390) parses the element
+            // number past the prefix's '_', so both hierarchies must follow the same game bone matrices in both
+            // managed BoneDriver.Tick and Burst PoseBatch.Execute.
+            var rootGo = new GameObject("m130-dual-skel");
+            var mesh0 = new Mesh();
+            var mesh2 = new Mesh();
+            try
+            {
+                Transform[] MakeTree(string prefix)
+                {
+                    var b0 = new GameObject(prefix + "0").transform;
+                    b0.SetParent(rootGo.transform, false);
+                    b0.localPosition = new Vector3(0f, 1f, 0f);
+                    var b1 = new GameObject(prefix + "1").transform;
+                    b1.SetParent(b0, false);
+                    b1.localPosition = new Vector3(0.5f, 0.25f, -0.5f);
+                    var b2 = new GameObject(prefix + "2").transform;
+                    b2.SetParent(b1, false);
+                    b2.localPosition = new Vector3(-0.25f, 0.75f, 0.25f);
+                    return new[] { b0, b1, b2 };
+                }
+
+                var primary = MakeTree("SkeletonNode_");
+                var secondary = MakeTree("SkeletonNode2_");
+
+                var go0 = new GameObject("MeshNode0Shape"); go0.transform.SetParent(rootGo.transform, false);
+                var skin0 = go0.AddComponent<SkinnedMeshRenderer>(); skin0.bones = primary;
+                var go2 = new GameObject("MeshNode2Shape"); go2.transform.SetParent(rootGo.transform, false);
+                var skin2 = go2.AddComponent<SkinnedMeshRenderer>(); skin2.bones = secondary;
+
+                var inst = new ClassicLibrary.Instance(rootGo);
+                inst.Parts.Add(new ClassicLibrary.Part(skin0, mesh0, default, 0, 0));
+                inst.Parts.Add(new ClassicLibrary.Part(skin2, mesh2, default, 1, 0));
+
+                var driver = new StateView3D.BoneDriver(inst);
+                Assert.That(driver.BoneCount, Is.EqualTo(6), "both skeleton trees are tracked");
+
+                var m0 = GameElement(new Vector3(1f, 15f, -4f), Quaternion.Euler(10f, 25f, -5f));
+                var m1 = GameElement(new Vector3(3f, 22f, -6f), Quaternion.Euler(-15f, 45f, 20f));
+                var m2 = GameElement(new Vector3(5f, 30f, -8f), Quaternion.Euler(20f, -30f, 15f));
+                var a1 = SkinnedActor(m0, m1, m2);
+
+                var sb = new System.Text.StringBuilder();
+                driver.Describe(a1, sb);
+                Assert.That(sb.ToString(), Does.Contain("6 posed, 0 without an element"),
+                    "every SkeletonNode2_ bone must map to its game element, not be left unmapped");
+
+                // 1. Managed BoneDriver.Tick path
+                int posed = driver.Tick(a1, null, 1, 1f);
+                Assert.That(posed, Is.EqualTo(6), "both primary and secondary skeleton bones posed");
+                AssertSameBones(secondary, primary, "managed Tick");
+
+                // 2. Burst PoseBatch path (including interpolation at alpha=0.5, as used at 1x/2x/4x)
+                var a2 = SkinnedActor(
+                    GameElement(new Vector3(2f, 16f, -3f), Quaternion.Euler(15f, 35f, 0f)),
+                    GameElement(new Vector3(4f, 24f, -5f), Quaternion.Euler(-10f, 60f, 10f)),
+                    GameElement(new Vector3(7f, 32f, -7f), Quaternion.Euler(25f, -15f, 5f)));
+                driver.Invalidate();
+                using (var batch = new PoseBatch())
+                {
+                    batch.BeginFrame();
+                    batch.Enqueue(driver, a2, a1, decoded: 2, alpha: 0.5f, over: null);
+                    int batchPosed = batch.Execute();
+                    Assert.That(batchPosed, Is.EqualTo(6), "PoseBatch poses all 6 bones across both trees");
+                    AssertSameBones(secondary, primary, "Burst PoseBatch alpha=0.5");
+                }
+            }
+            finally
+            {
+                Object.DestroyImmediate(rootGo);
+                Object.DestroyImmediate(mesh0);
+                Object.DestroyImmediate(mesh2);
+            }
+        }
+
+        [Test]
+        public void DualSkeletonMapsPreferPrimaryAndNeverClobberOrDropSecondaryNodes()
+        {
+            // 1. glTF skeleton & world-matrix readers: SkeletonNode2_ appearing AFTER SkeletonNode_ (as on m130)
+            //    must NOT clobber primary translation, parent chain, or Skinned flag; and SkeletonNode2_ appearing
+            //    BEFORE SkeletonNode_ must yield to primary, while elements present ONLY on SkeletonNode2_ are kept.
+            const string primaryFirstJson = @"{
+                ""nodes"": [
+                    { ""name"": ""SkeletonNode_0"", ""translation"": [1, 2, 3], ""children"": [1] },
+                    { ""name"": ""SkeletonNode_22"", ""translation"": [4, 5, 6] },
+                    { ""name"": ""SkeletonNode2_0"", ""translation"": [100, 200, 300], ""children"": [3, 4] },
+                    { ""name"": ""SkeletonNode2_22"", ""translation"": [400, 500, 600] },
+                    { ""name"": ""SkeletonNode2_99"", ""translation"": [7, 8, 9] }
+                ],
+                ""skins"": [ { ""joints"": [0, 1] } ]
+            }";
+            const string secondaryFirstJson = @"{
+                ""nodes"": [
+                    { ""name"": ""SkeletonNode2_0"", ""translation"": [100, 200, 300], ""children"": [1, 2] },
+                    { ""name"": ""SkeletonNode2_22"", ""translation"": [400, 500, 600] },
+                    { ""name"": ""SkeletonNode2_99"", ""translation"": [7, 8, 9] },
+                    { ""name"": ""SkeletonNode_0"", ""translation"": [1, 2, 3], ""children"": [4] },
+                    { ""name"": ""SkeletonNode_22"", ""translation"": [4, 5, 6] }
+                ],
+                ""skins"": [ { ""joints"": [3, 4] } ]
+            }";
+            foreach (string json in new[] { primaryFirstJson, secondaryFirstJson })
+            {
+                var skel = FFXU.Runtime.Looks.ModelDetail.ModelRetarget.ReadGltfSkeletonJson(json);
+                Assert.That(skel.ContainsKey(0) && skel.ContainsKey(22) && skel.ContainsKey(99), Is.True);
+                Assert.That(skel[0].Skinned, Is.True, "primary Skinned=true must not be clobbered by unskinned SkeletonNode2_0");
+                Assert.That(skel[22].Skinned, Is.True, "primary Skinned=true must not be clobbered by unskinned SkeletonNode2_22");
+                Assert.That(Vector3.Distance(skel[22].LocalTranslation, new Vector3(4f, 5f, 6f)), Is.LessThan(1e-4f));
+                Assert.That(Vector3.Distance(skel[99].LocalTranslation, new Vector3(7f, 8f, 9f)), Is.LessThan(1e-4f));
+
+                var worlds = FFXU.Runtime.Looks.ModelDetail.HighDetailClothRetarget.ReadBoneWorldMatricesJson(json);
+                Assert.That(Vector3.Distance(worlds[22].GetColumn(3), new Vector3(5f, 7f, 9f)), Is.LessThan(1e-4f),
+                    "primary world matrix must win over SkeletonNode2_");
+                Assert.That(Vector3.Distance(worlds[99].GetColumn(3), new Vector3(107f, 208f, 309f)), Is.LessThan(1e-4f),
+                    "secondary-only element must still be indexed");
+            }
+
+            // 2. Transform hierarchy maps (secondary BEFORE primary in sibling order): ElementTransform,
+            //    RigMappedView.Create, PartyPickerStage.IndexNodes, and BoneDriver.AttachClipBases.
+            var rootGo = new GameObject("dual-order");
+            var mesh0 = new Mesh();
+            var mesh2 = new Mesh();
+            try
+            {
+                // Place SkeletonNode2_ BEFORE SkeletonNode_ under rootGo
+                var s2_0 = new GameObject("SkeletonNode2_0").transform; s2_0.SetParent(rootGo.transform, false);
+                var s2_1 = new GameObject("SkeletonNode2_1").transform; s2_1.SetParent(s2_0, false);
+                var s2_2 = new GameObject("SkeletonNode2_2").transform; s2_2.SetParent(s2_1, false); // unskinned
+                var s1_0 = new GameObject("SkeletonNode_0").transform; s1_0.SetParent(rootGo.transform, false);
+                var s1_1 = new GameObject("SkeletonNode_1").transform; s1_1.SetParent(s1_0, false);
+                var s1_2 = new GameObject("SkeletonNode_2").transform; s1_2.SetParent(s1_1, false); // unskinned
+
+                var go2 = new GameObject("MeshNode2Shape"); go2.transform.SetParent(rootGo.transform, false);
+                var skin2 = go2.AddComponent<SkinnedMeshRenderer>(); skin2.bones = new[] { s2_0, s2_1 };
+                var go0 = new GameObject("MeshNode0Shape"); go0.transform.SetParent(rootGo.transform, false);
+                var skin0 = go0.AddComponent<SkinnedMeshRenderer>(); skin0.bones = new[] { s1_0, s1_1 };
+                var rigidGo = new GameObject("MeshNode1Shape"); rigidGo.transform.SetParent(rootGo.transform, false);
+                var rigidRen = rigidGo.AddComponent<MeshRenderer>();
+
+                var inst = new ClassicLibrary.Instance(rootGo);
+                // Intentionally add MeshNode2Shape before MeshNode0Shape
+                inst.Parts.Add(new ClassicLibrary.Part(skin2, mesh2, MeshExtras.OfModel(2), 0, 0));
+                inst.Parts.Add(new ClassicLibrary.Part(skin0, mesh0, MeshExtras.OfModel(0), 1, 0));
+                inst.Parts.Add(new ClassicLibrary.Part(rigidRen, mesh0, MeshExtras.OfModel(1), 2, 0));
+
+                var driver = new StateView3D.BoneDriver(inst);
+                Assert.That(driver.ElementTransform(0), Is.SameAs(s1_0), "ElementTransform must prefer primary SkeletonNode_0");
+                Assert.That(driver.ElementTransform(1), Is.SameAs(s1_1), "ElementTransform must prefer primary SkeletonNode_1");
+
+                var pickerNodes = new Dictionary<int, Transform>();
+                FFXU.Runtime.UI.PartyPicker.PartyPickerStage.IndexNodes(rootGo.transform, pickerNodes);
+                Assert.That(pickerNodes[0], Is.SameAs(s1_0), "PartyPickerStage.IndexNodes must prefer primary");
+                Assert.That(pickerNodes[2], Is.SameAs(s1_2), "PartyPickerStage.IndexNodes must prefer primary");
+
+                string rigJson = RigMapTests.PersonJson("m130", 3,
+                    new[] { ("Hips", 0), ("Head", 2) },
+                    System.Array.Empty<(string, int, Vector3)>(),
+                    System.Array.Empty<(string, int[])>(),
+                    kind: "creature");
+                var map = FFXU.Runtime.Animation.RigMap.Parse(rigJson, out string rigErr);
+                Assert.That(map, Is.Not.Null, rigErr);
+                var classicView = new FFXU.Runtime.Animation.ClassicRigView(rootGo) { Instance = inst, Bones = driver };
+                var mapped = FFXU.Runtime.Animation.RigMappedView.Create(classicView, map!, map!, rootGo.transform);
+                Assert.That(mapped, Is.Not.Null);
+                Assert.That(mapped!.Node(0), Is.SameAs(s1_0), "RigMappedView must prefer primary SkeletonNode_0");
+                Assert.That(mapped.Node(2), Is.SameAs(s1_2), "RigMappedView must prefer primary SkeletonNode_2");
+
+                // AttachClipBases + Play must pose BOTH unskinned SkeletonNode_2 and unskinned SkeletonNode2_2
+                driver.AttachClipBases(new ushort[] { 0, 2, 0 });
+                const int bones = 3;
+                var v = new float[2 * bones * ReserveIdle.Clip.Stride];
+                for (int f = 0; f < 2; f++)
+                {
+                    int o1 = (f * bones + 1) * ReserveIdle.Clip.Stride;
+                    v[o1 + 1] = 2f; v[o1 + 6] = 1f; v[o1 + 7] = 1f; v[o1 + 8] = 1f; v[o1 + 9] = 1f;
+                    int o2 = (f * bones + 2) * ReserveIdle.Clip.Stride;
+                    v[o2 + 1] = 0.5f; v[o2 + 6] = 1f; v[o2 + 7] = 1f; v[o2 + 8] = 1f; v[o2 + 9] = 1f;
+                    int o0 = (f * bones + 0) * ReserveIdle.Clip.Stride;
+                    v[o0 + 6] = 1f; v[o0 + 7] = 1f; v[o0 + 8] = 1f; v[o0 + 9] = 1f;
+                }
+                var clip = new ReserveIdle.Clip(2, bones, 1f, v);
+                driver.Play(clip, 0.25f);
+                Assert.That(Vector3.Distance(s1_2.localPosition, new Vector3(0f, 0.5f, 0f)), Is.LessThan(1e-4f));
+                Assert.That(Vector3.Distance(s2_2.localPosition, new Vector3(0f, 0.5f, 0f)), Is.LessThan(1e-4f),
+                    "unskinned secondary SkeletonNode2_2 must also be posed by AttachClipBases + Play");
+            }
+            finally
+            {
+                Object.DestroyImmediate(rootGo);
+                Object.DestroyImmediate(mesh0);
+                Object.DestroyImmediate(mesh2);
+            }
+        }
     }
 }
