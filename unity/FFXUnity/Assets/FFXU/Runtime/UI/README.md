@@ -971,3 +971,40 @@ shops (`0x2e` / `0x2d`) use `ShopView` (lane B102).
 Player check: `--selftest-arena=probe|preunlock|unlocked|shops|help --devsave=82
 [--arena-shots=DIR]` and `--selftest-tutorial-machines=calm|kilika|help
 --devsave=82 [--tutorial-machines-shots=DIR]`.
+
+## FFXU's own input in an unfocused window (lanes B322, B332)
+
+A run of FFXU's own input goes on while another window has the focus. Its owner keeps an `AutoInputHold`
+(`Runtime/AutoInputHold.cs`) in step each tick: `Sync(host, want)` takes the host's auto-input the tick the run
+starts and gives it back the tick it ends, is cancelled, is blocked or its view closes. While it is held the
+native game is told its window is active and the run's taps go (`GameInput.Gates`); the player's own keys, mouse
+and pads still wait for the window. The host drops every hold when it fails.
+
+A failure of the UI's tick that goes on keeps the views after its line from ever ticking, so a run there
+could never let its hold go. Two ticks failing in a row switch FFXU's own input off and drop every hold
+(`GameHost.DisableAutoInput`); a failure that stands alone switches nothing off (the views all tick
+again), and after `GameHost.AutoInputRecoveryTicks` (60) clean ticks the input is allowed again, a run
+that still goes taking its hold on its next tick. Each tick tells the host it began first thing in its
+try (`UiTickBegan`), so a room load's early returns are clean ticks; the catch asks `UiTickFailed`,
+which does not look at the once-only flag the battle's followers share with the tick. The log has the
+exception that tripped the switch, then
+`ffx input: FFXU's own input is switched off (the UI's tick failed two ticks running)`, and later
+`ffx input: FFXU's own input is allowed again`.
+
+Owners, each through its own `AutoInputHold`: the cutscene skip (`PauseView`; taken by an edge of its
+own in B322), every goal of the Sphere Grid driver (`SphereGridView.Pump`), the cloister skip
+(`CloisterView.Tick`, `CloisterRules.SendsInput`), auto Tech Copy (`Ui`, while the match record says the
+core holds Confirm), the opening's logo skip with Skip intro (`OpeningView`) and a load's way out of the
+game's menus (`SaveController.TickPending`).
+The opening's view does not tick while the PC menu is up (`Pause.Blocking`): that tick lets its hold go
+(`OpeningView.NotTicked`) and the view's next tick takes it again if the logo is still being skipped.
+
+A run is input sent long after the player's last action at the window (a sweep takes up to two minutes, a skip or a
+Tech Copy needs no click at all). The answer to a click (a list's walk to a row, a tab or a button's one tap) is
+not a run: it is bounded to about two seconds by its driver and follows a click at the window, so it keeps waiting
+for the focus. Click-to-move's stick is the player's steering and stops at a focus loss as before.
+
+Checks: `AutoInputRunTests` (EditMode); live, `--selftest-sphere-grid=upgrade --grid-unfocused` and
+`--selftest-cloister=skip --cloister-unfocused` (`--grid-plant-hold`, `--cloister-plant-hold` plant the old
+behaviour). The host logs `ffx input: FFXU's own input held by ...` and `... let go by ...` on each change, and F12's
+input line names who holds.

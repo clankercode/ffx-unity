@@ -61,6 +61,9 @@ namespace FFXU.Runtime.Saves
         private bool _toldWaiting;
         /// <summary>Lane B148: Cancel (X / Esc to the game) closes the game's main menu before a load, a level a tap.</summary>
         private const double MenuTapSeconds = 0.5;
+        /// <summary>Lane B332: while a load waits for its moment (a battle being left, the game's menus closed a tap at a
+        /// time) the route holds the host's auto-input, so its taps go on in an unfocused window.</summary>
+        private readonly AutoInputHold _input = new("the load's way out of the menus");
         private double _lastMenuTap = -1;
         /// <summary>A quick save finished: its entry, or null when it was refused or its write failed.</summary>
         internal event Action<SaveEntry?>? QuickSaveDone;
@@ -195,6 +198,8 @@ namespace FFXU.Runtime.Saves
         /// out a map change (<see cref="LoadWait"/>). The cover (<see cref="LoadCover"/>) stays up meanwhile.</summary>
         private void TickPending(FfxGame game)
         {
+            // Lane B332: taken the tick a load starts waiting, let go the tick it fires, fails or is dropped
+            _input.Sync(GameHost.Instance, LoadWaiting && _wait != null);
             if (!LoadWaiting || _wait is not { } wait) return;
             int code = game.LoadAvailability;
             if (code != 1) LoadCover.Leaving(); // a battle, a scene or a map change: covered from now on
