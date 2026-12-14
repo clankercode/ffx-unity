@@ -21,18 +21,40 @@ Shader "FFXU/Look/GroundShadow"
         float4 _GSParams; // x = directionalStrength, y = contactStrength, z = actorFade, w = height
 
         // Per-frame globals
-        float4 _GSToLight;     // xyz = unit vector pointing UP towards the room's key light
-        float _ffx_linear_out; // 0: ClassicPost gamma UNorm target; 1: linear target
+        float4 _GSToLight;        // xyz = unit vector pointing UP towards the room's key light
+        float4 _FfxuRoomPainting; // logical clip-space painting bounds for rebuilt 2D room floor projection (lane B352)
+        float _ffx_linear_out;    // 0: ClassicPost gamma UNorm target; 1: linear target
         TEXTURE2D_FLOAT(_FfxuSceneDepth);
 
         struct Attributes { float3 positionOS : POSITION; };
         struct Varyings { float4 positionCS : SV_POSITION; float3 positionWS : TEXCOORD0; };
+
+        struct FloorAttributes { float3 positionOS : POSITION; float3 normalOS : NORMAL; float4 color : COLOR; };
+        struct FloorVaryings
+        {
+            float4 positionCS : SV_POSITION;
+            float3 positionWS : TEXCOORD0;
+            float3 normalWS : TEXCOORD1;
+            float3 ndcw : TEXCOORD2;
+            float edgeAlpha : TEXCOORD3;
+        };
 
         Varyings Vert(Attributes v)
         {
             Varyings o;
             o.positionWS = TransformObjectToWorld(v.positionOS);
             o.positionCS = TransformWorldToHClip(o.positionWS);
+            return o;
+        }
+
+        FloorVaryings VertFloor(FloorAttributes v)
+        {
+            FloorVaryings o;
+            o.positionWS = TransformObjectToWorld(v.positionOS);
+            o.normalWS = TransformObjectToWorldNormal(v.normalOS);
+            o.positionCS = TransformWorldToHClip(o.positionWS);
+            o.ndcw = float3(o.positionCS.x * sign(UNITY_MATRIX_P[0][0]), o.positionCS.y * sign(UNITY_MATRIX_P[1][1]), o.positionCS.w);
+            o.edgeAlpha = v.color.a;
             return o;
         }
 
@@ -116,20 +138,8 @@ Shader "FFXU/Look/GroundShadow"
             return fall * liftFade * yFade;
         }
 
-        half4 Frag(Varyings i) : SV_Target
+        half4 ShadeGroundShadow(float3 positionWS, float upFacing, float extraMask)
         {
-            bool valid;
-            float3 positionWS = ScenePoint(i, valid);
-
-            // Compute screen-space surface normal BEFORE any clip/discard so 2x2 quad derivatives stay clean.
-            float3 dpdx = ddx(positionWS);
-            float3 dpdy = ddy(positionWS);
-            float3 crossN = cross(dpdy, dpdx);
-            float crossLen = length(crossN);
-            // Reject vertical surfaces (legs, boots, walls, cliffs) while keeping flat & sloped floors up to ~55 deg.
-            float upFacing = crossLen > 1e-7 ? smoothstep(0.30, 0.62, abs(crossN.y) / crossLen) : 1.0;
-
-            if (!valid) discard;
             float3 positionDS = mul(_GSWorldToBox, float4(positionWS, 1.0)).xyz;
             clip(0.5 - Max3(abs(positionDS.x), abs(positionDS.y), abs(positionDS.z)));
 
@@ -140,7 +150,7 @@ Shader "FFXU/Look/GroundShadow"
             float maxGroundY = groundY + 0.45 + distRootXZ * 0.65;
             float bodyReject = 1.0 - smoothstep(maxGroundY, maxGroundY + 0.65, positionWS.y);
 
-            float mask = upFacing * bodyReject * _GSParams.z;
+            float mask = upFacing * bodyReject * _GSParams.z * extraMask;
             // Softly fade near the decal box walls so no hard rectangular clip ever shows.
             float edgeFade = saturate((0.5 - Max3(abs(positionDS.x), abs(positionDS.y), abs(positionDS.z))) * 10.0);
             mask *= edgeFade;
@@ -172,6 +182,34 @@ Shader "FFXU/Look/GroundShadow"
             float3 mult = 1.0 - shadow * (1.0 - shadowTint);
             if (_ffx_linear_out > 0.5) mult = pow(max(mult, 0.0), 2.2);
             return half4(mult, 1.0);
+        }
+
+        half4 Frag(Varyings i) : SV_Target
+        {
+            bool valid;
+            float3 positionWS = ScenePoint(i, valid);
+
+            // Compute screen-space surface normal BEFORE any clip/discard so 2x2 quad derivatives stay clean.
+            float3 dpdx = ddx(positionWS);
+            float3 dpdy = ddy(positionWS);
+            float3 crossN = cross(dpdy, dpdx);
+            float crossLen = length(crossN);
+            // Reject vertical surfaces (legs, boots, walls, cliffs) while keeping flat & sloped floors up to ~55 deg.
+            float upFacing = crossLen > 1e-7 ? smoothstep(0.30, 0.62, abs(crossN.y) / crossLen) : 1.0;
+
+            if (!valid) discard;
+            return ShadeGroundShadow(positionWS, upFacing, 1.0);
+        }
+
+        half4 FragFloor(FloorVaryings i) : SV_Target
+        {
+            float2 ndc = i.ndcw.xy / i.ndcw.z;
+            clip(float4(ndc.x - _FfxuRoomPainting.x, _FfxuRoomPainting.y - ndc.x, ndc.y - _FfxuRoomPainting.z, _FfxuRoomPainting.w - ndc.y));
+            float skirt = smoothstep(0.0, 1.0, i.edgeAlpha);
+            clip(skirt - 0.001);
+            float3 n = normalize(i.normalWS);
+            float upFacing = smoothstep(0.30, 0.62, abs(n.y));
+            return ShadeGroundShadow(i.positionWS, upFacing, skirt);
         }
         ENDHLSL
 
@@ -214,6 +252,32 @@ Shader "FFXU/Look/GroundShadow"
             HLSLPROGRAM
             #pragma vertex Vert
             #pragma fragment Frag
+            #pragma target 3.5
+            ENDHLSL
+        }
+
+        Pass
+        {
+            Name "GroundShadowFloor"
+            // Lane B352: direct walk-mesh floor projection for rebuilt 2D rooms so FfxuRoomFloor never writes depth
+            // into activeDepthTexture (preserving 3D FXDR water/cloud/caustic effects). Matches FfxuRoomFloor's
+            // Offset 1, 1 so character boots, foreground planes, and coplanar 3D map floors win depth.
+            Blend Zero SrcColor
+            Cull Off
+            ZTest LEqual
+            ZWrite Off
+            Offset 1, 1
+            ColorMask RGB
+            Stencil
+            {
+                Ref 0
+                ReadMask 128
+                Comp Equal
+            }
+
+            HLSLPROGRAM
+            #pragma vertex VertFloor
+            #pragma fragment FragFloor
             #pragma target 3.5
             ENDHLSL
         }

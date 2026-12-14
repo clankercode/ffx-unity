@@ -186,6 +186,20 @@ namespace FFXU.Runtime.Looks
         }
 
         /// <summary>
+        /// Lane B352: chooses how soft ground shadows project onto the floor for the current room.
+        /// Normal 3D rooms (and Classic flat 2D rooms) draw depth-projected volume boxes (<paramref name="drawBoxes"/>).
+        /// Rebuilt 2D rooms intentionally do not write their walk-mesh floor into <c>activeDepthTexture</c> (which would
+        /// depth-clip 3D FXDR floor/water/cloud effects such as <c>sins00</c>, <c>mtgz03</c>, <c>znkd12</c>), so
+        /// <see cref="GroundShadowView"/> draws onto the active walk-mesh floor directly (<paramref name="drawFloorMesh"/>),
+        /// alongside volume boxes for any 3D map geometry in hybrid 3D+2D rooms.
+        /// </summary>
+        public static void ProjectionTargets(bool rebuiltHasActiveFloor, bool has3DMap, out bool drawBoxes, out bool drawFloorMesh)
+        {
+            drawFloorMesh = rebuiltHasActiveFloor;
+            drawBoxes = !rebuiltHasActiveFloor || has3DMap;
+        }
+
+        /// <summary>
         /// Whether a snapshot actor is an independent ground-shadow caster: party (0), monster (1), NPC (2), or
         /// aeon (3), shown, visible, unattached (not a weapon bound to a holder's bone), and carrying a model.
         /// </summary>

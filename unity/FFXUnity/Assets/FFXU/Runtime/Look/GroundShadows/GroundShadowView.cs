@@ -146,6 +146,10 @@ namespace FFXU.Runtime.Looks
             private int _count;
             private string _level = "";
             private bool _rebuiltRoom;
+            private bool _drawBoxes = true;
+            private bool _drawFloorMesh;
+            private Mesh? _floorMesh;
+            private Matrix4x4 _floorMatrix = Matrix4x4.identity;
             private Vector3 _travel = ShadowRule.FromAngles(ShadowRule.DefaultElevation, ShadowRule.DefaultBearing);
             private float _strength = ShadowRule.MaxStrength;
 
@@ -261,6 +265,9 @@ namespace FFXU.Runtime.Looks
                         _level = "";
                     }
                     _count = 0;
+                    _drawBoxes = true;
+                    _drawFloorMesh = false;
+                    _floorMesh = null;
                     Active = false;
                     CasterCount = 0;
                     SetRegistered(false);
@@ -414,6 +421,9 @@ namespace FFXU.Runtime.Looks
                 }
 
                 _count = built;
+                bool hasFloor = world.RebuiltRoom != null && world.RebuiltRoom.TryGetActiveFloor(out _floorMesh, out _floorMatrix);
+                if (!hasFloor) _floorMesh = null;
+                GroundShadowRule.ProjectionTargets(hasFloor, world.MapParts.Count > 0, out _drawBoxes, out _drawFloorMesh);
                 CasterCount = built;
                 Active = built > 0;
                 SetRegistered(built > 0);
@@ -541,7 +551,7 @@ namespace FFXU.Runtime.Looks
                 return any ? combined : (Bounds?)null;
             }
 
-            private void Draw(RasterCommandBuffer cmd, int passIndex)
+            private void Draw(RasterCommandBuffer cmd, bool drawBoxes, int boxPassIndex, bool drawFloorMesh, Mesh? floorMesh, Matrix4x4 floorMatrix)
             {
                 if (_count <= 0 || _material == null || _box == null) return;
                 GroundShadowRule.RoomStrengths(new ShadowLight(_travel, _strength), out float dirStrength, out float contactStrength);
@@ -578,8 +588,16 @@ namespace FFXU.Runtime.Looks
                         entry.BlockDirStrength = dirStrength;
                         entry.BlockContactStrength = contactStrength;
                     }
-                    cmd.DrawMesh(_box, entry.Box.ToWorld, _material, 0, passIndex, block);
-                    BoxesDrawn++;
+                    if (drawBoxes)
+                    {
+                        cmd.DrawMesh(_box, entry.Box.ToWorld, _material, 0, boxPassIndex, block);
+                        BoxesDrawn++;
+                    }
+                    if (drawFloorMesh && floorMesh != null)
+                    {
+                        cmd.DrawMesh(floorMesh, floorMatrix, _material, 0, 2, block);
+                        BoxesDrawn++;
+                    }
                 }
             }
 
@@ -623,7 +641,11 @@ namespace FFXU.Runtime.Looks
                 {
                     public Driver Driver = null!;
                     public TextureHandle Depth;
-                    public int PassIndex;
+                    public bool DrawBoxes;
+                    public int BoxPassIndex;
+                    public bool DrawFloorMesh;
+                    public Mesh? FloorMesh;
+                    public Matrix4x4 FloorMatrix;
                 }
 
                 public override void RecordRenderGraph(RenderGraph graph, ContextContainer frameData)
@@ -632,21 +654,31 @@ namespace FFXU.Runtime.Looks
                     var resources = frameData.Get<UniversalResourceData>();
                     var activeDepth = resources.activeDepthTexture;
                     var sampleDepth = resources.cameraDepthTexture.IsValid() ? resources.cameraDepthTexture : activeDepth;
-                    if (!sampleDepth.IsValid()) return;
-                    bool useStencil = activeDepth.IsValid() && !activeDepth.Equals(sampleDepth);
+                    bool drawBoxes = _driver._drawBoxes && sampleDepth.IsValid();
+                    bool drawFloorMesh = _driver._drawFloorMesh && _driver._floorMesh != null && activeDepth.IsValid();
+                    bool useDepthAttach = activeDepth.IsValid() && (!drawBoxes || !activeDepth.Equals(sampleDepth));
+                    if (drawBoxes && !useDepthAttach) drawFloorMesh = false;
+                    if (!drawBoxes && !drawFloorMesh) return;
+
                     using var builder = graph.AddRasterRenderPass<Data>("FFXU ground shadows", out var pass);
                     pass.Driver = _driver;
                     pass.Depth = sampleDepth;
-                    pass.PassIndex = useStencil ? 0 : 1;
+                    pass.DrawBoxes = drawBoxes;
+                    pass.BoxPassIndex = useDepthAttach ? 0 : 1;
+                    pass.DrawFloorMesh = drawFloorMesh;
+                    pass.FloorMesh = drawFloorMesh ? _driver._floorMesh : null;
+                    pass.FloorMatrix = _driver._floorMatrix;
                     builder.SetRenderAttachment(resources.activeColorTexture, 0, AccessFlags.ReadWrite);
-                    if (useStencil)
+                    if (useDepthAttach)
                         builder.SetRenderAttachmentDepth(activeDepth, AccessFlags.Read);
-                    builder.UseTexture(sampleDepth, AccessFlags.Read);
+                    if (drawBoxes)
+                        builder.UseTexture(sampleDepth, AccessFlags.Read);
                     builder.AllowGlobalStateModification(true);
                     builder.SetRenderFunc(static (Data p, RasterGraphContext ctx) =>
                     {
-                        ctx.cmd.SetGlobalTexture(SceneDepthId, p.Depth);
-                        p.Driver.Draw(ctx.cmd, p.PassIndex);
+                        if (p.DrawBoxes)
+                            ctx.cmd.SetGlobalTexture(SceneDepthId, p.Depth);
+                        p.Driver.Draw(ctx.cmd, p.DrawBoxes, p.BoxPassIndex, p.DrawFloorMesh, p.FloorMesh, p.FloorMatrix);
                     });
                 }
             }
