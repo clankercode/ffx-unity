@@ -825,6 +825,22 @@ modal so the `Default: …` subtitle renders beside the name, fails when the
 subtitle's bottom is more than 1 px off the name's, captures both Remastered and Classic looks when `--rename-shots` is set,
 and closes cleanly back to field control.
 
+### Key hints: a message that only names keys is a block of badges (lane B361)
+
+A game message whose every line is one button icon and the words after it is drawn as one left-aligned
+block, not marked-up rich text: a column of key badges (`.message-key`, the intro skip hint's key look) and
+beside it a column of the words, one row each. The owner's case was Baaj's swim hint,
+`{09:30}\n{0a:41}{0b:33}: Surface\n{0b:32}: Dive{0a:41}`, whose keys read "a bit ugly" and whose lines were not
+aligned. The rule is `Text/KeyHintRows.Parse`: every non-empty line begins with a button icon FFXU knows and
+holds only words after it; blank lines, `{09:..}` and a colour code back to the default are skipped; any other
+code, two keys on a line or a long line (48 characters) leaves the text as it was, so a sentence with a key in
+it keeps its `<mark>` key. `MessageView.Window.SetKeyHint` swaps the block for the body (every window kind,
+game windows and test lines alike); the badges are `ButtonGlyphs.Label`, so they follow the device and the
+player's bindings (`ButtonGlyphs.Version` re-labels them), and the words take the body's face and size. Tests:
+`KeyHintTests` (the text per device, a rebound key, a laid-out block). Live: `--selftest-swim-hint --devsave=104`
+(dev-tools.md). FFXU's own menu help lines (`[Esc] Close    [Enter] Confirm`) are a different style and are not
+key hints.
+
 ### Fast unvoiced message skip (`MessageSkip`, lane B98)
 
 Long unvoiced field dialogue lines are locked by the game's `TOTextScrollStep` text
