@@ -536,32 +536,44 @@ namespace FFXU.Runtime.UI
         }
 
         /// <summary>
-        /// Lane B318 (speed-16x): the Game page's speed buttons, as laid out now. At the UI scales 75% and 125% (the user's
-        /// own is put back) and at the user's own the row is read back: every label whole in its button, every button in its
-        /// row, the row in its page (a picture at 75% and 125% when pictures are taken). Then a mouse click on the button of
-        /// the speed after the saved one picks it, and the saved speed is put back. One sub-step a frame; true when this
-        /// frame was one. A picture is taken in a frame of its own (CaptureScreenshot writes the frame's end).
+        /// Lane B318 (speed-16x): the Game page's speed buttons, as laid out now. At the UI scales 75%, 125%, max (162%),
+        /// and the user's own the shell is fitted, laid out for one frame, read back (every label whole in its button,
+        /// every button in its row, the row in its page) and shot on its own frame before the next scale change. Then a
+        /// mouse click on the button of the speed after the saved one picks it, and the saved speed is put back.
         /// </summary>
         private bool GamePage(Ui ui, GameHost host, Snapshot s, double now)
         {
             var row = ui.Pause.Options.SpeedRowForTest;
             // The steps that wait for their time stay where they are (the step after the switch must not move past them).
-            if (_gamePageStep == 6 && now - _entered <= 0.3 || _gamePageStep == 7 && now - _entered <= 0.8) return true;
+            if (_gamePageStep == 12 && now - _entered <= 0.3 || _gamePageStep == 13 && now - _entered <= 0.8) return true;
             switch (_gamePageStep)
             {
                 case 0:
-                    _gamePageScale = UserSettings.Current.UiScale; ui.SetScale(0.75f); break;
-                case 1:
-                    if (!SpeedButtonsFit(ui, 0.75f)) return true;
+                    _gamePageScale = UserSettings.Current.UiScale; ui.SetScale(0.75f); ui.Pause.FitShell(); break;
+                case 1: // settle layout for 75% panel scale + shell insets
                     break;
                 case 2:
-                    Shot("settings-game-75"); ui.SetScale(1.25f); break;
+                    if (!SpeedButtonsFit(ui, 0.75f)) return true;
+                    Shot("settings-game-75"); break;
                 case 3:
-                    if (!SpeedButtonsFit(ui, 1.25f)) return true;
+                    ui.SetScale(1.25f); ui.Pause.FitShell(); break;
+                case 4: // settle layout for 125% panel scale + shell insets
                     break;
-                case 4:
-                    Shot("settings-game-125"); ui.SetScale(_gamePageScale); break;
                 case 5:
+                    if (!SpeedButtonsFit(ui, 1.25f)) return true;
+                    Shot("settings-game-125"); break;
+                case 6:
+                    ui.SetScale(InterfaceScale.Max); ui.Pause.FitShell(); break;
+                case 7: // settle layout for max (162%) panel scale + shell insets
+                    break;
+                case 8:
+                    if (!SpeedButtonsFit(ui, InterfaceScale.Max)) return true;
+                    Shot("settings-game-162"); break;
+                case 9:
+                    ui.SetScale(_gamePageScale); ui.Pause.FitShell(); break;
+                case 10: // settle layout for the user's scale + shell insets
+                    break;
+                case 11:
                 {
                     if (!SpeedButtonsFit(ui, _gamePageScale)) return true;
                     // a click picks: the button of the speed after the saved one
@@ -574,7 +586,7 @@ namespace FFXU.Runtime.UI
                     _entered = now;
                     break;
                 }
-                case 6:
+                case 12:
                 {
                     if (_clickedSpeed >= 0)
                     {
@@ -593,7 +605,7 @@ namespace FFXU.Runtime.UI
                     _entered = now;
                     break;
                 }
-                case 7: // 0.8 s: the restored speed is written 0.5 s after, before the page's picture
+                case 13: // 0.8 s: the restored speed is written 0.5 s after, before the page's picture
                     _gamePageDone = true; _gamePageStep = 0; return false;
             }
             _gamePageStep++;
