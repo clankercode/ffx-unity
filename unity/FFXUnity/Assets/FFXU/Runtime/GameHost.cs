@@ -366,6 +366,7 @@ namespace FFXU.Runtime
                 SettleFocus();
                 FfxuKeys.TickBlocked();
                 UI.Ui.Instance?.Pause?.ReadOpenInput(this, game);
+                UI.Ui.Instance?.ReadIntroSkipInput(this, game);
                 bool paused = game.IsPaused || (View.Current?.World.Paused ?? false);
                 bool inputBlocked = !_focused || StartupPackPending || _captors.Count != 0
                     || (UI.Ui.Instance?.Pause?.Blocking ?? false)

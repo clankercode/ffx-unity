@@ -38,8 +38,9 @@ namespace FFXU.Runtime.UI
             "pause-layer",       // PauseView (Esc menu)
             "saves-layer",       // AnywhereLoadView (Saves page and confirm prompts)
             "char-rename-layer", // CharacterRenameView (Rename characters page)
-            "save-notice-safe",  // Ui._noticeLayer (save toast and F7 look toast)
-            "opening",           // OpeningView (boot curtain)
+            "save-notice-safe",     // Ui._noticeLayer (save toast and F7 look toast)
+            "intro-skip-hint-safe", // IntroSkipHintView (lane B323: intro/FMV skip hint)
+            "opening",              // OpeningView (boot curtain)
             "pc-report-layer",   // BugReports (Insert)
             "atel-view-layer",   // AtelView
             "launcher-layer",    // DebugLauncher
