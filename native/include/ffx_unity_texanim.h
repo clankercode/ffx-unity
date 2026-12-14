@@ -19,4 +19,14 @@
  * stays valid until the next call of this function. */
 int32_t ffxu_texture_animations(ffxu_game *g, int64_t update, ffxu_buf *out);
 
+/* Lane B324 (cid-tears): per-character texture animation overlay layers
+ * (CHR_TEXTURE_ANIMATION and CHR_TEXTURE_ANIMATION_UV).
+ *
+ * "CTXA", an LE32 update, an LE32 record count, then per active Mat_CTA
+ * target: LE16 actor slot, LE16 mesh index, LE16 material index, u8 flags
+ * (bit 0: UV-scroll mode), u8 layer count (1..=6), followed by layer_count
+ * 20-byte entries (LE16 texture index in the character's .ahwin32 list,
+ * LE16 pad, f32 tx, f32 ty, f32 sx, f32 sy). */
+int32_t ffxu_char_texture_animations(ffxu_game *g, int64_t update, ffxu_buf *out);
+
 #endif

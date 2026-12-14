@@ -3388,3 +3388,18 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   caught, sweep 3/3, cost flat. Owner checks 213 and 259 updated. Follow-ups: devsave 7 `=choice` ends at Control
   not Choice (self-test exits 1); `CloisterView` and Blitz Tech Copy's held key still wait for focus (same class as
   bug 1321, the Sphere Grid sweep: use the hold); a failed host leaves the skip's speed raised (older).
+- **B326 zombie-pulse landed e9e5d87e2** (owner bug; agy Neon lane, agy Neon review: land, 4 fix commits: AHS2 ring 8 →
+  32 updates for ×8/×16 + guarded dev writes and exact FFI types 898df0c27, `ActorStoneLook` no-previous-update
+  blend, room change, F7 mesh swaps and reserve portraits 9661895d1, self-test ×8 and spells e5a3475d8, Berserk +
+  Zombie alternate as the game does d938ba6e4). The game's `Ch_DrawMain` shade colour (`Ch +0x330..+0x348` × `+0x360`)
+  now tints `ClassicSurface` characters in both looks: Zombie, Berserk, Curse and script/spell shades. Native ring
+  `actor_hsv.rs` (ABI `AHS2`). Cost flat (main −0.02 ms, GPU 0, 0 B/frame). Native 638, sweep 3/3. Owner check 295.
+  Follow-up: `ColorMask RGB` on subtractive `ClassicEffect.shader` passes (dark-smoke readback alpha).
+- **B328 lua-overkill landed 1c47e877d** (5184bbbd7; owner request; agy Neon lane, agy Neon review: land, 2 fixes:
+  `ModRuntime.TurnOff` clears the Sensor/No Overkill/scanned state + gating tests 3f70523ae, stale stride comment
+  1179c9b70). Mod API 15: `ffxu.state.sensor` and `no_overkill`, per-battler `scanned`, `overkill_threshold` /
+  `overkill_left` (FXBV battler record 80 → 88 bytes, `+0x5a4` and `+0xf60`), and `raw_*` twins of every gated value
+  (HP, MP, overkill, Overdrive gauge). `revealed` now honours `SensorHidden` until scanned; boss-bars' default view is
+  unchanged, older mods see nothing new. Native 740, EditMode 196/0/1, live 4/4 (no Sensor, Valefor Sensor, Scan,
+  boss-bars on Geneaux), sweep 3/3. Owner check 296. Follow-ups: `scanned` flickers true → false → true for 1-2
+  updates as Scan closes (latch it); live per-battler elemental affinities (`+0x5da..+0x5dd`) with raw twins.

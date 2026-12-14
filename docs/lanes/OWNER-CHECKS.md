@@ -2165,6 +2165,21 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      (left edge, ~70% wide) instead of ours (centred, ~50%)?
      Result:
 
+295. **Zombie, Berserk and Curse pulse on the character** (B326 zombie-pulse, e9e5d87e2). In a battle in both looks, at
+     ×1 and ×2/×4: Zombie (Yunalesca's Hellbiter or the Zanarkand Dome Fallen Monks) pulses the whole character
+     green (body, face, hair, cloth, weapon, and the turn-order portrait); Berserk (Spectral Keeper) red; Curse dark.
+     With Zombie and Berserk at once it alternates red and green, as the game does. Cured or after the battle, the
+     colour goes back to normal. Spells that shade an enemy (e.g. a Flan casting Water) brighten it, then return.
+     Result:
+
+296. **Overkill and Sensor for Lua mods** (B328 lua-overkill, 1c47e877d; Mod API 15). Put a small `api = 15` mod in
+     your mods folder that logs, for each enemy in `ffxu.state.enemies`, `e.overkill_threshold`,
+     `e.raw_overkill_threshold`, `e.overkill_left` and `e.scanned`, plus `ffxu.state.sensor` and
+     `ffxu.state.no_overkill` (see `docs/modding.md`, API 15). In a battle without Sensor the `raw_*` values show and
+     the plain ones are empty (nil); with Sensor, or after Scan, both show; `no_overkill` is true only in a battle
+     where the game allows no overkill (the threshold then reads 0). The boss-bars mod looks as in 177.
+     Result:
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a

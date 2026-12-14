@@ -76,6 +76,7 @@ mod state;
 mod stretch;
 mod talk_targets; // lane B70 (click-to-move)
 mod texanim; // lane B19 (room-animations)
+mod char_texanim; // lane B324 (cid-tears): per-character texture animation overlay layers
 mod tex_audit; // lane B112 (texture-high): opt-in cluster texture size logger
 mod vfx_actors; // lane B181 (battle-visuals-2): VFX-drawn / mesh-alpha characters (aeon KO/dismiss/summon)
 mod actor_hsv; // lane B193 (petrify-look): per-character HSV pass state and Petrify (stone) status
