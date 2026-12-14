@@ -44,7 +44,9 @@ namespace FFXU.Runtime
 /// <c>--pose-closeup-turn=DEG</c> (lane B225) starts the stills and the clip that far round the head from the front
 /// (180: behind); <c>--pose-closeup-lift=P</c> lifts the camera by that share of its distance (50: 27 degrees down, the
 /// owner's free camera); <c>--pose-closeup-distance=P</c> sets the distance as a share of the height and
-/// <c>--pose-closeup-sweep=DEG</c> how far the clip turns. The clip's JPEG rows come bottom first (flip them to read).
+/// <c>--pose-closeup-sweep=DEG</c> how far the clip turns. <c>--pose-lie=DEG</c> (lane B305) lays the close-up
+/// character back by DEG about its side axis first (90: on its back; its own pose kept) and takes the shots
+/// <c>--pose-lie-settle-ms=MS</c> (2500) later, from its sides with the world's up: the hanging hair test. The clip's JPEG rows come bottom first (flip them to read).
 /// The turn is measured from the way the face points: the characters are built facing -z of their root, so the root's
 /// forward is the back of the head (<see cref="FacingOf"/>); the mesh is read to confirm it and every shot's camera is
 /// logged with where it stands (<see cref="LogShot"/>).
@@ -125,6 +127,13 @@ namespace FFXU.Runtime
         // --pose-closeup-sweep=DEG (how far the clip turns from there)
         private int _closeTurn, _closeSweep = 180, _closeDistance = 60, _closeLift = 10;
         private int _warpMap, _warpEntrance;
+        // lane B305: --pose-lie=DEG (with --pose-closeup) lays the close-up character back by DEG about its side axis
+        // (90: on its back), the game's pose kept, then waits --pose-lie-settle=S (2.5) for its hair to hang before
+        // the shots, which look from its sides with the world's up
+        private float _lie, _lieSettle = 2.5f, _lieHeight;
+        private Vector3 _lieSide;
+        private StateView3D.BodyOverride? _lieBody;
+        private ushort _lieSlot;
         // lane B275: --pose-warp-scene: the room jumped to is a scene (a recorded sphere's own map plays with the game
         // holding the control), so the warp ends once its models are posed, control or not
         private bool _warping, _warpScene;
@@ -165,6 +174,8 @@ namespace FFXU.Runtime
             _closeDistance = Mathf.Clamp(GameSettings.Int("pose-closeup-distance", 60), 10, 1000);
             _closeLift = Mathf.Clamp(GameSettings.Int("pose-closeup-lift", 10), -50, 200);
             _warpScene = GameSettings.Flag("pose-warp-scene");
+            _lie = Mathf.Clamp(GameSettings.Int("pose-lie", 0), -180, 180);
+            _lieSettle = Mathf.Clamp(GameSettings.Int("pose-lie-settle-ms", 2500), 0, 20000) / 1000f;
             if (GameSettings.Arg("pose-warp") is { Length: > 0 } warp)
             {
                 var wp = warp.Split(',');
@@ -224,7 +235,7 @@ namespace FFXU.Runtime
             }
             if (_walking) return;
             // a scene in the room walked into: confirm through its talking
-            if (_walked && _phase == 0 && !s.World.Battle && !s.World.PlayerControl && !s.World.MapChange && now >= _nextTap) { _nextTap = now + 0.7; host.TapUpdates(Confirm, 2); }
+            if (_walked && _phase == 0 && !s.World.Battle && !s.World.PlayerControl && !s.World.MapChange && now >= _nextTap && SelfTestInput.TapIfIdle(host, Confirm, 2)) _nextTap = now + 0.7;
             if (_watch > 0) { Watch(host, world, s, now); return; }
             switch (_phase)
             {
@@ -398,7 +409,7 @@ namespace FFXU.Runtime
                     NextBattle(now);
                     break;
                 case 11 when !s.World.Battle && !s.World.PlayerControl && now >= _nextTap && now - _entered > 2:
-                    _nextTap = now + 0.7; host.TapUpdates(Confirm, 2);
+                    if (SelfTestInput.TapIfIdle(host, Confirm, 2)) _nextTap = now + 0.7;
                     if (now - _entered > 60) { Report(host, s, "leave-stuck"); Finish(false, $"no field control 60 s after leaving battle {_battle}: {_census.Summary()}"); }
                     break;
                 // a battle with no escape: end it as a win through the game's own end (never by editing HP)
@@ -547,7 +558,7 @@ namespace FFXU.Runtime
             // --pose-fight chooses battle actions on purpose (in battle the game may report the player in control);
             // --pose-tap alone stays as it was: Confirm whenever the player has no control
             if (_tap && _fight && s.World.Battle && now >= _nextTap) FightOn(host, s, now);
-            else if (_tap && now >= _nextTap && !s.World.PlayerControl) { _nextTap = now + 0.7; host.TapUpdates(Confirm, 3); }
+            else if (_tap && now >= _nextTap && !s.World.PlayerControl && SelfTestInput.TapIfIdle(host, Confirm, 3)) _nextTap = now + 0.7;
             if (!Ready(world, s)) { _watchSettle = -1; return; }
             // lane B227: a close-up held back by a screen fade goes as soon as the screen is clear
             if (_closeUpWait >= 0 && !_closing) TryCloseUp(world, s, now);
@@ -683,8 +694,43 @@ namespace FFXU.Runtime
                 // the head: the top sixth of the character, faced the way the character faces
                 float h = bounds.size.y;
                 var head = new Vector3(bounds.center.x, bounds.max.y - h / 12, bounds.center.z);
+                if (_lie != 0f && _lieBody == null)
+                {
+                    // lane B305: lay the body down first (its root turned about its side axis, lifted a little so it
+                    // lies on the floor, not in it), let the hair hang, then come back here for the shots
+                    var root = model.Root.transform;
+                    _lieSide = root.right; _lieSide.y = 0;
+                    if (_lieSide.sqrMagnitude < 1e-6f) _lieSide = Vector3.right;
+                    _lieSide.Normalize();
+                    _lieHeight = h;
+                    _lieSlot = a.Slot;
+                    _lieBody = new StateView3D.BodyOverride
+                    {
+                        OwnsRoot = true,
+                        RootPosition = root.position + Vector3.up * h * .08f,
+                        RootRotation = Quaternion.AngleAxis(_lie, _lieSide) * root.rotation,
+                    };
+                    _lieBody.Anchor = _lieBody.RootPosition;
+                    if (!world.SetOverride(a.Slot, _lieBody)) { Finish(false, $"cannot lay {a.Model} down"); return; }
+                    Debug.Log($"ffx pose: lie {a.Model} back {_lie:0} degrees about ({_lieSide.x:F2}, {_lieSide.z:F2}); shots in {_lieSettle:F1} s");
+                    _closing = true;
+                    StartCoroutine(AfterLying(world));
+                    return;
+                }
                 var facing = Facing(model, a.Model);
                 float distance = h * _closeDistance * .01f;
+                if (_lieBody != null)
+                {
+                    // the head from its bone (the bounds lie along the floor now), the camera beside the body
+                    h = _lieHeight;
+                    distance = h * _closeDistance * .01f;
+                    facing = _lieSide;
+                    if (model.HairInfo is { } li && model.HairRenderer != null && model.HairRenderer.bones[li.HeadUnityBone] is { } hb)
+                        head = (hb.localToWorldMatrix * li.HeadBindPose).MultiplyPoint3x4(li.HeadCenterBind);
+                    var prev = _stopTracking;
+                    var body = _lieBody; var slot = _lieSlot;
+                    _stopTracking = () => { prev?.Invoke(); if (world != null && world.OverrideOf(slot) == body) world.SetOverride(slot, null); };
+                }
                 // lane B191: a still clip frames the whole body from its front quarter (every vertex in view)
                 if (_clipStill) { head = bounds.center; facing = Quaternion.AngleAxis(50f, Vector3.up) * facing; distance = bounds.extents.magnitude * 3.4f; }
                 // lane B225: what the close-up draws, one line per renderer, so the picture can be read against the
@@ -865,6 +911,14 @@ namespace FFXU.Runtime
             head + Quaternion.AngleAxis(turn, Vector3.up) * facing * distance + Vector3.up * distance * lift;
 
         private Action? _stopTracking;
+
+        private IEnumerator AfterLying(StateView3D world)
+        {
+            float until = Time.realtimeSinceStartup + _lieSettle;
+            while (Time.realtimeSinceStartup < until) yield return null;
+            _closing = false;
+            if (GameHost.Instance?.View.Current is { } now && world != null) CloseUp(world, now);
+        }
         private float _headAngle;
         private int _strideFrame = -1;
         private Looks.Hair.PartyHairRootsSelfTest.SheetProbe? _sheetProbe;
@@ -888,6 +942,10 @@ namespace FFXU.Runtime
                 string cover = CoverText(GameHost.Instance?.View.Current);
                 Debug.Log($"ffx pose: close-up {file} at update {update}, screen {(cover.Length > 0 ? cover : "clear")}");
                 LogShot($"{name}-{side}", eye, head, facing, turn, lift);
+                // lane B305: what the hanging strands did for this picture
+                Debug.Log($"ffx pose: close-up {name}-{side} strands: {Looks.Hair.PartyHairRuntime.ActiveStrands} stepped"
+                    + $"{(Looks.Hair.PartyHairRuntime.StrandsEnabled ? "" : " (off)")}, hang {Looks.Hair.PartyHairRuntime.LastHang:F2}, "
+                    + $"largest offset {Looks.Hair.PartyHairRuntime.LastMaxStrandOffset:F2}");
             }
             if (_clipFrames > 0)
             {
@@ -1289,7 +1347,7 @@ namespace FFXU.Runtime
                 {
                     // someone speaks on the way: let go, and confirm until control comes back
                     Steer(host, Vector3.zero, side);
-                    if (now - tapped > .6) { host.TapUpdates(Confirm, 2); tapped = now; }
+                    if (now - tapped > .6 && SelfTestInput.TapIfIdle(host, Confirm, 2)) tapped = now;
                     progressed = now;
                     yield return null;
                     continue;
@@ -1321,7 +1379,7 @@ namespace FFXU.Runtime
             {
                 // a scene may play in the new room: confirm through its talking
                 double now = Time.realtimeSinceStartupAsDouble;
-                if (now - tapped > .7 && now - left0 > 2 && host.View.Current is { World: { PlayerControl: false, MapChange: false } }) { host.TapUpdates(Confirm, 2); tapped = now; }
+                if (now - tapped > .7 && now - left0 > 2 && host.View.Current is { World: { PlayerControl: false, MapChange: false } } && SelfTestInput.TapIfIdle(host, Confirm, 2)) tapped = now;
                 yield return null;
             }
             Debug.Log($"ffx pose: walked from {from} to {host.View.Current?.World.Level} (map {host.View.Current?.World.Map}) at update {host.View.Current?.Update}");

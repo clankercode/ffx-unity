@@ -602,8 +602,9 @@ namespace FFXU.Runtime.SelfTests
                 var s = host.View.Current;
                 if (s == null || (s.Menus.MainMask & 2u) == 0)
                 {
-                    // a section left with Back can leave the Triangle menu shut too: open it again
-                    host.TapUpdates(TriangleScan);
+                    // a section left with Back can leave the Triangle menu shut too: open it again, unless a Triangle
+                    // press is still in flight (it opens the menu by itself; a second one queued behind it would shut it)
+                    SelfTestInput.TapIfIdle(host, TriangleScan);
                     yield return WaitUntil(() => host.View.Current is { } cs && (cs.Menus.MainMask & 2u) != 0
                         && cs.Menus.MainOptionList.Count > 0, "Triangle menu again");
                     if (_done) yield break;
@@ -624,7 +625,7 @@ namespace FFXU.Runtime.SelfTests
             {
                 double now = Time.realtimeSinceStartupAsDouble;
                 if (now - start > StallSeconds * 2) { Finish(false, $"{name} never opened (mask 0x{host.View.Current?.Menus.MainMask:x})"); yield break; }
-                if (now - last > 1.5) { host.TapUpdates(ConfirmScan); last = now; }
+                if (now - last > 1.5 && SelfTestInput.TapIfIdle(host, ConfirmScan)) last = now;
                 yield return null;
             }
             yield return WaitUntil(open, $"{name} page open");
@@ -857,7 +858,7 @@ namespace FFXU.Runtime.SelfTests
             int serial = ++_waitSerial;
             while (!_done && !done())
             {
-                host.TapUpdates(scan);
+                SelfTestInput.TapIfIdle(host, scan);
                 yield return WaitUpdates(host, 12);
                 if (_stall.Check(Time.realtimeSinceStartupAsDouble, step, serial, step)) { Finish(false, _stall.Message); yield break; }
             }

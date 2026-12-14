@@ -918,7 +918,7 @@ namespace FFXU.Runtime.Looks.ModelDetail
                 }
                 dists[i] = Mathf.Sqrt(best);
             }
-            Array.Sort(dists);
+            FloatSort.Sort(dists, dists.Length); // lane B315: the order of Array.Sort, no comparer a call
             median = dists[dists.Length / 2];
             p95 = dists[Math.Min(dists.Length - 1, (int)(dists.Length * 0.95f))];
         }

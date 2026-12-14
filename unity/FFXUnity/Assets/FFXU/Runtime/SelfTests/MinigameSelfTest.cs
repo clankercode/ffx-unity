@@ -335,7 +335,7 @@ namespace FFXU.Runtime.SelfTests
                 for (int i = 0; i < 4; i++)
                 {
                     if (host.View.Current is not { } s2 || !s2.World.PlayerControl || s2.Messages.Count > 0) yield break;
-                    host.TapUpdates(ConfirmScan, 2);
+                    SelfTestInput.TapIfIdle(host, ConfirmScan, 2);
                     Log($"talk {name}: Confirm {i + 1}");
                     yield return new WaitForSeconds(1f);
                 }

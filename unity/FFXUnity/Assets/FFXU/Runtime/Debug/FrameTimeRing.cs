@@ -3,6 +3,7 @@ using System;
 using System.Globalization;
 using System.IO;
 using System.Text;
+using FFXU.Runtime.Effects;
 using UnityEngine.Rendering;
 
 namespace FFXU.Runtime
@@ -304,7 +305,7 @@ namespace FFXU.Runtime
                 }
             }
             if (n == 0) return default;
-            Array.Sort(scratch, 0, n);
+            FloatSort.Sort(scratch, n); // lane B315: in place, no comparer for each of the four sums
             double mean = sum / n;
             double p50 = Percentile(scratch, n, 0.50);
             double p95 = Percentile(scratch, n, 0.95);

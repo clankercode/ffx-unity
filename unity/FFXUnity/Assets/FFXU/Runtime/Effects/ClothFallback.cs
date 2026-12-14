@@ -716,7 +716,8 @@ namespace FFXU.Runtime.Effects
                     proj.Add(p);
                     perp.Add((d - axis * p).magnitude);
                 }
-                proj.Sort(); perp.Sort();
+                // lane B315: FloatSort gives the same order as List<float>.Sort() without a comparer a call
+                FloatSort.Sort(proj); FloatSort.Sort(perp);
                 float lo = proj[(int)(0.08f * (proj.Count - 1))], hi = proj[(int)(0.92f * (proj.Count - 1))];
                 float r = perp[perp.Count / 2];
                 if (!(r > 1e-3f) || !float.IsFinite(lo) || !float.IsFinite(hi)) continue;
