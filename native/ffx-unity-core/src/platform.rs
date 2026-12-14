@@ -532,6 +532,9 @@ pub struct AudioQueue {
     muted: AtomicBool,
     /// Per-bus pause bitmask (lane B356): bit `b` holds bus `b` in place while unpaused buses continue.
     paused_mask: AtomicU32,
+    /// Set whenever any pause mask was active (including `ALL_MASK`, where the feeder stops calling `plan()`) so the
+    /// next unpaused `plan()` re-bases `GameRate` without falsely tripping its stall detector (lane B356 review).
+    needs_rate_resume: AtomicBool,
     underruns: AtomicU64,
     /// The first [`UNDERRUN_SLOTS`] underruns: the milliseconds since the process's first queue and the game's update
     /// count, set on the audio thread without a lock or an allocation.
@@ -593,8 +596,6 @@ struct StretchState {
     buses: crate::buses::BusMix,
     /// The last block came one bus at a time ([`AudioQueue::push_buses`]), not summed ([`AudioQueue::push`]).
     bus_mode: bool,
-    /// The previous plan saw a non-zero per-bus pause mask (lane B356): re-base `GameRate` on resume.
-    was_paused: bool,
 }
 
 /// Pushes remembered for [`AudioQueue::heard_frames`]: two seconds of blocks, far more than the queue holds.
@@ -644,7 +645,6 @@ impl Default for StretchState {
             start: Instant::now(),
             buses: crate::buses::BusMix::new(),
             bus_mode: false,
-            was_paused: false,
         }
     }
 }
@@ -713,6 +713,7 @@ impl AudioQueue {
         let _ = audio_target(); // Resolve the override off the callback thread.
         let _ = epoch();
         self.reset_stretch();
+        self.needs_rate_resume.store(false, Ordering::Release);
         lock(&self.ring).clear();
         self.started.store(true, Ordering::Release);
     }
@@ -721,6 +722,7 @@ impl AudioQueue {
     /// tail for a later player, no underrun for the silence after).
     pub fn stop(&self) {
         self.started.store(false, Ordering::Release);
+        self.needs_rate_resume.store(false, Ordering::Release);
         self.reset_stretch();
         lock(&self.ring).clear();
     }
@@ -910,6 +912,9 @@ impl AudioQueue {
     pub fn set_paused_buses(&self, mask: u32) {
         let mask = mask & crate::buses::ALL_MASK;
         let mut r = lock(&self.ring);
+        if mask != 0 {
+            self.needs_rate_resume.store(true, Ordering::Release);
+        }
         let prev = self.paused_mask.swap(mask, Ordering::AcqRel);
         if prev == mask {
             return;
@@ -1120,11 +1125,10 @@ impl AudioQueue {
         let rate = if mask != 0 {
             // While any bus is paused (e.g. Esc menu holds voice/effects/movie while music plays), freeze the stretch
             // rate at the pre-pause value so "Music speed: Game speed" keeps its tempo instead of stalling back to 1×.
-            st.was_paused = true;
+            self.needs_rate_resume.store(true, Ordering::Release);
             st.last
         } else {
-            if st.was_paused {
-                st.was_paused = false;
+            if self.needs_rate_resume.swap(false, Ordering::AcqRel) {
                 st.rate.resume(crate::media::updates(), now.duration_since(st.start).as_secs_f64());
             }
             let running = st.buses.engaged();
@@ -1162,12 +1166,10 @@ impl AudioQueue {
             st.delay = 0.0;
         }
         mix_level::note(&st.buses.out);
-        // The game/movie timeline advances only when the game/movie buses advance (not while they are paused under Esc).
-        let ref_in = buses[crate::buses::VOICE].len().max(buses[crate::buses::MOVIE].len()) as u64 / 2;
-        let ref_out = st.buses.bus_out[crate::buses::MOVIE]
-            .len()
-            .max(st.buses.bus_out[crate::buses::VOICE].len()) as u64
-            / 2;
+        // The game/movie timeline tracks the MOVIE bus (matching `AudioRing::ref_queued`), so pausing MOVIE alone or
+        // pausing all non-music buses freezes `heard_frames()` without drifting on other unpaused buses.
+        let ref_in = buses[crate::buses::MOVIE].len() as u64 / 2;
+        let ref_out = st.buses.bus_out[crate::buses::MOVIE].len() as u64 / 2;
         if ref_in > 0 || ref_out > 0 {
             st.frames_in += ref_in;
             st.frames_out += ref_out;
@@ -2844,6 +2846,80 @@ mod tests {
         }
         assert_eq!(q.underruns(), 0, "no underruns across 10 Esc cycles");
         assert_eq!(q.stats().dropped, 0, "no dropped frames across 10 Esc cycles");
+    }
+
+    /// Lane B356 review: pausing MOVIE alone while VOICE plays must keep `heard_frames` frozen to `MOVIE`'s ring.
+    #[test]
+    fn movie_only_pause_freezes_heard_frames_while_voice_plays() {
+        use crate::buses::{MOVIE_MASK, VOICE};
+        let q = running_queue();
+        let levels = [0.1, 0.0, 0.25, 0.0, 0.4];
+        for _ in 0..4 {
+            let plan = q.plan().expect("buses enabled");
+            q.push_buses(&bus_blocks(&plan, levels));
+        }
+        let mut pull = [0.0f32; 2 * 512];
+        q.fill(&mut pull);
+
+        q.set_paused_buses(MOVIE_MASK);
+        let mut fade = [0.0f32; 2 * PAUSE_FADE];
+        q.fill(&mut fade);
+        let heard_paused = q.heard_frames();
+
+        for _ in 0..4 {
+            let plan = q.plan().expect("buses enabled");
+            assert!(plan[VOICE] > 0, "voice stays unpaused");
+            q.push_buses(&bus_blocks(&plan, levels));
+            let mut drain = [0.0f32; 2 * 1024];
+            q.fill(&mut drain);
+        }
+        assert!(
+            (q.heard_frames() - heard_paused).abs() < 1e-6,
+            "heard_frames drifted while MOVIE was paused: {heard_paused} -> {}",
+            q.heard_frames()
+        );
+    }
+
+    /// Lane B356 review: a full all-bus pause (e.g. --esc-music=pause or Pause while minimized) stops the feeder from
+    /// calling `plan()` while paused; resuming must still re-base `GameRate` without falsely stalling back to 1×.
+    #[test]
+    fn full_bus_pause_resumes_game_rate_without_stall_dip() {
+        use crate::buses::ALL_MASK;
+        struct ResetStretch;
+        impl Drop for ResetStretch {
+            fn drop(&mut self) {
+                crate::stretch::set_requested(1.0);
+            }
+        }
+        let _reset = ResetStretch;
+        let q = running_queue();
+        crate::stretch::set_requested(2.0);
+        // Prime the ring so stretch_may_start allows 2× and prime GameRate with a 2× measurement at t=0..0.3s.
+        for _ in 0..4 {
+            let plan = q.plan().expect("buses enabled");
+            q.push_buses(&bus_blocks(&plan, [0.1; crate::buses::COUNT]));
+        }
+        let updates = crate::media::updates();
+        {
+            let mut st = lock(&q.stretch);
+            st.start = Instant::now() - std::time::Duration::from_millis(350);
+            st.rate = crate::stretch::GameRate::default();
+            let _ = st.rate.observe(2.0, updates, 0.0, 0.0);
+            let measured_rate = st.rate.observe(2.0, updates.wrapping_add(18), 0.6, 0.3);
+            assert!(measured_rate > 1.8, "primed at ~2×, got {measured_rate}");
+            st.last = measured_rate;
+        }
+        // Full all-bus pause: feeder does not call plan() during the pause.
+        q.set_paused_buses(ALL_MASK);
+        // Wait past GameRate::STALL (0.25 s) without calling plan().
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        q.set_paused_buses(0);
+        let _ = q.plan().expect("buses enabled");
+        let after_rate = q.stretch_rate();
+        assert!(
+            after_rate > 1.7,
+            "full pause resume should preserve ~2× rate instead of stalling to 1× (got {after_rate})"
+        );
     }
 
     #[test]
