@@ -2273,6 +2273,11 @@ and room). Grouped by cause; started lanes first.
      **Fixed (lead, 2026-12-12):** `Start` waits (at most 2 s) for the spinner's first count; test
      `StartWaitsForTheSpinnersFirstCount` delays that count 300 ms and fails without the wait (1 failed
      with it removed, 11/11 with it).
+     **Done by B327 `gcpause-test` (landed cdae6483c;** glm54 lane, glm54 review: land with follow-ups, 2 test fixes
+     0caa5b737 / 9ea777816): the Step logic is tested without threads (9 broken Steps each fail 3-8 tests), the
+     smoke test skips only when the spinner took no long-stall turn after the collect, the floor pinned at 0.2 ms.
+     Follow-up (player change): the spinner doesn't time the gap between two turns, so a stop landing there is
+     missed (probe: 98/100; 100/100 with each turn timed from the previous turn's last reading).
   5. `--shot` with `--loadpack` writes black pictures (release 067 player). Done by B133 `alloc-counter` (landed
      02ff1346): the shot waits for the loaded room (bsil00 98.5% non-black).
   6. `--selftest-aspects --aspect-scene=battle --battle=8,0,4` fails ("the battle's command menu never came"), on 067
@@ -3328,3 +3333,40 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   native clock and audio stretch go to ×16; the cutscene skip stays at ×8. Owner check 287. Follow-ups: (a) heavy
   field rooms (bsil00, ~7-8 ms/tick, 9-tick cap) top out near ×3.1-4.4 at ×12/×16; (b) `TextureVideo` at ×16 and
   real pad navigation of `PcMenuChoiceRow` are left to the owner check.
+- **B323 intro-skip-hint landed 16dae2651** (f3b438a1c; agy Neon lane, agy Neon review: land, 5 fixes in fbb9ae3f9
+  and 48790d47c: boot curtain/hint z-order ping-pong (`UiOrder.ForwardUnder`/`PlaceAfter`), 1-frame auto-skip race
+  on Skip intro On, start-up pack and pad guards, timing 0.25/5.0/0.5 s, refresh on 0x15c→0x15d, self-test scale and
+  FMV modes). A hint names the real skip input on non-skip presses during the intro phases; withheld presses never
+  reach the Title. 0 B/frame steady state. Post-land compile + EditMode 335/335. Owner check 288. Follow-up: if PC
+  `PostReset` ever re-enters 0x17→0x15c→0x15d in-process (not WM_CLOSE), the map-based detection already covers it.
+- **B319 sensor-overkill landed 4e72b12e0** (3c1aec0a4; glm54 lane, agy Neon review: land with follow-ups, 3 fixes
+  1f8c97975/5ba26e161/a8ebb2418: empty row hidden when there is no overkill, Scan stat row fits 255/255/99999,
+  `Parse` length guard, `--sensor-cycle` self-test, party-aim tests). Native reads actor +0x5a4 and `NO_OVERKILL`
+  (Sensor header 52→61 bytes); the line shows the threshold itself (the game's check is `counter <= 0`). Post-land
+  native clippy/build/install, native 633/0/2, compile, EditMode 23/0/1. Owner check 289. Follow-ups: (a) Lua
+  overkill threshold → B328 lua-overkill (owner: always readable, plus whether Sensor is on, gated helpers ok); (b) `SensorSelfTest.FieldReady` can start a battle before the
+  field settles on a saturated x-left.
+- **B325 yunalesca-eyes landed 2d54b9469** (e07acfa29; agy Neon lane, agy Neon review: land, 3 fixes: parser
+  overflow + primary flag ae185deea, dual-skeleton map collisions e87abc0b9, last hardcoded `SkeletonNode_` lookups
+  d44afeae9; test 4081e11d5). Yunalesca (`m130`) keeps her eyes and tongue on a second skeleton `SkeletonNode2_*`;
+  FFXU parsed only `SkeletonNode_`, so those 25 joints stayed under the floor. `TryParseSkeletonElement` now reads
+  `SkeletonNode<digits>_<n>` everywhere bones are mapped, primary first. Census: 872 `chr/` models, only `m130` has
+  a numbered copy. Owner check 290. No follow-ups.
+- **B321 zanarkand-cloister landed 0c1f5f322** (51dd71af6; glm54 review: land with follow-ups). The Zanarkand
+  cloister skip lands in `dome02` (story 2775) at Spectral Keeper, not the Chamber of the Fayth. The post-boss wait
+  at story 2780 is the game's battle results (`MenuOpen 0x40010100`): Confirm goes on to 2785/2790. New self-test
+  flag `--cloister-menu-confirm` (8ceccbc2c); Bevelle devsave 71 documented (9d39da22a). Owner check 291.
+  Not checked: a real-solve control (no Zanarkand site for `--selftest-cloister-manual`, no devsave at 2775).
+- **B316 x2-low-hp landed 19640b006** (5aff1c2cc; agy Neon lane, agy Neon review: land with follow-ups, 3 fixes:
+  B172 mod clips on split-pelvis rigs f7edf473f, `BindDetachedBodyBranches` tolerance in shown-skeleton space +
+  decoy guard 75a9bbf2d, a non-unit leg-ratio test). Split-pelvis rigs get a `Pelvis` bone (rig map format 3):
+  302 of 312 person rigs; FFX-2 Yuna/Rikku keep hips and legs together at low HP. Cost flat, sweep 3/3. Owner
+  check 292. Follow-up: Yuna's braid (`Cloth.0`) drapes forward over her chest in the deep low-HP kneel
+  (`ClothChainDriver` side preservation, not retargeting).
+- **B329 airship-list-language landed a7d696834** (670149289; owner bug, urgent; agy Neon lane, agy Neon review: land,
+  4 fixes: no per-frame allocations in the language lookup 53999319d, `RebuiltRoom` keeps the logical level
+  48aac7102, fallback dedupe + retry d88934ff2, AllocCounter tests 2efbfe593). The game swaps `hiku21` for
+  `hiku21`..`hiku30` by language in `graphicFieldMapLoad`; FFXU always drew `hiku21` (Japanese). New
+  `LocalizedAssets` picks the asset folder by `World.Language` and keeps the logical map level; the same class fixed
+  for `menu*` icon sheets, `help*` diagrams and Chinese Overdrive slot textures. Census 71,979 VBF files. Owner
+  check 293. Note: concurrent windowed players on x-left can steal focus during Save Sphere input in self-tests.

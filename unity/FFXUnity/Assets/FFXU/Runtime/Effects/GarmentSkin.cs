@@ -22,8 +22,6 @@ namespace FFXU.Runtime.Effects
         /// </summary>
         internal static readonly bool Old = GameSettings.Flag("garment-old") || GameSettings.Arg("garment-old") != null;
 
-        internal const string NodePrefix = "SkeletonNode_";
-
         /// <summary>The model's thighs in its rig map (<paramref name="left"/>, <paramref name="right"/>: their elements).</summary>
         internal static bool Thighs(Animation.RigMap map, out int left, out int right)
         {
@@ -46,8 +44,7 @@ namespace FFXU.Runtime.Effects
             for (int i = 0; i < bones.Length; i++)
                 for (var t = bones[i]; t != null; t = t.parent)
                 {
-                    string n = t.name;
-                    if (n.StartsWith(NodePrefix, StringComparison.Ordinal) && int.TryParse(n.AsSpan(NodePrefix.Length), out int element)
+                    if (StateView3D.BoneDriver.TryParseSkeletonElement(t.name, out int element)
                         && (element == left || element == right))
                     { depth[i] = t == bones[i] ? (byte)1 : (byte)2; break; }
                 }

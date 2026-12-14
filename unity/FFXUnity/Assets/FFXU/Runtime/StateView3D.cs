@@ -23,6 +23,7 @@ namespace FFXU.Runtime
         private Camera? _camera;
         private ClassicLibrary.Instance? _map, _parked;
         private string _parkedLevel = "", _loadingLevel = "";
+        private string _mapAssetLevel = "", _parkedAssetLevel = "", _loadingAssetLevel = "";
         private Task<ClassicLibrary.Instance?>? _loadingMap;
         private readonly MapLayers _layers = new();
         // lane B19: the shown 3D map's texture animations (null: it has none), and both kinds for the checks
@@ -96,6 +97,11 @@ namespace FFXU.Runtime
         private string _revealLevel = "";
         private const double HoldLimit = 8;
         public string MapLevel { get; private set; } = "";
+        /// <summary>
+        /// Lane B329: the archive level path loaded for <see cref="MapLevel"/> after language substitution
+        /// (e.g. <c>/map/hiku/hiku22/</c> for English when <see cref="MapLevel"/> is <c>/map/hiku/hiku21/</c>).
+        /// </summary>
+        internal string MapAssetLevel => _mapAssetLevel;
         /// <summary>
         /// The room is drawn from the game's 2D layers only, without a 3D map: a painted backdrop without depth, with
         /// B11's side fills beside it (Kilika's inn, ptkl14; lane B93: no underwater look there).
@@ -329,7 +335,7 @@ namespace FFXU.Runtime
             // The new room's characters start loading with the map, hidden, so the reveal is not waiting on them.
             if (MapLevel != s.World.Level) PrepareIncoming(view);
             UpdateMap(s, view);
-            _prefetch.Tick(_library, host.Game, s, MapLevel, _parkedLevel);
+            _prefetch.Tick(_library, host.Game, s, MapLevel, _mapAssetLevel, _parkedAssetLevel);
             // Keep the previous world and its camera until the incoming map is ready.
             if (MapLevel != s.World.Level)
             {
@@ -511,17 +517,18 @@ namespace FFXU.Runtime
                     ClassicLibrary.MapTrace?.Invoke("hold-timeout", w.Level, $"{_loadHold.LastHoldMs:F0} ms");
                     if (MapLevel != w.Level && isMap)
                     {
-                        if (_loadingMap?.IsCompleted == true && _loadingLevel == w.Level && Result(_loadingMap) is { } readyModel)
+                        string assetLevel = LocalizedAssets.MapLevel(w.Level, w.Language);
+                        if (_loadingMap?.IsCompleted == true && _loadingLevel == w.Level && _loadingAssetLevel == assetLevel && Result(_loadingMap) is { } readyModel)
                         {
-                            ShowMap(w.Level, readyModel);
+                            ShowMap(w.Level, assetLevel, readyModel);
                             _loadingMap = null;
                         }
-                        else if (w.Level == _parkedLevel)
+                        else if (w.Level == _parkedLevel && assetLevel == _parkedAssetLevel)
                         {
                             var parked = _parked;
                             _parked = null;
-                            ShowMap(w.Level, parked);
-                            DropStale(w.Level);
+                            ShowMap(w.Level, assetLevel, parked);
+                            DropStale(assetLevel);
                         }
                         // Still importing or instantiating: let the game run and leave the reveal to UpdateMap, as before
                         // the hold. Showing the room empty here would set MapLevel and the map would never be shown.
@@ -569,49 +576,57 @@ namespace FFXU.Runtime
             _lastIncomingComing = 0;
             var level = s.World.Level;
             if (!MapPrefetch.IsMapLevel(level)) return;
-            _layers.Load(_library!, transform, level, _cancel.Token);
+            var assetLevel = LocalizedAssets.MapLevel(level, s.World.Language);
+            _layers.Load(_library!, transform, assetLevel, _cancel.Token);
             if (_loadingMap?.IsCompleted == true)
             {
                 var model = Result(_loadingMap);
-                if (level == _loadingLevel && model != null)
+                if (level == _loadingLevel && assetLevel == _loadingAssetLevel && model != null)
                 {
-                    ClassicLibrary.MapTrace?.Invoke("instantiate-ready", level, "");
+                    ClassicLibrary.MapTrace?.Invoke("instantiate-ready", assetLevel, "");
                     if (DeferRevealForSetupTick(s, view)) return;
                     // Keep the instance until the characters are ready: dropping it would load it again.
-                    if (MayReveal(view, level)) { ShowMap(level, model); _loadingMap = null; }
+                    if (MayReveal(view, level)) { ShowMap(level, assetLevel, model); _loadingMap = null; }
                     else { _waitingForFfxuAssets = _lastIncomingComing > 0; return; }
                 }
                 else
                 {
-                    if (model != null) { model.DisposeSkirts(); Destroy(model.Root); _library!.Unload("map", _loadingLevel); }
+                    if (model != null)
+                    {
+                        model.DisposeSkirts();
+                        Destroy(model.Root);
+                        if (_loadingAssetLevel != _mapAssetLevel && _loadingAssetLevel != _parkedAssetLevel)
+                            _library!.Unload("map", _loadingAssetLevel);
+                    }
                     _loadingMap = null;
                 }
             }
-            if (MapLevel == level) return;
-            if (level == _parkedLevel)
+            if (MapLevel == level && _mapAssetLevel == assetLevel) return;
+            if (level == _parkedLevel && assetLevel == _parkedAssetLevel)
             {
                 if (DeferRevealForSetupTick(s, view)) return;
                 if (!MayReveal(view, level)) { _waitingForFfxuAssets = _lastIncomingComing > 0; return; }
                 var parked = _parked;
                 _parked = null;
-                ShowMap(level, parked);
-                DropStale(level);
+                ShowMap(level, assetLevel, parked);
+                DropStale(assetLevel);
                 return;
             }
-            var task = _library!.Load("map", level, quiet: true);
+            var task = _library!.Load("map", assetLevel, quiet: true);
             if (_loadingMap == null && task?.IsCompleted == true && Result(task) is { } asset)
             {
                 _loadingLevel = level;
-                ClassicLibrary.MapTrace?.Invoke("instantiate-start", level, "");
+                _loadingAssetLevel = assetLevel;
+                ClassicLibrary.MapTrace?.Invoke("instantiate-start", assetLevel, "");
                 _loadingMap = asset.Instantiate(transform, _cancel.Token);
                 _waitingForFfxuAssets = true;
             }
-            else if ((_library.Failed("map", level) || task?.IsCompleted == true && Result(task) == null) && _layers.Ready(level))
+            else if ((_library.Failed("map", assetLevel) || task?.IsCompleted == true && Result(task) == null) && _layers.Ready(assetLevel))
             {
                 if (DeferRevealForSetupTick(s, view)) return;
                 if (!MayReveal(view, level)) { _waitingForFfxuAssets = _lastIncomingComing > 0; return; }
-                ShowMap(level, null);
-                DropStale(level);
+                ShowMap(level, assetLevel, null);
+                DropStale(assetLevel);
             }
             else
             {
@@ -620,36 +635,36 @@ namespace FFXU.Runtime
         }
 
         /// <summary>A room that revealed without the instance in flight (parked, or layers only) drops that instance.</summary>
-        private void DropStale(string level)
+        private void DropStale(string assetLevel)
         {
             if (_loadingMap == null) return;
             if (_loadingMap.IsCompleted)
             {
                 var model = Result(_loadingMap);
-                if (model != null) { model.DisposeSkirts(); Destroy(model.Root); if (_loadingLevel != level) _library!.Unload("map", _loadingLevel); }
+                if (model != null) { model.DisposeSkirts(); Destroy(model.Root); if (_loadingAssetLevel != assetLevel) _library!.Unload("map", _loadingAssetLevel); }
             }
             else
             {
-                string loading = _loadingLevel;
+                string loadingAsset = _loadingAssetLevel;
                 _loadingMap.ContinueWith(t =>
                 {
                     if (t.IsCompletedSuccessfully && t.Result is { } late) { late.DisposeSkirts(); UnityEngine.Object.Destroy(late.Root); }
-                    if (loading.Length > 0 && loading != MapLevel) _library?.Unload("map", loading);
+                    if (loadingAsset.Length > 0 && loadingAsset != _mapAssetLevel) _library?.Unload("map", loadingAsset);
                 }, TaskScheduler.FromCurrentSynchronizationContext());
             }
             _loadingMap = null;
         }
         private static T? Result<T>(Task<T?> task) where T : class => task.IsCompletedSuccessfully ? task.Result : null;
-        private void ShowMap(string level, ClassicLibrary.Instance? model)
+        private void ShowMap(string level, string assetLevel, ClassicLibrary.Instance? model)
         {
             // the map kept before is dropped with its import (meshes, textures, materials)
             if (_parked != null) { _parked.DisposeSkirts(); Destroy(_parked.Root); }
-            if (_parkedLevel.Length > 0 && _parkedLevel != level && _parkedLevel != MapLevel)
-                _library!.Unload("map", _parkedLevel);
+            if (_parkedAssetLevel.Length > 0 && _parkedAssetLevel != assetLevel && _parkedAssetLevel != _mapAssetLevel)
+                _library!.Unload("map", _parkedAssetLevel);
             if (_map != null) FarScenerySkirt.ApplyVisibility(_map.Skirts, false);
-            _parked = _map; _parkedLevel = MapLevel;
+            _parked = _map; _parkedLevel = MapLevel; _parkedAssetLevel = _mapAssetLevel;
             _parked?.Root.SetActive(false);
-            _map = model; MapLevel = level;
+            _map = model; MapLevel = level; _mapAssetLevel = assetLevel;
             // lane B88: the map left draws its sky again (a parked map may come back); the new one's sky is found once
             foreach (var r in _sky) if (r != null) r.forceRenderingOff = false;
             _sky.Clear();
@@ -668,10 +683,11 @@ namespace FFXU.Runtime
             _everShown = true;
             // lane B19: the map left gets its own textures back; the one shown plays its animations
             _mapAnimations?.Dispose();
-            _mapAnimations = model != null ? TextureAnimations.Load(_library!, "map", level) : null;
-            _layers.Show(level);
+            _mapAnimations = model != null ? TextureAnimations.Load(_library!, "map", assetLevel) : null;
+            _layers.Show(assetLevel, level);
             IndexObjects();
-            Debug.Log($"ffx: map {level} shown{(model == null ? " (2D layers only)" : "")} (characters held {RevealHoldMs:F0} ms)");
+            string assetTag = assetLevel != level ? $" [assets {assetLevel}]" : "";
+            Debug.Log($"ffx: map {level}{assetTag} shown{(model == null ? " (2D layers only)" : "")} (characters held {RevealHoldMs:F0} ms)");
             ClassicLibrary.MapTrace?.Invoke("shown", level, $"characters held {RevealHoldMs:F0} ms");
             if (_sky.Count > 0) Debug.Log($"ffx: sky: {level}: {_sky.Count} sky mesh(es) (hidden while F12's sky toggle or --no-sky is on)");
         }
@@ -2172,7 +2188,7 @@ namespace FFXU.Runtime
             // read, is not complete either (a held picture taken before shows the room without its layers, or the
             // materials' own textures, by load timing). Unseen actors were already pooled at the start of this
             // update, so the new room can rent them.
-            if (_layers.Pending(MapLevel) || _mapAnimations?.Loading == true || _layers.Animations?.Loading == true) pending++;
+            if (_layers.Pending(_mapAssetLevel) || _mapAnimations?.Loading == true || _layers.Animations?.Loading == true) pending++;
             Posed = (models, posed); ModelsPending = pending;
             if (models > 0) TrimReady();
             TrimPool();
@@ -2915,12 +2931,19 @@ namespace FFXU.Runtime
                 return true;
             }
             internal Transform BoneTransform(int i) => _bones[i].Target;
-            /// <summary>Lane B146: the node posed from game element <paramref name="element"/> (null: none).</summary>
+            /// <summary>Lane B146: the node posed from game element <paramref name="element"/> (null: none; prefers primary <c>SkeletonNode_N</c> over numbered copies).</summary>
             internal Transform? ElementTransform(int element)
             {
+                Transform? fallback = null;
                 for (int i = 0; i < _bones.Length; i++)
-                    if (_bones[i].Element == element) return _bones[i].Target;
-                return null;
+                {
+                    if (_bones[i].Element != element) continue;
+                    var t = _bones[i].Target;
+                    if (t != null && TryParseSkeletonElement(t.name, out _, out bool isPrimary) && isPrimary)
+                        return t;
+                    if (fallback == null) fallback = t;
+                }
+                return fallback;
             }
             internal NativeBoneDesc[] Descs => _descs;
             internal int[] RawElements => _rawElements;
@@ -3001,6 +3024,45 @@ namespace FFXU.Runtime
             /// <summary>For the tests: whether the last decode swapped <c>_present</c> into <c>_past</c> instead of recomputing.</summary>
             internal bool LastReusedPast { get; set; }
             internal Looks.ModelDetail.SkeletonRetargetMap? RetargetMap { get; }
+            /// <summary>
+            /// Lane B325: parses a character skeleton node name (<c>SkeletonNode_N</c> or a numbered copy such as
+            /// <c>SkeletonNode2_N</c> on Yunalesca's <c>m130</c> eye/tongue mesh) into its non-negative game bone
+            /// element id. Mirrors <c>ChrMeshInstances_buildSuffixes_006a2390</c>, which reads the number past the
+            /// prefix's <c>_</c> rather than hardcoding <c>"SkeletonNode_"</c>.
+            /// </summary>
+            internal static bool TryParseSkeletonElement(string? name, out int element) =>
+                TryParseSkeletonElement(name, out element, out _);
+
+            /// <summary>
+            /// Parses a skeleton node name and reports whether it belongs to the primary skeleton
+            /// (<c>SkeletonNode_N</c>, <paramref name="isPrimary"/> = true) or a numbered copy
+            /// (<c>SkeletonNode2_N</c>, <paramref name="isPrimary"/> = false). Zero-alloc; leaves
+            /// <paramref name="element"/> = -1 on any failure including integer overflow.
+            /// </summary>
+            internal static bool TryParseSkeletonElement(string? name, out int element, out bool isPrimary)
+            {
+                element = -1;
+                isPrimary = false;
+                const string stem = "SkeletonNode";
+                if (string.IsNullOrEmpty(name) || !name.StartsWith(stem, StringComparison.Ordinal))
+                    return false;
+                int i = stem.Length;
+                while (i < name.Length && name[i] >= '0' && name[i] <= '9') i++;
+                if (i >= name.Length - 1 || name[i] != '_')
+                    return false;
+                bool primary = i == stem.Length;
+                int val = 0;
+                for (int j = i + 1; j < name.Length; j++)
+                {
+                    int d = name[j] - '0';
+                    if ((uint)d > 9u) return false;
+                    if (val > (int.MaxValue - d) / 10) return false;
+                    val = val * 10 + d;
+                }
+                element = val;
+                isPrimary = primary;
+                return true;
+            }
             public BoneDriver(ClassicLibrary.Instance instance, Looks.ModelDetail.SkeletonRetargetMap? retarget = null)
             {
                 RetargetMap = retarget;
@@ -3014,8 +3076,7 @@ namespace FFXU.Runtime
                     if (t == root || t == null) return -1;
                     if (map.TryGetValue(t, out int i)) return i;
                     int parent = Add(t.parent);
-                    const string prefix = "SkeletonNode_";
-                    int rawElement = t.name.StartsWith(prefix, StringComparison.Ordinal) && int.TryParse(t.name.AsSpan(prefix.Length), out var e) ? e : -1;
+                    int rawElement = TryParseSkeletonElement(t.name, out var e) ? e : -1;
                     int element = rawElement;
                     Quaternion restRot = t.localRotation;
                     if (retarget != null && rawElement >= 0)
@@ -3267,13 +3328,13 @@ namespace FFXU.Runtime
                 _clipNodeByElement.Clear();
                 _clipRigidNode = Array.Empty<Transform?>();
                 if (_clipBases == null) return;
-                const string prefix = "SkeletonNode_";
                 foreach (var t in InstanceRoot.GetComponentsInChildren<Transform>(true))
                 {
-                    if (!t.name.StartsWith(prefix, StringComparison.Ordinal)
-                        || !int.TryParse(t.name.AsSpan(prefix.Length), out int e) || e < 0
-                        || _clipNodeByElement.ContainsKey(e)) continue;
-                    _clipNodeByElement.Add(e, t);
+                    if (!TryParseSkeletonElement(t.name, out int e, out bool isPrimary)) continue;
+                    if (!_clipNodeByElement.TryGetValue(e, out var existing))
+                        _clipNodeByElement.Add(e, t);
+                    else if (isPrimary && (!TryParseSkeletonElement(existing.name, out _, out bool existingPrimary) || !existingPrimary))
+                        _clipNodeByElement[e] = t;
                     if (!_boneElements.ContainsKey(t)) _clipNodes.Add((t, e));
                 }
                 _clipRigidNode = new Transform?[_rigid.Length];
@@ -3697,15 +3758,16 @@ namespace FFXU.Runtime
             cache.Instance = holder.Instance;
             cache.AllBones.Clear();
             cache.ExtraBones.Clear();
-            const string prefix = "SkeletonNode_";
             var all = holder.Instance.Root.GetComponentsInChildren<Transform>(true);
             for (int i = 0; i < all.Length; i++)
             {
                 var t = all[i];
-                if (!t.name.StartsWith(prefix, StringComparison.Ordinal)) continue;
-                if (!int.TryParse(t.name.AsSpan(prefix.Length), out int elem) || elem < 0) continue;
-                if (!cache.AllBones.ContainsKey(elem)) cache.AllBones.Add(elem, t);
-                if (holder.Bones != null && holder.Bones.ElementTransform(elem) == null)
+                if (!BoneDriver.TryParseSkeletonElement(t.name, out int elem, out bool isPrimary)) continue;
+                if (!cache.AllBones.TryGetValue(elem, out var existing))
+                    cache.AllBones.Add(elem, t);
+                else if (isPrimary && (!BoneDriver.TryParseSkeletonElement(existing.name, out _, out bool existingPrimary) || !existingPrimary))
+                    cache.AllBones[elem] = t;
+                if (holder.Bones != null && !holder.Bones.TryMappedElement(t, out _))
                     cache.ExtraBones.Add((t, elem));
             }
             if (string.Equals(holder.GameModel, "c005", StringComparison.OrdinalIgnoreCase)
@@ -3828,16 +3890,27 @@ namespace FFXU.Runtime
         internal Transform? ActorRawBoneTransform(ushort slot, int rawElement)
         {
             if (!_actors.TryGetValue(slot, out var n) || n.Instance == null || rawElement < 0) return null;
+            Transform? fallback = null;
             if (n.Bones != null)
             {
                 var raw = n.Bones.RawElements;
                 for (int i = 0; i < raw.Length; i++)
-                    if (raw[i] == rawElement) return n.Bones.BoneTransform(i);
+                {
+                    if (raw[i] != rawElement) continue;
+                    var bt = n.Bones.BoneTransform(i);
+                    if (bt != null && BoneDriver.TryParseSkeletonElement(bt.name, out _, out bool isPrimary) && isPrimary)
+                        return bt;
+                    if (fallback == null) fallback = bt;
+                }
+                if (fallback != null) return fallback;
             }
-            string wanted = "SkeletonNode_" + rawElement;
             foreach (var t in n.Instance.Root.GetComponentsInChildren<Transform>(true))
-                if (t.name == wanted) return t;
-            return null;
+            {
+                if (!BoneDriver.TryParseSkeletonElement(t.name, out int e, out bool isPrimary) || e != rawElement) continue;
+                if (isPrimary) return t;
+                if (fallback == null) fallback = t;
+            }
+            return fallback;
         }
         internal void ActorClothStats(ushort slot, out int activeSurfaces, out int activeDisplacements)
         {
@@ -3854,9 +3927,7 @@ namespace FFXU.Runtime
         {
             if (bone != null && _actors.TryGetValue(slot, out var n) && n.Bones != null && n.Bones.TryMappedElement(bone, out element))
                 return element >= 0;
-            const string prefix = "SkeletonNode_";
-            if (bone != null && bone.name.StartsWith(prefix, StringComparison.Ordinal)
-                && int.TryParse(bone.name.AsSpan(prefix.Length), out element))
+            if (bone != null && BoneDriver.TryParseSkeletonElement(bone.name, out element))
                 return true;
             element = -1;
             return false;
