@@ -730,5 +730,40 @@ namespace FFXU.Tests.EditMode
                 UnityEngine.Object.DestroyImmediate(tex);
             }
         }
+
+        [Test]
+        public void SettledAndDisqualifiedEffectsStopScanningVertices()
+        {
+            var clf = new FlickerLightClassifier();
+            var frame = new EffectDrawView.Frame();
+            string[] ids = { "ptkl10-fp1", "ptkl10-fp35" };
+            Func<int, string> idOf = i => ids[i % ids.Length];
+
+            // fp1 = flat horizontal UV-scrolling water ripple (disqualified after MinSamples);
+            // fp35 = stationary flickering torch (classified as flickering).
+            for (uint u = 100; u < 140; u++)
+            {
+                float pulse = 0.5f + 0.35f * Mathf.Sin((u - 100) * 0.5f);
+                byte[] wire = MakeWire(u,
+                    new SyntheticDraw
+                    {
+                        Key = 0x8001ul, Flags = 0xA, Texture = "ripple",
+                        Center = new Vector3(10f, 0f, 10f), Width = 14f, Height = 0f,
+                        Colour = new Color(0.5f * pulse, 0.5f * pulse, 0.6f * pulse, 0.5f),
+                        UvOffset = (u - 100) * 0.05f,
+                    },
+                    new SyntheticDraw
+                    {
+                        Key = 0x8002ul, Flags = 0xA, Texture = "torch",
+                        Center = new Vector3(30f, 5f, 10f), Width = 6f, Height = 8f,
+                        Colour = new Color(0.8f * pulse, 0.5f * pulse, 0.2f * pulse, 0.5f),
+                    });
+                Assert.That(frame.Decode(wire, wire.Length), Is.True);
+                clf.Observe(frame, idOf);
+            }
+            Assert.That(clf.IsFlickering("ptkl10-fp1"), Is.False, "water ripple must stay disqualified");
+            Assert.That(clf.IsFlickering("ptkl10-fp35"), Is.True, "torch must be classified as flickering");
+            Assert.That(clf.LastObservedVertices, Is.EqualTo(0), "once effects are classified or disqualified, steady-state Observe must scan 0 vertices");
+        }
     }
 }
