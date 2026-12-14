@@ -19,6 +19,7 @@ namespace FFXU.Runtime
             for (int slot = 0; slot < 4; slot++) game.PadRemoved(slot);
             _input = new GameInput();
             _captors.Clear();
+            _autoInput.Clear(); // lane B322 review: no hold outlives the game it was taken for
             game.SetFocus(false);
             game.DetachEditorHandle();
             Game = null;

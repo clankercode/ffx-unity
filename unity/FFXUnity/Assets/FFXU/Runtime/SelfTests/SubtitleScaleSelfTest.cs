@@ -115,6 +115,32 @@ namespace FFXU.Runtime.SelfTests
             }
             if (host?.View.Current == null || ui?.Messages == null) { Finish(false, "game did not reach field"); yield break; }
 
+            if (GameSettings.Arg("subtitle-window") is { Length: > 0 } windowArg)
+            {
+                // Lane B322: --subtitle-window=WxH takes the pictures in a window of that shape (4:3: 960x720). The
+                // saved window size beats -screen-width at start-up, as Unity's player reads it first.
+                string[] parts = windowArg.ToLowerInvariant().Split('x');
+                if (parts.Length != 2 || !int.TryParse(parts[0], out int width) || !int.TryParse(parts[1], out int height)
+                    || width < 320 || height < 240)
+                { Finish(false, $"--subtitle-window wants WxH, got '{windowArg}'"); yield break; }
+                double resized = Time.realtimeSinceStartupAsDouble + 10, askAgain = 0;
+                while (Screen.width != width || Screen.height != height)
+                {
+                    double t = Time.realtimeSinceStartupAsDouble;
+                    if (t > resized)
+                    { Finish(false, $"--subtitle-window={windowArg}: the window is {Screen.width}x{Screen.height}"); yield break; }
+                    // The player's own start-up resize (to the saved size) can land after the first ask: ask again
+                    // until it holds.
+                    if (t >= askAgain)
+                    {
+                        Screen.SetResolution(width, height, FullScreenMode.Windowed);
+                        askAgain = t + 2;
+                    }
+                    yield return null;
+                }
+                for (int i = 0; i < 10; i++) yield return null; // the panels lay themselves out over the next frames
+            }
+
             if (_mode == "settings")
             {
                 yield return RunSettings(host, ui);
@@ -333,7 +359,8 @@ namespace FFXU.Runtime.SelfTests
             QualitySettings.vSyncCount = 0;
             try
             {
-                foreach (float sub in new[] { 1f, 2f, 0.5f })
+                // lane B322: the default 140% next to 100%, so one run shows the default costs what 100% did
+                foreach (float sub in new[] { 1f, SubtitleScale.Default, 2f, 0.5f })
                 {
                     UserSettings.Current.SubtitleScale = sub;
                     ui.Messages.SyncSubtitleScale();
