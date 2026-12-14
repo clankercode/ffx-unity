@@ -226,6 +226,7 @@ namespace FFXU.Runtime.UI.FieldMenu
                 Mix((ulong)(uint)hoveredIndex);
                 Mix((ulong)(uint)scrollOffset);
                 Mix(classic ? 1UL : 0UL);
+                Mix((ulong)Text.ButtonGlyphs.Version);
                 return h;
             }
         }
