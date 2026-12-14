@@ -884,12 +884,15 @@ tools/test-box.sh (not published) run --exclusive --timeout 240 -- --devsave=7 -
   thread) on the battle view's reading, clock and placing of numbers. A `changed` frame made a label, set its text
   or hid it (a number born or gone). A new label costs its making and its first two style writes, UI
   Toolkit's, about 3.5 KB once, in the frame that makes it: the numbers' code makes those writes there, so
-  a label's later frames allocate nothing; a `steady` frame did none of that and allocates nothing.
+  a label's first placing does not; its first hide costs one more (the first write of `display`), in the frame
+  the number ends. A `steady` frame did none of that and allocates nothing.
   `busy` counts the steady frames with bytes (another
   thread's) and `at` lists the first as `frame:bytes:number`. Measured (test-box, exclusive): `changed=0 bytes=0
   steady=134 bytes=0 busy=0` at ×4, and the same with 130 frames at ×1 and 133 at ×2. On the review's build,
   where a new label's first style writes are paid where it is made:
-  `changed=1 bytes=480 steady=132 bytes=0 busy=0` at ×8 (the lane's build read one steady frame with 240 B there)
+  `changed=1 bytes=480 steady=132 bytes=0 busy=0` at ×8. The `changed` frame is the one both numbers end in
+  (two labels' first hides, 240 B each as the lane measured); the lane's build read one steady frame with
+  240 B at ×8.
 
 ## Sound buses at game speed
 
