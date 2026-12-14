@@ -830,6 +830,34 @@ tools/xleft.sh fetch <stamp>/data/ab1
 - Matched effect draws blend their positions and colours (never UVs) from the capture shown before at every speed, ×1 included (lane B36). A particle (a quad of a draw made of quads; a whole draw otherwise) any of whose vertices moved more than 50 units times the ticks folded since that capture is drawn as the game has it, while the rest of its draw still moves: a respawned particle or a teleport doesn't smear (review of B36: the first check took a whole draw's middle, which one respawned particle in a batch of ten barely moves). `--no-smooth-3d` blends the effects above ×1 only, as lane B27 left it (the before clip). `--no-fx-blend` never blends them.
 - Both looks blend the same (lane B36): Classic and Remastered draw the same effect geometry, characters, camera and map objects between updates. What steps on purpose, in both: texture animation frames and effect UVs (a flipbook frame is a picture, not a place; halfway between two frames is a third picture the game never drew), and a cut or a jump past the warp limits. Measured at ×1, 60 fps, on x-left (lane B36): Baaj's falling rocks (owner save 30) still in 66% of their moving frames before, 16% after (the rest is the host's own updates, 3.5 a second in the slowest 2 s of the fall, about 180 ms each); Besaid's Swordplay effect draws 411 of 411 stepping before, 0 of 202 after; cost on minus off +0.058 ms a frame at ×1, +0.008 ms at ×4 (exclusive).
 
+### Damage numbers at speed (lane B330)
+
+A damage number's age and life are game ticks (30 a second, a life of 30, the fade over the last 5), so above ×1 it
+used to leave the screen in a fraction of its ×1 time (measured on x-left: 950 ms at ×1, 468 at ×2, 269 at ×4, one
+frame at ×8). At ×1 and below nothing changed. Above ×1 `BattleHudView` times every number (the digits, and the
+words MP, Miss, Immune and Overkill) on FFXU's real clock, and once the game drops a number it keeps its own copy
+until the clock reaches the number's life: the 29 ticks the number has at ×1. A new number of the same text is
+another number, stacking over the copies; at most 32 copies, the oldest going first; a room change or the battle's
+end clears every number; a game that stops updating (a pause, a load) holds them.
+
+`--selftest-damage-numbers` times each number's real on-screen life at any `--speed=` (take battle `6,0,0`:
+`8,0,4`, Garuda, never reaches a command menu for this self-test). Measure with `--exclusive` (at most
+`--timeout 300`): other players on x-left slow the game thread, and a number's clock holds while the game stalls:
+
+```sh
+tools/xleft.sh run --exclusive --timeout 240 -- --devsave=7 --battle=6,0,0 --selftest-damage-numbers --speed=4 \
+  --assume-focus --language=en
+```
+
+- One `ffx dmg: LIFE n=.. battler=.. text='..' u=a..b t=.. span=..ms frames=.. clock=..ms held=..ms updates=..
+  gameAge=a..b [SHORT]` line a number: its first to its last drawn frame. `span` is its real on-screen time;
+  `clock` the number's own clock over it (at ×1 the game's ticks, above ×1 FFXU's real clock, which holds while
+  the game gives no update for 0.05 s); `held` the rest, a paused or stalling game. `SHORT` marks a span under
+  `--damage-linger-min-ms` (850). A number's place is judged at the first frame its label is laid out.
+- The PASS/FAIL line ends in `lives=.. closed=.. short=.. first=..ms clock=..ms held=..ms min=..ms mean=..ms
+  max=..ms speed=..`. The first number must reach the minimum, so a run above ×1 fails where numbers leave at the
+  game's pace.
+
 ## Sound buses at game speed
 
 The game's mix comes out one bus at a time: music, ambience (a `loop`-group event whose wave loops: the game's own loop test), voice, effects and the movie's stream (the carried patch `docs/upstream/ffx-sound-mix-buses.patch`). Above 1× the music and ambience buses mix `1600 / speed` frames an update and play in real time, at their own tempo and pitch, unless Settings > Audio's "Music speed" or "Ambience speed" is "Game speed". Voice, effects and the movie are time-stretched to the game's speed, one stretch each (`native/ffx-unity-core/src/buses.rs`). `--selftest-audio` checks them:
