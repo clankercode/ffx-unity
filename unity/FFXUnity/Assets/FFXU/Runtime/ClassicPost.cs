@@ -54,11 +54,18 @@ namespace FFXU.Runtime
         }
         protected override void Dispose(bool disposing) { CoreUtils.Destroy(_material); CoreUtils.Destroy(_menuBlur); _effects?.Dispose(); }
 
+        /// <summary>
+        /// Lane B336: run the opaque character card core pass after URP's AfterOpaque SSAO pass (so SSAO does not
+        /// project background wall creases onto hair cards absent from DepthNormals) and before GroundShadowView,
+        /// HorizonFillPass, RoomSideFill, and RenderTransparents.
+        /// </summary>
+        internal const RenderPassEvent CardCoreEvent = RenderPassEvent.BeforeRenderingTransparents;
+
         private sealed class CardCorePass : ScriptableRenderPass
         {
             private static readonly ShaderTagId Tag = new ShaderTagId(ClassicMaterials.CardCorePassName);
             private sealed class Data { public RendererListHandle List; }
-            public CardCorePass() { renderPassEvent = RenderPassEvent.AfterRenderingOpaques; }
+            public CardCorePass() { renderPassEvent = CardCoreEvent; }
             public override void RecordRenderGraph(RenderGraph graph, ContextContainer frameData)
             {
                 var resources = frameData.Get<UniversalResourceData>();
