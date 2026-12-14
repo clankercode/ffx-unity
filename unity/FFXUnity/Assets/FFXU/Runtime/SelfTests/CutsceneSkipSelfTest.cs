@@ -68,6 +68,8 @@ namespace FFXU.Runtime
         private Mode _mode;
         private int _walkTarget;
         private int _choiceWorker = -1;
+        private int _talkWorker = -1;
+        private bool _talked;
         private string? _shotPath;
         private bool _shotTaken;
         private bool _walking, _walked, _finish;
@@ -119,6 +121,7 @@ namespace FFXU.Runtime
             float naturalSpeed = GameSettings.Float("skip-natural-speed", 1f);
             _naturalSpeed = naturalSpeed >= UserSettings.MinSpeed && naturalSpeed <= UserSettings.MaxSpeed ? naturalSpeed : 1.0;
             _choiceWorker = GameSettings.Int("choice-worker", -1);
+            _talkWorker = GameSettings.Int("skip-talk", -1);
             _shotPath = GameSettings.Arg("skip-shot");
             if (_shotPath != null) _shotPath = Path.GetFullPath(_shotPath);
             if (GameSettings.Flag("skip-trace") || GameSettings.Arg("skip-trace") != null) _nextTrace = 0;
@@ -172,6 +175,14 @@ namespace FFXU.Runtime
                 if (!FieldReady(s)) return;
                 _walking = true;
                 StartCoroutine(Walk(host, _walkTarget));
+                return;
+            }
+            if (_talkWorker >= 0 && !_talked)
+            {
+                if (!FieldReady(s) || !ui.Pause.Warm) return;
+                if (!game.PickupTestTalk(_talkWorker))
+                { Finish(false, $"PickupTestTalk({_talkWorker}) refused: {game.LastError}"); return; }
+                _talked = true;
                 return;
             }
 
@@ -587,7 +598,7 @@ namespace FFXU.Runtime
                             return;
                         }
                         if (_unfocused && !LoseFocusForUnfocused(host, s, now)) return;
-                        _phase = 1;
+                        _phase = _talkWorker >= 0 ? 2 : 1;
                         return;
                     }
                     // Not there yet: the title's map or a load; or in play with nothing the skip may start on (control
@@ -765,8 +776,11 @@ namespace FFXU.Runtime
             }
             _hasControlSince = false;
             uint hiddenMessages = PickupToasts.Active ? game.PickupHidden(s.Update) : 0u;
+            bool canTap = _talkWorker >= 0
+                ? HasOpenNonChoiceMessage(s, hiddenMessages)
+                : CutsceneSkip.HasPlainOpenMessage(s, hiddenMessages);
             if (!s.World.MapChange && !s.World.SceneLoading
-                && CutsceneSkip.HasPlainOpenMessage(s, hiddenMessages)
+                && canTap
                 && now >= _nextTap && unchecked(s.Update - _lastTapUpdate) >= CutsceneSkip.TapGapUpdates)
             {
                 _nextTap = now + 0.5;
@@ -774,6 +788,19 @@ namespace FFXU.Runtime
                 _naturalTaps++;
                 host.TapUpdates(Confirm, 1);
             }
+        }
+
+        private static bool HasOpenNonChoiceMessage(Snapshot s, uint hiddenMessages)
+        {
+            var list = s.Messages;
+            for (int i = 0; i < list.Count; i++)
+            {
+                var m = list[i];
+                if (m.State != 2 || CutsceneSkip.IsChoice(m) || m.Text.Length == 0) continue;
+                if (m.Window < 32 && (hiddenMessages & (1u << m.Window)) != 0) continue;
+                return true;
+            }
+            return false;
         }
 
         private static string FormatState(string mode, Snapshot s, double speed, int taps, double elapsed)
