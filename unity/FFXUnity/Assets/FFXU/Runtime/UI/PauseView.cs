@@ -689,14 +689,15 @@ namespace FFXU.Runtime.UI
             StepSpeed(game, step);
         }
 
-        private CutsceneSkip.TriggerResult TriggerCutsceneSkip(GameHost host, FfxGame game, bool tutorialOnly = false)
+        private CutsceneSkip.TriggerResult TriggerCutsceneSkip(GameHost host, FfxGame game, bool tutorialOnly = false, bool fromButton = false)
         {
             _host = host; _game = game;
             if (game == null) return CutsceneSkip.TriggerResult.Ignored;
             bool movieActive = Media.MovieView.Instance?.IsActive == true;
             bool uiBlocked = _open || host.Captured || PcMenuRouting.Claimed || game.SaveScreen != 0
                 || Ui.Instance?.Cloister?.SkipActive == true;
-            var result = _skip.OnChord(host.View.Current, movieActive, _skipMovie, uiBlocked, game.Speed, _setSpeed, _clearTap, tutorialOnly: tutorialOnly);
+            var result = _skip.OnChord(host.View.Current, movieActive, _skipMovie, uiBlocked, game.Speed, _setSpeed, _clearTap,
+                tutorialOnly: tutorialOnly, fromButton: fromButton, frame: Time.frameCount);
             // lane B344: the native pacer starts (or stops) with the skip itself, not a frame later through Ui's push,
             // so a cancel and a restart in one frame still start a new count
             if (result == CutsceneSkip.TriggerResult.Cancelled) game.SetCutsceneSkipActive(false);
@@ -753,7 +754,7 @@ namespace FFXU.Runtime.UI
         internal CutsceneSkip.TriggerResult StartCutsceneSkipFromButton(GameHost host, FfxGame game)
         {
             if (_skip.Active || host == null || game == null) return CutsceneSkip.TriggerResult.Ignored;
-            return TriggerCutsceneSkip(host, game);
+            return TriggerCutsceneSkip(host, game, fromButton: true);
         }
 
         internal bool CancelSkip(FfxGame game, CutsceneSkip.StopReason reason)

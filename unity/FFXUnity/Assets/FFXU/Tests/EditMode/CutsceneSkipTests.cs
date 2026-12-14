@@ -199,6 +199,36 @@ namespace FFXU.Tests
             Assert.That(taps, Is.EqualTo(1));
         }
 
+        /// <summary>Review finding 7: a Skip cutscene button click and Ctrl+Shift+Right in the same frame must not cancel each other.</summary>
+        [Test]
+        public void ButtonClickAndChordInSameFrameDoNotCancelEachOther()
+        {
+            // Order A: button click first, then chord in the same frame -> stays active at x16; chord next frame cancels.
+            var skipA = new CutsceneSkip();
+            double speedA = 1.5;
+            Assert.That(skipA.OnChord(CutsceneSnapshot(100), false, null, false, speedA, v => speedA = v, fromButton: true, frame: 42),
+                Is.EqualTo(CutsceneSkip.TriggerResult.Started));
+            Assert.That(speedA, Is.EqualTo(CutsceneSkip.SkipSpeed));
+            Assert.That(skipA.OnChord(CutsceneSnapshot(100), false, null, false, speedA, v => speedA = v, fromButton: false, frame: 42),
+                Is.EqualTo(CutsceneSkip.TriggerResult.Ignored), "same-frame chord after button click must not cancel");
+            Assert.That(skipA.Active, Is.True);
+            Assert.That(speedA, Is.EqualTo(CutsceneSkip.SkipSpeed));
+            Assert.That(skipA.OnChord(CutsceneSnapshot(101), false, null, false, speedA, v => speedA = v, fromButton: false, frame: 43),
+                Is.EqualTo(CutsceneSkip.TriggerResult.Cancelled), "chord on the next frame still cancels");
+            Assert.That(skipA.Active, Is.False);
+            Assert.That(speedA, Is.EqualTo(1.5));
+
+            // Order B: chord first, then button click in the same frame -> stays active at x16.
+            var skipB = new CutsceneSkip();
+            double speedB = 2.0;
+            Assert.That(skipB.OnChord(CutsceneSnapshot(100), false, null, false, speedB, v => speedB = v, fromButton: false, frame: 50),
+                Is.EqualTo(CutsceneSkip.TriggerResult.Started));
+            Assert.That(skipB.OnChord(CutsceneSnapshot(100), false, null, false, speedB, v => speedB = v, fromButton: true, frame: 50),
+                Is.EqualTo(CutsceneSkip.TriggerResult.Ignored), "same-frame button click after chord must not cancel");
+            Assert.That(skipB.Active, Is.True);
+            Assert.That(speedB, Is.EqualTo(CutsceneSkip.SkipSpeed));
+        }
+
         [Test]
         public void InEngineCutsceneRequiresTwoWaitingSnapshotsHoldsOneUpdateAndRestoresSpeed()
         {
