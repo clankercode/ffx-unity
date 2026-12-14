@@ -554,6 +554,70 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void InspectorRespectsWideRightDockPanelWithoutOverlap()
+        {
+            using var host = new LayoutHost();
+            using var view = new SphereGridView(host.Root);
+            var type = typeof(SphereGridView);
+            var sgRoot = host.Root.Q<VisualElement>("sphere-grid")!;
+            Ui.Show(sgRoot, true);
+
+            var board = (SphereGridBoard)type.GetField("_board", Any)!.GetValue(view)!;
+            board.ResetSynthetic(gridKind: 0, joinedMask: 0x7f);
+            board.SetKind(1, bits: 0x0102, amount: 3, glyph: 0x04);
+            board.SetKind(2, bits: 0x0107, amount: 3, glyph: 0x09);
+            board.SetKind(3, bits: 0x0100, amount: 4, glyph: 0x0a);
+            board.SetKind(4, bits: 0x0103, amount: 4, glyph: 0x05);
+            for (int i = 0; i < 7; i++)
+                board.AddNode((short)(i * 40), 0, kind: (ushort)(1 + (i % 4)), actMask: (byte)(i == 0 ? 0x7f : 0));
+            for (int i = 0; i < 6; i++)
+                board.AddLink((ushort)i, (ushort)(i + 1));
+            board.AddSphere(0x2046, sphereId: 0, count: 24, behaviour: 1, activates: 0x0103, range: 1, special: 0);
+            board.AddSphere(0x2047, sphereId: 1, count: 55, behaviour: 1, activates: 0x020c, range: 1, special: 0);
+            board.AddSphere(0x2048, sphereId: 2, count: 17, behaviour: 1, activates: 0x00d0, range: 1, special: 0);
+            board.RebuildAdjacencyIfNeeded();
+            board.CursorNode = 0;
+            board.CurrentChr = 0;
+            for (int c = 0; c < SphereGridBoard.MaxCharacters; c++)
+                board.SetCharacter(c, 0, 25);
+
+            SetChrNames(view, LongSeven);
+            var text = BuildUiText("en", "Defense +3", "Magic Defense +4");
+            var gridNames = (Dictionary<int, string>)typeof(UiText).GetField("_grid", Any)!.GetValue(text)!;
+            gridNames[3] = "HP +200";
+            gridNames[4] = "Magic +4";
+            var kernel = (Dictionary<int, string>)typeof(UiText).GetField("_kernel", Any)!.GetValue(text)!;
+            kernel[0x2046] = "Power Sphere";
+            kernel[0x2047] = "Mana Sphere";
+            kernel[0x2048] = "Speed Sphere";
+            type.GetField("_lastText", Any)!.SetValue(view, text);
+            type.GetField("_open", Any)!.SetValue(view, true);
+
+            var inspector = host.Root.Q<VisualElement>("sphere-inspector")!;
+            var panelBox = host.Root.Q<VisualElement>("sphere-panel")!;
+            Ui.Show(panelBox, true);
+            panelBox.AddToClassList("sg-panel-wide");
+            view.InspectNodeForTest(6);
+
+            foreach (var (name, w, h, scale) in new[]
+            {
+                ("1280x720@100", 1280, 720, 1.0f),
+                ("1280x720@162", 1280, 720, 1.62f),
+                ("1920x1080@100", 1920, 1080, 1.0f),
+                ("2625x1347@100", 2625, 1347, 1.0f),
+                ("2560x1080@100", 2560, 1080, 1.0f),
+                ("1024x768@162", 1024, 768, 1.62f),
+            })
+            {
+                host.LayoutAt(w, h, scale, view);
+                Rect ir = inspector.worldBound;
+                Rect pr = panelBox.worldBound;
+                Assert.That(ir.xMax, Is.LessThanOrEqualTo(pr.xMin - 4f),
+                    $"{name}: inspector overlapped wide right-dock panel (insp={ir}, panel={pr})");
+            }
+        }
+
+        [Test]
         public void SphereGridStylesForbidMidNameWrappingOnAllNodeAndStatusLabels()
         {
             string uss = File.ReadAllText(Path.Combine(
