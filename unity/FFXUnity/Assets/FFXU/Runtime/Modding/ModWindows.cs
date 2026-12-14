@@ -315,7 +315,7 @@ namespace FFXU.Modding
             if (layer == null) return;
             const float margin = 16f;
             float x = margin, y = margin;
-            var corner = Runtime.RoomMap.MapView.Corner;
+            var corner = Runtime.RoomMap.MapView.MinimapShown ? Runtime.RoomMap.MapView.Corner : null;
             if (corner != null && corner.resolvedStyle.display != DisplayStyle.None && corner.worldBound.width > 0f)
             {
                 float bottom = corner.worldBound.yMax;

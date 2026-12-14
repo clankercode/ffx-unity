@@ -128,7 +128,11 @@ namespace FFXU.Runtime
             if (show != IsShowing)
             {
                 if (show && _card == null) CreatePanel();
-                if (_card != null) _card.style.display = show ? DisplayStyle.Flex : DisplayStyle.None;
+                if (_card != null)
+                {
+                    _card.style.display = show ? DisplayStyle.Flex : DisplayStyle.None;
+                    if (show) _cardInstance = _card;
+                }
                 IsShowing = show;
                 _nextPlot = _nextText = 0;
             }

@@ -437,8 +437,15 @@ namespace FFXU.Runtime.UI
         {
             local = default;
             if (src == null || dstLayer == null || src.panel == null || dstLayer.panel == null) return false;
-            var rs = src.resolvedStyle;
-            if (rs.display == DisplayStyle.None || rs.visibility == Visibility.Hidden || rs.opacity <= 0.01f) return false;
+            if (src.style.visibility == Visibility.Hidden || src.resolvedStyle.visibility == Visibility.Hidden) return false;
+            for (var e = src; e != null; e = e.parent)
+            {
+                var st = e.style;
+                if (st.display == DisplayStyle.None) return false;
+                if (st.opacity.keyword == StyleKeyword.Undefined && st.opacity.value <= 0.01f) return false;
+                var rs = e.resolvedStyle;
+                if (rs.display == DisplayStyle.None || rs.opacity <= 0.01f) return false;
+            }
             var wb = src.worldBound;
             if (wb.width <= 1f || wb.height <= 1f) return false;
             if (ReferenceEquals(src.panel, dstLayer.panel))
@@ -472,7 +479,7 @@ namespace FFXU.Runtime.UI
             {
                 BattleHudView.CollectKeepOuts(layer, into);
             }
-            else if (includeMinimap)
+            else if (includeMinimap && RoomMap.MapView.MinimapShown)
             {
                 var corner = RoomMap.MapView.Corner;
                 if (TryElementRect(corner, layer, out Rect mini))
