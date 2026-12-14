@@ -3471,6 +3471,13 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
 - **B346 tint-glass-default landed 5e803befd** (03706c806; lead quick review): boss bars' "Tint glass to boss" is on
   by default (row, `cfg` fallback, `mod.toml`); saved choices are kept. POSTLAND OK (batch 5, Unity check + EditMode
   `BossBar|Modding|HudAnim`). Owner check 306.
+- **B343 ops-tap-regression landed 8afa6266b** (422abf31c; agy Neon review: land, 2 commits: glossary text, pad
+  sub-frame withhold + legacy `\` bind tests). Release 180's cameras failure was box load (5-8 fps put the old double
+  tap outside its 0.35 s window), not B332/B333. Owner's call: `\` is now one tap and a fixed FFXU key, kept from the
+  game. Also fixes three real GameInput bugs (same-frame release + re-press on keys and pad, a new keyboard's first
+  event). Live x-left: ops-cameras quick PASS at 60 and 8 fps, input-speed 58/58, resume-control PASS. POSTLAND OK
+  (Unity check + EditMode `GameInput|FfxuKeys|OpsCameras|SelfTestInput|Operations|AutoInput`). Owner check 307. The
+  release's cameras check is back in for 182.
 - **B347 movie-ask-stuck** (started 21:5x, Opus medium): owner's "missing" BMB_us/SIN_us after the Overdrive Sin
   fight (build 179). A movie closed mid-read (a quick load at 0.5 s) parks its read in `MovieView._left`, and
   `AskStock()` drops it without `_asks.Ended()`: the one-ask gate stays live, so no later movie is ever asked for

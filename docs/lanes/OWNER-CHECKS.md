@@ -2225,6 +2225,11 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      Tint glass to boss off gives plain frosted glass.
      Result:
 
+307. **`\` is one tap** (B343 ops-tap-regression, 8afa6266b). In the field: one press of `\` opens the operations
+     menu, one press (or Esc, pad B, mouse back, the X) closes it; holding `\` doesn't flicker. It doesn't open over
+     the Esc menu, save screens, room map, F12, name entry or a bug report; Settings › Controls shows it fixed.
+     Result:
+
 ## Done
 
 291. **Zanarkand cloister skip lands you at Spectral Keeper** (B321 zanarkand-cloister, 0c1f5f322). Enter the Zanarkand
