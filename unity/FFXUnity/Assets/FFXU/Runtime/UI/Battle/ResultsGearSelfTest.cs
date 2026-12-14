@@ -16,14 +16,13 @@ namespace FFXU.Runtime.UI.Battle
     /// equipment (17,0,1 Luca Garuda: an Ice Brand; no <c>--battle-win</c>, whose forced end rolls no drops), waits for
     /// the results screen and logs each row of "Equipment won"
     /// as text: its name, slot dots, sell value, owner, whether it runs on two lines, and the boxes of its parts.
-    /// It passes when every row shows the dots and the value its native record says, both worked out here from the
-    /// record's own bytes (apart from the game's readers), and no part leaves its row.
+    /// It passes when every row shows the dots and the sell value its native record says (loaded from
+    /// <c>arms_rate.bin</c> at boot, so no shop visit is needed; an unknown sell price fails the check), both worked
+    /// out here from the record's own bytes (apart from the game's readers), and no part leaves its row.
     /// <list type="bullet">
     /// <item><c>--results-gear-hold=SECONDS</c>: keeps the results screen up this long before the check (to watch it).</item>
     /// <item><c>--results-gear-shot</c>: saves one picture, <c>results-gear.png</c> in the run's data folder.</item>
     /// </list>
-    /// A session that has not opened a weapon shop knows no sell price (the game keeps its ability prices loaded
-    /// only while the shop runs): the rows then show dots and no value, and the log says so for each row.
     /// </summary>
     internal sealed class ResultsGearSelfTest : MonoBehaviour
     {
@@ -220,6 +219,7 @@ namespace FFXU.Runtime.UI.Battle
 
                 string tag = $"row {i} '{name?.text}': ";
                 if (at < 0) { _problems.Add(tag + "has no native record"); continue; }
+                if (sell == uint.MaxValue) _problems.Add(tag + "sell price is unknown (arms_rate.bin not loaded)");
                 if (dots == null || dotsText != wantDots) _problems.Add(tag + $"dots '{dotsText}' should be '{wantDots}'");
                 if (valueText != wantValue) _problems.Add(tag + $"value '{valueText}' should be '{wantValue}'");
 
