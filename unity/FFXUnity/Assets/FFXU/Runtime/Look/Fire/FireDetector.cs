@@ -874,10 +874,15 @@ namespace FFXU.Runtime.Looks.Fire
             if (r2 > maxRSq) maxRSq = r2;
         }
 
+        /// <summary>
+        /// The median of the first <paramref name="count"/> values of <paramref name="buf"/> (0 for none), which it
+        /// leaves sorted. Lane B315: sorted by <see cref="FloatSort"/> (no comparer allocation a call, as
+        /// <c>Array.Sort</c> made); finite values come out in the same order.
+        /// </summary>
         internal static float MedianInPlace(float[] buf, int count)
         {
             if (count <= 0) return 0f;
-            Array.Sort(buf, 0, count);
+            FloatSort.Sort(buf, count);
             int mid = count >> 1;
             return (count & 1) != 0 ? buf[mid] : (buf[mid - 1] + buf[mid]) * 0.5f;
         }
