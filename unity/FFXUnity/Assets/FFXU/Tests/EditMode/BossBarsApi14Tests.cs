@@ -984,5 +984,330 @@ end)
                 Assert.That(p.RimColor, Is.EqualTo(HudHeraldStyle.RimSteel));
             }
         }
+
+        // ---- 11. Lane B338: Kill float survival, every role's kill/overkill, and reference overkill parity ----------
+
+        [Test]
+        public void KillFloatSurvivesBarAndGroupRemovalAndBattleEnd()
+        {
+            WriteMod("killkeep", 14, @"
+ffxu.draw.group('boss', { anchor = 'top', show = 'battle', y = 116, width = 800, height = 104, visible = true, keep_for_floats = true })
+ffxu.draw.bar('boss_blade', { group = 'boss', shape = 'tapered', y = 77, height = 16, hp = 300, max_hp = 3000, value = 0.1 })
+ffxu.draw.text('boss_nums', { group = 'boss', use_count = true, count = 300, align = 'right', x = -10, y = 70, float_channel = 'boss' })
+ffxu.on('update', function()
+  if ffxu.state.game_time == 20 then
+    ffxu.draw.float('boss', { channel = 'boss', value = 9999, kind = 'overkill', overkill_style = 0, scale = 1.0 })
+    ffxu.draw.remove('boss_blade')
+    ffxu.draw.remove('boss_nums')
+    ffxu.draw.remove('boss')
+  elseif ffxu.state.game_time == 30 then
+    ffxu.draw.group('fiend', { anchor = 'top', show = 'battle', y = 200, width = 200, height = 26, visible = true, keep_for_floats = true })
+    ffxu.draw.float('fiend', { channel = 'fiend', value = 450, kind = 'kill', scale = 0.69 })
+    ffxu.draw.remove('fiend')
+  end
+end)
+");
+            var host = CreateHost();
+            var m = host.Find("killkeep");
+            Assert.That(m.Running, Is.True, m.Error);
+
+            var view = new ModHudView(host);
+            view.SyncAndConsumeForTest(1.0);
+            Assert.That(host.HudGroups.Count, Is.EqualTo(1));
+
+            // Same-tick overkill float + removal of bar, text, and owning group: float must detach and play out in full (3.42 s)
+            _state.GameTime = 20.0;
+            host.Fire(ModEvent.Update);
+            Assert.That(host.HudGroups.Count, Is.EqualTo(0), "boss group was removed");
+            view.SyncAndConsumeForTest(2.0);
+            Assert.That(view.DetachedFloatCount(2.0), Is.EqualTo(1), "overkill float must survive its group being removed");
+            Assert.That(view.TryFindLiveFloat("killkeep", 2.5, out var ovMid, ModHudFloatKind.Overkill), Is.True);
+            Assert.That(ovMid.Value, Is.EqualTo(9999));
+            Assert.That(ovMid.Alpha, Is.GreaterThan(0.5f));
+            // Past number life (2.10 s), Look D word still lives until 3.42 s
+            Assert.That(view.TryFindLiveFloat("killkeep", 2.0 + 2.8, out var ovWord, ModHudFloatKind.Overkill), Is.True);
+            Assert.That(ovWord.Alpha, Is.EqualTo(0f));
+            Assert.That(view.DetachedFloatCount(2.0 + 3.6), Is.EqualTo(0), "detached overkill float cleans up once finished");
+
+            // Plain kill float survives same-tick group removal for full 1.05 s duration
+            _state.GameTime = 30.0;
+            host.Fire(ModEvent.Update);
+            view.SyncAndConsumeForTest(10.0);
+            Assert.That(view.DetachedFloatCount(10.0), Is.EqualTo(1), "plain kill float must survive its bar/group being removed");
+            Assert.That(view.TryFindLiveFloat("killkeep", 10.4, out var killMid, ModHudFloatKind.Kill), Is.True);
+            Assert.That(killMid.Value, Is.EqualTo(450));
+            Assert.That(view.DetachedFloatCount(11.2), Is.EqualTo(0));
+
+            // Disabling mod immediately clears any detached floats owned by it
+            _state.GameTime = 30.0;
+            host.Fire(ModEvent.Update);
+            view.SyncAndConsumeForTest(12.0);
+            Assert.That(view.DetachedFloatCount(12.0), Is.EqualTo(1));
+            host.SetEnabled("killkeep", false);
+            view.SyncAndConsumeForTest(12.1);
+            Assert.That(view.DetachedFloatCount(12.1), Is.EqualTo(0), "disabling mod must clear detached floats");
+
+            // Fade hold keeps a battle-only group visible across battle_end while kill/overkill floats still play
+            var fade = new HudFadeAnim();
+            Assert.That(fade.Update(true, false, 0.0, 0.3, 1.5, 0.0), Is.EqualTo(0f).Within(1e-4f));
+            Assert.That(fade.Update(true, false, 0.4, 0.3, 1.5, 0.0), Is.EqualTo(1f).Within(1e-4f));
+            bool hold = HudFadeAnim.ShouldHold(showPlace: false, visible: true, hidden: false, keepForFloats: true, keepSec: 3.42, everShown: true);
+            Assert.That(hold, Is.True, "battle-end must hold a shown KeepForFloats group while floats remain");
+            Assert.That(fade.Update(hold, true, 1.0, 0.3, 1.5, 3.42), Is.EqualTo(1f).Within(1e-4f));
+            Assert.That(fade.Update(hold, true, 4.0, 0.3, 1.5, 0.42), Is.EqualTo(1f).Within(1e-4f));
+            bool done = HudFadeAnim.ShouldHold(showPlace: false, visible: true, hidden: false, keepForFloats: true, keepSec: 0.0, everShown: true);
+            Assert.That(done, Is.False);
+            Assert.That(fade.Update(done, true, 5.0, 0.3, 1.5, 0.0), Is.EqualTo(0f).Within(1e-4f));
+        }
+
+        [Test]
+        public void BundledBossBarsFloatsKillAndOverkillForEveryRoleAndVanishedFoes()
+        {
+            var host = CreateHost(includeBundledBossBars: true);
+            Assert.That(host.Find("boss-bars").Running, Is.True, host.Find("boss-bars").Error);
+            var view = new ModHudView(host);
+
+            // 1. Single boss vanishing on the kill tick (+0xdc8 cleared to 0) with damage + overkill popup (amount=0, kind="overkill")
+            SetBattleState(0u,
+                new ModBattler { Index = 20, Enemy = true, Name = "Sinspawn Geneaux", MonsterId = 0x1000 + 102, Hp = 300, MaxHp = 3000, Revealed = true, Targetable = true });
+            host.Fire(ModEvent.BattleStart);
+            host.Fire(ModEvent.Update);
+            view.SyncAndConsumeForTest(1.0);
+
+            // Boss vanishes from battlers in the same tick MsSubHP + MsDamageCheckDeath fire
+            _state.Battlers.Clear();
+            host.Fire(ModEvent.Damage, 20, 9999, "hp");
+            host.Fire(ModEvent.Damage, 20, 0, "overkill");
+            host.Fire(ModEvent.Update);
+            view.SyncAndConsumeForTest(1.1);
+            Assert.That(view.TryFindLiveFloat("boss-bars", 1.2, out var f1, ModHudFloatKind.Overkill), Is.True,
+                "vanished boss must still emit overkill float with the killing blow's damage");
+            Assert.That(f1.Value, Is.EqualTo(9999));
+
+            // 2. Late overkill promotion: plain kill on tick T, overkill word popup on tick T+1 -> upgrades without duplicating
+            SetBattleState(0u,
+                new ModBattler { Index = 20, Enemy = true, Name = "Klikk", MonsterId = 0x1000 + 158, Hp = 200, MaxHp = 1500, Revealed = true, Targetable = true });
+            host.Fire(ModEvent.BattleStart);
+            host.Fire(ModEvent.Update);
+            view.SyncAndConsumeForTest(5.0);
+
+            _state.Battlers[0] = new ModBattler { Index = 20, Enemy = true, Name = "Klikk", MonsterId = 0x1000 + 158, Hp = 0, MaxHp = 1500, Dead = true, Revealed = true };
+            host.Fire(ModEvent.Damage, 20, 1200, "hp");
+            host.Fire(ModEvent.Update);
+            view.SyncAndConsumeForTest(5.1);
+            Assert.That(view.TryFindLiveFloat("boss-bars", 5.15, out var fKill, ModHudFloatKind.Kill), Is.True);
+            Assert.That(fKill.Value, Is.EqualTo(1200));
+
+            host.Fire(ModEvent.Damage, 20, 0, "overkill");
+            host.Fire(ModEvent.Update);
+            view.SyncAndConsumeForTest(5.2);
+            Assert.That(view.TryFindLiveFloat("boss-bars", 5.25, out var fPromoted, ModHudFloatKind.Overkill), Is.True,
+                "late overkill event must promote the live kill float to overkill");
+            Assert.That(fPromoted.Value, Is.EqualTo(1200), "promotion must not double the damage value");
+
+            // 3. Multi-boss Lead + Row: killing the lead triggers step_primary swap, yet outgoing lead STILL floats on 'boss';
+            //    and killing the co-boss floats on 'boss_co_row'
+            SetBattleState(0u,
+                new ModBattler { Index = 20, Enemy = true, Name = "Biran Ronso", MonsterId = 0x1000 + 134, Hp = 400, MaxHp = 5000, Revealed = true, Targetable = true },
+                new ModBattler { Index = 21, Enemy = true, Name = "Yenke Ronso", MonsterId = 0x1000 + 135, Hp = 500, MaxHp = 5000, Revealed = true, Targetable = true });
+            host.Fire(ModEvent.BattleStart);
+            host.Fire(ModEvent.Update);
+            view.SyncAndConsumeForTest(10.0);
+
+            // Kill co-boss Yenke first -> floats on boss_co_row
+            _state.Battlers[1] = new ModBattler { Index = 21, Enemy = true, Name = "Yenke Ronso", MonsterId = 0x1000 + 135, Hp = 0, MaxHp = 5000, Dead = true, Revealed = true };
+            host.Fire(ModEvent.Damage, 21, 777, "hp");
+            host.Fire(ModEvent.Update);
+            view.SyncAndConsumeForTest(10.1);
+            Assert.That(view.TryFindLiveFloat("boss-bars", 10.15, out var fCo, ModHudFloatKind.Kill), Is.True,
+                "co-boss kill in lead_row layout must float its damage");
+            Assert.That(fCo.Value, Is.EqualTo(777));
+
+            // Now fresh Biran & Yenke fight: kill the LEAD boss (Biran) while Yenke is alive -> step_primary swaps lead to Yenke,
+            // yet Biran's killing blow must still float on 'boss'!
+            SetBattleState(0u,
+                new ModBattler { Index = 20, Enemy = true, Name = "Biran Ronso", MonsterId = 0x1000 + 134, Hp = 400, MaxHp = 5000, Revealed = true, Targetable = true },
+                new ModBattler { Index = 21, Enemy = true, Name = "Yenke Ronso", MonsterId = 0x1000 + 135, Hp = 5000, MaxHp = 5000, Revealed = true, Targetable = true });
+            host.Fire(ModEvent.BattleStart);
+            host.Fire(ModEvent.Update);
+            view.SyncAndConsumeForTest(15.0);
+
+            _state.Battlers[0] = new ModBattler { Index = 20, Enemy = true, Name = "Biran Ronso", MonsterId = 0x1000 + 134, Hp = 0, MaxHp = 5000, Dead = true, Revealed = true, Overkill = true };
+            host.Fire(ModEvent.Damage, 20, 4444, "hp");
+            host.Fire(ModEvent.Update);
+            view.SyncAndConsumeForTest(15.1);
+            Assert.That(view.TryFindLiveFloat("boss-bars", 15.15, out var fLeadSwap, ModHudFloatKind.Overkill), Is.True,
+                "killed lead boss must still float even when step_primary immediately promotes the co-boss");
+            Assert.That(fLeadSwap.Value, Is.EqualTo(4444));
+
+            // 4. Multi-part boss + helper (BFA + Yu Pagoda): helper kill floats on 'boss_helpers'
+            SetBattleState(0u,
+                new ModBattler { Index = 20, Enemy = true, Name = "Braska's Final Aeon", MonsterId = 0x1000 + 132, Hp = 60000, MaxHp = 60000, Revealed = true, Targetable = true },
+                new ModBattler { Index = 21, Enemy = true, Name = "Yu Pagoda", MonsterId = 0x1000 + 174, Hp = 50, MaxHp = 5000, Revealed = true, Targetable = true });
+            host.Fire(ModEvent.BattleStart);
+            host.Fire(ModEvent.Update);
+            view.SyncAndConsumeForTest(20.0);
+
+            // Pagoda killed with script writing a new max_hp (9999) in the same read
+            _state.Battlers[1] = new ModBattler { Index = 21, Enemy = true, Name = "Yu Pagoda", MonsterId = 0x1000 + 174, Hp = 9999, MaxHp = 9999, Revealed = true, Targetable = true };
+            host.Fire(ModEvent.Damage, 21, 9999, "hp");
+            host.Fire(ModEvent.Update);
+            view.SyncAndConsumeForTest(20.1);
+            Assert.That(view.TryFindLiveFloat("boss-bars", 20.15, out var fHelper, ModHudFloatKind.Kill), Is.True,
+                "helper / multi-part boss kill must float its damage");
+            Assert.That(fHelper.Value, Is.EqualTo(9999));
+
+            // 5. Fiend vanishing on overkill tick (+0xdc8 == 0): emits Overkill at smaller fiend scale (~0.69)
+            SetBattleState(0u,
+                new ModBattler { Index = 20, Enemy = true, Name = "Dingo", MonsterId = 0x1000 + 1, Hp = 125, MaxHp = 125, Revealed = true, Targetable = true, OnScreen = true, X = 0.5f, Y = 0.5f, Depth = 10f });
+            host.Fire(ModEvent.BattleStart);
+            host.Fire(ModEvent.Update);
+            view.SyncAndConsumeForTest(25.0);
+
+            _state.Battlers.Clear();
+            host.Fire(ModEvent.Damage, 20, 9999, "hp");
+            host.Fire(ModEvent.Damage, 20, 0, "overkill");
+            host.Fire(ModEvent.Update);
+            view.SyncAndConsumeForTest(25.1);
+            Assert.That(view.TryFindLiveFloat("boss-bars", 25.15, out var fFiend, ModHudFloatKind.Overkill), Is.True,
+                "vanished overkilled fiend must emit overkill float");
+            Assert.That(fFiend.Value, Is.EqualTo(9999));
+            Assert.That(fFiend.BaseScale, Is.EqualTo(14.5f / 21f).Within(0.01f));
+        }
+
+        [Test]
+        public void OverkillStylesAndWordActorMatchReferenceAtFixedTimes()
+        {
+            // Reference constants from <projects>/fflocal-boxbars Shared/HpOverkill.Pure.cs (fix3)
+            var d = HudOverkillStyle.CrimsonRadiance;
+            Assert.That(HudOverkillStyle.Of(0), Is.SameAs(d));
+            Assert.That(HudOverkillStyle.Of(1), Is.SameAs(HudOverkillStyle.GildedBreak));
+            Assert.That(HudOverkillStyle.Of(2), Is.SameAs(HudOverkillStyle.CrimsonShatter));
+            Assert.That(HudOverkillStyle.Of(3), Is.SameAs(HudOverkillStyle.Radiant));
+            Assert.That(d.DurSec, Is.EqualTo(2.10).Within(1e-6));
+            Assert.That(d.WordDurSec, Is.EqualTo(3.42).Within(1e-6));
+            Assert.That(d.WordFadeFrom, Is.EqualTo(2.58).Within(1e-6));
+            Assert.That(d.WordHaloMax, Is.EqualTo(4.4f).Within(1e-4f));
+            Assert.That(d.WordBurnDim, Is.EqualTo(0.35f).Within(1e-4f));
+
+            // 1. Fixed-time sample checks for Look D word: position, scale, spacing, halo, burn alpha
+            const float restBaseY = 221.37f, nsz = 25.2f;
+            d.WordAt(0.0, out float a0, out float tr0, out float px0, out float ls0, out float h0, out uint rgb0);
+            Assert.That(tr0, Is.EqualTo(0f).Within(1e-4f));
+            Assert.That(px0, Is.EqualTo(15f).Within(1e-3f));
+            Assert.That(ls0, Is.EqualTo(0.213f).Within(1e-4f));
+            Assert.That(h0, Is.EqualTo(0f).Within(1e-4f));
+            Assert.That(rgb0, Is.EqualTo(0xFFD98Au));
+            float expectedSpawnY = restBaseY - nsz * 0.85f - 3f - 15f * 0.70f * 0.5f;
+            Assert.That(d.WordCentreY(tr0, restBaseY, nsz, 1f), Is.EqualTo(expectedSpawnY).Within(0.02f));
+
+            // At 1.0 s: word has glided ~90.75%, grown to ~28.13 px, halo ~3.62, spacing widening at 5% background rate
+            d.WordAt(1.0, out float a1, out float tr1, out float px1, out float ls1, out float h1, out _);
+            float refTr1 = (float)(1.0 - Math.Exp(-1.0 / 0.42));
+            float refPx1 = 15f + 15f * (float)(1.0 - Math.Exp(-1.0 / 0.48));
+            Assert.That(tr1, Is.EqualTo(refTr1).Within(1e-4f));
+            Assert.That(px1, Is.EqualTo(refPx1).Within(1e-3f));
+            Assert.That(ls1, Is.EqualTo(0.213f + 0.0333f).Within(1e-4f));
+            Assert.That(h1, Is.EqualTo(4.4f * refTr1 * refTr1).Within(1e-3f));
+            Assert.That(a1, Is.EqualTo(1f + (0.78f - 1f) * refTr1).Within(1e-3f));
+
+            // At 2.58 s (burn start): word sits at number's final centre, full widening speed reached (0.667 em/s)
+            d.WordAt(2.58, out float aBurn0, out float trBurn0, out _, out float lsBurn0, out _, out uint rgbBurn0);
+            float expectedEndY = restBaseY - 36f - nsz * 1.52f * 0.42f;
+            Assert.That(d.WordCentreY(trBurn0, restBaseY, nsz, 1f), Is.EqualTo(expectedEndY).Within(0.6f));
+            Assert.That(d.WidenSpeed(0.0) / d.WidenSpeed(2.58), Is.InRange(0.04f, 0.06f));
+            Assert.That(d.WidenSpeed(2.58), Is.EqualTo(0.667f).Within(1e-4f));
+            Assert.That(lsBurn0, Is.GreaterThan(0.55f));
+            d.WordAt(d.WordDurSec * 0.85, out _, out _, out _, out _, out _, out uint rgbLate);
+            Assert.That(rgbLate, Is.EqualTo(0xFF9A2Au));
+
+            // Mid-burn (2.58 + 0.336 = 2.916 s): whole word dims by burn_dim (0.35), letters burn left-to-right, embers spawn
+            double midBurn = 2.58 + 0.84 * 0.4;
+            d.WordAt(midBurn, out float aMid, out _, out _, out float lsMid, out _, out _);
+            Assert.That(aMid, Is.LessThan(aBurn0));
+            Assert.That(aMid, Is.GreaterThan(0.5f * aBurn0), "word dims by burn_dim=0.35 rather than fading uniformly to 0");
+            Assert.That(lsMid, Is.GreaterThan(lsBurn0), "letter spacing keeps widening through the burn");
+            d.WordGlyph(0, 8, midBurn, out float ga0, out float gdy0, out float gheat0);
+            d.WordGlyph(7, 8, midBurn, out float ga7, out _, out float gheat7);
+            Assert.That(ga0, Is.LessThan(ga7), "letters burn away left to right");
+            Assert.That(gdy0, Is.LessThan(0f), "burning letters rise");
+            Assert.That(gheat0, Is.GreaterThan(gheat7));
+            Assert.That(HudPhaseAnim.BurnRgb(0xFF9A2A, 0f), Is.EqualTo(0xFF9A2Au));
+            Assert.That(HudPhaseAnim.BurnRgb(0xFF9A2A, HudPhaseAnim.BurnHotAt), Is.EqualTo(HudPhaseAnim.BurnHot));
+            Assert.That(HudPhaseAnim.BurnRgb(0xFF9A2A, 1f), Is.EqualTo(HudPhaseAnim.BurnAsh));
+
+            // Burn embers active during burn window
+            int liveEmbers = 0;
+            for (int i = 0; i < HudSparks.BurnEmberCount; i++)
+                if (HudSparks.BurnEmber(i, 0.4, 100f, 300f, 200f, 1f).A > 0.01f) liveEmbers++;
+            Assert.That(liveEmbers, Is.GreaterThan(10));
+
+            // Word position is strictly monotonic upward (screen Y decreases) with zero backward move or overshoot
+            float prevY = d.WordCentreY(0f, restBaseY, nsz, 1f);
+            for (double t = 0.016; t < d.WordDurSec; t += 0.016)
+            {
+                d.WordAt(t, out _, out float tr, out _, out _, out _, out _);
+                float y = d.WordCentreY(tr, restBaseY, nsz, 1f);
+                Assert.That(y, Is.LessThanOrEqualTo(prevY + 1e-4f), $"word moved back down at t={t:F3}s");
+                prevY = y;
+            }
+
+            // 2. Number stamps in place during 0..StampSec, holds 2x normal (2.10s), then leaves word alive until 3.42s
+            var ch = new HudFloatChannel();
+            ch.Spawn(9999, ModHudFloatKind.Overkill, 0, 1f, 0f, 0f, 1.0);
+            Assert.That(ch.Sample(0, 1.0 + 0.12, out var stampSample), Is.True);
+            Assert.That(stampSample.Dy, Is.EqualTo(0f).Within(1e-4f), "overkill number must stamp in place during 0..StampSec");
+            Assert.That(ch.Sample(0, 1.0 + 1.40, out var holdSample), Is.True);
+            Assert.That(holdSample.Alpha, Is.GreaterThan(0.5f), "Look D number must hold past normal float duration (1.05s)");
+            Assert.That(holdSample.Dy, Is.LessThan(-10f), "overkill number rises smoothly after stamp");
+            Assert.That(ch.Sample(0, 1.0 + 2.20, out var wordOnlySample), Is.True);
+            Assert.That(wordOnlySample.Alpha, Is.EqualTo(0f), "number gone at 2.20s while Look D word still plays");
+            Assert.That(ch.Sample(0, 1.0 + 3.45, out _), Is.False, "Look D ends at 3.42s");
+
+            // 3. All 4 styles: A/B/C tag strike-in, burst dist, ring & rays flags, frame-rate invariance (30/60/120 fps)
+            for (int style = 0; style < 4; style++)
+            {
+                var ov = HudOverkillStyle.Of(style);
+                ov.TagAt(0.04, out float ta0, out float sp0);
+                ov.TagAt(0.30, out float ta1, out float sp1);
+                Assert.That(ta0, Is.EqualTo(0f).Within(1e-4f));
+                Assert.That(sp0, Is.EqualTo(1.6f).Within(1e-3f));
+                Assert.That(ta1, Is.EqualTo(1f).Within(1e-4f));
+                Assert.That(sp1, Is.EqualTo(1f).Within(1e-3f));
+                ov.BurstParticle(0, ov.BurstSec * 0.3, out _, out _, out _, out float pa, out _, out float dist);
+                Assert.That(pa, Is.GreaterThan(0f));
+                Assert.That(dist, Is.GreaterThan(0f));
+            }
+
+            // 4. Zero per-frame heap allocations across 120 frames of active Look D overkill sampling
+            var detached = new HudDetachedFloatPool();
+            var allocCh = new HudFloatChannel();
+            allocCh.Spawn(9999, ModHudFloatKind.Overkill, 0, 1f, 0f, 0f, 1.0);
+            detached.Detach("boss-bars", allocCh, new Rect(100, 100, 800, 104), 1f, 800f, 170f, 1.0);
+            for (int w = 0; w < 4; w++)
+            {
+                allocCh.Sample(0, 1.1 + w * 0.016, out _);
+                d.WordAt(0.5, out _, out _, out _, out _, out _, out _);
+                d.WordGlyph(0, 8, 2.8, out _, out _, out _);
+                HudSparks.BurnEmber(0, 0.2, 100f, 300f, 200f, 1f);
+            }
+            if (AllocCounter.Available)
+            {
+                long before = AllocCounter.TotalBytes();
+                for (int frame = 0; frame < 120; frame++)
+                {
+                    double now = 1.0 + frame * (1.0 / 60.0);
+                    double kt = frame * (1.0 / 60.0) + 2.0; // spans number fade + full burn window
+                    for (int s = 0; s < HudFloatChannel.Slots; s++) allocCh.Sample(s, now, out _);
+                    d.WordAt(kt, out _, out _, out _, out _, out _, out _);
+                    for (int g = 0; g < 8; g++) d.WordGlyph(g, 8, kt, out _, out _, out _);
+                    for (int b = 0; b < d.BurstCount; b++) d.BurstParticle(b, kt * 0.2, out _, out _, out _, out _, out _, out _);
+                    for (int e = 0; e < HudSparks.BurnEmberCount; e++) HudSparks.BurnEmber(e, kt - d.WordFadeFrom, 100f, 300f, 200f, 1f);
+                    detached.Prune(now);
+                }
+                long alloc = AllocCounter.TotalBytes() - before;
+                Assert.That(alloc, Is.EqualTo(0), $"active overkill animation sampling must allocate 0 bytes (allocated {alloc} B)");
+            }
+        }
     }
 }

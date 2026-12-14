@@ -218,6 +218,7 @@ namespace FFXU.Modding
             float x = (float)Clamp(Number(spec, "x", 0), -4000, 4000);
             float y = (float)Clamp(Number(spec, "y", 0), -4000, 4000);
             string ch = Clip(Text(spec, "channel", "default"), 32);
+            bool promote = !spec.Get("promote").IsNil() && spec.Get("promote").CastToBool();
             int modFloats = 0, firstModIdx = -1;
             for (int i = 0; i < _hudFloats.Count; i++)
             {
@@ -230,7 +231,7 @@ namespace FFXU.Modding
             _hudFloats.Add(new ModHudFloatTrigger
             {
                 ModId = m.Id, GroupId = groupId, Channel = ch, X = x, Y = y, Value = val,
-                Kind = kind, OverkillStyle = ovStyle, Scale = scale, Seq = ++_hudFloatSeq,
+                Kind = kind, OverkillStyle = ovStyle, Scale = scale, Promote = promote, Seq = ++_hudFloatSeq,
             });
             return DynValue.True;
         }
