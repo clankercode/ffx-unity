@@ -266,6 +266,10 @@ pub struct Battler {
     /// (`MsGetNextCTB(actor, 1, 0, 0)`).
     pub ctb: u8,
     pub tick: u8,
+    /// Lane B320: extra per-battler flags (wire byte 11, previously padding 0):
+    /// bit 0 (`0x01`) overkill flag (`+0xf5f != 0`), bit 1 (`0x02`) overkill
+    /// threshold spent (`+0x5a4 > 0 && +0xf60 <= 0 && NO_OVERKILL == 0`).
+    pub extra_flags: u8,
     /// Its name in the game's encoding (`MsGetRamChrName`, `+0x540`).
     pub name: Vec<u8>,
     /// Its Overdrive gauge and the gauge's full mark (`+0x5bc`, `+0x5bd`).
@@ -553,6 +557,9 @@ pub struct View {
     /// Lane B189: the aeons of the open summon list (`None` unless the open
     /// list is one), for `ffxu_battle_aeons` (kept out of the "FXBV" bytes).
     pub aeons: Option<crate::aeon_preview::Preview>,
+    /// Lane B320: `MsGetBattleScene` (`field << 16 | formation`, 0 outside
+    /// battle), for `ffxu_battle_scene` (kept out of the "FXBV" bytes).
+    pub scene: u32,
 }
 
 /// The game's live target lists (`TOBtlMakeTargetTargetBit`, lane B92).
@@ -593,6 +600,7 @@ impl Default for View {
             reserve: Vec::new(),
             spoil_models: Vec::new(),
             aeons: None,
+            scene: 0,
         }
     }
 }
@@ -738,6 +746,17 @@ fn battlers(mem: &mut impl Mem) -> Vec<Battler> {
                 .collect();
             let (icon_type, icon_number, ctb) = (b(0x5c2), b(0x5c3), b(0x65c));
             let tick = ffx_battle::damage::bridge::ms_get_next_ctb(mem, a, 1, 0, 0);
+            let mut extra_flags = 0u8;
+            if i >= FIRST_MONSTER {
+                if mem.read::<u8>(a.wrapping_add(0xf5f)) != 0 {
+                    extra_flags |= 1;
+                }
+                let threshold = mem.read::<i32>(a.wrapping_add(0x5a4));
+                let counter = mem.read::<i32>(a.wrapping_add(0xf60));
+                if threshold > 0 && counter <= 0 && ffx_battle::death::bridge::NO_OVERKILL.get(mem) == 0 {
+                    extra_flags |= 2;
+                }
+            }
             Some(Battler {
                 index: i.to_le_bytes()[0],
                 flags,
@@ -747,6 +766,7 @@ fn battlers(mem: &mut impl Mem) -> Vec<Battler> {
                 slot,
                 ctb,
                 tick: u8::try_from(tick).unwrap_or(u8::MAX),
+                extra_flags,
                 name,
                 limit,
                 limit_max,
@@ -1236,6 +1256,7 @@ pub fn read<S: Source>(source: &S, update: u32, overkills: &mut Overkills) -> Vi
         reserve,
         spoil_models: spoil_models(&mem),
         aeons,
+        scene: ffx_battle::state::bridge::ms_get_battle_scene(&mem),
     }
 }
 
@@ -1377,7 +1398,7 @@ pub fn encode(v: &View) -> Vec<u8> {
         b.extend(x.id.to_le_bytes());
         b.extend(x.slot.to_le_bytes());
         let n = x.name.len().min(NAME_BYTES);
-        b.extend([x.ctb, n as u8, x.tick, 0]);
+        b.extend([x.ctb, n as u8, x.tick, x.extra_flags]);
         b.extend(&x.name[..n]);
         b.resize(start + 12 + NAME_BYTES, 0);
         b.extend([x.limit, x.limit_max, x.left, u8::from(x.head.is_some())]);
@@ -2893,5 +2914,51 @@ mod tests {
             let x2 = v2.battlers.iter().find(|x| x.index == 20).unwrap();
             assert_eq!(x2.flags & 0x40, 0, "clearing +{off:#x} must hide enemy limit bar");
         }
+    }
+
+    #[test]
+    fn extra_flags_read_overkill_and_threshold_spent_and_scene() {
+        let m = battle();
+        // Set battle scene pointers: field = 0x012f, formation = 0x47 -> 0x012f_0047
+        let field_ptr = 0x3000_0000u32;
+        let group_ptr = 0x3000_0010u32;
+        m.u32(0x0112_a9f0, field_ptr);
+        m.u32(0x0112_a9fc, group_ptr);
+        m.put(field_ptr, &0x012fi16.to_le_bytes());
+        m.put(group_ptr, &[0x47u8]);
+
+        // Monster 20: overkill flag (+0xf5f) set, threshold unspent (+0x5a4=500, +0xf60=200)
+        let mon20 = TOP + 20 * SIZE;
+        m.put(mon20 + 0xf5f, &[1]);
+        m.put(mon20 + 0x5a4, &500i32.to_le_bytes());
+        m.put(mon20 + 0xf60, &200i32.to_le_bytes());
+
+        // Monster 21: flag clear, threshold spent (+0x5a4=800, +0xf60=0)
+        let mon21 = TOP + 21 * SIZE;
+        m.put(mon21 + 0x5a4, &800i32.to_le_bytes());
+        m.put(mon21 + 0xf60, &0i32.to_le_bytes());
+
+        let v = read(&m, 101, &mut Overkills::default());
+        assert_eq!(v.scene, 0x012f_0047);
+        let b20 = v.battlers.iter().find(|x| x.index == 20).unwrap();
+        let b21 = v.battlers.iter().find(|x| x.index == 21).unwrap();
+        let bp0 = v.battlers.iter().find(|x| x.index == 0).unwrap();
+        assert_eq!(b20.extra_flags, 1, "overkill flag only");
+        assert_eq!(b21.extra_flags, 2, "threshold spent only");
+        assert_eq!(bp0.extra_flags, 0, "party member never sets monster overkill flags");
+
+        let wire = encode(&v);
+        let at20 = HEADER + BATTLER * v.battlers.iter().position(|x| x.index == 20).unwrap();
+        let at21 = HEADER + BATTLER * v.battlers.iter().position(|x| x.index == 21).unwrap();
+        assert_eq!(wire[at20 + 11], 1);
+        assert_eq!(wire[at21 + 11], 2);
+
+        // NO_OVERKILL suppresses threshold-spent bit (bit 1), flag bit 0 still reflects +0xf5f
+        m.put(0x0112_a914, &[1]);
+        let v2 = read(&m, 102, &mut Overkills::default());
+        assert_eq!(v2.battlers.iter().find(|x| x.index == 21).unwrap().extra_flags, 0);
+        // Outside battle: scene is 0
+        m.put(0x0112_a8e0, &[0]);
+        assert_eq!(read(&m, 103, &mut Overkills::default()).scene, 0);
     }
 }
