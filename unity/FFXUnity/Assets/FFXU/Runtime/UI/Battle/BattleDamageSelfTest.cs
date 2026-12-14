@@ -31,7 +31,8 @@ namespace FFXU.Runtime.UI.Battle
     /// it ends (not with <c>--damage-probe-only</c>). A number's place (its "visible" count) is judged at the first
     /// frame its label is laid out: one first shown in the logged frame has no layout yet (lane B330). One
     /// <c>ffx dmg: ALLOC</c> line, before the first LIFE line, says what the numbers' code allocated over that
-    /// number's life after its first frame (the player's allocation counter; 0 once the label is built).
+    /// number's life after its first frame (the player's allocation counter, frame by frame: the frames that made,
+    /// wrote or hid a label, the others, and which of those held a byte).
     /// </summary>
     [DefaultExecutionOrder(200)]
     internal sealed class BattleDamageSelfTest : MonoBehaviour
@@ -80,8 +81,7 @@ namespace FFXU.Runtime.UI.Battle
         /// at the end of its first), logged (<c>ffx dmg: ALLOC</c>) as that number's life ends.
         /// </summary>
         private bool _allocOn;
-        private long _allocStart;
-        private int _allocFramesStart;
+        private BattleHudView.AllocTally _allocStart;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install()
@@ -163,7 +163,7 @@ namespace FFXU.Runtime.UI.Battle
                 if (!hud.CountAllocations) hud.CountAllocations = true;
                 else if (_firstLife != null && !_allocOn)
                 {
-                    _allocOn = true; _allocStart = hud.AllocatedBytes; _allocFramesStart = hud.AllocFrames;
+                    _allocOn = true; _allocStart = hud.Tally;
                 }
             }
 
@@ -441,18 +441,29 @@ namespace FFXU.Runtime.UI.Battle
         /// <summary>
         /// Lane B330: what the numbers' code allocated from the first number's second frame to its last (its label
         /// built by then): the player's allocation counter (<see cref="AllocCounter"/>) on the battle view's reading,
-        /// clock and placing of numbers, read before this line's own text is made.
+        /// clock and placing of numbers, frame by frame, read before this line's own text is made. A frame that made
+        /// a label, set its text or hid it (a number born or gone) <c>changed</c> one; the others are <c>steady</c>,
+        /// and the first of those with bytes are listed (<c>frame:bytes:number</c>: a number the game still lists reads
+        /// 1000, plus its age in tenths of a clock tick).
         /// </summary>
         private void LogAlloc()
         {
             _allocOn = false;
             var hud = BattleHudView.Current;
             if (hud == null) return;
-            long bytes = hud.AllocatedBytes - _allocStart;
-            int frames = hud.AllocFrames - _allocFramesStart;
-            Debug.Log(hud.AllocatedBytes < 0 || _allocStart < 0
+            var a = _allocStart;
+            var b = hud.Tally;
+            int frames = b.Frames - a.Frames, changed = b.ChangedFrames - a.ChangedFrames, steady = b.SteadyFrames - a.SteadyFrames, busy = b.Busy - a.Busy;
+            long changedBytes = b.ChangedBytes - a.ChangedBytes, steadyBytes = b.SteadyBytes - a.SteadyBytes;
+            var at = new System.Text.StringBuilder();
+            for (int i = 0; i < BattleHudView.BusyKept && i < b.Busy && hud.BusyFrames[i] >= a.Frames; i++)
+            {
+                if (at.Length != 0) at.Append(", ");
+                at.Append(hud.BusyFrames[i] - a.Frames).Append(':').Append(hud.BusyBytes[i]).Append(':').Append(hud.BusyStates[i]);
+            }
+            Debug.Log(!AllocCounter.Available
                 ? $"ffx dmg: ALLOC life=1 frames={frames} {AllocCounter.NotMeasurable}"
-                : $"ffx dmg: ALLOC life=1 frames={frames} bytes={bytes} ({(frames > 0 ? (double)bytes / frames : 0):F2} B a frame; the numbers' code from the number's second frame; {AllocCounter.SourceName})");
+                : $"ffx dmg: ALLOC life=1 frames={frames} changed={changed} bytes={changedBytes} steady={steady} bytes={steadyBytes} busy={busy} at=[{at}] (the numbers' code from the number's second frame; changed: a frame that made a label, set its text or hid it; at: frame:bytes:number, 1000 while the game listed it, plus its age in tenths of a clock tick; {AllocCounter.SourceName})");
         }
 
         /// <summary>Lane B330: the number's own clock over its life, in ms (its drawn age, 30 ticks a second).</summary>
