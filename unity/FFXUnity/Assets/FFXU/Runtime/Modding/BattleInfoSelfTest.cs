@@ -768,6 +768,7 @@ namespace FFXU.Modding
                     // Wait for Spectral Keeper to lay Glyph Mines (mined circles enter CTB order with InOrder=true while staying NotTarget)
                     if (mined > 0)
                     {
+                        if (_spedUp) { _spedUp = false; host.Game!.SetSpeed(1.0); }
                         var eff = new System.Text.StringBuilder();
                         foreach (var e in s.Effects.Running)
                             eff.Append($" [{e.Slot}:id=0x{e.Id:x8},chr={e.Character},k={e.Kind},end={e.Ended}]");
@@ -776,8 +777,10 @@ namespace FFXU.Modding
                         Go(4, now);
                         break;
                     }
-                    // Pass party turn with Defend (0x2f) so Spectral Keeper gets its turn quickly
-                    Tap(host, s, Defend, now, 0.5);
+                    // Keep party alive with Supercharge (F2 = 0x3c) and 2x speed while Defending to Spectral Keeper's Glyph Mine turn
+                    if (!s.Boosters.Powerup) { Tap(host, s, 0x3c, now, 0.5); break; }
+                    if (!_spedUp) { _spedUp = true; host.Game!.SetSpeed(2.0); }
+                    Tap(host, s, Defend, now, 0.4);
                     break;
                 case 4:
                     LiveLook.Set(true, "selftest");
