@@ -932,10 +932,22 @@ namespace FFXU.Runtime.UI.Battle
         private ClassicLibrary.Instance? _airshipMap;
         private double _airshipBuilt = -100;
         private readonly List<Draw> _airshipDraws = new(64);
+        internal bool HasAirshipCache => _airshipMap != null || _airshipDraws.Count > 0;
 
         /// <summary>True iff <paramref name="b"/> is an enemy-side battler whose game CTB icon type is the airship (<see cref="AirshipIconType"/>).</summary>
         internal static bool IsAirshipBattler(BattlerInfo? b) =>
             b != null && b.Monster && b.IconType == AirshipIconType;
+
+        /// <summary>Why an airship battler (<c>IconType == 0x17</c>) cannot be drawn yet, or null when ready.</summary>
+        internal static string? AirshipBlockReason(bool hasActor, bool actorVisible, bool hasMap)
+        {
+            if (!hasActor) return "no actor";
+            if (!actorVisible) return "hidden";
+            if (!hasMap) return "no airship";
+            return null;
+        }
+
+        internal IReadOnlyList<Draw> AirshipDrawsFor(ClassicLibrary.Instance map, double now) => AirshipDrawsOf(map, now);
 
         /// <summary>True iff a map part's world bounds belong to the airship itself rather than a sky dome or horizon skirt.</summary>
         internal static bool IsAirshipMapPart(Bounds bounds, bool isSkirt)
@@ -1094,10 +1106,13 @@ namespace FFXU.Runtime.UI.Battle
                 foreach (var a in s.Actors) if (a.Slot == b.Slot) { actor = a; break; }
                 bool actorVisible = actor != null && PortraitVisible(b, actor, s.Effects.Magic);
                 // lane B339: Cid's airship battler (IconType 0x17) uses a 1-triangle dummy actor (m149) while the live
-                // Fahrenheit airship is already in the battle map; draw the map's airship parts side-on instead.
-                if (IsAirshipBattler(b) && actor != null && actorVisible && world.MapInstance is { Parts: { Count: > 0 } } map)
+                // Fahrenheit airship is already in the battle map; draw the map's airship parts side-on instead, and
+                // never fall back to the dummy actor while the map is absent or still loading.
+                if (IsAirshipBattler(b))
                 {
-                    var shipDraws = AirshipDrawsOf(map, now);
+                    if (AirshipBlockReason(actor != null, actorVisible, world.MapInstance is { Parts: { Count: > 0 } }) is { } shipWhy)
+                        return Skip(ref c, shipWhy);
+                    var shipDraws = AirshipDrawsOf(world.MapInstance!, now);
                     var camPos = UnityEngine.Camera.main != null ? UnityEngine.Camera.main.transform.position : Vector3.right;
                     if (shipDraws.Count > 0 && AirshipBounds(shipDraws, out var shipBox)
                         && AimAirship(shipBox, camPos, out centre, out direction, out radius))

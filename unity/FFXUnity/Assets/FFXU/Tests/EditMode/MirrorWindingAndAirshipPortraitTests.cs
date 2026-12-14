@@ -2,10 +2,12 @@ using System.Collections.Generic;
 using FFXU.Api;
 using FFXU.Runtime;
 using FFXU.Runtime.Allocation;
+using FFXU.Runtime.UI;
 using FFXU.Runtime.UI.Battle;
 using NUnit.Framework;
 using UnityEngine;
 using UnityEngine.Rendering;
+using UnityEngine.UIElements;
 
 namespace FFXU.Tests.EditMode
 {
@@ -60,6 +62,65 @@ namespace FFXU.Tests.EditMode
             Assert.That(Mathf.Abs(dir.x), Is.GreaterThan(0.75f), $"expected side-on view (got dir={dir})");
             Assert.That(dir.y, Is.GreaterThan(0.05f).And.LessThan(0.45f), "slightly elevated");
             Assert.That(radius, Is.GreaterThan(300f).And.LessThan(800f));
+        }
+
+        [Test]
+        public void BattleHudViewDisposeReleasesPortraitRenderTargets()
+        {
+            var shader = Resources.Load<Shader>("ClassicCharacter") ?? Shader.Find("FFXU/Classic/Character");
+            var mapRoot = new GameObject("airship-map-dispose-test");
+            var hullGo = new GameObject("hull");
+            var mesh = new Mesh();
+            var mat = shader != null ? new Material(shader) : null;
+            var hud = new BattleHudView(new VisualElement());
+            try
+            {
+                hullGo.transform.SetParent(mapRoot.transform, false);
+                mesh.vertices = new[] { Vector3.zero, new Vector3(100f, 0f, 0f), new Vector3(0f, 100f, 100f) };
+                mesh.SetTriangles(new[] { 0, 1, 2 }, 0);
+                mesh.RecalculateBounds();
+                hullGo.AddComponent<MeshFilter>().sharedMesh = mesh;
+                var mr = hullGo.AddComponent<MeshRenderer>();
+                if (mat != null) mr.sharedMaterial = mat;
+                var map = new ClassicLibrary.Instance(mapRoot);
+                map.Parts.Add(new ClassicLibrary.Part(mr, mesh, default, 0, 0));
+
+                hud.Portraits.Pass(-1, -1, 64, 48);
+                hud.Portraits.EnsureTargets();
+                hud.Portraits.AirshipDrawsFor(map, 10.0);
+                Assert.That(hud.Portraits.HasRenderTargets, Is.True);
+                Assert.That(hud.Portraits.HasAirshipCache, Is.True);
+
+                hud.Portraits.Clear();
+                Assert.That(hud.Portraits.HasRenderTargets, Is.False, "Clear must release RTs after battle");
+                Assert.That(hud.Portraits.HasAirshipCache, Is.False, "Clear must drop cached map instance after battle");
+
+                hud.Portraits.EnsureTargets();
+                hud.Portraits.AirshipDrawsFor(map, 20.0);
+                Assert.That(hud.Portraits.HasRenderTargets, Is.True);
+                Assert.That(hud.Portraits.HasAirshipCache, Is.True);
+
+                hud.Dispose();
+                Assert.That(hud.Portraits.HasRenderTargets, Is.False,
+                    "BattleHudView.Dispose must release portrait RenderTextures and clear cached map/model refs");
+                Assert.That(hud.Portraits.HasAirshipCache, Is.False);
+            }
+            finally
+            {
+                hud.Portraits.Dispose();
+                if (mat != null) Object.DestroyImmediate(mat);
+                Object.DestroyImmediate(mesh);
+                Object.DestroyImmediate(mapRoot);
+            }
+        }
+
+        [Test]
+        public void AirshipBattlerBlockReasonRefusesMissingMapInsteadOfDummyFallback()
+        {
+            Assert.That(BattlePortraits.AirshipBlockReason(hasActor: false, actorVisible: false, hasMap: true), Is.EqualTo("no actor"));
+            Assert.That(BattlePortraits.AirshipBlockReason(hasActor: true, actorVisible: false, hasMap: true), Is.EqualTo("hidden"));
+            Assert.That(BattlePortraits.AirshipBlockReason(hasActor: true, actorVisible: true, hasMap: false), Is.EqualTo("no airship"));
+            Assert.That(BattlePortraits.AirshipBlockReason(hasActor: true, actorVisible: true, hasMap: true), Is.Null);
         }
     }
 
