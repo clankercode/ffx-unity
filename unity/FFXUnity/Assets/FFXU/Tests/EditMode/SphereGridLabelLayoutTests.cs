@@ -618,6 +618,131 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void SweepBannerStopButtonAndToastNeverOverflowDockAtAnyScale()
+        {
+            using var host = new LayoutHost();
+            using var view = new SphereGridView(host.Root);
+            var type = typeof(SphereGridView);
+            Ui.Show(host.Root.Q<VisualElement>("sphere-grid")!, true);
+
+            var dockArea = host.Root.Q<VisualElement>("sphere-dock-area")!;
+            var sweepBanner = (VisualElement)type.GetField("_sweepBanner", Any)!.GetValue(view)!;
+            var sweepText = (Label)type.GetField("_sweepText", Any)!.GetValue(view)!;
+            var sweepPill = sweepBanner.Q<VisualElement>(className: "sg-sweep-pill")!;
+            var sweepStop = sweepBanner.Q<Button>(className: "sg-sweep-stop")!;
+            var toastHost = (VisualElement)type.GetField("_toastHost", Any)!.GetValue(view)!;
+            var toastText = (Label)type.GetField("_toastText", Any)!.GetValue(view)!;
+            var toastCard = toastHost.Q<VisualElement>(className: "sg-toast")!;
+
+            Ui.Show(sweepBanner, true);
+            Ui.Show(toastHost, true);
+
+            string[] messages =
+            {
+                "Sweeping to #521...  ·  Step 22/28  ·  Activating Magic Defense +4",
+                "ノード#521へスウィープ移動中...  ·  ステップ 22/28  ·  オートプロテス・魔法防御＋４を発動しています",
+                "Sweeping to #521...  ·  Step 22/28  ·  Activating Really Long Ability Name That Exceeds A Narrow Screen Width",
+            };
+
+            foreach (string msg in messages)
+            {
+                Ui.Text(sweepText, msg);
+                Ui.Text(toastText, msg);
+                foreach (var (name, w, h, scale) in new[]
+                {
+                    ("1280x720@100", 1280, 720, 1.0f),
+                    ("1280x720@162", 1280, 720, 1.62f),
+                    ("1920x1080@100", 1920, 1080, 1.0f),
+                    ("2625x1347@100", 2625, 1347, 1.0f),
+                    ("2560x1080@100", 2560, 1080, 1.0f),
+                    ("1024x768@162", 1024, 768, 1.62f),
+                })
+                {
+                    host.LayoutAt(w, h, scale, view);
+                    Rect dr = dockArea.worldBound;
+                    Rect sp = sweepPill.worldBound;
+                    Rect st = sweepStop.worldBound;
+                    Rect tc = toastCard.worldBound;
+
+                    Assert.That(sp.xMin, Is.GreaterThanOrEqualTo(dr.xMin - 1f), $"{name}: sweep pill overflowed dock left (dock={dr}, pill={sp})");
+                    Assert.That(sp.xMax, Is.LessThanOrEqualTo(dr.xMax + 1f), $"{name}: sweep pill overflowed dock right (dock={dr}, pill={sp})");
+                    Assert.That(st.xMax, Is.LessThanOrEqualTo(sp.xMax + 1f), $"{name}: Stop [Esc] button clipped/pushed past sweep pill (pill={sp}, stop={st})");
+                    Assert.That(st.xMax, Is.LessThanOrEqualTo(host.LogicalWidth - 1f), $"{name}: Stop [Esc] button pushed off screen (stop={st}, logicalW={host.LogicalWidth})");
+                    Assert.That(st.height, Is.LessThan(34f), $"{name}: Stop [Esc] button wrapped ({st})");
+                    Assert.That(tc.xMin, Is.GreaterThanOrEqualTo(dr.xMin - 1f), $"{name}: toast overflowed dock left (dock={dr}, toast={tc})");
+                    Assert.That(tc.xMax, Is.LessThanOrEqualTo(dr.xMax + 1f), $"{name}: toast overflowed dock right (dock={dr}, toast={tc})");
+                }
+            }
+        }
+
+        [Test]
+        public void SettledHoverTriggersZeroLayoutRebuildsAndJpFitsAllViewports()
+        {
+            using var host = new LayoutHost();
+            using var view = new SphereGridView(host.Root);
+            var type = typeof(SphereGridView);
+            Ui.Show(host.Root.Q<VisualElement>("sphere-grid")!, true);
+
+            BuildTestBoard(view, 0x7f);
+            SetChrNames(view, JapaneseSeven);
+            var text = BuildUiText("jp", "物理防御＋４（長いノード名）", "命中＋３");
+            var renderFooter = type.GetMethod("RenderFooter", Any)!;
+            var updateHover = type.GetMethod("UpdateHoverTooltip", Any)!;
+            var footer = host.Root.Q<VisualElement>("sphere-title")!;
+            var footerWrap = host.Root.Q<VisualElement>("sphere-footer-unlocked")!;
+            var toolbar = host.Root.Q<VisualElement>("sphere-toolbar")!;
+            var hoverBox = host.Root.Q<VisualElement>("sphere-hover")!;
+            var hoverWrap = host.Root.Q<VisualElement>("sphere-hover-unlocked")!;
+            var hoverChipsHost = host.Root.Q<VisualElement>("sphere-hover-unlocked-chips")!;
+            var snap = new Snapshot();
+
+            foreach (var (name, w, h, scale) in new[]
+            {
+                ("1280x720@100", 1280, 720, 1.0f),
+                ("1920x1080@100", 1920, 1080, 1.0f),
+                ("2625x1347@100", 2625, 1347, 1.0f),
+                ("2560x1080@100", 2560, 1080, 1.0f),
+                ("3440x1440@100", 3440, 1440, 1.0f),
+                ("1024x768@162", 1024, 768, 1.62f),
+            })
+            {
+                type.GetField("_footerCursor", Any)!.SetValue(view, int.MinValue);
+                renderFooter.Invoke(view, new object[] { snap, text, 0, 0, false });
+                type.GetField("_pointerInside", Any)!.SetValue(view, true);
+                type.GetField("_hoveredNode", Any)!.SetValue(view, 0);
+                type.GetField("_hoverKey", Any)!.SetValue(view, null);
+                host.LayoutAt(w, h, scale, view);
+                type.GetField("_lastPointerPos", Any)!.SetValue(view, new Vector2(host.LogicalWidth - 24f, host.LogicalHeight - 24f));
+                updateHover.Invoke(view, new object[] { text, 0 });
+                host.LayoutAt(w, h, scale, view);
+
+                var footerChips = VisibleChips(host.Root, "sphere-footer-unlock-");
+                var hoverChips = VisibleChips(host.Root, "sphere-hover-unlock-");
+                AssertChipsIntactAndContained(footer, footerWrap, footerChips, $"jp-footer-{name}");
+                AssertChipsIntactAndContained(hoverBox, hoverWrap, hoverChips, $"jp-hover-{name}");
+                Assert.That(footer.worldBound.xMax, Is.LessThanOrEqualTo(toolbar.worldBound.xMin - 4f),
+                    $"jp-footer-{name}: collided with toolbar (footer={footer.worldBound}, toolbar={toolbar.worldBound})");
+                Assert.That(hoverBox.worldBound.xMax, Is.LessThanOrEqualTo(host.LogicalWidth - 2f),
+                    $"jp-hover-{name}: ran off right edge (hover={hoverBox.worldBound}, logicalW={host.LogicalWidth})");
+                Assert.That(hoverBox.worldBound.xMin, Is.GreaterThanOrEqualTo(2f),
+                    $"jp-hover-{name}: ran off left edge (hover={hoverBox.worldBound})");
+            }
+
+            // Verify zero GeometryChangedEvents across 10 frames of pointer motion over the same hovered node.
+            int geomEvents = 0;
+            hoverBox.RegisterCallback<GeometryChangedEvent>(_ => geomEvents++);
+            hoverChipsHost.RegisterCallback<GeometryChangedEvent>(_ => geomEvents++);
+            footer.RegisterCallback<GeometryChangedEvent>(_ => geomEvents++);
+            for (int f = 0; f < 10; f++)
+            {
+                type.GetField("_lastPointerPos", Any)!.SetValue(view, new Vector2(host.LogicalWidth - 30f - f * 2f, 260f + f));
+                updateHover.Invoke(view, new object[] { text, 0 });
+                host.LayoutAt(1024, 768, 1.62f, view);
+            }
+            Assert.That(geomEvents, Is.EqualTo(0), "hovering the same node must not trigger per-frame layout rebuilds");
+        }
+
+        [Test]
         public void SphereGridStylesForbidMidNameWrappingOnAllNodeAndStatusLabels()
         {
             string uss = File.ReadAllText(Path.Combine(

@@ -392,6 +392,8 @@
 .sg-sweep-pill {
     flex-direction: row;
     align-items: center;
+    max-width: 100%;
+    overflow: hidden;
     padding: 7px 14px;
     background-color: rgba(12, 30, 42, 0.94);
     border-width: 1px;
@@ -408,6 +410,10 @@
     -unity-font-style: bold;
     color: #f6e6c4;
     white-space: nowrap;
+    flex-shrink: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
 }
 
 .sg-sweep-stop {
@@ -439,6 +445,8 @@
 }
 
 .sg-toast {
+    max-width: 100%;
+    overflow: hidden;
     padding: 6px 14px;
     background-color: rgba(10, 26, 36, 0.92);
     border-width: 1px;
@@ -454,6 +462,10 @@
     font-size: 14px;
     color: #f4ebd2;
     white-space: nowrap;
+    flex-shrink: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
 }
 
 /* ---- Right Dock: Game List Panel (Command / Items / Confirm / Help) ---- */
