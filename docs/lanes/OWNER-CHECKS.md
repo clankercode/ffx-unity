@@ -2715,7 +2715,7 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      (Catoblepas) or any fight: let a party member be KO'd. Rikku (and everyone) lies flat on the ground with knees
      that bend, never frozen in the air or propped up by ribbons, sashes or coat tails. If the body falls outside the
      battle's idle shot or under the menus, the camera eases back a little (within limits) to keep it in view, and
-     eases back again after a revive. Options › Battle "Keep KO'd bodies in view" (or `--ko-framing=off`) turns
+     eases back again after a revive. Options › Game "Keep KO'd fighters in view" (or `--ko-framing=off`) turns
      it off.
      Result:
 

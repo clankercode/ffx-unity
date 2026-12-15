@@ -3915,3 +3915,10 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   catch-up (Kilika woods) have ~5-10 ms headroom. Follow-ups: (a) `--skip-vfx-draw` on by default (Baaj 59→31 ms per
   update): fix or sign off the spell-battle lockstep noise on Kilika `10,0,1` first (kept runs already differ the
   same way); (b) trim the rest of `game_render`/`updateFFX` on the null back end.
+- B425 ko-body LANDED d238e01f6 (Opus-high review: land with follow-ups, 3 fixes: framing eases back after a revive,
+  whole-party framing buffer 64→96 points, Fit/HUD + plan census tests; filtered EditMode 115/115, sweep 3/3, FFX-2
+  low-HP 13/13; batch 55 POSTLAND OK 114/115, 1 skipped). Owner check 387. Cloth bones carry no ragdoll weight, knees
+  hinge, bodies held up in the air are woken, and FFXU's idle shot frames KO'd fighters. Follow-ups: (a) revive grip
+  and shove self-test checks are timing-sensitive (fail on build 203 too); (b) census should skip off-field fighters
+  (Echuilles c005 at 0,0,0); (c) framing runs at its limits at UI scale 2; (d) no real battle slope tested (Calm Lands
+  floor is flat); (e) Auron has one stiff elbow; (f) first-fall allocation (B133).
