@@ -57,6 +57,7 @@ mod load_stalls; // lane B206 (load-stalls): boot and room-load main-thread stal
 mod keys;
 mod layer_state; // lane B164 (water-edges): 2D layer runtime alpha, offset/scale, UI prerender flags
 mod cheats; // lane B290 (mod-actions): grant AP at the frame boundary
+mod save_editor; // lane B416 (save-editor-1): live save-block reader and typed edit queue
 mod map_jump; // lane B66 (room-warp)
 mod media;
 mod message_text;
@@ -87,6 +88,7 @@ mod texanim; // lane B19 (room-animations)
 mod char_texanim; // lane B324 (cid-tears): per-character texture animation overlay layers
 mod tex_audit; // lane B112 (texture-high): opt-in cluster texture size logger
 mod vfx_actors; // lane B181 (battle-visuals-2): VFX-drawn / mesh-alpha characters (aeon KO/dismiss/summon)
+mod mesh_matrices; // lane B419 (mimic-look): off-world character slots and graphicAddMeshMatrix draws
 mod actor_hsv; // lane B193 (petrify-look): per-character HSV pass state and Petrify (stone) status
 mod vfx_cull; // lane B110 (kilika-road): bypass field-effect camera cull in own cameras
 mod world_skip; // lane N3 (host-cost): the game's unseen world draw skipped

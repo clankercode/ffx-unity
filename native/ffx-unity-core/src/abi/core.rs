@@ -176,6 +176,16 @@ pub unsafe extern "C" fn ffxu_snapshot_update(g: *mut Game) -> i64 {
     unsafe { with_game(g, |_| crate::snapshots::global().update()) }
 }
 
+/// The game's ticks (`Sg_MainLoop` calls, 30 a second at 1×) so far, or -1 without a game. The same counter the
+/// snapshot tick marks record (B408's FPS HUD ticks/s card reads it every display frame, so it must not parse).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_snapshot_tick(g: *mut Game) -> i64 {
+    if g.is_null() {
+        return -1;
+    }
+    unsafe { with_game(g, |_| i64::from(crate::media::updates())) }
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ffxu_request_battle(
     g: *mut Game,
