@@ -238,14 +238,18 @@ namespace FFXU.Runtime.RoomMap
         private Texture2D? _field;
         private Vector4 _fieldRect, _fade = new(1e6f, 1e6f, 2e6f, 1e6f);
         private bool _hasField, _slab;
-        // Lane B371 (map-fog): lazy-allocated fog mask textures and scratch buffers (zero allocations on no-fog rooms).
+        // Lane B371 / B397 (map-fog / fog-reveal): lazy-allocated fog mask textures and Remastered reveal animator
+        // (zero allocations on no-fog rooms; Classic stays instant, matching the game's rcbgGuideUpdateWalk).
         private Texture2D? _fogClassicTex, _fogSmoothTex;
         private byte[]? _fogClassicBytes, _fogSmoothBytes;
-        private float[]? _fogScratchA, _fogScratchB;
+        private MapFogRevealState? _fogReveal;
         private bool _fogActive, _fogClassicLook, _fogClassicReady, _fogSmoothReady;
         private Vector4 _fogRect;
         private int _fogVersion;
+        /// <summary>For the checks' before-and-after clips: skip the Remastered fog reveal fade (instant pop, pre-B397).</summary>
+        internal static bool InstantFogForChecks { get; set; }
         internal bool FogPassActive => _fogActive;
+        internal bool FogAnimating => _fogActive && !_fogClassicLook && _fogReveal != null && _fogReveal.IsAnimating;
         internal int FogPassDraws { get; private set; }
         public readonly MarkerMesh Markers = new();
         public RenderTexture? Picture => _live.Final;
@@ -680,31 +684,36 @@ namespace FFXU.Runtime.RoomMap
         }
 
         /// <summary>
-        /// Lane B371 (map-fog): updates the active fog-of-war mask state. No-fog rooms (and toggle-off) skip texture
-        /// allocation and mask passes completely; when active, only the current look's mask texture is rebuilt and
-        /// uploaded when the native bitmap changes or the look switches.
+        /// Lane B371 / B397 (map-fog / fog-reveal): updates the active fog-of-war mask state. No-fog rooms (and
+        /// toggle-off) skip texture allocation and mask passes completely; Classic updates instantly (matching the
+        /// game's <c>rcbgGuideUpdateWalk</c>); Remastered eases newly revealed cells in over ~0.5 s of real time
+        /// while snapping on room load, save load, look switch, and toggling fog back on.
         /// </summary>
-        internal bool SetFog(bool active, bool classicLook, float originX, float originZ, float cellSize, byte[]? bitmap, bool bitmapChanged)
+        internal bool SetFog(bool active, bool classicLook, float originX, float originZ, float cellSize, byte[]? bitmap, bool bitmapChanged, double now = 0.0, bool snap = false)
         {
             if (!active || bitmap == null || bitmap.Length < MapFog.BitmapBytes || cellSize <= 0f)
             {
                 // review B371: masks built before the fog went off (toggle, room change) are stale once it comes back:
                 // the game keeps revealing while the toggle is off, and the next fog room has another bitmap
                 _fogClassicReady = _fogSmoothReady = false;
+                _fogReveal?.Reset();
                 if (!_fogActive) return false;
                 _fogActive = false;
                 _fogVersion++;
                 _live.HasBase = _still.HasBase = false;
                 return true;
             }
-            if (bitmapChanged) { _fogClassicReady = false; _fogSmoothReady = false; }
             var rect = new Vector4(originX, originZ, 1f / (MapFog.GridSize * cellSize), 1f);
+            bool wasSmoothActive = _fogActive && !_fogClassicLook && _fogSmoothReady && _fogRect == rect;
+            if (bitmapChanged) { _fogClassicReady = false; _fogSmoothReady = false; }
             bool needBuild = classicLook ? !_fogClassicReady : !_fogSmoothReady;
-            bool changed = !_fogActive || _fogClassicLook != classicLook || _fogRect != rect || needBuild;
-            if (!changed) return false;
+            bool stateChanged = !_fogActive || _fogClassicLook != classicLook || _fogRect != rect;
+            if (!stateChanged && !needBuild) return false;
 
+            bool invalidate = stateChanged;
             if (classicLook)
             {
+                _fogReveal?.Reset();
                 if (!_fogClassicReady)
                 {
                     _fogClassicBytes ??= new byte[MapFog.TotalCells];
@@ -717,6 +726,7 @@ namespace FFXU.Runtime.RoomMap
                     _fogClassicTex.SetPixelData(_fogClassicBytes, 0);
                     _fogClassicTex.Apply(false, false);
                     _fogClassicReady = true;
+                    invalidate = true;
                 }
             }
             else
@@ -725,16 +735,20 @@ namespace FFXU.Runtime.RoomMap
                 {
                     const int n = MapFog.SmoothSize;
                     _fogSmoothBytes ??= new byte[n * n];
-                    _fogScratchA ??= new float[n * n];
-                    _fogScratchB ??= new float[n * n];
-                    MapFog.BuildSmoothMask(bitmap, _fogSmoothBytes, _fogScratchA, _fogScratchB);
+                    _fogReveal ??= new MapFogRevealState();
                     if (_fogSmoothTex == null)
                     {
                         _fogSmoothTex = new Texture2D(n, n, TextureFormat.R8, false, true)
                         { name = "Map fog smooth", hideFlags = HideFlags.HideAndDontSave, wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear };
                     }
-                    _fogSmoothTex.SetPixelData(_fogSmoothBytes, 0);
-                    _fogSmoothTex.Apply(false, false);
+                    bool doSnap = snap || InstantFogForChecks || !wasSmoothActive;
+                    bool bytesChanged = _fogReveal.ApplyBitmap(bitmap, now, _fogSmoothBytes, doSnap);
+                    if (bytesChanged || doSnap || stateChanged)
+                    {
+                        _fogSmoothTex.SetPixelData(_fogSmoothBytes, 0);
+                        _fogSmoothTex.Apply(false, false);
+                        invalidate = true;
+                    }
                     _fogSmoothReady = true;
                 }
             }
@@ -742,9 +756,48 @@ namespace FFXU.Runtime.RoomMap
             _fogActive = true;
             _fogClassicLook = classicLook;
             _fogRect = rect;
+            if (invalidate)
+            {
+                _fogVersion++;
+                _live.HasBase = _still.HasBase = false;
+            }
+            return invalidate || FogAnimating;
+        }
+
+        /// <summary>
+        /// Lane B397 (fog-reveal): advances the Remastered fog reveal animation on real time <paramref name="now"/>.
+        /// O(1) no-op on no-fog rooms, Classic look, or once settled; zero allocations. Returns true when the mask
+        /// texture changed and the minimap / room map / Esc still should redraw.
+        /// </summary>
+        internal bool TickFog(double now)
+        {
+            if (!_fogActive || _fogClassicLook || _fogReveal == null || !_fogReveal.IsAnimating
+                || _fogSmoothBytes == null || _fogSmoothTex == null)
+            {
+                return false;
+            }
+            if (!_fogReveal.Tick(now, _fogSmoothBytes))
+                return false;
+            _fogSmoothTex.SetPixelData(_fogSmoothBytes, 0);
+            _fogSmoothTex.Apply(false, false);
             _fogVersion++;
             _live.HasBase = _still.HasBase = false;
             return true;
+        }
+
+        /// <summary>
+        /// Lane B397: samples the current animated Remastered fog mask (0..1) at <paramref name="world"/> so newly
+        /// uncovered discovery markers fade in alongside the receding mist. Zero allocations.
+        /// </summary>
+        internal float SampleFogReveal(Vector3 world)
+        {
+            if (!_fogActive || _fogClassicLook || _fogSmoothBytes == null) return 1f;
+            float u = (world.x - _fogRect.x) * _fogRect.z;
+            float v = (_fogRect.y - world.z) * _fogRect.z;
+            if (u < 0f || u > 1f || v < 0f || v > 1f) return 0f;
+            int x = Mathf.Clamp((int)(u * MapFog.SmoothSize), 0, MapFog.SmoothSize - 1);
+            int y = Mathf.Clamp((int)(v * MapFog.SmoothSize), 0, MapFog.SmoothSize - 1);
+            return _fogSmoothBytes[y * MapFog.SmoothSize + x] * (1f / 255f);
         }
 
         // ---- targets -----------------------------------------------------------------------------------------------
