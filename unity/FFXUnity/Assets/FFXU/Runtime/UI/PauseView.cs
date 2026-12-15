@@ -102,7 +102,14 @@ namespace FFXU.Runtime.UI
         private static readonly string[] EncounterRows = { "Encounters    None", "Encounters    Normal", "Encounters    Frequent" };
         private static readonly string[] AutoRows = { "Auto battle    Off", "Auto battle    On" };
         /// <summary>Lane B290: the Mods page's keys (the filter box shows with many actions).</summary>
-        private static readonly string[] ModsHelp = { "[Esc] Back    [↑↓] Select    [←→] Button / Fold    [Enter] Run    [Tab] Filter", "[B] Back    [D-pad] Select    [A] Run    [Y] Filter", "[○] Back    [D-pad] Select    [×] Run    [△] Filter" };
+        /* Lane B435: every page also ends in a Back / Resume bar (the mouse clicks it; Down past the last row reaches it). */
+        private const string NavHelp = "    [↓]↓ Back · Resume";
+        private static readonly string[] ModsHelp =
+        {
+            "[Esc] Back    [↑↓] Select    [←→] Button / Fold    [Enter] Run    [Tab] Filter" + NavHelp,
+            "[B] Back    [D-pad] Select    [A] Run    [Y] Filter" + NavHelp,
+            "[○] Back    [D-pad] Select    [×] Run    [△] Filter" + NavHelp,
+        };
         private static readonly string[] KeyboardHelp = { "[Esc] Close    [↑↓] Select    [Enter] Confirm", "[Esc] Back    [↑↓] Select    [←→] Change    [Enter] Confirm" };
         private static readonly string[] PadHelp = { "[View] Close    [D-pad] Select    [A] Confirm", "[B] Back    [D-pad] Select or change    [A] Confirm" };
         private static readonly string[] PlayStationHelp = { "[Share] Close    [D-pad] Select    [×] Confirm", "[○] Back    [D-pad] Select or change    [×] Confirm" };
@@ -110,6 +117,7 @@ namespace FFXU.Runtime.UI
         private readonly VisualElement _dim, _box, _rail, _pause;
         /// <summary>The Esc menu's layer (glass, pages, prompts). Later siblings paint on top of game messages.</summary>
         internal VisualElement Layer => _dim;
+        internal string HelpTextForTest => _help.text;
         private readonly Label _title, _help, _noteLabel, _pauseTitle;
         // Review of B250: drawn only while warming, so the fallback font's atlas holds FallbackGlyphs before any menu.
         private readonly Label _warmGlyphs = new Label(FallbackGlyphs)
@@ -251,6 +259,8 @@ namespace FFXU.Runtime.UI
             _menu.Present(HomeLabels, 0, local: _select);
             _options = new OptionsPanel(pages, ui);
             _mods = new ModActionsView(pages, ui); // lane B290
+            _mods.Leave = this.Back; // lane B435: the mods pages' Back at the mods list is the menu's own Back
+            _mods.Resume = this.Resume; // ...and their Resume closes the menu
             _options.OpenModActions = () => OpenMods(true);
             _options.EscMusicChanged = RefreshAudioHold; // lane B356
             // The selection recolours rows (background, border, label): with DynamicColor that is a colour update, not a
@@ -1383,13 +1393,13 @@ namespace FFXU.Runtime.UI
         }
 
         /// <summary>One frame's presses on the Mods page. While its filter box has the keys, only Esc (or the pad's B),
-        /// Enter and Down act: the other keys are typed.</summary>
+        /// the mouse's back button (lane B435), Enter and Down act: the other keys are typed.</summary>
         private void ModsInput(in MenuKeys i)
         {
             _dirty = true;
             if (_mods.FilterHasKeys)
             {
-                if (i.Escape || i.Pad == 8192) _mods.Back();
+                if (i.Escape || i.Pad == 8192 || PcMenuRouting.MouseBack) _mods.Back();
                 else if (i.Enter || i.Down || i.Pad == 4096) _mods.Navigate(false, true, false, false);
                 return;
             }

@@ -56,9 +56,20 @@ namespace FFXU.Runtime.UI
         internal bool LineIsError(int i) => (uint)i < (uint)_shownLines.Count && _lines[i].ClassListContains("pc-mod-log-error");
         internal string FilterLabel => _buttons[(int)Bar.Filter].text;
         internal Bar BarCursor => (Bar)_barCursor;
+        /// <summary>Lane B435: the cursor is on the bar, not on a line.</summary>
+        internal bool OnBar => _lineCursor < 0;
+        /// <summary>Lane B435: the cursor is on the last line shown (of the bar too when there is no line).</summary>
+        internal bool OnLastLine => _lineCursor < 0 ? _shownLines.Count == 0 : _lineCursor == _shownLines.Count - 1;
+        /// <summary>
+        /// Lane B435: set by the page while its Back / Resume bar has the turn: then no bar button and no line is
+        /// highlighted.
+        /// </summary>
+        internal bool OuterFocus { get; set; }
         /// <summary>The line the cursor is on (-1: on the bar).</summary>
         internal int LineCursor => _lineCursor;
         internal bool Following => _follow;
+        internal bool BarFocused(Bar bar) => _buttons[(int)bar].ClassListContains("pc-mod-btn-focused");
+        internal bool LineFocused(int i) => (uint)i < (uint)_lines.Count && _lines[i].ClassListContains("ui-row-selected");
 
         internal ModLogsView(VisualElement parent)
         {
@@ -156,6 +167,21 @@ namespace FFXU.Runtime.UI
         /// <summary>Moves the bar's cursor (tests).</summary>
         internal void SelectBar(Bar bar) { _barCursor = (int)bar; _lineCursor = -1; Present(); }
 
+        /// <summary>
+        /// Lane B435: the cursor to the last line shown (the page's Back / Resume bar hands it back going up); it stays
+        /// on the bar when there is no line.
+        /// </summary>
+        internal void SelectLastLine()
+        {
+            _lineCursor = _shownLines.Count > 0 ? _shownLines.Count - 1 : -1;
+            _follow = true;
+            Present();
+            ScrollToCursor();
+        }
+
+        /// <summary>Lane B435: draws the cursor again (the page's Back / Resume bar took or gave back the turn).</summary>
+        internal void Refresh() => Present();
+
         internal void Press(Bar bar, int step)
         {
             switch (bar)
@@ -242,9 +268,9 @@ namespace FFXU.Runtime.UI
         private void Present()
         {
             for (int i = 0; i < BarCount; i++)
-                _buttons[i].EnableInClassList("pc-mod-btn-focused", _lineCursor < 0 && i == _barCursor);
+                _buttons[i].EnableInClassList("pc-mod-btn-focused", !OuterFocus && _lineCursor < 0 && i == _barCursor);
             for (int i = 0; i < _shownLines.Count; i++)
-                _lines[i].EnableInClassList("ui-row-selected", i == _lineCursor);
+                _lines[i].EnableInClassList("ui-row-selected", !OuterFocus && i == _lineCursor);
             Moved();
         }
 
