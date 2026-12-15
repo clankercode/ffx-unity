@@ -1076,16 +1076,17 @@ namespace FFXU.Runtime.UI
         /// stretched the 4:3 box to 16:9, ignored the padding and clamped the negative x of kami00's labels (map 140
         /// is one of the maps whose type-1 windows the game leaves unclamped, <c>0x01327104</c>) to the screen edge.
         ///
-        /// Lane B435: over a UI prerender overlay without a sidebar (a route map: genk10's Shoopuf map, the ships' maps)
-        /// that box is 1.44 times narrower than the art, which <see cref="MapLayers.LayerToNdc"/> draws 512 px across the
-        /// painting, so every name stood 300-400 px right of its mark (the owner, 2026-12-16). There x follows the art
-        /// (<see cref="MapLayers.UiOverlayViewX"/>); y and every other surface are as before.
+        /// Lane B435: over a UI prerender overlay without a sidebar (a route map: genk10's Shoopuf map, the ships'
+        /// maps) that box is 1.44 times narrower than the art, which <see cref="MapLayers.LayerToNdc"/> draws 512 px
+        /// across the painting, so every name stood 300-400 px right of its mark (the owner, 2026-12-16). There x
+        /// follows the art (<see cref="MapLayers.UiOverlayViewX"/>); y and every other surface are as before.
         ///
-        /// Review of lane B435: the same holds for the Airship NavMap's corner label (hiku2100 Window 1, its HELP line),
-        /// which stood 150 px right of its bar's caption at 1280x720: there x follows the bar, a layer lane B380 docks
-        /// flush left above 16:9 (a label under TO x 150 is on a docked layer, as B380's census has them). The NavMap's
-        /// framed windows (the list, the popups) are not borderless labels and keep lane B380's layout. Over the six
-        /// whole-screen single layers (bjyt05, bsil00, znkd03..07) a label keeps the box too: they are uniform screens.
+        /// Review of lane B435: the same holds for the Airship NavMap's corner label (hiku2100 Window 1, its HELP
+        /// line), which stood 150 px right of its bar's caption at 1280x720: there x follows the bar, a layer lane
+        /// B380 docks flush left above 16:9 (a label under TO x 150 is on a docked layer, as B380's census has
+        /// them). The NavMap's framed windows (the list, the popups) are not borderless labels and keep lane B380's
+        /// layout. Over the six whole-screen single layers (bjyt05, bsil00, znkd03..07) a label keeps the box too:
+        /// they are uniform screens.
         /// </summary>
         internal static Vector2 AnchorBorderless(
             Vector2 view, Vector2 size, int x, int y, ushort anchor, float windowAspect, bool leftDocked = false)
@@ -1097,7 +1098,8 @@ namespace FFXU.Runtime.UI
             bool right = anchor == 2 || anchor == 3, bottom = anchor == 1 || anchor == 3, centre = anchor == 4;
             float insetX = centre ? 0f : right ? -LabelInsetX : LabelInsetX;
             float insetY = centre ? 0f : bottom ? -LabelInsetY : LabelInsetY;
-            // a whole-screen single layer is a uniform screen (lane B380 stretches it over ultrawide): nothing to line up to
+            // a whole-screen single layer is a uniform screen (lane B380 stretches it over ultrawide):
+            // nothing to line up to
             float px = MapLayers.UiOverlayActive && !MapLayers.UiOverlayWholeScreen
                 ? MapLayers.UiOverlayViewX(x + insetX, view.x, windowAspect, MapLayers.UiOverlayScaleX,
                     leftDocked && MapLayers.IsLeftDockedGroupLayer(x + insetX))
