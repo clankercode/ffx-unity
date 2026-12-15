@@ -56,6 +56,16 @@ namespace FFXU.Runtime.UI.Battle
         private PortraitElement? _portrait;
         private BattlePortraits? _portraits;
         private EnemyModelPreview? _preview;
+        // lane B435: the Magus Sisters are three (Cindy, Sandy and Mindy), each with her own round picture
+        private const int SisterPicture = 160;
+        private readonly VisualElement _sisterPictures;
+        private readonly VisualElement[] _sisterBoxes = new VisualElement[SisterCount];
+        private readonly Label[] _sisterInitials = new Label[SisterCount];
+        private readonly Image[] _sisterImages = new Image[SisterCount];
+        private readonly PortraitElement?[] _sisterPortraits = new PortraitElement?[SisterCount];
+        private readonly EnemyModelPreview?[] _sisterPreviews = new EnemyModelPreview?[SisterCount];
+        private readonly int[] _sisterModelIds = { -1, -1, -1 };
+        private readonly string?[] _sisterModels = new string?[SisterCount];
         private readonly StringBuilder _sb = new();
         private string? _language;
         private int _version = -1, _index = -1, _modelId = -1;
@@ -80,6 +90,20 @@ namespace FFXU.Runtime.UI.Battle
         internal string IdleText => _preview?.IdleClip is { } c ? "0x" + c.Motion.ToString("x4") : "rest";
         /// <summary>For the checks: "live", "model" or "initial", what the avatar shows.</summary>
         internal string PortraitKind { get; private set; } = "";
+        /// <summary>Tests (lane B435): how many of the Magus Sisters' pictures are on show: 3 on their page, else 0.</summary>
+        /// <summary>For tests: the pictures the Magus Sisters page draws in its head (0 on any other aeon's page).</summary>
+        internal int SisterPicturesShown => _magus ? SisterPicturesOn : 0;
+        private int SisterPicturesOn
+        {
+            get
+            {
+                int n = 0;
+                foreach (var box in _sisterBoxes) if (box.style.display.value != DisplayStyle.None) n++;
+                return n;
+            }
+        }
+        /// <summary>Tests (lane B435): the model names the sisters' pictures asked for (Cindy, Sandy, Mindy).</summary>
+        internal string SisterModelNames => string.Join(" ", _sisterModels);
         /// <summary>How the card was last placed, for the checks: "beside", "raised", "above" (with " N%" when shrunk), or "none".</summary>
         internal string Placement { get; private set; } = "";
         /// <summary>For the cost check: times the texts were set (another aeon or new numbers), not frames drawn.</summary>
@@ -104,6 +128,19 @@ namespace FFXU.Runtime.UI.Battle
             _model = new Image { scaleMode = ScaleMode.ScaleAndCrop, pickingMode = PickingMode.Ignore };
             _model.AddToClassList("ap-model");
             _avatar.Add(_model);
+            // lane B435: the Magus Sisters' three round pictures stand where one aeon has its one
+            _sisterPictures = new VisualElement { pickingMode = PickingMode.Ignore };
+            _sisterPictures.AddToClassList("ap-sisters");
+            head.Add(_sisterPictures);
+            for (int i = 0; i < SisterCount; i++)
+            {
+                _sisterBoxes[i] = Box(_sisterPictures, "ap-sister-avatar");
+                _sisterInitials[i] = Ui.Label(_sisterBoxes[i], "ap-sister-initial");
+                _sisterImages[i] = new Image { scaleMode = ScaleMode.ScaleAndCrop, pickingMode = PickingMode.Ignore };
+                _sisterImages[i].AddToClassList("ap-model");
+                _sisterBoxes[i].Add(_sisterImages[i]);
+            }
+            Ui.Show(_sisterPictures, false);
             var who = Box(head, "ap-who");
             _name = Ui.Label(who, "ap-name");
             _state = Ui.Label(who, "ap-state");
@@ -190,6 +227,7 @@ namespace FFXU.Runtime.UI.Battle
                 _preview?.Release();
                 _modelId = -1;
                 _model.image = null;
+                ReleaseSisters();
             }
             if (!_shown && _root.style.display.value == DisplayStyle.None) return;
             _shown = false;
@@ -206,6 +244,13 @@ namespace FFXU.Runtime.UI.Battle
             _model.image = null;
             _preview?.Dispose();
             _preview = null;
+            for (int i = 0; i < SisterCount; i++)
+            {
+                _sisterPreviews[i]?.Dispose();
+                _sisterPreviews[i] = null;
+                _sisterModelIds[i] = -1;
+                _sisterImages[i].image = null;
+            }
         }
 
         /// <summary>Shows <paramref name="aeon"/> beside the command window <paramref name="panel"/> (both in the battle's safe area).</summary>
@@ -224,7 +269,7 @@ namespace FFXU.Runtime.UI.Battle
             if (aeon.Index != _index || magusSisters != _magus || aeons.Version != _version || !ReferenceEquals(_language, text.Language))
                 Fill(aeon, aeons, s, text, magusSisters);
             _released = false;
-            Avatar(aeon);
+            Avatar(aeon, aeons);
             // not shown until it has a place (the window laid out): never a frame at the corner
             if (!Place(panel, help))
             {
@@ -240,6 +285,9 @@ namespace FFXU.Runtime.UI.Battle
             _index = a.Index; _magus = magusSisters; _version = aeons.Version; _language = text.Language;
             Ui.Show(_singleBody, !magusSisters);
             Ui.Show(_sistersBody, magusSisters);
+            _root.EnableInClassList("ap-sisters-on", magusSisters);
+            Ui.Show(_avatar, !magusSisters);
+            Ui.Show(_sisterPictures, magusSisters);
             if (magusSisters)
             {
                 FillMagusSisters(aeons, s, text);
@@ -294,7 +342,9 @@ namespace FFXU.Runtime.UI.Battle
                 if (sister == null) continue;
                 anyKo |= sister.Ko;
                 anyInBattle |= sister.InBattle;
-                Ui.Text(row.Name, BattleData.Shared.Name(s, text, sister.Index));
+                string sisterName = BattleData.Shared.Name(s, text, sister.Index);
+                Ui.Text(row.Name, sisterName);
+                Ui.Text(_sisterInitials[i], sisterName.Length > 0 ? sisterName.Substring(0, 1) : "");
                 Ui.Text(row.State, sister.Ko ? "KO" : sister.InBattle ? "On the field" : " ");
                 row.Root.EnableInClassList("ap-ko", sister.Ko);
                 Ui.Text(row.HpVal, sister.Hp + " / " + sister.MaxHp);
@@ -341,7 +391,7 @@ namespace FFXU.Runtime.UI.Battle
         }
 
         /// <summary>The live battle portrait when the aeon is on the field, else its model idling (lane B252), else its initial.</summary>
-        private void Avatar(AeonInfo a)
+        private void Avatar(AeonInfo a, AeonPreviewModel aeons)
         {
             var portraits = BattleHudView.Current?.Portraits;
             if (!ReferenceEquals(portraits, _portraits))
@@ -355,7 +405,17 @@ namespace FFXU.Runtime.UI.Battle
                     _portrait.AddToClassList("ap-portrait");
                     _avatar.Add(_portrait);
                 }
+                for (int i = 0; i < SisterCount; i++)
+                {
+                    // lane B435: a live picture per sister
+                    _sisterPortraits[i]?.RemoveFromHierarchy();
+                    _sisterPortraits[i] = portraits == null ? null : new PortraitElement(portraits);
+                    if (_sisterPortraits[i] == null) continue;
+                    _sisterPortraits[i].AddToClassList("ap-portrait");
+                    _sisterBoxes[i].Add(_sisterPortraits[i]);
+                }
             }
+            if (_magus) { SistersAvatar(aeons); return; }
             int cell = portraits != null && a.Slot >= 0 ? portraits.CellOf(a.Index) : -1;
             bool live = _portrait != null && _portrait.Show(cell);
             if (_portrait != null) Ui.Show(_portrait, live);
@@ -375,7 +435,9 @@ namespace FFXU.Runtime.UI.Battle
         /// </summary>
         internal void Tick()
         {
-            if (!_wantModel || _released || _preview == null) return;
+            if (!_wantModel || _released) return;
+            if (_magus) { TickSisters(); return; }
+            if (_preview == null) return;
             // once the model is ready, do not keep rendering offscreen while the card is hidden (nothing fits)
             if (!_shown && _preview.Ready) return;
             long t0 = Measure ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
@@ -392,6 +454,95 @@ namespace FFXU.Runtime.UI.Battle
             Ui.Show(_model, model);
             Ui.Show(_initial, !live && !model && failed);
             PortraitKind = live ? "live" : model ? "model" : failed ? "initial" : "loading";
+        }
+
+        /// <summary>
+        /// Lane B435 (the owner, 2026-12-16: "Magus Sisters aeon avatar shows only 1 sister, not all 3"): one picture per
+        /// sister, each what one aeon's is (<see cref="Avatar"/>): her live battle portrait when she is on the field, else
+        /// her model idling, else her initial. The three previews are made only once their page is first shown.
+        /// </summary>
+        private void SistersAvatar(AeonPreviewModel aeons)
+        {
+            bool anyModel = false, anyLive = false, allModels = true, anyFailed = false;
+            int[] models = SisterModelsOf(aeons);
+            for (int i = 0; i < SisterCount; i++)
+            {
+                var sister = aeons.Find(FirstSister + i);
+                Ui.Show(_sisterBoxes[i], sister != null);
+                if (sister == null) { allModels = false; continue; }
+                int cell = _portraits != null && sister.Slot >= 0 ? _portraits.CellOf(sister.Index) : -1;
+                bool live = _sisterPortraits[i] != null && _sisterPortraits[i].Show(cell);
+                if (_sisterPortraits[i] != null) Ui.Show(_sisterPortraits[i], live);
+                anyLive |= live;
+                if (!live)
+                {
+                    anyModel = true;
+                    _sisterPreviews[i] ??= new EnemyModelPreview(SisterPicture, idle: true, round: true);
+                    // set only when the sister changes: SetModel makes a new string each call
+                    int model = models[i];
+                    if (model != _sisterModelIds[i])
+                    {
+                        _sisterModelIds[i] = model;
+                        string modelName = PartyPickerState.ModelName((ushort)model);
+                        _sisterModels[i] = modelName;
+                        _sisterPreviews[i].SetModel(modelName);
+                    }
+                }
+                // 0 not ready, 1 the model shows, 2 the initial shows (it failed or there is none)
+                int shown = ShowSisterAvatar(i, live);
+                allModels &= shown == 1;
+                anyFailed |= shown == 2;
+            }
+            _wantModel = anyModel;
+            PortraitKind = anyLive ? "sisters-live" : allModels ? "sisters" : anyFailed ? "sisters-initial" : "sisters-loading";
+        }
+
+        /// <summary>Lane B435: the model each sister asks for, in picture order (Cindy, Sandy, Mindy); -1 where the game
+        /// lists no such sister.</summary>
+        internal static int[] SisterModelsOf(AeonPreviewModel aeons)
+        {
+            var ids = new int[SisterCount];
+            for (int i = 0; i < SisterCount; i++) ids[i] = aeons.Find(FirstSister + i)?.Model ?? -1;
+            return ids;
+        }
+
+        /// <returns>0 when the sister's model is not ready yet, 1 when it shows, 2 when her initial shows.</returns>
+        private int ShowSisterAvatar(int i, bool live)
+        {
+            var preview = _sisterPreviews[i];
+            bool model = !live && preview != null && preview.Ready && preview.Texture != null;
+            bool failed = !live && (_sisterModelIds[i] <= 0 || (preview != null && preview.Failed));
+            if (model && !ReferenceEquals(_sisterImages[i].image, preview!.Texture)) _sisterImages[i].image = preview.Texture;
+            Ui.Show(_sisterImages[i], model);
+            Ui.Show(_sisterInitials[i], !live && !model && failed);
+            return live || model ? 1 : failed ? 2 : 0;
+        }
+
+        /// <summary>Lane B435: the sisters' models turn, each as one aeon's does (see <see cref="Tick"/>).</summary>
+        private void TickSisters()
+        {
+            for (int i = 0; i < SisterCount; i++)
+            {
+                var preview = _sisterPreviews[i];
+                if (preview == null) continue;
+                // once the model is ready, do not keep rendering offscreen while the card is hidden (nothing fits)
+                if (!_shown && preview.Ready) continue;
+                long t0 = Measure ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
+                preview.Tick(Time.unscaledDeltaTime, StateView3D.Instance?.Library, true);
+                ShowSisterAvatar(i, false);
+                if (Measure) Ticks += System.Diagnostics.Stopwatch.GetTimestamp() - t0;
+            }
+        }
+
+        /// <summary>The sisters' previews let their models go (the page closed); the next shown page sets them again.</summary>
+        private void ReleaseSisters()
+        {
+            for (int i = 0; i < SisterCount; i++)
+            {
+                _sisterPreviews[i]?.Release();
+                _sisterModelIds[i] = -1;
+                _sisterImages[i].image = null;
+            }
         }
 
         private VisualElement? _party, _ctb;
