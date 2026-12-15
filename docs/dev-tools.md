@@ -994,7 +994,8 @@ across battle start, battle end/results (`startPauses`, `endPauses`, `startUnder
 Empty results after a flee are skipped (lane B402, `Runtime/UI/Battle/EmptyResultsSkip.cs`): when the game's results
 have nothing on them (no AP, gil, items, gear or level-up) and nothing was gained in the battle (a steal), FFXU hides
 its results view and taps Confirm only where the game's own results states wait for it (`0x13`, `0x1a`), never
-writing game memory. `--selftest-results-load-flash --rlf-mode=flee` checks it: each battle's line adds `view=` (FFXU's
+writing game memory, and never while a script page is up (the game's message windows read Confirm themselves; lane B411
+review). `--selftest-results-load-flash --rlf-mode=flee` checks it: each battle's line adds `view=` (FFXU's
 results view opened) and `skipped=` (the empty results were skipped); a flee gains nothing, so `view=0,skipped=1`.
 `--selftest-battle-ui` with `--battle-ui-command=NAME` and `--battle-ui-then-flee` (e.g. `--devsave=82
 --battle=6,0,0 --party=00060301020405ff --battle-ui-command=Steal`, Rikku in the party) uses that top command on its
@@ -1181,6 +1182,14 @@ The game's message windows fade by the game's own opening and closing: the drawn
 - `--results-smooth-log=FILE` writes per-frame rect deltas and pop flags to CSV.
 - `--results-smooth-observe` logs every jump without failing (for baseline before/after comparisons).
 - `--results-smooth-cost` runs 3 rounds × 4 s uncapped for settled and animating states, reporting `BattleEndView` own time, main-thread work minus waits, render/GPU times (mean/p95/p99), and managed bytes/frame.
+
+## Auto battle results
+
+Settings › Game › "Skip battle results in auto battle" (default On; lane B411) makes the battle results go on by themselves while auto battle (F4) is on: Confirm is tapped where the game's results controller reads it (the AP count, the AP and level-up page, the gil panel, the gil count and the closing wait), so the pages and counts pass at once and the room comes back without a press. Nothing the player must answer is taken for them: with the equipment full the gil count and the closing wait are left, so the equipment exchange and its choice are the player's, and the exchange itself is never tapped. A script page up at the time (a dialogue, a yes/no) stops the taps too: the game's message windows read Confirm themselves, so nothing is sent while one shows. Off, or with auto battle off, the results wait as before.
+
+- `--auto-battle-results=on|off` overrides the row for one run. A run that ends itself or loads a developer save has it Off unless asked, like `--tutorial-skip`: checks that turn F4 on tap Confirm through the results themselves. With `--bench-auto-battle`, pass `--auto-battle-results=on` to see the skip.
+- Each results the skip goes through logs `ffx results: auto battle tapped Confirm at 0xc 0xe 0x18 0x1a; open for N game updates` when it closes. While the results are up the host logs `ffx input: FFXU's own input held by the auto-battle results skip`, then `let go by`: the skip's taps reach an unfocused window (lane B332).
+- `--selftest-results-load-flash --rlf-mode=auto` (with `--auto-battle-results=on`) fights `--rlf-battles=N` battles with auto battle and never taps in the results: it fails if one stays open 15 s or reaches the equipment exchange with the gear not full. `--rlf-mode=autooff` (with `--auto-battle-results=off`) checks the results wait 6 s with no press, then taps on as a player would. Each battle's line adds `autoTaps=` (the skip's Confirm taps), `resS=` and `resUpdates=` (how long the results stayed), `items=`, `gear=`, `levelUp=` and `ok=`.
 
 ## Manual save round trip
 
