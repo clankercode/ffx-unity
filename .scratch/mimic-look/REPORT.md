@@ -22,7 +22,10 @@ Stayed in Rust/C# (not Lua) because it chain-hooks native game memory (`graphicA
 - `367c18893` — Native read-only chain hooks and 4-update `Kept` ring (`mesh_matrices.rs`), C ABI `ffxu_mesh_matrices` (`abi/mesh_matrices.rs`, `ffx_unity_mesh_matrices.h`), wired before `snapshots::observe` in `game.rs`.
 - `c6a1a64dc` — C# interop (`FfxGame.MeshMatrices.cs`), pooled zero-alloc `MeshMatrixDraws.cs` (`Sx * C * M^T * Sx` coordinate conversion, smooth pose interpolation, material/property-block/shadow/layer mirroring, `model_id == -1` support), `StateView3D.cs` off-world base-part suppression and `Renderers()` inclusion (outlines/picking), `MeshMatrixDrawsTests.cs`, and `MimicLookSelfTest.cs`.
 
-*Follow-up note:* `BattlePortraits.cs` (B402) reads `model.Parts` directly, so Mimic CTB circles fall back to the `"M"` icon while base parts are suppressed (`OffWorldHidden`).
+- `cabe93234` — Initial B419 report.
+- `9e71af0f6` — Clean merge of `ffxu-dev` (`cfdd78e54`, including B402 `a8d93bca7`, 0 conflicts).
+
+*CTB portrait note (B402 `--portrait-until=Mimic`):* No Mimic CTB portrait still was captured. After merging `ffxu-dev` and inspecting `BattlePortraits.cs`, both `BodyBounds(model.Parts, ...)` and `ListOf(model, ...)` read only `model.Parts` (whose base renderers are disabled while `OffWorldHidden == true`) and do not include `StateView3D.MeshMatrices` pooled renderers, so Mimics fall back to `"M"` and `hud.Portraits.Ready` stays false until `BattlePortraits.cs` is updated to read active mesh-matrix renderers. Stopped before starting that follow-up per Lead note 2.
 
 ## Verification
 
