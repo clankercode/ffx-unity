@@ -452,12 +452,16 @@ namespace FFXU.Runtime.UI
             // cursor in step.
             bool isGearList = !targeting && known && HasAnyGearCell(list, total);
             int displayCursor = cursor;
+            int visualDisplayCursor = cursor;
             _gearListActive = isGearList;
             _gearListReordered = false;
             if (isGearList)
             {
                 _gearListReordered = OrderGearList(list, total, EquipmentMarksStore.Current, _gearDisplayToGame, _gearGameToDisplay);
                 displayCursor = cursor >= 0 && cursor < _gearGameToDisplay.Count ? _gearGameToDisplay[cursor] : -1;
+                visualDisplayCursor = _gearListReordered && _commands.Pending >= 0 && _commands.Pending < _gearGameToDisplay.Count
+                    ? _gearGameToDisplay[_commands.Pending]
+                    : displayCursor;
             }
             else
             {
@@ -465,7 +469,7 @@ namespace FFXU.Runtime.UI
             }
 
             int lines = (total + columns - 1) / columns, shown = columns > 1 ? MaxGridLines : MaxRows;
-            int topLine = Battle.ListWindow.Top(_top / columns, displayCursor < 0 ? -1 : displayCursor / columns, lines, shown);
+            int topLine = Battle.ListWindow.Top(_top / columns, visualDisplayCursor < 0 ? -1 : visualDisplayCursor / columns, lines, shown);
             _top = topLine * columns;
             _rows.Clear(); _enabled.Clear(); _counts.Clear(); _greyed.Clear(); _rowIcons.Clear(); _rowMarks.Clear();
             bool anyIcon = false, anyMark = false;
@@ -517,7 +521,10 @@ namespace FFXU.Runtime.UI
                 _commands.GameRows = null;
             }
             _commands.Total = total;
-            _commands.Present(_rows, displayCursor < 0 ? -1 : displayCursor - _top, m.BattleDepth * 32 + m.BattleCharacter + _top * 4096,
+            int scope = isGearList && _gearListReordered
+                ? m.BattleDepth * 32 + m.BattleCharacter
+                : m.BattleDepth * 32 + m.BattleCharacter + _top * 4096;
+            _commands.Present(_rows, visualDisplayCursor < 0 ? -1 : visualDisplayCursor - _top, scope,
                 _enabled, null, _counts, _greyed, anyIcon ? _rowIcons : null, anyMark ? _rowMarks : null);
             // what is above and below the window: entries that show something (the game's grids pad with empty cells)
             int above = 0, below = 0;

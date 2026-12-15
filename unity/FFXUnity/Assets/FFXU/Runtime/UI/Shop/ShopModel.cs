@@ -271,7 +271,7 @@ namespace FFXU.Runtime.UI.Shop
         }
 
         /// <summary>Updates this model in place from <paramref name="state"/>.</summary>
-        public void Build(ShopState state, IShopTextResolver text, int hoveredIndex = -1, EquipmentMarksStore? marks = null)
+        public void Build(ShopState state, IShopTextResolver text, int hoveredIndex = -1, EquipmentMarksStore? marks = null, int pendingRowTarget = -1)
         {
             var markStore = marks ?? EquipmentMarksStore.Current;
             Visible = state.Open && state.Ready && state.Page != ShopPage.Closed;
@@ -339,12 +339,12 @@ namespace FFXU.Runtime.UI.Shop
                 ColumnHeaderRight = sellTab ? "Held  ·  Sell" : "Held  ·  Price";
             }
 
-            BuildListRows(state, sellTab, text, markStore);
-            BuildSelectionDetail(state, sellTab, text, hoveredIndex, markStore);
+            BuildListRows(state, sellTab, text, markStore, pendingRowTarget);
+            BuildSelectionDetail(state, sellTab, text, hoveredIndex, markStore, pendingRowTarget);
             BuildModals(state, text);
         }
 
-        private void BuildListRows(ShopState state, bool sellTab, IShopTextResolver text, EquipmentMarksStore markStore)
+        private void BuildListRows(ShopState state, bool sellTab, IShopTextResolver text, EquipmentMarksStore markStore, int pendingRowTarget)
         {
             var source = sellTab ? state.Sell : state.Buy;
             int cols = (!state.IsWeaponShop && sellTab) ? 2 : 1;
@@ -400,7 +400,10 @@ namespace FFXU.Runtime.UI.Shop
 
             int visibleRows = state.ListVisible > 0 ? (int)state.ListVisible : (state.IsWeaponShop ? 9 : 10);
             int cursor = state.ListCursor;
-            int displayCursor = (cursor >= 0 && cursor < GameToDisplay.Count) ? GameToDisplay[cursor] : -1;
+            int visualGameCursor = (IsReordered && ListFocused && pendingRowTarget >= 0 && pendingRowTarget < GameToDisplay.Count)
+                ? pendingRowTarget
+                : cursor;
+            int displayCursor = (visualGameCursor >= 0 && visualGameCursor < GameToDisplay.Count) ? GameToDisplay[visualGameCursor] : -1;
 
             int start;
             int maxVisibleCells = visibleRows * cols;
@@ -451,7 +454,7 @@ namespace FFXU.Runtime.UI.Shop
             {
                 int gameIdx = DisplayToGame[d];
                 var entry = source[gameIdx];
-                bool isCursor = gameIdx == cursor && ListFocused;
+                bool isCursor = gameIdx == visualGameCursor && ListFocused;
                 if (entry.IsEmpty)
                 {
                     Rows.Add(new ShopRowItem(gameIdx, "—", "", greyed: true, empty: true, selected: isCursor));
@@ -501,10 +504,12 @@ namespace FFXU.Runtime.UI.Shop
             }
         }
 
-        private void BuildSelectionDetail(ShopState state, bool sellTab, IShopTextResolver text, int hoveredIndex, EquipmentMarksStore markStore)
+        private void BuildSelectionDetail(ShopState state, bool sellTab, IShopTextResolver text, int hoveredIndex, EquipmentMarksStore markStore, int pendingRowTarget)
         {
             var source = sellTab ? state.Sell : state.Buy;
-            int cursorIdx = state.ListCursor;
+            int cursorIdx = (IsReordered && ListFocused && pendingRowTarget >= 0 && pendingRowTarget < source.Count)
+                ? pendingRowTarget
+                : state.ListCursor;
             if (cursorIdx >= 0 && cursorIdx < source.Count && !source[cursorIdx].IsEmpty)
             {
                 var curEntry = source[cursorIdx];

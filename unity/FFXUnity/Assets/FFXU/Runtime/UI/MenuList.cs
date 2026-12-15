@@ -358,10 +358,15 @@ namespace FFXU.Runtime.UI
         /// <summary>Walks the game cursor directly to <paramref name="gameRow"/> (used by favourites-first layout navigation).</summary>
         internal void SelectGameRow(int gameRow, bool confirm)
         {
+            SelectGameRow(gameRow, confirm, UnityEngine.Time.realtimeSinceStartupAsDouble);
+        }
+
+        internal void SelectGameRow(int gameRow, bool confirm, double now)
+        {
             if (gameRow < 0 || !Drives) return;
             if (!confirm && _intent.ConfirmPending) return;
             _attempts = 0; _stalls = 0; _distance = -1;
-            _lastRequest = UnityEngine.Time.realtimeSinceStartupAsDouble;
+            _lastRequest = now;
             _intent.Set(gameRow, confirm);
         }
 
@@ -419,16 +424,23 @@ namespace FFXU.Runtime.UI
 
         internal void Pump(GameHost host, double now, bool blocked)
         {
-            int rowCap = Total > 0 && Total < 1000 ? Math.Max(_shownRows, Total) : _shownRows;
-            if (blocked || !Root.visible || Root.panel == null || now - _lastRequest > 4 || _attempts > Math.Max(16, 2 * rowCap)
-                || !Drives)
-            { _intent.Clear(); return; }
+            if (!Root.visible || Root.panel == null) { _intent.Clear(); return; }
             for (var ancestor = Root; ancestor != null; ancestor = ancestor.parent)
                 if (ancestor.style.display.value == DisplayStyle.None) { _intent.Clear(); return; }
             if (host.View.Current is not { } state) return;
+            int scan = NextPumpScan(state.Update, now, blocked);
+            if (scan != 0) host.TapUpdates(scan);
+        }
+
+        /// <summary>Computes the next scan code for an active walk (progress-based timeout so long gear lists never time out mid-walk).</summary>
+        internal int NextPumpScan(uint update, double now, bool blocked)
+        {
+            int rowCap = Total > 0 && Total < 1000 ? Math.Max(_shownRows, Total) : _shownRows;
+            if (blocked || now - _lastRequest > 4 || _attempts > Math.Max(16, 2 * rowCap) || !Drives)
+            { _intent.Clear(); return 0; }
             // Wait for the press and its release to be sampled before calculating another
             // step from the authoritative cursor. Do not enqueue duplicate moves on a slow frame.
-            if (_waiting && unchecked(state.Update - _sentAt) < 5) return;
+            if (_waiting && unchecked(update - _sentAt) < 5) return 0;
             _waiting = false;
             int current = AbsoluteCursor >= 0 ? AbsoluteCursor : (_cursor < 0 ? -1 : Base + _cursor);
             if (_columns > 0 && _intent.Target >= 0 && current >= 0)
@@ -436,18 +448,20 @@ namespace FFXU.Runtime.UI
                 // Each tap is planned again from the game's cursor. One that took the cursor further from the row
                 // asked for means the layout isn't the game's: give up rather than swing (re-asked by the next pick).
                 int distance = _intent.Distance(current, _columns);
-                if (_distance >= 0 && distance > _distance) { WrongWays++; _intent.Clear(); _distance = -1; return; }
+                if (_distance >= 0 && distance > _distance) { WrongWays++; _intent.Clear(); _distance = -1; return 0; }
+                // Progress toward target refreshes the stall clock so walking 30+ rows in a reordered gear list succeeds.
+                if (_distance >= 0 && distance < _distance) { _stalls = 0; _lastRequest = now; }
                 // a tap the game didn't take (a window still opening) is sent again a few times
-                if (_distance >= 0 && distance == _distance && distance > 0 && ++_stalls > 6) { _intent.Clear(); _distance = -1; return; }
+                if (_distance >= 0 && distance == _distance && distance > 0 && ++_stalls > 6) { _intent.Clear(); _distance = -1; return 0; }
                 _distance = distance;
             }
             int scan = _columns > 0 ? _intent.Next(current, _columns, Total) : _intent.Next(current, _horizontal);
-            if (scan == 0) { _distance = -1; return; }
+            if (scan == 0) { _distance = -1; return 0; }
             if (scan == 0x1c) Confirms++;
             _attempts++;
-            host.TapUpdates(scan);
-            _sentAt = state.Update;
+            _sentAt = update;
             _waiting = true;
+            return scan;
         }
 
         private sealed class Row
