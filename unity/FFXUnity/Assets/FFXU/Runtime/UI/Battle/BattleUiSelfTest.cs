@@ -456,7 +456,10 @@ namespace FFXU.Runtime.UI.Battle
                 // the exchange, laid out from a made-up state: the count first, so the rows have something earned
                 case 7 when now - _entered > 0.4:
                     Stage(s, ui.Battle.End, data, 0); Next(now); break;
-                case 8 when now - _entered > 1.2:
+                // at rest: the tray and the lists move for a moment after the state changes, and a list measured while
+                // it moves can read a pixel past its column (lane B430's review saw the tray 1 px out at 150%);
+                // 4 s at the most
+                case 8 when (now - _entered > 1.2 && ui.Battle.End.LayoutSettled) || now - _entered > 4:
                     // lane B386 lists whole held rows only: six fit at 85 and 100% of the UI scale, fewer at a larger
                     // one (four at 150% on 1080p, the rest as "N more"); the count that fits must be the count shown
                     int fitRows = ui.Battle.End.HeldVisibleRows;
@@ -464,7 +467,7 @@ namespace FFXU.Runtime.UI.Battle
                     if (!ui.Battle.End.ExchangeOpen || fitRows < 3 || ui.Battle.End.HeldNames.Count != Math.Min(6, fitRows) || misfit.Length > 0)
                     {
                         Shot("staged-exchange-fail");
-                        Finish(false, $"the staged exchange shows {ui.Battle.End.HeldNames.Count} row(s) of the gear held with room for {fitRows}, open {ui.Battle.End.ExchangeOpen}{misfit}"); break;
+                        Finish(false, $"the staged exchange shows {ui.Battle.End.HeldNames.Count} row(s) of the gear held with room for {fitRows}, open {ui.Battle.End.ExchangeOpen}, at rest {ui.Battle.End.LayoutSettled}{misfit}"); break;
                     }
                     Debug.Log($"ffx battle-ui: staged exchange (made-up state): held {string.Join(" | ", ui.Battle.End.HeldNames)}");
                     Shot("staged-exchange"); Next(now); break;
