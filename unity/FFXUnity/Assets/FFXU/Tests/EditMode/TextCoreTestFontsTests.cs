@@ -44,6 +44,9 @@ namespace FFXU.Tests
             Assert.That(Flush, Is.Not.Null, "FontAsset.UpdateFontAssetsInUpdateQueue (Unity renamed it? update TextCoreTestFonts)");
             Assert.That(TextCoreTestFonts.QueuesFound, Is.True,
                 "TextCore's k_FontAssets_*UpdateQueue fields (Unity renamed them? update TextCoreTestFonts)");
+            // the lookup sets too: Unity 6000.3's flush gates the lists on them and walks a list Lookup.Count times
+            Assert.That(TextCoreTestFonts.Missing(), Is.Null,
+                "TextCore's queue, lookup and flush internals (Unity renamed one? update TextCoreTestFonts)");
         }
 
         [Test]
@@ -64,6 +67,43 @@ namespace FFXU.Tests
                 Assert.That(TextCoreTestFonts.PurgeDestroyed(), Is.GreaterThanOrEqualTo(1), "the destroyed atlas is dropped");
                 Assert.DoesNotThrow(() => Flush!.Invoke(null, null));
                 Assert.That(TextCoreTestFonts.PurgeDestroyed(), Is.EqualTo(0), "nothing destroyed left");
+            }
+            finally
+            {
+                TextCoreTestFonts.PurgeDestroyed(); // never leave a destroyed atlas for the next test
+            }
+        }
+
+        [Test]
+        public void ThePurgeMovesAListEntryAndItsLookupEntryTogether()
+        {
+            var anyStatic = BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
+            FieldInfo list = typeof(FontAsset).GetField(AtlasQueue, anyStatic)!;
+            FieldInfo lookup = typeof(FontAsset).GetField(AtlasQueue + "Lookup", anyStatic)!;
+            TextCoreTestFonts.Flush();
+            var font = QueuedFont();
+            var atlas = font.atlasTexture;
+            int id = atlas.GetInstanceID();
+            UnityEngine.Object.DestroyImmediate(font);
+            try
+            {
+                var ids = (HashSet<int>)lookup.GetValue(null)!;
+                int queued = TextCoreTestFonts.Entries(AtlasQueue).Count;
+                Assert.That(queued, Is.EqualTo(1), "only the destroyed atlas is queued");
+                Assert.That(ids.Contains(id), Is.True, "its id is in the lookup");
+
+                // Unity 6000.3's UpdateAtlasTexturesInQueue reads list[i] for every id in the lookup, so the list may
+                // never be shorter than the lookup. Without the lookup (a Unity rename) the entry stays in both.
+                Assert.That(TextCoreTestFonts.Purge(list, null), Is.EqualTo(0), "nothing drops without the lookup");
+                Assert.That(TextCoreTestFonts.Purge(null, lookup), Is.EqualTo(0), "or without the list");
+                Assert.That(TextCoreTestFonts.Entries(AtlasQueue).Count, Is.EqualTo(queued), "the list is left alone");
+                Assert.That(ids.Contains(id), Is.True, "and so is the lookup");
+
+                // with both, the destroyed atlas leaves the list and the lookup together
+                Assert.That(TextCoreTestFonts.Purge(list, lookup), Is.EqualTo(1), "the destroyed atlas is dropped");
+                Assert.That(TextCoreTestFonts.Entries(AtlasQueue).Count, Is.EqualTo(queued - 1), "out of the list");
+                Assert.That(ids.Contains(id), Is.False, "and out of the lookup");
+                Assert.That(TextCoreTestFonts.Purge(list, lookup), Is.EqualTo(0), "nothing left to drop");
             }
             finally
             {

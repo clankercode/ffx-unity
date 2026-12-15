@@ -17,9 +17,11 @@ namespace FFXU.Tests
     /// Blitz tests). Every EditMode test destroys a FontAsset through <see cref="Destroy(FontAsset?)"/>, and the
     /// assembly-wide <c>RealDataIsolation</c> hooks call <see cref="PurgeDestroyed"/> around every test, so a font that
     /// runtime code destroys (ModFontRegistry, Ui) can't break the next test either.
-    /// <para>The queues are TextCore internals read by reflection (Unity 6000.3: <c>k_FontAssets_*UpdateQueue</c> lists
-    /// with <c>*Lookup</c> instance-id sets). If a Unity update renames them, everything here quietly does nothing
-    /// (<see cref="QueuesFound"/> turns false and <c>TextCoreTestFontsTests</c> says so).</para>
+    /// <para>The queues are TextCore internals read by reflection (Unity 6000.3: <c>k_FontAssets_*UpdateQueue</c> lists,
+    /// each with a <c>*UpdateQueueLookup</c> set of instance ids that gates adding to the list). The flush walks the
+    /// atlas list as many times as its lookup has ids, so <see cref="PurgeDestroyed"/> only removes a list entry together
+    /// with its lookup entry. If a Unity update renames any of them, everything here quietly does nothing
+    /// (<see cref="Missing"/> names it and <c>TextCoreTestFontsTests</c> says so).</para>
     /// </summary>
     internal static class TextCoreTestFonts
     {
@@ -35,24 +37,30 @@ namespace FFXU.Tests
         private static readonly MethodInfo? FlushMethod =
             typeof(FontAsset).GetMethod("UpdateFontAssetsInUpdateQueue", AnyStatic, null, Type.EmptyTypes, null);
 
-        /// <summary>Whether all three queues and the flush were found by reflection.</summary>
-        internal static bool QueuesFound
+        /// <summary>Whether the flush and every queue with its lookup were found by reflection.</summary>
+        internal static bool QueuesFound => Missing() == null;
+
+        /// <summary>
+        /// The first TextCore internal this can't find: the flush, a queue list, or the <c>Remove(int)</c> of a queue's
+        /// lookup set. Null when all are there, as in Unity 6000.3. A Unity update that renames one shows up here.
+        /// </summary>
+        internal static string? Missing()
         {
-            get
+            if (FlushMethod == null) return "FontAsset.UpdateFontAssetsInUpdateQueue";
+            foreach (string name in QueueNames)
             {
-                if (FlushMethod == null) return false;
-                foreach (string name in QueueNames)
-                    if (Queue(name) == null) return false;
-                return true;
+                if (QueueField(name) == null) return "FontAsset." + name;
+                if (LookupField(name)?.FieldType.GetMethod("Remove", new[] { typeof(int) }) == null)
+                    return "FontAsset." + name + "Lookup.Remove(int)";
             }
+            return null;
         }
 
         /// <summary>The live entries of one queue, for tests (empty when the field is absent).</summary>
         internal static List<object?> Entries(string queueName)
         {
             var list = new List<object?>();
-            var queue = Queue(queueName);
-            if (queue != null) foreach (object? o in queue) list.Add(o);
+            if (QueueField(queueName)?.GetValue(null) is IList queue) foreach (object? o in queue) list.Add(o);
             return list;
         }
 
@@ -86,40 +94,52 @@ namespace FFXU.Tests
         }
 
         /// <summary>
-        /// Drops destroyed (or null) atlas textures and font assets from TextCore's update queues and their lookups.
-        /// Returns how many entries were dropped; never throws.
+        /// Drops destroyed entries from TextCore's update queues and their lookups. Returns how many entries were
+        /// dropped; never throws.
         /// </summary>
         internal static int PurgeDestroyed()
         {
             int dropped = 0;
             foreach (string name in QueueNames)
+                dropped += Purge(QueueField(name), LookupField(name));
+            return dropped;
+        }
+
+        /// <summary>
+        /// Drops the destroyed entries of one queue: a list field and the lookup field it is paired with
+        /// (<c>Remove(int)</c> of its id set). The two are only ever changed together, so nothing is dropped when
+        /// either is missing (<see cref="Missing"/> names it). Never throws.
+        /// </summary>
+        internal static int Purge(FieldInfo? queue, FieldInfo? lookup)
+        {
+            int dropped = 0;
+            try
             {
-                try
+                if (queue == null || lookup == null) return dropped;
+                if (!(queue.GetValue(null) is IList list)) return dropped;
+                object? ids = lookup.GetValue(null);
+                MethodInfo? remove = ids?.GetType().GetMethod("Remove", new[] { typeof(int) });
+                if (ids == null || remove == null) return dropped;
+                for (int i = list.Count - 1; i >= 0; i--)
                 {
-                    var queue = Queue(name);
-                    if (queue == null) continue;
-                    object? lookup = typeof(FontAsset).GetField(name + "Lookup", AnyStatic)?.GetValue(null);
-                    MethodInfo? remove = lookup?.GetType().GetMethod("Remove", new[] { typeof(int) });
-                    for (int i = queue.Count - 1; i >= 0; i--)
-                    {
-                        object? entry = queue[i];
-                        // A destroyed UnityEngine.Object compares equal to null through its overloaded ==.
-                        if (entry is UnityEngine.Object o && o != null) continue;
-                        queue.RemoveAt(i);
-                        dropped++;
-                        if (entry is UnityEngine.Object gone && remove != null)
-                            remove.Invoke(lookup, new object[] { gone.GetInstanceID() });
-                    }
+                    // Only a destroyed UnityEngine.Object goes (it compares equal to null through its overloaded ==). A
+                    // live one stays, and a real null has no id to leave the lookup with, so it stays too.
+                    if (!(list[i] is UnityEngine.Object gone) || gone != null) continue;
+                    // The lookup first: should this throw, the flush walks the list too few times, never past its end.
+                    remove.Invoke(ids, new object[] { gone.GetInstanceID() });
+                    list.RemoveAt(i);
+                    dropped++;
                 }
-                catch (Exception)
-                {
-                    // A guard: an unexpected internal shape must never fail a test that did nothing wrong.
-                }
+            }
+            catch (Exception)
+            {
+                // A guard: an unexpected internal shape must never fail a test that did nothing wrong.
             }
             return dropped;
         }
 
-        private static IList? Queue(string name) =>
-            typeof(FontAsset).GetField(name, AnyStatic)?.GetValue(null) as IList;
+        private static FieldInfo? QueueField(string name) => typeof(FontAsset).GetField(name, AnyStatic);
+
+        private static FieldInfo? LookupField(string name) => typeof(FontAsset).GetField(name + "Lookup", AnyStatic);
     }
 }
