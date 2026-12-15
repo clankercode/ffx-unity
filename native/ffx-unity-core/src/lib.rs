@@ -34,6 +34,7 @@ mod fmod_trace;
 mod formation; // lane B117 (formation): Triangle-menu Formation page state
 mod blitz; // lane B154 (blitz-ui): blitzball match state
 mod blitz_scorers; // lane B384 (blitz-top-scorers): league & tournament top scorers
+mod blitz_tech_menu; // lane B389 (blitz-tech-menu): bltz0200 Set Techs menu state
 mod blitz_techcopy; // lane B283 (blitz-techcopy): optional auto Tech Copy
 mod equipment; // lane B153 (equipment-page): Triangle-menu Equipment page state
 mod extra_menus; // lane B196 (aeon-tutorial): aeon/customise/unnamed menu slots

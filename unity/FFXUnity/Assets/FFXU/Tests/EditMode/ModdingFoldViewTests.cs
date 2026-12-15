@@ -1,4 +1,4 @@
-// FFXU (lane B395 review, small-ui-fixes): the collapsible window as drawn (mod API 23): the title's mark, the hidden
+// FFXU (lane B395 review, small-ui-fixes): the collapsible window as drawn (mod API 24): the title's mark, the hidden
 // body, the click that folds and unfolds, and a plain window left as it was.
 using FFXU.Modding;
 using NUnit.Framework;
