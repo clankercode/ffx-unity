@@ -3730,3 +3730,12 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   at 32:9 (older than B380); (b) the 3 corner HUD labels (hiku2100 w1, znkd1000 w1/w3) lose the page lock for
   unvoiced text; (c) battle or save/load during an orbit checked in code only; (d) route-map travel overlay not
   captured live.
+- B386 gear-exchange LANDED caa4be7a9 (lane 694f9f348; agy Neon review: land with follow-ups, 2 fix commits: input
+  conflicts/stuck hover/won cursor, `.br-short` leak, inline-detail flap, scrollbar writes; 247/247, sweep 3/3).
+  Owner check 347. Follow-ups: (a) `spoil_gear.rs` tests: drop unused `save_bag0`, add `read_held` edge asserts
+  (BATTLE_END_BIT 0, END_GEAR_LIST 0, count outside 0..=200); (b) 9 translucent Yuna/Lulu rings/bangles (w073-w075,
+  w090-w094, w103) fall below `CardCoreCut` 0.9 on `TwoPassCard` (shader/material lane).
+- B388 sphere-grid-mouse LANDED 9f33a6579 (lane c2308e25d; agy Neon review: land, 4 fix commits: Key Sphere fallback
+  IDs + empty-node glyph, CLI override + focus steal + halted route preview, panel wheel/Command/row clicks, inspector
+  width under the toast; 0 B over 64 steady frames). Owner check 348. Follow-up: at the largest UI scale a toast can
+  sit behind an open inspector card. underwater-default-off LANDED 31a375433: owner check 349.

@@ -1,0 +1,1121 @@
+// FFXU (lane B386, gear-exchange): EditMode tests for the battle results Gear exchange screen:
+// whole-row fit across aspects & UI scales, no hover/scroll flicker (one step per notch),
+// matching row facts (dots, gil price, character) and details on both sides, and B372 mirror
+// culling on SpoilsModelStage, ReserveGearStage, and LoadingView. Made-up names, ids and prices only.
+#nullable enable
+using System;
+using System.Collections.Generic;
+using System.Reflection;
+using FFXU.Api;
+using FFXU.Interop;
+using FFXU.Runtime;
+using FFXU.Runtime.Allocation;
+using FFXU.Runtime.Setup;
+using FFXU.Runtime.UI;
+using FFXU.Runtime.UI.Battle;
+using FFXU.Runtime.UI.FieldMenu;
+using NUnit.Framework;
+using UnityEngine;
+using UnityEngine.Rendering;
+using UnityEngine.UIElements;
+using FontAsset = UnityEngine.TextCore.Text.FontAsset;
+
+namespace FFXU.Tests.EditMode
+{
+    public sealed class BattleEndGearExchangeTests
+    {
+        private const BindingFlags Any = BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
+
+        private sealed class EditorPanelHost : IDisposable
+        {
+            private readonly ScriptableObject _owner;
+            private readonly object _panel;
+            private readonly object _updater;
+            private readonly MethodInfo _updatePhase;
+            private readonly object _phaseStyles, _phaseLayout, _phaseTransform;
+            private readonly FontAsset? _font;
+            private readonly GameObject _uiGo;
+
+            internal readonly VisualElement Root;
+            internal readonly Ui Ui;
+
+            internal EditorPanelHost(int width, int height)
+            {
+                _owner = ScriptableObject.CreateInstance<PanelSettings>();
+                var uiAsm = typeof(VisualElement).Assembly;
+                var panelType = uiAsm.GetType("UnityEngine.UIElements.Panel")!;
+                var create = panelType.GetMethod("CreateEditorPanel", Any, null, new[] { typeof(ScriptableObject) }, null)!;
+                _panel = create.Invoke(null, new object[] { _owner })!;
+                var panelAsm = _panel.GetType();
+                var phaseType = uiAsm.GetType("UnityEngine.UIElements.VisualTreeUpdatePhase")!;
+                _updater = panelAsm.GetField("m_VisualTreeUpdater", Any)!.GetValue(_panel)!;
+                _updatePhase = _updater.GetType().GetMethod("UpdateVisualTreePhase", Any, null, new[] { phaseType }, null)!;
+                _phaseStyles = Enum.Parse(phaseType, "Styles");
+                _phaseLayout = Enum.Parse(phaseType, "Layout");
+                _phaseTransform = Enum.Parse(phaseType, "TransformClip");
+
+                Root = (VisualElement)panelAsm.GetProperty("visualTree", Any)!.GetValue(_panel)!;
+                Root.AddToClassList("ui-game");
+                Root.style.width = width;
+                Root.style.height = height;
+                var theme = Resources.Load<ThemeStyleSheet>("GameUiTheme");
+                if (theme != null) Root.styleSheets.Add(theme);
+                var baseSheet = Resources.Load<StyleSheet>("ffxu");
+                if (baseSheet != null) Root.styleSheets.Add(baseSheet);
+                var font = Resources.Load<Font>("Lato-Regular");
+                if (font != null)
+                {
+                    _font = FontAsset.CreateFontAsset(font);
+                    if (_font != null)
+                        Root.style.unityFontDefinition = new StyleFontDefinition(FontDefinition.FromSDFFont(_font));
+                }
+                _uiGo = new GameObject("battle-end-test-ui");
+                Ui = _uiGo.AddComponent<Ui>();
+            }
+
+            internal void Layout()
+            {
+                for (int pass = 0; pass < 3; pass++)
+                {
+                    _updatePhase.Invoke(_updater, new[] { _phaseStyles });
+                    _updatePhase.Invoke(_updater, new[] { _phaseLayout });
+                    _updatePhase.Invoke(_updater, new[] { _phaseTransform });
+                }
+            }
+
+            public void Dispose()
+            {
+                if (_uiGo != null) UnityEngine.Object.DestroyImmediate(_uiGo);
+                if (_panel is IDisposable d) d.Dispose();
+                if (_font != null) UnityEngine.Object.DestroyImmediate(_font);
+                UnityEngine.Object.DestroyImmediate(_owner);
+            }
+        }
+
+        private static byte[] MakeRecord(ushort id, ushort name, byte chr, bool armor, byte formula, byte power,
+            byte crit, byte slots, uint sell, params ushort[] abilities)
+        {
+            var b = new byte[WonGearCard.RecordBytes];
+            b[0] = (byte)id; b[1] = (byte)(id >> 8);
+            b[2] = (byte)name; b[3] = (byte)(name >> 8);
+            b[4] = chr; b[5] = armor ? (byte)1 : (byte)0;
+            b[6] = formula; b[7] = power; b[8] = crit; b[9] = slots;
+            for (int i = 0; i < 4; i++)
+            {
+                ushort a = i < abilities.Length ? abilities[i] : (ushort)0xff;
+                b[10 + 2 * i] = (byte)a; b[11 + 2 * i] = (byte)(a >> 8);
+            }
+            b[20] = (byte)sell; b[21] = (byte)(sell >> 8); b[22] = (byte)(sell >> 16); b[23] = (byte)(sell >> 24);
+            return b;
+        }
+
+        private static Snapshot MakeExchangeSnapshot(out BattleEnd end, out BattleView bv, int heldCount = 200, int wonCount = 1, int top = 28, int cursor = 0)
+        {
+            var s = new Snapshot { Save = new Save { Valid = true, Gil = 123456 } };
+            s.Menus.MainMask = 0x20000;
+            end = new BattleEnd
+            {
+                Open = true,
+                State = 0x20,
+                GearFull = true,
+                Side = 0,
+                Top = top,
+                Cursor = cursor,
+                CursorWon = 0,
+                GearList = heldCount,
+            };
+            for (int i = 0; i < wonCount; i++)
+            {
+                end.GearSpoils.Add(new GearSpoil
+                {
+                    Used = true,
+                    Id = (ushort)(0x7000 + i),
+                    NameId = (ushort)(100 + i),
+                    Character = (byte)(i % 7),
+                });
+            }
+            s.Menus.BattleEnd = end;
+
+            bv = new BattleView { CharacterCount = 7, GearCount = heldCount, GearKana = false };
+            for (int c = 0; c < 7; c++)
+            {
+                bv.Growth[c] = new GrowthInfo { Ap = 1000, NextAp = 5000, Levels = 20, Spent = 0 };
+            }
+            for (int i = 0; i < heldCount; i++)
+            {
+                bv.Gear[i] = new GearInfo
+                {
+                    Id = 0x5000 + i,
+                    NameRecord = 200 + i,
+                    InUse = true,
+                    Flags = 0,
+                    Character = i % 7,
+                    WornBy = i == top + 1 ? (i % 7) : 0xff,
+                };
+            }
+            return s;
+        }
+
+        private static UiText MakeText(BattleEnd end, BattleView bv)
+        {
+            var text = new UiText();
+            var gearDict = (Dictionary<long, string>)typeof(UiText).GetField("_gear", Any)!.GetValue(text)!;
+            var kernelDict = (Dictionary<int, string>)typeof(UiText).GetField("_kernel", Any)!.GetValue(text)!;
+            foreach (var g in end.GearSpoils)
+                gearDict[FfxGame.GearRecord(g)] = "Won Piece " + g.NameId;
+            var tmp = new GearSpoil { Used = true, Kana = bv.GearKana };
+            for (int i = 0; i < bv.GearCount; i++)
+            {
+                tmp.NameId = (ushort)bv.Gear[i].NameRecord;
+                tmp.Character = (byte)bv.Gear[i].Character;
+                gearDict[FfxGame.GearRecord(tmp)] = "Held Piece " + i;
+            }
+            for (int a = 0x8000; a <= 0x8010; a++)
+                kernelDict[a] = "Ability " + (a & 0xff);
+            return text;
+        }
+
+        [TestCase(1600, 900, TestName = "16:9 UI scale 100%")]
+        [TestCase(2133, 900, TestName = "21:9 UI scale 100%")]
+        [TestCase(1600, 1200, TestName = "4:3 UI scale 100%")]
+        [TestCase(984, 554, TestName = "16:9 UI scale 162%")]
+        [TestCase(800, 450, TestName = "16:9 UI scale 200%")]
+        public void HeldListShowsOnlyWholeRowsAndMoreLabelsNeverOverlapRows(int width, int height)
+        {
+            using var host = new EditorPanelHost(width, height);
+            BattleEndView.SuppressBackdrop = true;
+            SpoilsModelStage.SuppressRender = true;
+            using var view = new BattleEndView(host.Root, host.Ui);
+            try
+            {
+                var s = MakeExchangeSnapshot(out var end, out var bv, heldCount: 200, wonCount: 1, top: 28, cursor: 0);
+                view.Staged = end;
+                view.StagedView = bv;
+                view.StagedGearRecords = MakeRecord(0x7000, 100, 4, true, 0, 0, 0, 4, 2718, 0x8001, 0x8002);
+                view.StagedHeldGearRecords = MakeHeldRecords(bv);
+
+                var text = MakeText(end, bv);
+                view.Render(s, text);
+                for (int f = 0; f < 30; f++) { view.Tick(1f / 30f); host.Layout(); }
+
+                var heldCol = view.HeldColumnElement;
+                var heldList = host.Root.Q("spoils-held");
+                var above = (Label)typeof(BattleEndView).GetField("_above", Any)!.GetValue(view)!;
+                var below = (Label)typeof(BattleEndView).GetField("_below", Any)!.GetValue(view)!;
+
+                Assert.That(heldCol.worldBound.height, Is.GreaterThan(100f), "held column must be laid out");
+                Assert.That(view.SpoilsFit, Is.True, $"SpoilsFit failed at {width}x{height}");
+
+                var rows = heldList.Query(className: "ui-row").ToList();
+                rows.RemoveAll(r => r.resolvedStyle.display == DisplayStyle.None);
+                Assert.That(rows.Count, Is.GreaterThanOrEqualTo(1), "at least one whole row visible");
+
+                for (int i = 0; i < rows.Count; i++)
+                {
+                    Rect r = rows[i].worldBound;
+                    Assert.That(r.height, Is.GreaterThanOrEqualTo(24f), $"row {i} has real height");
+                    Assert.That(r.yMin, Is.GreaterThanOrEqualTo(above.worldBound.yMax - 0.5f),
+                        $"row {i} ({r}) must sit below the '↑ more' label ({above.worldBound}) at {width}x{height}");
+                    Assert.That(r.yMax, Is.LessThanOrEqualTo(below.worldBound.yMin + 0.5f),
+                        $"row {i} ({r}) must sit above the '↓ more' label ({below.worldBound}) at {width}x{height}");
+                    Assert.That(r.yMax, Is.LessThanOrEqualTo(heldCol.worldBound.yMax + 0.5f),
+                        $"row {i} ({r}) must not be cut off by held column bottom ({heldCol.worldBound.yMax}) at {width}x{height}");
+                }
+                Assert.That(below.worldBound.yMax, Is.LessThanOrEqualTo(heldCol.worldBound.yMax + 0.5f),
+                    $"'↓ more' ({below.worldBound}) must stay inside held column ({heldCol.worldBound}) at {width}x{height}");
+            }
+            finally
+            {
+                BattleEndView.SuppressBackdrop = false;
+                SpoilsModelStage.SuppressRender = false;
+            }
+        }
+
+        [Test]
+        public void HeldListDisablesHoverSelectAndWheelMovesExactlyOneStepPerNotch()
+        {
+            using var host = new EditorPanelHost(1600, 900);
+            BattleEndView.SuppressBackdrop = true;
+            SpoilsModelStage.SuppressRender = true;
+            using var view = new BattleEndView(host.Root, host.Ui);
+            try
+            {
+                var s = MakeExchangeSnapshot(out var end, out var bv, heldCount: 50, wonCount: 1, top: 10, cursor: 2);
+                view.Staged = end;
+                view.StagedView = bv;
+                var text = MakeText(end, bv);
+                view.Render(s, text);
+                host.Layout();
+
+                var heldMenu = (MenuList)typeof(BattleEndView).GetField("_held", Any)!.GetValue(view)!;
+                Assert.That(heldMenu.HoverSelects, Is.False,
+                    "held list must never hover-select (competing hover taps against wheel scroll caused rapid flicker)");
+
+                var above = (Label)typeof(BattleEndView).GetField("_above", Any)!.GetValue(view)!;
+                Assert.That(above.text, Does.Contain("10"), "starts at top=10");
+
+                // Simulate one downward wheel notch on the held column.
+                using (var wheel = WheelEvent.GetPooled(new Event { type = EventType.ScrollWheel, delta = new Vector2(0f, 3f) }))
+                {
+                    wheel.target = view.HeldColumnElement;
+                    view.HeldColumnElement.SendEvent(wheel);
+                }
+                view.Render(s, text);
+                host.Layout();
+                Assert.That(above.text, Does.Contain("11"), "one downward wheel notch must advance visual top by exactly 1");
+
+                // Re-render with the same game snapshot (game e.Top still 10, e.Cursor still 2): must NOT snap back!
+                view.Render(s, text);
+                host.Layout();
+                Assert.That(above.text, Does.Contain("11"), "scroll position must stay at 11 and never bounce back to 10");
+
+                // Simulate one upward wheel notch: returns cleanly to 10.
+                using (var wheelUp = WheelEvent.GetPooled(new Event { type = EventType.ScrollWheel, delta = new Vector2(0f, -3f) }))
+                {
+                    wheelUp.target = view.HeldColumnElement;
+                    view.HeldColumnElement.SendEvent(wheelUp);
+                }
+                view.Render(s, text);
+                host.Layout();
+                Assert.That(above.text, Does.Contain("10"), "one upward wheel notch must step back by exactly 1");
+            }
+            finally
+            {
+                BattleEndView.SuppressBackdrop = false;
+                SpoilsModelStage.SuppressRender = false;
+            }
+        }
+
+        private static Shader CharacterShader()
+        {
+            var shader = Resources.Load<Shader>("ClassicCharacter") ?? Shader.Find("FFXU/Classic/Character");
+            Assert.That(shader, Is.Not.Null, "ClassicCharacter shader required");
+            return shader!;
+        }
+
+        private static (ClassicLibrary.Instance Instance, SkinnedMeshRenderer Smr, Mesh Mesh, Material Single, Material Double) MakeMirroredSkinnedGear(string name)
+        {
+            var shader = CharacterShader();
+            var root = new GameObject(name);
+            var bone = new GameObject("SkeletonNode_0");
+            var smrGo = new GameObject("MeshNode0Shape");
+            bone.transform.SetParent(root.transform, false);
+            bone.transform.localScale = new Vector3(-1f, 1f, 1f);
+            smrGo.transform.SetParent(root.transform, false);
+
+            var mesh = new Mesh();
+            mesh.vertices = new[] { Vector3.zero, Vector3.right, Vector3.up, new Vector3(1f, 1f, 0f) };
+            mesh.normals = new[] { Vector3.back, Vector3.back, Vector3.back, Vector3.back };
+            mesh.subMeshCount = 2;
+            mesh.SetTriangles(new[] { 0, 1, 2 }, 0);
+            mesh.SetTriangles(new[] { 1, 3, 2 }, 1);
+            mesh.boneWeights = new[]
+            {
+                new BoneWeight { boneIndex0 = 0, weight0 = 1f },
+                new BoneWeight { boneIndex0 = 0, weight0 = 1f },
+                new BoneWeight { boneIndex0 = 0, weight0 = 1f },
+                new BoneWeight { boneIndex0 = 0, weight0 = 1f },
+            };
+            mesh.bindposes = new[] { Matrix4x4.identity };
+
+            var single = new Material(shader);
+            single.SetFloat("_Cull", (float)CullMode.Back);
+            var dbl = new Material(shader);
+            dbl.SetFloat("_Cull", (float)CullMode.Off);
+
+            var smr = smrGo.AddComponent<SkinnedMeshRenderer>();
+            smr.sharedMesh = mesh;
+            smr.rootBone = bone.transform;
+            smr.bones = new[] { bone.transform };
+            smr.sharedMaterials = new[] { single, dbl };
+
+            var inst = new ClassicLibrary.Instance(root);
+            inst.Parts.Add(new ClassicLibrary.Part(smr, mesh, default, 0, 0));
+            return (inst, smr, mesh, single, dbl);
+        }
+
+        [Test]
+        public void SpoilsModelStageFlipsSingleSidedCullOnMirroredSkinnedGear()
+        {
+            var (inst, smr, mesh, single, dbl) = MakeMirroredSkinnedGear("w080-mirrored");
+            using var stage = new SpoilsModelStage();
+            try
+            {
+                stage.StageSlotForTest(inst, "w080");
+                var draws = stage.DrawsForTest(inst);
+                Assert.That(draws.Count, Is.GreaterThanOrEqualTo(2));
+                Assert.That(draws[0].Material.GetFloat("_Cull"), Is.EqualTo((float)CullMode.Front),
+                    "SpoilsModelStage must flip single-sided _Cull on mirrored skinned gear");
+                Assert.That(draws[1].Material.GetFloat("_Cull"), Is.EqualTo((float)CullMode.Off),
+                    "SpoilsModelStage must preserve CullMode.Off on double-sided submeshes");
+                Assert.That(smr.sharedMaterials[0].GetFloat("_Cull"), Is.EqualTo((float)CullMode.Front));
+            }
+            finally
+            {
+                stage.Dispose();
+                if (inst.Root != null) UnityEngine.Object.DestroyImmediate(inst.Root);
+                UnityEngine.Object.DestroyImmediate(mesh);
+                UnityEngine.Object.DestroyImmediate(single);
+                UnityEngine.Object.DestroyImmediate(dbl);
+            }
+        }
+
+        [Test]
+        public void ReserveGearStageFlipsSingleSidedCullOnMirroredSkinnedGear()
+        {
+            var (inst, smr, mesh, single, dbl) = MakeMirroredSkinnedGear("w080-reserve-mirrored");
+            var stage = new ReserveGearStage();
+            try
+            {
+                stage.StageForTest(1, "w080", true, inst, 0);
+                Assert.That(smr.sharedMaterials[0].GetFloat("_Cull"), Is.EqualTo((float)CullMode.Front),
+                    "ReserveGearStage must flip single-sided _Cull on mirrored skinned gear");
+                Assert.That(smr.sharedMaterials[1].GetFloat("_Cull"), Is.EqualTo((float)CullMode.Off),
+                    "ReserveGearStage must preserve CullMode.Off on double-sided submeshes");
+            }
+            finally
+            {
+                stage.Clear();
+                if (inst.Root != null) UnityEngine.Object.DestroyImmediate(inst.Root);
+                UnityEngine.Object.DestroyImmediate(mesh);
+                UnityEngine.Object.DestroyImmediate(single);
+                UnityEngine.Object.DestroyImmediate(dbl);
+            }
+        }
+
+        [Test]
+        public void LoadingViewFlipsSingleSidedCullOnMirroredSkinnedShowcaseModel()
+        {
+            var (inst, smr, mesh, single, dbl) = MakeMirroredSkinnedGear("m006-loading-mirrored");
+            var root = new VisualElement();
+            var view = new LoadingView(root);
+            try
+            {
+                view.StageForTest(inst, 100.0);
+                var draws = view.DrawsForTest(inst);
+                Assert.That(draws.Count, Is.GreaterThanOrEqualTo(2));
+                Assert.That(draws[0].Material.GetFloat("_Cull"), Is.EqualTo((float)CullMode.Front),
+                    "LoadingView must flip single-sided _Cull on mirrored skinned showcase models");
+                Assert.That(draws[1].Material.GetFloat("_Cull"), Is.EqualTo((float)CullMode.Off),
+                    "LoadingView must preserve CullMode.Off on double-sided submeshes");
+                Assert.That(smr.sharedMaterials[0].GetFloat("_Cull"), Is.EqualTo((float)CullMode.Front));
+            }
+            finally
+            {
+                view.Dispose();
+                if (inst.Root != null) UnityEngine.Object.DestroyImmediate(inst.Root);
+                UnityEngine.Object.DestroyImmediate(mesh);
+                UnityEngine.Object.DestroyImmediate(single);
+                UnityEngine.Object.DestroyImmediate(dbl);
+            }
+        }
+
+        private static byte[] MakeHeldRecords(BattleView bv)
+        {
+            var buf = new byte[bv.GearCount * WonGearCard.RecordBytes];
+            for (int i = 0; i < bv.GearCount; i++)
+            {
+                var g = bv.Gear[i];
+                bool armor = (i & 1) == 1;
+                byte slots = (byte)((i % 4) + 1);
+                ushort ab0 = (ushort)(0x8001 + (i % 6));
+                ushort ab1 = slots >= 3 ? (ushort)(0x8002 + (i % 6)) : (ushort)0xff;
+                uint sell = (uint)(500 + i * 175);
+                var rec = MakeRecord((ushort)g.Id, (ushort)g.NameRecord, (byte)g.Character, armor,
+                    armor ? (byte)0 : (byte)1, armor ? (byte)0 : (byte)16, 3, slots, sell, ab0, ab1);
+                Array.Copy(rec, 0, buf, i * WonGearCard.RecordBytes, WonGearCard.RecordBytes);
+            }
+            return buf;
+        }
+
+        [Test]
+        public void HeldRowsShowSlotDotsSellValueAndCharacterLikeWonRows()
+        {
+            using var host = new EditorPanelHost(1600, 900);
+            BattleEndView.SuppressBackdrop = true;
+            SpoilsModelStage.SuppressRender = true;
+            using var view = new BattleEndView(host.Root, host.Ui);
+            try
+            {
+                var s = MakeExchangeSnapshot(out var end, out var bv, heldCount: 40, wonCount: 1, top: 0, cursor: 0);
+                view.Staged = end;
+                view.StagedView = bv;
+                view.StagedGearRecords = MakeRecord(0x7000, 100, 4, true, 0, 0, 0, 4, 2718, 0x8001, 0x8002);
+                view.StagedHeldGearRecords = MakeHeldRecords(bv);
+
+                var text = MakeText(end, bv);
+                view.Render(s, text);
+                for (int f = 0; f < 5; f++) { view.Tick(1f / 30f); host.Layout(); }
+
+                // Row 0: 1 slot, 1 ability -> "●", sell 500 -> "500 G", Tidus (not worn)
+                Assert.That(view.HeldDotsText(0), Is.EqualTo("●"));
+                Assert.That(view.HeldValueText(0), Is.EqualTo("500 G"));
+                Assert.That(view.HeldOwnerText(0), Is.Not.Empty);
+                Assert.That(view.HeldOwnerText(0), Does.Not.Contain("(E)"));
+
+                // Row 1: worn by character 1 (top + 1 in MakeExchangeSnapshot), 2 slots, 1 ability -> "●○"
+                Assert.That(view.HeldDotsText(1), Is.EqualTo("●○"));
+                Assert.That(view.HeldValueText(1), Is.EqualTo("675 G"));
+                Assert.That(view.HeldOwnerText(1), Does.Contain("(E)"));
+
+                // Row 2: 3 slots, 2 abilities -> "●●○"
+                Assert.That(view.HeldDotsText(2), Is.EqualTo("●●○"));
+                Assert.That(view.HeldValueText(2), Is.EqualTo("850 G"));
+            }
+            finally
+            {
+                BattleEndView.SuppressBackdrop = false;
+                SpoilsModelStage.SuppressRender = false;
+            }
+        }
+
+        [Test]
+        public void ExchangeShowsHeldAndWonDetailsSimultaneouslyAndTracksHoverAndCursor()
+        {
+            using var host = new EditorPanelHost(1600, 900);
+            BattleEndView.SuppressBackdrop = true;
+            SpoilsModelStage.SuppressRender = true;
+            using var view = new BattleEndView(host.Root, host.Ui);
+            try
+            {
+                var s = MakeExchangeSnapshot(out var end, out var bv, heldCount: 40, wonCount: 2, top: 0, cursor: 0);
+                view.Staged = end;
+                view.StagedView = bv;
+                var wonBuf = new byte[2 * WonGearCard.RecordBytes];
+                Array.Copy(MakeRecord(0x7000, 100, 4, true, 0, 0, 0, 4, 2718, 0x8001, 0x8002), 0, wonBuf, 0, WonGearCard.RecordBytes);
+                Array.Copy(MakeRecord(0x7001, 101, 0, false, 1, 16, 3, 3, 9450, 0x8005), 0, wonBuf, WonGearCard.RecordBytes, WonGearCard.RecordBytes);
+                view.StagedGearRecords = wonBuf;
+                view.StagedHeldGearRecords = MakeHeldRecords(bv);
+
+                var text = MakeText(end, bv);
+                view.Render(s, text);
+                for (int f = 0; f < 5; f++) { view.Tick(1f / 30f); host.Layout(); }
+
+                // Even with cursor on the held side (Side=0), BOTH held and won inline details show!
+                Assert.That(view.InlineDetailsShown, Is.True);
+                Assert.That(view.HeldDetailShown, Is.True, "held detail panel must show for cursor held piece");
+                Assert.That(view.WonDetailShown, Is.True, "won detail panel must show on RHS even while cursor is on LHS");
+                Assert.That(view.HeldDetailText, Does.Contain("Held Piece 0"));
+                Assert.That(view.HeldDetailText, Does.Contain("Ability 1"));
+                Assert.That(view.HeldDetailSellText, Is.EqualTo("Sells for 500 G"));
+                Assert.That(view.WonDetailText, Does.Contain("Won Piece 100"));
+                Assert.That(view.WonDetailSellText, Is.EqualTo("Sells for 2,718 G"));
+
+                // Hovering held row 1 (worn piece) updates held detail to show wearer and its own price/abilities.
+                view.HoverHeldRowForTest(1);
+                Assert.That(view.HeldDetailText, Does.Contain("Held Piece 1"));
+                Assert.That(view.HeldDetailText, Does.Contain("worn by"));
+                Assert.That(view.HeldDetailSellText, Is.EqualTo("Sells for 675 G"));
+
+                // Hovering won row 1 updates RHS detail without disturbing held detail.
+                view.HoverGearRowForTest(1);
+                Assert.That(view.WonDetailText, Does.Contain("Won Piece 101"));
+                Assert.That(view.WonDetailSellText, Is.EqualTo("Sells for 9,450 G"));
+                Assert.That(view.HeldDetailText, Does.Contain("Held Piece 1"));
+
+                // Leaving held hover falls back to keyboard/pad cursor held piece (move cursor to 2).
+                view.HoverHeldRowForTest(-1);
+                end.Cursor = 2;
+                view.Render(s, text);
+                Assert.That(view.HeldDetailText, Does.Contain("Held Piece 2"));
+                Assert.That(view.HeldDetailSellText, Is.EqualTo("Sells for 850 G"));
+            }
+            finally
+            {
+                BattleEndView.SuppressBackdrop = false;
+                SpoilsModelStage.SuppressRender = false;
+            }
+        }
+
+        [Test]
+        public void HeldScrollbarSeekClampsAndDoesNotBounce()
+        {
+            using var host = new EditorPanelHost(1600, 900);
+            BattleEndView.SuppressBackdrop = true;
+            SpoilsModelStage.SuppressRender = true;
+            using var view = new BattleEndView(host.Root, host.Ui);
+            try
+            {
+                var s = MakeExchangeSnapshot(out var end, out var bv, heldCount: 200, wonCount: 1, top: 0, cursor: 0);
+                view.Staged = end;
+                view.StagedView = bv;
+                view.StagedHeldGearRecords = MakeHeldRecords(bv);
+                var text = MakeText(end, bv);
+                view.Render(s, text);
+                for (int f = 0; f < 5; f++) { view.Tick(1f / 30f); host.Layout(); }
+
+                view.SeekHeldTopForTest(120);
+                Assert.That(view.HeldViewTop, Is.EqualTo(120));
+                Assert.That(view.HeldNames[0], Is.EqualTo("Held Piece 120"));
+
+                // Re-render with unchanged game snapshot (e.Top still 0, e.Cursor still 0): must NOT snap back.
+                view.Render(s, text);
+                Assert.That(view.HeldViewTop, Is.EqualTo(120));
+
+                // Seeking past the end clamps to total - visibleRows.
+                view.SeekHeldTopForTest(999);
+                Assert.That(view.HeldViewTop, Is.EqualTo(200 - view.HeldVisibleRows));
+
+                // Moving game cursor via keys/pad re-pins window to keep cursor visible.
+                end.Top = 4;
+                end.Cursor = 1;
+                view.Render(s, text);
+                Assert.That(view.HeldViewTop, Is.LessThanOrEqualTo(5));
+                Assert.That(view.HeldViewTop + view.HeldVisibleRows, Is.GreaterThan(5));
+            }
+            finally
+            {
+                BattleEndView.SuppressBackdrop = false;
+                SpoilsModelStage.SuppressRender = false;
+            }
+        }
+
+        [Test]
+        public void ClassicLookTogglesClassOnExchange()
+        {
+            using var host = new EditorPanelHost(1600, 900);
+            BattleEndView.SuppressBackdrop = true;
+            SpoilsModelStage.SuppressRender = true;
+            using var view = new BattleEndView(host.Root, host.Ui);
+            try
+            {
+                var rootEl = host.Root.Q("battle-results");
+                view.TickBackdrop(null, false, classic: true, overlayBlocking: false);
+                Assert.That(view.ClassicLookActive, Is.True);
+                Assert.That(rootEl.ClassListContains("br-classic"), Is.True);
+
+                view.TickBackdrop(null, false, classic: false, overlayBlocking: false);
+                Assert.That(view.ClassicLookActive, Is.False);
+                Assert.That(rootEl.ClassListContains("br-classic"), Is.False);
+            }
+            finally
+            {
+                BattleEndView.SuppressBackdrop = false;
+                SpoilsModelStage.SuppressRender = false;
+            }
+        }
+
+        [Test]
+        public void ExchangeHeldStepUsesPageJumpsAndSingleSteps()
+        {
+            // Far down -> R2 (0xd1); near down -> Down (0xd0); far up -> L2 (0xc9); near up -> Up (0xc8); on target -> Confirm (0x1c).
+            Assert.That(BattleEndView.ExchangeHeldStep(current: 0, target: 20, total: 200, top: 0), Is.EqualTo(0xd1));
+            Assert.That(BattleEndView.ExchangeHeldStep(current: 0, target: 3, total: 200, top: 0), Is.EqualTo(0xd0));
+            Assert.That(BattleEndView.ExchangeHeldStep(current: 30, target: 10, total: 200, top: 28), Is.EqualTo(0xc9));
+            Assert.That(BattleEndView.ExchangeHeldStep(current: 30, target: 28, total: 200, top: 28), Is.EqualTo(0xc8));
+            Assert.That(BattleEndView.ExchangeHeldStep(current: 15, target: 15, total: 200, top: 12), Is.EqualTo(0x1c));
+        }
+
+        [Test]
+        public void WheelDuringScrollbarDragDoesNotFightDrag()
+        {
+            using var host = new EditorPanelHost(1600, 900);
+            BattleEndView.SuppressBackdrop = true;
+            SpoilsModelStage.SuppressRender = true;
+            using var view = new BattleEndView(host.Root, host.Ui);
+            try
+            {
+                var s = MakeExchangeSnapshot(out var end, out var bv, heldCount: 154, wonCount: 1, top: 0, cursor: 0);
+                view.Staged = end;
+                view.StagedView = bv;
+                view.StagedHeldGearRecords = MakeHeldRecords(bv);
+                var text = MakeText(end, bv);
+                view.Render(s, text);
+                for (int f = 0; f < 5; f++) { view.Tick(1f / 30f); host.Layout(); }
+
+                var track = host.Root.Q("spoils-held-scroll");
+                Assert.That(track, Is.Not.Null);
+                using (var down = PointerDownEvent.GetPooled(new Event
+                {
+                    type = EventType.MouseDown,
+                    button = 0,
+                    mousePosition = track.worldBound.center,
+                }))
+                {
+                    down.target = track;
+                    track.SendEvent(down);
+                }
+                int topDuringDrag = view.HeldViewTop;
+
+                using (var wheel = WheelEvent.GetPooled(new Event { type = EventType.ScrollWheel, delta = new Vector2(0f, 3f) }))
+                {
+                    wheel.target = view.HeldColumnElement;
+                    view.HeldColumnElement.SendEvent(wheel);
+                }
+                Assert.That(view.HeldViewTop, Is.EqualTo(topDuringDrag),
+                    "wheel event while dragging the scrollbar must not fight the drag");
+
+                using (var up = PointerUpEvent.GetPooled(new Event
+                {
+                    type = EventType.MouseUp,
+                    button = 0,
+                    mousePosition = track.worldBound.center,
+                }))
+                {
+                    up.target = track;
+                    track.SendEvent(up);
+                }
+            }
+            finally
+            {
+                BattleEndView.SuppressBackdrop = false;
+                SpoilsModelStage.SuppressRender = false;
+            }
+        }
+
+        [Test]
+        public void ClickingInactiveHeldRowDoesNotQueueWalkAndConfirm()
+        {
+            using var host = new EditorPanelHost(1600, 900);
+            BattleEndView.SuppressBackdrop = true;
+            SpoilsModelStage.SuppressRender = true;
+            using var view = new BattleEndView(host.Root, host.Ui);
+            try
+            {
+                var s = MakeExchangeSnapshot(out var end, out var bv, heldCount: 50, wonCount: 1, top: 0, cursor: 0);
+                end.Side = 1; // cursor is on Equipment won, nothing picked
+                view.Staged = end;
+                view.StagedView = bv;
+                view.StagedHeldGearRecords = MakeHeldRecords(bv);
+                var text = MakeText(end, bv);
+                view.Render(s, text);
+                for (int f = 0; f < 5; f++) { view.Tick(1f / 30f); host.Layout(); }
+
+                var heldRow2 = host.Root.Q("spoils-held").Q("row-2");
+                Assert.That(heldRow2, Is.Not.Null);
+                using (var click = ClickEvent.GetPooled(new Event
+                {
+                    type = EventType.MouseUp,
+                    button = 0,
+                    mousePosition = heldRow2.worldBound.center,
+                }))
+                {
+                    click.target = heldRow2;
+                    heldRow2.SendEvent(click);
+                }
+
+                int walkTarget = (int)typeof(BattleEndView).GetField("_heldWalkTarget", Any)!.GetValue(view)!;
+                Assert.That(walkTarget, Is.EqualTo(-1),
+                    "clicking a held row while Equipment won is active must only switch sides, never queue a walk+confirm");
+            }
+            finally
+            {
+                BattleEndView.SuppressBackdrop = false;
+                SpoilsModelStage.SuppressRender = false;
+            }
+        }
+
+        [Test]
+        public void ScopeChangeClearsHoverAndWonCursorMatchesGameIndexAfterEmptySlotSwap()
+        {
+            using var host = new EditorPanelHost(1600, 900);
+            BattleEndView.SuppressBackdrop = true;
+            SpoilsModelStage.SuppressRender = true;
+            using var view = new BattleEndView(host.Root, host.Ui);
+            try
+            {
+                var s = MakeExchangeSnapshot(out var end, out var bv, heldCount: 40, wonCount: 2, top: 0, cursor: 0);
+                view.Staged = end;
+                view.StagedView = bv;
+                var wonBuf = new byte[2 * WonGearCard.RecordBytes];
+                Array.Copy(MakeRecord(0x7000, 100, 4, true, 0, 0, 0, 4, 2718, 0x8001), 0, wonBuf, 0, WonGearCard.RecordBytes);
+                Array.Copy(MakeRecord(0x7001, 101, 0, false, 1, 16, 3, 3, 9450, 0x8005), 0, wonBuf, WonGearCard.RecordBytes, WonGearCard.RecordBytes);
+                view.StagedGearRecords = wonBuf;
+                view.StagedHeldGearRecords = MakeHeldRecords(bv);
+                var text = MakeText(end, bv);
+                view.Render(s, text);
+                for (int f = 0; f < 5; f++) { view.Tick(1f / 30f); host.Layout(); }
+
+                // Hover held row 2 via PointerEnterEvent, then change scope (Picked = true) and leave row 2.
+                var heldRow2 = host.Root.Q("spoils-held").Q("row-2");
+                using (var enter = PointerEnterEvent.GetPooled(new Event { type = EventType.MouseMove, mousePosition = heldRow2.worldBound.center }))
+                {
+                    enter.target = heldRow2;
+                    heldRow2.SendEvent(enter);
+                }
+                view.Render(s, text);
+                Assert.That(view.HeldDetailText, Does.Contain("Held Piece 2"));
+
+                end.Picked = true;
+                view.Render(s, text);
+                using (var leave = PointerLeaveEvent.GetPooled(new Event { type = EventType.MouseMove, mousePosition = Vector2.zero }))
+                {
+                    leave.target = heldRow2;
+                    heldRow2.SendEvent(leave);
+                }
+                end.Picked = false;
+                end.Cursor = 3;
+                view.Render(s, text);
+                Assert.That(view.HeldDetailText, Does.Contain("Held Piece 3"),
+                    "scope change + mouse leave must never leave _heldHoverRow stuck on row 2");
+
+                // Simulate swapping won slot 0 into an empty held slot: slot 0 becomes Used=false, slot 1 stays Used=true.
+                end.GearSpoils[0].Used = false;
+                end.Side = 1;
+                end.CursorWon = 1;
+                view.Render(s, text);
+                host.Layout();
+
+                var gearList = host.Root.Q("spoils-gear");
+                var gearRow0 = gearList.Q("row-0");
+                var gearRow1 = gearList.Q("row-1");
+                Assert.That(gearRow1, Is.Not.Null, "slot 1 must remain at visual row 1 when slot 0 is swapped empty");
+                Assert.That(gearRow0.ClassListContains("ui-row-selected"), Is.False);
+                Assert.That(gearRow1.ClassListContains("ui-row-selected"), Is.True,
+                    "drawn cursor on Equipment won must match game CursorWon == 1 after slot 0 becomes empty");
+            }
+            finally
+            {
+                BattleEndView.SuppressBackdrop = false;
+                SpoilsModelStage.SuppressRender = false;
+            }
+        }
+
+        [Test]
+        public void ScrollControlsIgnoreSideSwitchAndClickPlusKeyNeverDoubleInputs()
+        {
+            using var host = new EditorPanelHost(1600, 900);
+            BattleEndView.SuppressBackdrop = true;
+            SpoilsModelStage.SuppressRender = true;
+            using var view = new BattleEndView(host.Root, host.Ui);
+            try
+            {
+                var taps = new List<int>();
+                var cleared = new List<int>();
+                bool playerActed = false;
+                view.TapOverride = scan => { taps.Add(scan); return true; };
+                view.ClearTapOverride = scan => cleared.Add(scan);
+                view.PlayerActedOverride = () => playerActed;
+
+                var s = MakeExchangeSnapshot(out var end, out var bv, heldCount: 154, wonCount: 1, top: 10, cursor: 0);
+                end.Side = 1; // won list active
+                view.Staged = end;
+                view.StagedView = bv;
+                view.StagedHeldGearRecords = MakeHeldRecords(bv);
+                var text = MakeText(end, bv);
+                view.Render(s, text);
+                for (int f = 0; f < 5; f++) { view.Tick(1f / 30f); host.Layout(); }
+
+                // Clicking ↑ more, ↓ more, and scrollbar track on the held side while Side == 1 must never send LeftKey.
+                var above = (Label)typeof(BattleEndView).GetField("_above", Any)!.GetValue(view)!;
+                var below = (Label)typeof(BattleEndView).GetField("_below", Any)!.GetValue(view)!;
+                var track = host.Root.Q("spoils-held-scroll");
+                foreach (var ctrl in new VisualElement[] { above, below, track })
+                {
+                    using var click = ClickEvent.GetPooled(new Event
+                    {
+                        type = EventType.MouseUp,
+                        button = 0,
+                        mousePosition = ctrl.worldBound.center,
+                    });
+                    click.target = ctrl;
+                    ctrl.SendEvent(click);
+                }
+                Assert.That(taps, Is.Empty, "scrollbar and ↑/↓ more clicks must never trigger side-switch LeftKey");
+
+                // Click + key on the same frame on active held side: must send zero taps and queue no walk.
+                end.Side = 0;
+                s.Update = 100;
+                view.Render(s, text);
+                host.Layout();
+                playerActed = true;
+                var heldRow2 = host.Root.Q("spoils-held").Q("row-2");
+                using (var click = ClickEvent.GetPooled(new Event
+                {
+                    type = EventType.MouseUp,
+                    button = 0,
+                    mousePosition = heldRow2.worldBound.center,
+                }))
+                {
+                    click.target = heldRow2;
+                    heldRow2.SendEvent(click);
+                }
+                s.Update = 110;
+                view.Render(s, text);
+                Assert.That(taps, Is.Empty, "click + key on one frame must never emit competing game taps");
+
+                // Start a multi-step held walk (click row 2 while current is 0), verify it sends a tap, then key cancels it.
+                playerActed = false;
+                view.SeekHeldTopForTest(30);
+                var row3 = host.Root.Q("spoils-held").Q("row-3");
+                using (var click = ClickEvent.GetPooled(new Event
+                {
+                    type = EventType.MouseUp,
+                    button = 0,
+                    mousePosition = row3.worldBound.center,
+                }))
+                {
+                    click.target = row3;
+                    row3.SendEvent(click);
+                }
+                s.Update = 120;
+                view.Render(s, text);
+                Assert.That(taps.Count, Is.EqualTo(1), "walk starts with one R2 jump tap");
+                Assert.That(taps[0], Is.EqualTo(0xd1), "far target uses R2 jump");
+
+                // Player presses a key on a Tick frame between snapshots: walk must cancel and clear queued taps.
+                playerActed = true;
+                view.Tick(1f / 60f);
+                int walkAfterKey = (int)typeof(BattleEndView).GetField("_heldWalkTarget", Any)!.GetValue(view)!;
+                Assert.That(walkAfterKey, Is.EqualTo(-1), "key press during Tick must immediately cancel held walk");
+                Assert.That(cleared, Is.Not.Empty, "cancelling an active walk must clear its queued taps");
+            }
+            finally
+            {
+                BattleEndView.SuppressBackdrop = false;
+                SpoilsModelStage.SuppressRender = false;
+            }
+        }
+
+        [Test]
+        public void ShortViewportClassClearsWhenLeavingExchangeOrReopeningNormalResults()
+        {
+            using var host = new EditorPanelHost(800, 450);
+            BattleEndView.SuppressBackdrop = true;
+            SpoilsModelStage.SuppressRender = true;
+            using var view = new BattleEndView(host.Root, host.Ui);
+            try
+            {
+                var s = MakeExchangeSnapshot(out var end, out var bv, heldCount: 154, wonCount: 1, top: 0, cursor: 0);
+                view.Staged = end;
+                view.StagedView = bv;
+                view.StagedHeldGearRecords = MakeHeldRecords(bv);
+                var text = MakeText(end, bv);
+                view.Render(s, text);
+                for (int f = 0; f < 5; f++) { view.Tick(1f / 30f); host.Layout(); }
+
+                var rootEl = host.Root.Q("battle-results");
+                Assert.That(rootEl.ClassListContains("br-short"), Is.True, "short exchange enables .br-short");
+                Assert.That(rootEl.style.paddingTop.value.value, Is.EqualTo(8f));
+
+                // Close exchange, resize back to 1600x900, and reopen normal (non-exchange) results: .br-short must clear.
+                view.Staged = null;
+                s.Menus.MainMask = 0;
+                view.Render(s, text);
+
+                host.Root.style.width = 1600;
+                host.Root.style.height = 900;
+                host.Layout();
+                end.GearFull = false;
+                end.State = 0x1a;
+                s.Menus.MainMask = 0x20000;
+                view.Staged = end;
+                view.Render(s, text);
+                for (int f = 0; f < 5; f++) { view.Tick(1f / 30f); host.Layout(); }
+
+                Assert.That(rootEl.ClassListContains("br-short"), Is.False,
+                    ".br-short must not leak from a short-viewport exchange into normal results");
+                Assert.That(rootEl.style.paddingTop.value.value, Is.EqualTo(BattleLayout.Margin),
+                    "normal results must restore BattleLayout.Margin padding");
+            }
+            finally
+            {
+                BattleEndView.SuppressBackdrop = false;
+                SpoilsModelStage.SuppressRender = false;
+            }
+        }
+
+        [Test]
+        public void BorderlineInlineDetailHeightDoesNotOscillateBetweenInlineAndFloatingCard()
+        {
+            using var host = new EditorPanelHost(1600, 610);
+            BattleEndView.SuppressBackdrop = true;
+            SpoilsModelStage.SuppressRender = true;
+            using var view = new BattleEndView(host.Root, host.Ui);
+            try
+            {
+                var s = MakeExchangeSnapshot(out var end, out var bv, heldCount: 154, wonCount: 1, top: 0, cursor: 0);
+                // 7 members -> tight = true (rowH = 32 px).
+                for (short c = 0; c < 7; c++)
+                    end.Rows.Add(new BattleEndRow { Character = c, Kind = 2, InParty = c < 3 });
+                view.Staged = end;
+                view.StagedView = bv;
+                view.StagedGearRecords = MakeRecord(0x7000, 100, 4, false, 2, 16, 3, 4, 2718, 0x8001, 0x8002, 0x8003, 0x8004);
+                view.StagedHeldGearRecords = MakeHeldRecords(bv);
+                var text = MakeText(end, bv);
+
+                // Make the inline detail box slightly taller than InlineDetailEstH (126 px) as a wrapped/scaled detail can be.
+                var heldDetail = typeof(BattleEndView).GetField("_heldDetail", Any)!.GetValue(view)!;
+                var heldDetailRoot = (VisualElement)heldDetail.GetType().GetField("Root", Any)!.GetValue(heldDetail)!;
+                heldDetailRoot.style.minHeight = 148f;
+
+                view.Render(s, text);
+                for (int f = 0; f < 5; f++) { view.Tick(1f / 30f); host.Layout(); }
+
+                // Place the viewport at the exact borderline where InlineDetailEstH (126) fits 3 rows (inline=true),
+                // but actual detail height (148+6=154) fits only 2 rows (inline=false).
+                var computeAvail = typeof(BattleEndView).GetMethod("ComputeAvailableSpoilsHeight", Any)!;
+                var computeChrome = typeof(BattleEndView).GetMethod("ComputeHeldChromeHeight", Any)!;
+                float fullH = 31f;
+                float availNow = (float)computeAvail.Invoke(view, new object[] { true, true, fullH })!
+                    - (float)computeChrome.Invoke(view, Array.Empty<object>())!;
+                float targetAvail = 126f + 3f * 32f + 10f; // 232 px: fits 3 rows at est 126, only 2 rows at 154
+                float deltaH = targetAvail - availNow;
+                host.Root.style.height = Mathf.Clamp(610f + deltaH, 585f, 900f);
+                host.Layout();
+
+                int transitions = 0;
+                bool last = view.InlineDetailsShown;
+                for (int step = 0; step < 20; step++)
+                {
+                    view.Render(s, text);
+                    view.Tick(1f / 30f);
+                    host.Layout();
+                    if (view.InlineDetailsShown != last)
+                    {
+                        transitions++;
+                        last = view.InlineDetailsShown;
+                    }
+                }
+                Assert.That(transitions, Is.LessThanOrEqualTo(1),
+                    $"borderline viewport must settle without oscillating (saw {transitions} inline<->floating flips in 20 steps)");
+            }
+            finally
+            {
+                BattleEndView.SuppressBackdrop = false;
+                SpoilsModelStage.SuppressRender = false;
+            }
+        }
+
+        [Test]
+        public void SteadyStateExchangeAllocatesZeroBytesPerFrameAndMirrorCullHasNoLeaksOver20Battles()
+        {
+            // 1. Steady-state allocation check on exchange with 154 held items (idle, hovered, and scrolled).
+            if (AllocCounter.Available)
+            {
+                using var host = new EditorPanelHost(1600, 900);
+                BattleEndView.SuppressBackdrop = true;
+                SpoilsModelStage.SuppressRender = true;
+                using var view = new BattleEndView(host.Root, host.Ui);
+                try
+                {
+                    var s = MakeExchangeSnapshot(out var end, out var bv, heldCount: 154, wonCount: 2, top: 0, cursor: 0);
+                    view.Staged = end;
+                    view.StagedView = bv;
+                    var wonBuf = new byte[2 * WonGearCard.RecordBytes];
+                    Array.Copy(MakeRecord(0x7000, 100, 4, true, 0, 0, 0, 4, 2718, 0x8001, 0x8002), 0, wonBuf, 0, WonGearCard.RecordBytes);
+                    Array.Copy(MakeRecord(0x7001, 101, 0, false, 1, 16, 3, 3, 9450, 0x8005), 0, wonBuf, WonGearCard.RecordBytes, WonGearCard.RecordBytes);
+                    view.StagedGearRecords = wonBuf;
+                    view.StagedHeldGearRecords = MakeHeldRecords(bv);
+                    var text = MakeText(end, bv);
+
+                    view.Render(s, text);
+                    for (int f = 0; f < 30; f++) { view.Render(s, text); view.Tick(1f / 30f); host.Layout(); }
+
+                    view.SeekHeldTopForTest(14);
+                    view.HoverHeldRowForTest(2);
+                    for (int f = 0; f < 5; f++) { view.Render(s, text); view.Tick(1f / 60f); host.Layout(); }
+
+                    long bytes = Allocations.LeastBytes(() =>
+                    {
+                        long before = AllocCounter.TotalBytes();
+                        for (int f = 0; f < 60; f++)
+                        {
+                            view.Render(s, text);
+                            view.Tick(1f / 60f);
+                        }
+                        return AllocCounter.Since(before);
+                    });
+                    Assert.That(bytes, Is.EqualTo(0L),
+                        "steady-state exchange Render+Tick with 154 held items (scrolled + hovered) must allocate 0 bytes/frame");
+                }
+                finally
+                {
+                    BattleEndView.SuppressBackdrop = false;
+                    SpoilsModelStage.SuppressRender = false;
+                }
+            }
+
+            // 2. Dynamic mirror revision resync + 20-battle disposal soak across SpoilsModelStage, ReserveGearStage, LoadingView.
+            static int CountMirrorClones()
+            {
+                int n = 0;
+                foreach (var m in Resources.FindObjectsOfTypeAll<Material>())
+                    if (m != null && m.name.EndsWith(" (MirrorCull)", StringComparison.Ordinal)) n++;
+                return n;
+            }
+
+            int clonesBefore = CountMirrorClones();
+            using (var spoilsStage = new SpoilsModelStage())
+            {
+                for (int battle = 0; battle < 20; battle++)
+                {
+                    var (inst, smr, mesh, single, dbl) = MakeMirroredSkinnedGear("w080-soak-" + battle);
+                    try
+                    {
+                        // Start unmirrored, stage, then dynamically flip root negative -> Tick must resync cached draws.
+                        smr.rootBone.localScale = Vector3.one;
+                        spoilsStage.StageSlotForTest(inst, "w080");
+                        Assert.That(spoilsStage.DrawsForTest(inst)[0].Material.GetFloat("_Cull"), Is.EqualTo((float)CullMode.Back));
+                        inst.Root.transform.localScale = new Vector3(-1f, 1f, 1f);
+                        spoilsStage.Tick(1f / 60f, null, open: true);
+                        Assert.That(spoilsStage.DrawsForTest(inst)[0].Material.GetFloat("_Cull"), Is.EqualTo((float)CullMode.Front),
+                            "SpoilsModelStage.Tick must resync cached draws when mirror revision bumps");
+                        spoilsStage.Release();
+                    }
+                    finally
+                    {
+                        if (inst.Root != null) UnityEngine.Object.DestroyImmediate(inst.Root);
+                        UnityEngine.Object.DestroyImmediate(mesh);
+                        UnityEngine.Object.DestroyImmediate(single);
+                        UnityEngine.Object.DestroyImmediate(dbl);
+                    }
+                }
+            }
+            Assert.That(CountMirrorClones(), Is.EqualTo(clonesBefore), "SpoilsModelStage leaked MirrorCull materials over 20 battles");
+
+            var reserveStage = new ReserveGearStage();
+            for (int battle = 0; battle < 20; battle++)
+            {
+                var (inst, smr, mesh, single, dbl) = MakeMirroredSkinnedGear("w080-reserve-soak-" + battle);
+                try
+                {
+                    var piece = reserveStage.StageForTest(1, "w080", true, inst, 0);
+                    Assert.That(smr.sharedMaterials[0].GetFloat("_Cull"), Is.EqualTo((float)CullMode.Front));
+                    smr.rootBone.localScale = Vector3.one;
+                    piece.Follow.Add((smr.rootBone, smr.rootBone));
+                    reserveStage.SyncDetail();
+                    Assert.That(smr.sharedMaterials[0].GetFloat("_Cull"), Is.EqualTo((float)CullMode.Back),
+                        "ReserveGearStage.SyncDetail must restore CullMode.Back when mirrored bone un-flips");
+                    reserveStage.Clear();
+                }
+                finally
+                {
+                    if (inst.Root != null) UnityEngine.Object.DestroyImmediate(inst.Root);
+                    UnityEngine.Object.DestroyImmediate(mesh);
+                    UnityEngine.Object.DestroyImmediate(single);
+                    UnityEngine.Object.DestroyImmediate(dbl);
+                }
+            }
+            Assert.That(CountMirrorClones(), Is.EqualTo(clonesBefore), "ReserveGearStage leaked MirrorCull materials over 20 battles");
+
+            var loadingRoot = new VisualElement();
+            var loadingView = new LoadingView(loadingRoot);
+            var loadingMem = new ShowcaseMemory();
+            for (int battle = 0; battle < 20; battle++)
+            {
+                var (inst, smr, mesh, single, dbl) = MakeMirroredSkinnedGear("m006-loading-soak-" + battle);
+                try
+                {
+                    smr.rootBone.localScale = Vector3.one;
+                    loadingView.StageForTest(inst, 100.0 + battle);
+                    Assert.That(loadingView.DrawsForTest(inst)[0].Material.GetFloat("_Cull"), Is.EqualTo((float)CullMode.Back));
+                    inst.Root.transform.localScale = new Vector3(-1f, 1f, 1f);
+                    loadingView.Tick(waiting: true, now: 100.0 + battle + 0.02, library: null, memory: loadingMem, immediate: true, deltaTime: 0.02f);
+                    Assert.That(loadingView.DrawsForTest(inst)[0].Material.GetFloat("_Cull"), Is.EqualTo((float)CullMode.Front),
+                        "LoadingView.Tick must resync cached draws when mirror revision bumps");
+                    loadingView.Clear();
+                }
+                finally
+                {
+                    if (inst.Root != null) UnityEngine.Object.DestroyImmediate(inst.Root);
+                    UnityEngine.Object.DestroyImmediate(mesh);
+                    UnityEngine.Object.DestroyImmediate(single);
+                    UnityEngine.Object.DestroyImmediate(dbl);
+                }
+            }
+            loadingView.Dispose();
+            Assert.That(CountMirrorClones(), Is.EqualTo(clonesBefore), "LoadingView leaked MirrorCull materials over 20 battles");
+        }
+    }
+}

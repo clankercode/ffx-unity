@@ -131,6 +131,8 @@ namespace FFXU.Runtime.UI
         internal int Confirms { get; private set; }
         /// <summary>The row asked for in the game's entries, -1 none (for the checks).</summary>
         internal int Pending => _intent.Target;
+        /// <summary>Cancels any in-progress mouse-click walk (for example when the player takes over with keys or pad).</summary>
+        internal void ClearIntent() => _intent.Clear();
         /// <summary>For the checks: a shown row's box, text and whether it can be picked.</summary>
         internal int ShownRows => _shownRows;
         internal UnityEngine.Rect RowBound(int i) => (uint)i < (uint)_rows.Count ? _rows[i].Element.worldBound : default;
@@ -243,7 +245,11 @@ namespace FFXU.Runtime.UI
         internal void Present(IReadOnlyList<string> text, int cursor, int scope, IReadOnlyList<bool> enabled, Action<int, bool> local,
             IReadOnlyList<string> counts, IReadOnlyList<bool> greyed, IReadOnlyList<int> icons = null)
         {
-            if (_scope != scope) { _hovered = -1; _pointerRow = -1; }
+            if (_scope != scope)
+            {
+                _hovered = -1;
+                if (_pointerRow >= 0) { _pointerRow = -1; HoverChanged?.Invoke(-1); }
+            }
             if (_scope != scope || (cursor < 0 && AbsoluteCursor < 0)) _intent.Clear();
             _scope = scope;
             _cursor = cursor;

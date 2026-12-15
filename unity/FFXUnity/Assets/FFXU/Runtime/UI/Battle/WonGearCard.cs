@@ -103,6 +103,12 @@ namespace FFXU.Runtime.UI.Battle
         public static string KindLine(in Record r, string? owner) =>
             (r.Armor ? "Armour" : "Weapon") + (!string.IsNullOrEmpty(owner) ? " · for " + owner : "");
 
+        /// <summary>Lane B386: as <see cref="KindLine(in Record, string?)"/>, noting who currently wears a held piece.</summary>
+        public static string KindLine(in Record r, string? owner, string? wornBy) =>
+            !string.IsNullOrEmpty(wornBy)
+                ? (r.Armor ? "Armour" : "Weapon") + " · worn by " + wornBy
+                : KindLine(in r, owner);
+
         /// <summary>
         /// A weapon's power and crit bonus as the Equipment page says them ("Power 16 · Crit +3%"); armour shows
         /// a crit bonus only when it has one. Empty when there is nothing to say.

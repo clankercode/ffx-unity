@@ -275,10 +275,13 @@ namespace FFXU.Runtime
                     if (list.selectedIndex != 1) throw new InvalidOperationException("Down did not select row two.");
                     if (_expectedParty != null)
                     {
-                        var party = view.Query<Label>().ToList().Find(label => label.text.Contains("S.Lv "));
-                        if (party == null || view.Query<Image>().ToList().FindAll(image => image.image != null).Count < 2) return true;
-                        if (!party.text.Contains(_expectedParty + "   S.Lv "))
-                            throw new InvalidOperationException($"Expected saved party member '{_expectedParty}', got '{party.text}'.");
+                        var names = view.PartyNamesForTest;
+                        if (names.Count == 0 || view.Query<Image>().ToList().FindAll(image => image.image != null).Count < 2) return true;
+                        bool found = false;
+                        for (int i = 0; i < names.Count; i++)
+                            if (names[i] == _expectedParty) { found = true; break; }
+                        if (!found)
+                            throw new InvalidOperationException($"Expected saved party member '{_expectedParty}', got '{string.Join(", ", names)}'.");
                     }
                     ScreenCapture.CaptureScreenshot(Path.Combine(Paths.Data, _load ? "title-load.png" : "sphere-save.png"));
                     InputSystem.QueueStateEvent(_keyboard!, new KeyboardState(Key.Enter)); break;

@@ -161,6 +161,34 @@ namespace FFXU.Runtime.Animation
         };
 
         /// <summary>
+        /// Review B382: shared canonical person rig builder used by both live <c>StateView3D.AttachX2Canonical</c> and
+        /// offscreen <see cref="RetargetClipPose.TryCreate"/> so both paths map the exact same canonical bones and hips scaling.
+        /// </summary>
+        public static RetargetRig? TryBuildCanonical(
+            RigMap? gameMap,
+            RigMap? shownMap,
+            NativeBoneDesc[] descs,
+            Quaternion alignRotation,
+            HipsScaling hips = HipsScaling.LegLength)
+        {
+            if (gameMap == null || shownMap == null || descs.Length == 0
+                || gameMap.Kind != RigKind.Person || shownMap.Kind != RigKind.Person)
+                return null;
+            var shownNames = new string?[descs.Length];
+            for (int i = 0; i < descs.Length; i++)
+            {
+                int elem = descs[i].Element;
+                if (elem >= 0)
+                {
+                    string name = shownMap.BoneOn(elem);
+                    if (name.Length > 0) shownNames[i] = name;
+                }
+            }
+            var rig = Build(gameMap, shownNames, descs, alignRotation, 1f, Vector3.zero, hips);
+            return rig.Mapped > 0 ? rig : null;
+        }
+
+        /// <summary>
         /// A replacement's rig: <paramref name="shownNames"/> gives each shown bone's canonical name (null: none) in the
         /// driver's order, <paramref name="descs"/> its rest. The game side is <paramref name="game"/>'s bones (their
         /// rests in C by <see cref="RigMap.UnityRotation"/>). K is the shown instance root's place under the node root.
@@ -864,7 +892,7 @@ namespace FFXU.Runtime.Animation
             return false;
         }
 
-        private static void RelativePose(in RetargetElement via, in RetargetElement elem, out Vector3 relPos, out Quaternion relRot)
+        internal static void RelativePose(in RetargetElement via, in RetargetElement elem, out Vector3 relPos, out Quaternion relRot)
         {
             quaternion invVia = math.inverse(via.Rotation);
             relPos = math.rotate(invVia, elem.Position - via.Position);

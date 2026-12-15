@@ -100,28 +100,92 @@ Button.field-back-btn.field-back-classic:active { background-color: rgba(56, 68,
 .ui-gauge { height: 4px; margin-top: 2px; margin-bottom: 7px; background-color: #345960; }
 .ui-gauge-fill { height: 4px; background-color: #84c8ba; }
 
-.save-body { flex-direction: row; flex-shrink: 1; min-height: 0; height: 400px; margin-top: 8px; margin-bottom: 10px; }
-.save-list { flex-grow: 1; flex-basis: 52%; min-width: 0; min-height: 0; }
+.save-title { font-size: 25px; color: #f1e9cd; margin: 0 46px 6px 0; -unity-font-style: bold; }
+.save-close {
+    position: absolute; top: 10px; right: 16px; width: 34px; height: 34px;
+    margin: 0; padding: 0 0 2px 0; font-size: 24px; -unity-text-align: middle-center; -unity-font-style: bold;
+    color: #ace0d4; background-color: #1c414b; border-width: 1px; border-color: #4c777a; border-radius: 4px;
+}
+.save-close:hover { background-color: #27535b; border-color: #f3c787; color: #f1e9cd; }
+.save-close:active { background-color: #346a72; }
+.save-close:disabled { opacity: 0.45; }
+.save-tabs { border-bottom-width: 1px; border-bottom-color: #345960; margin-bottom: 2px; }
+.save-body { flex-direction: row; flex-shrink: 1; min-height: 0; height: 430px; margin-top: 6px; margin-bottom: 8px; }
+.save-body-dimmed { opacity: 0.58; }
+.save-list { flex-grow: 1; flex-basis: 52%; min-width: 0; min-height: 0; padding-right: 8px; }
 .save-list .unity-collection-view__item { background-color: rgba(0,0,0,0); }
-.save-list .save-row { background-color: #142e38; }
+.save-list .save-row { background-color: #142e38; padding-top: 4px; padding-bottom: 4px; }
 .save-list .save-row:hover { background-color: #27535b; }
 .save-list .save-row.save-row-selected { border-left-color: #f3c787; background-color: #326069; }
 .save-list .save-row.save-row-selected:hover { background-color: #396a73; }
-.save-row-text { flex-grow: 1; min-width: 0; margin-left: 8px; }
+.save-row-picture { background-color: #091f29; border-width: 1px; border-color: #355b62; border-radius: 3px; }
+.save-row-text { flex-grow: 1; min-width: 0; margin-left: 10px; }
 .save-row-heading, .save-row-subtitle {
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
     margin: 0; padding: 0;
 }
-.save-row-heading { font-size: 17px; -unity-font-style: bold; }
-.save-row-subtitle { color: #c3ddd4; font-size: 15px; margin-top: 3px; }
-.save-details { flex-basis: 48%; flex-grow: 1; min-width: 0; min-height: 0; padding-left: 14px; border-left-width: 1px; border-left-color: #426a70; font-size: 18px; }
+.save-row-heading { font-size: 16px; color: #f4f5ec; -unity-font-style: bold; }
+.save-row-subtitle { color: #c3ddd4; font-size: 14px; margin-top: 4px; }
+.save-details { flex-basis: 48%; flex-grow: 1; min-width: 0; min-height: 0; padding-left: 16px; border-left-width: 1px; border-left-color: #426a70; font-size: 16px; }
 .save-body-narrow { flex-direction: column; }
-.save-body-narrow .save-details { padding-left: 0; border-left-width: 0; padding-top: 6px; border-top-width: 1px; border-top-color: #426a70; }
-/* The details column fits a full party of seven without scrolling (the menu has no key to scroll it). */
-.save-picture { height: 110px; flex-shrink: 0; background-color: #091f29; }
-.save-party { font-size: 16px; }
-.save-button { color: #f4f5ec; background-color: #142e38; border-width: 1px; border-color: #426a70; margin-right: 6px; margin-bottom: 3px; font-size: 17px; white-space: normal; }
-.save-button:hover, .save-button:focus { background-color: #27535b; border-color: #84c8ba; }
+.save-body-narrow .save-list { padding-right: 0; }
+.save-body-narrow .save-details { padding-left: 0; border-left-width: 0; padding-top: 8px; border-top-width: 1px; border-top-color: #426a70; }
+.save-picture-frame {
+    align-self: center; height: 200px; flex-shrink: 0; margin-bottom: 8px; padding: 0;
+    background-color: #091f29; border-width: 1px; border-color: #46747a; border-radius: 4px;
+    align-items: center; justify-content: center; overflow: hidden;
+}
+.save-details-compact .save-picture-frame { margin-bottom: 5px; }
+.save-details-compact .save-detail-head { margin-bottom: 4px; }
+.save-details-compact .save-detail-place { font-size: 16px; }
+.save-details-compact .save-meta-row { padding: 3px 8px; margin-bottom: 5px; }
+.save-details-compact .save-party-row { min-height: 19px; padding: 0 4px; }
+.save-picture { width: 100%; height: 100%; flex-shrink: 0; }
+.save-detail-content { flex-direction: column; flex-shrink: 0; }
+.save-detail-head { flex-direction: column; margin-bottom: 6px; }
+.save-detail-place { font-size: 18px; color: #f1e9cd; -unity-font-style: bold; white-space: normal; margin: 0 0 2px 0; padding: 0; }
+.save-detail-sub { font-size: 13px; color: #b1dccc; white-space: normal; margin: 0; padding: 0; }
+.save-detail-note { font-size: 12px; color: #8fb8b5; white-space: normal; margin: 2px 0 0 0; padding: 0; }
+.save-meta-row {
+    flex-direction: row; justify-content: space-between; align-items: center;
+    padding: 5px 10px; margin-bottom: 7px;
+    background-color: rgba(9, 26, 33, 0.78); border-width: 1px; border-color: #2f535a; border-radius: 4px;
+}
+.save-meta-pair { flex-direction: row; align-items: center; }
+.save-meta-label { font-size: 13px; color: #8fb8b5; margin: 0 7px 0 0; padding: 0; }
+.save-meta-val { font-size: 15px; color: #f4f5ec; -unity-font-style: bold; margin: 0; padding: 0; }
+.save-meta-gil { font-size: 15px; color: #ffe1aa; -unity-font-style: bold; margin: 0; padding: 0; }
+.save-party-table {
+    flex-direction: column; flex-shrink: 0;
+    background-color: rgba(9, 26, 33, 0.56); border-width: 1px; border-color: #2f535a; border-radius: 4px;
+    padding: 2px 6px 3px 6px;
+}
+.save-party-row { flex-direction: row; align-items: center; min-height: 21px; padding: 1px 4px; border-bottom-width: 1px; border-bottom-color: rgba(52, 89, 96, 0.55); }
+.save-party-row-alt { background-color: rgba(20, 46, 56, 0.42); }
+.save-party-head { min-height: 20px; border-bottom-color: #426a70; }
+.save-party-head Label { font-size: 12px; color: #9fc5bc; -unity-font-style: bold; }
+.save-party-name { flex-grow: 1; flex-basis: 0; min-width: 0; font-size: 14px; color: #f4f5ec; margin: 0; padding: 0 4px 0 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.save-party-slv { width: 42px; flex-shrink: 0; font-size: 14px; color: #d4c4f7; margin: 0; padding: 0 4px; white-space: nowrap; -unity-text-align: middle-right; }
+.save-party-hp { width: 108px; flex-shrink: 0; font-size: 14px; color: #f4f5ec; margin: 0; padding: 0 4px; white-space: nowrap; -unity-text-align: middle-right; }
+.save-party-mp { width: 88px; flex-shrink: 0; font-size: 14px; color: #b8daf7; margin: 0; padding: 0 0 0 4px; white-space: nowrap; -unity-text-align: middle-right; }
+.save-party-ko { color: #ff9d8a; }
+.save-party-error { font-size: 13px; color: #f3c787; white-space: normal; margin: 4px 0 0 0; }
+.save-detail-card {
+    flex-direction: column; padding: 12px 14px; margin-top: 4px;
+    background-color: rgba(9, 26, 33, 0.72); border-width: 1px; border-color: #345960; border-radius: 4px;
+}
+.save-detail-damaged { background-color: rgba(56, 26, 28, 0.78); border-color: #9e4740; border-left-width: 3px; border-left-color: #e07b6e; }
+.save-damaged-body { font-size: 14px; color: #ffd4cc; white-space: normal; margin: 8px 0 0 0; padding: 0; }
+.save-action-bar { align-items: center; margin-top: 2px; }
+.save-button {
+    min-height: 38px; padding: 5px 14px; margin-right: 8px; margin-bottom: 4px;
+    color: #f4f5ec; background-color: #163641; border-width: 1px; border-color: #467176; border-radius: 4px;
+    font-size: 16px; white-space: normal; -unity-text-align: middle-center;
+}
+.save-button:hover, .save-button:focus { background-color: #27535b; border-color: #84c8ba; color: #ffffff; }
+.save-button-primary { background-color: #1d4a54; border-color: #6ea9a1; color: #f6f8f1; -unity-font-style: bold; }
+.save-button-primary:hover, .save-button-primary:focus { background-color: #29626e; border-color: #f3c787; color: #ffe1aa; }
+.save-button-danger:hover, .save-button-danger:focus { background-color: #4d292d; border-color: #e68c7e; color: #ffe4df; }
 /* The save notice over the game: top right, below the speed notice, about 5 s; a quick save adds its picture. */
 .save-notice { position: absolute; top: 72px; right: 24px; max-width: 520px; padding: 8px 16px; flex-direction: row; align-items: center; background-color: rgba(20, 57, 68, 0.9); border-width: 1px; border-color: #4c777a; border-radius: 4px; }
 .save-notice-text { white-space: normal; flex-shrink: 1; margin: 0; font-size: 18px; color: #f1e9cd; }
@@ -146,17 +210,39 @@ Button.field-back-btn.field-back-classic:active { background-color: rgba(56, 68,
 .save-menu-bar { align-items: center; margin-bottom: 6px; }
 .save-last { color: #c3ddd4; font-size: 16px; margin: 0 0 3px 8px; flex-shrink: 1; white-space: normal; }
 .save-button-selected, .save-button-selected:hover { background-color: #326069; border-color: #f3c787; border-left-color: #f3c787; color: #ffe1aa; }
-.save-button:disabled { opacity: 0.55; }
-.save-name { margin: 4px 0 6px 0; max-width: 520px; font-size: 18px; }
+.save-button:disabled, .save-button:disabled:hover, .save-button:disabled:focus {
+    background-color: #11232b; border-color: #2c464d; color: #6e868a; opacity: 0.72;
+}
+.save-name { margin: 4px 0 8px 0; min-width: 280px; max-width: 420px; font-size: 17px; }
 .save-name .unity-base-text-field__input { color: #f4f5ec; background-color: #091f29; border-color: #84c8ba; padding: 6px 8px; }
-.save-hint { color: #ace0d4; font-size: 15px; margin: 6px 0 0 0; white-space: normal; }
-.save-status { color: #f1e9cd; font-size: 17px; min-height: 26px; margin: 4px 0 0 0; padding: 2px 0 0 2px; white-space: normal; }
-.save-prompt { font-size: 18px; margin: 2px 0 6px 2px; white-space: normal; }
+.save-hint { color: #ace0d4; font-size: 14px; margin: 4px 0 0 0; white-space: normal; }
+.save-status { color: #f1e9cd; font-size: 16px; min-height: 24px; margin: 2px 0 0 0; padding: 2px 0 0 2px; white-space: normal; }
+/* Lane B390: popup confirmation overlay — drawn over the page so nothing behind it resizes or shifts. */
+.save-confirm-scrim { position: absolute; left: 0; top: 0; right: 0; bottom: 0; background-color: rgba(4, 14, 20, 0.56); }
+.save-confirm-card {
+    position: absolute; max-width: 92%; padding: 15px 19px 15px 19px;
+    flex-direction: column; align-items: flex-start;
+    background-color: rgba(13, 36, 45, 0.98);
+    border-width: 1px; border-color: #6aa4a8; border-top-width: 3px; border-top-color: #84c8ba;
+    border-radius: 5px 5px 10px 5px;
+}
+.save-confirm-heading {
+    align-self: flex-start; max-width: 380px; margin: 0 0 4px 0; padding: 0;
+    font-size: 19px; color: #f1e9cd; -unity-font-style: bold; white-space: nowrap;
+}
+.save-confirm-heading-wrap { white-space: normal; }
+.save-confirm-note {
+    align-self: flex-start; margin: 2px 0 4px 0; padding: 0;
+    font-size: 13px; color: #b9d7cf; white-space: normal;
+}
+.save-confirm-buttons { flex-direction: row; flex-wrap: nowrap; align-self: flex-start; margin-top: 8px; }
+.save-confirm-btn { min-width: 96px; min-height: 38px; margin-bottom: 0; }
+.save-confirm-buttons > #save-confirm-accept { margin-right: 0; }
 /* Only the list and the details give way when the page is short of room; nothing else is squeezed onto its neighbour. */
 #save-screen > * { flex-shrink: 0; }
 #save-screen > .save-body { flex-shrink: 1; }
-.save-tab { border-bottom-width: 3px; border-top-left-radius: 6px; border-top-right-radius: 6px; }
-.save-tab-selected, .save-tab-selected:disabled { color: #ffe1aa; background-color: #21464d; border-bottom-color: #f3c787; opacity: 1; }
+.save-tab { min-height: 36px; border-bottom-width: 3px; border-bottom-left-radius: 0; border-bottom-right-radius: 0; border-top-left-radius: 6px; border-top-right-radius: 6px; margin-bottom: 0; }
+.save-tab-selected, .save-tab-selected:disabled, .save-tab-selected:disabled:hover { color: #ffe1aa; background-color: #21464d; border-color: #5b8d92; border-bottom-color: #f3c787; opacity: 1; }
 /* a number at a row's right: an item's count, a spell's MP (lane B21) */
 .ui-count { margin-left: auto; padding-left: 10px; -unity-text-align: middle-right; color: #e4d6f5; flex-shrink: 0; }
 .ui-row-selected > .ui-count { color: #ffe1aa; }

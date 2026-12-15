@@ -118,6 +118,8 @@ namespace FFXU.Runtime.Setup
         private float _near = 0.01f, _far = 100f;
         private readonly List<(Renderer Renderer, Material Material, int Submesh, int Pass)> _draws = new();
         private readonly List<int> _drawQueues = new();
+        private SkinMirrorCull _mirrorCull = new(), _spareMirrorCull = new();
+        private int _mirrorRevision, _spareMirrorRevision;
         private readonly List<Material> _materials = new();
         private readonly List<Vector4> _roomDirs = new(), _roomColours = new();
         private readonly Vector4[] _studioDirs = new Vector4[3];
@@ -192,7 +194,9 @@ namespace FFXU.Runtime.Setup
             if (_model != null)
             {
                 StageDetailSync.Sync(_model, out bool detailSwapped);
-                if (detailSwapped) { CollectDraws(_model); _nextFrame = 0; }
+                _mirrorCull.Sync(_model, maybeBoneMirrored: false);
+                bool mirrorChanged = _mirrorRevision != _mirrorCull.LocalRevision;
+                if (detailSwapped || mirrorChanged) { _mirrorRevision = _mirrorCull.LocalRevision; CollectDraws(_model); _nextFrame = 0; }
             }
             if (_model != null && now >= _nextFrame && now - _stagedAt >= 0.15) Render(now);
         }
@@ -316,8 +320,11 @@ namespace FFXU.Runtime.Setup
             if (_spare != null)
             {
                 StageDetailSync.Sync(_spare, out bool spareSwapped);
-                if (spareSwapped)
+                _spareMirrorCull.Sync(_spare, maybeBoneMirrored: false);
+                bool mirrorChanged = _spareMirrorRevision != _spareMirrorCull.LocalRevision;
+                if (spareSwapped || mirrorChanged)
                 {
+                    _spareMirrorRevision = _spareMirrorCull.LocalRevision;
                     CollectDraws(_spare, _spareDraws);
                     _spareDrawn = false;
                 }
@@ -343,6 +350,8 @@ namespace FFXU.Runtime.Setup
         {
             if (_spare != null && _spare != model)
             {
+                _spareMirrorCull.Dispose();
+                _spareMirrorRevision = 0;
                 _spare.DisposeCloth();
                 if (_sparePivot != null) UnityEngine.Object.Destroy(_sparePivot.gameObject);
                 _sparePivot = null;
@@ -353,6 +362,8 @@ namespace FFXU.Runtime.Setup
             // Stage writes the shown model's fields. Park those, stage the spare, then park the spare's fields.
             var savedModel = _model;
             var savedPivot = _pivot;
+            var savedMirrorCull = _mirrorCull;
+            int savedMirrorRev = _mirrorRevision;
             var savedDraws = new List<(Renderer, Material, int, int)>(_draws);
             var savedView = _view;
             var savedProjection = _projection;
@@ -362,8 +373,12 @@ namespace FFXU.Runtime.Setup
             var savedStaged = _stagedAt;
             _model = model;
             _pivot = null;
+            _mirrorCull = _spareMirrorCull;
+            _mirrorRevision = _spareMirrorRevision;
             Stage(model, now);
             _sparePivot = _pivot;
+            _spareMirrorCull = _mirrorCull;
+            _spareMirrorRevision = _mirrorRevision;
             _spareDraws.Clear();
             _spareDraws.AddRange(_draws);
             _spareView = _view;
@@ -373,6 +388,8 @@ namespace FFXU.Runtime.Setup
             _spareFar = _far;
             _model = savedModel;
             _pivot = savedPivot;
+            _mirrorCull = savedMirrorCull;
+            _mirrorRevision = savedMirrorRev;
             _draws.Clear();
             _draws.AddRange(savedDraws);
             _view = savedView;
@@ -445,6 +462,12 @@ namespace FFXU.Runtime.Setup
                 return;
             }
             if (_spare == null) return;
+            _mirrorCull.Dispose();
+            var emptyCull = _mirrorCull;
+            _mirrorCull = _spareMirrorCull;
+            _mirrorRevision = _spareMirrorRevision;
+            _spareMirrorCull = emptyCull;
+            _spareMirrorRevision = 0;
             _model = _spare;
             _pivot = _sparePivot;
             _draws.Clear();
@@ -523,7 +546,9 @@ namespace FFXU.Runtime.Setup
             _studioDirs[0] = (direction + .55f * Vector3.up + .45f * right).normalized;
             _studioDirs[1] = (-direction + .30f * Vector3.up - .60f * right).normalized;
             _studioDirs[2] = Vector4.zero;
-            // the draws, once: each part's sub-meshes with their own materials
+            // the draws, once: each part's sub-meshes with their own materials (after mirror cull sync)
+            _mirrorCull.Sync(model, maybeBoneMirrored: false);
+            _mirrorRevision = _mirrorCull.LocalRevision;
             CollectDraws(model);
             HideFromWorld();
             model.Root.SetActive(true);
@@ -729,13 +754,28 @@ namespace FFXU.Runtime.Setup
             // again on the frames the room appears.
             if (_model != null && _pivot != null)
             {
-                if (_spare != null && _spare != _model) { _spare.DisposeCloth(); if (_sparePivot != null) DestroyObject(_sparePivot.gameObject); }
+                if (_spare != null && _spare != _model)
+                {
+                    _spareMirrorCull.Dispose();
+                    _spare.DisposeCloth();
+                    if (_sparePivot != null) DestroyObject(_sparePivot.gameObject);
+                }
+                var parkedCull = _spareMirrorCull;
+                _spareMirrorCull = _mirrorCull;
+                _spareMirrorRevision = _mirrorRevision;
+                _mirrorCull = parkedCull;
+                _mirrorRevision = 0;
                 _spare = _model; _sparePivot = _pivot; _spareName = _modelName; _spareLabel = _modelLabel;
                 _spareView = _view; _spareProjection = _projection; _spareEye = _eye; _spareNear = _near; _spareFar = _far; _spareStagedAt = _stagedAt;
                 _spareDraws.Clear(); _spareDraws.AddRange(_draws);
                 _spareStaged = true; _spareDrawn = _draws.Count > 0;
             }
-            else if (_pivot != null) DestroyObject(_pivot.gameObject);
+            else
+            {
+                _mirrorCull.Dispose();
+                _mirrorRevision = 0;
+                if (_pivot != null) DestroyObject(_pivot.gameObject);
+            }
             _model = null; _pivot = null; _instancing = null; _chosen = false;
             _modelName = _modelLabel = ""; ShowcaseShown = "";
             ModelOnFirstFrame = false;
@@ -752,6 +792,8 @@ namespace FFXU.Runtime.Setup
             _spareCancel = new CancellationTokenSource();
             _spareTask?.ContinueWith(t => { if (t.IsCompletedSuccessfully && t.Result is { } late) { late.DisposeCloth(); DestroyObject(late.Root); } },
                 TaskScheduler.FromCurrentSynchronizationContext());
+            _spareMirrorCull.Dispose();
+            _spareMirrorRevision = 0;
             if (_spare != null) _spare.DisposeCloth();
             if (_sparePivot != null) DestroyObject(_sparePivot.gameObject);
             else if (_spare != null) DestroyObject(_spare.Root);

@@ -103,7 +103,7 @@ checks = subprocess.run(['git', 'show', commit + ':docs/lanes/OWNER-CHECKS.md'],
 open_checks = len(re.findall(r'^\d+\. \*\*', checks.split('## Done')[0], re.M))
 checked = (scratch / f'release-{n}-checked.md').read_text().rstrip()
 readme = (scratch / f'release-{n}-README.md').read_text()
-readme = readme.replace('COMMIT', commit).replace('CHECKED_BLOCK', checked).replace('CHECKS_OPEN', str(open_checks))
+readme = readme.replace('CHECKED_BLOCK', checked).replace('COMMIT', commit).replace('CHECKS_OPEN', str(open_checks))  # block first: it may say COMMIT too
 for word in ('COMMIT', 'CHECKED_BLOCK', 'CHECKS_OPEN'):
     assert word not in readme, f'README still has {word}'
 pathlib.Path(dest, 'README.md').write_text(readme)

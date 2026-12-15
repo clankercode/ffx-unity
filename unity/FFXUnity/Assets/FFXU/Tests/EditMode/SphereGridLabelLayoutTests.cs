@@ -1398,5 +1398,104 @@ namespace FFXU.Tests
                 }
             }
         }
+
+        [Test]
+        public void LongSweepInspectorCapsWidthAndClearsCenterToastAcrossAspectRatiosAndScales()
+        {
+            using var host = new LayoutHost();
+            using var view = new SphereGridView(host.Root);
+            var type = typeof(SphereGridView);
+            var sgRoot = host.Root.Q<VisualElement>("sphere-grid")!;
+            Ui.Show(sgRoot, true);
+
+            var board = (SphereGridBoard)type.GetField("_board", Any)!.GetValue(view)!;
+            board.ResetSynthetic(gridKind: 0, joinedMask: 0x03);
+            board.SetKind(0, bits: 0x0000, amount: 0, glyph: 0x01); // Empty
+            board.SetKind(1, bits: 0x0100, amount: 4, glyph: 0x0a); // HP +200
+            board.SetKind(2, bits: 0x0200, amount: 4, glyph: 0x0b); // MP +20
+            board.SetKind(3, bits: 0x0001, amount: 4, glyph: 0x02); // Strength +4
+            board.SetKind(4, bits: 0x0002, amount: 3, glyph: 0x04); // Defense +3
+            board.SetKind(5, bits: 0x0004, amount: 4, glyph: 0x03); // Magic +4
+            board.SetKind(6, bits: 0x0008, amount: 3, glyph: 0x05); // Magic Def +3
+            board.SetKind(7, bits: 0x0010, amount: 4, glyph: 0x09); // Agility +4
+            board.SetKind(8, bits: 0x0040, amount: 2, glyph: 0x07); // Evasion +2
+            board.SetKind(9, bits: 0x0080, amount: 3, glyph: 0x06); // Accuracy +3
+            board.SetKind(10, bits: 0x0020, amount: 1, glyph: 0x08); // Luck +1
+            board.SetKind(11, bits: 0x0400, amount: 0, command: 0x3001, glyph: 0x0f); // Ability
+
+            board.AddNode(0, 0, kind: 0);
+            for (int i = 1; i <= 22; i++)
+                board.AddNode((short)(i * 25), 0, kind: (ushort)(1 + ((i - 1) % 11)));
+            for (int i = 0; i < 22; i++)
+                board.AddLink((ushort)i, (ushort)(i + 1));
+
+            board.AddSphere(0x2046, sphereId: 0, count: 4, behaviour: 1, activates: 0x0103, range: 1, special: 0); // Power (short)
+            board.AddSphere(0x2047, sphereId: 1, count: 10, behaviour: 1, activates: 0x020c, range: 1, special: 0);
+            board.AddSphere(0x2048, sphereId: 2, count: 10, behaviour: 1, activates: 0x00d0, range: 1, special: 0);
+            board.AddSphere(0x2049, sphereId: 3, count: 10, behaviour: 1, activates: 0x0400, range: 1, special: 0);
+            board.AddSphere(0x204a, sphereId: 4, count: 0, behaviour: 1, activates: 0x0020, range: 1, special: 0); // Fortune (short)
+            board.RebuildAdjacencyIfNeeded();
+            board.CursorNode = 0;
+            board.CurrentChr = 0;
+            board.SetCharacter(0, 0, 30);
+
+            var text = BuildUiText("en", "HP +200", "MP +20");
+            var gridNames = (Dictionary<int, string>)typeof(UiText).GetField("_grid", Any)!.GetValue(text)!;
+            gridNames[11] = "Spare Change";
+            var kernel = (Dictionary<int, string>)typeof(UiText).GetField("_kernel", Any)!.GetValue(text)!;
+            kernel[0x2046] = "Power Sphere";
+            kernel[0x2047] = "Mana Sphere";
+            kernel[0x2048] = "Speed Sphere";
+            kernel[0x2049] = "Ability Sphere";
+            kernel[0x204a] = "Fortune Sphere";
+            type.GetField("_lastText", Any)!.SetValue(view, text);
+            type.GetField("_open", Any)!.SetValue(view, true);
+
+            view.InspectNodeForTest(22);
+            type.GetMethod("ShowToast", Any)!.Invoke(view, new object[] { "Activated #9", 1.0 });
+
+            var inspector = host.Root.Q<VisualElement>("sphere-inspector")!;
+            var toastCard = host.Root.Q<VisualElement>(className: "sg-toast")!;
+            var panelBox = host.Root.Q<VisualElement>("sphere-panel")!;
+            var footerLeft = host.Root.Q<VisualElement>("sphere-title")!;
+            var toolbar = host.Root.Q<VisualElement>("sphere-toolbar")!;
+            Ui.Show(panelBox, true);
+
+            var cases = new (int W, int H, float Scale, bool CheckToastClear)[]
+            {
+                (1920, 1080, 1.0f, true),
+                (1920, 1080, InterfaceScale.Max, false),
+                (2560, 1080, 1.0f, true),
+                (2560, 1080, InterfaceScale.Max, false),
+            };
+
+            foreach (bool classic in new[] { false, true })
+            {
+                sgRoot.EnableInClassList("sg-classic", classic);
+                string look = classic ? "Classic" : "Remastered";
+                foreach (var (w, h, scale, checkToast) in cases)
+                {
+                    string tag = $"{look} {w}x{h}@{Mathf.RoundToInt(scale * 100)}%";
+                    host.LayoutAt(w, h, scale, view);
+                    Rect ir = inspector.worldBound;
+                    Rect tr = toastCard.worldBound;
+                    Rect pr = panelBox.worldBound;
+                    Rect fr = footerLeft.worldBound;
+                    Rect toolR = toolbar.worldBound;
+
+                    Assert.That(ir.width, Is.LessThanOrEqualTo(622f),
+                        $"{tag}: long grouped sweep inspector stretched too wide (insp={ir})");
+                    if (checkToast)
+                    {
+                        Assert.That(ir.xMax, Is.LessThanOrEqualTo(tr.xMin - 4f),
+                            $"{tag}: long sweep inspector overlapped center toast (insp={ir}, toast={tr})");
+                    }
+                    Assert.That(ir.xMax, Is.LessThanOrEqualTo(pr.xMin - 4f),
+                        $"{tag}: inspector overlapped right panel (insp={ir}, panel={pr})");
+                    Assert.That(fr.xMax, Is.LessThanOrEqualTo(toolR.xMin + 1f),
+                        $"{tag}: footer overlapped toolbar with Command button (footer={fr}, toolbar={toolR})");
+                }
+            }
+        }
     }
 }
