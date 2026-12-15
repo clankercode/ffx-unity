@@ -67,8 +67,32 @@ namespace FFXU.Runtime.UI
         internal const uint NameEntryMask = 0x4000;
         /// <summary>Message mode bit indicating the window is waiting for Confirm (<c>GameStateApi.g.cs</c>).</summary>
         internal const byte WaitingModeBit = 0x10;
-        /// <summary>Blitzball match pool room (HUD windows read as open messages; never auto-confirm).</summary>
+        /// <summary>
+        /// Blitzball match pool room (HUD windows read as open messages; never auto-confirm). One of
+        /// <see cref="BlitzRooms"/>, which the skip reads; kept for the rules that name the pool alone.
+        /// </summary>
         internal const ushort BlitzMatchMap = 62;
+        /// <summary>
+        /// Lane B385: every blitzball room, in map order. A room is a blitzball room when its event is <c>bltz*</c> (the
+        /// map catalogue: the matches and the tutorial in level <c>lchb08</c>, the half-time screens in <c>bltz02</c>):
+        /// the match pool (62), the half-time score card and the results (212), another match script (340), the team
+        /// menus (347), the unused match copy (352), the Luca tutorial (355), its drills (356) and 359. None is a story
+        /// scene: the player has no control on the half-time screens and nothing is asked there, which is all a
+        /// cutscene is to the scene rule, so the owner saw the Skip cutscene button on the half-time card
+        /// (2026-12-15). The story scenes around Luca's match are the stadium's own events (<c>lchb08</c>'s rooms 121
+        /// and 124-126, <c>lchb13</c>, <c>lchb06</c>, <c>lchb00</c>), which are not in the set.
+        /// </summary>
+        internal static readonly ushort[] BlitzRooms = { 62, 212, 340, 347, 352, 355, 356, 359 };
+
+        /// <summary>Lane B385: whether <paramref name="map"/> is one of <see cref="BlitzRooms"/>.</summary>
+        internal static bool IsBlitzRoom(ushort map)
+        {
+            var rooms = BlitzRooms;
+            for (int i = 0; i < rooms.Length; i++)
+                if (rooms[i] == map) return true;
+            return false;
+        }
+
         /// <summary>Game updates of sustained player control before ending fast-forward (~0.5 s game time, ~30 ms wall at ×16).</summary>
         internal const uint ControlHoldUpdates = 15;
         /// <summary>Minimum game updates between Confirm taps on plain waiting dialogue boxes.</summary>
@@ -290,7 +314,7 @@ namespace FFXU.Runtime.UI
             && !s.World.Battle
             && !s.World.Paused
             && !IsTitleOrBootMap(s.World.Map)
-            && s.World.Map != BlitzMatchMap
+            && !IsBlitzRoom(s.World.Map)
             && !HasBlockingMenu(s)
             && !HasChoice(s);
 
@@ -563,7 +587,7 @@ namespace FFXU.Runtime.UI
             _skippedMidMovie = false;
 
             StopReason stop = IsTitleOrBootMap(s.World.Map) ? StopReason.Title
-                : s.World.Map == BlitzMatchMap ? StopReason.Blitzball
+                : IsBlitzRoom(s.World.Map) ? StopReason.Blitzball
                 : s.World.Battle ? StopReason.Battle
                 : s.World.Paused ? StopReason.Paused
                 : HasNameEntry(s) ? StopReason.NameEntry
