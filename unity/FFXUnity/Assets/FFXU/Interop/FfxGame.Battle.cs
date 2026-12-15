@@ -25,7 +25,13 @@ namespace FFXU.Interop
         [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         private static extern uint ffxu_battle_scene(IntPtr g);
 
-        private bool _noBattleView, _noSpoilModels, _noBattleAeons, _noEndGear, _noReserveGear, _noBattleScene;
+        [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        private static extern int ffxu_battle_gil_input(IntPtr g, [Out] int[] buffer, uint cap);
+
+        private bool _noBattleView, _noSpoilModels, _noBattleAeons, _noEndGear, _noReserveGear, _noBattleScene, _noGilInput;
+
+        /// <summary>Lane B374: the ints <see cref="BattleGilInput"/> fills.</summary>
+        public const int GilInputLength = 8;
 
         /// <summary>Lane B284: the u16s <see cref="BattleReserveGear"/> fills (weapon, armour for characters 0..7).</summary>
         public const int ReserveGearLength = 16;
@@ -144,6 +150,25 @@ namespace FFXU.Interop
             {
                 _noBattleScene = true;
                 return 0;
+            }
+        }
+
+        /// <summary>
+        /// Lane B374: the open battle gil window (Bribe, Spare Change, Yojimbo's Pay) into <paramref name="buffer"/>
+        /// (at least <see cref="GilInputLength"/> ints: window kind, command, places, cursor place, gil held, most,
+        /// amount, gil left). False with no gil window open, without a game, or with an older library.
+        /// </summary>
+        public bool BattleGilInput(int[] buffer)
+        {
+            if (_game == IntPtr.Zero || _noGilInput || buffer == null || buffer.Length < GilInputLength) return false;
+            try
+            {
+                return ffxu_battle_gil_input(_game, buffer, (uint)buffer.Length) == 1;
+            }
+            catch (EntryPointNotFoundException)
+            {
+                _noGilInput = true;
+                return false;
             }
         }
     }

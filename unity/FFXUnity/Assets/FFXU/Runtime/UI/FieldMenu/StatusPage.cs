@@ -77,6 +77,8 @@ namespace FFXU.Runtime.UI.FieldMenu
         private ListWindow _subWindow;
         private ulong _lastChangeKey;
         private bool _hasChangeKey;
+        private long _holdSince;
+        private bool _drawn;
         private GameHost? _lastHost;
         private byte _ownedTapMask;
 
@@ -320,6 +322,8 @@ namespace FFXU.Runtime.UI.FieldMenu
             {
                 _visible = false;
                 _hasChangeKey = false;
+                _drawn = false;
+                _holdSince = 0;
                 _model.InSubPage = false;
                 _subScrollLine = 0;
                 _lastSubKey = -1;
@@ -396,6 +400,19 @@ namespace FFXU.Runtime.UI.FieldMenu
             _layer.EnableInClassList(StatusOverdriveTheme.CompactClass, compact);
             _lastCompact = compact;
 
+            // lane B373: a state between two pages keeps the page last drawn (its size), never the main body's,
+            // for at most a quarter second (a state the game stays in that isn't listed draws after that). The game
+            // sets the sub-page flag only at its waits, so a record that says "in a sub-page" always draws. _drawn,
+            // not the change key: a relayout (the sub-list's fit) clears the key on exactly the frames between pages.
+            if (_drawn && !st.Settled && !st.InSubPage && st.ChrId == _model.ChrId)
+            {
+                long now = System.Diagnostics.Stopwatch.GetTimestamp();
+                if (_holdSince == 0) _holdSince = now;
+                if (now - _holdSince <= (long)(ExtraStyledPage.MaxHoldSeconds * System.Diagnostics.Stopwatch.Frequency))
+                    return;
+            }
+            _holdSince = 0;
+
             int subKey = (st.ChrId << 8) | (st.InSubPage ? (st.SubPage + 1) : 0);
             if (subKey != _lastSubKey)
             {
@@ -409,6 +426,7 @@ namespace FFXU.Runtime.UI.FieldMenu
             if (_hasChangeKey && key == _lastChangeKey) return;
             _lastChangeKey = key;
             _hasChangeKey = true;
+            _drawn = true;
 
             _model.Build(st, snap, text);
 

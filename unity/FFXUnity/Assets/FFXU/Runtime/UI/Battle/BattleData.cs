@@ -20,6 +20,12 @@ namespace FFXU.Runtime.UI.Battle
         internal readonly FiendLetters Letters = new();
         /// <summary>Lane B189: the open Summon list's aeons for the preview card (empty outside one).</summary>
         internal readonly AeonPreviewModel Aeons = new();
+        /// <summary>
+        /// Lane B374: the game's battle gil entry (Pay, Bribe, Spare Change) while one is open (<see cref="GilOpen"/>),
+        /// from its own call: its digits, cursor, amount, most and gil left.
+        /// </summary>
+        internal GilEntry Gil;
+        internal bool GilOpen { get; private set; }
         /// <summary>Counts up when any shown name changed (a view's cue to set its labels again).</summary>
         internal int NamesVersion { get; private set; }
         /// <summary>The native library answered with a view (false: an older library; the views fall back).</summary>
@@ -34,6 +40,7 @@ namespace FFXU.Runtime.UI.Battle
         private byte[] _bytes = new byte[4096];
         private byte[] _sensorBytes = new byte[1024];
         private byte[] _aeonBytes = new byte[1024];
+        private readonly int[] _gilWords = new int[FfxGame.GilInputLength];
         private readonly ushort[] _reserveGear = new ushort[FfxGame.ReserveGearLength];
         private readonly byte[]?[] _raw = new byte[]?[BattleView.MaxBattlers];
         private readonly string?[] _plain = new string?[BattleView.MaxBattlers];
@@ -56,6 +63,10 @@ namespace FFXU.Runtime.UI.Battle
             // lane B189: the aeons only while a list of battlers (a summon list) is open, from their own call
             int aeonLen = Available && View.InBattle && game != null && SummonListOpen(View.List) ? game.BattleAeons(ref _aeonBytes) : 0;
             if (aeonLen <= 0 || !Aeons.Parse(_aeonBytes, aeonLen)) Aeons.Clear();
+            // lane B374: the gil entry only while the game's list is one of its gil windows
+            GilOpen = Available && View.InBattle && game != null && View.List.Open && GilEntry.IsGilWindow(View.List.Window)
+                && game.BattleGilInput(_gilWords) && GilEntry.TryRead(_gilWords, out Gil);
+            if (!GilOpen) Gil = default;
             int sensorLen = game == null ? 0 : game.BattleSensor(ref _sensorBytes);
             if (sensorLen <= 0 || !Sensor.Parse(_sensorBytes, sensorLen)) Sensor.Clear();
             if (!ReferenceEquals(_language, text.Language)) { _language = text.Language; Forget(); }

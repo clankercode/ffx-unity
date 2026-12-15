@@ -66,9 +66,9 @@ toast, and the other mods run on. Saving a fix (or Reload on the Mods page) star
   `--mods` or `--selftest-mods`, so a mod in the data folder never changes a test.
 - **`--mods-dir=PATH`** loads another folder for one run.
 - **Bundled mods** (API 2): FFXU ships its own mods in the player's `StreamingAssets/mods/` (`FFXUnity_Data/StreamingAssets`
-  on Linux and Windows) and loads them after the player's folder; a player's mod of the same id wins. They are off until
-  Settings › Mods turns them on (their `mod.toml` says `enabled = false`), and they reload live like any other.
-  `--no-bundled-mods` leaves them out.
+  on Linux and Windows) and loads them after the player's folder; a player's mod of the same id wins. Each is on or off
+  as its `mod.toml` says (`enabled`, true unless it says `false`) until the player switches it on Settings › Mods, and
+  they reload live like any other. `--no-bundled-mods` leaves them out.
 
 ## The sandbox
 
@@ -971,10 +971,15 @@ a room change, while saving/loading, or with no game loaded.
 
 ### The bundled mod: Airship Helper
 
-`StreamingAssets/mods/airship-helper` (`api = 17`, `enabled = false`, `cheats = true`) shows a helper window on the
-airship NavMap (`hiku21`, map 382), on the airship password screen, and when toggled from Esc › Mods. It lists all 9
-discoverable destinations with live found state, Search coordinates, and password hints (with an optional "Show
-passwords" toggle), plus cheat-gated buttons to unlock one destination or all of them.
+`StreamingAssets/mods/airship-helper` (`api = 17`, `enabled = true`, `cheats = true`) shows a helper window on the
+airship NavMap (`hiku21`, map 382), on the airship password screen, and when toggled from Esc › Mods. It is on from
+the start, so a player sees it without visiting Settings › Mods; a player who switched it off there keeps it off.
+It lists all 9 discoverable destinations with live found state, Search coordinates, and password hints, plus
+cheat-gated buttons to unlock one destination or all of them.
+
+Passwords start hidden (`show_passwords = false`): rows say `Pw #1` and the hint says "click Show passwords". The
+window's **Show passwords** button, Esc › Mods › "Show / Hide airship passwords" and the Settings › Mods › "Show
+passwords" switch (which remembers it) reveal them. Search coordinates and destination names show either way.
 
 ## API version 18
 

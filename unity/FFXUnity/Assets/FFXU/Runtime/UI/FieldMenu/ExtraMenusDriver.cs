@@ -64,8 +64,6 @@ namespace FFXU.Runtime.UI.FieldMenu
                         s.Where = ExtraWhere.Tabs;
                         s.Ready = st.Window[0].Present && st.Window[0].State == 5;
                         break;
-                    // the aeon list's and the status window's input states are not in the record: the settle
-                    // gate and the progress check pace them
                     case ExtraMenusState.FocusAeonList:
                         s.Where = ExtraWhere.AeonList;
                         s.Ready = true;
@@ -85,6 +83,10 @@ namespace FFXU.Runtime.UI.FieldMenu
                         s.ListCursor = st.Window[3].Cursor; s.ListCount = ExtraMenusState.Stats;
                         break;
                 }
+                // lane B373: the windows lag the game's control state by a few updates (a view still drawn while
+                // TkMenuCtrlSummon closes it, the tab bar still answered while it reopens): input only where the
+                // game waits for it, at the wait state of that place (the tutorial drives its own steps)
+                if (!st.Tutorial && !AeonWaits(s.Where, st.Ctrl)) s.Ready = false;
             }
             else if (st.Slot == ExtraMenusState.SlotCustomize)
             {
@@ -103,6 +105,26 @@ namespace FFXU.Runtime.UI.FieldMenu
             }
             return s;
         }
+
+        /// <summary>
+        /// <c>TkMenuCtrlSummon</c> waits for input at <paramref name="where"/> in state <paramref name="ctrl"/>
+        /// (<c>ffx-menu</c> <c>tk_menu_ctrl_summon</c>): 0xd the aeon list (the tab bar answers there too), 6 the tab
+        /// bar alone, 0xf the status view, 0x12 the growth list, 0x1a the stat list. Every other state opens, closes
+        /// or moves between them in a few updates while the windows still show the old place.
+        /// </summary>
+        public static bool AeonWaits(ExtraWhere where, uint ctrl) => where switch
+        {
+            ExtraWhere.Tabs => ctrl is 6 or 0xd,
+            ExtraWhere.AeonList => ctrl == 0xd,
+            ExtraWhere.Status => ctrl == 0xf,
+            ExtraWhere.Growth => ctrl == 0x12,
+            ExtraWhere.Stats => ctrl == 0x1a,
+            _ => false,
+        };
+
+        /// <summary>The Aeons control state waits on the player (a place above or one of its yes/no windows).</summary>
+        public static bool AeonSettled(uint ctrl) => ctrl is 6 or 0xd or 0xf or 0x12 or 0x1a
+            or 0x14 or 0x15 or 0x17 or 0x1c or 0x1d or 0x1f;
     }
 
     /// <summary>
@@ -207,7 +229,9 @@ namespace FFXU.Runtime.UI.FieldMenu
         public int NextScan(in ExtraSituation s, bool open, bool blocked, bool playerActed, double now)
         {
             LastScan = 0;
-            if (_lastWasCommit && (s.Ctrl != _commitCtrl || s.Where != _commitWhere)) _lastWasCommit = false;
+            // lane B373: the hold ends when the game settles somewhere new; a passing state on the way (or a stale
+            // window read while it closes) is not an answer to the commit
+            if (_lastWasCommit && s.Ready && (s.Ctrl != _commitCtrl || s.Where != _commitWhere)) _lastWasCommit = false;
             if (_goal == Goal.None) return 0;
             if (blocked || playerActed || !open || s.Where == ExtraWhere.Other || now - _startedAt > 5.0 || _attempts > 80)
             {

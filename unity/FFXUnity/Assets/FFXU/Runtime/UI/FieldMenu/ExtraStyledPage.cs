@@ -155,6 +155,8 @@ namespace FFXU.Runtime.UI.FieldMenu
             }
             _open = false;
             _hasKey = false;
+            _drawn = false;
+            _holdSince = 0;
             Hover = -1;
             ClearOwned(_lastHost, MaskAll);
             Driver.Reset();
@@ -167,6 +169,28 @@ namespace FFXU.Runtime.UI.FieldMenu
                 _wasLogged = false;
                 Debug.Log($"ffx {Title.ToLowerInvariant()}: closed");
             }
+        }
+
+        /// <summary>
+        /// Lane B373: true while the record is between two of the game's places (its control state opening or
+        /// closing a window); the page then keeps the frame it drew last instead of a layout that lasts an update.
+        /// </summary>
+        protected virtual bool HoldFrame => false;
+
+        // a frame of this open is on screen (cleared when the page hides)
+        private bool _drawn;
+        private long _holdSince;
+
+        /// <summary>The longest a frame is held (a state the game stays in that the page doesn't know draws).</summary>
+        public const double MaxHoldSeconds = 0.25;
+
+        private bool Held(long now)
+        {
+            if (!_drawn || !HoldFrame) { _holdSince = 0; return false; }
+            if (_holdSince == 0) _holdSince = now == 0 ? 1 : now;
+            if (now - _holdSince <= (long)(MaxHoldSeconds * System.Diagnostics.Stopwatch.Frequency)) return true;
+            _holdSince = 0;
+            return false;
         }
 
         /// <summary>The page went away (release its 3D model and per-open state).</summary>
@@ -201,6 +225,9 @@ namespace FFXU.Runtime.UI.FieldMenu
             Layer.EnableInClassList("equip-classic", classic);
             ulong key = Key(_buffer, n, s, Hover, ScrollKey, classic, text.Language);
             if (_hasKey && key == _key) return;
+            // lane B373: a record from between two of the game's places keeps the frame last drawn (its layout);
+            // the key isn't stored, so every update asks again
+            if (Held(System.Diagnostics.Stopwatch.GetTimestamp())) return;
             _hasKey = true;
             _key = key;
             _text.Bind(text, s);
@@ -219,11 +246,13 @@ namespace FFXU.Runtime.UI.FieldMenu
             Ui.Show(Layer, true);
             Layer.EnableInClassList("equip-classic", classic);
             _hasKey = false;
+            if (Held(0)) return;
             Rebuild(s, text, "", log: false);
         }
 
         private void Rebuild(Snapshot s, IExtraMenusText text, string help, bool log)
         {
+            _drawn = true;
             Apply(s, text, help);
             DrawDialog(text);
             Summary = Describe();
@@ -376,7 +405,11 @@ namespace FFXU.Runtime.UI.FieldMenu
             _lastHost = host;
             _owned |= MaskOf(scan);
             host.TapUpdates(scan);
+            ScanSentForTest?.Invoke(scan, State.Ctrl);
         }
+
+        /// <summary>Self-tests (lane B373): each tap the driver sends, with the game's control state it read.</summary>
+        internal Action<int, uint>? ScanSentForTest;
 
         /// <summary>Per-frame work while the section is up and unblocked (Aeons: the model turns and loads).</summary>
         protected virtual void Tick(bool live) { }
