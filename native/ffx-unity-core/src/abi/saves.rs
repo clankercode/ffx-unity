@@ -73,6 +73,8 @@ const MSG_BANK: u32 = 0x0132_6b82;
 const MSG_TABLE: u32 = 0x0186_8a90;
 /// `AtelJumpGameOver`: back to the title, as after a lost battle.
 const JUMP_GAME_OVER: u32 = 0x0086_da10;
+/// `g_PauseOn`: the game's own pause (Start) is on or still fading back out.
+const PAUSE_ON: u32 = 0x0134_0828;
 /// `g_TkMenuMainActiveMask` (`0x0184_08ec`) bit `0x4000` (slot `0xe`): name entry.
 const MENU_ACTIVE_MASK: u32 = 0x0184_08ec;
 const NAME_ENTRY_MASK: u32 = 0x4000;
@@ -246,9 +248,12 @@ fn load_rule(p: LoadPlace) -> i32 {
 /// it goes where a load goes (1 free, 7 leaving a scene, movie or menu, which
 /// the frontend closes first); a battle is left first (3, not here). Refused at
 /// the title itself and wherever a load is refused (a save being written, name
-/// entry, a blitzball match, a game over, boot).
-fn title_rule(load: i32, at_title: bool) -> bool {
-    !at_title && matches!(load, 1 | 7)
+/// entry, a blitzball match, a game over, boot). Refused too while the game's
+/// own pause (Start) is on or fading: `AtelJumpGameOver` neither clears
+/// `g_PauseOn` nor resumes the timers and sounds `Pause_Enter` paused, so the
+/// title would start under a paused game.
+fn title_rule(load: i32, at_title: bool, game_paused: bool) -> bool {
+    !at_title && !game_paused && matches!(load, 1 | 7)
 }
 
 pub(crate) fn observe(exec: &mut Exec) {
@@ -476,9 +481,11 @@ pub unsafe extern "C" fn ffxu_request_title(g: *mut Game) -> i32 {
                 let outcome = (|| {
                     let field = eligibility(exec)?;
                     let load = load_eligibility(exec, field);
-                    let at_title = exec.mem().read::<u32>(CURRENT_MAP) == TITLE;
-                    if !title_rule(load, at_title) {
-                        return Err(format!("title: refused here (place {load})"));
+                    let mem = exec.mem();
+                    let at_title = mem.read::<u32>(CURRENT_MAP) == TITLE;
+                    let game_paused = mem.read::<u32>(PAUSE_ON) != 0;
+                    if !title_rule(load, at_title, game_paused) {
+                        return Err(format!("title: refused here (place {load}, game paused {game_paused})"));
                     }
                     call(exec, JUMP_GAME_OVER, &[])?;
                     Ok("title: jumped to the title as a game over does".to_string())
@@ -789,17 +796,27 @@ mod tests {
     #[test]
     fn title_jump_goes_where_a_load_goes() {
         // free control and a scene, movie or menu the frontend closes first
-        assert!(title_rule(1, false));
-        assert!(title_rule(7, false));
+        assert!(title_rule(1, false, false));
+        assert!(title_rule(7, false, false));
         // already at the title, or its menu idle (code 1 there)
-        assert!(!title_rule(1, true));
-        assert!(!title_rule(6, true));
+        assert!(!title_rule(1, true, false));
+        assert!(!title_rule(6, true, false));
         // a battle is left by the frontend first; a map change is waited out
-        assert!(!title_rule(3, false));
-        assert!(!title_rule(5, false));
+        assert!(!title_rule(3, false, false));
+        assert!(!title_rule(5, false, false));
         // a save being written, name entry, blitzball, game over, boot
         for code in [8, 9, 10, 11, 2, 0] {
-            assert!(!title_rule(code, false), "code {code}");
+            assert!(!title_rule(code, false, false), "code {code}");
+        }
+    }
+
+    #[test]
+    fn title_jump_waits_for_the_games_own_pause_to_end() {
+        // the game's Start pause reads as a blocked field (7 once booted), which a load may leave, but the jump
+        // would keep g_PauseOn and the paused timers and sounds into the title
+        for load in [1, 7] {
+            assert!(!title_rule(load, false, true), "place {load}, paused");
+            assert!(title_rule(load, false, false), "place {load}, not paused");
         }
     }
 
