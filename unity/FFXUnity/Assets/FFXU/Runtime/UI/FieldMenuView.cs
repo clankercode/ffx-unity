@@ -35,6 +35,7 @@ namespace FFXU.Runtime.UI
         private readonly SphereGridView _grid;
         private readonly FormationView _formation;
         private readonly EquipmentPage _equipment;
+        private readonly AbilitiesPage _abilities;
         private readonly AeonsPage _aeons;
         private readonly CustomizePage _customize;
         private readonly ArenaPage _arena;
@@ -106,6 +107,7 @@ namespace FFXU.Runtime.UI
             GameInput.SuppressGameMouse = s.SphereGrid.Open && (s.Menus.MainMask & (1u << SphereGridBit)) != 0;
             _grid.ReadPrePollShortcuts(s, blocked);
             _equipment.ReadMarkInput(s, blocked);
+            _abilities.ReadActionInput(s, blocked); // lane B431
         }
         internal bool AnyPageOpen
         {
@@ -154,7 +156,7 @@ namespace FFXU.Runtime.UI
             _arena = new ArenaPage(safe, ui);
             _pages = new IFieldMenuPage[]
             {
-                new ItemsPage(safe, ui), new AbilitiesPage(safe, ui), _equipment, new StatusPage(safe, ui),
+                new ItemsPage(safe, ui), _abilities = new AbilitiesPage(safe, ui), _equipment, new StatusPage(safe, ui),
                 new ConfigPage(safe, ui), _arena, new OverdrivePage(safe, ui),
                 // lane B196: the Aeons and Customize sections (styled by lane B211) and the story tutorial's own frame
                 // (slot 0x16, under them)

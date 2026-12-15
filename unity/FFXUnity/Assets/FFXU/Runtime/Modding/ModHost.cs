@@ -605,6 +605,7 @@ end";
             if (m.Manifest.Api >= 26) Api26(m, ffxu); // lane B416
             if (m.Manifest.Api >= 27) Api27(m, ffxu); // lane B399 (25 blitz-scorers-cheat, 26 save-editor-1)
             if (m.Manifest.Api >= 28) Api28(m, ffxu, ui); // lane B421
+            if (m.Manifest.Api >= 30) Api30(m, ffxu); // lane B431 (29 grant-spheres)
             ffxu.Set("ui", ReadOnly(m, ui, "ffxu.ui"));
 
             var request = new Table(script);
@@ -1007,6 +1008,7 @@ end";
             StopApi22(m); // lane B391
             StopApi23(m); // lane B396
             StopApi28(m); // lane B421
+            StopApi30(m); // lane B431
             m.Running = false;
             for (int i = 0; i < m.Handlers.Length; i++) m.Handlers[i] = null;
             m.Required.Clear();

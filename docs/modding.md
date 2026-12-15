@@ -38,7 +38,7 @@ tables, multi-line strings or `[[arrays of tables]]`.
 id = "hello-ffxu"        # required: lowercase letters, digits, - and _ (64 at most), and the folder's name
 name = "Hello FFXU"      # required: shown on the Mods page
 version = "1.0.0"        # required: any text
-api = 1                  # required: the mod API it needs (this FFXU runs 29; a higher number is refused)
+api = 1                  # required: the mod API it needs (this FFXU runs 30; a higher number is refused)
 description = "..."      # optional: one-line description shown on the mod's card in Settings › Mods
 entry = "main.lua"       # optional, main.lua by default: a .lua file inside the folder
 enabled = true           # optional, true by default: on until the player switches it
@@ -114,7 +114,7 @@ Everything is in the global table `ffxu`, which is read-only, as are its tables.
 
 | Name | Since | What it does |
 | --- | --- | --- |
-| `ffxu.api` | 1 | the API version this FFXU runs (29) |
+| `ffxu.api` | 1 | the API version this FFXU runs (30) |
 | `ffxu.id`, `ffxu.name`, `ffxu.version` | 1 | the mod's own, from `mod.toml` |
 | `ffxu.log(...)` | 1 | a line in the player log, `[mod <id>] text` (arguments joined by tabs) |
 | `ffxu.on(event, fn)` | 1 | calls `fn` on each `event` (below); several handlers run in the order added |
@@ -1418,6 +1418,65 @@ local name, why = ffxu.data.item_name(0x2046)     -- "Power Sphere" in an Englis
 if not name then ffxu.log("no name yet: " .. why) end
 ```
 
+## API version 30
+
+`api = 30` in `mod.toml` (lane B431, ability-unlearn; 29 is lane B415 grant-spheres'). Everything in API 1 to 29 stays;
+older mods (`api <= 29`) see none of the API 30 additions: no `ffxu.abilities`, no `ffxu.cheats.unlearn_ability`,
+`learn_ability` or `keep_unlearned`.
+
+### The party's abilities, read-only (`ffxu.abilities`)
+
+Reads need no permission. Every table is read-only, and each read is `nil` while no game is loaded. A character is
+`0..6` or `"tidus"`..`"rikku"`; a command is an ability command ID `0x3000..0x3fff`. Names (`name`) are the game's own,
+in its language. Read on open, `map_loaded` or after an edit, not every frame.
+
+| Name | What it does |
+| --- | --- |
+| `ffxu.abilities.character(chr)` | `{ chr, name, tabs, unlearned }`. `tabs` lists the Abilities page's four lists in the page's order, each with `{ kind, label, learned, total, commands }`. `unlearned` lists what the curator keeps unlearned for this character. A command row is `{ cmd, name, learned, kept, held, can_unlearn, can_learn, refuse, starting, grid_taught, grid_has }`. |
+| `ffxu.abilities.selection()` | What Triangle › Abilities shows now: `{ page_open, list_ready, chr, character, rows, cursor, cmd, name, learned, can_unlearn, refuse, kept, grid_has }`. Only `page_open = false` with the page shut. |
+| `ffxu.abilities.command(chr, cmd)` | One command's row, as in `tabs`, with the rules' answer for now (`can_unlearn` and why not in `refuse`). |
+| `ffxu.abilities.kept()` | The kept-unlearned lists: 7 lists of command IDs, Tidus first (index 1). |
+| `ffxu.abilities.page_action(label, fn[, opts])` | Puts one action on Triangle › Abilities for the ability under the cursor. It appears as a footer button, the **Abilities page: mod action** key (Z by default, rebindable on the Controls page) and pad Square (West). Pressed once it asks for a confirm; pressed again within 4 s it calls `fn(sel)` with `{ chr, cmd, name, character }`. A row change or Back cancels the confirm. The button is greyed, with the rules' reason in the help line, when `ffxu.abilities.command` says no. `opts`: `description`, `cheats = true` (needs `cheats = true` in `mod.toml`; greyed while **Allow cheat mods** is off). One action per mod; a second call replaces it. When several mods have one, the first loaded shows. |
+| `ffxu.abilities.remove_page_action()` | Takes the mod's action off the page. |
+
+### Cheat-gated unlearning (`ffxu.cheats.unlearn_ability`, `learn_ability`, `keep_unlearned`)
+
+These need `cheats = true` in `mod.toml` and **Settings › Mods › Allow cheat mods**. The edits are queued like the other
+cheats (8 waiting at most) and made at the next frame boundary by the game's own `MsSetSaveCommand`. They change the
+running game's save block, which the next in-game save writes. If the Abilities page is open, its list is rebuilt.
+
+| Name | What it does |
+| --- | --- |
+| `ffxu.cheats.unlearn_ability(chr, cmd[, done])` | Clears `chr`'s learned bit for `cmd` and adds `cmd` to the kept list. `done(result)` gets `{ ok, error, op, chr, cmd, name, character, learned_before, learned_after, changed, grid_taught, grid_has, tab, tab_learned_before, tab_learned_after, page_refreshed, keep }`. The toast reads e.g. `<name> unlearned (Tidus)`. |
+| `ffxu.cheats.learn_ability(chr, cmd[, done])` | Learn again: takes `cmd` off the kept list and sets the bit back when the character's Sphere Grid still has the node. Only a command the curator unlearned can be learned again. |
+| `ffxu.cheats.keep_unlearned(lists)` | Replaces the kept lists (up to 7 lists of up to 128 commands, Tidus first) and returns `true, count` at once. Refusals are logged, not toasted, because a mod pushes its list on every load. |
+
+**The rules**, checked natively on every edit and every page row (native `ability_curator` tests):
+
+| Refused | Why |
+| --- | --- |
+| In battle or with one pending; the sphere grid open; the save screen or a save/load writing the block; a room change; a cutscene or a locked menu; any game menu but the Abilities list while it waits for input | The game is using the learned bits then, or its own screen would disagree with them. |
+| Not party member 0..6 (`only the party's abilities can be curated`) | Aeons and others are not on the Abilities page. |
+| Not in one of the page's four lists (`not on the Abilities page`) | The story and the battle menu need what no list shows: Attack, Item, Defend, Swap, Escape, each character's fixed command, and the aeons' commands. |
+| An Overdrive (`Overdrives stay`) | It has its own menu and an Overdrive cost. Overdrive *modes* are not commands at all, so they can never be touched. |
+| Kimahri's two starting Ronso Rages (`Kimahri's starting Ronso Rages stay`) | His Overdrive menu would be empty; the save editor locks them the same way. |
+| What a character starts a new game with (`abilities a character starts with stay`) | Tutorials and the first battles count on them (the kernel's starting learned words). |
+| The last learned ability in its tab (`the last learned ability in its tab`) | No list on the page, and so no battle command group, is left empty. |
+
+**The Sphere Grid node stays activated**: only the learned bit changes. The game **does** give the bit back. After a load,
+and on leaving the sphere grid, equipping, customising or changing the party, it ORs each member's grid totals into the
+learned words. The kept list is what makes an unlearn last. FFXU clears those bits again at the next frame boundary the
+rules allow, never in battle. A mod keeps the list in `ffxu.store` and pushes it with `keep_unlearned` on every load
+(the bundled mod does). Native tests cover the re-grant, the clear and the "never in battle" rule.
+
+### The bundled mod: Ability Curator
+
+`StreamingAssets/mods/ability-curator` (`api = 30`, `enabled = false`, `cheats = true`, `keep_store = true`) puts an
+**Unlearn** action on Triangle › Abilities and adds **Ability Curator** under **Esc › Mods**. That page has a status row
+and one section per character, listing what was unlearned with **Learn again** on each row. While **Allow cheat mods**
+is off, the character sections stay folded and greyed (as the Save Editor's), and the page button is greyed. Its list
+lives in the mod's store, so it lasts across saves and starts.
+
 ## Live reload
 
 A file watcher notes a change to any file in a mod's folder (the player's and the bundled one); a poll of each mod folder every 2 s stands behind it,
@@ -1458,6 +1517,14 @@ end)
 
 ## Checks
 
+- EditMode `AbilitiesUnlearnTests` & native `ability_curator` tests (API 30, lane B431): API 29 isolation; read-only
+  `ffxu.abilities` tables (nil with no game, names from the game's text); the cheat gate (no request reaches the game
+  while cheats are off); ticket queueing, callback, toast and the short refusal; `keep_unlearned` validation and push;
+  `page_action` registration, `CheckAbility` with the rules' reason and `RunPageAction`; the bundled `ability-curator`
+  manifest and its per-character "Learn again" rows; the page's action button (greyed when refused or with cheats off,
+  arms on the first press, runs on the second, lapses with time or a row change); the rebindable key (Z, pad West). Native:
+  every refusal class, the game state gate, the typed edit through `MsSetSaveCommand`, the re-grant after a load and
+  the kept set clearing it again outside battle.
 - EditMode `ModdingTests` (API 29, `ModdingApi16Tests.cs`, lane B415): `ffxu.data.item_name` (the host's item-name
   lookup's text, `nil` with a reason for an id out of range, an item with no name or a host without names, absent
   from an API 28 mod), and the bundled grant-ap: its labels come from that lookup (no names: `item 0x2046 ×1`; names

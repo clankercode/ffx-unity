@@ -22,17 +22,20 @@ namespace FFXU.Runtime
         Fullscreen,
         // lane B391 (equip-marks): cycle equipment mark on Equip page / sell marked gear in Shop sell list
         EquipMark,
+        // lane B431 (ability-unlearn): a mod's action on Triangle › Abilities (the Ability Curator's Unlearn)
+        AbilityAction,
     }
 
     /// <summary>
     /// When an action's key is FFXU's. <see cref="Always"/>: always, and the game never gets it. <see cref="OwnModes"/>:
     /// in Third and First person only. <see cref="Free"/>: in the Free camera only. <see cref="Cameras"/>: in Third,
     /// First and Free. <see cref="EquipMenu"/>: in the Equipment page and weapon-shop Sell list only (so its default Z
-    /// may share the game's Square key outside those menus). A camera key takes over a game key only in its modes (WASD
+    /// may share the game's Square key outside those menus). <see cref="AbilitiesMenu"/>: on Triangle › Abilities only, the
+    /// same way (lane B431). A camera key takes over a game key only in its modes (WASD
     /// walk there though S and D are the game's L1 and R1, and Q is the game's PC button 39), so camera keys never
     /// conflict with the game's actions.
     /// </summary>
-    internal enum FfxuScope { Always, OwnModes, Free, Cameras, EquipMenu }
+    internal enum FfxuScope { Always, OwnModes, Free, Cameras, EquipMenu, AbilitiesMenu }
 
     internal sealed class FfxuKeyInfo
     {
@@ -112,6 +115,9 @@ namespace FFXU.Runtime
             Fixed(FfxuAction.Fullscreen, "fullscreen", "Fullscreen", Key.F11, "F11"),
             // lane B391 (equip-marks): cycle gear mark (none -> for sale -> favourite) on Equip page / sell marked in shop
             new FfxuKeyInfo { Action = FfxuAction.EquipMark, Id = "equip-mark", Label = "Mark gear / sell marked", Default = Key.Z, Scope = FfxuScope.EquipMenu, Pad = "West" },
+            // lane B431 (ability-unlearn): a mod's action on Triangle › Abilities (Unlearn, with a confirm press); the
+            // game reads nothing on Square there either
+            new FfxuKeyInfo { Action = FfxuAction.AbilityAction, Id = "ability-action", Label = "Abilities page: mod action (Unlearn)", Default = Key.Z, Scope = FfxuScope.AbilitiesMenu, Pad = "West" },
         };
 
         private static FfxuKeyInfo Always(FfxuAction a, string id, string label, Key key, string? pad = null) =>
@@ -142,7 +148,10 @@ namespace FFXU.Runtime
 
         private static bool Overlap(FfxuScope a, FfxuScope b) =>
             a == FfxuScope.Always || b == FfxuScope.Always || a == b
-            || (a != FfxuScope.EquipMenu && b != FfxuScope.EquipMenu && (a == FfxuScope.Cameras || b == FfxuScope.Cameras));
+            || (!MenuScope(a) && !MenuScope(b) && (a == FfxuScope.Cameras || b == FfxuScope.Cameras));
+
+        /// <summary>A scope of one game menu page (its keys are FFXU's only there, never in a camera mode).</summary>
+        private static bool MenuScope(FfxuScope s) => s is FfxuScope.EquipMenu or FfxuScope.AbilitiesMenu;
 
         // ---- the bindings -------------------------------------------------------------------------------------------
 
@@ -181,7 +190,7 @@ namespace FFXU.Runtime
             foreach (var other in Table)
                 if (other.Action != a && Overlap(other.Scope, info.Scope) && KeyOf(prefs, other.Action) == key)
                     return "FFXU: " + other.Label;
-            if (info.Scope == FfxuScope.EquipMenu) return EquipMenuGameHolder(prefs, scan);
+            if (MenuScope(info.Scope)) return EquipMenuGameHolder(prefs, scan);
             if (info.Scope != FfxuScope.Always) return null;
             int ownExtra = !info.Withheld && ScanCode.Of(info.Default) is int def ? def : 0;
             return GameHolder(prefs, scan, ownExtra);
@@ -189,7 +198,8 @@ namespace FFXU.Runtime
 
         /// <summary>
         /// Lane B391: Gameplay actions active inside the Equipment page and Shop Sell list (navigation, Confirm,
-        /// Cancel, L1/R1, Enter). Square (default Z) is unused there so it stays free for EquipMark.
+        /// Cancel, L1/R1, Enter). Square (default Z) is unused there so it stays free for EquipMark. Triangle ›
+        /// Abilities reads the same keys (lane B431), so its action shares the rule.
         /// </summary>
         private static string? EquipMenuGameHolder(UserSettings prefs, int scan)
         {
