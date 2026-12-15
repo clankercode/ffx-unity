@@ -850,7 +850,7 @@ namespace FFXU.Runtime.UI
         }
 
         /// <summary>Lane B273, lane B280: the Interface scale slider row. Keys, the pad and the wheel apply each new stop
-        /// at once; a held drag applies its stop on a rest or the release; confirm (and the row's "100%" button)
+        /// at once; a held drag applies its stop only on the release (lane B395); confirm (and the row's "100%" button)
         /// resets to 100% (<see cref="PcMenuScaleRow"/>).
         /// Saved after the change settles.</summary>
         private void ScaleRow(int page, string name, string description = null)
@@ -1919,7 +1919,7 @@ namespace FFXU.Runtime.UI
             }
             if (GraphicsSettings.currentRenderPipeline is UniversalRenderPipelineAsset urp && _pipelineCopied)
             {
-                urp.renderScale = s.RenderScale;
+                urp.renderScale = Looks.Upscale.UpscaleSettings.EffectiveRenderScale(s.RenderScale, Has3dMap());
                 Looks.ShadowSettings.Apply(s, urp); // lane R7
                 Looks.AntiAliasing.AntiAliasingRuntime.Apply(s, urp); // lane B63
                 Looks.AmbientOcclusion.AmbientOcclusionRuntime.Apply(s, urp); // lane B124
@@ -1930,6 +1930,24 @@ namespace FFXU.Runtime.UI
                 Looks.AntiAliasing.AntiAliasingRuntime.Apply(s, null);
                 Looks.AmbientOcclusion.AmbientOcclusionRuntime.Apply(s, null);
             }
+        }
+
+        /// <summary>Lane B395: a 3D map is loaded. A 2D room (layers only, or nothing loaded) is not.</summary>
+        private static bool Has3dMap() => StateView3D.Instance != null && StateView3D.Instance.Has3dMap;
+
+        private static bool _scaleRoomKnown;
+        private static bool _scaleRoomWas3d;
+        /// <summary>Lane B395: walking between a 3D room and a 2D room retakes the pipeline scale without a settings change.
+        /// The first tick always applies, so a 2D room that is current when the pipeline copy appears is native too.</summary>
+        private static void TickRenderScaleRoom()
+        {
+            if (!_pipelineCopied) return;
+            bool has3d = Has3dMap();
+            if (_scaleRoomKnown && has3d == _scaleRoomWas3d) return;
+            _scaleRoomKnown = true;
+            _scaleRoomWas3d = has3d;
+            if (GraphicsSettings.currentRenderPipeline is UniversalRenderPipelineAsset urp)
+                urp.renderScale = Looks.Upscale.UpscaleSettings.EffectiveRenderScale(UserSettings.Effective().RenderScale, has3d);
         }
         private static bool _focused = true;
         private static void OnFocus(bool focused) { _focused = focused; ApplyAudio(UserSettings.Effective()); }
@@ -2466,6 +2484,7 @@ namespace FFXU.Runtime.UI
         internal void Tick(bool open, double now)
         {
             _lastTickNow = now;
+            TickRenderScaleRoom(); // lane B395
             // Only when the window size, mode or the command-line hold changed: an idle open frame must not allocate.
             bool holdEnded = _rows[DisplayPage].Count > 0 && !CommandLineOwnsSize && _rows[DisplayPage][0].Override != null;
             bool moved = Sizes.Live && (Sizes.LiveWidth != _shownW || Sizes.LiveHeight != _shownH);
@@ -2482,7 +2501,7 @@ namespace FFXU.Runtime.UI
                 if (_choicesAnimating) TickChoiceRows(now);
             }
             if (open) RefreshModKeys(); // lane B91
-            if (open) _scale?.Tick(PointerHeld(), now); // lane B273, B280
+            if (open) _scale?.Tick(PointerHeld(), now); // lane B273, B280, B395: held drag applies on release only
             else _scale?.Release(); // lane B280: a menu closed mid-drag keeps the stop it was on
             if (open) _subtitleScale?.Tick(); // lane B282
             if (_dirtySave && now >= _saveAt) FlushSave();

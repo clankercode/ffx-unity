@@ -2,6 +2,7 @@
 // Copyright (c) the gd-ffx contributors. Licensed under MIT OR Apache-2.0
 // (see THIRD-PARTY-NOTICES.md). Unity keeps its own persisted settings and run overrides.
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using UnityEngine;
@@ -361,6 +362,21 @@ namespace FFXU.Runtime
         // field, so those files all hold the old default Off) and gets On once on load, like AntiAliasingVersion.
         public int MovieFrameGenVersion = 1;
 
+        // 1 once the bundled Primer Helper mod is on by default (lane B396, the owner 2026-12-15). Esc › Mods stores only a
+        // choice that differs from the mod's own default: before, Off was the default (never written) and On was written
+        // to EnabledMods. A file saved before loses that now-redundant On entry once, so the new default shows; an
+        // explicit DisabledMods entry stays. A player who had it off before is not told apart from one who never chose.
+        public int ModDefaultsVersion = 1;
+        private const string PrimerHelperId = "primer-helper";
+
+        private static string[] WithoutMod(string[] list, string id)
+        {
+            if (list == null || Array.IndexOf(list, id) < 0) return list ?? Array.Empty<string>();
+            var kept = new List<string>(list.Length);
+            foreach (var x in list) if (x != id) kept.Add(x);
+            return kept.ToArray();
+        }
+
         /// <remarks>The opening plays by default in every build (the owner, 2026-12-04); a saved value still wins.</remarks>
         public static UserSettings Load(string directory)
         {
@@ -376,6 +392,7 @@ namespace FFXU.Runtime
                     settings.SphereGridStopBeforeSkipVersion = 0;
                     settings.SubtitleScaleVersion = 0;
                     settings.UnderwaterVersion = 0;
+                    settings.ModDefaultsVersion = 0;
                     JsonUtility.FromJsonOverwrite(File.ReadAllText(path), settings);
                     if (settings.AntiAliasingVersion < 1)
                     {
@@ -404,6 +421,13 @@ namespace FFXU.Runtime
                         if (settings.Underwater == Looks.Underwater.UnderwaterLook.On)
                             settings.Underwater = Looks.Underwater.UnderwaterLook.Off;
                         settings.UnderwaterVersion = 1;
+                    }
+                    if (settings.ModDefaultsVersion < 1)
+                    {
+                        // lane B396: Primer Helper became on by default. Its On entry (written against the old Off
+                        // default) is now the default and goes once, as Esc › Mods would write it; an Off entry stays.
+                        settings.EnabledMods = WithoutMod(settings.EnabledMods, PrimerHelperId);
+                        settings.ModDefaultsVersion = 1;
                     }
                     if (settings.SphereGridStopBeforeSkipVersion < 1)
                     {

@@ -324,6 +324,7 @@ namespace FFXU.Modding
             Look();
             Pickups();
             if (_host.Handles(ModEvent.Frame)) _host.Fire(ModEvent.Frame, Time.unscaledDeltaTime);
+            _host.ResumeTasks(); // lane B396: each ffxu.task resumed once a frame, on its own budget
             _windows ??= _host.Windows.Count > 0 ? new ModWindows(_host) : null;
             bool baseHidden = BaseWindowsHidden(s);
             if (_windows != null)
@@ -1282,6 +1283,8 @@ namespace FFXU.Modding
             else Debug.Log($"[mod {modId}] {text}");
             Logs.Add(modId + ": " + text);
             if (Logs.Count > 128) Logs.RemoveAt(0);
+            // lane B396: Esc › Mods › Logs shows the last lines of every mod (its name, not its folder)
+            ModLogBook.Add(modId, _host?.Find(modId)?.Name, text, error, DateTime.Now.Ticks);
         }
 
         public void Toast(string modId, string text, bool error)

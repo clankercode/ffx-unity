@@ -37,8 +37,8 @@ Shader "Hidden/FFXU/Look/FloraDetail"
     {
         DetailVaryings o;
         FloraDetailItem b = _FloraDetail[_InstanceBase + (int)svInstanceID];
-        float h1 = FoliageHash(b.seed * 31.7 + 3.1);
-        float h2 = FoliageHash(b.seed * 59.3 + 8.9);
+        float h1 = FoliageHash2(b.seed, 5.0);
+        float h2 = FoliageHash2(b.seed, 7.0);
 
         float alive = step(FoliageUnderwater(b.position), .5);
         float3 groundCol = float3(.45, .55, .28);
@@ -55,7 +55,7 @@ Shader "Hidden/FFXU/Look/FloraDetail"
         fade *= FloraViewFade(b.position, 4.0 * b.scale); // lane B295: never fills the camera's view (stems <= 3.9 tall)
 
         float sc = b.scale * fade * alive;
-        float ang = b.seed * 6.2831853;
+        float ang = FoliageHash2(b.seed, 1.0) * 6.2831853;
         float ca = cos(ang), sa = sin(ang);
         float3 lp = float3(i.p.x * ca - i.p.z * sa, i.p.y, i.p.x * sa + i.p.z * ca) * sc;
         float3 world = b.position + lp;
@@ -69,7 +69,7 @@ Shader "Hidden/FFXU/Look/FloraDetail"
         else // fallen leaf: tiny gust-triggered twitch
         {
             float gust = FoliageGustValue(b.position) * _FoliageWind.z;
-            float twitch = max(0, gust - .55) * sin(_FoliageWind.w * (1600 * FOLIAGE_W) + b.seed * 6.2831853);
+            float twitch = max(0, gust - .55) * sin(_FoliageWind.w * (1600 * FOLIAGE_W) + FoliageHash2(b.seed, 13.0) * 6.2831853);
             world.y += abs(twitch) * .25 * weight;
             world.xz += _FoliageWind.xy * twitch * .35 * weight;
         }
