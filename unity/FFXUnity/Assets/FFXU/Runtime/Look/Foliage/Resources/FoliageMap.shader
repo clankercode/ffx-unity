@@ -120,13 +120,15 @@ Shader "FFXU/Foliage/Map"
         Pass
         {
             Tags { "LightMode"="ShadowCaster" }
-            Cull [_Cull]
+            // lane B401: a plant card casts from both faces (a one-sided tuft turned from the sun still blocks it) and
+            // its shadow sways with it
+            Cull Off
             ZTest LEqual
             ZWrite On
             ColorMask 0
             HLSLPROGRAM
-            #pragma vertex Vert
-            #pragma fragment Frag
+            #pragma vertex FoliageVert
+            #pragma fragment FoliageCasterFrag
             #pragma target 3.5
             #define FFXU_SHADOW_CASTER 1
             #pragma multi_compile_local _ FFX_ALPHA_TEST
@@ -135,7 +137,7 @@ Shader "FFXU/Foliage/Map"
             #pragma multi_compile_local _ FFX_UV_MORPH
             #pragma multi_compile_local _ FFX_UV_SCROLL
             #define FFX_MAP 1
-            #include "../../../Shaders/ClassicSurface.hlsl"
+            #include "../FoliageSurface.hlsl"
             ENDHLSL
         }
     }

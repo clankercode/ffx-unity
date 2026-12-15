@@ -1,4 +1,4 @@
--- Airship Helper (FFXU's own Lua mod, API 17): lists all 9 discoverable airship destinations (6 Search coordinates and
+-- Airship Helper (FFXU's own Lua mod, API 24): lists all 9 discoverable airship destinations (6 Search coordinates and
 -- 3 Input passwords) with live found state from the save. Shows automatically on the airship NavMap (hiku21, map 382)
 -- and on the airship password screen, and can also be toggled from Esc › Mods. Every destination name and password is
 -- read from the game's own localized text at run time. Unlock buttons are cheat-gated (Settings › Mods › "Allow cheat
@@ -20,9 +20,27 @@ local last_show_pw = false
 local last_cheats_ok = false
 local last_selected = 0
 local last_pw_selected = 0
+local last_collapsed = false
 local last_menu_sig = ""
 local cached_list = nil
 local draw
+
+
+local function all_found(list)
+  if not list or #list == 0 then return false end
+  for i = 1, #list do
+    if not list[i].found then return false end
+  end
+  return true
+end
+
+-- Destinations window only. The password window stays open: the player is using it.
+-- A title click holds in the host until this value changes, so a click is not undone by the next draw.
+local function want_collapsed()
+  local s = ffxu.state
+  if s.password_entry == true then return false end
+  return all_found(cached_list)
+end
 
 local function fetch_destinations()
   local list = ffxu.airship.destinations()
@@ -118,7 +136,8 @@ draw = function(force)
     and show_passwords == last_show_pw
     and cheats_ok == last_cheats_ok
     and selected == last_selected
-    and pw_selected == last_pw_selected then
+    and pw_selected == last_pw_selected
+    and want_collapsed() == last_collapsed then
     return
   end
   last_list = list
@@ -129,6 +148,7 @@ draw = function(force)
   last_cheats_ok = cheats_ok
   last_selected = selected
   last_pw_selected = pw_selected
+  last_collapsed = want_collapsed()
   window_open = true
 
   local found_count = 0
@@ -240,8 +260,13 @@ draw = function(force)
     }
   end
 
+  -- Lane B395: once every destination is found, the destinations window folds to its heading.
+  -- A title click (the host) holds until the found-count changes what this mod asks for.
+  local collapsed = want_collapsed()
   ffxu.ui.window(WINDOW_ID, {
     title = title,
+    collapsible = not pw_open,
+    collapsed = collapsed,
     anchor = "top_right",
     area = "safe",
     x = 0,
