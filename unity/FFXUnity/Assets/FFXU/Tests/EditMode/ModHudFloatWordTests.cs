@@ -198,9 +198,47 @@ namespace FFXU.Tests.EditMode
             using var rig = new Rig(this, Once("ffxu.float_word(20, 'CAPTURED', " + Hold + ")"), onScreen: false);
             Assert.That(rig.View.LiveFloatWordCount, Is.EqualTo(0), "there is nothing to float over");
             Assert.That(rig.Host.HudWords.Count, Is.EqualTo(0), "and the word is not kept for later");
+            Assert.That((rig.View.FloatWordsStarted, rig.View.FloatWordsDropped), Is.EqualTo((0, 1)), "counted as dropped, for the live check");
             rig.OnScreen = true;
             rig.To(1.0);
             Assert.That(rig.Letters("CAPTURED"), Is.EqualTo(0));
+        }
+
+        [Test]
+        public void WordCountsTellAStartedWordFromADroppedOne()
+        {
+            string body = "if n <= 2 then ffxu.float_word(20, 'CAPTURED', " + Hold + ") elseif n == 3 then ffxu.float_word(21, 'CAPTURED', " + Hold + ") end";
+            using (var rig = new Rig(this, body))
+            {
+                Assert.That((rig.View.FloatWordsStarted, rig.View.FloatWordsDropped), Is.EqualTo((1, 0)));
+                rig.Update();
+                rig.Tick(); // the same mod's word for the same battler starts again in its old slot
+                Assert.That((rig.View.FloatWordsStarted, rig.View.FloatWordsDropped, rig.View.LiveFloatWordCount), Is.EqualTo((2, 0, 1)));
+                rig.OnScreen = false;
+                rig.Update();
+                rig.Tick(); // battler 21 is not drawn now: its word is dropped
+                Assert.That((rig.View.FloatWordsStarted, rig.View.FloatWordsDropped, rig.View.LiveFloatWordCount), Is.EqualTo((2, 1, 1)), "a dropped word ends nothing that plays");
+            }
+            using (var later = new Rig(this, body))
+                Assert.That((later.View.FloatWordsStarted, later.View.FloatWordsDropped), Is.EqualTo((1, 0)), "a new view counts from zero");
+        }
+
+        [Test]
+        public void HudViewStaysWhileAnythingNeedsItAndAWordsOnlyViewGoesAfterTheLastWord()
+        {
+            // Anything a mod shows, or a word waiting, asks for the view
+            Assert.That(ModRuntime.HudViewWanted(0, 0, 0), Is.False, "nothing: no view");
+            Assert.That(ModRuntime.HudViewWanted(1, 0, 0), Is.True, "a HUD group");
+            Assert.That(ModRuntime.HudViewWanted(0, 1, 0), Is.True, "a badge");
+            Assert.That(ModRuntime.HudViewWanted(0, 0, 1), Is.True, "a word waiting");
+
+            // The words-only view: it goes when nothing waits and nothing is on screen, and never before
+            Assert.That(ModRuntime.HudViewForWordsMayGo(0, 0, 0, transient: false), Is.True);
+            Assert.That(ModRuntime.HudViewForWordsMayGo(0, 0, 1, transient: false), Is.False, "a word still waiting");
+            Assert.That(ModRuntime.HudViewForWordsMayGo(0, 0, 0, transient: true), Is.False, "a word playing, a float outliving its bar, a fading group");
+            // A group or a badge that arrived since keeps the view, like any other's
+            Assert.That(ModRuntime.HudViewForWordsMayGo(1, 0, 0, transient: false), Is.False);
+            Assert.That(ModRuntime.HudViewForWordsMayGo(0, 1, 0, transient: false), Is.False);
         }
 
         [Test]
@@ -315,25 +353,27 @@ namespace FFXU.Tests.EditMode
         [Test]
         public void RingNetAndPlainDrawTheirOwnGeometry()
         {
-            // While the seal closes (0.20 s in): the ring is behind the labels, the net in front of them, plain nothing yet
+            // 0.20 s in the seal is closing and the word has begun to condense, so its glow (one 32-segment fan) is
+            // behind it in every style. Plain draws that and nothing else before the seal.
+            using (var plain = new Rig(this, Once("ffxu.float_word(20, 'CAPTURED', { style = 'plain' })")))
+            {
+                plain.To(0.20);
+                Assert.That((plain.View.MainVertexCount, plain.View.FrontVertexCount), Is.EqualTo((33, 0)), "plain: the word's glow, no ring, no net");
+                plain.To(HudFloatWordAnim.SealSec + 0.05);
+                Assert.That(plain.View.FrontVertexCount, Is.EqualTo(3 * 9), "then the first three motes rise off the seal's rim");
+                Assert.That(plain.View.MainVertexCount, Is.EqualTo(66), "and its bloom joins the glow behind the word");
+            }
             using (var ring = new Rig(this, Once("ffxu.float_word(20, 'CAPTURED')")))
             {
                 ring.To(0.20);
-                Assert.That(ring.View.MainVertexCount, Is.GreaterThan(0), "the ring closes behind the word");
+                Assert.That(ring.View.MainVertexCount, Is.EqualTo(33 + 2 * 48 * 4), "the ring closes behind the word: two 48-segment ellipses and the glow");
                 Assert.That(ring.View.FrontVertexCount, Is.EqualTo(0), "the ring draws nothing in front of the labels");
             }
             using (var net = new Rig(this, Once("ffxu.float_word(20, 'CAPTURED', { style = 'net' })")))
             {
                 net.To(0.20);
                 Assert.That(net.View.FrontVertexCount, Is.EqualTo(14 * 4), "the lattice is 14 lines over the fiend, in front of the labels");
-                Assert.That(net.View.MainVertexCount, Is.EqualTo(0));
-            }
-            using (var plain = new Rig(this, Once("ffxu.float_word(20, 'CAPTURED', { style = 'plain' })")))
-            {
-                plain.To(0.20);
-                Assert.That((plain.View.MainVertexCount, plain.View.FrontVertexCount), Is.EqualTo((0, 0)), "plain has no effect before its glow");
-                plain.To(HudFloatWordAnim.SealSec + 0.05);
-                Assert.That(plain.View.MainVertexCount, Is.GreaterThan(0), "then the glow behind the word");
+                Assert.That(net.View.MainVertexCount, Is.EqualTo(33), "behind the word only its glow: the net has no ring");
             }
         }
 

@@ -138,6 +138,7 @@ namespace FFXU.Modding
         private readonly WordSlot[] _words = new WordSlot[MaxLiveWords];
         private int _liveWords;
         private long _lastWordSeq;
+        private int _wordsStarted, _wordsDropped;
         // OVERKILL's per-letter burn, read into these before the shared letter placement (no allocation per frame)
         private readonly float[] _wordGlyphAlpha = new float[OverkillLetters.Length];
         private readonly float[] _wordGlyphDy = new float[OverkillLetters.Length];
@@ -194,10 +195,17 @@ namespace FFXU.Modding
             _host.ClearConsumedWords(_lastWordSeq);
         }
 
-        /// <summary>Starts a word in a free slot (or over the same mod's word for the same battler, or its oldest). False when its battler is not on screen now: nothing to float over.</summary>
+        /// <summary>
+        /// Starts a word in a free slot (or over the same mod's word for the same battler, or its oldest). False when
+        /// its battler is not on screen now: nothing to float over, so the word is dropped.
+        /// </summary>
         private bool StartWord(in ModHudWordTrigger t, int clearSeq, double now)
         {
-            if (!TryWordAnchor(t.Battler, t.Anchor, out float ax, out float ay, out float reach)) return false;
+            if (!TryWordAnchor(t.Battler, t.Anchor, out float ax, out float ay, out float reach))
+            {
+                _wordsDropped++;
+                return false;
+            }
             WordSlot w = null;
             int modLive = 0, oldestMod = -1, oldestAny = -1;
             double oldestModAt = double.PositiveInfinity, oldestAnyAt = double.PositiveInfinity;
@@ -247,6 +255,7 @@ namespace FFXU.Modding
             w.Ax = ax;
             w.Ay = ay;
             w.Reach = reach;
+            _wordsStarted++;
             return true;
         }
 
@@ -479,6 +488,13 @@ namespace FFXU.Modding
         public BattlerPointsProvider BattlerPointsForTest { get => _battlerPoints; set => _battlerPoints = value; }
 
         public int LiveFloatWordCount => _liveWords;
+
+        /// <summary>
+        /// Lane B412, for the live check: words this view has started, and words it dropped because their battler was
+        /// not on screen when they arrived. Both only go up while the view lives.
+        /// </summary>
+        public int FloatWordsStarted => _wordsStarted;
+        public int FloatWordsDropped => _wordsDropped;
 
         /// <summary>The canvas size the view last drew at (the runtime asks it to place a word's battler).</summary>
         public void CanvasSize(out float w, out float h) { w = _canvasW; h = _canvasH; }
