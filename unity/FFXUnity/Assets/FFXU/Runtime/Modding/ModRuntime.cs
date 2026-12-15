@@ -1865,10 +1865,15 @@ namespace FFXU.Modding
             return name;
         }
 
+        /// <summary>The game's name of item <paramref name="itemId"/> in the game's text and the player's language
+        /// (the grant toasts, and <c>ffxu.data.item_name</c>); empty with no game running or no such item.</summary>
         public string ItemName(uint itemId)
         {
             if (GameHost.Instance is not { Started: true, Game: { } game }) return "";
-            string lang = _mapNameLanguage.Length > 0 ? _mapNameLanguage : "en";
+            // the game's text language: the one the map read settled on, else the snapshot's (the read runs four
+            // times a second at most, so a call before its first run still asks in the right one)
+            string lang = _mapNameLanguage.Length > 0 ? _mapNameLanguage
+                : GameHost.Instance.View.Current is { } snap ? MessageView.LanguageCode(snap.World.Language) : "en";
             string raw = game.KernelName((int)itemId, lang);
             return string.IsNullOrEmpty(raw) ? "" : MessageView.Clean(raw).Trim();
         }
