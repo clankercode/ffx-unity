@@ -79,6 +79,8 @@ namespace FFXU.Runtime
         private static readonly string? BenchAeon = GameSettings.Arg("bench-aeon");
         private static readonly string? ClipDir = GameSettings.Arg("bench-clip");
         private static readonly string? ClipModel = GameSettings.Arg("bench-clip-model");
+        private static readonly int ClipMagic = GameSettings.Int("bench-clip-magic", -1);
+        private static readonly bool FullSummons = GameSettings.Flag("bench-full-summons");
         private UI.Battle.Overdrive.FrameClip? _clip;
         private bool _clipStarted, _aeonChosen, _summonOpened;
 
@@ -443,6 +445,7 @@ namespace FFXU.Runtime
                 for (int i = 0; i < 8; i++) bytes[i] = Convert.ToByte(party.Substring(2 * i, 2), 16);
                 if (!game.SetBattleParty(bytes)) Debug.Log("ffx bench: --party not written");
             }
+            if (FullSummons && !game.SelfCheckFullSummons()) Debug.Log("ffx bench: --bench-full-summons refused");
             return game.RequestBattle(field, group, formation);
         }
 
@@ -524,6 +527,7 @@ namespace FFXU.Runtime
         /// <summary>Lane B271: the clip starts once the aeon is chosen (its intro), or with <c>--bench-clip-model=M</c> once that model is drawn.</summary>
         private bool ClipWanted(Snapshot s)
         {
+            if (ClipMagic >= 0) return s.Effects.Magic == ClipMagic;
             if (_aeonChosen && ClipModel is not { Length: > 0 }) return true;
             foreach (var a in s.Actors)
             {

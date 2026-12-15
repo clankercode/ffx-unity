@@ -1347,7 +1347,7 @@ namespace FFXU.Tests
 
                 // Warm up then assert 0 B allocated over 20 steady-state lookups.
                 _ = driver.ElementTransform(13);
-                long delta = FFXU.Runtime.Allocation.AllocCounter.Available ? MeasureMin(() =>
+                long delta = FFXU.Runtime.Allocation.AllocCounter.Available ? Allocations.LeastBytes(() =>
                 {
                     long b0 = FFXU.Runtime.Allocation.AllocCounter.TotalBytes();
                     for (int i = 0; i < 20; i++)
@@ -1366,16 +1366,6 @@ namespace FFXU.Tests
             }
         }
 
-        private static long MeasureMin(Func<long> probe)
-        {
-            long best = long.MaxValue;
-            for (int i = 0; i < 5; i++)
-            {
-                long bytes = probe();
-                if (bytes >= 0 && bytes < best) best = bytes;
-            }
-            return best == long.MaxValue ? 0L : best;
-        }
 
         [Test]
         public void TidusLeftEdgeStaysOnPlinthAt16By9WithoutShiftingOntoWakka()

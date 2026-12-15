@@ -430,7 +430,7 @@ namespace FFXU.Runtime.UI.Blitz
                     }
                 }
             }
-            if (_modRoot.childCount > 0) _modRoot.BringToFront();
+            if (_modRoot.childCount > 0) UiOrder.Forward(_modRoot); // mod rows stay above the card's own rows
             Ui.Show(_modRoot, _modRoot.childCount > 0);
         }
 
