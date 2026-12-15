@@ -3922,3 +3922,13 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   and shove self-test checks are timing-sensitive (fail on build 203 too); (b) census should skip off-field fighters
   (Echuilles c005 at 0,0,0); (c) framing runs at its limits at UI scale 2; (d) no real battle slope tested (Calm Lands
   floor is flat); (e) Auron has one stiff elbow; (f) first-fall allocation (B133).
+- B432 smart-autobattle LANDED 525a650eb (glm54-high review: land with follow-ups, fixes e5e5dc84c native stalls +
+  300-update watchdog + Pause hold, 48425e40b chest give-up/estimates/skip reasons/ffxu.files hardening, 80ef73065
+  self-test modes; native 926/0/4, EditMode 374/0/1, 16 live runs, sweep 3/3 twice). API 31. Owner check 388.
+  Follow-ups: (a) with mods on, a battle at F4 off allocates +19.4 KB/frame and +0.38 ms vs mods off (all eight
+  default-on bundled mods; this mod's share unmeasured; attribute per mod); (b) the review stills show no
+  "[skipped: ...]" suffix on the Next row although the code adds it: check the window signature includes it;
+  (c) ModWindows fold mark is a plain "v" for every mod window; (d) a third-party owner that pauses must call
+  `ffxu.autobattle.hold(true)` or the game takes the turn after 300 updates; (e) `ffxu.files` reads cap at 256 KiB
+  while logs grow to 2 MiB; (f) B431 (API 30) must order its events before AutoBattleTurn/AutoBattleChanged and
+  update ModdingTests' CurrentApi; (g) not run live: Step, Yojimbo gil prompt under takeover, chest with no thief.

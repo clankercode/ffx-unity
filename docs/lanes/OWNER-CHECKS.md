@@ -2719,6 +2719,15 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      it off.
      Result:
 
+388. **Smarter Autobattle replaces F4 auto battle** (B432 smart-autobattle, 525a650eb). Any battle with Rikku,
+     Wakka and Auron: press F4. A draggable "Smarter Autobattle" window opens top right with Pause/Step, the
+     profile and the rules (toggle with 1-9 or a click). Rikku Mugs once she has Mug, Wakka hits flyers first, Auron
+     armoured fiends first. Turn every rule off (or pick the `plain` profile) and the picks match the game's own auto
+     battle. F4 off mid-battle hands the turn straight back to you. Esc › Mods › Smarter Autobattle shows battle
+     stats and suggestions; logs go to the data folder's `mod-data/smart-autobattle/logs/`. Check whether the Next
+     row says why a rule was skipped (e.g. "[skipped: rikku_mug: no Mug command]"); the review pictures didn't show it.
+     Result:
+
 ## Done
 
 291. **Zanarkand cloister skip lands you at Spectral Keeper** (B321 zanarkand-cloister, 0c1f5f322). Enter the Zanarkand
