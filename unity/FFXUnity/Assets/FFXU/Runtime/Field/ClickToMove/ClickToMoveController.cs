@@ -61,6 +61,12 @@ namespace FFXU.Runtime.Field.ClickToMove
         private Task<WalkMeshNav?>? _navLoading;
         private string _navLoadingLevel = "";
         private int _navLoadingMap = -1;
+        /// <summary>How long a room whose read gave no walk mesh waits to be asked again (lane B378's review).</summary>
+        private const double NavRetrySeconds = 1;
+        // the room whose last read gave no walk mesh (none in its map's data, or a failed read), and when it answered
+        private string _navNoneLevel = "";
+        private int _navNoneMap = -1;
+        private long _navNoneAt;
 
         // Pending click if the user clicked before the off-thread nav build completed
         private bool _hasPendingClick;
@@ -1218,6 +1224,7 @@ namespace FFXU.Runtime.Field.ClickToMove
                     _navMap = map;
                     _nav = new WalkMeshNav(mapWalk);
                     _navLoading = null;
+                    _navNoneLevel = ""; _navNoneMap = -1;
                     NavSource = "MapView's mesh, built on the main thread";
                     NavMs = (System.Diagnostics.Stopwatch.GetTimestamp() - t0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
                 }
@@ -1225,15 +1232,32 @@ namespace FFXU.Runtime.Field.ClickToMove
             }
 
             if (_navLoading != null && _navLoadingLevel == level && _navLoadingMap == map) return;
+            // Lane B378: a room whose read gave no mesh is asked again a second later, not a frame later. Asking
+            // every frame was a task and its closure a frame, and a parse of the map's data on a worker, in a
+            // room that has none.
+            long since = System.Diagnostics.Stopwatch.GetTimestamp() - _navNoneAt;
+            if (_navNoneLevel == level && _navNoneMap == map
+                && since < NavRetrySeconds * System.Diagnostics.Stopwatch.Frequency) return;
+            _navNoneLevel = ""; _navNoneMap = -1;
             _navLoadingLevel = level;
             _navLoadingMap = map;
             _navAskedAt = System.Diagnostics.Stopwatch.GetTimestamp();
-            _navLoading = Task.Run(() =>
-            {
-                var data = MapData.Parse(game.ClassicMapGameData(level), map);
-                return data?.Walk != null ? new WalkMeshNav(data.Walk) : null;
-            });
+            _navLoading = ReadNav(game, level, map);
         }
+
+        /// <summary>
+        /// The room's walk mesh, parsed on a worker. A method of its own, called only when a room's read starts: the
+        /// lambda takes the room with it, and C# makes a method's closure on entering the method that holds the lambda.
+        /// In <see cref="EnsureNav"/>, on every frame the pointer is over a field room whose mesh is not in yet (a
+        /// room's first frames, and before its review every frame of one that has none), that was every call (48 B;
+        /// lane B378). A room whose read gave no mesh is now asked again a second later
+        /// (<see cref="NavRetrySeconds"/>).
+        /// </summary>
+        private Task<WalkMeshNav?> ReadNav(FfxGame game, string level, int map) => Task.Run(() =>
+        {
+            var data = MapData.Parse(game.ClassicMapGameData(level), map);
+            return data?.Walk != null ? new WalkMeshNav(data.Walk) : null;
+        });
 
         private void PollNavTask(Snapshot s)
         {
@@ -1249,7 +1273,12 @@ namespace FFXU.Runtime.Field.ClickToMove
                 _navMap = _navLoadingMap;
                 NavSource = "parsed off the main thread";
                 NavMs = (System.Diagnostics.Stopwatch.GetTimestamp() - _navAskedAt) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+                return;
             }
+            // no walk mesh in the map's data, or the read failed: remembered, so the room is not asked again at once
+            _navNoneLevel = _navLoadingLevel;
+            _navNoneMap = _navLoadingMap;
+            _navNoneAt = System.Diagnostics.Stopwatch.GetTimestamp();
         }
 
         private readonly uint[] _kindMapBuf = new uint[WalkMesh.SwitchKinds];
@@ -1282,6 +1311,8 @@ namespace FFXU.Runtime.Field.ClickToMove
             _navLoading = null;
             _navLoadingLevel = "";
             _navLoadingMap = -1;
+            _navNoneLevel = "";
+            _navNoneMap = -1;
             _talkCount = 0;
             _talkSnapshotUpdate = uint.MaxValue;
             _heldProps.Clear();

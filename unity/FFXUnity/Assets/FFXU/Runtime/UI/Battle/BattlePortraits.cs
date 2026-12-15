@@ -1304,8 +1304,17 @@ namespace FFXU.Runtime.UI.Battle
             cmd.Blit(_canvas, _probe, new Vector2(csize / cw, csize / ch), new Vector2(at.x / cw, at.y / ch));
             bool byteReadback = _probe.graphicsFormat == GraphicsFormat.R8G8B8A8_UNorm;
             var readFormat = byteReadback ? GraphicsFormat.R8G8B8A8_UNorm : GraphicsFormat.R32G32B32A32_SFloat;
-            cmd.RequestAsyncReadback(_probe, 0, readFormat, r => Read(r, cell, battler, byteReadback));
+            cmd.RequestAsyncReadback(_probe, 0, readFormat, ReadBack(cell, battler, byteReadback));
         }
+
+        /// <summary>
+        /// The read-back's answer for one slot: a callback that knows the slot. A method of its own, called only when a
+        /// slot is read back. The lambda used to sit in <see cref="Probe"/> and take the slot with it, and C# makes a
+        /// method's closure on entering the method that holds the lambda: on every frame after the portrait draws, slot
+        /// or no slot (48 B a frame; lane B378).
+        /// </summary>
+        private System.Action<AsyncGPUReadbackRequest> ReadBack(int cell, int battler, bool byteReadback) =>
+            r => Read(r, cell, battler, byteReadback);
         private const int ProbeSize = 32;
 
         /// <summary>The slots drawn this frame, the subset to outline, and any that shrank from large to small (a bit each).</summary>
