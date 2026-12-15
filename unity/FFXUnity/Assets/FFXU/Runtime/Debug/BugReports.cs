@@ -552,6 +552,7 @@ namespace FFXU.Runtime
             int copied = _frameRing.CopyWindow(capturedAt, FrameTimeRing.DefaultWindowSeconds, _frameCopy, out bool ringCapped);
             d.FrameTimes = new FrameTimeSnapshot(_frameCopy, copied, capturedAt, FrameTimeRing.DefaultWindowSeconds, ringCapped,
                 modeText, d.Look, d.Speed, SystemInfo.graphicsDeviceType.ToString());
+            d.GameThread = FrameTelemetryCollector.Instance?.CaptureGameThreadSnapshot(capturedAt, FrameTimeRing.DefaultWindowSeconds, game);
             if (host.View.Current is not { } s)
             {
                 d.Mode = "no game state yet";

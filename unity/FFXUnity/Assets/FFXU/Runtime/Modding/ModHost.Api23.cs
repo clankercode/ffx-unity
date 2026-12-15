@@ -131,6 +131,7 @@ namespace FFXU.Modding
         private bool ResumeTask(Mod m, ModTask task)
         {
             var co = task.Co.Coroutine;
+            long telemetryStart = FFXU.Runtime.TelemetryProbe.Begin();
             m.Budget.Begin(EventBudgetMs);
             try
             {
@@ -140,7 +141,15 @@ namespace FFXU.Modding
             }
             catch (InterpreterException e) { Fail(m, Describe(m, e, "task")); return true; }
             catch (Exception e) { Fail(m, $"task: {e.GetType().Name}: {e.Message}"); return true; }
-            finally { m.Budget.End(); }
+            finally
+            {
+                m.Budget.End();
+                if (telemetryStart != 0L)
+                {
+                    long dt = System.Diagnostics.Stopwatch.GetTimestamp() - telemetryStart;
+                    if (dt > 0L) m.FrameTicks += dt;
+                }
+            }
         }
 
         // ---- ffxu.primers.holding(mask[, most]) --------------------------------------------------------------------

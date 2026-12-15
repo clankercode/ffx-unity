@@ -22,11 +22,12 @@ namespace FFXU.Runtime.UI.Battle
         private readonly Label _overkillTag, _overkillVal;
         private readonly VisualElement _elemRow;
         private readonly VisualElement _statusPillRow;
+        private readonly BattleStatusChipStrip _statusStrip;
         private readonly Label _statusLabel;
         private readonly VisualElement _enemyOdRow, _enemyOdFill;
         private readonly List<VisualElement> _elemPills = new List<VisualElement>();
-        private readonly List<Label> _statusPills = new List<Label>();
-        private readonly List<BattleStatusDef> _statusScratch = new List<BattleStatusDef>(16);
+
+        internal BattleStatusChipStrip StatusStrip => _statusStrip;
 
         // Scan (Libra) popup panel
         private readonly VisualElement? _scanLayer;
@@ -164,9 +165,11 @@ namespace FFXU.Runtime.UI.Battle
             _classic = classic;
             _helpBox.EnableInClassList("sensor-classic", classic);
             _scanPanel.EnableInClassList("scan-classic", classic);
+            if (_statusStrip.ShownMask != 0)
+                _statusStrip.Render(_statusMaskCache, Math.Max(0, _doomCountCache), classic);
         }
 
-        internal SensorView(VisualElement safe, VisualElement helpBox, Label helpLabel, bool classic, VisualElement? scanHost = null)
+        internal SensorView(VisualElement safe, VisualElement helpBox, Label helpLabel, bool classic, VisualElement? scanHost = null, BattleStatusTooltip? statusTooltip = null)
         {
             _classic = classic;
             _helpBox = helpBox;
@@ -195,6 +198,7 @@ namespace FFXU.Runtime.UI.Battle
             _statusPillRow.AddToClassList("status-pills");
             _metaBox.Add(_statusPillRow);
             Ui.Show(_statusPillRow, false);
+            _statusStrip = new BattleStatusChipStrip(_statusPillRow, "status-pill", shortLabels: false, gap: 4f, hPad: 14f, charWidth: 7.2f, fallbackWidth: 340f, tooltip: statusTooltip);
             _statusLabel = Ui.Label(_metaBox, "sensor-statuses");
             Ui.Show(_metaBox, false);
             _helpBox.Insert(0, _metaBox);
@@ -297,7 +301,7 @@ namespace FFXU.Runtime.UI.Battle
             EnemyOdFill = 0f;
             Ui.Show(_overkillRow, false);
             Ui.Show(_enemyOdRow, false);
-            Ui.Show(_statusPillRow, false);
+            _statusStrip.Hide();
             Ui.Show(_metaBox, false);
             _overkillCache = int.MinValue;
             _overkillText = "";
@@ -444,8 +448,8 @@ namespace FFXU.Runtime.UI.Battle
                 RebuildElemPills(showInfo ? sensor.TargetWeak : (byte)0, showInfo ? sensor.TargetAbsorb : (byte)0,
                     showInfo ? sensor.TargetImmune : (byte)0, showInfo ? sensor.TargetHalf : (byte)0);
                 Ui.Show(_elemRow, hasElems);
-                if (hasMaskStatuses) RebuildStatusPills(statusMask, doomCount);
-                Ui.Show(_statusPillRow, hasMaskStatuses);
+                if (hasMaskStatuses) _statusStrip.Render(statusMask, doomCount, _classic);
+                else _statusStrip.Hide();
                 Ui.Show(_statusLabel, hasTextStatuses);
                 if (hasTextStatuses) Ui.Text(_statusLabel, statuses);
                 Ui.Show(_metaBox, hasMeta);
@@ -456,7 +460,7 @@ namespace FFXU.Runtime.UI.Battle
             else if (hasMaskStatuses && doomCount != _doomCountCache)
             {
                 _doomCountCache = doomCount;
-                RebuildStatusPills(statusMask, doomCount);
+                _statusStrip.Render(statusMask, doomCount, _classic);
             }
 
             _helpBox.EnableInClassList("battle-help-sensor", visible);
@@ -464,35 +468,6 @@ namespace FFXU.Runtime.UI.Battle
             Ui.Show(_helpLabel, help.Length > 0);
             Ui.Text(_helpLabel, help);
             return visible;
-        }
-
-        /// <summary>
-        /// The lasting-status pills. <paramref name="doomCount"/> (lane B387) is the aimed battler's Doom countdown: the
-        /// Doom pill then reads "Doom (N)"; 0 or without it the pill keeps its plain label.
-        /// </summary>
-        private void RebuildStatusPills(ulong mask, int doomCount)
-        {
-            int count = BattleStatuses.Collect(mask, _statusScratch);
-            for (int i = 0; i < count; i++)
-            {
-                Label pill;
-                if (i < _statusPills.Count)
-                {
-                    pill = _statusPills[i];
-                }
-                else
-                {
-                    pill = Ui.Label(_statusPillRow, "status-pill");
-                    _statusPills.Add(pill);
-                }
-                var def = _statusScratch[i];
-                Ui.Show(pill, true);
-                Ui.Text(pill, BattleStatuses.ChipText(def, def.Label, doomCount));
-                string wantCss = def.CssClass;
-                for (int c = 0; c < BattleStatuses.AllCssClasses.Length; c++)
-                    pill.EnableInClassList(BattleStatuses.AllCssClasses[c], BattleStatuses.AllCssClasses[c] == wantCss);
-            }
-            for (int i = count; i < _statusPills.Count; i++) Ui.Show(_statusPills[i], false);
         }
 
         private void RebuildElemPills(byte weak, byte absorb, byte immune, byte half)

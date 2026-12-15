@@ -166,9 +166,21 @@
 .target-mark-on { opacity: 1; background-color: #ffe1aa; }
 .target-mark:hover { opacity: 1; border-color: #ffffff; }
 
-/* ---- the game's grids (lane B21): items, magic and skills in the game's two columns ---- */
+/* ---- battle command/item/magic/skill/gear lists (lanes B21, B424) ---- */
+/* Counts, cursors and gear marks never shrink or ellipsize; only the row's name label shrinks or wraps to 2 lines. */
+#commands .ui-row { overflow: hidden; }
+#commands .ui-row > .ui-row-label {
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    flex-grow: 1; flex-shrink: 1; min-width: 0;
+}
+#commands .ui-row > .ui-row-label.ui-row-label-fit-wrap { white-space: normal; }
+#commands .ui-row > .ui-cursor,
+#commands .ui-row > .ui-count,
+#commands .ui-row > .ui-gear-mark {
+    flex-shrink: 0; overflow: visible; text-overflow: clip; white-space: nowrap;
+}
 .battle-grid .ui-grid > .ui-row { padding-right: 8px; overflow: hidden; }
-.battle-grid .ui-grid > .ui-row > Label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex-shrink: 1; }
+.battle-grid .ui-grid > .ui-row > .ui-count { padding-left: 6px; }
 
 /* ---- the battle's status line (lane B21): "Stole Grenade!", items used, abilities learned ---- */
 .battle-status {
@@ -309,11 +321,11 @@
 
 /* ---- lane B48: Sensor (aiming target HP, affinities, help) and Scan (Libra) window ---- */
 #targets .ui-row { overflow: hidden; padding-left: 6px; padding-right: 8px; }
-#targets .ui-row > Label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex-shrink: 1; min-width: 0; }
+#targets .ui-row > .ui-row-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex-grow: 0; flex-shrink: 1; min-width: 0; }
 #targets .ui-row > .ui-cursor { flex-shrink: 0; overflow: visible; text-overflow: clip; min-width: 18px; }
 #targets .ui-row > .ui-count {
     font-size: 15px; color: #b1dccc; -unity-font-style: bold;
-    flex-shrink: 0; overflow: visible; text-overflow: clip; padding-left: 8px;
+    flex-shrink: 0; overflow: visible; text-overflow: clip; padding-left: 8px; white-space: nowrap;
 }
 #targets .ui-row-selected > .ui-count { color: #ffe1aa; }
 
@@ -565,13 +577,29 @@ Button.cam-on:hover { color: #14272a; background-color: #a3ddd1; border-color: #
     -unity-font-style: bold; border-width: 1px; white-space: nowrap;
 }
 .target-statuses {
-    flex-direction: row; flex-wrap: nowrap; align-items: center; flex-shrink: 0;
+    flex-direction: row; flex-wrap: wrap; align-items: center; align-content: center;
+    flex-grow: 1; flex-shrink: 1; flex-basis: 0; min-width: 64px;
     margin-left: 6px;
 }
 .target-status-tag {
-    margin: 0 3px 0 0; padding: 0 4px; font-size: 11px; border-radius: 3px;
+    margin: 1px 3px 1px 0; padding: 0 4px; font-size: 11px; border-radius: 3px;
     -unity-font-style: bold; border-width: 1px; white-space: nowrap; flex-shrink: 0;
 }
+/* Lane B424: status chip hover tooltip (bottom-left corner anchored at mouse pointer) */
+.battle-status-tooltip {
+    position: absolute; max-width: 240px; padding: 5px 9px;
+    background-color: rgba(11, 31, 39, 0.96);
+    border-width: 1px; border-color: #6ea8a0; border-radius: 4px;
+}
+.battle-status-tooltip-text {
+    margin: 0; padding: 0; font-size: 13px; color: #f4f5ec; -unity-font-style: bold;
+    white-space: normal;
+}
+.battle-status-tooltip-classic {
+    background-color: rgba(10, 14, 40, 0.96);
+    border-color: #c9cde8; border-radius: 0;
+}
+.battle-status-tooltip-classic .battle-status-tooltip-text { color: #ffffff; }
 .status-pill-buff { color: #0d2429; background-color: #84d8be; border-color: #b4efe0; }
 .status-pill-nul-fire { color: #1c1010; background-color: #f08a6c; border-color: #ffb8a0; }
 .status-pill-nul-water { color: #0e1c2b; background-color: #79aef2; border-color: #b0d2ff; }

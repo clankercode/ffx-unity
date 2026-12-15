@@ -257,19 +257,22 @@ Button.pc-report-btn:active { background-color: #346a72; }
 .pc-mod-checkbox-err-bar { width: 3px; height: 8px; background-color: #ffe2dc; border-radius: 1px; margin-bottom: 2px; }
 .pc-mod-checkbox-err-dot { width: 3px; height: 3px; background-color: #ffe2dc; border-radius: 2px; }
 .pc-mod-header-main { flex-grow: 1; flex-shrink: 1; min-width: 0; flex-direction: column; justify-content: center; }
-.pc-mod-title-row { flex-direction: row; align-items: center; justify-content: space-between; }
-.pc-mod-title-left { flex-direction: row; align-items: center; flex-wrap: wrap; flex-shrink: 1; min-width: 0; }
-.pc-mod-name { font-size: 18px; color: #f4f5ec; -unity-font-style: bold; margin: 0 8px 0 0; padding: 0; }
+.pc-mod-title-row { flex-direction: row; align-items: center; justify-content: space-between; flex-wrap: nowrap; }
+.pc-mod-title-left { flex-direction: row; align-items: center; flex-wrap: nowrap; flex-grow: 1; flex-shrink: 1; min-width: 0; }
+.pc-mod-name {
+    font-size: 18px; color: #f4f5ec; -unity-font-style: bold; margin: 0 8px 0 0; padding: 0;
+    flex-shrink: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
 .pc-mod-card-off .pc-mod-name { color: #a7c0bf; }
 .pc-mod-version {
     font-size: 13px; color: #96c7be; background-color: #102e38;
     border-width: 1px; border-color: #3e696d; border-radius: 3px;
-    padding: 1px 6px; margin: 0 8px 0 0;
+    padding: 1px 6px; margin: 0 8px 0 0; flex-shrink: 0; white-space: nowrap;
 }
 .pc-mod-badge {
     font-size: 13px; color: #d6e9e3; background-color: #1c4a55;
     border-width: 1px; border-color: #4c777a; border-radius: 3px;
-    padding: 1px 7px; margin: 0 6px 0 0;
+    padding: 1px 7px; margin: 0 6px 0 0; flex-shrink: 0; white-space: nowrap;
 }
 .pc-mod-badge-error { color: #ffe4df; background-color: #7a2d28; border-color: #f0897b; -unity-font-style: bold; }
 .pc-mod-disclosure { flex-direction: row; align-items: center; flex-shrink: 0; margin-left: 10px; }
