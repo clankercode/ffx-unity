@@ -2734,21 +2734,114 @@ namespace FFXU.Tests
         }
 
         [Test]
-        public void UserSettingsStopBeforeSkipSavesLoadsAndRespectsCliOverride()
+        public void UserSettingsStopBeforeSkipDefaultsOnSavesLoadsAndRespectsCliOverride()
         {
             var prefs = new FFXU.Runtime.UserSettings();
-            Assert.That(prefs.SphereGridStopBeforeSkip, Is.False);
-            prefs.SphereGridStopBeforeSkip = true;
+            Assert.That(prefs.SphereGridStopBeforeSkip, Is.True,
+                "lane B398: Stop before a skipped node is on by default");
+            Assert.That(prefs.SphereGridStopBeforeSkipVersion, Is.EqualTo(1));
+            prefs.SphereGridStopBeforeSkip = false;
             prefs.Save(FFXU.Runtime.Paths.Data);
 
             var reloaded = FFXU.Runtime.UserSettings.Load(FFXU.Runtime.Paths.Data);
-            Assert.That(reloaded.SphereGridStopBeforeSkip, Is.True);
+            Assert.That(reloaded.SphereGridStopBeforeSkip, Is.False,
+                "an Off picked at the current version must stay");
+            Assert.That(reloaded.SphereGridStopBeforeSkipVersion, Is.EqualTo(1));
 
             var forcedOff = reloaded.WithOverrides(k => k == "sphere-grid-stop-before-skip" ? "off" : null, _ => false);
             Assert.That(forcedOff.SphereGridStopBeforeSkip, Is.False);
             var forcedOn = new FFXU.Runtime.UserSettings().WithOverrides(
                 k => k == "sphere-grid-stop-before-skip" ? "on" : null, _ => false);
             Assert.That(forcedOn.SphereGridStopBeforeSkip, Is.True);
+        }
+
+        [Test]
+        public void OldSettingsFileStopBeforeSkipDefaultsOnOnceAndOffPicksStay()
+        {
+            string dir = System.IO.Path.Combine(
+                System.IO.Path.GetTempPath(), "ffxu-sgstop-test-" + System.Guid.NewGuid().ToString("N"));
+            System.IO.Directory.CreateDirectory(dir);
+            try
+            {
+                string path = System.IO.Path.Combine(dir, "settings.json");
+
+                // An older settings.json written before SphereGridStopBeforeSkipVersion existed holds the old
+                // default Off: JsonUtility writes every field. It gets the new default On once on load (lane B398).
+                System.IO.File.WriteAllText(path, "{\"FrameLimit\":60,\"SphereGridStopBeforeSkip\":false}");
+                var loaded = FFXU.Runtime.UserSettings.Load(dir);
+                Assert.That(loaded.SphereGridStopBeforeSkip, Is.True, "old settings file gets the new default On");
+                Assert.That(loaded.SphereGridStopBeforeSkipVersion, Is.EqualTo(1));
+
+                // A file saved after the change (version 1) keeps Off: it was the player's own pick.
+                System.IO.File.WriteAllText(path,
+                    "{\"FrameLimit\":60,\"SphereGridStopBeforeSkip\":false,\"SphereGridStopBeforeSkipVersion\":1}");
+                var pickedOff = FFXU.Runtime.UserSettings.Load(dir);
+                Assert.That(pickedOff.SphereGridStopBeforeSkip, Is.False, "Off picked after the change stays");
+                Assert.That(pickedOff.SphereGridStopBeforeSkipVersion, Is.EqualTo(1));
+            }
+            finally
+            {
+                System.IO.Directory.Delete(dir, true);
+            }
+        }
+
+        [Test]
+        public void OldSettingsFileStopBeforeSkipOnStaysOnSaveWritesTheVersionAndALegacyFileStartsOn()
+        {
+            // Lane B398 (review): the cases the two tests above leave out. An old file that holds On stays On, one
+            // from before the checkbox existed (no field) starts On, Save writes the version (so an Off picked after
+            // the move is the player's own from the next launch), and the legacy ui-settings.json move writes On and
+            // version 1.
+            string dir = System.IO.Path.Combine(
+                System.IO.Path.GetTempPath(), "ffxu-sgstop-on-test-" + System.Guid.NewGuid().ToString("N"));
+            System.IO.Directory.CreateDirectory(dir);
+            try
+            {
+                string path = System.IO.Path.Combine(dir, "settings.json");
+
+                // An old file that holds On: the pick and the new default agree.
+                System.IO.File.WriteAllText(path, "{\"FrameLimit\":60,\"SphereGridStopBeforeSkip\":true}");
+                var wasOn = FFXU.Runtime.UserSettings.Load(dir);
+                Assert.That(wasOn.SphereGridStopBeforeSkip, Is.True, "an old file that holds On stays On");
+                Assert.That(wasOn.SphereGridStopBeforeSkipVersion, Is.EqualTo(1));
+
+                // A file saved before the checkbox existed (lane B388) has no such field: it starts at the new default.
+                System.IO.File.WriteAllText(path, "{\"FrameLimit\":60}");
+                var beforeCheckbox = FFXU.Runtime.UserSettings.Load(dir);
+                Assert.That(beforeCheckbox.SphereGridStopBeforeSkip, Is.True, "a file from before the checkbox starts On");
+                Assert.That(beforeCheckbox.SphereGridStopBeforeSkipVersion, Is.EqualTo(1));
+
+                // Save writes the version: the load does not save the move itself, and an Off picked after it is the
+                // player's own from then on (the file says version 1).
+                System.IO.File.WriteAllText(path, "{\"FrameLimit\":60,\"SphereGridStopBeforeSkip\":false}");
+                var moved = FFXU.Runtime.UserSettings.Load(dir);
+                Assert.That(moved.SphereGridStopBeforeSkip, Is.True, "an old file that holds Off gets On once");
+                moved.SphereGridStopBeforeSkip = false;
+                moved.Save(dir);
+                string saved = System.IO.File.ReadAllText(path);
+                Assert.That(saved, Does.Contain("\"SphereGridStopBeforeSkip\": false"),
+                    "the Off picked after the move is in the file");
+                Assert.That(saved, Does.Contain("\"SphereGridStopBeforeSkipVersion\": 1"), "Save writes the version");
+                Assert.That(FFXU.Runtime.UserSettings.Load(dir).SphereGridStopBeforeSkip, Is.False,
+                    "and the next load leaves it");
+
+                // The legacy ui-settings.json (no settings.json yet): its move writes the new file with On and version 1.
+                string legacyDir = System.IO.Path.Combine(dir, "legacy");
+                System.IO.Directory.CreateDirectory(legacyDir);
+                System.IO.File.WriteAllText(System.IO.Path.Combine(legacyDir, "ui-settings.json"),
+                    "{\"Cap\":1,\"Speed\":1,\"Glow\":true,\"SkipIntro\":false}");
+                var fromLegacy = FFXU.Runtime.UserSettings.Load(legacyDir);
+                Assert.That(fromLegacy.SphereGridStopBeforeSkip, Is.True, "a legacy file starts at the new default On");
+                Assert.That(fromLegacy.SphereGridStopBeforeSkipVersion, Is.EqualTo(1));
+                string written = System.IO.File.ReadAllText(System.IO.Path.Combine(legacyDir, "settings.json"));
+                Assert.That(written, Does.Contain("\"SphereGridStopBeforeSkip\": true")
+                        .And.Contain("\"SphereGridStopBeforeSkipVersion\": 1"),
+                    "the legacy move writes On and the version");
+            }
+            finally
+            {
+                System.IO.Directory.Delete(dir, true);
+            }
         }
 
         private static Color32[] ReadOrRasterizeAtlasPixels(Texture2D tex)
