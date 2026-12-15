@@ -567,6 +567,46 @@ namespace FFXU.Tests.EditMode
             Assert.That(vertMoteBody, Does.Contain("if (wet <= 0)"), "VertMote culls dry motes before rasterization");
         }
 
+        // B381 review: UnderwaterRuntime must run after FoliageRuntime (160) so FoliageRuntime.WaterLevel is already
+        // updated for the current room on frame 0, and UnderwaterSense must clear Surface on room/battle transitions.
+        [Test]
+        public void UnderwaterRuntimeExecutesAfterFoliageRuntime()
+        {
+            var uwOrder = (DefaultExecutionOrder)System.Attribute.GetCustomAttribute(
+                typeof(UnderwaterRuntime), typeof(DefaultExecutionOrder));
+            var folOrder = (DefaultExecutionOrder)System.Attribute.GetCustomAttribute(
+                typeof(FFXU.Runtime.Looks.Foliage.FoliageRuntime), typeof(DefaultExecutionOrder));
+            Assert.IsNotNull(uwOrder);
+            Assert.IsNotNull(folOrder);
+            Assert.That(uwOrder.order, Is.GreaterThan(folOrder.order),
+                "UnderwaterRuntime must run after FoliageRuntime so WaterLevel is never stale on frame 0");
+        }
+
+        [Test]
+        public void SurfaceAndGateClearOnRoomAndBattleTransitions()
+        {
+            var sense = new UnderwaterSense();
+            sense.TickAt("/map/bjyt/bjyt02/", battle: false, water: 0, listedOverlay: true, flatRoom: false, grid: false, swimGrid: false, now: 10);
+            sense.SurfaceForTest = 121.3f;
+            Assert.AreEqual(1f, UnderwaterParams.GateOf(sense).x, "bjyt02 is gated");
+
+            // Room change into a fully underwater room must clear Surface and Gate immediately
+            sense.TickAt("/map/stbv/stbv00/", battle: false, water: BattleView.WaterField, listedOverlay: false, flatRoom: false, grid: true, swimGrid: false, now: 10.05);
+            Assert.IsNull(sense.Surface, "old room's Surface must not survive a room transition");
+            Assert.AreEqual(Vector4.zero, UnderwaterParams.GateOf(sense), "gate must clear in a fully underwater room");
+
+            // Re-enter bjyt02 then enter a battle: Surface and Gate must clear
+            sense.TickAt("/map/bjyt/bjyt02/", battle: false, water: 0, listedOverlay: true, flatRoom: false, grid: false, swimGrid: false, now: 20);
+            sense.SurfaceForTest = 121.3f;
+            sense.TickAt("/map/bjyt/bjyt02/", battle: true, water: BattleView.WaterBattle, listedOverlay: false, flatRoom: false, grid: false, swimGrid: false, now: 20.05);
+            Assert.IsNull(sense.Surface, "field room's Surface must clear on entering a battle");
+            Assert.AreEqual(Vector4.zero, UnderwaterParams.GateOf(sense), "battle must not keep the field gate");
+
+            Assert.AreEqual(121.3f, UnderwaterSense.ResolveSurface(121.3f, 99f));
+            Assert.AreEqual(121.3f, UnderwaterSense.ResolveSurface(null, 121.3f), "fallback surface when foliage is off");
+            Assert.IsNull(UnderwaterSense.ResolveSurface(null, null));
+        }
+
         [Test]
         public void TargetOutlineShaderProvidesGridWarpPassesForUnderwaterDistortion()
         {
