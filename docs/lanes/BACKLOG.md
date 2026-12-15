@@ -3847,6 +3847,17 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   0d39d5735); (d) a steal of an item held at 99 is not a gain; (e) Mimic portrait live (sent to B419);
   (f) `--portrait-until` timeout names its target; (g) ~625 command-line flags undocumented in dev-tools.md;
   (h) results shown only for a steal read "No items" (owner's call, check 370).
+- B418 pause-menu-polish LANDED 47785e1b0 (lane c919571c2; Opus review: land with follow-ups, 4 fixes: no Quit to
+  Start Screen under the game's own pause (native title_rule + greyed row), the sphere grid keeps Move & Sweep speed,
+  Esc Home row reads "Quit…", a repeat quit reads "Already going to the start screen"). Owner check 376.
+  Follow-ups: (a) a Lua hook for the card titles and Quit rows; (b) the reset follows the game's start-up route.
+- B416 save-editor-1 LANDED f9daf1332 (lane 744f9dd48; agy Neon review: land with follow-ups, Mod API 26, 4 fix
+  commits: party slot/no-op moves, stale last_error, cheats-off lock in the Mods filter, short refusal toasts).
+  Owner check 375. Follow-ups: (a) the "Key bindings are corrupt" notice pokes out behind the Esc menu; (b) later
+  slices 2-5 (aeon attributes/join flags, gear, items/primers, blitzball); (c) census the 3 read-only OMEGA_FLAGS bits.
+- B408 fps-ticks LANDED 65356e976 (lane eb9613772; glm54 review: land with follow-ups, 5 fixes + 1 screenshot flag).
+  Owner check 374. Follow-ups: (a) paused time view reads "99 MS/TK" over full bars; (b) a room load reads red;
+  (c) presses on the card's number/unit reach the game; (d) whole-ms tick time; (e) GameInput claim lines per overlay.
 - B420 save-party-all LANDED 1ec81b992 (lane cd5ac62be; agy Neon review: land with follow-ups, 5 fixes: ReadParty
   from the save body with join-flag + aeon guards (110/110 developer saves match), SavePartyTest no longer hijacks
   SaveTest's flag, SaveHeader.Party removed, compact-layout caps for narrow/21:9, test fixtures fixed + fit/alloc

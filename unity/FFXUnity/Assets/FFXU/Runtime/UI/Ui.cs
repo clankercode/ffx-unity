@@ -970,6 +970,17 @@ namespace FFXU.Runtime.UI
                 else if (i.Up || i.Down || i.Left || i.Right || i.Confirm) _saves.Navigate(i.Up, i.Down, i.Left, i.Right, i.Confirm);
             };
             Pause.CanQuickSave = () => UserSettings.Current.AnywhereSaves && GameHost.Instance?.Game is { IsRunning: true } game && game.SaveAvailability == 1;
+            // lane B418: "Quit to Start Screen", greyed with its reason where it cannot go
+            Pause.TitleRefusal = () =>
+            {
+                if (GameHost.Instance?.Game is not { IsRunning: true } game) return PauseView.TitleBusy;
+                var s = GameHost.Instance.View.Current;
+                return PauseView.TitleRefusalFor(_saveController.Busy, game.LoadAvailability,
+                    s != null && CutsceneSkip.IsTitleOrBootMap(s.World.Map), // the title or the logo it starts with
+                    (s != null && s.World.Paused) || game.PauseFade() > 0, // the game's own pause, or its fade
+                    _saveController.TitleWaiting); // a quit already on its way
+            };
+            Pause.QuitToTitle = () => GameHost.Instance?.Game is { IsRunning: true } game && _saveController.QuitToTitle(game);
             Pause.QuickSaveAndQuit = () =>
             {
                 if (GameHost.Instance?.Game is not { } game || !StartQuickSave(game)) return false;

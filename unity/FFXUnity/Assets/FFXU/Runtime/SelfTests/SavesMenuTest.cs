@@ -335,12 +335,12 @@ namespace FFXU.Runtime
                     ui.Pause.SelectHome(PauseView.HomeRow.Quit);
                     Next(Phase.QuitPage, now); break;
                 case Phase.QuitPage when elapsed > .5:
-                    if (ui.Pause.Screen != "Quit" || ui.Pause.RowCountForTest != 3) { Fail($"the Quit page in the field: {ui.Pause.Screen}, {ui.Pause.RowCountForTest} rows"); break; }
+                    if (ui.Pause.Screen != "Quit" || ui.Pause.RowCountForTest != PauseView.QuitRowsWithSave.Length) { Fail($"the Quit page in the field: {ui.Pause.Screen}, {ui.Pause.RowCountForTest} rows"); break; }
                     Shot("saves-menu-quit");
                     Next(Phase.QuitAsked, now); break;
                 case Phase.QuitAsked when elapsed > .5 && elapsed < 100:
                     _at = now - 100; // asked once
-                    ui.Pause.SelectRow(2);
+                    ui.Pause.SelectRow(PauseView.QuitAfterSaveRow);
                     if (!ui.SaveBusy) Fail($"Quick save and quit did not start a save: {ui.SaveNotice}");
                     break;
                 case Phase.QuitAsked when elapsed > 130:

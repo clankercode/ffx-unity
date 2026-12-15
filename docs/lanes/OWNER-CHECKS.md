@@ -2636,6 +2636,27 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      save lists only who had joined then. Try 85% and 150% UI scale, and a 21:9 window.
      Result:
 
+374. **Ticks/s on the FPS card** (B408 fps-ticks, 65356e976). Press `-` for the FPS card: two tabs, FPS and TK/S.
+     TK/S shows the game's own ticks per second against what the speed asks (30 at ×1, 60 at ×2): green bars when
+     it keeps up, amber or red when it falls behind. Click the graph to swap rate and time (`144 FPS` ↔ `6.9 MS`,
+     `30 TK/S` ↔ `33 MS/TK`); clicks on the tabs or graph never reach the game. Try ×2 and ×4, a pause (bars stay
+     green) and a room load (reads red for a moment).
+     Result:
+
+375. **Save editor mod** (B416 save-editor-1, f9daf1332). Settings › Mods › Allow cheat mods on, then Esc › Mods ›
+     Save Editor: change who is in the party (join, front line, reserve; the Triangle menu follows at once), unlock
+     or lock Kimahri's Ronso Rages (the two starting ones stay), and set or reset the Omega Ruins chests and the
+     12-chest minigame. Save, reload: the changes stay. In battle it refuses ("not in battle"); with cheats off its
+     sections fold and grey out.
+     Result:
+
+376. **Quit to the start screen and menu polish** (B418 pause-menu-polish, 47785e1b0). Esc › Quit…: "Quit to Start
+     Screen" returns to the title from the field, a battle or a cutscene; greyed with a reason when it can't (game
+     paused with Start: "Resume the game first"; already quitting; save or load under way; at the start screen).
+     Move & Sweep: menus that hold ×1 (config, shops, name entry, save/load, Triangle) give the speed back on close,
+     and the sphere grid no longer drops to ×1 for a moment.
+     Result:
+
 ## Done
 
 291. **Zanarkand cloister skip lands you at Spectral Keeper** (B321 zanarkand-cloister, 0c1f5f322). Enter the Zanarkand
