@@ -130,6 +130,13 @@ rules and the speed, and taps a plain line itself only when one waits `NativeFal
 press; with an older plug-in (`-1` presses) it taps as before. `CutsceneSkip.IsChoice` now counts mode `0x40` (number
 entry) as well. `Taps` is the pacer's presses plus C#'s own.
 
+**The Luca Theater** (map 184, the movie-sphere room; lane B435): the Skip FMV button never shows over a film the
+player picked there. For its first 8 s, and again while the mouse moves, a line in its place reads "X / B cancels"
+(`SkipFmvButton.Offer.CancelHint`), as the intro's skip hint names its key: there the cancel key ends the film (the
+owner, 2026-12-16). A working button would have to send a blind cancel tap, which can answer a film's own question
+instead (B347), so it is hidden rather than made to work. Elsewhere a skip the engine refused once takes the button
+away for the rest of that film (`MovieView.SkipRefused`).
+
 "Skip cutscene" (`SkipCutsceneButton`, styled and placed like Skip FMV, lower left) shows over an in-engine cutscene
 that has run 4 s (`Controller.MinSceneSeconds`; a blink under 0.5 s, a choice closing or one frame of control, is
 the same scene) and only while the mouse moves, hiding after Skip FMV's idle delay (`CursorPolicy.HideAfter`). It
@@ -1041,6 +1048,15 @@ game's cursor with scan codes and confirm (B29).
 
 Player check: `--selftest-equipment-page --devsave=N [--party=HEX]
 [--equipment-shots=DIR] [--equipment-cost=S]`.
+
+The slot cards' ability cells (lane B435, the owner's "Victorious" report) are two fixed rows (`equip-slot-row`) of two
+19 px cells (`equip-slot-ab`: one line of 13 px text each, cut with an ellipsis; a name of 20 letters or more, which
+does not fit half a card at UI 150 %, takes 11 px instead, `equip-slot-ab-long` (the review of the lane); empty ones
+hidden) inside the card's
+fixed height, for weapons and armour alike. Before, one wrapping row laid each line 36 px tall and, in the player, one
+cell a line, so a third name fell off the card.
+`EquipmentMarksSteadySizeTests.GearSlotCardsKeepTheirAbilitiesInTwoColumnsInsideTheCard` lays the cards out from
+1280×720 to 3840×1080 at 80-150 %, both looks.
 
 ### Triangle › Status and Overdrive (lane B162)
 

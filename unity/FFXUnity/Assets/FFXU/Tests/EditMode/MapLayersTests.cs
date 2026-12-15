@@ -542,6 +542,53 @@ namespace FFXU.Tests
             Assert.That(MapLayers.UiOverlayEffectiveScaleX(true, false, scale21), Is.EqualTo(scale21).Within(1e-6f), "multi-layer overlay keeps square pixels");
         }
 
+        // ---- lane B435 (the owner, 2026-12-16: Riding the Shoopuf, map 291 genk10: "the subtitles/names aren't aligned to
+        // the map"): a name over a UI prerender overlay follows the art's transform, not the narrower TOWideWindowX box ----
+
+        [Test]
+        public void ANamesOverARouteMapOverlayFollowTheArtsTransform()
+        {
+            var size = new Vector2(320, 32);
+            try
+            {
+                // The owner's window, 2460x1343 (1.83:1): the art takes 0.9714 of the width, 4.67 px per art pixel. Window 2
+                // ("Moonflow - South Bank") sits at TO (25, 50); in the owner's picture its mark is at x 160..224 and the
+                // name at 600: B250's box put it 287 px right of where the art's transform puts it.
+                var view = new Vector2(2460, 1343);
+                float aspect = 2460f / 1343f, art = MapLayers.HorizontalScale(aspect), box = view.y / 416f;
+                MapLayers.UiOverlayForTest(true, art);
+                float unit = view.x * art / 512f; // pixels per art pixel: the painting's width over 512
+                MapLayers.UiOverlayForTest(true, art);
+                var name = MessageView.AnchorBorderless(view, size, 25, 50, 0, aspect);
+                float mark = MapLayers.UiOverlayViewX(25f, view.x, aspect, art);
+                Assert.That(mark, Is.EqualTo(view.x * 0.5f + (25f - 256f) / 256f * art * view.x * 0.5f).Within(0.01f),
+                    "where LayerToNdc's x puts the mark's art pixel");
+                Assert.That(mark, Is.InRange(150f, 156f), "near the left edge, as in the owner's picture (the mark at 160..224)");
+                Assert.That(name.x - mark, Is.EqualTo(32f * unit).Within(0.5f), "the name starts 32 art pixels (149 px) right of it");
+                Assert.That(name.x, Is.InRange(298f, 306f));
+                Assert.That(name.y, Is.EqualTo(62f * box).Within(0.5f), "y stays the game's own (y hs)");
+                float old = (view.x - 512f * box) * 0.5f + 57f * box;
+                Assert.That(old - name.x, Is.EqualTo(285.5f).Within(1.5f), "how far right of that the box had put it (the owner's: 600)");
+
+                // 16:9: 512 art px across the width
+                MapLayers.UiOverlayForTest(true, 1f);
+                Assert.That(MessageView.AnchorBorderless(new Vector2(1920, 1080), size, 25, 50, 0, 16f / 9f).x,
+                    Is.EqualTo(57f * 1920f / 512f).Within(0.5f), "3.75 px per art pixel");
+                // a single full-screen overlay expanded across 21:9 (lane B380): the art fills the width
+                Assert.That(MessageView.AnchorBorderless(new Vector2(3440, 1440), size, 25, 50, 0, 3440f / 1440f).x,
+                    Is.EqualTo(57f * 3440f / 512f).Within(0.5f), "6.72 px per art pixel");
+
+                // the Airship NavMap (a sidebar): its labels follow its art too (the review of lane B435; the next test says
+                // how); a 2D room (kami00) keeps B250's box
+                MapLayers.UiOverlayForTest(true, 1f, sidebar: true);
+                Assert.That(MessageView.AnchorBorderless(new Vector2(1920, 1080), size, 25, 50, 0, 16f / 9f).x,
+                    Is.EqualTo(57f * 1920f / 512f).Within(0.5f), "a sidebar overlay's art is drawn like any other's at 16:9");
+                MapLayers.UiOverlayForTest(false);
+                Assert.That(MessageView.AnchorBorderless(view, size, 25, 50, 0, aspect).x, Is.EqualTo(old).Within(0.5f));
+            }
+            finally { MapLayers.UiOverlayForTest(false); }
+        }
+
         [Test]
         public void AnchorBorderlessShiftsHelpTextWithLeftDockedUiOverlay()
         {
@@ -561,5 +608,63 @@ namespace FFXU.Tests
             Assert.That(pos21Centered.x - pos21Docked.x, Is.EqualTo(200f).Within(1e-2f));
             Assert.That(pos21Docked.y, Is.EqualTo(pos16.y).Within(1e-2f));
         }
+
+        // ---- review of lane B435 (its follow-up: "the NavMap's HELP text may be 1.44× off its bar too"). Measured on lane
+        // B380's still rem-16x9-main.png (1280x720): the HELP bar's art starts at x 102 and its caption ends at x 140; the line
+        // stood at x 330. It was off by the same 1.44× ----
+
+        [Test]
+        public void MapLayersNavMapHudLineFollowsItsDockedBar()
+        {
+            var size = new Vector2(320, 28);
+            try
+            {
+                // hiku2100 Window 1 (the Help line at TO (40, 30), anchor 0): 32 TO units inside the bar's left edge (art px 40.8)
+                var view = new Vector2(1280, 720);
+                float art = MapLayers.HorizontalScale(16f / 9f);
+                MapLayers.UiOverlayForTest(true, art, sidebar: true);
+                var at = MessageView.AnchorBorderless(view, size, 40, 30, 0, 16f / 9f, leftDocked: false);
+                Assert.That(at.x, Is.EqualTo(72f * view.x * art / 512f).Within(0.5f), "16:9: where the art draws TO x 72 (180 px)");
+                Assert.That(at.y, Is.EqualTo(42f * 720f / 416f).Within(0.5f), "y as before (inside the bar)");
+
+                // 21:9: the bar is a left-docked layer; the line keeps its place from the left edge, as lane B380's dock keeps the bar's
+                var wide = new Vector2(1680, 720);
+                float art21 = MapLayers.HorizontalScale(wide.x / wide.y);
+                MapLayers.UiOverlayForTest(true, art21, sidebar: true);
+                var docked = MessageView.AnchorBorderless(wide, size, 40, 30, 0, wide.x / wide.y, leftDocked: true);
+                Assert.That(docked.x, Is.EqualTo(at.x).Within(0.5f), "docked with its bar");
+                Assert.That(docked.y, Is.EqualTo(at.y).Within(0.5f));
+                // not docked (the same room from 16:9 down): the line follows the centred art
+                var centred = MessageView.AnchorBorderless(wide, size, 40, 30, 0, wide.x / wide.y, leftDocked: false);
+                Assert.That(centred.x, Is.EqualTo(72f * wide.x * art21 / 512f + (wide.x - wide.x * art21) * 0.5f).Within(0.5f),
+                    "centred like the art: 180 px inside the painting");
+            }
+            finally { MapLayers.UiOverlayForTest(false); }
+        }
+
+
+        [Test]
+        public void MapLayersLineOverAWholeScreenOverlayKeepsTheGamesOwnBox()
+        {
+            // the six one-layer overlays (bjyt05, bsil00, znkd03..07) are uniform screens stretched over a 3D scene: nothing
+            // in them to line up with, so a label there stays where the PC game puts it (lane B250's box)
+            var size = new Vector2(320, 32);
+            try
+            {
+                foreach (var view in new[] { new Vector2(1920, 1080), new Vector2(3440, 1440) })
+                {
+                    float aspect = view.x / view.y, box = view.y / 416f, old = (view.x - 512f * box) * 0.5f + 57f * box;
+                    MapLayers.UiOverlayForTest(true, 1f, wholeScreen: true);
+                    Assert.That(MessageView.AnchorBorderless(view, size, 25, 50, 0, aspect).x, Is.EqualTo(old).Within(0.5f),
+                        $"{view.x}x{view.y}: B250's box");
+                }
+                // a one-layer picture (a map with marks) still follows its art
+                MapLayers.UiOverlayForTest(true, 1f);
+                Assert.That(MessageView.AnchorBorderless(new Vector2(1920, 1080), size, 25, 50, 0, 16f / 9f).x,
+                    Is.EqualTo(57f * 1920f / 512f).Within(0.5f));
+            }
+            finally { MapLayers.UiOverlayForTest(false); }
+        }
+
     }
 }

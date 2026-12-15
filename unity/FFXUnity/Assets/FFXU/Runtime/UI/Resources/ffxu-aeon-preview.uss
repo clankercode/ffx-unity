@@ -89,3 +89,15 @@
 .ap-classic .ap-sister-name { color: #ffffff; }
 .ap-classic .ap-sister-state { color: #c9cde8; }
 .ap-classic .ap-sister-stats { color: #c9cde8; }
+
+/* Lane B435: the Magus Sisters are three (Cindy, Sandy, Mindy): one round picture each where one aeon has its one, so
+   the title beside them takes a smaller size. */
+.ap-sisters { flex-direction: row; align-items: center; flex-shrink: 0; }
+.ap-sister-avatar {
+    width: 48px; height: 48px; border-radius: 24px; overflow: hidden;
+    background-color: #1c3a42; border-width: 2px; border-color: #84c8ba;
+    align-items: center; justify-content: center; margin-right: 4px;
+}
+.ap-sister-initial { font-size: 20px; color: #ffe1aa; -unity-font-style: bold; -unity-text-align: middle-center; margin: 0; padding: 0; }
+.ap-sisters-on .ap-name { font-size: 17px; }
+.ap-classic .ap-sister-avatar { border-radius: 2px; background-color: #1d2248; border-color: #c9cde8; }

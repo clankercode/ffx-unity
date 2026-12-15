@@ -1483,6 +1483,9 @@ list's cells are battler indices 8..17: each aeon's battle actor (filled at the 
 record, so an aeon not yet summoned has its values), the command lists as `MenuSummon_BuildCommandList` builds them from
 `STATUS_ROM`, and the captions from menu text 11, all read through the battle view's copy-on-write overlay.
 
+The Magus Sisters' card (lane B435, the owner's report of 2026-12-16) shows three round pictures, one per sister (Cindy,
+Sandy, Mindy: `ap-sisters`, 48 px each, each asking for her own model), where one aeon has its one.
+
 `--selftest-aeon-preview` checks it live: in a developer-save battle the first fighter with Summon opens it (others pass
 their turn with Attack), the game's cursor walks every aeon (keys), then the mouse walks the first three back (hovers).
 At each the card must show that aeon with the game's own numbers (max HP/MP, gauge, the eight stats against the save's

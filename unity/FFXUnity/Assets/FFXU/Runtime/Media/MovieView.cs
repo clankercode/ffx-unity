@@ -456,6 +456,15 @@ namespace FFXU.Runtime.Media
             }
         }
 
+        /// <summary>Lane B435: the Luca Theater's movie-sphere room (map 184, <c>lchb12</c>). Its films end on the game's
+        /// own cancel and the engine refuses to skip them: no "Skip FMV" is offered there.</summary>
+        internal const int TheaterMap = 184;
+        /// <summary>Lane B435: the engine refused to skip the film that is on; the button stays away for the rest of it.</summary>
+        internal bool SkipRefused { get; private set; }
+        /// <summary>Lane B435: a film of the Luca Theater is on (the game ends it on cancel).</summary>
+        internal bool TheaterMovie =>
+            IsActive && GameHost.Instance is { } host && host.View.Current.World.Map == TheaterMap;
+
         /// <summary>Asks the game to skip the movie playing. The picture goes (black until the game ends the movie) and
         /// its sound with it, in this frame: the native side stops reading the movie's sound and drops the mixed sound not
         /// yet played; only what Unity's own DSP buffer already holds still plays out. False when the movie cannot be
@@ -469,7 +478,7 @@ namespace FFXU.Runtime.Media
             if (_game == null || _active == null || _skipping || _active.player != Playback.player
                 || _active.seq != Playback.seq || !Playback.playing || Playback.ended) return false;
             if (byWatch && RefuseEnd) return false;
-            if (!_game.RequestMovieSkip(_active.player, _active.seq)) return false;
+            if (!_game.RequestMovieSkip(_active.player, _active.seq)) { SkipRefused = true; return false; }
             _skipping = true;
             SkipPressFrame = SkipPictureFrame = Time.frameCount;
             Black();
@@ -501,6 +510,7 @@ namespace FFXU.Runtime.Media
                 {
                     Close();
                     _active = e;
+                    SkipRefused = false;
                     _revision = -1;
                     _openedAt = Time.realtimeSinceStartupAsDouble;
                     _quitAttempts = 0; // lane B229: the quits from outside are counted per movie
@@ -563,6 +573,7 @@ namespace FFXU.Runtime.Media
                 if (state.skip_rejected && !state.skip_pending && !state.skip_applied)
                 {
                     Debug.LogWarning($"ffx: movies: the skip of {MovieName} was refused; playing on");
+                    SkipRefused = true; // lane B435: the button does not offer a second time in this film
                     _skipping = false;
                     _back.style.display = DisplayStyle.None;
                     _revision = -1;
@@ -1943,6 +1954,7 @@ namespace FFXU.Runtime.Media
             _ask = null;
             _replacement = null;
             _failed = _requested = _skipping = false;
+            SkipRefused = false;
             _endedAt = _tailUntil = 0;
             _goneSince = _stoppedSince = -1;
             _watch.Reset();
