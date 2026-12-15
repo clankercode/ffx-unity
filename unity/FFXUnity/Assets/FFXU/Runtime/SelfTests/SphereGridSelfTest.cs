@@ -1088,7 +1088,7 @@ namespace FFXU.Runtime
                 yield return WaitFrames(24);
             }
 
-            // 4. Long grouped sweep with a short sphere in red + "Stop before a skipped node" checkbox.
+            // 4. Long grouped sweep with a short sphere in red + "Stop before a skipped node (missing sphere)" checkbox.
             grid.SetStopBeforeSkipForTest(false);
             int bestSweepChr = -1, bestSweepNode = -1;
             int bestScore = -1;
