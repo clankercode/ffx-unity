@@ -667,7 +667,12 @@ A mod's actions go when it stops or reloads (its script adds them again).
 Cheats change the game through FFXU's own native code, never by a mod writing memory. A mod may use them only if its
 `mod.toml` says `cheats = true` **and** the player has turned on Settings › Mods › **Allow cheat mods** (off by default;
 `--allow-cheat-mods` turns it on for one run). Otherwise a call returns `false, reason` at once. Every use (granted or
-refused) writes one log line and shows one toast. When a call is refused, here or by the game thread, the log line
+refused) writes one log line and shows one toast. While **Allow cheat mods** is off, every Esc › Mods section and row
+of a `cheats = true` mod also draws collapsed and greyed, its description replaced by the cheats-off note ("Cheats are
+off — turn them on in Settings › Mods › Allow cheat mods"), and expanding it is refused (lane B415: the loader marks
+the mod's group locked and the page locks it; flipping the switch rebuilds the page at once, with no mod reload). A
+click that still gets through — the page's filter, for example — is refused by the mod's own gate as below. When a
+call is refused, here or by the game thread, the log line
 says what was asked and the whole reason, and the toast is the mod's name and the reason said short (`Primer Helper:
 cheats are off` while cheat mods are off, `Grant AP & Spheres: a menu is open` while a game menu is up), so the
 reason shows whole on the toast's one line; a name too wide beside its reason is cut with an ellipsis. A cheat asked
@@ -923,7 +928,7 @@ safety gate as `grant_ap` (no save, battle, open game menu, sphere grid, save sc
 
 | Call | What it does |
 | --- | --- |
-| `ffxu.cheats.grant_item(item, amount[, done])` | Grants `amount` (1 to 99) of `item` (numeric ID `0x2000..0x206f` or sphere slug `"power_sphere"`, `"mana_sphere"`, `"speed_sphere"`, `"ability_sphere"`, `"fortune_sphere"`). Returns `true` (queued) or `false, reason`. |
+| `ffxu.cheats.grant_item(item, amount[, done])` | Grants `amount` (1 to 99) of `item` (numeric ID `0x2000..0x206f` — `0x2000` plus the kernel item table index, so every sphere item the kernel names is reachable; or a sphere slug `"power_sphere"`, `"mana_sphere"`, `"speed_sphere"`, `"ability_sphere"`, `"fortune_sphere"`). Returns `true` (queued) or `false, reason`. |
 | `ffxu.cheats.grant_item(items, amount[, done])` | Batch grant (1 to 16 items, applied in one frame-boundary job; partial success keeps earlier items if inventory fills) with a shared `amount` (1 to 99), or omit `amount` and pass `{ { item, amount }, ... }` pairs. Produces one log line and one toast. |
 
 `done(result)` is called once the game answers: `{ ok, error?, items = { { item, name, asked, added, dropped, count_before, count_after } or { item, name, error }, ... } }`.

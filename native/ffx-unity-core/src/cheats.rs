@@ -1358,6 +1358,67 @@ mod tests {
         assert_eq!(gate_airship(&nav_pw), None);
     }
 
+    /// Lane B415: the grant-ap mod's sphere list, pinned against the game's kernel item table. The mod grants
+    /// every sphere by its numeric ID (`0x2000` + kernel item index) with the kernel's own name on the label;
+    /// it does not scan the table in Lua because a measured scan is ~2.9 ms per record over 112 records —
+    /// about 330 ms, three times the mod's 100 ms load budget — so the mod carries this list and this test is
+    /// what keeps every ID honest: it reads the kernel item table (English), collects every item whose name
+    /// ends in "Sphere" over the grant range `0x2000 + 0..=0x6f`, and demands the mod's list matches exactly
+    /// (a wrong or stale ID in either place fails).
+    #[test]
+    fn grant_ap_sphere_list_matches_the_kernel() {
+        /// The grant-ap mod's list: `(grant id, kernel name)`, kernel table order. Kept in sync with
+        /// `unity/FFXUnity/Assets/StreamingAssets/mods/grant-ap/main.lua` (`KNOWN_SPHERES`).
+        const SPHERES: &[(u64, &str)] = &[
+            (0x2046, "Power Sphere"),
+            (0x2047, "Mana Sphere"),
+            (0x2048, "Speed Sphere"),
+            (0x2049, "Ability Sphere"),
+            (0x204a, "Fortune Sphere"),
+            (0x204b, "Attribute Sphere"),
+            (0x204c, "Special Sphere"),
+            (0x204d, "Skill Sphere"),
+            (0x204e, "Wht Magic Sphere"),
+            (0x204f, "Blk Magic Sphere"),
+            (0x2050, "Master Sphere"),
+            (0x2051, "Lv. 1 Key Sphere"),
+            (0x2052, "Lv. 2 Key Sphere"),
+            (0x2053, "Lv. 3 Key Sphere"),
+            (0x2054, "Lv. 4 Key Sphere"),
+            (0x2055, "HP Sphere"),
+            (0x2056, "MP Sphere"),
+            (0x2057, "Strength Sphere"),
+            (0x2058, "Defense Sphere"),
+            (0x2059, "Magic Sphere"),
+            (0x205a, "Magic Def Sphere"),
+            (0x205b, "Agility Sphere"),
+            (0x205c, "Evasion Sphere"),
+            (0x205d, "Accuracy Sphere"),
+            (0x205e, "Luck Sphere"),
+            (0x205f, "Clear Sphere"),
+            (0x2060, "Return Sphere"),
+            (0x2061, "Friend Sphere"),
+            (0x2062, "Teleport Sphere"),
+            (0x2063, "Warp Sphere"),
+        ];
+        let Some(dir) = crate::test_support::game_dir("cheats::grant_ap_sphere_list_matches_the_kernel") else {
+            return;
+        };
+        let g = crate::editor_mod::game(&dir).expect("open game");
+        let mut found = Vec::new();
+        for id in 0..=0x6fu64 {
+            let rec = crate::kernel_editor::values(&g, None, "en", "item", id)
+                .unwrap_or_else(|e| panic!("item {id}: {e}"));
+            let name = rec.get("name").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+            if name.ends_with("Sphere") {
+                found.push((0x2000 + id, name));
+            }
+        }
+        let expected: Vec<(u64, String)> =
+            SPHERES.iter().map(|(id, name)| (*id, name.to_string())).collect();
+        assert_eq!(found, expected, "the kernel item table's spheres (grant id = 0x2000 + table index)");
+    }
+
     #[test]
     fn hiku2100_script_variables_match_airship_save_offsets() {
         let Some(dir) = crate::test_support::game_dir("cheats::hiku2100_script_variables_match_airship_save_offsets") else {
