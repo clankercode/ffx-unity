@@ -83,5 +83,10 @@ int ffxu_c_smoke(void) {
     if (ffxu_classic_has_x2_archive() != 0) return 33;
     /* lane B320: battle scene returns 0 without a game */
     if (ffxu_battle_scene(NULL) != 0) return 36;
+    /* lane B410: extra menus record (v3, 3300 bytes) returns 0 without a game, null buf or short cap */
+    uint8_t extra_menus[3300];
+    if (ffxu_extra_menus_state(NULL, extra_menus, sizeof extra_menus) != 0) return 38;
+    if (ffxu_extra_menus_state(NULL, NULL, sizeof extra_menus) != 0) return 39;
+    if (ffxu_extra_menus_state(NULL, extra_menus, sizeof extra_menus - 1) != 0) return 40;
     return 0;
 }
