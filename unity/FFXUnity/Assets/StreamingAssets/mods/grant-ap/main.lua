@@ -1,4 +1,4 @@
--- Grant AP & Spheres (FFXU's own Lua mod, API 26): organized collapsible sections and inline button rows in Esc › Mods
+-- Grant AP & Spheres (FFXU's own Lua mod, API 29): organized collapsible sections and inline button rows in Esc › Mods
 -- to grant AP (+100, +1,000, or +1 S.Lv) to the party or any individual character, and to grant x1 or x99 of every
 -- sphere item in the game's kernel item table (30 of them: the activation, magic and skill, key and level, stat, and
 -- travel spheres).
@@ -16,8 +16,8 @@
 -- FFXU applies every grant on the game thread at the frame boundary through the game's own MsSaveAddAP /
 -- MsSaveItemUse, and shows one toast and one log line per grant. Refused, with the reason, in battle, with a game
 -- menu or the sphere grid open, during a room change, while saving, and while Settings › Mods › "Allow cheat mods"
--- is off (while cheats are off the host also draws this mod's sections collapsed and greyed: each one is declared
--- with cheats = true, mod API 26).
+-- is off (while cheats are off the host keeps this mod's sections collapsed and greyed and offers none of their rows:
+-- each one is declared with cheats = true, mod API 26; ffxu.data.item_name is mod API 29).
 
 local NAMES = { [0] = "Tidus", "Yuna", "Auron", "Kimahri", "Wakka", "Lulu", "Rikku" }
 local AMOUNTS = {

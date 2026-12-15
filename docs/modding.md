@@ -38,7 +38,7 @@ tables, multi-line strings or `[[arrays of tables]]`.
 id = "hello-ffxu"        # required: lowercase letters, digits, - and _ (64 at most), and the folder's name
 name = "Hello FFXU"      # required: shown on the Mods page
 version = "1.0.0"        # required: any text
-api = 1                  # required: the mod API it needs (this FFXU runs 26; a higher number is refused)
+api = 1                  # required: the mod API it needs (this FFXU runs 29; a higher number is refused)
 description = "..."      # optional: one-line description shown on the mod's card in Settings › Mods
 entry = "main.lua"       # optional, main.lua by default: a .lua file inside the folder
 enabled = true           # optional, true by default: on until the player switches it
@@ -114,7 +114,7 @@ Everything is in the global table `ffxu`, which is read-only, as are its tables.
 
 | Name | Since | What it does |
 | --- | --- | --- |
-| `ffxu.api` | 1 | the API version this FFXU runs (26) |
+| `ffxu.api` | 1 | the API version this FFXU runs (29) |
 | `ffxu.id`, `ffxu.name`, `ffxu.version` | 1 | the mod's own, from `mod.toml` |
 | `ffxu.log(...)` | 1 | a line in the player log, `[mod <id>] text` (arguments joined by tabs) |
 | `ffxu.on(event, fn)` | 1 | calls `fn` on each `event` (below); several handlers run in the order added |
@@ -670,16 +670,14 @@ A mod's actions go when it stops or reloads (its script adds them again).
 
 Cheats change the game through FFXU's own native code, never by a mod writing memory. A mod may use them only if its
 `mod.toml` says `cheats = true` **and** the player has turned on Settings › Mods › **Allow cheat mods** (off by default;
-`--allow-cheat-mods` turns it on for one run). Otherwise a call returns `false, reason` at once. Every use (granted or
-refused) writes one log line and shows one toast. A section a mod declares with `cheats = true` (`ffxu.menu.section`,
-[API 26](#api-version-26)) is a cheats-only section: while **Allow cheat mods** is off, Esc › Mods draws it collapsed
-and greyed, its description replaced by the cheats-off note ("Cheats are off — turn them on in Settings › Mods › Allow
-cheat mods"), and expanding it is refused (lane B415; flipping the switch rebuilds the page at once, with no mod
-reload). The lock is per section, not per mod: a mod that asks for cheats and also has rows that are none declares only
-its cheat sections, and its other rows stay usable with cheats off. The bundled airship-helper, primer-helper and
-blitz-scorers-editor are below API 26 and declare no cheats section, so none of their rows is locked: as before, their
-cheats refuse here when used. A click that still gets through — the page's filter, for example — is refused by the
-gate as below. When a call is refused, here or by the game thread, the log line
+`--allow-cheat-mods` turns it on for one run). Otherwise a call returns `false, reason` at once. A section a mod marks
+`cheats = true` (`ffxu.menu.section`, [API 26](#api-version-26)) holds cheats only: while **Allow cheat mods** is off,
+Esc › Mods keeps it collapsed and greyed, badge `Cheats off`, offers none of its rows to the filter, and refuses to
+expand it with the reason on the page's note. The mark is per section, not per mod: a mod that mixes cheats with rows
+that only read marks its cheat sections alone, and its other rows stay usable. The bundled `airship-helper`,
+`primer-helper` and `blitz-scorers-editor` are below API 26 and mark nothing, so none of their rows is locked: as
+before, their cheats refuse when used. Every use (granted or
+refused) writes one log line and shows one toast. When a call is refused, here or by the game thread, the log line
 says what was asked and the whole reason, and the toast is the mod's name and the reason said short (`Primer Helper:
 cheats are off` while cheat mods are off, `Grant AP & Spheres: a menu is open` while a game menu is up), so the
 reason shows whole on the toast's one line; a name too wide beside its reason is cut with an ellipsis. A cheat asked
@@ -712,18 +710,17 @@ end, "Gives Yuna 1,000 AP, paid as battle AP")
 
 ### The bundled mod: Grant AP & Spheres
 
-`StreamingAssets/mods/grant-ap` (`api = 26`, `cheats = true`, off by default) organizes its Esc › Mods actions into
+`StreamingAssets/mods/grant-ap` (`api = 29`, `cheats = true`, off by default) organizes its Esc › Mods actions into
 collapsible sections with inline button rows: **Party AP** (`+100 AP`, `+1,000 AP`, `+1 S.Lv` for the party); **Party
 Members** (collapsed by default, with one inline button row per character); and five sphere sections, each sphere with a
-`×1` and a `×99` button — **Basic Spheres** (with **All 4 ×99** too), **Magic & Skill Spheres**, **Key & Level
+`×1` and a `×99` button: **Basic Spheres** (with **All 4 ×99** too), **Magic & Skill Spheres**, **Key & Level
 Spheres**, **Stat Spheres** and **Travel Spheres** (lane B415). The 30 spheres are the kernel item table's
-`0x2046..0x2063`, granted by numeric ID. Every section is declared `cheats = true` ([API 26](#api-version-26)), so the
-mod's whole page is locked while Allow cheat mods is off. The mod carries IDs, never names: each button's label is the
-game's own name of the sphere in the player's language (`ffxu.data.item_name`, [API 26](#api-version-26); in English
-without its " Sphere" suffix, so `Power ×99`), and each grant's toast and log line name the sphere the same way. The
-names come with a game: before one is loaded the buttons read `item 0x2046 ×1` and the section's description says so,
-and the mod asks again when a map loads or a menu opens. It refuses in battle before asking; FFXU refuses the rest.
-Turn it on in Settings › Mods, and turn on Allow cheat mods too.
+`0x2046..0x2063`, granted by numeric ID. Every section is marked `cheats = true`, so the mod's every row is locked
+while Allow cheat mods is off. The mod carries IDs, never names: each button's label is the game's own name of the
+sphere in the player's language (`ffxu.data.item_name`, [API 29](#api-version-29); in English without its " Sphere"
+suffix, so `Power ×99`), and each grant's toast and log line name the sphere the same way. The names come with a game:
+before one is loaded the buttons read `item 0x2046 ×1`, and the mod asks again when a map loads or a menu opens. It
+refuses in battle before asking; FFXU refuses the rest. Turn it on in Settings › Mods, and turn on Allow cheat mods too.
 
 ## API version 13
 
@@ -928,7 +925,7 @@ sections) and flattens matching buttons into directly runnable filter rows.
 
 | Call | What it does |
 | --- | --- |
-| `ffxu.menu.section(id, label[, opts])` | Adds or updates a collapsible section (up to 16 per mod). `opts` is an optional description string or `{ collapsed = bool, description = string, cheats = bool }`. Collapsed state set by the player persists while the session runs. `cheats = true` marks a section whose rows are cheats: while Allow cheat mods is off, Esc › Mods keeps it locked (collapsed, greyed; see `ffxu.cheats` under API 12). That key is [API 26](#api-version-26)'s (lane B415): it is read for `api = 26` mods only, and below that it is ignored, as an older build ignores it. An update takes the new call's options whole, the mark included. |
+| `ffxu.menu.section(id, label[, opts])` | Adds or updates a collapsible section (up to 16 per mod). `opts` is an optional description string or `{ collapsed = bool, description = string }`, and from [API 26](#api-version-26) also `cheats = bool`: `cheats = true` marks a section of cheats, which Esc › Mods keeps collapsed and greyed while Allow cheat mods is off. Collapsed state set by the player persists while the session runs. |
 | `ffxu.menu.row(id, label, buttons[, opts])` | Adds or updates an inline button row (counts toward the 32-entry cap per mod; 1 to 8 buttons per row). Each button is `{ [id = string], label = string (32 chars max), fn = function, [description = string] }`. `opts` is an optional description string or `{ description = string, section = section_id }`. |
 | `ffxu.menu.action(id, label, fn[, desc_or_opts])` | In API 16, the fourth argument may also be a table `{ description = string, section = section_id }` to place a single-action row inside a collapsible section. |
 | `ffxu.menu.remove(id)` | Removes an action, button row, or section by `id`; returns `true` when found. |
@@ -942,14 +939,14 @@ safety gate as `grant_ap` (no save, battle, open game menu, sphere grid, save sc
 
 | Call | What it does |
 | --- | --- |
-| `ffxu.cheats.grant_item(item, amount[, done])` | Grants `amount` (1 to 99) of `item` (numeric ID `0x2000..0x206f` — `0x2000` plus the kernel item table index, so every sphere item the kernel names is reachable; or a sphere slug `"power_sphere"`, `"mana_sphere"`, `"speed_sphere"`, `"ability_sphere"`, `"fortune_sphere"`). Returns `true` (queued) or `false, reason`. |
+| `ffxu.cheats.grant_item(item, amount[, done])` | Grants `amount` (1 to 99) of `item` (numeric ID `0x2000..0x206f`: `0x2000` plus the kernel item table index, so every sphere item the kernel names is reachable; or sphere slug `"power_sphere"`, `"mana_sphere"`, `"speed_sphere"`, `"ability_sphere"`, `"fortune_sphere"`). Returns `true` (queued) or `false, reason`. |
 | `ffxu.cheats.grant_item(items, amount[, done])` | Batch grant (1 to 16 items, applied in one frame-boundary job; partial success keeps earlier items if inventory fills) with a shared `amount` (1 to 99), or omit `amount` and pass `{ { item, amount }, ... }` pairs. Produces one log line and one toast. |
 
 `done(result)` is called once the game answers: `{ ok, error?, items = { { item, name, asked, added, dropped, count_before, count_after } or { item, name, error }, ... } }`.
 
 ```lua
 -- mod.toml: api = 16, cheats = true
--- a button's label is the game's own name of the item (ffxu.data.item_name is API 26's; see there)
+-- a button's label can be the game's own name of the item (ffxu.data.item_name is API 29's; see there)
 local function button(id, item)     -- item: 0x2000 + the kernel item table index
   local name = ffxu.data.item_name(item) or string.format("item 0x%04x", item)
   return { id = id, label = (name:gsub("%s*Sphere$", "")) .. " ×99",
@@ -958,7 +955,8 @@ end
 ffxu.menu.section("spheres", "Spheres (+99)", { collapsed = false })
 ffxu.menu.row("basic-spheres", "Add 99", {
   button("power", 0x2046), button("mana", 0x2047), button("speed", 0x2048), button("ability", 0x2049),
-  { id = "all", label = "All 4 ×99", fn = function()
+  { id = "all",   label = "All 4 ×99", fn = function()
+  { id = "all",   label = "All 4 ×99", fn = function()
       ffxu.cheats.grant_item({ "power_sphere", "mana_sphere", "speed_sphere", "ability_sphere" }, 99)
     end },
 }, { section = "spheres" })
@@ -1274,43 +1272,68 @@ adjust any scorer's saved competition goals.
 
 ## API version 26
 
-`api = 26` in `mod.toml` (lane B415, grant-spheres). Everything in API 1 to 25 stays; older mods (`api <= 25`) see none
+`api = 26` in `mod.toml` (lane B416, save-editor-1). Everything in API 1 to 25 stays; older mods (`api <= 25`) see none
 of the API 26 additions.
 
-### Cheats-only sections: the `cheats` option of `ffxu.menu.section`
+### Read-only save-block inspection (`ffxu.save`)
 
-```lua
--- mod.toml: api = 26
-ffxu.menu.section("unlocks", "Unlock destinations", { collapsed = true, cheats = true,
-                                                   description = "Discover an airship destination." })
-```
+Exposes structured read-only snapshots of the running game's save block (`g_SaveData`) without requiring `cheats = true`.
+Every returned table is read-only and returns `nil` (never an error) when no game is loaded. Call on open / `map_loaded`
+/ refresh rather than every frame.
 
-`{ cheats = true }` marks a section whose rows are all cheats. While Settings › Mods › **Allow cheat mods** is off,
-Esc › Mods keeps that section collapsed and greyed, with the cheats-off note for its description, and refuses to expand
-it (under `ffxu.cheats` in [API 12](#api-version-12)); flipping the switch rebuilds the page at once, with no mod
-reload.
+| Name | What it does |
+| --- | --- |
+| `ffxu.save.party()` | Read-only table `{ members, front, reserve, aeons }` (or `nil` with no game). `members` (`1..7`, Tidus..Rikku) has `{ index, name, flags, can_join, left, fixed, ever_joined, location, slot }`; `front` (`1..3`) holds character indices (`0..6`) or `nil`; `reserve` holds joined reserve character indices; `aeons` (`1..10`, Valefor..Mindy) is a read-only summary `{ index, name, can_join, ever_joined }`. |
+| `ffxu.save.ronso()` | Read-only table `{ kimahri_joined, unlocked_count, total, rages }` (or `nil` with no game). `rages` (`1..12`, command IDs `0x3068..0x3073`) lists each Ronso Rage with `{ cmd, name, unlocked, starting, save_offset, bit_mask }`, reading `g_SaveSharedCommands` (`save+0x3d6d..0x3d6e`) and resolving `name` from the game's localized command text at run time. |
+| `ffxu.save.omega()` | Read-only table `{ current_map, in_omeg00, in_omeg01, chests, flags, last_save_sphere_omega, minigame_count, minigame_next_reward, minigame_rewards }` (or `nil` with no game). `chests` lists all 7 Omega Ruins chest save bits covering all 15 chest workers (`{ id, area, room, map, label, workers, opened, gives, cluster_size, minigame, save_offset, bit_mask }`). `flags` lists read-only Omega Ruins progress flags (`{ id, room, map, label, set, writable, save_offset, bit_mask, note }`). `minigame_count` reads `omeg0000.ebp`'s in-room counter `v31` (`storage 6 + 0x94`) while in `omeg00` (`nil` elsewhere). |
 
-The rule is any mod's, not one mod's, and it is per section, not per mod. It is for a mod that is on by default and
-mixes rows that change the game with rows that only read it: such a mod declares `cheats = true` on its cheat sections
-alone, and its other rows stay usable with cheats off. A mod whose every row is a cheat declares it on every section,
-as the bundled grant-ap does. The option is read for `api = 26` mods only: below that the key is ignored (an older
-build ignores it too), so a mod that uses it sets `api = 26`, and a section without the mark is never locked, its rows
-refusing at the gate when used. `opts.cheats` must be `true` or `false`.
+### Cheat-gated save-block edits (`ffxu.cheats.save_*`)
+
+Requires `cheats = true` in `mod.toml` and **Settings › Mods › Allow cheat mods** turned on. Every edit is validated,
+queued through the shared cheat ticket cap (`MaxPendingGrants = 8`), and applied on the game thread at the next frame
+boundary. Refused (with toast, log, and `false, reason` / callback `{ ok = false, error = reason }`) when no game is
+loaded, in battle, with a game menu or the sphere grid open, while saving/loading, during a room change, or during a
+cutscene with the menu locked. Edits mutate the running game's save block (`g_SaveData`) that the next in-game save
+writes.
+
+| Name | What it does |
+| --- | --- |
+| `ffxu.cheats.save_set_party_join(chr, can_join[, done])` | Turns `can_join` (`ply_save +0x2c` bit 0) on or off for character `chr` (`0..6` or `"tidus"`..`"rikku"`) via `MsSetSavePlyJoin`, compacts `IN_PARTY`, and refreshes the Triangle menu party list (`TkMenuRefreshPartyList`). Refused if fixed (`bit 2`), locked by an event (`bit 1`), or removing the last front-line member. |
+| `ffxu.cheats.save_set_party_slot(chr, slot[, done])` | Moves joined character `chr` to front slot (`0..2` or `"front1"`..`"front3"`) or reserve (`3` or `"reserve"`) via `MsExchangeSaveParty`, compacts `IN_PARTY`, and refreshes `g_TkMenuPlayers`. Refused if not available to join, fixed, swapping onto a fixed character, or moving the last front-line member to reserve. |
+| `ffxu.cheats.save_set_chest(id, opened[, done])` | Sets or clears one Omega Ruins chest's opened bit (`id` from `ffxu.save.omega().chests`, e.g. `"omeg00_south"`, `"omeg00_center"`, `"omeg01_lower"`). Writes only that single bit in `g_SaveData`. Takes effect in the room on next room load / save. |
+| `ffxu.cheats.save_reset_omega_minigame([done])` | Clears all 4 Omega Ruins 12-chest minigame cluster bits (`save+0x03be` bits `0x08 | 0x10 | 0x20 | 0x40`) without touching intro/boss/center-chest bits. |
+| `ffxu.cheats.save_set_ronso_rage(cmd, unlocked[, done])` | Unlocks or locks one of Kimahri's 12 Ronso Rages (`cmd` `0x3068..0x3073`) in `g_SaveSharedCommands` (`save+0x3d6d..0x3d6e`). Refuses locking the two starting Rages (`0x3068`, `0x3069`) so Kimahri's Overdrive menu never empties. Visible in Triangle › Overdrive and the next battle. |
+
+### Cheats-off section locking (`ffxu.menu.section`)
+
+`ffxu.menu.section(id, label, { collapsed = bool, description = str, cheats = bool })`: setting `cheats = true` locks
+the section collapsed and greyed in **Esc › Mods** (badge `Cheats off`, and hidden from Filter) whenever **Allow cheat
+mods** is off. Toggling **Allow cheat mods** updates the Mods page automatically.
+
+### The bundled mod: Save Editor
+
+`StreamingAssets/mods/save-editor` (`api = 26`, `enabled = false`, `cheats = true`) adds **Save Editor** under **Esc ›
+Mods** with sections for **Save Block**, **Party Members**, **Kimahri: Ronso Rages**, **Omega Ruins: 12-Chest
+Minigame**, **Omega Ruins: Fixed Chests**, and **Omega Ruins: Progress (Read-Only)**. Its edit sections stay collapsed
+and greyed while **Allow cheat mods** is off.
+
+## API version 29
+
+`api = 29` in `mod.toml` (lane B415, grant-spheres). Everything in API 1 to 28 stays; older mods (`api <= 28`) see none
+of the API 29 additions. (27 and 28 belong to lanes that had not landed when this was written: B399 and B421.)
 
 ### `ffxu.data.item_name`: the game's name of an item
 
 | Call | What it does |
 | --- | --- |
-| `ffxu.data.item_name(item)` | The game's name of `item` in the game's language, as the toast of a grant shows it: the same lookup. `item` is what `ffxu.cheats.grant_item` takes: a numeric ID `0x2000..0x206f` (`0x2000` plus the kernel item table index) or a sphere slug (`"power_sphere"` …). `nil, reason` for anything else, while no game is loaded (the names are the game's, so there are none before), and for an item the game has no name for. 64 steps of the budget. A read: no permission and no `cheats = true` needed. |
+| `ffxu.data.item_name(item)` | The game's name of `item` in the game's language, from the lookup the toast of a grant uses. `item` is what `ffxu.cheats.grant_item` takes: a numeric ID `0x2000..0x206f` (`0x2000` plus the kernel item table index) or a sphere slug (`"power_sphere"`, ...). `nil, reason` for anything else, while no game is loaded, and for an item the game has no name for. 64 steps of the budget. A read: no permission and no `cheats = true` needed. |
 
 A mod writes no item name itself: it carries IDs and asks for the names, so a player in another language reads their
 own. The names come with a game, so before one is loaded the call returns `nil, reason`; a mod then shows a neutral
-fallback until it asks again on `map_loaded` or `menu_opened`. The bundled grant-ap does this: its buttons read
-`item 0x2046 ×1` before a game is loaded, its section's description says so, and the rows are built again with the
-names once the game gives them.
+fallback (the bundled grant-ap's buttons read `item 0x2046 ×1`) and asks again on `map_loaded` or `menu_opened`.
 
 ```lua
--- mod.toml: api = 26
+-- mod.toml: api = 29
 local name, why = ffxu.data.item_name(0x2046)     -- "Power Sphere" in an English game
 if not name then ffxu.log("no name yet: " .. why) end
 ```
@@ -1355,6 +1378,26 @@ end)
 
 ## Checks
 
+- EditMode `ModdingTests` (API 29, `ModdingApi16Tests.cs`, lane B415): `ffxu.data.item_name` (the host's item-name
+  lookup's text, `nil` with a reason for an id out of range, an item with no name or a host without names, absent
+  from an API 28 mod), and the bundled grant-ap: its labels come from that lookup (no names: `item 0x2046 ×1`; names
+  given: on the buttons, the rows and the descriptions; the rows are built again only when a name differs), and every
+  sphere of the item table is granted at ×1 and ×99. `ModActionsViewTests`: the selected row is scrolled fully into
+  view after an expand. Native `cheats` test `grant_ap_sphere_list_matches_the_kernel`: the mod's 30 sphere IDs,
+  read from its `main.lua`, against the game's kernel item table; that the mod writes none of the game's names; and
+  that in every language the game folder has, each sphere's name fits on its button, on its row's label and in the
+  descriptions the mod writes.
+- EditMode `SaveEditorTests` & native `save_editor` tests (API 26, lane B416): API 25 isolation for `ffxu.save`,
+  `ffxu.cheats.save_*`, and `ffxu.menu.section` `opts.cheats`; read-only party/Omega snapshots (nil with no game);
+  cheat gate, ticket queueing, callback, toast width, and `ModActionsView` cheats-off collapsed/greyed section locking
+  that unlocks on toggle; bundled `save-editor` manifest (`enabled = false`, `cheats = true`), 6 sections, and 0 B/frame
+  between events; native rule tests for party `can_join` (`MsSetSavePlyJoin`), front/reserve swaps
+  (`MsExchangeSaveParty`), `IN_PARTY` left-compaction, `TkMenuRefreshPartyList`, Kimahri's 12 Ronso Rages
+  (`g_SaveSharedCommands` `+0x3d6d..+0x3d6e`, starting-Rage lock refusal, `st_number.bin` census), Omega Ruins chest
+  bit writes & 4-cluster minigame reset, safety-gate refusals, and shipped VBF `omeg0000.ebp` / `omeg0100.ebp` chest
+  census; `--selftest-save-editor --devsave=108 --mods` verifies live cheats-off/on section locking, Triangle menu
+  party update, Kimahri Ronso Rage unlock -> save/reload -> battle Overdrive list -> lock, and Omega Ruins minigame +
+  fixed chest open/reset/reload and save+reload persistence.
 - EditMode `OverheadBadgeTests` & `ModdingTests` (API 20, `OverheadBadgeTests.cs`): 104-byte FXBV parsing (`doom_counter`,
   `doom_counter_init`, `status_counters[13]`) and 88-byte fallback, Doom badge value matching the game counter across
   ticks in Remastered and Classic (bare pulsing digits only), finite turn-counted statuses in Remastered only (skipping
@@ -1402,21 +1445,9 @@ end)
   sectioned `ffxu.menu.action`, `ffxu.menu.remove` on sections/rows, `ffxu.cheats.grant_item` (single item, sphere aliases,
   batch list, `{item, amount}` pairs, gates, refusal, callback, summary, API 15 isolation), collapsible section folding
   (click, Enter, Left/Right, persisted across republish), inline button navigation (Left/Right, Enter, click, hover
-  description), button-aware filter flattening (including collapsed sections), the per-section cheats-off lock
-  (through the loader), and bundled `grant-ap` load, action and coverage checks (every sphere of the item table at ×1
-  and ×99).
-- EditMode `ModdingTests` (API 26, `ModdingApi16Tests.cs`): the `cheats` option of `ffxu.menu.section` (read for
-  `api = 26` only: an API 16 or an API 25 mod that passes it gets no lock; a value that is not a boolean is refused),
-  `ffxu.data.item_name` (the host's item-name lookup's text, `nil` with a reason for an id out of range, an item with
-  no name or a host without names, absent from an API 25 mod), and the bundled grant-ap's labels coming from that
-  lookup (no names: `item 0x2046 ×1` and a section description that says so; names given: on the buttons, the rows
-  and the descriptions; the rows are built again only when a name differs). `ModActionsViewTests` also holds the
-  stylesheet rule that a long button label wraps inside its row.
+  description), button-aware filter flattening (including collapsed sections), and bundled `grant-ap` load & action checks.
 - Native `cheats` tests (`tools/native.sh test cheats`): AP and item-grant rules (`MsSaveItemUse`, cap at 99, partial
-  stack, full inventory refusal, request bounds, gate), and `grant_ap_sphere_list_matches_the_kernel` (the bundled
-  grant-ap's 30 sphere IDs, read from its `main.lua`, against the game's kernel item table; that the mod writes none of
-  the game's names; and that in every language the game folder has, each sphere's name fits on its button, on its row's
-  label and in the descriptions the mod writes).
+  stack, full inventory refusal, request bounds, gate).
 - EditMode `ModHostApi15OverkillTests` (API 15, `ModHostApi15OverkillTests.cs`): 88-byte FXBV parsing (overkill
   threshold/left, `SensorHidden` bit, `BitScan`, and 80-byte backward compatibility), a Lua test mod reading all API 15
   fields across unrevealed / Sensor / Scan / overkill / `NO_OVERKILL` transitions, API 14 isolation and read-only

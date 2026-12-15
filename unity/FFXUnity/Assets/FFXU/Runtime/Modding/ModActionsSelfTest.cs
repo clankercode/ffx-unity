@@ -26,11 +26,14 @@ namespace FFXU.Modding
     /// writes 30 throwaway mods of 10 actions each into the run's own mods folder and the bundled <c>grant-ap</c>
     /// (switched on in the copy) into its own bundled folder, then, in the field:
     /// <list type="bullet">
-    /// <item>Esc › Mods (real keys): 31 mods listed, a filter box; 25 rows down scrolls; a filter finds Tidus's next S.Lv
-    /// (pictures <c>01-esc-mods</c>, <c>02-scrolled</c>, <c>03-filter</c>);</item>
-    /// <item>with Settings › Mods › "Allow cheat mods" off, Enter on it is refused with the reason under the list and the
-    /// AP unchanged (<c>04-refused</c>); with it on, the grant is paid: Tidus's S.Lv +1, one log line
-    /// (<c>05-granted</c>);</item>
+    /// <item>Esc › Mods (real keys): 31 mods listed, a filter box; 25 rows down scrolls (<c>01-esc-mods</c>,
+    /// <c>02-scrolled</c>);</item>
+    /// <item>with Settings › Mods › "Allow cheat mods" off the filter offers none of the grant-ap mod's rows, every
+    /// section of it being locked (<c>03-filter</c>); the mod's page shows its seven sections collapsed and greyed
+    /// with a "Cheats off" badge, and Enter on a header is refused with the reason on the status line
+    /// (<c>05b-cheats-off-locked</c>); called straight from its published action, the grant is refused with the
+    /// reason and one log line, the AP unchanged; with cheat mods on the grant is paid: Tidus's S.Lv +1, one log
+    /// line (<c>05-granted</c>);</item>
     /// <item>F10 › Mods › "Mod actions" opens the same page (<c>06-f10-settings</c>, <c>07-f10-mods</c>);</item>
     /// <item>Triangle › Status on Tidus shows the snapshot's S.Lv (<c>08-status</c>);</item>
     /// <item><c>--mod-actions-cost=S</c>: S seconds each of all 31 mods off, on, off, on, the menu shut: the mods' own
@@ -180,28 +183,30 @@ namespace FFXU.Modding
             for (int i = 0; i < 10; i++) page.SetFilter(i % 2 == 0 ? "test action 7" : "");
             watch.Stop();
             Log($"10 filter rebuilds over {ModActions.Count} actions: {watch.Elapsed.TotalMilliseconds / 10:F3} ms each");
-            page.TypeFilter("tidus next");
-            yield return null;
-            if (page.Current != ModActionsView.Level.Filter || page.RowCount != 1 || !page.RowText(0).Contains("Tidus: +1 S.Lv"))
-            { Finish(false, $"the filter found {page.RowCount} rows: '{page.RowText(0)}'"); yield break; }
-            yield return Shot("03-filter");
 
-            // 3. Refused while "Allow cheat mods" is off; nothing reaches the game.
+            // 3. While "Allow cheat mods" is off the filter offers none of the grant-ap mod's rows: the page lists
+            // nothing of a locked section (the rule B416 landed first). The grant called straight from the published
+            // action is still refused by the gate: nothing reaches the game.
             uint total0 = TotalAp(host), ap0 = Ap(host);
             byte level0 = Level(host);
             int logs0 = CountLogs(mods, "cheat grant");
-            // The toast says the reason short (it has one line); the note under the list wraps and says it whole
-            string refusedNote = $"Grant AP & Spheres: Tidus: +1 S.Lv: {ModHost.CheatsOff}";
-            yield return _input.Tap(Key.Enter);
-            yield return Wait(() => ModActions.Note == refusedNote, 3.0);
-            if (ModActions.Note != refusedNote)
-            { Finish(false, $"the refusal's note under the list is '{ModActions.Note}', wanted '{refusedNote}'"); yield break; }
-            Log("refused: " + ModActions.Note);
+            page.TypeFilter("tidus next");
+            yield return null;
+            if (page.Current != ModActionsView.Level.Filter || page.RowCount != 0)
+            { Finish(false, $"with cheat mods off the filter offers {page.RowCount} of the mod's rows: '{page.RowText(0)}'"); yield break; }
+            Log("cheats off: the filter offers none of the mod's rows ('tidus next' finds 0)");
+            yield return Shot("03-filter");
+            // The action's own word is the reason short (the toast says the same, on one line)
+            string refusal = RefusedNextLevel();
+            if (refusal != ModHost.CheatsOff)
+            { Finish(false, $"with cheat mods off the grant answered '{refusal}', wanted '{ModHost.CheatsOff}'"); yield break; }
+            Log("refused: Grant AP & Spheres: Tidus: +1 S.Lv: " + refusal);
             LogToasts(ui);
-            yield return Shot("04-refused");
+            if (CountLogs(mods, "cheat grant") != logs0 + 1)
+            { Finish(false, $"the refusal wrote {CountLogs(mods, "cheat grant") - logs0} log lines, wanted 1"); yield break; }
 
-            // 3b. Lane B415: with cheats still off, the mod's page draws every section collapsed and greyed with the
-            // cheats-off note as the description, and expanding one is refused.
+            // 3b. Lane B415: with cheats still off, the mod's page draws every section collapsed and greyed, each badge
+            // reading "Cheats off", and a press on a header is refused with the reason on the status line.
             page.TypeFilter("");
             yield return null;
             int grantIdx = -1;
@@ -213,18 +218,28 @@ namespace FFXU.Modding
             if (!page.IsRichActions) { Finish(false, "Grant AP did not open its rich page while cheats are off"); yield break; }
             if (page.RowCount != 7)
             { Finish(false, $"the locked page shows {page.RowCount} rows, wanted 7 collapsed section headers"); yield break; }
-            if (!page.IsSectionCollapsed("party-ap") || !page.IsSectionCollapsed("members")
-                || !page.IsSectionCollapsed("sph-basic") || !page.IsSectionCollapsed("sph-travel"))
-            { Finish(false, "a section of the locked mod is not collapsed"); yield break; }
-            if (!page.RowText(0).Contains("▸")) { Finish(false, $"row 0 is not a collapsed header: '{page.RowText(0)}'"); yield break; }
-            if (page.Description != ModActions.CheatsOffNote)
-            { Finish(false, $"the locked description is '{page.Description}'"); yield break; }
+            bool allLocked = true, allCollapsed = true;
+            foreach (string id in new[] { "party-ap", "members", "sph-basic", "sph-magic", "sph-key", "sph-stat", "sph-travel" })
+                allLocked &= page.IsSectionLocked(id);
+            for (int i = 0; i < page.RowCount; i++)
+            {
+                allCollapsed &= page.RowText(i).Contains("▸");
+                allLocked &= Badge(page, i).Contains("Cheats off")
+                    && page.RowElementForTest(i).ClassListContains("pc-mod-section-locked");
+            }
+            if (!allLocked || !allCollapsed)
+            { Finish(false, $"the locked page: every section locked+badged {allLocked}, every header collapsed {allCollapsed}"); yield break; }
             page.SetSectionCollapsedForTest("sph-basic", false);
-            // the note shows once, on the description line; the status line must not repeat it (lead fix, B415)
-            if (!page.IsSectionCollapsed("sph-basic") || page.RowCount != 7
-                || page.Description != ModActions.CheatsOffNote || ModActions.Note == ModActions.CheatsOffNote)
-            { Finish(false, "expanding a locked section was not refused, or the note shows twice"); yield break; }
-            Log("cheats off: sections collapsed and greyed, expansion refused, note shown once on the description line");
+            if (!page.IsSectionCollapsed("sph-basic") || page.RowCount != 7)
+            { Finish(false, "expanding a locked section was not refused"); yield break; }
+            // a player's press on the first header (the cursor opens there): refused, the reason once on the status line
+            ModActions.SetNote("");
+            yield return _input.Tap(Key.Enter);
+            yield return Wait(() => ModActions.Note.Contains("cheat mods are off"), 3.0);
+            const string why = "Grant AP & Spheres: Party AP: cheat mods are off (Settings › Mods › Allow cheat mods)";
+            if (ModActions.Note != why || page.RowCount != 7 || !page.IsSectionCollapsed("party-ap"))
+            { Finish(false, $"Enter on a locked header: {page.RowCount} rows, note '{ModActions.Note}', wanted '{why}'"); yield break; }
+            Log("cheats off: 7 sections collapsed and greyed, badges 'Cheats off'; Enter on a header refused: " + ModActions.Note);
             yield return Shot("05b-cheats-off-locked");
 
             // 4. Cheats on: the group republishes unlocked and the page is usable at once, without a mod reload.
@@ -233,7 +248,7 @@ namespace FFXU.Modding
             if (page.RowCount != 8 || page.IsSectionCollapsed("party-ap"))
             { Finish(false, $"after cheats on: {page.RowCount} rows, party-ap collapsed={page.IsSectionCollapsed("party-ap")}"); yield break; }
             int logs1 = CountLogs(mods, "cheat grant");
-            if (logs1 != logs0 + 1) { Finish(false, $"the refusal wrote {logs1 - logs0} log lines"); yield break; }
+            if (logs1 != logs0 + 1) { Finish(false, $"with cheats off {logs1 - logs0} grant lines were written, wanted the one refusal"); yield break; }
             // Party row is row 1 (Party AP header, Party row); button 2 is "+1 S.Lv"
             if (!page.ClickButtonForTest(1, 2)) { Finish(false, "failed to click the party +1 S.Lv button"); yield break; }
             yield return Wait(() => ModActions.Note.Contains("S.Lv") || ModActions.Note.Contains("refused"), 5.0);
@@ -396,6 +411,27 @@ namespace FFXU.Modding
             0x2063 => "Warp Sphere",
             _ => $"sphere 0x{id:x4}",
         };
+
+        /// <summary>Lane B415: Tidus's "+1 S.Lv" grant, called straight from its published button (with cheat mods off
+        /// the page offers none of the locked rows to press): what the gate answered.</summary>
+        private static string RefusedNextLevel()
+        {
+            foreach (var g in ModActions.Groups)
+            {
+                if (g.ModId != GrantAp) continue;
+                foreach (var a in g.Actions)
+                {
+                    if (a.Id != "member-0" || a.SectionId != "members") continue;
+                    foreach (var b in a.Buttons)
+                        if (b.Id == "next") return b.Run?.Invoke();
+                }
+            }
+            return "grant-ap published no 'next' button on Tidus's row";
+        }
+
+        /// <summary>What the badge of section header row <paramref name="row"/> reads (the count's place).</summary>
+        private static string Badge(ModActionsView page, int row) =>
+            page.RowElementForTest(row)?.Q<UnityEngine.UIElements.Label>(className: "pc-mod-section-count")?.text ?? "";
 
         private IEnumerator CloseMenu(Ui ui)
         {
