@@ -32,8 +32,13 @@ namespace FFXU.Modding
         private static readonly List<DynamicExpression> NoWatches = new List<DynamicExpression>();
         /// <summary>The most host time (lane B396) one call may be credited back: FFXU's own work inside a mod's call
         /// (building a result table, wrapping it read-only) does not count against the mod, up to this much a call, so a
-        /// mod that loops on a host call still meets its deadline.</summary>
-        public const double MostHostCreditMs = 50;
+        /// mod that loops on a host call still meets its deadline. A field, not a constant, so the tests can set it to 0.</summary>
+        public static double MostHostCreditMs = 50;
+        /// <summary>Review B396: the steps each host call (an outermost <see cref="BeginHost"/>..<see cref="EndHost"/>)
+        /// charges the mod for its Lua side, about what the read-only prelude's instructions cost before B396. A mod
+        /// that only calls host functions in a loop so passes <see cref="FreeSteps"/> and must meet its deadline; one
+        /// large host call (a scan's whole result) stays a few steps.</summary>
+        public const long HostCallSteps = 16;
 
         private long _deadline, _instructions, _limit, _nativeSteps, _hostStart, _hostCredit, _mostHostCredit;
         private int _untilClock, _hostDepth;
@@ -80,12 +85,20 @@ namespace FFXU.Modding
         {
             if (!_active || _hostDepth == 0) return;
             if (--_hostDepth > 0) return;
+            // review B396: the call into the host is the mod's own step; past FreeSteps the next instruction reads the
+            // clock, so a loop of host calls cannot run 256 instructions' worth of host work past its deadline
+            _nativeSteps += HostCallSteps;
+            if (Steps >= FreeSteps) _untilClock = 1;
             long spent = Stopwatch.GetTimestamp() - _hostStart;
             long credit = Math.Min(spent, _mostHostCredit - _hostCredit);
             if (credit <= 0) return;
             _hostCredit += credit;
             _deadline += credit;
         }
+
+        /// <summary>Whether the call may still be excused for time over its deadline: it has done under
+        /// <see cref="FreeSteps"/> of work (lane B91).</summary>
+        private bool Excused => Steps < FreeSteps;
 
         /// <summary>Lane B396: host work is running inside the call (nothing is counted).</summary>
         public bool InHost => _active && _hostDepth > 0;
@@ -106,7 +119,7 @@ namespace FFXU.Modding
         {
             if (!_active || steps <= 0 || _hostDepth > 0) return;
             _nativeSteps += steps;
-            if (!Tripped && Steps < _limit && (Steps < FreeSteps || Stopwatch.GetTimestamp() < _deadline)) return;
+            if (!Tripped && Steps < _limit && (Excused || Stopwatch.GetTimestamp() < _deadline)) return;
             Tripped = true;
             throw Over();
         }
@@ -119,7 +132,7 @@ namespace FFXU.Modding
             ++_instructions;
             if (--_untilClock > 0 && _instructions < _limit) return false;
             _untilClock = ClockEvery;
-            if (Steps < _limit && (Steps < FreeSteps || Stopwatch.GetTimestamp() < _deadline)) return false;
+            if (Steps < _limit && (Excused || Stopwatch.GetTimestamp() < _deadline)) return false;
             Tripped = true;
             throw Over();
         }
