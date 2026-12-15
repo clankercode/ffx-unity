@@ -99,6 +99,7 @@ namespace FFXU.Runtime.UI
             GameInput.SuppressDirectionalInput = pickerSuppress || overdriveSuppress;
             GameInput.SuppressGameMouse = s.SphereGrid.Open && (s.Menus.MainMask & (1u << SphereGridBit)) != 0;
             _grid.ReadPrePollShortcuts(s, blocked);
+            _equipment.ReadMarkInput(s, blocked);
         }
         internal bool AnyPageOpen
         {

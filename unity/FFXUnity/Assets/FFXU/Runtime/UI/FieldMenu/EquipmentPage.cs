@@ -2,6 +2,7 @@
 using System;
 using FFXU.Api;
 using FFXU.Interop;
+using FFXU.Runtime.EquipmentMarks;
 using FFXU.Runtime.UI.Battle;
 using UnityEngine;
 using UnityEngine.InputSystem;
@@ -73,6 +74,7 @@ namespace FFXU.Runtime.UI.FieldMenu
         private readonly EquipmentModel _model = new EquipmentModel();
         private readonly EquipmentDriver _driver = new EquipmentDriver();
         private readonly UiTextAdapter _textAdapter = new UiTextAdapter();
+        private IEquipmentTextResolver? _stagedText;
 
         private byte[] _buffer = Array.Empty<byte>();
         private bool _open;
@@ -102,6 +104,7 @@ namespace FFXU.Runtime.UI.FieldMenu
         internal Button BackButton => _backButton;
         internal VisualElement SlotElement(int slot) => _slotCards[slot].Root;
         internal VisualElement RowElement(int visibleSlot) => _rowSlots[visibleSlot].Root;
+        internal Button RowMarkToggle(int visibleSlot) => _rowSlots[visibleSlot].MarkToggle;
         internal Button MemberElement(int index) => _memberButtons[index];
         internal Button DialogButton(bool yes) => yes ? _dialogYes : _dialogNo;
         internal int HoveredGameIndex => _hoveredGameIndex;
@@ -221,8 +224,8 @@ namespace FFXU.Runtime.UI.FieldMenu
             _listHeading = Ui.Label(listHead, "equip-list-title", "Weapons");
             _listCounter = Ui.Label(listHead, "equip-list-counter", "");
 
-            _moreAbove = Ui.Label(_listCard, "equip-more", "");
-            Ui.Show(_moreAbove, false);
+            _moreAbove = Ui.Label(_listCard, "equip-more", " ");
+            _moreAbove.style.visibility = Visibility.Hidden;
 
             _listContentRow = new VisualElement { name = "equip-list-content" };
             _listContentRow.AddToClassList("equip-list-content");
@@ -248,8 +251,8 @@ namespace FFXU.Runtime.UI.FieldMenu
                 "equip-scroll-thumb", SeekListLine);
             _listContentRow.RegisterCallback<GeometryChangedEvent>(_ => FitList());
 
-            _moreBelow = Ui.Label(_listCard, "equip-more", "");
-            Ui.Show(_moreBelow, false);
+            _moreBelow = Ui.Label(_listCard, "equip-more", " ");
+            _moreBelow.style.visibility = Visibility.Hidden;
 
             // B80 Comparison Pane.
             _compareBox = new VisualElement { name = "equip-compare" };
@@ -367,6 +370,12 @@ namespace FFXU.Runtime.UI.FieldMenu
 
         private void RegisterRowPointer(GearRowSlot slot)
         {
+            // Small per-row mark toggle cycles none -> for sale -> favourite -> none without equipping the piece.
+            slot.MarkToggle.clicked += () => CycleMarkAt(slot.GameIndex);
+            slot.MarkToggle.RegisterCallback<ClickEvent>(e => e.StopPropagation());
+            slot.MarkToggle.RegisterCallback<PointerDownEvent>(e => e.StopPropagation());
+            slot.MarkToggle.RegisterCallback<PointerUpEvent>(e => e.StopPropagation());
+
             // Hover highlights and fills the B80 compare pane + stat preview ONLY (never sends game inputs).
             slot.Root.RegisterCallback<PointerEnterEvent>(_ => SetHover(slot.GameIndex));
             slot.Root.RegisterCallback<PointerLeaveEvent>(_ =>
@@ -433,6 +442,11 @@ namespace FFXU.Runtime.UI.FieldMenu
             if (n <= 0 || !_state.Parse(_buffer, n) || !_state.Open || _state.CurrentPlayer >= 8)
                 return;
 
+            var marks = EquipmentMarksStore.Current;
+            if (marks.SaveKey.Length == 0 && s.Save.Valid)
+                marks.EnsureDefaultIdentity(EquipmentMarksStore.SaveKeyForSession(text.Member(s, 0)));
+            marks.ReconcileEquipment(_state);
+
             _driver.Observe(_state);
 
             // Snap visual scroll back to game cursor whenever the game's cursor, slot, member, or list mode changes.
@@ -459,6 +473,7 @@ namespace FFXU.Runtime.UI.FieldMenu
             _hasChangeKey = true;
             _lastChangeKey = key;
             _textAdapter.Bind(text, s);
+            _stagedText = null;
             _model.Build(_state, _textAdapter, _hoveredGameIndex, _scrollOffset);
             ApplyModel(log: true);
         }
@@ -475,6 +490,7 @@ namespace FFXU.Runtime.UI.FieldMenu
             _state.CopyFrom(state);
             _hoveredGameIndex = hoveredIndex;
             _scrollOffset = scrollOffset;
+            _stagedText = text;
             _model.Build(_state, text, hoveredIndex, scrollOffset);
             if (!_model.Visible)
             {
@@ -655,14 +671,9 @@ namespace FFXU.Runtime.UI.FieldMenu
 
         private void FitList()
         {
-            float layer = _layer.contentRect.height, panel = _panel.layout.height, content = _listContentRow.layout.height;
-            float avail;
-            if (layer > 1f && panel > 1f && !float.IsNaN(content))
-                avail = Math.Max(content, layer * 0.92f - (panel - content));
-            else
-                avail = _listContentRow.contentRect.height;
-            if (!(avail > 1f)) return;
-            int fit = ListWindow.FitLines(avail, GearRowLinePixels, 1, EquipmentModel.MaxVisibleRows);
+            float content = _listContentRow.contentRect.height;
+            if (!(content > 1f)) return;
+            int fit = ListWindow.FitLines(content, GearRowLinePixels, 1, EquipmentModel.MaxVisibleRows);
             if (fit == _model.FitRows) return;
             _model.FitRows = fit;
             _hasChangeKey = false;
@@ -679,6 +690,44 @@ namespace FFXU.Runtime.UI.FieldMenu
         {
             if (!_open || !_state.Open) return;
             _driver.ClickSlot(slot, _state, Time.realtimeSinceStartupAsDouble);
+        }
+
+        /// <summary>
+        /// Called right before <see cref="GameInput.Poll"/> (via <see cref="FieldMenuView.SyncHorizontalNav"/>) so
+        /// the rebindable mark key (default Z) or pad West cycles the active row's mark without leaking to the game.
+        /// </summary>
+        internal void ReadMarkInput(Snapshot s, bool blocked)
+        {
+            if (blocked || !_open || !_state.Open || _state.DialogOpen || s == null || (s.Menus.MainMask & (1u << Bit)) == 0)
+                return;
+            bool keyPressed = FfxuKeys.Pressed(FfxuAction.EquipMark);
+            var pad = Gamepad.current;
+            bool padPressed = pad != null && pad.buttonWest.wasPressedThisFrame;
+            if (!keyPressed && !padPressed) return;
+            if (keyPressed)
+            {
+                int scan = FfxuKeys.ScanOf(FfxuAction.EquipMark);
+                if (scan > 0) GameInput.WithholdUntilReleased(scan);
+            }
+            if (padPressed) GameInput.WithholdPadButtonUntilReleased(0x4000);
+            int target = _hoveredGameIndex >= 0 ? _hoveredGameIndex : (_state.ListOpen ? _state.ListCursor : -1);
+            if (target >= 0) CycleMarkAt(target);
+        }
+
+        /// <summary>Cycles the mark (none → for sale → favourite → none) on row <paramref name="gameIndex"/>.</summary>
+        internal EquipmentMark CycleMarkAt(int gameIndex)
+        {
+            if (!_open || !_state.Open || _state.DialogOpen) return EquipmentMark.None;
+            if (gameIndex < 0 || gameIndex >= _state.Entries.Count) return EquipmentMark.None;
+            var g = _state.Entries[gameIndex];
+            if (!g.Valid || g.IsUnequip) return EquipmentMark.None;
+            var id = GearIdentity.FromEquipment(in g);
+            if (!id.Valid) return EquipmentMark.None;
+            var marks = EquipmentMarksStore.Current;
+            if (marks.SaveKey.Length == 0) marks.EnsureDefaultIdentity("session-default");
+            var next = marks.CycleMark(in id);
+            RefreshFromCurrentState();
+            return next;
         }
 
         internal void OnRowClick(int gameIndex)
@@ -713,11 +762,12 @@ namespace FFXU.Runtime.UI.FieldMenu
 
         private void RefreshFromCurrentState()
         {
-            if (!_open || !_state.Open || !_textAdapter.HasText) return;
+            var resolver = _stagedText ?? (_textAdapter.HasText ? (IEquipmentTextResolver)_textAdapter : null);
+            if (!_open || !_state.Open || resolver == null) return;
             bool classic = Looks.LiveLook.Classic;
             _lastChangeKey = EquipmentModel.ChangeKey(_state, _hoveredGameIndex, _scrollOffset, classic);
             _hasChangeKey = true;
-            _model.Build(_state, _textAdapter, _hoveredGameIndex, _scrollOffset);
+            _model.Build(_state, resolver, _hoveredGameIndex, _scrollOffset);
             ApplyModel(log: false);
         }
 
@@ -770,12 +820,12 @@ namespace FFXU.Runtime.UI.FieldMenu
             Ui.Text(_listCounter, rangeText);
 
             bool hasAbove = _model.AboveCount > 0;
-            Ui.Show(_moreAbove, hasAbove);
-            if (hasAbove) Ui.Text(_moreAbove, $"▲  {_model.AboveCount} more above");
+            _moreAbove.style.visibility = hasAbove ? Visibility.Visible : Visibility.Hidden;
+            Ui.Text(_moreAbove, hasAbove ? $"▲  {_model.AboveCount} more above" : " ");
 
             bool hasBelow = _model.BelowCount > 0;
-            Ui.Show(_moreBelow, hasBelow);
-            if (hasBelow) Ui.Text(_moreBelow, $"▼  {_model.BelowCount} more below");
+            _moreBelow.style.visibility = hasBelow ? Visibility.Visible : Visibility.Hidden;
+            Ui.Text(_moreBelow, hasBelow ? $"▼  {_model.BelowCount} more below" : " ");
 
             bool empty = _model.VisibleRows.Count == 0;
             Ui.Show(_emptyList, empty);
@@ -961,6 +1011,7 @@ namespace FFXU.Runtime.UI.FieldMenu
         private sealed class GearRowSlot
         {
             internal readonly VisualElement Root;
+            internal readonly Button MarkToggle;
             internal int GameIndex = -1;
             internal int TouchId = -1;
             private readonly Label _mark, _name, _dots, _badge;
@@ -972,6 +1023,9 @@ namespace FFXU.Runtime.UI.FieldMenu
                 parent.Add(Root);
 
                 _mark = Ui.Label(Root, "equip-row-mark", "");
+                MarkToggle = new Button { name = "equip-row-flag-" + index, text = "·", focusable = false };
+                MarkToggle.AddToClassList("equip-row-flag");
+                Root.Add(MarkToggle);
                 _name = Ui.Label(Root, "equip-row-name", "");
                 _dots = Ui.Label(Root, "equip-row-dots", "");
                 _badge = Ui.Label(Root, "equip-row-badge", "");
@@ -983,6 +1037,15 @@ namespace FFXU.Runtime.UI.FieldMenu
                 GameIndex = r.GameIndex;
                 Ui.Show(Root, true);
                 Ui.Text(_mark, r.IsCursor ? "▸" : "");
+                Ui.Show(MarkToggle, !r.IsUnequip);
+                if (!r.IsUnequip)
+                {
+                    string glyph = r.Mark == EquipmentMark.None ? "·" : EquipmentMarkText.Glyph(r.Mark);
+                    if (MarkToggle.text != glyph) MarkToggle.text = glyph;
+                    MarkToggle.EnableInClassList("equip-row-flag-none", r.Mark == EquipmentMark.None);
+                    MarkToggle.EnableInClassList("equip-row-flag-sale", r.Mark == EquipmentMark.ForSale);
+                    MarkToggle.EnableInClassList("equip-row-flag-fav", r.Mark == EquipmentMark.Favourite);
+                }
                 Ui.Text(_name, r.Name);
                 Ui.Text(_dots, r.SlotDots);
                 Ui.Show(_dots, r.SlotDots.Length > 0);

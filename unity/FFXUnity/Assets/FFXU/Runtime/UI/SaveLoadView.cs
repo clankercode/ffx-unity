@@ -11,8 +11,8 @@ namespace FFXU.Runtime.UI
         private readonly MenuList _list, _buttons;
         private readonly List<string> _rows = new();
         private readonly string[] _answers = new string[2];
-        private int _version = -1, _top, _askedLoad = -1;
-        private bool _open;
+        private int _version = -1, _top, _askedLoad = -1, _classicLoadSlot = -1;
+        private bool _open, _sawClassicLoadConfirm;
         private uint _state;
 
         internal SaveLoadView(VisualElement root, Ui ui)
@@ -56,8 +56,25 @@ namespace FFXU.Runtime.UI
 
         internal void Render(Snapshot s, FlashScreens flash)
         {
-            bool open = MachineShowsScreen(s.Menus.SaveState) && flash.Shown > 0;
-            _state = s.Menus.SaveState;
+            uint st = s.Menus.SaveState;
+            bool inLoad = st is >= 0xb and <= 0x11;
+            if (inLoad)
+            {
+                if (s.Menus.SaveCursor >= 0) _classicLoadSlot = s.Menus.SaveCursor;
+                if (st is 0xd or 0xe or 0xf or 0x10) _sawClassicLoadConfirm = true;
+            }
+            else if (_sawClassicLoadConfirm)
+            {
+                _sawClassicLoadConfirm = false;
+                if (_classicLoadSlot >= 0)
+                {
+                    bool classic = !(GameHost.Instance?.Game?.AnywhereActive ?? false);
+                    EquipmentMarks.EquipmentMarksStore.Current.SetSaveIdentity(
+                        EquipmentMarks.EquipmentMarksStore.SaveKeyForSlot(classic, _classicLoadSlot), forceReload: true);
+                }
+            }
+            bool open = MachineShowsScreen(st) && flash.Shown > 0;
+            _state = st;
             Ui.Show(_dim, open);
             bool wasOpen = _open; _open = open;
             if (!open || wasOpen && _version == flash.Version && _top == s.Menus.SaveTop) return;
