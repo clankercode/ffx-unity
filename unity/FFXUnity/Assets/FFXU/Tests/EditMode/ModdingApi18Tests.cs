@@ -16,7 +16,7 @@ namespace FFXU.Tests
 {
     public sealed partial class ModdingTests
     {
-        private sealed class PrimerCheatServices : Services, IModCheats, IModPrimers, IModPrimerCheats
+        private class PrimerCheatServices : Services, IModCheats, IModPrimers, IModPrimerCheats
         {
             public bool Allowed;
             public int Known = -1;
@@ -515,7 +515,7 @@ end)
             Assert.That(File.Exists(tomlPath), Is.True, "bundled primer-helper/mod.toml must exist");
             var manifest = ModManifest.Parse(File.ReadAllText(tomlPath), "primer-helper", out string parseErr);
             Assert.That(manifest, Is.Not.Null, parseErr);
-            Assert.That(manifest.Api, Is.EqualTo(23), "lane B396: the saves are ranked by ffxu.primers.holding");
+            Assert.That(manifest.Api, Is.EqualTo(27), "lane B399: the guide reads place names (ffxu.places, API 27)");
             Assert.That(manifest.Enabled, Is.True, "lane B396: on by default (its learning still needs Allow cheat mods)");
             Assert.That(manifest.Cheats, Is.True);
 
@@ -545,7 +545,7 @@ end)
             Assert.That(scanIdx, Is.GreaterThanOrEqualTo(0));
             Assert.That(FindButtonIndex(win, "Learn all primers from my saves"), Is.LessThan(0), "nothing to learn from before a scan");
             Assert.That(FindButtonIndex(win, "Learn all 26 (24 left)"), Is.GreaterThanOrEqualTo(0));
-            Assert.That(FindItemIndex(win, ModItemKind.List), Is.LessThan(0));
+            Assert.That(FindItemById(win, "saves"), Is.LessThan(0), "no saves list before a scan");
 
             // The compilation sphere's own screen: the same window, now for that screen too
             _state.CompilationSphere = true;
@@ -561,7 +561,7 @@ end)
             host.Fire(ModEvent.PrimersScanned);
             win = mod.OpenWindows[0];
             Assert.That(win.Title, Does.Contain("(2/26)"));
-            int listIdx = FindItemIndex(win, ModItemKind.List);
+            int listIdx = FindItemById(win, "saves");
             Assert.That(listIdx, Is.GreaterThanOrEqualTo(0));
             Assert.That(win.Items[listIdx].Rows, Is.EqualTo(new[] { "Save 250 (23)", "Save 200 (5)", "Autosave (2)" }),
                 "one row a save that holds a missing primer, the save holding the most first");
@@ -603,7 +603,7 @@ end)
             Assert.That(win.Title, Does.Contain("(25/26)"));
             Assert.That(Texts(win), Does.Contain("[Missing: XXVI]"));
             Assert.That(Texts(win), Does.Contain("[No scanned save holds a primer you are missing.]"));
-            Assert.That(FindItemIndex(win, ModItemKind.List), Is.LessThan(0));
+            Assert.That(FindItemById(win, "saves"), Is.LessThan(0));
             Assert.That(FindButtonIndex(win, "Learn all primers from my saves"), Is.LessThan(0));
             int learnAllIdx = FindButtonIndex(win, "Learn all 26 (1 left)");
             Assert.That(learnAllIdx, Is.GreaterThanOrEqualTo(0));
@@ -681,6 +681,7 @@ end)
             int idle = Allocations.Least(() => host.Fire(ModEvent.PrimersChanged));
             int redraw = Allocations.Least(() => { svc.Known = svc.Known == 0x7 ? 0xb : 0x7; host.Fire(ModEvent.PrimersChanged); });
             Assert.That(mod.UiCallsMade, Is.GreaterThan(ui), "changed letters redraw");
+            Assert.That(mod.Running, Is.True, "the redraws ran without error: " + mod.Error);
             Assert.That(idle, Is.LessThan(redraw), "an unchanged event is the Lua call alone; changed letters redraw the window");
 
             _state.CompilationSphere = false;
