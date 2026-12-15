@@ -38,6 +38,7 @@ namespace FFXU.Modding
 
         private string _mode = "league";
         private string _shotsDir;
+        private string _saveOutPath;
         private int _costSeconds;
         private double _fastSpeed = 8.0;
         private double _timeoutSec = 240.0;
@@ -58,6 +59,9 @@ namespace FFXU.Modding
                 st._shotsDir = Path.GetFullPath(Path.IsPathRooted(shots) ? shots : Path.Combine(Paths.Data, shots));
                 Directory.CreateDirectory(st._shotsDir);
             }
+            string saveOut = GameSettings.Arg("scorers-save-out");
+            if (!string.IsNullOrEmpty(saveOut))
+                st._saveOutPath = Path.GetFullPath(Path.IsPathRooted(saveOut) ? saveOut : Path.Combine(Paths.Data, saveOut));
             st._costSeconds = Math.Clamp(GameSettings.Int("scorers-cost", 0), 0, 30);
             st._fastSpeed = Math.Clamp(GameSettings.Int("scorers-speed", 16), 1, 16);
             st._timeoutSec = Math.Clamp(GameSettings.Int("scorers-timeout", 240), 30, 600);
@@ -228,8 +232,20 @@ namespace FFXU.Modding
                     yield break;
                 }
 
+                // In make-save mode, once bltz0201 returns us to Calm Lands after Round 1, write a 0x6900-byte save pack!
+                if (_mode == "make-save" && sawResults && s.World.Map != StadiumRoom && s.World.Map != MatchRoom && s.World.Map != ResultRoom
+                    && s.World.PlayerControl && !s.World.Fading)
+                {
+                    host.Game.SetSpeed(1.0);
+                    Application.targetFrameRate = origCap;
+                    QualitySettings.vSyncCount = origVsync;
+                    for (int f = 0; f < 10; f++) yield return null;
+                    yield return WriteLeagueSavePack(host, deadline);
+                    yield break;
+                }
+
                 // If bltz0201 returned us to the Calm Lands (map 223) after Round 1, warp straight back into room 347 for Round 2!
-                if (sawResults && s.World.Map != StadiumRoom && s.World.Map != MatchRoom && s.World.Map != ResultRoom
+                if (_mode != "make-save" && sawResults && s.World.Map != StadiumRoom && s.World.Map != MatchRoom && s.World.Map != ResultRoom
                     && s.World.PlayerControl && !s.World.Fading && Time.realtimeSinceStartupAsDouble >= lastWarpBack)
                 {
                     lastWarpBack = Time.realtimeSinceStartupAsDouble + 1.5;
@@ -255,7 +271,7 @@ namespace FFXU.Modding
                 }
 
                 // Target: Round 2 match (after Round 1 results populated real scorers, OR Round 1 if goals already scored!)
-                bool readyForMatchCheck = !matchCaptured && s.World.Map == MatchRoom && ui.Blitz.Shown && st.Active
+                bool readyForMatchCheck = _mode != "make-save" && !matchCaptured && s.World.Map == MatchRoom && ui.Blitz.Shown && st.Active
                     && sc.Active && sc.Competition == BlitzScorers.CompLeague
                     && (sawResults || sc.Round >= 2) && sc.Count > 0 && st.Clock >= 2;
 
@@ -336,7 +352,9 @@ namespace FFXU.Modding
                     host.Game.SetSpeed(_fastSpeed);
                 if (unchecked(s.Update - lastTap) >= 6)
                 {
-                    int scan = PickLeagueKey(s, ui, sc, wantSetMark: matchCaptured && !halftimeCaptured && sc.Round >= 2 && sc.Count > 0);
+                    int scan = PickLeagueKey(s, ui, sc,
+                        wantSetMark: matchCaptured && !halftimeCaptured && sc.Round >= 2 && sc.Count > 0,
+                        wantExitToField: _mode == "make-save");
                     if (scan != 0)
                     {
                         lastTap = s.Update;
@@ -625,7 +643,40 @@ namespace FFXU.Modding
             return WantsConfirm(s) ? ConfirmScan : 0;
         }
 
-        private static int PickLeagueKey(Snapshot s, Ui ui, BlitzScorers sc, bool wantSetMark)
+        private IEnumerator WriteLeagueSavePack(GameHost host, double deadline)
+        {
+            string path = string.IsNullOrEmpty(_saveOutPath)
+                ? Path.Combine(Paths.Data, "league-r2.ffx")
+                : _saveOutPath;
+            Directory.CreateDirectory(Path.GetDirectoryName(path));
+            if (!host.Game.RequestSavePack())
+            {
+                Finish(false, "RequestSavePack failed: " + host.Game.LastError);
+                yield break;
+            }
+            var packed = new byte[FFXU.Runtime.Saves.SaveLibrary.SaveSize];
+            var text = new byte[8192];
+            while (Time.realtimeSinceStartupAsDouble < deadline)
+            {
+                int code = host.Game.TakeSavePack(packed, text);
+                if (code == 1)
+                {
+                    File.WriteAllBytes(path, packed);
+                    Log($"wrote Round 2 league save pack: {path} ({packed.Length} bytes)");
+                    Finish(true, $"saved {path} ({packed.Length} bytes)");
+                    yield break;
+                }
+                if (code != 0)
+                {
+                    Finish(false, $"TakeSavePack returned {code}: {FFXU.Interop.FfxGame.SaveResponseText(text)}");
+                    yield break;
+                }
+                yield return null;
+            }
+            Finish(false, "timed out waiting for TakeSavePack");
+        }
+
+        private static int PickLeagueKey(Snapshot s, Ui ui, BlitzScorers sc, bool wantSetMark, bool wantExitToField)
         {
             var st = ui.Blitz.State;
             foreach (var m in s.Messages)
@@ -660,12 +711,11 @@ namespace FFXU.Modding
                     if (rows > 2 && m.Choice < rows - 1 && (msg == 20 || endsOk))
                         return DownScan;
 
-                    // bltz0201 post-match "Continue playing blitzball / Back" (2 rows): pick Continue (row containing Continue or row 0/1)
+                    // bltz0201 post-match "Back / Continue playing blitzball" (2 rows)
                     if (s.World.Map == ResultRoom && rows == 2)
                     {
-                        // Check if row 0 is "Continue" or "Back" by scanning lines
                         var lines = text.Split('\n');
-                        int targetRow = -1;
+                        int continueRow = -1;
                         int choiceIdx = 0;
                         for (int i = 0; i < lines.Length; i++)
                         {
@@ -673,20 +723,23 @@ namespace FFXU.Modding
                             if (ln.Length == 0) continue;
                             if (ln.IndexOf("Continue", StringComparison.OrdinalIgnoreCase) >= 0)
                             {
-                                targetRow = choiceIdx;
+                                continueRow = choiceIdx;
                                 break;
                             }
                             if (ln.IndexOf("Quit", StringComparison.OrdinalIgnoreCase) >= 0
                                 || ln.IndexOf("Back", StringComparison.OrdinalIgnoreCase) >= 0
                                 || ln.IndexOf("Exit", StringComparison.OrdinalIgnoreCase) >= 0)
                             {
-                                targetRow = choiceIdx == 0 ? 1 : 0;
+                                continueRow = choiceIdx == 0 ? 1 : 0;
                                 break;
                             }
                             choiceIdx++;
                         }
-                        if (targetRow >= 0 && targetRow < rows)
+                        if (continueRow >= 0 && continueRow < rows)
+                        {
+                            int targetRow = wantExitToField ? (continueRow == 0 ? 1 : 0) : continueRow;
                             return m.Choice < targetRow ? DownScan : m.Choice > targetRow ? UpScan : ConfirmScan;
+                        }
                     }
                 }
             }
