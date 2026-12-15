@@ -359,6 +359,63 @@ namespace FFXU.Tests
             Assert.That(problems, Is.Empty);
         }
 
+        /// <summary>
+        /// The note under the Esc menu's Mods page wraps, so it has room for the whole reason where the pickup feed's
+        /// one line has not (B370's review): a page action whose cheat is refused gives the whole reason back to the
+        /// page (<see cref="ModHost.RefusedCheat"/>), for every cheat and from a button row too, while its toast is the
+        /// short one; an action that asked for nothing refused leaves nothing.
+        /// </summary>
+        [Test]
+        public void AModsPageActionGivesTheWholeReasonOfItsRefusedCheatToThePage()
+        {
+            var svc = new EveryCheatServices { Allowed = false };
+            _services = svc;
+            var mods = new[] {
+                ("cap", 12, "grant_ap(0, 500)"),
+                ("citem", 16, "grant_item(0x2001, 1)"),
+                ("cair", 17, "unlock_airship('all')"),
+                ("cprim", 18, "learn_primers('all')"),
+            };
+            foreach (var (id, api, call) in mods)
+            {
+                Write(id, "ffxu.menu.action('go', 'Go', function() ffxu.cheats." + call + " end)\n"
+                    + "ffxu.menu.action('noop', 'Noop', function() end)", Toml(id, api, "cheats = true\n"));
+                // the same call from a button row (API 16), and from a mod whose mod.toml does not ask for cheats
+                Write("row-" + id, "ffxu.menu.row('r', 'Row', { { id = 'b', label = 'Go', fn = function() ffxu.cheats." + call + " end } })",
+                    Toml("row-" + id, Math.Max(api, 16), "cheats = true\n"));
+                Write("plain-" + id, "ffxu.menu.action('go', 'Go', function() ffxu.cheats." + call + " end)", Toml("plain-" + id, api));
+            }
+            var host = Load();
+            foreach (var (id, _, _) in mods)
+            {
+                var mod = host.Find(id);
+                Assert.That(mod.Running, Is.True, mod.Error);
+                Assert.That(host.RunAction(id, "go"), Is.Null, id + ": the action ran");
+                Assert.That(host.RefusedCheat(id), Is.EqualTo(ModHost.CheatsOff), id + ": the whole reason for the page");
+                Assert.That(LastToast(svc, id), Is.EqualTo("Mod " + id + ": cheats are off"), id + ": the toast says it short");
+
+                Assert.That(host.RunActionButton("row-" + id, "r", "b"), Is.Null, id + " row: the button ran");
+                Assert.That(host.RefusedCheat("row-" + id), Is.EqualTo(ModHost.CheatsOff), id + " row: the whole reason");
+
+                Assert.That(host.RunAction("plain-" + id, "go"), Is.Null);
+                Assert.That(host.RefusedCheat("plain-" + id), Is.EqualTo(ModHost.CheatsNotAsked), id + " plain: the whole reason");
+
+                // An action that asked for nothing refused leaves nothing for the page
+                Assert.That(host.RunAction(id, "noop"), Is.Null);
+                Assert.That(host.RefusedCheat(id), Is.Null, id + ": nothing was refused by 'noop'");
+            }
+
+            // The game's own refusal at once is given whole too; a call that went through leaves nothing
+            svc.Allowed = true;
+            svc.Refusal = "the game is not running";
+            Assert.That(host.RunAction("cap", "go"), Is.Null);
+            Assert.That(host.RefusedCheat("cap"), Is.EqualTo("the game is not running"));
+            svc.Refusal = null;
+            Assert.That(host.RunAction("cap", "go"), Is.Null);
+            Assert.That(svc.Sent, Does.Contain("grant_ap"), "the grant was sent");
+            Assert.That(host.RefusedCheat("cap"), Is.Null, "nothing was refused");
+        }
+
         // ---- Every cheat ------------------------------------------------------------------------------------------
 
         /// <summary>

@@ -1472,7 +1472,7 @@ namespace FFXU.Modding
                         Label = a.Label,
                         Description = a.Description,
                         SectionId = a.SectionId,
-                        Run = a.Buttons.Count == 0 ? (Func<string>)(() => _host.RunAction(modId, actionId)) : null,
+                        Run = a.Buttons.Count == 0 ? (Func<string>)(() => WhyNot(modId, () => _host.RunAction(modId, actionId))) : null,
                     };
                     foreach (var b in a.Buttons)
                     {
@@ -1482,7 +1482,7 @@ namespace FFXU.Modding
                             Id = b.Id,
                             Label = b.Label,
                             Description = b.Description,
-                            Run = () => _host.RunActionButton(modId, actionId, buttonId),
+                            Run = () => WhyNot(modId, () => _host.RunActionButton(modId, actionId, buttonId)),
                         });
                     }
                     g.Actions.Add(item);
@@ -1491,6 +1491,13 @@ namespace FFXU.Modding
             }
             ModActions.Set(groups);
         }
+
+        /// <summary>
+        /// What a Mods-page action gives the page (<see cref="ModAction.Run"/>): why the host had nothing to run, else
+        /// the whole reason of the cheat the action asked for and was refused. The note under the page's list wraps and
+        /// has room for it, where the toast says the reason short (B370's review).
+        /// </summary>
+        private string WhyNot(string modId, Func<string> run) => run() ?? _host.RefusedCheat(modId);
 
         /// <summary>Settings › Mods › Allow cheat mods, or <c>--allow-cheat-mods</c> for this run.</summary>
         public bool CheatsAllowed => UserSettings.Current.AllowCheatMods || GameSettings.Flag("allow-cheat-mods");

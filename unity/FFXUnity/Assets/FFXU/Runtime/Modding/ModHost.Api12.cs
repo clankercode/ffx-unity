@@ -69,6 +69,11 @@ namespace FFXU.Modding
             /// <summary>API 16: collapsible sections for its Mods-page actions, in the order added.</summary>
             internal readonly List<ModMenuSection> MenuSections = new List<ModMenuSection>();
             public IReadOnlyList<ModMenuSection> Sections => MenuSections;
+            /// <summary>
+            /// The whole reason of the last cheat refused while one of the mod's Mods-page actions ran (B370's review),
+            /// or null: <see cref="RefusedCheat"/>.
+            /// </summary>
+            internal string LastRefusal;
         }
 
         private sealed class PendingGrant
@@ -180,9 +185,21 @@ namespace FFXU.Modding
             ModMenuAction action = null;
             foreach (var x in m.MenuActions) if (x.Id == actionId) { action = x; break; }
             if (action == null || action.Fn == null) return "the mod no longer has that action";
+            m.LastRefusal = null;
             PushState(m);
             Invoke(m, action.Fn, m.Args0, EventBudgetMs, "menu action '" + actionId + "'");
             return m.Running ? null : m.Error;
+        }
+
+        /// <summary>
+        /// The whole reason of the cheat that mod <paramref name="modId"/>'s last Mods-page action asked for and was
+        /// refused (B370's review), or null when none was. The page's note under its list wraps and has room for it;
+        /// the toast says the reason short (<see cref="CheatRefusalToast"/>).
+        /// </summary>
+        public string RefusedCheat(string modId)
+        {
+            var m = Find(modId);
+            return m != null && m.Running && !string.IsNullOrEmpty(m.LastRefusal) ? m.LastRefusal : null;
         }
 
         // ---- ffxu.cheats --------------------------------------------------------------------------------------------
@@ -359,11 +376,15 @@ namespace FFXU.Modding
             return refused;
         }
 
-        /// <summary>One refused cheat: one log line with what was asked and the whole reason, and a toast that leads with the reason.</summary>
+        /// <summary>
+        /// One refused cheat: one log line with what was asked and the whole reason, a toast that leads with the reason
+        /// said short, and the whole reason for the Mods page's note (<see cref="RefusedCheat"/>).
+        /// </summary>
         private void RefuseCheat(Mod m, string what, string refused)
         {
             _services.Log(m.Id, $"cheat {what}: refused: {refused}", true);
             _services.Toast(m.Id, CheatRefusalToast(m.Name, refused), true);
+            m.LastRefusal = refused;
         }
 
         private DynValue GrantAp(Mod m, CallbackArguments a)
