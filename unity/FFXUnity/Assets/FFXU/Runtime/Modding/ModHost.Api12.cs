@@ -589,6 +589,7 @@ namespace FFXU.Modding
         /// </summary>
         public void PollCheats()
         {
+            SyncKeep(); // lane B431 review: the game keeps nothing unlearned while cheats are off or the curator mod stops
             if (_grants.Count == 0 || _services is not IModCheats cheats) return;
             var itemCheats = _services as IModItemCheats;
             var airshipCheats = _services as IModAirshipCheats;

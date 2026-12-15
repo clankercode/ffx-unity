@@ -333,6 +333,49 @@ namespace FFXU.Tests
             Assert.That(_services.Toasts, Has.None.Matches<(string Mod, string Text, bool Error)>(t => t.Text.Contains("keep")), "the list push is logged, not toasted");
         }
 
+        [Test]
+        public void TheGameKeepsNothingWhileCheatsAreOffOrTheCuratorModStops()
+        {
+            // review of B431: the native kept set is the game's, not the mod's. While cheats are off, or once the mod that
+            // pushed it stops (switched off, reloaded, all mods off), the game must clear no learned bit again.
+            const string Empty = "{\"keep\":[]}", List = "{\"keep\":[[12294,12310],[],[12342]]}";
+            WriteMod("curator",
+                "ffxu.menu.action('go', 'Go', function() ffxu.cheats.keep_unlearned({ { 0x3006, 0x3016 }, {}, { 0x3036 } }) end)\n",
+                30, cheats: true);
+            WriteMod("other", "ffxu.log('x')\n", 30, cheats: true);
+            _services.Allowed = true;
+            var host = Load();
+            host.RunAction("curator", "go");
+            Assert.That(_services.Kept, Is.EqualTo(new[] { List }));
+
+            host.PollCheats();
+            Assert.That(_services.Kept, Has.Count.EqualTo(1), "nothing pushed again while nothing changed");
+
+            _services.Allowed = false;
+            host.PollCheats();
+            Assert.That(_services.Kept[^1], Is.EqualTo(Empty), "cheats off: the game keeps nothing unlearned");
+            host.PollCheats();
+            Assert.That(_services.Kept, Has.Count.EqualTo(2), "pushed once per change");
+
+            _services.Allowed = true;
+            host.PollCheats();
+            Assert.That(_services.Kept[^1], Is.EqualTo(List), "cheats back on: the running mod's list is back at once");
+
+            host.Reload("other");
+            Assert.That(_services.Kept[^1], Is.EqualTo(List), "another mod stopping leaves the curator's list");
+
+            _services.KeepRefusal = "the game is not running";
+            host.UnloadAll();
+            host.PollCheats();
+            Assert.That(_services.Kept[^1], Is.EqualTo(List), "the clear failed: nothing recorded yet");
+            _services.KeepRefusal = null;
+            host.PollCheats();
+            Assert.That(_services.Kept[^1], Is.EqualTo(Empty), "mods off: the clear is retried until the game takes it");
+            int pushes = _services.Kept.Count;
+            host.PollCheats();
+            Assert.That(_services.Kept, Has.Count.EqualTo(pushes), "then nothing more");
+        }
+
         // ---- the page action ---------------------------------------------------------------------------------------
 
         [Test]
