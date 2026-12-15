@@ -395,6 +395,7 @@ namespace FFXU.Runtime.UI.Blitz
                     }
                 }
             }
+            if (_modRoot.childCount > 0) _modRoot.BringToFront();
             Ui.Show(_modRoot, _modRoot.childCount > 0);
         }
 
