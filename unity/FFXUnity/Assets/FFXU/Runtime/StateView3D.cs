@@ -1747,6 +1747,23 @@ namespace FFXU.Runtime
             ObjectsPlaced = placed; ObjectsUnmatched = unmatched; Morphed = (_morphs.Count, moved);
         }
 
+        /// <summary>Lane B369: live drawn transform and interpolation state of a map object mesh (for self-tests).</summary>
+        internal bool TryGetObjectTransform(uint objId, int meshIndex, out Transform? transform, out bool enabled, out bool interpolates)
+        {
+            if (_objectNodes.TryGetValue((objId, meshIndex), out var entry) && entry.Parts.Length > 0 && entry.Parts[0].Renderer != null)
+            {
+                var r = entry.Parts[0].Renderer;
+                transform = r.transform;
+                enabled = r.enabled && r.gameObject.activeInHierarchy;
+                interpolates = entry.Interpolates;
+                return true;
+            }
+            transform = null;
+            enabled = false;
+            interpolates = false;
+            return false;
+        }
+
         // This layout is shared by the camera and map objects, but an object has no -Z camera convention.
         // Direct sign flips match Gd.Space.Matrix (Mirror * M * Mirror) without two 4x4 matrix multiplies.
         internal static Pose ObjectMatrix(float[] m) => new(new Matrix4x4(
