@@ -1225,6 +1225,50 @@ is found, its destinations window on the airship NavMap folds to its heading, `>
 the heading shows the list again. The password window does not fold (the player is using it), and below nine found the
 window stays open as before.
 
+## API version 25
+
+`api = 25` in `mod.toml` (lane B416, save-editor-1). Everything in API 1 to 24 stays; older mods (`api <= 24`) see none
+of the API 25 additions.
+
+### Read-only save-block inspection (`ffxu.save`)
+
+Exposes structured read-only snapshots of the running game's save block (`g_SaveData`) without requiring `cheats = true`.
+Every returned table is read-only and returns `nil` (never an error) when no game is loaded. Call on open / `map_loaded`
+/ refresh rather than every frame.
+
+| Name | What it does |
+| --- | --- |
+| `ffxu.save.party()` | Read-only table `{ members, front, reserve, aeons }` (or `nil` with no game). `members` (`1..7`, Tidus..Rikku) has `{ index, name, flags, can_join, left, fixed, ever_joined, location, slot }`; `front` (`1..3`) holds character indices (`0..6`) or `nil`; `reserve` holds joined reserve character indices; `aeons` (`1..10`, Valefor..Mindy) is a read-only summary `{ index, name, can_join, ever_joined }`. |
+| `ffxu.save.omega()` | Read-only table `{ current_map, in_omeg00, in_omeg01, chests, flags, last_save_sphere_omega, minigame_count, minigame_next_reward, minigame_rewards }` (or `nil` with no game). `chests` lists all 7 Omega Ruins chest save bits covering all 15 chest workers (`{ id, area, room, map, label, workers, opened, gives, cluster_size, minigame, save_offset, bit_mask }`). `flags` lists read-only Omega Ruins progress flags (`{ id, room, map, label, set, writable, save_offset, bit_mask, note }`). `minigame_count` reads `omeg0000.ebp`'s in-room counter `v31` (`storage 6 + 0x94`) while in `omeg00` (`nil` elsewhere). |
+
+### Cheat-gated save-block edits (`ffxu.cheats.save_*`)
+
+Requires `cheats = true` in `mod.toml` and **Settings › Mods › Allow cheat mods** turned on. Every edit is validated,
+queued through the shared cheat ticket cap (`MaxPendingGrants = 8`), and applied on the game thread at the next frame
+boundary. Refused (with toast, log, and `false, reason` / callback `{ ok = false, error = reason }`) when no game is
+loaded, in battle, with a game menu or the sphere grid open, while saving/loading, during a room change, or during a
+cutscene with the menu locked. Edits mutate the running game's save block (`g_SaveData`) that the next in-game save
+writes.
+
+| Name | What it does |
+| --- | --- |
+| `ffxu.cheats.save_set_party_join(chr, can_join[, done])` | Turns `can_join` (`ply_save +0x2c` bit 0) on or off for character `chr` (`0..6` or `"tidus"`..`"rikku"`) via `MsSetSavePlyJoin`, compacts `IN_PARTY`, and refreshes the Triangle menu party list (`TkMenuRefreshPartyList`). Refused if fixed (`bit 2`), locked by an event (`bit 1`), or removing the last front-line member. |
+| `ffxu.cheats.save_set_party_slot(chr, slot[, done])` | Moves joined character `chr` to front slot (`0..2` or `"front1"`..`"front3"`) or reserve (`3` or `"reserve"`) via `MsExchangeSaveParty`, compacts `IN_PARTY`, and refreshes `g_TkMenuPlayers`. Refused if not available to join, fixed, swapping onto a fixed character, or moving the last front-line member to reserve. |
+| `ffxu.cheats.save_set_chest(id, opened[, done])` | Sets or clears one Omega Ruins chest's opened bit (`id` from `ffxu.save.omega().chests`, e.g. `"omeg00_south"`, `"omeg00_center"`, `"omeg01_lower"`). Writes only that single bit in `g_SaveData`. Takes effect in the room on next room load / save. |
+| `ffxu.cheats.save_reset_omega_minigame([done])` | Clears all 4 Omega Ruins 12-chest minigame cluster bits (`save+0x03be` bits `0x08 | 0x10 | 0x20 | 0x40`) without touching intro/boss/center-chest bits. |
+
+### Cheats-off section locking (`ffxu.menu.section`)
+
+`ffxu.menu.section(id, label, { collapsed = bool, description = str, cheats = bool })`: setting `cheats = true` locks
+the section collapsed and greyed in **Esc › Mods** (badge `Cheats off`) whenever **Allow cheat mods** is off. Toggling
+**Allow cheat mods** updates the Mods page automatically.
+
+### The bundled mod: Save Editor
+
+`StreamingAssets/mods/save-editor` (`api = 25`, `enabled = false`, `cheats = true`) adds **Save Editor** under **Esc ›
+Mods** with sections for **Party Members**, **Omega Ruins: 12-Chest Minigame**, **Omega Ruins: Fixed Chests**, and
+**Omega Ruins: Progress (Read-Only)**. Its edit sections stay collapsed and greyed while **Allow cheat mods** is off.
+
 ## Live reload
 
 A file watcher notes a change to any file in a mod's folder (the player's and the bundled one); a poll of each mod folder every 2 s stands behind it,
@@ -1265,6 +1309,15 @@ end)
 
 ## Checks
 
+- EditMode `SaveEditorTests` & native `save_editor` tests (API 25, lane B416): API 24 isolation for `ffxu.save`,
+  `ffxu.cheats.save_*`, and `ffxu.menu.section` `opts.cheats`; read-only party/Omega snapshots (nil with no game);
+  cheat gate, ticket queueing, callback, toast width, and `ModActionsView` cheats-off collapsed/greyed section locking
+  that unlocks on toggle; bundled `save-editor` manifest (`enabled = false`, `cheats = true`), 5 sections, and 0 B/frame
+  between events; native rule tests for party `can_join` (`MsSetSavePlyJoin`), front/reserve swaps
+  (`MsExchangeSaveParty`), `IN_PARTY` left-compaction, `TkMenuRefreshPartyList`, Omega Ruins chest bit writes & 4-cluster
+  minigame reset, safety-gate refusals, and shipped VBF `omeg0000.ebp` / `omeg0100.ebp` chest census;
+  `--selftest-save-editor --devsave=108 --mods` verifies live cheats-off/on section locking, Triangle menu party update,
+  Omega Ruins minigame + fixed chest open/reset/reload, and save+reload persistence.
 - EditMode `OverheadBadgeTests` & `ModdingTests` (API 20, `OverheadBadgeTests.cs`): 104-byte FXBV parsing (`doom_counter`,
   `doom_counter_init`, `status_counters[13]`) and 88-byte fallback, Doom badge value matching the game counter across
   ticks in Remastered and Classic (bare pulsing digits only), finite turn-counted statuses in Remastered only (skipping

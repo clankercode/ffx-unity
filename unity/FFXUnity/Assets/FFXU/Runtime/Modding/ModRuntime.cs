@@ -26,7 +26,7 @@ namespace FFXU.Modding
     /// </summary>
     [DefaultExecutionOrder(150)] // after the game UI (100) has read the snapshot
     public sealed class ModRuntime : MonoBehaviour, IModServices, IModCheats, IModItemCheats, IModAirship, IModAirshipCheats,
-        IModPrimers, IModPrimerCheats, IModMap, IModBlitzScorers
+        IModPrimers, IModPrimerCheats, IModMap, IModBlitzScorers, IModSaveEditor
     {
         public static ModRuntime Instance { get; private set; }
         /// <summary>Seconds a changed file waits for more changes before its mod reloads (editors save in steps).</summary>
@@ -48,6 +48,7 @@ namespace FFXU.Modding
         private bool _rescan, _loaded, _on;
         private long _lastUpdate = -1;
         private int _lastMap = -1, _pageVersion = -1, _actionsVersion = -1, _actionsHostVersion = -1, _settingsVersion = -1;
+        private bool _actionsCheatsAllowed;
         private readonly OverheadAnchorSmoother _anchorSmoother = new OverheadAnchorSmoother();
         private struct SmoothHeadCache
         {
@@ -243,7 +244,7 @@ namespace FFXU.Modding
         private void Tick()
         {
             if (_pageVersion != _host.Version || _settingsVersion != _host.SettingsVersion) PublishPage();
-            if (_actionsVersion != _host.ActionsVersion || _actionsHostVersion != _host.Version) PublishActions(); // lane B290
+            if (_actionsVersion != _host.ActionsVersion || _actionsHostVersion != _host.Version || _actionsCheatsAllowed != CheatsAllowed) PublishActions(); // lane B290/B416
             _host.PollCheats(); // lane B290: one count check while no grant waits; runs with the Esc menu holding the game
             bool wanted = Wanted();
             if (!wanted)
@@ -1682,13 +1683,15 @@ namespace FFXU.Modding
         {
             _actionsVersion = _host.ActionsVersion;
             _actionsHostVersion = _host.Version;
+            bool cheatsAllowed = CheatsAllowed;
+            _actionsCheatsAllowed = cheatsAllowed;
             _host.ActionMods(_actionMods);
             var groups = new List<ModActionGroup>(_actionMods.Count);
             foreach (var m in _actionMods)
             {
                 var g = new ModActionGroup { ModId = m.Id, Name = m.Name };
                 foreach (var s in m.Sections)
-                    g.Sections.Add(new ModActionSection { Id = s.Id, Label = s.Label, Description = s.Description, Collapsed = s.Collapsed });
+                    g.Sections.Add(new ModActionSection { Id = s.Id, Label = s.Label, Description = s.Description, Collapsed = s.Collapsed, Locked = s.RequiresCheats && !cheatsAllowed });
                 foreach (var a in m.Actions)
                 {
                     string modId = m.Id, actionId = a.Id;
@@ -1756,6 +1759,36 @@ namespace FFXU.Modding
             long ticket = game.GrantItems(itemIds, amounts);
             if (ticket <= 0) error = game.LastError;
             return ticket;
+        }
+
+        // ---- API 25: save editor (lane B416) ------------------------------------------------------------------------
+
+        public bool SaveEditorState(string section, out string json)
+        {
+            json = "";
+            if (GameHost.Instance is not { Started: true, Game: { } game }) return false;
+            return game.SaveEditorState(section, out json);
+        }
+
+        public long SaveEditorApply(string requestJson, out string error)
+        {
+            error = "";
+            if (GameHost.Instance is not { Started: true, Game: { } game }) { error = "the game is not running"; return 0; }
+            long ticket = game.SaveEditorApply(requestJson);
+            if (ticket <= 0) error = game.LastError;
+            return ticket;
+        }
+
+        public int SaveEditorResult(long ticket, out string json)
+        {
+            json = "";
+            if (GameHost.Instance?.Game is not { } game) return -1;
+            switch (game.SaveEditorResult(ticket, out json))
+            {
+                case FfxGame.GrantState.Pending: return 0;
+                case FfxGame.GrantState.Done: return 1;
+                default: return -1;
+            }
         }
 
         public int GrantItemsResult(long ticket, out string json)
