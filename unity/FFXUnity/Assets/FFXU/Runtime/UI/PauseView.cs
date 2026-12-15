@@ -103,7 +103,7 @@ namespace FFXU.Runtime.UI
         private static readonly string[] AutoRows = { "Auto battle    Off", "Auto battle    On" };
         /// <summary>Lane B290: the Mods page's keys (the filter box shows with many actions).</summary>
         /* Lane B435: every page also ends in a Back / Resume bar (the mouse clicks it; Down past the last row reaches it). */
-        private const string NavHelp = "    [↓]↓ Back · Resume";
+        private const string NavHelp = "    [↓] Back · Resume";
         private static readonly string[] ModsHelp =
         {
             "[Esc] Back    [↑↓] Select    [←→] Button / Fold    [Enter] Run    [Tab] Filter" + NavHelp,
