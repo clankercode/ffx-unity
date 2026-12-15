@@ -338,67 +338,72 @@ namespace FFXU.Runtime
         private void Update()
         {
             if (!Started || Game is not { } game) return;
-            if (GameStopped)
+            long telemetryStart = TelemetryProbe.Begin();
+            try
             {
+                if (GameStopped)
+                {
+                    try
+                    {
+                        SendWindow(game);
+                        FfxuKeys.TickBlocked();
+                        if (!_focused && KeyPressedHere()) SetFocused(true, "a key was pressed in the window");
+                        UI.Ui.Instance?.TickStoppedInput(this, game);
+                    }
+                    catch (Exception e) { Debug.LogException(e); }
+                    return;
+                }
+                if (Error.Length != 0) return;
                 try
                 {
                     SendWindow(game);
-                    FfxuKeys.TickBlocked();
-                    if (!_focused && KeyPressedHere()) SetFocused(true, "a key was pressed in the window");
-                    UI.Ui.Instance?.TickStoppedInput(this, game);
-                }
-                catch (Exception e) { Debug.LogException(e); }
-                return;
-            }
-            if (Error.Length != 0) return;
-            try
-            {
-                SendWindow(game);
-                View.Refresh(game);
-                if (!game.IsRunning) { OnGameStopped(game); return; }
-                if (View.Error.Length != 0) { Fail(View.Error); return; }
-                bool onTitleMap = View.Current is { World: { Map: UI.PcMenuRouting.TitleMap, MapChange: false } };
-                if (onTitleMap && !_wasOnTitleMap && !StartupPackPending)
-                    EquipmentMarks.EquipmentMarksStore.Current.ClearMemory();
-                _wasOnTitleMap = onTitleMap;
-                if (StartupPackPending && !TickStartupPack(game)) return;
-                if (_devsave > 0 && View.Current is { Update: > 30 } s && s.World.Event.Length > 0)
-                {
-                    if (!game.RequestDevSave(_devsave)) { Fail($"developer save {_devsave}: {game.LastError}"); return; }
-                    EquipmentMarks.EquipmentMarksStore.Current.SetSaveIdentity(
-                        EquipmentMarks.EquipmentMarksStore.SaveKeyForDevSave(_devsave), forceReload: true);
-                    _requestOpen = true;
-                    Debug.Log($"ffx: developer save {_devsave} asked");
-                    _devsave = 0;
-                }
-                if (_requestOpen)
-                    foreach (var result in game.RequestResults())
+                    View.Refresh(game);
+                    if (!game.IsRunning) { OnGameStopped(game); return; }
+                    if (View.Error.Length != 0) { Fail(View.Error); return; }
+                    bool onTitleMap = View.Current is { World: { Map: UI.PcMenuRouting.TitleMap, MapChange: false } };
+                    if (onTitleMap && !_wasOnTitleMap && !StartupPackPending)
+                        EquipmentMarks.EquipmentMarksStore.Current.ClearMemory();
+                    _wasOnTitleMap = onTitleMap;
+                    if (StartupPackPending && !TickStartupPack(game)) return;
+                    if (_devsave > 0 && View.Current is { Update: > 30 } s && s.World.Event.Length > 0)
                     {
-                        Debug.Log($"ffx: request: {result}");
-                        _requestOpen = false;
+                        if (!game.RequestDevSave(_devsave)) { Fail($"developer save {_devsave}: {game.LastError}"); return; }
+                        EquipmentMarks.EquipmentMarksStore.Current.SetSaveIdentity(
+                            EquipmentMarks.EquipmentMarksStore.SaveKeyForDevSave(_devsave), forceReload: true);
+                        _requestOpen = true;
+                        Debug.Log($"ffx: developer save {_devsave} asked");
+                        _devsave = 0;
                     }
-                // The focus a key press proves is settled before anything reads the frame's keys, the PC menu's first.
-                SettleFocus();
-                FfxuKeys.TickBlocked();
-                UI.Ui.Instance?.Pause?.ReadOpenInput(this, game);
-                UI.Ui.Instance?.ReadIntroSkipInput(this, game);
-                bool paused = game.IsPaused || (View.Current?.World.Paused ?? false);
-                bool inputBlocked = !_focused || StartupPackPending || _captors.Count != 0
-                    || (UI.Ui.Instance?.Pause?.Blocking ?? false)
-                    || RoomMap.MapView.Active || StateOverlay.FullOpen;
-                UI.Ui.Instance?.Field?.SyncHorizontalNav(View.Current, game, inputBlocked);
-                // lane B391: Shop Sell-Marked / Favourite guard + favourites-first directional nav in Shop & Battle.
-                bool shopSuppressDir = UI.Ui.Instance?.Shop?.SyncPrePoll(this, View.Current, inputBlocked) ?? false;
-                bool battleGearSuppressDir = UI.Ui.Instance?.Battle?.SyncGearNav(View.Current, inputBlocked) ?? false;
-                if (shopSuppressDir || battleGearSuppressDir) GameInput.SuppressDirectionalInput = true;
-                // lane B374: the battle gil entry's mouse and a Confirm at 0 gil stay FFXU's (live native read, zero frame lag)
-                UI.BattleMenuView.GuardGilInput(game, View.Current, inputBlocked, _input.IsScanTapBusy);
-                // Lane B322: FFXU's own taps go on while the window is unfocused (a cutscene skip); the player's keys wait.
-                _input.Poll(game, _focused || StartupPackPending, StartupPackPending || _captors.Count != 0, View.Current?.Update ?? -1L, paused,
-                    ffxuInput: _autoInput.Held);
-                if (!StartupPackPending) _selfTest?.Tick(this);
+                    if (_requestOpen)
+                        foreach (var result in game.RequestResults())
+                        {
+                            Debug.Log($"ffx: request: {result}");
+                            _requestOpen = false;
+                        }
+                    // The focus a key press proves is settled before anything reads the frame's keys, the PC menu's first.
+                    SettleFocus();
+                    FfxuKeys.TickBlocked();
+                    UI.Ui.Instance?.Pause?.ReadOpenInput(this, game);
+                    UI.Ui.Instance?.ReadIntroSkipInput(this, game);
+                    bool paused = game.IsPaused || (View.Current?.World.Paused ?? false);
+                    bool inputBlocked = !_focused || StartupPackPending || _captors.Count != 0
+                        || (UI.Ui.Instance?.Pause?.Blocking ?? false)
+                        || RoomMap.MapView.Active || StateOverlay.FullOpen;
+                    UI.Ui.Instance?.Field?.SyncHorizontalNav(View.Current, game, inputBlocked);
+                    // lane B391: Shop Sell-Marked / Favourite guard + favourites-first directional nav in Shop & Battle.
+                    bool shopSuppressDir = UI.Ui.Instance?.Shop?.SyncPrePoll(this, View.Current, inputBlocked) ?? false;
+                    bool battleGearSuppressDir = UI.Ui.Instance?.Battle?.SyncGearNav(View.Current, inputBlocked) ?? false;
+                    if (shopSuppressDir || battleGearSuppressDir) GameInput.SuppressDirectionalInput = true;
+                    // lane B374: the battle gil entry's mouse and a Confirm at 0 gil stay FFXU's (live native read, zero frame lag)
+                    UI.BattleMenuView.GuardGilInput(game, View.Current, inputBlocked, _input.IsScanTapBusy);
+                    // Lane B322: FFXU's own taps go on while the window is unfocused (a cutscene skip); the player's keys wait.
+                    _input.Poll(game, _focused || StartupPackPending, StartupPackPending || _captors.Count != 0, View.Current?.Update ?? -1L, paused,
+                        ffxuInput: _autoInput.Held);
+                    if (!StartupPackPending) _selfTest?.Tick(this);
+                }
+                catch (Exception e) { Fail(e.Message); }
             }
-            catch (Exception e) { Fail(e.Message); }
+            finally { TelemetryProbe.End(TelemetryPart.GameHost, telemetryStart); }
         }
 
         private bool TickStartupPack(FfxGame game)
