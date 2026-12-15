@@ -466,8 +466,9 @@ namespace FFXU.Tests.EditMode
             Assert.That(host.HudWords.Count, Is.EqualTo(1));
             Assert.That(host.HudWords[0].Style, Is.EqualTo(ModHudWordStyle.Net));
 
-            // The choice is the player's: a fresh load starts with it
+            // The choice is the player's: a fresh load starts with it (in a fresh battle: no fiend is left from the last)
             var host2 = LoadCaptureHelper();
+            _state.Battlers.Clear();
             Assert.That(host2.FormatModSetting(Helper, "effect"), Is.EqualTo("Net"));
             EnterBattle(host2, 20, 13, 3);
             SetEnemy(0, dead: true, captures: 4);

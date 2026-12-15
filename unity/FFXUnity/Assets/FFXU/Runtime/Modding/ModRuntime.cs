@@ -181,7 +181,40 @@ namespace FFXU.Modding
         {
             _smoothHeadDelegate ??= TryGetSmoothedHead;
             _smoothPointsDelegate ??= TryGetBattlerPoints;
+            _wordsSeen = _wordsDroppedSeen = 0;
             return new ModHudView(_host) { SmoothedHead = _smoothHeadDelegate, BattlerPoints = _smoothPointsDelegate };
+        }
+
+        /// <summary>
+        /// Lane B412: whether the HUD view is needed: a mod has a HUD group or a badge, or a float word is waiting or
+        /// playing.
+        /// </summary>
+        public static bool HudViewWanted(int groups, int badges, int words) => groups > 0 || badges > 0 || words > 0;
+
+        /// <summary>
+        /// Lane B412: the view made only for float words may go once nothing needs a view: no HUD group, no badge, no
+        /// word waiting, and nothing of the view still on screen (<paramref name="transient"/>: a word playing, a float
+        /// outliving its bar, a fading group).
+        /// </summary>
+        public static bool HudViewForWordsMayGo(int groups, int badges, int words, bool transient) =>
+            groups == 0 && badges == 0 && words == 0 && !transient;
+
+        /// <summary>
+        /// Lane B412, for the live check: float words started since the mods came on, and words dropped because their
+        /// battler was not on screen when they arrived (over every HUD view there has been).
+        /// </summary>
+        internal int FloatWordsStarted { get; private set; }
+        internal int FloatWordsDropped { get; private set; }
+        private int _wordsSeen, _wordsDroppedSeen;
+
+        /// <summary>After a view's tick: takes its word counts (they only go up while the view lives) into the run's.</summary>
+        private void CountFloatWords()
+        {
+            if (_hudView == null) return;
+            FloatWordsStarted += _hudView.FloatWordsStarted - _wordsSeen;
+            _wordsSeen = _hudView.FloatWordsStarted;
+            FloatWordsDropped += _hudView.FloatWordsDropped - _wordsDroppedSeen;
+            _wordsDroppedSeen = _hudView.FloatWordsDropped;
         }
 
         internal bool TryGetSmoothedHead(int battler, float canvasW, float canvasH, out float x, out float y, out float depth)
@@ -411,14 +444,18 @@ namespace FFXU.Modding
                 _windows.TickAnchored(s, baseHidden, _state.Battle, mainMenu, now, _state.Paused);
             }
             _host.Badges.SyncBuiltIns(_state, _state.Classic);
-            if (_hudView == null && (_host.HudGroups.Count > 0 || _host.Badges.Badges.Count > 0 || _host.HudWords.Count > 0))
+            int groups = _host.HudGroups.Count, badges = _host.Badges.Badges.Count, words = _host.HudWords.Count;
+            if (_hudView == null && HudViewWanted(groups, badges, words))
             {
                 // Lane B412: a mod that only floats words gets a view for as long as one has something to draw
-                _hudViewForWords = _host.HudGroups.Count == 0 && _host.Badges.Badges.Count == 0;
+                _hudViewForWords = groups == 0 && badges == 0;
                 _hudView = NewHudView();
             }
             _hudView?.Tick(s, baseHidden || nameEntryOpen || _sphereOpen, _state.Battle, mainMenu, now, _state.Paused, _windows);
-            if (_hudViewForWords && _hudView != null && _host.HudWords.Count == 0 && !_hudView.HasTransientContent(now))
+            CountFloatWords();
+            // Lane B412: a group or a badge that arrived since keeps the view, like any other's
+            if (_hudViewForWords && _hudView != null
+                && HudViewForWordsMayGo(_host.HudGroups.Count, _host.Badges.Badges.Count, _host.HudWords.Count, _hudView.HasTransientContent(now)))
             {
                 _hudView.Dispose();
                 _hudView = null;

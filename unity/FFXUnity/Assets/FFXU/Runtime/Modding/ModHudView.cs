@@ -1766,7 +1766,7 @@ namespace FFXU.Modding
                             float baseWSize = Mathf.Max(10f, ov.WordPxTo * us);
                             float curWSize = Mathf.Max(10f, wpx * us);
                             float wk = curWSize / baseWSize;
-                                            float tls = lsEm * wpx * us;
+                            float tls = lsEm * wpx * us;
                             // Lane B412: the same letter layout and placement as the float words
                             float tw = HudWordLayout.Layout(OverkillLetterEm, OverkillLetters.Length, baseWSize, wk, tls, _wordGx);
                             float wcx = ov.WordCenterX(baseAx, restNumW);
