@@ -37,16 +37,97 @@ namespace FFXU.Runtime.Looks.Flora
             return (state >> 8) * (1f / 16777216f);
         }
 
-        /// <summary>Smooth 2D value noise (0..1) for organic patch clustering (sea-grass beds, clover, moss).</summary>
+        // Precomputed golden-angle lattice rotations so multi-octave PatchNoise never aligns with world X/Z axes (lane B394).
+        private static readonly (float Cos, float Sin)[] PatchRotations = BuildPatchRotations();
+
+        private static (float Cos, float Sin)[] BuildPatchRotations()
+        {
+            var table = new (float, float)[16];
+            for (int k = 0; k < table.Length; k++)
+            {
+                float a = k * 2.39996323f + .41f;
+                table[k] = (Mathf.Cos(a), Mathf.Sin(a));
+            }
+            return table;
+        }
+
+        /// <summary>Smooth 2D value noise (0..1) on a per-salt rotated lattice for isotropic patch clustering.</summary>
         internal static float PatchNoise(float x, float z, float scale, int salt)
         {
-            float sx = x * scale, sz = z * scale;
+            var (ca, sa) = PatchRotations[Hash((uint)salt * 0x9E3779B9u) & 15u];
+            float rx = x * ca - z * sa;
+            float rz = x * sa + z * ca;
+            float sx = rx * scale, sz = rz * scale;
             int ix = Mathf.FloorToInt(sx), iz = Mathf.FloorToInt(sz);
             float fx = sx - ix, fz = sz - iz;
             float u = fx * fx * (3f - 2f * fx), v = fz * fz * (3f - 2f * fz);
             float a = Cell(ix, iz, salt), b = Cell(ix + 1, iz, salt);
             float c = Cell(ix, iz + 1, salt), d = Cell(ix + 1, iz + 1, salt);
             return Mathf.Lerp(Mathf.Lerp(a, b, u), Mathf.Lerp(c, d, u), v);
+        }
+
+        /// <summary>
+        /// CPU mirror of <c>FoliageHash2</c> in <c>Foliage.hlsl</c>: domain-separated [0, 1) hash per attribute channel
+        /// (yaw, height, tint, sway phase) from one per-instance seed.
+        /// </summary>
+        internal static float HashChannel(float seed, float channel)
+        {
+            float px = Frac((seed * 127.1f + channel * 311.7f) * .1031f);
+            float py = Frac((seed * 269.5f + channel * 183.3f) * .1030f);
+            float pz = Frac((seed * 419.2f + channel * 371.9f) * .0973f);
+            float d = px * (py + 33.33f) + py * (pz + 33.33f) + pz * (px + 33.33f);
+            px += d; py += d; pz += d;
+            return Frac((px + py) * pz);
+        }
+
+        private static float Frac(float v) => v - Mathf.Floor(v);
+
+        /// <summary>
+        /// CPU mirror of <c>FoliageCurrentOffset</c> in <c>Foliage.hlsl</c> for behavioral motion tests (lane B394).
+        /// </summary>
+        internal static Vector3 CurrentOffset(Vector3 world, float weight, float seed, float amplitude, float clock, float waterCurrent)
+        {
+            const float foliageW = 6.28318530718f / 1024f;
+            float hX = HashChannel(seed, 31f);
+            float hZ = HashChannel(seed, 37f);
+            float hR = HashChannel(seed, 43f);
+            float warpX = Mathf.Sin(world.z * .013f + Mathf.Cos(world.x * .007f) * 1.1f) * 1.15f;
+            float warpZ = Mathf.Cos(world.x * .011f + Mathf.Sin(world.z * .008f) * 1.1f) * 1.15f;
+            float fieldX = world.x * .007f + warpX;
+            float fieldZ = world.z * .006f + warpZ;
+            float fx = Mathf.Sin(clock * (150f * foliageW) + fieldX + (hX - .5f) * 1.25f);
+            float fz = Mathf.Sin(clock * (113f * foliageW) + fieldZ + (hZ - .5f) * 1.25f);
+            float phInd = hR * 6.2831853f;
+            float ix = Mathf.Sin(clock * (197f * foliageW) + phInd);
+            float iz = Mathf.Sin(clock * (163f * foliageW) + phInd * 1.7f + 1.1f);
+            float sx = fx * .76f + ix * .28f;
+            float sz = fz * .76f + iz * .28f;
+            float ripple = Mathf.Sin(clock * (530f * foliageW) + phInd * 2.3f) * .18f;
+            return new Vector3(sx + ripple, ripple * .5f, sz) * (weight * amplitude * 1.8f * waterCurrent);
+        }
+
+        /// <summary>
+        /// CPU mirror of <c>FoliageWindOffsetEx</c> (grass stiffness 0) in <c>Foliage.hlsl</c> for behavioral motion tests.
+        /// </summary>
+        internal static Vector3 WindOffset(Vector3 world, float weight, float seed, float amplitude, Vector2 dir, float strength, float clock)
+        {
+            const float foliageW = 6.28318530718f / 1024f;
+            var side = new Vector2(-dir.y, dir.x);
+            float along = world.x * dir.x + world.z * dir.y;
+            float across = world.x * side.x + world.z * side.y;
+            float warp = Mathf.Sin(across * .018f + clock * (64f * foliageW)) * 1.4f;
+            float g1 = Mathf.Sin(along * .028f + warp - clock * (320f * foliageW)) * .5f + .5f;
+            float g2 = Mathf.Sin(along * .068f - warp * .5f - clock * (512f * foliageW) + 1.3f) * .5f + .5f;
+            float gust = g1 * g1 * .72f + g2 * g2 * .28f;
+            float phFlut1 = HashChannel(seed, 11f) * 6.2831853f;
+            float phFlut2 = HashChannel(seed, 17f) * 6.2831853f;
+            float fastFlutter = Mathf.Sin(clock * (1120f * foliageW) + phFlut1) * .62f
+                              + Mathf.Sin(clock * (1840f * foliageW) + phFlut2) * .30f;
+            float grassBend = (.18f + gust * 1.15f) * strength;
+            float grassFlut = fastFlutter * (.30f + gust * .95f) * strength;
+            Vector2 xz = dir * (grassBend + grassFlut * .38f) + side * (grassFlut * .32f);
+            float y = -grassBend * grassBend * .28f;
+            return new Vector3(xz.x, y, xz.y) * (weight * amplitude);
         }
 
         private static float Cell(int x, int z, int salt)
