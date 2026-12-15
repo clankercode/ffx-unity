@@ -615,8 +615,6 @@ namespace FFXU.Modding
                 if (text.IndexOf("[V]", StringComparison.Ordinal) >= 0) return TriangleScan;
                 string trimmed = text.TrimEnd();
                 bool endsOk = trimmed.EndsWith("ＯＫ", StringComparison.Ordinal) || trimmed.EndsWith("OK", StringComparison.Ordinal);
-                if (s.World.Map == StadiumRoom && m.Choice >= 0 && rows > 0 && msg < 0 && !endsOk)
-                    return 0;
                 if (m.Choice >= 0 && rows > 2 && m.Choice < rows - 1
                     && (msg == 20 || msg == BlitzCards.SetMarkMessage || endsOk))
                     return DownScan;
@@ -641,11 +639,8 @@ namespace FFXU.Modding
                     if (s.World.Map == StadiumRoom && (msg == 22 || msg == 23 || msg == 33 || msg == 34))
                         return CancelScan;
 
-                    // bltz0200: wait a tick while a freshly-opened window's message ID is still -1 (except Assign Positions)
                     string trimmed = text.TrimEnd();
                     bool endsOk = trimmed.EndsWith("ＯＫ", StringComparison.Ordinal) || trimmed.EndsWith("OK", StringComparison.Ordinal);
-                    if (s.World.Map == StadiumRoom && msg < 0 && !endsOk)
-                        return 0;
 
                     // bltz0200 main stadium menu: pick row 0 (League)
                     if (s.World.Map == StadiumRoom && (msg == 0 || msg == 1) && rows >= 3)
