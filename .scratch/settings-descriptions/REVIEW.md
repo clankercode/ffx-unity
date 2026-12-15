@@ -139,7 +139,7 @@ cover them, and the commit body of each names the code it was read from.
 | `python3 -I tools/check-privacy.py` before each commit | `privacy: clean` |
 
 Evidence: `.scratch/settings-descriptions/review-evidence/` (fail-first result, compile and test log ends, the
-test XML, the layout lines).
+test counts, and the layout lines copied from the run's output).
 
 ## Follow-ups
 
