@@ -53,4 +53,34 @@ int32_t ffxu_fast_paths_verify(char *buf, uint32_t cap);
  * Returns the text's length; a short buffer is left unwritten. */
 int32_t ffxu_host_cost(ffxu_game *g, const char *name, char *buf, uint32_t cap);
 
+/* Lane B433 (frame-telemetry): one completed PApplication::frame on the game's
+ * main thread (80 bytes, exact layout). */
+typedef struct ffxu_telemetry_row {
+    uint64_t seq;
+    uint64_t wall_ns;
+    uint64_t frame_ns;
+    uint64_t animate_ns;
+    uint64_t update_ns;
+    uint64_t render_ns;
+    uint64_t flip_ns;
+    uint64_t sleep_ns;
+    uint32_t ticks;
+    uint32_t speed_milli;
+    uint16_t speed_up_yes;
+    uint16_t speed_up_no;
+    uint32_t flags;
+} ffxu_telemetry_row;
+
+/* Enables (enabled != 0) or disables (enabled == 0) per-game-update telemetry
+ * recording. Off by default (hooks are chained at boot and check one relaxed
+ * atomic flag; off = no recording). */
+void ffxu_telemetry_set_enabled(ffxu_game *g, int32_t enabled);
+
+/* Returns 1 when per-game-update telemetry recording is enabled, else 0. */
+int32_t ffxu_telemetry_is_enabled(ffxu_game *g);
+
+/* Copies up to max_rows newest rows with seq > after_seq (chronological order)
+ * into out_rows with zero allocations. Returns count written. */
+int32_t ffxu_telemetry_read(ffxu_game *g, ffxu_telemetry_row *out_rows, uint32_t max_rows, uint64_t after_seq);
+
 #endif
