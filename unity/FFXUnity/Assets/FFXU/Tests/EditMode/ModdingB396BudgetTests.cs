@@ -106,7 +106,7 @@ end)
             for (int i = 0; i < 8; i++) want.Add($"{scan.Saves[ranked[i].Index].Name} ({ranked[i].Count})");
             want.Add($"... {ranked.Count - 8} more saves");
             var win = mod.OpenWindows[0];
-            int listIdx = FindItemIndex(win, ModItemKind.List);
+            int listIdx = FindItemById(win, "saves");
             Assert.That(listIdx, Is.GreaterThanOrEqualTo(0));
             Assert.That(win.Items[listIdx].Rows, Is.EqualTo(want));
 
