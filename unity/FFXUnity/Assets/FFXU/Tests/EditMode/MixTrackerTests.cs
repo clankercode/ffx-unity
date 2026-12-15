@@ -120,6 +120,8 @@ namespace FFXU.Tests
             };
             public readonly List<string> Logs = new List<string>();
             public readonly List<string> Toasts = new List<string>();
+            public readonly List<int> ResolvedItemIds = new List<int>();
+            public readonly List<int> ResolvedCommandIds = new List<int>();
             public int TextVersion = 1;
 
             public bool CheatsAllowed => CheatsAllowedFlag;
@@ -130,8 +132,8 @@ namespace FFXU.Tests
             public MixTableData ReadMixTable() => Table;
             public bool ReadMixInventory(out ulong version, out IReadOnlyDictionary<int, int> counts)
             { version = InvVersion; counts = InvCounts; return true; }
-            public string ResolveMixItemName(int itemId) => ItemNames.TryGetValue(itemId, out var s) ? s : $"Item_{itemId:x4}";
-            public string ResolveMixCommandName(int commandId) => CmdNames.TryGetValue(commandId, out var s) ? s : $"Cmd_{commandId:x4}";
+            public string ResolveMixItemName(int itemId) { ResolvedItemIds.Add(itemId); return ItemNames.TryGetValue(itemId, out var s) ? s : $"Item_{itemId:x4}"; }
+            public string ResolveMixCommandName(int commandId) { ResolvedCommandIds.Add(commandId); return CmdNames.TryGetValue(commandId, out var s) ? s : $"Cmd_{commandId:x4}"; }
             public int MixTextVersion => TextVersion;
 
             public void Log(string modId, string text, bool error) => Logs.Add($"{modId}:{(error ? "ERR:" : "")}{text}");
@@ -761,6 +763,92 @@ namespace FFXU.Tests
             Assert.That(sCards.Cards.Count, Is.GreaterThanOrEqualTo(6));
             host.ClickCard(win, win.Items.IndexOf(sCards), 1);
             Assert.That(mod.Running, Is.True, mod.Error);
+        }
+
+        // ---- 11. Review Fix 2: large ulong inventory version + invalid IDs + read-only tables ----------------------
+
+        [Test]
+        public void LargeUlongInventoryVersionChangesStillRedrawWindow()
+        {
+            // Two distinct 64-bit FNV-1a-shaped versions above long.MaxValue (previously collided via Lua %d overflow).
+            _services.InvVersion = 0xcbf29ce484222325UL;
+            _services.InvCounts[0x2000] = 0;
+            _state.Battle = true;
+            _state.MixMenu = true;
+
+            var host = LoadBundled();
+            var mod = host.Find("mix-tracker");
+            Assert.That(mod.Running, Is.True, mod.Error);
+            host.FireMixUsed(0x2000, 0x2000, 0x308b, 6, "P6", 10, 5.0);
+            host.Fire(ModEvent.MixChanged);
+
+            var win = mod.OpenWindows[0];
+            var cards = FindItem(win, "mix-cards");
+            Assert.That(cards, Is.Not.Null);
+            Assert.That(cards.Cards[0].Muted, Is.True, "initially unavailable with count 0");
+
+            // Inventory updates with another > long.MaxValue version: window MUST redraw to READY.
+            _services.InvCounts[0x2000] = 4;
+            _services.InvVersion = 0xd123456789abcdefUL;
+            host.Fire(ModEvent.MixChanged);
+
+            var cardsAfter = FindItem(win, "mix-cards");
+            Assert.That(cardsAfter, Is.Not.Null);
+            Assert.That(cardsAfter.Cards[0].Muted, Is.False, "window must redraw when large ulong version changes");
+            Assert.That(cardsAfter.Cards[0].Mark, Is.EqualTo("READY"));
+        }
+
+        [Test]
+        public void MixApiRejectsInvalidAndOutOfRangeIdsAndReturnsReadOnlyTables()
+        {
+            _services.CheatsAllowedFlag = true;
+            _services.InvCounts[0x2000] = 3;
+            _services.InvCounts[0x2003] = 3;
+            string modDir = Path.Combine(_tempDir, "api28-bounds");
+            Directory.CreateDirectory(modDir);
+            File.WriteAllText(Path.Combine(modDir, "mod.toml"),
+                "id = \"api28-bounds\"\nname = \"Api28Bounds\"\nversion = \"1.0\"\napi = 28\nenabled = true\ncheats = true\n");
+            File.WriteAllText(Path.Combine(modDir, "main.lua"),
+                "ffxu.log('in_nan=' .. ffxu.mix.item_name(0/0))\n" +
+                "ffxu.log('in_inf=' .. ffxu.mix.item_name(math.huge))\n" +
+                "ffxu.log('in_neg=' .. ffxu.mix.item_name(-1))\n" +
+                "ffxu.log('in_big=' .. ffxu.mix.item_name(0x10000))\n" +
+                "ffxu.log('in_badhi=' .. ffxu.mix.item_name(0x308b))\n" +
+                "ffxu.log('cn_nan=' .. ffxu.mix.command_name(0/0))\n" +
+                "ffxu.log('cn_neg=' .. ffxu.mix.command_name(-5))\n" +
+                "ffxu.log('cn_big=' .. ffxu.mix.command_name(0x10000))\n" +
+                "ffxu.log('pf_nan=' .. #ffxu.mix.pairs_for(0/0))\n" +
+                "ffxu.log('pf_neg=' .. #ffxu.mix.pairs_for(-1))\n" +
+                "ffxu.log('pf_big=' .. #ffxu.mix.pairs_for(0x10000))\n" +
+                "local cat = ffxu.mix.catalog()\n" +
+                "ffxu.log('cat_ro=' .. tostring(pcall(function() cat[1].name = 'x' end)))\n" +
+                "local pf = ffxu.mix.pairs_for(0x30c6)\n" +
+                "ffxu.log('pf_ro=' .. tostring(pcall(function() pf[1].a = 1 end)))\n");
+
+            var host = new ModHost(_services, _state);
+            host.LoadAll(_tempDir);
+            var m = host.Find("api28-bounds");
+            Assert.That(m.Running, Is.True, m.Error);
+            Assert.That(_services.Logs, Does.Contain("api28-bounds:in_nan="));
+            Assert.That(_services.Logs, Does.Contain("api28-bounds:in_inf="));
+            Assert.That(_services.Logs, Does.Contain("api28-bounds:in_neg="));
+            Assert.That(_services.Logs, Does.Contain("api28-bounds:in_big="));
+            Assert.That(_services.Logs, Does.Contain("api28-bounds:in_badhi="));
+            Assert.That(_services.Logs, Does.Contain("api28-bounds:cn_nan="));
+            Assert.That(_services.Logs, Does.Contain("api28-bounds:cn_neg="));
+            Assert.That(_services.Logs, Does.Contain("api28-bounds:cn_big="));
+            Assert.That(_services.Logs, Does.Contain("api28-bounds:pf_nan=0"));
+            Assert.That(_services.Logs, Does.Contain("api28-bounds:pf_neg=0"));
+            Assert.That(_services.Logs, Does.Contain("api28-bounds:pf_big=0"));
+            Assert.That(_services.Logs, Does.Contain("api28-bounds:cat_ro=false"));
+            Assert.That(_services.Logs, Does.Contain("api28-bounds:pf_ro=false"));
+            Assert.That(_services.ResolvedItemIds.FindAll(id => id < 0 || id > 0x20ff), Is.Empty,
+                "invalid item IDs must never reach ResolveMixItemName");
+            Assert.That(_services.ResolvedCommandIds.FindAll(id => id < 0 || id > 0xffff), Is.Empty,
+                "invalid command IDs must never reach ResolveMixCommandName");
+            Assert.That(ModRuntime.NormalizeMixSeq(0, 3), Is.EqualTo(0u), "native seq reset to 0 resets lastMixSeq");
+            Assert.That(ModRuntime.NormalizeMixSeq(1, 3), Is.EqualTo(0u), "native seq smaller than lastMixSeq resets");
+            Assert.That(ModRuntime.NormalizeMixSeq(5, 3), Is.EqualTo(3u), "monotonic native seq preserves lastMixSeq");
         }
     }
 }

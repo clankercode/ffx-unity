@@ -394,8 +394,8 @@ draw = function(force)
   local inv_ver = inv and inv.version or 0
   local counts = inv and inv.counts or nil
 
-  local sig = string.format("%s|%s|%s|%d|%d|%d|%s",
-    active_tab, tier_filter, tostring(cheats_ok), inv_ver, seen_version, selected_result, tostring(ffxu.store.collapsed))
+  local sig = string.format("%s|%s|%s|%s|%d|%d|%s",
+    active_tab, tier_filter, tostring(cheats_ok), tostring(inv_ver), seen_version, selected_result, tostring(ffxu.store.collapsed))
   if not force and window_open and sig == last_sig then
     return
   end

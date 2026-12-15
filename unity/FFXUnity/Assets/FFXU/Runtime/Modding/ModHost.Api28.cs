@@ -19,7 +19,7 @@ namespace FFXU.Modding
         bool ReadMixInventory(out ulong version, out IReadOnlyDictionary<int, int> counts);
         /// <summary>Localized runtime item name for <paramref name="itemId"/> (<c>0x2000..0x206f</c>).</summary>
         string ResolveMixItemName(int itemId);
-        /// <summary>Localized runtime command name for <paramref name="commandId"/> (e.g. <c>0x3084..0x30c3</c>).</summary>
+        /// <summary>Localized runtime command name for <paramref name="commandId"/> (e.g. <c>0x308b..0x30ca</c>).</summary>
         string ResolveMixCommandName(int commandId);
         /// <summary>Cache version for localized names (increments when language changes).</summary>
         int MixTextVersion { get; }
@@ -372,19 +372,36 @@ namespace FFXU.Modding
             finally { m.Budget.EndHost(); }
         }
 
+        private static bool TryValidItemId(double n, out int id)
+        {
+            id = 0;
+            if (double.IsNaN(n) || double.IsInfinity(n) || n < 0 || n > 0x20ff) return false;
+            int raw = (int)n;
+            if (raw <= 0xff || (raw >= 0x2000 && raw <= 0x20ff)) { id = raw; return true; }
+            return false;
+        }
+
+        private static bool TryValidCommandId(double n, out int id)
+        {
+            id = 0;
+            if (double.IsNaN(n) || double.IsInfinity(n) || n < 0 || n > 0xffff) return false;
+            id = (int)n;
+            return true;
+        }
+
         private DynValue MixItemNameOf(Mod m, CallbackArguments a)
         {
             m.Budget.Charge(4);
-            int id = (int)a.AsType(0, "item_name", DataType.Number).Number;
-            if (_services is not IModMix svc) return DynValue.NewString("");
+            double n = a.AsType(0, "item_name", DataType.Number).Number;
+            if (!TryValidItemId(n, out int id) || _services is not IModMix svc) return DynValue.NewString("");
             return DynValue.NewString(svc.ResolveMixItemName(id) ?? "");
         }
 
         private DynValue MixCommandNameOf(Mod m, CallbackArguments a)
         {
             m.Budget.Charge(4);
-            int id = (int)a.AsType(0, "command_name", DataType.Number).Number;
-            if (_services is not IModMix svc) return DynValue.NewString("");
+            double n = a.AsType(0, "command_name", DataType.Number).Number;
+            if (!TryValidCommandId(n, out int id) || _services is not IModMix svc) return DynValue.NewString("");
             return DynValue.NewString(svc.ResolveMixCommandName(id) ?? "");
         }
 
@@ -470,12 +487,14 @@ namespace FFXU.Modding
             string refused = CheatGate(m);
             if (refused != null)
                 return DynValue.NewTuple(DynValue.Nil, DynValue.NewString(refused));
-            int resultId = (int)a.AsType(0, "pairs_for", DataType.Number).Number;
+            double rawId = a.AsType(0, "pairs_for", DataType.Number).Number;
             if (_services is not IModMix svc)
                 return DynValue.NewTuple(DynValue.Nil, DynValue.NewString("mix data is not available"));
             var table = svc.ReadMixTable();
             if (table == null)
                 return DynValue.NewTuple(DynValue.Nil, DynValue.NewString("mix table is not loaded"));
+            if (!TryValidCommandId(rawId, out int resultId) || resultId <= 0)
+                return ReadOnly(m, new Table(m.Script), "ffxu.mix.pairs_for()");
             svc.ReadMixInventory(out _, out var counts);
 
             m.Budget.BeginHost();
