@@ -34,6 +34,19 @@ namespace FFXU.Tests.EditMode
             if (_go != null) Object.DestroyImmediate(_go);
         }
 
+        private const System.Reflection.BindingFlags InstanceAny =
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic;
+
+        /// <summary>Sets one of the view's private frame inputs (the fields its click rule reads).</summary>
+        private void Set(string field, object value)
+        {
+            var f = typeof(MapView).GetField(field, InstanceAny);
+            Assert.That(f, Is.Not.Null, $"MapView.{field}");
+            f!.SetValue(_view, value);
+        }
+
+        private object? Get(string field) => typeof(MapView).GetField(field, InstanceAny)!.GetValue(_view);
+
         [Test]
         public void AClickOnTheMinimapOpensTheMapAndTheCloseClickClosesIt()
         {
@@ -73,6 +86,28 @@ namespace FFXU.Tests.EditMode
             Assert.That(_view.MinimapClickable, Is.False);
             _view.ClickMinimap();
             Assert.That(MapView.ClaimsPress(new Vector2(10, 10)), Is.False);
+        }
+
+        [Test]
+        public void TheMinimapTakesClicksOnlyWhereTheMapKeyWouldOpenTheMap()
+        {
+            // The map key opens the room map only while the player has control and FFXU's hotkeys are free
+            // (FfxuKeys.PressedFree: no other screen owns the input, no text field has the keys, the window is
+            // focused). A click on the minimap is counted the same way, so it never opens the room map under the
+            // launcher, the operations menu or a text field, where M does nothing either.
+            Set("_shown", 1f);
+            Set("_available", true);
+            Set("_inputFree", false);
+            Assert.That(_view.MinimapClickable, Is.False, "another screen owns the input");
+            _view.ClickMinimap();
+            Assert.That(Get("_clickOpen"), Is.False, "so a click there is not the map's");
+            Set("_inputFree", true);
+            Set("_available", false);
+            Assert.That(_view.MinimapClickable, Is.False, "the player has no control this frame: the map could not open");
+            Set("_available", true);
+            Assert.That(_view.MinimapClickable, Is.True, "shown at rest, the map closed, no menu, control and the input free");
+            _view.ClickMinimap();
+            Assert.That(Get("_clickOpen"), Is.True, "a click there opens the room map");
         }
 
         [Test]

@@ -318,6 +318,7 @@ namespace FFXU.Runtime.RoomMap
             var actors = field ? host.View.Actors() : null;
             bool available = field && (s.World.PlayerControl || _state.Active) && FindPlayer(actors!);
             _available = available;
+            _inputFree = FfxuKeys.HotkeysFree(host); // the map key's own rule: a click on the minimap counts as that key
 
             ReadInput(host, available, menu, dt);
             if (ForcedProgress is float forced && available) _state.Seek(forced);
@@ -1095,9 +1096,14 @@ namespace FFXU.Runtime.RoomMap
         /// <summary>The open room map's Close button was clicked.</summary>
         internal void ClickClose() { if (_state.HoldsGame) _clickClose = true; }
 
-        /// <summary>The minimap at rest takes clicks; hidden, growing or under a menu it lets them through.</summary>
-        internal bool MinimapClickable => _shown > .5f && _state.Current == MapOpenState.Phase.Closed && !_menuShown;
-        private bool _menuShown;
+        /// <summary>
+        /// The minimap at rest takes clicks: shown, the map closed, no menu, the player in control (<c>_available</c>, as
+        /// <see cref="Decide"/> asks) and the input free (<see cref="FfxuKeys.HotkeysFree(GameHost)"/>, the map key's own
+        /// rule: no other screen owns the input, no text field has the keys, the window is focused). Hidden, fading out,
+        /// growing or spoken for, it lets them through.
+        /// </summary>
+        internal bool MinimapClickable => _shown > .5f && _state.Current == MapOpenState.Phase.Closed && !_menuShown && _available && _inputFree;
+        private bool _menuShown, _inputFree;
 
         /// <summary>
         /// Whether a left press and its release make a click outside the panel: both outside it, and the pointer moved
