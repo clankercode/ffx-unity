@@ -130,6 +130,13 @@ rules and the speed, and taps a plain line itself only when one waits `NativeFal
 press; with an older plug-in (`-1` presses) it taps as before. `CutsceneSkip.IsChoice` now counts mode `0x40` (number
 entry) as well. `Taps` is the pacer's presses plus C#'s own.
 
+**The Luca Theater** (map 184, the movie-sphere room; lane B435): the Skip FMV button never shows over a film the
+player picked there. For its first 8 s, and again while the mouse moves, a line in its place reads "X / B cancels"
+(`SkipFmvButton.Offer.CancelHint`), as the intro's skip hint names its key: there the cancel key ends the film (the
+owner, 2026-12-16). A working button would have to send a blind cancel tap, which can answer a film's own question
+instead (B347), so it is hidden rather than made to work. Elsewhere a skip the engine refused once takes the button
+away for the rest of that film (`MovieView.SkipRefused`).
+
 "Skip cutscene" (`SkipCutsceneButton`, styled and placed like Skip FMV, lower left) shows over an in-engine cutscene
 that has run 4 s (`Controller.MinSceneSeconds`; a blink under 0.5 s, a choice closing or one frame of control, is
 the same scene) and only while the mouse moves, hiding after Skip FMV's idle delay (`CursorPolicy.HideAfter`). It
