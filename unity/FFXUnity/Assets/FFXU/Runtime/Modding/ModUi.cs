@@ -10,7 +10,37 @@ namespace FFXU.Modding
     public enum ModAnchor { TopLeft, Top, TopRight, Left, Center, Right, BottomLeft, Bottom, BottomRight, UnderMinimap }
 
     /// <summary>The kinds of element a window lays out, top to bottom.</summary>
-    public enum ModItemKind { Text, Row, Bar, Image, Button, List, Space }
+    public enum ModItemKind { Text, Row, Bar, Image, Button, List, Space, Tabs, Section, Cards }
+
+    /// <summary>API 26 (lane B421): one tab/pill entry inside a <see cref="ModItemKind.Tabs"/> strip.</summary>
+    public struct ModTabEntry
+    {
+        public string Id, Label;
+        public bool Active, Disabled;
+        public uint Color;
+
+        public bool SameAs(in ModTabEntry o) =>
+            Id == o.Id && Label == o.Label && Active == o.Active && Disabled == o.Disabled && Color == o.Color;
+    }
+
+    /// <summary>API 26 (lane B421): one compact chip (e.g. ingredient + count) inside a <see cref="ModCardRow"/>.</summary>
+    public struct ModCardChip
+    {
+        public string Text;
+        public uint Color;
+        public bool Muted;
+
+        public bool SameAs(in ModCardChip o) => Text == o.Text && Color == o.Color && Muted == o.Muted;
+    }
+
+    /// <summary>API 26 (lane B421): one compact structured row inside a scrollable <see cref="ModItemKind.Cards"/> list.</summary>
+    public sealed class ModCardRow
+    {
+        public string Badge = "", Title = "", Mark = "", Sub = "";
+        public uint BadgeColor, BadgeTextColor, MarkColor;
+        public bool Muted, Highlight;
+        public readonly List<ModCardChip> Chips = new List<ModCardChip>(4);
+    }
 
     /// <summary>API 21 (lane B384): window chrome style (<c>style</c> on <c>ffxu.ui.window</c>).</summary>
     public enum ModWindowStyle { Default = 0, Blitz = 1 }
@@ -52,7 +82,15 @@ namespace FFXU.Modding
         /// <summary>List: the rows. Selected is 1-based (0 none).</summary>
         public readonly List<string> Rows = new List<string>();
         public int Selected;
-        /// <summary>Button: on_click. List: on_select(i). Kept with the mod's Lua state.</summary>
+        /// <summary>API 26: Section collapsed/disabled/hint; Cards max height &amp; scroll delta; Tabs/Cards storage.</summary>
+        public bool Collapsed, Disabled;
+        public string Hint = "";
+        public int MaxHeight;
+        public int ScrollVersion;
+        public float ScrollDelta;
+        public readonly List<ModTabEntry> Tabs = new List<ModTabEntry>();
+        public readonly List<ModCardRow> Cards = new List<ModCardRow>();
+        /// <summary>Button: on_click. List/Cards: on_select(i). Tabs: on_click(id). Section: on_toggle(collapsed).</summary>
         internal DynValue Handler;
         /// <summary>Changed since the view last drew it.</summary>
         public bool Dirty = true;
@@ -60,7 +98,8 @@ namespace FFXU.Modding
         internal void Reset(ModItemKind kind)
         {
             Kind = kind; Id = ""; Text = ""; Value = ""; Number = 0; Color = 0; Size = 0; Width = 0; Bold = false; Highlight = false; Align = 0;
-            ImagePath = ""; Rows.Clear(); Selected = 0; Handler = null; Dirty = true;
+            ImagePath = ""; Rows.Clear(); Selected = 0; Collapsed = false; Disabled = false; Hint = ""; MaxHeight = 0;
+            ScrollVersion = 0; ScrollDelta = 0f; Tabs.Clear(); Cards.Clear(); Handler = null; Dirty = true;
         }
     }
 
@@ -97,6 +136,16 @@ namespace FFXU.Modding
         internal bool CollapsedAsked;
         /// <summary>False until the mod has passed <c>collapsed</c> once, so the first ask is always taken.</summary>
         internal bool CollapsedSeen;
+        /// <summary>API 26 (lane B421): title bar drags the window inside its layer and clamps to viewport.</summary>
+        public bool Draggable;
+        /// <summary>API 26: active top-left position in layer-local UI pixels when dragged or restored from store.</summary>
+        public bool HasDragPos;
+        public float DragX, DragY;
+        internal bool HasDragPosAsked;
+        internal float DragPosAskedX, DragPosAskedY;
+        /// <summary>API 26: optional maximum window height (clamped to viewport).</summary>
+        public float MaxHeight;
+        internal DynValue OnMove;
         /// <summary>The elements; the first <see cref="Count"/> are in use (the rest are kept to be reused).</summary>
         public readonly List<ModItem> Items = new List<ModItem>();
         public int Count;

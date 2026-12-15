@@ -1251,6 +1251,46 @@ Requires `cheats = true` in `mod.toml` and Settings › Mods › "Allow cheat mo
 scorers table under Esc › Mods with an Auto / League / Cup switcher and inline `-1`, `+1`, `-5`, `+5`, `0` buttons to
 adjust any scorer's saved competition goals.
 
+## API version 26
+
+`api = 26` in `mod.toml` (lane B421, mix-tracker). Everything in API 1 to 25 stays; older mods (`api <= 25`) see none
+of the API 26 additions.
+
+### Draggable & rich windows (`ffxu.ui.window`, `ffxu.ui.scroll`)
+
+- Window options: `draggable = true` (left-drag title bar moves and clamps inside the layer via shared `WindowDrag`,
+  while a short click `< 4 px` still toggles `collapsible`), `drag_x` / `drag_y` (remembered top-left position in
+  layer-local UI pixels), `on_move = function(x, y) end` (fired on drop), and `max_height` (capped to viewport).
+- Rich item kinds: `"tabs"` (horizontal button strip with `active`, `disabled`, `color`, `on_click(id)`), `"section"`
+  (collapsible header with `collapsed`, `disabled`, `hint`, `on_toggle(collapsed)`), and `"cards"` (scrollable list of
+  up to 128 compact rows with `badge`, `badge_color`, `title`, `mark`, `mark_color`, `chips`, `sub`, `muted`,
+  `highlight`, `max_height`, `selected`, `on_select(row)`).
+- `ffxu.ui.scroll(window_id, item_id, delta)`: scrolls a `"cards"` item vertically by `delta` UI pixels (for keyboard
+  binds); gamepad Right Stick Y and L2/R2 also scroll/collapse visible `"cards"` windows without interfering with battle
+  menus.
+
+### Rikku's Mix observation, inventory & cheat-gated catalog (`ffxu.mix`)
+
+| Name | What it does |
+| --- | --- |
+| `ffxu.state.mix_menu` | `true` while Rikku's Mix item-pick battle list (window kind `0x14`) is open, `false` otherwise. |
+| Event `mix_used(ev)` | Fires once per executed Mix (`MsCheckRikkuLimit` + `MsCommandCueProcess`/`MsSetRikkuLimit`): read-only `{ item_a, item_a_name, item_b, item_b_name, result, result_name, actor, actor_name, update, game_time }`. |
+| Event `mix_changed()` | Fires when `mix_menu`, the party's item inventory hash, or cheat-mod allowance changes (so tracker mods need no `update`/`frame` handler). |
+| `ffxu.mix.inventory()` | Cached read-only `{ version, counts = { [item_id] = count }, items = { { id, count, name }, ... } }`, or `nil, reason` when no game is loaded. |
+| `ffxu.mix.item_name(id)` / `ffxu.mix.command_name(id)` | Localized runtime item or command name from the game's kernel text. |
+| `ffxu.mix.catalog()` | **Cheat-gated** (`cheats = true` + Settings › Mods › Allow cheat mods). Cached read-only array of all 64 Mix results from `battle/kernel/prepare.bin` evaluated against live inventory (`{ result, name, available, pair_count, available_count, best_pair, sample_pair, available_pairs }`). |
+| `ffxu.mix.pairs_for(result_id)` | **Cheat-gated**. Read-only array of all `{ a, a_name, a_count, b, b_name, b_count, available }` pairs producing `result_id` (available pairs first). |
+
+### The bundled mod: Mix Tracker
+
+`StreamingAssets/mods/mix-tracker` (`api = 26`, `enabled = true`, `keep_store = true`, `cheats = true`) observes every
+Mix you make in battle, stores discovered pairs in `ffxu.store`, and opens a draggable, collapsible tracker window on
+Rikku's Mix menu (or on toggle with `K` in battle). Available mixes appear first with `READY` badges and live item-count
+chips; unavailable ones appear muted below, sorted by tier (`S`..`E` in `tiers.lua`, pure numeric IDs, no game text)
+then name. While Settings › Mods › **Allow cheat mods** is off, the cheat catalog section stays folded and greyed out;
+when on, it unlocks the **All Mixes (64)** tab with a **"You can make now"** callout singling out top craftable S/A
+Mixes and tier filter pills.
+
 ## Live reload
 
 A file watcher notes a change to any file in a mod's folder (the player's and the bundled one); a poll of each mod folder every 2 s stands behind it,

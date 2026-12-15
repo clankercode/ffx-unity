@@ -126,7 +126,7 @@ namespace FFXU.Modding
         // ---- ffxu.ui.window -----------------------------------------------------------------------------------------
 
         private static readonly string[] AnchorNames = { "top_left", "top", "top_right", "left", "center", "right", "bottom_left", "bottom", "bottom_right", "under_minimap" };
-        private static readonly string[] KindNames = { "text", "row", "bar", "image", "button", "list", "space" };
+        private static readonly string[] KindNames = { "text", "row", "bar", "image", "button", "list", "space", "tabs", "section", "cards" };
         private static readonly string[] AlignNames = { "left", "center", "right" };
         private static readonly string[] WindowStyleNames = { "default", "blitz" };
 
@@ -194,17 +194,36 @@ namespace FFXU.Modding
             // (API 21). A mod on an older API that passes it gets the window it always had.
             bool collapsible = m.Manifest.Api >= 24 && !bare && title.Length > 0 && spec.Get("collapsible").CastToBool();
             bool collapsed = collapsible && spec.Get("collapsed").CastToBool();
+            // Lane B421 (API 26): draggable title bar, remembered drag_x/drag_y, max_height, and on_move callback.
+            bool draggable = m.Manifest.Api >= 26 && !bare && follow < 0 && title.Length > 0 && spec.Get("draggable").CastToBool();
+            float maxHeight = m.Manifest.Api >= 26 ? (float)Clamp(Number(spec, "max_height", 0), 0, 1200) : 0f;
+            var onMove = m.Manifest.Api >= 26 ? spec.Get("on_move") : DynValue.Nil;
+            if (!onMove.IsNil() && onMove.Type != DataType.Function && onMove.Type != DataType.ClrFunction)
+                throw new ScriptRuntimeException("ffxu.ui.window: on_move must be a function");
+            bool hasDragAsked = false;
+            float dragAskedX = 0f, dragAskedY = 0f;
+            if (draggable)
+            {
+                var dx = spec.Get("drag_x");
+                var dy = spec.Get("drag_y");
+                if (dx.Type == DataType.Number && dy.Type == DataType.Number)
+                {
+                    hasDragAsked = true;
+                    dragAskedX = (float)Clamp(dx.Number, -4000, 4000);
+                    dragAskedY = (float)Clamp(dy.Number, -4000, 4000);
+                }
+            }
             var onKey = spec.Get("on_key");
             if (!onKey.IsNil() && onKey.Type != DataType.Function && onKey.Type != DataType.ClrFunction)
                 throw new ScriptRuntimeException("ffxu.ui.window: on_key must be a function");
             if (w.Anchor != anchor || w.Full != (area == "full") || w.X != x || w.Y != y || w.Width != width || w.Height != height
                 || w.Show != show || w.Follow != follow || w.AvoidHud != avoidHud || w.Bare != bare || w.Style != style
-                || w.Title != title || w.Collapsible != collapsible)
+                || w.Title != title || w.Collapsible != collapsible || w.Draggable != draggable || w.MaxHeight != maxHeight)
             {
                 bool bareChanged = w.Bare != bare || w.Style != style;
                 w.Anchor = anchor; w.Full = area == "full"; w.X = x; w.Y = y; w.Width = width; w.Height = height;
                 w.Show = show; w.Follow = follow; w.AvoidHud = avoidHud; w.Bare = bare; w.Style = style; w.Title = title;
-                w.Collapsible = collapsible;
+                w.Collapsible = collapsible; w.Draggable = draggable; w.MaxHeight = maxHeight;
                 w.LayoutDirty = true;
                 if (bareChanged)
                 {
@@ -213,6 +232,22 @@ namespace FFXU.Modding
                 }
             }
             w.OnKey = onKey.IsNil() ? null : onKey;
+            w.OnMove = onMove.IsNil() ? null : onMove;
+            if (!draggable)
+            {
+                if (w.HasDragPos) { w.HasDragPos = false; w.LayoutDirty = true; }
+                w.HasDragPosAsked = false;
+            }
+            else if (hasDragAsked != w.HasDragPosAsked || (hasDragAsked && (Math.Abs(dragAskedX - w.DragPosAskedX) > 0.5f || Math.Abs(dragAskedY - w.DragPosAskedY) > 0.5f)))
+            {
+                w.HasDragPosAsked = hasDragAsked;
+                w.DragPosAskedX = dragAskedX;
+                w.DragPosAskedY = dragAskedY;
+                w.HasDragPos = hasDragAsked;
+                w.DragX = dragAskedX;
+                w.DragY = dragAskedY;
+                w.LayoutDirty = true;
+            }
             if (!collapsible) { if (w.Collapsed) { w.Collapsed = false; w.LayoutDirty = true; } w.CollapsedSeen = false; }
             else if (!w.CollapsedSeen || collapsed != w.CollapsedAsked)
             {
@@ -234,7 +269,8 @@ namespace FFXU.Modding
                 var item = w.Items[i];
                 if (i >= w.Count) { item.Reset(ModItemKind.Text); w.LayoutDirty = true; }
                 ReadItem(m, w, item, it.Table, i + 1);
-                interactive |= item.Kind == ModItemKind.Button || item.Kind == ModItemKind.List;
+                interactive |= item.Kind == ModItemKind.Button || item.Kind == ModItemKind.List
+                    || item.Kind == ModItemKind.Tabs || item.Kind == ModItemKind.Section || item.Kind == ModItemKind.Cards;
             }
             if (n != w.Count) { w.Count = n; w.LayoutDirty = true; }
             // review B270: a bare window has no box, so one that took clicks or keys would be an unseen trap over the game
@@ -257,6 +293,8 @@ namespace FFXU.Modding
             int k = Array.IndexOf(KindNames, kindValue.String);
             if (k < 0) throw new ScriptRuntimeException($"{where.Format()}: no kind '{kindValue.String}' ({string.Join(", ", KindNames)})");
             var kind = (ModItemKind)k;
+            if (kind >= ModItemKind.Tabs && m.Manifest.Api < 26)
+                throw new ScriptRuntimeException($"{where.Format()}: '{kindValue.String}' is mod API 26 (mod.toml says api = {m.Manifest.Api})");
             if (kind != item.Kind) { item.Reset(kind); w.LayoutDirty = true; }
             bool changed = false;
             string id = Text(t, "id", "");
@@ -294,6 +332,28 @@ namespace FFXU.Modding
                     if (selected != item.Selected) { item.Selected = selected; changed = true; }
                     break;
                 case ModItemKind.Space: number = Clamp(Number(t, 2, 8), 0, 400); break;
+                case ModItemKind.Tabs:
+                    handler = Function(t, "on_click", where);
+                    changed |= ReadTabsItem(m, item, t, where);
+                    break;
+                case ModItemKind.Section:
+                {
+                    text = Clip(Positional(t, 2), ItemTextLength);
+                    handler = Function(t, "on_toggle", where);
+                    bool secCollapsed = t.Get("collapsed").CastToBool();
+                    bool secDisabled = t.Get("disabled").CastToBool();
+                    string secHint = Clip(Text(t, "hint", ""), ItemTextLength);
+                    if (item.Collapsed != secCollapsed || item.Disabled != secDisabled || item.Hint != secHint)
+                    {
+                        item.Collapsed = secCollapsed; item.Disabled = secDisabled; item.Hint = secHint;
+                        changed = true;
+                    }
+                    break;
+                }
+                case ModItemKind.Cards:
+                    handler = Function(t, "on_select", where);
+                    changed |= ReadCardsItem(m, item, t, where);
+                    break;
             }
             if (item.Text != text || item.Value != value || item.Number != number || item.Color != color || item.Size != size
                 || item.Width != width || item.Bold != bold || item.Highlight != highlight || item.Align != align)
