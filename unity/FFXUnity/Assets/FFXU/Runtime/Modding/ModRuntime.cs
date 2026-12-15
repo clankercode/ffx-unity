@@ -26,7 +26,7 @@ namespace FFXU.Modding
     /// </summary>
     [DefaultExecutionOrder(150)] // after the game UI (100) has read the snapshot
     public sealed class ModRuntime : MonoBehaviour, IModServices, IModCheats, IModItemCheats, IModAirship, IModAirshipCheats,
-        IModPrimers, IModPrimerCheats, IModMap, IModBlitzScorers, IModBlitzScorersCheats, IModSaveEditor
+        IModPrimers, IModPrimerCheats, IModMap, IModBlitzScorers, IModBlitzScorersCheats, IModPlaces, IModSaveEditor
     {
         public static ModRuntime Instance { get; private set; }
         /// <summary>Seconds a changed file waits for more changes before its mod reloads (editors save in steps).</summary>
@@ -1835,6 +1835,22 @@ namespace FFXU.Modding
                 case FfxGame.GrantState.Done: return 1;
                 default: return -1;
             }
+        }
+
+        // ---- API 27 (lane B399): the game's place names by index -------------------------------------------------------
+
+        public string PlaceLanguage => _mapNameLanguage.Length > 0 ? _mapNameLanguage : "en";
+
+        /// <summary>Shares <see cref="MapName"/>'s cache, which a language change clears.</summary>
+        public string PlaceName(int index)
+        {
+            if (GameHost.Instance is not { Started: true, Game: { } game }) return null;
+            if (index <= 0) return "";
+            // before the first MapName pass the language is not known yet: answer in English, uncached
+            if (_mapNameLanguage.Length == 0) return MessageView.Clean(game.PlaceName(index, "en") ?? "").Trim();
+            if (!_placeNames.TryGetValue(index, out var name))
+                _placeNames[index] = name = MessageView.Clean(game.PlaceName(index, _mapNameLanguage) ?? "").Trim();
+            return name;
         }
 
         public string ItemName(uint itemId)
