@@ -31,6 +31,8 @@ namespace FFXU.Tests
             public readonly List<string> Sent = new List<string>();
             /// <summary>The game thread's answer to a ticket (1: done). A ticket without one stays pending.</summary>
             public readonly Dictionary<long, string> Answers = new Dictionary<long, string>();
+            /// <summary>Tickets the game thread no longer knows (<c>…Result</c> answers -1: the request was dropped).</summary>
+            public readonly HashSet<long> Dropped = new HashSet<long>();
             private long _nextTicket = 1;
 
             public bool CheatsAllowed => Allowed;
@@ -43,7 +45,12 @@ namespace FFXU.Tests
                 return _nextTicket++;
             }
 
-            private int Result(long ticket, out string json) => Answers.TryGetValue(ticket, out json) ? 1 : 0;
+            private int Result(long ticket, out string json)
+            {
+                json = null;
+                if (Dropped.Contains(ticket)) return -1;
+                return Answers.TryGetValue(ticket, out json) ? 1 : 0;
+            }
 
             public long GrantAp(uint mask, uint amount, out string error) => Send("grant_ap", out error);
             public int GrantApResult(long ticket, out string json) => Result(ticket, out json);
@@ -62,7 +69,9 @@ namespace FFXU.Tests
 
         /// <summary>
         /// An editor panel with the game's theme, sheet and font, as the layout tests build one. A pickup feed in it
-        /// draws its rows with the font and size they have in play, so a toast's width is the one the player sees.
+        /// draws its rows with the font and size they have in play, so a toast's width is the one the player sees. The
+        /// theme, the sheet and the font are the ones <c>Ui.Awake</c> and <c>Ui.InstallFonts</c> give the game's root
+        /// (<c>Lato-Regular</c> as SDF); the panel refuses to measure with any other.
         /// </summary>
         private sealed class ToastPanel : IDisposable
         {
@@ -98,16 +107,16 @@ namespace FFXU.Tests
                 Root.style.width = 1280;
                 Root.style.height = 720;
                 var theme = Resources.Load<ThemeStyleSheet>("GameUiTheme");
-                if (theme != null) Root.styleSheets.Add(theme);
+                Assert.That(theme, Is.Not.Null, "GameUiTheme, the game's theme (Ui.Awake)");
+                Root.styleSheets.Add(theme);
                 var sheet = Resources.Load<StyleSheet>("ffxu");
-                if (sheet != null) Root.styleSheets.Add(sheet);
+                Assert.That(sheet, Is.Not.Null, "ffxu.uss, the game's sheet (Ui.Awake)");
+                Root.styleSheets.Add(sheet);
                 var font = Resources.Load<Font>("Lato-Regular");
-                if (font != null)
-                {
-                    _font = FontAsset.CreateFontAsset(font);
-                    if (_font != null)
-                        Root.style.unityFontDefinition = new StyleFontDefinition(FontDefinition.FromSDFFont(_font));
-                }
+                Assert.That(font, Is.Not.Null, "Lato-Regular, the font Ui.InstallFonts gives the game's UI root");
+                _font = FontAsset.CreateFontAsset(font);
+                Assert.That(_font, Is.Not.Null, "an SDF font asset of Lato-Regular");
+                Root.style.unityFontDefinition = new StyleFontDefinition(FontDefinition.FromSDFFont(_font));
             }
 
             /// <summary>Styles and layout, twice, as a frame's panel update does.</summary>
@@ -184,15 +193,29 @@ namespace FFXU.Tests
         private static int InBrackets(string label) =>
             int.Parse(Regex.Match(label, @"\((\d+)").Groups[1].Value, CultureInfo.InvariantCulture);
 
+        /// <summary>A file of the game's own sources: the tests run on a mirror of the project, which holds them too.</summary>
+        private static string RuntimeFile(string relative) =>
+            File.ReadAllText(Path.Combine(Application.dataPath, "FFXU", "Runtime", relative));
+
+        /// <summary>The checkout's root is the first folder above the project that holds the file: tools/unity.sh and
+        /// tools/release.sh run the tests in a mirror under .scratch/ (as UiHitchesTests finds hidden.rs).</summary>
+        private static string RepoFile(string relative)
+        {
+            for (var dir = new DirectoryInfo(Application.dataPath); dir != null; dir = dir.Parent)
+            {
+                string path = Path.Combine(dir.FullName, relative);
+                if (File.Exists(path)) return path;
+            }
+            throw new FileNotFoundException($"{relative} not found above {Application.dataPath}");
+        }
+
         /// <summary>
         /// One toast against the rule (lane B370): it is the expected text, which leads with the reason (or, for a
         /// grant that went through, with how many were learned); every number in it is the button's own; and it shows
-        /// whole in the pickup feed, which is one line. A reason that is long by itself (<paramref name="mustFit"/>
-        /// false) may be cut at its end: what matters is that it comes first. What is wrong goes to
-        /// <paramref name="problems"/>.
+        /// whole in the pickup feed, which is one line. What is wrong goes to <paramref name="problems"/>.
         /// </summary>
         private static void JudgeToast(string where, string toast, string expected, int? button, FeedMeasure feed,
-            List<string> problems, bool mustFit = true, bool bold = true)
+            List<string> problems, bool bold = true)
         {
             if (toast == null) { problems.Add($"{where}: no toast was shown, wanted '{expected}'"); return; }
             if (toast != expected) problems.Add($"{where}: the toast is '{toast}', wanted '{expected}'");
@@ -200,7 +223,6 @@ namespace FFXU.Tests
                 foreach (Match m in Regex.Matches(toast, @"\d+"))
                     if (int.Parse(m.Value, CultureInfo.InvariantCulture) != n)
                         problems.Add($"{where}: '{toast}' says {m.Value} where the button says {n}");
-            if (!mustFit) return;
             float width = feed.Width(toast, bold);
             if (width > PickupFeed.TextMaxWidth)
                 problems.Add($"{where}: '{toast}' is {width:0} px wide, and a pickup feed row shows {PickupFeed.TextMaxWidth:0} px");
@@ -296,21 +318,21 @@ namespace FFXU.Tests
                 Assert.That(svc.Logs(modId), Has.Some.Contain("cheat learn 0 primers from my saves: refused: " + ModHost.NothingNewReason));
                 svc.Known = 0x3;
 
-                // The game is not running: the service's refusal at once
+                // The game is not running: the service's refusal at once (the game's own words, said short)
                 svc.LearnRefusal = "the game is not running";
                 Run("learn-saves");
-                JudgeToast("Esc › Mods with the game not running", LastToast(svc, modId), name + "the game is not running", fromSaves, feed, problems);
+                JudgeToast("Esc › Mods with the game not running", LastToast(svc, modId), name + "game not running", fromSaves, feed, problems);
+                Assert.That(svc.Logs(modId), Has.Some.Contain("primers from my saves: refused: the game is not running"), "the log keeps the game's words");
                 svc.LearnRefusal = null;
 
-                // Sent, and the game thread's refusal: the reason alone, no "refused:" before it
+                // Sent, and the game thread's refusal: the reason alone, no "refused:" before it, said short so it shows whole
                 host.Click(win, learnSaves);
                 Assert.That(svc.Learns, Is.EqualTo(new[] { 0x01ff_ffffu }));
                 svc.Answers[1] = "{\"ok\":false,\"error\":\"not while a save is written or loaded\",\"mask_after\":3}";
                 int toasts = CountToasts(svc, modId);
                 host.PollCheats();
                 Assert.That(CountToasts(svc, modId) - toasts, Is.EqualTo(1));
-                JudgeToast("the game thread's refusal", LastToast(svc, modId), name + "not while a save is written or loaded", fromSaves, feed, problems,
-                    mustFit: false);
+                JudgeToast("the game thread's refusal", LastToast(svc, modId), name + "save in progress", fromSaves, feed, problems);
                 Assert.That(svc.Logs(modId), Has.Some.Contain("cheat learn primers: refused: not while a save is written or loaded"), "the log keeps 'refused:'");
 
                 // Learned: the toast counts what was learned, the button's number, and that much shows whole
@@ -380,20 +402,16 @@ namespace FFXU.Tests
                     Assert.That(host.RunAction("plain-" + id, "go"), Is.Null);
                     Assert.That(svc.Sent, Is.Empty, id + ": nothing is sent");
                     JudgeToast(id + " with Allow cheat mods off", LastToast(svc, id), "Mod " + id + ": " + CheatOffToast, null, feed, problems);
-                    JudgeToast(id + " without cheats = true", LastToast(svc, "plain-" + id), "Mod plain-" + id + ": " + ModHost.CheatsNotAsked,
-                        null, feed, problems, mustFit: false);
+                    JudgeToast(id + " without cheats = true", LastToast(svc, "plain-" + id), "Mod plain-" + id + ": not a cheat mod",
+                        null, feed, problems);
                 }
+                Assert.That(svc.Logs("plain-cap"), Has.Some.Contain("refused: " + ModHost.CheatsNotAsked), "the log keeps the whole reason");
                 Assert.That(svc.Logs("cap"), Has.Some.Contain("cheat grant 500 AP to member 0: refused: " + ModHost.CheatsOff), "the log keeps what was asked");
                 Assert.That(svc.Logs("cair"), Has.Some.Contain("cheat unlock all airship destinations: refused: " + ModHost.CheatsOff));
 
                 // The bundled cheat mods' names, as their own rows draw them (they leave the cheat refusal to the host)
-                foreach (string bundled in new[] { "Primer Helper", "Grant AP & Spheres", "Airship Helper" })
-                {
-                    string toast = bundled + ": " + CheatOffToast;
-                    float width = feed.Width(toast);
-                    if (width > PickupFeed.TextMaxWidth)
-                        problems.Add($"'{toast}' is {width:0} px wide, and a pickup feed row shows {PickupFeed.TextMaxWidth:0} px");
-                }
+                foreach (string bundled in BundledCheatMods)
+                    JudgeToast(bundled, bundled + ": " + CheatOffToast, bundled + ": " + CheatOffToast, null, feed, problems);
 
                 // With Allow cheat mods on: queued, and the game thread says no
                 svc.Allowed = true;
@@ -405,25 +423,176 @@ namespace FFXU.Tests
                 svc.Answers[4] = "{\"ok\":false,\"error\":\"not in battle\"}";
                 host.PollCheats();
                 JudgeToast("grant_ap answered no", LastToast(svc, "cap"), "Mod cap: not in battle", null, feed, problems);
-                JudgeToast("grant_item answered no", LastToast(svc, "citem"), "Mod citem: inventory is full", null, feed, problems);
+                JudgeToast("grant_item answered no", LastToast(svc, "citem"), "Mod citem: inventory full", null, feed, problems);
                 JudgeToast("unlock_airship answered no", LastToast(svc, "cair"), "Mod cair: not in battle", null, feed, problems);
                 JudgeToast("learn_primers answered no", LastToast(svc, "cprim"), "Mod cprim: not in battle", null, feed, problems);
                 Assert.That(svc.Logs("cap"), Has.Some.Contain("cheat grant AP: refused: not in battle"), "the log keeps 'refused:'");
 
-                // The service's own refusal at once
+                // The game thread answers without a reason, or has dropped the request: the toast still has one
+                int before = CountToasts(svc, "cap");
+                for (int i = 0; i < 2; i++) Assert.That(host.RunAction("cap", "go"), Is.Null);
+                svc.Answers[5] = "{\"ok\":false}";
+                svc.Dropped.Add(6);
+                host.PollCheats();
+                var odd = ToastsSince(svc, "cap", before);
+                Assert.That(odd, Has.Count.EqualTo(2), "one toast each for an answer without a reason and a dropped request");
+                JudgeToast("an answer without a reason", odd[0], "Mod cap: refused", null, feed, problems);
+                JudgeToast("a request the game dropped", odd[1], "Mod cap: game dropped it", null, feed, problems);
+                Assert.That(svc.Logs("cap"), Has.Some.Contain("cheat grant AP: refused: the game dropped the request"), "the log keeps the whole reason");
+
+                // The service's own refusal at once (the game's words, said short)
                 svc.Refusal = "the game is not running";
                 Assert.That(host.RunAction("cair", "go"), Is.Null);
-                JudgeToast("unlock_airship with the game not running", LastToast(svc, "cair"), "Mod cair: the game is not running", null, feed, problems);
+                JudgeToast("unlock_airship with the game not running", LastToast(svc, "cair"), "Mod cair: game not running", null, feed, problems);
                 svc.Refusal = null;
 
                 // At most 8 grants of a mod wait at once: the ninth is refused
                 for (int i = 0; i < 8; i++) Assert.That(host.RunAction("cap", "go"), Is.Null);
                 Assert.That(host.RunAction("cap", "go"), Is.Null);
-                JudgeToast("the ninth grant waiting", LastToast(svc, "cap"), "Mod cap: 8 grants are already waiting for the game", null, feed, problems,
-                    mustFit: false);
+                JudgeToast("the ninth grant waiting", LastToast(svc, "cap"), "Mod cap: 8 grants waiting", null, feed, problems);
+                Assert.That(svc.Logs("cap"), Has.Some.Contain("refused: 8 grants are already waiting for the game"), "the log keeps the whole reason");
             }
 
             Assert.That(problems, Is.Empty);
+        }
+
+        // ---- Every reason ------------------------------------------------------------------------------------------
+
+        /// <summary>The bundled cheat mods' names: the longest of them decides how short a reason must be said.</summary>
+        private static readonly string[] BundledCheatMods = { "Primer Helper", "Grant AP & Spheres", "Airship Helper" };
+
+        /// <summary>
+        /// Every reason the host's own cheat code can give: its named ones, an answer with none, and every literal it
+        /// assigns to a refusal (<c>refused = "…"</c>, <c>why = "…"</c>, <c>? "…" : error</c>) in
+        /// <c>ModHost.Api12/16/17/18.cs</c>, read from the sources so a reason added later is asked about too.
+        /// </summary>
+        private static List<string> HostReasons()
+        {
+            var reasons = new List<string>
+            {
+                ModHost.CheatsOff, ModHost.CheatsNotAsked, ModHost.CheatsMissing,
+                ModHost.NoScanReason, ModHost.NoPrimersReason, ModHost.NothingNewReason,
+                "the game dropped the request", "", null,
+            };
+            var literal = new Regex(
+                @"refused = (?:string\.IsNullOrEmpty\(error\) \? ""(?<l>[^""]+)"" : error|\$?""(?<l>[^""]+)"")|why = ""(?<l>[^""]+)""");
+            foreach (string file in new[] { "ModHost.Api12.cs", "ModHost.Api16.cs", "ModHost.Api17.cs", "ModHost.Api18.cs" })
+            {
+                foreach (Match m in literal.Matches(RuntimeFile("Modding/" + file)))
+                {
+                    string text = m.Groups["l"].Value;
+                    reasons.Add(text.Replace("{MaxPendingGrants}", ModHost.MaxPendingGrants.ToString(CultureInfo.InvariantCulture))
+                        + (text.EndsWith(": ", StringComparison.Ordinal) ? "the saves folder cannot be read" : ""));
+                }
+            }
+            return reasons;
+        }
+
+        /// <summary>
+        /// The game's own refusals with fixed words, read from native <c>cheats.rs</c> before its tests: every reason
+        /// its gates answer with (<c>Some("…")</c>) and every fixed one its jobs answer with. The game thread answers
+        /// a cheat with them and the host toasts them as they come, so each needs a short form.
+        /// </summary>
+        private static List<string> GameReasons()
+        {
+            string src = File.ReadAllText(RepoFile(Path.Combine("native", "ffx-unity-core", "src", "cheats.rs")));
+            int tests = src.IndexOf("\nmod tests {", StringComparison.Ordinal);
+            Assert.That(tests, Is.GreaterThan(0), "cheats.rs keeps its tests module at the end");
+            src = src.Substring(0, tests);
+            var found = new HashSet<string>(StringComparer.Ordinal);
+            foreach (string pattern in new[]
+            {
+                @"Some\(""(?<r>[a-z][^""]*)""\)", @"json!\(""(?<r>[a-z][^""]*)""\)",
+                @"""error"": ""(?<r>[a-z][^""]*)""", @"Err\(""(?<r>[a-z][^""]*)""\.into\(\)\)",
+                @"unwrap_or\(""(?<r>[a-z][^""]*)""\)",
+            })
+                foreach (Match m in Regex.Matches(src, pattern)) found.Add(m.Groups["r"].Value);
+            Assert.That(found, Has.Count.GreaterThanOrEqualTo(14), "the gates' and the jobs' fixed reasons in cheats.rs");
+            return new List<string>(found);
+        }
+
+        /// <summary>What each reason the host and the game give is said as on a toast (B370's review).</summary>
+        private static readonly Dictionary<string, string> SaidShort = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            // the host's own
+            [ModHost.CheatsOff] = "cheats are off",
+            [ModHost.CheatsNotAsked] = "not a cheat mod",
+            [ModHost.CheatsMissing] = "no cheat support",
+            ["primer cheats are not available in this FFXU"] = "no cheat support",
+            [ModHost.NoScanReason] = "no saves scanned yet",
+            [ModHost.NoPrimersReason] = "no primers in saves",
+            [ModHost.NothingNewReason] = "nothing new in saves",
+            ["8 grants are already waiting for the game"] = "8 grants waiting",
+            ["the game dropped the request"] = "game dropped it",
+            ["the scan failed: the saves folder cannot be read"] = "the scan failed",
+            [""] = "refused",
+            ["the game refused"] = "the game refused",
+            ["no game is loaded"] = "no game is loaded",
+            ["not in battle"] = "not in battle",
+            // the game's gates
+            ["the game is not running"] = "game not running",
+            ["not while a game menu is open"] = "a menu is open",
+            ["not while the sphere grid is open"] = "sphere grid open",
+            ["not while the save screen is open or a save is written or loaded"] = "save in progress",
+            ["not while a save is written or loaded"] = "save in progress",
+            ["not during a room change"] = "room is changing",
+            // the game's jobs
+            ["no party member could take AP"] = "no AP was given",
+            ["no item could be added"] = "no item added",
+            ["inventory is full"] = "inventory full",
+            ["not in the party"] = "not in the party",
+            ["no next sphere level in the kernel table"] = "no next S.Lv",
+            ["the game learned letters that were not asked for"] = "extra letters",
+        };
+
+        /// <summary>
+        /// Whether the bundled cheat mod <paramref name="mod"/> can give a reason: the save scan's four are the Primer
+        /// Helper's alone (only <c>learn_primers("scanned")</c> says them), and any cheat can give the others.
+        /// </summary>
+        private static bool Gives(string mod, string reason) =>
+            mod == "Primer Helper"
+            || !(reason == ModHost.NoScanReason || reason == ModHost.NoPrimersReason || reason == ModHost.NothingNewReason
+                || reason == "the scan failed: the saves folder cannot be read");
+
+        /// <summary>
+        /// No reason falls through to a long or empty toast (B370's review): every reason the host can give, and every
+        /// fixed one the game answers with, is said by its short form, and that shows whole after the name of each
+        /// bundled cheat mod that can give it, as the feed's own font draws it. A reason nobody has written a short
+        /// form for yet fails here.
+        /// </summary>
+        [Test]
+        public void EveryReasonIsSaidShortAndShowsWholeAfterABundledModsName()
+        {
+            var reasons = HostReasons();
+            reasons.AddRange(GameReasons());
+            var problems = new List<string>();
+            using (var feed = new FeedMeasure())
+            {
+                foreach (string reason in reasons)
+                {
+                    string key = reason ?? "";
+                    string shortForm;
+                    if (!SaidShort.TryGetValue(key, out shortForm))
+                    {
+                        problems.Add($"'{key}': no short form is written for this reason");
+                        continue;
+                    }
+                    foreach (string mod in BundledCheatMods)
+                    {
+                        string toast = ModHost.CheatRefusalToast(mod, reason);
+                        string said = toast.Substring(mod.Length + 2);
+                        if (said != shortForm) problems.Add($"{mod}: '{key}' is said '{said}', wanted '{shortForm}'");
+                        if (said.Length == 0) problems.Add($"{mod}: '{key}' gives an empty toast '{toast}'");
+                        if (said.Contains("…")) problems.Add($"{mod}: '{key}' is cut on the toast: '{toast}'");
+                        if (!Gives(mod, reason)) continue;
+                        float width = feed.Width(toast);
+                        if (width > PickupFeed.TextMaxWidth)
+                            problems.Add($"{mod}: '{key}' is said '{said}', {width:0} px wide where a pickup feed row shows {PickupFeed.TextMaxWidth:0} px");
+                    }
+                }
+            }
+            Assert.That(problems, Is.Empty);
+            TestContext.Out.WriteLine($"{reasons.Count} reasons, {BundledCheatMods.Length} bundled names");
         }
     }
 }
