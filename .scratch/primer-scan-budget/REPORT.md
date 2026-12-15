@@ -1,4 +1,4 @@
-ready b11d54b2c
+ready 30b8ffd79
 
 **Cause.** `ffxu.primers.last()` built a read-only Lua table per save, plus holder lists, inside the handler's 4 ms budget. Primer Helper then sorted every save to draw. At ~2,200 saves that host work alone stopped the mod.
 
@@ -16,10 +16,11 @@ ready b11d54b2c
   - Mouse, keys and pad. API 22 docs with a task example.
 - 61e2e1612: found live. The feed merged different mod toasts less than a second apart (all use id 0), losing the second. Rows now merge only when their text matches.
 - b11d54b2c: `--primer-copies=N` self-test; Primer Helper logs each scan.
+- 30b8ffd79: `ffxu.yield()` (= `coroutine.yield`); task test: 10× budget in slices finishes, no-yield task stopped.
 
 **Failed first.** Stop wording; 5,000-save handler stopped; 5,000-save draw stopped; default off; migration; `DifferentToastsWithinASecondAreTwoRows` (1 row, 2 expected).
 
-**Census.** `last()` was the only API whose cost grew with the save count. The other data APIs are charged to the mod, fixed-size, or capped.
+**Census.** Only `last()` grew with the save count; other data APIs are charged, fixed-size or capped.
 
 **Pictures** (read; .scratch/primer-scan-budget/shots):
 - 06-logs: 7 lines; the last, in salmon, is Slow Poke "took too long and was stopped…".
@@ -32,10 +33,10 @@ ready b11d54b2c
 - 0 B allocated per log line once the ring is full; 0 B for an idle open Logs page.
 
 **Checks.**
-- `unity.sh check`: compile ok.
+- `unity.sh check`: compile ok. After yield: Modding|PrimerHelper|LuaApi 201/201.
 - EditMode, lane filter plus ModActionsView, UserSettings, Underwater, PickupFeed: 342 tests, 341 pass, 0 fail, 1 skip (developer-save timing).
-- Live (x-boss headless, devsave 32, 2,200 copies): PASS on run 3. Run 1 read the earlier scan's result; run 2 found the toast-merge bug.
+- Live (x-boss headless, devsave 32, 2,200 copies): PASS on run 3. Run 2 found the toast bug.
 - linux64 Mono build succeeded.
 - Box cleaned (527 MB). Privacy clean before each commit. No sweep.
 
-**Note.** Players who chose Off back when Off was the default never had that choice saved, so they now get Primer Helper on.
+**Note.** Players who chose Off when Off was the default were never saved; they now get it on.
