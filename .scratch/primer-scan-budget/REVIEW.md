@@ -1,5 +1,5 @@
 land with follow-ups
-reviewed head 8ef7f768b
+reviewed head e7b7048b2
 
 # B396 primer-scan-budget: review (Opus, high)
 
@@ -100,9 +100,32 @@ changed.
   - `primer-helper-05-many-window.png`: the Al Bhed Primers window over 2,204 saves shows 8 save rows and
     "... 1578 more saves", the detail line, and the buttons. Nothing overflows the window.
 
+## Merge with ffxu-dev (API 23)
+
+- e7b7048b2 merges ffxu-dev, which was 121 commits ahead. ffxu-dev had already taken mod API 22 for B391's
+  `ffxu.equip_marks`, so B396 moved to API 23.
+  - `ModHost.Api22.cs` and its `.meta` are byte-for-byte ffxu-dev's.
+  - B396's code is now `ModHost.Api23.cs`, with a new `.meta` GUID: `Api23`, `Api23Primers` and `StopApi23`.
+  - `ModHost` calls `Api22` at `>= 22` and then `Api23` at `>= 23`. The API 18 lazy primers are gated at `>= 23`.
+  - `ModManifest.CurrentApi = 23`.
+- Updated to API 23:
+  - the bundled Primer Helper mod (`mod.toml` `api = 23`, header comments)
+  - the Slow Poke self-test mod
+  - the B396 tests (`Api23Toml`), and the `CurrentApi` and Primer Helper manifest asserts
+- docs/modding.md: the B396 section is now `## API version 23`, after B391's API 22 section. The three earlier mentions
+  now say API 23.
+- `UserSettings.cs` keeps both one-time migrations: B396's `ModDefaultsVersion` (Primer Helper default on) and B398's
+  `SphereGridStopBeforeSkipVersion`.
+- Checks after the merge:
+  - `tools/unity.sh check`: compile ok.
+  - The full gate filter: **271/271**, with failed=0 and inconclusive=0 in the XML.
+  - The 3 guard failures listed above are fixed by ffxu-dev, and none of them recur.
+  - Native was not touched.
+- `blitz-scorers-cheat`, which also claimed API 23, moves to API 24 (lead's call).
+
 ## Follow-ups (for the lead)
 
-1. ffxu-dev's 3 guard failures above (blitz-top-scorers lane): fix them on ffxu-dev. They are not B396's.
+1. ffxu-dev's 3 guard failures above: already fixed on ffxu-dev and gone after the merge.
 2. Players who explicitly chose Off while Off was the default have no record of that choice. The migration turns
    Primer Helper on for them. This is a known limitation of the old settings format.
 3. `Application.OpenURL("file://" + folder)` doesn't escape the path. gio copes with spaces; `#` or `%` in a home
