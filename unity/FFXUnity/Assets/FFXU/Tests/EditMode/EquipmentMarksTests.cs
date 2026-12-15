@@ -939,5 +939,20 @@ namespace FFXU.Tests
             });
             Assert.That(bytes, Is.EqualTo(0), "unchanged Reconcile must allocate 0 bytes/frame");
         }
+
+        [Test]
+        public void EquipMarkConflictAllowsSquareDefaultButRejectsMenuNavigationKeys()
+        {
+            var prefs = new UserSettings();
+            Assert.That(FfxuKeys.Conflict(prefs, FfxuAction.EquipMark, Key.Z), Is.Null, "default Z (Square) is free in Equip/Shop");
+            Assert.That(FfxuKeys.Conflict(prefs, FfxuAction.EquipMark, Key.K), Is.Null, "unbound K is free");
+            Assert.That(FfxuKeys.Conflict(prefs, FfxuAction.EquipMark, Key.C), Is.Not.Null, "Confirm (C) must conflict in EquipMenu scope");
+            Assert.That(FfxuKeys.Conflict(prefs, FfxuAction.EquipMark, Key.X), Is.Not.Null, "Cancel (X) must conflict in EquipMenu scope");
+            Assert.That(FfxuKeys.Conflict(prefs, FfxuAction.EquipMark, Key.Enter), Is.Not.Null, "Enter must conflict in EquipMenu scope");
+            Assert.That(FfxuKeys.Conflict(prefs, FfxuAction.EquipMark, Key.UpArrow), Is.Not.Null, "Up must conflict in EquipMenu scope");
+            Assert.That(FfxuKeys.Conflict(prefs, FfxuAction.EquipMark, Key.DownArrow), Is.Not.Null, "Down must conflict in EquipMenu scope");
+            Assert.That(FfxuKeys.Conflict(prefs, FfxuAction.EquipMark, Key.S), Is.Not.Null, "L1 (S) must conflict in EquipMenu scope");
+            Assert.That(FfxuKeys.Conflict(prefs, FfxuAction.EquipMark, Key.D), Is.Not.Null, "R1 (D) must conflict in EquipMenu scope");
+        }
     }
 }
