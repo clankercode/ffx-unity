@@ -51,6 +51,9 @@ namespace FFXU.Runtime.UI
         private int _cursor, _buttonCursor, _version = -1, _noteVersion = -1, _modCursor;
         private bool _shown, _filterOn, _richMode;
         private string _filterText = "";
+        // lane B415: a row Move() picked before layout ran (fresh expand/filter) re-scrolls on the next Tick
+        private VisualElement _rescrollElement;
+        private int _rescrollRow;
         /// <summary>Lane B396: Mods › Logs, the last row of the mods list.</summary>
         private readonly ModLogsView _logs;
         internal const string LogsRow = "Logs";
@@ -160,6 +163,11 @@ namespace FFXU.Runtime.UI
                 if (age >= FocusFrames) _focusFrom = -1;
             }
             if (_version != ModActions.Version) Rebuild(false);
+            if (_rescrollElement != null)
+            {
+                if (_rescrollRow == _cursor && _scroll.panel != null) _scroll.ScrollTo(_rescrollElement);
+                _rescrollElement = null;
+            }
             if (_level == Level.Logs) _logs.Tick();
             if (_noteVersion != ModActions.NoteVersion) { _noteVersion = ModActions.NoteVersion; Ui.Text(_note, ModActions.Note); }
         }
@@ -234,6 +242,16 @@ namespace FFXU.Runtime.UI
             if (_group == null || string.IsNullOrEmpty(sectionId)) return false;
             foreach (var s in _group.Sections)
                 if (s.Id == sectionId) return IsCollapsed(_group.ModId, s);
+            return false;
+        }
+
+        /// <summary>Tests: expands or collapses <paramref name="sectionId"/> of the open mod through the same rule a
+        /// press takes (lane B415's live run: expanding a cheats-locked section is refused here too).</summary>
+        internal bool SetSectionCollapsedForTest(string sectionId, bool collapsed)
+        {
+            if (_group == null || string.IsNullOrEmpty(sectionId)) return false;
+            foreach (var s in _group.Sections)
+                if (s.Id == sectionId) { SetCollapsed(_group.ModId, s, collapsed); return true; }
             return false;
         }
 
@@ -319,12 +337,18 @@ namespace FFXU.Runtime.UI
 
         private bool IsCollapsed(string modId, ModActionSection section)
         {
+            // lane B415: a cheat mod whose "Allow cheat mods" is off stays collapsed (expanding is refused)
+            if (_group != null && _group.CheatsLocked) return true;
             string key = SectionKey(modId, section.Id);
             return _collapsed.TryGetValue(key, out bool val) ? val : section.Collapsed;
         }
 
         private void SetCollapsed(string modId, ModActionSection section, bool collapsed)
         {
+            // lane B415: expanding a locked mod's section is refused (the rows' clicks still reach the mod,
+            // whose cheat gate refuses with the existing toast). No note here: the page's description already
+            // is the cheats-off note for every locked row (SelectedDescription), so a SetNote would print it twice.
+            if (_group != null && _group.CheatsLocked && !collapsed) return;
             _collapsed[SectionKey(modId, section.Id)] = collapsed;
             Rebuild(false);
         }
@@ -483,6 +507,8 @@ namespace FFXU.Runtime.UI
             var header = new VisualElement { name = "mod-section-" + section.Id };
             header.AddToClassList("pc-mod-section");
             if (collapsed) header.AddToClassList("pc-mod-section-collapsed");
+            // lane B415: locked (cheats off) sections grey out
+            if (_group != null && _group.CheatsLocked) header.AddToClassList("pc-mod-locked");
 
             string glyph = collapsed ? "▸ " : "▾ ";
             var title = new Label(glyph + section.Label) { enableRichText = false, pickingMode = PickingMode.Ignore };
@@ -522,6 +548,7 @@ namespace FFXU.Runtime.UI
                 var row = new VisualElement { name = "mod-row-" + action.Id };
                 row.AddToClassList("pc-mod-btn-row");
                 if (inSection) row.AddToClassList("pc-mod-in-section");
+                if (_group != null && _group.CheatsLocked) row.AddToClassList("pc-mod-locked");
 
                 var name = new Label(action.Label) { enableRichText = false, pickingMode = PickingMode.Ignore };
                 name.AddToClassList("pc-mod-btn-name");
@@ -577,6 +604,7 @@ namespace FFXU.Runtime.UI
                 var row = new VisualElement { name = "mod-action-" + action.Id };
                 row.AddToClassList("pc-mod-action-row");
                 if (inSection) row.AddToClassList("pc-mod-in-section");
+                if (_group != null && _group.CheatsLocked) row.AddToClassList("pc-mod-locked");
 
                 var label = new Label(action.Label) { enableRichText = false, pickingMode = PickingMode.Ignore };
                 label.AddToClassList("pc-mod-action-label");
@@ -615,10 +643,16 @@ namespace FFXU.Runtime.UI
             _cursor = row;
             Present();
             if (_scroll.panel == null) return;
-            VisualElement e = _richMode
-                ? ((uint)row < (uint)_visible.Count ? _visible[row].Element : null)
-                : _list.RowElement(row);
-            if (e != null) _scroll.ScrollTo(e);
+            VisualElement e = RowElementForTest(row);
+            if (e != null)
+            {
+                _scroll.ScrollTo(e);
+                // lane B415: rows built this frame (section expand, filter) have no layout yet, so the
+                // ScrollTo above can no-op and the selected row stays half-clipped; queue a re-scroll for
+                // the next Tick, once layout has run
+                _rescrollElement = e;
+                _rescrollRow = row;
+            }
         }
 
         private void Present()
@@ -652,6 +686,8 @@ namespace FFXU.Runtime.UI
             if ((uint)_cursor >= (uint)count) return "";
             if (_richMode)
             {
+                // lane B415: a locked (cheats-off) mod's sections and rows all show the cheats-off note
+                if (_group != null && _group.CheatsLocked) return ModActions.CheatsOffNote;
                 var r = _visible[_cursor];
                 switch (r.Kind)
                 {
@@ -672,7 +708,8 @@ namespace FFXU.Runtime.UI
             {
                 case Level.Mods: return _cursor == ModActions.Groups.Count
                     ? "The mods' last lines: what they wrote, their errors and why one was stopped (Copy, Clear, by mod)." : "";
-                case Level.Actions: return _group != null && _cursor < _group.Actions.Count ? _group.Actions[_cursor].Description : "";
+                case Level.Actions: return _group != null && _cursor < _group.Actions.Count
+                    ? (_group.CheatsLocked ? ModActions.CheatsOffNote : _group.Actions[_cursor].Description) : "";
                 case Level.Filter: return _cursor < _found.Count ? _found[_cursor].Description : "";
                 default: return "";
             }
@@ -691,6 +728,14 @@ namespace FFXU.Runtime.UI
 
         /// <summary>Tests: the frame passed that hands the box the keys (what <see cref="Tick"/> does a frame on).</summary>
         internal void TickFocusForTest() { if (_focusFrom >= 0) { _focusFrom = Time.frameCount - FocusFrames; Tick(); } }
+
+        /// <summary>Tests: the page's scroll view (B415: a selected row must land fully inside its viewport).</summary>
+        internal ScrollView ScrollForTest => _scroll;
+
+        /// <summary>Tests: row <paramref name="row"/>'s list element (B415 scroll check).</summary>
+        internal VisualElement RowElementForTest(int row) => _richMode
+            ? ((uint)row < (uint)_visible.Count ? _visible[row].Element : null)
+            : _list.RowElement(row);
 
         private void BlurFilter()
         {

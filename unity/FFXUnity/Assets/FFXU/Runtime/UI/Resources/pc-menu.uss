@@ -153,6 +153,19 @@ Button.pc-report-btn:active { background-color: #346a72; }
 .pc-mod-btn:hover { background-color: #225460; border-color: #f3c787; color: #f1e9cd; }
 .pc-mod-btn-focused, .pc-mod-btn-focused:hover { background-color: #10404c; border-color: #f3c787; color: #f1e9cd; -unity-font-style: bold; }
 .pc-mod-btn:active { background-color: #346a72; }
+/* Lane B415: a cheat mod whose "Allow cheat mods" is off draws its sections collapsed and greyed
+   (pc-mod-locked) with the cheats-off note as the description; expanding is refused (ModActionsView). */
+.pc-mod-locked, .pc-mod-locked:hover, .pc-mod-locked.ui-row-selected {
+    background-color: #1a2e33; border-color: #38545a; border-left-color: #38545a; opacity: 0.55;
+}
+/* Muted text on locked rows, like other disabled rows (.ui-row-disabled selected label #a3adae),
+   so the lock reads as greyed, not just dimmed (lane B415, lead note on 05b). */
+.pc-mod-locked .pc-mod-section-title { color: #a3adae; }
+.pc-mod-locked .pc-mod-section-count { color: #6f8285; }
+.pc-mod-locked .pc-mod-action-label, .pc-mod-locked .pc-mod-btn-name { color: #a3adae; }
+.pc-mod-locked .pc-mod-btn, .pc-mod-locked .pc-mod-btn:hover, .pc-mod-locked .pc-mod-btn-focused {
+    background-color: #1a2e33; border-color: #38545a; color: #7f949a;
+}
 /* Lane B318 / B357 (speed-16x / mods-ui): a Settings row with a button per choice (PcMenuChoiceRow), the chosen one
    marked clearly by fill + text colour + bold (distinct from hover and keyboard cursor). The buttons share the line
    after the name; where they don't fit beside it they go under it, and where they don't fit on one line there, the
