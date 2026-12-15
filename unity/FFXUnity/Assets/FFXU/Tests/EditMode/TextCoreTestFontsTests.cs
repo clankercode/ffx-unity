@@ -132,17 +132,31 @@ namespace FFXU.Tests
             Assert.DoesNotThrow(() => TextCoreTestFonts.Destroy(font));
         }
 
-        // ---- the source rule ----
+        // ---- the source rule (one file's text at a time, so it reads names, not types) ----
 
-        // names declared as a FontAsset (or a list/array of them) in a file, and names assigned a created FontAsset
+        // the type and the first declarator of a statement ("FontAsset font", "List<FontAsset> fonts", "FontAsset[] all");
+        // the statement's other declarators ("FontAsset regular, italic;") follow in AddDeclarators
         private static readonly Regex FontDeclaration = new(
-            @"(?:\bList\s*<\s*(?:[\w.]+\.)?FontAsset\s*>|\b(?:[\w.]+\.)?FontAsset\s*(?:\[\s*\])?\??)\s+(?<name>@?\w+)\s*(?:[=;,)]|$)",
-            RegexOptions.Compiled | RegexOptions.Multiline);
-        private static readonly Regex FontAlsoDeclared = new(@"\bFontAsset\s*\??\s+\w+\s*=\s*null\s*,\s*(?<name>\w+)", RegexOptions.Compiled);
+            @"(?:\bList\s*<\s*(?:[\w.]+\.)?FontAsset\s*>|\b(?:[\w.]+\.)?FontAsset\s*(?:\[\s*\])?\??)\s+(?<name>@?\w+)",
+            RegexOptions.Compiled);
+        // a name given a FontAsset the file creates
         private static readonly Regex FontCreated = new(
             @"\b(?:var\s+)?(?<name>@?\w+)\s*=\s*(?:(?:[\w.]+\.)?FontAsset\s*\.\s*CreateFontAsset\s*\(|(?:[\w.]+\.)?ScriptableObject\s*\.\s*CreateInstance\s*<\s*(?:[\w.]+\.)?FontAsset\s*>)",
             RegexOptions.Compiled);
-        private static readonly Regex Destroy = new(@"(?<!TextCoreTestFonts\s*\.\s*)\bDestroy(?:Immediate)?\s*\(\s*(?<name>@?\w+)", RegexOptions.Compiled);
+        // a name bound to each element of a collection: "foreach (... f in fonts)", "fonts.ForEach(f => ...)",
+        // "fonts.Where(f => ...)". It is a font when a part of the collection's name is one.
+        private static readonly Regex ElementOf = new(
+            @"(?:\bforeach\s*\(\s*[^)\n]*?\s+(?<element>@?\w+)\s+in\s+(?<collection>@?\w+(?:\s*\.\s*@?\w+)*)[^)\n]*\)"
+            + @"|\b(?<collection2>@?\w+(?:\s*\.\s*@?\w+)*)\s*\.\s*\w+\s*\(\s*(?<element2>@?\w+)\s*=>)",
+            RegexOptions.Compiled);
+        // a name given a font's atlas texture: "var atlas = font.atlasTexture;", "var first = font.atlasTextures[0];"
+        private static readonly Regex AtlasOf = new(
+            @"\b(?<name>@?\w+)\s*=\s*(?<font>@?\w+(?:\s*\.\s*@?\w+)*)\s*\.\s*atlasTextures?\b(?:\s*\[[^\]]*\])*\s*[;,)]",
+            RegexOptions.Compiled);
+        // a destroy and the name it is given (a cast to Object allowed); the helper's own Destroy isn't one
+        private static readonly Regex Destroy = new(
+            @"(?<!TextCoreTestFonts\s*\.\s*)\bDestroy(?:Immediate)?\s*\(\s*(?:\(\s*(?:[\w.]+\.)?Object\s*\)\s*)?(?<name>@?\w+)",
+            RegexOptions.Compiled);
 
         [Test]
         public void NoEditModeTestDestroysAFontAssetWithoutTheHelper()
@@ -156,17 +170,13 @@ namespace FFXU.Tests
                 string name = Path.GetFileName(file);
                 if (name == "TextCoreTestFonts.cs" || name == "TextCoreTestFontsTests.cs") continue;
                 string code = File.ReadAllText(file);
-                var fonts = new HashSet<string>(StringComparer.Ordinal);
-                foreach (Match m in FontDeclaration.Matches(code)) fonts.Add(m.Groups["name"].Value);
-                foreach (Match m in FontAlsoDeclared.Matches(code)) fonts.Add(m.Groups["name"].Value);
-                foreach (Match m in FontCreated.Matches(code)) fonts.Add(m.Groups["name"].Value);
-                if (fonts.Count > 0) fontFiles++;
-                foreach (Match m in Destroy.Matches(code))
+                if (FontNames(code).Count == 0) continue;
+                fontFiles++;
+                foreach (Match m in DestroyedFonts(code))
                 {
-                    if (!fonts.Contains(m.Groups["name"].Value)) continue;
                     int line = 1;
                     for (int i = 0; i < m.Index; i++) if (code[i] == '\n') line++;
-                    offences.Add($"{name}:{line}: {m.Value.Trim()} (use TextCoreTestFonts.Destroy)");
+                    offences.Add($"{name}:{line}: {m.Value.Trim()}) (use TextCoreTestFonts.Destroy)");
                 }
             }
             Assert.That(fontFiles, Is.GreaterThanOrEqualTo(10), "the rule sees the tests that make fonts");
@@ -179,22 +189,113 @@ namespace FFXU.Tests
             const string old = @"
                 private readonly FontAsset _font;
                 UnityEngine.TextCore.Text.FontAsset semi = null, bold = null;
+                FontAsset regular, italic;
                 var font = UnityEngine.TextCore.Text.FontAsset.CreateFontAsset(ttf);
                 private readonly List<FontAsset> _fallbacks = new List<FontAsset>();
+                var atlas = _font.atlasTexture;
+                var sheet = _font.atlasTextures[0];
+                foreach (FontAsset f in _fallbacks) UnityEngine.Object.DestroyImmediate(f);
+                foreach (var one in _fallbacks) UnityEngine.Object.DestroyImmediate(one);
+                _fallbacks.ForEach(two => UnityEngine.Object.DestroyImmediate(two));
+                foreach (var three in _fallbacks.Where(x => x != null)) UnityEngine.Object.DestroyImmediate(three);
                 if (_font != null) UnityEngine.Object.DestroyImmediate(_font);
                 if (bold != null) UnityEngine.Object.DestroyImmediate(bold);
+                UnityEngine.Object.DestroyImmediate(italic);
                 UnityEngine.Object.DestroyImmediate(font);
-                UnityEngine.Object.DestroyImmediate(_fallbacks[i]);
+                UnityEngine.Object.DestroyImmediate((UnityEngine.Object)regular);
+                UnityEngine.Object.DestroyImmediate(atlas);
+                UnityEngine.Object.DestroyImmediate(sheet);
                 UnityEngine.Object.DestroyImmediate(_owner);
+                UnityEngine.Object.DestroyImmediate(_panel);
                 TextCoreTestFonts.Destroy(_font);";
+            Assert.That(DestroyedFonts(old).ConvertAll(m => m.Value.Trim() + ")"), Is.EqualTo(new[]
+            {
+                "DestroyImmediate(f)", "DestroyImmediate(one)", "DestroyImmediate(two)", "DestroyImmediate(three)",
+                "DestroyImmediate(_font)", "DestroyImmediate(bold)", "DestroyImmediate(italic)", "DestroyImmediate(font)",
+                "DestroyImmediate((UnityEngine.Object)regular)", "DestroyImmediate(atlas)", "DestroyImmediate(sheet)",
+            }));
+        }
+
+        /// <summary>
+        /// The names a file gives its FontAssets: the declarations (every declarator of the statement), the fonts it
+        /// creates, each element bound to a collection of them, and the atlas textures taken from one.
+        /// </summary>
+        private static HashSet<string> FontNames(string code)
+        {
             var fonts = new HashSet<string>(StringComparer.Ordinal);
-            foreach (Match m in FontDeclaration.Matches(old)) fonts.Add(m.Groups["name"].Value);
-            foreach (Match m in FontAlsoDeclared.Matches(old)) fonts.Add(m.Groups["name"].Value);
-            foreach (Match m in FontCreated.Matches(old)) fonts.Add(m.Groups["name"].Value);
-            var hits = new List<string>();
-            foreach (Match m in Destroy.Matches(old))
-                if (fonts.Contains(m.Groups["name"].Value)) hits.Add(m.Groups["name"].Value);
-            Assert.That(hits, Is.EqualTo(new[] { "_font", "bold", "font", "_fallbacks" }));
+            foreach (Match m in FontDeclaration.Matches(code)) AddDeclarators(code, m, fonts);
+            foreach (Match m in FontCreated.Matches(code)) fonts.Add(m.Groups["name"].Value);
+            // an element of an element (a group of fonts) is a font too, until no name is new
+            for (bool more = true; more;)
+            {
+                more = false;
+                foreach (Match m in ElementOf.Matches(code))
+                {
+                    string collection = m.Groups["collection"].Success ? m.Groups["collection"].Value : m.Groups["collection2"].Value;
+                    string element = m.Groups["element"].Success ? m.Groups["element"].Value : m.Groups["element2"].Value;
+                    if (NamesAFont(collection, fonts) && fonts.Add(element)) more = true;
+                }
+                foreach (Match m in AtlasOf.Matches(code))
+                    if (NamesAFont(m.Groups["font"].Value, fonts)) fonts.Add(m.Groups["name"].Value);
+            }
+            return fonts;
+        }
+
+        /// <summary>The destroys in <paramref name="code"/> that take one of <see cref="FontNames"/>, in order.</summary>
+        private static List<Match> DestroyedFonts(string code)
+        {
+            HashSet<string> fonts = FontNames(code);
+            var hits = new List<Match>();
+            foreach (Match m in Destroy.Matches(code))
+                if (fonts.Contains(m.Groups["name"].Value)) hits.Add(m);
+            return hits;
+        }
+
+        /// <summary>
+        /// Adds the declarators after the one <paramref name="first"/> matched: <c>FontAsset a = null, b, c = Make();</c>
+        /// declares b and c as well. A statement ends at its semicolon, or at the closing bracket it is nested in.
+        /// </summary>
+        private static void AddDeclarators(string code, Match first, HashSet<string> fonts)
+        {
+            fonts.Add(first.Groups["name"].Value);
+            int i = first.Index + first.Length;
+            for (; ; )
+            {
+                while (i < code.Length && char.IsWhiteSpace(code[i])) i++;
+                if (i < code.Length && code[i] == '=') // an initializer runs to its top-level comma or semicolon
+                {
+                    int depth = 0;
+                    for (i++; i < code.Length; i++)
+                    {
+                        char c = code[i];
+                        if (c == '(' || c == '[' || c == '{') depth++;
+                        else if (c == ')' || c == ']' || c == '}')
+                        {
+                            if (depth == 0) return;
+                            depth--;
+                        }
+                        else if (depth == 0 && (c == ',' || c == ';')) break;
+                    }
+                }
+                if (i >= code.Length || code[i] != ',') return;
+                i++; // the comma before the next declarator
+                while (i < code.Length && char.IsWhiteSpace(code[i])) i++;
+                int start = i;
+                if (i < code.Length && code[i] == '@') i++;
+                if (i >= code.Length || !char.IsLetter(code[i])) return;
+                while (i < code.Length && (char.IsLetterOrDigit(code[i]) || code[i] == '_')) i++;
+                int end = i;
+                while (i < code.Length && char.IsWhiteSpace(code[i])) i++;
+                // "Foo(FontAsset a = null, FontAsset b)": the token after that comma is a type, not a declarator
+                if (i < code.Length && (char.IsLetter(code[i]) || code[i] == '_' || code[i] == '@')) return;
+                fonts.Add(code.Substring(start, end - start));
+            }
+        }
+
+        private static bool NamesAFont(string dotted, HashSet<string> fonts)
+        {
+            foreach (string part in dotted.Split('.')) if (fonts.Contains(part.Trim())) return true;
+            return false;
         }
     }
 }
