@@ -263,6 +263,7 @@ namespace FFXU.Runtime.UI
         private ulong _topBarKey;
         private bool _hasTopBarKey;
         private int _lastZoomPct = -1;
+        private int _lastToolbarFlags = -1;
         private string _panelHelp = "";
         private string _lastStatusTitle = "";
         private string _lastStatusDetail = "";
@@ -799,6 +800,7 @@ namespace FFXU.Runtime.UI
         internal bool Open => _open;
         internal bool HoverVisible => _hoverVisible;
         internal bool DriverActive => _driver.Active;
+        private bool DriverBusyForUi => _driver.Active && !_driver.IsPanelWheelScroll;
         internal Vector2 ViewCenter => _center;
         internal float ViewScale => _scale;
         internal bool CostMeasuring => _cost;
@@ -1332,6 +1334,7 @@ namespace FFXU.Runtime.UI
                     _lastGameCursor = -1;
                     _lastGameMember = -1;
                     _lastZoomPct = -1;
+                    _lastToolbarFlags = -1;
                     _lastMaxHeightArea = -1f;
                     _lastFooterMaxAreaW = -1f;
                     _lastInspMaxW = -1f;
@@ -1618,7 +1621,7 @@ namespace FFXU.Runtime.UI
             }
 
             // Hide inspector cleanly during Quit confirmation, ItemTarget selection, or active Move/Sweep banner so nothing overlaps.
-            if (_mode == SphereGridMode.QuitConfirm || _mode == SphereGridMode.ItemTarget || _driver.Active)
+            if (_mode == SphereGridMode.QuitConfirm || _mode == SphereGridMode.ItemTarget || DriverBusyForUi)
             {
                 _previewStateKey = 0;
                 Ui.Show(_inspectorBox, false);
@@ -1734,7 +1737,7 @@ namespace FFXU.Runtime.UI
             h = Mix(h, stopBeforeSkip ? 1UL : 0UL);
             h = Mix(h, _emptyFillExpanded ? 1UL : 0UL);
             h = Mix(h, (ulong)_mode);
-            h = Mix(h, _driver.Active ? 1UL : 0UL);
+            h = Mix(h, DriverBusyForUi ? 1UL : 0UL);
             h = Mix(h, _board.GeometryVersion);
             if ((uint)chr < SphereGridBoard.MaxCharacters)
             {
@@ -1749,7 +1752,6 @@ namespace FFXU.Runtime.UI
             }
             for (int i = 0; i < _board.SphereCount; i++)
                 h = Mix(h, ((ulong)_board.Spheres[i].ItemId << 8) | _board.Spheres[i].Count);
-            h = Mix(h, _driver.Active ? 1UL : 0UL);
             h = Mix(h, (ulong)ButtonGlyphs.Version);
             return h;
         }
@@ -2303,17 +2305,22 @@ namespace FFXU.Runtime.UI
                 _lastZoomPct = pct;
                 _btnZoomReadout.text = $"{pct}%";
             }
-            _btnRegions.EnableInClassList("sg-tool-btn-on", _showRegions);
             bool cmdOpen = _mode == SphereGridMode.CommandPanel;
-            bool cmdEnabled = !_driver.Active && _mode != SphereGridMode.ConfirmMove && _mode != SphereGridMode.QuitConfirm;
-            _btnCommand.EnableInClassList("sg-tool-btn-on", cmdOpen);
-            _btnCommand.SetEnabled(cmdEnabled);
-            _btnCommand.EnableInClassList("sg-btn-disabled", !cmdEnabled);
+            bool cmdEnabled = !DriverBusyForUi && _mode != SphereGridMode.ConfirmMove && _mode != SphereGridMode.QuitConfirm;
+            int flags = (_showRegions ? 1 : 0) | (cmdOpen ? 2 : 0) | (cmdEnabled ? 4 : 0);
+            if (flags != _lastToolbarFlags)
+            {
+                _lastToolbarFlags = flags;
+                _btnRegions.EnableInClassList("sg-tool-btn-on", _showRegions);
+                _btnCommand.EnableInClassList("sg-tool-btn-on", cmdOpen);
+                _btnCommand.SetEnabled(cmdEnabled);
+                _btnCommand.EnableInClassList("sg-btn-disabled", !cmdEnabled);
+            }
         }
 
         private void RenderSweepBannerAndToast(double now)
         {
-            if (_driver.Active)
+            if (DriverBusyForUi)
             {
                 string title = _driver.StatusTitle;
                 string detail = _driver.StatusDetail;
@@ -2341,7 +2348,7 @@ namespace FFXU.Runtime.UI
             _lastToastShown = msg;
             _toastUntil = now + 3.2;
             Ui.Text(_toastText, msg);
-            Ui.Show(_toastHost, !_driver.Active);
+            Ui.Show(_toastHost, !DriverBusyForUi);
         }
 
         private void UpdateWorldLabels(UiText text, int activeChr)
@@ -2989,7 +2996,7 @@ namespace FFXU.Runtime.UI
 
         private bool RequestOpenCommandMenu()
         {
-            if (!_open || _driver.Active) return false;
+            if (!_open || DriverBusyForUi) return false;
             if (_mode == SphereGridMode.ConfirmMove || _mode == SphereGridMode.QuitConfirm) return false;
             if (_mode == SphereGridMode.CommandPanel) return true;
             DismissInspector();
@@ -3021,7 +3028,7 @@ namespace FFXU.Runtime.UI
 
         private void OnPanelRowClicked(int shownSlot)
         {
-            if (!_open || _driver.Active || !_panel.Open || !_panel.Shown || _panel.Handler == 0) return;
+            if (!_open || DriverBusyForUi || !_panel.Open || !_panel.Shown || _panel.Handler == 0) return;
             int rowIndex = _firstRow + shownSlot;
             if (rowIndex < 0 || rowIndex >= _panel.EntryCount) return;
             if (_panel.Entries[rowIndex].Locked) return;

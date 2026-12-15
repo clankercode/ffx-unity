@@ -1192,5 +1192,59 @@ namespace FFXU.Tests
             Assert.That(FFXU.Runtime.UserSettings.Current.SphereGridStopBeforeSkip, Is.False);
             SphereGridView.ResetStopBeforeSkipForTest();
         }
+
+        [Test]
+        public void PanelWheelScrollStaysSilentAndAllowsImmediateRowClickAndKeyCancel()
+        {
+            const System.Reflection.BindingFlags Flags = System.Reflection.BindingFlags.Instance
+                | System.Reflection.BindingFlags.NonPublic;
+            var root = new UnityEngine.UIElements.VisualElement();
+            using var view = new SphereGridView(root);
+            var type = typeof(SphereGridView);
+            var board = (FFXU.Runtime.UI.SphereGrid.SphereGridBoard)type.GetField("_board", Flags).GetValue(view);
+            board.ResetSynthetic(gridKind: 1, joinedMask: 0x01);
+            board.Open = true;
+            board.FadeFrame = 30;
+            board.AddNode(0, 0, kind: 0);
+            board.SetCharacter(0, node: 0, slvAvail: 5);
+
+            var panel = view.Panel;
+            panel.Open = true;
+            panel.Shown = true;
+            panel.Panel = FFXU.Runtime.UI.SphereGrid.SphereGridPanel.ItemsPanel;
+            panel.Handler = FFXU.Runtime.UI.SphereGrid.SphereGridBoard.HandlerItems;
+            panel.Rows = 6;
+            panel.Columns = 1;
+            panel.Count = 10;
+            panel.EntryCount = 10;
+            panel.Cursor = 2;
+
+            type.GetField("_open", Flags).SetValue(view, true);
+            type.GetField("_mode", Flags).SetValue(view, FFXU.Runtime.UI.SphereGrid.SphereGridMode.ItemsPanel);
+
+            // Wheel notch down -> driver steps to row 3 without flashing sweep banner or disabling Command button.
+            Assert.That(view.HandlePanelWheelForTest(+3f), Is.True);
+            Assert.That(view.Driver.Active, Is.True);
+            Assert.That(view.Driver.PanelTargetRow, Is.EqualTo(3));
+
+            type.GetMethod("RenderSweepBannerAndToast", Flags).Invoke(view, new object[] { 10.0 });
+            type.GetMethod("RenderToolbar", Flags).Invoke(view, null);
+            var sweepBanner = (UnityEngine.UIElements.VisualElement)type.GetField("_sweepBanner", Flags).GetValue(view);
+            Assert.That(sweepBanner.style.display.value, Is.EqualTo(UnityEngine.UIElements.DisplayStyle.None),
+                "Mouse wheel panel scroll must not flash the top-center sweep banner");
+            Assert.That(view.CommandButton.enabledSelf, Is.True,
+                "Mouse wheel panel scroll must not disable the Command toolbar button");
+
+            // Clicking a panel row while wheel scroll is active must supersede it immediately rather than dropping the click.
+            type.GetMethod("OnPanelRowClicked", Flags).Invoke(view, new object[] { 5 });
+            Assert.That(view.Driver.PanelTargetRow, Is.EqualTo(5),
+                "Clicking a panel row while wheel scroll settles must immediately select that row");
+
+            // Same-frame real keyboard input cancels any pending driver goal before emitting a tap (no double input).
+            var taps = new System.Collections.Generic.List<int>();
+            view.Driver.Tick(board, panel, blocked: false, playerActed: true, now: 10.0, (scan, _) => taps.Add(scan));
+            Assert.That(taps, Is.Empty, "Same-frame key press must cancel pending click/wheel goal with zero taps");
+            Assert.That(view.Driver.Active, Is.False);
+        }
     }
 }
