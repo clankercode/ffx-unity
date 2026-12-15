@@ -53,5 +53,5 @@ REVIEW.md only, then commit it), then stop. Clean your run folders on both boxes
 - Long jobs run in the background; wait on their exact PID and keep working. Don't end your turn while jobs run.
 - Never `pgrep -f`, `pkill -f` or `killall`; stop only PIDs you started and recorded. No subagents.
 - Players only via `tools/xleft.sh`; `--exclusive` (windowed runs only) at most 300 s.
-60:- Before each commit: restore re-saved `Assets/FFXU/Settings/*.asset`, `ProjectSettings/*.asset` and
-61-  `unity/FFXUnity/Packages/`; then `git add`, then `python3 -I tools/check-privacy.py`, then commit, no attribution.
+- Before each commit: restore re-saved `Assets/FFXU/Settings/*.asset`, `ProjectSettings/*.asset` and
+  `unity/FFXUnity/Packages/`; then `git add`, then `python3 -I tools/check-privacy.py`, then commit, no attribution.
