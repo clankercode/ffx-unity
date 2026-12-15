@@ -141,7 +141,7 @@ grade and fog, caustics on the sunken floor, the shafts and the motes.
 ## How the overlay is hidden, Remastered only
 
 `EffectDrawView.Build` counts the listed overlay effects as it builds the frame's draws and leaves them out while
-`UnderwaterRuntime.Replaces` is true: Remastered, with the look on (Settings › Graphics › Underwater: On, the default;
+`UnderwaterRuntime.Replaces` is true: Remastered, with the look on (Settings › Graphics › Underwater: On;
 or `--underwater=on`). A listed overlay drawing is itself a sign of water, so whenever one is hidden the look is on in
 its place. Under the Classic look (`--look=classic`, the sweep)
 `UnderwaterRuntime` is never created, so `Replaces` is always false and every draw is as before. With the setting
@@ -160,7 +160,7 @@ look washed the fighters out: its fog started at 6 m and a battle's camera sits 
 seen through the full murk, and its wobble bent the whole picture while the outlines (lane B85) and the UI were drawn
 unbent. Lane B93's numbers (`UnderwaterParams.For(preset, battle)`):
 
-| Part | Battle, Clear (default) | Field, Clear | Atmospheric (battle / field) | R8 as landed |
+| Part | Battle, Clear | Field, Clear | Atmospheric (battle / field) | R8 as landed |
 | --- | --- | --- | --- | --- |
 | Fog | from 45 m, at most 55% of the water's colour | from 18 m, 70% | from 30 m, 75% / from 10 m, 90% | from 6 m, 100% |
 | Water's colour | a lighter blue-green (0.02, 0.07, 0.085) | same | deeper (0.012, 0.045, 0.065) | near-black blue (0.004, 0.02, 0.036) |
@@ -211,10 +211,11 @@ a menu over a paused game still finishes it.
 
 ## Settings and flags
 
-- Settings › Graphics › **Underwater: Clear / Atmospheric / Off (the game's)** (`UserSettings.Underwater`; Clear by
-  default, saved as R8's `On`, so an older settings file keeps its meaning). Clear: FFXU's clear look under water in
-  Remastered. Atmospheric: moodier water (deeper colour, nearer fog, the far water bends in the field), still clear in
-  battle. Off: the game's overlay. Under `--look=classic` it reads "Off (classic look)".
+- Settings › Graphics › **Underwater: Clear / Atmospheric / Off (the game's)** (`UserSettings.Underwater`; Off is the
+  default — the owner, 2026-12-15: the game's overlay stays under water unless the player opts in; Clear and
+  Atmospheric are opt-in, and an older settings file that still holds Clear gets Off once on load). Clear: FFXU's clear
+  look under water in Remastered. Atmospheric: moodier water (deeper colour, nearer fog, the far water bends in the
+  field), still clear in battle. Off: the game's overlay. Under `--look=classic` it reads "Off (classic look)".
 - `--underwater=off|clear|atmospheric` (`on` = clear): the setting for one run.
 - Dev builds: `--underwater-preset=r8|clear|atmospheric` draws that set of numbers whatever the setting (`r8`: R8's
   look as it landed, for before-and-after pictures). `--underwater-probe` logs the frame's screen layers once a second

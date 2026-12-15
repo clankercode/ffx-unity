@@ -94,7 +94,20 @@
 .br-spoils { flex-direction: row; align-items: stretch; margin: 10px -6px 0 -6px; flex-shrink: 1; min-height: 0; overflow: hidden; }
 .br-spoils-left { position: relative; flex-direction: row; flex-grow: 2; flex-basis: 0; flex-shrink: 1; min-width: 0; overflow: hidden; }
 .br-spoils-normal { flex-direction: row; flex-grow: 1; flex-basis: 0; flex-shrink: 1; min-width: 0; height: 100%; }
-.br-col-held { position: absolute; left: 0; right: 0; top: 0; bottom: 0; }
+/* lane B386: _normalCols and _heldColumn are never shown together, so _heldColumn participates in flow height and never collapses to _gearColumn's height */
+.br-col-held { flex-grow: 1; flex-basis: 0; flex-shrink: 1; min-width: 0; }
+.br-col-held > * { flex-shrink: 0; }
+.br-held-list-row { flex-direction: row; flex-shrink: 0; overflow: hidden; }
+.br-held-box { flex-grow: 1; flex-shrink: 1; min-width: 0; overflow: hidden; }
+.br-scroll-track {
+    width: 8px; margin-left: 4px; flex-shrink: 0; position: relative;
+    background-color: rgba(12, 34, 42, 0.72); border-radius: 4px;
+}
+.br-scroll-thumb {
+    position: absolute; left: 1px; right: 1px; min-height: 16px;
+    background-color: #64a89e; border-radius: 3px;
+}
+.br-scroll-track:hover .br-scroll-thumb { background-color: #f3c787; }
 .br-col {
     flex-grow: 1; flex-basis: 0; flex-shrink: 1; min-width: 0; margin: 0 6px; padding: 7px 10px 8px 10px; overflow: hidden;
     background-color: rgba(6, 21, 28, 0.42); border-radius: 4px; border-top-width: 2px; border-top-color: #345960;
@@ -196,9 +209,9 @@
     color: #091d24; border-width: 1px; border-color: rgba(255, 255, 255, 0.28);
 }
 
-/* lane B182: whom a piece won is for (right of its name), and the card of the piece under the pointer */
-#spoils-gear .ui-count { font-size: 15px; color: #9fbfb8; -unity-font-style: normal; margin-left: 8px; flex-shrink: 0; }
-#spoils-gear .ui-row-selected > .ui-count { color: #ffe1aa; }
+/* lane B182 / B386: whom a piece is for (right of its name), and the card/detail box of the piece */
+#spoils-gear .ui-count, #spoils-held .ui-count { font-size: 15px; color: #9fbfb8; -unity-font-style: normal; margin-left: 8px; flex-shrink: 0; }
+#spoils-gear .ui-row-selected > .ui-count, #spoils-held .ui-row-selected > .ui-count { color: #ffe1aa; }
 .br-gear-card {
     width: 300px; padding: 9px 12px 10px 12px; flex-direction: column;
     background-color: rgba(10, 28, 36, 0.96); border-width: 1px; border-color: #426a70; border-radius: 4px;
@@ -214,24 +227,72 @@
 }
 .br-card-ability.br-card-empty { color: #7f9e9a; -unity-font-style: italic; }
 
-/* lane B360 (owner report 2026-12-14 10:08): a piece's slot dots and its sell value in its row, and the card's
-   sell line. The dots are the field menu's: the same class and glyphs (EquipmentModel.SlotDots). #spoils-gear Label
-   is more specific than .equip-row-dots, so the field menu's values (ffxu-equipment.uss) are restated here, and an
-   EditMode test holds the two equal. The dots and the value travel in one box after the name. */
-#spoils-gear Label.equip-row-dots { margin: 0 8px 0 0; padding: 0; font-size: 13px; letter-spacing: 2px; color: #9ad1c4; flex-shrink: 0; }
-#spoils-gear Label.br-gear-value { font-size: 15px; color: #ffe1aa; margin: 0; flex-shrink: 0; }
-#spoils-gear .br-gear-facts { flex-direction: row; align-items: center; flex-shrink: 0; margin: 0 0 0 14px; }
+/* lane B386: inline detail panels inside Equipment held and Equipment won during gear exchange */
+.br-gear-detail {
+    margin-top: 6px; padding: 6px 9px 6px 9px; flex-direction: column; flex-shrink: 0; overflow: hidden;
+    background-color: rgba(10, 28, 36, 0.88); border-width: 1px; border-color: #345960; border-radius: 4px;
+    border-top-width: 2px; border-top-color: #84c8ba;
+}
+.br-detail-head { flex-direction: row; justify-content: space-between; align-items: center; min-height: 20px; }
+.br-detail-head .br-card-name { font-size: 16px; margin: 0; flex-grow: 1; flex-shrink: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.br-detail-head .br-card-sell { font-size: 14px; margin: 0 0 0 8px; flex-shrink: 0; white-space: nowrap; }
+.br-detail-meta { flex-direction: row; flex-wrap: nowrap; align-items: center; margin: 1px 0 3px 0; overflow: hidden; }
+.br-detail-meta .br-card-kind { font-size: 13px; margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex-shrink: 1; }
+.br-detail-meta .br-card-stats { font-size: 13px; margin: 0 0 0 10px; white-space: nowrap; flex-shrink: 0; }
+.br-gear-detail .br-card-formula { font-size: 13px; margin: 0 0 2px 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.br-detail-abilities { flex-direction: column; flex-shrink: 0; }
+.br-detail-ab-row { flex-direction: row; height: 21px; flex-shrink: 0; }
+.br-detail-ab-row .br-card-ability {
+    flex-grow: 1; flex-basis: 0; min-width: 0; height: 21px; font-size: 14px; padding: 1px 6px 1px 2px;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    border-top-width: 1px; border-top-color: rgba(52, 89, 96, 0.45);
+}
+
+/* lane B386: extreme short viewports (e.g. UI scale 162%-200%) keep chrome compact so whole held rows still fit cleanly */
+.br-short .br-panel { padding-top: 8px; padding-bottom: 8px; }
+.br-short .br-spoils { margin-top: 6px; }
+.br-short .br-col { padding-top: 5px; padding-bottom: 6px; }
+.br-short .br-col-title { font-size: 13px; padding-bottom: 2px; margin-bottom: 3px; }
+.br-short .br-more-rows { height: 18px; font-size: 12px; }
+.br-short .br-full { padding: 3px 8px 4px 8px; font-size: 13px; }
+.br-short .br-hint { min-height: 34px; margin-top: 4px; padding-top: 4px; }
+
+/* lane B386: Classic look palette for gear-exchange detail cards and scrollbar (matches .gc-classic) */
+.br-classic .br-gear-card, .br-classic .br-gear-detail {
+    background-color: rgba(10, 14, 40, 0.94); border-color: #8a8fb8; border-top-color: #c9cde8; border-radius: 2px;
+}
+.br-classic .br-card-name { color: #ffffff; }
+.br-classic .br-card-kind { color: #c9cde8; }
+.br-classic .br-card-stats { color: #ffcf6a; }
+.br-classic .br-card-sell { color: #fff27a; }
+.br-classic .br-card-formula { color: #c9cde8; }
+.br-classic .br-card-ability { color: #ffffff; border-top-color: rgba(138, 143, 184, 0.45); }
+.br-classic .br-card-ability.br-card-empty { color: #8a8fb8; }
+.br-classic .br-scroll-track { background-color: rgba(16, 22, 56, 0.85); border-radius: 1px; }
+.br-classic .br-scroll-thumb { background-color: #8a8fb8; border-radius: 1px; }
+.br-classic .br-scroll-track:hover .br-scroll-thumb { background-color: #fff27a; }
+
+/* lane B360 / B386: a piece's slot dots and its sell value in its row (both Equipment won and Equipment held), and
+   the card's sell line. The dots are the field menu's: the same class and glyphs (EquipmentModel.SlotDots).
+   #spoils-gear Label is more specific than .equip-row-dots, so the field menu's values (ffxu-equipment.uss) are
+   restated here, and an EditMode test holds the two equal. The dots and the value travel in one box after the name. */
+#spoils-gear Label.equip-row-dots, #spoils-held Label.equip-row-dots { margin: 0 8px 0 0; padding: 0; font-size: 13px; letter-spacing: 2px; color: #9ad1c4; flex-shrink: 0; }
+#spoils-gear Label.br-gear-value, #spoils-held Label.br-gear-value { font-size: 15px; color: #ffe1aa; margin: 0; flex-shrink: 0; }
+#spoils-gear .br-gear-facts, #spoils-held .br-gear-facts { flex-direction: row; align-items: center; flex-shrink: 0; margin: 0 0 0 14px; }
 /* name fills remaining width on one line so dots, sell value and owner align to the row's right edge */
-#spoils-gear .ui-row > Label.ui-copy { flex-grow: 1; min-width: 0; }
+#spoils-gear .ui-row > Label.ui-copy, #spoils-held .ui-row > Label.ui-copy { flex-grow: 1; min-width: 0; }
 /* the name's twin: the width the name needs when whole */
-#spoils-gear Label.br-gear-probe { position: absolute; visibility: hidden; flex-shrink: 0; flex-grow: 0; }
-#spoils-gear .ui-row { position: relative; }
+#spoils-gear Label.br-gear-probe, #spoils-held Label.br-gear-probe { position: absolute; visibility: hidden; flex-shrink: 0; flex-grow: 0; }
+#spoils-gear .ui-row, #spoils-held .ui-row { position: relative; }
 /* Two lines (GearRowParts): the name, the cursor and the owner at the top, the dots and the value at the bottom right.
    The row neither wraps nor sorts its children: a wrapped row with order and align-content: center got its lines
    above the row (lane B360, EditMode). Label.ui-copy matches the selectors of the margin rule above (equal
    specificity, the later wins). */
 #spoils-gear .br-gear-two-line > Label.ui-copy, #spoils-gear .br-gear-two-line > Label.ui-cursor,
-#spoils-gear .br-gear-two-line > Label.ui-count { align-self: flex-start; margin-top: 3px; }
-#spoils-gear .br-gear-two-line > Label.ui-count { margin-left: auto; padding-left: 8px; }
-#spoils-gear .br-gear-two-line > .br-gear-facts { position: absolute; right: 6px; bottom: 3px; margin: 0; }
+#spoils-gear .br-gear-two-line > Label.ui-count,
+#spoils-held .br-gear-two-line > Label.ui-copy, #spoils-held .br-gear-two-line > Label.ui-cursor,
+#spoils-held .br-gear-two-line > Label.ui-count { align-self: flex-start; margin-top: 3px; }
+#spoils-gear .br-gear-two-line > Label.ui-count, #spoils-held .br-gear-two-line > Label.ui-count { margin-left: auto; padding-left: 8px; }
+#spoils-gear .br-gear-two-line > .br-gear-facts, #spoils-held .br-gear-two-line > .br-gear-facts { position: absolute; right: 6px; bottom: 3px; margin: 0; }
+#spoils-held .ui-row-disabled > .br-gear-facts, #spoils-held .ui-row-disabled > .ui-count { opacity: 0.72; }
 .br-card-sell { font-size: 15px; color: #ffe1aa; margin: 0 0 2px 0; }
