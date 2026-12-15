@@ -9,6 +9,8 @@ namespace FFXU.Runtime.UI
     {
         public string Id = "", Label = "", Description = "";
         public bool Collapsed;
+        /// <summary>Per-section cheat gate (B415/B421): folds and greys only this section while Allow cheat mods is off.</summary>
+        public bool Cheats;
     }
 
     /// <summary>One inline button inside a button row (<c>ffxu.menu.row</c>, mod API 16).</summary>
