@@ -33,7 +33,7 @@ own shader.
     opening animation and gone when closed or when only the minimap circle is shown.
   - **Room number** (lane B96): a small tag beside the place name (e.g. `Map 53 · ptkl10`). Shown by default when F12
     developer tools are available (`BuildFlavor.IsDev`), off by default for release players, and toggleable under
-    Settings › Interface ("Show room number") or with `--minimap-room-number=on|off`.
+    Settings › Interface ("Minimap: room number") or with `--minimap-room-number=on|off`.
 
 The minimap is hidden in battles, events and cutscenes (whenever the player is not in control), in menus, while a
 map loads, and in every automated run that takes pictures (`--shot`, `--selftest*`, `--bench`, `-batchmode`).
@@ -45,8 +45,8 @@ any nonzero state hid the map in every room after it (`SaveLoadView.MachineShows
 ## Settings
 
 `UserSettings.Minimap` (`MapSettings`) holds: `Enabled`, `Size` (120 to 260 UI units), `Opacity`, `HeadingUp`,
-`Markers`, `FogOfWar` (default on), and `RoomNumber` (`-1` default / `0` off / `1` on). "Fog of war" and
-"Show room number" are under Settings › Interface › Map; each can also be set for one run:
+`Markers`, `FogOfWar` (default on), and `RoomNumber` (`-1` default / `0` off / `1` on). "Minimap: fog of war" (with its
+description line) and "Minimap: room number" are under Settings › Interface; each can also be set for one run:
 
 ```
 --minimap=on|off  --minimap-size=N  --minimap-opacity=0.35..1  --minimap-rotation=heading|fixed  --minimap-markers=on|off  --minimap-fog=on|off  --minimap-room-number=on|off
@@ -67,7 +67,11 @@ even when FFXU's minimap is hidden.
 - **Mask (`MapFog.cs`, `MapRenderer.cs`, `MapCommon.hlsl`):** applied to the minimap, the `M` room map and the Esc-menu
   map still via the `FFXU_MAP_FOG` shader keyword (disabled with zero extra shader cost on rooms without fog or when
   toggled off). **Remastered** uses a 2x-upsampled, 3-pass Gaussian-blurred 128 x 128 mask with a subtle world-anchored
-  sea-glass mist veil; **Classic** uses a crisp point-filtered 64 x 64 mask matching the game's 40-unit cells.
+  sea-glass mist veil; newly revealed cells ease in over 0.5 s of real time (per-texel start time in
+  `MapFogRevealState`, lane B397, so consecutive reveals blend without restarting and game speed multipliers do not
+  speed up the fade; room loads, save loads, look switches and toggling the setting on snap immediately; zero per-frame
+  work once settled). **Classic** uses a crisp point-filtered 64 x 64 mask updated instantly, matching the game's
+  `rcbgGuideUpdateWalk` (`0x0091ecb0`), which renders the raw 1-bit bitmap with no reveal animation.
 - **Markers:** the player's own spot, the red story objective arrow (`Destination`, drawn unmasked by `rcbgGuideDrawPlayer`),
   party members and pings always show; discovery markers (chests, primers, exits and their room-map labels, save spheres,
   people and creatures) stay hidden in unrevealed cells until walked near.

@@ -80,7 +80,7 @@ namespace FFXU.Runtime.RoomMap
         private readonly byte[] _fogBitmap = new byte[MapFog.BitmapBytes];
         private readonly ulong[] _fogWalkableMask = new ulong[MapFog.GridSize];
         private uint _fogGeneration;
-        private bool _fogRoomActive, _fogWalkableBuilt, _fogLastEnabled = true, _fogLastClassic;
+        private bool _fogRoomActive, _fogWalkableBuilt, _fogLastEnabled = true, _fogLastClassic, _fogSnapNext = true;
         private int _fogRevealedBits, _fogWalkableRevealed, _fogWalkableTotal;
         private float _fogOriginX, _fogOriginZ, _fogCellSize = MapFog.DefaultCellSize;
         internal int FogUiRevision { get; private set; }
@@ -93,16 +93,19 @@ namespace FFXU.Runtime.RoomMap
         internal float FogRevealedShare => MapFog.RevealedShare(_fogRoomActive, _fogRevealedBits, _fogWalkableRevealed, _fogWalkableTotal);
         internal uint FogGeneration => _fogGeneration;
         internal bool FogPassActive => _renderer?.FogPassActive ?? false;
+        internal bool FogAnimating => _renderer?.FogAnimating ?? false;
         internal bool IsFogRevealed(Vector3 world) => !_fogRoomActive || MapFog.IsWorldRevealed(_fogBitmap, world.x, world.z, _fogOriginX, _fogOriginZ, _fogCellSize);
         internal string FogSummary =>
             $"active={_fogRoomActive} enabled={FogOfWarEnabled} masking={FogMaskingNow} bits={_fogRevealedBits} walkable={_fogWalkableRevealed}/{_fogWalkableTotal} share={FogRevealedShare:F3} gen={_fogGeneration} origin=({_fogOriginX:F1},{_fogOriginZ:F1}) cell={_fogCellSize:F1}";
         internal void NotifyFogSettingChanged()
         {
             FogUiRevision++;
+            _fogSnapNext = true;
             if (_renderer != null)
             {
                 bool active = MapFog.ShouldMask(_fogRoomActive, FogOfWarEnabled);
-                _renderer.SetFog(active, Looks.LiveLook.Classic, _fogOriginX, _fogOriginZ, _fogCellSize, _fogBitmap, false);
+                _renderer.SetFog(active, Looks.LiveLook.Classic, _fogOriginX, _fogOriginZ, _fogCellSize, _fogBitmap, false, Time.realtimeSinceStartupAsDouble, snap: true);
+                if (active && _roomReady && _fogRevealedBits > 0) _fogSnapNext = false;
                 _fogLastEnabled = FogOfWarEnabled;
                 _fogLastClassic = Looks.LiveLook.Classic;
             }
@@ -235,7 +238,7 @@ namespace FFXU.Runtime.RoomMap
             Instance = this;
             var args = Environment.GetCommandLineArgs();
             bool mapSelfTest = GameSettings.Arg("map-shots") != null || GameSettings.Arg("map-bench") != null || GameSettings.Arg("map-chest-check") != null
-                || GameSettings.Arg("map-primer-check") != null || GameSettings.Arg("map-fog-check") != null;
+                || GameSettings.Arg("map-primer-check") != null || GameSettings.Arg("map-fog-check") != null || GameSettings.Arg("map-fog-clip") != null;
             bool own = mapSelfTest || GameSettings.Flag("selftest-hotkey-capture") || GameSettings.Flag("selftest-bug-report-overlays");
             // the checks' and the sweep's pictures stay as they are: no map unless a run asks for it
             _automated = FpsHud.IsAutomated(args) && !own && !GameSettings.Flag("selftest-cloister-manual") && GameSettings.Arg("minimap") != "on";
@@ -271,13 +274,16 @@ namespace FFXU.Runtime.RoomMap
         {
             if (GameHost.Instance is not { Started: true, Game: { } game } host || host.Error.Length != 0) { _backdrop?.Off(); return; }
             if (host.View.Current is not { } s) { _backdrop?.Off(); return; }
+            if (s.World.MapChange || s.World.SceneLoading || s.World.MapLoading) _fogSnapNext = true;
             if (_automated)
             {
                 // lane B111 (pause-info): an automated run shows no minimap, but the Esc menu's still of the room needs the
                 // room read: from the menu's first open on it is, and nothing else of the map runs
                 if (_roomWanted) LoadRoom(game, s);
                 SyncRoomMaterials();
-                PollFog(game);
+                double autoNow = Time.realtimeSinceStartupAsDouble;
+                PollFog(game, autoNow);
+                TickFog(autoNow);
                 _renderer?.TickFilmProbes();
                 KeepStill();
                 return;
@@ -294,7 +300,8 @@ namespace FFXU.Runtime.RoomMap
 
             LoadRoom(game, s);
             SyncRoomMaterials();
-            PollFog(game);
+            PollFog(game, now);
+            TickFog(now);
             _renderer.TickFilmProbes();
             KeepStill(); // lane B111
             Place(game, s);
@@ -619,7 +626,7 @@ namespace FFXU.Runtime.RoomMap
             _place = int.MinValue; _fallbackName = ""; _outline = Array.Empty<Vector3>();
             _level = ""; _map = -1; _data = null; _walk = null; _roomReady = false; _labelCount = 0; _exitNames = Array.Empty<string?>();
             _stillFits = false; _stillLevel = ""; _stillMap = -1; _stillChecks = 0;
-            _fogRoomActive = false; _fogWalkableBuilt = false; _fogWalkableTotal = 0; _fogWalkableRevealed = 0; _fogRevealedBits = 0; _fogGeneration = 0;
+            _fogRoomActive = false; _fogWalkableBuilt = false; _fogWalkableTotal = 0; _fogWalkableRevealed = 0; _fogRevealedBits = 0; _fogGeneration = 0; _fogSnapNext = true;
             _renderer?.SetFog(false, Looks.LiveLook.Classic, 0, 0, MapFog.DefaultCellSize, null, false);
             _renderer?.SetRoom(null);
             _renderer?.SetWalk(null);
@@ -740,13 +747,24 @@ namespace FFXU.Runtime.RoomMap
         }
 
         /// <summary>
-        /// Lane B371 (map-fog): polls the native guide fog state and updates the renderer mask only when the native
-        /// generation, fog toggle, or Classic/Remastered look changed. Zero allocations; no-fog rooms return in 3 reads.
+        /// Lane B371 / B397 (map-fog / fog-reveal): polls the native guide fog state and updates the renderer mask
+        /// only when the native generation, fog toggle, or Classic/Remastered look changed. Zero allocations; no-fog
+        /// rooms return in 3 reads.
         /// </summary>
-        internal bool PollFog(FfxGame game)
+        internal bool PollFog(FfxGame game) => PollFog(game, Time.realtimeSinceStartupAsDouble);
+
+        internal bool PollFog(FfxGame game, double now)
         {
             if (!game.ReadMapFog(_fogGeneration, out var info, _fogBitmap))
                 return false;
+            bool loading = GameHost.Instance?.View.Current is { } cur
+                && (cur.World.MapChange || cur.World.SceneLoading || cur.World.MapLoading);
+            return ApplyPolledFog(in info, loading, now);
+        }
+
+        internal bool ApplyPolledFog(in FfxGame.MapFogInfo info, bool loading, double now)
+        {
+            if (loading) _fogSnapNext = true;
 
             bool active = info.IsActive;
             bool enabled = FogOfWarEnabled;
@@ -760,6 +778,11 @@ namespace FFXU.Runtime.RoomMap
             if (!stateChanged && !originChanged && enabled == _fogLastEnabled && classic == _fogLastClassic
                 && (!active || _fogWalkableBuilt || _walk == null))
             {
+                if (!loading && _roomReady && _fogRoomActive && _fogRevealedBits > 0
+                    && _renderer != null && MapFog.ShouldMask(_fogRoomActive, enabled))
+                {
+                    _fogSnapNext = false;
+                }
                 return false;
             }
 
@@ -786,22 +809,37 @@ namespace FFXU.Runtime.RoomMap
                 _fogWalkableBuilt = false;
                 _fogWalkableTotal = 0;
                 _fogWalkableRevealed = 0;
+                _fogSnapNext = true;
             }
 
             _fogLastEnabled = enabled;
             _fogLastClassic = classic;
             bool maskOn = MapFog.ShouldMask(active, enabled);
+            bool snap = _fogSnapNext || originChanged || loading || !_roomReady || _fogRevealedBits == 0;
             bool rendererChanged = _renderer != null
-                && _renderer.SetFog(maskOn, classic, _fogOriginX, _fogOriginZ, _fogCellSize, active ? _fogBitmap : null, bitmapChanged);
+                && _renderer.SetFog(maskOn, classic, _fogOriginX, _fogOriginZ, _fogCellSize, active ? _fogBitmap : null, bitmapChanged, now, snap);
+            if (_renderer != null && maskOn && !loading && _roomReady && _fogRevealedBits > 0)
+                _fogSnapNext = false;
             if (stateChanged || rendererChanged) FogUiRevision++;
             return stateChanged || rendererChanged;
+        }
+
+        /// <summary>Lane B397 (fog-reveal): advances the Remastered fog reveal fade on real time; O(1) no-op when settled.</summary>
+        private void TickFog(double now)
+        {
+            if (_renderer == null) return;
+            bool wasAnimating = _renderer.FogAnimating;
+            if (_renderer.TickFog(now) || (wasAnimating && !_renderer.FogAnimating))
+                FogUiRevision++;
         }
 
         internal RenderTexture? DrawStill(int width, int height, float scale)
         {
             if (!_roomReady || _renderer == null || !_renderer.Ready || width < 8 || height < 8) return null;
             SyncRoomMaterials();
-            if (GameHost.Instance?.Game is { } fogGame) PollFog(fogGame);
+            double now = Time.realtimeSinceStartupAsDouble;
+            if (GameHost.Instance?.Game is { } fogGame) PollFog(fogGame, now);
+            TickFog(now);
             float aspect = (float)width / height;
             float yaw = _walk is { Hull: { Length: >= 3 } floor } ? MapPose.YawToFill(floor, RoomPitch, aspect, _yaw) : _yaw;
             MapPose fit;
@@ -1114,6 +1152,8 @@ namespace FFXU.Runtime.RoomMap
             var head = legend > 0 ? HeadSize() : default;
             // where each one goes on the screen
             bool fogMask = FogMaskingNow;
+            bool fogFadeMarkers = fogMask && _renderer.FogAnimating;
+            double fogNow = fogFadeMarkers ? Time.realtimeSinceStartupAsDouble : 0.0;
             _playerMarker = -1;
             for (int i = 0; i < _list.Count; i++)
             {
@@ -1123,6 +1163,11 @@ namespace FFXU.Runtime.RoomMap
                     continue;
                 if (!projector.Project(m.Position, out var at)) continue;
                 float r = MapMarkers.Radius(m.Icon) * size * (m.Size > 0 ? m.Size : 1), alpha = m.Colour.a / 255f;
+                if (fogFadeMarkers && !MapFog.AlwaysVisibleMarker(m.Icon))
+                {
+                    alpha *= _renderer.SampleFogMarkerAlpha(m.Position, fogNow);
+                    if (alpha < .02f) continue;
+                }
                 byte how = MapMarkers.Drawn;
                 if (round)
                 {

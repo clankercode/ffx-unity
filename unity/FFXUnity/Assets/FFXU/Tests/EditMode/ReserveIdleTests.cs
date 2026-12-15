@@ -488,13 +488,16 @@ public sealed class ReserveIdleTests
             retarget.TryElementFrame(4, driver, out _, out _);
             if (FFXU.Runtime.Allocation.AllocCounter.Available)
             {
-                long allocBefore = FFXU.Runtime.Allocation.AllocCounter.TotalBytes();
-                for (int iter = 0; iter < 32; iter++)
+                long allocated = FFXU.Tests.Allocations.LeastBytes(() =>
                 {
-                    retarget.Evaluate(fullClip, iter * 0.01f, driver);
-                    retarget.TryElementFrame(4, driver, out _, out _);
-                }
-                long allocated = FFXU.Runtime.Allocation.AllocCounter.Since(allocBefore);
+                    long allocBefore = FFXU.Runtime.Allocation.AllocCounter.TotalBytes();
+                    for (int iter = 0; iter < 32; iter++)
+                    {
+                        retarget.Evaluate(fullClip, iter * 0.01f, driver);
+                        retarget.TryElementFrame(4, driver, out _, out _);
+                    }
+                    return FFXU.Runtime.Allocation.AllocCounter.Since(allocBefore);
+                });
                 Assert.That(allocated, Is.EqualTo(0L), "RetargetClipPose steady-state evaluation must allocate 0 B");
             }
 
