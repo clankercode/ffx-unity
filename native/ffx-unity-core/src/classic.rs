@@ -441,6 +441,14 @@ impl Classic {
         ))
     }
 
+    /// Display-form decoding of game text (lane B16b context-based opening quotes and complete TO tokens),
+    /// falling back to lossless [`Self::decode`] if the display charset table cannot be loaded.
+    #[must_use]
+    pub fn decode_for_display(&self, language: &str, text: &[u8]) -> Option<String> {
+        self.decode_display(language, text)
+            .or_else(|| self.decode(language, text))
+    }
+
     pub fn loc_text_for(
         &self,
         language: &str,
@@ -465,7 +473,7 @@ impl Classic {
     pub fn kernel_name(&self, language: &str, id: u16) -> Option<String> {
         let open = lock(&self.open).clone()?;
         let name = open.importer.kernel_name(language, id)?;
-        self.decode(language, &name)
+        self.decode_for_display(language, &name)
     }
 
     /// The help description of kernel record `id` (item, command, auto-ability,
@@ -475,7 +483,7 @@ impl Classic {
     pub fn kernel_help(&self, language: &str, id: u16) -> Option<String> {
         let open = lock(&self.open).clone()?;
         let help = open.importer.kernel_help(language, id)?;
-        self.decode(language, &help)
+        self.decode_for_display(language, &help)
     }
 
     /// Initial Overdrive mode learning thresholds for character `chr` from
@@ -500,7 +508,7 @@ impl Classic {
     pub fn grid_node_name(&self, language: &str, kind: u16) -> Option<String> {
         let open = lock(&self.open).clone()?;
         let name = open.importer.grid_node_name(language, kind)?;
-        self.decode(language, &name)
+        self.decode_for_display(language, &name)
     }
 
     /// The save list's place name `index` in `language`, decoded
@@ -509,7 +517,7 @@ impl Classic {
     pub fn place_name(&self, language: &str, index: u16) -> Option<String> {
         let open = lock(&self.open).clone()?;
         let name = open.importer.place_name(language, index)?;
-        self.decode(language, &name)
+        self.decode_for_display(language, &name)
     }
 
     pub fn save_picture(&self, place: u32, position: [f32; 3], japanese: bool) -> Option<Vec<u8>> {
@@ -543,7 +551,7 @@ impl Classic {
     ) -> Option<String> {
         let open = lock(&self.open).clone()?;
         let text = open.importer.weapon_name(language, name, character, kana)?;
-        self.decode(language, &text)
+        self.decode_for_display(language, &text)
     }
 
     /// Lane B145: the clip motion `number` of character `name` starts with, as
@@ -596,7 +604,7 @@ impl Classic {
     pub fn loc_text(&self, language: &str, index: u32) -> Option<String> {
         let open = lock(&self.open).clone()?;
         let text = open.importer.loc_text(language, index)?;
-        self.decode(language, &text)
+        self.decode_for_display(language, &text)
     }
 
     /// Line `index` of the localisation kit in `language` as UTF-8 text: the

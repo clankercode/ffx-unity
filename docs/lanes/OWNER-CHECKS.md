@@ -2657,6 +2657,77 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      and the sphere grid no longer drops to ×1 for a moment.
      Result:
 
+377. **Blitzball scorers card on Assign Positions** (B413 blitz-setup-scorers, 88dadef9d). Before a match, open
+     Assign Positions: the Top Scorers card sits below the game's Positions list, never over it, at UI sizes
+     85/100/150% and at 16:9 and 4:3.
+     Result:
+
+378. **Loading screens show aeons and party** (B414 loading-showcase-models, db71ffeb5). Load a save or change
+     rooms a few times: besides gear, the loading screen shows aeons and party members, each in a random battle
+     pose; nothing extra loads. Party menus (Triangle) open their models at once. `--no-party-preload` turns that off.
+     Result:
+
+379. **Primer guide** (B399 primer-guide, 368f05101). Primer Helper window: every primer listed by region in the
+     game's place names, missing ones in their own sections. The same guide in the airship destinations (NavMap).
+     Result:
+
+380. **Mix tracker mod** (B421 mix-tracker, 54105dcbf). Make a few Mixes with Rikku: the window (`K` shows it, `O`
+     folds, `I` switches tab, draggable) learns which two items gave which Mix. With Allow cheat mods on it shows all
+     64 Mixes by tier and the best ones you can make now.
+     Result:
+
+381. **Foliage after battle** (B427 foliage-after-battle, bda7544ac). Remastered, a grassy room (Besaid, Kilika,
+     Calm Lands): win or flee a battle; grass, flora and moss are there at once, no pop-in.
+     Result:
+
+382. **Move & Sweep never re-asks "Confirm Move?"** (B417 sweep-midway-confirm, 0ddd23be5). Sphere Grid, Move &
+     Sweep a long route at ×1, ×2 and ×4: one confirm, no second "Confirm Move?" partway. A route the game refuses
+     ends once, with one notice, back in Browse.
+     Result:
+
+383. **Grant spheres** (B415 grant-spheres, 6a3560fad). Allow cheat mods on, Esc › Mods › Grant AP & Spheres: grant
+     1 or 99 of each sphere (Warp, Teleport, Friend, magic spheres and the rest), names in your language; the items
+     appear in the inventory. With cheats off the section is folded and greyed.
+     Result:
+
+384. **Battle UI small fixes** (B424 battle-ui-small, a4f0683e7). In battle at UI 85%, 100% and 150%, 16:9 and 4:3:
+     long item and ability names fit and every count stays whole; status chips fill at most two rows, then "+N";
+     hovering a chip or "+N" shows a tooltip that never covers the chips. Scan text opens quotes the right way
+     (“Yunie”). Sphere Grid White/Black Magic headers and the Status screen learned counts match their lists.
+     Esc › Mods shows each version on the name line.
+     Result:
+
+385. **Magus Sisters deaths** (B428 magus-sisters-deaths, a1b990232). Remastered, Remiem temple: beat the Magus
+     Sisters (and any fight where enemies die together). Each body keeps showing until the game itself dissolves it,
+     and the pyreflies rise at that moment: once per death, never a burst twice when a monster is revived and falls
+     again. Belgemine's farewell (Remiem, lmyt01) has more pyreflies.
+     Result:
+
+386. **Frame Telemetry panel** (B433 frame-telemetry, 0b895880a). Shift+F9 (or the Debug Launcher `~` › frame-telemetry)
+     opens a panel with a per-frame bar chart of where time goes, the game's own 30 Hz thread below it, and a verdict
+     line (game ticks/s against 30 at ×1, missed deadlines, display fps, main-thread work). Try Baaj (heavy effects):
+     the game thread runs about 20 updates/s there, which is the "×1 feels slow" you reported. Export CSV writes a
+     file in the data folder. The panel hides while the bug report or Esc menu is open. Bug reports gain a
+     "Game thread" section.
+     Result:
+
+387. **KO'd bodies lie on the floor and stay in view** (B425 ko-body, d238e01f6). Remastered, Calm Lands
+     (Catoblepas) or any fight: let a party member be KO'd. Rikku (and everyone) lies flat on the ground with knees
+     that bend, never frozen in the air or propped up by ribbons, sashes or coat tails. If the body falls outside the
+     battle's idle shot or under the menus, the camera eases back a little (within limits) to keep it in view, and
+     eases back again after a revive. Options › Game "Keep KO'd fighters in view" (or `--ko-framing=off`) turns
+     it off.
+     Result:
+
+388. **Smarter Autobattle replaces F4 auto battle** (B432 smart-autobattle, 525a650eb). Any battle with Rikku,
+     Wakka and Auron: press F4. A draggable "Smarter Autobattle" window opens top right with Pause/Step, the
+     profile and the rules (toggle with 1-9 or a click). Rikku Mugs once she has Mug, Wakka hits flyers first, Auron
+     armoured fiends first. Turn every rule off (or pick the `plain` profile) and the picks match the game's own auto
+     battle. F4 off mid-battle hands the turn straight back to you. Esc › Mods › Smarter Autobattle shows battle
+     stats and suggestions; logs go to the data folder's `mod-data/smart-autobattle/logs/`. Check whether the Next
+     row says why a rule was skipped (e.g. "[skipped: rikku_mug: no Mug command]"); the review pictures didn't show it.
+     Result:
+
 ## Done
 
 291. **Zanarkand cloister skip lands you at Spectral Keeper** (B321 zanarkand-cloister, 0c1f5f322). Enter the Zanarkand

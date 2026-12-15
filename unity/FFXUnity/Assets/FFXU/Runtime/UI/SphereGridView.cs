@@ -3154,6 +3154,7 @@ namespace FFXU.Runtime.UI
         {
             ulong h = 14695981039346656037UL;
             h = Mix(h, (ulong)(ushort)p.Panel);
+            h = Mix(h, p.Handler);
             h = Mix(h, (ulong)(ushort)p.First);
             h = Mix(h, (ulong)(ushort)p.Count);
             h = Mix(h, (ulong)(ushort)p.Rows);
@@ -3266,17 +3267,17 @@ namespace FFXU.Runtime.UI
             SyncInspectorMaxWidth();
         }
 
-        private string PanelHeaderText(SphereGridPanel p)
+        internal static string PanelHeaderText(SphereGridPanel p)
         {
             if (p.Panel == SphereGridPanel.CommandPanel) return "COMMAND";
             if (p.Panel == SphereGridPanel.ItemsPanel) return "USE SPHERE";
             if (p.Panel == SphereGridPanel.ConfirmPanel)
                 return p.Handler == SphereGridBoard.HandlerQuit ? "EXIT SPHERE GRID?" : "CONFIRM MOVE?";
-            if (p.Panel == 2) return "SPECIAL";
-            if (p.Panel == 3) return "SKILL";
-            if (p.Panel == 4) return "BLACK MAGIC";
-            if (p.Panel == 5) return "WHITE MAGIC";
-            if (p.Panel == 1) return "STATUS";
+            if (p.Panel == SphereGridPanel.SpecialPanel) return "SPECIAL";
+            if (p.Panel == SphereGridPanel.SkillPanel) return "SKILL";
+            if (p.Panel == SphereGridPanel.WhiteMagicPanel) return "WHITE MAGIC";
+            if (p.Panel == SphereGridPanel.BlackMagicPanel) return "BLACK MAGIC";
+            if (p.Panel == SphereGridPanel.StatusPanel) return "STATUS";
             return "";
         }
 

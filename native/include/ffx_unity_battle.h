@@ -237,4 +237,45 @@ void ffxu_set_always_sensor(ffxu_game *g, int32_t enabled);
 /* Returns 1 when always-on Sensor is enabled, 0 when disabled (default). */
 int32_t ffxu_always_sensor(void);
 
+/* Lane B432 (smart-autobattle, API 31): held bytes ("FXAB", copy before next call).
+ * The record is only refreshed while an API 31 mod runs (ffxu_autobattle_set_wanted) or a
+ * takeover is on; with the game's auto battle off and no takeover the command list and the
+ * reserve are empty. A window left open with no decision for 300 game updates (no hold) is
+ * given to the game's own auto battle until it changes.
+ *   header (28 bytes):
+ *     0 u32 magic "FXAB"   4 u16 version (1)   6 u16 header_bytes (28)
+ *     8 u32 update        12 u32 turn_seq     16 u8 flags
+ *       (bit 0 in_battle, 1 auto_battle, 2 override_active, 3 turn_ready, 4 command_missed, 5 in_flight, 6 swap_allowed)
+ *    17 u8 actor (0..17, 0xff none)  18 i8 depth  19 u8 window_kind
+ *    20 u8 enemy_count    21 u8 ctb_count     22 u16 cmd_count
+ *    24 u8 reserve_count  25 u8 actor_str     26 u8 actor_mag
+ *    27 u8 party_thief (bit 0 an active member who can act now has Steal/Mug, bit 1 any active
+ *         member has one; 0 outside a takeover's command window)
+ *   enemies (enemy_count * 14 bytes):
+ *     0 u8 index, 1 u8 traits (0 flying, 1 armored, 2 stealable, 3 chest m211), 2 u16 monster_id,
+ *     4 u8 evasion, 5 u8 steal_count, 6 u8 steal_chance,
+ *     7 u8 weak, 8 u8 absorb, 9 u8 immune, 10 u8 half, 11 u8 reserved, 12 u16 steal_common
+ *   ctb (ctb_count * 4 bytes): 0 u8 actor, 1 u8 reserved, 2 u16 ticks
+ *   commands (cmd_count * 12 bytes):
+ *     0 u16 id, 2 u16 parent_id, 4 u8 window_kind,
+ *     5 u8 flags (0 usable, 1 item, 2 overdrive, 3 defend, 4 steal, 5 multi, 6 damaging, 7 heal),
+ *     6 u16 mp_cost, 8 u16 item_count, 10 u8 power, 11 u8 formula
+ *   reserve (reserve_count * 4 bytes):
+ *     0 u8 index, 1 u8 flags (0 dead, 1 stone, 2 can_act, 3 can_steal, 4 can_mug), 2 u8 hp_pct, 3 u8 reserved */
+int32_t ffxu_autobattle_state(ffxu_game *g, ffxu_buf *out);
+int32_t ffxu_autobattle_set_override(ffxu_game *g, int32_t on);
+/* Submits one decision for turn_seq. mode: 0 fallback (the game's own pick), 1 defend,
+ * 2 command (parent_id 0 = main menu, else the submenu id; cmd_id; target_actor, 0xff = the
+ * game's target), 3 swap in reserve member target_actor (0..8). 1 accepted; 0 rejected
+ * (stale turn, duplicate, turn given up, no takeover); -1 without game. */
+int32_t ffxu_autobattle_submit(
+    ffxu_game *g, uint32_t turn_seq, uint32_t actor, uint32_t mode,
+    uint32_t parent_id, uint32_t cmd_id, uint32_t target_actor);
+/* The owner holds the open turn itself (Pause): suspends the 300-update decision watchdog.
+ * Cleared with the takeover. Always returns 1. */
+int32_t ffxu_autobattle_set_hold(ffxu_game *g, int32_t on);
+/* An API 31 mod is running (1) or none is (0): with none the record is not refreshed and a
+ * takeover is released. Always returns 1. */
+int32_t ffxu_autobattle_set_wanted(ffxu_game *g, int32_t on);
+
 #endif

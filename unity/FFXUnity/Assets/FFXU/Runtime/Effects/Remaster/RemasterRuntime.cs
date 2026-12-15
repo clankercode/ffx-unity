@@ -89,6 +89,7 @@ namespace FFXU.Runtime.Effects.Remaster
                 }
                 if (EffectReplacements.Take(e, s.World.Level) is not EffectReplacement handler) { _test?.Left(e, s); continue; }
                 Taken++;
+                _test?.Took(e);
                 if (_pending.Count < 256) _pending.Add(new Pending { Event = e, Handler = handler });
             }
         }
@@ -117,6 +118,7 @@ namespace FFXU.Runtime.Effects.Remaster
                 if (_clock.Shown < due && due - _clock.Shown < 90) { _pending[kept++] = p; continue; }
                 bool fallback = IsFallbackDeath(p.Event);
                 var release = FallbackRelease.Fire;
+                bool bodyDrawn = false, gameDissolves = false;
                 if (fallback)
                 {
                     // Review (B181): the native side sends a death without a game effect part a few updates after the
@@ -124,9 +126,18 @@ namespace FFXU.Runtime.Effects.Remaster
                     // enemy aeon's departure dissolve (magic 161, drawn by the game's VFX pass) or a boss popped out
                     // of the draw. The pyreflies wait for it, so they start with the game's death, never before.
                     ushort slot = (ushort)p.Event.Slot;
-                    release = Release(BodyDrawn(s, slot), world.GameDissolves(slot), s.Update, p.Event.Update);
+                    bodyDrawn = BodyDrawn(s, slot);
+                    gameDissolves = world.GameDissolves(slot);
+                    release = Release(bodyDrawn, gameDissolves, s.Update, p.Event.Update, Revived(s, (int)p.Event.BattleActor));
+                    // dev check (--fx-plant-hold-cap=N): the old wait cap back, so the self-test's rule is seen to fail
+                    if (release == FallbackRelease.Hold && PlantHoldCap > 0 && s.Update - p.Event.Update >= PlantHoldCap)
+                        release = FallbackRelease.FireAndFade;
                     if (release == FallbackRelease.Hold) { _pending[kept++] = p; continue; }
-                    if (release == FallbackRelease.Drop) continue;
+                    if (release == FallbackRelease.Drop || release == FallbackRelease.Undone)
+                    {
+                        _test?.Released(p.Event, release, bodyDrawn, gameDissolves);
+                        continue;
+                    }
                 }
                 else if (_clock.Shown - due > 90) continue;
                 var actor = p.Event.Slot >= 0 ? world.ActorRoot((ushort)p.Event.Slot) : null;
@@ -137,6 +148,7 @@ namespace FFXU.Runtime.Effects.Remaster
                 // (B181): never over a body the game dissolves itself; its own alpha is the fade.
                 if (fallback && release == FallbackRelease.FireAndFade)
                     world.FadeActor((ushort)p.Event.Slot, s.Update + 1, 16);
+                if (fallback) _test?.Released(p.Event, release, bodyDrawn, gameDissolves);
                 _test?.Fired(p.Event);
             }
             _pending.RemoveRange(kept, _pending.Count - kept);
@@ -173,27 +185,57 @@ namespace FFXU.Runtime.Effects.Remaster
             Hold,
             /// <summary>The game dissolves the body in its VFX pass (an aeon's departure): pyreflies now, the game's alpha fades it.</summary>
             Fire,
-            /// <summary>The game dropped the body from its draw, or the wait ran out: pyreflies now and our fade of the body.</summary>
+            /// <summary>The game dropped the body from its draw: pyreflies now and our fade of the body.</summary>
             FireAndFade,
-            /// <summary>A death from before a load or far behind the frames: forgotten.</summary>
+            /// <summary>A death from before a load (the updates went back): forgotten.</summary>
             Drop,
+            /// <summary>
+            /// Review (B428): the game took the KO back (a revive, MsRelife clears <c>+0xdcc</c>) while the death was
+            /// held: forgotten, no pyreflies and no fade. A later KO sends its own death.
+            /// </summary>
+            Undone,
         }
 
-        /// <summary>The longest a fallback death waits for the game's own end of the body (updates; 5 s at 30 a second).</summary>
+        /// <summary>
+        /// Kept for callers and tests that name it: once 150 updates (5 s at 30 a second) bounded the wait. Lane B428:
+        /// a body the game still draws is never timed out (a dead Magus Sister stays drawn until the last one falls),
+        /// so no wait cap applies; the hold ends with the game's own end of the body or with the level.
+        /// </summary>
         public const uint FallbackHoldCap = 150;
+
+        /// <summary>Dev check only (<c>--fx-plant-hold-cap=N</c>, 0 = off): a planted fault, the old wait cap.</summary>
+        private static readonly uint PlantHoldCap = (uint)Math.Max(GameSettings.Int("fx-plant-hold-cap", 0), 0);
 
         /// <summary>
         /// Review (B181): when a fallback death (<see cref="IsFallbackDeath"/>) made at <paramref name="eventUpdate"/> goes
-        /// off, at update <paramref name="update"/>: when the game starts its own end of the body (it hands it to its VFX
-        /// pass, <paramref name="gameDissolves"/>, or stops drawing it, <paramref name="bodyDrawn"/> false), or after
-        /// <see cref="FallbackHoldCap"/> updates. Updates going back (a load) drop it.
+        /// off, at update <paramref name="update"/>: when the game starts its own end of the body: it hands it to its VFX
+        /// pass (<paramref name="gameDissolves"/>: pyreflies, the game's alpha fades it) or stops drawing it
+        /// (<paramref name="bodyDrawn"/> false: pyreflies and our fade). Updates going back (a load) drop it.
+        /// Lane B428: no time limit while the game still draws the body as before. A group's members (the Magus
+        /// Sisters) stay drawn in their death pose until the group's last death, then the game dissolves them all; a
+        /// cap faded them early and the game showed them again for its own dissolve. The hold ends with the level
+        /// (<see cref="Tick"/> clears it on a level change, so a battle's end takes what is left).
         /// </summary>
-        public static FallbackRelease Release(bool bodyDrawn, bool gameDissolves, uint update, uint eventUpdate)
+        public static FallbackRelease Release(bool bodyDrawn, bool gameDissolves, uint update, uint eventUpdate, bool revived = false)
         {
-            if (update < eventUpdate || update - eventUpdate > FallbackHoldCap + 90) return FallbackRelease.Drop;
+            if (update < eventUpdate) return FallbackRelease.Drop;
+            // Review (B428): with no cap a held death outlives a revive; it must not fire with the next KO's own death
+            if (revived) return FallbackRelease.Undone;
             if (gameDissolves) return FallbackRelease.Fire;
-            if (!bodyDrawn || update - eventUpdate >= FallbackHoldCap) return FallbackRelease.FireAndFade;
+            if (!bodyDrawn) return FallbackRelease.FireAndFade;
             return FallbackRelease.Hold;
+        }
+
+        /// <summary>
+        /// Review (B428): whether the monster of a held death lives again: still in the battle (listed) and no longer
+        /// KO'd (<c>+0xdcc</c> 0, which only MsRelife does once it is set). One that left the battle is not revived.
+        /// </summary>
+        internal static bool Revived(Snapshot s, int battler)
+        {
+            var battlers = s.Battlers;
+            for (int i = 0; i < battlers.Count; i++)
+                if (battlers[i].Index == battler) return !battlers[i].Dead;
+            return false;
         }
 
         /// <summary>

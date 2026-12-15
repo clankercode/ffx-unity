@@ -1520,8 +1520,8 @@ end)", Toml("lt", 9));
             Assert.That(logs[1], Is.EqualTo("false"), "an API 1 mod can't take API 2 events");
             Assert.That(logs, Does.Contain("end 1 9.5"), "API 1 battle_end receives only seconds");
             Assert.That(_services.Panels["old"], Is.EqualTo("Old|still here"));
-            Assert.That(ModManifest.CurrentApi, Is.EqualTo(30),
-                "30 is ffxu.abilities (B431); 29 ffxu.data.item_name (B415), 28 B421 mix-tracker's");
+            Assert.That(ModManifest.CurrentApi, Is.EqualTo(31),
+                "31 is smart-autobattle (B432); 27 B399, 28 B421, 29 B415, 30 B431");
         }
 
         [Test]

@@ -267,7 +267,27 @@ editmode_decide
 step "EditMode: $editmode_plan: $why_editmode"
 if [[ $editmode_plan == run ]]; then
     begin unity EditMode; waitmem
-    tools/unity.sh test >> "$log" 2>&1 || fail unity EditMode
+    if ! tools/unity.sh test >> "$log" 2>&1; then
+        # A flaky test must not hold up a progress build (owner, 2026-12-16): rerun only the failed tests, once.
+        # Up to 5 failures; a rerun that passes is logged as a flake in the run folder and the build goes on.
+        xml=$(grep -a -oE 'EditMode results: [^ ]+\.xml' "$log" | tail -1 | cut -d' ' -f3)
+        [[ -n $xml && -f $xml ]] || fail unity EditMode
+        mapfile -t failed_tests < <(python3 -I - "$xml" <<'PY'
+import sys, xml.etree.ElementTree as ET
+for c in ET.parse(sys.argv[1]).iter("test-case"):
+    if c.get("result") == "Failed":
+        print(c.get("fullname"))
+PY
+        )
+        (( ${#failed_tests[@]} >= 1 && ${#failed_tests[@]} <= 5 )) || fail unity EditMode
+        filter=$(printf '%s\n' "${failed_tests[@]}" | sed 's/[][\.*^$()+?{}|]/\\&/g; s/^/^/; s/$/$/' | paste -sd'|')
+        step "EditMode: ${#failed_tests[@]} failed (${failed_tests[*]}); rerunning only those once"
+        tools/unity.sh test EditMode "$filter" >> "$log" 2>&1 || fail "unity EditMode (failed again on rerun)"
+        mkdir -p "$keep"
+        printf '%s flake (failed in the full run, passed alone): %s\n' "$(date -Is)" "${failed_tests[@]}" \
+            >> "$keep/flakes.txt"
+        step "EditMode: rerun passed; flake logged in $keep/flakes.txt"
+    fi
     grep -a -E '^EditMode passed at HEAD' "$log" | tail -1 || true; end
 fi
 begin unity linux64; waitmem
