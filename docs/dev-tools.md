@@ -744,6 +744,41 @@ that memory, effects, screen filters and music are where they were after the ten
 `--load-anywhere-places=FieldMenu,Battle` runs only those places (names: Cutscene, Dialogue, Movie, FieldMenu, Battle,
 MapChange), then the ten loads.
 
+**A battle that stays busy** (lane B434). The leave answers "busy" while a command is queued or its numbers show. A
+command that never ends keeps the battle busy (the owner's Evrae summon, before the summon fix below). 3 s after the
+first leave (`LoadWait.ForceEndSeconds`) the load asks `ffxu_request_battle_force_end` instead (log `ffx: saves: load:
+the battle stayed busy 3 s after the leave; ending it`, then `battle force end: END_KIND 5 set ...`). It sets the end
+kind a soft reset sets, 5 (back to the field) rather than the reset's 6, which closes the window. It does this only
+where the game's own `MsCheckSoftResetOk` would allow a reset: status 1, no game over, no file read or sound transfer,
+no reset hold, no petrify shatter, no effect motion (`battle::force_end_rule`). It also needs the battle to stand still:
+the actors' command state (`summon_trace::command_signature`, the bytes `--summon-trace` logs) unchanged for 120 host
+updates (`FORCE_END_STILL_UPDATES`, 4 s at ×1; pause and frame steps add none). A long animation, an Overdrive or a
+summon at ×1 changes it at least every ~90 updates, so it ends on its own. Otherwise it is refused and asked again
+every 0.5 s; the 30 s limit still fails the load with "The battle did not end". Quit to Start Screen takes the same way out.
+After 1 s of waiting the loading screen's title says what the load waits on ("Waiting for the battle to end…",
+"The battle is stuck: ending it…", "The battle is ending…", a movie, a menu, a map change), followed by "Cancel: stay
+here" while Cancel can still keep the player where they were. Cancel (the game's Cancel key or button) drops the load or
+the quit at once before the leave or forced end took; after it, it waits 0.5 s and drops only if the battle did not start
+to end; once the battle is ending, Cancel is refused and the screen stops offering it (`LoadWait.CanCancel`).
+Checks: `--no-summon-wait` turns the summon bound below off, which keeps Evrae stuck. `--load-no-force-end` keeps the
+old wait, which fails at 30 s. `--selftest-pose --pose-summon --pose-summon-load=S` asks for developer save `--devsave`
+(or the start screen, with `--pose-summon-load-title`) S seconds into a summon whose aeon has not come. It passes when
+the load lands (`ffx selftest pose: PASS (load from the held summon landed ...)`).
+
+## Summons that never arrive (lane B434)
+
+At Evrae (`hiku15`) the summoner's walk to her spot (`system_01` battle script, handler 3, `ChrMoveToTarget`) ends more
+than 12 from it, and the script waits for `GetTargetDist(1) <= 12` before it starts the summon and releases the command
+(`0x7000`). The battle then waits forever on the command's hold (`+0xdf2`, `MsBattleProcess_ChrDamage`). The native hook on
+`MsGetTargetDist` (`summon_wait.rs`) answers 0 once an actor's walk has ended with its command held and the distance has
+not shrunk for 60 updates. The log line is `ffxu summon-wait: actor 0x1 walk ended N frames ago D from its move-kind-1
+spot ...`. A summon whose walk arrives never meets the rule.
+
+`--summon-trace` (or `FFXU_SUMMON_TRACE=1`) logs the battle actors' command states (`+0xdf0`, `+0xdfb`, `+0xdea`,
+`+0x432`, move kind, `+0xdf2` hold) each update they change, as `ffxu summon-trace u<update>: ...`. Use it to find
+what a stuck command waits for. Evrae: `--devsave=106 --battle=52,0,0 --party=01000405ff020306`; a normal summon:
+`--devsave=12 --battle=34,0,0 --party=01000405ff020306`.
+
 ## A save is never left empty
 
 The game writes a save by opening it, which empties the file, and then writing it. The owner's Classic autosave was 0 bytes after a session of build 011 (2026-12-04). Three things now protect a slot:
