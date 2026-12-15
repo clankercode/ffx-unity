@@ -47,6 +47,14 @@ pub const STUCK_UPDATES: u32 = 60;
 /// How much a distance must shrink between asks to count as progress.
 const PROGRESS: f32 = 0.01;
 
+/// Most updates between two asks of one wait. The script's wait asks every
+/// game frame (`GetTargetDist > f0; WaitFrames(1)`), so a longer gap means
+/// the asks belong to different waits: a one-shot ask (handler 3's pre-walk
+/// `<= 1.5` check, handlers 7, 13, 15, 61), the next command, or a later
+/// battle after a Load, flee or game over. A paused or minimized game enters
+/// no frame boundaries, so it adds no gap.
+const GAP: u32 = 4;
+
 /// What the rule needs of the asking actor.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Asker {
@@ -80,6 +88,8 @@ pub struct Wait {
     pub since: u32,
     /// Whether the wait was ended (and logged).
     pub released: bool,
+    /// The frame of the last ask (the wait ends when asks stop, see [`GAP`]).
+    pub last: u32,
 }
 
 /// What [`stuck_rule`] decides for one ask.
@@ -93,16 +103,19 @@ pub enum Answer {
 
 /// The rule for one `MsGetTargetDist(actor, kind, ..)` ask at frame `frame`
 /// that the game answered `dist`. `wait` is this actor's tracked wait (reset
-/// when the actor, kind or state changes). Pure: tested below.
+/// when the actor, kind or state changes, or when asks stop for more than
+/// [`GAP`] updates, so nothing carries into another wait or battle). Pure:
+/// tested below.
 pub fn stuck_rule(wait: &mut Option<Wait>, actor: u32, kind: u32, asker: Asker, dist: f32, frame: u32) -> Answer {
     if !asker.walk_over_but_held() || !dist.is_finite() {
         *wait = None;
         return Answer::Game;
     }
     let w = match wait {
-        Some(w) if w.actor == actor && w.kind == kind => w,
-        _ => wait.insert(Wait { actor, kind, best: dist, since: frame, released: false }),
+        Some(w) if w.actor == actor && w.kind == kind && frame.wrapping_sub(w.last) <= GAP => w,
+        _ => wait.insert(Wait { actor, kind, best: dist, since: frame, released: false, last: frame }),
     };
+    w.last = frame;
     if w.released {
         return Answer::Release { first: false, waited: frame.wrapping_sub(w.since), dist };
     }
@@ -192,7 +205,7 @@ mod tests {
             assert_eq!(stuck_rule(&mut w, 1, 1, walking, d, f), Answer::Game);
         }
         assert_eq!(stuck_rule(&mut w, 1, 1, HELD, 11.0, 3), Answer::Game);
-        assert_eq!(w, Some(Wait { actor: 1, kind: 1, best: 11.0, since: 3, released: false }));
+        assert_eq!(w, Some(Wait { actor: 1, kind: 1, best: 11.0, since: 3, released: false, last: 3 }));
     }
 
     #[test]
@@ -206,17 +219,27 @@ mod tests {
             stuck_rule(&mut w, 1, 1, HELD, 30.0, 100 + STUCK_UPDATES),
             Answer::Release { first: true, waited: STUCK_UPDATES, dist: 30.0 }
         );
-        // later asks keep the answer without logging again
-        assert!(matches!(stuck_rule(&mut w, 1, 1, HELD, 30.0, 200), Answer::Release { first: false, .. }));
+        // the wait's later asks keep the answer without logging again
+        for f in 1..4 {
+            let at = 100 + STUCK_UPDATES + f;
+            assert!(matches!(stuck_rule(&mut w, 1, 1, HELD, 30.0, at), Answer::Release { first: false, .. }));
+        }
     }
 
     #[test]
     fn progress_restarts_the_bound() {
+        // asked every frame (as the script's wait does): shrinking at frame 59 restarts the bound there
         let mut w = None;
-        assert_eq!(stuck_rule(&mut w, 1, 1, HELD, 30.0, 0), Answer::Game);
-        assert_eq!(stuck_rule(&mut w, 1, 1, HELD, 25.0, STUCK_UPDATES - 1), Answer::Game);
-        assert_eq!(stuck_rule(&mut w, 1, 1, HELD, 25.0, STUCK_UPDATES + 10), Answer::Game);
-        assert!(matches!(stuck_rule(&mut w, 1, 1, HELD, 25.0, 2 * STUCK_UPDATES), Answer::Release { first: true, .. }));
+        for f in 0..STUCK_UPDATES - 1 {
+            assert_eq!(stuck_rule(&mut w, 1, 1, HELD, 30.0, f), Answer::Game);
+        }
+        for f in STUCK_UPDATES - 1..2 * STUCK_UPDATES - 1 {
+            assert_eq!(stuck_rule(&mut w, 1, 1, HELD, 25.0, f), Answer::Game, "frame {f}");
+        }
+        assert!(matches!(
+            stuck_rule(&mut w, 1, 1, HELD, 25.0, 2 * STUCK_UPDATES - 1),
+            Answer::Release { first: true, .. }
+        ));
     }
 
     #[test]
@@ -245,6 +268,33 @@ mod tests {
         assert_eq!(stuck_rule(&mut w, 2, 1, HELD, 30.0, STUCK_UPDATES), Answer::Game);
         assert_eq!(stuck_rule(&mut w, 2, 4, HELD, 30.0, STUCK_UPDATES + 1), Answer::Game);
         assert_eq!(w.map(|w| (w.actor, w.kind, w.since)), Some((2, 4, STUCK_UPDATES + 1)));
+    }
+
+    #[test]
+    fn asks_far_apart_are_not_one_wait() {
+        // A script that asks once (system_01 handler 3's pre-walk `GetTargetDist(1) <= 1.5`,
+        // the one-shot asks of handlers 7, 13, 15, 61) is not waiting: two such asks more than
+        // the bound apart, from a held actor standing still, must both get the game's answer.
+        let mut w = None;
+        assert_eq!(stuck_rule(&mut w, 1, 1, HELD, 30.0, 0), Answer::Game);
+        assert_eq!(stuck_rule(&mut w, 1, 1, HELD, 30.0, STUCK_UPDATES + 10), Answer::Game);
+    }
+
+    #[test]
+    fn a_release_never_carries_into_a_later_wait() {
+        // Evrae released, then the battle is left (Load, flee, game over) or the next summon
+        // of the same actor starts: its first ask is the game's own, and its bound starts over.
+        let mut w = None;
+        for f in 0..=STUCK_UPDATES {
+            stuck_rule(&mut w, 1, 1, HELD, 30.0, f);
+        }
+        assert!(matches!(w, Some(Wait { released: true, .. })));
+        let later = 10 * STUCK_UPDATES;
+        assert_eq!(stuck_rule(&mut w, 1, 1, HELD, 30.0, later), Answer::Game);
+        for f in 1..STUCK_UPDATES {
+            assert_eq!(stuck_rule(&mut w, 1, 1, HELD, 30.0, later + f), Answer::Game, "frame {f}");
+        }
+        assert!(matches!(stuck_rule(&mut w, 1, 1, HELD, 30.0, later + STUCK_UPDATES), Answer::Release { first: true, .. }));
     }
 
     #[test]
