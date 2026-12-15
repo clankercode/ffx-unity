@@ -211,7 +211,7 @@ ffxu.log('none:' .. tostring(n4) .. ':' .. why4)
             Assert.That(logs, Does.Contain("kind:nil:" + range));
             Assert.That(logs, Does.Contain("none:nil:" + range));
             // beside its "loaded" line the host logged nothing of its own: one entry per ffxu.log line
-            Assert.That(logs.Where(l => !l.StartsWith("loaded ", StringComparison.Ordinal)), Has.Count.EqualTo(5),
+            Assert.That(logs.Count(l => !l.StartsWith("loaded ", StringComparison.Ordinal)), Is.EqualTo(5),
                 "one entry per ffxu.log line: no error, no refusal");
             Assert.That(_services.Logs("names28"), Does.Contain("item_name:nil"), "an API 28 mod does not see the read");
         }
