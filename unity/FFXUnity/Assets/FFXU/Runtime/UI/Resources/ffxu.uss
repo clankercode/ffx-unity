@@ -535,6 +535,7 @@ Button.field-back-btn.field-back-classic:active { background-color: rgba(56, 68,
 }
 .blitz-tech-set-row {
     justify-content: flex-start;
+    align-items: flex-start;
     margin-bottom: 0;
 }
 .blitz-tech-hp-wrap, .blitz-tech-keys-wrap {
@@ -567,7 +568,7 @@ Button.field-back-btn.field-back-classic:active { background-color: rgba(56, 68,
     white-space: nowrap;
     flex-shrink: 0;
 }
-.blitz-tech-key-list, .blitz-tech-set-list {
+.blitz-tech-key-list {
     color: #e6eef5;
     font-size: 14px;
     margin: 0;
@@ -575,6 +576,14 @@ Button.field-back-btn.field-back-classic:active { background-color: rgba(56, 68,
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+    flex-shrink: 1;
+}
+.blitz-tech-set-list {
+    color: #e6eef5;
+    font-size: 14px;
+    margin: 0;
+    padding: 0;
+    white-space: normal;
     flex-shrink: 1;
 }
 .blitz-tech-classic-card {

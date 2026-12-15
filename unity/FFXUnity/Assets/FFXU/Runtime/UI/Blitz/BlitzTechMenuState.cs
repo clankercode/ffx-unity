@@ -115,7 +115,7 @@ namespace FFXU.Runtime.UI.Blitz
         {
             int n = 0;
             for (int id = 1; id <= 60; id++)
-                if (IsLearned(id)) n++;
+                if (IsLearned(id) || IsEquipped(id)) n++;
             return n;
         }
 

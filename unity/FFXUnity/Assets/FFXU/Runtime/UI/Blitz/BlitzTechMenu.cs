@@ -123,8 +123,9 @@ namespace FFXU.Runtime.UI.Blitz
         private int _lastLang = -1;
         private int _lastOpenId = int.MinValue;
         private string _openKey = "";
-        private bool _remasteredShown, _classicShown, _blocked, _window4Open, _lastClassic;
+        private bool _remasteredShown, _classicShown, _blocked, _window4Open, _lastClassic, _classicRectApplied;
         private Rect? _lastWindow4Box;
+        private Rect _lastClassicPlacedRect;
         private BlitzState? _lastBlitz;
         private BlitzTechMenuState? _lastMenu;
         private Snapshot? _lastSnap;
@@ -248,6 +249,7 @@ namespace FFXU.Runtime.UI.Blitz
         internal int GridShownRows => _grid.ShownRows;
         internal bool GridWraps => _grid.RingWrap;
         internal int GridTotal => _grid.Total;
+        internal Rect? Window4RectForTest { get; set; }
 
         internal static BlitzTechCellInfo ClassifyCell(BlitzTechMenuState state, int cellIndex)
         {
@@ -384,6 +386,7 @@ namespace FFXU.Runtime.UI.Blitz
         {
             if (!(size.x > 0f) || !(size.y > 0f)) return;
             _panelSize = size;
+            _classicRectApplied = false;
             ApplyRemasteredLayout();
             PlaceClassicFooter();
         }
@@ -407,6 +410,18 @@ namespace FFXU.Runtime.UI.Blitz
             _grid.SetCells(_layout.Cells);
         }
 
+        private bool TryResolveWindow4(MessageView? messages, out Rect rect)
+        {
+            if (Window4RectForTest.HasValue)
+            {
+                rect = Window4RectForTest.Value;
+                return rect.width > 1f && rect.height > 1f;
+            }
+            if (messages != null && messages.TryWindowRect(WindowTechGrid, out rect)) return true;
+            rect = default;
+            return false;
+        }
+
         private void PlaceClassicFooter()
         {
             if (!(_panelSize.x > 0f) || !(_panelSize.y > 0f)) return;
@@ -416,13 +431,33 @@ namespace FFXU.Runtime.UI.Blitz
                 ? _lastWindow4Box.Value.width
                 : frame.width * 0.91f;
             float wantW = Mathf.Min(baseW, maxW);
-            _classicCard.style.width = wantW;
-            _classicCard.style.maxWidth = wantW;
             var cur = _classicCard.layout.size;
             var size = new Vector2(wantW, !float.IsNaN(cur.y) && cur.y > 1f ? cur.y : 58f);
             var r = ComputeClassicFooterRect(_panelSize, _lastWindow4Box, size);
+            if (_classicRectApplied
+                && Mathf.Abs(r.x - _lastClassicPlacedRect.x) < 0.5f
+                && Mathf.Abs(r.y - _lastClassicPlacedRect.y) < 0.5f
+                && Mathf.Abs(wantW - _lastClassicPlacedRect.width) < 0.5f)
+                return;
+            _lastClassicPlacedRect = new Rect(r.x, r.y, wantW, r.height);
+            _classicRectApplied = true;
+            _classicCard.style.width = wantW;
+            _classicCard.style.maxWidth = wantW;
             _classicCard.style.left = r.x;
             _classicCard.style.top = r.y;
+        }
+
+        private void SyncClassicWindow4Anchor()
+        {
+            bool hasW4 = TryResolveWindow4(_lastMessages, out var w4Rect);
+            if (hasW4 == _lastWindow4Box.HasValue
+                && (!hasW4 || (Mathf.Abs(w4Rect.x - _lastWindow4Box!.Value.x) < 0.5f
+                    && Mathf.Abs(w4Rect.y - _lastWindow4Box.Value.y) < 0.5f
+                    && Mathf.Abs(w4Rect.width - _lastWindow4Box.Value.width) < 0.5f
+                    && Mathf.Abs(w4Rect.height - _lastWindow4Box.Value.height) < 0.5f)))
+                return;
+            _lastWindow4Box = hasW4 ? (Rect?)w4Rect : null;
+            PlaceClassicFooter();
         }
 
         internal void Hide()
@@ -439,6 +474,8 @@ namespace FFXU.Runtime.UI.Blitz
                 Ui.Show(_classicCard, false);
             }
             _window4Open = false;
+            _classicRectApplied = false;
+            _lastWindow4Box = null;
             _pick.Reset(_grid.Confirms);
             _lastRenderKey = 0;
             _lastCursor = int.MinValue;
@@ -458,6 +495,8 @@ namespace FFXU.Runtime.UI.Blitz
             bool classic = Looks.LiveLook.Classic;
             if ((wasBlocked || classic != _lastClassic) && _lastBlitz != null && _lastMenu != null && _lastSnap != null)
                 RenderCore(_lastBlitz, _lastMenu, _lastSnap, _lastText, _lastMessages, false, allowNoGame: _lastText == null);
+            else if (_classicShown)
+                SyncClassicWindow4Anchor();
         }
 
         internal void RenderForTest(BlitzState blitz, BlitzTechMenuState menu, Snapshot s, bool blocked) =>
@@ -523,8 +562,7 @@ namespace FFXU.Runtime.UI.Blitz
                     _lastRenderKey = renderKey;
                     _lastLang = lang;
                 }
-                _lastWindow4Box = messages != null && messages.TryWindowRect(WindowTechGrid, out var w4Rect)
-                    ? (Rect?)w4Rect : null;
+                _lastWindow4Box = TryResolveWindow4(messages, out var w4Rect) ? (Rect?)w4Rect : null;
                 PlaceClassicFooter();
                 if (!_classicShown)
                 {
@@ -599,7 +637,7 @@ namespace FFXU.Runtime.UI.Blitz
                 if (id == 0) continue;
                 if (keyShown++ > 0) _sb.Append("  <color=#567982>·</color>  ");
                 string kName = Name(text, FfxGame.BlitzTechs, id);
-                bool learned = menu.IsLearned(id);
+                bool learned = menu.IsLearned(id) || menu.IsEquipped(id);
                 if (learned)
                     _sb.Append("<color=#9cf6fb>").Append(kName).Append("</color>");
                 else
