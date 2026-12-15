@@ -169,9 +169,11 @@ namespace FFXU.Runtime.UI.Battle
             _scanName = Ui.Label(head, "scan-name");
             // lane B387: the X at the right end of the head row, for the mouse. Its click taps the game's own Confirm,
             // the key the footer names; it takes no focus and no key, and keeps a click on it off the battle beneath.
-            _scanClose = new Button { name = "scan-close", text = "×", focusable = false, usageHints = UsageHints.DynamicColor };
+            // Wired through the Button's own Clickable (left button only, pointer captured), as the other windows' X are
+            // (B31): in Unity 6000.3 a Clickable runs its action on pointer-up and sends no ClickEvent itself (those
+            // come from a live panel, which the EditMode checks do not have).
+            _scanClose = new Button(ClickScanClose) { name = "scan-close", text = "×", focusable = false, usageHints = UsageHints.DynamicColor };
             _scanClose.AddToClassList("scan-close");
-            _scanClose.RegisterCallback<ClickEvent>(e => { if (e.button != 0) return; ClickScanClose(); e.StopPropagation(); });
             head.Add(_scanClose);
 
             var body = Box(_scanPanel, "scan-body");
