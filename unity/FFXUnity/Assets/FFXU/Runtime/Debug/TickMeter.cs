@@ -5,22 +5,35 @@ namespace FFXU.Runtime
 {
     /// <summary>
     /// The game's ticks per second over short windows, from samples of the tick counter (B408). The HUD samples
-    /// <see cref="FfxGame.SnapshotTick"/> every display frame; a window of <see cref="WindowSeconds"/> smooths the
-    /// 30 Hz counter into one plot bar (at 1× a bar covers ~7.5 ticks). A counter that goes backwards (a load or a
-    /// wrap) clears the history instead of showing a negative rate.
+    /// <see cref="FfxGame.SnapshotTick"/> every display frame; each window of <see cref="WindowSeconds"/> becomes one
+    /// plot bar (at 1× about 7.5 ticks), and the number is the rate over the last half second, counted from the
+    /// readings themselves. A counter that goes backwards (a load or a wrap) clears the history instead of showing a
+    /// negative rate.
     /// </summary>
     public sealed class TickMeter
     {
         public const int Capacity = FrameHistory.Capacity;
         /// <summary>Each plot bar is the rate over this much real time.</summary>
         public const float WindowSeconds = .25f;
-        // A ring of the last 240 closed windows; _next is where the next one goes.
-        private readonly float[] _samples = new float[Capacity]; // ticks per second
-        private readonly float[] _expecteds = new float[Capacity]; // the ticks/s each window was expected to run at
-        private float _expected; // the expected ticks/s of the latest reading
+
+        /// <summary>
+        /// One closed window: the readings where it began and ended, its rate, and the ticks/s it was expected to run
+        /// at.
+        /// </summary>
+        private struct Window
+        {
+            internal long TicksA, TicksB;
+            internal double TimeA, TimeB;
+            internal float Rate, Expected;
+        }
+
+        // A ring of the last 240 closed windows (a minute of them at 1×); _next is where the next one goes.
+        private readonly Window[] _windows = new Window[Capacity];
         private int _count, _next;
-        private long _lastTicks;
-        private double _lastTime;
+        // The latest reading, and where the window that is still open began.
+        private long _lastTicks, _openTicks;
+        private double _lastTime, _openTime;
+        private float _openExpected;
         private bool _has;
 
         public int Count => _count;
@@ -29,75 +42,109 @@ namespace FFXU.Runtime
         {
             _count = _next = 0;
             _has = false;
-            _lastTicks = 0;
         }
 
-        /// <summary>One display frame's counter reading at <paramref name="time"/> (any monotonic seconds clock).</summary>
-        public void Sample(long ticks, double time)
+        /// <summary>
+        /// Ends the open window where it is and keeps nothing of it: the next reading starts a fresh one, so no
+        /// window spans a pause, a resume, or anything else that changed in between.
+        /// </summary>
+        public void RestartWindow() => _has = false;
+
+        /// <summary>
+        /// One display frame's counter reading at <paramref name="time"/> (any monotonic seconds clock), with the
+        /// ticks/s the game was expected to run at while it was taken (0 while paused). Nothing is allocated.
+        /// </summary>
+        public void Sample(long ticks, double time, float expectedRate)
         {
             if (!_has)
             {
-                _lastTicks = ticks;
-                _lastTime = time;
-                _has = true;
+                // The counter can have gone backwards since the last reading (a load) while no window was open.
+                if (_count > 0 && ticks < _lastTicks) Reset();
+                Open(ticks, time, expectedRate);
                 return;
             }
             if (ticks < _lastTicks)
             {
                 // A load (or a wrapped counter) restarted the ticks: the old history is another run's.
                 Reset();
-                _lastTicks = ticks;
-                _lastTime = time;
-                _has = true;
+                Open(ticks, time, expectedRate);
                 return;
             }
-            double dt = time - _lastTime;
-            if (dt < WindowSeconds) return;
-            float rate = dt > 0 ? (float)((ticks - _lastTicks) / dt) : 0f;
-            if (rate < 0 || float.IsNaN(rate) || float.IsInfinity(rate)) rate = 0f;
-            _samples[_next] = Mathf.Clamp(rate, 0f, 999f);
-            _expecteds[_next] = _expected;
-            _next = (_next + 1) % Capacity;
-            if (_count < Capacity) _count++;
             _lastTicks = ticks;
             _lastTime = time;
+            if (expectedRate < _openExpected) _openExpected = expectedRate;
+            if (time - _openTime < WindowSeconds) return;
+            ref Window w = ref _windows[_next];
+            w.TicksA = _openTicks;
+            w.TimeA = _openTime;
+            w.TicksB = ticks;
+            w.TimeB = time;
+            w.Rate = Mathf.Clamp((float)((ticks - _openTicks) / (time - _openTime)), 0f, 999f);
+            w.Expected = _openExpected;
+            _next = (_next + 1) % Capacity;
+            if (_count < Capacity) _count++;
+            Open(ticks, time, expectedRate);
         }
 
-        /// <summary>
-        /// One display frame's counter reading with the ticks/s the game was expected to run at while it was taken
-        /// (0 while paused). Review seam (FpsTicksTests) for the expected rate each window is judged against.
-        /// </summary>
-        public void Sample(long ticks, double time, float expectedRate)
+        private void Open(long ticks, double time, float expectedRate)
         {
-            _expected = expectedRate;
-            Sample(ticks, time);
+            _openTicks = _lastTicks = ticks;
+            _openTime = _lastTime = time;
+            _openExpected = expectedRate;
+            _has = true;
         }
-
-        /// <summary>Ends the open window where it is: the next reading starts a fresh one.</summary>
-        public void RestartWindow() => _has = false;
 
         /// <summary>Where sample <paramref name="i"/> (oldest first) sits in the ring.</summary>
         private int Slot(int i) => (Capacity + _next - _count + i) % Capacity;
 
-        /// <summary>The ticks/s that sample <paramref name="i"/> was expected to run at.</summary>
-        public float ExpectedAt(int i) => (uint)i < (uint)_count
-            ? _expecteds[Slot(i)]
-            : throw new ArgumentOutOfRangeException(nameof(i));
-
-        /// <summary>Sample <paramref name="i"/> ticks/s, oldest first.</summary>
+        /// <summary>Sample <paramref name="i"/> ticks/s, oldest first: one window of <see cref="WindowSeconds"/>.</summary>
         public float this[int i] => (uint)i < (uint)_count
-            ? _samples[Slot(i)]
+            ? _windows[Slot(i)].Rate
             : throw new ArgumentOutOfRangeException(nameof(i));
 
-        /// <summary>Mean ticks/s over the last <paramref name="seconds"/> (the HUD's ~0.5 s, like FPS).</summary>
+        /// <summary>
+        /// The ticks/s that sample <paramref name="i"/> was expected to run at: 0 while the game was paused, and for
+        /// a window with a speed change in it the slower of the two, so that no such window reads as a stall.
+        /// </summary>
+        public float ExpectedAt(int i) => (uint)i < (uint)_count
+            ? _windows[Slot(i)].Expected
+            : throw new ArgumentOutOfRangeException(nameof(i));
+
+        /// <summary>
+        /// Ticks per second over the <paramref name="seconds"/> before the latest reading, counted from the readings
+        /// themselves: a stall shows in it at once, without waiting for a window to close. Less history than asked
+        /// for (the card has just been shown) gives the rate over what there is.
+        /// </summary>
         public float RateOver(float seconds)
         {
-            int want = Mathf.Max(1, Mathf.CeilToInt(seconds / WindowSeconds));
-            int n = Math.Min(want, _count);
-            if (n == 0) return 0f;
-            double sum = 0;
-            for (int i = _count - n; i < _count; i++) sum += _samples[Slot(i)];
-            return (float)(sum / n);
+            if (!_has || seconds <= 0) return 0f;
+            double from = _lastTime - seconds;
+            long ticks = _lastTicks;
+            double time = _lastTime;
+            double start = _openTime;
+            long startTicks = _openTicks;
+            for (int i = _count - 1; ; i--)
+            {
+                if (from >= start)
+                {
+                    // The span begins inside this window: take the reading there, between its two in proportion.
+                    double span = time - start;
+                    if (span > 0)
+                    {
+                        ticks = startTicks + (long)((ticks - startTicks) * (from - start) / span);
+                        time = from;
+                    }
+                    break;
+                }
+                // The whole window is inside the span: step back to where it began.
+                ticks = startTicks;
+                time = start;
+                if (i < 0) break;
+                ref Window w = ref _windows[Slot(i)];
+                start = w.TimeA;
+                startTicks = w.TicksA;
+            }
+            return time < _lastTime ? (float)((_lastTicks - ticks) / (_lastTime - time)) : 0f;
         }
     }
 
