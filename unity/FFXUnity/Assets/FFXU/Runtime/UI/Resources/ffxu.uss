@@ -167,7 +167,7 @@ Button.field-back-btn.field-back-classic:active { background-color: rgba(56, 68,
 .save-party-name { flex-grow: 1; flex-basis: 0; min-width: 0; font-size: 14px; color: #f4f5ec; margin: 0; padding: 0 4px 0 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .save-party-slv { width: 42px; flex-shrink: 0; font-size: 14px; color: #d4c4f7; margin: 0; padding: 0 4px; white-space: nowrap; -unity-text-align: middle-right; }
 .save-party-hp { width: 108px; flex-shrink: 0; font-size: 14px; color: #f4f5ec; margin: 0; padding: 0 4px; white-space: nowrap; -unity-text-align: middle-right; }
-.save-party-mp { width: 84px; flex-shrink: 0; font-size: 14px; color: #b8daf7; margin: 0; padding: 0 0 0 4px; white-space: nowrap; -unity-text-align: middle-right; }
+.save-party-mp { width: 88px; flex-shrink: 0; font-size: 14px; color: #b8daf7; margin: 0; padding: 0 0 0 4px; white-space: nowrap; -unity-text-align: middle-right; }
 .save-party-ko { color: #ff9d8a; }
 .save-party-error { font-size: 13px; color: #f3c787; white-space: normal; margin: 4px 0 0 0; }
 .save-detail-card {
