@@ -188,7 +188,7 @@ namespace FFXU.Tests
                 {
                     view?.Dispose();
                     UnityEngine.Object.DestroyImmediate(go);
-                    UnityEngine.Object.DestroyImmediate(font);
+                    TextCoreTestFonts.Destroy(font);
                 }
             }
         }
@@ -226,7 +226,7 @@ namespace FFXU.Tests
             {
                 view?.Dispose();
                 UnityEngine.Object.DestroyImmediate(go);
-                UnityEngine.Object.DestroyImmediate(font);
+                TextCoreTestFonts.Destroy(font);
             }
         }
 

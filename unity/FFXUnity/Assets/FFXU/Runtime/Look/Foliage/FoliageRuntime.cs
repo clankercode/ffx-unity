@@ -209,6 +209,23 @@ namespace FFXU.Runtime.Looks.Foliage
         private FloraDetail? _detail;
         private string _room = "";
         private IReadOnlyList<ClassicLibrary.Part>? _partsRef;
+        // Lane B427: pre-battle field room foliage kept parked (hidden, not destroyed) while in /btlmap/.
+        private bool _parkedForBattle;
+        private string _parkedRoom = "";
+        private IReadOnlyList<ClassicLibrary.Part>? _parkedPartsRef;
+        private int _parkedLookRevision = -1;
+        private float? _parkedWaterLevel;
+        private Rect _parkedWaterArea;
+        private RoomMap.WalkGeometry? _parkedFloor;
+        private int _parkedPlants, _parkedPlantTriangles;
+        private bool _parkedNaturalRoom;
+        private FloraBiome _parkedRoomBiome = FloraBiome.Field;
+        private float _parkedRoomCeilingCoverage, _parkedRoomIndoorFactor, _parkedRoomSandGroundShare;
+        private bool _parkedRoomHasSky, _parkedRoomDesert, _parkedSeaFloraRefused;
+        private int _parkedSandMossRefused;
+        private double _parkedJointPlantsComputeMs;
+        private string _parkedCensus = "";
+        private FoliageWindProfile _parkedAreaWind = FoliageWindTable.Default;
         private FoliageQuality _applied = FoliageQuality.Off;
         private bool _appliedPathBuilt, _appliedVinesBuilt;
         private bool _on, _pathActive, _vinesActive, _shown = true, _pathShown = true, _vinesShown = true, _naturalRoom;
@@ -236,6 +253,8 @@ namespace FFXU.Runtime.Looks.Foliage
         private static readonly int ViewFadeOffId = Shader.PropertyToID("_FloraViewFadeOff");
         /// <summary>Lane B179, dev builds: <c>--flora-legacy-visibility</c> disables the visibility wait &amp; reveal rebuild for before/after bug reproduction.</summary>
         private static readonly bool LegacyVisibility = BuildFlavor.IsDev && GameSettings.Flag("flora-legacy-visibility");
+        /// <summary>Lane B427, dev builds: <c>--foliage-legacy-battle-rebuild</c> tears down field foliage on entering a battle instead of keeping it parked (for before/after battle cost &amp; pop-in checks).</summary>
+        private static readonly bool LegacyBattleRebuild = BuildFlavor.IsDev && GameSettings.Flag("foliage-legacy-battle-rebuild");
         /// <summary>Lane B179, dev builds: <c>--flora-legacy-biome</c> forces Forest biome everywhere for before/after checks.</summary>
         private static readonly bool LegacyBiome = BuildFlavor.IsDev && GameSettings.Flag("flora-legacy-biome");
         /// <summary>Lane B215, dev builds: <c>--foliage-mesh-read=main</c> copies every part's mesh on the main thread, as before the worker did.</summary>
@@ -253,24 +272,30 @@ namespace FFXU.Runtime.Looks.Foliage
         /// </summary>
         private static readonly List<RoomSetup> PendingSnapshotRelease = new List<RoomSetup>();
 
+        /// <summary>Whether the current room has active, unparked foliage ready to report and draw.</summary>
+        private bool ActiveReady => Ready && !_parkedForBattle;
+
+        /// <summary>Lane B427: true while a pre-battle field room's built foliage is kept parked (hidden) during battle.</summary>
+        public bool ParkedForBattle => _parkedForBattle;
+
         /// <summary>What the rules found in the room shown (the checks and the log).</summary>
         public int Plants { get; private set; }
         public int PlantTriangles { get; private set; }
-        public bool IsNaturalRoom => Ready && _naturalRoom;
+        public bool IsNaturalRoom => ActiveReady && _naturalRoom;
         public FloraBiome RoomBiome { get; private set; } = FloraBiome.Field;
-        public int GroundParts => Ready ? _ground.Count : 0;
-        public int Blades => Ready ? (_grass?.Blades ?? 0) : 0;
-        public int CoverCount => Ready ? (_cover?.Total ?? 0) : 0;
-        public int CoverFerns => Ready ? (_cover?.Ferns ?? 0) : 0;
-        public int CoverClovers => Ready ? (_cover?.Clovers ?? 0) : 0;
-        public int CoverTallTufts => Ready ? (_cover?.TallTufts ?? 0) : 0;
-        public int MossMaterials => Ready ? (_moss?.MaterialCount ?? 0) : 0;
-        public int PathMaterials => Ready ? (_pathDetail?.MaterialCount ?? 0) : 0;
-        public int PavedStoneMaterials => Ready ? (_pathDetail?.PavedStoneCount ?? 0) : 0;
-        public int OvergrownPathMaterials => Ready ? (_pathDetail?.OvergrownPathCount ?? 0) : 0;
-        public int PathUniqueBaked => Ready ? (_pathDetail?.UniqueBakedCount ?? 0) : 0;
-        public float PathMeanReliefScale => Ready ? (_pathDetail?.MeanNormalScale ?? 0f) : 0f;
-        public float PathMaxReliefScale => Ready ? (_pathDetail?.MaxNormalScale ?? 0f) : 0f;
+        public int GroundParts => ActiveReady ? _ground.Count : 0;
+        public int Blades => ActiveReady ? (_grass?.Blades ?? 0) : 0;
+        public int CoverCount => ActiveReady ? (_cover?.Total ?? 0) : 0;
+        public int CoverFerns => ActiveReady ? (_cover?.Ferns ?? 0) : 0;
+        public int CoverClovers => ActiveReady ? (_cover?.Clovers ?? 0) : 0;
+        public int CoverTallTufts => ActiveReady ? (_cover?.TallTufts ?? 0) : 0;
+        public int MossMaterials => ActiveReady ? (_moss?.MaterialCount ?? 0) : 0;
+        public int PathMaterials => ActiveReady ? (_pathDetail?.MaterialCount ?? 0) : 0;
+        public int PavedStoneMaterials => ActiveReady ? (_pathDetail?.PavedStoneCount ?? 0) : 0;
+        public int OvergrownPathMaterials => ActiveReady ? (_pathDetail?.OvergrownPathCount ?? 0) : 0;
+        public int PathUniqueBaked => ActiveReady ? (_pathDetail?.UniqueBakedCount ?? 0) : 0;
+        public float PathMeanReliefScale => ActiveReady ? (_pathDetail?.MeanNormalScale ?? 0f) : 0f;
+        public float PathMaxReliefScale => ActiveReady ? (_pathDetail?.MaxNormalScale ?? 0f) : 0f;
         public float RoomCeilingCoverage { get; private set; }
         public float RoomIndoorFactor { get; private set; }
         public bool RoomHasSky { get; private set; }
@@ -282,26 +307,26 @@ namespace FFXU.Runtime.Looks.Foliage
         public int SandMossRefused { get; private set; }
         /// <summary>Lane B295: the room's water is enclosed and built (no sky or roofed), so no seabed plants grew.</summary>
         public bool SeaFloraRefused { get; private set; }
-        public double PathBakeMs => Ready ? (_pathDetail?.BakeMs ?? 0) : 0;
-        public int VineCount => Ready ? (_vines?.Total ?? 0) : 0;
-        public int HangingVineCount => Ready ? (_vines?.HangingCount ?? 0) : 0;
-        public int CatenaryVineCount => Ready ? (_vines?.CatenaryCount ?? 0) : 0;
-        public int ClimbingVineCount => Ready ? (_vines?.ClimbingCount ?? 0) : 0;
-        public int VineTriangles => Ready ? (_vines?.Triangles ?? 0) : 0;
-        public double VinesBuildMs => Ready ? (_vines?.BuildMs ?? 0) : 0;
-        public int JointPlantCount => Ready ? (_jointPlants?.Total ?? 0) : 0;
-        public int JointTuftCount => Ready ? (_jointPlants?.TuftCount ?? 0) : 0;
-        public int JointMossCount => Ready ? (_jointPlants?.MossCount ?? 0) : 0;
-        public int JointFernCount => Ready ? (_jointPlants?.FernCount ?? 0) : 0;
-        public double JointPlantsBuildMs => Ready ? (_jointPlants?.BuildMs ?? 0) : 0;
+        public double PathBakeMs => ActiveReady ? (_pathDetail?.BakeMs ?? 0) : 0;
+        public int VineCount => ActiveReady ? (_vines?.Total ?? 0) : 0;
+        public int HangingVineCount => ActiveReady ? (_vines?.HangingCount ?? 0) : 0;
+        public int CatenaryVineCount => ActiveReady ? (_vines?.CatenaryCount ?? 0) : 0;
+        public int ClimbingVineCount => ActiveReady ? (_vines?.ClimbingCount ?? 0) : 0;
+        public int VineTriangles => ActiveReady ? (_vines?.Triangles ?? 0) : 0;
+        public double VinesBuildMs => ActiveReady ? (_vines?.BuildMs ?? 0) : 0;
+        public int JointPlantCount => ActiveReady ? (_jointPlants?.Total ?? 0) : 0;
+        public int JointTuftCount => ActiveReady ? (_jointPlants?.TuftCount ?? 0) : 0;
+        public int JointMossCount => ActiveReady ? (_jointPlants?.MossCount ?? 0) : 0;
+        public int JointFernCount => ActiveReady ? (_jointPlants?.FernCount ?? 0) : 0;
+        public double JointPlantsBuildMs => ActiveReady ? (_jointPlants?.BuildMs ?? 0) : 0;
         public double JointPlantsComputeMs { get; private set; }
-        public int BushCount => Ready ? (_bushes?.Total ?? 0) : 0;
-        public int BushFerns => Ready ? (_bushes?.FernCount ?? 0) : 0;
-        public int BushGrassClumps => Ready ? (_bushes?.GrassClumpCount ?? 0) : 0;
-        public int UnderwaterCount => Ready ? (_underwater?.Total ?? 0) : 0;
-        public int DetailCount => Ready ? (_detail?.Total ?? 0) : 0;
-        public int DetailFlowers => Ready ? (_detail?.Flowers ?? 0) : 0;
-        public int DetailSeedHeads => Ready ? (_detail?.SeedHeads ?? 0) : 0;
+        public int BushCount => ActiveReady ? (_bushes?.Total ?? 0) : 0;
+        public int BushFerns => ActiveReady ? (_bushes?.FernCount ?? 0) : 0;
+        public int BushGrassClumps => ActiveReady ? (_bushes?.GrassClumpCount ?? 0) : 0;
+        public int UnderwaterCount => ActiveReady ? (_underwater?.Total ?? 0) : 0;
+        public int DetailCount => ActiveReady ? (_detail?.Total ?? 0) : 0;
+        public int DetailFlowers => ActiveReady ? (_detail?.Flowers ?? 0) : 0;
+        public int DetailSeedHeads => ActiveReady ? (_detail?.SeedHeads ?? 0) : 0;
         public int TotalFerns => CoverFerns + BushFerns + JointFernCount;
         public int VisibilityRebuilds { get; private set; }
         public int FloraPassFrames => _floraPass?.PassFrames ?? 0;
@@ -388,6 +413,8 @@ namespace FFXU.Runtime.Looks.Foliage
             _holdBlack = false;
             _pendingRoom = "";
             _pendingCovered = false;
+            _waitHeldBlack = false;
+            _waitHeldBlackRoom = "";
             Effects.ScreenFilterView.HoldBlack = false;
         }
 
@@ -434,76 +461,269 @@ namespace FFXU.Runtime.Looks.Foliage
             bool vinesBuilt = VinesOverride ?? VinesBuilt(settings);
             string room = world != null ? world.MapLevel : "";
             var parts = world != null ? world.MapParts : null;
-            bool partsChanged = !LegacyVisibility && !ReferenceEquals(parts, _partsRef);
             // lane B67: shown or handed back with the look (and the setting's Off), never rebuilt for it
             bool show = Override != null || Effective(settings) != FoliageQuality.Off;
             bool showPath = PathDetailOverride ?? PathDetailEffective(settings);
             bool showVines = VinesOverride ?? VinesEffective(settings);
-            if (room != _room || partsChanged || quality != _applied || (pathBuilt && !_appliedPathBuilt) || (vinesBuilt && !_appliedVinesBuilt))
+            bool anyLayerWanted = quality != FoliageQuality.Off || pathBuilt || vinesBuilt;
+            bool buildConfigMatches = quality == _applied && (!pathBuilt || _appliedPathBuilt) && (!vinesBuilt || _appliedVinesBuilt);
+            bool gameRunning = host != null && host.Game is { IsRunning: true };
+            bool loadAsked = Saves.LoadCover.Rule.Asked;
+            bool loadActive = Saves.LoadCover.Rule.Active;
+            var snapNow = host?.View.Current;
+            bool mapLoading = snapNow != null && (snapNow.World.MapChange || snapNow.World.MapLoading || snapNow.World.SceneLoading);
+            bool deferBuildForLoad = FoliageBattlePark.ShouldDeferBuildForLoad(loadAsked, loadActive, mapLoading);
+
+            // Lane B427: while field foliage is kept parked across a battle, resume it on frame 0 when the pre-battle
+            // room returns, keep it dormant while the battle runs, or evict it if the parked map, look, load/quit, or settings changed.
+            if (_parkedForBattle)
             {
-                // a new room (or reloaded map instance): its parts are new objects; the old room's copies go with it
-                TeardownRoom();
-                _room = room;
-                _partsRef = parts;
-                _applied = quality;
-                _appliedPathBuilt = pathBuilt;
-                _appliedVinesBuilt = vinesBuilt;
-                _shown = show;
-                _pathShown = showPath;
-                _vinesShown = showVines;
-                _waitingForVisibleParts = false;
-                _seenVisible = null;
-                _relevantParts = null;
-                _hiddenRelevantCount = 0;
-                VisibilityRebuilds = 0;
-                if ((quality != FoliageQuality.Off || pathBuilt || vinesBuilt) && world != null && room.StartsWith("/map/", StringComparison.Ordinal))
+                var parkAction = FoliageBattlePark.StepParked(
+                    _parkedRoom,
+                    room,
+                    ReferenceEquals(parts, _parkedPartsRef),
+                    world?.ParkedMapLevel,
+                    world != null && ReferenceEquals(world.ParkedMapParts, _parkedPartsRef),
+                    buildConfigMatches,
+                    lookMatches: LiveLook.Revision == _parkedLookRevision,
+                    gameRunning: gameRunning,
+                    loadOrTitleActive: loadActive,
+                    anyLayerWanted: anyLayerWanted);
+                if (parkAction == FoliageParkAction.Resume)
                 {
-                    if (!LegacyVisibility && ShouldDeferForVisibility(world, 0.0))
-                    {
-                        _waitingForVisibleParts = true;
-                        _waitVisibleSince = Time.realtimeSinceStartupAsDouble;
-                        Ready = false;
-                    }
-                    else
-                    {
-                        BeginRoom(world, null);
-                    }
+                    ResumeFromBattle(show, showPath, showVines);
+                }
+                else if (parkAction == FoliageParkAction.StayParked)
+                {
+                    _room = room;
+                    _partsRef = parts;
+                    _shown = show;
+                    _pathShown = showPath;
+                    _vinesShown = showVines;
                 }
                 else
                 {
-                    Ready = true;
+                    // Evict parked foliage cleanly, then fall through to normal handling for the current room.
+                    TeardownRoom();
+                    _room = "";
+                    _partsRef = null;
                 }
             }
-            else if (_waitingForVisibleParts && world != null)
+
+            if (!_parkedForBattle)
             {
-                _shown = show;
-                _pathShown = showPath;
-                _vinesShown = showVines;
-                double waited = Time.realtimeSinceStartupAsDouble - _waitVisibleSince;
-                if (!ShouldDeferForVisibility(world, waited))
+                bool partsChangedNow = !LegacyVisibility && !ReferenceEquals(parts, _partsRef);
+                if (room != _room || partsChangedNow || !buildConfigMatches)
                 {
-                    _waitingForVisibleParts = false;
-                    BeginRoom(world, null);
+                    bool hasBuiltLayer = _applied != FoliageQuality.Off || _appliedPathBuilt || _appliedVinesBuilt;
+                    if (FoliageBattlePark.ShouldPark(
+                        LegacyBattleRebuild,
+                        _room,
+                        Ready,
+                        hasBuiltLayer,
+                        _setup != null,
+                        _waitingForVisibleParts,
+                        room,
+                        world?.ParkedMapLevel,
+                        world != null && ReferenceEquals(world.ParkedMapParts, _partsRef),
+                        buildConfigMatches && anyLayerWanted && gameRunning && !loadActive))
+                    {
+                        ParkForBattle(room, parts, show, showPath, showVines);
+                    }
+                    else
+                    {
+                        // a new room (or reloaded map instance): its parts are new objects; the old room's copies go with it
+                        bool resetHold = FoliageBattlePark.ShouldResetRevealHoldOnBuild(_room, _revealHold.Room, room);
+                        TeardownRoom();
+                        if (resetHold) _revealHold.Reset();
+                        if (deferBuildForLoad)
+                        {
+                            _room = "";
+                            _partsRef = null;
+                            _applied = quality;
+                            _appliedPathBuilt = pathBuilt;
+                            _appliedVinesBuilt = vinesBuilt;
+                            _shown = show;
+                            _pathShown = showPath;
+                            _vinesShown = showVines;
+                            _waitingForVisibleParts = false;
+                            _seenVisible = null;
+                            _relevantParts = null;
+                            _hiddenRelevantCount = 0;
+                            VisibilityRebuilds = 0;
+                            Ready = true;
+                        }
+                        else
+                        {
+                            _room = room;
+                            _partsRef = parts;
+                            _applied = quality;
+                            _appliedPathBuilt = pathBuilt;
+                            _appliedVinesBuilt = vinesBuilt;
+                            _shown = show;
+                            _pathShown = showPath;
+                            _vinesShown = showVines;
+                            _waitingForVisibleParts = false;
+                            _seenVisible = null;
+                            _relevantParts = null;
+                            _hiddenRelevantCount = 0;
+                            VisibilityRebuilds = 0;
+                            if (anyLayerWanted && world != null && room.StartsWith("/map/", StringComparison.Ordinal))
+                            {
+                                if (!LegacyVisibility && ShouldDeferForVisibility(host, world, 0.0))
+                                {
+                                    _waitingForVisibleParts = true;
+                                    _waitVisibleSince = Time.realtimeSinceStartupAsDouble;
+                                    Ready = false;
+                                }
+                                else
+                                {
+                                    BeginRoom(world, null);
+                                }
+                            }
+                            else
+                            {
+                                Ready = true;
+                            }
+                        }
+                    }
                 }
-            }
-            else if (show != _shown || showPath != _pathShown || showVines != _vinesShown)
-            {
-                _shown = show;
-                _pathShown = showPath;
-                _vinesShown = showVines;
-                if (Ready) Apply(show, showPath, showVines);
-            }
-            else if (!LegacyVisibility && Ready && _setup == null && _hiddenRelevantCount > 0 && world != null
-                && Time.frameCount - _lastVisPollFrame >= 2)
-            {
-                _lastVisPollFrame = Time.frameCount;
-                CheckNewlyVisibleParts(world, show, showPath, showVines);
+                else if (_waitingForVisibleParts && world != null)
+                {
+                    if (deferBuildForLoad)
+                    {
+                        _waitingForVisibleParts = false;
+                        _room = "";
+                        _partsRef = null;
+                        Ready = true;
+                    }
+                    else
+                    {
+                        _shown = show;
+                        _pathShown = showPath;
+                        _vinesShown = showVines;
+                        double waited = Time.realtimeSinceStartupAsDouble - _waitVisibleSince;
+                        if (!ShouldDeferForVisibility(host, world, waited))
+                        {
+                            _waitingForVisibleParts = false;
+                            BeginRoom(world, null);
+                        }
+                    }
+                }
+                else if (show != _shown || showPath != _pathShown || showVines != _vinesShown)
+                {
+                    _shown = show;
+                    _pathShown = showPath;
+                    _vinesShown = showVines;
+                    if (Ready) Apply(show, showPath, showVines);
+                }
+                else if (!LegacyVisibility && Ready && _setup == null && _hiddenRelevantCount > 0 && world != null
+                    && Time.frameCount - _lastVisPollFrame >= 2)
+                {
+                    _lastVisPollFrame = Time.frameCount;
+                    CheckNewlyVisibleParts(host, world, show, showPath, showVines);
+                }
             }
             Tick(host);
-            TickRevealHold(host, world, room, show || showPath || showVines);
+            TickRevealHold(host, world, room, show || showPath || showVines, deferBuildForLoad);
         }
 
-        private static bool ShouldDeferForVisibility(StateView3D world, double waitedSeconds)
+        private void ParkForBattle(string battleRoom, IReadOnlyList<ClassicLibrary.Part>? battleParts, bool show, bool showPath, bool showVines)
+        {
+            // Hand Classic materials & meshes back to the parked map so ShadowView/others see a clean map on unpark;
+            // all foliage copies, meshes, RTs, and GPU buffers stay alive (zero draws while parked).
+            Apply(false, false, false);
+            _moss?.UpdateGlobals(false, _applied);
+            _pathDetail?.UpdateGlobals(false);
+            _parkedRoom = _room;
+            _parkedPartsRef = _partsRef;
+            _parkedLookRevision = LiveLook.Revision;
+            _parkedWaterLevel = WaterLevel;
+            _parkedWaterArea = WaterArea;
+            _parkedFloor = Floor;
+            _parkedPlants = Plants;
+            _parkedPlantTriangles = PlantTriangles;
+            _parkedNaturalRoom = _naturalRoom;
+            _parkedRoomBiome = RoomBiome;
+            _parkedRoomCeilingCoverage = RoomCeilingCoverage;
+            _parkedRoomIndoorFactor = RoomIndoorFactor;
+            _parkedRoomHasSky = RoomHasSky;
+            _parkedRoomDesert = RoomDesert;
+            _parkedRoomSandGroundShare = RoomSandGroundShare;
+            _parkedSandMossRefused = SandMossRefused;
+            _parkedSeaFloraRefused = SeaFloraRefused;
+            _parkedJointPlantsComputeMs = JointPlantsComputeMs;
+            _parkedCensus = Census;
+            _parkedAreaWind = AreaWind;
+            WaterLevel = null;
+            WaterArea = default;
+            Floor = null;
+            Plants = PlantTriangles = 0;
+            PlantShadowDraws = PlantShadowParts = 0;
+            RoomBiome = FloraBiome.Field;
+            RoomCeilingCoverage = 0f;
+            RoomIndoorFactor = 0f;
+            RoomHasSky = false;
+            RoomDesert = false;
+            RoomSandGroundShare = 0f;
+            SandMossRefused = 0;
+            SeaFloraRefused = false;
+            JointPlantsComputeMs = 0;
+            Census = "";
+            _parkedForBattle = true;
+            _room = battleRoom;
+            _partsRef = battleParts;
+            _shown = show;
+            _pathShown = showPath;
+            _vinesShown = showVines;
+            Ready = true;
+            Debug.Log($"ffx foliage: parked {_parkedRoom} foliage for battle {battleRoom} ({_parkedPlants} plant part(s), {_grass?.Blades ?? 0} blade(s), {_cover?.Total ?? 0} cover, {_moss?.MaterialCount ?? 0} moss mat(s))");
+        }
+
+        private void ResumeFromBattle(bool show, bool showPath, bool showVines)
+        {
+            _parkedForBattle = false;
+            _room = _parkedRoom;
+            _partsRef = _parkedPartsRef;
+            _parkedRoom = "";
+            _parkedPartsRef = null;
+            _parkedLookRevision = -1;
+            WaterLevel = _parkedWaterLevel; _parkedWaterLevel = null;
+            WaterArea = _parkedWaterArea; _parkedWaterArea = default;
+            Floor = _parkedFloor; _parkedFloor = null;
+            Plants = _parkedPlants; _parkedPlants = 0;
+            PlantTriangles = _parkedPlantTriangles; _parkedPlantTriangles = 0;
+            _naturalRoom = _parkedNaturalRoom; _parkedNaturalRoom = false;
+            RoomBiome = _parkedRoomBiome; _parkedRoomBiome = FloraBiome.Field;
+            RoomCeilingCoverage = _parkedRoomCeilingCoverage; _parkedRoomCeilingCoverage = 0f;
+            RoomIndoorFactor = _parkedRoomIndoorFactor; _parkedRoomIndoorFactor = 0f;
+            RoomHasSky = _parkedRoomHasSky; _parkedRoomHasSky = false;
+            RoomDesert = _parkedRoomDesert; _parkedRoomDesert = false;
+            RoomSandGroundShare = _parkedRoomSandGroundShare; _parkedRoomSandGroundShare = 0f;
+            SandMossRefused = _parkedSandMossRefused; _parkedSandMossRefused = 0;
+            SeaFloraRefused = _parkedSeaFloraRefused; _parkedSeaFloraRefused = false;
+            JointPlantsComputeMs = _parkedJointPlantsComputeMs; _parkedJointPlantsComputeMs = 0;
+            Census = _parkedCensus; _parkedCensus = "";
+            AreaWind = _parkedAreaWind;
+            WindAngle = AreaWind.Angle;
+            WindStrength = AreaWind.Strength;
+            WindFlutter = AreaWind.Flutter;
+            WindSpeed = AreaWind.Speed;
+            _shown = show;
+            _pathShown = showPath;
+            _vinesShown = showVines;
+            Ready = true;
+            UncoveredFramesBeforeReveal = 0;
+            SetupMs = MaxSetupFrameMs = ArrivalMs = 0;
+            SetupFrames = 0;
+            _lastVisPollFrame = Time.frameCount;
+            if (show || showPath || showVines) Apply(show, showPath, showVines);
+            else { _on = false; _pathActive = false; _vinesActive = false; }
+            CountPlantShadows();
+            Debug.Log($"ffx foliage: {_room}: resumed kept foliage after battle ({Plants} plant part(s), {Blades} blade(s), {CoverCount} cover, {MossMaterials} moss mat(s), {JointPlantCount} joints, {VineCount} vines)");
+        }
+
+        private bool ShouldDeferForVisibility(GameHost? host, StateView3D world, double waitedSeconds)
         {
             var parts = world.MapParts;
             if (parts.Count == 0) return false;
@@ -519,10 +739,15 @@ namespace FFXU.Runtime.Looks.Foliage
                 totalNonSky++;
                 if (r.enabled && r.gameObject.activeInHierarchy) visibleNonSky++;
             }
-            return FloraVisibilityGate.ShouldWaitForVisibleParts(totalNonSky, visibleNonSky, waitedSeconds);
+            if (FloraVisibilityGate.ShouldWaitForVisibleParts(totalNonSky, visibleNonSky, waitedSeconds))
+                return true;
+            var snap = host?.View.Current;
+            bool waitBlack = _waitHeldBlack && world.MapLevel == _waitHeldBlackRoom;
+            bool covered = waitBlack || (_pendingCovered && world.MapLevel == _pendingRoom) || ScreenCovered(snap) || BlackFadeDrawn(snap);
+            return FloraVisibilityGate.ShouldSettlePartialVisibility(totalNonSky, visibleNonSky, covered, waitedSeconds);
         }
 
-        private void CheckNewlyVisibleParts(StateView3D world, bool show, bool showPath, bool showVines)
+        private void CheckNewlyVisibleParts(GameHost? host, StateView3D world, bool show, bool showPath, bool showVines)
         {
             if (_seenVisible == null || _relevantParts == null) return;
             var parts = world.MapParts;
@@ -549,6 +774,8 @@ namespace FFXU.Runtime.Looks.Foliage
             VisibilityRebuilds++;
             Debug.Log($"ffx foliage: {_room}: {newlyVisible} previously hidden part(s) became visible; rebuilding flora");
             TeardownRoom();
+            var snap = host?.View.Current;
+            if (ScreenCovered(snap) || BlackFadeDrawn(snap)) _revealHold.Reset();
             _shown = show;
             _pathShown = showPath;
             _vinesShown = showVines;
@@ -659,10 +886,20 @@ namespace FFXU.Runtime.Looks.Foliage
         internal static bool HoldAllowed(bool running, bool foliageShown, string shownRoom, string room, string? gameRoom) =>
             running && foliageShown && shownRoom == room && gameRoom == room;
 
-        private void TickRevealHold(GameHost? host, StateView3D? world, string room, bool foliageShown)
+        private void TickRevealHold(GameHost? host, StateView3D? world, string room, bool foliageShown, bool deferBuildForLoad = false)
         {
             double now = Time.realtimeSinceStartupAsDouble;
             var snapshot = host?.View.Current;
+            // Lane B427 review: while a save load or Quit-to-Start-Screen is abandoning a battle/room under LoadCover,
+            // do not lock in _revealHold for the transient room being left behind.
+            if (deferBuildForLoad)
+            {
+                if (_revealHold.Holding) ReleaseRevealHold(_revealHold.ForceRelease(now));
+                _waitHeldBlack = false;
+                _waitHeldBlackRoom = "";
+                Effects.ScreenFilterView.HoldBlack = false;
+                return;
+            }
             // Lane B179: while waiting for a transiently hidden room (e.g. battle return with m.Drawn == false) to
             // expose its first visible map part, do not pause-lock the game and do not finalize _revealHold for this
             // room yet; keep black cover if the screen is already covered so there is still zero pop-in.
@@ -670,12 +907,44 @@ namespace FFXU.Runtime.Looks.Foliage
             {
                 if (_revealHold.Holding) ReleaseRevealHold(_revealHold.ForceRelease(now));
                 bool waitPendingBlack = _pendingCovered && room == _pendingRoom;
-                bool waitCovered = waitPendingBlack || ScreenCovered(snapshot) || BlackFadeDrawn(snapshot);
-                Effects.ScreenFilterView.HoldBlack = foliageShown && waitCovered && (waitPendingBlack || CoverIsBlack(snapshot) || BlackFadeDrawn(snapshot));
+                bool alreadyHeldBlack = FoliageBattlePark.ShouldContinueWaitBlackCover(_waitHeldBlack, _waitHeldBlackRoom, room, foliageShown);
+                bool waitCovered = alreadyHeldBlack || waitPendingBlack || ScreenCovered(snapshot) || BlackFadeDrawn(snapshot);
+                bool holdBlackNow = foliageShown && waitCovered && (alreadyHeldBlack || waitPendingBlack || CoverIsBlack(snapshot) || BlackFadeDrawn(snapshot));
+                Effects.ScreenFilterView.HoldBlack = holdBlackNow;
+                if (holdBlackNow && room.Length > 0)
+                {
+                    _waitHeldBlack = true;
+                    _waitHeldBlackRoom = room;
+                }
+                else if (room != _waitHeldBlackRoom || !foliageShown)
+                {
+                    _waitHeldBlack = false;
+                    _waitHeldBlackRoom = "";
+                }
+                return;
+            }
+            // Lane B427: while interactive Battle Results covers the world on a non-parked return, let setup run in
+            // the background without pause-locking results input, counting uncovered frames, or locking out a reveal
+            // hold when results closes. Once Results enters its closing states or translucent GlassFade tail, resume
+            // normal cover latching and reveal-hold so cold returns cannot pop in late.
+            bool battleEndOpen = snapshot?.Menus.BattleEnd.Open == true;
+            bool battleEndClosing = battleEndOpen && UI.ResultsBackdropCapture.IsClosingState(snapshot!.Menus.BattleEnd.State);
+            bool viewBackdropOpen = UI.Ui.Instance?.Battle?.End?.BackdropOpen == true;
+            bool resultsCovering = FoliageBattlePark.IsInteractiveResults(
+                battleEndOpen, battleEndClosing, viewBackdropOpen, UI.Ui.Instance?.Battle?.End?.Covering == true);
+            if (resultsCovering)
+            {
+                if (_revealHold.Holding) ReleaseRevealHold(_revealHold.ForceRelease(now));
+                _waitHeldBlack = false;
+                _waitHeldBlackRoom = "";
+                Effects.ScreenFilterView.HoldBlack = false;
                 return;
             }
             bool settingUp = _setup != null && !Ready && _setup.Room == room;
-            bool covered = ScreenCovered(snapshot);
+            bool waitHeldBlackHandoff = FoliageBattlePark.ShouldContinueWaitBlackCover(_waitHeldBlack, _waitHeldBlackRoom, room, foliageShown);
+            _waitHeldBlack = false;
+            _waitHeldBlackRoom = "";
+            bool covered = waitHeldBlackHandoff || ScreenCovered(snapshot);
             bool running = !NoRevealHold && host != null && host.Game is { IsRunning: true } && world != null
                 && Setup.SetupFlow.Instance is not { Covering: true }
                 && Media.MovieView.Instance is not { IsActive: true };
@@ -703,7 +972,7 @@ namespace FFXU.Runtime.Looks.Foliage
             // from the title: the fade-in ran on during the load) is held under full black too: its first picture is ours
             bool fadeInBlack = !covered && allowed && settingUp && room != _revealHold.Room && BlackFadeDrawn(snapshot);
             if (fadeInBlack) covered = true;
-            bool blackCover = pendingBlack || fadeInBlack || (covered && CoverIsBlack(snapshot));
+            bool blackCover = waitHeldBlackHandoff || pendingBlack || fadeInBlack || (covered && CoverIsBlack(snapshot));
             // the measure behind the check: frames the room is drawn, uncovered, before its foliage is revealed
             if (room != _uncoveredRoom) { _uncoveredRoom = room; UncoveredFramesBeforeReveal = 0; }
             // a held room is drawn under the game's cover, so it counts as covered
@@ -745,6 +1014,8 @@ namespace FFXU.Runtime.Looks.Foliage
         private bool _pendingCovered;
         private double _pendingSince;
         private bool _holdBlack;
+        private bool _waitHeldBlack;
+        private string _waitHeldBlackRoom = "";
 
         private void ReleaseRevealHold(FoliageRevealHold.Decision decision)
         {
@@ -792,6 +1063,12 @@ namespace FFXU.Runtime.Looks.Foliage
             if (PendingSnapshotRelease.Count > 0) ReleasePendingSnapshots();
             // Off and Classic: nothing of the foliage, vines or path detail is drawn, so nothing to set
             if (_applied == FoliageQuality.Off && !_appliedPathBuilt && !_appliedVinesBuilt) return;
+            if (_parkedForBattle)
+            {
+                _moss?.UpdateGlobals(false, _applied);
+                _pathDetail?.UpdateGlobals(false);
+                return;
+            }
             if (_setup != null) StepSetup();
             if (!Ready || (!_shown && !_pathShown && !_vinesShown))
             {
@@ -3058,6 +3335,7 @@ namespace FFXU.Runtime.Looks.Foliage
         /// </summary>
         internal void PlantPoints(List<Vector3> into, int every = 4)
         {
+            if (_parkedForBattle) return;
             var vertices = new List<Vector3>();
             var indices = new List<int>();
             foreach (var s in _swaps)
@@ -3078,6 +3356,7 @@ namespace FFXU.Runtime.Looks.Foliage
         /// <summary>Lane B75: exposes both classic and foliage/moss/path materials for progressive look-switch shader warm-up.</summary>
         internal void CollectWarmMaterials(HashSet<Material> into)
         {
+            if (_parkedForBattle) return;
             foreach (var kv in _materials)
             {
                 if (kv.Key != null) into.Add(kv.Key);
@@ -3099,9 +3378,9 @@ namespace FFXU.Runtime.Looks.Foliage
         }
 
         /// <summary>Where the generated grass, vines, and paving joint plants stand (world space, sampled for self-checks).</summary>
-        internal IReadOnlyList<Vector3> GrassPoints => Ready ? ((IReadOnlyList<Vector3>?)_grass?.Samples ?? Array.Empty<Vector3>()) : Array.Empty<Vector3>();
-        internal IReadOnlyList<Vector3> VinePoints => Ready ? ((IReadOnlyList<Vector3>?)_vines?.Samples ?? Array.Empty<Vector3>()) : Array.Empty<Vector3>();
-        internal IReadOnlyList<Vector3> JointPlantPoints => Ready ? ((IReadOnlyList<Vector3>?)_jointPlants?.Samples ?? Array.Empty<Vector3>()) : Array.Empty<Vector3>();
+        internal IReadOnlyList<Vector3> GrassPoints => ActiveReady ? ((IReadOnlyList<Vector3>?)_grass?.Samples ?? Array.Empty<Vector3>()) : Array.Empty<Vector3>();
+        internal IReadOnlyList<Vector3> VinePoints => ActiveReady ? ((IReadOnlyList<Vector3>?)_vines?.Samples ?? Array.Empty<Vector3>()) : Array.Empty<Vector3>();
+        internal IReadOnlyList<Vector3> JointPlantPoints => ActiveReady ? ((IReadOnlyList<Vector3>?)_jointPlants?.Samples ?? Array.Empty<Vector3>()) : Array.Empty<Vector3>();
 
         private static readonly int ApplySlot = LiveLookProfile.Register("FFXU.LiveLook.Foliage");
 
@@ -3114,6 +3393,7 @@ namespace FFXU.Runtime.Looks.Foliage
         /// <summary>Switches foliage, path detail, and vines independently with zero allocations (lane B67/R12).</summary>
         public void Apply(bool on, bool pathDetailOn, bool vinesOn)
         {
+            if (_parkedForBattle) return;
             using (LiveLookProfile.Enter(ApplySlot))
             {
                 _on = on;
@@ -3162,7 +3442,10 @@ namespace FFXU.Runtime.Looks.Foliage
         {
             _pathShown = false;
             _vinesShown = false;
+            bool wasParked = _parkedForBattle;
+            _parkedForBattle = false;
             Apply(false, false, false);
+            _parkedForBattle = wasParked;
             foreach (var s in _swaps) if (s.FoliageMesh != null) Destroy(s.FoliageMesh);
             _swaps.Clear();
         }
@@ -3215,6 +3498,23 @@ namespace FFXU.Runtime.Looks.Foliage
             _seenVisible = null;
             _relevantParts = null;
             _hiddenRelevantCount = 0;
+            _parkedForBattle = false;
+            _parkedRoom = "";
+            _parkedPartsRef = null;
+            _parkedLookRevision = -1;
+            _parkedWaterLevel = null;
+            _parkedWaterArea = default;
+            _parkedFloor = null;
+            _parkedPlants = _parkedPlantTriangles = 0;
+            _parkedNaturalRoom = false;
+            _parkedRoomBiome = FloraBiome.Field;
+            _parkedRoomCeilingCoverage = _parkedRoomIndoorFactor = _parkedRoomSandGroundShare = 0f;
+            _parkedRoomHasSky = _parkedRoomDesert = _parkedSeaFloraRefused = false;
+            _parkedSandMossRefused = 0;
+            _parkedJointPlantsComputeMs = 0;
+            _parkedCensus = "";
+            _waitHeldBlack = false;
+            _waitHeldBlackRoom = "";
             Ready = false;
         }
 
