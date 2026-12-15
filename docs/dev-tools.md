@@ -1096,6 +1096,11 @@ The game's message windows fade by the game's own opening and closing: the drawn
   a pick in a list reaching the game (any control state after one, or the game's yes/no or notice window
   up during the storm), or on Aeons closing under the clicks. Under the story tutorial the storm is
   skipped, as a note.
+  Lane B392 adds startup background preloading of all ten aeon models (`AeonModelCache`, `--no-aeon-preload`
+  to disable for comparison), logs preload time and memory, verifies 0 placeholder-letter frames across
+  two fast-scroll laps, verifies Yojimbo / Magus Sisters' reachable Abilities tab ("can't learn abilities")
+  and clean Back, verifies mouse-only prev/next aeon switching inside Attributes, and checks keyboard-only
+  and gamepad-only tab switching, roster scrolling, and 1-Back exit from the Status/Roster view.
   The tutorial pages: Triangle › Aeons (slot 7) and Customize (slot 9) are drawn from the game's state (`ffxu_extra_menus_state`), and any other tutorial step gets a frame with its help line. "Skip tutorial" (lower left, End, pad L3) ends the tutorial through the cutscene skip's tutorial path. Settings › Game › "Story tutorials: Skip" (default) skips each one as it opens; command line `--tutorial-skip=on|off` (automated runs default to off).
 - `--selftest-button-prompt --language=en --assume-focus [--prompt-line=TEXT] [--prompt-shots=DIR]` takes pictures of a button prompt for the keyboard, an Xbox pad and a PlayStation pad, and fails when a label is missing. Use `--prompt-line='{09:30}{0b:32}: Go down.'`, which draws that line in the check's own window at the title. Without it, the check plays from New Game until a prompt appears, which the opening does not reach within its time limit.
 
