@@ -1052,8 +1052,9 @@ the button shows: the primers not known yet, not all the saves hold.
 Under the readout, the **guide** (lane B399, [API 27](#api-version-27)) says where each missing primer is: one line
 `Known: N/26`, then one row a region that still holds a missing primer, in story order (`> Area (2 missing)`, with
 `· missable` when a spot can be lost). A click on a row opens that region (one at a time): right under its row, each
-missing primer with its spot, and `missable after …` or the second place the game puts it while it is missing; the
-regions after it follow (a second list, `guide-rest`). With all 26 known the guide is the one line. The names are read
+missing primer with its spot, and `missable: gone once the story leaves <region>` (the region's name read from the
+game) or the second place the game puts it while it is missing; the regions after it follow (a second list,
+`guide-rest`). With all 26 known the guide is the one line. The names are read
 once a language and an Esc › Mods row is sent again only when its label changed, so a redraw stays well inside the
 event budget. The table is `guide.lua` (primer, region, the game's place index, notes); the place and region names come
 from the game in the player's language (`ffxu.places.name`), so the mod carries no game text. The window lists the

@@ -6,7 +6,8 @@
 -- is the one that calls the "important item" setter for that primer); the notes are FFXU's own words.
 --
 -- `also`: a second pickup the game places while the primer is still missing (the ship rooms cannot be revisited, so
--- the game puts the primer in the Bikanel desert too). `missable`: the spot can't be reached again after that point.
+-- the game puts the primer in the Bikanel desert too). `missable`: the spot can't be reached again once the story
+-- leaves its region.
 
 local guide = {}
 
@@ -34,11 +35,8 @@ guide.regions = {
   { key = "omega", place = 317 },
 }
 
--- FFXU's words for when the spot is gone (shown as "missable after ...")
-local HOME_FALLS = "the attack on Home"
-local BEVELLE = "the escape from Bevelle"
-
--- n, numeral, region, place (where it lies), also (second pickup while missing), missable (after what)
+-- n, numeral, region, place (where it lies), also (second pickup while missing), missable (true: the spot is lost once
+-- the story leaves its region; the window names the region with the game's own place name)
 guide.entries = {
   { n = 1, numeral = "I", region = "salvage", place = 19, also = 214 },
   { n = 2, numeral = "II", region = "besaid", place = 37 },
@@ -58,10 +56,10 @@ guide.entries = {
   { n = 16, numeral = "XVI", region = "macalania", place = 202 },
   { n = 17, numeral = "XVII", region = "sanubia", place = 216 },
   { n = 18, numeral = "XVIII", region = "sanubia", place = 216 },
-  { n = 19, numeral = "XIX", region = "home", place = 218, missable = HOME_FALLS },
-  { n = 20, numeral = "XX", region = "home", place = 225, missable = HOME_FALLS },
-  { n = 21, numeral = "XXI", region = "home", place = 222, missable = HOME_FALLS },
-  { n = 22, numeral = "XXII", region = "bevelle", place = 252, missable = BEVELLE },
+  { n = 19, numeral = "XIX", region = "home", place = 218, missable = true },
+  { n = 20, numeral = "XX", region = "home", place = 225, missable = true },
+  { n = 21, numeral = "XXI", region = "home", place = 222, missable = true },
+  { n = 22, numeral = "XXII", region = "bevelle", place = 252, missable = true },
   { n = 23, numeral = "XXIII", region = "calm", place = 265 },
   { n = 24, numeral = "XXIV", region = "remiem", place = 276 },
   { n = 25, numeral = "XXV", region = "fayth", place = 274 },

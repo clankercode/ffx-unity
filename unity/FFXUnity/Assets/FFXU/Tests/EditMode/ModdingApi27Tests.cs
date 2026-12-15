@@ -321,8 +321,8 @@ namespace FFXU.Tests
             Assert.That(win.Items[regionsIdx].Rows[7], Is.EqualTo("v Area218 (3 missing) · missable"), "it takes the last row");
             Assert.That(win.Items[regionsIdx].Selected, Is.EqualTo(8));
             Assert.That(win.Items[FindItemById(win, "guide-19")].Text, Is.EqualTo("XIX · Area218 - Room218"));
-            Assert.That(win.Items[FindItemById(win, "guide-m19")].Text, Is.EqualTo("missable after the attack on Home"));
-            Assert.That(win.Items[FindItemById(win, "guide-m21")].Text, Is.EqualTo("missable after the attack on Home"));
+            Assert.That(win.Items[FindItemById(win, "guide-m19")].Text, Is.EqualTo("missable: gone once the story leaves Area218"));
+            Assert.That(win.Items[FindItemById(win, "guide-m21")].Text, Is.EqualTo("missable: gone once the story leaves Area218"));
 
             // learning Home's three: the region goes from the window and from Esc › Mods
             svc.Known = 0x3 | (0x7 << 18);
@@ -345,6 +345,28 @@ namespace FFXU.Tests
             ids.Clear();
             foreach (var a in mod.Actions) if (a.SectionId == "primer-guide") ids.Add(a.Id);
             Assert.That(ids, Is.EqualTo(new[] { "toggle-nav" }));
+        }
+
+        // Review B399: a missable primer's note names where it is lost with the game's own place name, in the player's
+        // language (the brief: no typed-in game names where the game's text has them), and follows a language switch.
+        [Test]
+        public void B399MissableNotesUseTheGamesPlaceNames()
+        {
+            var svc = new PlacesPrimerServices { Known = 0x3 };
+            _state.Map = 265;
+            _state.CompilationSphere = true;
+            var host = LoadPrimerHelper(svc);
+            var mod = host.Find("primer-helper");
+            host.Fire(ModEvent.PrimersChanged);
+            Assert.That(host.RunAction("primer-helper", "guide-home"), Is.Null);
+            var win = mod.OpenWindows[0];
+            Assert.That(win.Items[FindItemById(win, "guide-m19")].Text, Is.EqualTo("missable: gone once the story leaves Area218"));
+            Assert.That(host.RunAction("primer-helper", "guide-bevelle"), Is.Null);
+            Assert.That(win.Items[FindItemById(win, "guide-m22")].Text, Is.EqualTo("missable: gone once the story leaves Area252"));
+            svc.Language = "de";
+            host.Fire(ModEvent.PrimersChanged);
+            Assert.That(win.Items[FindItemById(win, "guide-m22")].Text, Is.EqualTo("missable: gone once the story leaves Gebiet252"));
+            Assert.That(Texts(win), Does.Not.Contain("Area"), "every game name follows the language switch");
         }
 
         // A place the game has no name for still reads as something.
