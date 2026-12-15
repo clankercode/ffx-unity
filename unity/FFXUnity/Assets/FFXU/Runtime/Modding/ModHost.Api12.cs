@@ -206,22 +206,63 @@ namespace FFXU.Modding
         /// <summary>What the toast says after the mod's name while Allow cheat mods is off: short enough to show whole.</summary>
         public const string CheatsOffToast = "cheats are off";
 
+        /// <summary>Why a queued cheat is refused: the game thread no longer knows its ticket.</summary>
+        public const string DroppedRequest = "the game dropped the request";
+
+        /// <summary>
+        /// The reasons with fixed words that do not fit a toast line after a mod's name, each with what the toast
+        /// says instead: the host's own, and the game thread's, which answers a cheat with them as they come
+        /// (<c>cheats.rs</c>: its gates, then its jobs). A row of the pickup feed shows about 36 characters and the
+        /// longest bundled cheat mod's name takes 18, so a short form is kept to 16 characters where it can be.
+        /// </summary>
+        private static readonly Dictionary<string, string> ShortReasons =
+            new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            [CheatsOff] = CheatsOffToast,
+            [CheatsNotAsked] = "not a cheat mod",
+            [CheatsMissing] = "no cheat support",
+            ["primer cheats are not available in this FFXU"] = "no cheat support",
+            [NoScanReason] = "no saves scanned yet",
+            [NoPrimersReason] = "no primers in saves",
+            [NothingNewReason] = "nothing new in saves",
+            [DroppedRequest] = "game dropped it",
+            // the game's gates
+            ["the game is not running"] = "game not running",
+            ["not while a game menu is open"] = "a menu is open",
+            ["not while the sphere grid is open"] = "sphere grid open",
+            ["not while the save screen is open or a save is written or loaded"] = "save in progress",
+            ["not while a save is written or loaded"] = "save in progress",
+            ["not during a room change"] = "room is changing",
+            // the game's jobs
+            ["no party member could take AP"] = "no AP was given",
+            ["no item could be added"] = "no item added",
+            ["inventory is full"] = "inventory full",
+            ["no next sphere level in the kernel table"] = "no next S.Lv",
+            ["the game learned letters that were not asked for"] = "extra letters",
+        };
+
         /// <summary>
         /// A refused cheat's toast (lane B370): the mod's name, then the reason first. The pickup feed shows a toast
         /// on one line (about 37 characters), so a toast that named what was asked first cut the reason off
-        /// ("Primer Helper: learn 25 primers from …"). While cheat mods are off, which every player of a cheat mod
-        /// meets, the reason is said short; the log line and the answer to the mod keep the whole one.
+        /// ("Primer Helper: learn 25 primers from …"). The reason is said short (<see cref="ToastReason"/>); the log
+        /// line and the answer to the mod keep the whole one.
         /// </summary>
         public static string CheatRefusalToast(string modName, string refused) =>
             Clip($"{modName}: {ToastReason(refused)}", ToastLength);
 
-        /// <summary>What a reason says in a toast: a long one is said short, so it shows whole after a mod's name.</summary>
+        /// <summary>
+        /// What a reason says in a toast (B370's review): no reason falls through long or empty. One with fixed words
+        /// is said by <see cref="ShortReasons"/>; one the host builds with a detail in it (the count of waiting
+        /// grants, why a save scan failed) by its first words; and one with none at all still gets some, as a toast
+        /// is never a bare name. The game's own words with a detail in them are said as they are.
+        /// </summary>
         private static string ToastReason(string refused)
         {
-            if (refused == CheatsOff) return CheatsOffToast;
-            if (refused == NoScanReason) return "no saves scanned yet";
-            if (refused == NoPrimersReason) return "no primers in saves";
-            if (refused == NothingNewReason) return "nothing new in saves";
+            if (string.IsNullOrEmpty(refused)) return "refused";
+            if (ShortReasons.TryGetValue(refused, out string shortForm)) return shortForm;
+            if (refused == $"{MaxPendingGrants} grants are already waiting for the game")
+                return $"{MaxPendingGrants} grants waiting";
+            if (refused.StartsWith("the scan failed: ", StringComparison.Ordinal)) return "the scan failed";
             return refused;
         }
 
@@ -380,7 +421,7 @@ namespace FFXU.Modding
             try { if (json != null) result = JObject.Parse(json); }
             catch (Newtonsoft.Json.JsonException) { result = null; }
             bool ok = result != null && (bool?)result["ok"] == true;
-            string error = result == null ? "the game dropped the request" : (string)result["error"] ?? "";
+            string error = result == null ? DroppedRequest : (string)result["error"] ?? "";
             string summary = ok ? Summary(result) : "refused: " + error;
             _services.Log(m.Id, "cheat grant AP: " + summary, !ok);
             _services.Toast(m.Id, ok ? Clip($"{m.Name}: grant AP {summary}", ToastLength) : CheatRefusalToast(m.Name, error), !ok);

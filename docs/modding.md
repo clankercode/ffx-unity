@@ -659,8 +659,10 @@ Cheats change the game through FFXU's own native code, never by a mod writing me
 `mod.toml` says `cheats = true` **and** the player has turned on Settings › Mods › **Allow cheat mods** (off by default;
 `--allow-cheat-mods` turns it on for one run). Otherwise a call returns `false, reason` at once. Every use (granted or
 refused) writes one log line and shows one toast. When a call is refused, here or by the game thread, the log line
-says what was asked and the whole reason, and the toast is the mod's name and the reason first (`Primer Helper: cheats
-are off` while cheat mods are off), so the reason shows on the toast's one line.
+says what was asked and the whole reason, and the toast is the mod's name and the reason said short (`Primer Helper:
+cheats are off` while cheat mods are off, `Grant AP & Spheres: a menu is open` while a game menu is up), so the
+reason shows whole on the toast's one line. Every reason FFXU and the game can give has its short form; the test
+`ModdingCheatToastTests` asks about a new one.
 
 | Call | What it does |
 | --- | --- |

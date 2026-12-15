@@ -341,7 +341,7 @@ namespace FFXU.Modding
             try { if (json != null) result = JObject.Parse(json); }
             catch (Newtonsoft.Json.JsonException) { result = null; }
             bool ok = result != null && (bool?)result["ok"] == true;
-            string error = result == null ? "the game dropped the request" : (string)result["error"] ?? "";
+            string error = result == null ? DroppedRequest : (string)result["error"] ?? "";
 
             uint maskAsked = (uint)((int?)result?["mask_asked"] ?? 0);
             uint maskBefore = (uint)((int?)result?["mask_before"] ?? 0);

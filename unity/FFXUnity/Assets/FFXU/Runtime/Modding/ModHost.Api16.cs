@@ -388,7 +388,7 @@ namespace FFXU.Modding
             try { if (json != null) result = JObject.Parse(json); }
             catch (Newtonsoft.Json.JsonException) { result = null; }
             bool ok = result != null && (bool?)result["ok"] == true;
-            string error = result == null ? "the game dropped the request" : (string)result["error"] ?? "";
+            string error = result == null ? DroppedRequest : (string)result["error"] ?? "";
             string summary = ok ? ItemsSummary(result, compact: false) : "refused: " + error;
             string toastSummary = ok ? ItemsSummary(result, compact: true) : null;
             _services.Log(m.Id, "cheat grant item: " + summary, !ok);
