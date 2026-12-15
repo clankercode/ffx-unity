@@ -186,8 +186,8 @@ namespace FFXU.Tests.EditMode
             if (AllocCounter.TotalBytes() < 0) Assert.Ignore(AllocCounter.NotMeasurable);
             long best = Allocations.LeastBytes(() =>
             {
-                    long before = AllocCounter.TotalBytes();
-                    for (int i = 0; i < 1000; i++) gate.Step(shown: (i % 7) != 0, control: (i & 1) == 0, now: i * 0.016);
+                long before = AllocCounter.TotalBytes();
+                for (int i = 0; i < 1000; i++) gate.Step(shown: (i % 7) != 0, control: (i & 1) == 0, now: i * 0.016);
                 return AllocCounter.Since(before);
             });
             Assert.AreEqual(0L, best);
