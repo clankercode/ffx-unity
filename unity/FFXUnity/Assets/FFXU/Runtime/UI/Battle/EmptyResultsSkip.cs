@@ -1,0 +1,161 @@
+#nullable enable
+using System;
+using FFXU.Api;
+
+namespace FFXU.Runtime.UI.Battle
+{
+    /// <summary>
+    /// Lane B402: the battle results are skipped when there is nothing on them (most flees: "+0 gil", "No items",
+    /// "No equipment", an empty "AP earned"). The screen stays hidden and the game is walked through its own results
+    /// states (<c>TkBtlEndCtrl</c>, <c>g_BtlEnd_State</c>) by tapping Confirm where it waits for one, as a player would:
+    /// the gil panel's wait (0x13) and the closing wait (0x1a). Nothing in the game's memory is written, and every other
+    /// state runs on its own, so the game stays in step at any speed.
+    /// <para>
+    /// Anything on the screen shows it as before: gil, AP for anyone (which is also what level-ups need), an item,
+    /// equipment, the equipment exchange, a level-up row, or anything gained during the battle (a steal or Mug go
+    /// straight to the inventory and gil, not to the results' lists, so the inventory and gil are watched from the
+    /// battle's start: any item count or the gil above its lowest point in the battle counts).
+    /// </para>
+    /// <para>
+    /// The decision is made per results open: once something is seen the screen shows to its end; a later open is
+    /// judged afresh.
+    /// </para>
+    /// </summary>
+    internal sealed class EmptyResultsSkip
+    {
+        /// <summary>The gil panel waits for Confirm (after fading in, 0x11-0x12).</summary>
+        internal const uint GilWaitState = 0x13;
+        /// <summary>The closing wait: Confirm goes on to 0x1b (or the spoils, 0x1c, which an empty screen never has).</summary>
+        internal const uint SpoilsWaitState = 0x1a;
+        internal const int ConfirmScan = 0x1c;
+        /// <summary>
+        /// Game updates between Confirm taps while a wait state holds: a tap lasts two updates, and the game moves on
+        /// the update it sees it, so one tap normally does; a state that outlives this gets another.
+        /// </summary>
+        internal const uint RetapUpdates = 6;
+
+        /// <summary>The kernel's item ids are 0x2000 + index (<see cref="ItemStack.Id"/>); 0x1000 slots cover them.</summary>
+        private const int ItemBase = 0x2000, ItemSlots = 0x1000;
+
+        private readonly short[] _low = new short[ItemSlots];
+        private readonly short[] _now = new short[ItemSlots];
+        private bool _inBattle;
+        private uint _lowGil;
+        private bool _open, _shown, _tapped;
+        private uint _lastTap;
+
+        /// <summary>Something was gained during the battle that the results' lists don't show (a steal, Mug).</summary>
+        internal bool Gained { get; private set; }
+        /// <summary>The results are open and being skipped (hidden, tapped through).</summary>
+        internal bool Skipping { get; private set; }
+        /// <summary>For the checks: results opens skipped since start-up.</summary>
+        internal int SkippedCount { get; private set; }
+
+        /// <summary>
+        /// True when nothing is on the results: no gil, no AP, no item, no equipment (nor the exchange), no level-up, and
+        /// nothing gained during the battle.
+        /// </summary>
+        internal static bool IsEmpty(BattleEnd e, bool gainedInBattle)
+        {
+            if (!e.Open || gainedInBattle) return false;
+            if (e.GilWon != 0 || e.GilLeft != 0) return false;
+            var ap = e.Ap;
+            for (int i = 0; i < ap.Length; i++) if (ap[i] != 0) return false;
+            if (e.Items.Count != 0 || e.GearSpoils.Count != 0 || e.GearFull) return false;
+            var gear = e.Gear;
+            for (int i = 0; i < gear.Length; i++) if (gear[i] != 0) return false;
+            var rows = e.Rows;
+            for (int i = 0; i < rows.Count; i++) if (rows[i].Flash > 0) return false;
+            return true;
+        }
+
+        /// <summary>The results states that wait for Confirm on an empty screen.</summary>
+        internal static bool WaitsForConfirm(uint state) => state == GilWaitState || state == SpoilsWaitState;
+
+        /// <summary>
+        /// Watches the inventory and gil while a battle runs (once per decoded snapshot). A battle's start is the
+        /// baseline; an item count or the gil above its lowest point since then is a gain.
+        /// </summary>
+        internal void Observe(Snapshot s)
+        {
+            bool battle = s.World.Battle && !s.Menus.BattleEnd.Open && s.Save.Valid;
+            if (!battle)
+            {
+                if (s.World.Battle && s.Menus.BattleEnd.Open) _inBattle = false;
+                else if (!s.World.Battle) _inBattle = false;
+                return;
+            }
+            Count(s.Save, _now);
+            if (!_inBattle)
+            {
+                _inBattle = true;
+                Gained = false;
+                Array.Copy(_now, _low, ItemSlots);
+                _lowGil = s.Save.Gil;
+                return;
+            }
+            if (s.Save.Gil > _lowGil) Gained = true;
+            else _lowGil = s.Save.Gil;
+            for (int i = 0; i < ItemSlots; i++)
+            {
+                short n = _now[i];
+                if (n > _low[i]) Gained = true;
+                else if (n < _low[i]) _low[i] = n;
+            }
+        }
+
+        private static void Count(Save save, short[] into)
+        {
+            Array.Clear(into, 0, ItemSlots);
+            var items = save.Items;
+            for (int i = 0; i < items.Count; i++)
+            {
+                int at = items[i].Id - ItemBase;
+                if ((uint)at < ItemSlots) into[at] = (short)Math.Min(short.MaxValue, into[at] + items[i].Count);
+            }
+        }
+
+        /// <summary>Steps the skip with the results' open state from <paramref name="e"/>.</summary>
+        internal bool Step(BattleEnd e, uint update, Func<int, bool> tap) => Step(e, e.Open, update, tap);
+
+        /// <summary>
+        /// One step per decoded snapshot: true while the results are open and empty (the screen stays hidden). Taps
+        /// Confirm through <paramref name="tap"/> in the wait states, at most once per <see cref="RetapUpdates"/> game
+        /// updates and never twice for the same update (a paused game, or a frame that draws the same update again).
+        /// </summary>
+        internal bool Step(BattleEnd e, bool open, uint update, Func<int, bool> tap)
+        {
+            if (!open)
+            {
+                if (_open)
+                {
+                    _open = false;
+                    Gained = false;
+                    _inBattle = false;
+                }
+                Skipping = false;
+                return false;
+            }
+            if (!_open)
+            {
+                _open = true;
+                _shown = false;
+                _tapped = false;
+            }
+            if (!_shown && !IsEmpty(e, Gained)) _shown = true;
+            if (_shown)
+            {
+                Skipping = false;
+                return false;
+            }
+            if (!Skipping) SkippedCount++;
+            Skipping = true;
+            if (WaitsForConfirm(e.State) && (!_tapped || unchecked(update - _lastTap) >= RetapUpdates) && tap(ConfirmScan))
+            {
+                _tapped = true;
+                _lastTap = update;
+            }
+            return true;
+        }
+    }
+}

@@ -259,7 +259,7 @@ A live resize used to show black frames on Linux. Unity's X11 window keeps Forge
 
 Player check: `--selftest-resize --devsave=7 --assume-focus [--resize-count=100] [--resize-via=wm|unity] [--resize-drag] [--resize-guard=off] [--resize-strict] [--resize-shots=DIR]`. It waits for a lit scene, then resizes the window N times, either jumping through six sizes or dragging in 33 ms steps. It watches two things. Unity's own frame: each end-of-frame capture is read back at 64×36. The X window: the middle row is read every 1 ms through xcb. It fails on any black frame on either. A dark strip at a growing edge (the area the window gains, until Unity draws at the new size) is counted and logged; `--resize-strict` fails it too. Removing it would need `_NET_WM_SYNC_REQUEST`, which Unity's X11 window doesn't implement. It works only on an X11/XWayland window (x-boss hidden runs, or `--api glcore`), not under `-force-wayland`.
 
-Pictures at every shape: `--selftest-aspects --assume-focus --aspect-scene=field|battle|esc|movie|cutscene|overlays|devpanel|devpanel-compact [--devsave=N] [--battle=F,G,N] [--aspect-sizes=WxH,...] [--aspect-shots=DIR]`. It waits for the scene, then sets each size in turn and saves `SCENE-WxH.png` (in DIR, which is relative to the data folder unless absolute; `aspect-shots` by default). The default sizes are 4:3, 16:9, 21:9, 32:9, 1:2 and 9:16, at most 1920×1080. Each size logs an `ffx aspects:` line with the viewport frame, the safe area and the cutscene cap's strength (`devpanel` also logs the panel scale, checks B11 safe-area containment, and clicks the panel's Snapshot and Actors buttons through a virtual mouse at scaled screen coordinates). Field, battle and Esc pictures hold the game, so every shape shows the same moment; with `esc`, `--battle=F,G,N` opens the menu in that battle. For the welcome screen, use `--selftest-firstrun=shots` with `--size`.
+Pictures at every shape: `--selftest-aspects --assume-focus --aspect-scene=field|battle|esc|movie|cutscene|overlays|devpanel|devpanel-compact [--devsave=N] [--battle=F,G,N] [--aspect-sizes=WxH,...] [--aspect-shots=DIR]`. It waits for the scene, then sets each size in turn and saves `SCENE-WxH.png` (in DIR, which is relative to the data folder unless absolute; `aspect-shots` by default). The default sizes are 4:3, 16:9, 21:9, 32:9, 1:2 and 9:16, at most 1920×1080. Each size logs an `ffx aspects:` line with the viewport frame, the safe area and the cutscene cap's strength (`devpanel` also logs the panel scale, checks B11 safe-area containment, and clicks the panel's Snapshot and Actors buttons through a virtual mouse at scaled screen coordinates). Field, battle and Esc pictures hold the game, so every shape shows the same moment; with `esc`, `--battle=F,G,N` opens the menu in that battle. For the welcome screen, use `--selftest-firstrun=shots` with `--size`. With `settings`, `--settings-page=N` reopens Settings on page N, and `--settings-pages=A,B,...` shoots every listed page at every size (`settings-PAGE-WxH.png`) and logs an `ffx aspects: settings layout` line per page and size (rows, described, the most lines a description wraps to, and any that overlaps or is clipped; a bad one fails the run; lane B406 review).
 
 ## Character pose check
 
@@ -387,7 +387,14 @@ to `34,0,7` hold Melusine, Kusariqqu, Aerouge, Buer and Qactuars. For comparing:
 - `--no-party-outline` outlines the fiends only, and `--no-portrait-outline` nobody;
 - `--portrait-frames=N [--portrait-actor=NAME]` captures N consecutive idle frames of one avatar (post-outline PNG and
   linear pre-outline canvas dump) to check temporal stability;
-- `--portrait-cost=SECONDS` measures per-frame work (main, render thread, GPU) with avatars off, no-outline, and on.
+- `--portrait-cost=SECONDS` measures per-frame work (main, render thread, GPU) with avatars off, no-outline, and on;
+- `--portrait-until=NAME` (lane B402) waits until a battler whose name contains NAME is in the turn bar with its
+  picture ready (one who joins later, the Mimic); the party attacks its first target meanwhile. The run times out
+  (`--selftest-timeout`, 150 s) in phase 1 if NAME never joins;
+- `--no-portrait-crop` (lane B402) leaves out the crop to the drawn pixels and the dark fiend's extra light, for
+  before pictures. Without it each fiend's read-back logs `battler N's drawn pixels ... crop ..., light xL`: the
+  drawn share and box (in disc radii), `at the edge` when the box touches the slot's edge (no crop then), and the
+  crop and light chosen.
 
 ## Ragdoll check
 
@@ -422,6 +429,12 @@ Real-time shadows in the Remastered look (lane R7, `unity/FFXUnity/Assets/FFXU/R
 `--shadows-classic-map-only` (dev builds) counts only `FFXU/Classic/Map` materials as map casters, as before lane
 B65, so a planted room's props drop out after Shadows Off then On (`bsvr00`: 6 casters instead of 21). It exists
 for before-and-after pictures.
+
+`--shadows-legacy-plants` (dev builds) keeps the pre-B401 plant rule: cut grass and leaf cards drawn blended don't
+receive the room's shadow, the foliage copies of them don't cast, and plants inside room-sized parts aren't drawn
+into the shadow map. It exists for before-and-after pictures (Calm Lands `nagi00`).
+`--shadows-sun=DEG` (dev builds) holds the shadow light at that elevation (5-85°, the room's bearing kept), for
+pictures with the sun low and high.
 
 ## Opening campfire check
 
@@ -943,6 +956,18 @@ through loading screens and transitions, as in the base game. Only owner-initiat
 minimized") hold `AudioPause`. `--selftest-results-load-flash --rlf-music-gaps` counts the mix's pauses and underruns
 across battle start, battle end/results (`startPauses`, `endPauses`, `startUnderruns`) and cold room changes
 (`--rlf-mode=room`), and fails on any.
+
+Empty results after a flee are skipped (lane B402, `Runtime/UI/Battle/EmptyResultsSkip.cs`): when the game's results
+have nothing on them (no AP, gil, items, gear or level-up) and nothing was gained in the battle (a steal), FFXU hides
+its results view and taps Confirm only where the game's own results states wait for it (`0x13`, `0x1a`), never
+writing game memory. `--selftest-results-load-flash --rlf-mode=flee` checks it: each battle's line adds `view=` (FFXU's
+results view opened) and `skipped=` (the empty results were skipped); a flee gains nothing, so `view=0,skipped=1`.
+`--selftest-battle-ui` with `--battle-ui-command=NAME` and `--battle-ui-then-flee` (e.g. `--devsave=82
+--battle=6,0,0 --party=00060301020405ff --battle-ui-command=Steal`, Rikku in the party) uses that top command on its
+first target (characters without it Attack), then flees,
+and passes only when the battle was fled, not won, and the results were shown exactly when the battle gained
+something (`results shown True, skipped 0` after a steal; `results shown False, skipped 1` when nothing was gained).
+It saves `flee-results.png` while the results show.
 `--rlf-census=DIR` (lane B248 review, the colour-bar flashes after battles) adds a texture census: from the battle's
 end until 3 s after the field is back it logs, each frame, every texture created since the end began and every render
 texture whose surface was re-made, reads each new 2D colour render texture back at the end of that frame and saves it
@@ -1101,6 +1126,8 @@ The game's message windows fade by the game's own opening and closing: the drawn
   two fast-scroll laps, verifies Yojimbo / Magus Sisters' reachable Abilities tab ("can't learn abilities")
   and clean Back, verifies mouse-only prev/next aeon switching inside Attributes, and checks keyboard-only
   and gamepad-only tab switching, roster scrolling, and 1-Back exit from the Status/Roster view.
+  Lane B410 adds `--aeon-skip-aeons` (runs Customize only) and checks that every Customize gear row names its
+  owner character, marks worn pieces, and carries sell prices from `arms_rate.bin`.
   The tutorial pages: Triangle › Aeons (slot 7) and Customize (slot 9) are drawn from the game's state (`ffxu_extra_menus_state`), and any other tutorial step gets a frame with its help line. "Skip tutorial" (lower left, End, pad L3) ends the tutorial through the cutscene skip's tutorial path. Settings › Game › "Story tutorials: Skip" (default) skips each one as it opens; command line `--tutorial-skip=on|off` (automated runs default to off).
 - `--selftest-button-prompt --language=en --assume-focus [--prompt-line=TEXT] [--prompt-shots=DIR]` takes pictures of a button prompt for the keyboard, an Xbox pad and a PlayStation pad, and fails when a label is missing. Use `--prompt-line='{09:30}{0b:32}: Go down.'`, which draws that line in the check's own window at the title. Without it, the check plays from New Game until a prompt appears, which the opening does not reach within its time limit.
 
@@ -1251,6 +1278,8 @@ that is sand) and `sea allowed/refused` (the seabed flora gate). `--flora-legacy
 desert, sea-flora and camera-view-fade rules off, so one player gives the before and after pictures.
 `--foliage-any-state` lets the self-test settle without player control, for rooms the game enters in a cutscene
 (Via Purifico); the pictures then come from the game's own camera or `--foliage-cam` views.
+A `--foliage-cam` view whose tag starts with `@` (lane B401, `@near:0,6,-30,0,0,0,40`) takes its eye and target as
+offsets from the party leader, so a picture can frame the leader's shadow on the plants.
 The census measures each texture's `sand_share` and `mean_lum` and each material's level `floor_area` for the same rules.
 
 ## Build speed and the build locks
@@ -1536,6 +1565,13 @@ inflict Doom on the Ronso-teachable fiend, verifies the shared badge row (`DOOM 
 overlaps against fiend bars/badges in Remastered, Classic (bare pulsing Doom digits only), after Doom ticks down, and at
 1.5× UI scale, measures fiend-bar jitter before (raw head) vs after (smoothed head), and logs A/B/A/B 3-enemy battle cost.
 
+`--selftest-blitz-scorers-editor --devsave=82 --mods --assume-focus [--scorers-editor-shots=DIR]` (review of
+blitz-scorers-cheat, Mod API 25) switches on a copy of the bundled `blitz-scorers-editor`, reads
+`ffxu_blitz_competition_scorers` for auto, Spira League and Yevon Cup on the field, sets the top league scorer's saved
+goals +7 through `ffxu_set_blitz_goals` and reads them back, presses the mod's +1 on Esc › Mods with "Allow cheat mods"
+off (refused toast, unchanged) and on (one more), writes the first value back, and saves `01-mods-table.png`,
+`02-refused.png` and `03-plus-one.png`.
+
 `--selftest-boss-bars=boss|fiends|classic|cost|shot --devsave=N --battle=F,G,N --mods --assume-focus [--boss-bars-shots=DIR]
 [--boss-bars-shot-tag=NAME] [--boss-bars-attack] [--boss-bars-sensor] [--boss-bars-peers] [--boss-bars-clip=S]
 [--boss-bars-cost=S]` (lane B320) runs the bundled `boss-bars` mod (API 14) alongside `encounters` in an isolated folder
@@ -1691,10 +1727,10 @@ The lead's listing: `tools/bug-reports.py --data DIR` prints the reports not lis
   player-loop systems over 0.5 ms in each open frame (`ffx pc-menu slow:`). `--pc-menu-ui-scale=S` or
   `--pc-menu-window=WxH` changes the UI scale or the window before the cold open, which is then the first open after
   that change. Judge it on x-left `--exclusive`.
-  Lane B280: last, it reopens the menu on Settings › Interface and drags the Interface scale slider one stop per frame
-  from the floor to the top and back with the press held (`drag_each_frame`), rests 90 frames on four stops so each
-  applies (`drag_rest`, one relayout per rest), then holds it within one stop (`drag_hold`). It leaves the saved
-  setting alone. Each logs
+  Lane B280, lane B395: last, it reopens the menu on Settings › Interface and drags the Interface scale slider one
+  stop per frame from the floor to the top and back with the press held (`drag_each_frame`). The knob and the value
+  follow; the size itself waits for the release, so a rest on a stop (`drag_rest`, 90 frames on four stops) does not
+  relayout. It then holds the pointer within one stop (`drag_hold`). It leaves the saved setting alone. Each logs
   `ffx pc-menu drag_...: work_ms render_ms gpu_ms` (mean/p95/p99/max), heap growth and collections; reported, not gated.
   Lane B140: these times are the main thread's work, not the box's. A hidden run sits in a control group with a CPU
   quota of 4 cores (`tmc launch` on x-boss, `systemd-run` for x-left's headless runs) while the player asks for 5-7,

@@ -28,6 +28,8 @@ namespace FFXU.Runtime.UI.Battle
     /// <c>--battle-ui-item</c> then uses the first item and waits for the game's status line;
     /// <c>--battle-ui-command=Steal</c> instead uses that top command on its first target, passing the turns of
     /// characters who lack it with Attack (<c>--party=HEX</c> picks the battle party, as for the pose check).
+    /// <c>--battle-ui-then-flee</c> (lane B402, with <c>--battle-ui-command</c>) flees after the command and passes when
+    /// the results show exactly when the battle gained something (a steal) and the game is back on the field.
     /// <c>--battle-ui-full-gauge=ACTOR</c> has the native library fill that party actor's Overdrive gauge at the
     /// first turn menu (self-checks only), for the Overdrive gauge and tab.
     ///
@@ -57,6 +59,12 @@ namespace FFXU.Runtime.UI.Battle
         private int _statusLines;
         /// <summary><c>--battle-ui-command=NAME</c>: the top command to use instead of an item (e.g. Steal), on its first target.</summary>
         private string? _command;
+        /// <summary>Lane B402 (<c>--battle-ui-then-flee</c>): after the command the party flees (Escape on the right
+        /// page); the results must show exactly when the battle gained something (a steal), and stay hidden otherwise.</summary>
+        private bool _thenFlee, _fleeGained, _fleeViewSeen, _fleeShot, _fleeWon;
+        private int _fleeSkipped0;
+        private uint _fleeTapAt;
+        private string _fleeMenuSeen = "";
         /// <summary>Turns passed with Attack while the acting character lacks <see cref="_command"/>; whether this one's target was confirmed.</summary>
         private int _turnsPassed;
         /// <summary>The top command whose list is looked in for <see cref="_command"/> (-1 not yet, MaxValue none left).</summary>
@@ -105,9 +113,12 @@ namespace FFXU.Runtime.UI.Battle
             _lowHp = GameSettings.Flag("battle-ui-low-hp");
             if (GameSettings.Flag("battle-ui-walk")) _walk = new BattleWalkCheck();
             _command = GameSettings.Arg("battle-ui-command");
+            _thenFlee = GameSettings.Flag("battle-ui-then-flee");
             _clickTarget = GameSettings.Flag("battle-ui-click-target");
             // the target is clicked on its mark: the walk check's mouse does it (without a walk of its own)
             if (_clickTarget && _walk == null) _walk = new BattleWalkCheck { Skip = true };
+            // lane B402: the command then the flee, without the column walk
+            if (_thenFlee && _command != null && _walk == null) _walk = new BattleWalkCheck { Skip = true };
             _item = _walk != null && (GameSettings.Flag("battle-ui-item") || _command != null);
             if (GameSettings.Flag("battle-ui-aim-axes")) _axes = new AimAxesCheck(_walk ??= new BattleWalkCheck { Skip = true });
             // a clip of the walk: every rendered frame at a 60 fps cap, one picture each (encode with ffmpeg -framerate 60)
@@ -211,6 +222,29 @@ namespace FFXU.Runtime.UI.Battle
                     if (GameSettings.Flag("battle-ui-stop-after-aim"))
                     { Finish(true, $"battle UI (stopped after the aim): {_axesSummary}"); break; }
                     _phase = 4; _entered = now; break;
+                // lane B402: flee after the command; the results open with what the battle gained
+                case 80 when end.Open:
+                    _fleeGained = data.EmptySkip.Gained; _phase = 81; _entered = now;
+                    // a real flee earns no gil and no AP on the game's own results (a win does; a stolen item may
+                    // still be listed, so items are not the test)
+                    _fleeWon = end.GilWon != 0 || Array.Exists(end.Ap, b => b != 0);
+                    Debug.Log($"ffx battle-ui: the results open (state {end.State}) {(_fleeWon ? "with spoils: the battle was won, not fled" : "empty of spoils: fled")}, gained in battle {_fleeGained}");
+                    break;
+                case 80 when s.World.Battle && now >= _nextTap:
+                    FleeStep(s, data, host, now); break;
+                // the results: on the screen (a player confirms them) or hidden and walked through by the skip
+                case 81:
+                    bool viewOpen = ui.Battle.End.Open;
+                    if (viewOpen) _fleeViewSeen = true;
+                    if (viewOpen && !_fleeShot && now - _entered > 1.2) { _fleeShot = true; Shot("flee-results"); _nextTap = now + 0.6; }
+                    else if (viewOpen && _fleeShot && end.Open && now >= _nextTap) Tap(host, now);
+                    if (!end.Open && !s.World.Battle && now - _entered > 1)
+                    {
+                        int skipped = data.EmptySkip.SkippedCount - _fleeSkipped0;
+                        string line = $"{_itemSummary}; {(_fleeWon ? "won, NOT fled" : "fled")}; gained in battle {_fleeGained}, results shown {_fleeViewSeen}, skipped {skipped}; back on the field";
+                        Finish(!_fleeWon && _fleeViewSeen == _fleeGained && skipped == (_fleeGained ? 0 : 1), "battle UI then flee: " + line);
+                    }
+                    break;
                 // lane B94: lower party HP in a real battle by targeting allies with Attack, verify classes, and snap
                 case 70:
                     TickLowHp(s, ui, hud, data, host, now);
@@ -224,6 +258,7 @@ namespace FFXU.Runtime.UI.Battle
                         // --battle-ui-stop-after-item: a long battle (Tros) need not be fought out for this proof
                         if (GameSettings.Flag("battle-ui-stop-after-item"))
                         { Finish(true, $"battle UI (stopped after the item): {_walkSummary}; {_itemSummary}; {_overdriveSummary}"); break; }
+                        if (_thenFlee) { _phase = 80; _entered = now; _nextTap = now + 1; _fleeSkipped0 = data.EmptySkip.SkippedCount; break; }
                         Tap(host, now); _phase = 3; _entered = now;
                     }
                     break;
@@ -1106,6 +1141,44 @@ namespace FFXU.Runtime.UI.Battle
         }
 
         private static bool WorldReady(Snapshot s) => StateView3D.Instance is { } world && world.MapLevel == s.World.Level && world.Posed.Models > 0;
+
+        /// <summary>Lane B402: one step toward Escape on the acting character's right page (as the results-flash check's flee).</summary>
+        private void FleeStep(Snapshot s, BattleData data, GameHost host, double now)
+        {
+            const int RightKey = 0xcd, Confirm = 0x1c;
+            var m = s.Menus;
+            var list = data.View.List;
+            if (unchecked(s.Update - _fleeTapAt) < 6) return;
+            int press = 0;
+            if (m.BattleTarget.Open) press = Confirm;
+            else if (m.BattleWindow != 0 && data.View.ActingActor == BattleView.NoActor)
+            {
+                bool onRight = list.Open && BattleMenuView.TabFor(m.BattleDepth, list.Page) == BattleMenuView.PageTab.Right;
+                if (!onRight) press = RightKey;
+                else if (list.Count > 0)
+                {
+                    int want = -1;
+                    for (int i = 0; i < list.Count && want < 0; i++)
+                        if (!list.Cells[i].Blank && !list.Cells[i].Locked
+                            && (data.Text?.Kernel(list.Cells[i].Id) ?? "").IndexOf("Escape", StringComparison.OrdinalIgnoreCase) >= 0) want = i;
+                    if (want < 0) want = Math.Min(2, list.Count - 1);
+                    int step = CommandList.Step(list.Cursor, want, list.Columns, list.Count);
+                    press = step != 0 ? step : Confirm;
+                }
+                else press = RightKey;
+            }
+            if (press == 0) return;
+            string seen = $"{m.BattleCharacter}/{m.BattleDepth}/{list.Open}/{list.Window}/{list.Cursor}";
+            bool settled = seen == _fleeMenuSeen;
+            _fleeMenuSeen = seen;
+            _nextTap = now + 0.3;
+            if (press == Confirm && !settled) return;
+            if (press == Confirm || !settled)
+                Debug.Log($"ffx battle-ui: flee {(press == Confirm ? "Confirm" : press == RightKey ? "Right" : "step " + press)} at {seen}"
+                    + $" (target {m.BattleTarget.Open}, row {(list.Open && list.Cursor < list.Count ? data.Text?.Kernel(list.Cells[list.Cursor].Id) : "-")})");
+            host.TapUpdates(press, 1);
+            _fleeTapAt = s.Update;
+        }
 
         private void Tap(GameHost host, double now)
         {

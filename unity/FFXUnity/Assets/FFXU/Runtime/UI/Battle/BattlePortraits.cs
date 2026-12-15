@@ -59,6 +59,12 @@ namespace FFXU.Runtime.UI.Battle
             public Color Back, BackTo;
             public int Tone;
             public double ToneAt;
+            /// <summary>
+            /// Lane B402: the crop to the drawn pixels (<see cref="PortraitCrop"/>) read with the colours, eased in from
+            /// none as the backdrop is; and the studio light's lift for a dark fiend.
+            /// </summary>
+            public PortraitCrop.Crop Crop, CropTo;
+            public float Lift, LiftTo;
         }
         internal struct Draw
         {
@@ -692,6 +698,7 @@ namespace FFXU.Runtime.UI.Battle
             if (taken.Ready) Version++;
             taken.Battler = battler; taken.Size = size; taken.Ready = taken.Framed = false; taken.Used = _pass;
             taken.Back = taken.BackTo = FoeBack; taken.Tone = 0;
+            taken.Crop = taken.CropTo = PortraitCrop.Crop.None; taken.Lift = taken.LiftTo = 1;
             return cell;
         }
 
@@ -1176,15 +1183,22 @@ namespace FFXU.Runtime.UI.Battle
             }
             else { c.Centre = centre; c.Direction = direction; c.Radius = radius; c.Framed = true; }
 
-            float distance = c.Radius / Mathf.Tan(Fov * .5f * Mathf.Deg2Rad);
-            Vector3 eye = c.Centre + c.Direction * distance;
-            var view = Matrix4x4.TRS(eye, Quaternion.LookRotation(c.Centre - eye, Vector3.up), Vector3.one).inverse;
+            float tanHalf = Mathf.Tan(Fov * .5f * Mathf.Deg2Rad);
+            float framedDistance = c.Radius / tanHalf;
+            // lane B402: the crop to the drawn pixels (a fiend's, once read): the centre moved across the picture and
+            // the radius scaled, relative to the framing, so it follows the body as the framing does
+            var look = Quaternion.LookRotation(-c.Direction, Vector3.up);
+            Vector3 shown = c.Centre + (look * Vector3.right) * (c.Crop.X * c.Radius) + (look * Vector3.up) * (c.Crop.Y * c.Radius);
+            float shownRadius = c.Radius * c.Crop.Scale;
+            float distance = shownRadius / tanHalf;
+            Vector3 eye = shown + c.Direction * distance;
+            var view = Matrix4x4.TRS(eye, Quaternion.LookRotation(shown - eye, Vector3.up), Vector3.one).inverse;
             // a camera looks along -z
             view.SetRow(2, -view.GetRow(2));
             // a face is clipped at the front of its picture's sphere: an arm, a talon or a wing held before it is not
             // drawn (closer, at the part's own reach, cuts into the head: a part's box is wider than the face)
             float near = c.Close > 0 ? Mathf.Max(distance * .2f, distance - c.Radius) : distance * .2f;
-            float far = distance * 2.5f;
+            float far = distance + 1.5f * framedDistance;
             var projection = Matrix4x4.Perspective(Fov, 1, near, far);
             int csize = PortraitOutlineMask.RenderSize(c.Size, CanvasSlot, isMonster);
             c.CanvasSize = csize;
@@ -1193,6 +1207,7 @@ namespace FFXU.Runtime.UI.Battle
             cmd.SetViewport(slotRect);
             cmd.EnableScissorRect(slotRect);
             if (isMonster) Tone(cmd, ref c, cell, now);
+            SetStudioLight(cmd, isMonster ? c.Lift : 1f);
             cmd.ClearRenderTarget(true, true, PortraitOutlineMask.BackdropClearColor(isMonster ? c.Back : PartyBack));
             var globals = OffscreenCameraGlobals.Perspective(view, projection, eye, near, far,
                 _canvas!.width, _canvas.height, _canvasMsaa);
@@ -1438,13 +1453,47 @@ namespace FFXU.Runtime.UI.Battle
         /// <summary>Eases a fiend's backdrop towards its contrast.</summary>
         private static void Tone(CommandBuffer cmd, ref Cell c, int cell, double now)
         {
-            if (c.Tone != 2 || c.Back == c.BackTo) return;
-            float k = 1 - Mathf.Exp(-(float)(now - c.Drawn) / ToneEase);
-            c.Back = Color.Lerp(c.Back, c.BackTo, Mathf.Clamp01(k));
-            if (Mathf.Abs(c.Back.r - c.BackTo.r) + Mathf.Abs(c.Back.g - c.BackTo.g) + Mathf.Abs(c.Back.b - c.BackTo.b) < 1e-3f) c.Back = c.BackTo;
+            if (c.Tone != 2) return;
+            float k = Mathf.Clamp01(1 - Mathf.Exp(-(float)(now - c.Drawn) / ToneEase));
+            if (c.Back != c.BackTo)
+            {
+                c.Back = Color.Lerp(c.Back, c.BackTo, k);
+                if (Mathf.Abs(c.Back.r - c.BackTo.r) + Mathf.Abs(c.Back.g - c.BackTo.g) + Mathf.Abs(c.Back.b - c.BackTo.b) < 1e-3f) c.Back = c.BackTo;
+            }
+            if (!SameCrop(c.Crop, c.CropTo))
+            {
+                c.Crop = PortraitCrop.Lerp(c.Crop, c.CropTo, k);
+                if (Mathf.Abs(c.Crop.X - c.CropTo.X) + Mathf.Abs(c.Crop.Y - c.CropTo.Y) + Mathf.Abs(c.Crop.Scale - c.CropTo.Scale) < 1e-3f) c.Crop = c.CropTo;
+            }
+            if (c.Lift != c.LiftTo)
+            {
+                c.Lift = Mathf.Lerp(c.Lift, c.LiftTo, k);
+                if (Mathf.Abs(c.Lift - c.LiftTo) < 1e-3f) c.Lift = c.LiftTo;
+            }
         }
 
-        /// <summary>A fiend's slot read back: the mean of its disc's drawn pixels (coverage alpha) gives its contrast.</summary>
+        private static bool SameCrop(in PortraitCrop.Crop a, in PortraitCrop.Crop b) => a.X == b.X && a.Y == b.Y && a.Scale == b.Scale;
+
+        private readonly Vector4[] _litColours = new Vector4[3];
+        /// <summary>Lane B402: the studio's ambient and lights for one slot, raised by <paramref name="lift"/> (a dark fiend's).</summary>
+        private void SetStudioLight(CommandBuffer cmd, float lift)
+        {
+            cmd.SetGlobalVector(AmbientId, StudioAmbient * lift);
+            for (int i = 0; i < _litColours.Length; i++) _litColours[i] = StudioColours[i] * lift;
+            cmd.SetGlobalVectorArray(LightColours, _litColours);
+        }
+
+        /// <summary>The read-back's pixels and drawn-pixel coverage (lane B402), kept for the next read.</summary>
+        private readonly float[] _coverage = new float[ProbeSize * ProbeSize];
+        private readonly Color[] _probePixels = new Color[ProbeSize * ProbeSize];
+        /// <summary>For the checks: a line when a fiend's picture is cropped or lit up.</summary>
+        internal static System.Action<string>? CropLog;
+
+        /// <summary>
+        /// A fiend's slot read back: the mean of its disc's drawn pixels gives its contrast; their bounds its crop
+        /// (<see cref="PortraitCrop"/>), and their brightness its light. A pixel is drawn where its coverage alpha is,
+        /// or where it differs from the backdrop it was cleared to (a material that writes little alpha).
+        /// </summary>
         private void Read(AsyncGPUReadbackRequest r, int cell, int battler, bool byteReadback)
         {
             ref var c = ref _cells[cell];
@@ -1452,38 +1501,62 @@ namespace FFXU.Runtime.UI.Battle
             const int size = ProbeSize;
             if (r.hasError || r.width != size) { c.Tone = 0; c.ToneAt = _now; return; }
             float half = size * .5f;
-            Color sum = default;
-            int n = 0;
             if (byteReadback)
             {
-                var pixels = r.GetData<Color32>();
-                for (int y = 0; y < size; y++)
-                    for (int x = 0; x < size; x++)
-                    {
-                        float dx = x + .5f - half, dy = y + .5f - half;
-                        if (dx * dx + dy * dy > half * half) continue;
-                        var p = pixels[y * size + x];
-                        if (p.a < 64) continue;
-                        sum += new Color(p.r / 255f, p.g / 255f, p.b / 255f, p.a / 255f); n++;
-                    }
+                var bytes = r.GetData<Color32>();
+                for (int k = 0; k < size * size; k++) _probePixels[k] = bytes[k];
             }
-            else
-            {
-                var pixels = r.GetData<Color>();
-                for (int y = 0; y < size; y++)
-                    for (int x = 0; x < size; x++)
-                    {
-                        float dx = x + .5f - half, dy = y + .5f - half;
-                        if (dx * dx + dy * dy > half * half) continue;
-                        var p = pixels[y * size + x];
-                        if (p.a < .25f) continue;
-                        sum += p; n++;
-                    }
-            }
+            else r.GetData<Color>().CopyTo(_probePixels);
+            // the backdrop as read back (the same texture, so the same colour space): a corner nothing drew to
+            bool keyed = Cleared(_probePixels, size, out var cleared);
+            Color sum = default;
+            int n = 0;
+            for (int y = 0; y < size; y++)
+                for (int x = 0; x < size; x++)
+                {
+                    int k = y * size + x;
+                    var p = _probePixels[k];
+                    _coverage[k] = keyed ? DrawnCoverage(p, cleared) : p.a;
+                    float dx = x + .5f - half, dy = y + .5f - half;
+                    if (dx * dx + dy * dy > half * half || _coverage[k] < PortraitCrop.Drawn) continue;
+                    sum += p; n++;
+                }
             c.Tone = 2;
-            c.BackTo = n == 0 ? FoeBack : Contrast(sum / n);
-            ToneLog?.Invoke($"ffx portraits: battler {battler}'s colours {(n == 0 ? "none" : (sum / n).gamma.ToString("F2"))} over {n} px, backdrop {c.BackTo.gamma:F2}");
+            var mean = n == 0 ? Color.black : sum / n;
+            c.BackTo = n == 0 ? FoeBack : Contrast(mean);
+            var drawn = PortraitCrop.Measure(_coverage, size);
+            c.CropTo = NoCrop ? PortraitCrop.Crop.None : PortraitCrop.For(drawn);
+            c.LiftTo = n == 0 || NoCrop ? 1f : PortraitCrop.Lift(mean.gamma);
+            ToneLog?.Invoke($"ffx portraits: battler {battler}'s colours {(n == 0 ? "none" : mean.gamma.ToString("F2"))} over {n} px, backdrop {c.BackTo.gamma:F2}");
+            CropLog?.Invoke(System.FormattableString.Invariant(
+                $"ffx portraits: battler {battler}'s drawn pixels {drawn.Count} ({drawn.Share:P0} of the disc), box x {drawn.X0:+0.00;-0.00}..{drawn.X1:+0.00;-0.00} y {drawn.Y0:+0.00;-0.00}..{drawn.Y1:+0.00;-0.00}{(drawn.AtEdge ? " at the edge" : "")}; crop {(c.CropTo.IsNone ? "none" : System.FormattableString.Invariant($"centre {c.CropTo.X:+0.00;-0.00} {c.CropTo.Y:+0.00;-0.00} scale {c.CropTo.Scale:F2}"))}, light x{c.LiftTo:F2}"));
         }
+
+        /// <summary>
+        /// The backdrop a slot was cleared to, as read back: a corner pixel nothing drew to (alpha 0). False when every
+        /// corner is drawn on (the picture's coverage is then its alpha alone).
+        /// </summary>
+        internal static bool Cleared(Color[] pixels, int size, out Color cleared)
+        {
+            int last = size - 1;
+            for (int i = 0; i < 4; i++)
+            {
+                int k = (i & 1) * last + (i >> 1) * last * size;
+                if (pixels[k].a <= 1 / 255f) { cleared = pixels[k]; return true; }
+            }
+            cleared = default;
+            return false;
+        }
+
+        /// <summary>
+        /// A read-back pixel's coverage: its alpha, or (a material that writes little alpha) full where its colour is
+        /// clearly not the backdrop it was cleared to.
+        /// </summary>
+        internal static float DrawnCoverage(Color pixel, Color cleared) =>
+            Mathf.Abs(pixel.r - cleared.r) + Mathf.Abs(pixel.g - cleared.g) + Mathf.Abs(pixel.b - cleared.b) > .06f ? 1f : pixel.a;
+
+        /// <summary>For the checks (<c>--no-portrait-crop</c>): pictures as framed, no crop or light (the "before").</summary>
+        internal static bool NoCrop = GameSettings.Flag("no-portrait-crop");
 
         /// <summary>For the checks: every slot drawn at the large size (<c>--portrait-large</c>), to judge a small one's framing.</summary>
         internal static bool AllLarge;
