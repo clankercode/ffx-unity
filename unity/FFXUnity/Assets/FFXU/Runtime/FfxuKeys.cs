@@ -20,15 +20,19 @@ namespace FFXU.Runtime
         BugReport,
         // lane B155 (f11-movie-fill): toggle between windowed and borderless fullscreen
         Fullscreen,
+        // lane B391 (equip-marks): cycle equipment mark on Equip page / sell marked gear in Shop sell list
+        EquipMark,
     }
 
     /// <summary>
     /// When an action's key is FFXU's. <see cref="Always"/>: always, and the game never gets it. <see cref="OwnModes"/>:
     /// in Third and First person only. <see cref="Free"/>: in the Free camera only. <see cref="Cameras"/>: in Third,
-    /// First and Free. A camera key takes over a game key only in its modes (WASD walk there though S and D are the
-    /// game's L1 and R1, and Q is the game's PC button 39), so camera keys never conflict with the game's actions.
+    /// First and Free. <see cref="EquipMenu"/>: in the Equipment page and weapon-shop Sell list only (so its default Z
+    /// may share the game's Square key outside those menus). A camera key takes over a game key only in its modes (WASD
+    /// walk there though S and D are the game's L1 and R1, and Q is the game's PC button 39), so camera keys never
+    /// conflict with the game's actions.
     /// </summary>
-    internal enum FfxuScope { Always, OwnModes, Free, Cameras }
+    internal enum FfxuScope { Always, OwnModes, Free, Cameras, EquipMenu }
 
     internal sealed class FfxuKeyInfo
     {
@@ -106,6 +110,8 @@ namespace FFXU.Runtime
             Always(FfxuAction.BugReport, "bug-report", "Bug report", Key.Insert),
             // lane B155 (f11-movie-fill): gd-ffx's Fullscreen key; toggles windowed <-> borderless fullscreen everywhere
             Fixed(FfxuAction.Fullscreen, "fullscreen", "Fullscreen", Key.F11, "F11"),
+            // lane B391 (equip-marks): cycle gear mark (none -> for sale -> favourite) on Equip page / sell marked in shop
+            new FfxuKeyInfo { Action = FfxuAction.EquipMark, Id = "equip-mark", Label = "Mark gear / sell marked", Default = Key.Z, Scope = FfxuScope.EquipMenu, Pad = "West" },
         };
 
         private static FfxuKeyInfo Always(FfxuAction a, string id, string label, Key key, string? pad = null) =>
@@ -135,7 +141,8 @@ namespace FFXU.Runtime
         };
 
         private static bool Overlap(FfxuScope a, FfxuScope b) =>
-            a == FfxuScope.Always || b == FfxuScope.Always || a == b || a == FfxuScope.Cameras || b == FfxuScope.Cameras;
+            a == FfxuScope.Always || b == FfxuScope.Always || a == b
+            || (a != FfxuScope.EquipMenu && b != FfxuScope.EquipMenu && (a == FfxuScope.Cameras || b == FfxuScope.Cameras));
 
         // ---- the bindings -------------------------------------------------------------------------------------------
 

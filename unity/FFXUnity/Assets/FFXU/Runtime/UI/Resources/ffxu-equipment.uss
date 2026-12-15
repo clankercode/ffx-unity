@@ -14,6 +14,7 @@
     position: relative;
     width: 94%;
     max-width: 1120px;
+    height: 680px;
     max-height: 92%;
     padding: 12px 18px 10px 18px;
     flex-direction: column;
@@ -265,6 +266,7 @@ Button.equip-back-btn:hover {
 /* ---- Weapon & Armour Slot Cards ---- */
 .equip-slot-card {
     flex-shrink: 0;
+    height: 132px;
     border-left-width: 4px;
     border-left-color: #3d656c;
     padding: 7px 10px;
@@ -351,6 +353,7 @@ Button.equip-back-btn:hover {
 .equip-slot-abilities {
     flex-direction: row;
     flex-wrap: wrap;
+    min-height: 44px;
 }
 
 .equip-slot-ab {
@@ -420,6 +423,7 @@ Button.equip-back-btn:hover {
 }
 
 .equip-more {
+    height: 18px;
     margin: 0 0 2px 0;
     padding: 1px 0;
     font-size: 12px;
@@ -514,6 +518,45 @@ Button.equip-back-btn:hover {
     -unity-font-style: bold;
     -unity-text-align: middle-center;
     flex-shrink: 0;
+}
+
+Button.equip-row-flag {
+    width: 22px;
+    height: 22px;
+    margin: 0 7px 0 0;
+    padding: 0;
+    font-size: 13px;
+    -unity-font-style: bold;
+    -unity-text-align: middle-center;
+    border-width: 1px;
+    border-radius: 3px;
+    flex-shrink: 0;
+}
+
+Button.equip-row-flag-none {
+    color: rgba(143, 184, 181, 0.45);
+    background-color: rgba(11, 30, 38, 0.35);
+    border-color: rgba(61, 101, 108, 0.4);
+}
+
+Button.equip-row-flag-none:hover {
+    color: #ffe1aa;
+    background-color: rgba(39, 83, 91, 0.85);
+    border-color: #84c8ba;
+}
+
+Button.equip-row-flag-sale,
+Button.equip-row-flag-sale:hover {
+    color: #201204;
+    background-color: #f3a86b;
+    border-color: #ffd3a8;
+}
+
+Button.equip-row-flag-fav,
+Button.equip-row-flag-fav:hover {
+    color: #1c1404;
+    background-color: #ffd875;
+    border-color: #fff2b8;
 }
 
 .equip-row-name {
@@ -831,6 +874,7 @@ Button.equip-dialog-btn-selected {
 .equip-classic Button.equip-back-btn,
 .equip-classic .equip-row,
 .equip-classic .equip-row-badge,
+.equip-classic Button.equip-row-flag,
 .equip-classic .equip-slot-celestial,
 .equip-classic .equip-compare-badge,
 .equip-classic .equip-scroll-track,
@@ -990,14 +1034,40 @@ Button.equip-dialog-btn-selected {
     background-color: #fff27a;
 }
 
-/* ---- Lane B182: the 3D preview, lower right beside the comparison ---- */
-/* (the row is always there: the list keeps one height whether the comparison shows or not) */
+.equip-classic Button.equip-row-flag-none {
+    color: rgba(180, 186, 224, 0.5);
+    background-color: rgba(10, 14, 42, 0.55);
+    border-color: #4b5078;
+}
+
+.equip-classic Button.equip-row-flag-none:hover {
+    color: #fff27a;
+    background-color: rgba(42, 52, 120, 0.9);
+    border-color: #c9cde8;
+}
+
+.equip-classic Button.equip-row-flag-sale,
+.equip-classic Button.equip-row-flag-sale:hover {
+    color: #0a0e28;
+    background-color: #ffab66;
+    border-color: #ffe0b5;
+}
+
+.equip-classic Button.equip-row-flag-fav,
+.equip-classic Button.equip-row-flag-fav:hover {
+    color: #0a0e28;
+    background-color: #fff27a;
+    border-color: #ffffff;
+}
+
+/* ---- Lane B182 / B391: the 3D preview & compare share a fixed-height lower strip so Weapon/Armour never jump ---- */
 .equip-lower {
     flex-direction: row;
     flex-shrink: 0;
     align-items: stretch;
     justify-content: flex-end;
-    min-height: 150px;
+    height: 196px;
+    min-height: 196px;
 }
 
 .equip-lower .equip-compare {
