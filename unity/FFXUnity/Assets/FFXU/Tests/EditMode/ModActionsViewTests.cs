@@ -104,9 +104,14 @@ namespace FFXU.Tests
             Assert.That(page.RowText(page.Cursor), Is.EqualTo("Mod 29"));
             _view.HandleOpenInput(Keys(down: true));
             Assert.That(page.RowText(page.Cursor), Is.EqualTo(ModActionsView.LogsRow), "the mods' log is the last row");
+            int last = page.Cursor;
             _view.HandleOpenInput(Keys(down: true));
-            Assert.That(page.Cursor, Is.EqualTo(0), "down from the last wraps");
+            Assert.That(page.OnNav, Is.True, "down from the last row goes to Back / Resume (lane B435)");
+            Assert.That(page.NavFocused(0), Is.True, "on Back");
+            Assert.That(page.Cursor, Is.EqualTo(last), "the list's cursor waits on its last row");
             _view.HandleOpenInput(Keys(up: true));
+            Assert.That(page.OnNav, Is.False, "up from the bar returns to the last row");
+            Assert.That(page.Cursor, Is.EqualTo(last), "up from the bar returns to the last row");
             _view.HandleOpenInput(Keys(up: true));
             _view.HandleOpenInput(Keys(confirm: true));
             Assert.That(page.Current, Is.EqualTo(ModActionsView.Level.Actions));
@@ -911,5 +916,454 @@ namespace FFXU.Tests
             int blocks = Allocations.Least(() => { for (int i = 0; i < 100; i++) page.Tick(); });
             Assert.That(blocks, Is.Zero, "a shown page with no new line allocates nothing a frame");
         }
+
+        // ---- lane B435 (the owner, 2026-12-16: "these menus need a way to navigate back with the mouse (and ultimately
+        // resume the game)"): Back and Resume on every Mods page, by mouse, keys and pad ----
+
+        private void OpenMods(int mods, int each)
+        {
+            Publish(mods, each);
+            Build();
+            _view.TickOpen(null, false);
+            _view.SelectHome(PauseView.HomeRow.Mods);
+            Assert.That(_view.Screen, Is.EqualTo("Mods"));
+        }
+
+        /// <summary>The pad's frame: the D-pad's steps and one button (4096 A, 8192 B, 32768 Y), as PauseView maps them.</summary>
+        private static PauseView.MenuKeys Pad(bool down = false, bool up = false, bool left = false, bool right = false, int button = 0) =>
+            new PauseView.MenuKeys
+            {
+                Down = down, Up = up, Left = left, Right = right, Pad = button,
+                Confirm = button == 4096, Back = button == 8192, Toggle = button == 32768,
+            };
+
+        private void DownToTheBar(ModActionsView page)
+        {
+            for (int i = 0; i <= page.RowCount && !page.OnNav; i++) _view.HandleOpenInput(Keys(down: true));
+            Assert.That(page.OnNav, Is.True, "Down past the last row reaches Back / Resume");
+        }
+
+        private void PadDownToTheBar(ModActionsView page)
+        {
+            // a pad step is a fresh press: the frame after it releases the D-pad
+            for (int i = 0; i <= page.RowCount && !page.OnNav; i++)
+            {
+                _view.HandleOpenInput(Pad(down: true));
+                _view.HandleOpenInput(new PauseView.MenuKeys());
+            }
+            Assert.That(page.OnNav, Is.True, "D-pad Down past the last row reaches Back / Resume");
+        }
+
+        [Test]
+        public void EveryModsPageEndsInBackAndResumeForTheMouse()
+        {
+            OpenMods(2, 1);
+            var page = _view.ModsViewForTest;
+            var buttons = page.NavButtonsForTest;
+            Assert.That(buttons.Count, Is.EqualTo(2), "Back and Resume");
+            Assert.That(buttons[0].text, Is.EqualTo(ModActionsView.BackText));
+            Assert.That(buttons[1].text, Is.EqualTo(ModActionsView.ResumeText));
+            foreach (var b in buttons)
+            {
+                Assert.That(page.Root.Contains(b), Is.True, b.name + " is on the page");
+                Assert.That(b.focusable, Is.False, "the keys reach it through the ring, never through Tab");
+            }
+
+            // a mod's actions: the pointer over Back takes the turn; Back returns to the mods list and the menu stays
+            _view.HandleOpenInput(Keys(confirm: true));
+            Assert.That(page.Current, Is.EqualTo(ModActionsView.Level.Actions));
+            page.HoverNavForTest(0);
+            Assert.That(page.OnNav, Is.True, "the pointer over Back takes the turn");
+            Assert.That(page.NavFocused(0), Is.True);
+            page.PressNavForTest(0);
+            Assert.That(page.Current, Is.EqualTo(ModActionsView.Level.Mods), "Back on a mod's actions returns to the mods list");
+            Assert.That(_view.Screen, Is.EqualTo("Mods"), "the menu stays open");
+
+            // the filter's results
+            page.SetFilter("Action");
+            Assert.That(page.Current, Is.EqualTo(ModActionsView.Level.Filter));
+            page.PressNavForTest(0);
+            Assert.That(page.Current, Is.EqualTo(ModActionsView.Level.Mods), "Back on the filter's results returns to the mods list");
+
+            // the logs
+            LogLines();
+            page.OpenLogs();
+            Assert.That(page.Current, Is.EqualTo(ModActionsView.Level.Logs));
+            Assert.That(page.LogsForTest.Shown, Is.True);
+            page.HoverNavForTest(1);
+            Assert.That(page.OnNav, Is.True, "the pointer over Resume takes the turn on the logs too");
+            page.PressNavForTest(0);
+            Assert.That(page.Current, Is.EqualTo(ModActionsView.Level.Mods), "Back on the logs returns to the mods list");
+            Assert.That(page.LogsForTest.Shown, Is.False);
+
+            // the mods list: Back is the menu's own Back (Home)
+            page.PressNavForTest(0);
+            Assert.That(_view.Screen, Is.EqualTo("Home"), "Back on the mods list goes back to the PC menu");
+
+            // Resume closes the menu from the mods list
+            _view.SelectHome(PauseView.HomeRow.Mods);
+            Assert.That(_view.Screen, Is.EqualTo("Mods"));
+            page.PressNavForTest(1);
+            Assert.That(_view.Screen, Is.Empty, "Resume closes the menu");
+
+            // and from a page further in
+            _view.OpenForTest();
+            _view.SelectHome(PauseView.HomeRow.Mods);
+            Assert.That(page.Current, Is.EqualTo(ModActionsView.Level.Mods), "the page opens on the mods list again");
+            _view.HandleOpenInput(Keys(confirm: true));
+            Assert.That(page.Current, Is.EqualTo(ModActionsView.Level.Actions));
+            page.PressNavForTest(1);
+            Assert.That(_view.Screen, Is.Empty, "Resume on a mod's actions closes the menu too");
+        }
+
+        [Test]
+        public void KeysReachBackAndResumePastTheLastRow()
+        {
+            OpenMods(2, 1);
+            var page = _view.ModsViewForTest;
+            int last = page.RowCount - 1; // Mod 00, Mod 01, then Logs
+            for (int i = 0; i < last; i++) _view.HandleOpenInput(Keys(down: true));
+            Assert.That(page.Cursor, Is.EqualTo(last));
+            Assert.That(page.OnNav, Is.False, "the rows alone have the turn");
+            _view.HandleOpenInput(Keys(down: true));
+            Assert.That(page.OnNav, Is.True, "Down past the last row reaches the bar");
+            Assert.That(page.NavCursor, Is.EqualTo(0), "on Back");
+            Assert.That(page.NavFocused(0), Is.True);
+            Assert.That(page.NavFocused(1), Is.False);
+            Assert.That(page.Description, Does.Contain("PC menu"), "the line under the list says where Back goes");
+            _view.HandleOpenInput(Keys(right: true));
+            Assert.That(page.NavCursor, Is.EqualTo(1), "Right chooses Resume");
+            Assert.That(page.NavFocused(1), Is.True);
+            Assert.That(page.NavFocused(0), Is.False);
+            Assert.That(page.Description, Does.Contain("Resume"));
+            _view.HandleOpenInput(Keys(left: true));
+            Assert.That(page.NavCursor, Is.EqualTo(0), "Left chooses Back again");
+            _view.HandleOpenInput(Keys(down: true));
+            Assert.That(page.OnNav, Is.False, "Down from the bar goes on to the first row");
+            Assert.That(page.Cursor, Is.EqualTo(0));
+            Assert.That(page.NavFocused(0), Is.False, "no button stays lit");
+            _view.HandleOpenInput(Keys(up: true));
+            Assert.That(page.Cursor, Is.EqualTo(last), "Up from the first row still wraps to the last");
+            _view.HandleOpenInput(Keys(down: true));
+            Assert.That(page.OnNav, Is.True);
+            _view.HandleOpenInput(Keys(right: true));
+            _view.HandleOpenInput(Keys(confirm: true));
+            Assert.That(_view.Screen, Is.Empty, "Confirm on Resume closes the menu");
+
+            // Confirm on Back: the menu goes back a page
+            _view.OpenForTest();
+            _view.SelectHome(PauseView.HomeRow.Mods);
+            DownToTheBar(page);
+            _view.HandleOpenInput(Keys(confirm: true));
+            Assert.That(_view.Screen, Is.EqualTo("Home"), "Confirm on Back at the mods list goes back to the PC menu");
+
+            // Esc is still Back everywhere on the page
+            _view.SelectHome(PauseView.HomeRow.Mods);
+            _view.HandleOpenInput(Keys(down: true));
+            _view.HandleOpenInput(Keys(confirm: true));
+            Assert.That(page.Current, Is.EqualTo(ModActionsView.Level.Actions));
+            _view.HandleOpenInput(Keys(back: true));
+            Assert.That(page.Current, Is.EqualTo(ModActionsView.Level.Mods), "Esc on a mod's actions returns to the mods list");
+            _view.HandleOpenInput(Keys(down: true));
+            _view.HandleOpenInput(Keys(back: true));
+            Assert.That(page.OnNav, Is.False, "Esc leaves the bar");
+            Assert.That(_view.Screen, Is.EqualTo("Home"), "Esc at the mods list goes back to the PC menu");
+        }
+
+        [Test]
+        public void PadReachesBackAndResumePastTheLastRow()
+        {
+            OpenMods(2, 1);
+            var page = _view.ModsViewForTest;
+            PadDownToTheBar(page);
+            _view.HandleOpenInput(Pad(right: true));
+            Assert.That(page.NavCursor, Is.EqualTo(1), "D-pad Right chooses Resume");
+            _view.HandleOpenInput(Pad(left: true));
+            Assert.That(page.NavCursor, Is.EqualTo(0), "D-pad Left chooses Back");
+            _view.HandleOpenInput(Pad(up: true));
+            Assert.That(page.OnNav, Is.False, "D-pad Up returns to the last row");
+            Assert.That(page.Cursor, Is.EqualTo(page.RowCount - 1));
+            _view.HandleOpenInput(Pad(down: true));
+            Assert.That(page.OnNav, Is.True);
+            _view.HandleOpenInput(Pad(button: 4096));
+            Assert.That(_view.Screen, Is.EqualTo("Home"), "A on Back at the mods list goes back to the PC menu");
+
+            _view.SelectHome(PauseView.HomeRow.Mods);
+            PadDownToTheBar(page);
+            _view.HandleOpenInput(Pad(right: true));
+            _view.HandleOpenInput(Pad(button: 4096));
+            Assert.That(_view.Screen, Is.Empty, "A on Resume closes the menu");
+
+            // B is the menu's Back on the bar too (Resume closed the menu: open it again, as Esc would)
+            _view.OpenForTest();
+            _view.SelectHome(PauseView.HomeRow.Mods);
+            PadDownToTheBar(page);
+            _view.HandleOpenInput(Pad(button: 8192));
+            Assert.That(page.OnNav, Is.False, "B leaves the bar");
+            Assert.That(_view.Screen, Is.EqualTo("Home"), "B at the mods list goes back to the PC menu");
+        }
+
+        [Test]
+        public void TheMouseBackButtonLeavesEveryModsPage()
+        {
+            double now = 0;
+            void MouseBack() { PcMenuRouting.PressMouseBackForTest(); _view.PollOpenKeysForTest(null, null, now += 0.5); }
+            OpenMods(2, 1);
+            var page = _view.ModsViewForTest;
+            MouseBack();
+            Assert.That(_view.Screen, Is.EqualTo("Home"), "button 4 on the mods list goes back to the PC menu");
+
+            _view.SelectHome(PauseView.HomeRow.Mods);
+            _view.HandleOpenInput(Keys(confirm: true));
+            Assert.That(page.Current, Is.EqualTo(ModActionsView.Level.Actions));
+            MouseBack();
+            Assert.That(page.Current, Is.EqualTo(ModActionsView.Level.Mods), "button 4 on a mod's actions returns to the mods list");
+
+            page.SetFilter("Action");
+            Assert.That(page.Current, Is.EqualTo(ModActionsView.Level.Filter));
+            MouseBack();
+            Assert.That(page.Current, Is.EqualTo(ModActionsView.Level.Mods), "button 4 on the filter's results returns to the mods list");
+
+            LogLines();
+            page.OpenLogs();
+            Assert.That(page.Current, Is.EqualTo(ModActionsView.Level.Logs));
+            MouseBack();
+            Assert.That(page.Current, Is.EqualTo(ModActionsView.Level.Mods), "button 4 on the logs returns to the mods list");
+        }
+
+        [Test]
+        public void TheLogsPageHandsItsRingEndsToBackAndResume()
+        {
+            LogLines();
+            OpenMods(0, 0);
+            var page = _view.ModsViewForTest;
+            var logs = page.LogsForTest;
+            page.OpenLogs();
+            Assert.That(logs.LineCount, Is.EqualTo(3));
+            Assert.That(logs.OnBar, Is.True);
+            Assert.That(logs.OnLastLine, Is.False, "three lines follow the bar");
+            Assert.That(logs.BarFocused(ModLogsView.Bar.Filter), Is.True, "the bar's first button is lit");
+
+            // Up off the bar reaches Back / Resume (the nearer end: Resume); nothing of the logs stays lit meanwhile
+            _view.HandleOpenInput(Keys(up: true));
+            Assert.That(page.OnNav, Is.True, "Up off the logs' bar reaches Back / Resume");
+            Assert.That(page.NavCursor, Is.EqualTo(1), "on Resume");
+            Assert.That(page.NavFocused(1), Is.True);
+            Assert.That(logs.BarFocused(ModLogsView.Bar.Filter), Is.False, "the logs' own cursor is not lit while the bar has the turn");
+            Assert.That(page.Description, Does.Contain("Resume"));
+            _view.HandleOpenInput(Keys(down: true));
+            Assert.That(page.OnNav, Is.False, "Down from the bar goes back to the logs' bar");
+            Assert.That(logs.OnBar, Is.True);
+            Assert.That(logs.BarFocused(ModLogsView.Bar.Filter), Is.True, "lit again");
+
+            // Down: the bar, line, line, line, then the bar (its Back end), then the logs' bar again
+            for (int i = 0; i < 3; i++) _view.HandleOpenInput(Keys(down: true));
+            Assert.That(logs.LineCursor, Is.EqualTo(2), "the last line");
+            Assert.That(logs.LineFocused(2), Is.True);
+            Assert.That(logs.OnLastLine, Is.True);
+            _view.HandleOpenInput(Keys(down: true));
+            Assert.That(page.OnNav, Is.True, "Down off the last line reaches Back / Resume");
+            Assert.That(page.NavCursor, Is.EqualTo(0), "on Back");
+            Assert.That(logs.LineFocused(2), Is.False, "the line is not lit while the bar has the turn");
+            _view.HandleOpenInput(Keys(up: true));
+            Assert.That(page.OnNav, Is.False, "Up from the bar returns to the last line");
+            Assert.That(logs.LineCursor, Is.EqualTo(2));
+            Assert.That(logs.LineFocused(2), Is.True);
+            _view.HandleOpenInput(Keys(down: true));
+            Assert.That(page.OnNav, Is.True);
+            _view.HandleOpenInput(Keys(down: true));
+            Assert.That(page.OnNav, Is.False);
+            Assert.That(logs.OnBar, Is.True, "round again: the logs' bar");
+
+            // the bar works here too, and the logs light their own cursor again when they come back
+            _view.HandleOpenInput(Keys(up: true));
+            Assert.That(page.OnNav, Is.True, "Up off the logs' bar reaches the bar's Resume end");
+            Assert.That(page.NavCursor, Is.EqualTo(1));
+            _view.HandleOpenInput(Keys(left: true));
+            _view.HandleOpenInput(Keys(confirm: true));
+            Assert.That(page.Current, Is.EqualTo(ModActionsView.Level.Mods), "Back on the logs returns to the mods list");
+            Assert.That(logs.OuterFocus, Is.False, "the logs' cursor will light again next time");
+            page.OpenLogs();
+            Assert.That(logs.BarFocused(ModLogsView.Bar.Filter), Is.True, "the logs open with their bar lit");
+            page.PressNavForTest(1);
+            Assert.That(_view.Screen, Is.Empty, "Resume on the logs closes the menu");
+        }
+
+        [Test]
+        public void TheBackAndResumeBarIsInTheStyleSheetAndTheHelpLineNamesIt()
+        {
+            string uss = System.IO.File.ReadAllText("Assets/FFXU/Runtime/UI/Resources/pc-menu.uss");
+            string bar = UssRule(uss, ".pc-mod-nav"), button = UssRule(uss, ".pc-mod-nav-btn");
+            Assert.That(bar, Is.Not.Null, ".pc-mod-nav: the bar under the list");
+            Assert.That(UssProperty(bar, "flex-direction"), Is.EqualTo("row"), "Back and Resume sit beside each other");
+            Assert.That(UssProperty(bar, "flex-shrink"), Is.EqualTo("0"), "the list gives way, never the bar");
+            Assert.That(button, Is.Not.Null, ".pc-mod-nav-btn sizes its buttons");
+            Assert.That(UssProperty(button, "height"), Is.EqualTo("32px"), "a button the pointer can hit");
+            Publish(2, 1);
+            Build();
+            _view.TickOpen(null, false);
+            _view.SelectHome(PauseView.HomeRow.Mods);
+            Assert.That(_view.Screen, Is.EqualTo("Mods"));
+            _view.TickOpen(null, false);
+            string help = _view.HelpTextForTest;
+            Assert.That(help, Does.Contain("Back"), "the help line still names Back");
+            Assert.That(help, Does.Contain("Resume"), "and the bar's Resume");
+        }
+
+        // ---- review of lane B435 ----
+
+        [Test]
+        public void TheModsPageHelpLineNamesDownOnceBeforeBackAndResume()
+        {
+            // the lead (2026-12-16): the legend's last item read "[↓]↓ Back · Resume"
+            Publish(2, 1);
+            Build();
+            _view.TickOpen(null, false);
+            _view.SelectHome(PauseView.HomeRow.Mods);
+            _view.TickOpen(null, false);
+            string help = _view.HelpTextForTest;
+            Assert.That(help, Does.Contain("[↓] Back · Resume"), "one Down, in its cap, then the bar");
+            Assert.That(help, Does.Not.Contain("↓↓"), "no second, bare arrow: " + help);
+            Assert.That(help, Does.Not.Match(@"\][↓↑←→]"), "nothing bare follows a key cap: " + help);
+        }
+
+
+        [Test]
+        public void ThePointerBackOnTheCursorRowTakesTheTurnFromTheBarOnAModsPage()
+        {
+            // a rich page's rows (a section header, a button row, an action row) skipped the rule the plain list's rows
+            // keep: with the pointer back on the row that holds the cursor the bar stayed lit, and Enter pressed the bar
+            var g = MakeRichGroup();
+            g.Actions.Insert(1, new ModAction
+            {
+                Id = "plain", Label = "Plain", Description = "A plain action", SectionId = "party",
+                Run = () => { _ran.Add("plain"); return null; },
+            });
+            ModActions.Set(new[] { g });
+            Build();
+            _view.TickOpen(null, false);
+            _view.SelectHome(PauseView.HomeRow.Mods);
+            var page = _view.ModsViewForTest;
+            Assert.That(page.IsRichActions, Is.True);
+            Assert.That(page.RowCount, Is.EqualTo(4), "a header, a button row, an action row, a header");
+            int[] rows = { 0, 1, 2 };
+            string[] lines = { "Whole party AP", "Party gets 100 AP", "A plain action" };
+            for (int k = 0; k < rows.Length; k++)
+            {
+                if (k > 0) _view.HandleOpenInput(Keys(down: true));
+                Assert.That(page.Cursor, Is.EqualTo(rows[k]));
+                page.HoverNavForTest(0);
+                Assert.That(page.OnNav, Is.True, "the pointer over Back takes the turn (row " + rows[k] + ")");
+                page.HoverRowForTest(rows[k]);
+                Assert.That(page.OnNav, Is.False, "back on the cursor's row " + rows[k] + ": the row takes the turn back");
+                Assert.That(page.NavFocused(0), Is.False, "no button of the bar stays lit");
+                Assert.That(page.Cursor, Is.EqualTo(rows[k]), "the cursor did not move");
+                Assert.That(page.Description, Is.EqualTo(lines[k]), "the row's own line is back");
+            }
+            _view.HandleOpenInput(Keys(confirm: true));
+            Assert.That(_ran, Is.EqualTo(new[] { "plain" }), "Enter runs the row the pointer is on, not the bar");
+            Assert.That(_view.Screen, Is.EqualTo("Mods"), "the menu stays open");
+
+            // the bar still takes the turn from any row, and its click works after the pointer went back and forth
+            page.HoverNavForTest(1);
+            page.HoverRowForTest(2);
+            Assert.That(page.OnNav, Is.False);
+            page.HoverNavForTest(1);
+            Assert.That(page.OnNav, Is.True);
+            page.PressNavForTest(1);
+            Assert.That(_view.Screen, Is.Empty, "Resume closes the menu");
+        }
+
+
+        [Test]
+        public void ThePointerOnTheLogsOwnControlsTakesTheTurnFromTheBarOnTheModsPage()
+        {
+            LogLines();
+            OpenMods(0, 0);
+            var page = _view.ModsViewForTest;
+            var logs = page.LogsForTest;
+            page.OpenLogs();
+            Assert.That(logs.LineCount, Is.EqualTo(3));
+
+            // the pointer on Resume, then on a button of the logs' own bar
+            page.HoverNavForTest(1);
+            Assert.That(page.OnNav, Is.True, "the pointer over Resume takes the turn");
+            Assert.That(logs.BarFocused(ModLogsView.Bar.Filter), Is.False, "the logs' own cursor is dark meanwhile");
+            logs.HoverBarForTest((int)ModLogsView.Bar.Copy);
+            Assert.That(page.OnNav, Is.False, "a button of the logs' own bar takes the turn back");
+            Assert.That(page.NavFocused(1), Is.False, "no button of the bar stays lit");
+            Assert.That(logs.BarFocused(ModLogsView.Bar.Copy), Is.True, "and the button lights");
+            Assert.That(logs.OuterFocus, Is.False);
+            _view.HandleOpenInput(Keys(left: true));
+            Assert.That(logs.BarFocused(ModLogsView.Bar.Filter), Is.True, "Left is the logs' again: All mods is left of Copy");
+            Assert.That(logs.BarFocused(ModLogsView.Bar.Copy), Is.False);
+            Assert.That(page.OnNav, Is.False);
+
+            // the pointer on Back, then on a line
+            page.HoverNavForTest(0);
+            Assert.That(page.OnNav, Is.True);
+            logs.PointLineForTest(1);
+            Assert.That(page.OnNav, Is.False, "a line of the logs takes the turn back too");
+            Assert.That(logs.LineFocused(1), Is.True, "and lights");
+            Assert.That(logs.BarFocused(ModLogsView.Bar.Folder), Is.False, "the bar's button went dark");
+            _view.HandleOpenInput(Keys(up: true));
+            Assert.That(logs.LineFocused(0), Is.True, "Up is the logs' again");
+            Assert.That(page.OnNav, Is.False, "not off the bar's end");
+            logs.PointLineForTest(2);
+            _view.HandleOpenInput(Keys(down: true));
+            Assert.That(page.OnNav, Is.True, "Down off the line the pointer chose reaches the bar, as off the last line by keys");
+            Assert.That(page.NavCursor, Is.EqualTo(0), "on Back");
+        }
+
+
+        [Test]
+        public void AnEmptyModsPageReachesBackAndResumeToo()
+        {
+            // a filter that matches nothing leaves a page without a row: its ring is the bar alone
+            OpenMods(30, 10);
+            var page = _view.ModsViewForTest;
+            page.SetFilter("nothing-like-this");
+            Assert.That(page.Current, Is.EqualTo(ModActionsView.Level.Filter));
+            Assert.That(page.RowCount, Is.Zero);
+            _view.HandleOpenInput(Keys(down: true));
+            Assert.That(page.OnNav, Is.True, "Down on an empty page reaches the bar");
+            Assert.That(page.NavFocused(0), Is.True, "on Back");
+            _view.HandleOpenInput(Keys(right: true));
+            Assert.That(page.NavCursor, Is.EqualTo(1), "Right chooses Resume");
+            _view.HandleOpenInput(Keys(up: true));
+            Assert.That(page.OnNav, Is.False, "Up leaves the bar (there is no row to land on)");
+            _view.HandleOpenInput(Keys(up: true));
+            Assert.That(page.OnNav, Is.True, "Up on an empty page reaches the bar too");
+            _view.HandleOpenInput(Keys(down: true));
+            Assert.That(page.OnNav, Is.False);
+            _view.HandleOpenInput(Keys(confirm: true));
+            Assert.That(page.OnNav, Is.True, "Confirm on an empty page goes to the bar (nothing to run)");
+            _view.HandleOpenInput(Keys(confirm: true));
+            Assert.That(page.Current, Is.EqualTo(ModActionsView.Level.Mods), "Confirm again is Back: the mods list");
+            Assert.That(page.RowCount, Is.EqualTo(30 + 1));
+
+            // the pad: D-pad Down, then A
+            page.SetFilter("nothing-like-this");
+            _view.HandleOpenInput(Pad(down: true));
+            Assert.That(page.OnNav, Is.True, "D-pad Down on an empty page reaches the bar");
+            _view.HandleOpenInput(Pad(button: 4096));
+            Assert.That(page.Current, Is.EqualTo(ModActionsView.Level.Mods), "A on Back: the mods list");
+        }
+
+
+        [Test]
+        public void TheMouseBackButtonTakesTheKeysBackFromTheFilterBoxOnTheModsPage()
+        {
+            OpenMods(30, 10);
+            var page = _view.ModsViewForTest;
+            _view.HandleOpenInput(Keys(toggle: true));
+            Assert.That(page.FilterHasKeys, Is.True, "Tab hands the box the keys");
+            PcMenuRouting.PressMouseBackForTest();
+            _view.PollOpenKeysForTest(null, null, 0.5);
+            Assert.That(page.FilterHasKeys, Is.False, "button 4 takes the keys back from the box");
+            Assert.That(page.FilterFocusable, Is.False);
+            Assert.That(_view.Screen, Is.EqualTo("Mods"), "the page stays open");
+        }
+
     }
 }
