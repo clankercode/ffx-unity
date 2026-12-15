@@ -88,10 +88,13 @@ namespace FFXU.Runtime
         /// </summary>
         internal static float UiOverlayScaleX { get; private set; } = 1f;
 
+        /// <summary>Review of lane B435: true while the overlay is one layer over the whole canvas (a uniform screen).</summary>
+        internal static bool UiOverlayWholeScreen { get; private set; }
+
         /// <summary>Tests (lane B435): an overlay is drawing (or not), its art drawn with <paramref name="scaleX"/>.</summary>
-        internal static void UiOverlayForTest(bool active, float scaleX = 1f, bool sidebar = false)
+        internal static void UiOverlayForTest(bool active, float scaleX = 1f, bool sidebar = false, bool wholeScreen = false)
         {
-            UiOverlayActive = active; UiOverlayScaleX = scaleX; UiOverlayHasSidebar = sidebar;
+            UiOverlayActive = active; UiOverlayScaleX = scaleX; UiOverlayHasSidebar = sidebar; UiOverlayWholeScreen = wholeScreen;
         }
         /// <summary>Lane R13: the room is drawn rebuilt in 3D this frame (planes and a walk-mesh floor, not flat layers).</summary>
         internal bool RebuiltDrawing => _rebuilt?.Drawing == true;
@@ -293,14 +296,16 @@ namespace FFXU.Runtime
         /// Lane B435: the view x of a UI prerender overlay's art pixel <paramref name="px"/> (0..512) in a view
         /// <paramref name="view"/> wide, the art drawn with <paramref name="scaleX"/> (<see cref="UiOverlayScaleX"/>): where
         /// <see cref="LayerToNdc"/> puts it. A name the script set at a TO x belongs at this x (the same pixel), so
-        /// MessageView.AnchorBorderless lays names out with it over such an overlay.
+        /// MessageView.AnchorBorderless lays names out with it over such an overlay. Review of lane B435: <paramref name="docked"/>
+        /// is a layer lane B380 docks flush left above 16:9 (<see cref="UiOverlayLayerOffsetX"/>), as the NavMap's HELP bar is.
         /// </summary>
-        internal static float UiOverlayViewX(float px, float view, float windowAspect, float scaleX)
-        {
-            float painting = view * HorizontalScale(windowAspect);
-            float unit = scaleX / HorizontalScale(windowAspect) * painting / 512f;
-            return (view - painting) * 0.5f + (painting - 512f * unit) * 0.5f + px * unit;
-        }
+        internal static float UiOverlayViewX(float px, float view, float windowAspect, float scaleX, bool docked = false) =>
+            (view - 512f * UiOverlayUnit(view, windowAspect, scaleX)) * 0.5f + px * UiOverlayUnit(view, windowAspect, scaleX)
+            + (docked ? (scaleX - 1f) * 0.5f * view : 0f);
+
+        /// <summary>Lane B435: view pixels per art pixel of an overlay's layer drawn with <paramref name="scaleX"/>.</summary>
+        internal static float UiOverlayUnit(float view, float windowAspect, float scaleX) =>
+            scaleX / HorizontalScale(windowAspect) * (view * HorizontalScale(windowAspect)) / 512f;
 
         private void ClearSideFill()
         {
@@ -539,7 +544,8 @@ namespace FFXU.Runtime
             float aspect = CurrentAspect();
             float scaleX = HorizontalScale(aspect);
             float effectiveScaleX = UiOverlayEffectiveScaleX(uiOverlay, _isFullScreenSingleOverlay, scaleX);
-            if (uiOverlay) UiOverlayScaleX = effectiveScaleX;
+            if (uiOverlay) { UiOverlayScaleX = effectiveScaleX; UiOverlayWholeScreen = _isFullScreenSingleOverlay; }
+            else UiOverlayWholeScreen = false;
             var window = uiOverlay ? LayerWindowUiOverlay(aspect) : LayerWindow(c, aspect);
             Shader.SetGlobalFloat("_ffx_layer_far", far * .99f);
             Shader.SetGlobalFloat("_ffx_layer_scale_x", effectiveScaleX);
