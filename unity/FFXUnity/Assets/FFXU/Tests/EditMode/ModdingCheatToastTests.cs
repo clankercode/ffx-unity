@@ -73,7 +73,7 @@ namespace FFXU.Tests
         /// theme, the sheet and the font are the ones <c>Ui.Awake</c> and <c>Ui.InstallFonts</c> give the game's root
         /// (<c>Lato-Regular</c> as SDF); the panel refuses to measure with any other.
         /// </summary>
-        private sealed class ToastPanel : IDisposable
+        internal sealed class ToastPanel : IDisposable
         {
             private const BindingFlags Any = BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public
                 | BindingFlags.NonPublic;
@@ -134,7 +134,7 @@ namespace FFXU.Tests
             {
                 if (_panel is IDisposable d) d.Dispose();
                 UnityEngine.Object.DestroyImmediate(_owner);
-                if (_font != null) UnityEngine.Object.DestroyImmediate(_font);
+                TextCoreTestFonts.Destroy(_font);
             }
         }
 
@@ -516,7 +516,7 @@ namespace FFXU.Tests
         // ---- Every reason ------------------------------------------------------------------------------------------
 
         /// <summary>The bundled cheat mods' names: the longest of them decides how short a reason must be said.</summary>
-        private static readonly string[] BundledCheatMods = { "Primer Helper", "Grant AP & Spheres", "Airship Helper", "Blitz Scorers Editor" };
+        private static readonly string[] BundledCheatMods = { "Primer Helper", "Grant AP & Spheres", "Airship Helper", "Blitz Scorers Editor", "Save Editor" };
 
         /// <summary>
         /// Every reason the host's own cheat code can give: its named ones, an answer with none, and every literal it
@@ -533,7 +533,7 @@ namespace FFXU.Tests
             };
             var literal = new Regex(
                 @"refused = (?:string\.IsNullOrEmpty\(error\) \? ""(?<l>[^""]+)"" : error|\$?""(?<l>[^""]+)"")|why = ""(?<l>[^""]+)""");
-            foreach (string file in new[] { "ModHost.Api12.cs", "ModHost.Api16.cs", "ModHost.Api17.cs", "ModHost.Api18.cs", "ModHost.Api25.cs" })
+            foreach (string file in new[] { "ModHost.Api12.cs", "ModHost.Api16.cs", "ModHost.Api17.cs", "ModHost.Api18.cs", "ModHost.Api25.cs", "ModHost.Api26.cs" })
             {
                 foreach (Match m in literal.Matches(RuntimeFile("Modding/" + file)))
                 {
@@ -552,19 +552,22 @@ namespace FFXU.Tests
         /// </summary>
         private static List<string> GameReasons()
         {
-            string src = File.ReadAllText(RepoFile(Path.Combine("native", "ffx-unity-core", "src", "cheats.rs")));
-            int tests = src.IndexOf("\nmod tests {", StringComparison.Ordinal);
-            Assert.That(tests, Is.GreaterThan(0), "cheats.rs keeps its tests module at the end");
-            src = src.Substring(0, tests);
             var found = new HashSet<string>(StringComparer.Ordinal);
-            foreach (string pattern in new[]
+            foreach (string nativeFile in new[] { "cheats.rs", "save_editor.rs" })
             {
-                @"Some\(""(?<r>[a-z][^""]*)""\)", @"json!\(""(?<r>[a-z][^""]*)""\)",
-                @"""error"": ""(?<r>[a-z][^""]*)""", @"Err\(""(?<r>[a-z][^""]*)""\.into\(\)\)",
-                @"unwrap_or\(""(?<r>[a-z][^""]*)""\)",
-            })
-                foreach (Match m in Regex.Matches(src, pattern)) found.Add(m.Groups["r"].Value);
-            Assert.That(found, Has.Count.GreaterThanOrEqualTo(14), "the gates' and the jobs' fixed reasons in cheats.rs");
+                string src = File.ReadAllText(RepoFile(Path.Combine("native", "ffx-unity-core", "src", nativeFile)));
+                int tests = src.IndexOf("\nmod tests {", StringComparison.Ordinal);
+                Assert.That(tests, Is.GreaterThan(0), nativeFile + " keeps its tests module at the end");
+                src = src.Substring(0, tests);
+                foreach (string pattern in new[]
+                {
+                    @"Some\(""(?<r>[a-z][^""]*)""\)", @"json!\(""(?<r>[a-z][^""]*)""\)",
+                    @"""error"": ""(?<r>[a-z][^""]*)""", @"Err\(""(?<r>[a-z][^""]*)""\.into\(\)\)",
+                    @"unwrap_or\(""(?<r>[a-z][^""]*)""\)",
+                })
+                    foreach (Match m in Regex.Matches(src, pattern)) found.Add(m.Groups["r"].Value);
+            }
+            Assert.That(found, Has.Count.GreaterThanOrEqualTo(20), "the gates' and the jobs' fixed reasons in cheats.rs and save_editor.rs");
             return new List<string>(found);
         }
 
@@ -595,7 +598,13 @@ namespace FFXU.Tests
             ["not while the save screen is open or a save is written or loaded"] = "save in progress",
             ["not while a save is written or loaded"] = "save in progress",
             ["not during a room change"] = "room is changing",
+            ["not during a cutscene or while the menu is locked"] = "cutscene / menu locked",
             // the game's jobs
+            ["the front line must keep at least one member"] = "front line needs 1+",
+            ["the game refused the party swap"] = "party swap refused",
+            ["the game refused moving to reserve"] = "reserve move refused",
+            ["no free reserve slot"] = "reserve full",
+            ["starting Ronso Rages cannot be locked"] = "starting Rage stays on",
             ["no party member could take AP"] = "no AP was given",
             ["no item could be added"] = "no item added",
             ["inventory is full"] = "inventory full",
@@ -608,10 +617,20 @@ namespace FFXU.Tests
         /// Whether the bundled cheat mod <paramref name="mod"/> can give a reason: the save scan's four are the Primer
         /// Helper's alone (only <c>learn_primers("scanned")</c> says them), and any cheat can give the others.
         /// </summary>
-        private static bool Gives(string mod, string reason) =>
-            mod == "Primer Helper"
-            || !(reason == ModHost.NoScanReason || reason == ModHost.NoPrimersReason || reason == ModHost.NothingNewReason
-                || reason == "the scan failed: the saves folder cannot be read");
+        private static bool Gives(string mod, string reason)
+        {
+            if (reason == ModHost.NoScanReason || reason == ModHost.NoPrimersReason || reason == ModHost.NothingNewReason
+                || reason == "the scan failed: the saves folder cannot be read")
+                return mod == "Primer Helper";
+            if (reason == "not during a cutscene or while the menu is locked"
+                || reason == "the front line must keep at least one member"
+                || reason == "the game refused the party swap"
+                || reason == "the game refused moving to reserve"
+                || reason == "no free reserve slot"
+                || reason == "starting Ronso Rages cannot be locked")
+                return mod == "Save Editor";
+            return true;
+        }
 
         /// <summary>
         /// No reason falls through to a long or empty toast (B370's review): every reason the host can give, and every

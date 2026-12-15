@@ -26,6 +26,28 @@ namespace FFXU.Interop
         public ushort LowFrequency, HighFrequency;
     }
 
+    /// <summary>Lane B433 (frame-telemetry): one completed native <c>PApplication::frame</c> (80 bytes, exact C layout).</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    public struct HostTelemetryRow
+    {
+        public const uint FlagSpeedUpRefused = 1u << 0;
+        public const uint FlagPaused = 1u << 1;
+
+        public ulong Seq;
+        public ulong WallNs;
+        public ulong FrameNs;
+        public ulong AnimateNs;
+        public ulong UpdateNs;
+        public ulong RenderNs;
+        public ulong FlipNs;
+        public ulong SleepNs;
+        public uint Ticks;
+        public uint SpeedMilli;
+        public ushort SpeedUpYes;
+        public ushort SpeedUpNo;
+        public uint Flags;
+    }
+
     // ABI v2, native/include/ffx_unity.h and its area headers.
     internal static class NativeMethods
     {
@@ -63,6 +85,15 @@ namespace FFXU.Interop
         internal static extern int ffxu_host_cost(IntPtr g, [MarshalAs(UnmanagedType.LPUTF8Str)] string name, [Out] byte[] buf, uint cap);
 
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern void ffxu_telemetry_set_enabled(IntPtr g, int enabled);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int ffxu_telemetry_is_enabled(IntPtr g);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int ffxu_telemetry_read(IntPtr g, [Out] HostTelemetryRow[] outRows, uint maxRows, ulong afterSeq);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern int ffxu_is_running(IntPtr g);
 
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
@@ -82,6 +113,9 @@ namespace FFXU.Interop
 
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern long ffxu_snapshot_update(IntPtr g);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern long ffxu_snapshot_tick(IntPtr g);
 
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern int ffxu_effect_draws(IntPtr g, long update, out Buffer result);

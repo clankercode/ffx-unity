@@ -1375,6 +1375,10 @@ namespace FFXU.Runtime
             // owner 2026-12-15: a click on the minimap opens the room map; the game never gets that press
             if (physical != null && physical.leftButton.wasPressedThisFrame && RoomMap.MapView.ClaimsPress(physical.position.ReadValue()))
                 _blockedMouse[0] = true;
+            // owner 2026-12-15 (B408/B433): a click on the FPS card or Frame Telemetry panel stays theirs; the game never sees that press
+            if (physical != null && physical.leftButton.wasPressedThisFrame
+                && (FpsHud.ClaimsPress(physical.position.ReadValue()) || FrameTelemetryView.ClaimsPress(physical.position.ReadValue())))
+                _blockedMouse[0] = true;
             if (ModKeys.PointerOverWindow && physical != null)
             {
                 if (physical.leftButton.wasPressedThisFrame) _blockedMouse[0] = true;

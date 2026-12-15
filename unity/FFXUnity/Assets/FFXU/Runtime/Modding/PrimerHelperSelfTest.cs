@@ -252,6 +252,31 @@ namespace FFXU.Modding
             }
             yield return CaptureShot(Path.Combine(_shotsDir, $"{_prefix}-01-window.png"));
 
+            // B399: the guide under the readout opens a region (its first row) to show where its missing primers are
+            int guideIdx = FindItemById(win, "guide-regions");
+            if (guideIdx < 0) { Finish(false, "no guide regions list: " + Rows(win)); yield break; }
+            rt.Host.Click(win, guideIdx, 1);
+            until = Now() + 5;
+            while (Now() < until && FindItemByIdPrefix(win, "guide-", "guide-regions", "guide-rest", "guide-known", "guide-more") < 0)
+                yield return null;
+            if (FindItemByIdPrefix(win, "guide-", "guide-regions", "guide-rest", "guide-known", "guide-more") < 0)
+            {
+                Finish(false, "opening a guide region showed no primer: " + Rows(win));
+                yield break;
+            }
+            int firstPrimer = FindItemByIdPrefix(win, "guide-", "guide-regions", "guide-rest", "guide-known", "guide-more");
+            if (firstPrimer != FindItemById(win, "guide-regions") + 1)
+            {
+                Finish(false, "the open region's primers are not right under its row: " + Rows(win));
+                yield break;
+            }
+            yield return new WaitForSecondsRealtime(0.4f);
+            Debug.Log(log + "guide open rows: " + Rows(win));
+            yield return CaptureShot(Path.Combine(_shotsDir, $"{_prefix}-01g-guide-open.png"));
+            guideIdx = FindItemById(win, "guide-regions");
+            if (guideIdx >= 0) rt.Host.Click(win, guideIdx, 1);   // closed again: the later steps see the readout
+            yield return new WaitForSecondsRealtime(0.2f);
+
             // 4. Allow cheat mods OFF: refused with one toast, the letters unchanged
             int learnSavesIdx = FindButtonIndex(win, "Learn all primers from my saves");
             if (learnSavesIdx < 0) { Finish(false, "no 'Learn all primers from my saves' button: " + Rows(win)); yield break; }
@@ -576,6 +601,20 @@ namespace FFXU.Modding
         private static int FindItemIndex(ModWindow w, ModItemKind kind)
         {
             for (int i = 0; i < w.Count; i++) if (w.Items[i].Kind == kind) return i;
+            return -1;
+        }
+
+        private static int FindItemById(ModWindow w, string id)
+        {
+            for (int i = 0; i < w.Count; i++) if (w.Items[i].Id == id) return i;
+            return -1;
+        }
+
+        private static int FindItemByIdPrefix(ModWindow w, string prefix, params string[] except)
+        {
+            for (int i = 0; i < w.Count; i++)
+                if (w.Items[i].Id.StartsWith(prefix, StringComparison.Ordinal) && Array.IndexOf(except, w.Items[i].Id) < 0)
+                    return i;
             return -1;
         }
 

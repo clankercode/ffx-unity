@@ -143,6 +143,9 @@ namespace FFXU.Runtime
             return string.Join(", ", names);
         }
         internal IReadOnlyList<ClassicLibrary.Part> MapParts => _map != null ? _map.Parts : (IReadOnlyList<ClassicLibrary.Part>)System.Array.Empty<ClassicLibrary.Part>();
+        /// <summary>Lane B427: the parked field map's level and parts list (non-null while a pre-battle map stays alive).</summary>
+        internal string ParkedMapLevel => _parkedLevel;
+        internal IReadOnlyList<ClassicLibrary.Part>? ParkedMapParts => _parked != null && _parked.Root != null ? _parked.Parts : null;
         /// <summary>Lane B339: the active map instance (used by Cid's airship CTB avatar).</summary>
         internal ClassicLibrary.Instance? MapInstance => _map;
         /// <summary>The classic library (B8's loading showcase reads what it already holds).</summary>
@@ -344,6 +347,26 @@ namespace FFXU.Runtime
 
         private void LateUpdate()
         {
+            long telemetryStart = TelemetryProbe.Begin();
+            long poseTicks = 0L;
+            try
+            {
+                LateUpdateCore(out poseTicks);
+            }
+            finally
+            {
+                if (telemetryStart != 0L)
+                {
+                    long total = System.Diagnostics.Stopwatch.GetTimestamp() - telemetryStart;
+                    TelemetryProbe.AddTicks(TelemetryPart.PoseCloth, poseTicks);
+                    TelemetryProbe.AddTicks(TelemetryPart.World, Math.Max(0L, total - poseTicks));
+                }
+            }
+        }
+
+        private void LateUpdateCore(out long poseTicks)
+        {
+            poseTicks = 0L;
             var host = GameHost.Instance;
             if (host == null) return;
             _test?.Tick(host);
@@ -358,6 +381,10 @@ namespace FFXU.Runtime
             if (_camera == null) StartCamera();
             _library.Poll();
             DebugTools.AeonModelCache.TickPreload(_library, s, MapLevel, _loadHold.Holding);
+            // lane B414 review: the party's preload waits for the aeons' (unchanged since B392) to end, so the two never
+            // compete for the library and each logs its own memory figure
+            if (DebugTools.AeonModelCache.PreloadDone || DebugTools.AeonModelCache.Disabled)
+                DebugTools.PartyModelCache.TickPreload(_library, s, MapLevel, _loadHold.Holding);
             PollBattleHair();
             var view = host.View;
             // The new room's characters start loading with the map, hidden, so the reveal is not waiting on them.
@@ -485,7 +512,8 @@ namespace FFXU.Runtime
             }
             NoteReveal(view, s);
             // what placing and posing the characters costs, for the checks (--selftest-pose): an average over a second or so
-            double ms = (System.Diagnostics.Stopwatch.GetTimestamp() - began) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+            poseTicks = System.Diagnostics.Stopwatch.GetTimestamp() - began;
+            double ms = poseTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
             PoseMs = PoseMs <= 0 ? ms : PoseMs + (ms - PoseMs) * .03;
             if (_loadHold.Holding || _loadHold.HasTimedOut) TickLoadHold(host, s, view);
         }
@@ -3796,6 +3824,7 @@ namespace FFXU.Runtime
             _charTexAnim.Dispose(); // lane B324: character texture animation patches
             _meshMatrices.Dispose(); // lane B419: pooled graphicAddMeshMatrix renderers
             DebugTools.AeonModelCache.Dispose();
+            DebugTools.PartyModelCache.Dispose();
             _cancel.Cancel(); _library?.Dispose(); _cancel.Dispose();
             if (Instance == this) Instance = null;
         }

@@ -51,6 +51,9 @@ namespace FFXU.Runtime.UI
         private int _cursor, _buttonCursor, _version = -1, _noteVersion = -1, _modCursor;
         private bool _shown, _filterOn, _richMode;
         private string _filterText = "";
+        // lane B415: a row Move() picked before layout ran (fresh expand/filter) re-scrolls on the next Tick
+        private VisualElement _rescrollElement;
+        private int _rescrollRow;
         /// <summary>Lane B396: Mods › Logs, the last row of the mods list.</summary>
         private readonly ModLogsView _logs;
         internal const string LogsRow = "Logs";
@@ -160,6 +163,11 @@ namespace FFXU.Runtime.UI
                 if (age >= FocusFrames) _focusFrom = -1;
             }
             if (_version != ModActions.Version) Rebuild(false);
+            if (_rescrollElement != null)
+            {
+                if (_rescrollRow == _cursor && _scroll.panel != null) _scroll.ScrollTo(_rescrollElement);
+                _rescrollElement = null;
+            }
             if (_level == Level.Logs) _logs.Tick();
             if (_noteVersion != ModActions.NoteVersion) { _noteVersion = ModActions.NoteVersion; Ui.Text(_note, ModActions.Note); }
         }
@@ -234,6 +242,15 @@ namespace FFXU.Runtime.UI
             if (_group == null || string.IsNullOrEmpty(sectionId)) return false;
             foreach (var s in _group.Sections)
                 if (s.Id == sectionId) return IsCollapsed(_group.ModId, s);
+            return false;
+        }
+
+        /// <summary>Tests: whether <paramref name="sectionId"/> of the open mod is locked (cheats off).</summary>
+        internal bool IsSectionLocked(string sectionId)
+        {
+            if (_group == null || string.IsNullOrEmpty(sectionId)) return false;
+            foreach (var s in _group.Sections)
+                if (s.Id == sectionId) return s.Locked;
             return false;
         }
 
@@ -319,20 +336,32 @@ namespace FFXU.Runtime.UI
 
         private bool IsCollapsed(string modId, ModActionSection section)
         {
+            if (section.Locked) return true;
             string key = SectionKey(modId, section.Id);
             return _collapsed.TryGetValue(key, out bool val) ? val : section.Collapsed;
         }
 
         private void SetCollapsed(string modId, ModActionSection section, bool collapsed)
         {
+            if (section.Locked) return;
             _collapsed[SectionKey(modId, section.Id)] = collapsed;
             Rebuild(false);
+        }
+
+        private static void NoteSectionLocked(ModActionGroup group, ModActionSection section)
+        {
+            ModActions.SetNote($"{group.Name}: {section.Label}: cheat mods are off (Settings › Mods › Allow cheat mods)");
         }
 
         private void StepRowHorizontal(VisibleRow row, int dir)
         {
             if (row.Kind == RowKind.SectionHeader && row.Section != null && _group != null)
             {
+                if (row.Section.Locked)
+                {
+                    if (dir > 0) NoteSectionLocked(_group, row.Section);
+                    return;
+                }
                 bool collapsed = IsCollapsed(_group.ModId, row.Section);
                 if (dir > 0 && collapsed) SetCollapsed(_group.ModId, row.Section, false);
                 else if (dir < 0 && !collapsed) SetCollapsed(_group.ModId, row.Section, true);
@@ -354,7 +383,10 @@ namespace FFXU.Runtime.UI
             {
                 case RowKind.SectionHeader:
                     if (row.Section != null)
-                        SetCollapsed(_group.ModId, row.Section, !IsCollapsed(_group.ModId, row.Section));
+                    {
+                        if (row.Section.Locked) NoteSectionLocked(_group, row.Section);
+                        else SetCollapsed(_group.ModId, row.Section, !IsCollapsed(_group.ModId, row.Section));
+                    }
                     break;
                 case RowKind.Action:
                     if (row.Action != null) Run(_group, row.Action, null);
@@ -437,7 +469,10 @@ namespace FFXU.Runtime.UI
                     case Level.Filter:
                         ModActions.FilterItems(groups, _filterText, _found);
                         foreach (var m in _found) { _rows.Add(m.DisplayLabel); _counts.Add(""); }
-                        if (_found.Count == 0) empty = "No action matches \"" + _filterText.Trim() + "\".";
+                        if (_found.Count == 0)
+                            empty = ModActions.HasLockedMatch(groups, _filterText)
+                                ? "No unlocked action matches \"" + _filterText.Trim() + "\" (cheat mods are off in Settings › Mods)."
+                                : "No action matches \"" + _filterText.Trim() + "\".";
                         break;
                 }
             }
@@ -483,13 +518,14 @@ namespace FFXU.Runtime.UI
             var header = new VisualElement { name = "mod-section-" + section.Id };
             header.AddToClassList("pc-mod-section");
             if (collapsed) header.AddToClassList("pc-mod-section-collapsed");
+            if (section.Locked) header.AddToClassList("pc-mod-section-locked");
 
             string glyph = collapsed ? "▸ " : "▾ ";
             var title = new Label(glyph + section.Label) { enableRichText = false, pickingMode = PickingMode.Ignore };
             title.AddToClassList("pc-mod-section-title");
             header.Add(title);
 
-            var badge = new Label(CountText(actionCount)) { enableRichText = false, pickingMode = PickingMode.Ignore };
+            var badge = new Label(section.Locked ? "Cheats off" : CountText(actionCount)) { enableRichText = false, pickingMode = PickingMode.Ignore };
             badge.AddToClassList("pc-mod-section-count");
             header.Add(badge);
 
@@ -615,10 +651,16 @@ namespace FFXU.Runtime.UI
             _cursor = row;
             Present();
             if (_scroll.panel == null) return;
-            VisualElement e = _richMode
-                ? ((uint)row < (uint)_visible.Count ? _visible[row].Element : null)
-                : _list.RowElement(row);
-            if (e != null) _scroll.ScrollTo(e);
+            VisualElement e = RowElementForTest(row);
+            if (e != null)
+            {
+                _scroll.ScrollTo(e);
+                // lane B415: rows built this frame (section expand, filter) have no layout yet, so the
+                // ScrollTo above can no-op and the selected row stays half-clipped; queue a re-scroll for
+                // the next Tick, once layout has run
+                _rescrollElement = e;
+                _rescrollRow = row;
+            }
         }
 
         private void Present()
@@ -691,6 +733,28 @@ namespace FFXU.Runtime.UI
 
         /// <summary>Tests: the frame passed that hands the box the keys (what <see cref="Tick"/> does a frame on).</summary>
         internal void TickFocusForTest() { if (_focusFrom >= 0) { _focusFrom = Time.frameCount - FocusFrames; Tick(); } }
+
+        /// <summary>Tests: the page's scroll view (B415: a selected row must land fully inside its viewport).</summary>
+        internal ScrollView ScrollForTest => _scroll;
+
+        /// <summary>Tests: row <paramref name="row"/>'s list element (B415 scroll check).</summary>
+        internal VisualElement RowElementForTest(int row) => _richMode
+            ? ((uint)row < (uint)_visible.Count ? _visible[row].Element : null)
+            : _list.RowElement(row);
+
+        /// <summary>Tests: whether a move's deferred re-scroll is still queued (B415: the next Tick runs it,
+        /// once).</summary>
+        internal bool RescrollQueuedForTest => _rescrollElement != null;
+
+        /// <summary>Tests: expands or collapses <paramref name="sectionId"/> of the open mod through the same rule a
+        /// press takes (a locked section refuses here as it does for the player).</summary>
+        internal bool SetSectionCollapsedForTest(string sectionId, bool collapsed)
+        {
+            if (_group == null || string.IsNullOrEmpty(sectionId)) return false;
+            foreach (var s in _group.Sections)
+                if (s.Id == sectionId) { SetCollapsed(_group.ModId, s, collapsed); return true; }
+            return false;
+        }
 
         private void BlurFilter()
         {
