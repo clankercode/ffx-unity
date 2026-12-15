@@ -1,40 +1,43 @@
-ready f0aea7ea5
+ready 169c8b429
 
 # B385 blitz-skip-button
 
 **Cause.** `CutsceneSkip.CanStartInEngine` took "no control, nothing asked" for a cutscene and kept out map 62 only.
-The half-time card (212) is exactly that, so the button came up after 4 s. Live before the fix (save 24): `FAIL (Skip
-cutscene button shown in room 212)`.
+Blitzball's half-time card (212) and the airship's NavMap (382) are exactly that. Live before the fix:
+`FAIL (Skip cutscene button shown in room 212)`; NavMap: 10 logged seconds visible.
 
 **Fixes**
-- e7a22bbe6: one named set, `CutsceneSkip.BlitzRooms` (every `bltz*` room: 62, 212, 340, 347, 352, 355, 356, 359),
-  read by the button, the chord and `StopReason.Blitzball`. Flags: `--blitz-skip-button`, `--skip-button-log`.
+- e7a22bbe6: one named set of `bltz*` rooms (62, 212, 340, 347, 352, 355, 356, 359), read by the button, the chord
+  and the stop reason.
 - c7f2f3141: developer guide.
-- 7f2423e3a: the census found the same on the Bevelle conveyor (live: up 36 s, 30 with mini-game marker 9), so the
-  skip also reads the native marker (`CutsceneSkip.MinigameLoop`) and ends as `StopReason.Minigame`.
+- 7f2423e3a: the Bevelle conveyor showed the same (live: 36 s), so the skip also reads the native mini-game marker.
 - f0aea7ea5: UI README.
+- 169c8b429: the set is `CutsceneSkip.NoCutsceneRooms`, each room with its reason; the airship's menu room 382
+  joins it as `StopReason.Menu`.
 
-**Failed first.** `CutsceneSkipRoomTests` for 212, 340, 347, 352, 355, 356, 359 (button up at 4 s); 62 and five
-Luca story scenes passed. The marker tests came with their fix.
+**Failed first.** Seven blitz rooms and the NavMap (up at 4 s; a skip running into 382 ended as NameEntry).
+Passed before: 62, the Luca scenes, the password screen. Marker, set and bridge tests came with their fix.
 
-**Census: can the button show?**
+**Census: can the button show?** (before, after)
 
-| Screen | Evidence | Before | After |
-|---|---|---|---|
-| Blitz 62, 212, 347, 355 | live | yes (212) | no |
-| Blitz 340, 352, 356, 359 | event name, test | yes | no |
-| Luca story scenes | test, live room 72 | yes | yes, kept |
-| Bevelle conveyor 306 | live | yes, 36 s | no in the loop; 7 s with control off outside it |
-| Sin's icicles 324 | live | no (control on) | no |
-| Jecht Shot | script only (raw-pad loop) | likely | no while marker 1 is on; not run live |
-| NavMap hiku21 (382) | script only (control off, no choice) | yes | yes, follow-up |
-| Lightning, butterflies, cactuars, chocobo races, Gagazet ring, Macalania guards | script only | undetermined | no while marked |
-| Sphere grid, name entry, save, shops | menu slot or save state | no | no |
+| Screen | Before | After |
+|---|---|---|
+| Blitz rooms (live 212, 347, 355; test the rest) | yes (212 live) | no |
+| Luca story scenes (test, live room 72) | yes | yes, kept |
+| Bevelle conveyor 306 (live) | yes, 36 s | no in loop; 7 s outside |
+| Sin's icicles 324 (live) | no, control on | no |
+| Jecht Shot, other mini-games (script only) | likely, undetermined | no while marked |
+| NavMap main page with B355's helper, destination list (382, live) | yes, 10 s | no |
+| NavMap password screen (382, live) | no, slot 0x4000 | no |
+| NavMap search entry (382, not run) | likely | no, by room |
+| Cid's talk, bridge 194 (script, test) | yes, a scene | yes, kept |
+| Sphere grid, name entry, save, shops | no | no |
 
-**Live log after.** 212: 15 s hidden; 347: 17 s hidden; 355: 21 s; 62: hidden. The run ends at the self-test's
-270 s limit in the second half (a whole match needs 1700 s).
+**Live log after.** Blitz 212: 15 s hidden; 347: 17 s; 355: 21 s. Airship, save 108, the helper mod's own check
+(`--selftest-airship-helper=full`: NavMap, password screen, destination list): 20 logged seconds on 382, never
+visible. The list check (`--selftest-airship-lang`): 4 s, never visible. Both PASS.
 
-**Checks.** compile ok; filtered EditMode 195/195; full EditMode (`PauseView.cs` touched) 4422: 4383 passed,
-0 failed, 39 skipped, twice; one first-run `AllocationsTests` failure (11 for 10) passed alone twice; privacy clean.
+**Checks.** compile ok; filtered EditMode 199/199 (red first: 22 of 24); full EditMode 4383/0/39 twice, before the
+airship change; privacy clean; x-left emptied.
 
-**Left.** `.scratch/blitz-skip-button/`, 7.8 MB: logs, result XML, scripts. x-left emptied.
+**Left.** `.scratch/blitz-skip-button/`, 8.1 MB: logs, XML, scripts.
