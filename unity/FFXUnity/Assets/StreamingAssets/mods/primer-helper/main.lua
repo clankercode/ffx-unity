@@ -7,6 +7,7 @@
 -- Lane B399: a guide under the readout says where each missing primer is, one section per region (guide.lua; place
 -- names from the game in the player's language, ffxu.places.name), and the window also shows on the airship's
 -- destination screen (the NavMap), folded to its title until the player opens it (remembered for the session).
+-- Lane B440: with all 26 primers known the NavMap shows no window; below 26 it is back as before.
 
 local guide = require("guide")
 
@@ -216,6 +217,15 @@ draw = function(force)
   if on_nav then
     local known = ffxu.primers.known()
     if not known then close_window() return end
+    if guide.count(known) == 26 then
+      -- B440: every primer known — the airship's destination screen needs no primer window. One learnt
+      -- while the screen is up closes it here; a save below 26 brings it back as before. Outside the
+      -- NavMap nothing changes (the pinned window and the sphere still show "All 26 primers known.").
+      sync_menu(known)
+      close_window()
+      last_known, last_on_sphere = known, "nav"
+      return
+    end
     local names = names_stamp()   -- the language changed: the names did too
     if not force and window_open and last_on_sphere == "nav" and known == last_known and open_region == last_open
       and nav_open == last_nav and names == last_names then

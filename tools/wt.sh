@@ -7,7 +7,7 @@
 #   tools/wt.sh new <lane> [base]   create ../ffx-unity-wt/<lane> on lane/<lane> from base (ffxu-dev)
 #   tools/wt.sh sync <lane>         merge ffxu-dev into the lane's branch (in its worktree)
 #   tools/wt.sh land <lane> [commit] merge lane/<lane> (or one of its commits) into ffxu-dev (the lead runs it)
-#   tools/wt.sh rm <lane>           keep .scratch/<lane>/ in .scratch/landed/<lane>/, remove the worktree
+#   tools/wt.sh rm <lane>           keep .scratch/<lane>/ in .scratch/landed/<lane>/ (text also to the ticket log), remove the worktree
 #                                   (the branch stays until it has landed)
 #   tools/wt.sh list
 set -euo pipefail
@@ -82,6 +82,8 @@ keep_evidence() {
     rsync -a --ignore-existing -- "$src/" "$dst/" \
         || { printf 'Evidence: copying %s failed; the worktree is kept.\n' "$src" >&2; exit 1; }
     printf 'Evidence: %s -> %s (%s)\n' "$src" "$dst" "$(du -sh -- "$dst" | cut -f1)"
+    # the lane's text (prompts, reports, reviews) also goes into the durable ticket log; a failure only warns
+    "$main/tools/ticket-log.sh" sync "$lane" || printf 'Ticket log: sync of %s failed; run tools/ticket-log.sh sync %s\n' "$lane" "$lane" >&2
 }
 
 case ${1:-} in

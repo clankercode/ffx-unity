@@ -492,12 +492,42 @@ namespace FFXU.Tests
             Assert.That(host.RunAction("primer-helper", "toggle-nav"), Is.Null);
             Assert.That(mod.OpenWindows[0].Collapsed, Is.True);
 
-            // all 26 known: the title and one line
+            // all 26 known: no window on the airship screen any more (B440)
             svc.Known = 0x03ff_ffff;
             host.Fire(ModEvent.PrimersChanged);
-            win = mod.OpenWindows[0];
-            Assert.That(win.Title, Is.EqualTo("Al Bhed Primers 26/26"));
-            Assert.That(Texts(win), Is.EqualTo("[Known: 26/26]"));
+            Assert.That(mod.OpenWindows, Is.Empty, "26/26 on the NavMap: the window closes");
+        }
+
+        // B440: with all 26 primers known the airship's destination screen shows no Primer Helper window; the
+        // 26th learnt while the screen is up closes it, and a save below 26 brings it back, folded, as before.
+        [Test]
+        public void B440NavMapShowsNoWindowOnceAll26PrimersAreKnown()
+        {
+            var svc = new PlacesPrimerServices { Known = 0x03ff_ffff };
+            _state.Map = 382;
+            _state.CompilationSphere = false;
+            var host = LoadPrimerHelper(svc);
+            var mod = host.Find("primer-helper");
+            host.Fire(ModEvent.MapLoaded, 382, "Airship");
+            Assert.That(mod.OpenWindows, Is.Empty, "26/26 on the NavMap: no window");
+
+            // another save, 25/26: the window is back, folded to its title, as before
+            svc.Known = 0x03ff_fffe;
+            host.Fire(ModEvent.PrimersChanged);
+            Assert.That(mod.OpenWindows, Has.Count.EqualTo(1), "25/26: the window comes back");
+            Assert.That(mod.OpenWindows[0].Collapsed, Is.True, "folded, as before");
+            Assert.That(mod.OpenWindows[0].Title, Is.EqualTo("Al Bhed Primers 25/26"));
+
+            // the 26th primer is found while the screen is up: the window closes
+            svc.Known = 0x03ff_ffff;
+            host.Fire(ModEvent.PrimersChanged);
+            Assert.That(mod.OpenWindows, Is.Empty, "25 to 26 while on the NavMap: closed");
+
+            // below 26 again: it comes back
+            svc.Known = 0x03ff_fffc;
+            host.Fire(ModEvent.PrimersChanged);
+            Assert.That(mod.OpenWindows, Has.Count.EqualTo(1));
+            Assert.That(mod.OpenWindows[0].Title, Is.EqualTo("Al Bhed Primers 24/26"));
         }
 
         // The NavMap window and the Airship Helper's, laid out together at 16:9 and 21:9: side by side, apart, and
