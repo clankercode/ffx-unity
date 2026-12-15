@@ -207,8 +207,14 @@ namespace FFXU.Runtime.SelfTests
                 for (int i = 0; i < laps; i++)
                 {
                     int before = page.State.AeonPos;
-                    host.TapUpdates(DownScan);
                     double stepBy = Time.realtimeSinceStartupAsDouble + 2.0;
+                    while (!SelfTestInput.TapIfIdle(host, DownScan) && Time.realtimeSinceStartupAsDouble < stepBy)
+                    {
+                        totalFrames++;
+                        if (page.TileKind == "initial") letterFrames++;
+                        else if (page.TileKind == "loading") loadingFrames++;
+                        yield return null;
+                    }
                     while (page.State.AeonPos == before && Time.realtimeSinceStartupAsDouble < stepBy)
                     {
                         totalFrames++;
