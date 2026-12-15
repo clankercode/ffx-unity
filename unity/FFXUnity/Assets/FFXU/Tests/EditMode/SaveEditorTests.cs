@@ -343,6 +343,19 @@ namespace FFXU.Tests
             Assert.That(headerEl, Is.Not.Null);
             Assert.That(headerEl.ClassListContains("pc-mod-section-locked"), Is.True);
 
+            // Right arrow on a locked header must not expand it either (and writes refusal note)
+            page.Navigate(false, false, false, true, false, false);
+            Assert.That(page.IsSectionCollapsed("party"), Is.True, "Right arrow must not expand a locked section");
+
+            // Filter bar while cheats are OFF must NOT expose locked edit actions as flat runnable rows
+            page.TypeFilter("Yuna");
+            Assert.That(page.Current, Is.EqualTo(ModActionsView.Level.Filter));
+            Assert.That(page.RowCount, Is.EqualTo(0), "locked cheat actions must not appear in Filter while cheats are off");
+            page.TypeFilter("Refresh");
+            Assert.That(page.RowCount, Is.EqualTo(1), "unlocked read-only actions still match Filter while cheats are off");
+            page.TypeFilter("");
+            page.Select(0, true); // re-enter Save Editor after clearing filter
+
             // Turn cheats ON -> republish -> edit sections unlock and expand immediately (and Ronso Rages show dynamic names)
             PublishFromMod(mod, cheatsAllowed: true);
             page.Tick();
@@ -360,10 +373,65 @@ namespace FFXU.Tests
             for (int i = 0; i < page.RowCount; i++)
                 if (page.RowText(i).Contains("Cmd-30")) ronsoCount++;
             Assert.That(ronsoCount, Is.EqualTo(12), "all 12 Ronso Rages must be listed with runtime-resolved command names");
+
+            // Filter bar while cheats are ON exposes matching edit actions
+            page.TypeFilter("Yuna");
+            Assert.That(page.RowCount, Is.GreaterThan(0), "unlocked cheat actions match Filter when cheats are on");
         }
 
         [Test]
-        public void BundledSaveEditorAllocatesNothingPerFrameBetweenEvents()
+        public void BundledSaveEditorUsesFallbackNamesBeforeGameLoadsAndRefreshesOnPcMenuOpen()
+        {
+            _services.GameLoaded = false;
+            string bundledDir = Path.Combine(Application.streamingAssetsPath, "mods", "save-editor");
+            string tomlText = File.ReadAllText(Path.Combine(bundledDir, "mod.toml"));
+            string tempDir = Path.Combine(_root, "save-editor");
+            Directory.CreateDirectory(tempDir);
+            File.WriteAllText(Path.Combine(tempDir, "mod.toml"), tomlText.Replace("enabled = false", "enabled = true"));
+            File.Copy(Path.Combine(bundledDir, "main.lua"), Path.Combine(tempDir, "main.lua"));
+
+            var host = Load();
+            var mod = host.Find("save-editor");
+            Assert.That(mod, Is.Not.Null);
+            Assert.That(mod.Running, Is.True, mod.Error);
+            Assert.That(mod.Actions, Has.Some.Matches<ModMenuAction>(a => a.Id == "party-0" && a.Label == "Tidus  [No game]"));
+            Assert.That(mod.Actions, Has.Some.Matches<ModMenuAction>(a => a.Id == "ronso-3068" && a.Label == "0x3068  [No game]"));
+
+            // Once a game loads and Esc opens (even without a map change), menu_open("pc") refreshes rows with live names
+            _services.GameLoaded = true;
+            host.Fire(ModEvent.MenuOpen, "pc");
+            Assert.That(mod.Running, Is.True, mod.Error);
+            Assert.That(mod.Actions, Has.Some.Matches<ModMenuAction>(a => a.Id == "party-0" && a.Label == "Tidus  [Front 1]"));
+            Assert.That(mod.Actions, Has.Some.Matches<ModMenuAction>(a => a.Id == "ronso-3068" && a.Label == "Cmd-3068  [Starting]"));
+        }
+
+        [Test]
+        public void AllFiveSaveCheatCallsRefuseWhenCheatsAreOffAndValidateArguments()
+        {
+            WriteMod("all5",
+                "ffxu.menu.action('run', 'Run', function()\n" +
+                "  local a, e1 = ffxu.cheats.save_set_party_join(0, false)\n" +
+                "  local b, e2 = ffxu.cheats.save_set_party_slot(2, 'front2')\n" +
+                "  local c, e3 = ffxu.cheats.save_set_chest('omeg00_center', true)\n" +
+                "  local d, e4 = ffxu.cheats.save_reset_omega_minigame()\n" +
+                "  local e, e5 = ffxu.cheats.save_set_ronso_rage(0x3073, true)\n" +
+                "  ffxu.log(tostring(a)..','..tostring(b)..','..tostring(c)..','..tostring(d)..','..tostring(e))\n" +
+                "  local bad1 = pcall(ffxu.cheats.save_set_ronso_rage, 0x3067, true)\n" +
+                "  local bad2 = pcall(ffxu.cheats.save_set_party_join, 7, true)\n" +
+                "  local bad3 = pcall(ffxu.cheats.save_set_party_slot, 0, 4)\n" +
+                "  ffxu.log('bad='..tostring(bad1)..','..tostring(bad2)..','..tostring(bad3))\n" +
+                "end)\n", 26, cheats: true);
+
+            _services.Allowed = false;
+            var host = Load();
+            Assert.That(host.RunAction("all5", "run"), Is.Null);
+            Assert.That(_services.Applied, Is.Empty, "none of the 5 save_* cheats may queue while Allow cheat mods is off");
+            Assert.That(_services.Logged, Has.Some.Matches<(string Mod, string Text, bool Error)>(l => l.Mod == "all5" && l.Text == "false,false,false,false,false"));
+            Assert.That(_services.Logged, Has.Some.Matches<(string Mod, string Text, bool Error)>(l => l.Mod == "all5" && l.Text == "bad=false,false,false"));
+        }
+
+        [Test]
+        public void BundledSaveEditorAllocatesNothingPerFrameWhileModsPageIsOpenOrClosed()
         {
             string bundledDir = Path.Combine(Application.streamingAssetsPath, "mods", "save-editor");
             string tomlText = File.ReadAllText(Path.Combine(bundledDir, "mod.toml"));
@@ -377,20 +445,39 @@ namespace FFXU.Tests
             Assert.That(mod, Is.Not.Null);
             Assert.That(mod.Running, Is.True, mod.Error);
 
-            // Warm up
-            for (int i = 0; i < 4; i++)
+            _uiHost = new GameObject("SaveEditorAllocTest");
+            var ui = _uiHost.AddComponent<Ui>();
+            _pauseView = new PauseView(new VisualElement(), ui);
+            PublishFromMod(mod, cheatsAllowed: true);
+            var page = _pauseView.ModsViewForTest;
+
+            // Closed Mods page: 0 allocations per frame
+            Allocations.None("save-editor + ModsView closed", () =>
             {
-                host.Fire(ModEvent.Update);
-                host.Fire(ModEvent.Frame);
-            }
-            long before = GC.GetAllocatedBytesForCurrentThread();
-            for (int i = 0; i < 60; i++)
+                for (int i = 0; i < 60; i++)
+                {
+                    host.Fire(ModEvent.Update);
+                    host.Fire(ModEvent.Frame);
+                    host.PollCheats();
+                    page.Tick();
+                }
+            });
+
+            // Open Mods page: 0 allocations per frame
+            _pauseView.OpenForTest();
+            _pauseView.TickOpen(null, false);
+            _pauseView.SelectHome(PauseView.HomeRow.Mods);
+            page.Tick();
+            Allocations.None("save-editor + ModsView open", () =>
             {
-                host.Fire(ModEvent.Update);
-                host.Fire(ModEvent.Frame);
-            }
-            long after = GC.GetAllocatedBytesForCurrentThread();
-            Assert.That(after - before, Is.EqualTo(0), "save-editor registers no update/frame handlers and must allocate 0 B/frame");
+                for (int i = 0; i < 60; i++)
+                {
+                    host.Fire(ModEvent.Update);
+                    host.Fire(ModEvent.Frame);
+                    host.PollCheats();
+                    page.Tick();
+                }
+            });
         }
 
         [Test]
@@ -404,6 +491,11 @@ namespace FFXU.Tests
                 ("the game refused moving to reserve", "Save Editor: reserve move refused"),
                 ("no free reserve slot", "Save Editor: reserve full"),
                 ("starting Ronso Rages cannot be locked", "Save Editor: starting Rage stays on"),
+                ("too many grants are waiting for the game", "Save Editor: too many grants waiting"),
+                ("Kimahri is fixed in the party", "Save Editor: Kimahri is fixed"),
+                ("Kimahri is fixed in that slot", "Save Editor: Kimahri is fixed"),
+                ("Kimahri cannot leave during this event", "Save Editor: Kimahri locked by event"),
+                ("Kimahri is not available to join the party", "Save Editor: Kimahri not joined"),
                 (ModHost.CheatsOff, "Save Editor: cheats are off"),
             };
             foreach (var (reason, expected) in cases)
