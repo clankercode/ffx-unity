@@ -415,11 +415,11 @@ namespace FFXU.Runtime.SelfTests
             yield return CloseShopViaCancel(host, ui);
             if (_done) yield break;
 
-            // 6. Mark 1 non-worn Favourite (not at index 0) and 1 non-worn ForSale on every front-line party member
+            // 6. Mark 1 non-worn Favourite (not at index 0) and 1 non-worn ForSale on every party member
             //    so whoever acts first in battle shows both glyphs and favourites-first reordering!
             yield return OpenEquipmentPage(host, ui);
             if (_done) yield break;
-            int battlePrepMembers = Math.Min(3, (int)page.State.PlayerCount);
+            int battlePrepMembers = (int)page.State.PlayerCount;
             for (int step = 0; step < battlePrepMembers; step++)
             {
                 page.OnSlotClick(0);
@@ -478,17 +478,33 @@ namespace FFXU.Runtime.SelfTests
             if (_done) yield break;
             yield return WaitSeconds(0.4);
 
-            // Press Right to open right page (Weapon / Armor / Escape), then Confirm on Weapon (row 0).
-            host.TapUpdates(RightScan, 2);
-            yield return WaitUntil(() => ui.Battle.TabLit == BattleMenuView.PageTab.Right && BattleData.Shared.View.List.Depth == 1,
-                "battle right page open");
-            if (_done) yield break;
-            yield return WaitSeconds(0.25);
-
-            host.TapUpdates(ConfirmScan, 2);
-            yield return WaitUntil(() => ui.Battle.GearListActive && BattleData.Shared.View.List.Depth >= 2,
-                "battle weapon list open");
-            if (_done) yield break;
+            // Press Right to open right page (Weapon / Armor / Escape), then confirm Weapon (row 0) once slide-in settles.
+            double rightDeadline = Time.realtimeSinceStartupAsDouble + 8.0;
+            double nextBattleTap = 0;
+            while (!(ui.Battle.GearListActive && BattleData.Shared.View.List.Depth >= 2))
+            {
+                double now = Time.realtimeSinceStartupAsDouble;
+                if (now > rightDeadline)
+                {
+                    var bl = BattleData.Shared.View.List;
+                    Finish(false, $"battle weapon list did not open (depth={bl.Depth}, win=0x{bl.Window:x}, count={bl.Count}, cur={bl.Cursor}, gearActive={ui.Battle.GearListActive})");
+                    yield break;
+                }
+                var blNow = BattleData.Shared.View.List;
+                if (now >= nextBattleTap && blNow.Open)
+                {
+                    if (blNow.Depth == 0)
+                    {
+                        if (SelfTestInput.TapIfIdle(host, RightScan, 2)) nextBattleTap = now + 0.55;
+                    }
+                    else if (blNow.Depth == 1)
+                    {
+                        int scan = blNow.Cursor != 0 ? UpScan : ConfirmScan;
+                        if (SelfTestInput.TapIfIdle(host, scan, 2)) nextBattleTap = now + 0.50;
+                    }
+                }
+                yield return null;
+            }
             yield return WaitSeconds(0.35);
 
             if (ui.Battle.GearRowMarks.Count == 0 || ui.Battle.GearRowMarks[0] != EquipmentMark.Favourite)
