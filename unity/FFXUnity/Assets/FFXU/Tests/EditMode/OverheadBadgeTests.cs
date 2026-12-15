@@ -824,6 +824,95 @@ end)
                 $"downward flying move must converge promptly without deadzone stall (got {anchor.y:F2} vs 10.00)");
         }
 
+        /// <summary>A floating-part monster's head bone (nagi05_a Dark Element, m082): the body stands still while the
+        /// head swings ±4 sideways and ±3 up and down a few times a game second. Played at 60 drawn frames a second.</summary>
+        private static Vector3 FloatingHead(Vector3 body, double g) =>
+            body + new Vector3(
+                4f * (float)Math.Sin(2.0 * Math.PI * 1.7 * g),
+                18f + 3f * (float)Math.Sin(2.0 * Math.PI * 2.3 * g + 1.0),
+                1.5f * (float)Math.Sin(2.0 * Math.PI * 1.1 * g + 0.4));
+
+        /// <summary>Largest frame-to-frame step of the anchor over a still body after it has seen two game seconds.</summary>
+        private static float FloatingPartMaxStep(float speed)
+        {
+            var smoother = new OverheadAnchorSmoother();
+            var body = new Vector3(5f, 0f, -3f);
+            int warm = (int)Math.Ceiling(2.0 / (speed / 60.0));
+            Vector3 prev = default;
+            float maxStep = 0f;
+            for (int f = 0; f <= warm + 120; f++)
+            {
+                double g = f * speed / 60.0;
+                var a = smoother.StepWorld(21, 777, FloatingHead(body, g), body, 18f, g, snap: false);
+                if (f > warm) maxStep = Math.Max(maxStep, Vector3.Distance(a, prev));
+                prev = a;
+            }
+            return maxStep;
+        }
+
+        [Test]
+        public void FloatingPartAnchorStaysStillAtEverySpeedAndFollowsRealMovesInGameTime()
+        {
+            // 1. Still body, swinging head: the bar must not dance, and ×4 must not be jumpier than ×1.
+            float x1 = FloatingPartMaxStep(1f), x2 = FloatingPartMaxStep(2f), x4 = FloatingPartMaxStep(4f);
+            TestContext.WriteLine($"floating part max step: x1 {x1:F4} x2 {x2:F4} x4 {x4:F4}");
+            Assert.That(x1, Is.LessThan(0.05f), $"anchor dances at x1 (max step {x1:F3})");
+            Assert.That(x2, Is.LessThan(0.05f), $"anchor dances at x2 (max step {x2:F3})");
+            Assert.That(x4, Is.LessThan(0.05f), $"anchor dances at x4 (max step {x4:F3})");
+
+            // 2. A real run carries the anchor with the body at once, swing or not.
+            var smoother = new OverheadAnchorSmoother();
+            var body = new Vector3(0f, 0f, 0f);
+            double g = 0.0;
+            Vector3 a = default;
+            for (int f = 0; f < 150; f++, g += 1.0 / 60.0)
+                a = smoother.StepWorld(21, 777, FloatingHead(body, g), body, 18f, g, snap: false);
+            Vector3 rest = a - body;
+            float maxLag = 0f;
+            for (int f = 1; f <= 48; f++, g += 1.0 / 60.0)
+            {
+                body = new Vector3(20f * (f / 48f), 0f, 0f);
+                a = smoother.StepWorld(21, 777, FloatingHead(body, g), body, 18f, g, snap: false);
+                maxLag = Math.Max(maxLag, Vector3.Distance(a - body, rest));
+            }
+            Assert.That(maxLag, Is.LessThan(0.6f), $"a run must carry the anchor with the body (lag {maxLag:F2})");
+
+            // 3. Paused game (time stands still, frames go on): the anchor holds exactly.
+            Vector3 held = a;
+            for (int f = 0; f < 60; f++)
+                a = smoother.StepWorld(21, 777, FloatingHead(body, g) + new Vector3(0f, 0.7f * (f % 2), 0f), body, 18f, g, snap: false);
+            Assert.That(Vector3.Distance(a, held), Is.LessThan(1e-4f), "a paused game must not move the anchor");
+
+            // 4. The head really rises 12 over the body and stays: the anchor follows within 0.6 game s.
+            smoother.Clear();
+            g = 0.0;
+            body = Vector3.zero;
+            var low = body + new Vector3(0f, 18f, 0f);
+            for (int f = 0; f < 60; f++, g += 1.0 / 60.0)
+                smoother.StepWorld(21, 777, low, body, 18f, g, snap: false);
+            var high = low + new Vector3(0f, 12f, 0f);
+            for (int f = 0; f < 36; f++, g += 1.0 / 60.0)
+                a = smoother.StepWorld(21, 777, high, body, 18f, g, snap: false);
+            Assert.That(Math.Abs(a.y - high.y), Is.LessThan(1.0f), $"rise not followed ({a.y:F2} vs {high.y:F2})");
+
+            // 5. ...and back down: the anchor comes down within 2.5 game s (it holds the crest a little first).
+            for (int f = 0; f < 150; f++, g += 1.0 / 60.0)
+                a = smoother.StepWorld(21, 777, low, body, 18f, g, snap: false);
+            Assert.That(Math.Abs(a.y - low.y), Is.LessThan(0.8f), $"fall not followed ({a.y:F2} vs {low.y:F2})");
+
+            // 6. A new battler in the slot, or a cut, starts on the raw head.
+            var other = new Vector3(40f, 9f, 3f);
+            Assert.That(smoother.StepWorld(21, 778, other, Vector3.zero, 18f, g, snap: false), Is.EqualTo(other));
+            Assert.That(smoother.StepWorld(21, 778, low, body, 18f, g + 1.0 / 60.0, snap: true), Is.EqualTo(low));
+
+            // 7. Steady state allocates nothing.
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            for (int f = 0; f < 120; f++, g += 1.0 / 60.0)
+                for (int b = 0; b < 8; b++)
+                    smoother.StepWorld(b, 900 + b, FloatingHead(body, g), body, 18f, g, snap: false);
+            Assert.That(GC.GetAllocatedBytesForCurrentThread() - before, Is.EqualTo(0L), "floating-part anchor allocates");
+        }
+
         [Test]
         public void SteadyStateCaptureAndRonsoModsAllocateZeroBytesPerUpdate()
         {
