@@ -987,8 +987,8 @@ namespace FFXU.Runtime.Field.ClickToMove
 
         private bool IsPointerOverUi(Vector2 screenPos)
         {
-            // lane B408: the FPS card's tabs and plot take their own clicks; a press there never walks.
-            if (FpsHud.ClaimsPress(screenPos)) return true;
+            // lane B408 / B433: the FPS card and Frame Telemetry panel take their own clicks; a press there never walks.
+            if (FpsHud.ClaimsPress(screenPos) || FrameTelemetryView.ClaimsPress(screenPos)) return true;
             if (_uiDoc == null && Ui.Instance != null)
                 _uiDoc = Ui.Instance.GetComponent<UIDocument>();
             if (_uiDoc == null || !_uiDoc.enabled || _uiDoc.rootVisualElement?.panel is not { } panel)

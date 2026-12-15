@@ -317,5 +317,67 @@ namespace FFXU.Tests.EditMode
             });
             Assert.That(bytes, Is.EqualTo(0L));
         }
+
+        [Test]
+        public void BarPickingMapsPointerCoordinatesAndClampsEdges()
+        {
+            Assert.That(FrameTelemetryView.PickBarIndex(0f, 600f, 0), Is.EqualTo(-1));
+            Assert.That(FrameTelemetryView.PickBarIndex(0f, 0f, 10), Is.EqualTo(-1));
+            Assert.That(FrameTelemetryView.PickBarIndex(float.NaN, 600f, 10), Is.EqualTo(-1));
+            Assert.That(FrameTelemetryView.PickBarIndex(0f, 600f, 100), Is.EqualTo(0));
+            Assert.That(FrameTelemetryView.PickBarIndex(300f, 600f, 100), Is.EqualTo(50));
+            Assert.That(FrameTelemetryView.PickBarIndex(599.9f, 600f, 100), Is.EqualTo(99));
+            Assert.That(FrameTelemetryView.PickBarIndex(-20f, 600f, 100), Is.EqualTo(0));
+            Assert.That(FrameTelemetryView.PickBarIndex(800f, 600f, 100), Is.EqualTo(99));
+        }
+
+        [Test]
+        public void WindowOptionsAndUserSettingsPositionPersistRoundTrip()
+        {
+            Assert.That(FrameTelemetryView.WindowOptions, Is.EqualTo(new[] { 0.5, 2.0, 10.0 }));
+            Directory.CreateDirectory(_root);
+            var saved = new UserSettings { TelemetryPanelX = 240f, TelemetryPanelY = 96f };
+            saved.Save(_root);
+            var loaded = UserSettings.Load(_root);
+            Assert.That(loaded.TelemetryPanelX, Is.EqualTo(240f).Within(1e-3f));
+            Assert.That(loaded.TelemetryPanelY, Is.EqualTo(96f).Within(1e-3f));
+        }
+
+        [Test]
+        public void FrameTelemetryViewTogglePauseWindowAndBothLooksWork()
+        {
+            var go = new UnityEngine.GameObject("TelemetryViewTest");
+            try
+            {
+                var view = go.AddComponent<FrameTelemetryView>();
+                Assert.That(view.IsShowing, Is.False);
+                Assert.That(view.WindowIndex, Is.EqualTo(1));
+                Assert.That(view.WindowSeconds, Is.EqualTo(2.0));
+
+                view.SetVisible(true);
+                Assert.That(view.IsShowing, Is.True);
+                Assert.That(view.CardRoot, Is.Not.Null);
+
+                view.SetWindowIndex(0);
+                Assert.That(view.WindowSeconds, Is.EqualTo(0.5));
+                view.SetWindowIndex(2);
+                Assert.That(view.WindowSeconds, Is.EqualTo(10.0));
+
+                view.SetPaused(true);
+                Assert.That(view.IsPaused, Is.True);
+                view.SetPaused(false);
+                Assert.That(view.IsPaused, Is.False);
+
+                view.ApplyLook(classic: true);
+                view.ApplyLook(classic: false);
+
+                view.SetVisible(false);
+                Assert.That(view.IsShowing, Is.False);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(go);
+            }
+        }
     }
 }
