@@ -747,5 +747,19 @@ namespace FFXU.Tests.EditMode
             }
             finally { Object.DestroyImmediate(sub); Object.DestroyImmediate(revSub); }
         }
+
+        [Test]
+        public void TwoSidedPlantCasterFlipsBackFacingNormalTowardLight()
+        {
+            // lane B401 review: FoliageMap's ShadowCaster is Cull Off, so half of a plant's cards have vertex normals
+            // facing away from _LightDirection; URP's negative normal bias would push those vertices toward the sun
+            // and cancel depth bias unless the normal is flipped toward _LightDirection first.
+            string look = Path.GetFullPath(Path.Combine(Application.dataPath, "FFXU", "Runtime", "Look", "Foliage"));
+            string surface = File.ReadAllText(Path.Combine(look, "FoliageSurface.hlsl"));
+            var caster = Regex.Match(surface, "#if FFXU_SHADOW_CASTER[\\s\\S]*?#else");
+            Assert.IsTrue(caster.Success, "FoliageVert must have an FFXU_SHADOW_CASTER branch");
+            StringAssert.Contains("_LightDirection", caster.Value, "two-sided caster must check normal against _LightDirection");
+            StringAssert.DoesNotContain("FfxuShadowCasterClip(world, c.normal)", caster.Value, "must pass light-facing normal, not raw c.normal");
+        }
     }
 }
