@@ -128,6 +128,17 @@ namespace FFXU.Runtime.Looks.Foliage
         /// <summary>Lets go at once (the view is going away, or a hold was refused).</summary>
         public Decision ForceRelease(double now) => Stop(now, timedOut: false);
 
+        /// <summary>
+        /// Lane B427: clears the room decision (when not holding) so a fresh rebuild in the same room (same-room save
+        /// reload, or a covered visibility rebuild) can engage a reveal hold cleanly.
+        /// </summary>
+        public void Reset()
+        {
+            if (Holding) return;
+            _room = "";
+            _decided = false;
+        }
+
         private Decision Stop(double now, bool timedOut)
         {
             if (!Holding) return Decision.None;
@@ -135,6 +146,74 @@ namespace FFXU.Runtime.Looks.Foliage
             LastHoldMs = _since >= 0 ? Math.Max(0, (now - _since) * 1000.0) : 0;
             _since = -1;
             return timedOut ? Decision.TimedOutRelease : Decision.Release;
+        }
+    }
+
+    /// <summary>Lane B427: state-machine verdict for parked pre-battle field foliage while in or leaving a battle.</summary>
+    public enum FoliageParkAction
+    {
+        None,
+        StayParked,
+        Resume,
+        Evict,
+    }
+
+    /// <summary>
+    /// Lane B427 (foliage-after-battle): pure rules deciding when a field room's built foliage, grass, flora and moss
+    /// are parked (hidden, not destroyed) across a battle arena (<c>/btlmap/</c>), resumed intact on the very first
+    /// frame back on that field room, or evicted when the pre-battle map is dropped or settings change.
+    /// </summary>
+    public static class FoliageBattlePark
+    {
+        public static bool IsFieldRoom(string? room) =>
+            !string.IsNullOrEmpty(room) && room.StartsWith("/map/", StringComparison.Ordinal);
+
+        public static bool IsBattleRoom(string? room) =>
+            !string.IsNullOrEmpty(room) && room.StartsWith("/btlmap/", StringComparison.Ordinal);
+
+        /// <summary>
+        /// Whether to park the current field room's built foliage instead of tearing it down when entering a battle.
+        /// </summary>
+        public static bool ShouldPark(
+            bool legacyRebuild,
+            string activeRoom,
+            bool activeReady,
+            bool hasBuiltLayer,
+            bool settingUp,
+            bool waitingForVisible,
+            string nextRoom,
+            string? worldParkedRoom,
+            bool worldParkedPartsMatch,
+            bool buildConfigMatches) =>
+            !legacyRebuild
+            && buildConfigMatches
+            && IsFieldRoom(activeRoom)
+            && activeReady
+            && hasBuiltLayer
+            && !settingUp
+            && !waitingForVisible
+            && IsBattleRoom(nextRoom)
+            && worldParkedRoom == activeRoom
+            && worldParkedPartsMatch;
+
+        /// <summary>
+        /// Per-frame transition while foliage is parked for a battle: resume immediately when returning to the exact
+        /// parked field instance, stay parked while the battle runs and the field map remains parked, or evict on any
+        /// other room, fresh reload, parked-map eviction, or build-configuration change.
+        /// </summary>
+        public static FoliageParkAction StepParked(
+            string parkedRoom,
+            string currentRoom,
+            bool currentPartsMatchParked,
+            string? worldParkedRoom,
+            bool worldParkedPartsMatch,
+            bool buildConfigMatches)
+        {
+            if (!buildConfigMatches || string.IsNullOrEmpty(parkedRoom)) return FoliageParkAction.Evict;
+            if (currentRoom == parkedRoom && currentPartsMatchParked) return FoliageParkAction.Resume;
+            if (IsBattleRoom(currentRoom) && worldParkedRoom == parkedRoom && worldParkedPartsMatch)
+                return FoliageParkAction.StayParked;
+            return FoliageParkAction.Evict;
         }
     }
 }
