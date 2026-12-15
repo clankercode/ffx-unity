@@ -569,7 +569,7 @@ namespace FFXU.Runtime.Looks.Underwater
                         }
                     }
                 }
-            steps.Sort();
+            FloatSort.Sort(steps);
             float p99 = steps.Count > 0 ? steps[Math.Min(steps.Count - 1, (int)(steps.Count * .99))] : 0;
             return (wholeMax, flash, p99, whole);
         }
