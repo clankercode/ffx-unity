@@ -456,10 +456,6 @@ namespace FFXU.Runtime.Media
             }
         }
 
-        /// <summary>Asks the game to skip the movie playing. The picture goes (black until the game ends the movie) and
-        /// its sound with it, in this frame: the native side stops reading the movie's sound and drops the mixed sound not
-        /// yet played; only what Unity's own DSP buffer already holds still plays out. False when the movie cannot be
-        /// skipped (none, over, or forbidden here).</summary>
         /// <summary>Lane B435: the Luca Theater's movie-sphere room (map 184, <c>lchb12</c>). Its films end on the game's
         /// own cancel and the engine refuses to skip them: no "Skip FMV" is offered there.</summary>
         internal const int TheaterMap = 184;
@@ -469,6 +465,10 @@ namespace FFXU.Runtime.Media
         internal bool TheaterMovie =>
             IsActive && GameHost.Instance is { } host && host.View.Current.World.Map == TheaterMap;
 
+        /// <summary>Asks the game to skip the movie playing. The picture goes (black until the game ends the movie) and
+        /// its sound with it, in this frame: the native side stops reading the movie's sound and drops the mixed sound not
+        /// yet played; only what Unity's own DSP buffer already holds still plays out. False when the movie cannot be
+        /// skipped (none, over, or forbidden here).</summary>
         public bool Skip() => Skip(false);
 
         /// <summary><see cref="Skip"/>; <paramref name="byWatch"/> true when the watch ends a movie that gave no picture (the
