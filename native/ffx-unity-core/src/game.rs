@@ -925,6 +925,7 @@ impl Game {
 fn self_check_with_gauge() -> bool {
     crate::battle::self_check_running(std::env::args_os())
         || crate::overdrive::self_check_running(std::env::args_os())
+        || crate::mix::self_check_running(std::env::args_os())
 }
 
 /// Why the game failed to boot or ended with an error, else the last rejected

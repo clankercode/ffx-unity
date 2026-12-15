@@ -317,14 +317,26 @@ namespace FFXU.Runtime.UI
 
         private string SectionKey(string modId, string sectionId) => modId + "\0" + sectionId;
 
+        private static bool CheatsAllowedNow() =>
+            UserSettings.Current.AllowCheatMods || GameSettings.Flag("allow-cheat-mods");
+
+        private static bool IsCheatLocked(ModActionSection section) =>
+            section != null && section.Cheats && !CheatsAllowedNow();
+
         private bool IsCollapsed(string modId, ModActionSection section)
         {
+            if (IsCheatLocked(section)) return true;
             string key = SectionKey(modId, section.Id);
             return _collapsed.TryGetValue(key, out bool val) ? val : section.Collapsed;
         }
 
         private void SetCollapsed(string modId, ModActionSection section, bool collapsed)
         {
+            if (IsCheatLocked(section))
+            {
+                ModActions.SetNote("Allow cheat mods in Settings › Mods to open this section.");
+                return;
+            }
             _collapsed[SectionKey(modId, section.Id)] = collapsed;
             Rebuild(false);
         }
@@ -480,16 +492,22 @@ namespace FFXU.Runtime.UI
         private void AddSectionHeaderRow(ModActionSection section, bool collapsed, int actionCount)
         {
             int rowIndex = _visible.Count;
+            bool locked = IsCheatLocked(section);
             var header = new VisualElement { name = "mod-section-" + section.Id };
             header.AddToClassList("pc-mod-section");
             if (collapsed) header.AddToClassList("pc-mod-section-collapsed");
+            if (locked)
+            {
+                header.AddToClassList("pc-mod-section-cheats-off");
+                header.style.opacity = 0.52f;
+            }
 
             string glyph = collapsed ? "▸ " : "▾ ";
             var title = new Label(glyph + section.Label) { enableRichText = false, pickingMode = PickingMode.Ignore };
             title.AddToClassList("pc-mod-section-title");
             header.Add(title);
 
-            var badge = new Label(CountText(actionCount)) { enableRichText = false, pickingMode = PickingMode.Ignore };
+            var badge = new Label(locked ? "Cheats off" : CountText(actionCount)) { enableRichText = false, pickingMode = PickingMode.Ignore };
             badge.AddToClassList("pc-mod-section-count");
             header.Add(badge);
 
@@ -656,6 +674,8 @@ namespace FFXU.Runtime.UI
                 switch (r.Kind)
                 {
                     case RowKind.SectionHeader:
+                        if (r.Section != null && IsCheatLocked(r.Section))
+                            return "Allow cheat mods in Settings › Mods to open this section.";
                         return r.Section != null ? r.Section.Description : "";
                     case RowKind.Action:
                         return r.Action != null ? r.Action.Description : "";

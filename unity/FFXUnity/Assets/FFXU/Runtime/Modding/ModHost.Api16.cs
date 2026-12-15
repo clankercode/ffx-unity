@@ -29,6 +29,8 @@ namespace FFXU.Modding
     {
         public string Id = "", Label = "", Description = "";
         public bool Collapsed;
+        /// <summary>Per-section cheat gate (B415/B421): folds and greys only this section while cheats are off.</summary>
+        public bool Cheats;
     }
 
     /// <summary>One inline button inside a <see cref="ModMenuAction"/> added with <c>ffxu.menu.row</c> (API 16).</summary>
@@ -91,6 +93,7 @@ namespace FFXU.Modding
             if (label.Trim().Length == 0)
                 throw new ScriptRuntimeException("ffxu.menu.section: the label is empty");
             bool collapsed = false;
+            bool cheats = false;
             string description = "";
             if (a.Count > 2 && !a[2].IsNil())
             {
@@ -107,6 +110,13 @@ namespace FFXU.Modding
                         if (col.Type != DataType.Boolean)
                             throw new ScriptRuntimeException("ffxu.menu.section: opts.collapsed must be a boolean");
                         collapsed = col.Boolean;
+                    }
+                    var cht = opts.Get("cheats");
+                    if (!cht.IsNil())
+                    {
+                        if (cht.Type != DataType.Boolean)
+                            throw new ScriptRuntimeException("ffxu.menu.section: opts.cheats must be a boolean");
+                        cheats = cht.Boolean;
                     }
                     var desc = opts.Get("description");
                     if (!desc.IsNil())
@@ -126,13 +136,13 @@ namespace FFXU.Modding
             foreach (var old in m.MenuSections)
                 if (old.Id == id)
                 {
-                    old.Label = label; old.Description = description; old.Collapsed = collapsed;
+                    old.Label = label; old.Description = description; old.Collapsed = collapsed; old.Cheats = cheats;
                     ActionsVersion++;
                     return DynValue.True;
                 }
             if (m.MenuSections.Count >= MaxSections)
                 throw new ScriptRuntimeException($"ffxu.menu.section: a mod may add {MaxSections} sections at most");
-            m.MenuSections.Add(new ModMenuSection { Id = id, Label = label, Description = description, Collapsed = collapsed });
+            m.MenuSections.Add(new ModMenuSection { Id = id, Label = label, Description = description, Collapsed = collapsed, Cheats = cheats });
             ActionsVersion++;
             return DynValue.True;
         }

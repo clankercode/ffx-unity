@@ -390,13 +390,17 @@ namespace FFXU.Modding
 
         private DynValue PairToLua(Mod m, IModMix svc, in MixCatalog.Pair p, string what)
         {
+            string aName = svc.ResolveMixItemName(p.ItemA) ?? "";
+            string bName = svc.ResolveMixItemName(p.ItemB) ?? "";
             var t = new Table(m.Script);
             t.Set("a", DynValue.NewNumber(p.ItemA));
-            t.Set("a_name", DynValue.NewString(svc.ResolveMixItemName(p.ItemA) ?? ""));
+            t.Set("a_name", DynValue.NewString(aName));
             t.Set("a_count", DynValue.NewNumber(p.CountA));
+            t.Set("a_label", DynValue.NewString($"{aName} ×{p.CountA}"));
             t.Set("b", DynValue.NewNumber(p.ItemB));
-            t.Set("b_name", DynValue.NewString(svc.ResolveMixItemName(p.ItemB) ?? ""));
+            t.Set("b_name", DynValue.NewString(bName));
             t.Set("b_count", DynValue.NewNumber(p.CountB));
+            t.Set("b_label", DynValue.NewString($"{bName} ×{p.CountB}"));
             t.Set("available", DynValue.NewBoolean(p.Available));
             return ReadOnly(m, t, what);
         }
@@ -424,22 +428,31 @@ namespace FFXU.Modding
             try
             {
                 var entries = MixCatalog.Build(table, counts);
-                var arr = new Table(m.Script);
+                var names = new string[entries.Count];
+                var order = new int[entries.Count];
                 for (int i = 0; i < entries.Count; i++)
                 {
-                    var e = entries[i];
+                    names[i] = svc.ResolveMixCommandName(entries[i].ResultId) ?? "";
+                    order[i] = i;
+                }
+                Array.Sort(order, (ia, ib) =>
+                {
+                    int c = string.CompareOrdinal(names[ia], names[ib]);
+                    return c != 0 ? c : entries[ia].ResultId.CompareTo(entries[ib].ResultId);
+                });
+                var arr = new Table(m.Script);
+                for (int i = 0; i < order.Length; i++)
+                {
+                    int idx = order[i];
+                    var e = entries[idx];
                     var row = new Table(m.Script);
                     row.Set("result", DynValue.NewNumber(e.ResultId));
-                    row.Set("name", DynValue.NewString(svc.ResolveMixCommandName(e.ResultId) ?? ""));
+                    row.Set("name", DynValue.NewString(names[idx]));
                     row.Set("available", DynValue.NewBoolean(e.Available));
                     row.Set("pair_count", DynValue.NewNumber(e.TotalPairs));
                     row.Set("available_count", DynValue.NewNumber(e.AvailablePairs));
                     if (e.HasBest) row.Set("best_pair", PairToLua(m, svc, e.BestPair, "ffxu.mix.catalog().best_pair"));
                     if (e.HasSample) row.Set("sample_pair", PairToLua(m, svc, e.SamplePair, "ffxu.mix.catalog().sample_pair"));
-                    var top = new Table(m.Script);
-                    for (int k = 0; k < e.TopAvailable.Count; k++)
-                        top.Set(k + 1, PairToLua(m, svc, e.TopAvailable[k], "ffxu.mix.catalog().available_pairs"));
-                    row.Set("available_pairs", ReadOnly(m, top, "ffxu.mix.catalog().available_pairs"));
                     arr.Set(i + 1, ReadOnly(m, row, "ffxu.mix.catalog()"));
                 }
                 m.MixCatCached = ReadOnly(m, arr, "ffxu.mix.catalog()");
@@ -487,29 +500,34 @@ namespace FFXU.Modding
                 throw new ScriptRuntimeException($"{where.Format()}: tabs requires a table of tab definitions");
             int n = Math.Min(tabsVal.Table.Length, MaxTabs);
             m.Budget.Charge(n * 8L);
-            bool changed = n != item.Tabs.Count;
-            for (int i = 0; i < n; i++)
+            m.Budget.BeginHost();
+            try
             {
-                var entryVal = tabsVal.Table.Get(i + 1);
-                if (entryVal.Type != DataType.Table)
-                    throw new ScriptRuntimeException($"{where.Format()}: tab {i + 1} must be a table");
-                var et = entryVal.Table;
-                var tab = new ModTabEntry
+                bool changed = n != item.Tabs.Count;
+                for (int i = 0; i < n; i++)
                 {
-                    Id = Clip(Text(et, "id", (i + 1).ToString()), 32),
-                    Label = Clip(Text(et, "label", ""), 40),
-                    Active = et.Get("active").CastToBool(),
-                    Disabled = et.Get("disabled").CastToBool(),
-                    Color = Color(et, "color", where),
-                };
-                if (i < item.Tabs.Count)
-                {
-                    if (!item.Tabs[i].SameAs(tab)) { item.Tabs[i] = tab; changed = true; }
+                    var entryVal = tabsVal.Table.Get(i + 1);
+                    if (entryVal.Type != DataType.Table)
+                        throw new ScriptRuntimeException($"{where.Format()}: tab {i + 1} must be a table");
+                    var et = entryVal.Table;
+                    var tab = new ModTabEntry
+                    {
+                        Id = Clip(Text(et, "id", (i + 1).ToString()), 32),
+                        Label = Clip(Text(et, "label", ""), 40),
+                        Active = et.Get("active").CastToBool(),
+                        Disabled = et.Get("disabled").CastToBool(),
+                        Color = Color(et, "color", where),
+                    };
+                    if (i < item.Tabs.Count)
+                    {
+                        if (!item.Tabs[i].SameAs(tab)) { item.Tabs[i] = tab; changed = true; }
+                    }
+                    else { item.Tabs.Add(tab); changed = true; }
                 }
-                else { item.Tabs.Add(tab); changed = true; }
+                if (item.Tabs.Count > n) { item.Tabs.RemoveRange(n, item.Tabs.Count - n); changed = true; }
+                return changed;
             }
-            if (item.Tabs.Count > n) { item.Tabs.RemoveRange(n, item.Tabs.Count - n); changed = true; }
-            return changed;
+            finally { m.Budget.EndHost(); }
         }
 
         private bool ReadCardsItem(Mod m, ModItem item, Table t, Where where)
@@ -519,67 +537,72 @@ namespace FFXU.Modding
                 throw new ScriptRuntimeException($"{where.Format()}: cards requires a table of card rows");
             int n = Math.Min(rowsVal.Table.Length, MaxCards);
             m.Budget.Charge(n * 8L);
-            bool changed = n != item.Cards.Count;
-            for (int i = 0; i < n; i++)
+            m.Budget.BeginHost();
+            try
             {
-                var rowVal = rowsVal.Table.Get(i + 1);
-                if (rowVal.Type != DataType.Table)
-                    throw new ScriptRuntimeException($"{where.Format()}: card {i + 1} must be a table");
-                var rt = rowVal.Table;
-                while (item.Cards.Count <= i) item.Cards.Add(new ModCardRow());
-                var row = item.Cards[i];
-                string badge = Clip(Text(rt, "badge", ""), 8);
-                uint badgeCol = Color(rt, "badge_color", where);
-                uint badgeTxtCol = Color(rt, "badge_text_color", where);
-                string title = Clip(Text(rt, "title", ""), ItemTextLength);
-                string mark = Clip(Text(rt, "mark", ""), 24);
-                uint markCol = Color(rt, "mark_color", where);
-                string sub = Clip(Text(rt, "sub", ""), ItemTextLength);
-                bool muted = rt.Get("muted").CastToBool();
-                bool hl = rt.Get("highlight").CastToBool();
-                if (row.Badge != badge || row.BadgeColor != badgeCol || row.BadgeTextColor != badgeTxtCol
-                    || row.Title != title || row.Mark != mark || row.MarkColor != markCol
-                    || row.Sub != sub || row.Muted != muted || row.Highlight != hl)
+                bool changed = n != item.Cards.Count;
+                for (int i = 0; i < n; i++)
                 {
-                    row.Badge = badge; row.BadgeColor = badgeCol; row.BadgeTextColor = badgeTxtCol;
-                    row.Title = title; row.Mark = mark; row.MarkColor = markCol;
-                    row.Sub = sub; row.Muted = muted; row.Highlight = hl;
-                    changed = true;
-                }
-                var chipsVal = rt.Get("chips");
-                int cn = chipsVal.Type == DataType.Table ? Math.Min(chipsVal.Table.Length, MaxCardChips) : 0;
-                if (cn != row.Chips.Count) changed = true;
-                for (int c = 0; c < cn; c++)
-                {
-                    var cv = chipsVal.Table.Get(c + 1);
-                    ModCardChip chip;
-                    if (cv.Type == DataType.Table)
+                    var rowVal = rowsVal.Table.Get(i + 1);
+                    if (rowVal.Type != DataType.Table)
+                        throw new ScriptRuntimeException($"{where.Format()}: card {i + 1} must be a table");
+                    var rt = rowVal.Table;
+                    while (item.Cards.Count <= i) item.Cards.Add(new ModCardRow());
+                    var row = item.Cards[i];
+                    string badge = Clip(Text(rt, "badge", ""), 8);
+                    uint badgeCol = Color(rt, "badge_color", where);
+                    uint badgeTxtCol = Color(rt, "badge_text_color", where);
+                    string title = Clip(Text(rt, "title", ""), ItemTextLength);
+                    string mark = Clip(Text(rt, "mark", ""), 24);
+                    uint markCol = Color(rt, "mark_color", where);
+                    string sub = Clip(Text(rt, "sub", ""), ItemTextLength);
+                    bool muted = rt.Get("muted").CastToBool();
+                    bool hl = rt.Get("highlight").CastToBool();
+                    if (row.Badge != badge || row.BadgeColor != badgeCol || row.BadgeTextColor != badgeTxtCol
+                        || row.Title != title || row.Mark != mark || row.MarkColor != markCol
+                        || row.Sub != sub || row.Muted != muted || row.Highlight != hl)
                     {
-                        chip = new ModCardChip
+                        row.Badge = badge; row.BadgeColor = badgeCol; row.BadgeTextColor = badgeTxtCol;
+                        row.Title = title; row.Mark = mark; row.MarkColor = markCol;
+                        row.Sub = sub; row.Muted = muted; row.Highlight = hl;
+                        changed = true;
+                    }
+                    var chipsVal = rt.Get("chips");
+                    int cn = chipsVal.Type == DataType.Table ? Math.Min(chipsVal.Table.Length, MaxCardChips) : 0;
+                    if (cn != row.Chips.Count) changed = true;
+                    for (int c = 0; c < cn; c++)
+                    {
+                        var cv = chipsVal.Table.Get(c + 1);
+                        ModCardChip chip;
+                        if (cv.Type == DataType.Table)
                         {
-                            Text = Clip(Text(cv.Table, "text", ""), 48),
-                            Color = Color(cv.Table, "color", where),
-                            Muted = cv.Table.Get("muted").CastToBool(),
-                        };
+                            chip = new ModCardChip
+                            {
+                                Text = Clip(Text(cv.Table, "text", ""), 48),
+                                Color = Color(cv.Table, "color", where),
+                                Muted = cv.Table.Get("muted").CastToBool(),
+                            };
+                        }
+                        else
+                        {
+                            chip = new ModCardChip { Text = Clip(cv.ToPrintString(), 48) };
+                        }
+                        if (c < row.Chips.Count)
+                        {
+                            if (!row.Chips[c].SameAs(chip)) { row.Chips[c] = chip; changed = true; }
+                        }
+                        else { row.Chips.Add(chip); changed = true; }
                     }
-                    else
-                    {
-                        chip = new ModCardChip { Text = Clip(cv.ToPrintString(), 48) };
-                    }
-                    if (c < row.Chips.Count)
-                    {
-                        if (!row.Chips[c].SameAs(chip)) { row.Chips[c] = chip; changed = true; }
-                    }
-                    else { row.Chips.Add(chip); changed = true; }
+                    if (row.Chips.Count > cn) { row.Chips.RemoveRange(cn, row.Chips.Count - cn); changed = true; }
                 }
-                if (row.Chips.Count > cn) { row.Chips.RemoveRange(cn, row.Chips.Count - cn); changed = true; }
+                if (item.Cards.Count > n) { item.Cards.RemoveRange(n, item.Cards.Count - n); changed = true; }
+                int mh = (int)Clamp(Number(t, "max_height", 0), 0, 900);
+                if (mh != item.MaxHeight) { item.MaxHeight = mh; changed = true; }
+                int sel = (int)Clamp(Number(t, "selected", 0), 0, MaxCards);
+                if (sel != item.Selected) { item.Selected = sel; changed = true; }
+                return changed;
             }
-            if (item.Cards.Count > n) { item.Cards.RemoveRange(n, item.Cards.Count - n); changed = true; }
-            int mh = (int)Clamp(Number(t, "max_height", 0), 0, 900);
-            if (mh != item.MaxHeight) { item.MaxHeight = mh; changed = true; }
-            int sel = (int)Clamp(Number(t, "selected", 0), 0, MaxCards);
-            if (sel != item.Selected) { item.Selected = sel; changed = true; }
-            return changed;
+            finally { m.Budget.EndHost(); }
         }
     }
 }

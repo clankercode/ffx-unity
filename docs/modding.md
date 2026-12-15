@@ -1256,8 +1256,11 @@ adjust any scorer's saved competition goals.
 `api = 26` in `mod.toml` (lane B421, mix-tracker). Everything in API 1 to 25 stays; older mods (`api <= 25`) see none
 of the API 26 additions.
 
-### Draggable & rich windows (`ffxu.ui.window`, `ffxu.ui.scroll`)
+### Draggable & rich windows (`ffxu.ui.window`, `ffxu.ui.scroll`) and per-section cheat gates
 
+- `ffxu.menu.section(id, label, { cheats = true })` (matching B415's per-section shape): folds and greys only that
+  section in Esc › Mods while Settings › Mods › **Allow cheat mods** is off, leaving non-cheat sections of the same mod
+  open and usable.
 - Window options: `draggable = true` (left-drag title bar moves and clamps inside the layer via shared `WindowDrag`,
   while a short click `< 4 px` still toggles `collapsible`), `drag_x` / `drag_y` (remembered top-left position in
   layer-local UI pixels), `on_move = function(x, y) end` (fired on drop), and `max_height` (capped to viewport).

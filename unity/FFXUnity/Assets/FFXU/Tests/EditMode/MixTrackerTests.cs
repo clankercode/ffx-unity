@@ -513,5 +513,253 @@ namespace FFXU.Tests
                 Assert.That(bytes, Is.EqualTo(0L), $"steady battle frames with Mix Tracker open allocated {bytes} B over 30 frames");
             }
         }
+        // ---- 8. Per-section cheats = true on ffxu.menu.section (B415/B421 shape) ----------------------------------
+
+        [Test]
+        public void MenuSectionCheatsOptionFoldsAndGreysOnlyTheCheatSectionWhenCheatsAreOff()
+        {
+            var host = LoadBundled();
+            var mod = host.Find("mix-tracker");
+            Assert.That(mod.Running, Is.True, mod.Error);
+            ModMenuSection trackerSec = null, cheatSec = null;
+            foreach (var s in mod.Sections)
+            {
+                if (s.Id == "mix-tracker") trackerSec = s;
+                if (s.Id == "mix-tracker-cheat") cheatSec = s;
+            }
+            Assert.That(trackerSec, Is.Not.Null);
+            Assert.That(cheatSec, Is.Not.Null);
+            Assert.That(trackerSec.Cheats, Is.False, "tracker section stays usable when cheats are off");
+            Assert.That(cheatSec.Cheats, Is.True, "cheat tier section carries cheats = true");
+
+            // Verify ModActionsView folds and greys ONLY the cheat section while AllowCheatMods is false.
+            var group = new ModActionGroup { ModId = mod.Id, Name = mod.Name };
+            foreach (var s in mod.Sections)
+                group.Sections.Add(new ModActionSection { Id = s.Id, Label = s.Label, Description = s.Description, Collapsed = s.Collapsed, Cheats = s.Cheats });
+            foreach (var a in mod.Actions)
+            {
+                var item = new ModAction { Id = a.Id, Label = a.Label, Description = a.Description, SectionId = a.SectionId };
+                foreach (var b in a.Buttons) item.Buttons.Add(new ModActionButton { Id = b.Id, Label = b.Label, Description = b.Description });
+                group.Actions.Add(item);
+            }
+            ModActions.Set(new[] { group });
+
+            bool saved = FFXU.Runtime.UserSettings.Current.AllowCheatMods;
+            var go = new GameObject("MixTrackerCheatsSectionTest");
+            try
+            {
+                var ui = go.AddComponent<Ui>();
+                var parent = new VisualElement();
+                FFXU.Runtime.UserSettings.Current.AllowCheatMods = false;
+                var view = new ModActionsView(parent, ui);
+                view.Open();
+                // Tracker section is expanded (header + 2 actions = 3 rows), cheat section is folded (1 header row, 0 child rows) = 4 rows total.
+                Assert.That(view.RowCount, Is.EqualTo(4), "only the cheat section folds while cheats are off; tracker section stays expanded");
+                Assert.That(view.IsSectionCollapsed("mix-tracker"), Is.False);
+                Assert.That(view.IsSectionCollapsed("mix-tracker-cheat"), Is.True);
+                var cheatHeader = parent.Q("mod-section-mix-tracker-cheat");
+                var trackerHeader = parent.Q("mod-section-mix-tracker");
+                Assert.That(trackerHeader, Is.Not.Null);
+                Assert.That(cheatHeader, Is.Not.Null);
+                Assert.That(trackerHeader.ClassListContains("pc-mod-section-cheats-off"), Is.False);
+                Assert.That(cheatHeader.ClassListContains("pc-mod-section-cheats-off"), Is.True, "cheat section is greyed");
+
+                FFXU.Runtime.UserSettings.Current.AllowCheatMods = true;
+                view.Open();
+                // Now cheat section expands too (+1 button row = 5 rows) and is no longer greyed.
+                Assert.That(view.RowCount, Is.EqualTo(5), "cheat section unfolds when Allow cheat mods is on");
+                Assert.That(view.IsSectionCollapsed("mix-tracker-cheat"), Is.False);
+                var cheatHeaderOn = parent.Q("mod-section-mix-tracker-cheat");
+                Assert.That(cheatHeaderOn.ClassListContains("pc-mod-section-cheats-off"), Is.False);
+            }
+            finally
+            {
+                FFXU.Runtime.UserSettings.Current.AllowCheatMods = saved;
+                ModActions.ResetForTest();
+                UnityEngine.Object.DestroyImmediate(go);
+            }
+        }
+
+        // ---- 9. WindowDrag.Controller with real PointerId.mousePointerId (IPointerEvent), PointerCancel, and Dispose ----
+
+        private sealed class TestMousePointer : IPointerEvent
+        {
+            public int pointerId { get; set; } = PointerId.mousePointerId;
+            public string pointerType => UnityEngine.UIElements.PointerType.mouse;
+            public bool isPrimary => true;
+            public int button { get; set; }
+            public int pressedButtons { get; set; }
+            public Vector3 position { get; set; }
+            public Vector3 localPosition { get; set; }
+            public Vector3 deltaPosition => Vector3.zero;
+            public float deltaTime => 0f;
+            public int clickCount => 1;
+            public float pressure => 0f;
+            public float tangentialPressure => 0f;
+            public float altitudeAngle => 0f;
+            public float azimuthAngle => 0f;
+            public float twist => 0f;
+            public Vector2 tilt => Vector2.zero;
+            public PenStatus penStatus => PenStatus.None;
+            public Vector2 radius => Vector2.zero;
+            public Vector2 radiusVariance => Vector2.zero;
+            public EventModifiers modifiers => EventModifiers.None;
+            public bool shiftKey => false;
+            public bool ctrlKey => false;
+            public bool commandKey => false;
+            public bool altKey => false;
+            public bool actionKey => false;
+        }
+
+        private static TestMousePointer MousePtr(Vector2 pos, int pressedButtons = 1) => new TestMousePointer
+        {
+            pointerId = PointerId.mousePointerId,
+            button = 0,
+            pressedButtons = pressedButtons,
+            position = pos,
+            localPosition = pos,
+        };
+
+        [Test]
+        public void WindowDragControllerHandlesMousePointerIdCancelAndDisposeRelease()
+        {
+            using (var panel = new ModdingTests.ToastPanel())
+            {
+                panel.Root.style.width = 1280;
+                panel.Root.style.height = 720;
+                var target = new VisualElement();
+                target.style.position = Position.Absolute;
+                target.style.left = 20;
+                target.style.top = 20;
+                target.style.width = 300;
+                target.style.height = 200;
+                var handle = new VisualElement();
+                handle.style.width = 300;
+                handle.style.height = 28;
+                target.Add(handle);
+                panel.Root.Add(target);
+                panel.Layout();
+
+                var moves = new List<Vector2>();
+                var drops = new List<Vector2>();
+                int clicks = 0;
+
+                var ctrl = WindowDrag.Attach(
+                    handle, target, () => panel.Root, () => true,
+                    pos => { moves.Add(pos); WindowDrag.ApplyTopLeft(target, pos); },
+                    pos => drops.Add(pos),
+                    () => clicks++);
+
+                // 1) Drag driven with PointerId.mousePointerId (IPointerEvent, not UnityEngine.Event)
+                using (var down = PointerDownEvent.GetPooled(MousePtr(new Vector2(50, 30), pressedButtons: 1)))
+                {
+                    Assert.That(down.pointerId, Is.EqualTo(PointerId.mousePointerId));
+                    down.target = handle;
+                    handle.SendEvent(down);
+                }
+                Assert.That(handle.HasPointerCapture(PointerId.mousePointerId), Is.True, "mouse down captures PointerId.mousePointerId");
+                Assert.That(ctrl.IsDragging, Is.False);
+
+                using (var move = PointerMoveEvent.GetPooled(MousePtr(new Vector2(210, 140), pressedButtons: 1)))
+                { move.target = handle; handle.SendEvent(move); }
+                Assert.That(ctrl.IsDragging, Is.True);
+                Assert.That(moves, Has.Count.EqualTo(1));
+
+                using (var up = PointerUpEvent.GetPooled(MousePtr(new Vector2(210, 140), pressedButtons: 0)))
+                { up.target = handle; handle.SendEvent(up); }
+                Assert.That(ctrl.IsDragging, Is.False);
+                Assert.That(handle.HasPointerCapture(PointerId.mousePointerId), Is.False, "mouse up releases capture");
+                Assert.That(drops, Has.Count.EqualTo(1));
+                Assert.That(clicks, Is.EqualTo(0));
+
+                // 2) PointerCancelEvent before threshold cancels capture without firing onClick or onDrop
+                using (var down = PointerDownEvent.GetPooled(MousePtr(new Vector2(210, 140), pressedButtons: 1)))
+                { down.target = handle; handle.SendEvent(down); }
+                Assert.That(handle.HasPointerCapture(PointerId.mousePointerId), Is.True);
+                using (var cancel = PointerCancelEvent.GetPooled(MousePtr(new Vector2(211, 140), pressedButtons: 0)))
+                { cancel.target = handle; handle.SendEvent(cancel); }
+                Assert.That(handle.HasPointerCapture(PointerId.mousePointerId), Is.False, "PointerCancel releases mouse capture");
+                Assert.That(ctrl.IsDragging, Is.False);
+                Assert.That(clicks, Is.EqualTo(0), "PointerCancel does not trigger onClick");
+                Assert.That(drops, Has.Count.EqualTo(1));
+
+                // 3) PointerCancelEvent mid-drag ends drag, releases capture, and commits final position via onDrop
+                using (var down = PointerDownEvent.GetPooled(MousePtr(new Vector2(210, 140), pressedButtons: 1)))
+                { down.target = handle; handle.SendEvent(down); }
+                using (var move = PointerMoveEvent.GetPooled(MousePtr(new Vector2(300, 200), pressedButtons: 1)))
+                { move.target = handle; handle.SendEvent(move); }
+                Assert.That(ctrl.IsDragging, Is.True);
+                using (var cancel = PointerCancelEvent.GetPooled(MousePtr(new Vector2(300, 200), pressedButtons: 0)))
+                { cancel.target = handle; handle.SendEvent(cancel); }
+                Assert.That(ctrl.IsDragging, Is.False);
+                Assert.That(handle.HasPointerCapture(PointerId.mousePointerId), Is.False);
+                Assert.That(drops, Has.Count.EqualTo(2));
+
+                // 4) Dispose() while holding PointerId.mousePointerId capture MUST release it!
+                using (var down = PointerDownEvent.GetPooled(MousePtr(new Vector2(300, 200), pressedButtons: 1)))
+                { down.target = handle; handle.SendEvent(down); }
+                using (var move = PointerMoveEvent.GetPooled(MousePtr(new Vector2(360, 240), pressedButtons: 1)))
+                { move.target = handle; handle.SendEvent(move); }
+                Assert.That(handle.HasPointerCapture(PointerId.mousePointerId), Is.True, "capture held before Dispose");
+                Assert.That(ctrl.IsDragging, Is.True);
+
+                ctrl.Dispose();
+                Assert.That(ctrl.IsDragging, Is.False, "Dispose ends active drag");
+                Assert.That(handle.HasPointerCapture(PointerId.mousePointerId), Is.False,
+                    "Dispose must release held PointerId.mousePointerId capture (even when mousePointerId <= 0)");
+            }
+        }
+
+        // ---- 10. Full 64-Mix / 112-item cheat catalog switch stays within ModHost's 4 ms event budget ----
+
+        [Test]
+        public void Full64MixCatalogSwitchStaysWithinEventBudget()
+        {
+            const int itemCount = 112;
+            var res = new ushort[itemCount * (itemCount + 1) / 2];
+            int k = 0;
+            for (int hi = 0; hi < itemCount; hi++)
+            {
+                int rowBase = hi * (hi + 1) / 2;
+                for (int lo = 0; lo <= hi; lo++)
+                {
+                    res[rowBase + lo] = (ushort)(0x308b + (k++ % 64));
+                }
+            }
+            _services.Table = new MixTableData(itemCount, res);
+            for (int i = 0; i < 40; i++) _services.InvCounts[0x2000 + i] = 10 + i;
+            _services.CheatsAllowedFlag = true;
+            _state.Battle = true;
+            _state.MixMenu = true;
+
+            var host = LoadBundled();
+            var mod = host.Find("mix-tracker");
+            Assert.That(mod.Running, Is.True, mod.Error);
+
+            // Exhaust WarmCalls so the tab switch runs under the strict 4 ms EventBudgetMs.
+            for (int w = 0; w < 10; w++) host.Fire(ModEvent.MixChanged);
+
+            var win = mod.OpenWindows[0];
+            var modeTabs = FindItem(win, "mode-tabs");
+            Assert.That(modeTabs, Is.Not.Null);
+            host.ClickTab(win, win.Items.IndexOf(modeTabs), "all");
+            TestContext.Out.WriteLine($"Full 64-Mix switch: steps={mod.BudgetSteps} (FreeSteps={ModBudget.FreeSteps})");
+            Assert.That(mod.Running, Is.True, $"switching to full 64-Mix catalog must stay within 4 ms budget: {mod.Error}");
+            Assert.That(mod.BudgetSteps, Is.LessThan(ModBudget.FreeSteps),
+                "switching to full 64-Mix catalog must stay below FreeSteps so slow/busy boxes never trip the 4 ms budget");
+
+            var allCards = FindItem(win, "mix-cards");
+            Assert.That(allCards, Is.Not.Null);
+            Assert.That(allCards.Cards, Has.Count.EqualTo(64), "all 64 Mixes rendered in cheat catalog");
+
+            // Switching tier filter and clicking a card must also stay within budget.
+            var tierTabs = FindItem(win, "tier-tabs");
+            host.ClickTab(win, win.Items.IndexOf(tierTabs), "S");
+            Assert.That(mod.Running, Is.True, mod.Error);
+            var sCards = FindItem(win, "mix-cards");
+            Assert.That(sCards.Cards.Count, Is.GreaterThanOrEqualTo(6));
+            host.ClickCard(win, win.Items.IndexOf(sCards), 1);
+            Assert.That(mod.Running, Is.True, mod.Error);
+        }
     }
 }

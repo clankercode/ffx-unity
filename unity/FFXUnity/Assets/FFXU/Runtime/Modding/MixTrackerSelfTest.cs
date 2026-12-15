@@ -241,7 +241,7 @@ namespace FFXU.Modding
             if (!_shotsOnly)
             {
                 // 3. Drag the window via WindowMoved + verify position persists across reload & store file!
-                float targetX = 280f, targetY = 54f;
+                float targetX = 80f, targetY = 48f;
                 win.HasDragPos = true;
                 win.DragX = targetX;
                 win.DragY = targetY;

@@ -11,10 +11,15 @@ local WINDOW_ID = "mix-tracker"
 local CARDS_ID = "mix-cards"
 local TOP_CARDS_ID = "mix-top-cards"
 
-local DEFAULT_WIDTH = 440
-local DEFAULT_MAX_HEIGHT = 430
-local DEFAULT_CARDS_HEIGHT = 240
-local CHEAT_TOP_LIMIT = 4
+local DEFAULT_WIDTH = 420
+local DEFAULT_MAX_HEIGHT = 352
+local DEFAULT_CARDS_HEIGHT = 195
+local CHEAT_TOP_LIMIT = 2
+
+local TIER_BY_ID = Tiers.BY_RESULT
+local TIER_RANK = Tiers.RANK
+local TIER_COLORS = Tiers.COLORS
+local TIER_TEXT_COLORS = Tiers.TEXT_COLORS
 
 local COLOR_READY = "#a3ffb0"
 local COLOR_SHORT = "#ff9d8a"
@@ -38,6 +43,7 @@ local window_open = false
 local seen_version = 1
 local selected_result = 0
 local last_sig = ""
+local cheat_cache = nil
 local draw
 
 local function pair_key(a, b)
@@ -82,19 +88,19 @@ local function make_pair_chips(a, a_name, ca, b, b_name, cb, extra_more, muted_r
   local b_ok = need_same and (cb >= 2) or (cb >= 1)
   local chips = {
     {
-      text = string.format("%s ×%d", a_name, ca),
+      text = a_name .. " ×" .. ca,
       color = a_ok and COLOR_CHIP_OK or (muted_row and COLOR_MUTED or COLOR_SHORT),
       muted = not a_ok,
     },
     {
-      text = string.format("%s ×%d", b_name, cb),
+      text = b_name .. " ×" .. cb,
       color = b_ok and COLOR_CHIP_OK or (muted_row and COLOR_MUTED or COLOR_SHORT),
       muted = not b_ok,
     },
   }
   if extra_more and extra_more > 0 then
-    chips[#chips + 1] = {
-      text = string.format("+%d more", extra_more),
+    chips[3] = {
+      text = "+" .. extra_more .. " more",
       color = COLOR_GOLD,
       muted = muted_row,
     }
@@ -103,6 +109,18 @@ local function make_pair_chips(a, a_name, ca, b, b_name, cb, extra_more, muted_r
 end
 
 -- ---- Seen recipes builder ------------------------------------------------------------------------------------------
+
+local function count_seen_results()
+  local seen_ids = {}
+  local n = 0
+  for _, rec in pairs(ffxu.store.seen) do
+    if type(rec) == "table" and type(rec.result) == "number" and not seen_ids[rec.result] then
+      seen_ids[rec.result] = true
+      n = n + 1
+    end
+  end
+  return n
+end
 
 local function build_seen_entries(counts)
   local by_result = {}
@@ -211,106 +229,147 @@ local function build_seen_cards(entries)
 end
 
 -- ---- Cheat catalog builder (requires Allow cheat mods) -------------------------------------------------------------
+-- Single-pass O(n) bucketing over ffxu.mix.catalog() (which arrives pre-sorted by localized name from C#),
+-- keeping the full 64-Mix switch well under ModBudget.FreeSteps on every machine.
 
-local function build_cheat_entries()
+local function ensure_cheat_cache(inv_ver)
+  if cheat_cache and cheat_cache.inv == inv_ver then
+    return cheat_cache
+  end
   local catalog = ffxu.mix.catalog()
   if not catalog then return nil end
-  local entries = {}
+
+  local buckets = { {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {} }
+  local bucket_rids = { {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {} }
   local ready_total = 0
+  local total = #catalog
 
-  for i = 1, #catalog do
+  for i = 1, total do
     local c = catalog[i]
-    local tier = Tiers.of(c.result)
-    local rank = Tiers.rank(tier)
-    if c.available then ready_total = ready_total + 1 end
-    entries[i] = {
-      result = c.result,
-      name = (c.name and c.name ~= "") and c.name or safe_cmd_name(c.result),
-      tier = tier,
-      tier_rank = rank,
-      available = c.available == true,
-      pair_count = c.pair_count or 0,
-      available_count = c.available_count or 0,
-      best_pair = c.best_pair,
-      sample_pair = c.sample_pair,
-      available_pairs = c.available_pairs,
-    }
-  end
-
-  table.sort(entries, function(x, y)
-    if x.available ~= y.available then return x.available end
-    if x.tier_rank ~= y.tier_rank then return x.tier_rank < y.tier_rank end
-    if x.name ~= y.name then return x.name < y.name end
-    return x.result < y.result
-  end)
-
-  return entries, ready_total
-end
-
-local function build_cheat_cards(entries, tier_filter)
-  local top_cards = {}
-  local cards = {}
-  local result_ids = {}
-  local selected_idx = 0
-
-  for i = 1, #entries do
-    local e = entries[i]
-    if e.available and e.tier_rank <= 2 and #top_cards < CHEAT_TOP_LIMIT and e.best_pair then
-      local bp = e.best_pair
-      local more = math.max(0, e.available_count - 1)
-      top_cards[#top_cards + 1] = {
-        badge = e.tier,
-        badge_color = Tiers.color(e.tier),
-        badge_text_color = Tiers.text_color(e.tier),
-        title = e.name,
-        mark = "READY",
-        mark_color = COLOR_READY,
-        chips = make_pair_chips(bp.a, bp.a_name, bp.a_count, bp.b, bp.b_name, bp.b_count, more, false),
-        highlight = true,
-        muted = false,
-      }
+    local rid = c.result
+    local tier = TIER_BY_ID[rid] or "C"
+    local rank = TIER_RANK[tier] or 3
+    local avail = c.available == true
+    local p
+    local extra
+    local mark
+    if avail then
+      ready_total = ready_total + 1
+      p = c.best_pair
+      extra = (c.available_count or 1) - 1
+      mark = "READY"
+    else
+      p = c.sample_pair
+      local pc = c.pair_count or 0
+      extra = pc - 1
+      mark = pc .. " pairs"
     end
 
-    if tier_filter == "ALL" or e.tier == tier_filter then
-      local p = e.best_pair or e.sample_pair
-      local extra = e.available and math.max(0, e.available_count - 1) or math.max(0, e.pair_count - 1)
-      local sub = ""
-      if e.result == selected_result then
-        selected_idx = #cards + 1
-        local all_pairs = ffxu.mix.pairs_for(e.result)
-        if all_pairs and #all_pairs > 1 then
-          local parts = {}
-          for k = 2, math.min(#all_pairs, 5) do
-            local ap = all_pairs[k]
-            parts[#parts + 1] = string.format("%s + %s%s", ap.a_name, ap.b_name, ap.available and " ✓" or "")
-          end
-          if #all_pairs > 5 then parts[#parts + 1] = string.format("+%d more", #all_pairs - 5) end
-          sub = "Also: " .. table.concat(parts, " · ")
+    local chips
+    if p then
+      if extra > 0 then
+        chips = { p.a_label, p.b_label, "+" .. extra .. " more" }
+      else
+        chips = { p.a_label, p.b_label }
+      end
+    end
+
+    local card = {
+      badge = tier,
+      badge_color = TIER_COLORS[tier] or TIER_COLORS.C,
+      title = c.name,
+      mark = mark,
+      mark_color = avail and COLOR_READY or COLOR_MUTED,
+      chips = chips,
+      muted = not avail,
+      highlight = avail and rank <= 2,
+    }
+    local bi = avail and rank or (rank + 6)
+    local bk = buckets[bi]
+    local idx = #bk + 1
+    bk[idx] = card
+    bucket_rids[bi][idx] = rid
+  end
+
+  local all_cards = {}
+  local all_rids = {}
+  local by_tier = {}
+  local rids_by_tier = {}
+  local top_cards = {}
+  local n_all = 0
+  local n_top = 0
+
+  for t = 1, 6 do
+    local tr = Tiers.ORDER[t]
+    by_tier[tr] = {}
+    rids_by_tier[tr] = {}
+  end
+
+  for bi = 1, 12 do
+    local bk = buckets[bi]
+    local br = bucket_rids[bi]
+    local bn = #bk
+    if bn > 0 then
+      local rank = bi <= 6 and bi or (bi - 6)
+      local tr = Tiers.ORDER[rank]
+      local tc = by_tier[tr]
+      local trids = rids_by_tier[tr]
+      local tn = #tc
+      for k = 1, bn do
+        local card = bk[k]
+        local rid = br[k]
+        n_all = n_all + 1
+        all_cards[n_all] = card
+        all_rids[n_all] = rid
+        tn = tn + 1
+        tc[tn] = card
+        trids[tn] = rid
+        if bi <= 2 and n_top < CHEAT_TOP_LIMIT then
+          n_top = n_top + 1
+          top_cards[n_top] = card
         end
       end
-
-      local chips = {}
-      if p then
-        chips = make_pair_chips(p.a, p.a_name, p.a_count, p.b, p.b_name, p.b_count, extra, not e.available)
-      end
-
-      cards[#cards + 1] = {
-        badge = e.tier,
-        badge_color = Tiers.color(e.tier),
-        badge_text_color = Tiers.text_color(e.tier),
-        title = e.name,
-        mark = e.available and "READY" or string.format("%d pairs", e.pair_count),
-        mark_color = e.available and COLOR_READY or COLOR_MUTED,
-        chips = chips,
-        sub = sub,
-        muted = not e.available,
-        highlight = e.available and e.tier_rank <= 2,
-      }
-      result_ids[#result_ids + 1] = e.result
     end
   end
 
-  return top_cards, cards, result_ids, selected_idx
+  cheat_cache = {
+    inv = inv_ver,
+    total = n_all,
+    ready = ready_total,
+    top_cards = top_cards,
+    all_cards = all_cards,
+    all_rids = all_rids,
+    by_tier = by_tier,
+    rids_by_tier = rids_by_tier,
+    expanded_card = nil,
+  }
+  return cheat_cache
+end
+
+local function apply_cheat_selection(cache, cards, rids)
+  if cache.expanded_card then
+    cache.expanded_card.sub = ""
+    cache.expanded_card = nil
+  end
+  if selected_result == 0 then return 0 end
+  for i = 1, #rids do
+    if rids[i] == selected_result then
+      local all_pairs = ffxu.mix.pairs_for(selected_result)
+      if all_pairs and #all_pairs > 1 then
+        local parts = {}
+        local lim = #all_pairs < 5 and #all_pairs or 5
+        for k = 2, lim do
+          local ap = all_pairs[k]
+          parts[k - 1] = ap.a_name .. " + " .. ap.b_name .. (ap.available and " ✓" or "")
+        end
+        if #all_pairs > 5 then parts[#parts + 1] = "+" .. (#all_pairs - 5) .. " more" end
+        cards[i].sub = "Also: " .. table.concat(parts, " · ")
+        cache.expanded_card = cards[i]
+      end
+      return i
+    end
+  end
+  return 0
 end
 
 -- ---- Window rendering ----------------------------------------------------------------------------------------------
@@ -343,21 +402,27 @@ draw = function(force)
   last_sig = sig
   window_open = true
 
-  local seen_entries, seen_pair_count = build_seen_entries(counts)
-  local seen_ready = 0
-  for i = 1, #seen_entries do
-    if seen_entries[i].available then seen_ready = seen_ready + 1 end
+  local seen_entries, seen_pair_count, seen_count, seen_ready
+  if active_tab == "seen" then
+    seen_entries, seen_pair_count = build_seen_entries(counts)
+    seen_count = #seen_entries
+    seen_ready = 0
+    for i = 1, seen_count do
+      if seen_entries[i].available then seen_ready = seen_ready + 1 end
+    end
+  else
+    seen_count = count_seen_results()
   end
 
   local items = {}
 
   -- Mode tabs: Seen vs Cheat (All Mixes). When cheats are off, the cheat tab stays disabled/greyed.
-  items[#items + 1] = {
+  items[1] = {
     "tabs",
     {
       {
         id = "seen",
-        label = string.format("Seen (%d)", #seen_entries),
+        label = "Seen (" .. seen_count .. ")",
         active = active_tab == "seen",
         color = COLOR_CHIP_OK,
       },
@@ -382,19 +447,22 @@ draw = function(force)
 
   local title
   if active_tab == "all" and cheats_ok then
-    local cheat_entries, ready_total = build_cheat_entries()
-    if not cheat_entries or #cheat_entries == 0 then
+    local cache = ensure_cheat_cache(inv_ver)
+    if not cache or cache.total == 0 then
       title = "Mix Tracker · All Mixes"
       items[#items + 1] = { "text", "Mix table is not available yet.", size = 13, color = "muted" }
     else
-      title = string.format("Mix Tracker · All (%d/%d ready)", ready_total, #cheat_entries)
-      local top_cards, cards, result_ids, selected_idx = build_cheat_cards(cheat_entries, tier_filter)
+      title = "Mix Tracker · All (" .. cache.ready .. "/" .. cache.total .. " ready)"
+      local top_cards = cache.top_cards
+      local cards = tier_filter == "ALL" and cache.all_cards or (cache.by_tier[tier_filter] or {})
+      local result_ids = tier_filter == "ALL" and cache.all_rids or (cache.rids_by_tier[tier_filter] or {})
+      local selected_idx = apply_cheat_selection(cache, cards, result_ids)
 
       -- Highlighted "You can make now" callout for top available S/A Mixes
       if #top_cards > 0 then
         items[#items + 1] = {
           "text",
-          string.format("You can make now (top S/A — %d):", #top_cards),
+          "You can make now (top S/A):",
           size = 12,
           color = "gold",
           bold = true,
@@ -403,9 +471,9 @@ draw = function(force)
           "cards",
           top_cards,
           id = TOP_CARDS_ID,
-          max_height = 136,
+          max_height = 124,
         }
-        items[#items + 1] = { "space", 4 }
+        items[#items + 1] = { "space", 2 }
       else
         items[#items + 1] = {
           "text",
@@ -425,7 +493,7 @@ draw = function(force)
           id = tr,
           label = tr,
           active = tier_filter == tr,
-          color = Tiers.color(tr),
+          color = TIER_COLORS[tr],
         }
       end
       items[#items + 1] = {
@@ -446,7 +514,7 @@ draw = function(force)
           "cards",
           cards,
           id = CARDS_ID,
-          max_height = #top_cards > 0 and 180 or DEFAULT_CARDS_HEIGHT,
+          max_height = #top_cards > 0 and 104 or DEFAULT_CARDS_HEIGHT,
           selected = selected_idx,
           on_select = function(row_idx)
             local rid = result_ids[row_idx]
@@ -534,9 +602,9 @@ draw = function(force)
 
   local spec = {
     title = title,
-    anchor = "top_left",
+    anchor = "top_right",
     area = "safe",
-    x = 0,
+    x = -224,
     y = 8,
     width = DEFAULT_WIDTH,
     max_height = DEFAULT_MAX_HEIGHT,
@@ -649,6 +717,12 @@ ffxu.menu.section("mix-tracker", "Mix Tracker", {
   description = "Toggle or manage Rikku's Mix Tracker battle window.",
 })
 
+ffxu.menu.section("mix-tracker-cheat", "All Mixes by Tier (Cheat)", {
+  collapsed = false,
+  cheats = true,
+  description = "Open the full 64-Mix catalog grouped into S/A/B/C/D/E tiers (requires Allow cheat mods).",
+})
+
 ffxu.menu.action("toggle-window", "Show / Hide Mix Tracker (in battle)", function()
   if not ffxu.state.battle then
     ffxu.ui.toast("Mix Tracker: opens in battle")
@@ -668,7 +742,40 @@ ffxu.menu.action("reset-pos", "Reset window position", function()
   ffxu.ui.toast("Mix Tracker: position reset")
 end, {
   section = "mix-tracker",
-  description = "Return the Mix Tracker window to its default top-left position.",
+  description = "Return the Mix Tracker window to its default battle position.",
+})
+
+ffxu.menu.row("cheat-tier-jump", "Open catalog", {
+  {
+    id = "all",
+    label = "All Tiers",
+    fn = function()
+      if not ffxu.cheats.allowed() then ffxu.ui.toast("Mix Tracker: cheats are off"); return end
+      ffxu.store.tab = "all"; ffxu.store.tier_filter = "ALL"; pinned = ffxu.state.battle; draw(true)
+    end,
+    description = "Switch Mix Tracker to the full 64-Mix catalog.",
+  },
+  {
+    id = "s-tier",
+    label = "S Tier",
+    fn = function()
+      if not ffxu.cheats.allowed() then ffxu.ui.toast("Mix Tracker: cheats are off"); return end
+      ffxu.store.tab = "all"; ffxu.store.tier_filter = "S"; pinned = ffxu.state.battle; draw(true)
+    end,
+    description = "Filter the cheat catalog to S-tier Mixes.",
+  },
+  {
+    id = "a-tier",
+    label = "A Tier",
+    fn = function()
+      if not ffxu.cheats.allowed() then ffxu.ui.toast("Mix Tracker: cheats are off"); return end
+      ffxu.store.tab = "all"; ffxu.store.tier_filter = "A"; pinned = ffxu.state.battle; draw(true)
+    end,
+    description = "Filter the cheat catalog to A-tier Mixes.",
+  },
+}, {
+  section = "mix-tracker-cheat",
+  description = "Jump directly to the full tiered Mix catalog (requires Allow cheat mods).",
 })
 
 ffxu.ui.settings({

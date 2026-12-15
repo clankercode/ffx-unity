@@ -128,8 +128,8 @@ namespace FFXU.Runtime.UI
             private readonly Action? _onClick;
             private readonly float _margin, _threshold;
 
-            private bool _pressed, _dragging, _detached;
-            private int _pointerId = -1;
+            private bool _pressed, _dragging, _detached, _hasPointer;
+            private int _pointerId;
             private Vector2 _startPos, _pointerStart, _lastPos;
 
             /// <summary>True while an active drag is in progress (pointer moved past threshold).</summary>
@@ -159,6 +159,7 @@ namespace FFXU.Runtime.UI
                 _handle.RegisterCallback<PointerDownEvent>(OnPointerDown);
                 _handle.RegisterCallback<PointerMoveEvent>(OnPointerMove);
                 _handle.RegisterCallback<PointerUpEvent>(OnPointerUp);
+                _handle.RegisterCallback<PointerCancelEvent>(OnPointerCancel);
                 _handle.RegisterCallback<PointerCaptureOutEvent>(OnCaptureOut);
             }
 
@@ -187,7 +188,7 @@ namespace FFXU.Runtime.UI
 
             private void OnPointerDown(PointerDownEvent e)
             {
-                if (_detached || e.button != 0) return;
+                if (_detached || _pressed || e.button != 0) return;
                 bool draggable = _canDrag();
                 if (!draggable && _onClick == null) return;
                 var bounds = _boundsProvider();
@@ -196,6 +197,7 @@ namespace FFXU.Runtime.UI
                 e.StopPropagation();
                 _pressed = true;
                 _dragging = false;
+                _hasPointer = true;
                 _pointerId = e.pointerId;
                 _startPos = CurrentTopLeft(bounds);
                 _lastPos = _startPos;
@@ -205,7 +207,7 @@ namespace FFXU.Runtime.UI
 
             private void OnPointerMove(PointerMoveEvent e)
             {
-                if (_detached || !_pressed || e.pointerId != _pointerId || !_canDrag()) return;
+                if (_detached || !_pressed || !_hasPointer || e.pointerId != _pointerId || !_canDrag()) return;
                 var bounds = _boundsProvider();
                 if (bounds == null) return;
 
@@ -223,27 +225,43 @@ namespace FFXU.Runtime.UI
 
             private void OnPointerUp(PointerUpEvent e)
             {
-                if (_detached || !_pressed || e.pointerId != _pointerId) return;
+                if (_detached || !_pressed || !_hasPointer || e.pointerId != _pointerId) return;
                 e.StopPropagation();
                 bool wasDrag = _dragging;
                 Vector2 finalPos = _lastPos;
+                int pid = _pointerId;
                 _pressed = false;
                 _dragging = false;
-                if (_handle.HasPointerCapture(_pointerId)) _handle.ReleasePointer(_pointerId);
-                _pointerId = -1;
+                _hasPointer = false;
+                if (_handle.HasPointerCapture(pid)) _handle.ReleasePointer(pid);
 
                 if (wasDrag) _onDrop?.Invoke(finalPos);
                 else _onClick?.Invoke();
             }
 
+            private void OnPointerCancel(PointerCancelEvent e)
+            {
+                if (_detached || !_pressed || !_hasPointer || e.pointerId != _pointerId) return;
+                e.StopPropagation();
+                bool wasDrag = _dragging;
+                Vector2 finalPos = _lastPos;
+                int pid = _pointerId;
+                _pressed = false;
+                _dragging = false;
+                _hasPointer = false;
+                if (_handle.HasPointerCapture(pid)) _handle.ReleasePointer(pid);
+
+                if (wasDrag) _onDrop?.Invoke(finalPos);
+            }
+
             private void OnCaptureOut(PointerCaptureOutEvent e)
             {
-                if (!_pressed) return;
+                if (!_pressed || !_hasPointer || e.pointerId != _pointerId) return;
                 bool wasDrag = _dragging;
                 Vector2 finalPos = _lastPos;
                 _pressed = false;
                 _dragging = false;
-                _pointerId = -1;
+                _hasPointer = false;
                 if (wasDrag) _onDrop?.Invoke(finalPos);
             }
 
@@ -251,11 +269,17 @@ namespace FFXU.Runtime.UI
             {
                 if (_detached) return;
                 _detached = true;
-                if (_pointerId >= 0 && _handle.HasPointerCapture(_pointerId)) _handle.ReleasePointer(_pointerId);
+                bool hadPointer = _hasPointer;
+                int pid = _pointerId;
+                _pressed = false;
+                _dragging = false;
+                _hasPointer = false;
                 _handle.UnregisterCallback<PointerDownEvent>(OnPointerDown);
                 _handle.UnregisterCallback<PointerMoveEvent>(OnPointerMove);
                 _handle.UnregisterCallback<PointerUpEvent>(OnPointerUp);
+                _handle.UnregisterCallback<PointerCancelEvent>(OnPointerCancel);
                 _handle.UnregisterCallback<PointerCaptureOutEvent>(OnCaptureOut);
+                if (hadPointer && _handle.HasPointerCapture(pid)) _handle.ReleasePointer(pid);
             }
         }
     }

@@ -244,6 +244,16 @@ fn lock() -> std::sync::MutexGuard<'static, State> {
         .unwrap_or_else(PoisonError::into_inner)
 }
 
+/// True when `--selftest-mix-tracker` is active (allows `SelfCheckFullGauge` during the live Mix self-test).
+#[must_use]
+pub fn self_check_running<A: AsRef<std::ffi::OsStr>>(args: impl IntoIterator<Item = A>) -> bool {
+    args.into_iter().any(|a| {
+        a.as_ref()
+            .to_str()
+            .is_some_and(|s| s == "--selftest-mix-tracker" || s.starts_with("--selftest-mix-tracker="))
+    })
+}
+
 /// Resets transient pending/event state at boot (keeps loaded table cleared until `load_table_from_game`).
 pub(crate) fn reset() {
     HAS_PENDING.store(false, Ordering::Release);

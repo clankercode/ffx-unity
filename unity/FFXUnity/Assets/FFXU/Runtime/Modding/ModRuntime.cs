@@ -1722,7 +1722,7 @@ namespace FFXU.Modding
             {
                 var g = new ModActionGroup { ModId = m.Id, Name = m.Name };
                 foreach (var s in m.Sections)
-                    g.Sections.Add(new ModActionSection { Id = s.Id, Label = s.Label, Description = s.Description, Collapsed = s.Collapsed });
+                    g.Sections.Add(new ModActionSection { Id = s.Id, Label = s.Label, Description = s.Description, Collapsed = s.Collapsed, Cheats = s.Cheats });
                 foreach (var a in m.Actions)
                 {
                     string modId = m.Id, actionId = a.Id;
