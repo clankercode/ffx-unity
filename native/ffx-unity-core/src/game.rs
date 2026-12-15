@@ -1188,6 +1188,7 @@ fn run_game(
     census.track("msg_skip", &mut table, crate::msg_skip::register); // lane B98: message lock diagnostics and fast dismiss
     census.track("orbit_camera", &mut table, crate::orbit_camera::register); // lane B380: ambient polar camera orbits at x1 speed
     census.track("ap_share", &mut table, crate::ap_share::register); // optional full-party AP share at battle end
+    census.track("summon_wait", &mut table, crate::summon_wait::register); // lane B434: a summoner's approach that cannot arrive ends after a bound
     census.track("speed_up", &mut table, crate::speed_up::register); // lane B351: speed above x1 folds ticks in every room (before host_cost, which counts its answer)
     census.track("host_cost", &mut table, crate::host_cost::register); // lane N3: only with FFXU_HOST_COST=1
     census.track("load_stalls", &mut table, crate::load_stalls::register); // lane B206: load-stall diagnostics & fixes
@@ -1236,6 +1237,8 @@ fn run_game(
     crate::overdrive::observe(s);
     // lane B163: whether a timed mini-game runs (after the Overdrive window it reads)
     crate::minigame::observe(s);
+    // lane B434: --summon-trace command-state trace (nothing registered otherwise)
+    crate::summon_trace::observe(s);
     // lane B32: the sphere grid's zoom and open panel, likewise before its snapshot
     crate::sphere_grid::observe(s);
     // lane B48: Sensor and Scan (Libra) state, stored before the snapshot it goes with is published
