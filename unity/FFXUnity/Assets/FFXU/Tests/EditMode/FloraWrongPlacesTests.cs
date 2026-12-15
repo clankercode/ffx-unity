@@ -226,5 +226,20 @@ namespace FFXU.Tests.EditMode
             Assert.That(sw.ElapsedMilliseconds, Is.LessThan(50),
                 $"60k open-seabed HasSolidBetween queries took {sw.ElapsedMilliseconds} ms (must short-circuit cells below yLo)");
         }
+
+        [Test]
+        public void HiddenDynamicObjectsDoNotCountTowardCeiling()
+        {
+            // Lane B369 review: ceiling coverage counts visible parts (including tall multi-level cave shells like
+            // mtgz06 obj 3) and zone-culled static map sections (obj 0 / null, like mtgz07 cave0Shape1..5), but skips
+            // sky domes and hidden dynamic/script-toggled objects (obj > 0) that may be off-screen debris or props
+            // hidden until a later cutscene.
+            Assert.IsFalse(FoliageRuntime.CountsTowardCeiling(isSky: true, visible: true, objId: 0), "sky dome never counts");
+            Assert.IsTrue(FoliageRuntime.CountsTowardCeiling(isSky: false, visible: true, objId: 3), "visible ceiling part (mtgz06) counts");
+            Assert.IsTrue(FoliageRuntime.CountsTowardCeiling(isSky: false, visible: false, objId: 0), "zone-culled static cave shell (mtgz07) counts");
+            Assert.IsTrue(FoliageRuntime.CountsTowardCeiling(isSky: false, visible: false, objId: -1), "static part without positive ObjId counts");
+            Assert.IsTrue(FoliageRuntime.CountsTowardCeiling(isSky: false, visible: false, objId: null), "static part without ObjId counts");
+            Assert.IsFalse(FoliageRuntime.CountsTowardCeiling(isSky: false, visible: false, objId: 12), "hidden dynamic/script object (obj > 0) must not count");
+        }
     }
 }
