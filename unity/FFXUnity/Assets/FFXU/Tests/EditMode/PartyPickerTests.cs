@@ -1211,16 +1211,26 @@ namespace FFXU.Tests
         [Test]
         public void TidusFacesCameraMoreAndRikkuUsesModestCameraAngle()
         {
-            // Lane B382: Tidus's battle idle turns his torso sideways; negative per-character yaw orbits the camera
-            // viewer-right (+X) so he faces the lens more directly without touching the model or other members.
+            // Lane B382: Tidus's edge-foreshortening yaw previously pushed him up to 60-72 deg sideways; capping his
+            // inward yaw and applying a gentle negative per-character yaw offset faces him toward the lens without
+            // twisting his torso sideways or touching the model or other members.
             float tidusYaw = PickerFraming.CharacterYawOffset("c001");
-            Assert.That(tidusYaw, Is.LessThan(-10f), "Tidus gets a negative yaw offset to face the camera more");
+            Assert.That(tidusYaw, Is.LessThan(-4f), "Tidus gets a negative yaw offset to face the camera more");
+            Assert.That(PickerFraming.MaxInwardYawFor("c001"), Is.LessThan(PickerFraming.MaxInwardYawFor("c003")),
+                "Tidus caps inward edge yaw noticeably below the default 72 deg profile cap");
             foreach (var other in new[] { "c002", "c003", "c004", "c005", "c006" })
                 Assert.That(PickerFraming.CharacterYawOffset(other), Is.EqualTo(0f), $"{other} keeps default yaw");
 
             var tidusDir = PartyPickerStage.CellViewDirForTest(0, 7, focus: 1f, strip: false, "c001", "c001");
             var yunaDir = PartyPickerStage.CellViewDirForTest(0, 7, focus: 1f, strip: false, "c002", "c002");
-            Assert.That(tidusDir.x, Is.GreaterThan(yunaDir.x + 0.15f), "Tidus camera sits further viewer-right (+X)");
+            Assert.That(tidusDir.x, Is.GreaterThan(yunaDir.x + 0.10f), "Tidus camera sits further viewer-right (+X)");
+
+            var edgeRest = PartyPickerStage.CellViewDirForTest(0, 7, focus: 0f, strip: false, "c001", "c001",
+                hasYawOverride: true, yawTarget: 42f);
+            var edgeFocused = PartyPickerStage.CellViewDirForTest(0, 7, focus: 1f, strip: false, "c001", "c001",
+                hasYawOverride: true, yawTarget: 42f);
+            Assert.That(edgeFocused.x, Is.GreaterThan(edgeRest.x + 0.02f),
+                "Focusing an edge-overridden companion turns closer to the camera rather than further sideways");
 
             // FFX-2 Rikku gets a slightly elevated camera angle (higher pitch, never looking upward) for modesty.
             float x2RikkuPitch = PickerFraming.CharacterPitchOffset("c007", "x2_c026");
