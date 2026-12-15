@@ -122,7 +122,7 @@ namespace FFXU.Tests.EditMode
             Assert.That(go.Reason, Is.EqualTo("Loading is off here: not during game over."));
             var left = new LoadWait();
             left.Tick(3, 0);
-            Assert.That(left.Tick(3, LoadWait.LimitSeconds + 1), Is.EqualTo(LoadWait.Act.Fail));
+            Assert.That(left.Tick(3, LoadWait.LimitSeconds + 1), Is.EqualTo(LoadWait.Act.Fail), "even its forced end refused");
             Assert.That(left.Reason, Is.EqualTo("The battle did not end, so nothing was loaded."));
             // Once a battle has been left and the field is loadable, timeout still fires rather than leaving the battle skipped
             var leftEnded = new LoadWait();
@@ -139,6 +139,61 @@ namespace FFXU.Tests.EditMode
             var stuck = new LoadWait();
             stuck.Tick(5, 0);
             Assert.That(stuck.Tick(5, LoadWait.LimitSeconds + 1), Is.EqualTo(LoadWait.Act.Fail));
+        }
+
+        [Test]
+        public void ABattleThatStaysBusyIsEndedAfterTheBoundNotAbandoned()
+        {
+            // lane B434: the owner's Evrae summon held the battle busy; the load failed after 30 s
+            var w = new LoadWait();
+            Assert.That(w.Tick(3, 0), Is.EqualTo(LoadWait.Act.Leave));
+            for (double t = 0.1; t < LoadWait.ForceEndSeconds; t += 0.1)
+            {
+                var act = w.Tick(3, t);
+                Assert.That(act == LoadWait.Act.Leave || act == LoadWait.Act.None, Is.True, $"{t:0.0} s: a busy battle is asked to leave, not {act}");
+            }
+            Assert.That(w.Tick(3, LoadWait.ForceEndSeconds + 0.05), Is.EqualTo(LoadWait.Act.ForceEnd), "past the bound: ended");
+            Assert.That(w.Tick(3, LoadWait.ForceEndSeconds + 0.1), Is.EqualTo(LoadWait.Act.None), "asked once a while");
+            Assert.That(w.Tick(3, LoadWait.ForceEndSeconds + 0.05 + LoadWait.LeaveAgainSeconds), Is.EqualTo(LoadWait.Act.ForceEnd),
+                "asked again while the game's soft-reset gates refuse it");
+            Assert.That(w.Tick(2, LoadWait.ForceEndSeconds + 1), Is.EqualTo(LoadWait.Act.None), "freed: back to the field");
+            Assert.That(w.Tick(1, LoadWait.ForceEndSeconds + 2), Is.EqualTo(LoadWait.Act.None), "settling");
+            Assert.That(w.Tick(1, LoadWait.ForceEndSeconds + 2 + LoadWait.SettleSeconds + 0.01), Is.EqualTo(LoadWait.Act.Fire), "the load goes on");
+            // the bound counts from the first leave, not from the press (a load that waited out a map change first)
+            var late = new LoadWait();
+            late.Tick(5, 0);
+            Assert.That(late.Tick(3, 10), Is.EqualTo(LoadWait.Act.Leave));
+            Assert.That(late.Tick(3, 10 + LoadWait.ForceEndSeconds - 0.1), Is.Not.EqualTo(LoadWait.Act.ForceEnd));
+            Assert.That(late.Tick(3, 10 + LoadWait.ForceEndSeconds + 0.05), Is.EqualTo(LoadWait.Act.ForceEnd));
+            // a battle that ends as asked is never forced
+            var ends = new LoadWait();
+            ends.Tick(3, 0);
+            Assert.That(ends.Tick(2, 0.5), Is.EqualTo(LoadWait.Act.None));
+            Assert.That(ends.Tick(5, LoadWait.ForceEndSeconds + 1), Is.EqualTo(LoadWait.Act.None));
+        }
+
+        [Test]
+        public void TheLoadingScreenSaysWhatTheLoadWaitsOn()
+        {
+            var w = new LoadWait();
+            w.Tick(3, 0);
+            Assert.That(w.Note, Is.Empty, "a quick leave says nothing");
+            w.Tick(3, LoadWait.NoteSeconds + 0.1);
+            Assert.That(w.Note, Is.EqualTo("Waiting for the battle to end…"));
+            w.Tick(3, LoadWait.ForceEndSeconds + 0.1);
+            Assert.That(w.Note, Is.EqualTo("The battle is stuck: ending it…"));
+            w.Tick(5, LoadWait.ForceEndSeconds + 1);
+            Assert.That(w.Note, Is.EqualTo("Waiting for the map change…"));
+            var m = new LoadWait();
+            m.Tick(7, 0, moviePlaying: true);
+            m.Tick(7, LoadWait.NoteSeconds + 0.1, moviePlaying: true);
+            Assert.That(m.Note, Is.EqualTo("Waiting for the movie to close…"));
+            var menu = new LoadWait();
+            menu.Tick(7, 0, menuOpen: true);
+            menu.Tick(7, LoadWait.NoteSeconds + 0.1, menuOpen: true);
+            Assert.That(menu.Note, Is.EqualTo("Waiting for the game's menu to close…"));
+            Assert.That(LoadWait.ScreenTitle(""), Is.EqualTo("Preparing the next area…"));
+            Assert.That(LoadWait.ScreenTitle("Waiting for the battle to end…"), Is.EqualTo("Waiting for the battle to end…  Cancel: stay here"));
         }
 
         [Test]

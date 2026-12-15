@@ -68,9 +68,11 @@ namespace FFXU.Runtime.Saves
     {
         internal static readonly LoadCoverRule Rule = new();
         private static double Now => UnityEngine.Time.realtimeSinceStartupAsDouble;
-        internal static void Begin(bool immediate = false) => Rule.Begin(Now, immediate);
+        /// <summary>Lane B434: what the load waits on, for the loading screen's title ("" while nothing to say).</summary>
+        internal static string Note { get; set; } = "";
+        internal static void Begin(bool immediate = false) { Note = ""; Rule.Begin(Now, immediate); }
         internal static void Leaving() => Rule.Leaving();
-        internal static void Fail() => Rule.Fail();
-        internal static void Queued() => Rule.Queued(Now);
+        internal static void Fail() { Note = ""; Rule.Fail(); }
+        internal static void Queued() { Note = ""; Rule.Queued(Now); }
     }
 }

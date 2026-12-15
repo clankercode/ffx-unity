@@ -279,6 +279,19 @@ pub unsafe extern "C" fn ffxu_request_battle_win(g: *mut Game) -> i32 {
 pub unsafe extern "C" fn ffxu_request_battle_leave(g: *mut Game) -> i32 {
     unsafe { with_game(g, |g| i32::from(g.request_battle_leave())) }
 }
+/// Lane B434: a load's way out of a battle that stays busy (a command that
+/// never ends): ends it at once through the game's own soft-reset end path
+/// with `END_KIND` 5 (back to the field) at the next frame boundary, when the
+/// game's soft-reset gates allow it (`battle::force_end_rule`). The outcome
+/// arrives in `ffxu_request_results` ("battle force end: ...").
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_request_battle_force_end(g: *mut Game) -> i32 {
+    unsafe {
+        with_game(g, |g| {
+            i32::from(g.enqueue_boundary_job(|exec| crate::battle::force_end_battle(&mut exec.mem())))
+        })
+    }
+}
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ffxu_request_devsave(g: *mut Game, n: i64) -> i32 {
     unsafe {
