@@ -2588,6 +2588,19 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      competition, or goals that don't stick after a save and reload?
      Result:
 
+367. **Settings rows say what they do** (B406 settings-descriptions, edca685ad). Esc › Settings: move through the rows
+     of each page; the line under the list explains the row in plain words (68 rows; a few, like the volume sliders,
+     stay blank on purpose). Audio › Movies now says it only sets the sound of replacement movies, since the game's
+     own movies follow Music, Sound effects and Voice. Any line wrong, unclear or clipped at your interface scale?
+     Result:
+
+368. **Customize shows who owns each piece, what is worn, and its sell price** (B410 customize-gear-info,
+     2c15f9c33). Main menu › Customize: each weapon/armour row names its owner, marks pieces being worn, and shows
+     its Gil sell price (the same as the Weapon Shop's Sell); the slot card shows "Cannot be sold" for Celestial
+     weapons and Brotherhood. Change equipment and come back: the marks follow. Wrong owner, missing mark or a price
+     that differs from the shop?
+     Result:
+
 ## Done
 
 291. **Zanarkand cloister skip lands you at Spectral Keeper** (B321 zanarkand-cloister, 0c1f5f322). Enter the Zanarkand

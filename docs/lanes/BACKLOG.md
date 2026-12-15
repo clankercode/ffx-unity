@@ -3830,6 +3830,14 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   `ffx_unity.h` lacks the blitz, classic, core and sphere_grid headers; no live read at the stadium menu or in a
   match; `SetBlitzGoals` (like every cheat) charges no mod Budget; Auto labelling at the stadium menu unchecked;
   smoke.c on ffxu-dev reuses return codes 7, 10, 33 and 36 (a failure there names two checks).
+- B406 settings-descriptions LANDED edca685ad (glm54 review: land with follow-ups, 7 line fixes); B410
+  customize-gear-info LANDED 2c15f9c33 (agy Neon review: land, 1 fix: owner index ≥18 shows no name); batch 35b
+  POSTLAND OK (native 874/0/4, EditMode 368/0/1 skipped). Follow-ups: (a) Mods footer rows (Reload all mods, Mods
+  folder) have no description and the allow-list test cannot see them; (b) Audio › Movies does not reach the game's
+  own movies (owner may want it to, or a plainer name); (c) no scrolled stills of lower Graphics/Game rows at 150%;
+  (d) Game › KO'd fighters line not traced in depth; (e) three stale FXXM "v2" doc comments (extra_menus.rs,
+  ExtraMenusState.cs, ExtraStyledPage.cs); (f) `with_gear_prices` taken per row in read_customize, once per call
+  would do.
 - B396 primer-scan-budget LANDED ec66eda72 (lane b268b2aef; Opus-high review: land with follow-ups, merged with B391 and
   moved to mod API 23). Batch 32 POSTLAND OK (compile + 372/372). Owner check 364. Follow-ups: the one-time migration
   turns Primer Helper on for players who chose Off while Off was the default (no record of that choice); "Open log
