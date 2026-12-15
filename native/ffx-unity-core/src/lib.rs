@@ -1,6 +1,7 @@
 mod abi;
 mod aeon_preview; // lane B189 (aeon-preview): the Summon list's aeon status card
 mod abilities; // lane B152 (abilities-page): Triangle-menu Abilities page state
+mod ability_curator; // lane B431 (ability-unlearn): Ability Curator rules and typed edit
 mod ap_share; // optional full-party AP share at battle end
 mod arena; // lane B289 (arena-ui): Monster Arena / sa_menu (slot 0xb) reader
 pub mod arena_captures; // lane B289 (arena-ui; shared with B291): Monster Arena capture counts reader

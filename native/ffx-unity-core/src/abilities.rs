@@ -38,8 +38,8 @@ use crate::battle::{Overlay, Source};
 use crate::formation::{read_help_bytes, read_u32_arena};
 
 /// `g_TkMenuMainActiveMask`: bit `0x4` is slot 2 (the Abilities page).
-const MENU_MAIN_MASK: u32 = 0x0184_08ec;
-const ABILITY_BIT: u32 = 0x4;
+pub(crate) const MENU_MAIN_MASK: u32 = 0x0184_08ec;
+pub(crate) const ABILITY_BIT: u32 = 0x4;
 /// `g_TkMenuSlots` (`0x01840888`): slot 2 is `g_TkMenuAbilityRecord`.
 const MENU_SLOT_ABILITY: u32 = 0x0184_0888 + 8;
 /// `g_TkMenuHelpMessage`: pointer to the current help string.
@@ -67,7 +67,7 @@ const TARGET_KIND: u32 = 0x0186_a392;
 const TARGET_MASK: u32 = 0x0186_a3a4;
 const TARGET_COMMAND: u32 = 0x0186_a3a8;
 /// The kernel's `command.bin` table pointer.
-const COMMAND_TABLE: u32 = 0x0112_a92c;
+pub(crate) const COMMAND_TABLE: u32 = 0x0112_a92c;
 /// `g_SaveData`'s `ply_save` array: HP `+0x1c`, MP `+0x20`, max HP `+0x24`, max MP `+0x28`.
 const PLY_SAVE: u32 = 0x0113_205c;
 const PLY_SAVE_SIZE: u32 = 0x94;
