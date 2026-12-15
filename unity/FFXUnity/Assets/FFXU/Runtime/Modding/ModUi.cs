@@ -107,6 +107,16 @@ namespace FFXU.Modding
         internal DynValue OnKey;
         /// <summary>API 27: called with the new state when the player folds or unfolds the window by its title.</summary>
         internal DynValue OnFold;
+        /// <summary>API 31 (lane B432): the title bar drags the window across the viewport (ignored on bare/untitled windows).</summary>
+        public bool Draggable;
+        /// <summary>API 31: current drag offset in layer coordinates, kept across redraws and reported to <see cref="OnMove"/>.</summary>
+        public float DragX, DragY;
+        /// <summary>API 31: true once the player or mod has set a drag offset (suppresses auto HUD-avoidance fight).</summary>
+        public bool DragMoved;
+        internal float DragXAsked, DragYAsked;
+        internal bool DragPosSeen;
+        /// <summary>API 31: called with <c>(x, y)</c> when the player finishes dragging the window.</summary>
+        internal DynValue OnMove;
         /// <summary>The window wants on_key (the view watches the keyboard while the pointer is over it).</summary>
         public bool WantsKeys => OnKey != null;
         /// <summary>Whether a button or list makes it take the pointer.</summary>

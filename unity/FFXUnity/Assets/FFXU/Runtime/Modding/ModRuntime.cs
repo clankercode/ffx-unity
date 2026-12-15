@@ -26,7 +26,7 @@ namespace FFXU.Modding
     /// </summary>
     [DefaultExecutionOrder(150)] // after the game UI (100) has read the snapshot
     public sealed class ModRuntime : MonoBehaviour, IModServices, IModCheats, IModItemCheats, IModAirship, IModAirshipCheats,
-        IModPrimers, IModPrimerCheats, IModMap, IModBlitzScorers, IModBlitzScorersCheats, IModPlaces, IModSaveEditor
+        IModPrimers, IModPrimerCheats, IModMap, IModBlitzScorers, IModBlitzScorersCheats, IModPlaces, IModSaveEditor, IModAutoBattle
     {
         public static ModRuntime Instance { get; private set; }
         /// <summary>Seconds a changed file waits for more changes before its mod reloads (editors save in steps).</summary>
@@ -191,6 +191,7 @@ namespace FFXU.Modding
             {
                 StoreFolder = StoreOverride ?? Path.Combine(Paths.Data, "mod-stores"),
                 SettingsFolder = StoreOverride != null ? Path.Combine(StoreOverride, "settings") : Path.Combine(Paths.Data, "mod-settings"),
+                DataFolder = StoreOverride != null ? Path.Combine(StoreOverride, "mod-data") : Path.Combine(Paths.Data, "mod-data"),
             };
             BattleHudView.EnemyOverdriveCoveredByMod = HasVisibleEnemyOverdriveWindow;
             PublishPage();
@@ -312,6 +313,7 @@ namespace FFXU.Modding
                 AirshipEvents(passwordChanged);
                 PrimerEvents();
                 ScanEvents();
+                AutoBattleEvents();
                 _host.Fire(ModEvent.Update);
             }
             else
@@ -573,6 +575,7 @@ namespace FFXU.Modding
             _state.Speed = game.Speed;
             _state.Paused = game.IsPaused || w.Paused;
             _state.Battle = w.Battle;
+            _state.AutoBattle = s.Boosters.AutoBattle;
             _state.Control = w.PlayerControl;
             _state.Movie = Runtime.Media.MovieView.Instance is { IsActive: true };
             _state.Menu = s.Menus.MainMask != 0 || s.SphereGrid.Open || s.Menus.EscMenu || Ui.Instance is { Pause: { Blocking: true } };
@@ -780,6 +783,26 @@ namespace FFXU.Modding
                     mb.Targetable = v.BattleActive && (target.Open
                         ? TargetList.IsTargetable(v, target, s.Battlers, info.Index)
                         : !info.Dead);
+                    if (info.Monster && data.AutoBattle.FindEnemy(info.Index, out var abEnemy))
+                    {
+                        mb.Flying = abEnemy.Flying;
+                        mb.Armored = abEnemy.Armored;
+                        mb.Stealable = abEnemy.Stealable;
+                        mb.Chest = abEnemy.Chest;
+                        mb.Evasion = (byte)abEnemy.Evasion;
+                        mb.StealCount = (byte)abEnemy.StealCount;
+                        mb.StealChance = (byte)abEnemy.StealChance;
+                        mb.ElemWeak = abEnemy.ElemWeak;
+                        mb.ElemAbsorb = abEnemy.ElemAbsorb;
+                        mb.ElemImmune = abEnemy.ElemImmune;
+                        mb.ElemHalf = abEnemy.ElemHalf;
+                    }
+                    else
+                    {
+                        mb.Flying = mb.Armored = mb.Stealable = mb.Chest = false;
+                        mb.Evasion = mb.StealCount = mb.StealChance = 0;
+                        mb.ElemWeak = mb.ElemAbsorb = mb.ElemImmune = mb.ElemHalf = 0;
+                    }
                     if (n < list.Count) list[n] = mb; else list.Add(mb);
                     n++;
                 }
@@ -1860,6 +1883,67 @@ namespace FFXU.Modding
             string raw = game.KernelName((int)itemId, lang);
             return string.IsNullOrEmpty(raw) ? "" : MessageView.Clean(raw).Trim();
         }
+
+        // ---- API 31 (lane B432): Smarter Autobattle runtime bridge --------------------------------------------------
+
+        private bool? _lastAutoBattleOn;
+        private uint _lastAutoBattleTurnSeq;
+
+        private void AutoBattleEvents()
+        {
+            if (!RunningApi(31)) return;
+            bool on = _state.AutoBattle;
+            if (_lastAutoBattleOn != on)
+            {
+                _lastAutoBattleOn = on;
+                _host.FireAutoBattleChanged(on);
+                if (!on) _lastAutoBattleTurnSeq = 0;
+            }
+            if (!_state.Battle)
+            {
+                _lastAutoBattleTurnSeq = 0;
+                return;
+            }
+            var ab = BattleData.Shared.AutoBattle;
+            if (on && ab.InBattle && ab.TurnReady && ab.TurnSeq != 0 && ab.TurnSeq != _lastAutoBattleTurnSeq)
+            {
+                _lastAutoBattleTurnSeq = ab.TurnSeq;
+                _host.FireAutoBattleTurn(ab.TurnSeq, ab.Actor);
+            }
+        }
+
+        public AutoBattleState ReadAutoBattleState() =>
+            GameHost.Instance is { Started: true } ? BattleData.Shared.AutoBattle : null;
+
+        public string ResolveCommandName(int id)
+        {
+            if (GameHost.Instance is not { Started: true, Game: { } game }) return "";
+            var text = BattleData.Shared.Text ?? Ui.Instance?.GameText;
+            if (text != null)
+            {
+                string k = text.Kernel(id);
+                if (!string.IsNullOrEmpty(k)) return k;
+            }
+            string lang = _mapNameLanguage.Length > 0 ? _mapNameLanguage : "en";
+            string raw = game.KernelName(id, lang);
+            return string.IsNullOrEmpty(raw) ? "" : MessageView.Clean(raw).Trim();
+        }
+
+        public bool SetAutoBattleOverride(bool on)
+        {
+            if (GameHost.Instance is not { Started: true, Game: { } game }) return !on;
+            return game.SetAutoBattleOverride(on);
+        }
+
+        public bool SubmitAutoBattle(uint turnSeq, int actor, int mode, int parentId, int cmdId, int targetActor)
+        {
+            if (GameHost.Instance is not { Started: true, Game: { } game }) return false;
+            return game.SubmitAutoBattle(turnSeq, actor, mode, parentId, cmdId, targetActor);
+        }
+
+        /// <summary>Live self-test helper: drags an open API 31 draggable window by <paramref name="dx"/>, <paramref name="dy"/>.</summary>
+        internal bool DragWindowForTest(string modId, string windowId, float dx, float dy) =>
+            _windows != null && Window(modId, windowId) is { } w && _windows.DragWindowForTest(w, dx, dy);
 
         // ---- API 17 (lane B355): read-only airship destination state & localized text, plus cheat unlock -----------
 
