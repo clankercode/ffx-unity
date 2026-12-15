@@ -70,7 +70,9 @@ namespace FFXU.Runtime.Saves
         private static double Now => UnityEngine.Time.realtimeSinceStartupAsDouble;
         /// <summary>Lane B434: what the load waits on, for the loading screen's title ("" while nothing to say).</summary>
         internal static string Note { get; set; } = "";
-        internal static void Begin(bool immediate = false) { Note = ""; Rule.Begin(Now, immediate); }
+        /// <summary>Lane B434 review: Cancel can still stay (the title says so only then).</summary>
+        internal static bool CanCancel { get; set; } = true;
+        internal static void Begin(bool immediate = false) { Note = ""; CanCancel = true; Rule.Begin(Now, immediate); }
         internal static void Leaving() => Rule.Leaving();
         internal static void Fail() { Note = ""; Rule.Fail(); }
         internal static void Queued() { Note = ""; Rule.Queued(Now); }
