@@ -48,6 +48,9 @@ namespace FFXU.Modding
         private bool _rescan, _loaded, _on;
         private long _lastUpdate = -1;
         private int _lastMap = -1, _pageVersion = -1, _actionsVersion = -1, _actionsHostVersion = -1, _settingsVersion = -1;
+        /// <summary>Lane B415: the last "Allow cheat mods" state the actions were published under, so flipping
+        /// the switch republishes (locked ⇄ unlocked) without waiting for a mod change.</summary>
+        private bool _actionsCheatsAllowed;
         private readonly OverheadAnchorSmoother _anchorSmoother = new OverheadAnchorSmoother();
         private struct SmoothHeadCache
         {
@@ -243,7 +246,8 @@ namespace FFXU.Modding
         private void Tick()
         {
             if (_pageVersion != _host.Version || _settingsVersion != _host.SettingsVersion) PublishPage();
-            if (_actionsVersion != _host.ActionsVersion || _actionsHostVersion != _host.Version) PublishActions(); // lane B290
+            if (_actionsVersion != _host.ActionsVersion || _actionsHostVersion != _host.Version
+                || _actionsCheatsAllowed != CheatsAllowed) PublishActions(); // lane B290; B415: cheats off locks the pages
             _host.PollCheats(); // lane B290: one count check while no grant waits; runs with the Esc menu holding the game
             bool wanted = Wanted();
             if (!wanted)
@@ -1682,11 +1686,15 @@ namespace FFXU.Modding
         {
             _actionsVersion = _host.ActionsVersion;
             _actionsHostVersion = _host.Version;
+            _actionsCheatsAllowed = CheatsAllowed;
             _host.ActionMods(_actionMods);
             var groups = new List<ModActionGroup>(_actionMods.Count);
             foreach (var m in _actionMods)
             {
                 var g = new ModActionGroup { ModId = m.Id, Name = m.Name };
+                // lane B415: a cheat mod's sections collapse and grey while "Allow cheat mods" is off; the
+                // page rebuilds as soon as the switch flips (Tick republishes on the change, no Lua runs)
+                g.CheatsLocked = m.Manifest.Cheats && !CheatsAllowed;
                 foreach (var s in m.Sections)
                     g.Sections.Add(new ModActionSection { Id = s.Id, Label = s.Label, Description = s.Description, Collapsed = s.Collapsed });
                 foreach (var a in m.Actions)
