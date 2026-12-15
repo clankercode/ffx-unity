@@ -172,6 +172,43 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void EverySphereGridPanelHeaderMatchesItsGameList()
+        {
+            // eiAbmStart (upstream/ffx-rust crates/ffx-sg/src/abmap.rs:2280-2285):
+            //   panel 1 -> stat panel (STATUS)
+            //   panel 2 -> kind 0x41 (SPECIAL)
+            //   panel 3 -> kind 0x40 (SKILL)
+            //   panel 4 -> kind 0x45 (WHITE MAGIC)
+            //   panel 5 -> kind 0x44 (BLACK MAGIC)
+            //   panel 6 -> compact hint ("")
+            //   panel 7 -> COMMAND (Move / Use)
+            //   panel 8 -> USE SPHERE (item list)
+            //   panel 11 -> CONFIRM MOVE? / EXIT SPHERE GRID?
+            const System.Reflection.BindingFlags Any = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public;
+            var panelHeader = typeof(SphereGridView).GetMethod("PanelHeaderText", Any);
+            Assert.That(panelHeader, Is.Not.Null, "SphereGridView.PanelHeaderText");
+
+            var root = new UnityEngine.UIElements.VisualElement();
+            using var view = new SphereGridView(root);
+            string HeaderFor(short panel, uint handler = 0)
+            {
+                var p = new FFXU.Runtime.UI.SphereGrid.SphereGridPanel { Panel = panel, Handler = handler };
+                return (string)panelHeader!.Invoke(panelHeader.IsStatic ? null : view, new object[] { p });
+            }
+
+            Assert.That(HeaderFor(1), Is.EqualTo("STATUS"));
+            Assert.That(HeaderFor(2), Is.EqualTo("SPECIAL"));
+            Assert.That(HeaderFor(3), Is.EqualTo("SKILL"));
+            Assert.That(HeaderFor(4), Is.EqualTo("WHITE MAGIC"), "panel 4 is filled with kind 0x45 (White Magic)");
+            Assert.That(HeaderFor(5), Is.EqualTo("BLACK MAGIC"), "panel 5 is filled with kind 0x44 (Black Magic)");
+            Assert.That(HeaderFor(6), Is.EqualTo(""));
+            Assert.That(HeaderFor(FFXU.Runtime.UI.SphereGrid.SphereGridPanel.CommandPanel), Is.EqualTo("COMMAND"));
+            Assert.That(HeaderFor(FFXU.Runtime.UI.SphereGrid.SphereGridPanel.ItemsPanel), Is.EqualTo("USE SPHERE"));
+            Assert.That(HeaderFor(FFXU.Runtime.UI.SphereGrid.SphereGridPanel.ConfirmPanel, 0), Is.EqualTo("CONFIRM MOVE?"));
+            Assert.That(HeaderFor(FFXU.Runtime.UI.SphereGrid.SphereGridPanel.ConfirmPanel, FFXU.Runtime.UI.SphereGrid.SphereGridBoard.HandlerQuit), Is.EqualTo("EXIT SPHERE GRID?"));
+        }
+
+        [Test]
         public void DockPanelsFlowBelowTopBarInHudColumnAndNeverOverlapStats()
         {
             var root = new UnityEngine.UIElements.VisualElement();

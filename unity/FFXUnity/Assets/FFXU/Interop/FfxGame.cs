@@ -111,6 +111,49 @@ namespace FFXU.Interop
         /// </summary>
         public string HostCost(string name = "") => _game == IntPtr.Zero ? "" : ReadText((b, n) => ffxu_host_cost(_game, name, b, n));
 
+        private bool _telemetryMissing;
+
+        /// <summary>
+        /// Lane B433 (frame-telemetry): enables or disables the native lock-free per-game-update telemetry ring.
+        /// Off by default (zero recording). Safe on older native plug-ins (no-op if entry point is absent).
+        /// </summary>
+        public bool SetTelemetryEnabled(bool enabled)
+        {
+            if (_game == IntPtr.Zero || _telemetryMissing) return false;
+            try
+            {
+                ffxu_telemetry_set_enabled(_game, enabled ? 1 : 0);
+                return true;
+            }
+            catch (EntryPointNotFoundException)
+            {
+                _telemetryMissing = true;
+                return false;
+            }
+        }
+
+        /// <summary>Lane B433: whether the native per-game-update telemetry ring is currently recording.</summary>
+        public bool TelemetryEnabled
+        {
+            get
+            {
+                if (_game == IntPtr.Zero || _telemetryMissing) return false;
+                try { return ffxu_telemetry_is_enabled(_game) != 0; }
+                catch (EntryPointNotFoundException) { _telemetryMissing = true; return false; }
+            }
+        }
+
+        /// <summary>
+        /// Lane B433: copies up to <paramref name="buffer"/>.Length newest per-game-update telemetry rows with
+        /// <c>Seq &gt; afterSeq</c> (chronological order) into <paramref name="buffer"/> with zero heap allocations.
+        /// </summary>
+        public int ReadTelemetry(HostTelemetryRow[] buffer, ulong afterSeq)
+        {
+            if (_game == IntPtr.Zero || _telemetryMissing || buffer == null || buffer.Length == 0) return 0;
+            try { return ffxu_telemetry_read(_game, buffer, (uint)buffer.Length, afterSeq); }
+            catch (EntryPointNotFoundException) { _telemetryMissing = true; return 0; }
+        }
+
         /// <summary>Launches the process's only game, with a private documents directory.</summary>
         public bool Start(string gameDir, string documentsDir)
         {

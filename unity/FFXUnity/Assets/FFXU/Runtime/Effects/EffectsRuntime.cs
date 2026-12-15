@@ -100,9 +100,13 @@ namespace FFXU.Runtime.Effects
             ClothAllocatedBytes = AllocCounter.Since(clothAlloc);
             AllocatedBytes = AllocCounter.Since(alloc);
             // the cloth's own time is ClothCpu alone (its two parts), not counted as effects
+            long fxTicks = mid - start - (cloth1 - cloth0);
+            long clothTicks = cloth1 - cloth0 + end - mid;
             double hz = (double)Stopwatch.Frequency;
-            EffectCpu.Add((float)((mid - start - (cloth1 - cloth0)) / hz));
-            ClothCpu.Add((float)((cloth1 - cloth0 + end - mid) / hz));
+            EffectCpu.Add((float)(fxTicks / hz));
+            ClothCpu.Add((float)(clothTicks / hz));
+            TelemetryProbe.AddTicks(TelemetryPart.Effects, fxTicks);
+            TelemetryProbe.AddTicks(TelemetryPart.PoseCloth, clothTicks);
             _test?.Tick(host, world);
         }
         // lane B27: ClassicEffect's _ffx_fx_t is a global (Unity's unset default is 0) and only LateUpdate sets it: a

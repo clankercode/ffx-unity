@@ -35,6 +35,10 @@ namespace FFXU.Runtime.Effects.Remaster
     /// body's radius (default 10.5, a small fiend's), so one big death can be measured against the old fixed dozen.
     /// The cost line reports main-thread work less the frame-limit/present waits, render-thread work and GPU time,
     /// each with mean/p95/p99.
+    /// Lane B428: a fallback death (no game effect part: a boss's own end, an enemy aeon, a Magus Sister) owns no
+    /// game draw to hide, so it passes by when it went off (<see cref="ReleaseOk"/>): at the game's dissolve, or our
+    /// fade only once the game stopped drawing the body. <c>--fx-plant-hold-cap=N</c> plants the old N-update wait cap,
+    /// which must fail the check (a dead sister faded while the game still draws her).
     /// </summary>
     internal sealed partial class FxSelfTest { }
 
@@ -136,6 +140,54 @@ namespace FFXU.Runtime.Effects.Remaster
             Finish(false, $"the game's {key} event (update {e.Update}) was left to the game's own effect: "
                 + (EffectReplacements.WhyOff(key) ?? $"its replacement refused it [{handler?.Describe()}]") + "; " + Summary());
         }
+        // Lane B428: the deaths taken, a native one (the game's effect part, whose draws are skipped) apart from a
+        // fallback one (no part: a boss's own end, an enemy aeon, a Magus Sister), and how each fallback one went off
+        private int _nativeTaken, _fallbackTaken, _fallbackReleased, _badReleases;
+        private string _badRelease;
+        internal void Took(in FxEvent e)
+        {
+            if (!Mine(e)) return;
+            if (RemasterRuntime.IsFallbackDeath(e)) _fallbackTaken++;
+            else _nativeTaken++;
+        }
+        internal void Released(in FxEvent e, RemasterRuntime.FallbackRelease release, bool bodyDrawn, bool gameDissolves)
+        {
+            if (!Mine(e)) return;
+            // review (B428): a death the game took back is not one: it counts neither taken nor released, so a run
+            // whose every death was undone has none and fails (it never fired)
+            if (release == RemasterRuntime.FallbackRelease.Undone) _fallbackTaken--;
+            else _fallbackReleased++;
+            Debug.Log($"ffx selftest {Name}: fallback death slot {e.Slot} (update {e.Update}) went off as {release} "
+                + $"(body drawn {bodyDrawn}, the game dissolves it {gameDissolves})");
+            if (ReleaseOk(release, bodyDrawn, gameDissolves)) return;
+            _badReleases++;
+            _badRelease ??= $"slot {e.Slot} {release} with body drawn {bodyDrawn}, game dissolving {gameDissolves}";
+        }
+
+        /// <summary>
+        /// Lane B428: a fallback death goes off right when the game ends the body: <see cref="RemasterRuntime.FallbackRelease.Fire"/>
+        /// only at the game's own dissolve, <see cref="RemasterRuntime.FallbackRelease.FireAndFade"/> only for a body the game
+        /// no longer draws (so our fade never hides one the game still shows: no early fade, no forced end of a kept
+        /// body). A dropped death made no pyreflies; an undone one (the game revived the monster) rightly made none.
+        /// </summary>
+        internal static bool ReleaseOk(RemasterRuntime.FallbackRelease release, bool bodyDrawn, bool gameDissolves) => release switch
+        {
+            RemasterRuntime.FallbackRelease.Fire => gameDissolves,
+            RemasterRuntime.FallbackRelease.FireAndFade => !bodyDrawn && !gameDissolves,
+            // review (B428): the game revived the monster; no pyreflies is right
+            RemasterRuntime.FallbackRelease.Undone => true,
+            _ => false,
+        };
+
+        /// <summary>
+        /// Lane B428: the deaths' part of the pass. A native death is judged by the game's death draws it hid (they
+        /// carry its owner). A fallback death has no game part, so no draw of it to hide: it is judged by when it went
+        /// off instead: every one taken went off, each by <see cref="ReleaseOk"/>.
+        /// </summary>
+        internal static bool DeathsOk(int nativeTaken, long skippedDraws, int fallbackTaken, int fallbackReleased, int badReleases) =>
+            nativeTaken + fallbackTaken > 0 && (nativeTaken == 0 || skippedDraws > 0)
+            && fallbackReleased >= fallbackTaken && badReleases == 0;
+
         internal void Fired(in FxEvent e)
         {
             if (!Mine(e)) return;
@@ -213,7 +265,10 @@ namespace FFXU.Runtime.Effects.Remaster
                 // every fiend's model was there before the fight, so every burst must have come from its body
                 // and every burst is drawn by the pyreflies' own pass (in the renderer's own it is under the map's sheets)
                 bool bodies = !(handler is PyreSmoke p) || p.FromBody == p.Started && p.PassFrames > 0;
-                bool ok = _runtime.Taken >= _wanted && EffectReplacements.SkippedDraws > 0 && handler != null && handler.Started >= _wanted && bodies
+                bool deaths = _pyreflies
+                    ? DeathsOk(_nativeTaken, EffectReplacements.SkippedDraws, _fallbackTaken, _fallbackReleased, _badReleases)
+                    : EffectReplacements.SkippedDraws > 0;
+                bool ok = _runtime.Taken >= _wanted && deaths && handler != null && handler.Started >= _wanted && bodies
                     && _pausedFrames > 3 && _pauseDrift == 0 && EffectsRuntime.Instance.Draw.FxOwnerMisses == 0
                     && EffectsRuntime.Instance.Draw.FxEarlyDraws == 0;
                 // lane B202 (--fx-jobs-ab with --shot-dir): the held frame drawn by PyreSmoke's managed and Burst builds
@@ -634,15 +689,36 @@ namespace FFXU.Runtime.Effects.Remaster
             // the game's own boosters end the fight quickly and the same way every run; each press lasts three of
             // the game's updates (a frame here may span several updates, so a press timed by the clock can be missed)
             if (!s.Boosters.Powerup) { host.TapUpdates(F2, 3); Why(s, world, "F2"); }
-            else if (!s.Boosters.AutoBattle) { host.TapUpdates(F4, 3); Why(s, world, "F4"); }
-            else { host.TapUpdates(Enter, 3); Why(s, world, "Enter"); }
+            else if (!s.Boosters.AutoBattle && _autoRefused < AutoRefusedLimit) { _autoRefused++; host.TapUpdates(F4, 3); Why(s, world, "F4"); }
+            else
+            {
+                // Lane B428: the game turns auto battle off for a summoned aeon (Belgemine's Magus Sisters fight) and
+                // F4 does not bring it back. Enter takes the command menu's first command on its first target, so
+                // the aeon still fights.
+                if (s.Boosters.AutoBattle) _autoRefused = 0;
+                // A row Enter cannot take (a fallen aeon at the top of Summon) leaves the menu as it was: after a few
+                // such presses the cursor moves down a row.
+                var m = s.Menus;
+                var menu = (m.BattleWindow, m.BattleDepth, m.BattleCursor, m.BattleTarget.Open);
+                _sameMenu = menu == _lastMenu && m.BattleWindow != 0 ? _sameMenu + 1 : 0;
+                _lastMenu = menu;
+                bool down = _sameMenu >= SameMenuLimit;
+                if (down) _sameMenu = 0;
+                host.TapUpdates(down ? Down : Enter, 3);
+                Why(s, world, down ? "Down" : "Enter");
+            }
         }
+
+        private const int AutoRefusedLimit = 4, SameMenuLimit = 4, Down = 0xd0;
+        private int _autoRefused, _sameMenu;
+        private (uint, short, short, bool) _lastMenu;
 
         // what the fight is waiting for, each time it changes
         private string _why;
         private void Why(Snapshot s, StateView3D world, string what)
         {
-            string line = $"{what}: battle {s.World.Battle}, level {world.MapLevel}, {world.Posed.Models} model(s), power-up {s.Boosters.Powerup}, auto-battle {s.Boosters.AutoBattle}, cursor {s.Menus.BattleCursor}, control {s.World.PlayerControl}";
+            string line = $"{what}: battle {s.World.Battle}, level {world.MapLevel}, {world.Posed.Models} model(s), power-up {s.Boosters.Powerup}, auto-battle {s.Boosters.AutoBattle}, cursor {s.Menus.BattleCursor}, control {s.World.PlayerControl}"
+                + $", window 0x{s.Menus.BattleWindow:x} depth {s.Menus.BattleDepth} target {s.Menus.BattleTarget.Open}";
             if (line == _why) return;
             _why = line;
             Debug.Log($"ffx selftest {Name}: {line} (update {s.Update})");
@@ -653,6 +729,7 @@ namespace FFXU.Runtime.Effects.Remaster
             var handler = EffectReplacements.Find(Key);
             var camera = StateView3D.ClassicCamera;
             return $"{_events} event(s) from the game, {_runtime.Taken} taken, {_fired} shown, {EffectReplacements.SkippedDraws} classic draw(s) skipped, "
+                + (_pyreflies ? $"deaths {_nativeTaken} native + {_fallbackTaken} fallback, {_fallbackReleased} fallback went off, {_badReleases} wrongly{(_badRelease == null ? "" : $" (first: {_badRelease})")}, " : "")
                 + (camera == null ? "" : $"camera at {camera.transform.position} depth mode {camera.depthTextureMode}, ")
                 + $"replacement {(handler == null ? "none" : $"started {handler.Started}, showing {handler.Showing} [{handler.Describe()}]")}, "
                 + $"{_captured} picture(s), {_frames} frame(s) with dt {(_maxDt > 0 ? _minDt * 1000 : 0):F2}..{_maxDt * 1000:F2} ms, "
