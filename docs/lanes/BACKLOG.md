@@ -3704,3 +3704,12 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   344. Follow-ups: (a) non-ASCII signs (→) count about twice their drawn width, so that row cuts a word early; (b) a
   refused clip's row shows the mod name twice; (c) a refused cheat's Mods note shows the cut row, not the whole reason;
   (d) pictures and UI scale ≠ 1 not checked.
+- **B380 airship-navmap landed f091b059b** (fe15dbad4; agy Neon lane, Opus-high review: land with follow-ups, 1 fix
+  16f015e04: the camera-orbit hook never writes the game's memory at ×1, so camera waits no longer end one update
+  early; the game ends each orbit itself). UI layers draw after 3D effects and before the screen fade (the game's
+  order); only hiku21-30 dock left (36 rooms × 10 languages census). Orbit 14.97°/s at ×1, 14.98°/s at ×3; Cid's
+  line at ×3 0.945 s to the new map. Native 751/0, clippy clean, EditMode filter 112/112, sweep 3/3 exact, x-boss
+  NavMap 32:9 both looks + warps 107/110 PASS. Owner check 345. Follow-ups: (a) grey wedge at the NavMap's right edge
+  at 32:9 (older than B380); (b) the 3 corner HUD labels (hiku2100 w1, znkd1000 w1/w3) lose the page lock for
+  unvoiced text; (c) battle or save/load during an orbit checked in code only; (d) route-map travel overlay not
+  captured live.
