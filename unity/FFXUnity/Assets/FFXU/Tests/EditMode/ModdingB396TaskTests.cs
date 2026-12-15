@@ -24,7 +24,7 @@ ffxu.task(function()
     local x = 0
     for j = 1, 1000 do x = x + j end
     done = slice
-    coroutine.yield()
+    if slice % 2 == 0 then ffxu.yield() else coroutine.yield() end
   end
   ffxu.log('done ' .. done)
 end)
@@ -77,12 +77,14 @@ local ok, why = ffxu.task(function() end)
 ffxu.log('ninth ' .. tostring(ok) .. ' ' .. tostring(why))
 local bad = pcall(ffxu.task, 'not a function')
 ffxu.log('string ' .. tostring(bad))
+ffxu.log('yield ' .. tostring(ffxu.yield == coroutine.yield))
 ", Api22Toml("many"));
             Write("old", "ffxu.log('task ' .. type(ffxu.task) .. ' holding ' .. type(ffxu.primers.holding))", Api18Toml("old", false));
             var host = Load();
             Assert.That(host.Find("many").Running, Is.True, host.Find("many").Error);
             Assert.That(_services.Logs("many"), Does.Contain("ninth nil " + ModHost.MaxTasksPerMod + " tasks are already running"));
             Assert.That(_services.Logs("many"), Does.Contain("string false"));
+            Assert.That(_services.Logs("many"), Does.Contain("yield true"), "ffxu.yield is coroutine.yield");
             Assert.That(_services.Logs("old"), Does.Contain("task nil holding nil"), "API 22 calls are not there for older mods");
         }
 
