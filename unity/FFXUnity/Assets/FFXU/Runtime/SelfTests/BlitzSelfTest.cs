@@ -133,6 +133,28 @@ namespace FFXU.Runtime.SelfTests
             return list;
         }
 
+        // lane B385: --blitz-skip-button holds every half-time screen (room 212's score card, the team menus in 347)
+        // for SkipHoldSeconds without a tap, so the Skip cutscene button has its 4 s to come up, and fails if it shows
+        // once the match has begun
+        private bool _skipButton;
+        private double _skipHoldUntil = -1;
+        private ushort _skipHoldRoom;
+        private const double SkipHoldSeconds = 8.0;
+
+        /// <summary>Lane B385: whether the run is still holding the half-time screen the game is on (no tap while it is).</summary>
+        private bool Holding(Snapshot s, double now)
+        {
+            if (!_skipButton) return false;
+            ushort map = s.World.Map;
+            if (map != ResultRoom && map != HalftimeRoom) return false;
+            if (_skipHoldRoom != map)
+            {
+                _skipHoldRoom = map;
+                _skipHoldUntil = now + SkipHoldSeconds;
+            }
+            return now < _skipHoldUntil;
+        }
+
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install()
         {
@@ -172,6 +194,7 @@ namespace FFXU.Runtime.SelfTests
             _markAll = GameSettings.Flag("blitz-mark-all"); // lane B283
             _sleep = GameSettings.Flag("blitz-sleep"); // lane B362: the sleep marker's drill, which ends the run
             _diagonals = GameSettings.Flag("blitz-diagonals"); // lane B366: 8-direction keyboard/pad probe
+            _skipButton = GameSettings.Flag("blitz-skip-button"); // lane B385: hold the half-time screens for the Skip button
             _exhibition = GameSettings.Int("blitz-exhibition", -1);
             if (GameSettings.Arg("blitz-test-line") is { Length: > 0 } testLine) _testLine = testLine;
             if (GameSettings.Arg("blitz-battle") is { Length: > 0 } battleArg)
@@ -283,6 +306,13 @@ namespace FFXU.Runtime.SelfTests
                 if (s.World.Map == HalftimeRoom && sawMatch && lastMap != HalftimeRoom) _halftimeVisits++;
                 if (s.World.Map == ResultRoom && sawMatch) sawResults = true;
                 lastMap = s.World.Map;
+                // lane B385: the owner's report ("skip cutscene button comes up in blitzball intermission screen"): no
+                // blitzball screen is a cutscene, so the button must never show once the match has begun
+                if (_skipButton && sawMatch && SkipCutsceneButton.Instance is { IsVisible: true })
+                {
+                    Finish(false, $"Skip cutscene button shown in room {s.World.Map} (event {s.World.Event}, control {s.World.PlayerControl})");
+                    yield break;
+                }
                 // a warped match (--blitz-warp skips the story set-up): after the results the game hands field control
                 // back in whatever room its script leaves the party (grid00 with no story return); that is the match's end
                 if (_warpMap >= 0 && sawResults && !_probe && s.World.Map != ResultRoom && s.World.Map != MatchRoom
@@ -405,7 +435,9 @@ namespace FFXU.Runtime.SelfTests
                     nextLine = now + 1;
                     if (_menus && ui?.Blitz is { } fr && fr.State.Active) Log(FacingLine(fr.State));
                     Log($"tick u{s.Update} map {s.World.Map} ev {s.World.Event} story {s.World.Story} ctl {s.World.PlayerControl}"
-                        + $" fade {s.World.Fading} mask 0x{s.Menus.MainMask:x} msgs {s.Messages.Count} fx {PassCounts()}");
+                        + $" fade {s.World.Fading} mask 0x{s.Menus.MainMask:x} msgs {s.Messages.Count} fx {PassCounts()}"
+                        + (_skipButton ? $" skipbtn {(SkipCutsceneButton.Instance is { IsVisible: true } ? "visible" : "hidden")}"
+                            + $" scene {SkipCutsceneButton.InEngineCutscene(s, false, false)}{(Holding(s, now) ? " held" : "")}" : ""));
                     if (ui?.Blitz is { } radar && radar.State.Active) Log(DescribeMatch(radar));
                     if (ui?.Blitz is { } sr && sr.State.Active)
                     {
@@ -423,7 +455,7 @@ namespace FFXU.Runtime.SelfTests
                     yield return Capture("t");
                 }
                 // answer the game's windows: a choice or a plain waiting window, one Confirm tap at a time
-                if (unchecked(s.Update - lastTapUpdate) >= 20 && (openFor < 0 || openFor >= ChoiceHoldUpdates))
+                if (unchecked(s.Update - lastTapUpdate) >= 20 && (openFor < 0 || openFor >= ChoiceHoldUpdates) && !Holding(s, now))
                 {
                     // lane B180: the tour's own key in the team menus first (it walks the game's cursor), its pictures
                     int tour = 0;

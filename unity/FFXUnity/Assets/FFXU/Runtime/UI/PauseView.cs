@@ -754,7 +754,8 @@ namespace FFXU.Runtime.UI
             bool uiBlocked = _open || host.Captured || PcMenuRouting.Claimed || game.SaveScreen != 0
                 || Ui.Instance?.Cloister?.SkipActive == true;
             var result = _skip.OnChord(host.View.Current, movieActive, _skipMovie, uiBlocked, game.Speed, _setSpeed, _clearTap,
-                tutorialOnly: tutorialOnly, fromButton: fromButton, frame: Time.frameCount);
+                tutorialOnly: tutorialOnly, fromButton: fromButton, frame: Time.frameCount,
+                minigame: SkipCutsceneButton.MinigameReason(game));
             // lane B344: the native pacer starts (or stops) with the skip itself, not a frame later through Ui's push,
             // so a cancel and a restart in one frame still start a new count
             if (result == CutsceneSkip.TriggerResult.Cancelled) game.SetCutsceneSkipActive(false);
@@ -970,7 +971,7 @@ namespace FFXU.Runtime.UI
             long nativePresses = game.CutsceneSkipPresses();
             bool nativeChoice = nativePresses >= 0 && game.CutsceneSkipChoiceSeen();
             _skip.Tick(s, movieActive, uiBlocked, hiddenMessages, _setSpeed, _tapConfirm, _clearTap, _skipMovie, game.Speed,
-                nativePresses: nativePresses, nativeChoice: nativeChoice);
+                nativePresses: nativePresses, nativeChoice: nativeChoice, minigame: SkipCutsceneButton.MinigameReason(game));
             if (!_skip.Active) game.SetCutsceneSkipActive(false);
             // the skip may have ended in that tick (control, a choice, a menu): its input hold goes with it
             SyncSkipInput();

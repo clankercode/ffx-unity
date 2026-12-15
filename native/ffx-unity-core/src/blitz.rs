@@ -1009,8 +1009,10 @@ struct Names {
     techs: Vec<Vec<u8>>,
 }
 
-/// The entries read per dictionary: the blitzball players (a team of 60 ids) and the 61 techniques.
-const NAME_ENTRIES: u32 = 64;
+/// The entries read per dictionary: the 60 blitzball players (dict 26) and the 61 techniques plus
+/// team names 70..=75 and "Free" 76 (dict 27, lane B384).
+const PLAYER_NAME_ENTRIES: u32 = 64;
+const TECH_NAME_ENTRIES: u32 = 80;
 
 fn names() -> &'static Mutex<Names> {
     static NAMES: OnceLock<Mutex<Names>> = OnceLock::new();
@@ -1026,9 +1028,8 @@ fn refresh_names<S: Source>(src: &S) {
     if table == 0 || (table == cache.table && tidus == cache.tidus) {
         return;
     }
-    let read = |dict| (0..NAME_ENTRIES).map(|e| dictionary_text(src, dict, e).unwrap_or_default()).collect();
-    let players: Vec<Vec<u8>> = read(DICT_PLAYERS);
-    let techs: Vec<Vec<u8>> = read(DICT_TECHS);
+    let players: Vec<Vec<u8>> = (0..PLAYER_NAME_ENTRIES).map(|e| dictionary_text(src, DICT_PLAYERS, e).unwrap_or_default()).collect();
+    let techs: Vec<Vec<u8>> = (0..TECH_NAME_ENTRIES).map(|e| dictionary_text(src, DICT_TECHS, e).unwrap_or_default()).collect();
     // a dictionary still loading reads empty: try again on the next update
     if players.iter().all(Vec::is_empty) {
         return;
@@ -1062,6 +1063,7 @@ pub fn reset() {
     ACTIVE.store(false, Ordering::Release);
     *newest().lock().unwrap_or_else(PoisonError::into_inner) = BlitzState::default();
     *names().lock().unwrap_or_else(PoisonError::into_inner) = Names::default();
+    crate::blitz_scorers::reset();
 }
 
 /// Whether a match (or the team menus) ran on the newest game update.
@@ -1086,9 +1088,10 @@ pub fn observe(shared: &Arc<Shared>) {
                 *newest().lock().unwrap_or_else(PoisonError::into_inner) =
                     BlitzState { update: snap.update, ..BlitzState::default() };
             }
+            crate::blitz_scorers::clear(snap.update);
             return;
         }
-        let s = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let (s, sc) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let mut state = read(&arena, snap.update);
             if (state.flags & FLAG_ACTIVE) != 0 {
                 state.techcopy = crate::blitz_techcopy::counts();
@@ -1096,12 +1099,19 @@ pub fn observe(shared: &Arc<Shared>) {
             if (state.flags & (FLAG_ACTIVE | FLAG_SETUP)) != 0 {
                 refresh_names(&arena);
             }
-            state
+            let scorers = crate::blitz_scorers::read(&arena, &state);
+            (state, scorers)
         }))
-        .unwrap_or_else(|_| BlitzState { update: snap.update, ..BlitzState::default() });
+        .unwrap_or_else(|_| {
+            (
+                BlitzState { update: snap.update, ..BlitzState::default() },
+                crate::blitz_scorers::BlitzScorers { update: snap.update, ..Default::default() },
+            )
+        });
         let active = (s.flags & (FLAG_ACTIVE | FLAG_SETUP)) != 0;
         *newest().lock().unwrap_or_else(PoisonError::into_inner) = s;
         ACTIVE.store(active, Ordering::Release);
+        crate::blitz_scorers::store(sc);
     }));
 }
 

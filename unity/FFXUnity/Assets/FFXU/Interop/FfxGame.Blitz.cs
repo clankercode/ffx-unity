@@ -11,6 +11,9 @@ namespace FFXU.Interop
         private static extern int ffxu_blitz_state(IntPtr g, byte[] buffer, uint cap);
 
         [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        private static extern int ffxu_blitz_scorers(IntPtr g, byte[] buffer, uint cap);
+
+        [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         private static extern int ffxu_blitz_name(IntPtr g, uint dict, uint entry, byte[] buffer, uint cap);
 
         [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
@@ -19,7 +22,7 @@ namespace FFXU.Interop
         [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         private static extern void ffxu_set_blitz_techcopy_watch(IntPtr g, int watch);
 
-        private bool _noBlitzState, _noBlitzName, _noBlitzAutoTechCopy;
+        private bool _noBlitzState, _noBlitzScorers, _noBlitzName, _noBlitzAutoTechCopy;
 
         /// <summary>
         /// Lane B283: turns auto Tech Copy on or off in the native core (it presses the game's Confirm in a Tech Copy
@@ -40,8 +43,10 @@ namespace FFXU.Interop
             catch (EntryPointNotFoundException) { _noBlitzAutoTechCopy = true; }
         }
 
-        /// <summary>The macro dictionaries <see cref="BlitzName"/> reads: the blitzball players and the techniques.</summary>
+        /// <summary>The macro dictionaries <see cref="BlitzName"/> reads: the blitzball players (26) and techniques/teams (27).</summary>
         public const int BlitzPlayers = 26, BlitzTechs = 27;
+        /// <summary>Lane B384: team names in dictionary 27 start at entry 70 (0..5: Goers, Beasts, Psyches, Fangs, Glories, Aurochs) and "Free" is 76.</summary>
+        public const int BlitzTeamBase = 70, BlitzTeamFree = 76;
 
         /// <summary>
         /// Lane B180: entry <paramref name="entry"/> of the game's macro dictionary <paramref name="dict"/>
@@ -88,6 +93,30 @@ namespace FFXU.Interop
             catch (EntryPointNotFoundException)
             {
                 _noBlitzState = true;
+                return 0;
+            }
+        }
+        /// <summary>
+        /// Lane B384: the blitzball top-scorers record's size ("FXBS" v1, 96 bytes).
+        /// </summary>
+        public const int BlitzScorersRecordBytes = 96;
+
+        /// <summary>
+        /// Lane B384: copies the newest update's competition top-scorers record ("FXBS" v1) into
+        /// <paramref name="buffer"/> (at least <see cref="BlitzScorersRecordBytes"/> bytes). Returns 96 while a
+        /// Spira League or Yevon Cup tournament match or team setup runs; 0 otherwise, without a game, or with an
+        /// older native library.
+        /// </summary>
+        public int BlitzScorers(byte[] buffer)
+        {
+            if (_game == IntPtr.Zero || _noBlitzScorers || buffer == null || buffer.Length < BlitzScorersRecordBytes) return 0;
+            try
+            {
+                return Math.Max(0, ffxu_blitz_scorers(_game, buffer, (uint)buffer.Length));
+            }
+            catch (EntryPointNotFoundException)
+            {
+                _noBlitzScorers = true;
                 return 0;
             }
         }
