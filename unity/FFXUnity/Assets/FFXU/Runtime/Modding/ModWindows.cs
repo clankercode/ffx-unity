@@ -178,7 +178,7 @@ namespace FFXU.Modding
                 {
                     var targetLayer = LayerFor(w);
                     if (v.Root.parent != targetLayer) targetLayer.Add(v.Root);
-                    if (w.Style == ModWindowStyle.Blitz && v.FrameClassic != _classic && !w.LayoutDirty)
+                    if (!w.Bare && v.FrameClassic != _classic && !w.LayoutDirty)
                     {
                         ModWindowFrame.Apply(v.Root, w.Bare, w.Width, w.Style, _classic);
                         v.FrameClassic = _classic;
@@ -238,7 +238,7 @@ namespace FFXU.Modding
                 {
                     var targetLayer = LayerFor(w);
                     if (v.Root.parent != targetLayer) targetLayer.Add(v.Root);
-                    if (w.Style == ModWindowStyle.Blitz && v.FrameClassic != _classic && !w.LayoutDirty)
+                    if (!w.Bare && v.FrameClassic != _classic && !w.LayoutDirty)
                     {
                         ModWindowFrame.Apply(v.Root, w.Bare, w.Width, w.Style, _classic);
                         v.FrameClassic = _classic;
@@ -784,6 +784,26 @@ namespace FFXU.Modding
                     WindowDrag.ApplyTopLeft(v.Root, clamped);
                 }
             }
+        }
+
+        /// <summary>EditMode &amp; live self-tests (lane B432): moves <paramref name="w"/> by <paramref name="dx"/>, <paramref name="dy"/>
+        /// through <see cref="WindowDrag"/> clamping and invokes <c>on_move</c>.</summary>
+        public bool DragWindowForTest(ModWindow w, float dx, float dy)
+        {
+            if (w == null || !w.Draggable || !_views.TryGetValue(w, out var v)) return false;
+            var layer = LayerFor(w);
+            Vector2 layerSize = layer != null ? layer.layout.size : Vector2.zero;
+            Vector2 winSize = new Vector2(v.Root.layout.width > 1f ? v.Root.layout.width : w.Width, v.Root.layout.height > 1f ? v.Root.layout.height : 0f);
+            Vector2 cur = w.HasDragPos
+                ? new Vector2(w.DragX, w.DragY)
+                : (v.Root.layout.width > 1f ? v.Root.layout.position : new Vector2(w.X, w.Y));
+            Vector2 next = WindowDrag.Clamp(cur + new Vector2(dx, dy), winSize, layerSize);
+            w.HasDragPos = true;
+            w.DragX = next.x;
+            w.DragY = next.y;
+            WindowDrag.ApplyTopLeft(v.Root, next);
+            _host.WindowMoved(w, next.x, next.y);
+            return true;
         }
 
         /// <summary>A click on an element: its index in the window found from the element (it may have moved).</summary>
@@ -1514,7 +1534,20 @@ namespace FFXU.Modding
                 root.RemoveFromClassList("blitz-card");
                 root.RemoveFromClassList("blitz-card-classic");
                 root.AddToClassList("ui-panel");
-                st.backgroundColor = ModWindows.Back;
+                if (classic)
+                {
+                    st.backgroundColor = new Color(0f, 0f, 0f, 0.78f);
+                    st.borderTopColor = st.borderBottomColor = st.borderLeftColor = st.borderRightColor = new Color(1f, 1f, 1f, 0.65f);
+                    st.borderTopWidth = st.borderBottomWidth = st.borderLeftWidth = st.borderRightWidth = 1f;
+                    st.borderTopLeftRadius = st.borderTopRightRadius = st.borderBottomLeftRadius = st.borderBottomRightRadius = 0f;
+                }
+                else
+                {
+                    st.backgroundColor = ModWindows.Back;
+                    st.borderTopColor = st.borderBottomColor = st.borderLeftColor = st.borderRightColor = new StyleColor(StyleKeyword.Null);
+                    st.borderTopWidth = st.borderBottomWidth = st.borderLeftWidth = st.borderRightWidth = new StyleFloat(StyleKeyword.Null);
+                    st.borderTopLeftRadius = st.borderTopRightRadius = st.borderBottomLeftRadius = st.borderBottomRightRadius = new StyleLength(StyleKeyword.Null);
+                }
                 st.paddingLeft = 14; st.paddingRight = 14; st.paddingTop = 8; st.paddingBottom = 10;
                 st.minWidth = width > 0 ? auto : new StyleLength(160);
                 st.maxWidth = new StyleLength(StyleKeyword.Null);
