@@ -20,7 +20,9 @@ namespace FFXU.Tests.EditMode
     /// </summary>
     public sealed class MapViewLoadRoomTests
     {
-        private const System.Reflection.BindingFlags Private = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+        // public and non-public, instance and static: MapView.Instance is a public static property with a private setter
+        private const System.Reflection.BindingFlags Private = System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic
+            | System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Static;
         /// <summary>The frames one window holds: a small object a frame is many for the collector to count at once.</summary>
         private const int Frames = 4096;
         private const string Level = "/map/azit/azit03/";
