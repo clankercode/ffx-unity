@@ -1313,5 +1313,68 @@ namespace FFXU.Tests
                 view.Dispose();
             }
         }
+
+        [Test]
+        public void BoneDriverElementTransformPrefersPrimaryAndAllocatesZeroBytes()
+        {
+            // Review B382: PartyPickerStage.PoseGear queries BoneDriver.ElementTransform every animated frame; reading
+            // Transform.name per call marshalled fresh strings (64 B/call -> 320-512 B/frame). Pre-indexing elements at
+            // construction must keep primary SkeletonNode_N precedence while allocating 0 B per lookup.
+            var root = new GameObject("Root");
+            var mesh = new Mesh();
+            try
+            {
+                var dup = new GameObject("SkeletonNode1_13").transform;
+                dup.SetParent(root.transform, false);
+                var primary = new GameObject("SkeletonNode_13").transform;
+                primary.SetParent(root.transform, false);
+                var solo = new GameObject("SkeletonNode2_50").transform;
+                solo.SetParent(root.transform, false);
+
+                var smrGo = new GameObject("Body");
+                smrGo.transform.SetParent(root.transform, false);
+                var smr = smrGo.AddComponent<SkinnedMeshRenderer>();
+                smr.sharedMesh = mesh;
+                smr.bones = new[] { dup, primary, solo };
+
+                var inst = new ClassicLibrary.Instance(root);
+                inst.Parts.Add(new ClassicLibrary.Part(smr, mesh, default, 0u, 0));
+                var driver = new StateView3D.BoneDriver(inst);
+
+                Assert.That(driver.ElementTransform(13), Is.SameAs(primary), "primary SkeletonNode_13 beats SkeletonNode1_13");
+                Assert.That(driver.ElementTransform(50), Is.SameAs(solo), "numbered fallback still resolves when no primary exists");
+                Assert.That(driver.ElementTransform(99), Is.Null);
+
+                // Warm up then assert 0 B allocated over 20 steady-state lookups.
+                _ = driver.ElementTransform(13);
+                long delta = FFXU.Runtime.Allocation.AllocCounter.Available ? MeasureMin(() =>
+                {
+                    long b0 = FFXU.Runtime.Allocation.AllocCounter.TotalBytes();
+                    for (int i = 0; i < 20; i++)
+                    {
+                        _ = driver.ElementTransform(13);
+                        _ = driver.ElementTransform(50);
+                    }
+                    return FFXU.Runtime.Allocation.AllocCounter.Since(b0);
+                }) : 0L;
+                Assert.That(delta, Is.EqualTo(0L), "BoneDriver.ElementTransform must not allocate per frame");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(mesh);
+                UnityEngine.Object.DestroyImmediate(root);
+            }
+        }
+
+        private static long MeasureMin(Func<long> probe)
+        {
+            long best = long.MaxValue;
+            for (int i = 0; i < 5; i++)
+            {
+                long bytes = probe();
+                if (bytes >= 0 && bytes < best) best = bytes;
+            }
+            return best == long.MaxValue ? 0L : best;
+        }
     }
 }

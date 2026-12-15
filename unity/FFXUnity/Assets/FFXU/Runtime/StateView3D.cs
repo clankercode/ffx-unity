@@ -3020,6 +3020,7 @@ namespace FFXU.Runtime
             private readonly (Transform Target, int Parent, int Element, Matrix4x4 RestMatrix)[] _bones;
             private readonly int[] _rawElements;
             private readonly Dictionary<Transform, int> _boneElements = new();
+            private readonly Dictionary<int, Transform> _elementTransforms = new();
             private readonly (Transform Target, int Model, Matrix4x4 ParentInv)[] _rigid;
             private readonly Matrix4x4[] _globals;
             private readonly Pose[] _rest;
@@ -3044,20 +3045,9 @@ namespace FFXU.Runtime
                 return true;
             }
             internal Transform BoneTransform(int i) => _bones[i].Target;
-            /// <summary>Lane B146: the node posed from game element <paramref name="element"/> (null: none; prefers primary <c>SkeletonNode_N</c> over numbered copies).</summary>
-            internal Transform? ElementTransform(int element)
-            {
-                Transform? fallback = null;
-                for (int i = 0; i < _bones.Length; i++)
-                {
-                    if (_bones[i].Element != element) continue;
-                    var t = _bones[i].Target;
-                    if (t != null && TryParseSkeletonElement(t.name, out _, out bool isPrimary) && isPrimary)
-                        return t;
-                    if (fallback == null) fallback = t;
-                }
-                return fallback;
-            }
+            /// <summary>Lane B146: the node posed from game element <paramref name="element"/> (null: none; prefers primary <c>SkeletonNode_N</c> over numbered copies; O(1), zero GC).</summary>
+            internal Transform? ElementTransform(int element) =>
+                _elementTransforms.TryGetValue(element, out var t) && t != null ? t : null;
             internal NativeBoneDesc[] Descs => _descs;
             internal int[] RawElements => _rawElements;
             internal NativePose[] SavedPresent => _savedPresent;
@@ -3188,12 +3178,14 @@ namespace FFXU.Runtime
                 var bones = new List<(Transform, int, int, Matrix4x4)>();
                 var rawElements = new List<int>();
                 var map = new Dictionary<Transform, int>();
+                var elementPrimary = new HashSet<int>();
                 int Add(Transform t)
                 {
                     if (t == root || t == null) return -1;
                     if (map.TryGetValue(t, out int i)) return i;
                     int parent = Add(t.parent);
-                    int rawElement = TryParseSkeletonElement(t.name, out var e) ? e : -1;
+                    bool parsed = TryParseSkeletonElement(t.name, out var e, out bool isPrimary);
+                    int rawElement = parsed ? e : -1;
                     int element = rawElement;
                     Quaternion restRot = t.localRotation;
                     if (retarget != null && rawElement >= 0)
@@ -3208,6 +3200,18 @@ namespace FFXU.Runtime
                     }
                     i = bones.Count; map.Add(t, i);
                     _boneElements[t] = element;
+                    if (element >= 0)
+                    {
+                        if (!_elementTransforms.ContainsKey(element))
+                        {
+                            _elementTransforms[element] = t;
+                            if (isPrimary) elementPrimary.Add(element);
+                        }
+                        else if (isPrimary && elementPrimary.Add(element))
+                        {
+                            _elementTransforms[element] = t;
+                        }
+                    }
                     rawElements.Add(rawElement);
                     bones.Add((t, parent, element, Matrix4x4.TRS(t.localPosition, restRot, t.localScale)));
                     return i;
