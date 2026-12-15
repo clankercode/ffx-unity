@@ -2567,6 +2567,12 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      didn't ask for?
      Result:
 
+364. **Primer Helper scans all your saves without stopping** (B396 primer-scan-budget, ec66eda72). Esc › Mods: turn
+     Primer Helper on, then "Scan all my saves". The scan should finish (a toast says how many) and the mod stay on,
+     even with many saves; the game should not hitch while it runs. Then open Esc › Mods › Logs and pick Primer Helper:
+     its log lines show there. Anything stopped, slow, or a toast twice?
+     Result:
+
 ## Done
 
 291. **Zanarkand cloister skip lands you at Spectral Keeper** (B321 zanarkand-cloister, 0c1f5f322). Enter the Zanarkand

@@ -3805,3 +3805,8 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   map key's rule (588b8d156), hit area is the drawn circle (686ffb7f3)). Batch 31 POSTLAND OK. Owner check 363.
   Follow-ups: census other pickable field elements behind capturing screens that let clicks through; show the bound
   key instead of the hard-coded "M" labels; `ClickSlop = 6` is UI units, scale it or fix the comment.
+- B396 primer-scan-budget LANDED ec66eda72 (lane b268b2aef; Opus-high review: land with follow-ups, merged with B391 and
+  moved to mod API 23). Batch 32 POSTLAND OK (compile + 372/372). Owner check 364. Follow-ups: the one-time migration
+  turns Primer Helper on for players who chose Off while Off was the default (no record of that choice); "Open log
+  folder" passes an unescaped `file://` path (`#` or `%` in a folder name breaks it); `TaskFrameBudgetMs` is static,
+  a Settings row could come later.
