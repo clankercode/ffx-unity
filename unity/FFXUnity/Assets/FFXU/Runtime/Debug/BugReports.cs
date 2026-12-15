@@ -864,10 +864,21 @@ namespace FFXU.Runtime
             _boxMs = Ms(Stopwatch.GetTimestamp() - t0);
         }
 
-        private bool Build()
+        private bool Build() => Build(UI.Ui.Instance?.OverlayRoot);
+
+        /// <summary>For checks (lane B387): the box built on a test root (null when it could not be built).</summary>
+        internal VisualElement? BuildForTest(VisualElement root) => Build(root) ? _box : null;
+
+        /// <summary>
+        /// For checks (lane B387): how often Save (Ctrl+Enter, or its button) and Cancel (Esc, or its button) were asked
+        /// for, counted where both ways come together.
+        /// </summary>
+        internal int SaveAsked { get; private set; }
+        internal int CancelAsked { get; private set; }
+
+        private bool Build(VisualElement? root)
         {
-            var ui = UI.Ui.Instance;
-            if (ui == null || ui.OverlayRoot is not { } root) return false;
+            if (root == null) return false;
             var style = Resources.Load<StyleSheet>("pc-menu");
             _layer = new VisualElement { name = "pc-report-layer", pickingMode = PickingMode.Ignore };
             _layer.AddToClassList("pc-report-layer");
@@ -908,6 +919,7 @@ namespace FFXU.Runtime
         /// <summary>Ctrl+Enter: the box goes, the game runs again, and the report is written on a worker.</summary>
         private void Submit()
         {
+            SaveAsked++;
             long t0 = Stopwatch.GetTimestamp();
             var d = _data;
             if (_state != State.Open || d == null) return;
@@ -929,6 +941,7 @@ namespace FFXU.Runtime
         /// <summary>Esc: the box goes, the game runs again, and the folder of this report (its screenshot) is removed.</summary>
         private void Cancel()
         {
+            CancelAsked++;
             if (_state != State.Open) return;
             Release();
             StopMeasuring();

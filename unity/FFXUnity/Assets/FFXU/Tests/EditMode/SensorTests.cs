@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Reflection;
 using FFXU.Api;
 using FFXU.Interop;
 using FFXU.Runtime;
@@ -789,6 +790,88 @@ namespace FFXU.Tests
             {
                 if (Directory.Exists(mods)) Directory.Delete(mods, true);
             }
+        }
+
+        // ---- lane B387: the Scan window's X ----
+
+        private static (SensorView view, SensorState st, Snapshot s) ScanWindow(bool classic)
+        {
+            var helpBox = new VisualElement();
+            var helpLabel = new Label();
+            helpBox.Add(helpLabel);
+            var view = new SensorView(new VisualElement(), helpBox, helpLabel, classic);
+            var st = new SensorState();
+            byte open = SensorState.FlagInBattle | SensorState.FlagScanOpen;
+            var raw = BuildRecord(flags: open, targetActor: 0xff, targetHp: 0, targetMaxHp: 0, targetWeak: 0, targetAbsorb: 0,
+                targetImmune: 0, scanActor: 20, scanState: 4, scanName: new byte[] { 0x56 });
+            Assert.IsTrue(st.Parse(raw, raw.Length));
+            var s = new Snapshot { World = new World { Battle = true } };
+            view.RenderScan(s, new FFXU.Runtime.UI.UiText { DecodeOverrideForTest = (_, _) => "Dingo" }, st);
+            return (view, st, s);
+        }
+
+        /// <summary>A left click as the button's Clickable delivers it (no panel in EditMode to dispatch one).</summary>
+        private static void Click(Button button)
+        {
+            var invoke = typeof(Clickable).GetMethod("Invoke", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic,
+                null, new[] { typeof(EventBase) }, null);
+            Assert.That(invoke, Is.Not.Null, "Clickable.Invoke(EventBase)");
+            using (var click = ClickEvent.GetPooled())
+            {
+                click.target = button;
+                invoke.Invoke(button.clickable, new object[] { click });
+            }
+        }
+
+        [Test]
+        public void ScanWindowHasAnXAtTheTopRightThatTapsTheConfirmWhichClosesIt()
+        {
+            SensorView.ScanCloseClicks = 0;
+            SensorView.LastScanCloseTap = -1;
+            var (view, _, _) = ScanWindow(classic: false);
+            Assert.IsTrue(view.ScanShown);
+            var x = view.ScanPanel.Q<Button>("scan-close");
+            Assert.IsNotNull(x, "the Scan window has an X");
+            var head = view.ScanPanel.Q(className: "scan-head");
+            Assert.IsNotNull(head, "the window's head row");
+            Assert.AreSame(head, x.parent, "the X stands in the head row, at the top of the window");
+            Assert.AreSame(x, head[head.childCount - 1], "the last child of the row: its right end");
+            Assert.AreEqual("×", x.text);
+            Assert.IsTrue(x.ClassListContains("scan-close"));
+            Assert.IsFalse(x.focusable, "it never takes the focus from the game");
+            Assert.AreEqual(PickingMode.Position, x.pickingMode, "it takes its click itself, none falls through to the battle");
+
+            Click(x);
+            Assert.AreEqual(1, SensorView.ScanCloseClicks, "the click is answered");
+            Assert.AreEqual(GameInput.ConfirmAction, SensorView.LastScanCloseTap,
+                "with the game's Confirm (C), the key that closes the window; the footer says \"Confirm to close\"");
+        }
+
+        [Test]
+        public void ScanXIsInBothLooksIsStyledAndStaysQuietWhileTheWindowIsDown()
+        {
+            // EditMode has no panel to resolve a stylesheet, so the rules are read from the source
+            string uss = File.ReadAllText(Path.Combine(Application.dataPath, "FFXU/Runtime/UI/Resources/ffxu-battle.uss"));
+            StringAssert.Contains(".scan-close {", uss, "the X has its own rule");
+            StringAssert.Contains(".scan-close:hover", uss);
+            StringAssert.Contains(".scan-classic .scan-close {", uss, "and a Classic one");
+
+            var (view, st, s) = ScanWindow(classic: true);
+            var x = view.ScanPanel.Q<Button>("scan-close");
+            Assert.IsNotNull(x, "the Classic window has the X too");
+            Assert.IsFalse(x.focusable);
+
+            SensorView.ScanCloseClicks = 0;
+            SensorView.LastScanCloseTap = -1;
+            byte closed = SensorState.FlagInBattle;
+            var raw = BuildRecord(flags: closed, targetActor: 0xff, targetHp: 0, targetMaxHp: 0, targetWeak: 0, targetAbsorb: 0,
+                targetImmune: 0, scanActor: 20, scanState: 4, scanName: new byte[] { 0x56 });
+            Assert.IsTrue(st.Parse(raw, raw.Length));
+            view.RenderScan(s, new FFXU.Runtime.UI.UiText { DecodeOverrideForTest = (_, _) => "Dingo" }, st);
+            Assert.IsFalse(view.ScanShown, "the window is down");
+            view.ClickScanClose();
+            Assert.AreEqual(0, SensorView.ScanCloseClicks, "nothing was tapped: there is no window to close");
+            Assert.AreEqual(-1, SensorView.LastScanCloseTap);
         }
     }
 }
