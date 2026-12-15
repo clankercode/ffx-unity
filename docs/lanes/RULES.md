@@ -222,6 +222,12 @@ Read `docs/superpowers/specs/2026-12-03-ffx-unity-design.md` for the design and
   - The lead removes a finished lane's worktree with `tools/wt.sh rm <lane>` (it refuses while
     anything is uncommitted or unlanded), and runs `tools/clean.sh` (dry run first) for the main
     tree after each progress build.
+  - `wt.sh rm` keeps the lane's `.scratch/<lane>/` in `.scratch/landed/<lane>/`. It also copies the written text
+    (prompts, review prompts, reports, reviews, state, notes and the lane's own scripts) into the **ticket log**,
+    a local git repo beside the project (`../ffxu-ticket-log`, `tools/ticket-log.sh`, `INDEX.md` lists every lane).
+    The log keeps every ticket's record for later reuse, e.g. for bugs shared with an FFX-2 port. It is never
+    pushed, because reports can quote game text. So write prompts and reports as files in `.scratch/<lane>/`,
+    not only in chat.
 - **Lua first where it fits, and grow the Lua API (the owner, 2026-12-06).** The Lua mods (`docs/modding.md`,
   `Runtime/Modding/`, lane B62) reload live, without a rebuild or a restart. When a lane builds UI, a HUD element,
   a toast, a rule or a tunable behaviour that doesn't need C#'s speed or engine access, consider writing it as a
