@@ -121,7 +121,12 @@ namespace FFXU.Runtime
         /// Whether the card starts shown: the session's wish (<see cref="InitialVisibility"/>: the dev default or
         /// <c>--fps</c>/<c>--no-fps</c>), or a <c>--fps-card=</c> preset, which <c>--no-fps</c> still overrides.
         /// </summary>
-        internal static bool WantsCard(bool dev, string[] args) => InitialVisibility(dev || ApplyPreset(args), args);
+        internal static bool WantsCard(bool dev, string[] args)
+        {
+            // Read the preset first: `dev || ApplyPreset(args)` skipped it in every dev build.
+            bool preset = ApplyPreset(args);
+            return InitialVisibility(dev || preset, args);
+        }
 
         /// <summary>
         /// <c>--fps-card=[fps|ticks][,rate|time]</c> names the tab and view the card opens on (the tab first, then

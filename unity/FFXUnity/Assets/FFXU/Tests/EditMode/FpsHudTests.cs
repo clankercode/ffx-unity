@@ -66,6 +66,20 @@ namespace FFXU.Tests
             Assert.That(FpsHud.IsAutomated(new[] { "player", "--fps-card=ticks" }), Is.False, "not an automation run");
         }
 
+        [Test]
+        public void APresetAppliesInADevBuildToo()
+        {
+            // lane B408 review: `dev || ApplyPreset(args)` never read the preset in a dev build, which is every
+            // development player, so a screenshot that asked for the ticks tab was taken on the FPS tab.
+            FpsHud.ResetChoices();
+            Assert.That(FpsHud.WantsCard(true, new[] { "player", "--fps-card=ticks,time" }), Is.True);
+            Assert.That(FpsHud.Tab, Is.EqualTo(FpsHud.HudTab.Ticks));
+            Assert.That(FpsHud.ViewOf(FpsHud.HudTab.Ticks), Is.EqualTo(FpsHud.HudView.Time));
+            Assert.That(FpsHud.WantsCard(true, new[] { "player", "--no-fps", "--fps-card=ticks" }), Is.False,
+                "--no-fps still wins");
+            FpsHud.ResetChoices();
+        }
+
         [TestCase("--shot")]
         [TestCase("--shot=file.png")]
         [TestCase("--shot-dir=dir")]
