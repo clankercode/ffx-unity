@@ -591,6 +591,7 @@ end)
             }
 
             long before = GC.GetAllocatedBytesForCurrentThread();
+            int totalPlaced = 0;
             for (int frame = 0; frame < 60; frame++)
             {
                 reg.SyncBuiltIns(state, classic: false);
@@ -604,11 +605,12 @@ end)
                         BadgeRowLayout.MeasureBadge(rowList[i], 1f, 1f, out float bw, out float bh);
                         items[i] = new BadgeRowLayout.BadgeMeasure { Index = i, Width = bw, Height = bh, Bare = rowList[i].Bare };
                     }
-                    BadgeRowLayout.LayoutRow(items.AsSpan(0, n), 400f + e * 200f, 260f, viewport, 4f, 3f, 0.65f, placed, out Rect bounds);
+                    totalPlaced += BadgeRowLayout.LayoutRow(items.AsSpan(0, n), 400f + e * 200f, 260f, viewport, 4f, 3f, 0.65f, placed, out Rect bounds);
                     BadgeRowLayout.PlaceRowAvoiding(bounds, viewport, keepOuts, 6f, Vector2.zero, true, 0.2f, out _);
                 }
             }
             long after = GC.GetAllocatedBytesForCurrentThread();
+            Assert.That(totalPlaced, Is.EqualTo(60 * 3 * 2), "must have laid out 2 badges on each of 3 enemies for 60 frames");
             Assert.That(after - before, Is.EqualTo(0L), "steady-state 3-enemy badge sync + layout + anchor smoothing must allocate 0 bytes/frame");
         }
 
@@ -820,6 +822,57 @@ end)
             }
             Assert.That(Math.Abs(anchor.y - 10f), Is.LessThan(0.5f),
                 $"downward flying move must converge promptly without deadzone stall (got {anchor.y:F2} vs 10.00)");
+        }
+
+        [Test]
+        public void SteadyStateCaptureAndRonsoModsAllocateZeroBytesPerUpdate()
+        {
+            string bundledRoot = Path.Combine(Application.streamingAssetsPath, "mods");
+            if (!Directory.Exists(Path.Combine(bundledRoot, "capture-helper"))
+                || !Directory.Exists(Path.Combine(bundledRoot, "ronso-hint")))
+                Assert.Ignore("bundled mods missing");
+
+            string dir = Path.Combine(Path.GetTempPath(), "ffxu-badge-alloc-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(dir);
+            try
+            {
+                var services = new FakeServices();
+                var state = new ModState { Battle = true, ArenaKnown = true, CaptureReady = true, KimahriJoined = true, Update = 1 };
+                for (int e = 0; e < 3; e++)
+                {
+                    state.Battlers.Add(new ModBattler
+                    {
+                        Index = 20 + e, Enemy = true, Name = "Enemy " + e, ArenaId = e, Captures = e,
+                        RonsoRage = e == 1 ? 0x306f : 0, MonsterId = 0x1032 + e,
+                        HasStatusMask = true, StatusMask = e == 1 ? (1UL << BattleStatuses.BitDoom) : 0UL,
+                        HasStatusCounters = true, DoomCounter = e == 1 ? 7 : 0, DoomStart = 7,
+                    });
+                }
+
+                var host = new ModHost(services, state,
+                    id => (id == "capture-helper" || id == "ronso-hint") ? true : (bool?)false, () => 0);
+                host.LoadAll(dir, bundledRoot);
+                host.Fire(ModEvent.Update); // initial sync unregisters update handlers
+                host.Badges.SyncBuiltIns(state, classic: false);
+                Assert.That(host.Badges.CountForMod("capture-helper"), Is.EqualTo(3));
+                Assert.That(host.Badges.CountForMod("ronso-hint"), Is.EqualTo(1));
+                Assert.That(host.Handles(ModEvent.Update), Is.False, "neither badge mod runs per-update");
+
+                long before = GC.GetAllocatedBytesForCurrentThread();
+                for (int u = 2; u <= 61; u++)
+                {
+                    state.Update = u;
+                    host.Fire(ModEvent.Update);
+                    host.Badges.SyncBuiltIns(state, classic: false);
+                }
+                long after = GC.GetAllocatedBytesForCurrentThread();
+                Assert.That(after - before, Is.EqualTo(0L),
+                    "capture-helper + ronso-hint + built-in Doom must allocate 0 B across 60 steady battle updates");
+            }
+            finally
+            {
+                try { if (Directory.Exists(dir)) Directory.Delete(dir, true); } catch { }
+            }
         }
     }
 }

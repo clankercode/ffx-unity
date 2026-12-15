@@ -307,15 +307,43 @@ namespace FFXU.Modding
             if (overlapErr != null) { Finish(false, overlapErr); yield break; }
             yield return Shot("remastered-doom-ticked");
 
-            // Check 1.5x UI scale zero-overlap
+            // Check 1.5x UI scale zero-overlap (apply via Ui.SetScale so panelSettings.scale updates live)
             float prevScale = UserSettings.Current.UiScale;
             UserSettings.Current.UiScale = 1.5f;
+            Ui.Instance?.SetScale(1.5f);
             for (int i = 0; i < 25; i++) yield return null;
+            Debug.Log($"ffx selftest overhead-badges: scale150 panelScale={Ui.Instance?.CurrentPanelScale:F3} screen={Screen.width}x{Screen.height}");
             overlapErr = CheckZeroOverlaps(mods, "remastered-scale150");
             yield return Shot("remastered-scale150");
             UserSettings.Current.UiScale = prevScale;
+            Ui.Instance?.SetScale(prevScale);
             for (int i = 0; i < 15; i++) yield return null;
             if (overlapErr != null) { Finish(false, overlapErr); yield break; }
+
+            // Check built-in Doom badge still renders when Lua mods are disabled
+            ModRuntime.ForceOff = true;
+            for (int i = 0; i < 25; i++) yield return null;
+            var modsOffBadges = new List<ModHudView.DrawnBadgeInfo>();
+            mods.CopyDrawnBadges(modsOffBadges);
+            bool hasBuiltInDoom = false;
+            for (int i = 0; i < modsOffBadges.Count; i++)
+                if (modsOffBadges[i].Battler == targetIdx && modsOffBadges[i].ModId == ModBadge.BuiltInModId && modsOffBadges[i].Id == ModBadgeRegistry.DoomBadgeId)
+                    hasBuiltInDoom = true;
+            Debug.Log($"ffx selftest overhead-badges: [mods-off] drawn badges={modsOffBadges.Count} hasBuiltInDoom={hasBuiltInDoom}");
+            yield return Shot("remastered-mods-off");
+            ModRuntime.ForceOff = false;
+            double reloadEnd = Time.realtimeSinceStartupAsDouble + 10.0;
+            while (Time.realtimeSinceStartupAsDouble < reloadEnd)
+            {
+                if (mods.On
+                    && mods.Host.Find("boss-bars") is { Running: true }
+                    && mods.Host.Find("capture-helper") is { Running: true }
+                    && mods.Host.Find("ronso-hint") is { Running: true })
+                    break;
+                yield return null;
+            }
+            for (int i = 0; i < 20; i++) yield return null;
+            if (!hasBuiltInDoom) { Finish(false, "built-in Doom badge did not render with Lua mods disabled"); yield break; }
 
             // Measure 3-enemy battle cost (A/B/A/B badges off vs on)
             var costLines = new List<string>();
