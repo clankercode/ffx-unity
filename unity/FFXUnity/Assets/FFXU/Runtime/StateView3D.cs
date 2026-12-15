@@ -143,6 +143,9 @@ namespace FFXU.Runtime
             return string.Join(", ", names);
         }
         internal IReadOnlyList<ClassicLibrary.Part> MapParts => _map != null ? _map.Parts : (IReadOnlyList<ClassicLibrary.Part>)System.Array.Empty<ClassicLibrary.Part>();
+        /// <summary>Lane B427: the parked field map's level and parts list (non-null while a pre-battle map stays alive).</summary>
+        internal string ParkedMapLevel => _parkedLevel;
+        internal IReadOnlyList<ClassicLibrary.Part>? ParkedMapParts => _parked != null && _parked.Root != null ? _parked.Parts : null;
         /// <summary>Lane B339: the active map instance (used by Cid's airship CTB avatar).</summary>
         internal ClassicLibrary.Instance? MapInstance => _map;
         /// <summary>The classic library (B8's loading showcase reads what it already holds).</summary>
