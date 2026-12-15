@@ -1294,7 +1294,8 @@ namespace FFXU.Tests
             Assert.That(logs.BarFocused(ModLogsView.Bar.Copy), Is.True, "and the button lights");
             Assert.That(logs.OuterFocus, Is.False);
             _view.HandleOpenInput(Keys(left: true));
-            Assert.That(logs.BarFocused(ModLogsView.Bar.Folder), Is.True, "Left is the logs' again");
+            Assert.That(logs.BarFocused(ModLogsView.Bar.Filter), Is.True, "Left is the logs' again: All mods is left of Copy");
+            Assert.That(logs.BarFocused(ModLogsView.Bar.Copy), Is.False);
             Assert.That(page.OnNav, Is.False);
 
             // the pointer on Back, then on a line
