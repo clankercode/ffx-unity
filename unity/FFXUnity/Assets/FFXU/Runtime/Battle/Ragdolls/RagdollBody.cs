@@ -26,6 +26,8 @@ namespace FFXU.Runtime.Battle.Ragdolls
         public int Seed;
         /// <summary>Lane B345: under water, settled at its height (nothing added, so it can sleep).</summary>
         public bool Settled;
+        /// <summary>Lane B425: how often it was woken asleep off the floor since its fall (<see cref="RagdollDirector.Wake"/>).</summary>
+        public int Wakes;
 
         // ---- the way back ----
         public bool Returning;
