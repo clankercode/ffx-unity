@@ -434,28 +434,43 @@ namespace FFXU.Runtime.UI
             }
         }
         /// <summary>For the checks: no row of the spoils reaches past its column (the columns clip what does not fit).</summary>
-        internal bool SpoilsFit
+        internal bool SpoilsFit => !SpoilsMisfit(out _);
+
+        /// <summary>
+        /// For the checks: the part of <see cref="SpoilsFit"/> that does not hold, with its edges (empty when it holds),
+        /// so a self-test that fails says which list is cut off and by how much.
+        /// </summary>
+        internal string SpoilsFitReport => SpoilsMisfit(out string why) ? why : "";
+
+        private bool SpoilsMisfit(out string why)
         {
-            get
+            why = "";
+            foreach (var item in _items)
+                if (Shown(item.Root) && item.Root.worldBound.yMax > _itemsColumn.worldBound.yMax + .5f)
+                { why = $"an item row ends at {item.Root.worldBound.yMax:0}, past its column's {_itemsColumn.worldBound.yMax:0}"; return true; }
+            if (Shown(_heldColumn))
             {
-                foreach (var item in _items)
-                    if (Shown(item.Root) && item.Root.worldBound.yMax > _itemsColumn.worldBound.yMax + .5f) return false;
-                if (Shown(_heldColumn))
-                {
-                    var heldCol = _heldColumn.worldBound;
-                    if (_heldBox.worldBound.yMax > heldCol.yMax + .5f) return false;
-                    if (_below.worldBound.yMin < _heldBox.worldBound.yMax - .5f) return false;
-                    if (_below.worldBound.yMax > heldCol.yMax + .5f) return false;
-                    if (Shown(_heldDetail.Root) && _heldDetail.Root.worldBound.yMax > heldCol.yMax + .5f) return false;
-                }
-                if (Shown(_gearColumn))
-                {
-                    var gearCol = _gearColumn.worldBound;
-                    if (_gear.Root.worldBound.yMax > gearCol.yMax + .5f) return false;
-                    if (Shown(_wonDetail.Root) && _wonDetail.Root.worldBound.yMax > gearCol.yMax + .5f) return false;
-                }
-                return !Shown(_modelsTray) || _modelsTray.worldBound.yMax <= _gearColumn.worldBound.yMax + .5f;
+                var heldCol = _heldColumn.worldBound;
+                if (_heldBox.worldBound.yMax > heldCol.yMax + .5f)
+                { why = $"the held list ends at {_heldBox.worldBound.yMax:0}, past its column's {heldCol.yMax:0}"; return true; }
+                if (_below.worldBound.yMin < _heldBox.worldBound.yMax - .5f)
+                { why = $"the 'more' label starts at {_below.worldBound.yMin:0}, over the held list that ends at {_heldBox.worldBound.yMax:0}"; return true; }
+                if (_below.worldBound.yMax > heldCol.yMax + .5f)
+                { why = $"the held list's 'more' label ends at {_below.worldBound.yMax:0}, past its column's {heldCol.yMax:0}"; return true; }
+                if (Shown(_heldDetail.Root) && _heldDetail.Root.worldBound.yMax > heldCol.yMax + .5f)
+                { why = $"the held detail ends at {_heldDetail.Root.worldBound.yMax:0}, past its column's {heldCol.yMax:0}"; return true; }
             }
+            if (Shown(_gearColumn))
+            {
+                var gearCol = _gearColumn.worldBound.yMax;
+                if (_gear.Root.worldBound.yMax > gearCol + .5f)
+                { why = $"the won list ends at {_gear.Root.worldBound.yMax:0}, past its column's {gearCol:0}"; return true; }
+                if (Shown(_wonDetail.Root) && _wonDetail.Root.worldBound.yMax > gearCol + .5f)
+                { why = $"the won detail ends at {_wonDetail.Root.worldBound.yMax:0}, past its column's {gearCol:0}"; return true; }
+            }
+            if (Shown(_modelsTray) && _modelsTray.worldBound.yMax > _gearColumn.worldBound.yMax + .5f)
+            { why = $"the models tray ends at {_modelsTray.worldBound.yMax:0}, past its column's {_gearColumn.worldBound.yMax:0}"; return true; }
+            return false;
         }
 
         private static bool Shown(VisualElement e) => e.resolvedStyle.display == DisplayStyle.Flex;

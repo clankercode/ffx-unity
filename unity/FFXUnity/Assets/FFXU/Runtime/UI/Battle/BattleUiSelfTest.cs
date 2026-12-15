@@ -460,8 +460,12 @@ namespace FFXU.Runtime.UI.Battle
                     // lane B386 lists whole held rows only: six fit at 85 and 100% of the UI scale, fewer at a larger
                     // one (four at 150% on 1080p, the rest as "N more"); the count that fits must be the count shown
                     int fitRows = ui.Battle.End.HeldVisibleRows;
-                    if (!ui.Battle.End.ExchangeOpen || fitRows < 3 || ui.Battle.End.HeldNames.Count != Math.Min(6, fitRows) || !ui.Battle.End.SpoilsFit)
-                    { Finish(false, $"the staged exchange shows {ui.Battle.End.HeldNames.Count} row(s) of the gear held with room for {fitRows}"); break; }
+                    string misfit = ui.Battle.End.SpoilsFit ? "" : "; " + ui.Battle.End.SpoilsFitReport;
+                    if (!ui.Battle.End.ExchangeOpen || fitRows < 3 || ui.Battle.End.HeldNames.Count != Math.Min(6, fitRows) || misfit.Length > 0)
+                    {
+                        Shot("staged-exchange-fail");
+                        Finish(false, $"the staged exchange shows {ui.Battle.End.HeldNames.Count} row(s) of the gear held with room for {fitRows}, open {ui.Battle.End.ExchangeOpen}{misfit}"); break;
+                    }
                     Debug.Log($"ffx battle-ui: staged exchange (made-up state): held {string.Join(" | ", ui.Battle.End.HeldNames)}");
                     Shot("staged-exchange"); Next(now); break;
                 // (a picture is taken at the end of its frame: the state changes in a later one)
