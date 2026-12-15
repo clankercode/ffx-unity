@@ -73,7 +73,7 @@ namespace FFXU.Tests
         /// theme, the sheet and the font are the ones <c>Ui.Awake</c> and <c>Ui.InstallFonts</c> give the game's root
         /// (<c>Lato-Regular</c> as SDF); the panel refuses to measure with any other.
         /// </summary>
-        private sealed class ToastPanel : IDisposable
+        internal sealed class ToastPanel : IDisposable
         {
             private const BindingFlags Any = BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public
                 | BindingFlags.NonPublic;
