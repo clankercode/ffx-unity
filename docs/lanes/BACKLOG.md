@@ -3637,7 +3637,7 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   sweep 3/3, Gemini cost flat. Owner check 337. Follow-ups: (a) `BattlePortraits.Render` allocates 48 + 96 B per
   non-party avatar per frame (older than B372); (b) `LoadingView`, `SpoilsModelStage`, `ReserveGearStage` aren't
   wired to `SkinMirrorCull` (no mirrored assets today); (c) a submesh mixing bone parities would need a split.
-- **B378 tick-closures landed b43183bce** (06549cb5e; agy lane + glm54-medium review: land with follow-ups, 1 fix
+- **B378 tick-closures landed b43183bce** (06549cb5e; lane + glm54-medium review: land with follow-ups, 1 fix
   625df65de: a room with no walk mesh is asked again a second later, not every frame). Eight per-frame methods that
   allocated 48-176 B a frame now allocate 0 (IL census of 28453 methods; closes B377's `AutosaveKeeper` follow-up).
   POSTLAND OK (compile, filtered EditMode 300/303/0/3). Follow-ups: (a) `GameHost.Update` allocates 64 B a frame at
