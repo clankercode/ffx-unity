@@ -28,8 +28,14 @@ const BATTLE_END_BIT: u32 = 0x20000;
 /// The gear won: `i8` count, then up to six `u16` `MsGetSaveWeapon` ids (ffx-state's `BTL_END_GEAR*`).
 const GEAR_COUNT: u32 = 0x0231_0f72;
 const GEAR_IDS: u32 = 0x0231_0f8e;
-/// The most pieces the results screen lists.
+/// Lane B386: the gear held in the exchange (battle.rs `END_GEAR_*`): full flag, count and `u16` id list.
+const END_GEAR_FULL: u32 = 0x0186_a184;
+const END_GEAR_COUNT: u32 = 0x0186_a188;
+const END_GEAR_LIST: u32 = 0x025c_c580;
+/// The most pieces the results screen lists as won.
 pub const MAX_GEAR: usize = 6;
+/// The most held pieces the exchange lists (every equipment bag slot).
+pub const MAX_HELD_GEAR: usize = 200;
 /// One record's bytes in [`encode_into`]: see [`SpoilGear`].
 pub const RECORD: usize = 24;
 /// [`SpoilGear::sell`] when neither the game archive (`arms_rate.bin`) nor a weapon shop has provided
@@ -93,6 +99,36 @@ impl SpoilGearList {
     }
 }
 
+/// Reads one save/spoil weapon record by `MsGetSaveWeapon` id (`0x7000 + i` won, `0x5000 + i` held).
+fn read_record<S: Source>(mem: &mut Overlay<'_, S>, id: u16) -> Option<SpoilGear> {
+    let at = ms_get_save_weapon(mem, u32::from(id), 0);
+    if at == 0 {
+        return None;
+    }
+    let r = mem.read::<[u8; 22]>(at);
+    if r[2] == 0 {
+        return None;
+    }
+    let abilities = [
+        u16::from_le_bytes([r[0xe], r[0xf]]),
+        u16::from_le_bytes([r[0x10], r[0x11]]),
+        u16::from_le_bytes([r[0x12], r[0x13]]),
+        u16::from_le_bytes([r[0x14], r[0x15]]),
+    ];
+    Some(SpoilGear {
+        id,
+        name: u16::from_le_bytes([r[0], r[1]]),
+        character: r[4],
+        armor: r[5] != 0,
+        formula: r[8],
+        power: r[9],
+        crit: r[0xa],
+        slots: ability_slots(abilities, r[0xb]).min(4),
+        abilities,
+        sell: with_gear_prices(|prices| sell_value(prices, &r, &abilities)),
+    })
+}
+
 /// The pieces the results screen lists now (none while it is closed).
 pub fn read<S: Source>(source: &S) -> SpoilGearList {
     let mut mem = Overlay::new(source);
@@ -104,34 +140,33 @@ pub fn read<S: Source>(source: &S) -> SpoilGearList {
     for i in 0..n {
         #[allow(clippy::cast_possible_truncation)] // i < 6
         let id: u16 = mem.read(GEAR_IDS + 2 * i as u32);
-        let at = ms_get_save_weapon(&mut mem, u32::from(id), 0);
-        if at == 0 {
-            continue;
+        if let Some(g) = read_record(&mut mem, id) {
+            out.push(g);
         }
-        let r = mem.read::<[u8; 22]>(at);
-        if r[2] == 0 {
-            continue;
-        }
-        let abilities = [
-            u16::from_le_bytes([r[0xe], r[0xf]]),
-            u16::from_le_bytes([r[0x10], r[0x11]]),
-            u16::from_le_bytes([r[0x12], r[0x13]]),
-            u16::from_le_bytes([r[0x14], r[0x15]]),
-        ];
-        out.push(SpoilGear {
-            id,
-            name: u16::from_le_bytes([r[0], r[1]]),
-            character: r[4],
-            armor: r[5] != 0,
-            formula: r[8],
-            power: r[9],
-            crit: r[0xa],
-            slots: ability_slots(abilities, r[0xb]).min(4),
-            abilities,
-            sell: with_gear_prices(|prices| sell_value(prices, &r, &abilities)),
-        });
     }
     out
+}
+
+/// Lane B386: the held pieces in the results screen's gear exchange (empty unless the screen is open and equipment is full).
+pub fn read_held<S: Source>(source: &S, out: &mut Vec<SpoilGear>) {
+    out.clear();
+    let mut mem = Overlay::new(source);
+    if mem.read::<u32>(MENU_MAIN_MASK) & BATTLE_END_BIT == 0 || mem.read::<u32>(END_GEAR_FULL) == 0 {
+        return;
+    }
+    let list: u32 = mem.read(END_GEAR_LIST);
+    if list == 0 {
+        return;
+    }
+    #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)] // MAX_HELD_GEAR == 200
+    let n = usize::try_from(mem.read::<i32>(END_GEAR_COUNT).clamp(0, MAX_HELD_GEAR as i32)).unwrap_or(0);
+    for i in 0..n {
+        #[allow(clippy::cast_possible_truncation)] // i < 200
+        let id: u16 = mem.read(list.wrapping_add(2 * i as u32));
+        if let Some(g) = read_record(&mut mem, id) {
+            out.push(g);
+        }
+    }
 }
 
 /// Writes `gear` as [`RECORD`]-byte records into `out` (as many as fit): `u16` id, `u16` name, `u8` character,
@@ -163,10 +198,21 @@ fn newest() -> &'static Mutex<SpoilGearList> {
     V.get_or_init(Mutex::default)
 }
 
+fn newest_held() -> &'static Mutex<Vec<SpoilGear>> {
+    static V: OnceLock<Mutex<Vec<SpoilGear>>> = OnceLock::new();
+    V.get_or_init(|| Mutex::new(Vec::new()))
+}
+
 /// The newest update's pieces (empty while the results screen is closed).
 #[must_use]
 pub fn newest_gear() -> SpoilGearList {
     *newest().lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Lane B386: encodes the newest update's held exchange gear directly into `out` (0 while closed or not full).
+pub fn encode_newest_held(out: &mut [u8]) -> usize {
+    let held = newest_held().lock().unwrap_or_else(PoisonError::into_inner);
+    encode_into(held.as_slice(), out)
 }
 
 /// Replaces the kept pieces (for unit tests of the C boundary).
@@ -175,17 +221,24 @@ pub(crate) fn set_newest_for_test(list: SpoilGearList) {
     *newest().lock().unwrap_or_else(PoisonError::into_inner) = list;
 }
 
+/// Replaces the kept held pieces (for unit tests of the C boundary).
+#[cfg(test)]
+pub(crate) fn set_newest_held_for_test(list: Vec<SpoilGear>) {
+    *newest_held().lock().unwrap_or_else(PoisonError::into_inner) = list;
+}
+
 /// Clears the kept pieces when the game stops.
 pub fn reset() {
     newest().lock().unwrap_or_else(PoisonError::into_inner).clear();
+    newest_held().lock().unwrap_or_else(PoisonError::into_inner).clear();
 }
 
-fn read_mask(arena: &Arena) -> u32 {
-    if !arena.is_mapped(MENU_MAIN_MASK, 4) {
+fn read_u32(arena: &Arena, addr: u32) -> u32 {
+    if !arena.is_mapped(addr, 4) {
         return 0;
     }
     let mut b = [0u8; 4];
-    arena.read_bytes(MENU_MAIN_MASK, &mut b);
+    arena.read_bytes(addr, &mut b);
     u32::from_le_bytes(b)
 }
 
@@ -194,14 +247,29 @@ pub fn observe(shared: &Arc<Shared>) {
     let weak: Weak<Arena> = Arc::downgrade(shared.arena());
     shared.observers.add(Arc::new(move |_| {
         let Some(arena) = weak.upgrade() else { return };
-        let open = read_mask(&arena) & BATTLE_END_BIT != 0;
+        let open = read_u32(&arena, MENU_MAIN_MASK) & BATTLE_END_BIT != 0;
         let mut kept = newest().lock().unwrap_or_else(PoisonError::into_inner);
         if !open {
             kept.clear();
+            let mut held = newest_held().lock().unwrap_or_else(PoisonError::into_inner);
+            if !held.is_empty() {
+                held.clear();
+            }
             return;
         }
         let read = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| read(&arena))).unwrap_or_default();
         *kept = read;
+        drop(kept);
+        let mut held = newest_held().lock().unwrap_or_else(PoisonError::into_inner);
+        if read_u32(&arena, END_GEAR_FULL) == 0 {
+            if !held.is_empty() {
+                held.clear();
+            }
+            return;
+        }
+        if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| read_held(&arena, &mut held))).is_err() {
+            held.clear();
+        }
     }));
 }
 
@@ -331,5 +399,39 @@ mod tests {
         // four empty slots are worth 100,000 however many they hold: 25,000
         let empty = [0x23, 0x01, 1, 0, 4, 1, 0xff, 0, 0, 0, 0, 4, 0, 0, 0xff, 0, 0xff, 0, 0xff, 0, 0xff, 0];
         assert_eq!(sell_value(Some(&prices), &empty, &[0xff; 4]), 25_000);
+    }
+
+    #[test]
+    fn held_gear_reads_exchange_list_only_when_full_and_uses_same_record_format() {
+        let m = Fake::default();
+        let list_ptr: u32 = 0x0260_0000;
+        m.put(MENU_MAIN_MASK, &BATTLE_END_BIT.to_le_bytes());
+        m.put(END_GEAR_LIST, &list_ptr.to_le_bytes());
+        m.put(END_GEAR_COUNT, &2i32.to_le_bytes());
+        m.put(list_ptr, &0x5000u16.to_le_bytes());
+        m.put(list_ptr + 2, &0x5001u16.to_le_bytes());
+
+        // Not full yet: reads nothing.
+        let mut out = Vec::new();
+        read_held(&m, &mut out);
+        assert!(out.is_empty());
+
+        // Populate save bag slot 0 (0x5000) via MsGetSaveWeapon's table (`g_SaveData + 0x5c30`, 22 bytes each).
+        let save_bag0 = 0x0113_0000u32 + 0x5c30; // Wait: check exact address via ms_get_save_weapon below!
+        let _ = save_bag0;
+        m.put(END_GEAR_FULL, &1u32.to_le_bytes());
+        let mut ov = Overlay::new(&m);
+        let at0 = ms_get_save_weapon(&mut ov, 0x5000, 0);
+        let at1 = ms_get_save_weapon(&mut ov, 0x5001, 0);
+        assert_ne!(at0, 0);
+        assert_ne!(at1, 0);
+        // Slot 0: in use, Tidus (0), weapon, formula 1, power 16, crit 3, 2 slots, ability 0x8001
+        m.put(at0, &[0x11, 0x00, 1, 0, 0, 0, 0xff, 0, 1, 16, 3, 2, 0, 0, 0x01, 0x80, 0xff, 0, 0xff, 0, 0xff, 0]);
+        // Slot 1: not in use (r[2] == 0): skipped
+        m.put(at1, &[0; 22]);
+        read_held(&m, &mut out);
+        assert_eq!(out.len(), 1);
+        assert_eq!((out[0].id, out[0].name, out[0].character, out[0].armor, out[0].slots), (0x5000, 0x0011, 0, false, 2));
+        assert_eq!(out[0].abilities, [0x8001, 0xff, 0xff, 0xff]);
     }
 }
