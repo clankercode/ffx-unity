@@ -475,6 +475,7 @@ namespace FFXU.Runtime.UI.PartyPicker
                 {
                     var (perRow, cardWidth, modelHeight) = ComputeCardMetrics(_prefetch.Count, width, CardsHeight());
                     SyncScreenBudgets(_prefetch.Count, perRow, cardWidth, modelHeight);
+                    _stage.SetDesiredCellHeight(modelHeight * PickerModelElement.CursorScale * CurrentPanelScale());
                 }
             }
             _stage.Prefetch(StateView3D.Instance?.Library, _prefetch, backdrop, _prefetchWeapons, _prefetchArmours);
@@ -564,6 +565,7 @@ namespace FFXU.Runtime.UI.PartyPicker
             var (perRow, cardWidth, modelHeight) = ComputeCardMetrics(count, width, height);
             _laidOutPerRow = perRow;
             SyncScreenBudgets(count, perRow, cardWidth, modelHeight);
+            _stage.SetDesiredCellHeight(modelHeight * PickerModelElement.CursorScale * CurrentPanelScale());
             for (int i = 0; i < _slots.Length; i++)
                 if (i < count)
                 {
@@ -583,7 +585,8 @@ namespace FFXU.Runtime.UI.PartyPicker
             int rows = perRow > 0 ? (count + perRow - 1) / perRow : 1;
             if (rows == 1 && float.IsFinite(height) && height > _chrome + 40f)
             {
-                float heroic = Mathf.Floor(Mathf.Min(height - _chrome, Mathf.Max(modelHeight, height * 0.78f - _chrome)));
+                float maxHeroic = Mathf.Max(modelHeight, Mathf.Floor(cardWidth * 1.75f));
+                float heroic = Mathf.Floor(Mathf.Min(height - _chrome, Mathf.Min(maxHeroic, Mathf.Max(modelHeight, height * 0.78f - _chrome))));
                 if (heroic > modelHeight) modelHeight = heroic;
             }
             return (perRow, cardWidth, modelHeight);
@@ -606,6 +609,15 @@ namespace FFXU.Runtime.UI.PartyPicker
                 float safePMax = ((panelW - PickerModelElement.ScreenEdgePad - cardCenterX) / PickerModelElement.CursorScale) / halfH;
                 _stage.SetCellScreenBudget(i, safePMin, safePMax, maxShiftP);
             }
+        }
+
+        private float CurrentPanelScale()
+        {
+            float s = _panel.panel != null ? _panel.panel.scaledPixelsPerPoint : 0f;
+            if (s > 0.01f && float.IsFinite(s)) return s;
+            s = Ui.Instance?.PanelScale ?? 0f;
+            if (s > 0.01f && float.IsFinite(s)) return s;
+            return InterfaceScale.Panel(UserSettings.Current.UiScale) * InterfaceScale.PixelsPerUnit(Screen.width, Screen.height);
         }
 
         private float CardsHeight()
@@ -992,8 +1004,8 @@ namespace FFXU.Runtime.UI.PartyPicker
         internal const float CursorScale = 1.035f;
         /// <summary>Panel-pixel inset from the safe screen edges so weapon tips and rim outlines stay cleanly on screen.</summary>
         internal const float ScreenEdgePad = 6f;
-        /// <summary>Maximum horizontal shift (as a share of card width) targeted before yaw turn kicks in.</summary>
-        internal const float MaxCleanShiftShare = 0.28f;
+        /// <summary>Maximum horizontal shift (as a share of card width) keeping the body on its plinth before pull-back scale kicks in.</summary>
+        internal const float MaxCleanShiftShare = 0.42f;
 
         private readonly PartyPickerStage _stage;
         private readonly bool _allowHorizontalOverflow;
@@ -1191,6 +1203,8 @@ namespace FFXU.Runtime.UI.PartyPicker
             }
             if (drawable == 0) return;
             var mesh = context.Allocate(4 * drawable, 6 * drawable, tex);
+            float ppp = panel != null ? panel.scaledPixelsPerPoint : 0f;
+            bool snapPx = ppp > 0.01f && float.IsFinite(ppp);
             ushort vBase = 0;
             for (int k = 0; k < n; k++)
             {
@@ -1199,6 +1213,15 @@ namespace FFXU.Runtime.UI.PartyPicker
                 if (!card.Model.TryComputeQuad(out var localQuad, out var uv)) continue;
                 Vector2 tl = card.Model.ChangeCoordinatesTo(this, new Vector2(localQuad.xMin, localQuad.yMin));
                 Vector2 br = card.Model.ChangeCoordinatesTo(this, new Vector2(localQuad.xMax, localQuad.yMax));
+                if (snapPx)
+                {
+                    float x0 = Mathf.Round(tl.x * ppp);
+                    float y0 = Mathf.Round(tl.y * ppp);
+                    float wPx = Mathf.Round((br.x - tl.x) * ppp);
+                    float hPx = Mathf.Round((br.y - tl.y) * ppp);
+                    tl = new Vector2(x0 / ppp, y0 / ppp);
+                    br = new Vector2((x0 + wPx) / ppp, (y0 + hPx) / ppp);
+                }
                 byte alpha = (byte)Mathf.RoundToInt(Mathf.Clamp01(card.Root.resolvedStyle.opacity) * 255f);
                 var tint = new Color32(255, 255, 255, alpha);
                 mesh.SetNextVertex(new Vertex { position = new Vector3(tl.x, tl.y, Vertex.nearZ), tint = tint, uv = new Vector2(uv.xMin, uv.yMax) });

@@ -788,9 +788,12 @@ namespace FFXU.Runtime.SelfTests
             int count = picker.Model.Rows.Count;
             picker.Stage.CellExtent(0, out float tMin, out float tMax, out float tShift, out int tVer);
             Debug.Log(string.Format(CultureInfo.InvariantCulture,
-                "ffx selftest picker: cell0 extent pMin={0:F3} pMax={1:F3} camShift={2:F3} ver={3} panel={4:F0}x{5:F0} card0={6:F0}x{7:F0}",
+                "ffx selftest picker: cell0 extent pMin={0:F3} pMax={1:F3} camShift={2:F3} ver={3} panel={4:F0}x{5:F0} card0={6:F0}x{7:F0} cell={8}x{9} atlas={10}x{11}",
                 tMin, tMax, tShift, tVer, picker.PanelBounds.width, picker.PanelBounds.height,
-                picker.CardElement(0)?.worldBound.width ?? 0f, picker.CardElement(0)?.worldBound.height ?? 0f));
+                picker.CardElement(0)?.worldBound.width ?? 0f, picker.CardElement(0)?.worldBound.height ?? 0f,
+                picker.Stage.CellWidth, picker.Stage.CellHeight,
+                picker.Stage.Atlas != null ? picker.Stage.Atlas.width : 0,
+                picker.Stage.Atlas != null ? picker.Stage.Atlas.height : 0));
             bool saved = LiveLook.Classic;
             foreach (bool classic in new[] { false, true })
             {
