@@ -63,6 +63,89 @@ namespace FFXU.Editor
                 throw new InvalidOperationException($"FFXU build {platform}: {report.summary.result} ({report.summary.totalErrors} errors)");
             Debug.Log($"FFXU build {platform}: {report.summary.result} ({report.summary.totalErrors} errors)");
             WriteBuildInfo(directory, platform);
+            if (target == BuildTarget.StandaloneLinux64)
+                WriteLinuxDesktopEntry(directory);
+        }
+
+        /// <summary>
+        /// Lane B450 exe-icon: <c>ffxu.desktop</c> and <c>ffxu.png</c> (256 px) beside the Linux player, so a launcher
+        /// or file manager can show the icon. Every path in the .desktop is the INSTALLDIR placeholder: a desktop
+        /// entry must carry absolute paths, but the build never knows (and must never bake in) an install location.
+        /// Fill it at install time, run beside the player:
+        ///   sed "s|INSTALLDIR|$PWD|g" ffxu.desktop > "${XDG_DATA_HOME:-$HOME/.local/share}/applications/ffxu.desktop"
+        /// </summary>
+        private static void WriteLinuxDesktopEntry(string directory)
+        {
+            try
+            {
+                string source = Path.Combine(ProjectRoot, "Assets/FFXU/Branding/FFXUIcon.png");
+                if (!File.Exists(source))
+                {
+                    Debug.LogWarning("FFXU desktop entry: no icon at Assets/FFXU/Branding/FFXUIcon.png; skipped");
+                    return;
+                }
+                WriteScaledPng(source, Path.Combine(directory, "ffxu.png"), 256);
+                File.WriteAllText(Path.Combine(directory, "ffxu.desktop"),
+                    "[Desktop Entry]\n" +
+                    "Type=Application\n" +
+                    "Name=FFX Unity\n" +
+                    "Comment=FINAL FANTASY X HD Remaster ported to Unity (fan project)\n" +
+                    "Exec=INSTALLDIR/FFXUnity.x86_64\n" +
+                    "Path=INSTALLDIR\n" +
+                    "Icon=INSTALLDIR/ffxu.png\n" +
+                    "Categories=Game;\n" +
+                    "# INSTALLDIR is a placeholder; a desktop entry's paths must be absolute. To install,\n" +
+                    "# run this beside the player and copy the result into an applications directory:\n" +
+                    "#   sed \"s|INSTALLDIR|$PWD|g\" ffxu.desktop\n");
+                Debug.Log("FFXU desktop entry written beside the Linux player");
+            }
+            catch (Exception error) { Debug.LogWarning($"FFXU desktop entry not written: {error.Message}"); }
+        }
+
+        /// <summary>Box-average downscale, CPU only (a batch build has no graphics context), then PNG.</summary>
+        private static void WriteScaledPng(string source, string destination, int size)
+        {
+            // LoadImage decodes into a fresh readable texture, so the importer's unreadable setting does not matter.
+            var decodedTexture = new Texture2D(2, 2, TextureFormat.RGBA32, false);
+            var scaledTexture = new Texture2D(size, size, TextureFormat.RGBA32, false);
+            try
+            {
+                if (!decodedTexture.LoadImage(File.ReadAllBytes(source)))
+                    throw new InvalidOperationException($"could not decode {source}");
+                Color32[] sourcePixels = decodedTexture.GetPixels32();
+                int width = decodedTexture.width, height = decodedTexture.height;
+                var pixels = new Color32[size * size];
+                for (int y = 0; y < size; y++)
+                {
+                    int sy0 = Math.Min(y * height / size, height - 1);
+                    int sy1 = Math.Max((y + 1) * height / size, sy0 + 1);
+                    for (int x = 0; x < size; x++)
+                    {
+                        int sx0 = Math.Min(x * width / size, width - 1);
+                        int sx1 = Math.Max((x + 1) * width / size, sx0 + 1);
+                        int r = 0, g = 0, b = 0, a = 0, count = 0;
+                        for (int sy = sy0; sy < sy1; sy++)
+                        {
+                            int row = sy * width;
+                            for (int sx = sx0; sx < sx1; sx++)
+                            {
+                                Color32 c = sourcePixels[row + sx];
+                                r += c.r; g += c.g; b += c.b; a += c.a; count++;
+                            }
+                        }
+                        pixels[y * size + x] = new Color32((byte)(r / count), (byte)(g / count),
+                            (byte)(b / count), (byte)(a / count));
+                    }
+                }
+                scaledTexture.SetPixels32(pixels);
+                scaledTexture.Apply();
+                File.WriteAllBytes(destination, scaledTexture.EncodeToPNG());
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(decodedTexture);
+                UnityEngine.Object.DestroyImmediate(scaledTexture);
+            }
         }
 
         /// <summary>
@@ -165,9 +248,20 @@ namespace FFXU.Editor
             Debug.Log("FFXU generated project files");
         });
 
+        // Lane B450 exe-icon: the settings command also wires the application icon through the official
+        // PlayerSettings API, so Unity itself writes the icon entry into ProjectSettings.asset (a hand-edited
+        // icon reference does not resolve for PlayerSettings.GetIcons). Idempotent: it always sets the same
+        // texture. Windows derives its exe icon resources, macOS its icns and Linux its UnityPlayer.png from
+        // this one default icon at build time.
         public static void ConfigureSplash() => Run(() =>
         {
             PlayerSettings.SplashScreen.show = false;
+            const string iconPath = "Assets/FFXU/Branding/FFXUIcon.png";
+            var icon = AssetDatabase.LoadAssetAtPath<Texture2D>(iconPath);
+            if (icon != null)
+                PlayerSettings.SetIcons(NamedBuildTarget.Unknown, new[] { icon }, IconKind.Application);
+            else
+                Debug.LogWarning($"FFXU settings: no application icon at {iconPath}");
             AssetDatabase.SaveAssets();
             PrintPlayerSettings();
         });
@@ -183,6 +277,7 @@ namespace FFXU.Editor
         private static void PrintPlayerSettings()
         {
             var standalone = NamedBuildTarget.Standalone;
+            var defaultIcon = PlayerSettings.GetIcons(NamedBuildTarget.Unknown, IconKind.Application);
             var settings = new SerializedObject(AssetDatabase.LoadAllAssetsAtPath("ProjectSettings/ProjectSettings.asset")[0]);
             Debug.Log($"FFXU settings: company={PlayerSettings.companyName}; product={PlayerSettings.productName}; " +
                 $"colorSpace={PlayerSettings.colorSpace}; window={PlayerSettings.defaultScreenWidth}x{PlayerSettings.defaultScreenHeight} " +
@@ -190,7 +285,8 @@ namespace FFXU.Editor
                 $"runInBackground={PlayerSettings.runInBackground}; splash={PlayerSettings.SplashScreen.show}; " +
                 $"backend={PlayerSettings.GetScriptingBackend(standalone)}; api={ApiProfile(standalone)}; " +
                 $"activeInputHandler={settings.FindProperty("activeInputHandler").intValue} (0=old, 1=new, 2=both); " +
-                $"stripEngineCode={PlayerSettings.stripEngineCode}");
+                $"stripEngineCode={PlayerSettings.stripEngineCode}; " +
+                $"defaultIcon={(defaultIcon != null && defaultIcon.Length > 0 && defaultIcon[0] != null ? AssetDatabase.GetAssetPath(defaultIcon[0]) : "unset")}");
             foreach (BuildTarget target in new[] { BuildTarget.StandaloneWindows64, BuildTarget.StandaloneLinux64 })
                 Debug.Log($"FFXU graphics {target}: automatic={PlayerSettings.GetUseDefaultGraphicsAPIs(target)}; " +
                     string.Join(", ", PlayerSettings.GetGraphicsAPIs(target)));
