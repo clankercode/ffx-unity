@@ -163,6 +163,7 @@ namespace FFXU.Runtime.UI.Battle
         private static readonly string[] SmallNumbers = BuildSmallNumbers();
         private static readonly string[] DoomBadgeLabels = BuildPrefixedLabels("DOOM ");
         private static readonly string[][] CountedBadgeLabels = BuildCountedBadgeLabels();
+        private static readonly string[] DoomChipLabels = BuildDoomChipLabels();
 
         private static string[] BuildSmallNumbers()
         {
@@ -186,9 +187,38 @@ namespace FFXU.Runtime.UI.Battle
             return t;
         }
 
+        /// <summary>Lane B387: the Doom chip's texts, <c>"Doom (N)"</c> for every count a byte can hold.</summary>
+        private static string[] BuildDoomChipLabels()
+        {
+            var a = new string[256];
+            for (int i = 0; i < a.Length; i++) a[i] = "Doom (" + SmallNumbers[i] + ")";
+            return a;
+        }
+
         /// <summary>Zero-allocation decimal string for a byte counter (<c>0..255</c>).</summary>
         public static string CachedCount(int value) =>
             (uint)value < (uint)SmallNumbers.Length ? SmallNumbers[value] : value.ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+        /// <summary>
+        /// Lane B387: the countdown a status chip shows with Doom: <see cref="BattlerInfo.DoomCounter"/> (<c>+0x5c8</c>),
+        /// the count B375's over-head badge reads; 0 when the battler has no Doom or its view carries no counters.
+        /// </summary>
+        public static int DoomChipCount(BattlerInfo? b) => b is { HasDoom: true, HasStatusCounters: true } ? b.DoomCounter : 0;
+
+        /// <summary>Lane B387: zero-allocation Doom chip text, <c>"Doom (N)"</c>.</summary>
+        public static string FormatDoomChip(int count)
+        {
+            int c = count < 0 ? 0 : count > 255 ? 255 : count;
+            return DoomChipLabels[c];
+        }
+
+        /// <summary>
+        /// Lane B387: the text of a status chip for <paramref name="def"/>: its own <paramref name="label"/> (long or short),
+        /// or the Doom chip with its countdown where the status is Doom and a count is known (<c>0</c>: the plain label,
+        /// as before). Zero-allocation.
+        /// </summary>
+        public static string ChipText(in BattleStatusDef def, string label, int doomCount) =>
+            def.Bit == BitDoom && doomCount > 0 ? FormatDoomChip(doomCount) : label;
 
         /// <summary>Zero-allocation badge text for Doom (<c>"DOOM N"</c>, or bare <c>"N"</c> in Classic).</summary>
         public static string FormatDoomBadge(int count, bool classic)
