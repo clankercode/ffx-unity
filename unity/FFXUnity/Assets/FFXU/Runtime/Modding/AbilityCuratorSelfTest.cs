@@ -255,6 +255,13 @@ namespace FFXU.Modding
             yield return CloseEscMenu(ui);
             if (_done) yield break;
 
+            // unlearned again in the field (the page's own action), so the battle has a "Learn again" row to refuse
+            string again = mods.Host.RunPageAction(ModId, new AbilityPageSelection(chr, cmd, name, true, ""));
+            if (again != null) { Finish(false, "the page action in the field answered: " + again); yield break; }
+            yield return Wait(() => Learned(host.Game, chr, cmd) == false && Kept(host.Game, chr, cmd) == true, StepSeconds);
+            if (Learned(host.Game, chr, cmd) != false || Kept(host.Game, chr, cmd) != true)
+            { Finish(false, $"unlearn again: learned={Learned(host.Game, chr, cmd)} kept={Kept(host.Game, chr, cmd)}"); yield break; }
+
             // 7. refused in battle (last: FFXU.Modding may not ask for a battle win, so the run ends in the battle)
             if (!host.Game.RequestBattle(57, 0, 1)) { Finish(false, "RequestBattle(57, 0, 1) refused: " + host.Game.LastError); yield break; }
             yield return Wait(() => host.View.Current is { } bs && bs.World.Battle, 20.0);
@@ -263,9 +270,24 @@ namespace FFXU.Modding
             yield return Wait(() => host.View.Current is { } rs && rs.World.Battle && ui.Battle.PanelOpen && rs.Menus.BattleDepth == 0, 30.0);
             Log($"battle ready: panel={ui.Battle.PanelOpen} depth={host.View.Current?.Menus.BattleDepth}");
             bool? learnedBefore = Learned(host.Game, chr, cmd);
-            // the player's path: the mod's own action, which answers with a refusal toast
-            string modAnswer = mods.Host.RunPageAction(ModId, new AbilityPageSelection(chr, cmd, name, true, ""));
-            Log("in battle: page action -> " + (modAnswer ?? "ran (answer comes as a toast)"));
+            // the player's path in battle (review of B431): Triangle › Abilities can't open, the pickup feed is hidden
+            // (Ui.TickPickups), so Esc › Mods › "Learn again" is the edit a player can try; its refusal is the page's note
+            yield return OpenModsPage(ui);
+            if (_done) yield break;
+            mp = ui.Pause.ModsViewForTest;
+            mp.SetSectionCollapsedForTest(section, false);
+            yield return Wait(() => FindRow(mp, name) >= 0, 5.0);
+            listed = FindRow(mp, name);
+            if (listed < 0 || !mp.ClickButtonForTest(listed, 0)) { Finish(false, $"in battle: no Learn again row (row {listed})"); yield break; }
+            yield return Wait(() => mp.NoteText.Contains("not in battle"), StepSeconds);
+            Log($"in battle: Esc › Mods › Learn again -> note '{mp.NoteText}'");
+            if (!mp.NoteText.Contains("not in battle") || Learned(host.Game, chr, cmd) != learnedBefore)
+            { Finish(false, $"in battle: Learn again not refused on the page: note '{mp.NoteText}' learned={Learned(host.Game, chr, cmd)}"); yield break; }
+            yield return WaitFrames(8);
+            yield return Shot("10-battle-refused");
+            yield return CloseEscMenu(ui);
+            if (_done) yield break;
+            // and the rule itself, asked directly: an unlearn in battle is refused by the game thread
             string battleAnswer = null;
             long ticket = host.Game.AbilityCuratorApply($"{{\"op\":\"set_ability\",\"chr\":{chr},\"cmd\":{cmd},\"learned\":false}}");
             if (ticket <= 0) battleAnswer = host.Game.LastError;
@@ -285,13 +307,12 @@ namespace FFXU.Modding
             Log("in battle: apply -> " + battleAnswer + "; row -> " + (check ? inBattle : "-"));
             if (battleAnswer == null || !battleAnswer.Contains("not in battle") || Learned(host.Game, chr, cmd) != learnedBefore)
             { Finish(false, "the edit in battle was not refused as 'not in battle': " + battleAnswer); yield break; }
-            yield return WaitSeconds(0.6); // the refusal toast in
-            yield return Shot("10-battle-refused");
 
             UserSettings.Current.AllowCheatMods = savedAllow;
             Finish(true, $"chr {chr} 0x{cmd:x4} '{name}': page action (greyed on a refused row: {refusedWhy}), confirm, unlearn "
                 + $"(rows {rowsBefore}->{rowsBefore - 1}), save+load kept it unlearned (re-grant seen {sawRegrant}), "
-                + $"battle edit refused, Mods page list + cheats-off lock, learned again (grid {gridHas}); stills in {_shotsDir}");
+                + $"Mods page list + cheats-off lock, learned again (grid {gridHas}), in battle Esc › Mods Learn again and "
+                + $"a direct unlearn refused; stills in {_shotsDir}");
         }
 
         // ---- helpers ------------------------------------------------------------------------------------------------
