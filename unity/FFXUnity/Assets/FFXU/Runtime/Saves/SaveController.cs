@@ -91,6 +91,10 @@ namespace FFXU.Runtime.Saves
         private byte[]? _pending;
         /// <summary>A developer save waiting for its moment instead (F12's Load, lane B148): null when none.</summary>
         private int? _pendingDev;
+        /// <summary>Lane B418: "Quit to Start Screen" waiting for its moment (the same route as a load).</summary>
+        private bool _pendingTitle;
+        /// <summary>Lane B418: the title jump was asked of the game; its answer is read at the next boundaries.</summary>
+        private bool _titleAsked;
         private LoadWait? _wait;
         /// <summary>Payload held while <see cref="_loading"/> is in flight so a transient state race (e.g. a post-battle
         /// map jump or multi-part battle wave 2) retries instead of abandoning the load after leaving a battle.</summary>
@@ -102,9 +106,11 @@ namespace FFXU.Runtime.Saves
         private string _pendingLoadKey = "", _lastNumberedKey = "";
         internal SaveLibrary Library => _library;
         internal event Action? NumberedSaved;
-        internal bool Busy => _packed != null || _write != null || _read != null || LoadWaiting || _loading;
+        internal bool Busy => _packed != null || _write != null || _read != null || LoadWaiting || _loading || _titleAsked;
         /// <summary>A load waits for the game to allow it (a battle being left, a map change), lane B148.</summary>
-        internal bool LoadWaiting => _pending != null || _pendingDev.HasValue;
+        internal bool LoadWaiting => _pending != null || _pendingDev.HasValue || _pendingTitle;
+        /// <summary>Lane B418: a return to the start screen is on its way (waiting, or asked of the game).</summary>
+        internal bool TitleWaiting => _pendingTitle || _titleAsked;
         /// <summary>The load waiting now left a battle first.</summary>
         internal bool LeftBattle => _wait?.Left ?? false;
         internal event Action<string>? Notice;
@@ -253,6 +259,29 @@ namespace FFXU.Runtime.Saves
             return true;
         }
 
+        /// <summary>
+        /// Lane B418: "Quit to Start Screen" (the owner, 2026-12-15: "basically acts like a soft reset"): back to the
+        /// title the game's own way (<see cref="FfxGame.RequestTitle"/>: its game-over jump, which resets the music,
+        /// sounds and filters), through the route a load takes: a battle is left first, a movie skipped, the game's menus
+        /// closed, a map change waited out, under the load's cover. Refused, with a notice, while a save or load is on
+        /// its way or where the game refuses a load. False when it did not start.
+        /// </summary>
+        internal bool QuitToTitle(FfxGame game)
+        {
+            if (Busy) { Notice?.Invoke(SaveRules.Refusal("Quit to Start Screen", UI.PauseView.TitleBusy)); return false; }
+            int code = game.LoadAvailability;
+            if (LoadRoute.Step(code) == LoadStep.Refuse)
+            {
+                Notice?.Invoke(SaveRules.Refusal("Quit to Start Screen", LoadRoute.Refusal(code)));
+                return false;
+            }
+            _pendingTitle = true; _wait = new LoadWait(); _toldWaiting = false;
+            LoadCover.Begin(code != 1);
+            Debug.Log($"ffx: saves: quit to the start screen asked (place {code})");
+            TickPending(game);
+            return true;
+        }
+
         /// <summary>Lane B148: asks the game for the load when its place allows it, leaving a battle first and waiting
         /// out a map change (<see cref="LoadWait"/>). The cover (<see cref="LoadCover"/>) stays up meanwhile.</summary>
         private void TickPending(FfxGame game)
@@ -306,9 +335,15 @@ namespace FFXU.Runtime.Saves
                     TellWaiting();
                     return;
                 case LoadWait.Act.Fire:
-                    var bytes = _pending; int? dev = _pendingDev; var activeWait = _wait;
-                    _pending = null; _pendingDev = null; _wait = null;
-                    if (bytes == null)
+                    var bytes = _pending; int? dev = _pendingDev; var activeWait = _wait; bool title = _pendingTitle;
+                    _pending = null; _pendingDev = null; _pendingTitle = false; _wait = null;
+                    if (title)
+                    {
+                        // lane B418: the game's own jump to the title, at its next boundary; its answer comes back below
+                        if (!game.RequestTitle()) { Notice?.Invoke(game.LastError.Length != 0 ? game.LastError : "The start screen could not be reached."); LoadCover.Fail(); }
+                        else { _titleAsked = true; LoadCover.Queued(); Debug.Log("ffx: saves: quit to the start screen: jump asked"); }
+                    }
+                    else if (bytes == null)
                     {
                         if (!dev.HasValue || !game.RequestDevSave(dev.Value)) { Notice?.Invoke(game.LastError); LoadCover.Fail(); }
                         else
@@ -328,6 +363,19 @@ namespace FFXU.Runtime.Saves
             }
         }
 
+        /// <summary>Lane B418: the game's answer to the title jump (refused at its boundary: the cover goes, a notice says
+        /// why; jumped: the cover holds until the title's room is shown, as after a load).</summary>
+        private void TickTitle(FfxGame game)
+        {
+            if (!_titleAsked) return;
+            int result = game.TakeTitleResult();
+            if (result == 0) return;
+            _titleAsked = false;
+            if (result > 0) { Debug.Log("ffx: saves: quit to the start screen: the game jumped to the title"); LoadQueued?.Invoke(); return; }
+            LoadCover.Fail();
+            Notice?.Invoke("The start screen could not be reached from here.");
+        }
+
         private void TellWaiting()
         {
             if (_toldWaiting) return;
@@ -337,7 +385,7 @@ namespace FFXU.Runtime.Saves
 
         private void Drop(string reason)
         {
-            _pending = null; _pendingDev = null; _wait = null;
+            _pending = null; _pendingDev = null; _pendingTitle = false; _wait = null;
             _firedBytes = null; _firedWait = null;
             LoadCover.Fail();
             Notice?.Invoke(reason);
@@ -431,6 +479,7 @@ namespace FFXU.Runtime.Saves
                 else { _pending = read.Result; _wait = new LoadWait(); _toldWaiting = false; }
             }
             TickPending(game);
+            TickTitle(game);
             if (!_loading) return;
             int loaded = game.TakeSaveLoad(_text);
             if (loaded == 0) return;
