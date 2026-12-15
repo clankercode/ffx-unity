@@ -62,6 +62,18 @@ namespace FFXU.Runtime.UI
         /// it as their Back (Esc, X), and on the game's own menus it taps the game's cancel (<see cref="CancelScan"/>).
         /// It never opens the PC menu, and the game never sees it as a raw mouse button.
         /// </summary>
-        internal static bool MouseBack => UnityEngine.InputSystem.Mouse.current?.backButton.wasPressedThisFrame == true;
+        internal static bool MouseBack
+        {
+            get
+            {
+                if (_mouseBackFrames > 0) { _mouseBackFrames--; return true; }
+                return UnityEngine.InputSystem.Mouse.current?.backButton.wasPressedThisFrame == true;
+            }
+        }
+
+        private static int _mouseBackFrames;
+
+        /// <summary>Tests (lane B435): the mouse's back button is down for the next <paramref name="frames"/> reads.</summary>
+        internal static void PressMouseBackForTest(int frames = 1) => _mouseBackFrames = frames;
     }
 }

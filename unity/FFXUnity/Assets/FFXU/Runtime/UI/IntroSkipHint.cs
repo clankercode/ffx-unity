@@ -48,7 +48,7 @@ namespace FFXU.Runtime.UI
         /// <summary>The game's Select / View XInput button bit (opens the PC menu on intro maps).</summary>
         internal const int SelectPadBit = 0x20;
         /// <summary>The one map where the game sets <c>g_FMVPlayerManager +0x74e</c> and forbids skipping FMVs.</summary>
-        internal const int NoSkipMovieMap = 0xb8;
+        internal const int NoSkipMovieMap = MovieView.TheaterMap; // 0xb8: the Luca Theater's movie-sphere room (lane B435 names it)
         /// <summary>All XInput button bits polled on a gamepad (mirrors <see cref="GameInput"/>).</summary>
         internal static readonly int[] AllPadBits =
         {
