@@ -194,6 +194,23 @@ namespace FFXU.Runtime.EquipmentMarks
                 GearFingerprint.NormalizeAbility(r.Ability3)));
         }
 
+        public static GearIdentity FromExtraMenusGear(in ExtraMenusRow r, in ExtraMenusRowExt e)
+        {
+            if (!r.IsGear) return new GearIdentity(InvalidSlot, default);
+            byte owner = e.OwnerChr != 0xff ? e.OwnerChr : r.GearCharacter;
+            return FromExtraMenusPiece(r.Id, r.GearName, r.Kind, owner, in e);
+        }
+
+        public static GearIdentity FromExtraMenusPiece(ushort id, ushort nameId, byte kind, byte ownerChr, in ExtraMenusRowExt e)
+        {
+            ushort slot = NormalizeSlot(id);
+            if (slot >= MaxSlots || nameId == 0) return new GearIdentity(InvalidSlot, default);
+            byte slots = (byte)EffectiveSlots(e.Slots, e.A0, e.A1, e.A2, e.A3);
+            return new GearIdentity(slot, new GearFingerprint(
+                nameId, ownerChr, kind != 0, slots,
+                e.A0, e.A1, e.A2, e.A3));
+        }
+
         private static int EffectiveSlots(byte slots, ushort a0, ushort a1, ushort a2, ushort a3)
         {
             int last = 0;
