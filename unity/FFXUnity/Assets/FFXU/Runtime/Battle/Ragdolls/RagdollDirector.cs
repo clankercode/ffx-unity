@@ -42,6 +42,11 @@ namespace FFXU.Runtime.Battle.Ragdolls
         internal static int SimulatedHiddenWeapon = -1;
         /// <summary>The self-check's switch over the setting (null: the setting).</summary>
         internal static bool? Forced;
+        /// <summary>
+        /// Lane B425: the self-check's sideways throw at a drawing-only KO (body sizes a second, along the camera's right;
+        /// 0 none), so a body lands out of the battle camera's frame and the KO framing can be seen keeping it in view.
+        /// </summary>
+        internal static float SimulatedShove;
 
         private readonly bool? _argument;
         /// <summary>Lane B345: <c>--ragdoll-medium=air|water</c> (null: the battle's own underwater flag).</summary>
@@ -103,7 +108,7 @@ namespace FFXU.Runtime.Battle.Ragdolls
         private bool _frameWorked, _frameBuilt;
 
         // ---- for the checks ----
-        public int Falls, Returns, Impulses, Rescues, Shoves, Stepped;
+        public int Falls, Returns, Impulses, Rescues, Shoves, Stepped, Wakes;
         public string LastImpulse = "";
         /// <summary>The hand-back's jump: the most any bone moved between the last frame of the way back and the first of the game's pose.</summary>
         public float LastHandBack = -1;
@@ -569,7 +574,7 @@ namespace FFXU.Runtime.Battle.Ragdolls
             body.Rig = rig;
             // lane B345: what it falls through, from the battle's own underwater flag (one rule for every battle)
             rig.SetMedium(RagdollMedium.For(BattleData.Shared.View.Water, _forcedMedium));
-            body.Age = 0; body.Settled = false;
+            body.Age = 0; body.Settled = false; body.Wakes = 0;
             body.Seed = FreeSeed(_bodies);
             // what the body was doing (the game's own motion of its root), and a stagger away from the attacker (or fiends)
             var velocity = Vector3.zero;
@@ -577,6 +582,11 @@ namespace FFXU.Runtime.Battle.Ragdolls
                 velocity = (GameStateView.FieldPoint(a.Position) - GameStateView.FieldPoint(before.Position)) / UpdateSeconds(s, prev);
             var away = AwayFromAttackerOrFiends(s, a, battler);
             if (away.sqrMagnitude > 1e-6f) velocity += away * (.8f * rig.Size) + Vector3.up * (.35f * rig.Size);
+            if (SimulatedShove != 0 && (SimulatedKo & 1u << battler) != 0 && StateView3D.ClassicCamera is { } shotCamera)
+            {
+                var right = shotCamera.transform.right; right.y = 0;
+                if (right.sqrMagnitude > 1e-6f) velocity += right.normalized * (SimulatedShove * rig.Size) + Vector3.up * (.5f * rig.Size);
+            }
             if (_before.Length < plan.Bodies.Length) { _before = new Vector3[plan.Bodies.Length]; _beforeTurn = new Quaternion[plan.Bodies.Length]; }
             rig.Sample(_before, _beforeTurn);
             // the velocity as a place a moment before (the pose's own turning is not known: none is given)
@@ -762,6 +772,7 @@ namespace FFXU.Runtime.Battle.Ragdolls
                 var pull = Vector3.zero;
                 if (d > _arenaRadius) pull += -out_ / d * ((d - _arenaRadius) * 40f);
                 var medium = rig.Medium;
+                if (!medium.Water && Wake(body, rig, floor, this)) Wakes++;
                 if (hips.y > floor + medium.Ceiling * rig.Size) pull += Vector3.down * Gravity;
                 if (medium.Water) Float(body, rig, medium, hips.y - floor);
                 if (pull == Vector3.zero || RagdollGuard.On && !RagdollGuard.Speed(pull, RagdollGuard.MostSpeed)) continue;
@@ -771,6 +782,69 @@ namespace FFXU.Runtime.Battle.Ragdolls
                     part.Body.AddForce(pull - (outward > 0 ? out_ / d * (outward * 6f) : Vector3.zero), ForceMode.Acceleration);
                 }
             }
+        }
+
+        /// <summary>Lane B425: a body asleep with its lowest point this far above the floor (body sizes) is not lying on it.</summary>
+        internal const float TouchMargin = .03f;
+        /// <summary>Lane B425: nor with any part's lowest point this far above it (a knee or arm held up as it fell).</summary>
+        internal const float RaisedMargin = .35f;
+        /// <summary>Lane B425: the most times a body is woken (one held up by another body or a fiend sleeps in the end).</summary>
+        internal const int MostWakes = 8;
+        /// <summary>Lane B425: how fast a raised part is set falling when its body is woken, in body sizes a second.</summary>
+        internal const float Nudge = .15f;
+
+        /// <summary>
+        /// Lane B425 (owner, build 198: Rikku "not properly making contact with the ground, so she's frozen"): the
+        /// height of a body above the floor: of its lowest point, and the most of any part's lowest point. On a raised
+        /// or sloped floor each point is measured against the floor under it.
+        /// </summary>
+        internal static (float Lowest, float Raised) AboveFloor(RagdollRig rig, float floor, RagdollDirector? terrain = null)
+        {
+            bool raised = terrain != null && terrain._terrainFloor != null && terrain._terrainFloor.enabled;
+            float lowest = float.MaxValue, most = float.MinValue;
+            for (int b = 0; b < rig.Parts.Length; b++)
+            {
+                var body = rig.Parts[b].Body;
+                if (body == null) continue;
+                float bottom = rig.Bottom(b);
+                var at = body.position;
+                float under = raised ? terrain!.FloorAt(at.x, at.z, bottom) : floor;
+                lowest = Mathf.Min(lowest, bottom - under);
+                most = Mathf.Max(most, bottom - under);
+            }
+            return lowest == float.MaxValue ? (0, 0) : (lowest, most);
+        }
+
+        /// <summary>
+        /// Lane B425: a body never sleeps off the floor. PhysX puts a rig to sleep once it barely moves, which a heavily
+        /// damped knee or arm toppling slowly, or a body held up on a step the floor has moved from, can do in the air.
+        /// A sleeping body with its lowest point more than <see cref="TouchMargin"/> sizes above the floor, or any part
+        /// more than <see cref="RaisedMargin"/>, is woken (at most <see cref="MostWakes"/> times a fall, each after it
+        /// has slept again). True when it was woken. No allocation.
+        /// </summary>
+        internal static bool Wake(RagdollBody body, RagdollRig rig, float floor, RagdollDirector? terrain = null)
+        {
+            if (body.Wakes >= MostWakes || rig.Parts.Length == 0) return false;
+            bool asleep = false;
+            for (int b = 0; b < rig.Parts.Length && !asleep; b++) asleep = rig.Parts[b].Body != null && rig.Parts[b].Body.IsSleeping();
+            if (!asleep) return false;
+            var (lowest, raised) = AboveFloor(rig, floor, terrain);
+            if (lowest <= TouchMargin * rig.Size && raised <= RaisedMargin * rig.Size) return false;
+            // woken, and a part held up (a knee balanced on its foot) nudged down, so it topples rather than sleeping again
+            bool raisedTerrain = terrain != null && terrain._terrainFloor != null && terrain._terrainFloor.enabled;
+            for (int b = 0; b < rig.Parts.Length; b++)
+            {
+                var rb = rig.Parts[b].Body;
+                if (rb == null) continue;
+                rb.WakeUp();
+                var at = rb.position;
+                float under = raisedTerrain ? terrain!.FloorAt(at.x, at.z, at.y) : floor;
+                if (rig.Bottom(b) - under <= RaisedMargin * rig.Size) continue;
+                var v = rb.linearVelocity;
+                if (v.y > -Nudge * rig.Size) { v.y = -Nudge * rig.Size; rb.linearVelocity = v; }
+            }
+            body.Wakes++;
+            return true;
         }
 
         /// <summary>
