@@ -852,9 +852,10 @@ namespace FFXU.Tests
         {
             // EditMode has no panel to resolve a stylesheet, so the rules are read from the source
             string uss = File.ReadAllText(Path.Combine(Application.dataPath, "FFXU/Runtime/UI/Resources/ffxu-battle.uss"));
-            StringAssert.Contains(".scan-close {", uss, "the X has its own rule");
-            StringAssert.Contains(".scan-close:hover", uss);
-            StringAssert.Contains(".scan-classic .scan-close {", uss, "and a Classic one");
+            StringAssert.Contains("Button.scan-close {", uss,
+                "the X has its own rule, type-qualified so it wins over Unity's default button");
+            StringAssert.Contains("Button.scan-close:hover", uss);
+            StringAssert.Contains(".scan-classic Button.scan-close {", uss, "and a Classic one");
 
             var (view, st, s) = ScanWindow(classic: true);
             var x = view.ScanPanel.Q<Button>("scan-close");

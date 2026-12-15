@@ -367,7 +367,11 @@
     margin: 0 10px 0 0; padding: 2px 8px; font-size: 13px; -unity-font-style: bold;
     color: #102026; background-color: #84c8ba; border-radius: 3px;
 }
-.scan-name { margin: 0; padding: 0; font-size: 24px; color: #ffe1aa; -unity-font-style: bold; flex-shrink: 1; min-width: 0; }
+/* the name takes the rest of the row, so the X (lane B387) stands at the row's right end whatever the name's length */
+.scan-name {
+    margin: 0; padding: 0; font-size: 24px; color: #ffe1aa; -unity-font-style: bold;
+    flex-grow: 1; flex-shrink: 1; min-width: 0;
+}
 /* Lane B387 (owner report 1204): the Scan window's X, the last child of its head row, for the mouse. Its click taps the
    game's own Confirm, the key the footer names ("Confirm to close"); the button takes no focus and no key. */
 Button.scan-close {
