@@ -452,8 +452,15 @@ namespace FFXU.Modding
         }
 
         /// <summary>What the badge of section header row <paramref name="row"/> reads (the count's place).</summary>
-        private static string Badge(ModActionsView page, int row) =>
-            page.RowElementForTest(row)?.Q<UnityEngine.UIElements.Label>(className: "pc-mod-section-count")?.text ?? "";
+        private static string Badge(ModActionsView page, int row)
+        {
+            // UQueryExtensions.Q is an extension method of UnityEngine.UIElements, which this file does not import
+            var e = page.RowElementForTest(row);
+            if (e == null) return "";
+            var badge = UnityEngine.UIElements.UQueryExtensions.Q<UnityEngine.UIElements.Label>(e,
+                className: "pc-mod-section-count");
+            return badge != null ? badge.text : "";
+        }
 
         private IEnumerator CloseMenu(Ui ui)
         {
