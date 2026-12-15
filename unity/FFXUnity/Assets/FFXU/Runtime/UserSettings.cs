@@ -203,6 +203,11 @@ namespace FFXU.Runtime
         public bool AnywhereSaves = true;
         public int QuickSlots = 10;
 
+        // lane B449 (auto-sale-marks): "Auto-mark gear for sale: On / Off" on the Game page. True (the default): gear marked
+        // for sale is remembered by what it is, and gear like it is marked for sale as soon as it arrives in the
+        // inventory, until the player unmarks one.
+        public bool AutoMarkGear = true;
+
         // lane B16 (pickup-toasts): "Item pickups: Toast / Classic message" on the Game page. False (the default): what a
         // chest gives shows as a toast and the game's window is closed at once; true: the game's own window and wait.
         public bool ClassicPickups;

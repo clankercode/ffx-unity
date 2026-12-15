@@ -1568,6 +1568,28 @@ rules (editable `.txt` files under `<data>/mod-data/smart-autobattle/profiles/`)
   Pause/Resume (`P`), Step 1 Turn (`O`), profile switcher, and quick rule toggles, plus per-session JSONL battle logs
   (`logs/session-*.jsonl`), Battle Stats (last 20 battles), and non-auto-applied rule Suggestions on Esc › Mods.
 
+## API version 33
+
+`api = 33` in `mod.toml` (lane B449, auto-sale-marks). Everything in API 1 to 31 stays; a mod at `api = 32` or lower sees
+none of the API 33 additions. (32 is reserved for capture-float, which has not landed.)
+
+Gear the player marks for sale is remembered by what it is (name, owner, armour or weapon, slots and auto-abilities).
+With the setting *Auto-mark gear for sale* on (the default), gear like it is marked for sale as soon as it arrives in
+the inventory. A kind leaves the list when the last piece of it marked for sale is unmarked or made a favourite.
+
+### Setting marks, the remembered list, and `equip_mark_changed`
+
+| Name | What it does |
+| --- | --- |
+| `ffxu.equip_marks.set(slot, "sale"\|"favourite"\|"none")` | Sets the mark of the gear in `g_Equipment` slot `0..199` (or gear ID `0x5000..0x50c7`) as the player would in the Equipment page: `"sale"` puts the gear's kind on the remembered list; `"favourite"`, or `"none"` on gear that was for sale, takes it off while no other piece of that kind is marked for sale. Returns the mark name it was given. Throws when the slot holds no gear known to the game (the game must be running). |
+| `ffxu.equip_marks.remembered()` | Read-only array of the remembered kinds, oldest first: `{ name_id, owner, is_armor, slots, abilities }`, the same fields as `all()`'s entries (at most 256). Cached per store version. |
+| `ffxu.equip_marks.remember(fp)` | Puts a kind on the list. `fp` is a table like one entry of `remembered()` or `all()` (`name_id` and `owner` are required; `is_armor`, `slots` and `abilities` are optional). Returns `true` when the list changed. |
+| `ffxu.equip_marks.forget(fp)` | Takes a kind off the list. Returns `true` when it was on it. |
+| `ffxu.on("equip_mark_changed", fn)` | `fn(ev)` with `ev = { slot, mark, reason }`: `mark` is `"sale"`, `"favourite"` or `""` (none); `reason` is `"player"`, `"auto"` (the auto-sale watch) or `"mod"`. Raised once a frame for every mark set since the frame before. A mark removed by a sale or by a reconcile raises nothing. |
+
+The automatic marks come from FFXU's own watch on `g_Equipment`: never on gear somebody wears, gear the game does not
+count as owned, a favourite or gear already marked, and never again once the player has unmarked such a piece.
+
 ## Live reload
 
 A file watcher notes a change to any file in a mod's folder (the player's and the bundled one); a poll of each mod folder every 2 s stands behind it,

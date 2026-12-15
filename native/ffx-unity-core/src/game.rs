@@ -523,6 +523,7 @@ impl Game {
         crate::blitz::reset();
         crate::blitz_techcopy::reset();
         crate::equipment::reset();
+        crate::equipment_table::reset();
         crate::spoil_gear::reset();
         crate::party_picker::reset();
         crate::items::reset();
@@ -1262,6 +1263,8 @@ fn run_game(
     crate::blitz::observe(s);
     // lane B153: Triangle-menu Equipment page state, stored before the snapshot it goes with is published
     crate::equipment::observe(s);
+    // lane B449: g_Equipment as the newest update left it (only while the auto-sale watch asks for it)
+    crate::equipment_table::observe(s);
     // lane B182: the results screen's gear won (abilities, owner) for its hover card
     crate::spoil_gear::observe(s);
     // lane B150: the Triangle menu's character selects (member select, target window, member pages)

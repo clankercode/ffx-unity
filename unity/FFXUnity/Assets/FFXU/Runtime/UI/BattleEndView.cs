@@ -92,6 +92,7 @@ namespace FFXU.Runtime.UI
         private readonly GearRowParts _heldParts;
         private readonly List<string> _heldDots = new(), _heldValues = new(), _heldDotsShown = new(), _heldValuesShown = new();
         private readonly List<EquipmentMark> _heldMarks = new();
+        private readonly List<EquipmentMark> _gearMarks = new();
         private readonly List<bool> _heldPartsValid = new();
         private readonly List<WonGearCard.Record> _heldPartsRecord = new();
         private readonly string[] _wornOwnerKey = new string[7], _wornOwnerTag = new string[7];
@@ -1343,6 +1344,11 @@ namespace FFXU.Runtime.UI
         internal int CardRow => _card.IsShown ? _cardRow : -1;
         internal string CardText => _card.SummaryText;
         internal int GearRecordCount => _gearRecordCount;
+        /// <summary>Lane B449, for the checks: the gear-won rows on the page, and the mark row <paramref name="row"/> shows.</summary>
+        internal int WonGearRowCount => _gearMarks.Count;
+        internal EquipmentMark WonGearMarkAt(int row) => (uint)row < (uint)_gearMarks.Count ? _gearMarks[row] : EquipmentMark.None;
+        internal ushort WonGearRowId(int row) => (uint)row < (uint)_gearIds.Count ? _gearIds[row] : (ushort)0;
+        internal string WonGearRowName(int row) => (uint)row < (uint)_gearNames.Count ? _gearNames[row] : "";
         internal int HeldRecordCount => _heldRecordCount;
         /// <summary>For the checks: as if the pointer were over gear row <paramref name="row"/> (-1 off).</summary>
         internal void HoverGearRowForTest(int row) { _hoverRow = row; SyncDetails(); }
@@ -1547,9 +1553,37 @@ namespace FFXU.Runtime.UI
         /// Lane B360: each gear row's slot dots and sell value from its record, both kept from the update before unless
         /// the record changed (the rows' text is only written on a change, as the rest of this screen).
         /// </summary>
-        private void ShowGearParts() =>
+        private void ShowGearParts()
+        {
+            // lane B449: the gear won shows its own mark, or for sale when the auto-sale setting will mark it as it
+            // arrives (gear not yet in the inventory has no slot to be marked on): the glyph is there on the first frame.
+            var marks = EquipmentMarksStore.Current;
+            bool auto = UserSettings.Current.AutoMarkGear;
+            _gearMarks.Clear();
+            for (int row = 0; row < _gearNames.Count; row++)
+            {
+                ushort id = row < _gearIds.Count ? _gearIds[row] : (ushort)0;
+                _gearMarks.Add(WonGearMark(marks, auto, _gearRecords, _gearRecordCount, id));
+            }
             SyncRowParts(_gearNames.Count, _gearIds, _gearRecords, _gearRecordCount,
-                _gearDots, _gearValues, _dotsShown, _valuesShown, _partsValid, _partsRecord, _gearParts);
+                _gearDots, _gearValues, _dotsShown, _valuesShown, _partsValid, _partsRecord, _gearParts, _gearMarks);
+        }
+
+        /// <summary>
+        /// Lane B449: the mark a row of the gear won shows (the staged records and the live ones alike): the piece's
+        /// own mark, or for sale while the auto-sale setting is on and the remembered list will mark the piece as it
+        /// arrives. Gear not yet in the inventory has a <c>0x7000 + i</c> id, which is no slot and carries no mark,
+        /// so its row would show nothing until it arrived.
+        /// </summary>
+        internal static EquipmentMark WonGearMark(EquipmentMarksStore marks, bool autoMark, byte[] records, int recordCount, ushort id)
+        {
+            int index = id != 0 ? WonGearCard.Find(records, recordCount, id) : -1;
+            if (index < 0) return EquipmentMark.None;
+            var r = WonGearCard.Read(records, index);
+            var gear = GearIdentity.FromWonGear(in r);
+            if (gear.Valid) return marks.GetMark(in gear);
+            return autoMark && marks.IsRemembered(GearIdentity.FingerprintOfWonGear(in r)) ? EquipmentMark.ForSale : EquipmentMark.None;
+        }
 
         /// <summary>Lane B386 / B391: slot dots, sell value, and equipment mark for the held equipment rows.</summary>
         private void ShowHeldParts()
