@@ -310,7 +310,7 @@ namespace FFXU.Tests
                 _state.Battle = false;
                 svc.Known = -1;
                 Run("learn-saves");
-                JudgeToast("Esc › Mods with no game loaded", LastToast(svc, modId), name + "no game is loaded", fromSaves, feed, problems);
+                JudgeToast("Esc › Mods with no game loaded", LastToast(svc, modId), name + "no game loaded", fromSaves, feed, problems);
                 svc.Known = 0x03ff_ffff;   // everything the saves hold is known already
                 Run("learn-saves");
                 JudgeToast("Esc › Mods with nothing new in the saves", LastToast(svc, modId),
@@ -527,7 +527,7 @@ namespace FFXU.Tests
             ["the scan failed: the saves folder cannot be read"] = "the scan failed",
             [""] = "refused",
             ["the game refused"] = "the game refused",
-            ["no game is loaded"] = "no game is loaded",
+            ["no game is loaded"] = "no game loaded",
             ["not in battle"] = "not in battle",
             // the game's gates
             ["the game is not running"] = "game not running",
@@ -556,9 +556,9 @@ namespace FFXU.Tests
 
         /// <summary>
         /// No reason falls through to a long or empty toast (B370's review): every reason the host can give, and every
-        /// fixed one the game answers with, is said by its short form, and that shows whole after the name of each
-        /// bundled cheat mod that can give it, as the feed's own font draws it. A reason nobody has written a short
-        /// form for yet fails here.
+        /// fixed one the game answers with, is said by its short form, and that shows whole after any bundled cheat
+        /// mod's name, as the feed's own font draws it (a name it does not fit behind is cut); a mod that can give
+        /// the reason keeps its whole name. A reason nobody has written a short form for yet fails here.
         /// </summary>
         [Test]
         public void EveryReasonIsSaidShortAndShowsWholeAfterABundledModsName()
@@ -580,19 +580,176 @@ namespace FFXU.Tests
                     foreach (string mod in BundledCheatMods)
                     {
                         string toast = ModHost.CheatRefusalToast(mod, reason);
-                        string said = toast.Substring(mod.Length + 2);
-                        if (said != shortForm) problems.Add($"{mod}: '{key}' is said '{said}', wanted '{shortForm}'");
-                        if (said.Length == 0) problems.Add($"{mod}: '{key}' gives an empty toast '{toast}'");
-                        if (said.Contains("…")) problems.Add($"{mod}: '{key}' is cut on the toast: '{toast}'");
-                        if (!Gives(mod, reason)) continue;
-                        float width = feed.Width(toast);
-                        if (width > PickupFeed.TextMaxWidth)
-                            problems.Add($"{mod}: '{key}' is said '{said}', {width:0} px wide where a pickup feed row shows {PickupFeed.TextMaxWidth:0} px");
+                        string said = ReasonOf(toast);
+                        if (said != shortForm) problems.Add($"{mod}: '{key}' is said '{toast}', wanted '{shortForm}' after the name");
+                        if (Gives(mod, reason) && toast != mod + ": " + shortForm)
+                            problems.Add($"{mod} can give '{key}', so its name shows whole: the toast is '{toast}'");
+                        JudgeWidth(mod + ", '" + key + "'", toast, feed, problems);
                     }
                 }
             }
             Assert.That(problems, Is.Empty);
             TestContext.Out.WriteLine($"{reasons.Count} reasons, {BundledCheatMods.Length} bundled names");
+        }
+
+        /// <summary>The words of a toast after its "name: " part.</summary>
+        private static string ReasonOf(string toast)
+        {
+            int colon = toast.IndexOf(": ", StringComparison.Ordinal);
+            return colon < 0 ? "" : toast.Substring(colon + 2);
+        }
+
+        /// <summary>A toast no wider than a pickup feed's row, as its own font draws it.</summary>
+        private static void JudgeWidth(string where, string toast, FeedMeasure feed, List<string> problems)
+        {
+            float width = feed.Width(toast);
+            if (width > PickupFeed.TextMaxWidth)
+                problems.Add($"{where}: '{toast}' is {width:0} px wide, and a pickup feed row shows {PickupFeed.TextMaxWidth:0} px");
+        }
+
+        /// <summary>
+        /// The game's refusals with a detail in them (a number, an address), which no table can know.
+        /// </summary>
+        private static readonly string[] GameReasonsWithDetail =
+        {
+            "the game did not learn primer 12", "TkMsImportantSet failed: 0x00012345", "the amount must be 1 to 99",
+            "no such item (id 0x2100; valid items are 0x2000..=0x206f)",
+            "no such party member (mask 0x80; members are 0 Tidus .. 6 Rikku)",
+        };
+
+        /// <summary>
+        /// A mod's name has no length limit, and the game can answer with words no table knows (B370's review). The
+        /// reason matters more than the name: a name too wide for the pickup feed's one line beside its reason is cut
+        /// with an ellipsis and the reason still shows whole; a reason too wide to leave the name room is cut the
+        /// same way; and nothing the host builds is wider than the row, as its own font draws it.
+        /// </summary>
+        [Test]
+        public void ALongModNameOrReasonIsCutSoTheToastFitsTheFeed()
+        {
+            var names = new Dictionary<string, string>
+            {
+                ["a name of words"] = "A Mod Whose Name Goes On And On And On For Far Too Long",
+                ["one long word"] = "Supercalifragilisticexpialidocious",
+                ["a one-letter first word"] = "A Supercalifragilisticexpialidocious Mod",
+                ["capitals"] = "A MOD WHOSE NAME GOES ON AND ON AND ON AND ON",
+                ["wide letters"] = "Wmwm Wmwm Wmwm Wmwm Wmwm Wmwm",
+                ["the longest bundled name"] = "Grant AP & Spheres",
+            };
+            string[] shortOnes = { ModHost.CheatsOff, ModHost.NothingNewReason, "not during a room change" };
+            var problems = new List<string>();
+            using (var feed = new FeedMeasure())
+            {
+                foreach (var pair in names)
+                {
+                    // A short reason shows whole, whatever it takes from the name
+                    foreach (string reason in shortOnes)
+                    {
+                        string toast = ModHost.CheatRefusalToast(pair.Value, reason);
+                        string said = ReasonOf(toast);
+                        if (said != SaidShort[reason])
+                            problems.Add($"{pair.Key}, '{reason}': the toast is '{toast}', and its reason should be '{SaidShort[reason]}' whole");
+                        JudgeNameAndWidth(pair.Key, pair.Value, reason, toast, feed, problems);
+                    }
+                    // The game's own words with a detail in them, and one word too wide for any line
+                    foreach (string reason in GameReasonsWithDetail) JudgeCutReason(pair.Key, pair.Value, reason, feed, problems);
+                    JudgeCutReason(pair.Key, pair.Value, "Supercalifragilisticexpialidocious", feed, problems);
+                }
+            }
+            // How a cut reads, pinned: whole words that fit ("A Mod…", never "A Mod Wh…"), and inside a word only
+            // when no word's end leaves most of what fits ("A Supercalifragilistic…", never "A…")
+            var read = new Dictionary<string, string>
+            {
+                ["A Mod Whose Name Goes On And On And On For Far Too Long|" + ModHost.CheatsOff] = "A Mod Whose Name…: cheats are off",
+                ["A Mod Whose Name Goes On And On And On For Far Too Long|" + ModHost.NothingNewReason] = "A Mod Whose…: nothing new in saves",
+                ["A Mod Whose Name Goes On And On And On For Far Too Long|the game did not learn primer 12"] = "A Mod…: the game did not learn…",
+                ["A Mod Whose Name Goes On And On And On For Far Too Long|TkMsImportantSet failed: 0x00012345"] = "A Mod Whose…: TkMsImportantSet…",
+                ["Supercalifragilisticexpialidocious|" + ModHost.CheatsOff] = "Supercalifragilisticex…: cheats are off",
+                ["A Supercalifragilisticexpialidocious Mod|" + ModHost.CheatsOff] = "A Supercalifragilistic…: cheats are off",
+                ["A MOD WHOSE NAME GOES ON AND ON AND ON AND ON|" + ModHost.CheatsOff] = "A MOD WHOSE…: cheats are off",
+                ["Wmwm Wmwm Wmwm Wmwm Wmwm Wmwm|" + ModHost.CheatsOff] = "Wmwm Wmwm…: cheats are off",
+                ["Grant AP & Spheres|" + ModHost.NothingNewReason] = "Grant AP &…: nothing new in saves",
+                ["Grant AP & Spheres|the amount must be 1 to 99"] = "Grant AP &…: the amount must be 1…",
+                ["Grant AP & Spheres|no such item (id 0x2100; valid items are 0x2000..=0x206f)"] = "Grant AP &…: no such item (id…",
+            };
+            foreach (var pair in read)
+            {
+                string[] parts = pair.Key.Split(new[] { '|' }, 2);
+                string toast = ModHost.CheatRefusalToast(parts[0], parts[1]);
+                if (toast != pair.Value) problems.Add($"'{pair.Key}': the toast is '{toast}', and should read '{pair.Value}'");
+            }
+            Assert.That(problems, Is.Empty);
+        }
+
+        /// <summary>
+        /// A reason too wide for the line shows whole if it fits after <paramref name="name"/>; else its first words
+        /// and an ellipsis, never the first letters of a word (one word too wide by itself is cut where the room
+        /// ends). The toast starts with the mod's name and is no wider than a pickup feed's row.
+        /// </summary>
+        private static void JudgeCutReason(string where, string name, string reason, FeedMeasure feed, List<string> problems)
+        {
+            string toast = ModHost.CheatRefusalToast(name, reason);
+            string said = ReasonOf(toast);
+            string kept = said.EndsWith("…", StringComparison.Ordinal) ? said.Substring(0, said.Length - 1) : null;
+            bool atWordsEnd = kept != null && reason.StartsWith(kept, StringComparison.Ordinal)
+                && kept.Length < reason.Length && reason[kept.Length] == ' ';
+            bool insideOneWord = kept != null && kept.Length >= 6 && kept.IndexOf(' ') < 0 && reason.IndexOf(' ') < 0;
+            if (said != reason && !atWordsEnd && !insideOneWord)
+                problems.Add($"{where}, '{reason}': the toast is '{toast}'; the reason should show whole or cut at a word's end");
+            JudgeNameAndWidth(where, name, reason, toast, feed, problems);
+        }
+
+        /// <summary>
+        /// A toast starts with the mod's name, cut no shorter than its first four letters, and is no wider than a
+        /// pickup feed's row.
+        /// </summary>
+        private static void JudgeNameAndWidth(string where, string name, string reason, string toast, FeedMeasure feed,
+            List<string> problems)
+        {
+            int colon = toast.IndexOf(": ", StringComparison.Ordinal);
+            string shown = toast.Substring(0, colon < 0 ? 0 : colon);
+            string kept = shown.EndsWith("…", StringComparison.Ordinal) ? shown.Substring(0, shown.Length - 1) : shown;
+            if (shown != name && !(shown != kept && name.StartsWith(kept, StringComparison.Ordinal) && kept.Length < name.Length
+                && kept.Length >= Math.Min(4, name.Length)))
+                problems.Add($"{where}, '{reason}': the toast is '{toast}', and does not start with the mod's name");
+            JudgeWidth(where + ", '" + reason + "'", toast, feed, problems);
+        }
+
+        /// <summary>
+        /// The host estimates a toast's width instead of measuring it (<see cref="ModHost.ToastWidth"/>: it has no
+        /// font). The estimate must never be under what the pickup feed's row draws, or a toast it lets through would
+        /// be cut by the row; and not far over, or names are cut for nothing. Held to the feed's own font on the
+        /// bundled toasts, the game's words and words of every letter.
+        /// </summary>
+        [Test]
+        public void TheHostsToastWidthIsNeverUnderWhatTheFeedDraws()
+        {
+            var texts = new List<string>();
+            foreach (string mod in BundledCheatMods)
+                foreach (string form in SaidShort.Values) texts.Add(mod + ": " + form);
+            texts.AddRange(GameReasonsWithDetail);
+            var random = new System.Random(370);
+            const string letters = "abcdefghij klmnopqrstuvwxyzABC DEFGHIJKLMNOPQRSTUVWXYZ0123456789&.,'-";
+            for (int i = 0; i < 240; i++)
+            {
+                int length = 4 + random.Next(40);
+                var chars = new char[length];
+                for (int j = 0; j < length; j++) chars[j] = letters[random.Next(letters.Length)];
+                string text = new string(chars).Trim();
+                if (text.Length > 0) texts.Add(text);
+            }
+            var under = new List<string>();
+            var over = new List<string>();
+            using (var feed = new FeedMeasure())
+            {
+                foreach (string text in texts)
+                {
+                    float real = feed.Width(text), estimate = ModHost.ToastWidth(text);
+                    if (estimate < real - 1f) under.Add($"'{text}': estimated {estimate:0.0} px, drawn {real:0} px");
+                    else if (estimate > real * 1.1f + 6f) over.Add($"'{text}': estimated {estimate:0.0} px, drawn {real:0} px");
+                }
+            }
+            Assert.That(under, Is.Empty, "the estimate is under what the row draws");
+            Assert.That(over, Is.Empty, "the estimate is far over what the row draws");
         }
     }
 }

@@ -212,8 +212,10 @@ namespace FFXU.Modding
         /// <summary>
         /// The reasons with fixed words that do not fit a toast line after a mod's name, each with what the toast
         /// says instead: the host's own, and the game thread's, which answers a cheat with them as they come
-        /// (<c>cheats.rs</c>: its gates, then its jobs). A row of the pickup feed shows about 36 characters and the
-        /// longest bundled cheat mod's name takes 18, so a short form is kept to 16 characters where it can be.
+        /// (<c>cheats.rs</c>: its gates, then its jobs). A row of the pickup feed shows 380 px as
+        /// <see cref="ToastWidth"/> measures it and the longest bundled cheat mod's name takes 192 of them, so a
+        /// short form is kept to about 170 px. A reason short enough as it is (<c>not in battle</c>,
+        /// <c>not in the party</c>, <c>the game refused</c>) needs no entry and is said as it is.
         /// </summary>
         private static readonly Dictionary<string, string> ShortReasons =
             new Dictionary<string, string>(StringComparer.Ordinal)
@@ -226,6 +228,7 @@ namespace FFXU.Modding
             [NoPrimersReason] = "no primers in saves",
             [NothingNewReason] = "nothing new in saves",
             [DroppedRequest] = "game dropped it",
+            ["no game is loaded"] = "no game loaded",
             // the game's gates
             ["the game is not running"] = "game not running",
             ["not while a game menu is open"] = "a menu is open",
@@ -242,13 +245,103 @@ namespace FFXU.Modding
         };
 
         /// <summary>
-        /// A refused cheat's toast (lane B370): the mod's name, then the reason first. The pickup feed shows a toast
-        /// on one line (about 37 characters), so a toast that named what was asked first cut the reason off
-        /// ("Primer Helper: learn 25 primers from …"). The reason is said short (<see cref="ToastReason"/>); the log
-        /// line and the answer to the mod keep the whole one.
+        /// What a refusal's toast may be wide, as <see cref="ToastWidth"/> measures it. A row of the pickup feed shows
+        /// 380 px (<c>PickupFeed.TextMaxWidth</c>); the measure runs a little over what the row draws.
         /// </summary>
-        public static string CheatRefusalToast(string modName, string refused) =>
-            Clip($"{modName}: {ToastReason(refused)}", ToastLength);
+        private const float ToastRoom = 376f;
+
+        /// <summary>The least of a toast a mod's name keeps, so the mod can still be told apart: a reason may take the rest.</summary>
+        private const float NameLeast = 110f;
+
+        /// <summary>
+        /// A refused cheat's toast (lane B370): the mod's name, then the reason first. The pickup feed shows a toast
+        /// on one line, so a toast that named what was asked first cut the reason off ("Primer Helper: learn 25
+        /// primers from …"). The reason is said short (<see cref="ToastReason"/>). What is too wide for the line is
+        /// cut with an ellipsis (<see cref="CutTo"/>). The reason matters more than the name (B370's review): a name
+        /// too wide beside its reason is cut and the reason shows whole; only a reason too wide to leave the name
+        /// <see cref="NameLeast"/> is cut itself. The log line and the answer to the mod keep the whole of both.
+        /// </summary>
+        public static string CheatRefusalToast(string modName, string refused)
+        {
+            string reason = ToastReason(refused);
+            float room = ToastRoom - ToastWidth(": ");
+            if (ToastWidth(reason) > room - NameLeast) reason = CutTo(reason, room - NameLeast);
+            if (ToastWidth(modName) + ToastWidth(reason) > room) modName = CutTo(modName, room - ToastWidth(reason));
+            return $"{modName}: {reason}";
+        }
+
+        /// <summary>
+        /// How much of what fits a cut keeps at least to end at a word's end (<see cref="CutTo"/>): "A Mod…" is
+        /// better than "A Mod Wh…", but not at the price of "A…".
+        /// </summary>
+        private const float WordKeep = 0.6f;
+
+        /// <summary>
+        /// <paramref name="s"/> with an ellipsis where it stops fitting in <paramref name="px"/> (<see cref="ToastWidth"/>).
+        /// It ends at a word's end when the words that fit still show most of what fits (<see cref="WordKeep"/>); only
+        /// a first word too wide by itself, or that, is cut inside a word. Never inside a character.
+        /// </summary>
+        private static string CutTo(string s, float px)
+        {
+            if (string.IsNullOrEmpty(s)) return s ?? "";
+            int at = 0;
+            float width = ToastWidth("…");
+            while (at < s.Length && width + ToastCharWidth(s[at]) <= px) width += ToastCharWidth(s[at++]);
+            if (at >= s.Length) return s;
+            if (at == 0) at = 1;
+            if (s[at] != ' ')
+            {
+                int space = s.LastIndexOf(' ', at - 1);
+                if (space > 0 && ToastWidth(s.Substring(0, space)) >= (width - ToastWidth("…")) * WordKeep) at = space;
+            }
+            if (at > 0 && char.IsLowSurrogate(s[at])) at--;
+            return s.Substring(0, at).TrimEnd() + "…";
+        }
+
+        /// <summary>
+        /// How wide <paramref name="s"/> is as a row of the pickup feed draws it: the sum of its characters'
+        /// (<see cref="ToastCharWidth"/>). An estimate, a little over the truth: ModdingCheatToastTests holds it to
+        /// the feed's own font, never under what the row measures, so what fits by this measure fits on the row.
+        /// </summary>
+        public static float ToastWidth(string s)
+        {
+            float px = 0;
+            if (s == null) return 0;
+            foreach (char c in s) px += ToastCharWidth(c);
+            return px;
+        }
+
+        /// <summary>
+        /// A character's width in a toast as the pickup feed draws it (Lato, bold, 19 px), rounded up to the widest of
+        /// its class: measured by ModdingCheatToastTests against the font. A character outside ASCII (an accented
+        /// letter, a CJK sign, an emoji) counts as a wide capital's.
+        /// </summary>
+        private static float ToastCharWidth(char c)
+        {
+            if (c == ' ') return 5.5f;
+            if (c > '~') return 21.25f;
+            if (c == 'W') return 21.25f;
+            if (c == 'M') return 19.25f;
+            if (c == '@') return 17.25f;
+            if ("OQ%m".IndexOf(c) >= 0) return 17f;
+            if (c == 'w') return 16.5f;
+            if ("DUHN".IndexOf(c) >= 0) return 16f;
+            if (c == 'G') return 15.25f;
+            if (c == '&') return 15f;
+            if ("BCKXAV".IndexOf(c) >= 0) return 14.25f;
+            if ("STPZEFRY".IndexOf(c) >= 0) return 13.25f;
+            if ("o0123456789+<=>^~#$".IndexOf(c) >= 0) return 12.5f;
+            if ("bdhnpqu".IndexOf(c) >= 0) return 12f;
+            if (c == 'e') return 11.5f;
+            if ("agkvxyJL_".IndexOf(c) >= 0) return 11.25f;
+            if ("csz?/*`".IndexOf(c) >= 0) return 10.5f;
+            if (c == 's') return 10f;
+            if ("-\"".IndexOf(c) >= 0) return 8.5f;
+            if ("frt".IndexOf(c) >= 0) return 8.25f;
+            if (":;()!|".IndexOf(c) >= 0) return 6.5f;
+            if ("ijl.,'".IndexOf(c) >= 0) return 6f;
+            return 7.25f;
+        }
 
         /// <summary>
         /// What a reason says in a toast (B370's review): no reason falls through long or empty. One with fixed words
