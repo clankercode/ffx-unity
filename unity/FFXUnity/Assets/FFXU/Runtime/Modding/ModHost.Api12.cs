@@ -303,11 +303,13 @@ namespace FFXU.Modding
         /// host used to pass the text on as it was said, and the row's own clip cut a long one mid-word. A text that
         /// leads with the mod's name (<c>"Grant AP & Spheres: not in battle"</c>) gets B370's rule (<see cref="FitToast"/>);
         /// any other is cut where the row ends. What fits (<see cref="ToastRoom"/> by the regular measure) is said as it
-        /// is. The words stay the mod's: only an ellipsis is added.
+        /// is. The words stay the mod's: only an ellipsis is added. A row draws its first line only, so line breaks at
+        /// the start are dropped (B379's review): they drew an empty row, and hid all the words.
         /// </summary>
         public static string ModToast(string modName, string text)
         {
             if (string.IsNullOrEmpty(text)) return text ?? "";
+            text = text.TrimStart(LineBreaks);
             if (!string.IsNullOrEmpty(modName) && text.Length > modName.Length + 1 && text.StartsWith(modName, StringComparison.Ordinal)
                 && text[modName.Length] == ':' && text[modName.Length + 1] == ' ')
                 return FitToast(modName, text.Substring(modName.Length + 2), bold: false);
@@ -338,7 +340,7 @@ namespace FFXU.Modding
             {
                 int space = s.LastIndexOf(' ', at - 1);
                 int line = s.LastIndexOfAny(LineBreaks, at - 1);
-                if (line > space) at = line;
+                if (line > 0 && line > space) at = line;
                 else if (space > 0 && ToastWidth(s.Substring(0, space), bold) >= (width - ToastWidth("…", bold)) * WordKeep) at = space;
             }
             if (at > 0 && char.IsLowSurrogate(s[at])) at--;
