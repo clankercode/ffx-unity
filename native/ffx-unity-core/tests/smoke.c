@@ -83,5 +83,9 @@ int ffxu_c_smoke(void) {
     if (ffxu_classic_has_x2_archive() != 0) return 33;
     /* lane B320: battle scene returns 0 without a game */
     if (ffxu_battle_scene(NULL) != 0) return 36;
+    /* lane B416: save editor refuses NULL game without writing */
+    if (ffxu_save_editor_state(NULL, "party", buf, sizeof buf) != -1) return 38;
+    if (ffxu_save_editor_apply(NULL, "{\"op\":\"set_party_join\",\"chr\":0,\"can_join\":true}") != 0) return 39;
+    if (ffxu_save_editor_result(NULL, 1, buf, sizeof buf) != -1) return 40;
     return 0;
 }
