@@ -73,6 +73,8 @@ const MSG_BANK: u32 = 0x0132_6b82;
 const MSG_TABLE: u32 = 0x0186_8a90;
 /// `AtelJumpGameOver`: back to the title, as after a lost battle.
 const JUMP_GAME_OVER: u32 = 0x0086_da10;
+/// `g_PauseOn`: the game's own pause (Start) is on or still fading back out.
+const PAUSE_ON: u32 = 0x0134_0828;
 /// `g_TkMenuMainActiveMask` (`0x0184_08ec`) bit `0x4000` (slot `0xe`): name entry.
 const MENU_ACTIVE_MASK: u32 = 0x0184_08ec;
 const NAME_ENTRY_MASK: u32 = 0x4000;
@@ -86,6 +88,9 @@ const SAVE_SCREEN_IS_SAVE: u32 = 0x00cc_b99c;
 
 static AVAILABILITY: AtomicI32 = AtomicI32::new(0);
 static LOAD_AVAILABILITY: AtomicI32 = AtomicI32::new(0);
+/// Lane B418: the last "Quit to Start Screen" request: 0 none or not run yet,
+/// 1 jumped, -1 refused at its boundary (read once by `ffxu_take_title_result`).
+static TITLE_RESULT: AtomicI32 = AtomicI32::new(0);
 static PACK: Mutex<Pack> = Mutex::new(Pack::Idle);
 
 enum Pack {
@@ -236,6 +241,19 @@ fn load_rule(p: LoadPlace) -> i32 {
         _ if p.booted => 7,
         _ => 2,
     }
+}
+
+/// Lane B418: whether "Quit to Start Screen" may jump to the title now, for a
+/// place's [`load_eligibility`] code. The jump takes the place of a load, so
+/// it goes where a load goes (1 free, 7 leaving a scene, movie or menu, which
+/// the frontend closes first); a battle is left first (3, not here). Refused at
+/// the title itself and wherever a load is refused (a save being written, name
+/// entry, a blitzball match, a game over, boot). Refused too while the game's
+/// own pause (Start) is on or fading: `AtelJumpGameOver` neither clears
+/// `g_PauseOn` nor resumes the timers and sounds `Pause_Enter` paused, so the
+/// title would start under a paused game.
+fn title_rule(load: i32, at_title: bool, game_paused: bool) -> bool {
+    !at_title && !game_paused && matches!(load, 1 | 7)
 }
 
 pub(crate) fn observe(exec: &mut Exec) {
@@ -446,6 +464,39 @@ pub unsafe extern "C" fn ffxu_saves_test_hook(g: *mut Game, action: i32) -> i32 
     }
 }
 
+/// Lane B418 (pause-menu-polish): "Quit to Start Screen", the game's own way
+/// back to the title (`AtelJumpGameOver`, as after a lost battle), at the next
+/// boundary. 1 queued, 0 refused or no game; the boundary job checks the place
+/// again ([`title_rule`]) and its result arrives in `ffxu_request_results`.
+/// The frontend leaves a battle first and waits out a map change, as for a load.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_request_title(g: *mut Game) -> i32 {
+    unsafe {
+        with_game(g, |g| {
+            if !g.running() {
+                return i32::from(g.fail("the game is not running"));
+            }
+            TITLE_RESULT.store(0, Ordering::Release);
+            i32::from(g.enqueue_boundary_job(|exec| {
+                let outcome = (|| {
+                    let field = eligibility(exec)?;
+                    let load = load_eligibility(exec, field);
+                    let mem = exec.mem();
+                    let at_title = mem.read::<u32>(CURRENT_MAP) == TITLE;
+                    let game_paused = mem.read::<u32>(PAUSE_ON) != 0;
+                    if !title_rule(load, at_title, game_paused) {
+                        return Err(format!("title: refused here (place {load}, game paused {game_paused})"));
+                    }
+                    call(exec, JUMP_GAME_OVER, &[])?;
+                    Ok("title: jumped to the title as a game over does".to_string())
+                })();
+                TITLE_RESULT.store(if outcome.is_ok() { 1 } else { -1 }, Ordering::Release);
+                outcome
+            }))
+        })
+    }
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ffxu_set_owned_save_screen(g: *mut Game, on: i32) -> i32 {
     unsafe {
@@ -484,6 +535,14 @@ pub unsafe extern "C" fn ffxu_save_availability(g: *mut Game) -> i32 {
             }
         })
     }
+}
+
+/// Lane B418: the outcome of the last `ffxu_request_title` once its boundary
+/// job ran: 1 jumped, -1 refused (the reason is in the request results), 0 not
+/// yet (or nothing asked). Read once: a non-zero answer is cleared.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_take_title_result(g: *mut Game) -> i32 {
+    unsafe { with_game(g, |_| TITLE_RESULT.swap(0, Ordering::AcqRel)) }
 }
 
 #[unsafe(no_mangle)]
@@ -732,6 +791,33 @@ mod tests {
         assert_eq!(load_rule(LoadPlace { field: 1, jump_queued: true, ..base }), 5, "a map change is queued");
         assert_eq!(load_rule(LoadPlace { title: true, ..base }), 6, "the title is not ready");
         assert_eq!(load_rule(LoadPlace { booted: false, ..base }), 2, "no event yet");
+    }
+
+    #[test]
+    fn title_jump_goes_where_a_load_goes() {
+        // free control and a scene, movie or menu the frontend closes first
+        assert!(title_rule(1, false, false));
+        assert!(title_rule(7, false, false));
+        // already at the title, or its menu idle (code 1 there)
+        assert!(!title_rule(1, true, false));
+        assert!(!title_rule(6, true, false));
+        // a battle is left by the frontend first; a map change is waited out
+        assert!(!title_rule(3, false, false));
+        assert!(!title_rule(5, false, false));
+        // a save being written, name entry, blitzball, game over, boot
+        for code in [8, 9, 10, 11, 2, 0] {
+            assert!(!title_rule(code, false, false), "code {code}");
+        }
+    }
+
+    #[test]
+    fn title_jump_waits_for_the_games_own_pause_to_end() {
+        // the game's Start pause reads as a blocked field (7 once booted), which a load may leave, but the jump
+        // would keep g_PauseOn and the paused timers and sounds into the title
+        for load in [1, 7] {
+            assert!(!title_rule(load, false, true), "place {load}, paused");
+            assert!(title_rule(load, false, false), "place {load}, not paused");
+        }
     }
 
     #[test]
