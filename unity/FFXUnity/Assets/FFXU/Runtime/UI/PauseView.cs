@@ -19,7 +19,8 @@ namespace FFXU.Runtime.UI
         /// <summary>The Home page's rows, in order. Add a row here and to <see cref="HomeLabels"/>; nothing else is
         /// indexed by number.</summary>
         internal enum HomeRow { Resume, Saves, Settings, Features, Parameters, Rename, Mods, Quit }
-        private static readonly string[] HomeLabels = { "Resume", "Saves", "Settings", "Special features", "Change parameters", "Rename characters", "Mods", "Quit to desktop" };
+        // the last row opens the Quit page (Keep playing, Quit to Start Screen, Quit to desktop): "Quit…", not one of them
+        internal static readonly string[] HomeLabels = { "Resume", "Saves", "Settings", "Special features", "Change parameters", "Rename characters", "Mods", "Quit…" };
         // ---- Character & aeon rename page (shown over this menu's backdrop while the game stays paused) ----
         /// <summary>Shows (true) or hides the Rename characters page; false when unavailable.</summary>
         internal Func<bool, bool> RenamePage;
