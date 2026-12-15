@@ -155,25 +155,35 @@ namespace FFXU.Tests
                 // Select row 4 ("Chocobo Feather", count "99") — the exact row where both name and count ellipsized.
                 menu.Commands.Present(names, cursor: 4, scope: 1, enabled: null, local: null, counts: counts, greyed: null, icons: icons, gearMarks: null);
 
-                foreach (float scale in new[] { 0.85f, 1.50f })
+                var cases = new[]
                 {
-                    host.LayoutAt(1920, 1080, scale);
+                    (1920, 1080, 0.85f),
+                    (1920, 1080, 1.00f),
+                    (1920, 1080, 1.50f),
+                    (1440, 1080, 0.85f),
+                    (1440, 1080, 1.00f),
+                    (1440, 1080, 1.50f),
+                };
+
+                foreach (var (w, h, scale) in cases)
+                {
+                    host.LayoutAt(w, h, scale);
 
                     for (int i = 0; i < names.Length; i++)
                     {
                         var row = menu.Commands.RowElement(i);
-                        Assert.That(row, Is.Not.Null, $"row {i} missing at scale {scale}");
+                        Assert.That(row, Is.Not.Null, $"row {i} missing at {w}x{h} scale {scale}");
 
                         var countLabel = row!.Q<Label>(className: "ui-count");
-                        Assert.That(countLabel, Is.Not.Null, $"row {i} ({names[i]}) missing .ui-count at scale {scale}");
+                        Assert.That(countLabel, Is.Not.Null, $"row {i} ({names[i]}) missing .ui-count at {w}x{h} scale {scale}");
                         Assert.That(countLabel!.resolvedStyle.flexShrink, Is.EqualTo(0f),
-                            $"row {i} ({names[i]}) count must never shrink (flexShrink={countLabel.resolvedStyle.flexShrink}) at scale {scale}");
+                            $"row {i} ({names[i]}) count must never shrink (flexShrink={countLabel.resolvedStyle.flexShrink}) at {w}x{h} scale {scale}");
                         Assert.That(countLabel.resolvedStyle.textOverflow, Is.EqualTo(TextOverflow.Clip),
-                            $"row {i} ({names[i]}) count must never ellipsize at scale {scale}");
+                            $"row {i} ({names[i]}) count must never ellipsize at {w}x{h} scale {scale}");
 
                         Vector2 countNeed = countLabel.MeasureTextSize(counts[i], 0f, VisualElement.MeasureMode.Undefined, 0f, VisualElement.MeasureMode.Undefined);
                         Assert.That(countLabel.contentRect.width, Is.GreaterThanOrEqualTo(countNeed.x - 1f),
-                            $"row {i} ({names[i]}) count '{counts[i]}' clipped: contentWidth={countLabel.contentRect.width:F1} < needed={countNeed.x:F1} at scale {scale}");
+                            $"row {i} ({names[i]}) count '{counts[i]}' clipped: contentWidth={countLabel.contentRect.width:F1} < needed={countNeed.x:F1} at {w}x{h} scale {scale}");
 
                         var nameLabel = FindNameLabel(row);
                         Assert.That(nameLabel, Is.Not.Null, $"row {i} missing name label");
@@ -184,14 +194,14 @@ namespace FFXU.Tests
                             // Wrapped to 2 compact lines: ensure all text fits inside 2 lines without clipping vertically.
                             Vector2 wrapped = nameLabel.MeasureTextSize(names[i], nameLabel.contentRect.width, VisualElement.MeasureMode.Exactly, 0f, VisualElement.MeasureMode.Undefined);
                             Assert.That(wrapped.y, Is.LessThanOrEqualTo(row.contentRect.height + 2f),
-                                $"row {i} ('{names[i]}') 2-line wrapped height {wrapped.y:F1} overflows row height {row.contentRect.height:F1} at scale {scale}");
+                                $"row {i} ('{names[i]}') 2-line wrapped height {wrapped.y:F1} overflows row height {row.contentRect.height:F1} at {w}x{h} scale {scale}");
                         }
                         else
                         {
                             // Single line: must fit without triggering ellipsis.
                             Vector2 single = nameLabel.MeasureTextSize(names[i], 0f, VisualElement.MeasureMode.Undefined, 0f, VisualElement.MeasureMode.Undefined);
                             Assert.That(single.x, Is.LessThanOrEqualTo(nameLabel.contentRect.width + 1.5f),
-                                $"row {i} ('{names[i]}') overflows single line ({single.x:F1} > {nameLabel.contentRect.width:F1}) and truncates with ellipsis at scale {scale}");
+                                $"row {i} ('{names[i]}') overflows single line ({single.x:F1} > {nameLabel.contentRect.width:F1}) and truncates with ellipsis at {w}x{h} scale {scale}");
                         }
                     }
                 }
@@ -202,6 +212,39 @@ namespace FFXU.Tests
                 game?.Dispose();
                 view.BattlerCount = 0;
                 view.BattleActive = false;
+                UnityEngine.Object.DestroyImmediate(go);
+            }
+        }
+
+        [Test]
+        public void SteadyBattleListWithFitLongLabelsAllocatesZero()
+        {
+            using var host = new LayoutHost();
+            var go = new GameObject("battle-list-steady-alloc-test");
+            go.SetActive(false);
+            var ui = go.AddComponent<Ui>();
+            BattleMenuView? menu = null;
+            try
+            {
+                menu = new BattleMenuView(host.Root, ui);
+                menu.Panel.AddToClassList("battle-grid");
+                menu.Panel.style.width = 600;
+                menu.Panel.style.display = DisplayStyle.Flex;
+                menu.Commands.SetColumns(2);
+                var names = new[] { "Chocobo Feather", "Petrify Grenade", "Farplane Shadow", "Four-Slot Celestial Weapon" };
+                var counts = new[] { "99", "7", "6", "99" };
+                var icons = new[] { 1, 1, 2, 2 };
+
+                menu.Commands.Present(names, cursor: 0, scope: 1, enabled: null, local: null, counts: counts, greyed: null, icons: icons, gearMarks: null);
+                host.LayoutAt(1920, 1080, 1.0f);
+                menu.Commands.Present(names, cursor: 0, scope: 1, enabled: null, local: null, counts: counts, greyed: null, icons: icons, gearMarks: null);
+
+                Allocations.None("steady 2-column battle list with FitLongLabels", () =>
+                    menu.Commands.Present(names, cursor: 0, scope: 1, enabled: null, local: null, counts: counts, greyed: null, icons: icons, gearMarks: null));
+            }
+            finally
+            {
+                menu?.Dispose();
                 UnityEngine.Object.DestroyImmediate(go);
             }
         }
