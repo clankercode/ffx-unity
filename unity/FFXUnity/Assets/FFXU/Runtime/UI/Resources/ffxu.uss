@@ -476,12 +476,20 @@ Button.field-back-btn.field-back-classic:active { background-color: rgba(56, 68,
 .blitz-card-value { color: rgb(255, 224, 133); font-size: 17px; -unity-text-align: middle-right; }
 .blitz-card-off > Label { color: rgb(130, 140, 145); }
 .blitz-card-on { border-left-color: #f3c787; background-color: rgba(33, 70, 77, 0.9); }
+/* lane B384 (blitz-top-scorers): divider and sub-header for mod sections inside BlitzCards */
+.blitz-card-sep { height: 1px; margin: 6px 0 5px 0; background-color: rgba(150, 210, 255, 0.32); }
+.blitz-card-subhead { color: rgb(177, 220, 204); font-size: 15px; -unity-font-style: bold; margin-bottom: 3px; }
+.blitz-card-empty { color: rgb(163, 173, 174); font-size: 14px; padding: 1px 6px; }
+.blitz-card-mod-row > Label { font-size: 14px; }
 /* Classic: square look matching .blitz-radar-classic */
 .blitz-card-classic {
     border-radius: 0;
     background-color: rgba(0, 0, 0, 0.72);
     border-color: rgba(255, 255, 255, 0.6);
 }
+.blitz-card-classic .blitz-card-sep { background-color: rgba(255, 255, 255, 0.35); }
+.blitz-card-classic .blitz-card-subhead { color: rgb(255, 255, 255); }
+.blitz-card-classic .blitz-card-on { border-left-color: #fff27a; background-color: rgba(42, 52, 120, 0.78); }
 /* lane B180: lines a game window marks past its rows (shown, never picked) keep the game's colours */
 .message-row-extra { opacity: 1; border-left-color: rgba(0, 0, 0, 0); }
 .message-row-extra:hover, .message-row-extra:active { background-color: rgba(0, 0, 0, 0); }

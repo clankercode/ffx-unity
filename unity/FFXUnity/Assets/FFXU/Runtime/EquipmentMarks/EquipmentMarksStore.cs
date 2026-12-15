@@ -206,7 +206,7 @@ namespace FFXU.Runtime.EquipmentMarks
         }
     }
 
-    /// <summary>One stored equipment mark entry (read-only snapshot for UI and Lua API 21).</summary>
+    /// <summary>One stored equipment mark entry (read-only snapshot for UI and Lua API 22).</summary>
     public readonly struct EquipmentMarkRecord
     {
         public readonly ushort Slot;
@@ -419,7 +419,7 @@ namespace FFXU.Runtime.EquipmentMarks
             return EquipmentMark.None;
         }
 
-        /// <summary>Lookup by raw slot (0..199) or gear id (0x5000 + slot), for Lua API 21.</summary>
+        /// <summary>Lookup by raw slot (0..199) or gear id (0x5000 + slot), for Lua API 22.</summary>
         public EquipmentMark GetMarkBySlot(int rawSlotOrId)
         {
             ushort slot = GearIdentity.NormalizeSlot(rawSlotOrId);
