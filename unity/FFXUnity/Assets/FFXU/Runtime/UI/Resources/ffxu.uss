@@ -483,7 +483,9 @@ Button.field-back-btn.field-back-classic:active { background-color: rgba(56, 68,
 .blitz-card-sep { height: 1px; margin: 6px 0 5px 0; background-color: rgba(150, 210, 255, 0.32); }
 .blitz-card-subhead { color: rgb(177, 220, 204); font-size: 15px; -unity-font-style: bold; margin-bottom: 3px; }
 .blitz-card-empty { color: rgb(163, 173, 174); font-size: 14px; padding: 1px 6px; }
-.blitz-card-mod-row > Label { font-size: 14px; }
+/* lane B413: a mod section's rows are the card's own rows: they keep .blitz-card-row's padding and
+   .blitz-card-name/.blitz-card-value's columns and text size, so the section lines up with the card's rows
+   (no font-size rule of its own any more: it used to shrink the section's text to 14px) */
 /* Classic: square look matching .blitz-radar-classic */
 .blitz-card-classic {
     border-radius: 0;
