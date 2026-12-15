@@ -1128,6 +1128,7 @@ Run two player processes sequentially under `timeout` in private GUI isolation. 
 - `--selftest-sensor=always-toggle --devsave=7 --battle=6,0,0`: aims without Sensor (asserts hidden), cancels aim, opens Settings › Game, toggles the Sensor row from Off to Always on, resumes, and aims again (asserts HP and Sensor help show live without a restart).
 - `--selftest-sensor=on`: verifies Sensor on a battle that already has a Sensor weapon (e.g. `--devsave=12 --battle=34,0,0`) or a `--loadpack` save (e.g. save 51 `bsil05_50` Valefor vs Garuda, with `--sensor-walk`).
 - `--selftest-sensor=scan --devsave=52 --battle=34,0,0 --party=03010504ff000206`: casts Kimahri's Scan, checks the Scan popup window, closes it, and checks that aiming at the scanned fiend afterwards shows HP, affinities, active status and help.
+- Lane B387: the Scan popup has an X at the top right (`#battle-scan Button.scan-close`) whose click taps the game's Confirm, as this check's own close step does, once per showing of the window (the game reads that key only once the window is fully in: `SensorTests.ScanXSendsOneConfirm…`, a click while it slides in is answered then, one while it slides out sends nothing); and wherever a battle status chip shows Doom, it reads `Doom (N)` with the battler's countdown (`BattleStatuses.DoomChipCount`, the count B375's over-head badge reads): the aiming box's pill and the target list's tag. Both are EditMode checks (`SensorTests.ScanWindowHasAnX…`, `BattleStatusChipTests`); a plain `Doom` means the count is not known (a view from before the counters, or 0).
 - Overkill line (lane B319): wherever the checks read the HP they also read the overkill line. Each aim's `ffx sensor:` log line carries `overkill=<threshold> line='Overkill <n>' noOverkill=<bool> monster=<id> kernel=<n> box=<w>x<h>`, and the Scan popup's carries `overkill=<n> line='Overkill <n>'`. The check fails when the line is not what the state formats, when the overkill row's visibility disagrees with whether a line is shown, and, unless the battle has `NO_OVERKILL`, when the threshold differs from the aimed fiend's monster record: its `overkill` value is read from the game's files by the enemy editor's reader (`FfxGame.EditorMonsterGet`, on a worker, at most 15 s). Pass `--sensor-cycle` to step the aim to a second fiend, verify its overkill and assert the box width stays unchanged (`sensor-on-2-<look>.png`). A `--loadpack` that edits that record therefore fails the check.
 
 Pictures go to `--sensor-shots=DIR` (under the data folder). Fails in about 5 s if updates freeze or an open menu stalls.
@@ -1656,7 +1657,7 @@ Triangle-menu Equipment (`MainMask` bit 4 / `0x10`, slot 4, `TkMenuCtrlEquip`) r
 
 ## In-game bug report (lane B111)
 
-**Insert** in the game (Settings › Controls › FFXU › Bug report; rebindable) opens a small box over whatever is up: the field, a battle, a game menu, a cutscene or the Esc menu (not while the game changes rooms or shows its title screens: a notice says so). The game is held while the box is open. Type what is wrong; **Ctrl+Enter** files the report, **Esc** leaves nothing behind. It is in dev and release builds alike: it only writes files under the data folder and sends nothing.
+**Insert** in the game (Settings › Controls › FFXU › Bug report; rebindable) opens a small box over whatever is up: the field, a battle, a game menu, a cutscene or the Esc menu (not while the game changes rooms or shows its title screens: a notice says so). The game is held while the box is open. Type what is wrong; **Ctrl+Enter** or the box's **Save** button files the report, **Esc** or **Cancel** leaves nothing behind (lane B387: the two buttons beside the help line are for the mouse and run exactly what the keys run; neither takes the focus, so the field keeps the keyboard). It is in dev and release builds alike: it only writes files under the data folder and sends nothing.
 
 Each report is one folder under the data folder (`--data-dir`, else `FFXU_DATA_DIR`, else Unity's `persistentDataPath`: `~/.config/unity3d/ffx-unity/FFX Unity/` on Linux), named by its time and its room, `reports/2026-12-06_1912_klyt01/` (a second report of the same minute gets `_2`):
 
@@ -1904,6 +1905,17 @@ key. `--blitz-techcopy-watch` (developer builds) logs the windows with the setti
 `press taken in the first half (too early)`, `copied: tech T by slot S (player P)` and `missed: tech T`.
 A window only opens for the swimmers who mark the technique's user: bltz0000 w2 e18 (asm line 24117 on) lists
 slot s in `v140` only when `v14[s]`, his mark, is the user. A match warped in with no marks never has one.
+- `--blitz-skip-button` (with `--selftest-blitz`, lane B385): holds the half-time score card (room 212) and the team
+  menus (room 347) for 8 s each instead of confirming at once, so an unattended run gives the Skip cutscene button
+  its 4 s; the run fails as soon as the button shows once the match has begun (`Skip cutscene button shown in
+  room ...`). With `--skip-button-log` (any developer run) the button logs its state once a second
+  (`ffx skip-button: visible .. scene .. map .. event .. ctl .. mask .. msgs .. choice .. menu .. mg ..`, the
+  mini-game marker's reason last) and keeps a mouse of its own moving, so it shows wherever the scene rule lets it:
+  the census of the rooms where it must not (lane B385: none of the rooms in
+  `CutsceneSkip.NoCutsceneRooms`). On the airship: `--devsave=108 --assume-focus --mute --mods
+  --selftest-airship-helper=full --skip-button-log`. Recipe: `--devsave=24 --assume-focus --mute --selftest-blitz --blitz-skip-button
+  --skip-button-log --blitz-speed=8 --blitz-match-speed=4 --blitz-drill=0 --blitz-warp=62,0
+  --blitz-warp-story=440 --blitz-seconds=270` (player `--timeout 290`).
 `--blitz-mark-all` (with `--selftest-blitz`) marks opponent row p for each of our players p at the first half-time
 through the game's Set Mark menu, and the second half can then show Tech Copy windows.
 
