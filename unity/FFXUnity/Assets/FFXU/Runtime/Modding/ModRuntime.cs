@@ -1287,8 +1287,13 @@ namespace FFXU.Modding
             if (Toasts.Count > 64) Toasts.RemoveAt(0);
             if (Ui.Instance?.Pickups is { } feed)
                 feed.Add(error ? (byte)10 : (byte)1, 0, 1, text, Time.realtimeSinceStartupAsDouble);
-            // lane B290: the Esc menu covers the toasts; its Mods page shows the last one under its list
-            if (Ui.Instance is { Pause: { Blocking: true } }) ModActions.SetNote(text);
+            // lane B290: the Esc menu covers the toasts; its Mods page shows the last one under its list, as it was said
+            // before the pickup feed's one row cut it (lane B379: the note has the room)
+            if (Ui.Instance is { Pause: { Blocking: true } })
+            {
+                string whole = _host != null ? _host.ToastWhole(modId) : "";
+                ModActions.SetNote(whole.Length > 0 ? whole : text);
+            }
         }
 
         public void SetPanel(string modId, string title, IReadOnlyList<string> lines)
