@@ -1,4 +1,5 @@
 #include "ffx_unity.h"
+#include "ffx_unity_blitz.h"
 #include <string.h>
 
 int ffxu_c_smoke(void) {
@@ -83,5 +84,10 @@ int ffxu_c_smoke(void) {
     if (ffxu_classic_has_x2_archive() != 0) return 33;
     /* lane B320: battle scene returns 0 without a game */
     if (ffxu_battle_scene(NULL) != 0) return 36;
+    /* API 23 (blitz-scorers-cheat): competition scorers, goal writer and its result refuse NULL / short buffers */
+    if (ffxu_blitz_competition_scorers(NULL, 0, (uint8_t *)buf, sizeof buf) != 0) return 37;
+    if (ffxu_blitz_competition_scorers(NULL, 1, (uint8_t *)buf, 8) != 0) return 38;
+    if (ffxu_set_blitz_goals(NULL, 1, 0, 0) != 0) return 39;
+    if (ffxu_set_blitz_goals_result(NULL, 1, buf, sizeof buf) != 0) return 40;
     return 0;
 }
