@@ -225,21 +225,30 @@ namespace FFXU.Runtime.Looks.Flora
         /// </summary>
         internal sealed class SolidOccluder
         {
-            private const float CellSize = 40f;
-            private const int MaxCellsPerTriangle = 25;
+            private const float CellSize = 16f;
+            private const int MaxCellsPerTriangle = 64;
 
             private struct Tri
             {
-                public Vector3 A, B, C;
+                public float Ax, Ay, Az, By, Cy, Bx, Bz, Cx, Cz;
                 public float MinX, MaxX, MinZ, MaxZ, MinY, MaxY;
                 public float InvDet;
             }
 
+            private sealed class CellBucket
+            {
+                public float MinY = float.PositiveInfinity;
+                public float MaxY = float.NegativeInfinity;
+                public readonly List<int> Tris = new List<int>(8);
+            }
+
             private readonly List<Tri> _tris = new List<Tri>();
-            private readonly Dictionary<long, List<int>> _cells = new Dictionary<long, List<int>>();
+            private readonly Dictionary<long, CellBucket> _cells = new Dictionary<long, CellBucket>();
             private readonly List<int> _large = new List<int>();
             private float _minX = float.PositiveInfinity, _maxX = float.NegativeInfinity;
             private float _minZ = float.PositiveInfinity, _maxZ = float.NegativeInfinity;
+            private float _minY = float.PositiveInfinity, _maxY = float.NegativeInfinity;
+            private float _largeMinY = float.PositiveInfinity, _largeMaxY = float.NegativeInfinity;
 
             internal bool HasTriangles => _tris.Count > 0;
 
@@ -265,14 +274,17 @@ namespace FFXU.Runtime.Looks.Flora
                     var cross = Vector3.Cross(b - a, c - a);
                     float len = cross.magnitude;
                     if (len < 1e-6f || Mathf.Abs(cross.y) < .05f * len) continue;
-                    float det = (b.x - a.x) * (c.z - a.z) - (c.x - a.x) * (b.z - a.z);
+                    float bx = b.x - a.x, bz = b.z - a.z;
+                    float cx = c.x - a.x, cz = c.z - a.z;
+                    float det = bx * cz - cx * bz;
                     if (Mathf.Abs(det) < 1e-6f) continue;
 
                     float maxY = Mathf.Max(a.y, Mathf.Max(b.y, c.y));
                     int idx = _tris.Count;
                     _tris.Add(new Tri
                     {
-                        A = a, B = b, C = c,
+                        Ax = a.x, Ay = a.y, Az = a.z, By = b.y, Cy = c.y,
+                        Bx = bx, Bz = bz, Cx = cx, Cz = cz,
                         MinX = minX, MaxX = maxX, MinZ = minZ, MaxZ = maxZ, MinY = minY, MaxY = maxY,
                         InvDet = 1f / det,
                     });
@@ -280,6 +292,8 @@ namespace FFXU.Runtime.Looks.Flora
                     if (maxX > _maxX) _maxX = maxX;
                     if (minZ < _minZ) _minZ = minZ;
                     if (maxZ > _maxZ) _maxZ = maxZ;
+                    if (minY < _minY) _minY = minY;
+                    if (maxY > _maxY) _maxY = maxY;
 
                     int x0 = Mathf.FloorToInt(minX / CellSize), x1 = Mathf.FloorToInt(maxX / CellSize);
                     int z0 = Mathf.FloorToInt(minZ / CellSize), z1 = Mathf.FloorToInt(maxZ / CellSize);
@@ -287,19 +301,23 @@ namespace FFXU.Runtime.Looks.Flora
                     if (span > MaxCellsPerTriangle)
                     {
                         _large.Add(idx);
+                        if (minY < _largeMinY) _largeMinY = minY;
+                        if (maxY > _largeMaxY) _largeMaxY = maxY;
                     }
                     else
                     {
-                        for (int cx = x0; cx <= x1; cx++)
-                            for (int cz = z0; cz <= z1; cz++)
+                        for (int gx = x0; gx <= x1; gx++)
+                            for (int gz = z0; gz <= z1; gz++)
                             {
-                                long key = CellKey(cx, cz);
-                                if (!_cells.TryGetValue(key, out var list))
+                                long key = CellKey(gx, gz);
+                                if (!_cells.TryGetValue(key, out var bucket))
                                 {
-                                    list = new List<int>(4);
-                                    _cells.Add(key, list);
+                                    bucket = new CellBucket();
+                                    _cells.Add(key, bucket);
                                 }
-                                list.Add(idx);
+                                if (minY < bucket.MinY) bucket.MinY = minY;
+                                if (maxY > bucket.MaxY) bucket.MaxY = maxY;
+                                bucket.Tris.Add(idx);
                             }
                     }
                 }
@@ -307,12 +325,16 @@ namespace FFXU.Runtime.Looks.Flora
 
             internal bool HasSolidBetween(float x, float yLo, float yHi, float z)
             {
-                if (_tris.Count == 0 || yHi <= yLo || x < _minX || x > _maxX || z < _minZ || z > _maxZ)
+                if (_tris.Count == 0 || yHi <= yLo || yLo >= _maxY || yHi <= _minY
+                    || x < _minX || x > _maxX || z < _minZ || z > _maxZ)
                     return false;
                 int cx = Mathf.FloorToInt(x / CellSize), cz = Mathf.FloorToInt(z / CellSize);
-                if (_cells.TryGetValue(CellKey(cx, cz), out var cell) && TestList(cell, x, yLo, yHi, z))
+                if (_cells.TryGetValue(CellKey(cx, cz), out var cell)
+                    && cell.MaxY > yLo && cell.MinY < yHi
+                    && TestList(cell.Tris, x, yLo, yHi, z))
                     return true;
-                if (_large.Count > 0 && TestList(_large, x, yLo, yHi, z))
+                if (_large.Count > 0 && _largeMaxY > yLo && _largeMinY < yHi
+                    && TestList(_large, x, yLo, yHi, z))
                     return true;
                 return false;
             }
@@ -324,15 +346,13 @@ namespace FFXU.Runtime.Looks.Flora
                 {
                     var tr = _tris[list[i]];
                     if (tr.MaxY <= yLo || tr.MinY >= yHi || x < tr.MinX || x > tr.MaxX || z < tr.MinZ || z > tr.MaxZ) continue;
-                    float px = x - tr.A.x, pz = z - tr.A.z;
-                    float bx = tr.B.x - tr.A.x, bz = tr.B.z - tr.A.z;
-                    float cx = tr.C.x - tr.A.x, cz = tr.C.z - tr.A.z;
-                    float u = (px * cz - cx * pz) * tr.InvDet;
+                    float px = x - tr.Ax, pz = z - tr.Az;
+                    float u = (px * tr.Cz - tr.Cx * pz) * tr.InvDet;
                     if (u < eps) continue;
-                    float v = (bx * pz - px * bz) * tr.InvDet;
+                    float v = (tr.Bx * pz - px * tr.Bz) * tr.InvDet;
                     if (v < eps || u + v > 1f - eps) continue;
                     float w = 1f - u - v;
-                    float hy = w * tr.A.y + u * tr.B.y + v * tr.C.y;
+                    float hy = w * tr.Ay + u * tr.By + v * tr.Cy;
                     if (hy > yLo && hy < yHi)
                         return true;
                 }
@@ -751,11 +771,10 @@ namespace FFXU.Runtime.Looks.Flora
             const float invUnit2 = 1f / (FoliageGrass.UnitsPerMetre * FoliageGrass.UnitsPerMetre);
             for (int t = 0; t + 2 < triangles.Length; t += 3)
             {
-                if (!SeabedTriangle(vertices, triangles, t, hasNorm ? normals : null, localToWorld, nm, waterLevel, waterArea,
-                        out var a, out var b, out var c, out float aWorld, waterSurface, out _, occluder)) continue;
+                if (!SeabedUpFacing(vertices, triangles, t, hasNorm ? normals : null, localToWorld, nm, waterLevel, waterArea,
+                        waterSurface, out var a, out var b, out var c, out var mid, out float aWorld)) continue;
                 if (waterSurface != null)
                 {
-                    var mid = (a + b + c) * (1f / 3f);
                     int under = 0;
                     if (TryOpenWaterAbove(waterSurface, occluder, mid.x, mid.y, mid.z, 4.5f, out _)) under++;
                     if (TryOpenWaterAbove(waterSurface, occluder, a.x, a.y, a.z, 4.5f, out _)) under++;
@@ -769,33 +788,20 @@ namespace FFXU.Runtime.Looks.Flora
             return area;
         }
 
-        internal static bool SeabedTriangle(Vector3[] vertices, int[] triangles, int t, Vector3[]? normals,
-            Matrix4x4 localToWorld, Matrix4x4 normalMatrix, float waterLevel, Rect waterArea,
-            out Vector3 a, out Vector3 b, out Vector3 c, out float worldArea) =>
-            SeabedTriangle(vertices, triangles, t, normals, localToWorld, normalMatrix, waterLevel, waterArea,
-                out a, out b, out c, out worldArea, null, out _, null);
-
-        internal static bool SeabedTriangle(Vector3[] vertices, int[] triangles, int t, Vector3[]? normals,
-            Matrix4x4 localToWorld, Matrix4x4 normalMatrix, float waterLevel, Rect waterArea,
-            out Vector3 a, out Vector3 b, out Vector3 c, out float worldArea,
-            WaterSurface? waterSurface, out float localWaterY, SolidOccluder? occluder = null)
+        private static bool SeabedUpFacing(Vector3[] vertices, int[] triangles, int t, Vector3[]? normals,
+            Matrix4x4 localToWorld, Matrix4x4 normalMatrix, float waterLevel, Rect waterArea, WaterSurface? waterSurface,
+            out Vector3 a, out Vector3 b, out Vector3 c, out Vector3 mid, out float worldArea)
         {
             int i0 = triangles[t], i1 = triangles[t + 1], i2 = triangles[t + 2];
             a = localToWorld.MultiplyPoint3x4(vertices[i0]);
             b = localToWorld.MultiplyPoint3x4(vertices[i1]);
             c = localToWorld.MultiplyPoint3x4(vertices[i2]);
             worldArea = 0f;
-            localWaterY = waterLevel;
-            var mid = (a + b + c) * (1f / 3f);
+            mid = (a + b + c) * (1f / 3f);
             if (waterSurface != null)
             {
                 float minY = Mathf.Min(a.y, Mathf.Min(b.y, c.y));
                 if (minY > waterSurface.MaxY - 4.5f) return false;
-                if (!TryOpenWaterAbove(waterSurface, occluder, mid.x, mid.y, mid.z, 4.5f, out localWaterY)
-                    && !TryOpenWaterAbove(waterSurface, occluder, a.x, a.y, a.z, 4.5f, out localWaterY)
-                    && !TryOpenWaterAbove(waterSurface, occluder, b.x, b.y, b.z, 4.5f, out localWaterY)
-                    && !TryOpenWaterAbove(waterSurface, occluder, c.x, c.y, c.z, 4.5f, out localWaterY))
-                    return false;
             }
             else
             {
@@ -814,6 +820,30 @@ namespace FFXU.Runtime.Looks.Flora
             else if (localToWorld.determinant < 0f) n = -n;
             if (n.y < .48f) return false;
             worldArea = len * .5f;
+            return true;
+        }
+
+        internal static bool SeabedTriangle(Vector3[] vertices, int[] triangles, int t, Vector3[]? normals,
+            Matrix4x4 localToWorld, Matrix4x4 normalMatrix, float waterLevel, Rect waterArea,
+            out Vector3 a, out Vector3 b, out Vector3 c, out float worldArea) =>
+            SeabedTriangle(vertices, triangles, t, normals, localToWorld, normalMatrix, waterLevel, waterArea,
+                out a, out b, out c, out worldArea, null, out _, null);
+
+        internal static bool SeabedTriangle(Vector3[] vertices, int[] triangles, int t, Vector3[]? normals,
+            Matrix4x4 localToWorld, Matrix4x4 normalMatrix, float waterLevel, Rect waterArea,
+            out Vector3 a, out Vector3 b, out Vector3 c, out float worldArea,
+            WaterSurface? waterSurface, out float localWaterY, SolidOccluder? occluder = null)
+        {
+            localWaterY = waterLevel;
+            if (!SeabedUpFacing(vertices, triangles, t, normals, localToWorld, normalMatrix, waterLevel, waterArea,
+                    waterSurface, out a, out b, out c, out var mid, out worldArea))
+                return false;
+            if (waterSurface != null
+                && !TryOpenWaterAbove(waterSurface, occluder, mid.x, mid.y, mid.z, 4.5f, out localWaterY)
+                && !TryOpenWaterAbove(waterSurface, occluder, a.x, a.y, a.z, 4.5f, out localWaterY)
+                && !TryOpenWaterAbove(waterSurface, occluder, b.x, b.y, b.z, 4.5f, out localWaterY)
+                && !TryOpenWaterAbove(waterSurface, occluder, c.x, c.y, c.z, 4.5f, out localWaterY))
+                return false;
             return true;
         }
 
@@ -850,7 +880,7 @@ namespace FFXU.Runtime.Looks.Flora
                         float localWaterY = waterLevel;
                         if (waterSurface != null)
                         {
-                            if (!TryOpenWaterAbove(waterSurface, occluder, pos.x, pos.y, pos.z, 4.5f, out localWaterY)) continue;
+                            if (!waterSurface.TryWaterAbove(pos.x, pos.y, pos.z, 4.5f, out localWaterY)) continue;
                         }
                         float depthUnder = localWaterY - pos.y;
                         if (depthUnder < 4.5f) continue;
@@ -862,6 +892,9 @@ namespace FFXU.Runtime.Looks.Flora
                         if (kind < .5f && patch < .34f) continue;
                         if (kind > .5f && kind < 1.5f && (patch < .46f || depthUnder < 14f)) continue;
                         if (kind > 1.5f && kind < 2.5f && detailNoise < .42f) continue;
+                        if (waterSurface != null && occluder != null
+                            && occluder.HasSolidBetween(pos.x, pos.y + OcclusionClearance, localWaterY - OcclusionClearance, pos.z))
+                            continue;
 
                         Vector4 vc = hasCol ? (Vector4)(colours[i0] * wa + colours[i1] * wb + colours[i2] * wc) : Vector4.one;
                         vc = new Vector4(vc.x * matCol.x, vc.y * matCol.y, vc.z * matCol.z, 1f);
