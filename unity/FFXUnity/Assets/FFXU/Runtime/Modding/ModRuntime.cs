@@ -48,7 +48,18 @@ namespace FFXU.Modding
         private bool _rescan, _loaded, _on;
         private long _lastUpdate = -1;
         private int _lastMap = -1, _pageVersion = -1, _actionsVersion = -1, _actionsHostVersion = -1, _settingsVersion = -1;
-        private readonly List<ModCardSlot> _cardSlots = new List<ModCardSlot>();
+        private readonly OverheadAnchorSmoother _anchorSmoother = new OverheadAnchorSmoother();
+        private struct SmoothHeadCache
+        {
+            public bool Valid;
+            public float X, Y, Depth;
+        }
+        private readonly SmoothHeadCache[] _smoothHeads = new SmoothHeadCache[OverheadAnchorSmoother.MaxBattlers];
+        private ModHudView.SmoothedHeadProvider _smoothHeadDelegate;
+        private int _smoothMap = -1;
+        private bool _smoothBattle;
+        /// <summary>Self-test toggle: bypasses anchor smoothing to measure raw vs smoothed jitter in the same battle.</summary>
+        internal static bool DisableAnchorSmootherForTest;
         private ModsPage.Row[] _footerRows;
         private bool _cardsPublished;
         private bool _wasBattle, _readFirst, _wasPasswordEntry;
@@ -107,6 +118,33 @@ namespace FFXU.Modding
         public int WindowsShown => _windows?.Shown ?? 0;
         /// <summary>Lane B320 (API 14): retained HUD groups / bars / plates shown now (for the self-test).</summary>
         internal ModHudView HudView => _hudView;
+        private readonly List<ModCardSlot> _cardSlots = new List<ModCardSlot>();
+        public int HudBadgesShown => _hudView?.ShownBadges ?? 0;
+        internal void CopyDrawnBadges(List<ModHudView.DrawnBadgeInfo> into) => _hudView?.CopyDrawnBadges(into);
+        internal bool TryGetSmoothedHead(int battler, float canvasW, float canvasH, out float x, out float y, out float depth)
+        {
+            if (!DisableAnchorSmootherForTest && (uint)battler < (uint)_smoothHeads.Length && _smoothHeads[battler].Valid)
+            {
+                ref var sh = ref _smoothHeads[battler];
+                x = sh.X * canvasW;
+                y = sh.Y * canvasH;
+                depth = sh.Depth;
+                return true;
+            }
+            x = y = depth = 0f;
+            var list = _state.Battlers;
+            for (int i = 0; i < list.Count; i++)
+            {
+                var b = list[i];
+                if (b.Index != battler) continue;
+                if (!b.OnScreen) return false;
+                x = b.X * canvasW;
+                y = b.Y * canvasH;
+                depth = b.Depth > 0f ? b.Depth : 10f;
+                return true;
+            }
+            return false;
+        }
         public int HudGroupsShown => _hudView?.ShownGroups ?? 0;
         public int HudBarsShown => _hudView?.ShownBars ?? 0;
         public int HudPlatesShown => _hudView?.ShownPlates ?? 0;
@@ -205,7 +243,12 @@ namespace FFXU.Modding
             if (_actionsVersion != _host.ActionsVersion || _actionsHostVersion != _host.Version) PublishActions(); // lane B290
             _host.PollCheats(); // lane B290: one count check while no grant waits; runs with the Esc menu holding the game
             bool wanted = Wanted();
-            if (!wanted) { if (_on) TurnOff(); return; }
+            if (!wanted)
+            {
+                if (_on) TurnOff();
+                TickBuiltInBadgesOnly();
+                return;
+            }
             if (GameHost.Instance is not { Started: true, Game: { } game } host || host.View.Current is not { } s) return;
             if (!_on) TurnOn();
             double now = Time.realtimeSinceStartupAsDouble;
@@ -286,9 +329,65 @@ namespace FFXU.Modding
                 _windows.SetSphere(_sphereOpen);
                 _windows.TickAnchored(s, baseHidden, _state.Battle, mainMenu, now, _state.Paused);
             }
-            _hudView ??= _host.HudGroups.Count > 0 ? new ModHudView(_host) : null;
+            _host.Badges.SyncBuiltIns(_state, _state.Classic);
+            if (_hudView == null && (_host.HudGroups.Count > 0 || _host.Badges.Badges.Count > 0))
+            {
+                _hudView = new ModHudView(_host);
+                _smoothHeadDelegate ??= TryGetSmoothedHead;
+                _hudView.SmoothedHead = _smoothHeadDelegate;
+            }
             _hudView?.Tick(s, baseHidden || nameEntryOpen || _sphereOpen, _state.Battle, mainMenu, now, _state.Paused, _windows);
             _windows?.TickFollow(s, baseHidden, _state.Battle, mainMenu, _hudView);
+        }
+
+        /// <summary>
+        /// Lane B375: even when Lua mods are disabled, built-in battle status badges (Doom counter and, in Remastered,
+        /// finite turn-counted statuses) still show over affected battlers. Zero cost outside battle or when inactive.
+        /// </summary>
+        private void TickBuiltInBadgesOnly()
+        {
+            if (GameHost.Instance is not { Started: true, Game: { } game } host || host.View.Current is not { } s)
+            {
+                if (_host.Badges.Badges.Count > 0) _host.Badges.ClearMod(ModBadge.BuiltInModId);
+                return;
+            }
+            bool battle = s.World.Battle;
+            if (!battle)
+            {
+                if (_smoothBattle) { _smoothBattle = false; _anchorSmoother.Clear(); Array.Clear(_smoothHeads, 0, _smoothHeads.Length); }
+                if (_host.Badges.Badges.Count > 0) _host.Badges.ClearMod(ModBadge.BuiltInModId);
+                if (_hudView != null)
+                {
+                    double now0 = Time.realtimeSinceStartupAsDouble;
+                    _hudView.Tick(s, hidden: true, battle: false, gameMenu: false, now0, paused: false, windows: null);
+                }
+                return;
+            }
+            _state.Battle = true;
+            _state.Classic = FFXU.Runtime.Looks.LiveLook.Classic;
+            _state.Map = s.World.Map;
+            if (s.Update != _lastUpdate)
+            {
+                _lastUpdate = s.Update;
+                Battlers(s);
+            }
+            _host.Badges.SyncBuiltIns(_state, _state.Classic);
+            if (_host.Badges.Badges.Count == 0 && _hudView == null) return;
+            Screen2(s);
+            bool pcMenu = Ui.Instance is { Pause: { Blocking: true } };
+            bool escMenu = s.Menus.EscMenu;
+            bool mainMenu = (s.Menus.MainMask != 0 || s.SphereGrid.Open) && !escMenu;
+            bool nameEntryOpen = Ui.Instance is { NameEntry: { Open: true } };
+            bool baseHidden = BaseWindowsHidden(s);
+            bool paused = game.IsPaused || s.World.Paused;
+            if (_hudView == null && _host.Badges.Badges.Count > 0)
+            {
+                _hudView = new ModHudView(_host);
+                _smoothHeadDelegate ??= TryGetSmoothedHead;
+                _hudView.SmoothedHead = _smoothHeadDelegate;
+            }
+            _hudView?.Tick(s, baseHidden || nameEntryOpen, battle: true, gameMenu: mainMenu,
+                Time.realtimeSinceStartupAsDouble, paused: paused, windows: null);
         }
 
         private static long Bytes() => AllocCounter.TotalBytes();
@@ -657,6 +756,12 @@ namespace FFXU.Modding
                     Fill(ref mb, s, text, sensor, info.Index, info.Monster, info.Dead, scanNow, info.Monster && info.SensorHidden);
                     mb.Ctb = info.Ctb; mb.Haste = info.Haste; mb.Slow = info.Slow;
                     mb.StatusMask = info.StatusMask; mb.HasStatusMask = info.HasStatusMask;
+                    mb.DoomCounter = info.DoomCounter; mb.DoomStart = info.DoomCounterInit;
+                    mb.HasStatusCounters = info.HasStatusCounters;
+                    mb.StatusCountersLo = 0; mb.StatusCountersHi = 0;
+                    if (info.HasStatusCounters)
+                        for (int k = 0; k < BattlerInfo.StatusCounterCount; k++)
+                            mb.SetStatusCounter(k, info.StatusCounters[k]);
                     mb.Limit = info.Limit; mb.LimitMax = info.LimitMax;
                     mb.LimitBar = EnemyLimitRules.ShouldShow(info, v.BattleActive, s.Effects.Magic);
                     mb.MonsterId = info.Monster ? info.Id : 0;
@@ -683,6 +788,7 @@ namespace FFXU.Modding
                     Fill(ref mb, s, text, sensor, b.Index, b.Index >= BattlerInfo.FirstMonster, b.Dead, fallbackScanned, false);
                     mb.Ctb = b.Ctb; mb.Haste = mb.Slow = false; mb.Letter = ""; mb.Targetable = false;
                     mb.StatusMask = 0; mb.HasStatusMask = false; mb.Limit = 0; mb.LimitMax = 0; mb.LimitBar = false;
+                    mb.DoomCounter = 0; mb.DoomStart = 0; mb.HasStatusCounters = false; mb.StatusCountersLo = 0; mb.StatusCountersHi = 0;
                     mb.MonsterId = 0; mb.Overkill = false; mb.OverkillThreshold = 0; mb.OverkillLeft = 0; mb.Targeted = false;
                     if (n < list.Count) list[n] = mb; else list.Add(mb);
                     n++;
@@ -804,11 +910,29 @@ namespace FFXU.Modding
         /// hidden battle-camera actors and off-screen enemies report <see cref="ModBattler.OnScreen"/> false).</summary>
         private void Screen2(Snapshot s)
         {
+            bool inBattle = s.World.Battle;
+            if (_smoothBattle != inBattle || (_smoothMap >= 0 && s.World.Map != _smoothMap))
+            {
+                _smoothBattle = inBattle;
+                _smoothMap = s.World.Map;
+                _anchorSmoother.Clear();
+                Array.Clear(_smoothHeads, 0, _smoothHeads.Length);
+            }
+            else if (_smoothMap < 0)
+            {
+                _smoothMap = s.World.Map;
+            }
             var list = _state.Battlers;
             if (list.Count == 0) return;
             var cam = Ui.Camera;
             bool ownCamera = GameStateView.OwnCamera;
             int magic = s.Effects.Magic;
+            bool cut = GameHost.Instance?.View.Cut ?? false;
+            float dt = Time.unscaledDeltaTime;
+            var battleView = BattleData.Shared.View;
+            float pxW = cam != null ? Mathf.Max(1f, cam.pixelWidth) : 1920f;
+            float pxH = cam != null ? Mathf.Max(1f, cam.pixelHeight) : 1080f;
+            Array.Clear(_smoothHeads, 0, _smoothHeads.Length);
             for (int i = 0; i < list.Count; i++)
             {
                 var mb = list[i];
@@ -831,6 +955,28 @@ namespace FFXU.Modding
                             else hasBody = false;
                         }
                         BattlerVisibility(true, true, headVp, hasBody, bodyVp, out on, out front, out x, out y);
+
+                        // Lane B375: smoothed world+screen head anchor for overhead bars and badges (eliminates idle bone jitter)
+                        if (on && (uint)mb.Index < (uint)_smoothHeads.Length)
+                        {
+                            var bInfo = battleView.Find(mb.Index);
+                            float h = (bInfo != null && bInfo.HasHead) ? Mathf.Abs(bInfo.Feet - bInfo.HeadY) : 16f;
+                            int idHash = (actor != null ? (actor.Slot << 16) ^ actor.Id : mb.Index) ^ (mb.MonsterId << 8);
+                            var smoothWorld = _anchorSmoother.StepWorld(mb.Index, idHash, headAt, h, dt, snap: false);
+                            var smoothVp = cam.WorldToViewportPoint(smoothWorld);
+                            if (smoothVp.z > 0f && float.IsFinite(smoothVp.x) && float.IsFinite(smoothVp.y))
+                            {
+                                var rawPx = new Vector2(smoothVp.x * pxW, (1f - smoothVp.y) * pxH);
+                                var smPx = _anchorSmoother.StepScreen(mb.Index, rawPx, cut);
+                                _smoothHeads[mb.Index] = new SmoothHeadCache
+                                {
+                                    Valid = true,
+                                    X = smPx.x / pxW,
+                                    Y = smPx.y / pxH,
+                                    Depth = smoothVp.z > 0f ? smoothVp.z : 10f,
+                                };
+                            }
+                        }
                     }
                 }
                 if (mb.OnScreen != on || mb.X != x || mb.Y != y || mb.InFront != front || mb.Depth != depth)

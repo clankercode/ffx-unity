@@ -12,8 +12,10 @@ using UnityEngine.UIElements;
 
 namespace FFXU.Modding
 {
-    public sealed class ModHudView
+    public sealed partial class ModHudView
     {
+        public delegate bool SmoothedHeadProvider(int battler, float canvasW, float canvasH, out float x, out float y, out float depth);
+        internal SmoothedHeadProvider SmoothedHead;
         private const int MaxVerts = 24000;
         private const int MaxIndices = 48000;
         private const int MaxBackVerts = 4096;
@@ -285,6 +287,7 @@ namespace FFXU.Modding
             _underLabelLayer.style.position = Position.Absolute;
             _underLabelLayer.style.left = 0; _underLabelLayer.style.top = 0; _underLabelLayer.style.right = 0; _underLabelLayer.style.bottom = 0;
             _rootLayer.Add(_underLabelLayer);
+            AttachBadgeLayer();
             _labelLayer = new VisualElement { name = "mod-hud-labels", pickingMode = PickingMode.Ignore };
             _labelLayer.style.position = Position.Absolute;
             _labelLayer.style.left = 0; _labelLayer.style.top = 0; _labelLayer.style.right = 0; _labelLayer.style.bottom = 0;
@@ -368,6 +371,7 @@ namespace FFXU.Modding
             _frontCanvas.Clear();
             for (int i = 0; i < _labels.Count; i++) _labels[i].Used = false;
             for (int i = 0; i < _underLabels.Count; i++) _underLabels[i].Used = false;
+            BeginBadgeFrame();
 
             if (paused && hidden)
             {
@@ -377,10 +381,12 @@ namespace FFXU.Modding
                 for (int i = 0; i < _underLabels.Count; i++)
                     if (_underLabels[i].Container.style.display != DisplayStyle.None)
                         _underLabels[i].Container.style.display = DisplayStyle.None;
+                HideUnusedBadgeIcons();
                 HudGlassBackdrop.EndFrameCheck();
                 ShownGroups = 0;
                 ShownBars = 0;
                 ShownPlates = 0;
+                ShownBadges = 0;
                 if (_canvasHadContent) { _canvas.MarkDirtyRepaint(); _canvasHadContent = false; }
                 if (_frontHadContent) { _frontCanvas.MarkDirtyRepaint(); _frontHadContent = false; }
                 return;
@@ -448,6 +454,7 @@ namespace FFXU.Modding
                             w = (compactW + (fullW - compactW) * ps.FullFactor) * scale;
                             h = ps.Model.Height * scale;
                         }
+                        MeasureBadgeRowReserve(g.Follow, ActiveShow(battle, gameMenu), scale, out float badgeReserve, out float badgeSpanW);
                         _followGroups[followCount] = gs;
                         _followIn[followCount] = new HudFollowLayout.Input
                         {
@@ -462,6 +469,8 @@ namespace FFXU.Modding
                             WasPlaced = gs.FollowPlaced,
                             AvoidHud = g.AvoidHud,
                             HasAvoidHud = true,
+                            TopReserve = badgeReserve,
+                            MinSpanWidth = badgeSpanW,
                         };
                         followCount++;
                     }
@@ -537,6 +546,9 @@ namespace FFXU.Modding
                 DrawGroup(gs, animNow, dt, gs.Alpha, ref anyGlass, ref shownBars, ref shownPlates);
             }
 
+            // Pass 3b (lane B375): draw per-battler over-head badge rows above their bars (or smoothed heads)
+            DrawBadgeRows(battle, gameMenu, hidden, scale, animNow, dt, hasBossBand, bossBand, hudCount);
+
             // Pass 4: draw detached floats that outlived removed bars/groups
             if (!hidden)
             {
@@ -563,6 +575,7 @@ namespace FFXU.Modding
                 if (!pl.Used && pl.Container.style.display != DisplayStyle.None)
                     pl.Container.style.display = DisplayStyle.None;
             }
+            HideUnusedBadgeIcons();
 
             if (anyGlass) HudGlassBackdrop.RequestFrame();
             HudGlassBackdrop.EndFrameCheck();
@@ -2315,6 +2328,8 @@ namespace FFXU.Modding
 
         private bool TryProjectBattler(int index, out float x, out float y, out float depth)
         {
+            if (SmoothedHead != null)
+                return SmoothedHead(index, _canvasW, _canvasH, out x, out y, out depth);
             x = y = depth = 0f;
             var list = _host.State.Battlers;
             for (int i = 0; i < list.Count; i++)
@@ -2955,6 +2970,7 @@ namespace FFXU.Modding
                 if (r.width > 1f && r.height > 1f)
                     into.Add(new HudKeepOut(r, HudAvoidDir.Vertical, screenEdge: false));
             }
+            CollectBadgeRowKeepOuts(dstLayer, into);
         }
 
         public bool TryGetGroupShown(string modId, string groupId, out Rect drawn, out float alpha)
@@ -2979,6 +2995,7 @@ namespace FFXU.Modding
             _rootLayer.Add(_canvas);
             _underLabelLayer = new VisualElement { name = "mod-hud-under-labels-test", pickingMode = PickingMode.Ignore };
             _rootLayer.Add(_underLabelLayer);
+            AttachBadgeLayer();
             _labelLayer = new VisualElement { name = "mod-hud-labels-test", pickingMode = PickingMode.Ignore };
             _rootLayer.Add(_labelLayer);
             _frontCanvas = new HudOverlayCanvas();
@@ -3144,6 +3161,7 @@ namespace FFXU.Modding
             _detached.Clear();
             _labels.Clear();
             _underLabels.Clear();
+            DisposeBadges();
             _rootLayer?.RemoveFromHierarchy();
             _rootLayer = _underLabelLayer = _labelLayer = null;
             _canvas = null;
