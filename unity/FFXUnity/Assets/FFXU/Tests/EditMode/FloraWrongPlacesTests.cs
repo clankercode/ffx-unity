@@ -175,5 +175,56 @@ namespace FFXU.Tests.EditMode
             Assert.IsFalse(FloraBiomeRules.AllowsSeaFlora(cave6.Strength, 0f, false), "mtgz06 refuses sea flora even if ceiling probe is absent");
             Assert.IsFalse(FloraBiomeRules.AllowsSeaFlora(cave7.Strength, 0f, false), "mtgz07 refuses sea flora even if ceiling probe is absent");
         }
+
+        [Test]
+        public void SolidOccluderOpenSeabedQueriesStayFastAtScale()
+        {
+            // Lane B369 review: dense seabed rooms (bjyt02, cdsp08, bsil03) carry 8k-25k opaque triangles inside the
+            // water footprint. Open seabed queries (all cell geometry at y <= yLo) must short-circuit without scanning
+            // every seabed triangle on every query.
+            const int grid = 70; // 70*70*2 = 9,800 triangles packed inside 200x200 u
+            const float size = 200f;
+            var verts = new Vector3[(grid + 1) * (grid + 1)];
+            for (int iz = 0; iz <= grid; iz++)
+                for (int ix = 0; ix <= grid; ix++)
+                    verts[iz * (grid + 1) + ix] = new Vector3(ix * (size / grid), 10f, iz * (size / grid));
+            var tris = new int[grid * grid * 6];
+            int p = 0;
+            for (int iz = 0; iz < grid; iz++)
+                for (int ix = 0; ix < grid; ix++)
+                {
+                    int v0 = iz * (grid + 1) + ix;
+                    int v1 = v0 + 1;
+                    int v2 = v0 + (grid + 1);
+                    int v3 = v2 + 1;
+                    tris[p++] = v0; tris[p++] = v2; tris[p++] = v1;
+                    tris[p++] = v1; tris[p++] = v2; tris[p++] = v3;
+                }
+
+            var occ = new FloraUnderwater.SolidOccluder();
+            occ.AddMesh(verts, tris, Matrix4x4.identity, 0f, size, 0f, size, 120f - FloraUnderwater.OcclusionClearance);
+            // Add an upper solid shelf in one corner so global MaxY > yLo and per-cell MaxY must short-circuit open cells.
+            occ.AddMesh(
+                new[] { new Vector3(180f, 60f, 180f), new Vector3(180f, 60f, 200f), new Vector3(200f, 60f, 200f), new Vector3(200f, 60f, 180f) },
+                new[] { 0, 1, 2, 0, 2, 3 },
+                Matrix4x4.identity, 0f, size, 0f, size, 120f - FloraUnderwater.OcclusionClearance);
+            Assert.IsTrue(occ.HasTriangles);
+            Assert.IsTrue(occ.HasSolidBetween(190f, 11.5f, 118.5f, 190f), "corner shelf above y=11.5 occludes");
+
+            // Warm up JIT once, then time 60,000 open-seabed queries (typical ComputeData budget on dense rooms)
+            Assert.IsFalse(occ.HasSolidBetween(50f, 11.5f, 118.5f, 50f));
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            int hits = 0;
+            for (int i = 0; i < 60000; i++)
+            {
+                float x = ((i * 73) % 1700) * 0.1f + 0.5f;
+                float z = ((i * 137) % 1700) * 0.1f + 0.5f;
+                if (occ.HasSolidBetween(x, 11.5f, 118.5f, z)) hits++;
+            }
+            sw.Stop();
+            Assert.That(hits, Is.EqualTo(0), "open seabed has no solid occluder above y=11.5");
+            Assert.That(sw.ElapsedMilliseconds, Is.LessThan(50),
+                $"60k open-seabed HasSolidBetween queries took {sw.ElapsedMilliseconds} ms (must short-circuit cells below yLo)");
+        }
     }
 }
