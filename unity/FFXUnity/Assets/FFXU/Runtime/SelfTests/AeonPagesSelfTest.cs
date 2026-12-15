@@ -267,9 +267,78 @@ namespace FFXU.Runtime.SelfTests
             }
             else _notes.Add("no Abilities tab");
 
+            // lane B373 (owner report 2251): fast Abilities <-> Attributes clicks send nothing the game is not waiting for
+            if (growth >= 0 && stats >= 0 && !page.Model.TabRefused[growth])
+            {
+                yield return TabStorm(host, page, growth, stats, 20, 12);
+                if (_done) yield break;
+            }
+
             // Back, as the game's own button, until the section is gone
             yield return BackOut(host, page, ui, "Aeons");
         }
+
+        /// <summary>
+        /// Lane B373: <paramref name="clicks"/> tab clicks, alternating two views, one every <paramref name="every"/>
+        /// frames (faster than the game's window moves). Logs every tap the driver sends with the control state it
+        /// read, and every change of the game's place. Fails on a tap at a state the game does not wait at, a pick in a
+        /// list (the "not enough" notice of 0x1c, a growth pick 0x13/0x14), or Aeons closing under the clicks.
+        /// </summary>
+        private IEnumerator TabStorm(GameHost host, AeonsPage page, int tabA, int tabB, int clicks, int every)
+        {
+            int taps = 0, strays = 0;
+            var tapLog = new System.Text.StringBuilder();
+            page.ScanSentForTest = (scan, ctrl) =>
+            {
+                taps++;
+                bool waits = GameWaits(ctrl) && !(scan == ExtraMenusDriver.ScanCancel && ctrl == 6);
+                if (!waits) strays++;
+                tapLog.Append($"0x{scan:x2}@0x{ctrl:x}{(waits ? "" : "!")} ");
+            };
+            string bad = "";
+            uint lastCtrl = uint.MaxValue;
+            var places = new System.Text.StringBuilder();
+            try
+            {
+                int frame = 0, sent = 0;
+                double deadline = Time.realtimeSinceStartupAsDouble + 60.0;
+                while (Time.realtimeSinceStartupAsDouble < deadline)
+                {
+                    if (sent < clicks && frame % every == 0)
+                    {
+                        page.ClickTabForTest(sent % 2 == 0 ? tabA : tabB);
+                        sent++;
+                    }
+                    frame++;
+                    yield return null;
+                    var st = page.State;
+                    if (!page.Open || !st.Open || ((host.View.Current?.Menus.MainMask ?? 0) & (1u << AeonsBit)) == 0)
+                    { bad = "Aeons closed under the clicks (back to the main menu)"; break; }
+                    if (st.Ctrl != lastCtrl)
+                    {
+                        lastCtrl = st.Ctrl;
+                        places.Append($"0x{st.Ctrl:x}/{page.Situation.Where} ");
+                        if (st.Ctrl is 0x13 or 0x14 or 0x1b or 0x1c)
+                        { bad = $"a pick in a list reached the game (ctrl 0x{st.Ctrl:x}{(st.Ctrl == 0x1c ? ", the 'not enough' notice" : "")})"; break; }
+                    }
+                    if (sent >= clicks && !page.Driver.Busy && GameWaits(st.Ctrl) && frame > clicks * every + 30) break;
+                }
+                if (bad.Length == 0 && page.Driver.Busy) bad = "the driver never settled after the clicks";
+            }
+            finally { page.ScanSentForTest = null; }
+            Debug.Log(Tag + $"tab storm: {clicks} clicks every {every} frames, {taps} taps, {strays} stray; "
+                + $"taps (scan@ctrl, ! = not a wait): {tapLog}");
+            Debug.Log(Tag + $"tab storm places (ctrl/where): {places}");
+            if (bad.Length > 0) { Finish(false, "tab storm: " + bad); yield break; }
+            if (strays > 0) { Finish(false, $"tab storm: {strays} tap(s) at a state the game does not wait at: {tapLog}"); yield break; }
+            yield return WaitSeconds(0.3);
+            yield return Capture("tab-storm-end.png");
+        }
+
+        /// <summary>TkMenuCtrlSummon's waits (tk.rs): the tab bar 6, the roster 0xd, the views 0xf/0x12/0x1a and the
+        /// yes/no or notice windows. Kept here, apart from the driver's own list, so the check can judge the driver.</summary>
+        private static bool GameWaits(uint ctrl) => ctrl is 6 or 0xd or 0xf or 0x12 or 0x1a
+            or 0x14 or 0x15 or 0x17 or 0x1c or 0x1d or 0x1f;
 
         private void RecordAeon(AeonsPage page, int pos)
         {
