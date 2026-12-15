@@ -252,7 +252,7 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
-        public void BundledCaptureHelperUsesLeftSideBattlePanelInsteadOfOverlappingFiendBars()
+        public void BundledCaptureHelperUsesSharedOverheadBadgeRegistryInsteadOfSeparateWindows()
         {
             string bundledRoot = Path.Combine(Application.streamingAssetsPath, "mods");
             if (!Directory.Exists(Path.Combine(bundledRoot, "capture-helper"))) Assert.Ignore("capture-helper mod missing");
@@ -271,21 +271,15 @@ namespace FFXU.Tests.EditMode
             _state.Update = 1;
             host.Fire(ModEvent.Update);
 
-            Assert.That(mod.OpenWindows.Count, Is.EqualTo(1), "capture helper must use a single left-side panel instead of floating windows over fiend bars");
-            var w = mod.OpenWindows[0];
-            Assert.That(w.Follow, Is.EqualTo(-1), "capture helper must not follow enemy heads on top of boss-bars fiend plates");
-            Assert.That(w.Anchor, Is.EqualTo(ModAnchor.TopLeft).Or.EqualTo(ModAnchor.Left),
-                $"capture helper must anchor on the left side (got {w.Anchor})");
-            Assert.That(w.Show, Is.EqualTo(ModShow.Battle));
-            Assert.That(w.Count, Is.EqualTo(2), "duplicate Exoray A/B collapse to one species row alongside Adamantoise");
-            Assert.That(w.Items[0].Text, Is.EqualTo("Adamantoise"));
-            Assert.That(w.Items[0].Value, Is.EqualTo("0/10"));
-            Assert.That(w.Items[1].Text, Is.EqualTo("Exoray"));
-            Assert.That(w.Items[1].Value, Is.EqualTo("3/10"));
+            Assert.That(mod.OpenWindows.Count, Is.EqualTo(0), "capture helper must use the shared badge registry, not separate windows");
+            Assert.That(host.Badges.CountForMod("capture-helper"), Is.EqualTo(3));
+            Assert.That(host.Badges.Find("capture-helper", 20, "capture")?.Text, Is.EqualTo("C 0/10"));
+            Assert.That(host.Badges.Find("capture-helper", 21, "capture")?.Text, Is.EqualTo("C 3/10"));
+            Assert.That(host.Badges.Find("capture-helper", 22, "capture")?.Text, Is.EqualTo("C 3/10"));
         }
 
         [Test]
-        public void CaptureHelperUpdatesRowWhenEnemyNameResolvesAfterBattleStart()
+        public void CaptureHelperUpdatesBadgeWhenCapturesIncreaseMidBattle()
         {
             string bundledRoot = Path.Combine(Application.streamingAssetsPath, "mods");
             if (!Directory.Exists(Path.Combine(bundledRoot, "capture-helper"))) Assert.Ignore("capture-helper mod missing");
@@ -303,17 +297,17 @@ namespace FFXU.Tests.EditMode
             tracker.Update(_state, true, host);
             host.Fire(ModEvent.Update);
 
-            Assert.That(mod.OpenWindows[0].Items[0].Text, Is.EqualTo("?"));
+            Assert.That(host.Badges.Find("capture-helper", 20, "capture")?.Text, Is.EqualTo("C 0/10"));
 
-            // BattleData finishes decoding the monster's name on a later update: RonsoTracker fires EnemiesChanged
             var e0 = _state.Battlers[0];
             e0.Name = "Skoll";
+            e0.Captures = 7;
             _state.Battlers[0] = e0;
             _state.Update = 2;
             tracker.Update(_state, false, host);
 
-            Assert.That(mod.OpenWindows[0].Items[0].Text, Is.EqualTo("Skoll"),
-                "capture panel must refresh from '?' to the decoded enemy name");
+            Assert.That(host.Badges.Find("capture-helper", 20, "capture")?.Text, Is.EqualTo("C 7/10"),
+                "capture badge must refresh as capture count increases");
         }
 
         [Test]
@@ -803,7 +797,7 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
-        public void CaptureHelperShowsQuestionMarkForEmptyNameBeforeDecode()
+        public void CaptureHelperCompactBadgeWorksEvenBeforeNameDecodes()
         {
             string bundledRoot = Path.Combine(Application.streamingAssetsPath, "mods");
             if (!Directory.Exists(Path.Combine(bundledRoot, "capture-helper"))) Assert.Ignore("capture-helper mod missing");
@@ -821,17 +815,8 @@ namespace FFXU.Tests.EditMode
             tracker.Update(_state, true, host);
             host.Fire(ModEvent.Update);
 
-            Assert.That(mod.OpenWindows[0].Items[0].Text, Is.EqualTo("?"),
-                "empty undecoded enemy name must display '?' rather than blank");
-
-            var e0 = _state.Battlers[0];
-            e0.Name = "Skoll";
-            _state.Battlers[0] = e0;
-            _state.Update = 2;
-            tracker.Update(_state, false, host);
-
-            Assert.That(mod.OpenWindows[0].Items[0].Text, Is.EqualTo("Skoll"),
-                "capture panel must refresh from '' -> '?' -> 'Skoll' once name decodes");
+            Assert.That(host.Badges.Find("capture-helper", 20, "capture")?.Text, Is.EqualTo("C 0/10"),
+                "compact over-head capture badge does not depend on name decode");
         }
 
         [Test]

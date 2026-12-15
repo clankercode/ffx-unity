@@ -230,7 +230,7 @@ namespace FFXU.Modding
         /// The reasons with fixed words that do not fit a toast line after a mod's name, each with what the toast
         /// says instead: the host's own, and the game thread's, which answers a cheat with them as they come
         /// (<c>cheats.rs</c>: its gates, then its jobs). A row of the pickup feed shows 380 px as
-        /// <see cref="ToastWidth"/> measures it and the longest bundled cheat mod's name takes 192 of them, so a
+        /// <see cref="ToastWidth"/> measures it and the longest bundled cheat mod's name takes 182 of them, so a
         /// short form is kept to about 170 px. A reason short enough as it is (<c>not in battle</c>,
         /// <c>not in the party</c>, <c>the game refused</c>) needs no entry and is said as it is.
         /// </summary>
@@ -278,13 +278,42 @@ namespace FFXU.Modding
         /// too wide beside its reason is cut and the reason shows whole; only a reason too wide to leave the name
         /// <see cref="NameLeast"/> is cut itself. The log line and the answer to the mod keep the whole of both.
         /// </summary>
-        public static string CheatRefusalToast(string modName, string refused)
+        public static string CheatRefusalToast(string modName, string refused) => FitToast(modName, ToastReason(refused), bold: true);
+
+        /// <summary>
+        /// A toast built as "who: what" for one row of the pickup feed: a refused cheat (<see cref="CheatRefusalToast"/>),
+        /// a refused animation registration, what a mod's button did (<see cref="AnswerToast"/>), and a mod's own toast
+        /// that leads with its name (lane B379, <see cref="ModToast"/>). What matters more than who: what is too wide to
+        /// leave who <see cref="NameLeast"/> is cut with an ellipsis (<see cref="CutTo"/>), then who is cut to what is
+        /// left; what fits is said whole. A who shorter than <see cref="NameLeast"/> takes only what it is (lane B379):
+        /// the rest of the row goes to what, where B370's rule left it empty beside a short name. An error's row is drawn
+        /// bold (<paramref name="bold"/>), the others regular (<see cref="ToastCharWidth"/>).
+        /// </summary>
+        public static string FitToast(string who, string what, bool bold)
         {
-            string reason = ToastReason(refused);
-            float room = ToastRoom - ToastWidth(": ");
-            if (ToastWidth(reason) > room - NameLeast) reason = CutTo(reason, room - NameLeast);
-            if (ToastWidth(modName) + ToastWidth(reason) > room) modName = CutTo(modName, room - ToastWidth(reason));
-            return $"{modName}: {reason}";
+            float room = ToastRoom - ToastWidth(": ", bold);
+            float least = Math.Min(NameLeast, ToastWidth(who, bold));
+            if (ToastWidth(what, bold) > room - least) what = CutTo(what, room - least, bold);
+            if (ToastWidth(who, bold) + ToastWidth(what, bold) > room) who = CutTo(who, room - ToastWidth(what, bold), bold);
+            return $"{who}: {what}";
+        }
+
+        /// <summary>
+        /// A toast a mod raises itself (<c>ffxu.ui.toast</c>), as one row of the pickup feed shows it (lane B379). The
+        /// host used to pass the text on as it was said, and the row's own clip cut a long one mid-word. A text that
+        /// leads with the mod's name (<c>"Grant AP & Spheres: not in battle"</c>) gets B370's rule (<see cref="FitToast"/>);
+        /// any other is cut where the row ends. What fits (<see cref="ToastRoom"/> by the regular measure) is said as it
+        /// is. The words stay the mod's: only an ellipsis is added. A row draws its first line only, so line breaks at
+        /// the start are dropped (B379's review): they drew an empty row, and hid all the words.
+        /// </summary>
+        public static string ModToast(string modName, string text)
+        {
+            if (string.IsNullOrEmpty(text)) return text ?? "";
+            text = text.TrimStart(LineBreaks);
+            if (!string.IsNullOrEmpty(modName) && text.Length > modName.Length + 1 && text.StartsWith(modName, StringComparison.Ordinal)
+                && text[modName.Length] == ':' && text[modName.Length + 1] == ' ')
+                return FitToast(modName, text.Substring(modName.Length + 2), bold: false);
+            return ToastWidth(text, false) <= ToastRoom ? text : CutTo(text, ToastRoom, false);
         }
 
         /// <summary>
@@ -296,69 +325,98 @@ namespace FFXU.Modding
         /// <summary>
         /// <paramref name="s"/> with an ellipsis where it stops fitting in <paramref name="px"/> (<see cref="ToastWidth"/>).
         /// It ends at a word's end when the words that fit still show most of what fits (<see cref="WordKeep"/>); only
-        /// a first word too wide by itself, or that, is cut inside a word. Never inside a character.
+        /// a first word too wide by itself, or that, is cut inside a word. Never inside a character. A line break is
+        /// where it ends when one comes before: the pickup feed's row is one line, so what follows is not on it.
         /// </summary>
-        private static string CutTo(string s, float px)
+        private static string CutTo(string s, float px, bool bold = true)
         {
             if (string.IsNullOrEmpty(s)) return s ?? "";
             int at = 0;
-            float width = ToastWidth("…");
-            while (at < s.Length && width + ToastCharWidth(s[at]) <= px) width += ToastCharWidth(s[at++]);
+            float width = ToastWidth("…", bold);
+            while (at < s.Length && width + ToastCharWidth(s[at], bold) <= px) width += ToastCharWidth(s[at++], bold);
             if (at >= s.Length) return s;
             if (at == 0) at = 1;
-            if (s[at] != ' ')
+            if (s[at] != ' ' && Array.IndexOf(LineBreaks, s[at]) < 0)
             {
                 int space = s.LastIndexOf(' ', at - 1);
-                if (space > 0 && ToastWidth(s.Substring(0, space)) >= (width - ToastWidth("…")) * WordKeep) at = space;
+                int line = s.LastIndexOfAny(LineBreaks, at - 1);
+                if (line > 0 && line > space) at = line;
+                else if (space > 0 && ToastWidth(s.Substring(0, space), bold) >= (width - ToastWidth("…", bold)) * WordKeep) at = space;
             }
             if (at > 0 && char.IsLowSurrogate(s[at])) at--;
             return s.Substring(0, at).TrimEnd() + "…";
         }
 
+        /// <summary>The line breaks a text can hold. A pickup feed row is one line: what follows one is not on the row.</summary>
+        private static readonly char[] LineBreaks = { '\n', '\r' };
+
         /// <summary>
         /// How wide <paramref name="s"/> is as a row of the pickup feed draws it: the sum of its characters'
-        /// (<see cref="ToastCharWidth"/>). An estimate, a little over the truth: ModdingCheatToastTests holds it to
-        /// the feed's own font, never under what the row measures, so what fits by this measure fits on the row.
+        /// (<see cref="ToastCharWidth"/>), drawn bold (an error: the default) or regular (a mod's own toast, a grant that
+        /// went through). An estimate, a little over the truth: ModdingCheatToastTests and ModdingToastFitTests hold
+        /// both to the feed's own font, never under what the row measures, so what fits by this measure fits on the row.
         /// </summary>
-        public static float ToastWidth(string s)
+        public static float ToastWidth(string s, bool bold = true)
         {
             float px = 0;
             if (s == null) return 0;
-            foreach (char c in s) px += ToastCharWidth(c);
+            foreach (char c in s) px += ToastCharWidth(c, bold);
             return px;
         }
 
         /// <summary>
-        /// A character's width in a toast as the pickup feed draws it (Lato, bold, 19 px), rounded up to the widest of
-        /// its class: measured by ModdingCheatToastTests against the font. A character outside ASCII (an accented
-        /// letter, a CJK sign, an emoji) counts as a wide capital's.
+        /// A character's width in a toast as the pickup feed draws it. Bold is an error's row (Lato, bold, 19 px) and
+        /// regular a mod's own (<see cref="BoldToastWidth"/>, <see cref="RegularToastWidth"/>): each ASCII character's own
+        /// advance, rounded up to a quarter pixel and measured against the feed's own font. In both, a character outside ASCII (an accented
+        /// letter, a CJK sign, an emoji) counts as a wide capital's, and so does the ellipsis; a tab is a little wider
+        /// than a capital, and any other control character counts as a space.
         /// </summary>
-        private static float ToastCharWidth(char c)
+        private static float ToastCharWidth(char c, bool bold)
         {
-            if (c == ' ') return 5.5f;
+            if (c == '\t') return 29.5f;
+            if (c < ' ') c = ' ';
             if (c > '~') return 21.25f;
-            if (c == 'W') return 21.25f;
-            if (c == 'M') return 19.25f;
-            if (c == '@') return 17.25f;
-            if ("OQ%m".IndexOf(c) >= 0) return 17f;
-            if (c == 'w') return 16.5f;
-            if ("DUHN".IndexOf(c) >= 0) return 16f;
-            if (c == 'G') return 15.25f;
-            if (c == '&') return 15f;
-            if ("BCKXAV".IndexOf(c) >= 0) return 14.25f;
-            if ("STPZEFRY".IndexOf(c) >= 0) return 13.25f;
-            if ("o0123456789+<=>^~#$".IndexOf(c) >= 0) return 12.5f;
-            if ("bdhnpqu".IndexOf(c) >= 0) return 12f;
-            if (c == 'e') return 11.5f;
-            if ("agkvxyJL_".IndexOf(c) >= 0) return 11.25f;
-            if ("csz?/*`".IndexOf(c) >= 0) return 10.5f;
-            if (c == 's') return 10f;
-            if ("-\"".IndexOf(c) >= 0) return 8.5f;
-            if ("frt".IndexOf(c) >= 0) return 8.25f;
-            if (":;()!|".IndexOf(c) >= 0) return 6.5f;
-            if ("ijl.,'".IndexOf(c) >= 0) return 6f;
-            return 7.25f;
+            float[] table = bold ? BoldToastWidth : RegularToastWidth;
+            return table[c - ' '];
         }
+
+        /// <summary>
+        /// Each ASCII character's advance in a regular toast row (Lato, 19 px), rounded up to a quarter pixel, from the
+        /// space to the tilde (lane B379): measured by ModdingToastFitTests against the feed's own font. A regular row
+        /// draws each letter 1.25 px narrower than a bold one, so the bold table overcounts a regular toast by about a
+        /// tenth: by it, "Primer Helper: a scan is already running" (331 px) would be cut for nothing.
+        /// </summary>
+        private static readonly float[] RegularToastWidth =
+        {
+            5f, 5.25f, 7.25f, 11.25f, 11.25f, 15.25f, 13.75f, 4f, 5.25f, 5.25f, 8.25f, 11.25f, // ' !"#$%&'()*+'
+            4.5f, 7.25f, 4.5f, 8.75f, 11.25f, 11.25f, 11.25f, 11.25f, 11.25f, 11.25f, 11.25f, 11.25f, // ',-./01234567'
+            11.25f, 11.25f, 5f, 5f, 11.25f, 11.25f, 11.25f, 8.75f, 16f, 13f, 12.5f, 12.75f, // '89:;<=>?@ABC'
+            14.5f, 11f, 10.75f, 14f, 14.75f, 5.5f, 8.25f, 12.75f, 10f, 17.75f, 14.75f, 15.25f, // 'DEFGHIJKLMNO'
+            11.5f, 15.25f, 12f, 10.5f, 11.25f, 14f, 13f, 19.75f, 12.5f, 12f, 11.5f, 6f, // 'PQRSTUVWXYZ['
+            8.75f, 6f, 11.25f, 8.75f, 7.75f, 9.5f, 10.75f, 9.25f, 10.75f, 10.25f, 6.75f, 10f, // '\]^_`abcdefg'
+            10.75f, 4.75f, 4.75f, 9.75f, 4.5f, 15.75f, 10.75f, 11f, 10.75f, 10.75f, 7f, 8.25f, // 'hijklmnopqrs'
+            7f, 10.75f, 10f, 15f, 9.5f, 10f, 8.75f, 5.75f, 5f, 5.75f, 11.25f, // 'tuvwxyz{|}~'
+        };
+
+        /// <summary>
+        /// Each ASCII character's advance in a bold toast row (Lato, bold, 19 px), rounded up to a quarter pixel, from
+        /// the space to the tilde: measured by ModdingToastFitTests against the feed's own font, as the regular table
+        /// is. Lane B370 rounded each character up to the widest of its class instead; that ran a tenth over on
+        /// letters ("Grant AP & Spheres: the game refused" counted 373 px and drew 331, so the name was cut for
+        /// nothing) and under on two: a backslash counted 7.25 and drew 9.9, and a space 5.5 and 6.22, so a bold
+        /// toast of many backslashes that fit by the count was cut again by the row (B379's review).
+        /// </summary>
+        private static readonly float[] BoldToastWidth =
+        {
+            6.25f, 6.5f, 8.5f, 12.5f, 12.5f, 16.5f, 15f, 5.25f, 6.5f, 6.5f, 9.5f, 12.5f, // ' !"#$%&'()*+'
+            5.75f, 8.5f, 5.75f, 10f, 12.5f, 12.5f, 12.5f, 12.5f, 12.5f, 12.5f, 12.5f, 12.5f, // ',-./01234567'
+            12.5f, 12.5f, 6.25f, 6.25f, 12.5f, 12.5f, 12.5f, 10f, 17.25f, 14.25f, 13.75f, 14f, // '89:;<=>?@ABC'
+            15.75f, 12.25f, 12.25f, 15.25f, 16f, 6.75f, 9.5f, 14f, 11.25f, 19f, 16f, 16.5f, // 'DEFGHIJKLMNO'
+            12.75f, 16.5f, 13.25f, 11.75f, 12.5f, 15.25f, 14.25f, 21f, 13.75f, 13.25f, 12.75f, 7.25f, // 'PQRSTUVWXYZ['
+            10f, 7.25f, 12.5f, 10f, 9f, 10.75f, 12f, 10.5f, 12f, 11.5f, 8f, 11.25f, // '\\]^_`abcdefg'
+            12f, 6f, 6f, 11f, 5.75f, 17f, 12f, 12.25f, 12f, 12f, 8.25f, 9.5f, // 'hijklmnopqrs'
+            8.25f, 12f, 11.25f, 16.25f, 10.75f, 11.25f, 10f, 7f, 6.25f, 7f, 12.5f, // 'tuvwxyz{|}~'
+        };
 
         /// <summary>
         /// What a reason says in a toast (B370's review): no reason falls through long or empty. One with fixed words
@@ -383,8 +441,18 @@ namespace FFXU.Modding
         private void RefuseCheat(Mod m, string what, string refused)
         {
             _services.Log(m.Id, $"cheat {what}: refused: {refused}", true);
-            _services.Toast(m.Id, CheatRefusalToast(m.Name, refused), true);
+            Toast(m, CheatRefusalToast(m.Name, refused), true);
             m.LastRefusal = refused;
+        }
+
+        /// <summary>
+        /// The toast for a cheat the game thread has answered (lanes B290/B370): what was done, under the mod's name and
+        /// cut to the pickup feed's row (<see cref="FitToast"/>), or the refusal (<see cref="CheatRefusalToast"/>).
+        /// </summary>
+        private void AnswerToast(Mod m, bool ok, string said, string error)
+        {
+            if (ok) Toast(m, FitToast(m.Name, said, bold: false), false, $"{m.Name}: {said}");
+            else Toast(m, CheatRefusalToast(m.Name, error), true);
         }
 
         private DynValue GrantAp(Mod m, CallbackArguments a)
@@ -538,7 +606,7 @@ namespace FFXU.Modding
             string error = result == null ? DroppedRequest : (string)result["error"] ?? "";
             string summary = ok ? Summary(result) : "refused: " + error;
             _services.Log(m.Id, "cheat grant AP: " + summary, !ok);
-            _services.Toast(m.Id, ok ? Clip($"{m.Name}: grant AP {summary}", ToastLength) : CheatRefusalToast(m.Name, error), !ok);
+            AnswerToast(m, ok, "grant AP " + summary, error);
             if (g.Done == null || !m.Running) return;
             var t = new Table(m.Script);
             t.Set("ok", DynValue.NewBoolean(ok));

@@ -382,6 +382,9 @@ namespace FFXU.Runtime
         /// </summary>
         public static void LayerPass(Material m, bool atc, int queue) => LayerPass(m, atc, queue, uiOverlay: false);
 
+        /// <summary>Lane B380: LightMode pass name for UI prerender overlay layers drawn after 3D VFX.</summary>
+        public const string UiOverlayPassName = "FfxuUiOverlay";
+
         public static void LayerPass(Material m, bool atc, int queue, bool uiOverlay)
         {
             // review (B249): the game's preTransparent fragment programs (all ten phyreprerenderedshader variants'
@@ -406,6 +409,12 @@ namespace FFXU.Runtime
                 m.SetFloat("_ZTest", (float)CompareFunction.LessEqual);
                 m.SetFloat("_LayerOverlay", 0f);
             }
+            // Lane B380: route UI prerender overlays through ClassicPost.UiOverlayPass (after 3D main/DTT VFX, matching
+            // FFX.exe's PhyreScene_DrawUIPrerenderScene in late()) and disable them in UniversalForward/Depth passes.
+            m.SetShaderPassEnabled("UniversalForward", !uiOverlay);
+            m.SetShaderPassEnabled("DepthOnly", !uiOverlay);
+            m.SetShaderPassEnabled("DepthNormals", !uiOverlay);
+            m.SetShaderPassEnabled(UiOverlayPassName, uiOverlay);
             m.renderQueue = queue;
         }
         public static float SetTime(Snapshot? previous, Snapshot? current, float alpha)

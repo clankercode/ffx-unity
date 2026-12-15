@@ -23,7 +23,7 @@ namespace FFXU.Runtime.UI.Battle
     /// <summary>A battle actor taking part, from the native battle view.</summary>
     public sealed class BattlerInfo
     {
-        public const int FirstMonster = 20, NameBytes = 40;
+        public const int FirstMonster = 20, NameBytes = 40, StatusCounterCount = 13;
         public int Index, Flags, IconType, IconNumber, Id, Slot = -1, Ctb, Tick, ExtraFlags;
         /// <summary>Lane B320: monster overkill flag (+0xf5f != 0).</summary>
         public bool OverkillFlag => (ExtraFlags & 1) != 0;
@@ -41,6 +41,14 @@ namespace FFXU.Runtime.UI.Battle
         public int OverkillLeft;
         /// <summary>Lane B328: true when this record came from a native view carrying overkill numbers (<c>size &gt;= 88</c>).</summary>
         public bool HasOverkillValues;
+        /// <summary>Lane B375: Doom countdown (<c>+0x5c8</c>) and initial value (<c>+0x5c9</c>); active when <see cref="HasDoom"/> is true.</summary>
+        public int DoomCounter, DoomCounterInit;
+        /// <summary>Lane B375: the 13 status duration counters (<c>+0x608..+0x614</c>: Sleep..Slow; 0 off, 1..253 finite, 254/255 forever).</summary>
+        public readonly byte[] StatusCounters = new byte[StatusCounterCount];
+        /// <summary>Lane B375: true when this record came from a native view carrying Doom and status counters (<c>size &gt;= 104</c>).</summary>
+        public bool HasStatusCounters;
+        /// <summary>Lane B375: true when Doom (<see cref="BattleStatuses.BitDoom"/>) is active on this battler.</summary>
+        public bool HasDoom => HasStatusMask && (StatusMask & (1UL << BattleStatuses.BitDoom)) != 0;
         public readonly byte[] Name = new byte[NameBytes];
         public int NameLength;
         /// <summary>The Overdrive gauge and its full mark (lane B21; 0 and 0 for a monster or an older view).</summary>
@@ -468,6 +476,21 @@ namespace FFXU.Runtime.UI.Battle
                 x.HasOverkillValues = size >= 88;
                 x.OverkillThreshold = x.HasOverkillValues ? (int)U32(b, o + 80) : 0;
                 x.OverkillLeft = x.HasOverkillValues ? (int)U32(b, o + 84) : 0;
+                x.HasStatusCounters = size >= 104;
+                if (x.HasStatusCounters)
+                {
+                    x.DoomCounter = b[o + 88];
+                    x.DoomCounterInit = b[o + 89];
+                    for (int k = 0; k < BattlerInfo.StatusCounterCount; k++)
+                        x.StatusCounters[k] = b[o + 90 + k];
+                }
+                else
+                {
+                    x.DoomCounter = 0;
+                    x.DoomCounterInit = 0;
+                    for (int k = 0; k < BattlerInfo.StatusCounterCount; k++)
+                        x.StatusCounters[k] = 0;
+                }
             }
             int at = header + battlers * size;
             TurnCount = Math.Min(turns, MaxTurns);
