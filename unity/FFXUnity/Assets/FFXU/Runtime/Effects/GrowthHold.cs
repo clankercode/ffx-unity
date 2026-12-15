@@ -308,6 +308,8 @@ namespace FFXU.Runtime.Effects
         /// Stale unwritten tail slots (B248 <c>kami00</c> mist sheets, <c>azit03</c>) hold leftover colours and/or new
         /// geometry not present in the previous capture and stay held.
         /// </summary>
+        private const int MaxCarriedPrevQuads = 16384;
+
         private static bool CarriedQuads(QuadSummary[] prevQuads, int prevStart, int prevCount,
             Vector3[]? positions, Color[]? colours, int first, int had, int vertices)
         {
@@ -316,16 +318,34 @@ namespace FFXU.Runtime.Effects
                 || first + vertices > positions.Length || first + vertices > colours.Length)
                 return false;
             int prevEnd = Math.Min(prevStart + prevCount, prevQuads.Length);
+            int prevLen = prevEnd - prevStart;
             int quads = vertices / 4;
+            int addedQuads = (vertices - had) / 4;
+            if (prevLen <= 0 || addedQuads > prevLen || prevLen > MaxCarriedPrevQuads)
+                return false;
+            Span<ulong> used = stackalloc ulong[(prevLen + 63) >> 6];
             for (int q = had / 4; q < quads; q++)
             {
                 if (!TrySummarizeQuad(positions, colours, first + 4 * q, out var cur)) return false;
-                bool matched = false;
-                for (int p = prevStart; p < prevEnd; p++)
+                int best = -1;
+                float bestDistSq = float.PositiveInfinity;
+                for (int i = 0; i < prevLen; i++)
                 {
-                    if (MatchesCarried(in prevQuads[p], in cur)) { matched = true; break; }
+                    if ((used[i >> 6] & (1UL << (i & 63))) != 0) continue;
+                    ref readonly var prev = ref prevQuads[prevStart + i];
+                    if (!MatchesCarried(in prev, in cur)) continue;
+                    float dx = cur.Center.x - prev.Center.x;
+                    float dy = cur.Center.y - prev.Center.y;
+                    float dz = cur.Center.z - prev.Center.z;
+                    float distSq = dx * dx + dy * dy + dz * dz;
+                    if (distSq < bestDistSq)
+                    {
+                        bestDistSq = distSq;
+                        best = i;
+                    }
                 }
-                if (!matched) return false;
+                if (best < 0) return false;
+                used[best >> 6] |= 1UL << (best & 63);
             }
             return true;
         }
