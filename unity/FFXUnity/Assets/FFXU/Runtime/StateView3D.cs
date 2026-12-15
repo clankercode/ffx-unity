@@ -215,6 +215,10 @@ namespace FFXU.Runtime
             public ClassicLibrary.Instance? Instance;
             public readonly Dictionary<int, Transform> AllBones = new();
             public readonly List<(Transform Target, int Element)> ExtraBones = new();
+            public Animation.RetargetClipPose? RetargetClip;
+            public Transform[][] Hang = Array.Empty<Transform[]>();
+            public UI.PartyPicker.PartyPickerStage.BodyCapsule[] Body = Array.Empty<UI.PartyPicker.PartyPickerStage.BodyCapsule>();
+            public UI.PartyPicker.PartyPickerStage.PosedCapsule[] BodyPosed = Array.Empty<UI.PartyPicker.PartyPickerStage.PosedCapsule>();
         }
 
         /// <summary>Lane B145, for the cost check: reserve members hold their last pose instead of playing on.</summary>
@@ -2114,11 +2118,14 @@ namespace FFXU.Runtime
                     bool applied = _reserveRestApplied.Contains(a.Slot);
                     if (n.Bones is { BoneCount: > 0 } reserveBones)
                     {
+                        var cache = EnsureReserveHolderCache(a.Slot, n);
+                        bool hasRetarget = cache.RetargetClip != null;
                         bool first = false;
                         if (!applied)
                         {
-                            bool x2 = Looks.ModelDetail.ModelDetailSettings.IsX2Model(n.Model);
-                            if (!ReserveIdle.TryFor(x2 ? n.Model : n.GameModel, x2 ? 0u : a.Motion, out var loaded))
+                            string idleModel = UI.PartyPicker.PartyPickerStage.ResolveIdleModel(n.GameModel, n.Model, hasRetarget);
+                            uint fallbackMotion = string.Equals(idleModel, n.GameModel, StringComparison.OrdinalIgnoreCase) ? a.Motion : 0u;
+                            if (!ReserveIdle.TryFor(idleModel, fallbackMotion, out var loaded))
                                 continue;
                             _reserveRestApplied.Add(a.Slot);
                             _reserveClips[a.Slot] = loaded;
@@ -2131,8 +2138,20 @@ namespace FFXU.Runtime
                             // (in double and wrapped to the loop, so hours of play keep the blend smooth)
                             double at = reserveTime + a.Slot * 0.37;
                             float seconds = (float)(at % idle.Length);
-                            posed += reserveBones.Play(idle, seconds);
-                            PoseReserveExtraBones(a.Slot, n, idle, seconds);
+                            if (cache.RetargetClip != null)
+                            {
+                                posed += cache.RetargetClip.Evaluate(idle, seconds, reserveBones);
+                                if (cache.Hang.Length > 0)
+                                {
+                                    UI.PartyPicker.PartyPickerStage.PoseBody(cache.Body, cache.BodyPosed);
+                                    UI.PartyPicker.PartyPickerStage.HangChains(cache.Hang, cache.BodyPosed);
+                                }
+                            }
+                            else
+                            {
+                                posed += reserveBones.Play(idle, seconds);
+                                PoseReserveExtraBones(a.Slot, n, idle, seconds);
+                            }
                             ReserveIdlePlays++;
                             BenchProbe.End("pose/reserve_idle", tIdle);
                         }
@@ -3899,6 +3918,30 @@ namespace FFXU.Runtime
                 cache.AllBones[57] = b57;
                 cache.ExtraBones.Add((b57, 57));
             }
+            cache.RetargetClip = null;
+            cache.Hang = Array.Empty<Transform[]>();
+            cache.Body = Array.Empty<UI.PartyPicker.PartyPickerStage.BodyCapsule>();
+            cache.BodyPosed = Array.Empty<UI.PartyPicker.PartyPickerStage.PosedCapsule>();
+            if (holder.Bones?.Retarget is { Rig: { Identity: false } rig })
+            {
+                cache.RetargetClip = Animation.RetargetClipPose.TryCreate(holder.GameModel, rig, _library);
+                if (cache.RetargetClip != null && _library != null)
+                {
+                    var shownMap = Animation.RigMaps.For(holder.Model, _library.Path("chr", holder.Model, quiet: true));
+                    if (shownMap != null)
+                    {
+                        cache.Hang = Animation.RetargetClipPose.UnmappedRigChains(shownMap, cache.AllBones, holder.Bones, rig);
+                        if (cache.Hang.Length > 0)
+                        {
+                            cache.Body = UI.PartyPicker.PartyPickerStage.ClearOfChains(
+                                UI.PartyPicker.PartyPickerStage.BodyCapsules(holder.Instance), cache.Hang);
+                            cache.BodyPosed = cache.Body.Length > 0
+                                ? new UI.PartyPicker.PartyPickerStage.PosedCapsule[cache.Body.Length]
+                                : Array.Empty<UI.PartyPicker.PartyPickerStage.PosedCapsule>();
+                        }
+                    }
+                }
+            }
             return cache;
         }
 
@@ -3964,8 +4007,9 @@ namespace FFXU.Runtime
                     continue;
                 }
                 var cache = EnsureReserveHolderCache(slot, holder);
-                var points = UI.PartyPicker.PartyPickerStage.PointsOf(holder.Model);
-                if (stage.Place(slot, holder.Instance, holder.Bones, cache.AllBones, points, show: true))
+                string pointsModel = cache.RetargetClip != null ? holder.GameModel : holder.Model;
+                var points = UI.PartyPicker.PartyPickerStage.PointsOf(pointsModel);
+                if (stage.Place(slot, holder.Instance, holder.Bones, cache.AllBones, points, show: true, cache.RetargetClip))
                     _reserveWeaponPlaced.Add(slot);
             }
         }

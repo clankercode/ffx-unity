@@ -249,4 +249,130 @@ public sealed class ReserveIdleTests
         Assert.That(done, Is.True);
         Assert.That(clip, Is.Null);
     }
+
+    [Test]
+    public void RetargetClipPoseDrivesRenumberedSkeletonAndResolvesWeaponSockets()
+    {
+        // Lane B382: build a synthetic FFX game skeleton (elements 0..4, where 4 is an unskinned weapon socket on 3)
+        // and a renumbered FFX-2 replacement skeleton (elements 10, 20, 30, 40) with different rest rotations.
+        // RetargetClipPose must drive the replacement skeleton from the FFX clip and resolve both mapped (3) and
+        // unskinned child socket (4) frames accurately in world space.
+        var node = new GameObject("x2-retarget-test");
+        try
+        {
+            var rootGo = new GameObject("model");
+            rootGo.transform.SetParent(node.transform, false);
+            rootGo.transform.localRotation = Quaternion.Euler(0f, 0f, 180f);
+
+            var bHips = new GameObject("SkeletonNode_10").transform;
+            bHips.SetParent(rootGo.transform, false);
+            bHips.localPosition = new Vector3(0f, -8f, 0f);
+            bHips.localRotation = Quaternion.Euler(0f, 15f, 0f);
+
+            var bUpper = new GameObject("SkeletonNode_20").transform;
+            bUpper.SetParent(bHips, false);
+            bUpper.localPosition = new Vector3(1.5f, -3f, 0f);
+            bUpper.localRotation = Quaternion.Euler(10f, 0f, -20f);
+
+            var bLower = new GameObject("SkeletonNode_30").transform;
+            bLower.SetParent(bUpper, false);
+            bLower.localPosition = new Vector3(2.0f, 0f, 0f);
+            bLower.localRotation = Quaternion.Euler(0f, 25f, 0f);
+
+            var bHand = new GameObject("SkeletonNode_40").transform;
+            bHand.SetParent(bLower, false);
+            bHand.localPosition = new Vector3(2.0f, 0f, 0f);
+            bHand.localRotation = Quaternion.Euler(-12f, 8f, 5f);
+
+            var bones = new[] { bHips, bUpper, bLower, bHand };
+            var skin = rootGo.AddComponent<SkinnedMeshRenderer>();
+            skin.bones = bones;
+            var inst = new ClassicLibrary.Instance(rootGo);
+            inst.Parts.Add(new ClassicLibrary.Part(skin, new Mesh(), default, 0, 0));
+            var driver = new StateView3D.BoneDriver(inst);
+
+            // Minimal valid Person RigMap for game skeleton (elements 0=Hips, 1=RightUpperArm, 2=RightLowerArm, 3=RightHand)
+            var gameBones = new[]
+            {
+                new FFXU.Runtime.Animation.RigMap.Bone(FFXU.Runtime.Animation.CanonicalRig.Hips, 0, new Vector3(0f, -8f, 0f), Quaternion.identity),
+                new FFXU.Runtime.Animation.RigMap.Bone(FFXU.Runtime.Animation.CanonicalRig.Spine, 0, new Vector3(0f, -9f, 0f), Quaternion.identity),
+                new FFXU.Runtime.Animation.RigMap.Bone(FFXU.Runtime.Animation.CanonicalRig.Chest, 0, new Vector3(0f, -10f, 0f), Quaternion.identity),
+                new FFXU.Runtime.Animation.RigMap.Bone(FFXU.Runtime.Animation.CanonicalRig.Neck, 0, new Vector3(0f, -12f, 0f), Quaternion.identity),
+                new FFXU.Runtime.Animation.RigMap.Bone(FFXU.Runtime.Animation.CanonicalRig.Head, 0, new Vector3(0f, -13f, 0f), Quaternion.identity),
+                new FFXU.Runtime.Animation.RigMap.Bone(FFXU.Runtime.Animation.CanonicalRig.LeftUpperArm, 0, new Vector3(1.5f, -11f, 0f), Quaternion.identity),
+                new FFXU.Runtime.Animation.RigMap.Bone(FFXU.Runtime.Animation.CanonicalRig.LeftLowerArm, 0, new Vector3(3.5f, -11f, 0f), Quaternion.identity),
+                new FFXU.Runtime.Animation.RigMap.Bone(FFXU.Runtime.Animation.CanonicalRig.LeftHand, 0, new Vector3(5.5f, -11f, 0f), Quaternion.identity),
+                new FFXU.Runtime.Animation.RigMap.Bone(FFXU.Runtime.Animation.CanonicalRig.RightUpperArm, 1, new Vector3(-1.5f, -11f, 0f), Quaternion.identity),
+                new FFXU.Runtime.Animation.RigMap.Bone(FFXU.Runtime.Animation.CanonicalRig.RightLowerArm, 2, new Vector3(-3.5f, -11f, 0f), Quaternion.identity),
+                new FFXU.Runtime.Animation.RigMap.Bone(FFXU.Runtime.Animation.CanonicalRig.RightHand, 3, new Vector3(-5.5f, -11f, 0f), Quaternion.identity),
+                new FFXU.Runtime.Animation.RigMap.Bone(FFXU.Runtime.Animation.CanonicalRig.LeftUpperLeg, 0, new Vector3(1f, -7f, 0f), Quaternion.identity),
+                new FFXU.Runtime.Animation.RigMap.Bone(FFXU.Runtime.Animation.CanonicalRig.LeftLowerLeg, 0, new Vector3(1f, -3.5f, 0f), Quaternion.identity),
+                new FFXU.Runtime.Animation.RigMap.Bone(FFXU.Runtime.Animation.CanonicalRig.LeftFoot, 0, new Vector3(1f, 0f, 0f), Quaternion.identity),
+                new FFXU.Runtime.Animation.RigMap.Bone(FFXU.Runtime.Animation.CanonicalRig.RightUpperLeg, 0, new Vector3(-1f, -7f, 0f), Quaternion.identity),
+                new FFXU.Runtime.Animation.RigMap.Bone(FFXU.Runtime.Animation.CanonicalRig.RightLowerLeg, 0, new Vector3(-1f, -3.5f, 0f), Quaternion.identity),
+                new FFXU.Runtime.Animation.RigMap.Bone(FFXU.Runtime.Animation.CanonicalRig.RightFoot, 0, new Vector3(-1f, 0f, 0f), Quaternion.identity),
+            };
+            var gameMap = FFXU.Runtime.Animation.RigMap.Create(
+                "c002", FFXU.Runtime.Animation.RigKind.Person, "test", 5, 14f, 0f, 8f,
+                gameBones, Array.Empty<FFXU.Runtime.Animation.RigMap.Chain>(), Array.Empty<FFXU.Runtime.Animation.RigMap.Socket>(), out string err);
+            Assert.That(gameMap, Is.Not.Null, err);
+
+            var shownNames = new[]
+            {
+                FFXU.Runtime.Animation.CanonicalRig.Hips,
+                FFXU.Runtime.Animation.CanonicalRig.RightUpperArm,
+                FFXU.Runtime.Animation.CanonicalRig.RightLowerArm,
+                FFXU.Runtime.Animation.CanonicalRig.RightHand,
+            };
+            var rig = FFXU.Runtime.Animation.RetargetRig.Build(
+                gameMap!, shownNames, driver.Descs, rootGo.transform.localRotation, 1f, Vector3.zero,
+                FFXU.Runtime.Animation.HipsScaling.LegLength);
+            Assert.That(rig.Mapped, Is.EqualTo(4));
+
+            // Game skeleton topology: 0 -> 1 -> 2 -> 3 -> 4 (4 = unskinned weapon socket offset along +X from hand 3)
+            var topo = FFXU.Runtime.Animation.GameSkeletonTopology.FromParents(
+                new[] { -1, 0, 1, 2, 3 },
+                new[] { 0f, 2f, 2f, 2f, 0.5f });
+            var retarget = new FFXU.Runtime.Animation.RetargetClipPose(rig, topo);
+
+            // 2-frame clip: frame 0 at rest, frame 1 swings arm (bone 1 rotated +45 deg around Z, weapon socket 4 offset (0.5, 0, 0) with 0 scale)
+            var vals = new float[2 * 5 * ReserveIdle.Clip.Stride];
+            void WriteBone(int frame, int bone, Vector3 p, Quaternion r, Vector3 s)
+            {
+                int o = (frame * 5 + bone) * ReserveIdle.Clip.Stride;
+                vals[o] = p.x; vals[o + 1] = p.y; vals[o + 2] = p.z;
+                vals[o + 3] = r.x; vals[o + 4] = r.y; vals[o + 5] = r.z; vals[o + 6] = r.w;
+                vals[o + 7] = s.x; vals[o + 8] = s.y; vals[o + 9] = s.z;
+            }
+            for (int f = 0; f < 2; f++)
+            {
+                WriteBone(f, 0, new Vector3(0f, -8f, 0f), Quaternion.identity, Vector3.one);
+                WriteBone(f, 1, new Vector3(1.5f, -3f, 0f), f == 0 ? Quaternion.identity : Quaternion.AngleAxis(45f, Vector3.forward), Vector3.one);
+                WriteBone(f, 2, new Vector3(2.0f, 0f, 0f), Quaternion.identity, Vector3.one);
+                WriteBone(f, 3, new Vector3(2.0f, 0f, 0f), f == 0 ? Quaternion.identity : Quaternion.AngleAxis(30f, Vector3.up), Vector3.one);
+                WriteBone(f, 4, new Vector3(0.5f, 0f, 0f), Quaternion.AngleAxis(15f, Vector3.right), Vector3.zero); // 0 scale like FFX sockets
+            }
+            var clip = new ReserveIdle.Clip(2, 5, 30f, vals);
+
+            int posed0 = retarget.Evaluate(clip, 0f, driver);
+            Assert.That(posed0, Is.EqualTo(4));
+            Assert.That(retarget.TryElementFrame(3, driver, out var handPos0, out var handRot0), Is.True);
+            Assert.That(retarget.TryElementFrame(4, driver, out var sockPos0, out var sockRot0), Is.True);
+            // Weapon socket sits 0.5 units from the shown hand!
+            Assert.That(Vector3.Distance(sockPos0, handPos0), Is.EqualTo(0.5f).Within(1e-3f));
+
+            // Frame 1: arm swings, hand and weapon socket both move and rotate smoothly with it.
+            retarget.Evaluate(clip, 1f / 30f, driver);
+            Assert.That(retarget.TryElementFrame(3, driver, out var handPos1, out var handRot1), Is.True);
+            Assert.That(retarget.TryElementFrame(4, driver, out var sockPos1, out var sockRot1), Is.True);
+            Assert.That(Vector3.Distance(handPos1, handPos0), Is.GreaterThan(0.5f), "arm swing moves shown hand");
+            Assert.That(Vector3.Distance(sockPos1, handPos1), Is.EqualTo(0.5f).Within(1e-3f), "weapon socket stays 0.5 from hand");
+            Assert.That(Quaternion.Angle(handRot0, handRot1), Is.GreaterThan(20f), "hand rotation follows FFX clip");
+            Assert.That(Quaternion.Angle(sockRot0, sockRot1), Is.GreaterThan(20f), "weapon socket rotation follows FFX clip");
+        }
+        finally
+        {
+            UnityEngine.Object.DestroyImmediate(node);
+        }
+    }
 }

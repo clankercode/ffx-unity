@@ -1165,5 +1165,95 @@ namespace FFXU.Tests
             // No gear: returns the body list directly without copying.
             Assert.That(PartyPickerStage.CellDrawsOf(body, null, null, scratch), Is.SameAs(body));
         }
+
+        [Test]
+        public void HighlightedCardDrawsInFrontOfNeighboursForCursorAndHover()
+        {
+            // Lane B382: highlighted (cursor / hover) member must draw last (in front of neighbours) while
+            // unhighlighted members preserve lineup order; works for keys/pad cursor and mouse hover.
+            var marks = new PartyPickerStage.Mark[7];
+            var order = new int[7];
+
+            // 1. Cursor on leftmost card (Tidus, slot 0): slot 0 draws last (in front of Wakka [1] et al.).
+            marks[0] = PartyPickerStage.Mark.Cursor;
+            int n = PickerDrawOrder.Build(marks, 7, hoverOverCursor: false, order);
+            Assert.That(n, Is.EqualTo(7));
+            Assert.That(order[6], Is.EqualTo(0), "cursor on slot 0 draws in front of neighbours");
+            Assert.That(order[0], Is.EqualTo(1));
+            Assert.That(order[5], Is.EqualTo(6));
+
+            // 2. Cursor on middle card (slot 3): slot 3 draws last.
+            Array.Clear(marks, 0, marks.Length);
+            marks[3] = PartyPickerStage.Mark.Cursor;
+            PickerDrawOrder.Build(marks, 7, hoverOverCursor: false, order);
+            Assert.That(order[6], Is.EqualTo(3), "cursor on middle slot draws last");
+            Assert.That(order[0..6], Is.EqualTo(new[] { 0, 1, 2, 4, 5, 6 }));
+
+            // 3. Mouse hover on slot 1 while cursor is on slot 0 (hover more recent): slot 1 draws on top.
+            Array.Clear(marks, 0, marks.Length);
+            marks[0] = PartyPickerStage.Mark.Cursor;
+            marks[1] = PartyPickerStage.Mark.Hover;
+            PickerDrawOrder.Build(marks, 7, hoverOverCursor: true, order);
+            Assert.That(order[6], Is.EqualTo(1), "hovered neighbour draws in front of cursor when mouse hovered");
+            Assert.That(order[5], Is.EqualTo(0), "cursor stays in front of unhighlighted members");
+
+            // 4. Keys/pad moved cursor to slot 0 while mouse rests on slot 1: cursor draws on top.
+            PickerDrawOrder.Build(marks, 7, hoverOverCursor: false, order);
+            Assert.That(order[6], Is.EqualTo(0), "cursor draws in front when keys/pad moved more recently");
+            Assert.That(order[5], Is.EqualTo(1));
+
+            // 5. All-target mode (all Cursor): keeps natural lineup order 0..6.
+            for (int i = 0; i < 7; i++) marks[i] = PartyPickerStage.Mark.Cursor;
+            PickerDrawOrder.Build(marks, 7, hoverOverCursor: false, order);
+            Assert.That(order, Is.EqualTo(new[] { 0, 1, 2, 3, 4, 5, 6 }));
+        }
+
+        [Test]
+        public void TidusFacesCameraMoreAndRikkuUsesModestCameraAngle()
+        {
+            // Lane B382: Tidus's battle idle turns his torso sideways; negative per-character yaw orbits the camera
+            // viewer-right (+X) so he faces the lens more directly without touching the model or other members.
+            float tidusYaw = PickerFraming.CharacterYawOffset("c001");
+            Assert.That(tidusYaw, Is.LessThan(-10f), "Tidus gets a negative yaw offset to face the camera more");
+            foreach (var other in new[] { "c002", "c003", "c004", "c005", "c006" })
+                Assert.That(PickerFraming.CharacterYawOffset(other), Is.EqualTo(0f), $"{other} keeps default yaw");
+
+            var tidusDir = PartyPickerStage.CellViewDirForTest(0, 7, focus: 1f, strip: false, "c001", "c001");
+            var yunaDir = PartyPickerStage.CellViewDirForTest(0, 7, focus: 1f, strip: false, "c002", "c002");
+            Assert.That(tidusDir.x, Is.GreaterThan(yunaDir.x + 0.15f), "Tidus camera sits further viewer-right (+X)");
+
+            // FFX-2 Rikku gets a slightly elevated camera angle (higher pitch, never looking upward) for modesty.
+            float x2RikkuPitch = PickerFraming.CharacterPitchOffset("c007", "x2_c026");
+            Assert.That(x2RikkuPitch, Is.GreaterThan(0.03f), "FFX-2 Rikku elevates camera pitch for a modest angle");
+            var x2RikkuDir = PartyPickerStage.CellViewDirForTest(4, 7, focus: 1f, strip: false, "c007", "x2_c026");
+            var defaultDir = PartyPickerStage.CellViewDirForTest(4, 7, focus: 1f, strip: false, "c002", "c002");
+            Assert.That(x2RikkuDir.y, Is.GreaterThan(defaultDir.y + 0.03f), "FFX-2 Rikku camera looks gently downward");
+        }
+
+        [Test]
+        public void X2ModelsUseFfxBattleIdleAndKeepFfxWeaponsWhenRetargeted()
+        {
+            // Lane B382: FFX-2 Yuna (x2_c001) and Rikku (x2_c026) play their FFX battle idles (retargeted)
+            // and keep their equipped FFX weapons when retargeting is ready.
+            Assert.That(PartyPickerStage.ResolveIdleModel("c002", "x2_c001", hasRetarget: true), Is.EqualTo("c002"));
+            Assert.That(PartyPickerStage.ResolveIdleModel("c007", "x2_c026", hasRetarget: true), Is.EqualTo("c007"));
+            Assert.That(PartyPickerStage.ResolveIdleModel("c002", "x2_c201", hasRetarget: true), Is.EqualTo("c002"));
+            Assert.That(PartyPickerStage.ResolveIdleModel("c007", "x2_c202", hasRetarget: true), Is.EqualTo("c007"));
+            Assert.That(ReserveIdle.BattleIdle(PartyPickerStage.ResolveIdleModel("c002", "x2_c001", true)), Is.EqualTo(0x1047));
+            Assert.That(ReserveIdle.BattleIdle(PartyPickerStage.ResolveIdleModel("c007", "x2_c026", true)), Is.EqualTo(0x1000));
+
+            Assert.That(PartyPickerStage.ResolveWeaponModel("c002", "x2_c001", "w002", hasRetarget: true), Is.EqualTo("w002"));
+            Assert.That(PartyPickerStage.ResolveWeaponModel("c007", "x2_c026", "w056", hasRetarget: true), Is.EqualTo("w056"));
+            Assert.That(PartyPickerStage.ResolveWeaponModel("c002", "x2_c201", "w002", hasRetarget: true), Is.EqualTo("w002"));
+            Assert.That(PartyPickerStage.ResolveWeaponModel("c007", "x2_c202", "w056", hasRetarget: true), Is.EqualTo("w056"));
+
+            // Without a retarget rig (fallback): falls back to the model's own idle and hides unmapped weapons.
+            Assert.That(PartyPickerStage.ResolveIdleModel("c002", "x2_c001", hasRetarget: false), Is.EqualTo("x2_c001"));
+            Assert.That(PartyPickerStage.ResolveWeaponModel("c002", "x2_c001", "w002", hasRetarget: false), Is.EqualTo(""));
+
+            // Normal FFX models keep their own idle and weapon regardless.
+            Assert.That(PartyPickerStage.ResolveIdleModel("c001", "c001", hasRetarget: false), Is.EqualTo("c001"));
+            Assert.That(PartyPickerStage.ResolveWeaponModel("c001", "c001", "w001", hasRetarget: false), Is.EqualTo("w001"));
+        }
     }
 }

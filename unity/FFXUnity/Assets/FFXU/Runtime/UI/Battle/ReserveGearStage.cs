@@ -38,6 +38,7 @@ namespace FFXU.Runtime.UI.Battle
             public ClassicLibrary.Instance? FollowHolder;
             public int FollowElement = -1;
             public readonly List<(Transform Gear, Transform Holder)> Follow = new();
+            public readonly List<(Transform Gear, int GameElement)> RetargetFollow = new();
         }
 
         /// <summary>The most pieces kept in one battle (eight members × weapon and armour, and room for gear changes).</summary>
@@ -168,6 +169,7 @@ namespace FFXU.Runtime.UI.Battle
             p.FollowHolder = null;
             p.FollowElement = -1;
             p.Follow.Clear();
+            p.RetargetFollow.Clear();
             p.Placed = false;
             model.Root.SetActive(false);
         }
@@ -189,7 +191,8 @@ namespace FFXU.Runtime.UI.Battle
         /// Returns whether the weapon is placed (Rikku's forearm is hidden then, as the game's <c>MsHideArm</c>).
         /// </summary>
         internal bool Place(ushort holder, ClassicLibrary.Instance? holderInstance, StateView3D.BoneDriver? bones,
-            IReadOnlyDictionary<int, Transform>? allBones, PartyPickerStage.MemberPoints points, bool show)
+            IReadOnlyDictionary<int, Transform>? allBones, PartyPickerStage.MemberPoints points, bool show,
+            Animation.RetargetClipPose? retargetClip = null)
         {
             bool weaponPlaced = false;
             for (int i = 0; i < _pieces.Count; i++)
@@ -198,31 +201,63 @@ namespace FFXU.Runtime.UI.Battle
                 if (p.Holder != holder || !p.Wanted) continue;
                 if (!show || p.Instance == null) { p.Placed = false; Show(p, false); continue; }
                 var spec = p.Armour ? points.Armour : points.Weapon;
-                Transform? at = spec.Element >= 0 ? bones?.ElementTransform(spec.Element) : null;
-                if (at == null && spec.Element >= 0 && allBones != null) allBones.TryGetValue(spec.Element, out at);
-                if (at == null || !float.IsFinite(at.position.x + at.position.y + at.position.z))
+                Vector3 atPos;
+                Quaternion atRot;
+                if (retargetClip != null && bones != null)
                 {
-                    p.Placed = false;
-                    Show(p, false);
-                    continue;
+                    if (spec.Element < 0 || !retargetClip.TryElementFrame(spec.Element, bones, out atPos, out atRot))
+                    {
+                        p.Placed = false;
+                        Show(p, false);
+                        continue;
+                    }
                 }
-                PartyPickerStage.GearRoot(at.position, at.rotation, spec.LocalOffset, out var pos, out var turn);
+                else
+                {
+                    Transform? at = spec.Element >= 0 ? bones?.ElementTransform(spec.Element) : null;
+                    if (at == null && spec.Element >= 0 && allBones != null) allBones.TryGetValue(spec.Element, out at);
+                    if (at == null || !float.IsFinite(at.position.x + at.position.y + at.position.z))
+                    {
+                        p.Placed = false;
+                        Show(p, false);
+                        continue;
+                    }
+                    atPos = at.position;
+                    atRot = at.rotation;
+                }
+                PartyPickerStage.GearRoot(atPos, atRot, spec.LocalOffset, out var pos, out var turn);
                 var t = p.Instance.Root.transform;
                 t.SetPositionAndRotation(pos, turn);
                 t.localScale = Vector3.one;
-                if (!p.Armour && allBones != null)
+                if (!p.Armour)
                 {
-                    if (!ReferenceEquals(p.FollowHolder, holderInstance) || p.FollowElement != spec.Element)
+                    if (retargetClip != null && bones != null)
                     {
-                        p.FollowHolder = holderInstance;
-                        p.FollowElement = spec.Element;
-                        p.Follow.Clear();
-                        foreach (var pair in PartyPickerStage.MatchFollow(p.Nodes, allBones, spec.Element)) p.Follow.Add(pair);
+                        if (!ReferenceEquals(p.FollowHolder, holderInstance) || p.FollowElement != spec.Element)
+                        {
+                            p.FollowHolder = holderInstance;
+                            p.FollowElement = spec.Element;
+                            p.Follow.Clear();
+                            retargetClip.MatchFollowElements(p.Nodes, spec.Element, p.RetargetFollow);
+                        }
+                        if (p.RetargetFollow.Count > 0)
+                            retargetClip.PoseFollowJoints(p.RetargetFollow, bones);
                     }
-                    for (int f = 0; f < p.Follow.Count; f++)
+                    else if (allBones != null)
                     {
-                        var (gear, own) = p.Follow[f];
-                        if (gear != null && own != null) gear.SetPositionAndRotation(own.position, own.rotation);
+                        if (!ReferenceEquals(p.FollowHolder, holderInstance) || p.FollowElement != spec.Element)
+                        {
+                            p.FollowHolder = holderInstance;
+                            p.FollowElement = spec.Element;
+                            p.Follow.Clear();
+                            p.RetargetFollow.Clear();
+                            foreach (var pair in PartyPickerStage.MatchFollow(p.Nodes, allBones, spec.Element)) p.Follow.Add(pair);
+                        }
+                        for (int f = 0; f < p.Follow.Count; f++)
+                        {
+                            var (gear, own) = p.Follow[f];
+                            if (gear != null && own != null) gear.SetPositionAndRotation(own.position, own.rotation);
+                        }
                     }
                 }
                 p.Placed = true;
@@ -307,6 +342,7 @@ namespace FFXU.Runtime.UI.Battle
             }
             p.Nodes.Clear();
             p.Follow.Clear();
+            p.RetargetFollow.Clear();
             Destroyed++;
         }
 
