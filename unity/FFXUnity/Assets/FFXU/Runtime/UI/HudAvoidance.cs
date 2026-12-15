@@ -510,6 +510,75 @@ namespace FFXU.Runtime.UI
                 if (TryElementRect(boosters.TipElement, layer, out Rect tipRect))
                     into.Add(new HudKeepOut(tipRect, HudAvoidDir.Down, screenEdge: true));
             }
+
+            // Lane B384: while a blitzball match runs, keep anchored mod windows clear of the radar, the game's
+            // bottom-right TIME/score box, the bottom-left circular minimap, the top-left play menu, the top-right
+            // stat rows, and the technique card.
+            if (!battle && Ui.Instance?.Blitz is { Shown: true } blitz)
+            {
+                Rect radarRect = TryElementRect(blitz.Box, layer, out Rect rBox)
+                    ? rBox
+                    : Blitz.BlitzRadar.ComputeLayout(layer.layout.size);
+                Rect? techRect = Ui.Instance?.BlitzCards is { TechsShown: true } cards
+                    && TryElementRect(cards.TechBox, layer, out Rect tBox)
+                    ? tBox
+                    : (Rect?)null;
+                CollectBlitzMatchKeepOuts(layer.layout.size, radarRect, techRect, into);
+            }
+        }
+
+        /// <summary>
+        /// Lane B384: appends keep-out rectangles for every blitzball match HUD element (the game's bottom-right
+        /// TIME/score box, bottom-left minimap, top-left play menu, top-right stat rows, FFXU's radar, and the
+        /// technique card) in panel-local coordinates. Pure math overload for EditMode layout verification.
+        /// </summary>
+        public static void CollectBlitzMatchKeepOuts(Vector2 panelSize, Rect radarRect, Rect? techRect, List<HudKeepOut> into)
+        {
+            if (into == null || !(panelSize.x > 1f) || !(panelSize.y > 1f)) return;
+            var frame = MessageView.DesignFrame(panelSize);
+
+            // 1. Game's bottom-right TIME / Score box (starts at ~67% of the 16:9 frame width and ~77.5% of height,
+            //    extending to the panel's right edge with screenEdge: true so ultra-wide 21:9 windows also clear
+            //    the entire TIME/score strip instead of straddling the left team crest).
+            float timeLeft = frame.x + frame.width * 0.67f;
+            var timeScore = new Rect(
+                timeLeft,
+                frame.y + frame.height * 0.775f,
+                Mathf.Max(0f, panelSize.x - timeLeft),
+                frame.height * 0.225f);
+            into.Add(new HudKeepOut(timeScore, HudAvoidDir.Left, screenEdge: true));
+
+            // 2. FFXU's whole-pool radar (right side, between top-right stat rows and bottom-right TIME/score)
+            if (radarRect.width > 1f && radarRect.height > 1f)
+                into.Add(new HudKeepOut(radarRect, HudAvoidDir.Down, screenEdge: false));
+
+            // 3. Game's top-right stat rows (up to 5 rows ending at ~33.6% of the 16:9 frame)
+            var statRows = new Rect(
+                frame.x + frame.width * 0.65f,
+                frame.y,
+                frame.width * 0.35f,
+                frame.height * 0.336f);
+            into.Add(new HudKeepOut(statRows, HudAvoidDir.Down, screenEdge: true));
+
+            // 4. Game's top-left play menu (Breakthrough / Action Commands / Pass to:)
+            var playMenu = new Rect(
+                frame.x,
+                frame.y,
+                frame.width * 0.35f,
+                frame.height * 0.35f);
+            into.Add(new HudKeepOut(playMenu, HudAvoidDir.Down, screenEdge: true));
+
+            // 5. Game's bottom-left circular minimap
+            var blitzMinimap = new Rect(
+                frame.x,
+                frame.y + frame.height * 0.64f,
+                frame.width * 0.25f,
+                frame.height * 0.36f);
+            into.Add(new HudKeepOut(blitzMinimap, HudAvoidDir.Right, screenEdge: true));
+
+            // 6. FFXU's technique card (left side while Action Commands / technique pick is open)
+            if (techRect.HasValue && techRect.Value.width > 1f && techRect.Value.height > 1f)
+                into.Add(new HudKeepOut(techRect.Value, HudAvoidDir.Right, screenEdge: false));
         }
     }
 }

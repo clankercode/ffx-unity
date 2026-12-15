@@ -978,6 +978,7 @@ end";
             StopApi12(m); // lane B290
             StopApi14(m, keepSettings); // lane B320 / B357
             StopApi20(m); // lane B375
+            StopApi21(m); // lane B384
             m.Running = false;
             for (int i = 0; i < m.Handlers.Length; i++) m.Handlers[i] = null;
             m.Required.Clear();

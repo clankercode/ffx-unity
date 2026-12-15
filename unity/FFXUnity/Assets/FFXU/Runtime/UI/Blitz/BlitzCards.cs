@@ -25,19 +25,49 @@ namespace FFXU.Runtime.UI.Blitz
     /// owner, 2026-12-09 19:07).</item>
     /// </list>
     /// </summary>
+    /// <summary>Lane B384 (API 21): one row in a mod-provided section of a blitzball card.</summary>
+    public readonly struct BlitzCardRow
+    {
+        public readonly string Label;
+        public readonly string Value;
+        public readonly bool Highlight;
+
+        public BlitzCardRow(string label, string value, bool highlight)
+        {
+            Label = label ?? "";
+            Value = value ?? "";
+            Highlight = highlight;
+        }
+    }
+
+    /// <summary>Lane B384 (API 21): a mod-provided section rendered inside (or as) the half-time intermission card.</summary>
+    public sealed class BlitzCardSection
+    {
+        public string ModId = "";
+        public string SectionId = "";
+        public string Title = "";
+        public string EmptyText = "";
+        public bool Standalone;
+        public readonly List<BlitzCardRow> Rows = new List<BlitzCardRow>();
+    }
+
     internal sealed class BlitzCards
     {
-        /// <summary>bltz0200's messages: Set Mark (our six and Done) and "Mark:" (their six and No Mark).</summary>
-        internal const int SetMarkMessage = 37, MarkMessage = 39;
+        /// <summary>bltz0200's messages: Set Mark (our six and Done), "Mark:" (their six and No Mark), and Set Techs grids.</summary>
+        internal const int SetMarkMessage = 37, MarkMessage = 39, TechGridMessage = 33, TechGridNextMessage = 34;
         internal const int Positions = 6;
         private static readonly string[] PositionNames = { "LF", "RF", "MF", "LD", "RD", "GL" };
 
-        private readonly VisualElement _parent, _tech, _setup;
+        private readonly VisualElement _parent, _tech, _setup, _modRoot;
         private readonly Label _techHead, _setupHead;
         private readonly List<Line> _techLines = new(), _setupLines = new();
+        private readonly List<BlitzCardSection> _modSections = new();
+        private int _modSectionsVersion, _renderedModVersion = -1;
+        private bool _renderedModHadNative;
         private Vector2 _size;
         private int _techKey = int.MinValue, _setupKey = int.MinValue;
-        private bool _techShown, _setupShown, _setupMark, _classic;
+        private bool _techShown, _setupShown, _setupMark, _setupHasNative, _classic;
+        private bool _lastSetUp, _lastHalfTime, _lastGridOpen, _lastBlocked;
 
         private sealed class Line
         {
@@ -60,7 +90,15 @@ namespace FFXU.Runtime.UI.Blitz
             _parent = parent;
             _tech = Card("blitz-techs", out _techHead);
             _setup = Card("blitz-setup", out _setupHead);
+            _modRoot = new VisualElement { name = "blitz-setup-mod-sections", pickingMode = PickingMode.Ignore };
+            Ui.Show(_modRoot, false);
+            _setup.Add(_modRoot);
             _parent.RegisterCallback<GeometryChangedEvent>(e => Place(e.newRect.size));
+            _setup.RegisterCallback<GeometryChangedEvent>(e =>
+            {
+                if (Mathf.Abs(e.newRect.width - e.oldRect.width) > 0.5f || Mathf.Abs(e.newRect.height - e.oldRect.height) > 0.5f)
+                    PlaceSetup();
+            });
         }
 
         private VisualElement Card(string name, out Label head)
@@ -79,17 +117,83 @@ namespace FFXU.Runtime.UI.Blitz
         internal bool SetupShown => _setupShown;
         internal VisualElement TechBox => _tech;
         internal VisualElement SetupBox => _setup;
-        internal string TechText => Dump(_techHead, _techLines);
-        internal string SetupText => Dump(_setupHead, _setupLines);
+        internal string TechText => Dump(_techHead, _techLines, null);
+        internal string SetupText => Dump(_setupHead, _setupLines, _modRoot);
+        internal int ModSectionCount => _modSections.Count;
 
-        private static string Dump(Label head, List<Line> lines)
+        /// <summary>Lane B384 (API 21): registers or updates a mod-provided section on the half-time intermission card.</summary>
+        internal void SetModSection(string modId, string sectionId, string title, string emptyText, bool standalone,
+            IReadOnlyList<BlitzCardRow> rows)
         {
-            var b = new StringBuilder(head.text);
+            BlitzCardSection? existing = null;
+            for (int i = 0; i < _modSections.Count; i++)
+            {
+                if (string.Equals(_modSections[i].ModId, modId, StringComparison.Ordinal)
+                    && string.Equals(_modSections[i].SectionId, sectionId, StringComparison.Ordinal))
+                {
+                    existing = _modSections[i];
+                    break;
+                }
+            }
+            if (existing == null)
+            {
+                existing = new BlitzCardSection { ModId = modId, SectionId = sectionId };
+                _modSections.Add(existing);
+            }
+            existing.Title = title ?? "";
+            existing.EmptyText = emptyText ?? "";
+            existing.Standalone = standalone;
+            existing.Rows.Clear();
+            if (rows != null)
+                for (int i = 0; i < rows.Count; i++) existing.Rows.Add(rows[i]);
+            _modSectionsVersion++;
+        }
+
+        /// <summary>Lane B384 (API 21): removes one section (or all sections for <paramref name="modId"/> when null).</summary>
+        internal bool ClearModSection(string modId, string? sectionId)
+        {
+            bool removed = false;
+            for (int i = _modSections.Count - 1; i >= 0; i--)
+            {
+                if (!string.Equals(_modSections[i].ModId, modId, StringComparison.Ordinal)) continue;
+                if (sectionId != null && !string.Equals(_modSections[i].SectionId, sectionId, StringComparison.Ordinal)) continue;
+                _modSections.RemoveAt(i);
+                removed = true;
+            }
+            if (removed) _modSectionsVersion++;
+            return removed;
+        }
+
+        private static string Dump(Label head, List<Line> lines, VisualElement? modRoot)
+        {
+            var b = new StringBuilder(head.style.display != DisplayStyle.None ? head.text : "");
             foreach (var l in lines)
                 if (l.Row.style.display != DisplayStyle.None)
-                    b.Append('\n').Append(MessageView.Clean(l.Name.text)).Append(" | ").Append(MessageView.Clean(l.Value.text))
+                {
+                    if (b.Length > 0) b.Append('\n');
+                    b.Append(MessageView.Clean(l.Name.text)).Append(" | ").Append(MessageView.Clean(l.Value.text))
                         .Append(l.Row.ClassListContains("blitz-card-off") ? " (off)" : "")
                         .Append(l.Row.ClassListContains("blitz-card-on") ? " (cursor)" : "");
+                }
+            if (modRoot != null && modRoot.style.display != DisplayStyle.None)
+            {
+                for (int i = 0; i < modRoot.childCount; i++)
+                {
+                    var child = modRoot[i];
+                    if (child.style.display == DisplayStyle.None) continue;
+                    if (child is Label lbl)
+                    {
+                        if (b.Length > 0) b.Append('\n');
+                        b.Append(MessageView.Clean(lbl.text));
+                    }
+                    else if (child.childCount >= 2 && child[0] is Label lName && child[1] is Label lVal)
+                    {
+                        if (b.Length > 0) b.Append('\n');
+                        b.Append(MessageView.Clean(lName.text)).Append(" | ").Append(MessageView.Clean(lVal.text))
+                            .Append(child.ClassListContains("blitz-card-on") ? " (ours)" : "");
+                    }
+                }
+            }
             return b.ToString();
         }
 
@@ -110,15 +214,26 @@ namespace FFXU.Runtime.UI.Blitz
 
         /// <summary>The "Mark:" card's inset from the frame's bottom-right corner, a share of the frame.</summary>
         internal const float MarkInset = 0.025f;
+        /// <summary>Minimum viewport padding (panel units) so mod sections never push the set-up card off screen.</summary>
+        internal const float ViewportInset = 8f;
 
         /// <summary>
         /// The set-up card's box for a card of <paramref name="cardSize"/> (panel units): Set Mark's top-left corner at
-        /// its point, "Mark:"'s bottom-right corner at its point (<see cref="SetupOrigin"/>).
+        /// its point, "Mark:"'s bottom-right corner at its point (<see cref="SetupOrigin"/>), clamped inside
+        /// <paramref name="panelSize"/> so mod sections never push the card off screen at any aspect ratio or UI scale.
         /// </summary>
         internal static Rect SetupRect(Vector2 panelSize, bool markMode, Vector2 cardSize)
         {
             var at = SetupOrigin(panelSize, markMode);
-            return markMode ? new Rect(at - cardSize, cardSize) : new Rect(at, cardSize);
+            float maxW = Mathf.Max(0f, panelSize.x - 2f * ViewportInset);
+            float maxH = Mathf.Max(0f, panelSize.y - 2f * ViewportInset);
+            float w = Mathf.Min(cardSize.x, maxW);
+            float h = Mathf.Min(cardSize.y, maxH);
+            float x = markMode ? at.x - w : at.x;
+            float y = markMode ? at.y - h : at.y;
+            float maxX = Mathf.Max(ViewportInset, panelSize.x - ViewportInset - w);
+            float maxY = Mathf.Max(ViewportInset, panelSize.y - ViewportInset - h);
+            return new Rect(Mathf.Clamp(x, ViewportInset, maxX), Mathf.Clamp(y, ViewportInset, maxY), w, h);
         }
 
         internal void Place(Vector2 size)
@@ -135,6 +250,24 @@ namespace FFXU.Runtime.UI.Blitz
         private void PlaceSetup()
         {
             if (!(_size.x > 0f) || !(_size.y > 0f)) return;
+            _setup.style.maxHeight = Mathf.Max(0f, _size.y - 2f * ViewportInset);
+            var cardSize = _setup.layout.size;
+            bool laidOut = !float.IsNaN(cardSize.x) && !float.IsNaN(cardSize.y) && cardSize.x > 1f && cardSize.y > 1f;
+            if (laidOut)
+            {
+                var r = SetupRect(_size, _setupMark, cardSize);
+                if (_setupMark)
+                {
+                    _setup.style.left = StyleKeyword.Auto; _setup.style.top = StyleKeyword.Auto;
+                    _setup.style.right = _size.x - r.xMax; _setup.style.bottom = _size.y - r.yMax;
+                }
+                else
+                {
+                    _setup.style.right = StyleKeyword.Auto; _setup.style.bottom = StyleKeyword.Auto;
+                    _setup.style.left = r.x; _setup.style.top = r.y;
+                }
+                return;
+            }
             var at = SetupOrigin(_size, _setupMark);
             if (_setupMark)
             {
@@ -157,13 +290,16 @@ namespace FFXU.Runtime.UI.Blitz
         internal void Hide()
         {
             if (_techShown) { _techShown = false; Ui.Show(_tech, false); _techKey = int.MinValue; }
-            if (_setupShown) { _setupShown = false; Ui.Show(_setup, false); _setupKey = int.MinValue; }
+            if (_setupShown) { _setupShown = false; _setupHasNative = false; Ui.Show(_setup, false); _setupKey = int.MinValue; }
+            _lastSetUp = false; _lastHalfTime = false; _lastGridOpen = false;
         }
 
-        /// <summary>Per drawn frame: hides while a menu covers the game and syncs the Classic look (F7).</summary>
+        /// <summary>Per drawn frame: hides while a menu covers the game, syncs Classic look (F7), and reflects live mod section edits.</summary>
         internal void Cover(bool blocked)
         {
+            _lastBlocked = blocked;
             if (blocked) Hide();
+            else if (_lastSetUp && _renderedModVersion != _modSectionsVersion) RefreshModSections();
             SyncLook();
         }
 
@@ -177,24 +313,125 @@ namespace FFXU.Runtime.UI.Blitz
         }
 
         /// <summary>Once per new game update, after the radar has read <paramref name="state"/>.</summary>
-        internal void Render(BlitzState state, Snapshot s, UiText text, bool blocked)
+        internal void Render(BlitzState state, Snapshot s, UiText text, bool blocked) =>
+            Render(state, null, s, text, blocked);
+
+        /// <summary>Once per new game update, after the radar has read <paramref name="state"/> and <paramref name="scorers"/>.</summary>
+        internal void Render(BlitzState state, BlitzScorers? scorers, Snapshot s, UiText text, bool blocked)
         {
             SyncLook();
+            _lastBlocked = blocked;
             if (blocked || s.World.Battle || text.Game == null) { Hide(); return; }
             if (_size == Vector2.zero) Place(_parent.layout.size);
             bool techs = TechCardWanted(state);
             if (techs) RenderTechs(state, text);
             else if (_techShown) { _techShown = false; Ui.Show(_tech, false); _techKey = int.MinValue; }
             int window = -1, message = -1;
+            bool gridOpen = false;
             if (state.SetUp)
-                for (int w = 0; w < BlitzState.Windows && window < 0; w++)
+                for (int w = 0; w < BlitzState.Windows; w++)
                 {
                     int m = state.MessageIn(w);
-                    if (m == SetMarkMessage || m == MarkMessage) { window = w; message = m; }
+                    if (m == TechGridMessage || m == TechGridNextMessage) gridOpen = true;
+                    if (window < 0 && (m == SetMarkMessage || m == MarkMessage)) { window = w; message = m; }
                 }
+            _lastSetUp = state.SetUp;
+            _lastHalfTime = scorers != null && scorers.Active && scorers.HalfTime;
+            _lastGridOpen = gridOpen;
             int cursor = window >= 0 ? CursorOf(s, window) : -1;
-            if (window >= 0 && cursor >= 0 && cursor < Positions) RenderSetup(state, text, message, cursor);
-            else if (_setupShown) { _setupShown = false; Ui.Show(_setup, false); _setupKey = int.MinValue; }
+            if (window >= 0 && cursor >= 0 && cursor < Positions)
+            {
+                _setupHasNative = true;
+                Ui.Show(_setupHead, true);
+                RenderSetup(state, text, message, cursor);
+                RefreshModSections();
+            }
+            else
+            {
+                _setupHasNative = false;
+                _setupKey = int.MinValue;
+                RefreshModSections();
+            }
+        }
+
+        private bool HasStandaloneModSection()
+        {
+            for (int i = 0; i < _modSections.Count; i++)
+                if (_modSections[i].Standalone) return true;
+            return false;
+        }
+
+        private void RefreshModSections()
+        {
+            bool allowStandalone = _lastSetUp && _lastHalfTime && !_lastGridOpen && !_lastBlocked && HasStandaloneModSection();
+            bool showMod = _setupHasNative ? _modSections.Count > 0 : allowStandalone;
+            if (!_setupHasNative && !showMod)
+            {
+                if (_setupShown) { _setupShown = false; Ui.Show(_setup, false); }
+                Ui.Show(_modRoot, false);
+                _renderedModVersion = _modSectionsVersion;
+                _renderedModHadNative = false;
+                return;
+            }
+            if (!_setupHasNative)
+            {
+                if (_setupMark) { _setupMark = false; PlaceSetup(); }
+                Ui.Show(_setupHead, false);
+                for (int i = 0; i < _setupLines.Count; i++) Ui.Show(_setupLines[i].Row, false);
+                if (!_setupShown) { _setupShown = true; Ui.Show(_setup, true); }
+            }
+            if (!showMod)
+            {
+                Ui.Show(_modRoot, false);
+                _renderedModVersion = _modSectionsVersion;
+                _renderedModHadNative = _setupHasNative;
+                return;
+            }
+            if (_renderedModVersion != _modSectionsVersion || _renderedModHadNative != _setupHasNative)
+            {
+                _renderedModVersion = _modSectionsVersion;
+                _renderedModHadNative = _setupHasNative;
+                _modRoot.Clear();
+                bool first = !_setupHasNative;
+                for (int si = 0; si < _modSections.Count; si++)
+                {
+                    var sec = _modSections[si];
+                    if (!_setupHasNative && !sec.Standalone) continue;
+                    if (!first)
+                    {
+                        var sep = new VisualElement { pickingMode = PickingMode.Ignore };
+                        sep.AddToClassList("blitz-card-sep");
+                        _modRoot.Add(sep);
+                    }
+                    first = false;
+                    if (sec.Title.Length > 0)
+                    {
+                        var head = Ui.Label(_modRoot, _setupHasNative ? "blitz-card-subhead" : "blitz-card-head");
+                        head.enableRichText = false;
+                        head.text = sec.Title;
+                    }
+                    if (sec.Rows.Count == 0 && sec.EmptyText.Length > 0)
+                    {
+                        var empty = Ui.Label(_modRoot, "blitz-card-empty");
+                        empty.enableRichText = false;
+                        empty.text = sec.EmptyText;
+                    }
+                    else
+                    {
+                        for (int ri = 0; ri < sec.Rows.Count; ri++)
+                        {
+                            var r = sec.Rows[ri];
+                            var line = new Line(_modRoot);
+                            line.Row.AddToClassList("blitz-card-mod-row");
+                            line.Name.enableRichText = false;
+                            line.Value.enableRichText = false;
+                            Set(line, r.Label, r.Value, false, r.Highlight);
+                        }
+                    }
+                }
+            }
+            if (_modRoot.childCount > 0) _modRoot.BringToFront();
+            Ui.Show(_modRoot, _modRoot.childCount > 0);
         }
 
         /// <summary>The card shows while the game offers our holder its Action Commands or its techniques.</summary>
