@@ -1248,7 +1248,8 @@ namespace FFXU.Runtime.UI
                 if (item)
                 {
                     Ui.Text(_name, text.Kernel(line.Item));
-                    Ui.Text(_count, Times[Math.Min(line.Count, Times.Length - 1)]);
+                    // the count is added up over the battle: past the x series' last string (255) it reads its own number
+                    Ui.Text(_count, (uint)line.Count < (uint)Times.Length ? Times[line.Count] : "×" + line.Count.ToString("N0", Numbers));
                 }
                 else
                 {

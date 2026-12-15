@@ -578,5 +578,41 @@ namespace FFXU.Tests.EditMode
             Assert.That(BattleData.StolenCount(available: true, records: 0, bytes, view), Is.EqualTo(0));
             Assert.That(BattleData.StolenCount(available: false, records: 1, bytes, view), Is.EqualTo(0), "no view");
         }
+        [Test]
+        public void AnAddedUpCountPastTheTimesSeriesReadsItsOwnNumber()
+        {
+            // the band adds one thief's steals of one item up (each record keeps at most 99): three of them are 297,
+            // past the last string of the x series (255)
+            using var host = new EditorPanelHost(1600, 900);
+            BattleEndView.SuppressBackdrop = true;
+            SpoilsModelStage.SuppressRender = true;
+            using var view = new BattleEndView(host.Root, host.Ui);
+            try
+            {
+                typeof(BattleData).GetMethod("Forget", Any)!.Invoke(BattleData.Shared, null);
+                var end = Results();
+                var s = Snap(end, "Tidus", "Yuna");
+                var text = Text();
+                view.Staged = end;
+                view.StagedView = StealsView((0, Tonic, 99, 0), (0, Tonic, 99, 0), (0, Tonic, 99, 0));
+                Settle(host, view, s, text);
+                Assert.That(StolenRows(view).Count, Is.EqualTo(1), "one row for the one thief and item");
+                Assert.That(RowText(StolenRows(view)[0]), Is.EqualTo(("Tidus", "Hi-Potion", "×297")));
+
+                // the edge of the series: 255 is its last string, 256 is the first past it
+                view.StagedView = StealsView((0, Tonic, 99, 0), (0, Tonic, 99, 0), (0, Tonic, 57, 0));
+                Settle(host, view, s, text);
+                Assert.That(RowText(StolenRows(view)[0]), Is.EqualTo(("Tidus", "Hi-Potion", "×255")));
+                view.StagedView = StealsView((0, Tonic, 99, 0), (0, Tonic, 99, 0), (0, Tonic, 58, 0));
+                Settle(host, view, s, text);
+                Assert.That(RowText(StolenRows(view)[0]), Is.EqualTo(("Tidus", "Hi-Potion", "×256")));
+            }
+            finally
+            {
+                BattleEndView.SuppressBackdrop = false;
+                SpoilsModelStage.SuppressRender = false;
+            }
+        }
+
     }
 }
