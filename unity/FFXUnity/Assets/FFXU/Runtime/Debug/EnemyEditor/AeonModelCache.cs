@@ -74,6 +74,8 @@ namespace FFXU.Runtime.DebugTools
             }
         }
 
+        /// <summary><c>--no-aeon-preload</c> was given.</summary>
+        internal static bool Disabled => Cache.Disabled;
         internal static bool PreloadStarted => Cache.PreloadStarted;
         internal static bool PreloadDone => Cache.PreloadDone;
         internal static int ReadyCount => Cache.ReadyCount;

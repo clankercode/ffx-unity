@@ -14,7 +14,9 @@ namespace FFXU.Runtime.DebugTools
     /// picker's and the menu model views' <c>library.Load("chr", ...)</c> calls then complete on the spot, so
     /// their first open no longer waits on a load. Its staged, framed instances are also the loading showcase's
     /// party pool (borrow/return, like the aeons); entries nobody borrows sit disabled with zero per-frame work.
-    /// <c>--no-party-preload</c> turns the preload off.
+    /// <c>--no-party-preload</c> turns the preload off, and it stays off below <see cref="MinSystemMemoryMb"/> of system
+    /// memory. It starts only once the aeons' preload is done or off (<see cref="StateView3D"/>), so the two never share
+    /// the library's load slots and each preload line's memory figure is its own.
     /// </summary>
     internal static class PartyModelCache
     {
@@ -25,8 +27,17 @@ namespace FFXU.Runtime.DebugTools
             "c001", "c002", "c003", "c004", "c005", "c006", "c007",
         };
 
+        /// <summary>
+        /// Below this much system memory the party preload stays off (review of lane B414: ~66 MB of imports and staged
+        /// instances the party picker and menu views otherwise load on first open; a small machine keeps its memory).
+        /// </summary>
+        internal const int MinSystemMemoryMb = 8192;
+
         private static readonly ResidentModelCache Cache =
-            new(PartyModels, "party-preload", "party-preload", "FFXU party model cache stage");
+            new(PartyModels, "party-preload", "party-preload", "FFXU party model cache stage", MinSystemMemoryMb);
+
+        /// <summary><c>--no-party-preload</c>, or a machine below <see cref="MinSystemMemoryMb"/>.</summary>
+        internal static bool Disabled => Cache.Disabled;
 
         internal static bool PreloadStarted => Cache.PreloadStarted;
         internal static bool PreloadDone => Cache.PreloadDone;

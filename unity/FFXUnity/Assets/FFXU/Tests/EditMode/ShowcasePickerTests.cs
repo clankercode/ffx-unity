@@ -358,6 +358,35 @@ namespace FFXU.Tests
             Assert.That(next.Model, Is.EqualTo("f002"), "with another model resident, the last one is not repeated");
         }
 
+        [Test]
+        public void TheIdlePreloadTickAllocatesNothing()
+        {
+            // StateView3D ticks both caches on every frame of the session, long after their preloads end
+            for (int i = 0; i < 4; i++) { AeonModelCache.TickPreload(null, null, ""); PartyModelCache.TickPreload(null, null, ""); }
+            int allocs = Allocations.Least(() =>
+            {
+                for (int i = 0; i < 200; i++)
+                {
+                    AeonModelCache.TickPreload(null, null, "");
+                    PartyModelCache.TickPreload(null, null, "");
+                }
+            });
+            Assert.That(allocs, Is.EqualTo(0), "the preload's per-frame tick allocates nothing");
+        }
+
+        [Test]
+        public void ASmallMachineKeepsThePreloadOff()
+        {
+            var big = new ResidentModelCache(new[] { "c001" }, "test-preload", "test-preload", "test stage", minSystemMemoryMb: 1);
+            var small = new ResidentModelCache(new[] { "c001" }, "test-preload", "test-preload", "test stage", minSystemMemoryMb: int.MaxValue);
+            var any = new ResidentModelCache(new[] { "c001" }, "test-preload", "test-preload", "test stage");
+            Assert.That(big.Disabled, Is.False, "enough memory: on");
+            Assert.That(small.Disabled, Is.True, "below the minimum: off");
+            Assert.That(small.LowMemory, Is.True);
+            Assert.That(any.Disabled, Is.False, "no minimum (the aeons): on");
+            Assert.That(PartyModelCache.MinSystemMemoryMb, Is.GreaterThan(0), "the party's preload has a minimum");
+        }
+
         [OneTimeTearDown]
         public void DestroySynthMesh()
         {
