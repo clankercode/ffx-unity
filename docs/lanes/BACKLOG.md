@@ -3658,3 +3658,12 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   (a) with passwords hidden, search coordinates and destination names still show (the request named only the
   password setting); (b) the Airship Helper card has no description line and is now the first card on
   Settings › Mods.
+- **B376 blitz-tech-colours landed 713cfccf7** (d7724b263; agy Neon lane + agy Neon review: land with follow-ups, 2
+  fixes: MessageView lines over 120 chars, KeyHintRows kept the new cyan highlight). `MessageView` keeps both colour
+  nibbles (face/echo, as `TOSetDrawInfo`) and its palette is the game's tint table (FFX.exe `0x00b5f890`, checked
+  byte for byte); every screen that draws coloured game text listed in the review, all match the game; B47 white and
+  Al Bhed pink unchanged. 11 of 15 tests fail on the old code. POSTLAND OK (compile,
+  `Blitz|MessageText|MessageView|KeyHint|GameUi|Tutorial|AlBhed|Arena` 257/257). Owner check 340. Follow-ups: (a)
+  German `{0a:71}` (2 lines) draws plain white; the game has a red echo there; (b) `#9cf6fb` is faint alone on the
+  teal water (one constant); (c) `BlitzSelfTest.Menus.cs` logs `card -1no` (missing space); (d) flaky
+  `--selftest-tutorial-machines=help` double-click race on fast hosts.

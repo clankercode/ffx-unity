@@ -2412,6 +2412,12 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      appear and the button reads **Hide passwords**. Unlock still needs **Allow cheat mods**. A data folder that already
      saved "Show passwords" On keeps showing them: a saved choice beats the default.
      Result:
+340. **Learnable blitz techniques in cyan; game text in the game's own colours** (B376 blitz-tech-colours, 713cfccf7).
+     On a blitzball Set Mark card, a technique the player can learn from that opponent is drawn cyan; others stay
+     white. Game text everywhere now uses the game's own tint table: headings yellow (were red), dimmed names grey
+     (were blue), selected Pass/Shoot cyan, the red team red (was green). Al Bhed known letters stay pink. Do the
+     colours look like the game's, in both looks? If the cyan on the teal water is too faint, say so (one-line change).
+     Result:
 ## Done
 
 291. **Zanarkand cloister skip lands you at Spectral Keeper** (B321 zanarkand-cloister, 0c1f5f322). Enter the Zanarkand
