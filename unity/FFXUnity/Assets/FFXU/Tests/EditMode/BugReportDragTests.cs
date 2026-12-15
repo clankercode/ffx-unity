@@ -4,6 +4,7 @@
 // open, and a move allocates nothing.
 #nullable enable
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Reflection;
@@ -117,29 +118,85 @@ namespace FFXU.Tests
                 }
             }
 
+            /// <summary>
+            /// How the runtime panel names a pointer (lane B409's review): the mouse 0 (<c>PointerId.mousePointerId</c>), a
+            /// touch from 1, a pen after them, and no valid pointer -1 (<c>PointerId.invalidPointerId</c>), as
+            /// <c>monodis</c> reads the class's constructor in the editor 6000.3 ships with. An event made from a Unity
+            /// <see cref="Event"/>, as the checks and the self-check make theirs, is a mouse's: it carries the mouse's id.
+            /// </summary>
+            internal static int MousePointer => PointerId.mousePointerId;
+            internal static int InvalidPointer => PointerId.invalidPointerId;
+            internal static int TouchPointer => PointerId.touchPointerIdBase;
+
+            private static Event Mouse(EventType type, Vector2 at) => new() { type = type, button = 0, mousePosition = at };
+
             /// <summary>A left button's press on <paramref name="target"/> (it bubbles to the box); answers the pointer's id.</summary>
             internal int Down(VisualElement target, Vector2 at)
             {
-                using var evt = PointerDownEvent.GetPooled(new Event { type = EventType.MouseDown, button = 0, mousePosition = at });
+                using var evt = PointerDownEvent.GetPooled(Mouse(EventType.MouseDown, at));
                 evt.target = target;
                 target.SendEvent(evt);
                 return evt.pointerId;
             }
 
+            /// <summary>The same press, by the pointer <paramref name="pointerId"/> names (the player's own mouse: <see cref="MousePointer"/>).</summary>
+            internal void DownAs(VisualElement target, Vector2 at, int pointerId) => Send(PointerDownEvent.GetPooled(Mouse(EventType.MouseDown, at)), target, pointerId);
+
             /// <summary>A move with the button held, to <paramref name="target"/>: while the box has the pointer, the panel sends it there.</summary>
             internal void Move(VisualElement target, Vector2 at)
             {
-                using var evt = PointerMoveEvent.GetPooled(new Event { type = EventType.MouseDrag, button = 0, mousePosition = at });
+                using var evt = PointerMoveEvent.GetPooled(Mouse(EventType.MouseDrag, at));
                 evt.target = target;
                 target.SendEvent(evt);
             }
 
+            internal void MoveAs(VisualElement target, Vector2 at, int pointerId) => Send(PointerMoveEvent.GetPooled(Mouse(EventType.MouseDrag, at)), target, pointerId);
+
             /// <summary>The left button's release, to <paramref name="target"/>.</summary>
             internal void Up(VisualElement target, Vector2 at)
             {
-                using var evt = PointerUpEvent.GetPooled(new Event { type = EventType.MouseUp, button = 0, mousePosition = at });
+                using var evt = PointerUpEvent.GetPooled(Mouse(EventType.MouseUp, at));
                 evt.target = target;
                 target.SendEvent(evt);
+            }
+
+            internal void UpAs(VisualElement target, Vector2 at, int pointerId) => Send(PointerUpEvent.GetPooled(Mouse(EventType.MouseUp, at)), target, pointerId);
+
+            /// <summary>The pointer's interaction is cancelled (the system took the pointer, a touch was cancelled), to <paramref name="target"/>.</summary>
+            internal void CancelAs(VisualElement target, Vector2 at, int pointerId) => Send(PointerCancelEvent.GetPooled(), target, pointerId);
+
+            /// <summary>
+            /// Where a pointer event keeps its id: the runtime panel's dispatcher sets it from the device and nothing public
+            /// does, so the field is taken by name, once for each kind of event (each has its own closed base type).
+            /// </summary>
+            private static readonly Dictionary<Type, FieldInfo?> PointerIdFields = new();
+            private const string PointerIdName = "<pointerId>k__BackingField";
+
+            private static FieldInfo? PointerIdFieldOf(EventBase evt)
+            {
+                var kind = evt.GetType();
+                if (!PointerIdFields.TryGetValue(kind, out var field))
+                {
+                    for (var t = kind; t != null && t != typeof(EventBase); t = t.BaseType)
+                    {
+                        field = t.GetField(PointerIdName, Any);
+                        if (field != null) break;
+                    }
+                    PointerIdFields[kind] = field;
+                }
+                return field;
+            }
+
+            private static void Send(EventBase evt, VisualElement target, int pointerId)
+            {
+                using (evt)
+                {
+                    var field = PointerIdFieldOf(evt);
+                    Assert.That(field, Is.Not.Null, "a pointer event's id can be set as the runtime panel sets it");
+                    field!.SetValue(evt, pointerId);
+                    evt.target = target;
+                    target.SendEvent(evt);
+                }
             }
 
             /// <summary>A key down that types <paramref name="character"/>, to <paramref name="target"/>.</summary>
@@ -266,6 +323,25 @@ namespace FFXU.Tests
                 for (int i = 1; i <= steps; i++) Move(from + by * (i / (float)steps));
                 Release(from + by);
             }
+
+            /// <summary>
+            /// A press, a move, a release or a cancel by the pointer <paramref name="pointerId"/> names, as the player's own
+            /// events are (lane B409's review): the runtime panel's names differ from an event made from a Unity Event.
+            /// </summary>
+            internal void Pointer(string kind, VisualElement on, Vector2 at, int pointerId)
+            {
+                switch (kind)
+                {
+                    case "press": _host.DownAs(on, at, pointerId); break;
+                    case "move": _host.MoveAs(on, at, pointerId); break;
+                    case "release": _host.UpAs(on, at, pointerId); break;
+                    default: _host.CancelAs(on, at, pointerId); break;
+                }
+                _host.StepLayout();
+            }
+
+            internal VisualElement? Pick(Vector2 at) => _host.Root.panel.Pick(at);
+            internal LayoutHost Host => _host;
 
             /// <summary>Types <paramref name="text"/> to the focused element: a key down a character.</summary>
             internal void Type(string text)
@@ -682,8 +758,263 @@ namespace FFXU.Tests
             Assert.That(BugReports.SelfTestTookTyping(was, was, ""), Is.False, "nothing to type");
         }
 
-        // ---- rules ----
+        // ---- review (lane B409): the player's own pointer events, the panel's picking, the box closed mid-drag ----
 
+        /// <summary>
+        /// The drags of the panel's own pointers: the mouse's (id 0) and a touch's. A press, moves and a release by each
+        /// move the box and end the drag; the panel taking the pointer ends it; a cancelled pointer ends it.
+        /// </summary>
+        [Test]
+        public void DragsOfThePanelsOwnMouseAndTouchEventsEndWithTheirRelease()
+        {
+            int mouse = LayoutHost.MousePointer;
+
+            using var open = new OpenBox(1920, 1080, 1.0f);
+            Rect start = open.Place;
+            var from = open.TitleRow.worldBound.center;
+            open.Pointer("press", open.TitleRow, from, mouse);
+            open.Pointer("move", open.Box, from + new Vector2(-60, 40), mouse);
+            Assert.That(open.Report.Dragging, Is.True, "the mouse's drag is on");
+            open.Pointer("release", open.Box, from + new Vector2(-60, 40), mouse);
+            Assert.That(open.Report.Dragging, Is.False, "the mouse's release ends the drag");
+            Assert.That(open.Box.HasPointerCapture(mouse), Is.False, "and lets the mouse go");
+            Assert.That(Has(open, Dragging), Is.False, "the dim is not the drag's clear one");
+            Assert.That(Has(open, Moved), Is.True, "the dim stays light: the box was moved");
+            Rect left = open.Place;
+            SameRect(left, new Rect(start.min + new Vector2(-60, 40), start.size), "the box is where the mouse left it");
+            open.Pointer("move", open.Box, from + new Vector2(400, 300), mouse);
+            SameRect(open.Place, left, "once let go, the box does not follow the mouse");
+
+            // a second drag of the mouse starts where the box is now, and the panel taking the pointer ends it
+            from = open.TitleRow.worldBound.center;
+            open.Pointer("press", open.TitleRow, from, mouse);
+            open.Pointer("move", open.Box, from + new Vector2(20, 0), mouse);
+            Assert.That(open.Report.Dragging, Is.True, "a second drag of the mouse");
+            left = open.Place;
+            open.Box.ReleasePointer(mouse);
+            open.Host.StepLayout();
+            open.Pointer("move", open.Box, from + new Vector2(20, 0), mouse);
+            Assert.That(open.Report.Dragging, Is.False, "the lost capture ends the mouse's drag");
+            open.Pointer("move", open.Box, from + new Vector2(200, 200), mouse);
+            SameRect(open.Place, left, "no move after the lost capture");
+
+            // a cancelled pointer (the system took it) ends a drag the same way
+            from = open.TitleRow.worldBound.center;
+            open.Pointer("press", open.TitleRow, from, mouse);
+            open.Pointer("move", open.Box, from + new Vector2(0, 30), mouse);
+            Assert.That(open.Report.Dragging, Is.True, "dragging");
+            left = open.Place;
+            open.Pointer("cancel", open.Box, from + new Vector2(0, 30), mouse);
+            Assert.That(open.Report.Dragging, Is.False, "a cancelled pointer ends the drag");
+            open.Pointer("move", open.Box, from + new Vector2(0, 90), mouse);
+            SameRect(open.Place, left, "no move after the cancelled pointer");
+
+            // a touch: the same, by its own id
+            int touch = LayoutHost.TouchPointer;
+            from = open.TitleRow.worldBound.center;
+            start = open.Place;
+            open.Pointer("press", open.TitleRow, from, touch);
+            Assert.That(open.Box.HasPointerCapture(touch), Is.True, "the box takes the touch");
+            open.Pointer("move", open.Box, from + new Vector2(50, -20), touch);
+            Assert.That(open.Report.Dragging, Is.True, "the touch's drag is on");
+            open.Pointer("release", open.Box, from + new Vector2(50, -20), touch);
+            Assert.That(open.Report.Dragging, Is.False, "the touch's release ends the drag");
+            Assert.That(open.Box.HasPointerCapture(touch), Is.False, "and lets the touch go");
+            SameRect(open.Place, new Rect(start.min + new Vector2(50, -20), start.size), "the box is where the touch left it");
+        }
+
+        /// <summary>
+        /// The box names "no pointer pressed" by a name of its own, which is none of the panel's ids: the mouse's, a
+        /// touch's, or the invalid pointer's. It was -1, the invalid pointer's own id, which an event made that way carries:
+        /// a release or a lost capture of such an event then read as the end of a press that never was. No player path
+        /// reaches it (the panel does not dispatch an event with the invalid id: <c>SendEvent</c> throws on one), so this
+        /// is a name for a fact the code leaned on, not a bug fix.
+        /// </summary>
+        [Test]
+        public void NoPointerPressedIsNamedByTheBoxAndIsNoPointerThePanelNames()
+        {
+            var none = typeof(BugReports).GetField("DragNoPointer", Any)?.GetRawConstantValue();
+            TestContext.WriteLine($"pointer ids: the mouse {LayoutHost.MousePointer}, a touch {LayoutHost.TouchPointer}, "
+                + $"invalid {LayoutHost.InvalidPointer}, the box's own none {none}");
+            Assert.That(LayoutHost.InvalidPointer, Is.EqualTo(-1), "the panel's invalid id (the box once took it for no pointer pressed)");
+            Assert.That(LayoutHost.MousePointer, Is.Not.EqualTo(LayoutHost.InvalidPointer), "the runtime panel's mouse id differs from an event's invalid id");
+            Assert.That(none, Is.Not.Null, "the box has a name of its own for no pointer pressed");
+            Assert.That(none, Is.Not.EqualTo(LayoutHost.MousePointer), "and it is not the mouse's id");
+            Assert.That(none, Is.Not.EqualTo(LayoutHost.InvalidPointer), "nor the invalid id");
+            Assert.That(none, Is.Not.EqualTo(LayoutHost.TouchPointer), "nor a touch's");
+
+            // a press is still taken once only, and ended once
+            using var open = new OpenBox(1280, 720, 1.0f);
+            var at = open.TitleRow.worldBound.center;
+            open.Pointer("press", open.TitleRow, at, LayoutHost.MousePointer);
+            open.Pointer("release", open.Box, at, LayoutHost.MousePointer);
+            open.Pointer("release", open.Box, at, LayoutHost.MousePointer);
+            open.Pointer("cancel", open.Box, at, LayoutHost.MousePointer);
+            Assert.That(open.Report.Dragging, Is.False, "nothing is dragged after the press is over");
+            Assert.That(Has(open, Moved), Is.False, "nor counted as moved");
+        }
+
+        /// <summary>
+        /// A press as the player makes it: the panel picks what lies under the pointer, and that is the event's target. The
+        /// title's text, the grip and the row's empty end pick the row; the note's text the note; the box's padding the box;
+        /// the field's text and the buttons themselves. Only the first three drag, and each of them leaves the focus where
+        /// it was.
+        /// </summary>
+        [Test]
+        public void APressWhereThePanelPicksItDragsOnlyFromTheHandles()
+        {
+            int mouse = LayoutHost.MousePointer;
+            using var open = new OpenBox(1920, 1080, 1.0f);
+            var grip = open.Box.Q("pc-report-grip")!;
+            var field = open.Input.Q<TextElement>()!;
+            Rect row = open.TitleRow.worldBound;
+            var rowEnd = new Vector2(row.xMax - 3f, row.center.y); // the row's right end, right of the grip: no child lies there
+
+            // what the panel picks, as the player's press finds it
+            Assert.That(open.Pick(open.Title.worldBound.center), Is.SameAs(open.TitleRow), "the title's text: the row (the label takes no presses)");
+            Assert.That(open.Pick(grip.worldBound.center), Is.SameAs(open.TitleRow), "the grip: the row");
+            Assert.That(open.Pick(rowEnd), Is.SameAs(open.TitleRow), "the row's empty end: the row");
+            Assert.That(open.Pick(open.Note.worldBound.center), Is.SameAs(open.Note), "the note's text: the note");
+            Assert.That(open.Pick(open.Place.min + new Vector2(6, 6)), Is.SameAs(open.Box), "the box's padding: the box");
+            Assert.That(open.Pick(field.worldBound.center), Is.SameAs(field), "the field's text: the field");
+            Assert.That(open.Pick(open.Save.worldBound.center), Is.SameAs(open.Save), "Save: the button");
+            Assert.That(open.Pick(open.Cancel.worldBound.center), Is.SameAs(open.Cancel), "Cancel: the button");
+
+            // the handles, each pressed where it lies now (the box has moved since the one before)
+            var caret = open.Focused;
+            Assert.That(open.FieldHasFocus, Is.True, "the field has the focus before");
+            Rect start = open.Place;
+            foreach (string what in new[] { "the title's text", "the grip", "the row's end", "the note" })
+            {
+                Vector2 at = what switch
+                {
+                    "the title's text" => open.Title.worldBound.center,
+                    "the grip" => grip.worldBound.center,
+                    "the row's end" => new Vector2(open.TitleRow.worldBound.xMax - 3f, open.TitleRow.worldBound.center.y),
+                    _ => open.Note.worldBound.center,
+                };
+                var target = open.Pick(at)!;
+                Assert.That(target, Is.SameAs(what == "the note" ? open.Note : open.TitleRow), what + " picks its handle where it lies now");
+                var by = new Vector2(30, 20);
+                open.Pointer("press", target, at, mouse);
+                open.Pointer("move", open.Box, at + by, mouse);
+                open.Pointer("release", open.Box, at + by, mouse);
+                start = new Rect(start.min + by, start.size);
+                SameRect(open.Place, start, what + " drags the box");
+                Assert.That(open.Focused, Is.SameAs(caret), what + " leaves the focus in the field");
+            }
+
+            // the field's text and Save: no drag, the box stays, and the field still takes typing
+            // the field's text: a press there and a move while it is held drags nothing, and the box takes no pointer
+            start = open.Place;
+            var onField = field.worldBound.center;
+            open.Pointer("press", open.Pick(onField)!, onField, mouse);
+            open.Pointer("move", open.Box, onField + new Vector2(30, 20), mouse);
+            open.Pointer("release", open.Box, onField + new Vector2(30, 20), mouse);
+            SameRect(open.Place, start, "the field's text does not drag the box");
+            Assert.That(open.Box.HasPointerCapture(mouse), Is.False, "the field's text gives the box no pointer");
+
+            open.Input.SetValueWithoutNotify("");
+            open.Type("Typed after the field's own press.");
+            Assert.That(open.Input.text, Is.EqualTo("Typed after the field's own press."), "typing reaches the field after a press on it");
+
+            // Save: pressed and let go on the button, a click: it is asked for once and the box does not drag. (A click
+            // on a button takes the focus from the field, by the panel's own rule for a press; Save closes the box, so
+            // nothing is typed after it.) A box of its own.
+            using var saved = new OpenBox(1920, 1080, 1.0f);
+            var onSave = saved.Save.worldBound.center;
+            start = saved.Place;
+            Assert.That(saved.Pick(onSave), Is.SameAs(saved.Save), "Save: the button");
+            saved.Pointer("press", saved.Save, onSave, mouse);
+            saved.Pointer("release", saved.Save, onSave, mouse);
+            SameRect(saved.Place, start, "a click on Save does not drag the box");
+            Assert.That(saved.Box.HasPointerCapture(mouse), Is.False, "Save gives the box no pointer");
+            Assert.That(saved.Report.SaveAsked, Is.EqualTo(1), "Save was asked for once: by its own click");
+
+            // Cancel's click closes the box, on a box of its own; the box does not drag on the way
+            using var other = new OpenBox(1920, 1080, 1.0f);
+            start = other.Place;
+            var on = other.Cancel.worldBound.center;
+            Assert.That(other.Pick(on), Is.SameAs(other.Cancel), "Cancel: the button");
+            other.Pointer("press", other.Cancel, on, mouse);
+            SameRect(other.Place, start, "Cancel's press does not drag the box");
+            other.Pointer("release", other.Cancel, on, mouse);
+            Assert.That(other.Report.CancelAsked, Is.EqualTo(1), "Cancel was asked for once: by its own click");
+            Assert.That(other.Box.HasPointerCapture(mouse), Is.False, "Cancel gives the box no pointer");
+        }
+
+        /// <summary>Esc while the box is dragged: the drag ends with the box, the mouse is let go, and the next open has no
+        /// drag on: the box stays put until it is pressed again.</summary>
+        [Test]
+        public void TheBoxClosedMidDragEndsTheDragAndTheNextOpenDoesNotFollowThePointer()
+        {
+            int mouse = LayoutHost.MousePointer;
+            using var open = new OpenBox(1920, 1080, 1.0f);
+            var from = open.TitleRow.worldBound.center;
+            open.Pointer("press", open.TitleRow, from, mouse);
+            open.Pointer("move", open.Box, from + new Vector2(-200, 60), mouse);
+            Assert.That(open.Report.Dragging, Is.True, "dragging");
+            open.Close();
+            Assert.That(open.Report.Dragging, Is.False, "the drag ended with the box");
+            Assert.That(open.Box.HasPointerCapture(mouse), Is.False, "the mouse is let go with the box");
+            Assert.That(Has(open, Dragging) || Has(open, Moved), Is.False, "the layer's classes are the old ones");
+
+            // closed: the window changes and the mouse goes on moving: nothing is looked at until the box is up again
+            open.Resize(1280, 720, 1.5f);
+            open.Pointer("move", open.Box, from + new Vector2(900, 700), mouse);
+            open.Pointer("release", open.Box, from + new Vector2(900, 700), mouse);
+            open.Reopen();
+            Assert.That(open.Report.Dragging, Is.False, "no drag is on at the next open");
+            FullyOnScreen(open, "reopened");
+            Rect place = open.Place;
+            open.Pointer("move", open.Box, open.TitleRow.worldBound.center + new Vector2(100, 100), mouse);
+            SameRect(open.Place, place, "the next open's box does not follow the mouse until it is pressed");
+            Assert.That(Has(open, Moved), Is.False, "nor counts as moved");
+
+            // pressed again, it drags from where it is
+            from = open.TitleRow.worldBound.center;
+            open.Pointer("press", open.TitleRow, from, mouse);
+            open.Pointer("move", open.Box, from + new Vector2(-20, 10), mouse);
+            open.Pointer("release", open.Box, from + new Vector2(-20, 10), mouse);
+            Near(open.Place.min, place.min + new Vector2(-20, 10), "pressed again, it drags");
+            Assert.That(open.Report.Dragging, Is.False, "and its release ends it");
+        }
+
+        /// <summary>
+        /// The window and the UI scale change while the box is up (before: between two opens only). A moved box goes on
+        /// sitting wholly on screen at its place in the window's free range, at 16:9, 21:9 and 4:3 and at 85% to 150%,
+        /// between two drags and in the middle of one.
+        /// </summary>
+        [Test]
+        public void AWindowResizeOrAScaleChangeKeepsAMovedBoxOnScreenEvenMidDrag()
+        {
+            using var open = new OpenBox(1920, 1080, 1.0f);
+            open.Drag(open.TitleRow, new Vector2(4000, 4000)); // the bottom right corner
+            foreach (var (w, h, scale) in new[] { (1920, 1080, 1.5f), (1920, 1080, 0.85f), (1024, 768, 1.5f), (2560, 1080, 1.0f), (1280, 720, 1.5f) })
+            {
+                string at = $"{w}x{h} at {scale:F2}";
+                open.Resize(w, h, scale);
+                FullyOnScreen(open, at);
+                Assert.That(Has(open, Moved), Is.True, "still a moved box at " + at);
+                Assert.That(open.Place.xMax, Is.EqualTo(open.Screen.xMax).Within(Tolerance), "still at the right edge at " + at);
+                Assert.That(open.Place.yMax, Is.EqualTo(open.Screen.yMax).Within(Tolerance), "still at the bottom edge at " + at);
+            }
+
+            // in the middle of a drag: the box is against the left edge when the window shrinks around it
+            using var drag = new OpenBox(1920, 1080, 1.0f);
+            var from = drag.TitleRow.worldBound.center;
+            drag.Press(drag.TitleRow);
+            drag.Move(from + new Vector2(-4000, 0));
+            Assert.That(drag.Place.xMin, Is.EqualTo(drag.Screen.xMin).Within(Tolerance), "against the left edge");
+            drag.Resize(1280, 720, 1.5f);
+            FullyOnScreen(drag, "the window shrank mid-drag");
+            Assert.That(drag.Place.xMin, Is.EqualTo(drag.Screen.xMin).Within(Tolerance), "still against the left edge");
+            drag.Release(from + new Vector2(-4000, 0));
+            Assert.That(Has(drag, Dragging), Is.False, "the drag ended");
+            FullyOnScreen(drag, "after the release");
+        }
+
+        // ---- rules ----
         /// <summary>Lane B135's rule for the box, kept by its drag: only the field ever has the focus, so the drag's code never
         /// moves it (a click on the title, a drag, a lost capture: the field keeps the focus and its caret). Its one word to
         /// the panel's focus controller is "leave it" (<c>IgnoreEvent</c>), said on the way down, before the panel's own rule
