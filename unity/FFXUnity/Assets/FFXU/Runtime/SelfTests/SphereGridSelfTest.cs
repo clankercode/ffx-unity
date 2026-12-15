@@ -41,6 +41,17 @@ namespace FFXU.Runtime
         private int _upgradePlannedLights;
         private int _upgradeLocksTotal;
         private bool _upgradeSweepStarted;
+        /// <summary>Lane B417: <c>--grid-long</c> sweeps to the affordable target with the longest walk instead of a short one.</summary>
+        private bool _longPick;
+        /// <summary>
+        /// Lane B417: <c>--grid-hitch=MS:EVERY</c> holds the main thread MS ms every EVERYth Unity frame while the live Move &amp;
+        /// Sweep runs (1, or the part left out: every frame). A frame of 67 ms or more at x3 keeps a tapped direction key down
+        /// for 6 game updates, and the game's own repeat moves the cursor a second time, as on the owner's loaded machine.
+        /// </summary>
+        private int _hitchMs, _hitchEvery = 1, _hitchedFrames;
+    /// <summary>Lane B417: when the live sweep started and the worst Unity frame interval while it ran.</summary>
+    private float _sweepAt, _sweepWorstFrame;
+    private int _sweepFrame;
         private double _upgradeStepAt;
         private bool _clipping;
         private int _clipFrame;
@@ -103,6 +114,22 @@ namespace FFXU.Runtime
             // until the sweep ends; --grid-plant-hold refuses the host's auto-input hold, as before the lane, so the check
             // must fail
             _unfocused = GameSettings.Flag("grid-unfocused");
+            _longPick = GameSettings.Flag("grid-long");
+            string? hitch = GameSettings.Arg("grid-hitch");
+            if (!string.IsNullOrEmpty(hitch))
+            {
+                string[] parts = hitch.Split(':');
+                if (int.TryParse(parts[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out int ms) && ms > 0)
+                {
+                    _hitchMs = Math.Min(ms, 250);
+                    if (parts.Length > 1 && int.TryParse(parts[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out int every) && every > 0)
+                        _hitchEvery = Math.Min(every, 600);
+                }
+                if (_hitchMs > 0)
+                    Debug.Log($"ffx selftest sphere-grid: --grid-hitch: the main thread is held {_hitchMs} ms every {_hitchEvery} frame(s) of the live Move & Sweep");
+                else
+                    Debug.Log($"ffx selftest sphere-grid: --grid-hitch '{hitch}' is not MS:EVERY; no frame is held");
+            }
             GameHost.PlantNoAutoInput = GameSettings.Flag("grid-plant-hold");
             if (GameHost.PlantNoAutoInput) Debug.Log("ffx selftest sphere-grid: --grid-plant-hold: the host's auto-input hold is refused (the fault this check must find)");
             _started = Time.realtimeSinceStartupAsDouble;
@@ -120,6 +147,7 @@ namespace FFXU.Runtime
         {
             if (_finish || GameHost.Instance is not { } host || Ui.Instance is not { } ui) return;
             if (host.Error.Length != 0) { Finish(false, host.Error); return; }
+            HoldFrameForHitch();
             var s = host.View.Current;
             double now = Time.realtimeSinceStartupAsDouble;
             if (now - _started > GameSettings.Int("selftest-timeout", 240)) { Finish(false, "timeout in phase " + _phase); return; }
@@ -623,7 +651,8 @@ namespace FFXU.Runtime
             {
                 grid.ShowRegions = false;
                 // Find a reachable target for the current character that has basic gains to sweep.
-                int bestNode = FindBestSweepTarget(board, _upgradeChr, out var bestSweep);
+                SweepPlan? bestSweep = null;
+                int bestNode = _longPick ? FindLongSweepTarget(board, _upgradeChr, out bestSweep) : FindBestSweepTarget(board, _upgradeChr, out bestSweep);
                 _upgradeTarget = bestNode;
                 if (bestNode >= 0 && bestSweep != null)
                 {
@@ -660,6 +689,7 @@ namespace FFXU.Runtime
                 if (_upgradeTarget >= 0 && grid.StartSweepForTest())
                 {
                     _upgradeSweepStarted = true;
+                    _sweepAt = (float)now; _sweepFrame = Time.frameCount;
                     Debug.Log($"ffx selftest sphere-grid: upgrade started live Move & Sweep to #{_upgradeTarget}");
                     // --grid-unfocused looks one tick later (step 31): this check runs after the UI's tick of its own frame, so
                     // the view has not yet ticked with the running driver. It takes the hold on that tick, before the next
@@ -691,6 +721,9 @@ namespace FFXU.Runtime
             {
                 if (grid.DriverActive)
                 {
+                    // Lane B417: the sweep's own load. A Unity frame interval of six game updates or more keeps a tapped
+                    // direction key down long enough for the game's own key repeat, so the worst interval is what the log must show.
+                    if (Time.unscaledDeltaTime > _sweepWorstFrame) _sweepWorstFrame = Time.unscaledDeltaTime;
                     if (_unfocused && GameHost.Instance is { } runHost)
                     {
                         if (runHost.Focused) { Finish(false, "--grid-unfocused: the window was focused again while the sweep still ran (the desktop gave it the focus back)"); return; }
@@ -712,7 +745,7 @@ namespace FFXU.Runtime
                 int litAfter = CountActivated(board, _upgradeChr);
                 int locksAfter = CountLocks(board);
                 int standAfter = board.Characters[_upgradeChr].Node;
-                Debug.Log($"ffx selftest sphere-grid: upgrade sweep finished stand=#{standAfter} (target=#{_upgradeTarget}) litBefore={_upgradeLitBefore} litAfter={litAfter} (+{litAfter - _upgradeLitBefore}) planned={_upgradePlannedLights} locksBefore={_upgradeLocksTotal} locksAfter={locksAfter} notice='{grid.Driver.LastNotice}'");
+                Debug.Log($"ffx selftest sphere-grid: upgrade sweep finished stand=#{standAfter} (target=#{_upgradeTarget}) litBefore={_upgradeLitBefore} litAfter={litAfter} (+{litAfter - _upgradeLitBefore}) planned={_upgradePlannedLights} locksBefore={_upgradeLocksTotal} locksAfter={locksAfter} notice='{grid.Driver.LastNotice}' longPick={_longPick} hitchMs={_hitchMs} hitchedFrames={_hitchedFrames} ran={now - _sweepAt:F2} s frames={Time.frameCount - _sweepFrame} worstFrameMs={_sweepWorstFrame * 1000f:F0}");
                 if (locksAfter != _upgradeLocksTotal)
                 {
                     Finish(false, $"upgrade check: Move & Sweep modified locks ({_upgradeLocksTotal} -> {locksAfter})");
@@ -2009,6 +2042,42 @@ namespace FFXU.Runtime
                 }
             }
             return bestNode;
+        }
+
+        /// <summary>
+        /// Lane B417 (<c>--grid-long</c>): the affordable sweep with the longest walk, so the live check has many cursor
+        /// steps; ties go to the plan that lights more nodes.
+        /// </summary>
+        private static int FindLongSweepTarget(SphereGridBoard board, int chr, out SweepPlan? bestPlan)
+        {
+            bestPlan = null;
+            if (chr < 0 || chr >= SphereGridBoard.MaxCharacters) return -1;
+            int slv = board.Characters[chr].SlvAvail;
+            if (slv <= 0) return -1;
+            int home = board.Characters[chr].Node;
+            int[] cost = SphereGridPlanner.Walk(board, chr, slv);
+            int bestNode = -1, bestScore = 0;
+            for (int n = 0; n < board.NodeCount; n++)
+            {
+                if (n == home || cost[n] == int.MaxValue || !board.Nodes[n].Valid) continue;
+                var plan = SphereGridPlanner.PlanSweep(board, chr, n, standOnTarget: true, leaveDark: true);
+                if (!plan.Reachable || !plan.CanAfford || plan.AllLights.Count == 0) continue;
+                int steps = 0;
+                for (int i = 0; i < plan.Stops.Count; i++)
+                    if (plan.Stops[i].MovePath != null) steps += plan.Stops[i].MovePath.Length;
+                int score = steps * 64 + Math.Min(plan.AllLights.Count, 63);
+                if (score > bestScore) { bestScore = score; bestNode = n; bestPlan = plan; }
+            }
+            return bestNode;
+        }
+
+        /// <summary>Lane B417: <c>--grid-hitch=MS:EVERY</c> holds this frame while the live Move &amp; Sweep runs.</summary>
+        private void HoldFrameForHitch()
+        {
+            if (_hitchMs <= 0 || _upgradeStep != 4 || !_upgradeSweepStarted) return;
+            if (_hitchEvery > 1 && Time.frameCount % _hitchEvery != 0) return;
+            _hitchedFrames++;
+            System.Threading.Thread.Sleep(_hitchMs);
         }
 
         private static int CountActivated(SphereGridBoard board, int chr)
