@@ -70,7 +70,8 @@ namespace FFXU.Runtime
             _wantScreens = GameSettings.Flag("save-party-screens");
             if (_wantScreens) _wantClassic = true;   // the Save screen shows the Classic book's slot 1
             _devsave = GameSettings.Int("devsave", 0);
-            _tag = $"devsave{_devsave}-{Math.Round(_scale * 100).ToString(CultureInfo.InvariantCulture)}";
+            float tagScale = _scale > 0f ? _scale : UserSettings.Current.UiScale;
+            _tag = $"devsave{_devsave}-{Math.Round(tagScale * 100).ToString(CultureInfo.InvariantCulture)}";
             _classic = Path.Combine(Paths.Documents, "Square Enix", "FINAL FANTASY X&X-2 HD Remaster", "FINAL FANTASY X");
             // Never automate the owner's save folder, including an existing Unity data directory.
             if (GameSettings.Arg("data-dir") == null) { Finish(false, "an explicit fresh --data-dir under .scratch is required"); return; }
