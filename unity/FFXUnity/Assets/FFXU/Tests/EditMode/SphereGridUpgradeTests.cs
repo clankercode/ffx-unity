@@ -1006,6 +1006,67 @@ namespace FFXU.Tests
             private int _activatingFrames;
             private int _itemTweenFrames;
 
+            // ---- Lane B417: the load model (off by default) ----
+            // With SimulateLoad the machine keeps three facts of the real game that the plain fake skips. A Unity frame may
+            // run several game updates and a tapped key is down for all of them (it is polled one frame after the driver
+            // sends it and let go at a later poll, like GameInput's update-paced taps). FFX moves the cursor once more when
+            // a direction has been held RepeatHeldUpdates game updates, then every 3rd update (AbmapReadPad's repeat). The
+            // camera glides to the node the cursor jumped to: the grid is Busy and the cursor is locked meanwhile.
+            internal bool SimulateLoad;
+            internal int UpdatesPerFrame = 1;
+            /// <summary>Game updates in a long frame: a hitch that keeps the pressed key down.</summary>
+            internal int LongFrameUpdates = 7;
+            /// <summary>
+            /// Direction taps are numbered from their press. The ones with <c>number % 2 == LongTapParity</c> are pressed in
+            /// a long frame (-1: none); <see cref="AllTapsLong"/> makes every one long.
+            /// </summary>
+            internal int LongTapParity = -1;
+            internal bool AllTapsLong;
+            internal int HomingUpdates = 4;
+            internal int RepeatHeldUpdates = 6;
+            /// <summary>A slow game: the first <see cref="CursorDelayTaps"/> direction taps move the cursor <see cref="CursorDelayUpdates"/> game updates after the press.</summary>
+            internal int CursorDelayUpdates;
+            internal int CursorDelayTaps = int.MaxValue;
+            /// <summary>Direction-tap numbers the game never answers (the step lands short); <see cref="DropAllDirectionTaps"/> for all of them.</summary>
+            internal HashSet<int>? DroppedTaps;
+            internal bool DropAllDirectionTaps;
+            internal double SecondsPerFrame = 1.0 / 60.0;
+            /// <summary>The cursor node at every Confirm tapped while the game asked for a move target.</summary>
+            internal readonly List<int> ConfirmNodes = new List<int>();
+            internal readonly List<(uint Update, int Node)> CursorLog = new List<(uint, int)>();
+            /// <summary>Direction taps pressed so far; a test resets it before a run.</summary>
+            internal int DirectionTaps;
+
+            private readonly struct PendingMove
+            {
+                internal readonly uint Due;
+                internal readonly int Scan1;
+                internal readonly int Scan2;
+
+                internal PendingMove(uint due, int scan1, int scan2)
+                {
+                    Due = due;
+                    Scan1 = scan1;
+                    Scan2 = scan2;
+                }
+            }
+
+            private readonly Queue<PendingMove> _moves = new Queue<PendingMove>();
+            private readonly List<int> _queued = new List<int>(2);
+            private readonly List<int> _heldScans = new List<int>(2);
+            private bool _down;
+            private bool _tapDropped;
+            private bool _tapIsLong;
+            private int _tapDelay;
+            private uint _holdUntil;
+            private uint _freeAt;
+            private int _freeScan1;
+            private int _freeScan2;
+            private int _heldUpdates;
+            private int _homingLeft;
+            private float _camFromX;
+            private float _camFromY;
+
             internal FakeSphereGridMachine()
             {
                 Board.ResetSynthetic(gridKind: 0, joinedMask: 0x7f);
@@ -1043,9 +1104,13 @@ namespace FFXU.Tests
 
             internal void TickOnce(SphereGridDriver driver, bool blocked = false, bool playerActed = false)
             {
-                SphereGridMode mode = Board.ClassifyMode(Panel);
-                if (ModeLog.Count == 0 || ModeLog[ModeLog.Count - 1] != mode)
-                    ModeLog.Add(mode);
+                if (SimulateLoad)
+                {
+                    TickLoaded(driver, blocked, playerActed);
+                    return;
+                }
+
+                LogMode();
 
                 bool inTween = Board.ItemFrameTween;
                 _frameTaps.Clear();
@@ -1061,6 +1126,186 @@ namespace FFXU.Tests
                     FramesWaitedForItemTween++;
 
                 StepFrame();
+            }
+
+            private void LogMode()
+            {
+                SphereGridMode mode = Board.ClassifyMode(Panel);
+                if (ModeLog.Count == 0 || ModeLog[ModeLog.Count - 1] != mode)
+                    ModeLog.Add(mode);
+            }
+
+            /// <summary>
+            /// Lane B417: one Unity frame under load, in the order of GameHost.Update. The board is what the last game
+            /// update left; the poll lets an expired tap go and presses a queued one; the driver ticks on that; then the
+            /// frame's game updates run with the keys as polled. What the driver taps now is queued for the next poll.
+            /// </summary>
+            private void TickLoaded(SphereGridDriver driver, bool blocked, bool playerActed)
+            {
+                LogMode();
+
+                bool inTween = Board.ItemFrameTween;
+                _frameTaps.Clear();
+
+                Poll();
+                driver.Tick(Board, Panel, blocked, playerActed, Now, (scan, hold) =>
+                {
+                    TapLog.Add(new RecordedTap(Board.Update, scan, hold));
+                    _frameTaps.Add(scan);
+                    if (inTween) TapsDuringItemTween++;
+                }, IsScanBusy);
+                if (inTween && _frameTaps.Count == 0)
+                    FramesWaitedForItemTween++;
+                for (int i = 0; i < _frameTaps.Count; i++) _queued.Add(_frameTaps[i]);
+
+                int updates = _down && _tapIsLong ? LongFrameUpdates : UpdatesPerFrame;
+                for (int i = 0; i < updates; i++) GameUpdate();
+                Now += SecondsPerFrame;
+            }
+
+            /// <summary>GameInput's rules for an update-paced tap: held until the update counter passes hold + 2, then a release gap of 2 updates.</summary>
+            private void Poll()
+            {
+                if (_down && Board.Update >= _holdUntil)
+                {
+                    _down = false;
+                    _freeAt = Board.Update + 2u;
+                    _freeScan1 = _heldScans.Count > 0 ? _heldScans[0] : 0;
+                    _freeScan2 = _heldScans.Count > 1 ? _heldScans[1] : 0;
+                }
+                if (_down || _queued.Count == 0 || Board.Update < _freeAt) return;
+
+                _heldScans.Clear();
+                for (int i = 0; i < _queued.Count; i++) _heldScans.Add(_queued[i]);
+                _queued.Clear();
+                _down = true;
+                _heldUpdates = 0;
+                _holdUntil = Board.Update + 2u;
+                _tapDropped = false;
+                _tapIsLong = false;
+                _tapDelay = 0;
+
+                SphereGridMode mode = Board.ClassifyMode(Panel);
+                bool cursorStep = (mode == SphereGridMode.ChooseMoveTarget || mode == SphereGridMode.ItemTarget)
+                    && IsDirection(_heldScans[0]);
+                if (cursorStep)
+                {
+                    int number = DirectionTaps++;
+                    _tapIsLong = AllTapsLong || (LongTapParity >= 0 && number % 2 == LongTapParity);
+                    _tapDropped = DropAllDirectionTaps || (DroppedTaps != null && DroppedTaps.Contains(number));
+                    _tapDelay = number < CursorDelayTaps ? CursorDelayUpdates : 0;
+                }
+                else if (_movingFrames == 0 && _activatingFrames == 0)
+                {
+                    // Any other button acts on its press, as in the plain fake (a move or an activation swallows it).
+                    if (mode == SphereGridMode.ChooseMoveTarget && _heldScans[0] == SphereGridDriver.ScanConfirm)
+                        ConfirmNodes.Add(Board.CursorNode);
+                    Dispatch(_heldScans[0], _heldScans.Count > 1 ? _heldScans[1] : 0);
+                }
+            }
+
+            private bool IsScanBusy(int scan)
+            {
+                if (_down && _heldScans.Contains(scan)) return true;
+                for (int i = 0; i < _queued.Count; i++)
+                    if (_queued[i] == scan) return true;
+                return Board.Update < _freeAt && (scan == _freeScan1 || scan == _freeScan2);
+            }
+
+            private static bool IsDirection(int scan) =>
+                scan == SphereGridDriver.ScanUp || scan == SphereGridDriver.ScanDown
+                || scan == SphereGridDriver.ScanLeft || scan == SphereGridDriver.ScanRight;
+
+            /// <summary>One game update: animations first, then the pad (a press moves the cursor, a long hold repeats), then the cursor and camera.</summary>
+            private void GameUpdate()
+            {
+                Board.Update++;
+
+                if (_itemTweenFrames > 0)
+                {
+                    _itemTweenFrames--;
+                    if (_itemTweenFrames == 0)
+                        Board.BusyFlags &= unchecked((byte)~SphereGridBoard.BusyItemFrameTween);
+                }
+
+                if (_movingFrames > 0)
+                {
+                    _movingFrames--;
+                    if (_movingFrames == 0)
+                        OpenConfirmMove();
+                    return;
+                }
+
+                if (_activatingFrames > 0)
+                {
+                    _activatingFrames--;
+                    if (_activatingFrames == 0)
+                        CommitUseSphere();
+                    return;
+                }
+
+                if (_down && !_tapDropped)
+                {
+                    _heldUpdates++;
+                    if (_heldUpdates == 1
+                        || (_heldUpdates >= RepeatHeldUpdates && (_heldUpdates - RepeatHeldUpdates) % 3 == 0))
+                    {
+                        _moves.Enqueue(new PendingMove(
+                            Board.Update + (uint)Math.Max(0, _tapDelay),
+                            _heldScans[0], _heldScans.Count > 1 ? _heldScans[1] : 0));
+                    }
+                }
+
+                StepCursor();
+            }
+
+            private void StepCursor()
+            {
+                if (_homingLeft > 0)
+                {
+                    _homingLeft--;
+                    BoardNode node = Board.Nodes[Board.CursorNode];
+                    float t = 1f - _homingLeft / (float)HomingUpdates;
+                    Board.CamX = _camFromX + (node.X - _camFromX) * t;
+                    Board.CamY = _camFromY + (node.Y - _camFromY) * t;
+                    if (_homingLeft == 0)
+                    {
+                        Board.CamX = node.X;
+                        Board.CamY = node.Y;
+                        Board.BusyFlags &= unchecked((byte)~SphereGridBoard.BusySavedStateActive);
+                    }
+                }
+
+                while (_moves.Count > 0 && _moves.Peek().Due <= Board.Update)
+                {
+                    PendingMove move = _moves.Dequeue();
+                    SphereGridMode mode = Board.ClassifyMode(Panel);
+                    // Locked while the camera homes, and no free cursor on any other screen.
+                    if (_homingLeft > 0 || (mode != SphereGridMode.ChooseMoveTarget && mode != SphereGridMode.ItemTarget)) continue;
+                    if (!TryDirectionVector(move.Scan1, move.Scan2, out float dx, out float dy)) continue;
+                    int next = SphereGridPlanner.FindNodeInDirection(Board, Board.CamX, Board.CamY, dx, dy,
+                        i => Board.Nodes[i].Selectable);
+                    if (next < 0) continue;
+                    Board.CursorNode = (ushort)next;
+                    CursorLog.Add((Board.Update, next));
+                    if (mode == SphereGridMode.ChooseMoveTarget)
+                        Board.PendingSlv = Board.Nodes[next].MoveCostSlv;
+                    HomeCamera();
+                }
+            }
+
+            /// <summary>The camera glides to the node the cursor is on (the grid is Busy meanwhile), or snaps when the load model is off.</summary>
+            private void HomeCamera()
+            {
+                if (!SimulateLoad || HomingUpdates <= 0)
+                {
+                    SnapCameraNow();
+                    return;
+                }
+                _camFromX = Board.CamX;
+                _camFromY = Board.CamY;
+                _homingLeft = HomingUpdates;
+                Board.BusyFlags |= SphereGridBoard.BusySavedStateActive;
             }
 
             private void StepFrame()
@@ -1096,6 +1341,13 @@ namespace FFXU.Tests
                 SphereGridMode mode = Board.ClassifyMode(Panel);
                 int primary = _frameTaps[0];
                 int secondary = _frameTaps.Count > 1 ? _frameTaps[1] : 0;
+
+                Dispatch(primary, secondary);
+            }
+
+            private void Dispatch(int primary, int secondary)
+            {
+                SphereGridMode mode = Board.ClassifyMode(Panel);
 
                 switch (mode)
                 {
@@ -1413,7 +1665,9 @@ namespace FFXU.Tests
                 }
             }
 
-            private void SnapCameraToCursor()
+            private void SnapCameraToCursor() => HomeCamera();
+
+            private void SnapCameraNow()
             {
                 if (Board.CursorNode < Board.NodeCount)
                 {
@@ -2204,6 +2458,296 @@ namespace FFXU.Tests
                 (scan, hold) => useTaps.Add(new RecordedTap(useBoard.Update, scan, hold)));
             Assert.That(useTaps.Count, Is.EqualTo(2));
             Assert.That(useTaps[1].Scan, Is.EqualTo(SphereGridDriver.ScanRight));
+        }
+
+        // =========================================================================
+        // 4b. Lane B417: a sweep under load (long frames, a slow game, dropped taps)
+        // =========================================================================
+
+        /// <summary>
+        /// Lane B417: a straight run of <paramref name="nodeCount"/> nodes 40 units apart, the character on node 0 with
+        /// 30 S.Lv and nodes 1..3 lit already, for a sweep to <paramref name="target"/>. Every cursor step is one tap to
+        /// the next node and no tap can skip one, so a walk is a plain row of taps: whatever else the cursor does is the
+        /// game's doing (a repeat under load, a late or missing answer).
+        /// </summary>
+        private static SweepPlan BuildLoadBoard(FakeSphereGridMachine machine, int nodeCount = 8, int target = 6)
+        {
+            SphereGridBoard board = machine.Board;
+            board.ResetSynthetic(gridKind: 0, joinedMask: 0x01);
+            board.Update = 10;
+            PopulateStandardKinds(board);
+            PopulateOrdinarySpheres(board, power: 9, mana: 9, speed: 9, ability: 9, fortune: 9);
+
+            ushort[] kinds = { KindStr4, KindDef2, KindMag3, KindAgi2, KindLuck1, KindHp200 };
+            board.AddNode(0, 0, KindEmpty); // 0: home
+            for (int i = 1; i < nodeCount; i++) board.AddNode((short)(40 * i), 0, kinds[(i - 1) % kinds.Length]);
+            for (int i = 0; i + 1 < nodeCount; i++) board.AddLink((ushort)i, (ushort)(i + 1));
+            for (int lit = 1; lit <= 3; lit++) board.Nodes[lit].ActMask |= 0x01;
+            board.SetCharacter(0, node: 0, slvAvail: 30);
+            board.CursorNode = 0;
+            board.CamX = 0f;
+            board.CamY = 0f;
+
+            machine.SimulateLoad = true;
+            SweepPlan plan = SphereGridPlanner.PlanSweep(board, chr: 0, target: target);
+            Assert.That(plan.Reachable, Is.True, plan.Refusal);
+            Assert.That(plan.CanAfford, Is.True, plan.Refusal);
+            Assert.That(plan.AllLights.Count, Is.GreaterThanOrEqualTo(3), "the run must have work to do");
+            return plan;
+        }
+
+        /// <summary>Move ops of a sweep plan, in order: every Confirm the driver may tap while the game asks for a move target.</summary>
+        private static List<int> MoveStops(SweepPlan plan)
+        {
+            var stops = new List<int>();
+            for (int i = 0; i < plan.Stops.Count; i++)
+                if (plan.Stops[i].MovePath != null && plan.Stops[i].MovePath.Length > 1) stops.Add(plan.Stops[i].Node);
+            return stops;
+        }
+
+        private static bool TraceHas(List<string> trace, string part)
+        {
+            for (int i = 0; i < trace.Count; i++) if (trace[i].Contains(part)) return true;
+            return false;
+        }
+
+        /// <summary>How many trace lines hold both parts (a landing on an unexpected node names its kind).</summary>
+        private static int TraceCount(List<string> trace, string partA, string partB)
+        {
+            int n = 0;
+            for (int i = 0; i < trace.Count; i++) if (trace[i].Contains(partA) && trace[i].Contains(partB)) n++;
+            return n;
+        }
+
+        private static void AssertFirstMoveIsALongWalk(SweepPlan plan)
+        {
+            int longest = 0;
+            for (int i = 0; i < plan.Stops.Count; i++)
+                if (plan.Stops[i].MovePath != null) longest = Math.Max(longest, plan.Stops[i].MovePath!.Length - 1);
+            Assert.That(longest, Is.GreaterThanOrEqualTo(3), "the plan must contain a walk of 3+ cursor steps, or this test proves nothing");
+        }
+
+        /// <summary>
+        /// The sweep ended by itself, without an error, with the character on its last stop, every node of the plan lit,
+        /// and exactly one Confirm per move op, each on that op's own target: none for a node the walk only passed
+        /// through or shot past.
+        /// </summary>
+        private static void AssertSweepCameOffCleanly(FakeSphereGridMachine machine, SphereGridDriver driver, SweepPlan plan)
+        {
+            string why = "notice: " + driver.LastNotice;
+            Assert.That(driver.Active, Is.False, why);
+            Assert.That(driver.LastNoticeIsError, Is.False, why);
+
+            List<int> stops = MoveStops(plan);
+            Assert.That(stops.Count, Is.GreaterThanOrEqualTo(2), "the plan must move more than once");
+            Assert.That(machine.Board.Characters[0].Node, Is.EqualTo(stops[stops.Count - 1]), why);
+            for (int i = 0; i < plan.AllLights.Count; i++)
+                Assert.That(machine.Board.Nodes[plan.AllLights[i].Node].IsActivatedBy(0), Is.True,
+                    "node #" + plan.AllLights[i].Node + " must be lit; " + why);
+
+            Assert.That(machine.ConfirmNodes.Count, Is.EqualTo(stops.Count), why);
+            for (int i = 0; i < stops.Count; i++)
+                Assert.That(machine.ConfirmNodes[i], Is.EqualTo(stops[i]), "confirm " + i + " was tapped on an intermediate node; " + why);
+            Assert.That(driver.LastNotice, Does.Contain(plan.AllLights.Count + " activated"), why);
+            Assert.That(machine.ModeLog[machine.ModeLog.Count - 1], Is.EqualTo(SphereGridMode.Browse), why);
+        }
+
+        /// <summary>The sweep stopped on its own: no Confirm for a node it did not mean to move to, and the game in Browse.</summary>
+        private static void AssertSweepStoppedInBrowse(FakeSphereGridMachine machine, SphereGridDriver driver, string noticePart)
+        {
+            string why = "notice: " + driver.LastNotice;
+            Assert.That(driver.Active, Is.False, why);
+            Assert.That(driver.LastNoticeIsError, Is.True, why);
+            Assert.That(driver.LastNotice, Does.Contain(noticePart), why);
+            Assert.That(machine.ConfirmNodes.Count, Is.EqualTo(0), "no confirm for an intermediate node; " + why);
+            Assert.That(machine.Board.Characters[0].Node, Is.EqualTo(0), "nothing may move; " + why);
+            Assert.That(machine.Board.Characters[0].SlvAvail, Is.EqualTo(30), "no S.Lv may be spent; " + why);
+            Assert.That(machine.ModeLog[machine.ModeLog.Count - 1], Is.EqualTo(SphereGridMode.Browse),
+                "the screen that asks for a move target shows its card for whatever node the cursor rests on, so the stop must leave the game in Browse; " + why);
+        }
+
+        [Test]
+        public void DriverSweepSurvivesLongFramesThatMakeTheGameRepeatACursorStep()
+        {
+            // One Unity frame of 7 game updates (67 ms at x3) keeps the tapped key down for all of them, and FFX's own
+            // repeat (a direction held 6 updates) moves the cursor a second time. Before B417 the second such landing in
+            // one move op ended the sweep with "Cursor landed on #5 instead of #4" and left the game asking for a move
+            // target, its card open on an intermediate node. Even taps land further along the route (the walk skips a
+            // node); odd taps shoot past the stop or the target (a new route is planned from where the cursor is).
+            for (int parity = 0; parity < 2; parity++)
+            {
+                var machine = new FakeSphereGridMachine { LongTapParity = parity };
+                SweepPlan plan = BuildLoadBoard(machine);
+                AssertFirstMoveIsALongWalk(plan);
+
+                var driver = new SphereGridDriver();
+                var trace = new List<string>();
+                driver.Tracer = trace.Add;
+                Assert.That(driver.StartSweep(plan), Is.True);
+                machine.Run(driver, maxFrames: 4000);
+
+                AssertSweepCameOffCleanly(machine, driver, plan);
+                string why = "parity " + parity + ": " + string.Join(" | ", trace);
+                // The game's repeat landed the cursor somewhere else at least twice before the first confirm (the old
+                // driver gave up on the second such landing in one op), and the driver went on from where it is.
+                int elsewhere = TraceCount(trace, "step #", "still on the route") + TraceCount(trace, "step #", "off the route");
+                Assert.That(elsewhere, Is.GreaterThanOrEqualTo(2), why);
+                Assert.That(TraceHas(trace, parity == 0 ? "still on the route" : "off the route"), Is.True,
+                    "parity " + parity + ": the driver must have gone on from where the cursor really is; " + why);
+            }
+        }
+
+        [Test]
+        public void DriverMoveUnderLongFramesConfirmsOnceOnTheTarget()
+        {
+            // The plain Move under the same load: every second tap double-steps. One confirm, on the target.
+            for (int parity = 0; parity < 2; parity++)
+            {
+                var machine = new FakeSphereGridMachine { LongTapParity = parity };
+                BuildLoadBoard(machine);
+
+                var driver = new SphereGridDriver();
+                Assert.That(driver.StartMove(chr: 0, targetNode: 5), Is.True);
+                machine.Run(driver, maxFrames: 4000);
+
+                string why = "parity " + parity + ", notice: " + driver.LastNotice;
+                Assert.That(driver.Active, Is.False, why);
+                Assert.That(driver.LastNoticeIsError, Is.False, why);
+                Assert.That(machine.Board.Characters[0].Node, Is.EqualTo(5), why);
+                Assert.That(machine.ConfirmNodes, Is.EqualTo(new[] { 5 }), "one confirm, on the target; " + why);
+                Assert.That(machine.ModeLog[machine.ModeLog.Count - 1], Is.EqualTo(SphereGridMode.Browse), why);
+            }
+        }
+
+        [Test]
+        public void DriverSweepFinishesWhenTheCursorAnswersLateAndOnceLandsShort()
+        {
+            // A slow machine: 0.6 s a frame, and every cursor step lands 12 game updates after its press (longer than
+            // the fixed 6 updates the driver used to wait before tapping again), the fifth tap never at all. Before
+            // B417 each late answer landed under a later tap, and the sweep's one budget for the whole run (120 s from
+            // the start) ended it after the first stop with "Action timed out", the game left in the command menu.
+            var machine = new FakeSphereGridMachine
+            {
+                SecondsPerFrame = 0.6,
+                CursorDelayUpdates = 12,
+                CursorDelayTaps = 9,
+                DroppedTaps = new HashSet<int> { 4 },
+            };
+            SweepPlan plan = BuildLoadBoard(machine, nodeCount: 14, target: 9);
+            AssertFirstMoveIsALongWalk(plan);
+
+            var driver = new SphereGridDriver();
+            var trace = new List<string>();
+            driver.Tracer = trace.Add;
+            Assert.That(driver.StartSweep(plan), Is.True);
+            double startedAt = machine.Now;
+            machine.Run(driver, maxFrames: 4000);
+
+            Assert.That(machine.Now - startedAt, Is.GreaterThan(SphereGridDriver.SweepTimeoutSeconds),
+                "the run must outlast the old total budget for this test to prove anything");
+            Assert.That(TraceHas(trace, "did not move the cursor"), Is.True,
+                "the dropped tap must have been tried again; " + string.Join(" | ", trace));
+            AssertSweepCameOffCleanly(machine, driver, plan);
+        }
+
+        [Test]
+        public void DriverSweepTimeoutCountsFromTheLastProgressNotFromTheStart()
+        {
+            // 2 s a frame: the sweep runs for several times the old 120 s total while the game keeps answering every
+            // tap. The old total budget ended it part-way with "Action timed out".
+            var machine = new FakeSphereGridMachine { SecondsPerFrame = 2.0 };
+            SweepPlan plan = BuildLoadBoard(machine);
+
+            var driver = new SphereGridDriver();
+            Assert.That(driver.StartSweep(plan), Is.True);
+            double startedAt = machine.Now;
+            machine.Run(driver, maxFrames: 4000);
+
+            Assert.That(machine.Now - startedAt, Is.GreaterThan(SphereGridDriver.SweepTimeoutSeconds),
+                "the run must take longer than the old total budget for this test to prove anything");
+            AssertSweepCameOffCleanly(machine, driver, plan);
+        }
+
+        [Test]
+        public void DriverSweepStopsInBrowseWithOneNoticeWhenTheCursorNeverAnswers()
+        {
+            // The game ignores every cursor step. After the bounded retries the sweep must stop: out of the screen that
+            // asks for a move target (its card reads as a fresh pick of whatever node the cursor rests on), back to
+            // Browse, with one error notice. No Confirm may be tapped for the node the cursor happens to be on.
+            var machine = new FakeSphereGridMachine { DropAllDirectionTaps = true };
+            SweepPlan plan = BuildLoadBoard(machine);
+
+            var driver = new SphereGridDriver();
+            var trace = new List<string>();
+            driver.Tracer = trace.Add;
+            Assert.That(driver.StartSweep(plan), Is.True);
+            machine.Run(driver, maxFrames: 2000);
+
+            AssertSweepStoppedInBrowse(machine, driver, "Sweep failed");
+            Assert.That(driver.LastNotice, Does.Contain("Game did not respond to input"));
+            Assert.That(TraceHas(trace, "try 4 of 4"), Is.True, "the step must be tried a bounded number of times");
+            Assert.That(machine.ModeLog, Has.Member(SphereGridMode.ChooseMoveTarget));
+
+            // The fake's Cancel leaves ChooseMoveTarget for Browse at once; the game goes through its command menu.
+            int pickIndex = machine.ModeLog.LastIndexOf(SphereGridMode.ChooseMoveTarget);
+            var back = machine.ModeLog.GetRange(pickIndex, machine.ModeLog.Count - pickIndex);
+            Assert.That(back.Count, Is.InRange(2, 3), "the stop must back out of the pick: " + string.Join(", ", back));
+            for (int i = 1; i < back.Count - 1; i++)
+                Assert.That(back[i], Is.EqualTo(SphereGridMode.CommandPanel), "the stop must back out through the command panel");
+        }
+
+        [Test]
+        public void DriverSweepStopsInBrowseWhenEveryFrameRepeatsTheCursorStep()
+        {
+            // A machine so loaded that every tap double-steps: the cursor can only ever land on every other node, so the
+            // stop at node 5 can't be reached. The walk spends its budget, then the sweep stops cleanly (Browse, one
+            // notice) instead of ending on the screen with the confirm card.
+            var machine = new FakeSphereGridMachine { AllTapsLong = true, LongFrameUpdates = 8 };
+            SweepPlan plan = BuildLoadBoard(machine);
+
+            var driver = new SphereGridDriver();
+            Assert.That(driver.StartSweep(plan), Is.True);
+            machine.Run(driver, maxFrames: 4000);
+
+            AssertSweepStoppedInBrowse(machine, driver, "Sweep failed");
+            Assert.That(driver.LastNotice, Does.Contain("would not follow a route"));
+        }
+
+        [Test]
+        public void DriverUseSphereStopBacksOutOfItemTargetAndTheItemPanelToBrowse()
+        {
+            // The same stop for an activation whose cursor walk is never answered: ItemTarget, the item panel and the
+            // command panel are all cancelled, then one notice, in Browse. (The fake puts the cursor on node 1 when the
+            // target screen opens; node 2 is the target.)
+            var machine = new FakeSphereGridMachine { DropAllDirectionTaps = true };
+            SphereGridBoard board = machine.Board;
+            board.ResetSynthetic(gridKind: 0, joinedMask: 0x01);
+            board.Update = 10;
+            PopulateStandardKinds(board);
+            PopulateOrdinarySpheres(board, power: 4, mana: 0, speed: 0, ability: 0, fortune: 0);
+            board.AddNode(0, 0, KindEmpty);
+            board.AddNode(30, 0, KindStr4);
+            board.AddNode(0, 30, KindHp200);
+            board.AddLink(0, 1);
+            board.AddLink(0, 2);
+            board.SetCharacter(0, node: 0, slvAvail: 4);
+            board.CursorNode = 0;
+            machine.SimulateLoad = true;
+
+            var driver = new SphereGridDriver();
+            Assert.That(driver.StartUseSphere(chr: 0, itemId: ItemPower, targetNode: 2), Is.True);
+            machine.Run(driver, maxFrames: 2000);
+
+            string why = "notice: " + driver.LastNotice;
+            Assert.That(driver.Active, Is.False, why);
+            Assert.That(driver.LastNoticeIsError, Is.True, why);
+            Assert.That(board.SphereHeldCount(ItemPower), Is.EqualTo(4), "no sphere may be used; " + why);
+            Assert.That(board.Nodes[1].IsActivatedBy(0) || board.Nodes[2].IsActivatedBy(0), Is.False, why);
+            int pickIndex = machine.ModeLog.LastIndexOf(SphereGridMode.ItemTarget);
+            Assert.That(pickIndex, Is.GreaterThanOrEqualTo(0), why);
+            Assert.That(machine.ModeLog.GetRange(pickIndex, machine.ModeLog.Count - pickIndex),
+                Is.EqualTo(new[] { SphereGridMode.ItemTarget, SphereGridMode.ItemsPanel, SphereGridMode.CommandPanel, SphereGridMode.Browse }),
+                "the stop must back out through the item and command panels; " + why);
         }
 
         // =========================================================================
