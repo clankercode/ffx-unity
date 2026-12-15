@@ -470,7 +470,8 @@ namespace FFXU.Runtime.EquipmentMarks
 
         /// <summary>
         /// Removes the mark for an exact sold piece before <see cref="ReconcileShopSell"/> runs so a duplicate piece
-        /// with the same fingerprint never inherits the sold piece's mark.
+        /// with the same fingerprint never inherits the sold piece's mark. Only matches exact (Slot, Fingerprint) so
+        /// selling an unmarked duplicate never deletes a mark on another slot.
         /// </summary>
         public bool RemoveExact(in GearIdentity gear)
         {
@@ -482,17 +483,6 @@ namespace FFXU.Runtime.EquipmentMarks
                 {
                     idx = i;
                     break;
-                }
-            }
-            if (idx < 0)
-            {
-                for (int i = 0; i < _entries.Count; i++)
-                {
-                    if (_entries[i].Fingerprint.Equals(gear.Fingerprint))
-                    {
-                        idx = i;
-                        break;
-                    }
                 }
             }
             if (idx < 0) return false;

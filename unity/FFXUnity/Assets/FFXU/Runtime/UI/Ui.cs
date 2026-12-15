@@ -753,7 +753,7 @@ namespace FFXU.Runtime.UI
                 for (int i = 0; i < _menus.Count; i++)
                     if (!saveBlocking) _menus[i].Pump(host, now, Pause.Blocking);
                 _field.Pump(host, s, Pause.Blocking || saveBlocking || NameEntry.Open || host.Captured || RoomMap.MapView.Active || StateOverlay.FullOpen, now);
-                Shop.Pump(host, s, Pause.Blocking || saveBlocking || NameEntry.Open, now);
+                Shop.Pump(host, s, Pause.Blocking || saveBlocking || NameEntry.Open || RoomMap.MapView.Active || StateOverlay.FullOpen, now);
             }
             catch (Exception e)
             {
