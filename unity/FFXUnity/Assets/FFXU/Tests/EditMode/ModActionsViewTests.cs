@@ -1,6 +1,7 @@
 // FFXU (lane B290, mod-actions): the Esc menu's Mods row and page, and Settings › Mods' "Mod actions" and "Allow cheat
 // mods" rows, on a standalone tree with no game.
 using System.Collections.Generic;
+using System.Reflection;
 using FFXU.Runtime;
 using FFXU.Runtime.UI;
 using NUnit.Framework;
@@ -15,11 +16,11 @@ namespace FFXU.Tests
         private PauseView _view;
         private readonly List<string> _ran = new List<string>();
 
-        private void Build()
+        private void Build(VisualElement root = null)
         {
             _host = new GameObject("Mods page test");
             var ui = _host.AddComponent<Ui>(); // Awake does not run in EditMode: only the helpers are used
-            _view = new PauseView(new VisualElement(), ui);
+            _view = new PauseView(root ?? new VisualElement(), ui);
             _view.OpenForTest();
         }
 
@@ -451,6 +452,344 @@ namespace FFXU.Tests
             Assert.That(page.FilterShown, Is.False);
             Assert.That(page.FilterHasKeys, Is.False);
             Assert.That(page.FilterFocusable, Is.False, "hiding the filter must clear its focusable state");
+        }
+
+        // lane B415: a section a mod marked cheats = true reaches the page Locked while "Allow cheat mods" is off (the
+        // loader sets it): it shows collapsed and greyed, its badge reads "Cheats off", and expanding is refused with
+        // the reason on the status line (the rule B416 landed first; this lane's tests follow it)
+        private static void LockSections(ModActionGroup g, params string[] ids)
+        {
+            foreach (var section in g.Sections) section.Locked = System.Array.IndexOf(ids, section.Id) >= 0;
+        }
+
+        /// <summary>What a section header's badge (the count's place) reads.</summary>
+        private static string Badge(ModActionsView page, int row) =>
+            page.RowElementForTest(row).Q<Label>(className: "pc-mod-section-count").text;
+
+        [Test]
+        public void ALockedCheatsSectionIsCollapsedGreyedAndRefusesToExpand()
+        {
+            var g = MakeRichGroup();
+            LockSections(g, "party", "members");
+            ModActions.Set(new[] { g });
+            Build();
+            _view.TickOpen(null, false);
+            _view.SelectHome(PauseView.HomeRow.Mods);
+            var page = _view.ModsViewForTest;
+            _view.HandleOpenInput(Keys(confirm: true));
+            Assert.That(page.Current, Is.EqualTo(ModActionsView.Level.Actions));
+
+            Assert.That(page.IsRichActions, Is.True);
+            Assert.That(page.IsSectionLocked("party"), Is.True);
+            Assert.That(page.IsSectionLocked("members"), Is.True);
+            Assert.That(page.IsSectionCollapsed("party"), Is.True, "locked: even the open-by-default section is collapsed");
+            Assert.That(page.IsSectionCollapsed("members"), Is.True);
+            Assert.That(page.RowCount, Is.EqualTo(2), "only the two headers show; the rows stay hidden");
+            Assert.That(page.RowText(0), Is.EqualTo("▸ Party AP"));
+            Assert.That(page.RowText(1), Is.EqualTo("▸ Party Members"));
+            Assert.That(page.RowElementForTest(0).ClassListContains("pc-mod-section-locked"), Is.True, "the locked header is greyed (pc-menu.uss)");
+            Assert.That(Badge(page, 0), Is.EqualTo("Cheats off"), "a locked header's badge says so where its count was");
+            Assert.That(Badge(page, 1), Is.EqualTo("Cheats off"));
+
+            // Right, Enter and a click on a locked header do not expand it; each says why once, on the status line
+            const string why = "Grant AP & Spheres: Party AP: cheat mods are off";
+            ModActions.SetNote("");
+            _view.HandleOpenInput(Keys(right: true));
+            Assert.That(page.IsSectionCollapsed("party"), Is.True, "Right on a locked header does not expand");
+            Assert.That(page.RowCount, Is.EqualTo(2));
+            Assert.That(ModActions.Note, Does.Contain(why), "the status line says why");
+            Assert.That(page.Description, Is.EqualTo("Whole party AP"), "the description line stays the mod's own");
+            _view.HandleOpenInput(Keys(confirm: true));
+            Assert.That(page.IsSectionCollapsed("party"), Is.True, "Enter on a locked header does not expand");
+            Assert.That(page.RowCount, Is.EqualTo(2));
+            Assert.That(ModActions.Note, Does.Contain(why));
+            page.Select(0, true);
+            Assert.That(page.IsSectionCollapsed("party"), Is.True, "a click on a locked header does not expand");
+            Assert.That(ModActions.Note, Does.Contain(why));
+
+            // and the filter does not offer what a locked section holds
+            page.TypeFilter("Tidus");
+            Assert.That(page.Current, Is.EqualTo(ModActionsView.Level.Filter));
+            Assert.That(page.RowCount, Is.Zero, "a locked section's rows are not offered by the filter");
+        }
+
+        // lane B415 (review): only the sections a mod marks lock. airship-helper and primer-helper ask for cheats and
+        // still have rows that are none: beside a locked section their readout must expand and run with cheats off
+        [Test]
+        public void AnUnmarkedSectionOfAModStaysUsableBesideALockedOne()
+        {
+            var g = MakeRichGroup();
+            LockSections(g, "party"); // "members" stands in for a mod's readout section
+            ModActions.Set(new[] { g });
+            Build();
+            _view.TickOpen(null, false);
+            _view.SelectHome(PauseView.HomeRow.Mods);
+            var page = _view.ModsViewForTest;
+            _view.HandleOpenInput(Keys(confirm: true));
+
+            Assert.That(page.IsSectionLocked("party"), Is.True);
+            Assert.That(page.IsSectionLocked("members"), Is.False);
+            // the locked header, then the unlocked one in its own state (collapsed by default)
+            Assert.That(page.RowCount, Is.EqualTo(2));
+            Assert.That(page.RowText(0), Is.EqualTo("▸ Party AP"));
+            Assert.That(page.RowText(1), Is.EqualTo("▸ Party Members"));
+            Assert.That(page.RowElementForTest(1).ClassListContains("pc-mod-section-locked"), Is.False, "an unmarked header is not greyed");
+
+            // Right on the unlocked header expands it, and its rows run
+            _view.HandleOpenInput(Keys(down: true));
+            Assert.That(page.Cursor, Is.EqualTo(1));
+            Assert.That(page.Description, Is.EqualTo("Per member AP"), "the mod's own description, not the cheats-off note");
+            _view.HandleOpenInput(Keys(right: true));
+            Assert.That(page.IsSectionCollapsed("members"), Is.False);
+            Assert.That(page.RowCount, Is.EqualTo(3));
+            _view.HandleOpenInput(Keys(down: true));
+            Assert.That(page.RowText(2), Is.EqualTo("Tidus"));
+            _view.HandleOpenInput(Keys(confirm: true));
+            Assert.That(_ran, Is.EqualTo(new[] { "tidus/100" }), "the readout section's rows run with cheats off");
+
+            // the locked one above it still refuses, and says why on the status line
+            _view.HandleOpenInput(Keys(up: true));
+            _view.HandleOpenInput(Keys(up: true));
+            Assert.That(page.Cursor, Is.EqualTo(0));
+            Assert.That(page.Description, Is.EqualTo("Whole party AP"), "the description line is the mod's own");
+            ModActions.SetNote("");
+            _view.HandleOpenInput(Keys(confirm: true));
+            Assert.That(page.IsSectionCollapsed("party"), Is.True);
+            Assert.That(page.RowCount, Is.EqualTo(3));
+            Assert.That(ModActions.Note, Does.Contain("Grant AP & Spheres: Party AP: cheat mods are off"));
+
+            // the filter offers the unlocked section's buttons and none of the locked one's
+            page.TypeFilter("AP");
+            Assert.That(page.RowCount, Is.GreaterThan(0), "the unlocked section's buttons are offered");
+            for (int i = 0; i < page.RowCount; i++)
+            {
+                Assert.That(page.RowText(i), Does.Contain("Tidus"), page.RowText(i));
+                Assert.That(page.RowText(i), Does.Not.Contain("Party"), page.RowText(i));
+            }
+        }
+
+        [Test]
+        public void UnlockingCheatsRepublishesTheGroupUsableAgain()
+        {
+            var locked = MakeRichGroup();
+            LockSections(locked, "party", "members");
+            ModActions.Set(new[] { locked });
+            Build();
+            _view.TickOpen(null, false);
+            _view.SelectHome(PauseView.HomeRow.Mods);
+            var page = _view.ModsViewForTest;
+            _view.HandleOpenInput(Keys(confirm: true));
+            Assert.That(page.RowCount, Is.EqualTo(2), "locked: headers only");
+
+            ModActions.Set(new[] { MakeRichGroup() }); // the loader's next publish: Locked false again (cheats turned on)
+            _view.TickOpen(null, false);
+            Assert.That(page.IsSectionLocked("party"), Is.False);
+            Assert.That(page.IsSectionCollapsed("party"), Is.False, "unlocked republish: the section's own state rules");
+            Assert.That(page.RowCount, Is.EqualTo(3));
+            Assert.That(page.Description, Is.EqualTo("Whole party AP"), "the mod's own description is back");
+            Assert.That(page.RowElementForTest(0).ClassListContains("pc-mod-section-locked"), Is.False, "the grey is gone");
+            _view.HandleOpenInput(Keys(down: true));
+            _view.HandleOpenInput(Keys(confirm: true));
+            Assert.That(_ran, Is.EqualTo(new[] { "party/100" }), "buttons run again once unlocked");
+        }
+
+        // lane B415 (lead check on still 05d): a selected row — keys, filter or click — must land fully inside
+        // the scroll viewport, even when Move ran before the fresh rows (section expand, filter) had a layout.
+        [Test]
+        public void SelectingARowScrollsItFullyIntoViewAfterAnExpand()
+        {
+            var g = new ModActionGroup { ModId = "scroll", Name = "Scroll Mod" };
+            g.Sections.Add(new ModActionSection { Id = "long", Label = "Long Section", Collapsed = true });
+            for (int a = 0; a < 30; a++)
+            {
+                var act = new ModAction
+                {
+                    Id = a.ToString(), Label = "Row " + a, Description = "desc " + a, SectionId = "long",
+                    Run = () => null,
+                };
+                act.Buttons.Add(new ModActionButton { Id = a.ToString(), Label = "Go", Run = () => null });
+                g.Actions.Add(act);
+            }
+            ModActions.Set(new[] { g });
+            using var panel = new TestUiPanel(1600, 900);
+            Build(panel.Root);
+            panel.Root[0].style.height = 900; // the ui-dimmer layer (ffxu.uss) is not loaded here: give it its height
+            _view.TickOpen(null, false);
+            _view.SelectHome(PauseView.HomeRow.Mods);
+            var page = _view.ModsViewForTest;
+            _view.HandleOpenInput(Keys(confirm: true)); // open Scroll Mod
+            Assert.That(page.IsRichActions, Is.True);
+            // the pc-menu.uss rules (.pc-settings-scroll min-height:0, .pc-mods-scroll flex-basis:0) make a
+            // plain style.height collapse to 0 in this theme-less panel, so pin the used sizes with min-height:
+            // 31 × 20 px is deterministically taller than the 160 px viewport
+            page.ScrollForTest.style.minHeight = 160;
+            page.SetSectionCollapsedForTest("long", false);
+            Assert.That(page.RowCount, Is.EqualTo(31), "header + 30 rows");
+            page.ScrollForTest.contentViewport.style.minHeight = 160;
+            for (int i = 0; i < page.RowCount; i++) page.RowElementForTest(i).style.minHeight = 20;
+            panel.Layout();
+
+            VisualElement viewport = page.ScrollForTest.contentViewport;
+            Assert.That(viewport.worldBound.height, Is.GreaterThan(0),
+                $"the viewport is laid out (scroll={page.ScrollForTest.worldBound}, viewport={viewport.worldBound}, " +
+                $"resolved={page.ScrollForTest.resolvedStyle.height}/{viewport.resolvedStyle.height}, " +
+                $"display={page.ScrollForTest.resolvedStyle.display}/{viewport.resolvedStyle.display}, " +
+                $"panel={page.ScrollForTest.panel != null}, samePanel={page.ScrollForTest.panel == viewport.panel})");
+            for (int i = 0; i < page.RowCount; i++)
+            {
+                page.Select(i, false); // Move: immediate ScrollTo (stale bounds) + the deferred re-scroll queued
+                panel.Layout();        // the fresh rows' layout lands
+                page.Tick();           // the deferred re-scroll, now with real bounds
+                panel.Layout();        // apply the scroll offset
+                VisualElement e = page.RowElementForTest(i);
+                Assert.That(e, Is.Not.Null);
+                Rect r = e.worldBound, v = viewport.worldBound;
+                Assert.That(r.height, Is.GreaterThan(0), $"row {i} is laid out");
+                Assert.That(r.yMin, Is.GreaterThanOrEqualTo(v.yMin - 1f), $"row {i} must start inside the viewport");
+                Assert.That(r.yMax, Is.LessThanOrEqualTo(v.yMax + 1f),
+                    $"row {i} must end inside the viewport (no half-clipped selected row)");
+            }
+        }
+
+        // lane B415 (review; lead check): nothing per frame. A shown page holding a locked section, in a real panel,
+        // allocates nothing on an idle Tick; and the re-scroll a move queues runs on the next Tick and is cleared
+        // there: once per move, not every frame
+        [Test]
+        public void AShownActionsPageWithALockedSectionSpendsNothingWhileIdle()
+        {
+            var g = MakeRichGroup();
+            LockSections(g, "party");
+            ModActions.Set(new[] { g });
+            using var panel = new TestUiPanel(1600, 900);
+            Build(panel.Root);
+            panel.Root[0].style.height = 900; // the ui-dimmer layer (ffxu.uss) is not loaded here: give it its height
+            _view.TickOpen(null, false);
+            _view.SelectHome(PauseView.HomeRow.Mods);
+            var page = _view.ModsViewForTest;
+            _view.HandleOpenInput(Keys(confirm: true)); // open the mod
+            Assert.That(page.RowCount, Is.EqualTo(2), "the locked header and the unlocked one");
+            page.Tick(); // settles whatever the open queued
+            Assert.That(page.RescrollQueuedForTest, Is.False);
+            Assert.That(page.IsSectionLocked("party"), Is.True, "the cursor is on the locked header");
+            Assert.That(page.Cursor, Is.Zero);
+            Assert.That(Badge(page, 0), Is.EqualTo("Cheats off"));
+
+            int blocks = Allocations.Least(() => { for (int i = 0; i < 100; i++) page.Tick(); });
+            Assert.That(blocks, Is.Zero, "a shown page with no key and no new publish allocates nothing a Tick");
+
+            // the deferred re-scroll: a move queues it, the next Tick runs it and drops it
+            _view.HandleOpenInput(Keys(down: true));
+            Assert.That(page.Cursor, Is.EqualTo(1));
+            Assert.That(page.RescrollQueuedForTest, Is.True, "a move queues the re-scroll");
+            page.Tick();
+            Assert.That(page.RescrollQueuedForTest, Is.False, "the Tick after the move ran it: once, not every frame");
+            Assert.That(Allocations.Least(() => { for (int i = 0; i < 100; i++) page.Tick(); }), Is.Zero,
+                "the Ticks after it scroll no more");
+        }
+
+        // lane B415 (lead check on still 05b; review): a locked header reads as greyed, not just dimmed — muted
+        // title/count colours like other disabled rows — and still shows the cursor: its hover/selected style must
+        // differ from its plain one (the lane's first cut gave both the same colours, so on the locked page the cursor
+        // was invisible, by keys and by mouse alike)
+        [Test]
+        public void LockedSectionsHaveMutedTextAndAVisibleCursorInTheStylesheet()
+        {
+            string uss = System.IO.File.ReadAllText("Assets/FFXU/Runtime/UI/Resources/pc-menu.uss");
+            Assert.That(uss, Does.Contain(".pc-mod-section-locked .pc-mod-section-title { color: #9db2b3; }"),
+                "locked section titles are muted");
+            Assert.That(uss, Does.Contain(".pc-mod-section-locked .pc-mod-section-count { color: #7b9698; }"),
+                "locked section counts are muted");
+            string plain = UssRule(uss, ".pc-mod-section-locked"), selected = UssRule(uss, ".pc-mod-section-locked.ui-row-selected");
+            Assert.That(plain, Is.Not.Null, "the locked header has its own rule");
+            Assert.That(selected, Is.Not.Null, "the locked header has a hover/selected rule");
+            foreach (string property in new[] { "background-color", "border-color", "border-left-color" })
+                Assert.That(UssProperty(selected, property), Is.Not.Null.And.Not.EqualTo(UssProperty(plain, property)),
+                    $"a selected locked header shows another {property} than an unselected one (the cursor must be seen)");
+            // and it is not the gold of a live selection either
+            Assert.That(UssProperty(selected, "border-color"), Is.Not.EqualTo(UssProperty(UssRule(uss, ".pc-mod-section.ui-row-selected"), "border-color")));
+        }
+
+        // lane B415 (review; the lead's decision): a mod's button labels may be the game's text in the player's
+        // language, so they can be longer than English ones (the host cuts a button label at 32 characters). By these
+        // rules a button keeps the width its label needs and its line wraps onto another one, never past the page,
+        // and a long row name wraps inside its row. Checked as rules: this test panel loads no stylesheet
+        [Test]
+        public void LongButtonLabelsWrapInsideTheirRowInTheStylesheet()
+        {
+            string uss = System.IO.File.ReadAllText("Assets/FFXU/Runtime/UI/Resources/pc-menu.uss");
+            foreach (string selector in new[] { ".pc-mod-btn-row", ".pc-mod-btn-line" })
+                Assert.That(UssProperty(UssRule(uss, selector), "flex-wrap"), Is.EqualTo("wrap"), selector + " wraps");
+            string name = UssRule(uss, ".pc-mod-btn-name");
+            Assert.That(UssProperty(name, "white-space"), Is.EqualTo("normal"), "a long row name wraps");
+            Assert.That(UssProperty(name, "max-width"), Is.EqualTo("100%"), "a long row name never passes its row");
+            Assert.That(UssProperty(UssRule(uss, ".pc-mod-btn"), "flex-shrink"), Is.EqualTo("0"),
+                "a button keeps the width its label needs: the line wraps under it instead of squeezing it");
+        }
+
+        /// <summary>The body of the first rule of <paramref name="uss"/> that counts <paramref name="selector"/> among
+        /// its selectors; null when the sheet has none.</summary>
+        private static string UssRule(string uss, string selector)
+        {
+            foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(uss, @"(?m)^([^{}\n]+)\{([^}]*)\}"))
+                foreach (string s in m.Groups[1].Value.Split(','))
+                    if (s.Trim() == selector) return m.Groups[2].Value;
+            return null;
+        }
+
+        /// <summary>The value of <paramref name="property"/> in a rule body (<see cref="UssRule"/>), or null.</summary>
+        private static string UssProperty(string rule, string property)
+        {
+            if (rule == null) return null;
+            var m = System.Text.RegularExpressions.Regex.Match(rule, @"(?<![\w-])" + System.Text.RegularExpressions.Regex.Escape(property) + @"\s*:\s*([^;]+);");
+            return m.Success ? m.Groups[1].Value.Trim() : null;
+        }
+
+        // A real editor panel so layout, worldBounds and ScrollView scrolling run in EditMode
+        // (same reflection approach as HudAnimAvoidanceTests.TestUiPanel).
+        private sealed class TestUiPanel : System.IDisposable
+        {
+            private const BindingFlags Any = BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
+            private readonly ScriptableObject _owner;
+            private readonly object _panel;
+            private readonly object _updater;
+            private readonly System.Reflection.MethodInfo _updatePhase;
+            private readonly object _phaseStyles, _phaseLayout, _phaseTransform;
+            internal readonly VisualElement Root;
+
+            internal TestUiPanel(int width, int height)
+            {
+                _owner = ScriptableObject.CreateInstance<PanelSettings>();
+                var uiAsm = typeof(VisualElement).Assembly;
+                var panelType = uiAsm.GetType("UnityEngine.UIElements.Panel");
+                var create = panelType.GetMethod("CreateEditorPanel", Any, null, new[] { typeof(ScriptableObject) }, null);
+                _panel = create.Invoke(null, new object[] { _owner });
+                var panelAsm = _panel.GetType();
+                var phaseType = uiAsm.GetType("UnityEngine.UIElements.VisualTreeUpdatePhase");
+                _updater = panelAsm.GetField("m_VisualTreeUpdater", Any).GetValue(_panel);
+                _updatePhase = _updater.GetType().GetMethod("UpdateVisualTreePhase", Any, null, new[] { phaseType }, null);
+                _phaseStyles = System.Enum.Parse(phaseType, "Styles");
+                _phaseLayout = System.Enum.Parse(phaseType, "Layout");
+                _phaseTransform = System.Enum.Parse(phaseType, "TransformClip");
+                Root = (VisualElement)panelAsm.GetProperty("visualTree", Any).GetValue(_panel);
+                Root.style.width = width;
+                Root.style.height = height;
+            }
+
+            internal void Layout()
+            {
+                for (int pass = 0; pass < 2; pass++)
+                {
+                    _updatePhase.Invoke(_updater, new[] { _phaseStyles });
+                    _updatePhase.Invoke(_updater, new[] { _phaseLayout });
+                    _updatePhase.Invoke(_updater, new[] { _phaseTransform });
+                }
+            }
+
+            public void Dispose()
+            {
+                if (_panel is System.IDisposable d) d.Dispose();
+                Object.DestroyImmediate(_owner);
+            }
         }
 
         // lane B396 (primer-scan-budget): Esc › Mods › Logs

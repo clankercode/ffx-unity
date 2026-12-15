@@ -212,11 +212,8 @@ namespace FFXU.Tests
             public void Dispose()
             {
                 Root.Clear();
-                // TextCore keeps every atlas texture that gained glyphs in a static queue, to Apply() when the next text is
-                // laid out. Flush it before this font's textures go: left there, a destroyed one breaks the next test's first
-                // text (MissingReferenceException), as the first run of these checks saw in its second test.
-                typeof(FontAsset).GetMethod("UpdateFontAssetsInUpdateQueue", Any)?.Invoke(null, null);
-                if (_font != null) UnityEngine.Object.DestroyImmediate(_font);
+                // TextCoreTestFonts flushes TextCore's atlas queue first: a destroyed atlas left there breaks the next test.
+                TextCoreTestFonts.Destroy(_font);
                 if (_owner != null) UnityEngine.Object.DestroyImmediate(_owner);
             }
         }
