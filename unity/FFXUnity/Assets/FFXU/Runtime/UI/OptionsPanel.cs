@@ -2104,7 +2104,7 @@ namespace FFXU.Runtime.UI
                     statusText: () => LuaModsStatusNote(_prefs.Mods,
                         UserSettings.ModsForRun(_prefs.Mods, GameSettings.Arg, GameSettings.Flag, UserSettings.Automated),
                         modsCliPinned),
-                    description: "Whether the Lua mods in FFXU's mods folder run. Off stops them all.");
+                    description: "Whether the Lua mods in FFXU's mods folder run. Off stops them all; On loads them again.");
                 _modsTopRows.Add(_rows[page][_rows[page].Count - 1]);
                 _modsStatus = Ui.Label(_pages[page], "ui-copy", ModsPage.Status);
                 // lane B290: the mods' actions (the same page as Esc › Mods) and the cheat gate
