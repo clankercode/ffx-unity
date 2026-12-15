@@ -1313,5 +1313,40 @@ namespace FFXU.Tests
             Assert.That(page.NavCursor, Is.EqualTo(0), "on Back");
         }
 
+
+        [Test]
+        public void AnEmptyModsPageReachesBackAndResumeToo()
+        {
+            // a filter that matches nothing leaves a page without a row: its ring is the bar alone
+            OpenMods(30, 10);
+            var page = _view.ModsViewForTest;
+            page.SetFilter("nothing-like-this");
+            Assert.That(page.Current, Is.EqualTo(ModActionsView.Level.Filter));
+            Assert.That(page.RowCount, Is.Zero);
+            _view.HandleOpenInput(Keys(down: true));
+            Assert.That(page.OnNav, Is.True, "Down on an empty page reaches the bar");
+            Assert.That(page.NavFocused(0), Is.True, "on Back");
+            _view.HandleOpenInput(Keys(right: true));
+            Assert.That(page.NavCursor, Is.EqualTo(1), "Right chooses Resume");
+            _view.HandleOpenInput(Keys(up: true));
+            Assert.That(page.OnNav, Is.False, "Up leaves the bar (there is no row to land on)");
+            _view.HandleOpenInput(Keys(up: true));
+            Assert.That(page.OnNav, Is.True, "Up on an empty page reaches the bar too");
+            _view.HandleOpenInput(Keys(down: true));
+            Assert.That(page.OnNav, Is.False);
+            _view.HandleOpenInput(Keys(confirm: true));
+            Assert.That(page.OnNav, Is.True, "Confirm on an empty page goes to the bar (nothing to run)");
+            _view.HandleOpenInput(Keys(confirm: true));
+            Assert.That(page.Current, Is.EqualTo(ModActionsView.Level.Mods), "Confirm again is Back: the mods list");
+            Assert.That(page.RowCount, Is.EqualTo(30 + 1));
+
+            // the pad: D-pad Down, then A
+            page.SetFilter("nothing-like-this");
+            _view.HandleOpenInput(Pad(down: true));
+            Assert.That(page.OnNav, Is.True, "D-pad Down on an empty page reaches the bar");
+            _view.HandleOpenInput(Pad(button: 4096));
+            Assert.That(page.Current, Is.EqualTo(ModActionsView.Level.Mods), "A on Back: the mods list");
+        }
+
     }
 }

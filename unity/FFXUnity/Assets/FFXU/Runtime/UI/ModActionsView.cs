@@ -256,6 +256,13 @@ namespace FFXU.Runtime.UI
             }
             if (toggle && _filterOn) { FocusFilter(); return; }
             int count = RowCount;
+            if (count == 0)
+            {
+                // review of lane B435: a page with no row to select (a filter that matches nothing, a mod without an action):
+                // its ring is the bar alone, so Up, Down and Confirm go to Back
+                if (up || down || confirm) EnterNav(NavBack);
+                return;
+            }
             if ((up || down) && count > 0)
             {
                 if (down && _cursor == count - 1) EnterNav(NavBack);
