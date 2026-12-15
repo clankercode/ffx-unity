@@ -510,6 +510,39 @@ Button.cam-on:hover { color: #14272a; background-color: #a3ddd1; border-color: #
 .reserve-classic .reserve-meter { border-radius: 0; background-color: #1d2248; }
 .reserve-classic .reserve-fill { border-radius: 0; }
 
+/* ---- lane B374: the game's gil entry (Pay, Bribe, Spare Change): digits, the game's cursor digit lit ---- */
+.gil-entry { padding: 4px 8px 6px 8px; }
+.gil-title { margin: 0 0 4px 0; padding: 0; font-size: 18px; color: #f4f5ec; -unity-font-style: bold; }
+.gil-digits { flex-direction: row; align-items: center; }
+.gil-column { width: 30px; margin-right: 2px; align-items: center; border-radius: 3px; border-width: 1px;
+    border-color: rgba(0, 0, 0, 0); }
+.gil-column-on { border-color: #f3c787; background-color: rgba(39, 83, 91, 0.78); }
+.gil-digit { margin: 0; padding: 0; font-size: 26px; color: #f4f5ec; -unity-text-align: middle-center; width: 28px; }
+.gil-column-on .gil-digit { color: #ffe1aa; -unity-font-style: bold; }
+.gil-step { margin: 0; padding: 0; width: 28px; height: 18px; font-size: 12px; color: #84c8ba;
+    -unity-text-align: middle-center; border-radius: 2px; }
+.gil-step:hover { color: #ffffff; background-color: rgba(64, 140, 118, 0.95); }
+.gil-unit { margin: 0 0 0 6px; padding: 0; font-size: 16px; color: #84c8ba; }
+.gil-line { margin: 2px 0 0 0; padding: 0; font-size: 14px; color: #c9d8d2; }
+.gil-buttons { flex-direction: row; margin-top: 8px; }
+.gil-button { margin: 0 6px 0 0; padding: 3px 10px; font-size: 15px; color: #e2f5ee; border-radius: 3px;
+    background-color: rgba(28, 72, 76, 0.88); border-width: 1px; border-color: #6ea8a0; -unity-text-align: middle-center; }
+.gil-button:hover { color: #ffffff; background-color: rgba(64, 140, 118, 0.95); border-color: #a8e2d6; }
+.gil-confirm { color: #fff6e0; border-color: #f3c787; -unity-font-style: bold; }
+.gil-button-off { opacity: 0.45; }
+.gil-button-off:hover { background-color: rgba(28, 72, 76, 0.88); border-color: #6ea8a0; }
+.gil-note { margin: 4px 0 0 0; padding: 0; font-size: 13px; color: #ffcf8a; white-space: normal; }
+/* the classic look: the game's navy, square corners, white for the digit the cursor is on */
+.gil-classic .gil-column { border-radius: 0; }
+.gil-classic .gil-column-on { border-color: #ffffff; background-color: rgba(34, 44, 104, 0.95); }
+.gil-classic .gil-column-on .gil-digit { color: #ffffff; }
+.gil-classic .gil-step, .gil-classic .gil-unit { color: #9aa0c8; }
+.gil-classic .gil-step:hover, .gil-classic .gil-button:hover { color: #ffffff; background-color: rgba(48, 58, 128, 0.95); border-color: #c9cde8; }
+.gil-classic .gil-button { border-radius: 0; color: #e6e9ff; background-color: rgba(22, 30, 76, 0.92); border-color: #9ea4cf; }
+.gil-classic .gil-confirm { border-color: #ffffff; }
+.gil-classic .gil-button-off:hover { color: #e6e9ff; background-color: rgba(22, 30, 76, 0.92); border-color: #9ea4cf; }
+.gil-classic .gil-line { color: #c9cde8; }
+
 /* ---- lane B272: lasting status pills while aiming & enemy Overdrive gauge ---- */
 .status-pills { flex-direction: row; flex-wrap: wrap; align-items: center; margin-top: 2px; }
 .status-pill {
