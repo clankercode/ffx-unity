@@ -410,6 +410,7 @@ namespace FFXU.Runtime.UI.PartyPicker
             if (mode == PickerMode.Page)
             {
                 if (_layerShown) SetLayerShown(false);
+                _modelsLayer.Reset();
                 _strip.Attach(stripHost!);
                 _strip.Present(_model);
                 SyncStripMarks();
@@ -618,6 +619,7 @@ namespace FFXU.Runtime.UI.PartyPicker
 
         private void Hover(int slot, bool on)
         {
+            int prevHover = _hover;
             if (on)
             {
                 _hover = slot;
@@ -630,8 +632,14 @@ namespace FFXU.Runtime.UI.PartyPicker
             }
             if (CardsOpen && slot < _model.Rows.Count)
             {
-                var row = _model.Rows[slot];
                 bool all = _state.Mode == PickerMode.Target && !_state.Single;
+                if (on && prevHover >= 0 && prevHover != slot && prevHover < _model.Rows.Count)
+                {
+                    var prevRow = _model.Rows[prevHover];
+                    bool prevMarked = prevRow.IsCursor || (all && !prevRow.Greyed);
+                    if (!prevMarked) _stage.SetMark(prevHover, PartyPickerStage.Mark.None);
+                }
+                var row = _model.Rows[slot];
                 bool marked = row.IsCursor || (all && !row.Greyed);
                 if (!marked) _stage.SetMark(slot, on && !row.Greyed ? PartyPickerStage.Mark.Hover : PartyPickerStage.Mark.None);
                 _modelsLayer.Sync(_model.Rows.Count, _hoverOverCursor);
@@ -799,6 +807,14 @@ namespace FFXU.Runtime.UI.PartyPicker
         internal bool StripClickForTest(int row) => _shown == PickerMode.Page && _driver.Click(row, _state, Time.realtimeSinceStartupAsDouble);
 
         internal void HoverForTest(int slot, bool on) => Hover(slot, on);
+
+        internal void OpenSelectForTest(IReadOnlyList<PickerRow> rows)
+        {
+            _shown = PickerMode.Select;
+            _model.Rows.Clear();
+            for (int i = 0; i < rows.Count; i++) _model.Rows.Add(rows[i]);
+            Present();
+        }
 
         /// <summary>One companion column: frameless transparent 3D figure standing above a sleek obsidian stat plinth.</summary>
         internal sealed class Card

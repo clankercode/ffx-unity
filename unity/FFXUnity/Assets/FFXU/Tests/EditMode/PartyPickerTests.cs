@@ -1265,5 +1265,53 @@ namespace FFXU.Tests
             Assert.That(PartyPickerStage.ResolveIdleModel("c001", "c001", hasRetarget: false), Is.EqualTo("c001"));
             Assert.That(PartyPickerStage.ResolveWeaponModel("c001", "c001", "w001", hasRetarget: false), Is.EqualTo("w001"));
         }
+
+        [Test]
+        public void DirectHoverTransferClearsPreviousHoverMarkAndEnsembleLayerPreservesHitAreas()
+        {
+            // Review B382: PickerEnsembleLayer must sit behind picker-cards with PickingMode.Ignore so card hit areas
+            // stay unchanged, and moving hover directly from slot A to slot B without an intervening leave must clear
+            // slot A's Mark.Hover so only one card stays hover-highlighted.
+            var root = new VisualElement();
+            var view = new PartyPickerView(root);
+            try
+            {
+                var panel = root.Q("picker-panel");
+                var modelsLayer = root.Q("picker-models-layer");
+                var cards = root.Q("picker-cards");
+                Assert.That(panel, Is.Not.Null);
+                Assert.That(modelsLayer, Is.Not.Null);
+                Assert.That(cards, Is.Not.Null);
+                Assert.That(panel!.IndexOf(modelsLayer!), Is.LessThan(panel.IndexOf(cards!)),
+                    "ensemble model layer draws behind stat plinths");
+                Assert.That(modelsLayer!.pickingMode, Is.EqualTo(PickingMode.Ignore),
+                    "ensemble model layer must never steal pointer hit-testing from cards");
+                Assert.That(view.CardElement(0)!.pickingMode, Is.EqualTo(PickingMode.Position));
+
+                var rows = new[]
+                {
+                    new PickerRow { Row = 0, Character = 0, Name = "Tidus", IsCursor = true, Hp = 100, MaxHp = 100 },
+                    new PickerRow { Row = 1, Character = 4, Name = "Wakka", IsCursor = false, Hp = 100, MaxHp = 100 },
+                    new PickerRow { Row = 2, Character = 6, Name = "Rikku", IsCursor = false, Hp = 100, MaxHp = 100 },
+                };
+                view.OpenSelectForTest(rows);
+                Assert.That(view.Stage.MarkOf(0), Is.EqualTo(PartyPickerStage.Mark.Cursor));
+                Assert.That(view.Stage.MarkOf(1), Is.EqualTo(PartyPickerStage.Mark.None));
+                Assert.That(view.Stage.MarkOf(2), Is.EqualTo(PartyPickerStage.Mark.None));
+
+                view.HoverForTest(1, true);
+                Assert.That(view.Stage.MarkOf(1), Is.EqualTo(PartyPickerStage.Mark.Hover));
+
+                // Direct hover transfer to slot 2 without an intervening leave on slot 1:
+                view.HoverForTest(2, true);
+                Assert.That(view.Stage.MarkOf(2), Is.EqualTo(PartyPickerStage.Mark.Hover));
+                Assert.That(view.Stage.MarkOf(1), Is.EqualTo(PartyPickerStage.Mark.None),
+                    "previous hover slot must be cleared when hover moves directly to another slot");
+            }
+            finally
+            {
+                view.Dispose();
+            }
+        }
     }
 }

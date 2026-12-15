@@ -249,12 +249,21 @@ namespace FFXU.Runtime
             for (int i = 0; i < slots.Count; i++)
                 if (slots[i] >= 0 && slots[i] <= ushort.MaxValue) _portraitReserveSlots.Add((ushort)slots[i]);
             _reserveRestApplied.IntersectWith(_portraitReserveSlots);
-            if (_reserveClips.Count > 0)
+            if (_reserveClips.Count > 0 || _reserveHolderCache.Count > 0)
             {
                 _reserveClipDrop.Clear();
                 foreach (var k in _reserveClips.Keys) if (!_portraitReserveSlots.Contains(k)) _reserveClipDrop.Add(k);
-                foreach (var k in _reserveClipDrop) { _reserveClips.Remove(k); _reserveHolderCache.Remove(k); }
+                foreach (var k in _reserveHolderCache.Keys)
+                    if (!_portraitReserveSlots.Contains(k) && !_reserveClipDrop.Contains(k)) _reserveClipDrop.Add(k);
+                for (int i = 0; i < _reserveClipDrop.Count; i++) ClearReserveSlot(_reserveClipDrop[i]);
             }
+        }
+
+        private void ClearReserveSlot(ushort slot)
+        {
+            _reserveRestApplied.Remove(slot);
+            _reserveClips.Remove(slot);
+            _reserveHolderCache.Remove(slot);
         }
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -1991,8 +2000,7 @@ namespace FFXU.Runtime
                     _deathFades.Remove(a.Slot);
                     _stoneLook.ClearSlot(a.Slot);
                     _charTexAnim.ClearSlot(a.Slot);
-                    _reserveRestApplied.Remove(a.Slot);
-                    _reserveClips.Remove(a.Slot);
+                    ClearReserveSlot(a.Slot);
                     if (n != null) ReleaseNode(n);
                     n = Rent(a.Model, visual, key, a.Id, f.Shown);
                     _actors[a.Slot] = n;
@@ -2149,9 +2157,7 @@ namespace FFXU.Runtime
                     }
                     continue;
                 }
-                _reserveRestApplied.Remove(a.Slot);
-                _reserveClips.Remove(a.Slot);
-                _reserveHolderCache.Remove(a.Slot);
+                ClearReserveSlot(a.Slot);
                 if (!active || n.Instance == null)
                 {
                     DisposeActorFade(ref n.Fader, n.MirrorCull);
