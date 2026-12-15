@@ -296,6 +296,18 @@ namespace FFXU.Runtime.EquipmentMarks
         public static string SaveKeyForDevSave(int devSave) =>
             "dev-" + devSave.ToString(CultureInfo.InvariantCulture);
 
+        /// <summary>Returns a collision-free save key for a <c>--loadpack</c> file path.</summary>
+        public static string SaveKeyForLoadPack(string packPath)
+        {
+            string full = string.IsNullOrWhiteSpace(packPath) ? "" : Path.GetFullPath(packPath);
+            string stem = SanitizeKey(Path.GetFileNameWithoutExtension(full));
+            if (stem.Length > 40) stem = stem.Substring(0, 40);
+            uint hash = 2166136261u;
+            for (int i = 0; i < full.Length; i++)
+                hash = unchecked((hash ^ full[i]) * 16777619u);
+            return (stem.Length > 0 ? "pack-" + stem + "-" : "pack-") + hash.ToString("x8", CultureInfo.InvariantCulture);
+        }
+
         /// <summary>Returns the fallback session key when no explicit save slot has been loaded/saved yet.</summary>
         public static string SaveKeyForSession(string? playerName) =>
             string.IsNullOrWhiteSpace(playerName) ? "session-default" : "session-" + SanitizeKey(playerName!);
@@ -725,15 +737,23 @@ namespace FFXU.Runtime.EquipmentMarks
                         a3 = e.Fingerprint.Ability3,
                     };
                 }
-                string tmp = path + ".tmp";
+                string tmp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
                 byte[] bytes = Encoding.UTF8.GetBytes(JsonUtility.ToJson(dto, true));
-                using (var fs = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None))
+                try
                 {
-                    fs.Write(bytes, 0, bytes.Length);
-                    fs.Flush(true);
+                    using (var fs = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None))
+                    {
+                        fs.Write(bytes, 0, bytes.Length);
+                        fs.Flush(true);
+                    }
+                    if (File.Exists(path)) File.Replace(tmp, path, null);
+                    else File.Move(tmp, path);
                 }
-                if (File.Exists(path)) File.Replace(tmp, path, null);
-                else File.Move(tmp, path);
+                catch
+                {
+                    try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
+                    throw;
+                }
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {

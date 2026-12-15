@@ -30,7 +30,7 @@ namespace FFXU.Modding
         private void Api22(Mod m, Table ffxu)
         {
             var tbl = new Table(m.Script);
-            tbl.Set("get", DynValue.NewCallback((c, a) => EquipMarksGetCall(a), "get"));
+            tbl.Set("get", DynValue.NewCallback((c, a) => EquipMarksGetCall(m, a), "get"));
             tbl.Set("all", DynValue.NewCallback((c, a) => EquipMarksAllCall(m), "all"));
             tbl.Set("counts", DynValue.NewCallback((c, a) => EquipMarksCountsCall(m), "counts"));
             ffxu.Set("equip_marks", ReadOnly(m, tbl, "ffxu.equip_marks"));
@@ -47,8 +47,9 @@ namespace FFXU.Modding
         private EquipmentMarksStore ActiveEquipMarks() =>
             (_services as IModEquipMarks)?.EquipMarks ?? EquipmentMarksStore.Current;
 
-        private DynValue EquipMarksGetCall(CallbackArguments a)
+        private DynValue EquipMarksGetCall(Mod m, CallbackArguments a)
         {
+            m.Budget.Charge(4);
             if (a.Count < 1) throw new ScriptRuntimeException("ffxu.equip_marks.get: expected (slot)");
             var v = a[0];
             if (v.Type != DataType.Number || double.IsNaN(v.Number) || double.IsInfinity(v.Number))
@@ -74,6 +75,7 @@ namespace FFXU.Modding
 
             var script = m.Script;
             var entries = store.Entries;
+            m.Budget.Charge(16 + entries.Count * 2);
             var all = new Table(script);
             int sale = 0, fav = 0;
             for (int i = 0; i < entries.Count; i++)
@@ -116,12 +118,14 @@ namespace FFXU.Modding
 
         private DynValue EquipMarksAllCall(Mod m)
         {
+            m.Budget.Charge(4);
             EnsureEquipMarksCache(m);
             return m.EquipMarksAllValue;
         }
 
         private DynValue EquipMarksCountsCall(Mod m)
         {
+            m.Budget.Charge(4);
             EnsureEquipMarksCache(m);
             return m.EquipMarksCountsValue;
         }

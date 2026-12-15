@@ -443,8 +443,6 @@ namespace FFXU.Runtime.UI.FieldMenu
                 return;
 
             var marks = EquipmentMarksStore.Current;
-            if (marks.SaveKey.Length == 0 && s.Save.Valid)
-                marks.EnsureDefaultIdentity(EquipmentMarksStore.SaveKeyForSession(text.Member(s, 0)));
             marks.ReconcileEquipment(_state);
 
             _driver.Observe(_state);
@@ -724,7 +722,6 @@ namespace FFXU.Runtime.UI.FieldMenu
             var id = GearIdentity.FromEquipment(in g);
             if (!id.Valid) return EquipmentMark.None;
             var marks = EquipmentMarksStore.Current;
-            if (marks.SaveKey.Length == 0) marks.EnsureDefaultIdentity("session-default");
             var next = marks.CycleMark(in id);
             RefreshFromCurrentState();
             return next;

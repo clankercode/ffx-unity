@@ -60,8 +60,16 @@ namespace FFXU.Runtime.UI
             bool inLoad = st is >= 0xb and <= 0x11;
             if (inLoad)
             {
-                if (s.Menus.SaveCursor >= 0) _classicLoadSlot = s.Menus.SaveCursor;
-                if (st is 0xd or 0xe or 0xf or 0x10) _sawClassicLoadConfirm = true;
+                int listIndex = flash.Focus >= 0 ? flash.Focus : (s.Menus.SaveCursor >= 0 ? s.Menus.SaveTop + s.Menus.SaveCursor : -1);
+                if (listIndex >= 0)
+                {
+                    _classicLoadSlot = flash.Items.TryGetValue(listIndex, out var item) && item.SlotNumber >= 0
+                        ? item.SlotNumber
+                        : listIndex;
+                }
+                // 0x0d is the Yes/No prompt (may be cancelled back to 0x0c); 0x0e/0x0f run only after Yes; 0x10 is CRC/rename error.
+                if (st is 0xe or 0xf) _sawClassicLoadConfirm = true;
+                else if (st is 0xc or 0x10) _sawClassicLoadConfirm = false;
             }
             else if (_sawClassicLoadConfirm)
             {

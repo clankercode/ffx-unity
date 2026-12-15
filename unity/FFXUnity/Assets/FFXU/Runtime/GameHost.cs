@@ -52,6 +52,7 @@ namespace FFXU.Runtime
         private bool _startupPackClassic;
         private byte[]? _startupPackResult;
         private string _startupPackKey = "";
+        private bool _wasOnTitleMap;
         private const double StartupPackTimeout = 15;
         private double _startupPackDeadline, _startupPackNextStart;
         private bool _startupPackSawTitle, _startupPackTrace;
@@ -168,7 +169,7 @@ namespace FFXU.Runtime
                         if (_startupPack.Length != Saves.SaveLibrary.SaveSize)
                             return Fail("--loadpack input was truncated.");
                         _startupPackClassic = book == "classic";
-                        _startupPackKey = "pack-" + Path.GetFileNameWithoutExtension(packPath);
+                        _startupPackKey = EquipmentMarks.EquipmentMarksStore.SaveKeyForLoadPack(packPath);
                         _startupPackTrace = Debug.isDebugBuild || GameSettings.Flag("loadpack-trace");
                         _startupPackDeadline = Time.realtimeSinceStartupAsDouble + 60;
                     }
@@ -356,6 +357,10 @@ namespace FFXU.Runtime
                 View.Refresh(game);
                 if (!game.IsRunning) { OnGameStopped(game); return; }
                 if (View.Error.Length != 0) { Fail(View.Error); return; }
+                bool onTitleMap = View.Current is { World: { Map: UI.PcMenuRouting.TitleMap, MapChange: false } };
+                if (onTitleMap && !_wasOnTitleMap && !StartupPackPending)
+                    EquipmentMarks.EquipmentMarksStore.Current.ClearMemory();
+                _wasOnTitleMap = onTitleMap;
                 if (StartupPackPending && !TickStartupPack(game)) return;
                 if (_devsave > 0 && View.Current is { Update: > 30 } s && s.World.Event.Length > 0)
                 {
