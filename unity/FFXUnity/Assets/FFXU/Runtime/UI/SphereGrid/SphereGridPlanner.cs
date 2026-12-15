@@ -194,22 +194,28 @@ namespace FFXU.Runtime.UI.SphereGrid
         }
     }
 
-    /// <summary>One directional tap step produced by the d-pad tap-graph router.</summary>
+    /// <summary>
+    /// One directional tap step produced by the d-pad tap-graph router. Lane B417: <see cref="Mid"/> is the node the
+    /// cursor passes on a step planned for a game that repeats a held key (the step then ends two nodes on); -1 when
+    /// the step is one node long.
+    /// </summary>
     internal readonly struct CursorTapStep
     {
         internal readonly int Scan1;
         internal readonly int Scan2;
         internal readonly int From;
         internal readonly int To;
+        internal readonly int Mid;
 
         internal bool IsDiagonal => Scan2 != 0;
 
-        internal CursorTapStep(int scan1, int scan2, int from, int to)
+        internal CursorTapStep(int scan1, int scan2, int from, int to, int mid = -1)
         {
             Scan1 = scan1;
             Scan2 = scan2;
             From = from;
             To = to;
+            Mid = mid;
         }
     }
 
@@ -1637,16 +1643,40 @@ namespace FFXU.Runtime.UI.SphereGrid
         /// <summary>
         /// Shortest d-pad tap route from <paramref name="from"/> to <paramref name="to"/> using the exact cursor
         /// predictor: 4-axis cardinal BFS first, falling back to 8-direction (cardinal + diagonal) BFS if needed.
+        /// Lane B417: with <paramref name="repeated"/>, every tap is planned for a game that repeats the key it was
+        /// handed for a long frame (the cursor goes on from the first node in the same direction, by the game's own
+        /// rule), so each step is two nodes long and the last one still ends on <paramref name="to"/>.
         /// </summary>
         internal static List<CursorTapStep>? TapGraphRoute(SphereGridBoard board, int from, int to,
+            Func<int, bool>? filter = null, bool repeated = false)
+        {
+            return TapGraphBfs(board, from, to, filter, s_axisDirs, repeated)
+                ?? TapGraphBfs(board, from, to, filter, s_allDirs, repeated);
+        }
+
+        /// <summary>
+        /// Lane B417: the node the game's cursor lands on from <paramref name="from"/> with the key
+        /// <paramref name="scan1"/>/<paramref name="scan2"/>: one lookup with the exact cursor predictor or, with
+        /// <paramref name="repeated"/>, the same direction looked up again from the node just reached (FFX's own repeat
+        /// of a key that a long frame kept down). -1 when nothing lies on that way.
+        /// </summary>
+        internal static int KeyLanding(SphereGridBoard board, int from, int scan1, int scan2, bool repeated,
             Func<int, bool>? filter = null)
         {
-            return TapGraphBfs(board, from, to, filter, s_axisDirs)
-                ?? TapGraphBfs(board, from, to, filter, s_allDirs);
+            if (from < 0 || from >= board.NodeCount) return -1;
+            float dx = 0f, dy = 0f;
+            if (scan1 == SphereGridDriver.ScanUp || scan2 == SphereGridDriver.ScanUp) dy -= 1f;
+            if (scan1 == SphereGridDriver.ScanDown || scan2 == SphereGridDriver.ScanDown) dy += 1f;
+            if (scan1 == SphereGridDriver.ScanLeft || scan2 == SphereGridDriver.ScanLeft) dx -= 1f;
+            if (scan1 == SphereGridDriver.ScanRight || scan2 == SphereGridDriver.ScanRight) dx += 1f;
+            int first = FindNodeInDirection(board, board.Nodes[from].X, board.Nodes[from].Y, dx, dy, filter);
+            if (!repeated || first < 0) return first;
+            int on = FindNodeInDirection(board, board.Nodes[first].X, board.Nodes[first].Y, dx, dy, filter);
+            return on >= 0 ? on : first;
         }
 
         private static List<CursorTapStep>? TapGraphBfs(SphereGridBoard board, int from, int to,
-            Func<int, bool>? filter, TapDir[] dirs)
+            Func<int, bool>? filter, TapDir[] dirs, bool repeated)
         {
             int n = board.NodeCount;
             if (from < 0 || from >= n || to < 0 || to >= n) return null;
@@ -1655,6 +1685,7 @@ namespace FFXU.Runtime.UI.SphereGrid
             var prev = new int[n];
             var scan1 = new int[n];
             var scan2 = new int[n];
+            var mids = new int[n];
             for (int i = 0; i < n; i++) prev[i] = -2;
             prev[from] = -1;
 
@@ -1670,15 +1701,23 @@ namespace FFXU.Runtime.UI.SphereGrid
                 {
                     TapDir dir = dirs[d];
                     int v = FindNodeInDirection(board, ux, uy, dir.Dx, dir.Dy, filter);
+                    int mid = -1;
+                    if (repeated && v >= 0)
+                    {
+                        // The game's own repeat: the same direction is looked up again from the node just reached.
+                        int on = FindNodeInDirection(board, board.Nodes[v].X, board.Nodes[v].Y, dir.Dx, dir.Dy, filter);
+                        if (on >= 0) { mid = v; v = on; }
+                    }
                     if (v < 0 || prev[v] != -2) continue;
                     prev[v] = u;
                     scan1[v] = dir.Scan1;
                     scan2[v] = dir.Scan2;
+                    mids[v] = mid;
                     if (v == to)
                     {
                         var steps = new List<CursorTapStep>();
                         for (int c = to; prev[c] >= 0; c = prev[c])
-                            steps.Add(new CursorTapStep(scan1[c], scan2[c], prev[c], c));
+                            steps.Add(new CursorTapStep(scan1[c], scan2[c], prev[c], c, mids[c]));
                         steps.Reverse();
                         return steps;
                     }

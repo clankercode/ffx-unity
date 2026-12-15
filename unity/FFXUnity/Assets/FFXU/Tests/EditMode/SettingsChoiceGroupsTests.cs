@@ -771,7 +771,7 @@ namespace FFXU.Tests
             public void Dispose()
             {
                 (_panel as IDisposable)?.Dispose();
-                if (_font != null) UnityEngine.Object.DestroyImmediate(_font);
+                TextCoreTestFonts.Destroy(_font);
                 if (_owner != null) UnityEngine.Object.DestroyImmediate(_owner);
             }
         }

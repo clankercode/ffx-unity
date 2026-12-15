@@ -1520,7 +1520,8 @@ end)", Toml("lt", 9));
             Assert.That(logs[1], Is.EqualTo("false"), "an API 1 mod can't take API 2 events");
             Assert.That(logs, Does.Contain("end 1 9.5"), "API 1 battle_end receives only seconds");
             Assert.That(_services.Panels["old"], Is.EqualTo("Old|still here"));
-            Assert.That(ModManifest.CurrentApi, Is.EqualTo(26));
+            Assert.That(ModManifest.CurrentApi, Is.EqualTo(29),
+                "29 is ffxu.data.item_name (B415); 27 is B399 primer-guide's, 28 B421 mix-tracker's");
         }
 
         [Test]
