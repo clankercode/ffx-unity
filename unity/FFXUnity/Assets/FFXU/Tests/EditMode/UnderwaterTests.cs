@@ -519,6 +519,54 @@ namespace FFXU.Tests.EditMode
             Assert.AreEqual(0f, UnderwaterParams.GateOf(wet).x, "bjyt08 keeps today's look");
         }
 
+        // B381 review: OpenGL Core (!UNITY_REVERSED_Z) stores raw depth in [0, 1] while clip-space Z is [-1, 1],
+        // so WorldAt must remap raw via UNITY_NEAR_CLIP_VALUE; sky depth must not be a no-op lerp; and screen-space
+        // derivatives (ddx/ddy, implicit LOD sampling) and wobble sines must not sit on the wrong side of wet <= 0.
+        [Test]
+        public void UnderwaterShaderHandlesOpenGlDepthAndKeepsDerivativesBeforeEarlyOut()
+        {
+            var shader = Resources.Load<Shader>("UnderwaterLook");
+            Assert.IsNotNull(shader, "UnderwaterLook shader is in Resources");
+            Assert.IsTrue(shader.isSupported, "UnderwaterLook shader compiles and is supported");
+
+            string path = System.IO.Path.Combine(Application.dataPath, "FFXU/Runtime/Look/Underwater/Resources/UnderwaterLook.shader");
+            string src = System.IO.File.ReadAllText(path);
+
+            int worldAt = src.IndexOf("float3 WorldAt(", System.StringComparison.Ordinal);
+            int isSky = src.IndexOf("bool IsSky(", System.StringComparison.Ordinal);
+            Assert.That(worldAt, Is.GreaterThan(0));
+            Assert.That(isSky, Is.GreaterThan(worldAt));
+            string worldAtBody = src.Substring(worldAt, isSky - worldAt);
+            Assert.That(worldAtBody, Does.Contain("!UNITY_REVERSED_Z"), "WorldAt must handle OpenGL non-reversed Z");
+            Assert.That(worldAtBody, Does.Contain("UNITY_NEAR_CLIP_VALUE"), "WorldAt must remap [0, 1] raw depth to OpenGL clip Z");
+
+            Assert.That(src, Does.Not.Contain("lerp(raw, UNITY_RAW_FAR_CLIP_VALUE"), "sky fallback must not be a no-op lerp against raw");
+
+            int frag = src.IndexOf("float4 Frag(", System.StringComparison.Ordinal);
+            int motes = src.IndexOf("// ---- motes ----", System.StringComparison.Ordinal);
+            Assert.That(frag, Is.GreaterThan(0));
+            Assert.That(motes, Is.GreaterThan(frag));
+            string fragBody = src.Substring(frag, motes - frag);
+
+            int earlyOut = fragBody.IndexOf("if (wet <= 0)", System.StringComparison.Ordinal);
+            Assert.That(earlyOut, Is.GreaterThan(0), "Frag keeps the wet <= 0 early-out");
+            string beforeEarlyOut = fragBody.Substring(0, earlyOut);
+            string afterEarlyOut = fragBody.Substring(earlyOut);
+
+            Assert.That(beforeEarlyOut, Does.Not.Contain("sin("), "wobble sines must not run before the wet <= 0 early-out");
+            Assert.That(beforeEarlyOut, Does.Contain("ddx("), "ddx must run before non-uniform early return");
+            Assert.That(beforeEarlyOut, Does.Contain("ddy("), "ddy must run before non-uniform early return");
+            Assert.That(afterEarlyOut, Does.Not.Contain("ddx("), "no ddx after non-uniform early return");
+            Assert.That(afterEarlyOut, Does.Not.Contain("ddy("), "no ddy after non-uniform early return");
+            Assert.That(afterEarlyOut, Does.Not.Contain("SAMPLE_TEXTURE2D_X("), "no implicit-LOD texture sample after non-uniform early return");
+
+            string moteBody = src.Substring(motes);
+            int vertMote = moteBody.IndexOf("VertMote(", System.StringComparison.Ordinal);
+            int fragMote = moteBody.IndexOf("FragMote(", System.StringComparison.Ordinal);
+            string vertMoteBody = moteBody.Substring(vertMote, fragMote - vertMote);
+            Assert.That(vertMoteBody, Does.Contain("if (wet <= 0)"), "VertMote culls dry motes before rasterization");
+        }
+
         [Test]
         public void TargetOutlineShaderProvidesGridWarpPassesForUnderwaterDistortion()
         {
