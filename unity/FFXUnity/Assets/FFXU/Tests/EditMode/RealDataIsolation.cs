@@ -218,6 +218,7 @@ public sealed class RealDataIsolation
         BattleCameraBar.ResetForTest();
         PartyPickerStage.ResetModelBasesCacheForTest();
         FFXU.Runtime.DebugTools.AeonModelCache.ResetForTests();
+        FFXU.Runtime.DebugTools.PartyModelCache.ResetForTests(); // lane B414 review: its staged entries are static too
         ClassicLibrary.Asset.HairWorkerHookForTest = null;
         GameHost.FocusSentForTest = null; // lane B322
         GameHost.PlantNoAutoInput = false;
