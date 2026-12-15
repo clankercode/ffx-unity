@@ -2489,6 +2489,268 @@ namespace FFXU.Tests
             Assert.That(SphereGridView.ZoomTargetScale(99), Is.EqualTo(SphereGridView.BaseScale));
         }
 
+        // =========================================================================
+        // 7. Lane B388: Lock eligibility, Empty-node fill spheres, Grouped sweep
+        //    sums, Short-stock flag, Halt-before-skip rule, Mouse command & wheel
+        // =========================================================================
+
+        [Test]
+        public void EvaluateLockActivationChecksAdjacencyMatchingKeyAndHeldStock()
+        {
+            var board = new SphereGridBoard();
+            board.ResetSynthetic(gridKind: 1, joinedMask: 0x01);
+            PopulateStandardKinds(board);
+            board.AddNode(0, 0, KindEmpty);   // 0: standing
+            board.AddNode(30, 0, KindLock1);  // 1: adjacent Lv.1
+            board.AddNode(0, 30, KindLock3);  // 2: adjacent Lv.3
+            board.AddNode(60, 0, KindLock2);  // 3: distant Lv.2
+            board.AddNode(-30, 0, KindStr4);  // 4: adjacent non-lock
+            board.AddLink(0, 1);
+            board.AddLink(0, 2);
+            board.AddLink(1, 3);
+            board.AddLink(0, 4);
+            board.SetCharacter(0, node: 0, slvAvail: 5);
+            board.AddSphere(ItemLv1Key, sphereId: 13, count: 2, behaviour: 2, activates: 0x8000, range: 1, special: 1);
+            board.AddSphere(ItemLv2Key, sphereId: 14, count: 1, behaviour: 2, activates: 0x8000, range: 1, special: 2);
+            board.AddSphere(ItemLv3Key, sphereId: 15, count: 0, behaviour: 2, activates: 0x8000, range: 1, special: 3);
+            board.RebuildAdjacencyIfNeeded();
+
+            // Adjacent Lv.1 Lock with Lv.1 Key held -> eligible.
+            var lv1 = SphereGridPlanner.EvaluateLockActivation(board, 0, 1);
+            Assert.That((lv1.IsLock, lv1.CanActivate, lv1.Adjacent, lv1.LockLevel, lv1.KeyItemId, lv1.HeldCount, lv1.Reason),
+                Is.EqualTo((true, true, true, 1, (int)ItemLv1Key, 2, "")));
+
+            // Adjacent Lv.3 Lock with 0 Lv.3 Keys held -> refused with "Need Lv.3 Key".
+            var lv3 = SphereGridPlanner.EvaluateLockActivation(board, 0, 2);
+            Assert.That((lv3.IsLock, lv3.CanActivate, lv3.Adjacent, lv3.LockLevel, lv3.KeyItemId, lv3.HeldCount),
+                Is.EqualTo((true, false, true, 3, (int)ItemLv3Key, 0)));
+            Assert.That(lv3.Reason, Is.EqualTo("Need Lv.3 Key"));
+
+            // Distant Lv.2 Lock even though Lv.2 Key is held -> refused with "Not adjacent".
+            var lv2 = SphereGridPlanner.EvaluateLockActivation(board, 0, 3);
+            Assert.That((lv2.IsLock, lv2.CanActivate, lv2.Adjacent, lv2.LockLevel),
+                Is.EqualTo((true, false, false, 2)));
+            Assert.That(lv2.Reason, Is.EqualTo("Not adjacent"));
+
+            // Non-lock node -> IsLock == false.
+            var str = SphereGridPlanner.EvaluateLockActivation(board, 0, 4);
+            Assert.That(str.IsLock, Is.False);
+            Assert.That(str.CanActivate, Is.False);
+        }
+
+        [Test]
+        public void CollectEmptyNodeFillSpheresFiltersToHeldStatCreatorsInHudOrder()
+        {
+            var board = new SphereGridBoard();
+            board.ResetSynthetic(gridKind: 1, joinedMask: 0x01);
+            PopulateStandardKinds(board);
+            board.AddNode(0, 0, KindEmpty);   // 0: current empty
+            board.AddNode(30, 0, KindEmpty);  // 1: adjacent empty
+            board.AddNode(60, 0, KindEmpty);  // 2: distant empty
+            board.AddNode(0, 30, KindStr4);   // 3: adjacent stat node
+            board.AddLink(0, 1);
+            board.AddLink(1, 2);
+            board.AddLink(0, 3);
+            board.SetCharacter(0, node: 0, slvAvail: 5);
+            PopulateOrdinarySpheres(board, 10, 10, 10, 10, 10);
+            board.AddSphere(ItemLv1Key, sphereId: 13, count: 3, behaviour: 2, activates: 0x8000, range: 1, special: 1);
+            board.AddSphere(0x2060, sphereId: 26, count: 5, behaviour: 2, activates: 0, range: 1, special: 23); // Clear
+            board.AddSphere(0x205e, sphereId: 24, count: 4, behaviour: 1, activates: 0, range: 0x20, special: 24); // Attribute
+            board.AddSphere(0x205f, sphereId: 25, count: 3, behaviour: 2, activates: 0, range: 1, special: 5);  // Luck (order 9)
+            board.AddSphere(0x2059, sphereId: 19, count: 1, behaviour: 2, activates: 0, range: 1, special: 16); // Strength (order 2)
+            board.AddSphere(0x2057, sphereId: 17, count: 4, behaviour: 2, activates: 0, range: 1, special: 6);  // HP (order 0)
+            board.AddSphere(0x2058, sphereId: 18, count: 0, behaviour: 2, activates: 0, range: 1, special: 7);  // MP (0 held -> excluded)
+            board.RebuildAdjacencyIfNeeded();
+
+            var dst = new SphereStockEntry[12];
+            int countAdj = SphereGridPlanner.CollectEmptyNodeFillSpheres(board, 0, 1, dst);
+            Assert.That(countAdj, Is.EqualTo(3));
+            Assert.That(dst[0].Sphere.ItemId, Is.EqualTo(0x2057)); // HP first
+            Assert.That(dst[1].Sphere.ItemId, Is.EqualTo(0x2059)); // Strength second
+            Assert.That(dst[2].Sphere.ItemId, Is.EqualTo(0x205f)); // Luck last
+
+            // Current empty node also eligible; distant empty and non-empty nodes return 0.
+            Assert.That(SphereGridPlanner.CollectEmptyNodeFillSpheres(board, 0, 0, dst), Is.EqualTo(3));
+            Assert.That(SphereGridPlanner.CollectEmptyNodeFillSpheres(board, 0, 2, dst), Is.EqualTo(0));
+            Assert.That(SphereGridPlanner.CollectEmptyNodeFillSpheres(board, 0, 3, dst), Is.EqualTo(0));
+        }
+
+        [Test]
+        public void SummarizeSweepLightsGroupsStatsWithSummedIncrementsAndAbilities()
+        {
+            var board = new SphereGridBoard();
+            board.ResetSynthetic(gridKind: 1, joinedMask: 0x01);
+            PopulateStandardKinds(board);
+            const ushort KindHp300 = 14;
+            const ushort KindDef3 = 15;
+            const ushort KindAbility2 = 16;
+            board.SetKind(KindHp300, bits: 0x0100, amount: 6, command: 0, glyph: 0x0a);
+            board.SetKind(KindDef3, bits: 0x0002, amount: 3, command: 0, glyph: 0x04);
+            board.SetKind(KindAbility2, bits: 0x0400, amount: 0, command: 0x3002, glyph: 0x0f);
+
+            // 3x HP+200 + 1x HP+300 = 4x HP (+900)
+            // 3x Def+2 + 3x Def+3 = 6x Defense (+15)
+            // 1x Ability (Cheer), 1x Ability2 (Sentinel)
+            board.AddNode(0, 0, KindHp200);
+            board.AddNode(10, 0, KindHp200);
+            board.AddNode(20, 0, KindHp200);
+            board.AddNode(30, 0, KindHp300);
+            board.AddNode(40, 0, KindDef2);
+            board.AddNode(50, 0, KindDef2);
+            board.AddNode(60, 0, KindDef2);
+            board.AddNode(70, 0, KindDef3);
+            board.AddNode(80, 0, KindDef3);
+            board.AddNode(90, 0, KindDef3);
+            board.AddNode(100, 0, KindAbility);
+            board.AddNode(110, 0, KindAbility2);
+
+            var lights = new List<SweepLight>();
+            for (int i = 0; i < 12; i++)
+                lights.Add(new SweepLight(i, ItemPower, i, true, ""));
+
+            string summary = SphereGridPlanner.FormatSweepSummary(board, lights, (k, bk) =>
+                k == KindAbility ? "Cheer" : k == KindAbility2 ? "Sentinel" : bk.EffectLabel());
+            Assert.That(summary, Is.EqualTo("4× HP (+900), 6× Defense (+15), Cheer, Sentinel"));
+        }
+
+        [Test]
+        public void PlanSweepStopBeforeSkippedHaltsBeforeFirstSkippedNodeAndKeepsShortStockFlag()
+        {
+            var board = new SphereGridBoard();
+            board.ResetSynthetic(gridKind: 1, joinedMask: 0x01);
+            PopulateStandardKinds(board);
+            // 0(Empty) -> 1(HP+200, Power) -> 2(Str+4, Power) -> 3(Def+2, Power: SHORT) -> 4(Mag+3, Mana) -> 5(Agi+2, Speed)
+            board.AddNode(0, 0, KindEmpty);
+            board.AddNode(30, 0, KindHp200);
+            board.AddNode(60, 0, KindStr4);
+            board.AddNode(90, 0, KindDef2);
+            board.AddNode(120, 0, KindMag3);
+            board.AddNode(150, 0, KindAgi2);
+            for (int i = 0; i < 5; i++) board.AddLink((ushort)i, (ushort)(i + 1));
+            board.SetCharacter(0, node: 0, slvAvail: 10);
+            PopulateOrdinarySpheres(board, power: 2, mana: 5, speed: 5, ability: 5, fortune: 5);
+            board.RebuildAdjacencyIfNeeded();
+
+            // stopBeforeSkipped: false -> skips node 3, activates nodes 1, 2, 4, 5 (4 lights), Power marked IsShort.
+            var continuePlan = SphereGridPlanner.PlanSweep(board, 0, 5, standOnTarget: true, leaveDark: true, stopBeforeSkipped: false);
+            Assert.That(continuePlan.Reachable, Is.True);
+            Assert.That(continuePlan.CanAfford, Is.True);
+            Assert.That(continuePlan.HaltedBeforeSkip, Is.False);
+            Assert.That(continuePlan.AllLights.Count, Is.EqualTo(4));
+            Assert.That(continuePlan.HasShortSpheres, Is.True);
+            var powerNeed = continuePlan.SphereNeeds.Find(n => n.ItemId == ItemPower);
+            Assert.That(powerNeed, Is.Not.Null);
+            Assert.That((powerNeed!.Need, powerNeed.Held, powerNeed.IsShort), Is.EqualTo((3, 2, true)));
+            var manaNeed = continuePlan.SphereNeeds.Find(n => n.ItemId == ItemMana);
+            Assert.That(manaNeed!.IsShort, Is.False);
+
+            // stopBeforeSkipped: true -> halts at node 2 (before skipped node 3), activates only nodes 1 & 2, never reaches 4 or 5.
+            var haltedPlan = SphereGridPlanner.PlanSweep(board, 0, 5, standOnTarget: true, leaveDark: true, stopBeforeSkipped: true);
+            Assert.That(haltedPlan.Reachable, Is.True);
+            Assert.That(haltedPlan.CanAfford, Is.True);
+            Assert.That(haltedPlan.HaltedBeforeSkip, Is.True);
+            Assert.That(haltedPlan.HaltNode, Is.EqualTo(2));
+            Assert.That(haltedPlan.FirstSkippedNode, Is.EqualTo(3));
+            Assert.That(haltedPlan.AllLights.Count, Is.EqualTo(2));
+            Assert.That(haltedPlan.AllLights[0].Node, Is.EqualTo(1));
+            Assert.That(haltedPlan.AllLights[1].Node, Is.EqualTo(2));
+            Assert.That(haltedPlan.Route[haltedPlan.Route.Length - 1], Is.EqualTo(2));
+            Assert.That(haltedPlan.TotalSlv, Is.EqualTo(2));
+            Assert.That(haltedPlan.HasShortSpheres, Is.True, "Full-route short sphere stays flagged so player sees why sweep halts");
+
+            // Immediate skip at first node (0 Power held) -> halts with 0 lights, CanAfford == false, Power still IsShort.
+            board.Spheres[0].Count = 0;
+            var immediateHalt = SphereGridPlanner.PlanSweep(board, 0, 5, standOnTarget: true, leaveDark: true, stopBeforeSkipped: true);
+            Assert.That(immediateHalt.Reachable, Is.True);
+            Assert.That(immediateHalt.CanAfford, Is.False);
+            Assert.That(immediateHalt.HaltedBeforeSkip, Is.True);
+            Assert.That(immediateHalt.AllLights.Count, Is.EqualTo(0));
+            Assert.That(immediateHalt.HasShortSpheres, Is.True);
+        }
+
+        [Test]
+        public void DriverOpensCommandMenuAndStepsPanelWheelByOne()
+        {
+            var board = new SphereGridBoard();
+            board.ResetSynthetic(gridKind: 1, joinedMask: 0x01);
+            board.Open = true;
+            board.FadeFrame = 30;
+            board.StateRva = SphereGridBoard.RvaHelp;
+            board.AddNode(0, 0, KindEmpty);
+            board.SetCharacter(0, node: 0, slvAvail: 5);
+
+            var panel = new SphereGridPanel();
+            var driver = new SphereGridDriver();
+            var taps = new List<int>();
+            double now = 1.0;
+
+            Assert.That(driver.StartOpenCommandMenu(), Is.True);
+            driver.Tick(board, panel, blocked: false, playerActed: false, now, (scan, _) => taps.Add(scan));
+            Assert.That(taps, Is.EqualTo(new[] { SphereGridDriver.ScanConfirm }));
+
+            // Simulate game opening CommandPanel -> driver completes cleanly.
+            board.Update += 10;
+            panel.Open = true;
+            panel.Shown = true;
+            panel.Panel = SphereGridPanel.CommandPanel;
+            panel.Handler = SphereGridBoard.HandlerCommand;
+            panel.Count = 2;
+            panel.EntryCount = 2;
+            panel.Rows = 2;
+            panel.Columns = 1;
+            now += 0.2;
+            driver.Tick(board, panel, blocked: false, playerActed: false, now, (scan, _) => taps.Add(scan));
+            Assert.That(driver.Active, Is.False);
+
+            // Switch to ItemsPanel with 8 entries; wheel down steps cursor 1 -> 2, wheel up steps back to 1.
+            panel.Panel = SphereGridPanel.ItemsPanel;
+            panel.Handler = SphereGridBoard.HandlerItems;
+            panel.Count = 8;
+            panel.EntryCount = 8;
+            panel.Rows = 5;
+            panel.Cursor = 1;
+            taps.Clear();
+
+            Assert.That(driver.StepPanelWheel(panel, +1), Is.True);
+            Assert.That(driver.PanelTargetRow, Is.EqualTo(2));
+            board.Update += 10;
+            now += 0.2;
+            driver.Tick(board, panel, blocked: false, playerActed: false, now, (scan, _) => taps.Add(scan));
+            Assert.That(taps, Is.EqualTo(new[] { SphereGridDriver.ScanDown }));
+
+            panel.Cursor = 2;
+            board.Update += 10;
+            now += 0.2;
+            driver.Tick(board, panel, blocked: false, playerActed: false, now, (scan, _) => taps.Add(scan));
+            Assert.That(driver.Active, Is.False);
+
+            taps.Clear();
+            Assert.That(driver.StepPanelWheel(panel, -1), Is.True);
+            Assert.That(driver.PanelTargetRow, Is.EqualTo(1));
+            board.Update += 10;
+            now += 0.2;
+            driver.Tick(board, panel, blocked: false, playerActed: false, now, (scan, _) => taps.Add(scan));
+            Assert.That(taps, Is.EqualTo(new[] { SphereGridDriver.ScanUp }));
+        }
+
+        [Test]
+        public void UserSettingsStopBeforeSkipSavesLoadsAndRespectsCliOverride()
+        {
+            var prefs = new FFXU.Runtime.UserSettings();
+            Assert.That(prefs.SphereGridStopBeforeSkip, Is.False);
+            prefs.SphereGridStopBeforeSkip = true;
+            prefs.Save(FFXU.Runtime.Paths.Data);
+
+            var reloaded = FFXU.Runtime.UserSettings.Load(FFXU.Runtime.Paths.Data);
+            Assert.That(reloaded.SphereGridStopBeforeSkip, Is.True);
+
+            var forcedOff = reloaded.WithOverrides(k => k == "sphere-grid-stop-before-skip" ? "off" : null, _ => false);
+            Assert.That(forcedOff.SphereGridStopBeforeSkip, Is.False);
+            var forcedOn = new FFXU.Runtime.UserSettings().WithOverrides(
+                k => k == "sphere-grid-stop-before-skip" ? "on" : null, _ => false);
+            Assert.That(forcedOn.SphereGridStopBeforeSkip, Is.True);
+        }
+
         private static Color32[] ReadOrRasterizeAtlasPixels(Texture2D tex)
         {
             if (tex.isReadable)

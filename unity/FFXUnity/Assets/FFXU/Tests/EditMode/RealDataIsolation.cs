@@ -209,6 +209,7 @@ public sealed class RealDataIsolation
         RagdollDirector.Forced = null;
         SaveLibrary.StepForTest = null;
         SphereGridBackgroundRules.ResetForTest();
+        SphereGridView.ResetStopBeforeSkipForTest();
         AutosaveChocobo.ResetForTest();
         SubtitleScale.ResetForTest();
         GameInput.SuppressGameMouse = false;

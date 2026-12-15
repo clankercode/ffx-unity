@@ -3735,3 +3735,21 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   Owner check 347. Follow-ups: (a) `spoil_gear.rs` tests: drop unused `save_bag0`, add `read_held` edge asserts
   (BATTLE_END_BIT 0, END_GEAR_LIST 0, count outside 0..=200); (b) 9 translucent Yuna/Lulu rings/bangles (w073-w075,
   w090-w094, w103) fall below `CardCoreCut` 0.9 on `TwoPassCard` (shader/material lane).
+- B388 sphere-grid-mouse LANDED 9f33a6579 (lane c2308e25d; agy Neon review: land, 4 fix commits: Key Sphere fallback
+  IDs + empty-node glyph, CLI override + focus steal + halted route preview, panel wheel/Command/row clicks, inspector
+  width under the toast; 0 B over 64 steady frames). Owner check 348. Follow-up: at the largest UI scale a toast can
+  sit behind an open inspector card. underwater-default-off LANDED 31a375433: owner check 349.
+- B390 load-popup LANDED f655f66a2 (lane 6bd22bd83; agy Neon review: land, 5 findings fixed, no follow-ups): popup
+  confirm under the pointer for every saves-page confirm, title double-click loads at once, [×] close, bigger
+  Anywhere pictures, party table. Owner check 350.
+- B382 party-chooser-poses LANDED 000997405 (lane 5444b55b6; agy Neon review: land, 5 fixes: shared retarget math in
+  RetargetClipPose, stale hover/holder cache, BoneDriver.ElementTransform 0 B (was 64 B/call), +580 GOs per live FFX-2
+  toggle (hidden actors reuse the pool), 16:9 Tidus offset). Merge conflict with B386 in ReserveGearStage.Piece (both
+  fields kept). Post-land: SelfTestRetapGuard caught two raw re-taps in PartyPickerSelfTest (now TapIfIdle). Owner
+  check 351. Follow-up: x-left lacks FFX2_Data.vbf for FFX-2 GPU benchmarks there.
+- B385 blitz-skip-button LANDED b0b6987e3 (lane 6990bf524; glm54 review: land with follow-ups): one named set
+  `CutsceneSkip.NoCutsceneRooms` (bltz rooms 62-359 + airship NavMap 382, each with its reason) read by the button,
+  the chord and the stop reason, plus the native mini-game marker (Bevelle conveyor). Owner check 352. Follow-ups:
+  (a) native pacer `NEVER_PRESS_MAPS` (cutscene_skip.rs:82) has no mini-game guard: refuse on a `bltz` event and on
+  the marker (defence in depth); (b) ride destination lists (374, 375) need a list-window signal, not a room rule;
+  (c) `CutsceneSkipSelfTest` l.469/588 calls the rule without the marker; (d) reason 6 BLITZ is reserved, never set.

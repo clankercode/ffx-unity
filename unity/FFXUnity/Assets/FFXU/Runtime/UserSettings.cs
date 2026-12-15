@@ -319,6 +319,11 @@ namespace FFXU.Runtime
         // Command line: --vanilla-sphere-grid-bg=on|off.
         public bool VanillaSphereGridBackground;
 
+        // lane B388 (sphere-grid-mouse): Sphere Grid Move & Sweep checkbox "Stop before a skipped node".
+        // False (the default): sweep skips nodes short of spheres and continues; true: sweep stops before the first
+        // skipped node. Command line: --sphere-grid-stop-before-skip=on|off.
+        public bool SphereGridStopBeforeSkip;
+
         // lane B184 (subtitle-look): Settings › Interface › "Subtitle background". False (the default): subtitles and the
         // game's other plateless lines are bold text with the stroke outside the glyph (lane B200), nothing behind them
         // (the owner, 2026-12-09). True: B154's soft dark band is drawn behind them again. The same in both looks
@@ -499,6 +504,7 @@ namespace FFXU.Runtime
             if (MenuRepeat.Parse(arg("menu-repeat")) is { } repeatSpeed) run.MenuRepeatSpeed = (int)repeatSpeed;
             run.Spoils3D = Switch(arg("spoils-3d"), Spoils3D);
             run.VanillaSphereGridBackground = Switch(arg("vanilla-sphere-grid-bg"), VanillaSphereGridBackground);
+            run.SphereGridStopBeforeSkip = Switch(arg("sphere-grid-stop-before-skip"), SphereGridStopBeforeSkip);
             if (Looks.FrameGen.MovieFrameGenSettings.ParseOverride(arg("movie-fg")) is { } movieFg)
                 run.MovieFrameGen = movieFg != Looks.FrameGen.MovieFrameGenMode.Off;
             run.MenuBackground = MenuBackground.WithOverrides(arg);

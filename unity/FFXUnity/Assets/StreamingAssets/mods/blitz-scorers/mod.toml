@@ -1,0 +1,9 @@
+# FFXU's own Lua mod (docs/modding.md, API 21): shows the running Spira League or Yevon Cup tournament's
+# top scorers on the half-time intermission card and in a compact bottom-right window during matches.
+# On by default; Settings › Mods turns it off. Edit main.lua while the game runs.
+id = "blitz-scorers"
+name = "Blitzball top scorers"
+version = "1.0.0"
+api = 21
+enabled = true
+description = "Shows current League or Tournament top scorers on the half-time card and in a compact bottom-right match window."
