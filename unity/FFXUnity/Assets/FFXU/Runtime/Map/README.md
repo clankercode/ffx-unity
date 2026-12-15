@@ -158,7 +158,10 @@ seven exits), which is the heaviest room measured so far.
 
 The baselines were 1.56 ms of GPU time a frame at the beach and 1.43 to 1.51 ms in the village; other lanes' players
 were running on the same card during the runs, so read the village's GPU column to about 0.05 ms. The map allocated
-nothing in any phase (0 bytes a frame).
+nothing in any phase (0 bytes a frame). From the first version on, `MapView.LoadRoom` in fact made a closure on every
+frame (64 B a frame in every room; the B371 review's finding 6): its loads' work is now an object made when a load
+starts (`PlaceNamesLoad`, `RoomLoad`), and `MapViewLoadRoomTests` holds the ways `LoadRoom` takes frame after frame
+to 0 B.
 
 The blended layers are cheap: with `--map-layers=off` the village's worst cases were 0.23 ms (minimap) and 0.93 ms
 (room map) of GPU time, so the layers add 0.02 to 0.06 ms.
