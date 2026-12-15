@@ -257,11 +257,17 @@ namespace FFXU.Modding
             if (guideIdx < 0) { Finish(false, "no guide regions list: " + Rows(win)); yield break; }
             rt.Host.Click(win, guideIdx, 1);
             until = Now() + 5;
-            while (Now() < until && FindItemByIdPrefix(win, "guide-", "guide-regions", "guide-known", "guide-more") < 0)
+            while (Now() < until && FindItemByIdPrefix(win, "guide-", "guide-regions", "guide-rest", "guide-known", "guide-more") < 0)
                 yield return null;
-            if (FindItemByIdPrefix(win, "guide-", "guide-regions", "guide-known", "guide-more") < 0)
+            if (FindItemByIdPrefix(win, "guide-", "guide-regions", "guide-rest", "guide-known", "guide-more") < 0)
             {
                 Finish(false, "opening a guide region showed no primer: " + Rows(win));
+                yield break;
+            }
+            int firstPrimer = FindItemByIdPrefix(win, "guide-", "guide-regions", "guide-rest", "guide-known", "guide-more");
+            if (firstPrimer != FindItemById(win, "guide-regions") + 1)
+            {
+                Finish(false, "the open region's primers are not right under its row: " + Rows(win));
                 yield break;
             }
             yield return new WaitForSecondsRealtime(0.4f);

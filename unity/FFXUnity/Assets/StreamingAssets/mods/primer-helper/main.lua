@@ -49,10 +49,40 @@ end
 
 -- ---- The guide (lane B399) ------------------------------------------------------------------------------------
 
-local function place(index)
+local function read_place(index)
   local name = ffxu.places.name(index)
   if not name or name == "" then return "Place " .. index end
   return name
+end
+
+-- the names are read once a language: `names_stamp()` (the first region's name, read each draw) tells when the
+-- language changed, and then the cache starts again; a redraw then costs no host call a name
+local name_cache, name_stamp = {}, nil
+local function names_stamp()
+  local first = guide.regions[1].place
+  local s = read_place(first)
+  if s ~= name_stamp then
+    name_stamp, name_cache = s, {}
+    name_cache[first] = s
+  end
+  return s
+end
+
+local function place(index)
+  local name = name_cache[index]
+  if not name then
+    name = read_place(index)
+    name_cache[index] = name
+  end
+  return name
+end
+
+-- the regions holding missing primers for these letters (one grouping a change of letters, shared by the window
+-- and Esc › Mods)
+local grouped_for, grouped = nil, nil
+local function missing_by_region(known)
+  if known ~= grouped_for then grouped_for, grouped = known, guide.missing_by_region(known) end
+  return grouped
 end
 
 local function region_label(r, open)
@@ -74,7 +104,7 @@ local function guide_items(items, known, most_regions)
   local count = guide.count(known)
   items[#items + 1] = { "text", string.format("Known: %d/26", count), id = "guide-known", color = count == 26 and "good" or nil }
   if count == 26 then return end
-  local regions = guide.missing_by_region(known)
+  local regions = missing_by_region(known)
   -- the first `most_regions` regions in story order, and the open one wherever it is (opened from Esc › Mods)
   local shown, open = {}, nil
   for i, r in ipairs(regions) do
@@ -86,36 +116,45 @@ local function guide_items(items, known, most_regions)
   elseif #regions > most_regions and not guide_has(shown, open) then
     shown[most_regions] = open        -- opened from Esc › Mods: it takes the last row
   end
-  local rows, open_index = {}, 0
+  local open_index = 0
   for i, r in ipairs(shown) do
-    rows[i] = region_label(r, r == open)
     if r == open then open_index = i end
   end
-  items[#items + 1] = {
-    "list",
-    rows,
-    id = "guide-regions",
-    selected = open_index,
-    on_select = function(i)
-      local r = shown[i]
-      if not r then return end
-      open_region = open_region ~= r.key and r.key or nil
-      draw(true)
-    end,
-  }
+  -- the open region's primers sit right under its row: the rows up to the open one are one list, the rest a
+  -- second list after the primers (one list when none is open or the open one is last)
+  local function region_list(first, last, id, selected)
+    local rows = {}
+    for i = first, last do rows[#rows + 1] = region_label(shown[i], shown[i] == open) end
+    items[#items + 1] = {
+      "list",
+      rows,
+      id = id,
+      selected = selected,
+      on_select = function(i)
+        local r = shown[first + i - 1]
+        if not r then return end
+        open_region = open_region ~= r.key and r.key or nil
+        draw(true)
+      end,
+    }
+  end
+  local split = open_index > 0 and open_index or #shown
+  region_list(1, split, "guide-regions", open_index)
+  if open then
+    for _, e in ipairs(open.missing) do
+      items[#items + 1] = { "text", e.numeral .. " · " .. place(e.place), id = "guide-" .. e.n, size = 14 }
+      if e.missable then
+        items[#items + 1] = { "text", "missable after " .. e.missable, id = "guide-m" .. e.n, color = "gold", size = 12 }
+      elseif e.also then
+        items[#items + 1] = { "text", "also at " .. place(e.also) .. " while you lack it", id = "guide-a" .. e.n,
+          color = "muted", size = 12 }
+      end
+    end
+  end
+  if split < #shown then region_list(split + 1, #shown, "guide-rest", 0) end
   if #regions > #shown then
     items[#items + 1] = { "text", string.format("%d more regions: Esc › Mods › Primer Guide", #regions - #shown),
       id = "guide-more", color = "muted", size = 12 }
-  end
-  if not open then return end
-  for _, e in ipairs(open.missing) do
-    items[#items + 1] = { "text", e.numeral .. " · " .. place(e.place), id = "guide-" .. e.n, size = 14 }
-    if e.missable then
-      items[#items + 1] = { "text", "missable after " .. e.missable, id = "guide-m" .. e.n, color = "gold", size = 12 }
-    elseif e.also then
-      items[#items + 1] = { "text", "also at " .. place(e.also) .. " while you lack it", id = "guide-a" .. e.n,
-        color = "muted", size = 12 }
-    end
   end
 end
 
@@ -123,20 +162,24 @@ end
 local menu_regions = {}
 local menu_known, menu_open, menu_names = nil, nil, nil
 local function sync_menu(known)
-  local names = place(guide.regions[1].place)
+  local names = names_stamp()
   if known == menu_known and open_region == menu_open and names == menu_names then return end
   menu_known, menu_open, menu_names = known, open_region, names
   local want = {}
-  for _, r in ipairs(guide.missing_by_region(known)) do
-    want[r.key] = true
+  for _, r in ipairs(missing_by_region(known)) do
     local key = r.key
-    ffxu.menu.action("guide-" .. key, region_label(r, open_region == key), function()
-      open_region = open_region ~= key and key or nil
-      if open_region and ffxu.state.map ~= NAVMAP_ID then pinned = true end
-      if open_region and ffxu.state.map == NAVMAP_ID then nav_open = true end
-      draw(true)
-    end, { section = "primer-guide", description = "Open or close this region in the Primer Helper window." })
-    menu_regions[key] = true
+    want[key] = true
+    -- only a row whose label changed is sent again (a redraw costs no host call a region)
+    local label = region_label(r, open_region == key)
+    if menu_regions[key] ~= label then
+      ffxu.menu.action("guide-" .. key, label, function()
+        open_region = open_region ~= key and key or nil
+        if open_region and ffxu.state.map ~= NAVMAP_ID then pinned = true end
+        if open_region and ffxu.state.map == NAVMAP_ID then nav_open = true end
+        draw(true)
+      end, { section = "primer-guide", description = "Open or close this region in the Primer Helper window." })
+      menu_regions[key] = label
+    end
   end
   for key in pairs(menu_regions) do
     if not want[key] then
@@ -160,7 +203,7 @@ draw = function(force)
   if on_nav then
     local known = ffxu.primers.known()
     if not known then close_window() return end
-    local names = place(guide.regions[1].place)   -- the language changed: the names did too
+    local names = names_stamp()   -- the language changed: the names did too
     if not force and window_open and last_on_sphere == "nav" and known == last_known and open_region == last_open
       and nav_open == last_nav and names == last_names then
       return
@@ -207,7 +250,7 @@ draw = function(force)
     return
   end
   local cheats_ok = ffxu.cheats.allowed() == true
-  local names = place(guide.regions[1].place)
+  local names = names_stamp()
   if not force and window_open and known == last_known and scanning == last_scanning and cheats_ok == last_cheats
     and pinned == last_pinned and on_sphere == last_on_sphere and result == last_result and open_region == last_open
     and names == last_names then
