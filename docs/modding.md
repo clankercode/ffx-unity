@@ -1120,6 +1120,22 @@ Bundled mod `StreamingAssets/mods/blitz-scorers` (`api = 21`, on by default) use
 section to the half-time intermission card and a compact bottom-right "Top Scorers" window during League and Tournament
 matches.
 
+## API version 22
+
+`api = 22` in `mod.toml` (lane B391, equip-marks). Everything in API 1 to 21 stays; older mods (`api <= 21`) see none of
+the API 22 additions.
+
+### Read-only equipment marks (`ffxu.equip_marks`)
+
+Exposes the current save's player-assigned equipment marks (stored by FFXU beside the save, never written into the
+game's save) read-only to mods, cached per store version with zero steady-state allocations.
+
+| Name | What it does |
+| --- | --- |
+| `ffxu.equip_marks.get(slot)` | Returns `"sale"`, `"favourite"`, or `nil` for `g_Equipment` slot `0..199` (or gear ID `0x5000..0x50c7`). |
+| `ffxu.equip_marks.all()` | Read-only array of marked gear entries `{ slot, mark, name_id, owner, is_armor, slots, abilities }` (`abilities` is a read-only array of non-empty `0x8000+` ability IDs). |
+| `ffxu.equip_marks.counts()` | Read-only table `{ sale, favourite, total }`. |
+
 ## Live reload
 
 A file watcher notes a change to any file in a mod's folder (the player's and the bundled one); a poll of each mod folder every 2 s stands behind it,

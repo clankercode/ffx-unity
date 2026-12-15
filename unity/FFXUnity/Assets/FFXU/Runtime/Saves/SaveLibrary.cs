@@ -857,6 +857,10 @@ namespace FFXU.Runtime.Saves
         }
 
         public void WriteNumbered(bool classic, SaveEntry? overwrite, byte[] bytes,
+            string? metadata = null, byte[]? thumbnail = null) =>
+            WriteNumberedSlot(classic, overwrite, bytes, metadata, thumbnail);
+
+        internal int WriteNumberedSlot(bool classic, SaveEntry? overwrite, byte[] bytes,
             string? metadata = null, byte[]? thumbnail = null)
         {
             if (bytes.Length != SaveSize) throw new InvalidDataException("Not an FFX PC save.");
@@ -955,6 +959,7 @@ namespace FFXU.Runtime.Saves
                         if (committed) System.IO.File.Delete(staged + suffix + ".old");
                     }
                 }
+                return slot;
             }
         }
 

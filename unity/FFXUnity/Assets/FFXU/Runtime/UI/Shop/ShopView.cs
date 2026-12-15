@@ -1,8 +1,11 @@
 #nullable enable
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using FFXU.Api;
 using FFXU.Interop;
+using FFXU.Runtime.EquipmentMarks;
+using FFXU.Runtime.UI.FieldMenu;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.UIElements;
@@ -34,6 +37,7 @@ namespace FFXU.Runtime.UI.Shop
         private readonly Label[] _selAbilities = new Label[ShopGearCompare.MaxSlots];
         private readonly Button[] _tabButtons = new Button[3];
         private readonly Button _actionBtn;
+        private readonly Button _sellMarkedBtn;
         private readonly MenuList _rowList;
 
         // Quantity modal controls.
@@ -62,6 +66,28 @@ namespace FFXU.Runtime.UI.Shop
         private ShopPage _lastPage;
         private IShopTextResolver? _lastText;
 
+        // Lane B391: FFXU's own confirmation modal (Sell All Marked & Sell Favourite guard) + favourites-first nav.
+        private enum OwnModalKind : byte { None = 0, SellMarked = 1, SellFavourite = 2 }
+        private readonly object _ownModalOwner = new object();
+        private OwnModalKind _ownModal;
+        private int _ownModalCursor = 1; // 0 Yes, 1 No (default No, matching FFX's safety convention)
+        private string _ownModalPrompt = "", _ownModalSummary = "";
+        private GearIdentity _pendingFavouriteGear;
+        private readonly List<GearIdentity> _confirmedBatchTargets = new List<GearIdentity>(32);
+        private int _pendingBatchCount;
+        private MenuNavRepeat _sellNavRepeat;
+        private bool _sellNavActive, _sellNavWaitRelease;
+        private MenuNavDirection _ownModalLastDir;
+        private int _ignorePlayerActedFrame = -1;
+        private double _postModalConfirmGraceUntil;
+        private bool _hadFocusDuringBatch;
+        private GearIdentity _pendingSoldGear;
+        private uint _pendingSoldGil;
+        private int _pendingSoldCount;
+        private ushort _pendingSoldEquipUsed;
+        private bool _wasInSellConfirm;
+        private GameHost? _capturedHost;
+
         internal bool Open => _open;
         internal ShopState State => _state;
         internal ShopModel Model => _model;
@@ -71,6 +97,10 @@ namespace FFXU.Runtime.UI.Shop
         internal bool ClassicClassActive => _layer.ClassListContains("shop-classic");
         internal Button TabElement(int index) => _tabButtons[index];
         internal Button ActionButton => _actionBtn;
+        internal Button SellMarkedButton => _sellMarkedBtn;
+        internal bool OwnModalOpen => _ownModal != OwnModalKind.None;
+        internal string OwnModalPromptForTest => _ownModal != OwnModalKind.None ? _ownModalPrompt : "";
+        internal string OwnModalSummaryForTest => _ownModal != OwnModalKind.None ? _ownModalSummary : "";
         internal Label HelpLabelForTest => _help;
         internal Label SelectedTitleLabelForTest => _selTitle;
         internal int HoveredGameIndexForTest => _hoveredGameIndex;
@@ -228,6 +258,11 @@ namespace FFXU.Runtime.UI.Shop
             _actionBtn = new Button(OnActionClick) { name = "shop-action-btn", text = "Buy", focusable = false };
             _actionBtn.AddToClassList("shop-action-btn");
             actionRow.Add(_actionBtn);
+            _sellMarkedBtn = new Button(OpenSellMarkedConfirm) { name = "shop-sell-marked-btn", text = "Sell Marked", focusable = false };
+            _sellMarkedBtn.AddToClassList("shop-action-btn");
+            _sellMarkedBtn.AddToClassList("shop-sell-marked-btn");
+            Ui.Show(_sellMarkedBtn, false);
+            actionRow.Add(_sellMarkedBtn);
 
             _hint = Ui.Label(detailBottom, "shop-hint", "Click to select  ·  Click again or Enter to confirm  ·  Esc back");
 
@@ -374,17 +409,21 @@ namespace FFXU.Runtime.UI.Shop
                 return;
             }
 
+            ObserveWeaponShopMarks(s, text);
+
             if (_state.ActiveTab != _lastTab || _state.Page != _lastPage || _state.ListCursor != _lastCursor
                 || _state.DialogOpen || _state.Page is ShopPage.BuyQty or ShopPage.SellQty)
             {
                 _hoveredGameIndex = -1;
+                if (_state.ActiveTab != _lastTab || (_state.Page != ShopPage.SellList && _ownModal != OwnModalKind.None))
+                    CloseOwnModal();
                 _lastTab = _state.ActiveTab;
                 _lastCursor = _state.ListCursor;
                 _lastPage = _state.Page;
             }
             _textAdapter.Bind(text, s);
             _lastText = _textAdapter;
-            _model.Build(_state, _textAdapter, _hoveredGameIndex);
+            _model.Build(_state, _textAdapter, _hoveredGameIndex, pendingRowTarget: _driver.PendingRowTarget);
             if (!_model.Visible)
             {
                 Hide(_state.Gil);
@@ -399,6 +438,7 @@ namespace FFXU.Runtime.UI.Shop
         {
             _layer.EnableInClassList("shop-classic", classic);
             _state.CopyFrom(state);
+            ObserveWeaponShopMarks(null, null);
             _hoveredGameIndex = -1;
             _lastTab = _state.ActiveTab;
             _lastCursor = _state.ListCursor;
@@ -414,14 +454,72 @@ namespace FFXU.Runtime.UI.Shop
             ApplyModel(text, log: false);
         }
 
+        private void ObserveWeaponShopMarks(Snapshot? s, UiText? text)
+        {
+            if (_state.IsWeaponShop)
+            {
+                var marks = EquipmentMarksStore.Current;
+                if (_state.Page == ShopPage.SellConfirm)
+                {
+                    if (!_wasInSellConfirm)
+                    {
+                        _wasInSellConfirm = true;
+                        _pendingSoldGil = _state.Gil;
+                        _pendingSoldCount = _state.Sell.Count;
+                        _pendingSoldEquipUsed = _state.EquipUsed;
+                        _pendingSoldGear = default;
+                        if (_state.ListCursor >= 0 && _state.ListCursor < _state.Sell.Count)
+                        {
+                            var soldEntry = _state.Sell[_state.ListCursor];
+                            _pendingSoldGear = GearIdentity.FromShopEntry(in soldEntry);
+                        }
+                    }
+                }
+                else if (_wasInSellConfirm)
+                {
+                    _wasInSellConfirm = false;
+                    if (_pendingSoldGear.Valid
+                        && (_state.EquipUsed < _pendingSoldEquipUsed
+                            || _state.Gil > _pendingSoldGil
+                            || _state.Sell.Count < _pendingSoldCount
+                            || !HasExactGearAtSlot(_state, _pendingSoldGear)))
+                    {
+                        marks.RemoveExact(in _pendingSoldGear);
+                    }
+                    _pendingSoldGear = default;
+                }
+                if (_state.Sell.Count > 0)
+                    marks.ReconcileShopSell(_state);
+            }
+            else
+            {
+                _wasInSellConfirm = false;
+                _pendingSoldGear = default;
+            }
+        }
+
+        private static bool HasExactGearAtSlot(ShopState state, GearIdentity gear)
+        {
+            for (int i = 0; i < state.Sell.Count; i++)
+            {
+                var e = state.Sell[i];
+                if (e.IsEmpty || !e.IsGear) continue;
+                var id = GearIdentity.FromShopEntry(in e);
+                if (id.Slot == gear.Slot && id.Fingerprint.Equals(gear.Fingerprint))
+                    return true;
+            }
+            return false;
+        }
+
         private void OnRowHover(int localRow)
         {
-            if (!_open || _model.QtyModalOpen || _model.DialogModalOpen || localRow < 0)
+            if (!_open || _model.QtyModalOpen || _model.DialogModalOpen || _ownModal != OwnModalKind.None || localRow < 0)
             {
                 ClearHover();
                 return;
             }
-            SetHover(_model.WindowBase + localRow);
+            int gameIndex = localRow < _model.Rows.Count ? _model.Rows[localRow].GameIndex : _model.WindowBase + localRow;
+            SetHover(gameIndex);
         }
 
         private void SetHover(int gameIndex)
@@ -444,7 +542,7 @@ namespace FFXU.Runtime.UI.Shop
         private void RefreshHover()
         {
             if (!_open || _lastText == null) return;
-            _model.Build(_state, _lastText, _hoveredGameIndex);
+            _model.Build(_state, _lastText, _hoveredGameIndex, pendingRowTarget: _driver.PendingRowTarget);
             if (_model.Visible) ApplyModel(_lastText, log: false);
         }
 
@@ -459,12 +557,422 @@ namespace FFXU.Runtime.UI.Shop
 
         private void PumpCore(GameHost host, Snapshot s, bool blocked, double now)
         {
-            if (!_open && !_driver.Busy) return;
+            if (_ownModal != OwnModalKind.None)
+            {
+                bool stillOpen = _open && s.Save.Valid && !s.World.Battle && !SaveLoadView.MachineShowsScreen(s.Menus.SaveState)
+                    && !s.Menus.EscMenu && (s.Menus.MainMask & ShopMask) != 0 && _state.Page == ShopPage.SellList;
+                if (!stillOpen) CloseOwnModal();
+                else SetOwnModalCapture(host, true);
+                return;
+            }
+            SetOwnModalCapture(host, false);
+            if (!_open && !_driver.Busy) { _hadFocusDuringBatch = false; return; }
+            if (_driver.SellingBatch)
+            {
+                if (host.Focused) _hadFocusDuringBatch = true;
+                else if (_hadFocusDuringBatch)
+                {
+                    // Focus lost mid-batch: stop cleanly instead of driving inputs into an unfocused window.
+                    _driver.Clear();
+                    _hadFocusDuringBatch = false;
+                    return;
+                }
+            }
+            else
+            {
+                _hadFocusDuringBatch = false;
+            }
             bool shopMaskUp = _open && s.Save.Valid && !s.World.Battle && !SaveLoadView.MachineShowsScreen(s.Menus.SaveState)
                 && !s.Menus.EscMenu && (s.Menus.MainMask & ShopMask) != 0;
-            bool playerActed = !blocked && _driver.Busy && PlayerActedThisFrame();
+            bool playerActed = !blocked && _driver.Busy && _ignorePlayerActedFrame != Time.frameCount && PlayerActedThisFrame();
             int scan = _driver.NextScan(_state, shopMaskUp, blocked || host.Captured, playerActed, now);
             if (scan != 0) host.TapUpdates(scan);
+        }
+
+        /// <summary>
+        /// Called right before <see cref="GameInput.Poll"/> (from <see cref="GameHost"/>) so:
+        /// (1) FFXU's Sell Marked / Sell Favourite modal owns Up/Down/Enter/Esc cleanly;
+        /// (2) pressing Confirm on a Favourite row in the weapon-shop Sell list asks first instead of selling directly;
+        /// (3) pressing the Sell Marked key (default Z / pad West) opens Sell All Marked confirm;
+        /// (4) when Favourites are pinned to the top, keyboard/pad Up/Down walks in displayed order keeping the game's cursor in step.
+        /// Returns true while raw directional input should be suppressed for the reordered Sell list.
+        /// </summary>
+        internal bool SyncPrePoll(GameHost? host, Snapshot? s, bool blocked)
+        {
+            bool shopOpen = _open && s != null && s.Save.Valid && !s.World.Battle
+                && !SaveLoadView.MachineShowsScreen(s.Menus.SaveState) && !s.Menus.EscMenu
+                && (s.Menus.MainMask & ShopMask) != 0 && _state.Open && _state.Ready;
+            if (!shopOpen)
+            {
+                if (_ownModal != OwnModalKind.None) CloseOwnModal();
+                ResetSellNav();
+                return false;
+            }
+
+            if (_ownModal != OwnModalKind.None)
+            {
+                SetOwnModalCapture(host, true);
+                ResetSellNav();
+                ReadOwnModalInput();
+                return false;
+            }
+            SetOwnModalCapture(host, false);
+
+            bool onWeaponSell = !blocked && _state.IsWeaponShop && _state.Page == ShopPage.SellList && !_state.DialogOpen;
+            double nowPre = Time.realtimeSinceStartupAsDouble;
+            if (_driver.SellingBatch)
+            {
+                // Withhold Confirm presses during a batch so a fast double-press after modal confirmation never leaks
+                // into the game or sells an unconfirmed row; Esc / Cancel / MouseBack / directions still abort cleanly.
+                if (GameInput.ConfirmPressedThisFrame())
+                {
+                    GameInput.WithholdConfirmPress();
+                    _ignorePlayerActedFrame = Time.frameCount;
+                }
+                ResetSellNav();
+                return false;
+            }
+            if (nowPre < _postModalConfirmGraceUntil && GameInput.ConfirmPressedThisFrame())
+            {
+                GameInput.WithholdConfirmPress();
+                _ignorePlayerActedFrame = Time.frameCount;
+            }
+            if (!onWeaponSell)
+            {
+                ResetSellNav();
+                return false;
+            }
+
+            // (1) Sell All Marked hotkey (rebindable FfxuAction.EquipMark, default Z, or pad West).
+            if (_model.SellMarkedCount > 0)
+            {
+                bool keyPressed = FfxuKeys.Pressed(FfxuAction.EquipMark);
+                var pad = Gamepad.current;
+                bool padPressed = pad != null && pad.buttonWest.wasPressedThisFrame;
+                if (keyPressed || padPressed)
+                {
+                    if (keyPressed)
+                    {
+                        int scan = FfxuKeys.ScanOf(FfxuAction.EquipMark);
+                        if (scan > 0) GameInput.WithholdUntilReleased(scan);
+                    }
+                    if (padPressed) GameInput.WithholdPadButtonUntilReleased(0x4000);
+                    OpenSellMarkedConfirm();
+                    ResetSellNav();
+                    return false;
+                }
+            }
+
+            // (2) Favourite protection: intercept Confirm on a Favourite row so it can't be sold by accident.
+            int activeGameIdx = _driver.PendingRowTarget >= 0 ? _driver.PendingRowTarget : _state.ListCursor;
+            if (activeGameIdx >= 0 && activeGameIdx < _state.Sell.Count)
+            {
+                var cur = _state.Sell[activeGameIdx];
+                if (!cur.IsEmpty && cur.IsGear && cur.Sellable && !cur.Equipped
+                    && EquipmentMarksStore.Current.GetMark(GearIdentity.FromShopEntry(in cur)) == EquipmentMark.Favourite)
+                {
+                    if (GameInput.ConfirmPressedThisFrame())
+                    {
+                        GameInput.WithholdConfirmPress();
+                        OpenSellFavouriteConfirm(activeGameIdx);
+                        ResetSellNav();
+                        return false;
+                    }
+                }
+            }
+
+            // (3) Favourites-first directional navigation when display order differs from game order.
+            if (!_model.IsReordered || _model.DisplayToGame.Count <= 1)
+            {
+                ResetSellNav();
+                return false;
+            }
+
+            if (_driver.PendingRowTarget >= 0 && GameInput.ConfirmPressedThisFrame())
+            {
+                GameInput.WithholdConfirmPress();
+                int target = _driver.PendingRowTarget;
+                if (target >= 0 && target < _state.Sell.Count)
+                {
+                    var e = _state.Sell[target];
+                    if (e.Sellable && !e.Equipped && EquipmentMarksStore.Current.GetMark(GearIdentity.FromShopEntry(in e)) == EquipmentMark.Favourite)
+                        OpenSellFavouriteConfirm(target);
+                    else
+                    {
+                        _ignorePlayerActedFrame = Time.frameCount;
+                        _driver.ClickRow(target, allowConfirm: true, _state, Time.realtimeSinceStartupAsDouble);
+                    }
+                }
+                return true;
+            }
+
+            var held = GameInput.ReadHeldDirection();
+            double now = Time.realtimeSinceStartupAsDouble;
+            if (!_sellNavActive)
+            {
+                _sellNavActive = true;
+                _sellNavRepeat.Reset();
+                _sellNavWaitRelease = held != MenuNavDirection.None;
+            }
+            if (_sellNavWaitRelease)
+            {
+                if (held == MenuNavDirection.None) _sellNavWaitRelease = false;
+                return true;
+            }
+
+            var step = MenuLayoutNav.StepRepeat(ref _sellNavRepeat, held, now);
+            if (step == MenuNavDirection.Up || step == MenuNavDirection.Down)
+            {
+                int curGame = _driver.PendingRowTarget >= 0 ? _driver.PendingRowTarget : _state.ListCursor;
+                int curDisp = (curGame >= 0 && curGame < _model.GameToDisplay.Count) ? _model.GameToDisplay[curGame] : 0;
+                int nextDisp = step == MenuNavDirection.Up ? Math.Max(0, curDisp - 1) : Math.Min(_model.DisplayToGame.Count - 1, curDisp + 1);
+                if (nextDisp != curDisp)
+                {
+                    int targetGame = _model.DisplayToGame[nextDisp];
+                    _ignorePlayerActedFrame = Time.frameCount;
+                    _driver.ClickRow(targetGame, allowConfirm: false, _state, now);
+                }
+            }
+            return true;
+        }
+
+        private void ResetSellNav()
+        {
+            _sellNavActive = false;
+            _sellNavWaitRelease = false;
+            _sellNavRepeat.Reset();
+        }
+
+        private void SetOwnModalCapture(GameHost? host, bool capture)
+        {
+            if (capture && host != null)
+            {
+                if (_capturedHost != host)
+                {
+                    _capturedHost?.Capture(_ownModalOwner, false);
+                    _capturedHost = host;
+                    host.Capture(_ownModalOwner, true);
+                }
+            }
+            else if (_capturedHost != null)
+            {
+                _capturedHost.Capture(_ownModalOwner, false);
+                _capturedHost = null;
+            }
+        }
+
+        private void ReadOwnModalInput()
+        {
+            var kb = Keyboard.current;
+            var pad = Gamepad.current;
+            var heldDir = GameInput.ReadHeldDirection();
+            bool dirEdge = heldDir != _ownModalLastDir;
+            _ownModalLastDir = heldDir;
+            bool up = (dirEdge && heldDir == MenuNavDirection.Up)
+                || (kb != null && kb.upArrowKey.wasPressedThisFrame)
+                || (pad != null && (pad.dpad.up.wasPressedThisFrame || pad.leftStick.up.wasPressedThisFrame));
+            bool down = (dirEdge && heldDir == MenuNavDirection.Down)
+                || (kb != null && kb.downArrowKey.wasPressedThisFrame)
+                || (pad != null && (pad.dpad.down.wasPressedThisFrame || pad.leftStick.down.wasPressedThisFrame));
+            bool confirm = GameInput.ConfirmPressedThisFrame()
+                || (kb != null && (kb.enterKey.wasPressedThisFrame || kb.numpadEnterKey.wasPressedThisFrame || kb.cKey.wasPressedThisFrame))
+                || (pad != null && pad.buttonSouth.wasPressedThisFrame);
+            bool cancel = PcMenuRouting.MouseBack
+                || (kb != null && (kb.escapeKey.wasPressedThisFrame || kb.xKey.wasPressedThisFrame))
+                || (pad != null && pad.buttonEast.wasPressedThisFrame);
+
+            if (up || down)
+            {
+                _ownModalCursor = _ownModalCursor == 0 ? 1 : 0;
+                RefreshOwnModalDom();
+            }
+            else if (cancel)
+            {
+                GameInput.WithholdUntilReleased(0x01); // Esc
+                GameInput.WithholdUntilReleased(0x2d); // X
+                GameInput.WithholdPadButtonUntilReleased(0x2000); // East
+                _ignorePlayerActedFrame = Time.frameCount;
+                AnswerOwnModal(false);
+            }
+            else if (confirm)
+            {
+                GameInput.WithholdConfirmPress();
+                _ignorePlayerActedFrame = Time.frameCount;
+                AnswerOwnModal(_ownModalCursor == 0);
+            }
+        }
+
+        private void OpenSellMarkedConfirm()
+        {
+            if (!_open || !_state.IsWeaponShop || _state.Page != ShopPage.SellList || _state.DialogOpen
+                || _driver.SellingBatch || _model.SellMarkedCount <= 0)
+                return;
+            ClearHover();
+            _confirmedBatchTargets.Clear();
+            var marks = EquipmentMarksStore.Current;
+            long gil = 0;
+            for (int i = 0; i < _state.Sell.Count; i++)
+            {
+                var e = _state.Sell[i];
+                if (!ShopModel.CanSellMarked(in e, marks)) continue;
+                var id = GearIdentity.FromShopEntry(in e);
+                if (!id.Valid) continue;
+                _confirmedBatchTargets.Add(id);
+                if (e.Price > 0) gil += e.Price;
+            }
+            if (_confirmedBatchTargets.Count == 0) return;
+            _pendingBatchCount = _confirmedBatchTargets.Count;
+            long after = (long)_state.Gil + gil;
+            string noun = _pendingBatchCount == 1 ? "item" : "items";
+            _ownModal = OwnModalKind.SellMarked;
+            _ownModalCursor = 1; // default No
+            _ownModalLastDir = GameInput.ReadHeldDirection();
+            _ownModalPrompt = $"Sell all {_pendingBatchCount} marked {noun}?";
+            _ownModalSummary = string.Format(CultureInfo.InvariantCulture,
+                "+{0:N0} Gil   (Gil: {1:N0} → {2:N0})\nEquipped gear and favourites are kept.",
+                gil, _state.Gil, after);
+            RefreshOwnModalDom();
+        }
+
+        private void OpenSellFavouriteConfirm(int gameIndex)
+        {
+            if (!_open || !_state.IsWeaponShop || _state.Page != ShopPage.SellList || _state.DialogOpen
+                || gameIndex < 0 || gameIndex >= _state.Sell.Count)
+                return;
+            var e = _state.Sell[gameIndex];
+            if (e.IsEmpty || !e.IsGear || !e.Sellable || e.Equipped) return;
+            ClearHover();
+            _pendingFavouriteGear = GearIdentity.FromShopEntry(in e);
+            string name = _lastText != null ? ShopModel.EntryName(in e, _lastText) : _model.SelectedTitle;
+            long after = (long)_state.Gil + e.Price;
+            _ownModal = OwnModalKind.SellFavourite;
+            _ownModalCursor = 1; // default No so a mashed Confirm never sells a favourite
+            _ownModalLastDir = GameInput.ReadHeldDirection();
+            _ownModalPrompt = $"Sell favourite \"{name}\"?";
+            _ownModalSummary = string.Format(CultureInfo.InvariantCulture,
+                "Marked as a favourite  ·  +{0:N0} Gil   (Gil: {1:N0} → {2:N0})",
+                e.Price, _state.Gil, after);
+            RefreshOwnModalDom();
+        }
+
+        private void CloseOwnModal()
+        {
+            _ownModal = OwnModalKind.None;
+            _ownModalPrompt = "";
+            _ownModalSummary = "";
+            _ownModalLastDir = MenuNavDirection.None;
+            _pendingFavouriteGear = default;
+            _pendingBatchCount = 0;
+            SetOwnModalCapture(null, false);
+            RefreshOwnModalDom();
+        }
+
+        private void AnswerOwnModal(bool yes)
+        {
+            var kind = _ownModal;
+            var favGear = _pendingFavouriteGear;
+            int planned = _pendingBatchCount;
+            CloseOwnModal();
+            double now = Time.realtimeSinceStartupAsDouble;
+            _postModalConfirmGraceUntil = now + 0.25;
+            if (!yes || !_open || _state.Page != ShopPage.SellList)
+            {
+                _confirmedBatchTargets.Clear();
+                return;
+            }
+            if (kind == OwnModalKind.SellMarked && _confirmedBatchTargets.Count > 0)
+            {
+                var snapshot = new List<GearIdentity>(_confirmedBatchTargets);
+                _driver.StartSellBatch(
+                    s => PickNextConfirmedForSaleEntry(s, snapshot),
+                    (s, idx) => IsConfirmedForSaleEntry(s, idx, snapshot),
+                    Math.Max(1, planned), _state, now);
+                Debug.Log($"ffx: shop: sell-all marked started ({planned} items)");
+            }
+            else if (kind == OwnModalKind.SellFavourite && favGear.Valid)
+            {
+                _driver.StartSellBatch(
+                    s => FindExactGearEntry(s, favGear),
+                    (s, idx) => IsExactGearEntry(s, idx, favGear),
+                    1, _state, now);
+                Debug.Log($"ffx: shop: confirmed favourite sale (slot {favGear.Slot})");
+            }
+        }
+
+        private static bool MatchesConfirmedList(in GearIdentity id, List<GearIdentity> confirmed)
+        {
+            for (int k = 0; k < confirmed.Count; k++)
+                if (confirmed[k].Slot == id.Slot && confirmed[k].Fingerprint.Equals(id.Fingerprint))
+                    return true;
+            return false;
+        }
+
+        private static bool IsConfirmedForSaleEntry(ShopState s, int idx, List<GearIdentity> confirmed)
+        {
+            if (idx < 0 || idx >= s.Sell.Count) return false;
+            var e = s.Sell[idx];
+            var store = EquipmentMarksStore.Current;
+            if (!ShopModel.CanSellMarked(in e, store)) return false;
+            var id = GearIdentity.FromShopEntry(in e);
+            return id.Valid && MatchesConfirmedList(in id, confirmed);
+        }
+
+        private static int PickNextConfirmedForSaleEntry(ShopState s, List<GearIdentity> confirmed)
+        {
+            var store = EquipmentMarksStore.Current;
+            store.ReconcileShopSell(s);
+            int best = -1;
+            int bestDist = int.MaxValue;
+            int cur = s.ListCursor >= 0 ? s.ListCursor : 0;
+            for (int i = 0; i < s.Sell.Count; i++)
+            {
+                if (!IsConfirmedForSaleEntry(s, i, confirmed)) continue;
+                int dist = Math.Abs(i - cur);
+                if (dist < bestDist)
+                {
+                    bestDist = dist;
+                    best = i;
+                }
+            }
+            return best;
+        }
+
+        private static bool IsExactGearEntry(ShopState s, int idx, GearIdentity target)
+        {
+            if (idx < 0 || idx >= s.Sell.Count) return false;
+            var e = s.Sell[idx];
+            if (e.IsEmpty || !e.IsGear || !e.Sellable || e.Equipped) return false;
+            var id = GearIdentity.FromShopEntry(in e);
+            return id.Slot == target.Slot && id.Fingerprint.Equals(target.Fingerprint);
+        }
+
+        private static int FindExactGearEntry(ShopState s, GearIdentity target)
+        {
+            for (int i = 0; i < s.Sell.Count; i++)
+                if (IsExactGearEntry(s, i, target)) return i;
+            return -1;
+        }
+
+        private void RefreshOwnModalDom()
+        {
+            if (!_open) return;
+            bool ownOpen = _ownModal != OwnModalKind.None;
+            bool anyModal = ownOpen || _model.QtyModalOpen || _model.DialogModalOpen;
+            Ui.Show(_modalScrim, anyModal);
+            Ui.Show(_qtyCard, !ownOpen && _model.QtyModalOpen);
+            Ui.Show(_dialogCard, ownOpen || (!_model.QtyModalOpen && _model.DialogModalOpen));
+            if (ownOpen)
+            {
+                Ui.Text(_dialogPrompt, _ownModalPrompt);
+                Ui.Show(_dialogSummary, _ownModalSummary.Length > 0);
+                Ui.Text(_dialogSummary, _ownModalSummary);
+                Ui.Show(_dialogNo, true);
+                if (_dialogYes.text != "Yes") _dialogYes.text = "Yes";
+                if (_dialogNo.text != "No") _dialogNo.text = "No";
+                _dialogYes.EnableInClassList("shop-modal-btn-selected", GameYesNo.Selected(true, _ownModalCursor));
+                _dialogNo.EnableInClassList("shop-modal-btn-selected", GameYesNo.Selected(false, _ownModalCursor));
+                Ui.Text(_dialogHint, "↑/↓ Select  ·  Enter Confirm  ·  Esc Cancel");
+            }
         }
 
         private void Hide(uint gil)
@@ -476,6 +984,10 @@ namespace FFXU.Runtime.UI.Shop
                 _lastTab = -1;
                 _lastCursor = -1;
                 _lastText = null;
+                _wasInSellConfirm = false;
+                _pendingSoldGear = default;
+                CloseOwnModal();
+                ResetSellNav();
                 _driver.Clear();
                 Ui.Show(_modalScrim, false);
                 Ui.Show(_layer, false);
@@ -547,7 +1059,7 @@ namespace FFXU.Runtime.UI.Shop
             _rowList.Total = _model.TotalEntries;
             int scope = (_model.IsWeaponShop ? 0x10000 : 0) | (_model.ActiveTab << 12) | _model.WindowBase;
             _rowList.Present(_model.RowLabels, _model.WindowCursor, scope, _model.RowEnabled, _onRowClick,
-                _model.RowCounts, _model.RowGreyed, anyIcon ? _rowIcons : null);
+                _model.RowCounts, _model.RowGreyed, anyIcon ? _rowIcons : null, _model.RowMarks);
 
             bool empty = _model.RowLabels.Count == 0;
             Ui.Show(_emptyList, empty);
@@ -570,14 +1082,42 @@ namespace FFXU.Runtime.UI.Shop
             }
 
             if (_actionBtn.text != _model.ActionButtonLabel) _actionBtn.text = _model.ActionButtonLabel;
-            _actionBtn.SetEnabled(_model.CanConfirmSelected);
+            _actionBtn.SetEnabled(_model.CanConfirmSelected && !_driver.SellingBatch);
 
-            string help = _model.HelpText.Length > 0
-                ? _model.HelpText
-                : (_model.CommandFocused ? "Choose Buy, Sell, or Exit." : "Select an item to inspect or confirm.");
+            bool showSellMarked = _model.IsWeaponShop && _model.ActiveTab == 1;
+            Ui.Show(_sellMarkedBtn, showSellMarked);
+            if (showSellMarked)
+            {
+                string sellMarkedText = _model.SellMarkedCount > 0
+                    ? string.Format(CultureInfo.InvariantCulture, "Sell Marked ({0})", _model.SellMarkedCount)
+                    : "Sell Marked";
+                if (_sellMarkedBtn.text != sellMarkedText) _sellMarkedBtn.text = sellMarkedText;
+                _sellMarkedBtn.SetEnabled(_model.SellMarkedCount > 0 && _model.Page == ShopPage.SellList && !_driver.SellingBatch);
+                string keyName = FfxuKeys.KeyName(FfxuKeys.KeyOf(FfxuAction.EquipMark));
+                Ui.Text(_hint, _driver.SellingBatch
+                    ? $"Selling marked gear ({_driver.BatchSoldCount}/{_driver.BatchTotalPlanned})  ·  Esc cancel"
+                    : _model.SellMarkedCount > 0
+                        ? $"Click to select  ·  Enter confirm  ·  {keyName} Sell Marked ({_model.SellMarkedCount})  ·  Esc back"
+                        : "Click to select  ·  Click again or Enter to confirm  ·  Esc back");
+            }
+            else
+            {
+                Ui.Text(_hint, "Click to select  ·  Click again or Enter to confirm  ·  Esc back");
+            }
+
+            string help = _driver.SellingBatch
+                ? $"Selling marked gear ({_driver.BatchSoldCount}/{_driver.BatchTotalPlanned})… press Esc to cancel."
+                : _model.HelpText.Length > 0
+                    ? _model.HelpText
+                    : (_model.CommandFocused ? "Choose Buy, Sell, or Exit." : "Select an item to inspect or confirm.");
             Ui.Text(_help, help);
 
             // Modals.
+            if (_ownModal != OwnModalKind.None)
+            {
+                RefreshOwnModalDom();
+                return;
+            }
             bool anyModal = _model.QtyModalOpen || _model.DialogModalOpen;
             Ui.Show(_modalScrim, anyModal);
             Ui.Show(_qtyCard, _model.QtyModalOpen);
@@ -693,7 +1233,8 @@ namespace FFXU.Runtime.UI.Shop
         // ---- UI Event Handlers ----
         private void OnTabClick(int tab)
         {
-            if (!_open) return;
+            if (!_open || _ownModal != OwnModalKind.None) return;
+            if (_driver.SellingBatch) { _driver.Clear(); return; }
             ClearHover();
             double now = Time.realtimeSinceStartupAsDouble;
             if (tab == 2) _driver.ExitShop(_state, now);
@@ -702,16 +1243,32 @@ namespace FFXU.Runtime.UI.Shop
 
         private void OnRowClick(int localRow, bool allowConfirm)
         {
-            if (!_open || _model.QtyModalOpen || _model.DialogModalOpen) return;
+            if (!_open || _model.QtyModalOpen || _model.DialogModalOpen || _ownModal != OwnModalKind.None || _driver.SellingBatch) return;
             ClearHover();
-            int gameIndex = _model.WindowBase + localRow;
+            int gameIndex = localRow >= 0 && localRow < _model.Rows.Count ? _model.Rows[localRow].GameIndex : _model.WindowBase + localRow;
+            if (allowConfirm && _state.IsWeaponShop && _state.Page == ShopPage.SellList
+                && _state.ListCursor == gameIndex && gameIndex >= 0 && gameIndex < _state.Sell.Count)
+            {
+                var e = _state.Sell[gameIndex];
+                if (!e.IsEmpty && e.IsGear && e.Sellable && !e.Equipped
+                    && EquipmentMarksStore.Current.GetMark(GearIdentity.FromShopEntry(in e)) == EquipmentMark.Favourite)
+                {
+                    OpenSellFavouriteConfirm(gameIndex);
+                    return;
+                }
+            }
             _driver.ClickRow(gameIndex, allowConfirm, _state, Time.realtimeSinceStartupAsDouble);
         }
 
         private void OnActionClick()
         {
-            if (!_open || !_model.CanConfirmSelected) return;
+            if (!_open || !_model.CanConfirmSelected || _ownModal != OwnModalKind.None || _driver.SellingBatch) return;
             ClearHover();
+            if (_state.IsWeaponShop && _state.Page == ShopPage.SellList && _model.SelectedIsFavourite && _model.SelectedIsSellable)
+            {
+                OpenSellFavouriteConfirm(_state.ListCursor);
+                return;
+            }
             _driver.ConfirmSelected(_state, Time.realtimeSinceStartupAsDouble);
         }
 
@@ -723,20 +1280,46 @@ namespace FFXU.Runtime.UI.Shop
 
         private void OnDialogClick(bool yes)
         {
-            if (!_open || !_model.DialogModalOpen) return;
+            if (!_open) return;
+            if (_ownModal != OwnModalKind.None)
+            {
+                AnswerOwnModal(yes);
+                return;
+            }
+            if (!_model.DialogModalOpen) return;
+            if (_driver.SellingBatch)
+            {
+                if (yes) return; // never hijack an active SellBatch with a double-click on Yes
+                _driver.Clear();
+                _driver.AnswerDialog(false, _state, Time.realtimeSinceStartupAsDouble);
+                return;
+            }
             _driver.AnswerDialog(yes, _state, Time.realtimeSinceStartupAsDouble);
         }
 
         private void OnListWheel(WheelEvent e)
         {
-            if (!_open || _model.QtyModalOpen || _model.DialogModalOpen) return;
+            if (!_open || _model.QtyModalOpen || _model.DialogModalOpen || _ownModal != OwnModalKind.None || _driver.SellingBatch) return;
             if (_state.Page != ShopPage.BuyList && _state.Page != ShopPage.SellList) return;
             double now = Time.realtimeSinceStartupAsDouble;
             if (now - _lastWheelAt < 0.08) return;
             _lastWheelAt = now;
             ClearHover();
-            if (e.delta.y > 0.01f) { _driver.TapOnPage(ShopDriver.ScanDown, _state, now); e.StopPropagation(); }
-            else if (e.delta.y < -0.01f) { _driver.TapOnPage(ShopDriver.ScanUp, _state, now); e.StopPropagation(); }
+            int dir = e.delta.y > 0.01f ? 1 : (e.delta.y < -0.01f ? -1 : 0);
+            if (dir == 0) return;
+            if (_model.IsReordered && _model.DisplayToGame.Count > 1)
+            {
+                int curGame = _driver.PendingRowTarget >= 0 ? _driver.PendingRowTarget : _state.ListCursor;
+                int curDisp = (curGame >= 0 && curGame < _model.GameToDisplay.Count) ? _model.GameToDisplay[curGame] : 0;
+                int nextDisp = Math.Clamp(curDisp + dir, 0, _model.DisplayToGame.Count - 1);
+                if (nextDisp != curDisp)
+                    _driver.ClickRow(_model.DisplayToGame[nextDisp], allowConfirm: false, _state, now);
+            }
+            else
+            {
+                _driver.TapOnPage(dir > 0 ? ShopDriver.ScanDown : ShopDriver.ScanUp, _state, now);
+            }
+            e.StopPropagation();
         }
 
         private void OnModalWheel(WheelEvent e)
@@ -788,6 +1371,8 @@ namespace FFXU.Runtime.UI.Shop
             OnRowClick(localRow, !greyed);
         }
         internal void ClickActionForTest() => OnActionClick();
+        internal void ClickSellMarkedForTest() => OpenSellMarkedConfirm();
+        internal void ConfirmOwnModalForTest(bool yes) => AnswerOwnModal(yes);
         internal void ClickQtyForTest(int scan) => OnQtyTap(scan);
         internal void ClickDialogForTest(bool yes) => OnDialogClick(yes);
 
