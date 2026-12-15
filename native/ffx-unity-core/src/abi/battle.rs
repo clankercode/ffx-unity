@@ -9,6 +9,8 @@ use std::sync::Mutex;
 
 /// The bytes the last `ffxu_battle_view` handed out.
 static HELD: Mutex<Vec<u8>> = Mutex::new(Vec::new());
+/// Lane B432: the bytes the last `ffxu_autobattle_state` handed out.
+static AUTOBATTLE_HELD: Mutex<Vec<u8>> = Mutex::new(Vec::new());
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ffxu_battle_view(g: *mut Game, out: *mut Buf) -> i32 {
@@ -209,6 +211,73 @@ pub unsafe extern "C" fn ffxu_battler_name(
                 *buf.add(name.len()) = 0;
             }
             i32::try_from(name.len()).unwrap_or(-1)
+        })
+    }
+}
+
+/// Lane B432 (smart-autobattle, API 31): the newest update's auto-battle state ("FXAB":
+/// turn_seq, actor, enemies with flying/armored/steal/elements, CTB order, actor commands).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_autobattle_state(g: *mut Game, out: *mut Buf) -> i32 {
+    // SAFETY: the caller supplies a writable result pointer, or null.
+    let Some(out) = (unsafe { out.as_mut() }) else {
+        return 0;
+    };
+    *out = Buf::default();
+    unsafe {
+        with_game(g, |_| {
+            let Ok(mut held) = AUTOBATTLE_HELD.lock() else { return 0 };
+            crate::autobattle::encode_into(&mut held, &crate::autobattle::state());
+            *out = Buf::from_slice(&held);
+            i32::from(!out.ptr.is_null())
+        })
+    }
+}
+
+/// Lane B432 (smart-autobattle, API 31): enables (`on != 0`) or disables (`on == 0`) native
+/// battle-pad takeover while F4 auto-battle is on. Safe with NULL `g` when disabling.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_autobattle_set_override(g: *mut Game, on: i32) -> i32 {
+    if on == 0 {
+        crate::autobattle::set_override(false);
+        return 1;
+    }
+    if g.is_null() {
+        return 0;
+    }
+    unsafe {
+        with_game(g, |_| {
+            crate::autobattle::set_override(true);
+            1
+        })
+    }
+}
+
+/// Lane B432 (smart-autobattle, API 31): submits one turn decision for `turn_seq`.
+/// `mode`: 0 fallback, 1 defend, 2 command (`parent_id`, `cmd_id`, `target_actor` 0xff default).
+/// Returns 1 if accepted, 0 if rejected (stale turn, duplicate, or override off), -1 without game.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_autobattle_submit(
+    g: *mut Game,
+    turn_seq: u32,
+    actor: u32,
+    mode: u32,
+    parent_id: u32,
+    cmd_id: u32,
+    target_actor: u32,
+) -> i32 {
+    if g.is_null() {
+        return -1;
+    }
+    unsafe {
+        with_game(g, |_| {
+            let actor_u8 = u8::try_from(actor).unwrap_or(crate::autobattle::NO_ACTOR);
+            let parent_u16 = u16::try_from(parent_id).unwrap_or(0);
+            let cmd_u16 = u16::try_from(cmd_id).unwrap_or(0);
+            let target_u8 = u8::try_from(target_actor).unwrap_or(crate::autobattle::TARGET_DEFAULT);
+            i32::from(crate::autobattle::submit(
+                turn_seq, actor_u8, mode, parent_u16, cmd_u16, target_u8,
+            ))
         })
     }
 }
