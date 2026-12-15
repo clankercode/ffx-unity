@@ -195,36 +195,26 @@ namespace FFXU.Runtime.Animation
                     }
                     else
                     {
-                        rot = math.mul(math.mul(kInv, e.Rotation), b.Offset);
-                        if (b.AimSlot >= 0 && AimDirection(task, b.Slot, b.AimSlot, e.Position, elemSnapped || parentTransSnap, out float3 wantC))
-                        {
-                            float3 want = math.rotate(kInv, wantC);
-                            float3 have = math.rotate(rot, b.AimLocal);
-                            if (math.lengthsq(want) > 1e-12f && math.lengthsq(have) > 1e-12f)
-                                rot = math.mul(Arc(math.normalize(have), math.normalize(want)), rot);
-                        }
-                        rot = math.normalize(rot);
-                        pos = b.PositionFromGame != 0
-                            ? math.rotate(kInv, e.Position - task.AlignOffset) * b.PositionScale
-                            : pp + math.rotate(pr, b.RestPosition * ps);
-                        scale = b.ScaleFromGame != 0 ? e.Scale : new float3(1f);
+                        float3 wantC = float3.zero;
+                        bool hasAim = b.AimSlot >= 0
+                            && AimDirection(task, b.Slot, b.AimSlot, e.Position, elemSnapped || parentTransSnap, out wantC);
+                        SolveMappedBone(in b, in e, kInv, task.AlignOffset, pr, pp, ps, hasAim, wantC,
+                            out rot, out pos, out scale);
                     }
                 }
                 else
                 {
-                    rot = math.normalize(math.mul(pr, b.RestRotation));
-                    pos = pp + math.rotate(pr, b.RestPosition * ps);
-                    scale = ps * b.RestScale;
+                    SolveUnmappedBone(in b, pr, pp, ps, out rot, out pos, out scale);
                 }
                 GlobalRotation[bi] = rot; GlobalPosition[bi] = pos; GlobalScale[bi] = scale;
                 TransSnap[bi] = boneTransSnap ? (byte)1 : (byte)0;
 
-                quaternion prInv = math.inverse(pr);
+                ToLocalPose(pr, pp, ps, rot, pos, scale, out float3 lp, out quaternion lr, out float3 ls);
                 Output[bi] = new NativePose
                 {
-                    Rotation = math.normalize(math.mul(prInv, rot)),
-                    Position = math.rotate(prInv, pos - pp) / ps,
-                    Scale = scale / ps,
+                    Rotation = lr,
+                    Position = lp,
+                    Scale = ls,
                     Solid = boneSnapOnly ? NativePose.SnapOnly : (byte)1,
                 };
             }
@@ -238,12 +228,8 @@ namespace FFXU.Runtime.Animation
                     if (b.FollowBone >= 0)
                     {
                         int fi = task.BoneStart + b.FollowBone;
-                        quaternion fr = GlobalRotation[fi];
-                        float3 fp = GlobalPosition[fi];
-                        float3 fs = GlobalScale[fi];
-                        quaternion rot = math.normalize(math.mul(fr, b.FollowRotOffset));
-                        float3 pos = fp + math.rotate(fr, b.FollowPosOffset * fs);
-                        float3 scale = fs * b.RestScale;
+                        SolveFollowerBone(in b, GlobalRotation[fi], GlobalPosition[fi], GlobalScale[fi],
+                            out quaternion rot, out float3 pos, out float3 scale);
                         GlobalRotation[bi] = rot; GlobalPosition[bi] = pos; GlobalScale[bi] = scale;
 
                         quaternion pr = quaternion.identity;
@@ -255,23 +241,23 @@ namespace FFXU.Runtime.Animation
                             pr = GlobalRotation[p]; pp = GlobalPosition[p]; ps = GlobalScale[p];
                             snap |= Output[p].Solid == NativePose.SnapOnly || PoseBlend.NeedsSnapDet(ps.x * ps.y * ps.z);
                         }
-                        quaternion prInv = math.inverse(pr);
+                        ToLocalPose(pr, pp, ps, rot, pos, scale, out float3 lp, out quaternion lr, out float3 ls);
                         Output[bi] = new NativePose
                         {
-                            Rotation = math.normalize(math.mul(prInv, rot)),
-                            Position = math.rotate(prInv, pos - pp) / ps,
-                            Scale = scale / ps,
+                            Rotation = lr,
+                            Position = lp,
+                            Scale = ls,
                             Solid = snap ? NativePose.SnapOnly : (byte)1,
                         };
                     }
                     else if (b.Slot < 0 && b.Parent >= 0)
                     {
                         int p = task.BoneStart + b.Parent;
-                        quaternion pr = GlobalRotation[p];
-                        float3 pp = GlobalPosition[p], ps = GlobalScale[p];
-                        GlobalRotation[bi] = math.normalize(math.mul(pr, b.RestRotation));
-                        GlobalPosition[bi] = pp + math.rotate(pr, b.RestPosition * ps);
-                        GlobalScale[bi] = ps * b.RestScale;
+                        SolveUnmappedBone(in b, GlobalRotation[p], GlobalPosition[p], GlobalScale[p],
+                            out quaternion rot, out float3 pos, out float3 scale);
+                        GlobalRotation[bi] = rot;
+                        GlobalPosition[bi] = pos;
+                        GlobalScale[bi] = scale;
                         if (Output[p].Solid == NativePose.SnapOnly)
                         {
                             var childOut = Output[bi];
@@ -441,6 +427,88 @@ namespace FFXU.Runtime.Animation
             }
             float3 c = math.cross(from, to);
             return math.normalize(new quaternion(c.x, c.y, c.z, 1f + d));
+        }
+
+        /// <summary>
+        /// Review B382: shared per-bone retargeting math used by both Burst <see cref="RetargetJob.Execute"/> and
+        /// managed <see cref="RetargetClipPose.Evaluate"/> so live actors and offscreen clip stages can never drift.
+        /// </summary>
+        public static void SolveMappedBone(
+            in RetargetBone b,
+            in RetargetElement e,
+            quaternion kInv,
+            float3 alignOff,
+            quaternion pr,
+            float3 pp,
+            float3 ps,
+            bool hasAim,
+            float3 aimWantC,
+            out quaternion rot,
+            out float3 pos,
+            out float3 scale)
+        {
+            rot = math.mul(math.mul(kInv, e.Rotation), b.Offset);
+            if (hasAim)
+            {
+                float3 want = math.rotate(kInv, aimWantC);
+                float3 have = math.rotate(rot, b.AimLocal);
+                if (math.lengthsq(want) > 1e-12f && math.lengthsq(have) > 1e-12f)
+                    rot = math.mul(Arc(math.normalize(have), math.normalize(want)), rot);
+            }
+            rot = math.normalize(rot);
+            pos = b.PositionFromGame != 0
+                ? math.rotate(kInv, e.Position - alignOff) * b.PositionScale
+                : pp + math.rotate(pr, b.RestPosition * ps);
+            scale = b.ScaleFromGame != 0 ? e.Scale : new float3(1f);
+        }
+
+        public static void SolveUnmappedBone(
+            in RetargetBone b,
+            quaternion pr,
+            float3 pp,
+            float3 ps,
+            out quaternion rot,
+            out float3 pos,
+            out float3 scale)
+        {
+            rot = math.normalize(math.mul(pr, b.RestRotation));
+            pos = pp + math.rotate(pr, b.RestPosition * ps);
+            scale = ps * b.RestScale;
+        }
+
+        public static void SolveFollowerBone(
+            in RetargetBone b,
+            quaternion fr,
+            float3 fp,
+            float3 fs,
+            out quaternion rot,
+            out float3 pos,
+            out float3 scale)
+        {
+            rot = math.normalize(math.mul(fr, b.FollowRotOffset));
+            pos = fp + math.rotate(fr, b.FollowPosOffset * fs);
+            scale = fs * b.RestScale;
+        }
+
+        public static void ToLocalPose(
+            quaternion pr,
+            float3 pp,
+            float3 ps,
+            quaternion rot,
+            float3 pos,
+            float3 scale,
+            out float3 lp,
+            out quaternion lr,
+            out float3 ls)
+        {
+            quaternion prInv = math.inverse(pr);
+            float3 safePs = new float3(
+                math.abs(ps.x) > 1e-6f ? ps.x : 1f,
+                math.abs(ps.y) > 1e-6f ? ps.y : 1f,
+                math.abs(ps.z) > 1e-6f ? ps.z : 1f);
+            lp = math.rotate(prInv, pos - pp) / safePs;
+            lr = math.normalize(math.mul(prInv, rot));
+            ls = scale / safePs;
         }
     }
 }
