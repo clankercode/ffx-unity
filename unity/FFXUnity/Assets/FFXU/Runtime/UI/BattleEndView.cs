@@ -328,6 +328,11 @@ namespace FFXU.Runtime.UI
             }
         }
 
+        /// <summary>
+        /// For the checks: the lists, the tray and the STOLEN band are at rest, no size animation of the view running.
+        /// </summary>
+        internal bool LayoutSettled => !AnyAnimatorActive;
+
         private float ComputeFrameCurveBound(float stepDt)
         {
             _lastApLockedForTest = _apHeightLocked;
@@ -1886,7 +1891,7 @@ namespace FFXU.Runtime.UI
             bool tight = _count > 4;
             float spoilsH = ComputeAvailableSpoilsHeight(_exchange, tight, gearFull ? (fullTargetH > 1f ? fullTargetH : 34f) : 0f);
             float colInnerH = spoilsH - (_shortViewport ? 13f : 17f);
-            float titleH = _wonTitle.layout.height > 1f ? _wonTitle.layout.height + 6f : 36.8f;
+            float titleH = WonTitleBlockHeight;
             float gearRowH = GearRowHeight(_exchange, tight);
             float wonDetailH = wonDetailActive
                 ? (_wonDetail.Root.layout.height > 1f ? _wonDetail.Root.layout.height + 6f : InlineDetailEstH)
@@ -2615,13 +2620,23 @@ namespace FFXU.Runtime.UI
             return lines * DenseMemberH;
         }
 
+        /// <summary>
+        /// The spoils columns' title as laid out: its height with both margins (font, padding and border, a 6 px
+        /// margin below and a 4 px one above; 36.8 px unmeasured, 4 px more for that top margin). The columns count
+        /// it for the room their text rows take: with the top margin left out (the review of lane B430), a column
+        /// that filled its room ran up to 4 px past its box, the models tray at UI 150%.
+        /// </summary>
+        private float WonTitleBlockHeight => _wonTitle.layout.height > 1f
+            ? _wonTitle.layout.height + _wonTitle.resolvedStyle.marginTop + _wonTitle.resolvedStyle.marginBottom
+            : 40.8f;
+
         private float ComputeSpoilsTargetHeight(bool exchangeCols, bool tight, int items, int gearCount, int heldCount, bool gilCounting, float fullTargetH)
         {
             float maxSpoils = ComputeAvailableSpoilsHeight(exchangeCols, tight, fullTargetH);
 
-            // Measure the actual rendered column title height (font + bottom padding + border + 6px margin-bottom ≈ 36.8px)
-            // so releasing _spoils.style.height to auto after the exchange transition moves by 0 px.
-            float titleH = _wonTitle.layout.height > 1f ? _wonTitle.layout.height + 6f : 36.8f;
+            // Measure the actual rendered column title (WonTitleBlockHeight) so releasing _spoils.style.height to
+            // auto after the exchange transition moves by 0 px.
+            float titleH = WonTitleBlockHeight;
             float colChrome = _shortViewport ? 13f : 17f;
             float gearRowH = GearRowHeight(exchangeCols, tight);
             float trayH = _trayWantEmpty ? 0f : (_trayHeightAnim.Target + _trayMarginAnim.Target);
