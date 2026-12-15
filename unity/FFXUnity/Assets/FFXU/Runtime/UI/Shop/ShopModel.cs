@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using FFXU.Runtime.EquipmentMarks;
 
 namespace FFXU.Runtime.UI.Shop
 {
@@ -164,8 +165,10 @@ namespace FFXU.Runtime.UI.Shop
         public readonly bool Greyed;
         public readonly bool Empty;
         public readonly bool Selected;
+        public readonly EquipmentMark Mark;
 
-        public ShopRowItem(int gameIndex, string label, string rightMeta, bool greyed, bool empty, bool selected)
+        public ShopRowItem(int gameIndex, string label, string rightMeta, bool greyed, bool empty, bool selected,
+            EquipmentMark mark = EquipmentMark.None)
         {
             GameIndex = gameIndex;
             Label = label;
@@ -173,6 +176,7 @@ namespace FFXU.Runtime.UI.Shop
             Greyed = greyed;
             Empty = empty;
             Selected = selected;
+            Mark = mark;
         }
     }
 
@@ -210,6 +214,17 @@ namespace FFXU.Runtime.UI.Shop
         public readonly List<bool> RowGreyed = new List<bool>(20);
         /// <summary>Lane B121: game item id (0x2000..0x2fff) per visible row in item shops; 0 for weapon shops or empty slots.</summary>
         public readonly List<int> RowItemIds = new List<int>(20);
+        /// <summary>Lane B391: equipment mark per visible row (weapon shop sell tab).</summary>
+        public readonly List<EquipmentMark> RowMarks = new List<EquipmentMark>(20);
+        /// <summary>Lane B391: display order -> game index mapping for the active list (favourites pinned first in weapon sell).</summary>
+        public readonly List<int> DisplayToGame = new List<int>(64);
+        /// <summary>Lane B391: game index -> display index mapping.</summary>
+        public readonly List<int> GameToDisplay = new List<int>(64);
+        public bool IsReordered;
+        public int SellMarkedCount;
+        public long SellMarkedGil;
+        public bool SelectedIsFavourite;
+        public bool SelectedIsSellable;
         public string EmptyListText = "";
 
         // Selected item/gear detail pane.
@@ -247,9 +262,18 @@ namespace FFXU.Runtime.UI.Shop
         public string DialogYesLabel = "Yes";
         public string DialogNoLabel = "No";
 
-        /// <summary>Updates this model in place from <paramref name="state"/>.</summary>
-        public void Build(ShopState state, IShopTextResolver text, int hoveredIndex = -1)
+        /// <summary>True when <paramref name="entry"/> qualifies for Sell All Marked (for-sale, sellable, not worn, never favourite).</summary>
+        public static bool CanSellMarked(in ShopEntry entry, EquipmentMarksStore? marks)
         {
+            if (entry.IsEmpty || !entry.IsGear || !entry.Sellable || entry.Equipped) return false;
+            var store = marks ?? EquipmentMarksStore.Current;
+            return store.GetMark(GearIdentity.FromShopEntry(in entry)) == EquipmentMark.ForSale;
+        }
+
+        /// <summary>Updates this model in place from <paramref name="state"/>.</summary>
+        public void Build(ShopState state, IShopTextResolver text, int hoveredIndex = -1, EquipmentMarksStore? marks = null)
+        {
+            var markStore = marks ?? EquipmentMarksStore.Current;
             Visible = state.Open && state.Ready && state.Page != ShopPage.Closed;
             IsWeaponShop = state.IsWeaponShop;
             Page = state.Page;
@@ -264,6 +288,14 @@ namespace FFXU.Runtime.UI.Shop
             RowEnabled.Clear();
             RowGreyed.Clear();
             RowItemIds.Clear();
+            RowMarks.Clear();
+            DisplayToGame.Clear();
+            GameToDisplay.Clear();
+            IsReordered = false;
+            SellMarkedCount = 0;
+            SellMarkedGil = 0;
+            SelectedIsFavourite = false;
+            SelectedIsSellable = false;
             Compare.Valid = false;
             HasSelection = false;
             CanConfirmSelected = false;
@@ -307,12 +339,12 @@ namespace FFXU.Runtime.UI.Shop
                 ColumnHeaderRight = sellTab ? "Held  ·  Sell" : "Held  ·  Price";
             }
 
-            BuildListRows(state, sellTab, text);
-            BuildSelectionDetail(state, sellTab, text, hoveredIndex);
+            BuildListRows(state, sellTab, text, markStore);
+            BuildSelectionDetail(state, sellTab, text, hoveredIndex, markStore);
             BuildModals(state, text);
         }
 
-        private void BuildListRows(ShopState state, bool sellTab, IShopTextResolver text)
+        private void BuildListRows(ShopState state, bool sellTab, IShopTextResolver text, EquipmentMarksStore markStore)
         {
             var source = sellTab ? state.Sell : state.Buy;
             int cols = (!state.IsWeaponShop && sellTab) ? 2 : 1;
@@ -329,14 +361,64 @@ namespace FFXU.Runtime.UI.Shop
                 return;
             }
 
-            int visibleRows = state.ListVisible > 0 ? (int)state.ListVisible : (state.IsWeaponShop ? 9 : 10);
-            int topRow = Math.Max(0, (int)state.ListFirst);
-            int start = topRow * cols;
-            if (start >= source.Count) start = Math.Max(0, ((source.Count - 1) / cols) * cols);
+            // Lane B391: in weapon-shop Sell list, count Sell All Marked candidates and pin Favourites to the top.
+            bool weaponSell = state.IsWeaponShop && sellTab;
+            for (int i = 0; i < source.Count; i++) GameToDisplay.Add(i);
+            if (weaponSell)
+            {
+                for (int i = 0; i < source.Count; i++)
+                {
+                    var e = source[i];
+                    if (e.IsEmpty || !e.IsGear) continue;
+                    var mark = markStore.GetMark(GearIdentity.FromShopEntry(in e));
+                    if (mark == EquipmentMark.ForSale && e.Sellable && !e.Equipped)
+                    {
+                        SellMarkedCount++;
+                        if (e.Price > 0) SellMarkedGil += e.Price;
+                    }
+                    if (mark == EquipmentMark.Favourite) DisplayToGame.Add(i);
+                }
+                for (int i = 0; i < source.Count; i++)
+                {
+                    var e = source[i];
+                    var mark = (!e.IsEmpty && e.IsGear)
+                        ? markStore.GetMark(GearIdentity.FromShopEntry(in e))
+                        : EquipmentMark.None;
+                    if (mark != EquipmentMark.Favourite) DisplayToGame.Add(i);
+                }
+                for (int d = 0; d < DisplayToGame.Count; d++)
+                {
+                    int g = DisplayToGame[d];
+                    GameToDisplay[g] = d;
+                    if (g != d) IsReordered = true;
+                }
+            }
+            else
+            {
+                for (int i = 0; i < source.Count; i++) DisplayToGame.Add(i);
+            }
 
-            int maxVisibleCells = visibleRows * cols;
-            int end = Math.Min(source.Count, start + maxVisibleCells);
+            int visibleRows = state.ListVisible > 0 ? (int)state.ListVisible : (state.IsWeaponShop ? 9 : 10);
             int cursor = state.ListCursor;
+            int displayCursor = (cursor >= 0 && cursor < GameToDisplay.Count) ? GameToDisplay[cursor] : -1;
+
+            int start;
+            int maxVisibleCells = visibleRows * cols;
+            if (IsReordered && displayCursor >= 0)
+            {
+                // Window around displayCursor so pinned favourites stay at the top and cursor stays in view.
+                int winTop = Math.Max(0, displayCursor - (visibleRows / 2));
+                if (winTop + visibleRows > source.Count) winTop = Math.Max(0, source.Count - visibleRows);
+                start = winTop;
+            }
+            else
+            {
+                int topRow = Math.Max(0, (int)state.ListFirst);
+                start = topRow * cols;
+                if (start >= source.Count) start = Math.Max(0, ((source.Count - 1) / cols) * cols);
+            }
+
+            int end = Math.Min(source.Count, start + maxVisibleCells);
 
             // In the 2-column item sell inventory (112 slots), trim trailing completely-empty rows when the cursor
             // is above them so early-game inventories don't display a wall of blank slots.
@@ -350,7 +432,7 @@ namespace FFXU.Runtime.UI.Shop
             }
 
             WindowBase = start;
-            WindowCursor = (ListFocused && cursor >= start && cursor < end) ? (cursor - start) : -1;
+            WindowCursor = (ListFocused && displayCursor >= start && displayCursor < end) ? (displayCursor - start) : -1;
             if (cols == 2 && sellTab)
             {
                 int above = 0, below = 0;
@@ -365,26 +447,31 @@ namespace FFXU.Runtime.UI.Shop
                 BelowCount = Math.Max(0, source.Count - end);
             }
 
-            for (int i = start; i < end; i++)
+            for (int d = start; d < end; d++)
             {
-                var entry = source[i];
-                bool isCursor = i == cursor && ListFocused;
+                int gameIdx = DisplayToGame[d];
+                var entry = source[gameIdx];
+                bool isCursor = gameIdx == cursor && ListFocused;
                 if (entry.IsEmpty)
                 {
-                    Rows.Add(new ShopRowItem(i, "—", "", greyed: true, empty: true, selected: isCursor));
+                    Rows.Add(new ShopRowItem(gameIdx, "—", "", greyed: true, empty: true, selected: isCursor));
                     RowLabels.Add("—");
                     RowCounts.Add("");
                     RowEnabled.Add(true);
                     RowGreyed.Add(true);
                     RowItemIds.Add(0);
+                    RowMarks.Add(EquipmentMark.None);
                     continue;
                 }
 
                 string name = EntryName(entry, text);
                 string meta;
                 bool greyed;
+                EquipmentMark rowMark = EquipmentMark.None;
                 if (state.IsWeaponShop)
                 {
+                    if (sellTab && entry.IsGear)
+                        rowMark = markStore.GetMark(GearIdentity.FromShopEntry(in entry));
                     string owner = entry.OwnerChr < 7 ? text.Member(entry.OwnerChr) : "";
                     string tag = entry.Equipped ? "[E] " : "";
                     string display = owner.Length > 0 ? $"{tag}{name}  ({owner})" : $"{tag}{name}";
@@ -392,27 +479,29 @@ namespace FFXU.Runtime.UI.Shop
                         ? string.Format(CultureInfo.InvariantCulture, "{0:N0} G", entry.Price)
                         : "—";
                     greyed = sellTab ? !entry.Sellable : !entry.CanBuy;
-                    Rows.Add(new ShopRowItem(i, display, meta, greyed, empty: false, selected: isCursor));
+                    Rows.Add(new ShopRowItem(gameIdx, display, meta, greyed, empty: false, selected: isCursor, mark: rowMark));
                     RowLabels.Add(display);
                     RowCounts.Add(meta);
                     RowItemIds.Add(0);
+                    RowMarks.Add(rowMark);
                 }
                 else
                 {
                     string priceStr = string.Format(CultureInfo.InvariantCulture, "{0:N0} G", entry.Price);
                     meta = $"×{entry.Held}   {priceStr}";
                     greyed = sellTab ? !entry.Sellable : !entry.CanBuy;
-                    Rows.Add(new ShopRowItem(i, name, meta, greyed, empty: false, selected: isCursor));
+                    Rows.Add(new ShopRowItem(gameIdx, name, meta, greyed, empty: false, selected: isCursor));
                     RowLabels.Add(name);
                     RowCounts.Add(meta);
                     RowItemIds.Add(entry.Id);
+                    RowMarks.Add(EquipmentMark.None);
                 }
                 RowEnabled.Add(true);
                 RowGreyed.Add(greyed);
             }
         }
 
-        private void BuildSelectionDetail(ShopState state, bool sellTab, IShopTextResolver text, int hoveredIndex)
+        private void BuildSelectionDetail(ShopState state, bool sellTab, IShopTextResolver text, int hoveredIndex, EquipmentMarksStore markStore)
         {
             var source = sellTab ? state.Sell : state.Buy;
             int cursorIdx = state.ListCursor;
@@ -420,6 +509,9 @@ namespace FFXU.Runtime.UI.Shop
             {
                 var curEntry = source[cursorIdx];
                 CanConfirmSelected = ListFocused && (sellTab ? curEntry.Sellable : curEntry.CanBuy);
+                SelectedIsSellable = sellTab && curEntry.Sellable && !curEntry.Equipped;
+                SelectedIsFavourite = state.IsWeaponShop && sellTab && curEntry.IsGear
+                    && markStore.GetMark(GearIdentity.FromShopEntry(in curEntry)) == EquipmentMark.Favourite;
             }
 
             bool hoverValid = !state.DialogOpen
@@ -601,6 +693,8 @@ namespace FFXU.Runtime.UI.Shop
                 h = Mix(h, (uint)cur.Price);
                 h = Mix(h, cur.Flags);
             }
+            h = Mix(h, (ulong)EquipmentMarksStore.Current.Version);
+            h = Mix(h, (ulong)FfxuKeys.Version);
             return h;
         }
 
