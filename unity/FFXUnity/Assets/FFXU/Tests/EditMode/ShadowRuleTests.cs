@@ -3,6 +3,7 @@ using System.IO;
 using System.Text.RegularExpressions;
 using FFXU.Runtime;
 using FFXU.Runtime.Looks;
+using FFXU.Runtime.Looks.Foliage;
 using NUnit.Framework;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -760,6 +761,33 @@ namespace FFXU.Tests.EditMode
             Assert.IsTrue(caster.Success, "FoliageVert must have an FFXU_SHADOW_CASTER branch");
             StringAssert.Contains("_LightDirection", caster.Value, "two-sided caster must check normal against _LightDirection");
             StringAssert.DoesNotContain("FfxuShadowCasterClip(world, c.normal)", caster.Value, "must pass light-facing normal, not raw c.normal");
+        }
+
+        [Test]
+        public void DrawPlantShadowsRespectsLegacySkySkinAndPropertyBlock()
+        {
+            // lane B401 review: DrawPlantShadows must honour --shadows-legacy-plants (even for solid plant submeshes
+            // inside room-sized parts), skip sky domes and SkinnedMeshRenderers, and forward per-renderer property
+            // blocks (UV scroll/morph/HiddenParts) without allocating per frame.
+            string runtime = File.ReadAllText(Path.Combine(Application.dataPath, "FFXU", "Runtime", "Look", "Foliage", "FoliageRuntime.cs"));
+            var draw = Regex.Match(runtime, @"private void DrawPlantShadows\(\)[\s\S]*?private void CountPlantShadows\(\)");
+            Assert.IsTrue(draw.Success, "DrawPlantShadows method found");
+            StringAssert.Contains("LegacyPlants", draw.Value, "--shadows-legacy-plants must stop DrawPlantShadows for solid plants too");
+            StringAssert.Contains("IsSky", draw.Value, "sky domes must never cast plant shadows");
+            StringAssert.Contains("Skin", draw.Value, "SkinnedMeshRenderers must not draw unskinned bind-pose shadows via RenderMesh");
+            StringAssert.Contains("GetPropertyBlock", draw.Value, "per-renderer property blocks must be forwarded to RenderParams");
+
+            Assert.IsTrue(FoliageRuntime.ShouldDrawPlantShadows(foliageOn: true, shadowsOn: true, classic: false, fallbackActive: false, legacyPlants: false));
+            Assert.IsFalse(FoliageRuntime.ShouldDrawPlantShadows(foliageOn: true, shadowsOn: true, classic: false, fallbackActive: false, legacyPlants: true), "legacy flag suppresses standalone plant casters");
+            Assert.IsFalse(FoliageRuntime.ShouldDrawPlantShadows(foliageOn: true, shadowsOn: true, classic: true, fallbackActive: false, legacyPlants: false), "Classic never draws plant shadows");
+            Assert.IsFalse(FoliageRuntime.ShouldDrawPlantShadows(foliageOn: true, shadowsOn: true, classic: false, fallbackActive: true, legacyPlants: false), "B149 fallback suppresses standalone plant casters");
+            Assert.IsFalse(FoliageRuntime.ShouldDrawPlantShadows(foliageOn: false, shadowsOn: true, classic: false, fallbackActive: false, legacyPlants: false), "Foliage Off suppresses standalone plant casters");
+
+            Assert.IsTrue(FoliageRuntime.PartDrawsPlantShadowAlone(hasPlants: true, isSky: false, isSkinned: false, ShadowCastingMode.Off, rendererActive: true));
+            Assert.IsFalse(FoliageRuntime.PartDrawsPlantShadowAlone(hasPlants: true, isSky: true, isSkinned: false, ShadowCastingMode.Off, rendererActive: true), "sky domes never cast");
+            Assert.IsFalse(FoliageRuntime.PartDrawsPlantShadowAlone(hasPlants: true, isSky: false, isSkinned: true, ShadowCastingMode.Off, rendererActive: true), "skinned renderers never draw unskinned RenderMesh");
+            Assert.IsFalse(FoliageRuntime.PartDrawsPlantShadowAlone(hasPlants: true, isSky: false, isSkinned: false, ShadowCastingMode.On, rendererActive: true), "prop-sized parts already casting are not doubled");
+            Assert.IsFalse(FoliageRuntime.PartDrawsPlantShadowAlone(hasPlants: true, isSky: false, isSkinned: false, ShadowCastingMode.Off, rendererActive: false), "hidden parts never cast");
         }
     }
 }
