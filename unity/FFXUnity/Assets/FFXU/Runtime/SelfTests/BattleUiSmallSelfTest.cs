@@ -17,7 +17,7 @@ namespace FFXU.Runtime.SelfTests
     [DefaultExecutionOrder(120)]
     internal sealed class BattleUiSmallSelfTest : MonoBehaviour
     {
-        private const int Confirm = 0x1c, Cancel = 0x2d, Triangle = 0x2f, Up = 0xc8, Down = 0xd0, Left = 0xcb, Right = 0xcd;
+        private const int Confirm = 0x1c, Cancel = 0x2d, Triangle = 0x2f, L1 = 0x1f, Up = 0xc8, Down = 0xd0, Left = 0xcb, Right = 0xcd;
         private const double StallSeconds = 5.0;
 
         private const ulong FiveBuffs = (1UL << BattleStatuses.BitProtect)
@@ -42,6 +42,8 @@ namespace FFXU.Runtime.SelfTests
         private readonly byte[] _sgRecord = new byte[SphereGridPanel.Bytes];
         private readonly SphereGridPanel _sgPanel = new();
         private bool _started, _done, _stageChipMasks;
+        private int _stageHoverChipIdx = -1;
+        private Vector2 _stageHoverPtr;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install()
@@ -73,7 +75,10 @@ namespace FFXU.Runtime.SelfTests
             if (!_stageChipMasks || Ui.Instance?.Battle is not { } battle || !battle.TargetOpen) return;
             bool classic = Looks.LiveLook.Classic;
             battle.TargetStatusStripAt(0)?.Render(FiveBuffs, 0, classic);
-            battle.TargetStatusStripAt(1)?.Render(FifteenStatuses, 0, classic);
+            var strip1 = battle.TargetStatusStripAt(1);
+            strip1?.Render(FifteenStatuses, 0, classic);
+            if (_stageHoverChipIdx >= 0 && strip1 != null)
+                strip1.HoverChipForTest(_stageHoverChipIdx, _stageHoverPtr);
         }
 
         private IEnumerator Capture(string name)
@@ -136,7 +141,11 @@ namespace FFXU.Runtime.SelfTests
             if (_done) yield break;
             ui.Pause.SetCategoryForTest(OptionsPanel.ModsPageIndex);
             for (int i = 0; i < 10; i++) yield return null;
+            // Scroll the Mods page so multiple mod cards (including ones with descriptions) are centered in frame at 150%.
             var cards = ui.Pause.Options.ModCardsForTest;
+            var modsScroll = cards.Count > 0 ? cards[0].Root.GetFirstAncestorOfType<ScrollView>() : null;
+            if (modsScroll != null) modsScroll.scrollOffset = new Vector2(0f, 220f);
+            for (int i = 0; i < 6; i++) yield return null;
             for (int i = 0; i < cards.Count; i++)
             {
                 var nameLbl = cards[i].Header.Q<Label>(className: "pc-mod-name");
@@ -199,18 +208,50 @@ namespace FFXU.Runtime.SelfTests
 
             var battle = ui.Battle!;
 
-            // ---- 3a. Open 2-column Item list (Item 1: counts whole, long names fit) ----
-            yield return OpenTopCommand(host, battle, "Item");
-            if (_done) yield break;
-            yield return WaitUntil(() => battle.ColumnsShown >= 2 && battle.Commands.ShownRows > 0, "2-column Item list", 8.0);
-            if (_done) yield break;
+            // ---- 3a. Open 2-column Use (under Special) or Item list (Item 1: counts whole, long names fit) ----
+            bool openedUse = false;
+            if (FindRowMatching(battle.Commands, "Special") != null)
+            {
+                yield return OpenTopCommand(host, battle, "Special");
+                if (_done) yield break;
+                for (int i = 0; i < 6; i++) yield return null;
+                int? useRow = FindCellInViewList(ui, "Use") ?? FindRowMatching(battle.Commands, "Use");
+                if (useRow is int ur)
+                {
+                    yield return WalkListTo(host, ur, "walk to Use");
+                    if (_done) yield break;
+                    yield return TapUntil(host, Confirm, () => host.View.Current is { } su && su.Menus.BattleDepth >= 2 && battle.ColumnsShown >= 2 && battle.Commands.ShownRows > 0,
+                        "2-column Use item list", 0.3, 6.0);
+                    if (_done) yield break;
+                    openedUse = true;
+                }
+                else
+                {
+                    yield return TapUntil(host, Cancel, () => host.View.Current is { } s0 && s0.Menus.BattleDepth == 0, "close Special", 0.3, 5.0);
+                    if (_done) yield break;
+                }
+            }
+            if (!openedUse)
+            {
+                yield return OpenTopCommand(host, battle, "Item");
+                if (_done) yield break;
+                yield return WaitUntil(() => battle.ColumnsShown >= 2 && battle.Commands.ShownRows > 0, "2-column Item list", 8.0);
+                if (_done) yield break;
+            }
 
-            // Scroll to a long item name (e.g. Chocobo Feather / Petrify Grenade / Mega-Potion / Phoenix Down) if present.
-            int longRow = FindRowMatching(battle.Commands, "Chocobo") ?? FindRowMatching(battle.Commands, "Phoenix") ?? FindRowMatching(battle.Commands, "Grenade") ?? 0;
+            // Scroll to a long item name (e.g. Chocobo Feather / Petrify Grenade / Electro Marble / Phoenix Down) in the full list.
+            int longRow = FindCellInViewList(ui, "Chocobo Feather")
+                ?? FindCellInViewList(ui, "Petrify Grenade")
+                ?? FindCellInViewList(ui, "Farplane Shadow")
+                ?? FindCellInViewList(ui, "Electro Marble")
+                ?? FindCellInViewList(ui, "Lunar Curtain")
+                ?? FindCellInViewList(ui, "Lightning Marble")
+                ?? FindCellInViewList(ui, "Antarctic Wind")
+                ?? FindCellInViewList(ui, "Phoenix Down")
+                ?? 0;
             if (longRow > 0)
             {
-                yield return TapUntil(host, Down, () => battle.Commands.Cursor == longRow || battle.Commands.Cursor >= Math.Min(longRow, battle.Commands.ShownRows - 1),
-                    "select long item row", 0.25, 5.0);
+                yield return WalkListTo(host, longRow, "select long item row");
                 if (_done) yield break;
             }
             for (int i = 0; i < 6; i++) yield return null;
@@ -225,6 +266,18 @@ namespace FFXU.Runtime.SelfTests
                 }
             }
             yield return Capture("04-battle-items");
+
+            // If we opened "Use" (offensive items target enemies), back out to depth 0 and open "Item" for party targeting.
+            if (openedUse)
+            {
+                yield return TapUntil(host, Cancel, () => host.View.Current is { } s0 && s0.Menus.BattleDepth == 0 && battle.ColumnsShown == 1, "close Use list", 0.3, 6.0);
+                if (_done) yield break;
+                for (int i = 0; i < 6; i++) yield return null;
+                yield return OpenTopCommand(host, battle, "Item");
+                if (_done) yield break;
+                yield return WaitUntil(() => battle.ColumnsShown >= 2 && battle.Commands.ShownRows > 0, "2-column Item list", 8.0);
+                if (_done) yield break;
+            }
 
             // ---- 3b. Open Target list on party (Item 2: 2-row status chips + bottom-left hover tooltip) ----
             // Select Potion / first item (index 0 targets party on Potion, or press Left/Right if targeting enemy).
@@ -263,90 +316,100 @@ namespace FFXU.Runtime.SelfTests
                 var chipRect = chipEl.worldBound;
                 var rootRect = battle.StatusTooltip.Root.parent.worldBound;
                 Vector2 ptrLocal = new Vector2(chipRect.center.x - rootRect.xMin, chipRect.center.y - rootRect.yMin);
+                _stageHoverChipIdx = hoverIdx;
+                _stageHoverPtr = ptrLocal;
                 strip1.HoverChipForTest(hoverIdx, ptrLocal);
                 for (int i = 0; i < 6; i++) yield return null;
                 if (!battle.StatusTooltip.IsShown)
                 {
+                    _stageHoverChipIdx = -1;
                     _stageChipMasks = false;
                     Finish(false, "status tooltip did not show on hover");
                     yield break;
                 }
                 Debug.Log($"ffx battle-ui-small: tooltip text='{battle.StatusTooltip.CurrentText.Replace("\n", " | ")}' pos={battle.StatusTooltip.CurrentPosition} ptr={ptrLocal}");
                 yield return Capture("06-battle-chips-tooltip");
+                _stageHoverChipIdx = -1;
                 battle.StatusTooltip.Hide();
             }
 
             _stageChipMasks = false;
             yield return TapUntil(host, Cancel, () => !battle.TargetOpen, "close target list", 0.3, 6.0);
             if (_done) yield break;
-            yield return TapUntil(host, Cancel, () => host.View.Current is { } s0 && s0.Menus.BattleDepth == 0, "back to depth 0", 0.3, 6.0);
+            yield return TapUntil(host, Cancel, () => host.View.Current is { } s0 && s0.Menus.BattleDepth == 0 && battle.ColumnsShown == 1, "back to depth 0", 0.3, 6.0);
             if (_done) yield break;
+            for (int i = 0; i < 6; i++) yield return null;
 
             // ---- 3c. Cast Scan on Rikku (#6) (Item 3: opening quote around “Yunie”) ----
-            // Wait for a battler whose Special/Skill menu has Scan (pass other turns with Defend).
-            double scanDeadline = Time.realtimeSinceStartupAsDouble + 35.0;
+            // Check every submenu on the active battler; swap a non-Rikku battler for Yuna via L1 if needed; Defend to advance turns.
+            double scanDeadline = Time.realtimeSinceStartupAsDouble + 50.0;
             bool openedScan = false;
+            bool swappedYuna = false;
+            string[] scanSubCmds = new[] { "Wht Magic", "White Magic", "Special", "Skill" };
             while (!openedScan && Time.realtimeSinceStartupAsDouble < scanDeadline)
             {
                 if (host.View.Current is { } sb && sb.World.Battle && battle.PanelOpen && sb.Menus.BattleDepth == 0)
                 {
-                    string? subCmd = FindRowMatching(battle.Commands, "Special") != null ? "Special"
-                        : FindRowMatching(battle.Commands, "Skill") != null ? "Skill"
-                        : FindRowMatching(battle.Commands, "White Magic") != null ? "White Magic" : null;
-                    if (subCmd != null)
+                    int actorId = sb.Menus.BattleCharacter;
+                    Debug.Log($"ffx battle-ui-small: checking Scan on actor={actorId} (rows={battle.Commands.ShownRows})");
+                    for (int c = 0; c < scanSubCmds.Length && !openedScan; c++)
                     {
+                        string subCmd = scanSubCmds[c];
+                        if (FindRowMatching(battle.Commands, subCmd) == null) continue;
                         yield return OpenTopCommand(host, battle, subCmd);
                         if (_done) yield break;
                         for (int i = 0; i < 6; i++) yield return null;
-                        int? scanRow = FindRowMatching(battle.Commands, "Scan");
+                        int? scanRow = FindCellInViewList(ui, "Scan") ?? FindRowMatching(battle.Commands, "Scan");
                         if (scanRow is int sr)
                         {
-                            // Walk to Scan and confirm.
-                            int targetCur = sr;
-                            double stepDeadline = Time.realtimeSinceStartupAsDouble + 6.0;
-                            double nextT = 0;
-                            while (battle.Commands.Cursor != targetCur && !battle.TargetOpen && Time.realtimeSinceStartupAsDouble < stepDeadline)
-                            {
-                                double now = Time.realtimeSinceStartupAsDouble;
-                                if (now >= nextT)
-                                {
-                                    int cur = battle.Commands.Cursor;
-                                    int cols = Math.Max(1, battle.ColumnsShown);
-                                    int scan = (targetCur / cols) > (cur / cols) ? Down
-                                        : (targetCur / cols) < (cur / cols) ? Up
-                                        : (targetCur % cols) > (cur % cols) ? Right : Left;
-                                    if (SelfTestInput.TapIfIdle(host, scan, 2)) nextT = now + 0.2;
-                                }
-                                yield return null;
-                            }
+                            yield return WalkListTo(host, sr, "walk to Scan");
+                            if (_done) yield break;
                             yield return TapUntil(host, Confirm, () => battle.TargetOpen, "Scan target open", 0.3, 6.0);
                             if (_done) yield break;
-                            // Aim at party side (side 0) and select Rikku (#6).
-                            if (host.View.Current is { } st && st.Menus.BattleTarget.Side != 0)
-                            {
-                                yield return TapUntil(host, Left, () => host.View.Current is { } st2 && st2.Menus.BattleTarget.Side == 0,
-                                    "Scan switch to party side", 0.3, 5.0);
-                                if (_done) yield break;
-                            }
-                            int rikkuIdx = -1;
-                            for (int k = 0; k < battle.TargetIds.Count; k++)
-                                if (battle.TargetIds[k] == 6) { rikkuIdx = k; break; }
-                            if (rikkuIdx >= 0)
-                            {
-                                yield return TapUntil(host, Down, () => battle.Targets.Cursor == rikkuIdx, "select Rikku for Scan", 0.25, 6.0);
-                                if (_done) yield break;
-                            }
+                            // Aim at Rikku (#6) via BattleMenuView.ClickTarget (AimWalk handles any battle layout), then confirm.
+                            for (int i = 0; i < 4; i++) yield return null;
+                            battle.ClickTarget(6);
+                            yield return WaitUntil(() => host.View.Current is { } st && st.Menus.BattleTarget.Character == 6,
+                                "Scan aimed at Rikku (#6)", 8.0);
+                            if (_done) yield break;
                             yield return TapUntil(host, Confirm, () => !battle.TargetOpen, "confirm Scan on Rikku", 0.3, 6.0);
                             if (_done) yield break;
                             openedScan = true;
                             break;
                         }
-                        // This battler didn't have Scan in that submenu; back out and Defend.
-                        yield return TapUntil(host, Cancel, () => host.View.Current is { } s0 && s0.Menus.BattleDepth == 0, "cancel submenu", 0.3, 5.0);
+                        // This submenu didn't have Scan; back out to depth 0.
+                        yield return TapUntil(host, Cancel, () => host.View.Current is { } s0 && s0.Menus.BattleDepth == 0 && battle.ColumnsShown == 1, "cancel submenu", 0.3, 5.0);
+                        if (_done) yield break;
+                        for (int i = 0; i < 6; i++) yield return null;
+                    }
+                    if (openedScan) break;
+
+                    // If this is NOT Rikku (#6) and we haven't swapped Yuna in yet, press L1 to swap Yuna in immediately.
+                    if (actorId != 6 && !swappedYuna)
+                    {
+                        swappedYuna = true;
+                        yield return TapUntil(host, L1, () => host.View.Current is { } sw && (sw.Menus.BattleDepth > 0 || BattleData.Shared.View.List.Open),
+                            "open Switch party menu", 0.3, 5.0);
+                        if (_done) yield break;
+                        for (int i = 0; i < 6; i++) yield return null;
+                        int? yunaRow = FindRowMatching(battle.Commands, "Yuna");
+                        if (yunaRow is int yr)
+                        {
+                            yield return WalkListTo(host, yr, "select Yuna in Switch menu");
+                            if (_done) yield break;
+                            yield return TapUntil(host, Confirm, () => host.View.Current is { } sy && sy.Menus.BattleDepth == 0 && sy.Menus.BattleCharacter == 1,
+                                "confirm swap to Yuna", 0.3, 6.0);
+                            if (_done) yield break;
+                            for (int i = 0; i < 6; i++) yield return null;
+                            continue;
+                        }
+                        yield return TapUntil(host, Cancel, () => host.View.Current is { } s0 && s0.Menus.BattleDepth == 0, "close Switch menu", 0.3, 5.0);
                         if (_done) yield break;
                     }
-                    // Pass turn via Defend (Triangle = 0x2f).
-                    SelfTestInput.TapIfIdle(host, Triangle, 2);
+
+                    // Pass turn via Defend (Triangle = 0x2f) and wait until this battler's turn actually ends.
+                    yield return TapUntil(host, Triangle, () => !battle.PanelOpen, "Defend pass turn", 0.35, 6.0);
+                    if (_done) yield break;
                 }
                 yield return null;
             }
@@ -399,6 +462,42 @@ namespace FFXU.Runtime.SelfTests
                 yield return null;
             }
             yield return TapUntil(host, Confirm, () => host.View.Current is { } s && s.Menus.BattleDepth > 0, $"open {labelPrefix}", 0.3, 6.0);
+        }
+
+        private IEnumerator WalkListTo(GameHost host, int targetIdx, string step)
+        {
+            double deadline = Time.realtimeSinceStartupAsDouble + 10.0;
+            double nextTap = 0;
+            while (Time.realtimeSinceStartupAsDouble < deadline)
+            {
+                var list = BattleData.Shared.View.List;
+                int cur = list.Open ? list.Cursor : (host.View.Current?.Menus.BattleCursor ?? -1);
+                if (cur == targetIdx) yield break;
+                int cols = list.Open ? Math.Max(1, list.Columns) : 1;
+                int count = list.Open ? list.Count : Math.Max(cur + 1, targetIdx + 1);
+                int key = CommandList.Step(cur, targetIdx, cols, count);
+                if (key == 0) yield break;
+                double now = Time.realtimeSinceStartupAsDouble;
+                if (now >= nextTap && SelfTestInput.TapIfIdle(host, key, 2))
+                    nextTap = now + 0.18;
+                yield return null;
+            }
+            Finish(false, $"stalled walking list to {targetIdx} ({step})");
+        }
+
+        private static int? FindCellInViewList(Ui ui, string nameContains)
+        {
+            var list = BattleData.Shared.View.List;
+            if (!list.Open || list.Count <= 0) return null;
+            for (int i = 0; i < list.Count; i++)
+            {
+                var cell = list.Cells[i];
+                if (cell.Blank || cell.Id == ListCell.Empty) continue;
+                string label = ui.GameText.Kernel(cell.Id);
+                if (label.IndexOf(nameContains, StringComparison.OrdinalIgnoreCase) >= 0)
+                    return i;
+            }
+            return null;
         }
 
         private static int? FindRowMatching(MenuList list, string prefix)
