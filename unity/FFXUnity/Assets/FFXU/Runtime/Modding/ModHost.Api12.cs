@@ -69,6 +69,11 @@ namespace FFXU.Modding
             /// <summary>API 16: collapsible sections for its Mods-page actions, in the order added.</summary>
             internal readonly List<ModMenuSection> MenuSections = new List<ModMenuSection>();
             public IReadOnlyList<ModMenuSection> Sections => MenuSections;
+            /// <summary>
+            /// The whole reason of the last cheat refused while one of the mod's Mods-page actions ran (B370's review),
+            /// or null: <see cref="RefusedCheat"/>.
+            /// </summary>
+            internal string LastRefusal;
         }
 
         private sealed class PendingGrant
@@ -180,9 +185,21 @@ namespace FFXU.Modding
             ModMenuAction action = null;
             foreach (var x in m.MenuActions) if (x.Id == actionId) { action = x; break; }
             if (action == null || action.Fn == null) return "the mod no longer has that action";
+            m.LastRefusal = null;
             PushState(m);
             Invoke(m, action.Fn, m.Args0, EventBudgetMs, "menu action '" + actionId + "'");
             return m.Running ? null : m.Error;
+        }
+
+        /// <summary>
+        /// The whole reason of the cheat that mod <paramref name="modId"/>'s last Mods-page action asked for and was
+        /// refused (B370's review), or null when none was. The page's note under its list wraps and has room for it;
+        /// the toast says the reason short (<see cref="CheatRefusalToast"/>).
+        /// </summary>
+        public string RefusedCheat(string modId)
+        {
+            var m = Find(modId);
+            return m != null && m.Running && !string.IsNullOrEmpty(m.LastRefusal) ? m.LastRefusal : null;
         }
 
         // ---- ffxu.cheats --------------------------------------------------------------------------------------------
@@ -201,6 +218,173 @@ namespace FFXU.Modding
             if (!m.Manifest.Cheats) return CheatsNotAskedAnswer;
             if (_services is not IModCheats cheats) return CheatsMissingAnswer;
             return cheats.CheatsAllowed ? DynValue.True : CheatsOffAnswer;
+        }
+
+        /// <summary>What the toast says after the mod's name while Allow cheat mods is off: short enough to show whole.</summary>
+        public const string CheatsOffToast = "cheats are off";
+
+        /// <summary>Why a queued cheat is refused: the game thread no longer knows its ticket.</summary>
+        public const string DroppedRequest = "the game dropped the request";
+
+        /// <summary>
+        /// The reasons with fixed words that do not fit a toast line after a mod's name, each with what the toast
+        /// says instead: the host's own, and the game thread's, which answers a cheat with them as they come
+        /// (<c>cheats.rs</c>: its gates, then its jobs). A row of the pickup feed shows 380 px as
+        /// <see cref="ToastWidth"/> measures it and the longest bundled cheat mod's name takes 192 of them, so a
+        /// short form is kept to about 170 px. A reason short enough as it is (<c>not in battle</c>,
+        /// <c>not in the party</c>, <c>the game refused</c>) needs no entry and is said as it is.
+        /// </summary>
+        private static readonly Dictionary<string, string> ShortReasons =
+            new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            [CheatsOff] = CheatsOffToast,
+            [CheatsNotAsked] = "not a cheat mod",
+            [CheatsMissing] = "no cheat support",
+            ["primer cheats are not available in this FFXU"] = "no cheat support",
+            [NoScanReason] = "no saves scanned yet",
+            [NoPrimersReason] = "no primers in saves",
+            [NothingNewReason] = "nothing new in saves",
+            [DroppedRequest] = "game dropped it",
+            ["no game is loaded"] = "no game loaded",
+            // the game's gates
+            ["the game is not running"] = "game not running",
+            ["not while a game menu is open"] = "a menu is open",
+            ["not while the sphere grid is open"] = "sphere grid open",
+            ["not while the save screen is open or a save is written or loaded"] = "save in progress",
+            ["not while a save is written or loaded"] = "save in progress",
+            ["not during a room change"] = "room is changing",
+            // the game's jobs
+            ["no party member could take AP"] = "no AP was given",
+            ["no item could be added"] = "no item added",
+            ["inventory is full"] = "inventory full",
+            ["no next sphere level in the kernel table"] = "no next S.Lv",
+            ["the game learned letters that were not asked for"] = "extra letters",
+        };
+
+        /// <summary>
+        /// What a refusal's toast may be wide, as <see cref="ToastWidth"/> measures it. A row of the pickup feed shows
+        /// 380 px (<c>PickupFeed.TextMaxWidth</c>); the measure runs a little over what the row draws.
+        /// </summary>
+        private const float ToastRoom = 376f;
+
+        /// <summary>The least of a toast a mod's name keeps, so the mod can still be told apart: a reason may take the rest.</summary>
+        private const float NameLeast = 110f;
+
+        /// <summary>
+        /// A refused cheat's toast (lane B370): the mod's name, then the reason first. The pickup feed shows a toast
+        /// on one line, so a toast that named what was asked first cut the reason off ("Primer Helper: learn 25
+        /// primers from …"). The reason is said short (<see cref="ToastReason"/>). What is too wide for the line is
+        /// cut with an ellipsis (<see cref="CutTo"/>). The reason matters more than the name (B370's review): a name
+        /// too wide beside its reason is cut and the reason shows whole; only a reason too wide to leave the name
+        /// <see cref="NameLeast"/> is cut itself. The log line and the answer to the mod keep the whole of both.
+        /// </summary>
+        public static string CheatRefusalToast(string modName, string refused)
+        {
+            string reason = ToastReason(refused);
+            float room = ToastRoom - ToastWidth(": ");
+            if (ToastWidth(reason) > room - NameLeast) reason = CutTo(reason, room - NameLeast);
+            if (ToastWidth(modName) + ToastWidth(reason) > room) modName = CutTo(modName, room - ToastWidth(reason));
+            return $"{modName}: {reason}";
+        }
+
+        /// <summary>
+        /// How much of what fits a cut keeps at least to end at a word's end (<see cref="CutTo"/>): "A Mod…" is
+        /// better than "A Mod Wh…", but not at the price of "A…".
+        /// </summary>
+        private const float WordKeep = 0.6f;
+
+        /// <summary>
+        /// <paramref name="s"/> with an ellipsis where it stops fitting in <paramref name="px"/> (<see cref="ToastWidth"/>).
+        /// It ends at a word's end when the words that fit still show most of what fits (<see cref="WordKeep"/>); only
+        /// a first word too wide by itself, or that, is cut inside a word. Never inside a character.
+        /// </summary>
+        private static string CutTo(string s, float px)
+        {
+            if (string.IsNullOrEmpty(s)) return s ?? "";
+            int at = 0;
+            float width = ToastWidth("…");
+            while (at < s.Length && width + ToastCharWidth(s[at]) <= px) width += ToastCharWidth(s[at++]);
+            if (at >= s.Length) return s;
+            if (at == 0) at = 1;
+            if (s[at] != ' ')
+            {
+                int space = s.LastIndexOf(' ', at - 1);
+                if (space > 0 && ToastWidth(s.Substring(0, space)) >= (width - ToastWidth("…")) * WordKeep) at = space;
+            }
+            if (at > 0 && char.IsLowSurrogate(s[at])) at--;
+            return s.Substring(0, at).TrimEnd() + "…";
+        }
+
+        /// <summary>
+        /// How wide <paramref name="s"/> is as a row of the pickup feed draws it: the sum of its characters'
+        /// (<see cref="ToastCharWidth"/>). An estimate, a little over the truth: ModdingCheatToastTests holds it to
+        /// the feed's own font, never under what the row measures, so what fits by this measure fits on the row.
+        /// </summary>
+        public static float ToastWidth(string s)
+        {
+            float px = 0;
+            if (s == null) return 0;
+            foreach (char c in s) px += ToastCharWidth(c);
+            return px;
+        }
+
+        /// <summary>
+        /// A character's width in a toast as the pickup feed draws it (Lato, bold, 19 px), rounded up to the widest of
+        /// its class: measured by ModdingCheatToastTests against the font. A character outside ASCII (an accented
+        /// letter, a CJK sign, an emoji) counts as a wide capital's.
+        /// </summary>
+        private static float ToastCharWidth(char c)
+        {
+            if (c == ' ') return 5.5f;
+            if (c > '~') return 21.25f;
+            if (c == 'W') return 21.25f;
+            if (c == 'M') return 19.25f;
+            if (c == '@') return 17.25f;
+            if ("OQ%m".IndexOf(c) >= 0) return 17f;
+            if (c == 'w') return 16.5f;
+            if ("DUHN".IndexOf(c) >= 0) return 16f;
+            if (c == 'G') return 15.25f;
+            if (c == '&') return 15f;
+            if ("BCKXAV".IndexOf(c) >= 0) return 14.25f;
+            if ("STPZEFRY".IndexOf(c) >= 0) return 13.25f;
+            if ("o0123456789+<=>^~#$".IndexOf(c) >= 0) return 12.5f;
+            if ("bdhnpqu".IndexOf(c) >= 0) return 12f;
+            if (c == 'e') return 11.5f;
+            if ("agkvxyJL_".IndexOf(c) >= 0) return 11.25f;
+            if ("csz?/*`".IndexOf(c) >= 0) return 10.5f;
+            if (c == 's') return 10f;
+            if ("-\"".IndexOf(c) >= 0) return 8.5f;
+            if ("frt".IndexOf(c) >= 0) return 8.25f;
+            if (":;()!|".IndexOf(c) >= 0) return 6.5f;
+            if ("ijl.,'".IndexOf(c) >= 0) return 6f;
+            return 7.25f;
+        }
+
+        /// <summary>
+        /// What a reason says in a toast (B370's review): no reason falls through long or empty. One with fixed words
+        /// is said by <see cref="ShortReasons"/>; one the host builds with a detail in it (the count of waiting
+        /// grants, why a save scan failed) by its first words; and one with none at all still gets some, as a toast
+        /// is never a bare name. The game's own words with a detail in them are said as they are.
+        /// </summary>
+        private static string ToastReason(string refused)
+        {
+            if (string.IsNullOrEmpty(refused)) return "refused";
+            if (ShortReasons.TryGetValue(refused, out string shortForm)) return shortForm;
+            if (refused == $"{MaxPendingGrants} grants are already waiting for the game")
+                return $"{MaxPendingGrants} grants waiting";
+            if (refused.StartsWith("the scan failed: ", StringComparison.Ordinal)) return "the scan failed";
+            return refused;
+        }
+
+        /// <summary>
+        /// One refused cheat: one log line with what was asked and the whole reason, a toast that leads with the reason
+        /// said short, and the whole reason for the Mods page's note (<see cref="RefusedCheat"/>).
+        /// </summary>
+        private void RefuseCheat(Mod m, string what, string refused)
+        {
+            _services.Log(m.Id, $"cheat {what}: refused: {refused}", true);
+            _services.Toast(m.Id, CheatRefusalToast(m.Name, refused), true);
+            m.LastRefusal = refused;
         }
 
         private DynValue GrantAp(Mod m, CallbackArguments a)
@@ -226,8 +410,7 @@ namespace FFXU.Modding
             }
             if (refused != null)
             {
-                _services.Log(m.Id, $"cheat {what}: refused: {refused}", true);
-                _services.Toast(m.Id, Clip($"{m.Name}: {what} refused: {refused}", ToastLength), true);
+                RefuseCheat(m, what, refused);
                 return Answer(refused);
             }
             _grants.Add(new PendingGrant { Mod = m, Ticket = ticket, Done = done.IsNil() ? null : done });
@@ -352,10 +535,10 @@ namespace FFXU.Modding
             try { if (json != null) result = JObject.Parse(json); }
             catch (Newtonsoft.Json.JsonException) { result = null; }
             bool ok = result != null && (bool?)result["ok"] == true;
-            string error = result == null ? "the game dropped the request" : (string)result["error"] ?? "";
+            string error = result == null ? DroppedRequest : (string)result["error"] ?? "";
             string summary = ok ? Summary(result) : "refused: " + error;
             _services.Log(m.Id, "cheat grant AP: " + summary, !ok);
-            _services.Toast(m.Id, Clip($"{m.Name}: grant AP {summary}", ToastLength), !ok);
+            _services.Toast(m.Id, ok ? Clip($"{m.Name}: grant AP {summary}", ToastLength) : CheatRefusalToast(m.Name, error), !ok);
             if (g.Done == null || !m.Running) return;
             var t = new Table(m.Script);
             t.Set("ok", DynValue.NewBoolean(ok));

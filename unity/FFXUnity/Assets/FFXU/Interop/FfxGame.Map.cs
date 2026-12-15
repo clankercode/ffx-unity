@@ -66,5 +66,41 @@ namespace FFXU.Interop
             int n = ffxu_map_destinations(_game, into, (uint)into.Length);
             return n > 0 ? Math.Min(n, into.Length) : 0;
         }
+
+        /// <summary>
+        /// Lane B371 (map-fog): the field guide's fog-of-war state and cell transform (<c>ffxu_map_fog_info</c> in
+        /// <c>ffx_unity_map.h</c>).
+        /// </summary>
+        [StructLayout(LayoutKind.Sequential)]
+        public struct MapFogInfo
+        {
+            public uint Generation;
+            public uint Active;
+            public uint Changed;
+            public uint RevealedBits;
+            public float OriginX;
+            public float OriginZ;
+            public float CellSize;
+            public uint GridSize;
+
+            public bool IsActive => Active != 0;
+            public bool IsChanged => Changed != 0;
+        }
+
+        [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        private static extern int ffxu_map_fog(IntPtr g, uint lastGeneration, out MapFogInfo info, [Out] byte[]? bitmapOut, uint bitmapCap);
+
+        /// <summary>
+        /// Lane B371 (map-fog): reads the current guide's fog state into <paramref name="info"/>. Copies the 512-byte
+        /// 64x64 bitmap into <paramref name="bitmap"/> (length &gt;= 512) only when active and changed since
+        /// <paramref name="lastGeneration"/>. False before the game runs.
+        /// </summary>
+        public bool ReadMapFog(uint lastGeneration, out MapFogInfo info, byte[]? bitmap)
+        {
+            info = default;
+            if (_game == IntPtr.Zero) return false;
+            uint cap = bitmap != null ? (uint)bitmap.Length : 0u;
+            return ffxu_map_fog(_game, lastGeneration, out info, bitmap, cap) != 0;
+        }
     }
 }

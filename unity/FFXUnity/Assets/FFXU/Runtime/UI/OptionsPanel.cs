@@ -526,6 +526,17 @@ namespace FFXU.Runtime.UI
             ChoiceRow(InterfacePage, "3D spoils", OffOnLabels, () => (Battle.SpoilsModelRules.CliOverride() ?? _prefs.Spoils3D) ? 1 : 0,
                 i => { if (spoils3dCli) return; _prefs.Spoils3D = i != 0; },
                 commandLine: spoils3dCli);
+            // lane B371 (map-fog): Map section with Fog of war (default On) and Show room number
+            SectionHeader(InterfacePage, "Map");
+            bool? mapFogArg = RoomMap.MapSettings.ParseSwitch(MapFogArgForTest ?? GameSettings.Arg("minimap-fog"));
+            ChoiceRow(InterfacePage, "Fog of war", OffOnLabels,
+                () => (mapFogArg ?? _prefs.Minimap.FogOfWar) ? 1 : 0,
+                i =>
+                {
+                    if (mapFogArg.HasValue) return;
+                    _prefs.Minimap.FogOfWar = i != 0;
+                    RoomMap.MapView.Instance?.NotifyFogSettingChanged();
+                }, commandLine: mapFogArg.HasValue);
             // lane B96: map number beside the room map's place name (default on with F12 dev tools, off in release)
             bool? roomNumberArg = RoomMap.MapSettings.ParseSwitch(GameSettings.Arg("minimap-room-number"));
             ChoiceRow(InterfacePage, "Show room number", OffOnLabels,
@@ -606,6 +617,7 @@ namespace FFXU.Runtime.UI
         private UserSettings _run;
         private UserSettings Run() => _run = UserSettings.Effective();
 
+        internal static string MapFogArgForTest;
         internal static string SkipFmvArgForTest;
         internal static string EscMusicArgForTest;
         private static bool EscMusicOverridden =>

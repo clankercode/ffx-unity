@@ -531,17 +531,22 @@ ffxu.ui.settings({
 
             if (!AllocCounter.Available) Assert.Inconclusive("AllocCounter unavailable on this runtime");
 
-            long before = AllocCounter.TotalBytes();
-            for (int i = 0; i < 120; i++)
+            long alloc = Allocations.LeastBytes(() =>
             {
-                double now = 1.0 + i * (1.0 / 60.0);
-                anim.Update(0.5f, now, true, HudBarAnim.DefaultChipHold, HudBarAnim.DefaultChipDrain, HudBarAnim.DefaultHealDur);
-                phase.Active(now);
-                fade.Update(true, false, now, 0.3f, 1.5f, 0.0);
-                for (int k = 0; k < HudFloatChannel.Slots; k++) floats.Sample(k, now, out _);
-                HudFollowLayout.Place(inputs, 4, hud, 2, false, default, 1280, 720, 8, 8, ModHudOverlap.Stack, ModHudAvoidHud.MoveUp, 0.4f, 0.5f, outputs);
-            }
-            long alloc = AllocCounter.TotalBytes() - before;
+                long before = AllocCounter.TotalBytes();
+                for (int i = 0; i < 120; i++)
+                {
+                    double now = 1.0 + i * (1.0 / 60.0);
+                    anim.Update(0.5f, now, true, HudBarAnim.DefaultChipHold, HudBarAnim.DefaultChipDrain,
+                        HudBarAnim.DefaultHealDur);
+                    phase.Active(now);
+                    fade.Update(true, false, now, 0.3f, 1.5f, 0.0);
+                    for (int k = 0; k < HudFloatChannel.Slots; k++) floats.Sample(k, now, out _);
+                    HudFollowLayout.Place(inputs, 4, hud, 2, false, default, 1280, 720, 8, 8,
+                        ModHudOverlap.Stack, ModHudAvoidHud.MoveUp, 0.4f, 0.5f, outputs);
+                }
+                return AllocCounter.Since(before);
+            });
             Assert.That(alloc, Is.EqualTo(0), $"steady-state 120-frame host HUD tick must allocate 0 bytes (allocated {alloc} B)");
         }
 
@@ -720,9 +725,14 @@ end)
 
             // Sub-threshold jitter (rounds to same 4-decimal X/Y, depth delta < 0.05) should not trigger any Table.Set
             var b0 = _state.Battlers[0]; b0.X = 0.50001f; b0.Y = 0.40001f; b0.Depth = 10.01f; _state.Battlers[0] = b0;
-            long beforeJitter = AllocCounter.Available ? AllocCounter.TotalBytes() : 0;
-            host.Fire(ModEvent.Update);
-            long jitterAlloc = AllocCounter.Available ? AllocCounter.TotalBytes() - beforeJitter : 0;
+            long jitterAlloc = 0;
+            if (AllocCounter.Available)
+                jitterAlloc = Allocations.LeastBytes(() =>
+                {
+                    long beforeJitter = AllocCounter.TotalBytes();
+                    host.Fire(ModEvent.Update);
+                    return AllocCounter.Since(beforeJitter);
+                });
 
             // Real X/Y movement still reaches Lua, and HP change still propagates
             b0.X = 0.625f; b0.Hp = 2500; _state.Battlers[0] = b0;
@@ -1329,19 +1339,24 @@ end)
             }
             if (AllocCounter.Available)
             {
-                long before = AllocCounter.TotalBytes();
-                for (int frame = 0; frame < 120; frame++)
+                long alloc = Allocations.LeastBytes(() =>
                 {
-                    double now = 1.0 + frame * (1.0 / 60.0);
-                    double kt = frame * (1.0 / 60.0) + 2.0; // spans number fade + full burn window
-                    for (int s = 0; s < HudFloatChannel.Slots; s++) allocCh.Sample(s, now, out _);
-                    d.WordAt(kt, out _, out _, out _, out _, out _, out _);
-                    for (int g = 0; g < 8; g++) d.WordGlyph(g, 8, kt, out _, out _, out _);
-                    for (int b = 0; b < d.BurstCount; b++) d.BurstParticle(b, kt * 0.2, out _, out _, out _, out _, out _, out _);
-                    for (int e = 0; e < HudSparks.BurnEmberCount; e++) HudSparks.BurnEmber(e, kt - d.WordFadeFrom, 100f, 300f, 200f, 1f);
-                    detached.Prune(now);
-                }
-                long alloc = AllocCounter.TotalBytes() - before;
+                    long before = AllocCounter.TotalBytes();
+                    for (int frame = 0; frame < 120; frame++)
+                    {
+                        double now = 1.0 + frame * (1.0 / 60.0);
+                        double kt = frame * (1.0 / 60.0) + 2.0; // spans number fade + full burn window
+                        for (int s = 0; s < HudFloatChannel.Slots; s++) allocCh.Sample(s, now, out _);
+                        d.WordAt(kt, out _, out _, out _, out _, out _, out _);
+                        for (int g = 0; g < 8; g++) d.WordGlyph(g, 8, kt, out _, out _, out _);
+                        for (int b = 0; b < d.BurstCount; b++)
+                            d.BurstParticle(b, kt * 0.2, out _, out _, out _, out _, out _, out _);
+                        for (int e = 0; e < HudSparks.BurnEmberCount; e++)
+                            HudSparks.BurnEmber(e, kt - d.WordFadeFrom, 100f, 300f, 200f, 1f);
+                        detached.Prune(now);
+                    }
+                    return AllocCounter.Since(before);
+                });
                 Assert.That(alloc, Is.EqualTo(0), $"active overkill animation sampling must allocate 0 bytes (allocated {alloc} B)");
             }
         }
@@ -1587,17 +1602,20 @@ end)
             }
             if (AllocCounter.Available)
             {
-                long before = AllocCounter.TotalBytes();
-                for (int f = 0; f < 120; f++)
+                long alloc = Allocations.LeastBytes(() =>
                 {
-                    double now = 1.0 + f * (1.0 / 60.0);
-                    for (int i = 0; i < channels.Length; i++)
+                    long before = AllocCounter.TotalBytes();
+                    for (int f = 0; f < 120; f++)
                     {
-                        if (channels[i].Sample(0, now, out var sample) && sample.Text == null)
-                            Assert.Fail("cached Text must stay non-null");
+                        double now = 1.0 + f * (1.0 / 60.0);
+                        for (int i = 0; i < channels.Length; i++)
+                        {
+                            if (channels[i].Sample(0, now, out var sample) && sample.Text == null)
+                                Assert.Fail("cached Text must stay non-null");
+                        }
                     }
-                }
-                long alloc = AllocCounter.TotalBytes() - before;
+                    return AllocCounter.Since(before);
+                });
                 Assert.That(alloc, Is.EqualTo(0), $"multi-group simultaneous floats must allocate 0 B/frame (allocated {alloc} B)");
             }
         }
@@ -1822,13 +1840,16 @@ end)
             for (int w = 0; w < 6; w++) { t += 0.016; view.TickDrawForTest(t, 1280f, 720f); }
             if (AllocCounter.Available)
             {
-                long before = AllocCounter.TotalBytes();
-                for (int f = 0; f < 120; f++)
+                long alloc = Allocations.LeastBytes(() =>
                 {
-                    t += 1.0 / 60.0;
-                    view.TickDrawForTest(t, 1280f, 720f);
-                }
-                long alloc = AllocCounter.TotalBytes() - before;
+                    long before = AllocCounter.TotalBytes();
+                    for (int f = 0; f < 120; f++)
+                    {
+                        t += 1.0 / 60.0;
+                        view.TickDrawForTest(t, 1280f, 720f);
+                    }
+                    return AllocCounter.Since(before);
+                });
                 Assert.That(alloc, Is.EqualTo(0),
                     $"120 steady-state frames with soft watermark + widened subtitle must allocate 0 bytes (allocated {alloc} B)");
             }

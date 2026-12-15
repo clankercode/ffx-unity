@@ -585,6 +585,7 @@ end";
             if (m.Manifest.Api >= 14) Api14(m, ffxu, ui); // lane B320
             if (m.Manifest.Api >= 17) Api17(m, ffxu); // lane B355
             if (m.Manifest.Api >= 18) Api18(m, ffxu); // lane B365
+            if (m.Manifest.Api >= 19) Api19(m, ffxu); // lane B371
             ffxu.Set("ui", ReadOnly(m, ui, "ffxu.ui"));
 
             var request = new Table(script);

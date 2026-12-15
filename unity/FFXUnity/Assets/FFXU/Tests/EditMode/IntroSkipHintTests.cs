@@ -281,28 +281,26 @@ namespace FFXU.Tests
             view.TickForTest(IntroSkipPhase.IntroMap, OpeningView.LoopDemoMap, nonSkipPress: false, mouseFmvHint: false,
                 PromptDevice.Keyboard, Key.End, classic: false, now: 20.5);
 
-            long bestHold = long.MaxValue;
-            for (int r = 0; r < 5; r++)
+            long bestHold = Allocations.LeastBytes(() =>
             {
                 long before = AllocCounter.TotalBytes();
                 for (int i = 0; i < 60; i++)
                     view.TickForTest(IntroSkipPhase.IntroMap, OpeningView.LoopDemoMap, nonSkipPress: false, mouseFmvHint: false,
                         PromptDevice.Keyboard, Key.End, classic: false, now: 20.6 + i * 0.016);
-                bestHold = Math.Min(bestHold, AllocCounter.Since(before));
-            }
+                return AllocCounter.Since(before);
+            });
             Assert.That(bestHold, Is.EqualTo(0L), "steady visible hold must allocate 0 B/frame");
 
             view.TickForTest(IntroSkipPhase.None, PcMenuRouting.TitleMap, nonSkipPress: false, mouseFmvHint: false,
                 PromptDevice.Keyboard, Key.End, classic: false, now: 30.0);
-            long bestHidden = long.MaxValue;
-            for (int r = 0; r < 5; r++)
+            long bestHidden = Allocations.LeastBytes(() =>
             {
                 long before = AllocCounter.TotalBytes();
                 for (int i = 0; i < 60; i++)
                     view.TickForTest(IntroSkipPhase.None, PcMenuRouting.TitleMap, nonSkipPress: false, mouseFmvHint: false,
                         PromptDevice.Keyboard, Key.End, classic: false, now: 30.1 + i * 0.016);
-                bestHidden = Math.Min(bestHidden, AllocCounter.Since(before));
-            }
+                return AllocCounter.Since(before);
+            });
             Assert.That(bestHidden, Is.EqualTo(0L), "steady hidden frames must allocate 0 B/frame");
         }
 

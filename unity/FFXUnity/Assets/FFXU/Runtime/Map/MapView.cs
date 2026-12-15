@@ -73,8 +73,40 @@ namespace FFXU.Runtime.RoomMap
         private MapRenderer? _renderer;
         private MapBackdrop? _backdrop;
         private MapSettings? _run;
-        private bool? _roomNumberOverride;
+        private bool? _roomNumberOverride, _fogOfWarOverride;
         private bool _automated, _holding, _captured, _pauseRefused, _wasActive, _available;
+
+        // Lane B371 (map-fog): native guide fog bitmap and cached walkable share (zero alloc per frame).
+        private readonly byte[] _fogBitmap = new byte[MapFog.BitmapBytes];
+        private readonly ulong[] _fogWalkableMask = new ulong[MapFog.GridSize];
+        private uint _fogGeneration;
+        private bool _fogRoomActive, _fogWalkableBuilt, _fogLastEnabled = true, _fogLastClassic;
+        private int _fogRevealedBits, _fogWalkableRevealed, _fogWalkableTotal;
+        private float _fogOriginX, _fogOriginZ, _fogCellSize = MapFog.DefaultCellSize;
+        internal int FogUiRevision { get; private set; }
+        internal bool FogOfWarEnabled => _fogOfWarOverride ?? UserSettings.Current.Minimap.FogOfWar;
+        internal bool FogRoomActive => _fogRoomActive;
+        internal bool FogMaskingNow => MapFog.ShouldMask(_fogRoomActive, FogOfWarEnabled);
+        internal int FogRevealedBits => _fogRevealedBits;
+        internal int FogWalkableRevealed => _fogWalkableRevealed;
+        internal int FogWalkableTotal => _fogWalkableTotal;
+        internal float FogRevealedShare => MapFog.RevealedShare(_fogRoomActive, _fogRevealedBits, _fogWalkableRevealed, _fogWalkableTotal);
+        internal uint FogGeneration => _fogGeneration;
+        internal bool FogPassActive => _renderer?.FogPassActive ?? false;
+        internal bool IsFogRevealed(Vector3 world) => !_fogRoomActive || MapFog.IsWorldRevealed(_fogBitmap, world.x, world.z, _fogOriginX, _fogOriginZ, _fogCellSize);
+        internal string FogSummary =>
+            $"active={_fogRoomActive} enabled={FogOfWarEnabled} masking={FogMaskingNow} bits={_fogRevealedBits} walkable={_fogWalkableRevealed}/{_fogWalkableTotal} share={FogRevealedShare:F3} gen={_fogGeneration} origin=({_fogOriginX:F1},{_fogOriginZ:F1}) cell={_fogCellSize:F1}";
+        internal void NotifyFogSettingChanged()
+        {
+            FogUiRevision++;
+            if (_renderer != null)
+            {
+                bool active = MapFog.ShouldMask(_fogRoomActive, FogOfWarEnabled);
+                _renderer.SetFog(active, Looks.LiveLook.Classic, _fogOriginX, _fogOriginZ, _fogCellSize, _fogBitmap, false);
+                _fogLastEnabled = FogOfWarEnabled;
+                _fogLastClassic = Looks.LiveLook.Classic;
+            }
+        }
 
         // the room
         private string _level = "", _loadingLevel = "", _placesLanguage = "";
@@ -203,13 +235,14 @@ namespace FFXU.Runtime.RoomMap
             Instance = this;
             var args = Environment.GetCommandLineArgs();
             bool mapSelfTest = GameSettings.Arg("map-shots") != null || GameSettings.Arg("map-bench") != null || GameSettings.Arg("map-chest-check") != null
-                || GameSettings.Arg("map-primer-check") != null;
+                || GameSettings.Arg("map-primer-check") != null || GameSettings.Arg("map-fog-check") != null;
             bool own = mapSelfTest || GameSettings.Flag("selftest-hotkey-capture") || GameSettings.Flag("selftest-bug-report-overlays");
             // the checks' and the sweep's pictures stay as they are: no map unless a run asks for it
             _automated = FpsHud.IsAutomated(args) && !own && !GameSettings.Flag("selftest-cloister-manual") && GameSettings.Arg("minimap") != "on";
             foreach (var arg in args)
                 if (arg.StartsWith("--minimap", StringComparison.Ordinal)) { _run = UserSettings.Current.Minimap.WithOverrides(GameSettings.Arg); break; }
             _roomNumberOverride = MapSettings.ParseSwitch(GameSettings.Arg("minimap-room-number"));
+            _fogOfWarOverride = MapSettings.ParseSwitch(GameSettings.Arg("minimap-fog"));
             if (mapSelfTest) gameObject.AddComponent<MapSelfTest>();
             // lane B44: the room map in the debug launcher (~); it opens where its own key would
             DebugTools.LauncherEntries.Add("room-map", "Room map (" + OpenKeyName + ")", "The room from above: you, people, exits and treasure.",
@@ -244,6 +277,7 @@ namespace FFXU.Runtime.RoomMap
                 // room read: from the menu's first open on it is, and nothing else of the map runs
                 if (_roomWanted) LoadRoom(game, s);
                 SyncRoomMaterials();
+                PollFog(game);
                 _renderer?.TickFilmProbes();
                 KeepStill();
                 return;
@@ -260,6 +294,7 @@ namespace FFXU.Runtime.RoomMap
 
             LoadRoom(game, s);
             SyncRoomMaterials();
+            PollFog(game);
             _renderer.TickFilmProbes();
             KeepStill(); // lane B111
             Place(game, s);
@@ -416,10 +451,23 @@ namespace FFXU.Runtime.RoomMap
 
         private void LoadRoom(FfxGame game, Snapshot s)
         {
+            var world = StateView3D.Instance;
+            // Lane B377: whether the 3D view has this level's map in is asked here and handed on as a fact, so the
+            // frame's own code below runs in a test without the 3D view (MapViewLoadRoomTests)
+            LoadRoom(game, s, world != null && world.MapLevel == s.World.Level);
+        }
+
+        /// <summary>
+        /// One frame of the room's load. <paramref name="mapIn"/>: the 3D view (<see cref="StateView3D.Instance"/>) has
+        /// this level's map in. The ways taken frame after frame (a room that is ready, no room with a map, a load in
+        /// flight) allocate nothing (<see cref="PlaceNamesLoad"/> and <see cref="RoomLoad"/> say why); a load that
+        /// starts or ends allocates, on those frames only.
+        /// </summary>
+        internal void LoadRoom(FfxGame game, Snapshot s, bool mapIn)
+        {
             string level = s.World.Level;
             int map = s.World.Map;
-            var world = StateView3D.Instance;
-            if (world == null || world.MapLevel != level || !level.StartsWith("/map/", StringComparison.Ordinal))
+            if (!mapIn || !level.StartsWith("/map/", StringComparison.Ordinal))
             {
                 if (_level != "" && (level != _level || map != _map)) Forget();
                 return;
@@ -434,7 +482,7 @@ namespace FFXU.Runtime.RoomMap
             {
                 _placesLanguage = language;
                 // the names come from the player's own files; parsing the catalogue is too slow for a frame
-                _loadingPlaces = FrameWorkers.Run(() => MapData.ParsePlaces(game.ClassicMapCatalogue(language)));
+                _loadingPlaces = new PlaceNamesLoad(game, language).Start();
             }
             if (_loadingPlaces is { IsCompleted: true })
             {
@@ -446,11 +494,7 @@ namespace FFXU.Runtime.RoomMap
             if (_loading == null)
             {
                 _loadingLevel = level; _loadingMap = map;
-                _loading = FrameWorkers.Run(() =>
-                {
-                    var data = MapData.Parse(game.ClassicMapGameData(level), map);
-                    return (data, data?.Walk != null ? WalkGeometry.Build(data.Walk, data.Exits) : null);
-                });
+                _loading = new RoomLoad(game, level, map).Start();
                 return;
             }
             if (!_loading.IsCompleted) return;
@@ -460,6 +504,9 @@ namespace FFXU.Runtime.RoomMap
             if (!done.IsCompletedSuccessfully)
                 Debug.LogWarning($"ffx: map: {level}: the room's data could not be read ({done.Exception?.GetBaseException().Message})");
             (_data, _walk) = done.IsCompletedSuccessfully ? done.Result : (null, null);
+            // the 3D view, read where its room is first needed: it had this level's map in at the top of this call
+            // (that is what mapIn says), and nothing in the call replaces it
+            if (StateView3D.Instance is not { } world) return;
             _renderer ??= new MapRenderer();
             _found.Clear();
             _foundKinds.Clear();
@@ -505,6 +552,46 @@ namespace FFXU.Runtime.RoomMap
             Debug.Log($"ffx: map: {level}: {_renderer.RoomParts} room part(s) with {_renderer.RoomLayers} blended layer(s), {_renderer.FloorTriangles} floor triangle(s), {_data?.Exits.Length ?? 0} exit(s)");
         }
 
+        /// <summary>
+        /// Lane B377: the place names' load. Its inputs are kept in an object that is made when the load starts. They
+        /// used to be kept by a lambda in <see cref="LoadRoom"/>, and C# makes a method's closures on entering the
+        /// method: every frame, in every room, allocated for work that starts on a few frames (64 B a frame).
+        /// </summary>
+        private sealed class PlaceNamesLoad
+        {
+            private readonly FfxGame _game;
+            private readonly string _language;
+
+            internal PlaceNamesLoad(FfxGame game, string language) { _game = game; _language = language; }
+
+            /// <summary>Reads the map catalogue's place names on a frame worker.</summary>
+            internal Task<Dictionary<int, string>> Start() => FrameWorkers.Run<Dictionary<int, string>>(Read);
+
+            private Dictionary<int, string> Read() => MapData.ParsePlaces(_game.ClassicMapCatalogue(_language));
+        }
+
+        /// <summary>
+        /// Lane B377: the room's data load (the map's data and its walkable floor's geometry), made when the load
+        /// starts like <see cref="PlaceNamesLoad"/>.
+        /// </summary>
+        private sealed class RoomLoad
+        {
+            private readonly FfxGame _game;
+            private readonly string _level;
+            private readonly int _map;
+
+            internal RoomLoad(FfxGame game, string level, int map) { _game = game; _level = level; _map = map; }
+
+            /// <summary>Reads the room on a frame worker.</summary>
+            internal Task<(MapData? Data, WalkGeometry? Walk)> Start() => FrameWorkers.Run<(MapData? Data, WalkGeometry? Walk)>(Read);
+
+            private (MapData? Data, WalkGeometry? Walk) Read()
+            {
+                var data = MapData.Parse(_game.ClassicMapGameData(_level), _map);
+                return (data, data?.Walk != null ? WalkGeometry.Build(data.Walk, data.Exits) : null);
+            }
+        }
+
         internal static bool IsSkyRenderer(IReadOnlyList<Renderer>? skies, Renderer renderer)
         {
             if (skies == null || renderer == null) return false;
@@ -532,6 +619,8 @@ namespace FFXU.Runtime.RoomMap
             _place = int.MinValue; _fallbackName = ""; _outline = Array.Empty<Vector3>();
             _level = ""; _map = -1; _data = null; _walk = null; _roomReady = false; _labelCount = 0; _exitNames = Array.Empty<string?>();
             _stillFits = false; _stillLevel = ""; _stillMap = -1; _stillChecks = 0;
+            _fogRoomActive = false; _fogWalkableBuilt = false; _fogWalkableTotal = 0; _fogWalkableRevealed = 0; _fogRevealedBits = 0; _fogGeneration = 0;
+            _renderer?.SetFog(false, Looks.LiveLook.Classic, 0, 0, MapFog.DefaultCellSize, null, false);
             _renderer?.SetRoom(null);
             _renderer?.SetWalk(null);
             _backdrop?.Off();
@@ -650,10 +739,69 @@ namespace FFXU.Runtime.RoomMap
             _renderer.RebindMaterials();
         }
 
+        /// <summary>
+        /// Lane B371 (map-fog): polls the native guide fog state and updates the renderer mask only when the native
+        /// generation, fog toggle, or Classic/Remastered look changed. Zero allocations; no-fog rooms return in 3 reads.
+        /// </summary>
+        internal bool PollFog(FfxGame game)
+        {
+            if (!game.ReadMapFog(_fogGeneration, out var info, _fogBitmap))
+                return false;
+
+            bool active = info.IsActive;
+            bool enabled = FogOfWarEnabled;
+            bool classic = Looks.LiveLook.Classic;
+            bool bitmapChanged = active && info.IsChanged;
+            bool stateChanged = active != _fogRoomActive || bitmapChanged;
+            bool originChanged = active && (Mathf.Abs(info.OriginX - _fogOriginX) > 1e-3f
+                || Mathf.Abs(info.OriginZ - _fogOriginZ) > 1e-3f
+                || Mathf.Abs(info.CellSize - _fogCellSize) > 1e-3f);
+
+            if (!stateChanged && !originChanged && enabled == _fogLastEnabled && classic == _fogLastClassic
+                && (!active || _fogWalkableBuilt || _walk == null))
+            {
+                return false;
+            }
+
+            _fogGeneration = info.Generation;
+            _fogRoomActive = active;
+            _fogRevealedBits = active ? (int)info.RevealedBits : 0;
+            if (active)
+            {
+                _fogOriginX = info.OriginX;
+                _fogOriginZ = info.OriginZ;
+                _fogCellSize = info.CellSize > 0f ? info.CellSize : MapFog.DefaultCellSize;
+                if (originChanged) _fogWalkableBuilt = false;
+                if (!_fogWalkableBuilt && _walk != null)
+                {
+                    _fogWalkableTotal = MapFog.BuildWalkableCellMask(_walk, _fogOriginX, _fogOriginZ, _fogCellSize, _fogWalkableMask);
+                    _fogWalkableBuilt = true;
+                }
+                _fogWalkableRevealed = _fogWalkableBuilt && _fogWalkableTotal > 0
+                    ? MapFog.CountWalkableRevealed(_fogBitmap, _fogWalkableMask)
+                    : 0;
+            }
+            else
+            {
+                _fogWalkableBuilt = false;
+                _fogWalkableTotal = 0;
+                _fogWalkableRevealed = 0;
+            }
+
+            _fogLastEnabled = enabled;
+            _fogLastClassic = classic;
+            bool maskOn = MapFog.ShouldMask(active, enabled);
+            bool rendererChanged = _renderer != null
+                && _renderer.SetFog(maskOn, classic, _fogOriginX, _fogOriginZ, _fogCellSize, active ? _fogBitmap : null, bitmapChanged);
+            if (stateChanged || rendererChanged) FogUiRevision++;
+            return stateChanged || rendererChanged;
+        }
+
         internal RenderTexture? DrawStill(int width, int height, float scale)
         {
             if (!_roomReady || _renderer == null || !_renderer.Ready || width < 8 || height < 8) return null;
             SyncRoomMaterials();
+            if (GameHost.Instance?.Game is { } fogGame) PollFog(fogGame);
             float aspect = (float)width / height;
             float yaw = _walk is { Hull: { Length: >= 3 } floor } ? MapPose.YawToFill(floor, RoomPitch, aspect, _yaw) : _yaw;
             MapPose fit;
@@ -965,11 +1113,14 @@ namespace FFXU.Runtime.RoomMap
             var panel = new Vector2(frame.Width, frame.Height) / scale;
             var head = legend > 0 ? HeadSize() : default;
             // where each one goes on the screen
+            bool fogMask = FogMaskingNow;
             _playerMarker = -1;
             for (int i = 0; i < _list.Count; i++)
             {
                 ref readonly var m = ref _list[i];
                 _how[i] = 0;
+                if (fogMask && !MapFog.ShowsMarker(true, _fogBitmap, _fogOriginX, _fogOriginZ, _fogCellSize, m.Icon, m.Position))
+                    continue;
                 if (!projector.Project(m.Position, out var at)) continue;
                 float r = MapMarkers.Radius(m.Icon) * size * (m.Size > 0 ? m.Size : 1), alpha = m.Colour.a / 255f;
                 byte how = MapMarkers.Drawn;

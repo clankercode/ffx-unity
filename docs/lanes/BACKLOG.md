@@ -3607,3 +3607,47 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   EditMode 180/0/1, devsave 32 live PASS, sweep 3/3. Owner check 332. Follow-ups: (a) cheats-off refusal toast is
   cut before its reason and its count (25) differs from the button (18); (b) one helper for the no-game map list
   in `cheats.rs` (5 copies); (c) the devsave timing test needs a C# path to the archived saves.
+- **B367 alloc-flake landed 78c2acc7a** (fafede14f; glm54 review: land with follow-ups, 3 fixes). Cause: the editor's
+  `AllocCounter.TotalBytes()` is Boehm whole-process, so Mono's finalizer-thread burst (when a collection finishes)
+  landed in zero-alloc windows. Tests use `Allocations.LeastBytes`: a window where this thread allocated is the
+  answer, otherwise least of two in a row; all 37+8 windows converted (BossBars, HudAnimAvoidance too); rule test
+  `AllocationWindowsRuleTests` allows raw `TotalBytes` reads only in 8 listed files. Planted allocations fail every
+  window. POSTLAND OK. Follow-ups: (a) LookTests' three `Is.Not.AllocatingGCMemory()` tests are the same class
+  (skipped in batch); (b) notes still call the editor counter "this thread only"; (c) LeastBytes leaves the GC.Alloc
+  recorder disabled and filtered after it returns.
+- **B369 gagazet-trial landed 00b1d5499** (86cd23953; agy Neon lane + agy Neon review: land, 2 fixes: underwater solid
+  occluder setup 5.4x faster on dense rooms (`bjyt02` 2.6 s → 0.48 s worker), hidden dynamic objects no longer count
+  as ceilings). Bug 1034: dry-floor occluder keeps sea flora off floors above the water; Gagazet caves indoors (only
+  `mtgz06`/`mtgz07` change class in the corpus census). Bug 1035: drawn rings = game within 0.011°; bounces are the
+  game's `mtgz0700.ebp` w22/w7 check. 142/142, sweep 3/3. POSTLAND OK. Owner checks 334-335. Follow-up: `cdsp07`
+  sits at indoor 0.84, just under the 0.85 sea-flora cutoff; watch it if the cutoff moves.
+- **B371 map-fog landed e2e8ac811** (e00c7ebe3; agy Neon lane + Opus-high review: land with follow-ups, 3 fixes:
+  masks rebuild when fog comes back on, `MapView.IsFogRevealed` argument order, fog ABI layout test both sides).
+  Native `ffxu_map_fog` reads the game's guide fog bitmap (read-only, copied only on change); only maps
+  0x246/0x248/0x24e/0x24f set it, other rooms do no mask work. Minimap, room map and Esc map, both looks, Settings
+  toggle, Lua API 19. Live sins02/omeg00, sweep 3/3. POSTLAND OK (native, compile, 413/416/0/3). Owner check 336.
+  Follow-ups: (a) `MapView.LoadRoom` allocates its two `FrameWorkers.Run` closures on every call (64 B/frame in every
+  room, older than B371); (b) owner choice on hiding markers in fog (the game draws them through); (c) optional
+  settings round-trip test for `Minimap.FogOfWar`.
+- **B372 mirrored-models landed 19bcd4f63** (894720b87; agy Neon lane + agy Neon review: land with follow-ups, 2 fix
+  commits: no per-frame ancestor walk on unmirrored models and mesh swap during fade keeps its fade-depth material;
+  dynamic negative-scale map objects). Skinned draws never get Unity's hardware mirror flip, so `SkinMirrorCull`
+  flips `_Cull` per submesh when bone world det × bindpose sign < 0, in every culling pass; mirror cameras compose.
+  Gemini B, Sin's Right Fin and Penance's Left Arm solid in both looks; B339's old test expectation was wrong. 515/517,
+  sweep 3/3, Gemini cost flat. Owner check 337. Follow-ups: (a) `BattlePortraits.Render` allocates 48 + 96 B per
+  non-party avatar per frame (older than B372); (b) `LoadingView`, `SpoilsModelStage`, `ReserveGearStage` aren't
+  wired to `SkinMirrorCull` (no mirrored assets today); (c) a submesh mixing bone parities would need a split.
+- **B377 maproom-alloc landed 31d6962d5** (4ed69449e; glm54 lane + glm54-medium review: land with follow-ups, no
+  fixes). `MapView.LoadRoom`'s two frame-worker lambdas are now state objects made only when a load starts: 64 → 0 B
+  a frame in every room (bench, 8 phases). B371 follow-ups (a) and (c) closed (`FogOfWar` save/load test). Batch 14
+  POSTLAND OK. Follow-up: `Saves/AutosaveKeeper.cs:103` captures a parameter in a `Task.Run` lambda, so `Tick`
+  allocates on every call while autosave copying is on (read in code, not measured).
+- **B370 primer-nits landed d55f1b0cd** (cc8a781de; lane + glm54 review: land with follow-ups, 3 fixes: a short
+  form for every host and game refusal reason, toasts cut to the feed's width with "…" (reason first), mod-actions
+  and airship-helper self-tests + Esc › Mods note). Native 842/0/4, `Modding|Cheat|Primer` 185/186/0/1, both live
+  self-tests PASS. Owner check 338. Follow-ups: (a) a mod's own `ffxu.ui.toast` text is not cut by the host
+  (grant-ap ~575 px); (b) a refusal the game thread gives after the call reaches the Mods page only as the short
+  toast; (c) the width table follows the feed's font by hand (a test fails on drift).
+- **Flaky: `EffectAllocTests.EffectBlendMatchDoesNotResizeDictionariesForOpeningDrawCount`** saw 288 B in release
+  189's first full EditMode run (all `LeastBytes` tries) and passed 3/3 alone on the same commit. An earlier test
+  likely leaves state that makes `EffectBlend` grow its dictionaries; find it (B367 class).

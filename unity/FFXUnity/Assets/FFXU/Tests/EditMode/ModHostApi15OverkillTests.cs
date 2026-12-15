@@ -400,14 +400,12 @@ end)
 
             // Also verify via AllocCounter.TotalBytes() directly on steady state
             Assert.That(AllocCounter.Available, Is.True);
-            long bestBytes = long.MaxValue;
-            for (int run = 0; run < 5; run++)
+            long bestBytes = Allocations.LeastBytes(() =>
             {
                 long start = AllocCounter.TotalBytes();
                 steadyHost.Fire(ModEvent.Update);
-                long delta = AllocCounter.Since(start);
-                if (delta < bestBytes) bestBytes = delta;
-            }
+                return AllocCounter.Since(start);
+            });
             Assert.That(bestBytes, Is.EqualTo(0), "steady API 15 update allocates 0 bytes");
             steadyHost.UnloadAll();
 
