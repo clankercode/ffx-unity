@@ -79,11 +79,11 @@ namespace FFXU.Modding
         public int OverkillThreshold;
         /// <summary>Lane B328 (API 15): live overkill damage still needed by the current action (<c>+0xf60</c> clamped &gt;= 0); 0 once spent, under <c>NO_OVERKILL</c>, or party.</summary>
         public int OverkillLeft;
-        /// <summary>Lane B375 (API 19): Doom countdown (<c>+0x5c8</c>) and initial count (<c>+0x5c9</c>); active when Doom bit 39 is set.</summary>
+        /// <summary>Lane B375 (API 20): Doom countdown (<c>+0x5c8</c>) and initial count (<c>+0x5c9</c>); active when Doom bit 39 is set.</summary>
         public int DoomCounter, DoomStart;
-        /// <summary>Lane B375 (API 19): true when <see cref="DoomCounter"/> and status counters came from the native battle view.</summary>
+        /// <summary>Lane B375 (API 20): true when <see cref="DoomCounter"/> and status counters came from the native battle view.</summary>
         public bool HasStatusCounters;
-        /// <summary>Lane B375 (API 19): the 13 status duration counters (<c>+0x608..+0x614</c>) packed inline (0..7 in Lo, 8..12 in Hi; zero heap alloc).</summary>
+        /// <summary>Lane B375 (API 20): the 13 status duration counters (<c>+0x608..+0x614</c>) packed inline (0..7 in Lo, 8..12 in Hi; zero heap alloc).</summary>
         public ulong StatusCountersLo, StatusCountersHi;
 
         public byte StatusCounter(int slot)

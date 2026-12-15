@@ -1050,7 +1050,7 @@ does not shake bars or badges.
 
 | Call | What it does |
 | --- | --- |
-| `ffxu.badges.set(battler, id, spec)` | Registers or updates badge `id` (`1..48` letters/digits/`_`/`-`) on battler `battler` (`0..31`). `spec` is a table with at least `text` (up to 24 chars) or `icon` (mod-relative PNG path), plus optional `priority` (`-1000..1000`, default `0`, higher is leftmost), `color` (named or `#RRGGBB`), `bg`/`background`, `height` (`14..36`), `bare` (default `true` for icon-only badges, `false` otherwise), and `show` (default `"battle"`). At most 64 badges per mod. |
+| `ffxu.badges.set(battler, id, spec)` | Registers or updates badge `id` (`1..48` letters/digits/`_`/`-`) on battler `battler` (`0..31`). `spec` is a table with at least `text` (up to 24 chars) or `icon` (mod-relative PNG path), plus optional `priority` (`-1000..1000`, default `0`, higher is leftmost), `color` (named, `#rgb`/`#rrggbb`/`#rrggbbaa`, or `0xRRGGBB`), `bg`/`background`, `height` (`14..36`), `bare` (default `true` for icon-only badges, `false` otherwise), and `show` (default `"battle"`). At most 8 badges per battler per mod, 16 mod badges per battler total, and 64 badges per mod; cleared automatically on battle end, mod reload, and mod disable. |
 | `ffxu.badges.remove(battler, id)` | Removes badge `id` from `battler`; returns `true` if one was removed. |
 | `ffxu.badges.clear([battler])` | Clears all of this mod's badges (or only those on `battler`); returns the number removed. |
 

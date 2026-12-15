@@ -354,6 +354,8 @@ namespace FFXU.Modding
             bool battle = s.World.Battle;
             if (!battle)
             {
+                _state.Battle = false;
+                if (_state.Battlers.Count > 0) _state.Battlers.Clear();
                 if (_smoothBattle) { _smoothBattle = false; _anchorSmoother.Clear(); Array.Clear(_smoothHeads, 0, _smoothHeads.Length); }
                 if (_host.Badges.Badges.Count > 0) _host.Badges.ClearMod(ModBadge.BuiltInModId);
                 if (_hudView != null)

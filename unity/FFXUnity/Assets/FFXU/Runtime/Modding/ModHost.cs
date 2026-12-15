@@ -900,6 +900,7 @@ end";
                     if (list[h] is { } fn) Invoke(m, fn, args, budget, what);
                 if (m.HandlersDirty) { list.RemoveAll(x => x == null); m.HandlersDirty = false; }
             }
+            if (e == ModEvent.BattleEnd) _badges.ClearAll();
         }
 
         private void Invoke(Mod m, DynValue fn, DynValue[] args, double budgetMs, string what)

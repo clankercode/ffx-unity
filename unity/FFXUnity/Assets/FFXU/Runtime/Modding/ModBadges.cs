@@ -47,6 +47,8 @@ namespace FFXU.Modding
     public sealed class ModBadgeRegistry
     {
         public const int MaxBadgesPerMod = 64;
+        public const int MaxBadgesPerModPerBattler = 8;
+        public const int MaxModBadgesPerBattler = 16;
         public const int DoomPriority = 1000;
         public const int CountedStatusPriority = 500;
         public const string DoomBadgeId = "status_doom";
@@ -86,6 +88,22 @@ namespace FFXU.Modding
             int n = 0;
             for (int i = 0; i < _badges.Count; i++)
                 if (string.Equals(_badges[i].ModId, modId, StringComparison.Ordinal)) n++;
+            return n;
+        }
+
+        public int CountForModOnBattler(string modId, int battler)
+        {
+            int n = 0;
+            for (int i = 0; i < _badges.Count; i++)
+                if (_badges[i].Battler == battler && string.Equals(_badges[i].ModId, modId, StringComparison.Ordinal)) n++;
+            return n;
+        }
+
+        public int CountModBadgesOnBattler(int battler)
+        {
+            int n = 0;
+            for (int i = 0; i < _badges.Count; i++)
+                if (_badges[i].Battler == battler && !_badges[i].IsBuiltIn) n++;
             return n;
         }
 
@@ -162,6 +180,17 @@ namespace FFXU.Modding
             }
             if (removed > 0) Version++;
             if (string.Equals(modId, ModBadge.BuiltInModId, StringComparison.Ordinal)) _builtInSigValid = false;
+            return removed;
+        }
+
+        /// <summary>Clears every badge (both mod and built-in), e.g. on battle end.</summary>
+        public int ClearAll()
+        {
+            int removed = _badges.Count;
+            if (removed == 0) { _builtInSigValid = false; return 0; }
+            _badges.Clear();
+            _builtInSigValid = false;
+            Version++;
             return removed;
         }
 

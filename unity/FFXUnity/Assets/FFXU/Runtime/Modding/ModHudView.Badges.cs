@@ -1,5 +1,5 @@
 // FFXU (lane B375, overhead-badges): batched zero-allocation renderer and layout integration for per-battler
-// over-head badge rows (Lua API 19 ffxu.badges + built-in Doom & finite counted-status badges).
+// over-head badge rows (Lua API 20 ffxu.badges + built-in Doom & finite counted-status badges).
 using System;
 using System.Collections.Generic;
 using System.IO;

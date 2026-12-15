@@ -10,6 +10,7 @@ namespace FFXU.Modding
     public sealed partial class ModHost
     {
         public const int BadgeTextMaxLength = 24;
+        public const int BadgeIdMaxLength = 48;
         private readonly ModBadgeRegistry _badges = new ModBadgeRegistry();
 
         /// <summary>Lane B375 (API 20): shared over-head battle badge registry (mod + built-in badges).</summary>
@@ -51,15 +52,29 @@ namespace FFXU.Modding
             UiCall(m, "badges.set");
             if (a.Count < 3) throw new ScriptRuntimeException("ffxu.badges.set: expected (battler, id, spec)");
             int battler = ParseBadgeBattler(a[0], "ffxu.badges.set");
-            string id = ValidateHudId(a.AsType(1, "set", DataType.String).String, "ffxu.badges.set");
+            string id = ValidateBadgeId(a.AsType(1, "set", DataType.String).String, "ffxu.badges.set");
             var spec = a.AsType(2, "set", DataType.Table).Table;
 
             bool exists = _badges.Find(m.Id, battler, id) != null;
-            if (!exists && _badges.CountForMod(m.Id) >= ModBadgeRegistry.MaxBadgesPerMod)
-                throw new ScriptRuntimeException($"ffxu.badges.set: at most {ModBadgeRegistry.MaxBadgesPerMod} badges per mod");
+            if (!exists)
+            {
+                if (_badges.CountForMod(m.Id) >= ModBadgeRegistry.MaxBadgesPerMod)
+                    throw new ScriptRuntimeException($"ffxu.badges.set: at most {ModBadgeRegistry.MaxBadgesPerMod} badges per mod");
+                if (_badges.CountForModOnBattler(m.Id, battler) >= ModBadgeRegistry.MaxBadgesPerModPerBattler)
+                    throw new ScriptRuntimeException($"ffxu.badges.set: at most {ModBadgeRegistry.MaxBadgesPerModPerBattler} badges per battler per mod");
+                if (_badges.CountModBadgesOnBattler(battler) >= ModBadgeRegistry.MaxModBadgesPerBattler)
+                    throw new ScriptRuntimeException($"ffxu.badges.set: at most {ModBadgeRegistry.MaxModBadgesPerBattler} mod badges per battler");
+            }
 
-            string text = Clip(Text(spec, "text", ""), BadgeTextMaxLength).Trim();
-            string iconRel = Text(spec, "icon", "");
+            DynValue textVal = spec.Get("text");
+            if (!textVal.IsNil() && textVal.Type != DataType.String && textVal.Type != DataType.Number)
+                throw new ScriptRuntimeException("ffxu.badges.set: 'text' must be a string or number");
+            string text = textVal.IsNil() ? "" : Clip(textVal.ToPrintString(), BadgeTextMaxLength).Trim();
+
+            DynValue iconVal = spec.Get("icon");
+            if (!iconVal.IsNil() && iconVal.Type != DataType.String)
+                throw new ScriptRuntimeException("ffxu.badges.set: 'icon' must be a string path");
+            string iconRel = iconVal.IsNil() ? "" : iconVal.String;
             string iconPath = "";
             if (iconRel.Length > 0)
             {
@@ -68,12 +83,19 @@ namespace FFXU.Modding
             if (text.Length == 0 && iconPath.Length == 0)
                 throw new ScriptRuntimeException("ffxu.badges.set: spec must specify non-empty 'text' or 'icon'");
 
-            int priority = (int)Clamp(Number(spec, "priority", 0), -1000, 1000);
-            uint color = ParseBadgeColor(spec.Get("color"), ModBadge.DefaultTextColor);
+            double rawPriority = Number(spec, "priority", 0);
+            if (double.IsInfinity(rawPriority))
+                throw new ScriptRuntimeException("ffxu.badges.set: 'priority' must be a finite number");
+            int priority = (int)Clamp(rawPriority, -1000, 1000);
+            uint color = ParseBadgeColor(spec.Get("color"), ModBadge.DefaultTextColor, "color");
             DynValue bgVal = spec.Get("bg");
-            if (bgVal.IsNil()) bgVal = spec.Get("background");
-            uint bgColor = ParseBadgeColor(bgVal, ModBadge.DefaultBgColor);
-            float height = (float)Clamp(Number(spec, "height", iconPath.Length > 0 && text.Length == 0 ? 24 : ModBadge.DefaultHeight), 14, 36);
+            string bgKey = "bg";
+            if (bgVal.IsNil()) { bgVal = spec.Get("background"); bgKey = "background"; }
+            uint bgColor = ParseBadgeColor(bgVal, ModBadge.DefaultBgColor, bgKey);
+            double rawHeight = Number(spec, "height", iconPath.Length > 0 && text.Length == 0 ? 24 : ModBadge.DefaultHeight);
+            if (double.IsInfinity(rawHeight))
+                throw new ScriptRuntimeException("ffxu.badges.set: 'height' must be a finite number");
+            float height = (float)Clamp(rawHeight, 14, 36);
             bool defaultBare = iconPath.Length > 0 && text.Length == 0;
             bool bare = spec.Get("bare").IsNil() ? defaultBare : spec.Get("bare").CastToBool();
             ModShow show = ParseBadgeShow(spec, m.Manifest.Api);
@@ -88,7 +110,7 @@ namespace FFXU.Modding
             UiCall(m, "badges.remove");
             if (a.Count < 2) throw new ScriptRuntimeException("ffxu.badges.remove: expected (battler, id)");
             int battler = ParseBadgeBattler(a[0], "ffxu.badges.remove");
-            string id = ValidateHudId(a.AsType(1, "remove", DataType.String).String, "ffxu.badges.remove");
+            string id = ValidateBadgeId(a.AsType(1, "remove", DataType.String).String, "ffxu.badges.remove");
             return DynValue.NewBoolean(_badges.Remove(m.Id, battler, id));
         }
 
@@ -110,20 +132,34 @@ namespace FFXU.Modding
             return idx;
         }
 
-        private static uint ParseBadgeColor(DynValue v, uint fallback)
+        private static string ValidateBadgeId(string id, string fn)
+        {
+            if (string.IsNullOrEmpty(id) || id.Length > BadgeIdMaxLength)
+                throw new ScriptRuntimeException($"{fn}: id must be 1 to {BadgeIdMaxLength} letters, digits, '_' or '-'");
+            for (int i = 0; i < id.Length; i++)
+            {
+                char c = id[i];
+                bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-';
+                if (!ok)
+                    throw new ScriptRuntimeException($"{fn}: id '{id}' must contain only letters, digits, '_' or '-'");
+            }
+            return id;
+        }
+
+        private static uint ParseBadgeColor(DynValue v, uint fallback, string field)
         {
             if (v.IsNil()) return fallback;
             if (v.Type == DataType.Number)
             {
-                if (double.IsNaN(v.Number) || double.IsInfinity(v.Number) || v.Number < 0) return fallback;
-                return (uint)Math.Min(0xFFFFFF, (long)v.Number) & 0xFFFFFFu;
+                if (double.IsNaN(v.Number) || double.IsInfinity(v.Number) || v.Number < 0 || v.Number > 0xFFFFFF)
+                    throw new ScriptRuntimeException($"ffxu.badges.set: '{field}' number must be in 0..0xFFFFFF");
+                return (uint)v.Number & 0xFFFFFFu;
             }
-            if (v.Type != DataType.String) return fallback;
+            if (v.Type != DataType.String)
+                throw new ScriptRuntimeException($"ffxu.badges.set: '{field}' must be a color string or 0xRRGGBB number");
             string s = v.String.Trim();
-            if (s.Length == 0) return fallback;
-            if (s[0] == '#' && s.Length == 7 && uint.TryParse(s.Substring(1), System.Globalization.NumberStyles.HexNumber,
-                System.Globalization.CultureInfo.InvariantCulture, out uint hex))
-                return hex & 0xFFFFFFu;
+            if (s.Length == 0)
+                throw new ScriptRuntimeException($"ffxu.badges.set: '{field}' cannot be empty");
             switch (s.ToLowerInvariant())
             {
                 case "gold": return 0xF3C787;
@@ -135,8 +171,9 @@ namespace FFXU.Modding
                 case "green": return 0x8CE69B;
                 case "muted": return 0xA3ADAE;
                 case "text": case "white": return 0xF4F5F9;
-                default: return fallback;
             }
+            if (ModColors.TryParse(s, out uint rgba)) return rgba >> 8;
+            throw new ScriptRuntimeException($"ffxu.badges.set: unknown {field} '{s}'");
         }
 
         private static ModShow ParseBadgeShow(Table spec, int api)
@@ -152,8 +189,8 @@ namespace FFXU.Modding
             int dc = b.HasStatusCounters && hasDoom ? b.DoomCounter : 0;
             int wdc = was.HasStatusCounters && hadDoom ? was.DoomCounter : 0;
             if (all || dc != wdc) t.Set("doom_counter", DynValue.NewNumber(dc));
-            int ds = b.HasStatusCounters ? b.DoomStart : 0;
-            int wds = was.HasStatusCounters ? was.DoomStart : 0;
+            int ds = b.HasStatusCounters && hasDoom ? b.DoomStart : 0;
+            int wds = was.HasStatusCounters && hadDoom ? was.DoomStart : 0;
             if (all || ds != wds) t.Set("doom_start", DynValue.NewNumber(ds));
             if (counters != null && (all || b.HasStatusCounters != was.HasStatusCounters
                 || b.StatusCountersLo != was.StatusCountersLo || b.StatusCountersHi != was.StatusCountersHi))
