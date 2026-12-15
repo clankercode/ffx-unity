@@ -4,12 +4,13 @@ Lane: B415 grant-spheres (`lane/grant-spheres`), worktree /data/projects/ffx-uni
 Brief: docs/lanes/briefs/B415-grant-spheres.md.
 
 > **Amended by the review (2026-12-16, `.scratch/grant-spheres/REVIEW.md`):** the cheats-off lock is now per section,
-> not per mod, and it is mod API 26: a section declared `cheats = true` on `ffxu.menu.section` locks while "Allow cheat
-> mods" is off, an unmarked section never does, and a mod below API 26 cannot set it. The whole-mod rule described below
-> also locked the non-cheat rows of airship-helper and primer-helper. The button labels are no longer names written in
-> the mod (v3.1.0): the mod carries IDs only and takes each name from the game at run time, in the player's language
-> (`ffxu.data.item_name`, API 26: the lookup the grant toasts use; a neutral `item 0x2046` before a game is loaded).
-> The native test reads the IDs from `main.lua`, and no game text is in git.
+> not per mod: a section declared `cheats = true` on `ffxu.menu.section` locks while "Allow cheat mods" is off, an
+> unmarked section never does, and a mod below API 26 cannot set it (the rule landed with B416, as mod API 26). The
+> whole-mod rule described below also locked the non-cheat rows of airship-helper and primer-helper. The button labels
+> are no longer names written in the mod (v3.1.0): the mod carries IDs only and takes each name from the game at run
+> time, in the player's language (`ffxu.data.item_name`, mod API 29: the lookup the grant toasts use; a neutral
+> `item 0x2046` before a game is loaded). Rows are split by the width of their label as well as by count, so no
+> language reads a cut row heading. The native test reads the IDs from `main.lua`, and no game text is in git.
 
 ## What changed
 
