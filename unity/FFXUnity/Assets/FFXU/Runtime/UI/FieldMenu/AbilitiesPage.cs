@@ -49,6 +49,12 @@ namespace FFXU.Runtime.UI.FieldMenu
         private bool _actionArmed, _actionShown, _actionEnabled;
         private double _actionArmedAt;
         private string _actionNote = "", _actionNoteFor = "";
+        // What the button text and hint were last built from: a still page builds no strings (review of B431).
+        private int _actionSelStamp, _actionBuiltStamp = -1;
+        private bool _actionBuiltArmed, _actionBuiltCheatsOff;
+        private string? _actionBuiltNote, _actionBuiltModelHint;
+        private Key _actionBuiltKey = Key.None, _actionKeyFor = Key.None;
+        private string _actionKeyName = "", _actionText = "", _actionHint = "";
         /// <summary>A first press arms the action; a second within this many seconds runs it.</summary>
         internal const double ActionConfirmSeconds = 4.0;
 
@@ -600,6 +606,7 @@ namespace FFXU.Runtime.UI.FieldMenu
                 _actionSel = can && a!.Check != null ? a.Check(chr, cmd)
                     : new AbilityPageSelection(chr, cmd, "", can, can ? "" : "no ability under the cursor");
                 if (_actionNoteFor != chr + ":" + cmd) _actionNote = "";
+                _actionSelStamp++;
             }
             if (!can)
             {
@@ -610,19 +617,29 @@ namespace FFXU.Runtime.UI.FieldMenu
             }
             bool cheatsOff = a!.Cheats && !AbilityPageActions.CheatsAllowed;
             _actionEnabled = _actionSel.Allowed && !cheatsOff;
-            string name = _actionSel.Name.Length > 0 ? _actionSel.Name : "ability";
-            string text = _actionArmed ? $"Confirm: {a.Label} {name}?" : $"{a.Label} {name}";
-            if (_action.text != text) _action.text = text;
+            Key bound = FfxuKeys.KeyOf(FfxuAction.AbilityAction);
+            if (bound != _actionKeyFor) { _actionKeyFor = bound; _actionKeyName = FfxuKeys.KeyName(bound); }
+            // _actionSelStamp covers the action, member, row and Version (a new selection); the rest is read here
+            if (_actionBuiltStamp != _actionSelStamp || _actionBuiltArmed != _actionArmed
+                || _actionBuiltCheatsOff != cheatsOff || _actionBuiltNote != _actionNote
+                || _actionBuiltModelHint != _model.Hint || _actionBuiltKey != bound)
+            {
+                _actionBuiltStamp = _actionSelStamp; _actionBuiltArmed = _actionArmed; _actionBuiltCheatsOff = cheatsOff;
+                _actionBuiltNote = _actionNote; _actionBuiltModelHint = _model.Hint; _actionBuiltKey = bound;
+                string name = _actionSel.Name.Length > 0 ? _actionSel.Name : "ability";
+                string key = _actionKeyName;
+                _actionText = _actionArmed ? $"Confirm: {a.Label} {name}?" : $"{a.Label} {name}";
+                _actionHint = _actionNote.Length > 0 ? _actionNote
+                    : _actionArmed ? $"{key} again (or click) to {a.Label.ToLowerInvariant()} {name}; Back keeps it"
+                    : cheatsOff ? $"{a.Label}: cheat mods are off (Settings › Mods › Allow cheat mods)"
+                    : !_actionSel.Allowed ? $"{a.Label} {name}: {_actionSel.Refused}"
+                    : _model.Hint + " · " + key + " " + a.Label.ToLowerInvariant();
+            }
+            if (!ReferenceEquals(_action.text, _actionText) && _action.text != _actionText) _action.text = _actionText;
             _action.SetEnabled(_actionEnabled);
             _action.EnableInClassList("abilities-action-armed", _actionArmed);
             if (!_actionShown) { Ui.Show(_action, true); _actionShown = true; }
-            string key = FfxuKeys.KeyName(FfxuKeys.KeyOf(FfxuAction.AbilityAction));
-            string hint = _actionNote.Length > 0 ? _actionNote
-                : _actionArmed ? $"{key} again (or click) to {a.Label.ToLowerInvariant()} {name}; Back keeps it"
-                : cheatsOff ? $"{a.Label}: cheat mods are off (Settings › Mods › Allow cheat mods)"
-                : !_actionSel.Allowed ? $"{a.Label} {name}: {_actionSel.Refused}"
-                : _model.Hint + " · " + key + " " + a.Label.ToLowerInvariant();
-            if (_hint.text != hint) Ui.Text(_hint, hint);
+            if (!ReferenceEquals(_hint.text, _actionHint) && _hint.text != _actionHint) Ui.Text(_hint, _actionHint);
         }
 
         /// <summary>The action's press (button, key or pad): the first arms it, the second within the confirm window runs it.</summary>
