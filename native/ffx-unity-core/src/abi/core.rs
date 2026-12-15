@@ -288,7 +288,7 @@ pub unsafe extern "C" fn ffxu_request_battle_leave(g: *mut Game) -> i32 {
 pub unsafe extern "C" fn ffxu_request_battle_force_end(g: *mut Game) -> i32 {
     unsafe {
         with_game(g, |g| {
-            i32::from(g.enqueue_boundary_job(|exec| crate::battle::force_end_battle(&mut exec.mem())))
+            i32::from(g.enqueue_boundary_job(|exec| crate::battle::force_end_battle(&mut exec.mem(), crate::summon_trace::still_updates())))
         })
     }
 }
