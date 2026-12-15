@@ -2440,6 +2440,19 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      "…" instead of running past it; the whole text stays in the Mods page note. Turn a few mods on and off, use a
      cheat with cheats off, and grant AP: does every toast fit, and is the cut in a sensible place?
      Result:
+345. **Airship NavMap above the clouds; airship camera at ×1** (B380 airship-navmap, f091b059b).
+     On the airship's NavMap (hiku21) the HELP bar, buttons and sidebar draw above the clouds, and at 21:9/32:9 the
+     sidebar sits flush left. The airship's slow camera orbits turn at ×1 speed whatever the game speed, and after
+     Cid's "here we go" at ×3 the new map comes in under a second. Open the NavMap at 16:9 and your wide size in both
+     looks, and fly somewhere at ×3: does it read right, and is there a grey wedge at the right edge at 32:9?
+     Result:
+346. **Baaj Temple: the underwater look stays under the water** (B381 baaj-underwater, fc16a1541).
+     In Baaj Temple's pool room (bjyt02) the Remastered underwater look (caustics, teal fog, motes) now stops at the
+     water surface, so the dry stone platform, walls and Tidus stay dry; on OpenGL too. The bjyt08 passage's flashes
+     are the game's own (Classic flashes more). Stand on the platform and swim in the pool in both looks: is the dry
+     part clean, and does the surface break look right?
+     Result:
+
 ## Done
 
 291. **Zanarkand cloister skip lands you at Spectral Keeper** (B321 zanarkand-cloister, 0c1f5f322). Enter the Zanarkand
