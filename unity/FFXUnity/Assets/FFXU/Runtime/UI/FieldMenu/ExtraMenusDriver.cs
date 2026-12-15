@@ -337,7 +337,7 @@ namespace FFXU.Runtime.UI.FieldMenu
                     if (s.TabCount <= 1) Clear();
                     return ScanCancel;
                 case ExtraWhere.Tabs:
-                    Clear();
+                    if (s.Ctrl != 0xd || s.TabCount <= 1) Clear();
                     return ScanCancel;
                 default:
                     Clear();
@@ -360,6 +360,7 @@ namespace FFXU.Runtime.UI.FieldMenu
                     case ExtraWhere.Stats:
                         return ScanCancel;
                     case ExtraWhere.Tabs:
+                        if (s.Ctrl == 0xd) { Clear(); return 0; }
                         return ScanConfirm;
                     default:
                         Clear();

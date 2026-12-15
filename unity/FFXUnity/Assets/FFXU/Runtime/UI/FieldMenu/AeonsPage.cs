@@ -386,6 +386,7 @@ namespace FFXU.Runtime.UI.FieldMenu
         {
             int tabCount = Math.Max(1, Math.Min((int)st.CommandCount, AeonsModel.Tabs));
             if ((uint)row >= (uint)tabCount) return;
+            ClearPendingNavTaps();
             Driver.TabKindsFrom(st);
             byte kind = row < st.CommandCount ? st.CommandKinds[row] : (byte)row;
             if (ExtraMenusState.CommandRefused(kind, st.Aeon))
@@ -420,6 +421,7 @@ namespace FFXU.Runtime.UI.FieldMenu
         private void StepAeon(ExtraMenusState st, in ExtraSituation sit, int delta, double now)
         {
             if (st.AeonCount <= 1) return;
+            ClearPendingNavTaps();
             Driver.TabKindsFrom(st);
             int nextPos = ((st.AeonPos + delta) % st.AeonCount + st.AeonCount) % st.AeonCount;
             int activeTab = ActiveTabIndex(st);
@@ -446,6 +448,7 @@ namespace FFXU.Runtime.UI.FieldMenu
 
         private void HandleBack(ExtraMenusState st, in ExtraSituation sit, double now)
         {
+            ClearPendingNavTaps();
             if (_refusedAbilitiesView)
             {
                 _refusedAbilitiesView = false;
@@ -482,6 +485,7 @@ namespace FFXU.Runtime.UI.FieldMenu
         private void OnRow(int gameIndex)
         {
             if (!Open || !State.Open) return;
+            ClearPendingNavTaps();
             var s = Situation;
             if (s.Where is ExtraWhere.Growth or ExtraWhere.Stats) Driver.ClickRow(gameIndex, s, Now);
             else Driver.ClickAeon(gameIndex, s, Now);

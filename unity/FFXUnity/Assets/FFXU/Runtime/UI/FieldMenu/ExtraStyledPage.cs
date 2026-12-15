@@ -355,12 +355,14 @@ namespace FFXU.Runtime.UI.FieldMenu
         protected virtual void OnBack()
         {
             if (!_open || !State.Open) return;
+            ClearPendingNavTaps();
             Driver.Back(Situation, Now);
         }
 
         private void OnAnswer(bool yes)
         {
             if (!_open || !State.Open || !State.DialogPresent) return;
+            ClearPendingNavTaps();
             Driver.Answer(yes, Situation, Now);
         }
 
@@ -418,6 +420,9 @@ namespace FFXU.Runtime.UI.FieldMenu
 
         /// <summary>Self-tests (lane B373): each tap the driver sends, with the game's control state it read.</summary>
         internal Action<int, uint>? ScanSentForTest;
+        internal Action<int>? ClearTapForTest;
+        internal void RecordOwnedScanForTest(int scan) => _owned |= MaskOf(scan);
+        protected void ClearPendingNavTaps() => ClearOwned(_lastHost, MaskNav);
 
         /// <summary>Per-frame work while the section is up and unblocked (Aeons: the model turns and loads).</summary>
         protected virtual void Tick(bool live) { }
@@ -438,13 +443,14 @@ namespace FFXU.Runtime.UI.FieldMenu
             byte clear = (byte)(_owned & mask);
             if (clear == 0) return;
             _owned = (byte)(_owned & ~clear);
-            if (host == null) return;
-            if ((clear & MaskUp) != 0) host.ClearTap(ExtraMenusDriver.ScanUp);
-            if ((clear & MaskDown) != 0) host.ClearTap(ExtraMenusDriver.ScanDown);
-            if ((clear & MaskConfirm) != 0) host.ClearTap(ExtraMenusDriver.ScanConfirm);
-            if ((clear & MaskCancel) != 0) host.ClearTap(ExtraMenusDriver.ScanCancel);
-            if ((clear & MaskShoulder) != 0) { host.ClearTap(ExtraMenusDriver.ScanL1); host.ClearTap(ExtraMenusDriver.ScanR1); }
-            if ((clear & MaskSide) != 0) { host.ClearTap(ExtraMenusDriver.ScanLeft); host.ClearTap(ExtraMenusDriver.ScanRight); }
+            void Drop(int scan) { host?.ClearTap(scan); ClearTapForTest?.Invoke(scan); }
+            if (host == null && ClearTapForTest == null) return;
+            if ((clear & MaskUp) != 0) Drop(ExtraMenusDriver.ScanUp);
+            if ((clear & MaskDown) != 0) Drop(ExtraMenusDriver.ScanDown);
+            if ((clear & MaskConfirm) != 0) Drop(ExtraMenusDriver.ScanConfirm);
+            if ((clear & MaskCancel) != 0) Drop(ExtraMenusDriver.ScanCancel);
+            if ((clear & MaskShoulder) != 0) { Drop(ExtraMenusDriver.ScanL1); Drop(ExtraMenusDriver.ScanR1); }
+            if ((clear & MaskSide) != 0) { Drop(ExtraMenusDriver.ScanLeft); Drop(ExtraMenusDriver.ScanRight); }
         }
 
         public virtual void Dispose() => Show(false);
