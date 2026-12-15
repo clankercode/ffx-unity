@@ -454,12 +454,18 @@ namespace FFXU.Tests
             Assert.That(page.FilterFocusable, Is.False, "hiding the filter must clear its focusable state");
         }
 
-        // lane B415: a cheat mod whose "Allow cheat mods" is off shows collapsed and greyed; expanding is refused
+        // lane B415: a section a mod marked cheats = true reaches the page Locked while "Allow cheat mods" is off (the
+        // loader sets it): it shows collapsed and greyed, and expanding is refused
+        private static void LockSections(ModActionGroup g, params string[] ids)
+        {
+            foreach (var section in g.Sections) section.Locked = System.Array.IndexOf(ids, section.Id) >= 0;
+        }
+
         [Test]
-        public void ACheatsLockedGroupIsCollapsedAndRefusesToExpand()
+        public void ALockedCheatsSectionIsCollapsedGreyedAndRefusesToExpand()
         {
             var g = MakeRichGroup();
-            g.CheatsLocked = true;
+            LockSections(g, "party", "members");
             ModActions.Set(new[] { g });
             Build();
             _view.TickOpen(null, false);
@@ -469,11 +475,14 @@ namespace FFXU.Tests
             Assert.That(page.Current, Is.EqualTo(ModActionsView.Level.Actions));
 
             Assert.That(page.IsRichActions, Is.True);
+            Assert.That(page.IsSectionLocked("party"), Is.True);
+            Assert.That(page.IsSectionLocked("members"), Is.True);
             Assert.That(page.IsSectionCollapsed("party"), Is.True, "locked: even the open-by-default section is collapsed");
             Assert.That(page.IsSectionCollapsed("members"), Is.True);
             Assert.That(page.RowCount, Is.EqualTo(2), "only the two headers show; the rows stay hidden");
             Assert.That(page.RowText(0), Is.EqualTo("▸ Party AP"));
             Assert.That(page.RowText(1), Is.EqualTo("▸ Party Members"));
+            Assert.That(page.RowElementForTest(0).ClassListContains("pc-mod-section-locked"), Is.True, "the locked header is greyed (pc-menu.uss)");
             Assert.That(page.Description, Is.EqualTo(ModActions.CheatsOffNote), "the locked description is the cheats-off note");
 
             // Right and Enter on a header must not expand it; the note stays on the description line only
@@ -489,11 +498,55 @@ namespace FFXU.Tests
             Assert.That(ModActions.Note, Is.Not.EqualTo(ModActions.CheatsOffNote), "still no duplicate on the status line");
         }
 
+        // lane B415 (review): only the sections a mod marks lock. airship-helper and primer-helper ask for cheats and
+        // still have rows that are none: beside a locked section their readout must expand and run with cheats off
+        [Test]
+        public void AnUnmarkedSectionOfAModStaysUsableBesideALockedOne()
+        {
+            var g = MakeRichGroup();
+            LockSections(g, "party"); // "members" stands in for a mod's readout section
+            ModActions.Set(new[] { g });
+            Build();
+            _view.TickOpen(null, false);
+            _view.SelectHome(PauseView.HomeRow.Mods);
+            var page = _view.ModsViewForTest;
+            _view.HandleOpenInput(Keys(confirm: true));
+
+            Assert.That(page.IsSectionLocked("party"), Is.True);
+            Assert.That(page.IsSectionLocked("members"), Is.False);
+            // the locked header, then the unlocked one in its own state (collapsed by default)
+            Assert.That(page.RowCount, Is.EqualTo(2));
+            Assert.That(page.RowText(0), Is.EqualTo("▸ Party AP"));
+            Assert.That(page.RowText(1), Is.EqualTo("▸ Party Members"));
+            Assert.That(page.RowElementForTest(1).ClassListContains("pc-mod-section-locked"), Is.False, "an unmarked header is not greyed");
+
+            // Right on the unlocked header expands it, and its rows run
+            _view.HandleOpenInput(Keys(down: true));
+            Assert.That(page.Cursor, Is.EqualTo(1));
+            Assert.That(page.Description, Is.EqualTo("Per member AP"), "the mod's own description, not the cheats-off note");
+            _view.HandleOpenInput(Keys(right: true));
+            Assert.That(page.IsSectionCollapsed("members"), Is.False);
+            Assert.That(page.RowCount, Is.EqualTo(3));
+            _view.HandleOpenInput(Keys(down: true));
+            Assert.That(page.RowText(2), Is.EqualTo("Tidus"));
+            _view.HandleOpenInput(Keys(confirm: true));
+            Assert.That(_ran, Is.EqualTo(new[] { "tidus/100" }), "the readout section's rows run with cheats off");
+
+            // the locked one above it still refuses
+            _view.HandleOpenInput(Keys(up: true));
+            _view.HandleOpenInput(Keys(up: true));
+            Assert.That(page.Cursor, Is.EqualTo(0));
+            Assert.That(page.Description, Is.EqualTo(ModActions.CheatsOffNote));
+            _view.HandleOpenInput(Keys(confirm: true));
+            Assert.That(page.IsSectionCollapsed("party"), Is.True);
+            Assert.That(page.RowCount, Is.EqualTo(3));
+        }
+
         [Test]
         public void UnlockingCheatsRepublishesTheGroupUsableAgain()
         {
             var locked = MakeRichGroup();
-            locked.CheatsLocked = true;
+            LockSections(locked, "party", "members");
             ModActions.Set(new[] { locked });
             Build();
             _view.TickOpen(null, false);
@@ -502,11 +555,13 @@ namespace FFXU.Tests
             _view.HandleOpenInput(Keys(confirm: true));
             Assert.That(page.RowCount, Is.EqualTo(2), "locked: headers only");
 
-            ModActions.Set(new[] { MakeRichGroup() }); // CheatsLocked false again (cheats turned on)
+            ModActions.Set(new[] { MakeRichGroup() }); // the loader's next publish: Locked false again (cheats turned on)
             _view.TickOpen(null, false);
+            Assert.That(page.IsSectionLocked("party"), Is.False);
             Assert.That(page.IsSectionCollapsed("party"), Is.False, "unlocked republish: the section's own state rules");
             Assert.That(page.RowCount, Is.EqualTo(3));
             Assert.That(page.Description, Is.EqualTo("Whole party AP"), "the mod's own description is back");
+            Assert.That(page.RowElementForTest(0).ClassListContains("pc-mod-section-locked"), Is.False, "the grey is gone");
             _view.HandleOpenInput(Keys(down: true));
             _view.HandleOpenInput(Keys(confirm: true));
             Assert.That(_ran, Is.EqualTo(new[] { "party/100" }), "buttons run again once unlocked");
@@ -570,18 +625,44 @@ namespace FFXU.Tests
             }
         }
 
-        // lane B415 (lead check on still 05b): the locked rows must read as greyed, not just dimmed — muted
-        // title/count/label colours like other disabled rows (.ui-row-disabled's #a3adae convention).
+        // lane B415 (lead check on still 05b; review): a locked header reads as greyed, not just dimmed — muted
+        // title/count colours like other disabled rows — and still shows the cursor: its hover/selected style must
+        // differ from its plain one (the lane's first cut gave both the same colours, so on the locked page the cursor
+        // was invisible, by keys and by mouse alike)
         [Test]
-        public void LockedRowsHaveMutedTextInTheStylesheet()
+        public void LockedSectionsHaveMutedTextAndAVisibleCursorInTheStylesheet()
         {
             string uss = System.IO.File.ReadAllText("Assets/FFXU/Runtime/UI/Resources/pc-menu.uss");
-            Assert.That(uss, Does.Contain(".pc-mod-locked .pc-mod-section-title { color: #a3adae; }"),
-                "locked section titles use the muted disabled-row colour");
-            Assert.That(uss, Does.Contain(".pc-mod-locked .pc-mod-section-count { color: #6f8285; }"),
-                "locked section counts use a dimmer muted colour");
-            Assert.That(uss, Does.Contain(".pc-mod-locked .pc-mod-action-label, .pc-mod-locked .pc-mod-btn-name { color: #a3adae; }"),
-                "locked action labels and button names use the muted disabled-row colour");
+            Assert.That(uss, Does.Contain(".pc-mod-section-locked .pc-mod-section-title { color: #9db2b3; }"),
+                "locked section titles are muted");
+            Assert.That(uss, Does.Contain(".pc-mod-section-locked .pc-mod-section-count { color: #7b9698; }"),
+                "locked section counts are muted");
+            string plain = UssRule(uss, ".pc-mod-section-locked"), selected = UssRule(uss, ".pc-mod-section-locked.ui-row-selected");
+            Assert.That(plain, Is.Not.Null, "the locked header has its own rule");
+            Assert.That(selected, Is.Not.Null, "the locked header has a hover/selected rule");
+            foreach (string property in new[] { "background-color", "border-color", "border-left-color" })
+                Assert.That(UssProperty(selected, property), Is.Not.Null.And.Not.EqualTo(UssProperty(plain, property)),
+                    $"a selected locked header shows another {property} than an unselected one (the cursor must be seen)");
+            // and it is not the gold of a live selection either
+            Assert.That(UssProperty(selected, "border-color"), Is.Not.EqualTo(UssProperty(UssRule(uss, ".pc-mod-section.ui-row-selected"), "border-color")));
+        }
+
+        /// <summary>The body of the first rule of <paramref name="uss"/> that counts <paramref name="selector"/> among
+        /// its selectors; null when the sheet has none.</summary>
+        private static string UssRule(string uss, string selector)
+        {
+            foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(uss, @"(?m)^([^{}\n]+)\{([^}]*)\}"))
+                foreach (string s in m.Groups[1].Value.Split(','))
+                    if (s.Trim() == selector) return m.Groups[2].Value;
+            return null;
+        }
+
+        /// <summary>The value of <paramref name="property"/> in a rule body (<see cref="UssRule"/>), or null.</summary>
+        private static string UssProperty(string rule, string property)
+        {
+            if (rule == null) return null;
+            var m = System.Text.RegularExpressions.Regex.Match(rule, @"(?<![\w-])" + System.Text.RegularExpressions.Regex.Escape(property) + @"\s*:\s*([^;]+);");
+            return m.Success ? m.Groups[1].Value.Trim() : null;
         }
 
         // A real editor panel so layout, worldBounds and ScrollView scrolling run in EditMode

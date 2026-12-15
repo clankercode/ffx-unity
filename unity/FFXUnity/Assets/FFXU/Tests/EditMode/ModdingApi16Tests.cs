@@ -4,7 +4,11 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
+using System.Reflection;
 using FFXU.Modding;
+using FFXU.Runtime;
+using FFXU.Runtime.UI;
 using NUnit.Framework;
 using UnityEngine;
 
@@ -141,6 +145,33 @@ ffxu.log('rm:' .. tostring(ffxu.menu.remove('s1')) .. ':' .. tostring(ffxu.menu.
             Assert.That(host.Find("rm-sec").Actions, Is.Empty);
         }
 
+        // lane B415 (review): cheats = true on a section asks the host to keep it collapsed and greyed on Esc › Mods
+        // while "Allow cheat mods" is off. The key came within API 16 without a version bump: an older build ignores it
+        // (and locks nothing there)
+        [Test]
+        public void Api16SectionCheatsOptionMarksReplacesAndValidates()
+        {
+            Write("marks", @"
+ffxu.menu.section('cheats', 'Cheats', { collapsed = true, cheats = true, description = 'grants things' })
+ffxu.menu.section('plain', 'Plain', { collapsed = false })
+ffxu.menu.section('off', 'Off', { cheats = false })
+ffxu.menu.section('off', 'Off marked', { cheats = true })
+ffxu.menu.section('cheats', 'Cheats replaced', { description = 'no key this time' })
+ffxu.menu.section('text', 'Text', 'a description string')
+", Api16Toml("marks", false));
+            Write("bad-cheats", "ffxu.menu.section('s', 'Sec', { cheats = 'yes' })", Api16Toml("bad-cheats", true));
+            var host = Load();
+            var m = host.Find("marks");
+            Assert.That(m.Running, Is.True, m.Error);
+            Assert.That(m.Sections.Count, Is.EqualTo(4));
+            Assert.That(m.Sections[0].RequiresCheats, Is.False, "a replace without the key drops the mark, as it drops a collapsed");
+            Assert.That(m.Sections[0].Description, Is.EqualTo("no key this time"));
+            Assert.That(m.Sections[1].RequiresCheats, Is.False, "a section is unmarked by default");
+            Assert.That(m.Sections[2].RequiresCheats, Is.True, "a replace can add the mark");
+            Assert.That(m.Sections[3].RequiresCheats, Is.False, "a description string carries no mark");
+            Assert.That(host.Find("bad-cheats").Error, Does.Contain("opts.cheats must be a boolean"));
+        }
+
         [Test]
         public void Api16FailingButtonStopsItsMod()
         {
@@ -243,6 +274,8 @@ ffxu.log('q3:' .. tostring(ffxu.cheats.grant_item({ { 0x2046, 10 }, { item = 'Ma
             Assert.That(m.Manifest.Enabled, Is.False, "bundled grant-ap stays off by default");
             // Lane B415 layout: Party AP (open), Party Members (collapsed), and the five sphere groups
             Assert.That(m.Sections.Count, Is.EqualTo(7));
+            for (int i = 0; i < m.Sections.Count; i++)
+                Assert.That(m.Sections[i].RequiresCheats, Is.True, m.Sections[i].Id + " is declared cheats = true: every row of this mod is a cheat");
             Assert.That(m.Sections[0].Id, Is.EqualTo("party-ap"));
             Assert.That(m.Sections[0].Collapsed, Is.False);
             Assert.That(m.Sections[1].Id, Is.EqualTo("members"));
@@ -379,6 +412,58 @@ ffxu.cheats.grant_item('power_sphere', 1, function() ffxu.log('cb:' .. tostring(
             cheats.Answers[1] = "{\"ok\":true,\"items\":[{\"item\":8262,\"asked\":1,\"added\":1,\"dropped\":0,\"count_before\":0,\"count_after\":1}]}";
             host.PollCheats();
             Assert.That(cheats.Logs("state-check"), Does.Contain("cb:225"));
+        }
+
+        // lane B415 (review): the cheats-off lock is per section. airship-helper and primer-helper ask for cheats and
+        // still have rows that are none (show / hide their window, scan saves): with cheats off those stay usable, while
+        // every section grant-ap marked cheats = true reaches the page locked. Through the loader itself
+        // (ModRuntime.PublishActions), as play has it.
+        [Test]
+        public void TheModsPageLocksOnlyTheSectionsAModMarksAsCheats()
+        {
+            string bundledDir = Path.Combine(Application.streamingAssetsPath, "mods");
+            var mods = new GameObject("mod runtime, section-lock test");
+            var runtime = mods.AddComponent<ModRuntime>();
+            var hostField = typeof(ModRuntime).GetField("_host", BindingFlags.Instance | BindingFlags.NonPublic);
+            var publish = typeof(ModRuntime).GetMethod("PublishActions", BindingFlags.Instance | BindingFlags.NonPublic);
+            bool savedAllow = UserSettings.Current.AllowCheatMods;
+            Exception error = null;
+            try
+            {
+                // the runtime as its Awake builds it, without its Start; its host is replaced by one that has the
+                // three bundled mods on (same approach as ModdingToastFitTests' note test)
+                string[] on = { "grant-ap", "airship-helper", "primer-helper" };
+                var host = new ModHost(runtime, _state, id => Array.IndexOf(on, id) >= 0 ? true : (bool?)false);
+                hostField.SetValue(runtime, host);
+                host.LoadAll(_dir, bundledDir);
+                foreach (string id in on)
+                    Assert.That(host.Find(id)?.Running, Is.True, id + ": " + host.Find(id)?.Error);
+
+                UserSettings.Current.AllowCheatMods = false;
+                publish.Invoke(runtime, null);
+                var grantAp = ModActions.Groups.FirstOrDefault(g => g.ModId == "grant-ap");
+                Assert.That(grantAp, Is.Not.Null);
+                Assert.That(grantAp.Sections.Count, Is.EqualTo(7));
+                Assert.That(grantAp.Sections.All(s => s.Locked), Is.True, "cheats off: every section grant-ap marked is locked");
+                foreach (string id in new[] { "airship-helper", "primer-helper" })
+                {
+                    var readout = ModActions.Groups.FirstOrDefault(g => g.ModId == id)?.Sections.FirstOrDefault(s => s.Id == id);
+                    Assert.That(readout, Is.Not.Null, id + " still lists its readout rows");
+                    Assert.That(readout.Locked, Is.False, id + "'s readout is no cheat: it stays usable with cheats off");
+                }
+
+                UserSettings.Current.AllowCheatMods = true;
+                publish.Invoke(runtime, null);
+                Assert.That(ModActions.Groups.Where(g => Array.IndexOf(on, g.ModId) >= 0).SelectMany(g => g.Sections).Any(s => s.Locked), Is.False,
+                    "cheats on: nothing is locked");
+            }
+            catch (Exception e) { error = e; }
+            // the cleanup must not hide a failure above
+            UserSettings.Current.AllowCheatMods = savedAllow;
+            hostField.SetValue(runtime, null);
+            UnityEngine.Object.DestroyImmediate(mods);
+            ModActions.ResetForTest();
+            Assert.That(error, Is.Null, error?.ToString());
         }
     }
 }

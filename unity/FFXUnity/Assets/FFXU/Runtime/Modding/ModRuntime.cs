@@ -1720,17 +1720,18 @@ namespace FFXU.Modding
         {
             _actionsVersion = _host.ActionsVersion;
             _actionsHostVersion = _host.Version;
-            _actionsCheatsAllowed = CheatsAllowed;
+            bool cheatsAllowed = CheatsAllowed;
+            _actionsCheatsAllowed = cheatsAllowed;
             _host.ActionMods(_actionMods);
             var groups = new List<ModActionGroup>(_actionMods.Count);
             foreach (var m in _actionMods)
             {
                 var g = new ModActionGroup { ModId = m.Id, Name = m.Name };
-                // lane B415: a cheat mod's sections collapse and grey while "Allow cheat mods" is off; the
-                // page rebuilds as soon as the switch flips (Tick republishes on the change, no Lua runs)
-                g.CheatsLocked = m.Manifest.Cheats && !CheatsAllowed;
+                // lane B415: a section the mod marked cheats = true is handed to the page locked while "Allow cheat
+                // mods" is off (collapsed, greyed); an unmarked section never is, whatever the mod's manifest says.
+                // Tick republishes as soon as the switch flips (no Lua runs)
                 foreach (var s in m.Sections)
-                    g.Sections.Add(new ModActionSection { Id = s.Id, Label = s.Label, Description = s.Description, Collapsed = s.Collapsed });
+                    g.Sections.Add(new ModActionSection { Id = s.Id, Label = s.Label, Description = s.Description, Collapsed = s.Collapsed, Locked = s.RequiresCheats && !cheatsAllowed });
                 foreach (var a in m.Actions)
                 {
                     string modId = m.Id, actionId = a.Id;

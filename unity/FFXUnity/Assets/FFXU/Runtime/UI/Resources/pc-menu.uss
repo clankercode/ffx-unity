@@ -130,6 +130,10 @@ Button.pc-report-btn:active { background-color: #346a72; }
 .pc-mod-section:hover, .pc-mod-section.ui-row-selected { background-color: #214c56; border-color: #f3c787; border-left-color: #f3c787; }
 .pc-mod-section-title { color: #f1e9cd; font-size: 18px; -unity-font-style: bold; flex-shrink: 1; white-space: normal; }
 .pc-mod-section-count { color: #87cec0; font-size: 14px; flex-shrink: 0; margin-left: 10px; }
+.pc-mod-section-locked { background-color: #162930; border-color: #364e52; border-left-color: #4f6a6d; opacity: 0.72; }
+.pc-mod-section-locked:hover, .pc-mod-section-locked.ui-row-selected { background-color: #1d353d; border-color: #6b888c; border-left-color: #6b888c; }
+.pc-mod-section-locked .pc-mod-section-title { color: #9db2b3; }
+.pc-mod-section-locked .pc-mod-section-count { color: #7b9698; }
 .pc-mod-in-section { margin-left: 14px; }
 .pc-mod-action-row {
     flex-direction: row; align-items: center; margin: 2px 0; padding: 7px 12px; min-height: 38px; flex-shrink: 0;
@@ -153,19 +157,6 @@ Button.pc-report-btn:active { background-color: #346a72; }
 .pc-mod-btn:hover { background-color: #225460; border-color: #f3c787; color: #f1e9cd; }
 .pc-mod-btn-focused, .pc-mod-btn-focused:hover { background-color: #10404c; border-color: #f3c787; color: #f1e9cd; -unity-font-style: bold; }
 .pc-mod-btn:active { background-color: #346a72; }
-/* Lane B415: a cheat mod whose "Allow cheat mods" is off draws its sections collapsed and greyed
-   (pc-mod-locked) with the cheats-off note as the description; expanding is refused (ModActionsView). */
-.pc-mod-locked, .pc-mod-locked:hover, .pc-mod-locked.ui-row-selected {
-    background-color: #1a2e33; border-color: #38545a; border-left-color: #38545a; opacity: 0.55;
-}
-/* Muted text on locked rows, like other disabled rows (.ui-row-disabled selected label #a3adae),
-   so the lock reads as greyed, not just dimmed (lane B415, lead note on 05b). */
-.pc-mod-locked .pc-mod-section-title { color: #a3adae; }
-.pc-mod-locked .pc-mod-section-count { color: #6f8285; }
-.pc-mod-locked .pc-mod-action-label, .pc-mod-locked .pc-mod-btn-name { color: #a3adae; }
-.pc-mod-locked .pc-mod-btn, .pc-mod-locked .pc-mod-btn:hover, .pc-mod-locked .pc-mod-btn-focused {
-    background-color: #1a2e33; border-color: #38545a; color: #7f949a;
-}
 /* Lane B318 / B357 (speed-16x / mods-ui): a Settings row with a button per choice (PcMenuChoiceRow), the chosen one
    marked clearly by fill + text colour + bold (distinct from hover and keyboard cursor). The buttons share the line
    after the name; where they don't fit beside it they go under it, and where they don't fit on one line there, the

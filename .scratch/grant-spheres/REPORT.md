@@ -3,6 +3,12 @@
 Lane: B415 grant-spheres (`lane/grant-spheres`), worktree /data/projects/ffx-unity-wt/grant-spheres.
 Brief: docs/lanes/briefs/B415-grant-spheres.md.
 
+> **Amended by the review (2026-12-16, `.scratch/grant-spheres/REVIEW.md`):** the cheats-off lock is now per section,
+> not per mod. A section declared `cheats = true` on `ffxu.menu.section` locks while "Allow cheat mods" is off; an
+> unmarked section never does. The whole-mod rule described below also locked the non-cheat rows of airship-helper and
+> primer-helper. The button labels are the kernel's English names, written out in the mod: the mod does not read the
+> game's text at run time.
+
 ## What changed
 
 - **grant-ap main.lua rewritten (v3.0.0)** — `unity/FFXUnity/Assets/StreamingAssets/mods/grant-ap/main.lua`:
