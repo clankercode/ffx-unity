@@ -18,7 +18,7 @@ namespace FFXU.Modding
     /// place or its elements' kinds changed; an element's content when the mod changed it). Buttons and lists take the
     /// mouse; a window with <c>on_key</c> gets the keys pressed while the pointer is over it.
     /// </summary>
-    internal sealed class ModWindows
+    public sealed class ModWindows
     {
         internal static readonly Color Back = new Color32(13, 36, 45, 235), Edge = new Color32(66, 106, 112, 255),
             Top = new Color32(132, 200, 186, 255), TitleColor = new Color32(177, 220, 204, 255),
@@ -35,6 +35,7 @@ namespace FFXU.Modding
             internal readonly List<VisualElement> Items = new List<VisualElement>();
             internal readonly List<ModItemKind> Kinds = new List<ModItemKind>();
             internal bool Shown;
+            internal bool FrameClassic;
             /// <summary>Lane B248: the mark beside a window that follows a battler which is off the screen.</summary>
             internal TextElement Pin;
             /// <summary>The window's size when it was last laid out (0 before the first layout).</summary>
@@ -58,7 +59,7 @@ namespace FFXU.Modding
         private readonly List<Rect> _placedFollow = new List<Rect>(16);
         private VisualElement _safe, _full, _overPassword, _overSphere;
         private int _version = -1;
-        private bool _hidden, _nameEntryOpen, _passwordOpen, _passwordActive, _sphereOpen, _sphereActive, _classic;
+        private bool _hidden, _nameEntryOpen, _passwordOpen, _passwordActive, _sphereOpen, _sphereActive, _classic, _testAttached;
         private View _hover;
         private double _lastNow = double.NaN;
         private float _frameMotion = 1f;
@@ -67,11 +68,17 @@ namespace FFXU.Modding
         /// <summary>The windows shown now (for the self-test).</summary>
         internal int Shown { get; private set; }
 
-        internal ModWindows(ModHost host) => _host = host;
+        public ModWindows(ModHost host) => _host = host;
+
+        /// <summary>EditMode tests: attaches directly to a test layer without a live UIDocument.</summary>
+        public void AttachForTest(VisualElement layer) { _safe = _full = layer; _testAttached = layer != null; }
+
+        /// <summary>EditMode tests: the root VisualElement of <paramref name="w"/>, if built.</summary>
+        public VisualElement RootOfForTest(ModWindow w) => _views.TryGetValue(w, out var v) ? v.Root : null;
 
         private bool Attach()
         {
-            if (_safe != null && _safe.panel != null) return true;
+            if (_safe != null && (_safe.panel != null || _testAttached)) return true;
             if (Ui.Instance is not { } ui || ui.GetComponent<UIDocument>() is not { } doc || doc.rootVisualElement is not { } root) return false;
             if (ui.SafeArea is not { } safeArea || root.IndexOf(safeArea) < 0) return false;
             // Under the game's UI tier (safe area, Scan, battle/field menus, results, messages) and under every front
@@ -124,7 +131,7 @@ namespace FFXU.Modding
         /// encounter counter and capture helper panel), avoiding standing HUD chrome (minimap, FPS HUD, booster badges,
         /// battle HUD) and earlier anchored windows with the shared smooth <see cref="HudAvoidance"/> rule.
         /// </summary>
-        internal void TickAnchored(Snapshot s, bool hidden, bool battle, bool gameMenu, double now, bool paused)
+        public void TickAnchored(Snapshot s, bool hidden, bool battle, bool gameMenu, double now, bool paused)
         {
             if (!Attach()) return;
             _hidden = hidden || (_nameEntryOpen && !_passwordOpen);
@@ -139,9 +146,7 @@ namespace FFXU.Modding
             _frameMotion = HudAvoidance.EaseAlpha(dt);
 
             if (_version != _host.WindowsVersion) Relist();
-            bool classic = FFXU.Runtime.Looks.LiveLook.Classic;
-            bool lookChanged = classic != _classic;
-            if (lookChanged) _classic = classic;
+            _classic = FFXU.Runtime.Looks.LiveLook.Classic;
             int shown = 0;
             _placedAnchored.Clear();
             var windows = _host.Windows;
@@ -154,8 +159,11 @@ namespace FFXU.Modding
                 {
                     var targetLayer = LayerFor(w);
                     if (v.Root.parent != targetLayer) targetLayer.Add(v.Root);
-                    if (lookChanged && w.Style == ModWindowStyle.Blitz)
+                    if (w.Style == ModWindowStyle.Blitz && v.FrameClassic != _classic && !w.LayoutDirty)
+                    {
                         ModWindowFrame.Apply(v.Root, w.Bare, w.Width, w.Style, _classic);
+                        v.FrameClassic = _classic;
+                    }
                 }
                 if (want && w.LayoutDirty) Layout(v);
                 if (want && w.Dirty) Content(v);
@@ -205,6 +213,11 @@ namespace FFXU.Modding
                 {
                     var targetLayer = LayerFor(w);
                     if (v.Root.parent != targetLayer) targetLayer.Add(v.Root);
+                    if (w.Style == ModWindowStyle.Blitz && v.FrameClassic != _classic && !w.LayoutDirty)
+                    {
+                        ModWindowFrame.Apply(v.Root, w.Bare, w.Width, w.Style, _classic);
+                        v.FrameClassic = _classic;
+                    }
                 }
                 if (want && w.LayoutDirty) Layout(v);
                 if (want && w.Dirty) Content(v);
@@ -454,6 +467,7 @@ namespace FFXU.Modding
             var hints = w.Follow >= 0 || w.AvoidHud ? UsageHints.DynamicTransform : UsageHints.None;
             if (v.Root.usageHints != hints) v.Root.usageHints = hints;
             ModWindowFrame.Apply(v.Root, w.Bare, w.Width, w.Style, _classic);
+            v.FrameClassic = _classic;
             st.height = w.Height > 0 ? new StyleLength(w.Height) : auto;
             st.overflow = Overflow.Hidden;
             v.Title.text = w.Title;
