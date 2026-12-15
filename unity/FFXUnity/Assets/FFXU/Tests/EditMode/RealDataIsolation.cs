@@ -69,6 +69,9 @@ public sealed class RealDataIsolation
         Directory.CreateDirectory(dir);
         _testDir = dir;
         Paths.SetDataForTest(dir);
+        // lane textcore-queue: a FontAsset an earlier test (or runtime code under it) destroyed must not stay in
+        // TextCore's atlas/kerning/feature queues, or this test's first text layout throws MissingReferenceException.
+        TextCoreTestFonts.PurgeDestroyed();
         ResetRuntime();
         _testStartUtc = DateTime.UtcNow;
         _settingsBefore = RealDataSnapshot.Settings();
