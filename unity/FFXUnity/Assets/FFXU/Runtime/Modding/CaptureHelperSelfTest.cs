@@ -225,8 +225,9 @@ namespace FFXU.Modding
 
             if (_mode == "capture")
             {
+                // A kill must count from whichever member strikes first, so --capture-kill arms the front line
                 var chrs = new List<byte>();
-                foreach (var c in (GameSettings.Arg("give-capture") ?? "0").Split(','))
+                foreach (var c in (GameSettings.Arg("give-capture") ?? (_doKill ? "0,1,2" : "0")).Split(','))
                 {
                     if (!byte.TryParse(c.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out byte chr) || chr > 17)
                     { Finish(false, $"--give-capture: '{c}' is not a character 0-17"); yield break; }
