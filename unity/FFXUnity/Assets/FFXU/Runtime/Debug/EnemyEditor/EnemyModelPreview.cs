@@ -167,6 +167,8 @@ namespace FFXU.Runtime.DebugTools
         private bool TryAttachCached(string modelName)
         {
             if (!AeonModelCache.TryBorrow(modelName, this, out var entry) || entry == null) return false;
+            DetachPendingInstantiate();
+            _loadTask = null;
             _borrowed = entry;
             _clip = entry.Clip;
             _clipKnown = true;
@@ -490,6 +492,9 @@ namespace FFXU.Runtime.DebugTools
 
         internal int DrawCountForTest => ActiveDraws.Count;
         internal Material? DrawMaterialForTest(int index) => index >= 0 && index < ActiveDraws.Count ? ActiveDraws[index].Material : null;
+        internal bool HasPendingInstantiateForTest => _instantiateTask != null;
+        internal void SetPendingInstantiateForTest(Task<ClassicLibrary.Instance?> task) => _instantiateTask = task;
+        internal bool TryAttachCachedForTest(string modelName) => TryAttachCached(modelName);
 
         private void CollectDraws(ClassicLibrary.Instance model) => CollectDrawsInto(model, _draws, _materials);
 
@@ -833,6 +838,24 @@ namespace FFXU.Runtime.DebugTools
             _drawnOnce = true;
         }
 
+        private void DetachPendingInstantiate()
+        {
+            if (_instantiateTask == null) return;
+            var late = _instantiateTask;
+            _instantiateTask = null;
+            if (SynchronizationContext.Current != null)
+            {
+                late.ContinueWith(t =>
+                {
+                    if (t.IsCompletedSuccessfully && t.Result is { } made)
+                    {
+                        made.DisposeCloth();
+                        DestroyObject(made.Root);
+                    }
+                }, TaskScheduler.FromCurrentSynchronizationContext());
+            }
+        }
+
         private void ClearModel()
         {
             if (_borrowed != null)
@@ -840,22 +863,7 @@ namespace FFXU.Runtime.DebugTools
                 AeonModelCache.Return(_borrowed, this);
                 _borrowed = null;
             }
-            if (_instantiateTask != null)
-            {
-                var late = _instantiateTask;
-                _instantiateTask = null;
-                if (SynchronizationContext.Current != null)
-                {
-                    late.ContinueWith(t =>
-                    {
-                        if (t.IsCompletedSuccessfully && t.Result is { } made)
-                        {
-                            made.DisposeCloth();
-                            DestroyObject(made.Root);
-                        }
-                    }, TaskScheduler.FromCurrentSynchronizationContext());
-                }
-            }
+            DetachPendingInstantiate();
             _mirrorCull.Dispose();
             _mirrorRevision = -1;
             if (_instance != null)

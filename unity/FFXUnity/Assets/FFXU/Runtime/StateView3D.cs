@@ -349,7 +349,7 @@ namespace FFXU.Runtime
             if (host.View.Current is not { } s) return;
             if (_camera == null) StartCamera();
             _library.Poll();
-            DebugTools.AeonModelCache.TickPreload(_library, s, MapLevel);
+            DebugTools.AeonModelCache.TickPreload(_library, s, MapLevel, _loadHold.Holding);
             PollBattleHair();
             var view = host.View;
             // The new room's characters start loading with the map, hidden, so the reveal is not waiting on them.

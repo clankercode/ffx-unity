@@ -89,6 +89,9 @@ namespace FFXU.Runtime.DebugTools
         internal static int ReadyCount => Entries.Count;
         internal static int FailedCount => FailedModels.Count;
         internal static double PreloadSeconds { get; private set; }
+        internal static double MaxTickMs { get; private set; }
+        internal static double TotalMainMs { get; private set; }
+        internal static int YieldedTicks { get; private set; }
         internal static long PreloadAllocatedBytes { get; private set; }
         internal static long PreloadGfxBytes { get; private set; }
         internal static long PreloadManagedBytes { get; private set; }
@@ -147,19 +150,42 @@ namespace FFXU.Runtime.DebugTools
             if (entry.Pivot != null) entry.Pivot.SetActive(false);
         }
 
-        /// <summary>
-        /// Advances background startup preloading by one non-blocking step (called from <see cref="StateView3D"/>).
-        /// Yields whenever a map load or transition is active so startup preload never delays room reveal.
-        /// </summary>
-        internal static void TickPreload(ClassicLibrary? library, Snapshot? s, string shownMapLevel)
+        /// <summary>True while a map transition, room character load, or load hold is active so preload yields.</summary>
+        internal static bool ShouldYield(Snapshot? s, string shownMapLevel, bool loadHoldActive = false)
         {
-            if (Disabled || _preloadDone || library == null || !library.Open) return;
+            if (loadHoldActive) return true;
             if (s != null)
             {
                 var w = s.World;
-                if (w.MapLoading || w.MapChange || w.SceneLoading) return;
-                if (MapPrefetch.IsMapLevel(w.Level) && shownMapLevel != w.Level) return;
+                if (w.MapLoading || w.MapChange || w.SceneLoading || w.CharactersLoading != 0) return true;
+                if (MapPrefetch.IsMapLevel(w.Level) && shownMapLevel != w.Level) return true;
             }
+            return false;
+        }
+
+        /// <summary>
+        /// Advances background startup preloading by one non-blocking step (called from <see cref="StateView3D"/>).
+        /// Yields whenever a map load, character load, or room load hold is active so startup preload never delays room reveal.
+        /// </summary>
+        internal static void TickPreload(ClassicLibrary? library, Snapshot? s, string shownMapLevel, bool loadHoldActive = false)
+        {
+            if (Disabled || _preloadDone || library == null || !library.Open) return;
+            if (ShouldYield(s, shownMapLevel, loadHoldActive)) { YieldedTicks++; return; }
+            long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+            try
+            {
+                TickPreloadCore(library);
+            }
+            finally
+            {
+                double ms = (System.Diagnostics.Stopwatch.GetTimestamp() - t0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+                TotalMainMs += ms;
+                if (ms > MaxTickMs) MaxTickMs = ms;
+            }
+        }
+
+        private static void TickPreloadCore(ClassicLibrary library)
+        {
 
             if (!_initialized)
             {
@@ -316,11 +342,12 @@ namespace FFXU.Runtime.DebugTools
             PreloadGfxBytes = Math.Max(0L, Profiler.GetAllocatedMemoryForGraphicsDriver() - _startGfxBytes);
             PreloadManagedBytes = Math.Max(0L, GC.GetTotalMemory(false) - _startManagedBytes);
             Debug.Log(string.Format(CultureInfo.InvariantCulture,
-                "ffx aeon-preload: ready {0}/{1} failed={2} in {3:F2}s (alloc +{4:F1} MB, gfx +{5:F1} MB, managed +{6:F1} MB)",
+                "ffx aeon-preload: ready {0}/{1} failed={2} in {3:F2}s (alloc +{4:F1} MB, gfx +{5:F1} MB, managed +{6:F1} MB, max-tick {7:F2}ms, total-main {8:F1}ms, yielded {9})",
                 Entries.Count, AllModels.Length, FailedModels.Count, PreloadSeconds,
                 PreloadAllocatedBytes / (1024.0 * 1024.0),
                 PreloadGfxBytes / (1024.0 * 1024.0),
-                PreloadManagedBytes / (1024.0 * 1024.0)));
+                PreloadManagedBytes / (1024.0 * 1024.0),
+                MaxTickMs, TotalMainMs, YieldedTicks));
         }
 
         private static void EnsureStage()
@@ -388,6 +415,9 @@ namespace FFXU.Runtime.DebugTools
             _initialized = false;
             _preloadDone = false;
             PreloadSeconds = 0.0;
+            MaxTickMs = 0.0;
+            TotalMainMs = 0.0;
+            YieldedTicks = 0;
             PreloadAllocatedBytes = 0;
             PreloadGfxBytes = 0;
             PreloadManagedBytes = 0;
