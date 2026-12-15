@@ -106,6 +106,7 @@ namespace FFXU.Runtime
         private bool _meshesAllocated;
 
         private bool _visible;
+        private bool _suppressedByModal;
         private bool _paused;
         private int _windowIdx = 1; // default 2s
         private int _hoverDisp = -1, _pinnedDisp = -1;
@@ -122,6 +123,7 @@ namespace FFXU.Runtime
         private double _selfCostEmaMs;
         public double SelfCostMs => _selfCostEmaMs;
         public bool IsShowing => _visible;
+        public bool IsSuppressedByModal => _suppressedByModal;
         public bool IsPaused => _paused;
         public int WindowIndex => _windowIdx;
         public double WindowSeconds => WindowOptions[_windowIdx];
@@ -150,11 +152,17 @@ namespace FFXU.Runtime
 
         private void Awake() => Instance = this;
 
+        /// <summary>True when a modal overlay (Bug Report dialog or Esc pause menu) must own visuals and focus.</summary>
+        internal static bool ShouldSuppressForModal(bool bugReportsActive, bool pauseBlocking) =>
+            bugReportsActive || pauseBlocking;
+
         /// <summary>Returns true if screen point (Input System bottom-left y-up) hits the visible panel.</summary>
         internal static bool ClaimsPress(Vector2 screenPos)
         {
             var inst = Instance;
-            if (inst == null || !inst._visible || inst._card == null || inst._card.panel is not { } panel) return false;
+            if (inst == null || !inst._visible || inst._suppressedByModal
+                || ShouldSuppressForModal(BugReports.Active, Ui.Instance?.Pause?.Blocking == true)
+                || inst._card == null || inst._card.panel is not { } panel) return false;
             var at = RuntimePanelUtils.ScreenToPanel(panel, new Vector2(screenPos.x, Screen.height - screenPos.y));
             return inst._card.worldBound.Contains(at);
         }
@@ -169,6 +177,26 @@ namespace FFXU.Runtime
 
         public void Toggle() => SetVisible(!_visible);
 
+        internal void SyncModalSuppression(bool suppressed)
+        {
+            if (!_visible || _card == null) return;
+            if (suppressed == _suppressedByModal) return;
+            _suppressedByModal = suppressed;
+            _card.style.display = suppressed ? DisplayStyle.None : DisplayStyle.Flex;
+            if (suppressed && _padFocus)
+            {
+                _padFocus = false;
+                SyncToolbarStyles();
+            }
+        }
+
+        internal void EnsureCollectorAcquired()
+        {
+            if (!_visible) return;
+            var collector = FrameTelemetryCollector.Ensure() ?? GetComponent<FrameTelemetryCollector>();
+            collector?.Acquire(this);
+        }
+
         public void SetVisible(bool on)
         {
             if (_visible == on) return;
@@ -177,10 +205,11 @@ namespace FFXU.Runtime
             {
                 AllocateMeshes();
                 if (_card == null) CreatePanel();
-                if (_card != null) _card.style.display = DisplayStyle.Flex;
+                _suppressedByModal = ShouldSuppressForModal(BugReports.Active, Ui.Instance?.Pause?.Blocking == true);
+                if (_card != null) _card.style.display = _suppressedByModal ? DisplayStyle.None : DisplayStyle.Flex;
                 RestorePosition();
                 SyncLook(force: true);
-                FrameTelemetryCollector.Instance?.Acquire(this);
+                EnsureCollectorAcquired();
                 _nextPlot = _nextText = 0.0;
                 _pinnedDisp = _pinnedGame = _hoverDisp = _hoverGame = -1;
                 _paused = false;
@@ -188,9 +217,10 @@ namespace FFXU.Runtime
             }
             else
             {
+                _suppressedByModal = false;
                 if (_card != null) _card.style.display = DisplayStyle.None;
                 _padFocus = false;
-                FrameTelemetryCollector.Instance?.Release(this);
+                (FrameTelemetryCollector.Instance ?? GetComponent<FrameTelemetryCollector>())?.Release(this);
                 DisposeMeshes();
             }
         }
@@ -247,13 +277,20 @@ namespace FFXU.Runtime
             var host = GameHost.Instance;
             if (host == null || !host.Started) return;
             var keys = Keyboard.current;
-            bool shift = keys != null && (keys.leftShiftKey.isPressed || keys.rightShiftKey.isPressed);
-            if (shift && FfxuKeys.PressedFree(host, FfxuAction.FrameTimes))
+            if (!BugReports.Active)
             {
-                Toggle();
-                return;
+                bool shift = keys != null && (keys.leftShiftKey.isPressed || keys.rightShiftKey.isPressed);
+                if (shift && FfxuKeys.PressedFree(host, FfxuAction.FrameTimes))
+                {
+                    Toggle();
+                    return;
+                }
             }
             if (!_visible || _card == null) return;
+            EnsureCollectorAcquired();
+            bool suppressed = ShouldSuppressForModal(BugReports.Active, Ui.Instance?.Pause?.Blocking == true);
+            SyncModalSuppression(suppressed);
+            if (suppressed) return;
 
             long selfStart = Stopwatch.GetTimestamp();
             HandleControls(keys, Gamepad.current, host);
@@ -288,7 +325,7 @@ namespace FFXU.Runtime
 
         private void HandleControls(Keyboard? keys, Gamepad? pad, GameHost host)
         {
-            if (!host.Focused) return;
+            if (!FfxuKeys.HotkeysFree(host)) return;
             bool shift = keys != null && (keys.leftShiftKey.isPressed || keys.rightShiftKey.isPressed);
             if (keys != null && shift)
             {

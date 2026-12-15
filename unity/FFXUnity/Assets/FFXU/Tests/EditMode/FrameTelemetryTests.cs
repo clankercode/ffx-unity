@@ -379,5 +379,60 @@ namespace FFXU.Tests.EditMode
                 UnityEngine.Object.DestroyImmediate(go);
             }
         }
+
+        [Test]
+        public void ModalSuppressionHidesCardAndDropsFocusWithoutClosingPanel()
+        {
+            Assert.That(FrameTelemetryView.ShouldSuppressForModal(bugReportsActive: true, pauseBlocking: false), Is.True);
+            Assert.That(FrameTelemetryView.ShouldSuppressForModal(bugReportsActive: false, pauseBlocking: true), Is.True);
+            Assert.That(FrameTelemetryView.ShouldSuppressForModal(bugReportsActive: false, pauseBlocking: false), Is.False);
+
+            var go = new UnityEngine.GameObject("TelemetryModalTest");
+            FrameTelemetryView? view = null;
+            try
+            {
+                view = go.AddComponent<FrameTelemetryView>();
+                view.SetVisible(true);
+                Assert.That(view.CardRoot!.style.display.value, Is.EqualTo(UnityEngine.UIElements.DisplayStyle.Flex));
+
+                view.SyncModalSuppression(true);
+                Assert.That(view.IsShowing, Is.True, "panel stays logically open while modal is up");
+                Assert.That(view.IsSuppressedByModal, Is.True);
+                Assert.That(view.CardRoot.style.display.value, Is.EqualTo(UnityEngine.UIElements.DisplayStyle.None),
+                    "card must hide so it never paints over or intercepts clicks on Bug Report / Esc menus");
+
+                view.SyncModalSuppression(false);
+                Assert.That(view.IsSuppressedByModal, Is.False);
+                Assert.That(view.CardRoot.style.display.value, Is.EqualTo(UnityEngine.UIElements.DisplayStyle.Flex));
+            }
+            finally
+            {
+                if (view != null) view.SetVisible(false);
+                UnityEngine.Object.DestroyImmediate(go);
+            }
+        }
+
+        [Test]
+        public void ShowingPanelBeforeCollectorInstallStillAcquiresCollector()
+        {
+            var go = new UnityEngine.GameObject("TelemetryOrderTest");
+            FrameTelemetryView? view = null;
+            try
+            {
+                view = go.AddComponent<FrameTelemetryView>();
+                // Simulate FrameTelemetryView.Install running before FrameTelemetryCollector.Install.
+                view.SetVisible(true);
+                var collector = go.AddComponent<FrameTelemetryCollector>();
+                view.EnsureCollectorAcquired();
+                Assert.That(collector.IsActive, Is.True, "collector must be acquired even if created after SetVisible(true)");
+                view.SetVisible(false);
+                Assert.That(collector.IsActive, Is.False);
+            }
+            finally
+            {
+                if (view != null) view.SetVisible(false);
+                UnityEngine.Object.DestroyImmediate(go);
+            }
+        }
     }
 }
