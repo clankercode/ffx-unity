@@ -2394,7 +2394,12 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      survive a save and reload? FFXU also hides chests, primers, exits, save spheres and NPC markers in unwalked
      cells; the game draws them through fog. Keep that, or match the game?
      Result:
-337. **Airship Helper is on from the start, passwords hidden** (owner request 2026-12-15, lane airship-helper-default).
+337. **Mirrored monsters no longer inside out** (B372 mirrored-models, 19bcd4f63). Gemini B (Sin, `--battle=77,0,3`
+     or the real fight), Sin's Right Fin and Penance's Left Arm were drawn inside out: their skinned bodies showed the
+     inside faces. They now look solid like their unmirrored twins, in battle, in CTB portraits and target outlines,
+     in both looks. Gemini A, Gandarewa and other monsters are unchanged. Do any other monsters look hollow?
+     Result:
+338. **Airship Helper is on from the start, passwords hidden** (owner request 2026-12-15, lane airship-helper-default).
      With a data folder that never saved a choice for it (or after switching the helper off and on again on Settings ›
      Mods), board the airship and open the NavMap (`hiku21`): the **Airship Destinations** window is there without
      switching anything on, and its password rows read `Pw #1` to `Pw #3`. Click **Show passwords** on it: the passwords
