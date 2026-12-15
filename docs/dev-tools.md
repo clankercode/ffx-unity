@@ -1009,9 +1009,11 @@ shows too. A battle with only a steal keeps its results: the empty skip counts t
 `flee-results.png` show the band; `--look=classic` and `--ui-scale=P` give the other look and sizes).
 `--battle-ui-then-load` (lane B430's review), with `--battle-ui-command=Steal`, makes a quick save in the field before
 the battle, and once the command's steal is recorded, loads that save from inside the battle (the battle is left first,
-lane B148). Back on the field it asks for the same battle again and fights it out with Confirm to its results, and passes
-only when those results list no steal (`next-battle-results.png`): a load, like a flee or a win, must not carry the
-steals of the battle before into the next one. The quick save goes to the run's own save folder; allow about 400 s
+lane B148). Back on the field it sets the battle party of `--party` with the thief swapped for the first reserve, asks
+for the same battle again and fights it out with Confirm to its results, and passes only when that battle's first
+command window shows no steal in the view and its results list none (`next-battle-results.png`): a load, like a flee or
+a win, must not carry the steals of the battle before into the next one, and the thief out of the party keeps the next
+battle from taking a new one. The quick save goes to the run's own save folder; allow about 400 s
 (`--selftest-timeout=400`).
 `--rlf-census=DIR` (lane B248 review, the colour-bar flashes after battles) adds a texture census: from the battle's
 end until 3 s after the field is back it logs, each frame, every texture created since the end began and every render
