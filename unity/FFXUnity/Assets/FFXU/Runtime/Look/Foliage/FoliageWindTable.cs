@@ -73,6 +73,9 @@ namespace FFXU.Runtime.Looks.Foliage
             { "klyt10", Indoors },
             { "klyt11", Indoors },
             { "klyt12", Indoors },
+            // Mt. Gagazet underground caves (Mountain Cave & Submerged Passage) are enclosed indoors, not ExposedWind
+            { "mtgz06", Indoors },
+            { "mtgz07", Indoors },
         };
 
         // Map family (4-letter folder prefix under /map/<family>/ or /btlmap/<family>/) -> wind profile.

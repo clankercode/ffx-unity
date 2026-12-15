@@ -3615,3 +3615,25 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   window. POSTLAND OK. Follow-ups: (a) LookTests' three `Is.Not.AllocatingGCMemory()` tests are the same class
   (skipped in batch); (b) notes still call the editor counter "this thread only"; (c) LeastBytes leaves the GC.Alloc
   recorder disabled and filtered after it returns.
+- **B369 gagazet-trial landed 00b1d5499** (86cd23953; agy Neon lane + agy Neon review: land, 2 fixes: underwater solid
+  occluder setup 5.4x faster on dense rooms (`bjyt02` 2.6 s → 0.48 s worker), hidden dynamic objects no longer count
+  as ceilings). Bug 1034: dry-floor occluder keeps sea flora off floors above the water; Gagazet caves indoors (only
+  `mtgz06`/`mtgz07` change class in the corpus census). Bug 1035: drawn rings = game within 0.011°; bounces are the
+  game's `mtgz0700.ebp` w22/w7 check. 142/142, sweep 3/3. POSTLAND OK. Owner checks 334-335. Follow-up: `cdsp07`
+  sits at indoor 0.84, just under the 0.85 sea-flora cutoff; watch it if the cutoff moves.
+- **B371 map-fog landed e2e8ac811** (e00c7ebe3; agy Neon lane + Opus-high review: land with follow-ups, 3 fixes:
+  masks rebuild when fog comes back on, `MapView.IsFogRevealed` argument order, fog ABI layout test both sides).
+  Native `ffxu_map_fog` reads the game's guide fog bitmap (read-only, copied only on change); only maps
+  0x246/0x248/0x24e/0x24f set it, other rooms do no mask work. Minimap, room map and Esc map, both looks, Settings
+  toggle, Lua API 19. Live sins02/omeg00, sweep 3/3. POSTLAND OK (native, compile, 413/416/0/3). Owner check 336.
+  Follow-ups: (a) `MapView.LoadRoom` allocates its two `FrameWorkers.Run` closures on every call (64 B/frame in every
+  room, older than B371); (b) owner choice on hiding markers in fog (the game draws them through); (c) optional
+  settings round-trip test for `Minimap.FogOfWar`.
+- **B372 mirrored-models landed 19bcd4f63** (894720b87; agy Neon lane + agy Neon review: land with follow-ups, 2 fix
+  commits: no per-frame ancestor walk on unmirrored models and mesh swap during fade keeps its fade-depth material;
+  dynamic negative-scale map objects). Skinned draws never get Unity's hardware mirror flip, so `SkinMirrorCull`
+  flips `_Cull` per submesh when bone world det × bindpose sign < 0, in every culling pass; mirror cameras compose.
+  Gemini B, Sin's Right Fin and Penance's Left Arm solid in both looks; B339's old test expectation was wrong. 515/517,
+  sweep 3/3, Gemini cost flat. Owner check 337. Follow-ups: (a) `BattlePortraits.Render` allocates 48 + 96 B per
+  non-party avatar per frame (older than B372); (b) `LoadingView`, `SpoilsModelStage`, `ReserveGearStage` aren't
+  wired to `SkinMirrorCull` (no mirrored assets today); (c) a submesh mixing bone parities would need a split.

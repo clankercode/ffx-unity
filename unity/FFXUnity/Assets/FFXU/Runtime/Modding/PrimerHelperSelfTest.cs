@@ -237,12 +237,23 @@ namespace FFXU.Modding
             rt.Host.Click(win, learnSavesIdx);
             yield return new WaitForSecondsRealtime(0.6f);
             if (game.PrimersKnown() != known0) { Finish(false, "the cheat-off refusal changed the letters"); yield break; }
-            if (rt.Toasts.Count != toastsBefore + 1 || !rt.Toasts[rt.Toasts.Count - 1].Contains("refused"))
+            string refused = rt.Toasts.Count > 0 ? rt.Toasts[rt.Toasts.Count - 1] : "";
+            string wantToast = "Primer Helper: " + ModHost.CheatsOffToast;
+            if (rt.Toasts.Count != toastsBefore + 1 || refused != wantToast)
             {
-                Finish(false, $"expected one refusal toast, got {rt.Toasts.Count - toastsBefore} (last '{(rt.Toasts.Count > 0 ? rt.Toasts[rt.Toasts.Count - 1] : "")}')");
+                Finish(false, $"expected one refusal toast '{wantToast}', got {rt.Toasts.Count - toastsBefore} (last '{refused}')");
                 yield break;
             }
-            Debug.Log(log + "cheat-off refused cleanly: " + rt.Toasts[rt.Toasts.Count - 1]);
+            // The toast shows whole on the screen's own pickup feed: its row is no wider than the feed's one line
+            int toastRow = -1;
+            for (int i = 0; i < ui.Pickups.Count; i++) if (ui.Pickups.RowText(i) == refused) toastRow = i;
+            float width = toastRow < 0 ? -1 : ui.Pickups.RowTextWidth(toastRow);
+            Debug.Log(log + $"cheat-off refused cleanly: '{refused}' ({width:0} px of {PickupFeed.TextMaxWidth:0} on screen)");
+            if (width < 0 || width > PickupFeed.TextMaxWidth)
+            {
+                Finish(false, $"the refusal toast '{refused}' does not show whole: {width:0} px, a pickup feed row shows {PickupFeed.TextMaxWidth:0}");
+                yield break;
+            }
             yield return CaptureShot(Path.Combine(_shotsDir, $"{_prefix}-02-refused.png"));
 
             // 5. Allow cheat mods ON: learn everything the saves hold
