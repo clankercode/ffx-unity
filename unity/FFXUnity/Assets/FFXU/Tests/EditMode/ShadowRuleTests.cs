@@ -724,5 +724,28 @@ namespace FFXU.Tests.EditMode
             StringAssert.Contains("Cull Off", caster.Value);
             StringAssert.Contains("#pragma vertex FoliageVert", caster.Value);
         }
+
+        [Test]
+        public void NonAddBlendOpCutMaterialsNeitherReceiveNorCast()
+        {
+            // lane B401 review: subtractive / reverse-subtractive cut blends are darkening effects, not opaque-like
+            // cut surfaces, so IsCutSurface must require BlendOp.Add
+            LiveLook.ResetForTest(classic: false, pinned: false);
+            var sub = MapMaterial("ClassicMap", BlendMode.SrcAlpha, BlendMode.OneMinusSrcAlpha, true, true, .5f);
+            var revSub = MapMaterial("ClassicMap", BlendMode.SrcAlpha, BlendMode.OneMinusSrcAlpha, true, true, .5f);
+            sub.SetFloat("_BlendOp", (float)BlendOp.Subtract);
+            revSub.SetFloat("_BlendOp", (float)BlendOp.ReverseSubtract);
+            try
+            {
+                foreach (var m in new[] { sub, revSub })
+                {
+                    ShadowSettings.Material(m, "map");
+                    Assert.That(m.GetFloat("_ShadowReceive"), Is.EqualTo(0), $"BlendOp {m.GetFloat("_BlendOp")} must not receive");
+                    Assert.IsFalse(m.GetShaderPassEnabled("ShadowCaster"));
+                    Assert.IsFalse(ShadowSettings.PlantCasts(m));
+                }
+            }
+            finally { Object.DestroyImmediate(sub); Object.DestroyImmediate(revSub); }
+        }
     }
 }

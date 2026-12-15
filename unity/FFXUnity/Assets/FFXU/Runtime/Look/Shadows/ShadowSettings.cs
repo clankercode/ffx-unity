@@ -176,16 +176,18 @@ namespace FFXU.Runtime.Looks
             return solid || IsCutSurface(classic);
         }
 
-        private static readonly int Cut = Shader.PropertyToID("_AlphaThreshold");
+        private static readonly int Cut = Shader.PropertyToID("_AlphaThreshold"), BlendOpId = Shader.PropertyToID("_BlendOp");
 
         /// <summary>
-        /// Lane B401: drawn blended over what is behind (SrcAlpha, OneMinusSrcAlpha) with an alpha cut above 0 and the
-        /// depth write: the pixels kept are the surface's own, so a shadow on them is a shadow on the surface. Additive
-        /// and premultiplied materials (glows, shafts) and those that leave the depth alone (films) are not.
+        /// Lane B401: drawn blended over what is behind (SrcAlpha, OneMinusSrcAlpha, BlendOp.Add) with an alpha cut
+        /// above 0 and the depth write: the pixels kept are the surface's own, so a shadow on them is a shadow on the
+        /// surface. Additive, subtractive and premultiplied materials (glows, shafts, darkeners) and those that leave
+        /// the depth alone (films) are not.
         /// </summary>
         internal static bool IsCutSurface(Material m) =>
             Mathf.Approximately(m.GetFloat("_SrcBlend"), (float)BlendMode.SrcAlpha)
             && Mathf.Approximately(m.GetFloat("_DstBlend"), (float)BlendMode.OneMinusSrcAlpha)
+            && (!m.HasProperty(BlendOpId) || Mathf.Approximately(m.GetFloat(BlendOpId), (float)BlendOp.Add))
             && m.HasProperty(DepthWrite) && m.GetFloat(DepthWrite) > .5f
             && m.IsKeywordEnabled("FFX_ALPHA_TEST") && m.HasProperty(Cut) && m.GetFloat(Cut) > 0;
 
