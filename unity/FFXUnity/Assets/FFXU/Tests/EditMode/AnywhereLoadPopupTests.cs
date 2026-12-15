@@ -6,6 +6,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using FFXU.Runtime.Allocation;
 using FFXU.Runtime.Saves;
 using FFXU.Runtime.UI;
 using NUnit.Framework;
@@ -481,9 +482,11 @@ namespace FFXU.Tests
             {
                 var library = new SaveLibrary(root);
                 var bytes = new byte[SaveLibrary.SaveSize];
-                for (int i = 5; i < 12; ++i) bytes[i] = 0xff;
-                bytes[5] = 0; // Tidus
+                for (int i = 0; i < 3; ++i) bytes[SaveLibrary.FrontLineOffset + i] = 0xff;
+                for (int i = 0; i < 17; ++i) bytes[SaveLibrary.ReserveOffset + i] = 0xff;
+                bytes[SaveLibrary.FrontLineOffset] = 0; // Tidus
                 const int rec = 0x40 + 0x55cc;
+                bytes[rec + 0x2c] = 0x11;                               // Join + Joined
                 BitConverter.GetBytes(520u).CopyTo(bytes, rec + 0x1c);  // Hp
                 BitConverter.GetBytes(12u).CopyTo(bytes, rec + 0x20);   // Mp
                 BitConverter.GetBytes(720u).CopyTo(bytes, rec + 0x24);  // MaxHp
@@ -849,6 +852,137 @@ namespace FFXU.Tests
                 }
             }
             finally { UnityEngine.Object.DestroyImmediate(picture); }
+        }
+
+        [TestCase(1024, 768, 0.85f, false, false)]   // 4:3, 85%, Esc menu
+        [TestCase(1024, 768, 1.50f, false, false)]   // 4:3, 150%, Esc menu
+        [TestCase(1440, 1080, 1.00f, true, false)]   // 4:3, 100%, standalone Load
+        [TestCase(1440, 1080, 1.50f, true, true)]    // 4:3, 150%, standalone Save
+        [TestCase(1920, 1080, 1.00f, false, false)]  // 16:9, 100%, Esc menu
+        [TestCase(1920, 1080, 1.25f, false, false)]  // 16:9, 125%, Esc menu
+        [TestCase(1920, 1080, 1.50f, true, false)]   // 16:9, 150%, standalone Load
+        [TestCase(2560, 1080, 0.85f, false, false)]  // 21:9, 85%, Esc menu
+        [TestCase(2560, 1080, 1.50f, false, false)]  // 21:9, 150%, Esc menu (compact with 21:9 picture)
+        [TestCase(2560, 1080, 1.50f, true, true)]    // 21:9, 150%, standalone Save (compact with 21:9 picture)
+        public void SevenPartyRowsFitAcrossAspectsScalesAndScreens(int width, int height, float uiScale, bool standalone, bool saving)
+        {
+            // Match the picture's aspect to the screen (so 21:9 exercises wide thumbnails in compact mode).
+            var picture = new Texture2D(width / 4, height / 4);
+            try
+            {
+                using var host = new LayoutHost();
+                var page = new AnywhereLoadView();
+                host.Root.Add(page);
+                var headerBytes = new byte[0x40];
+                BitConverter.GetBytes(102u * 3600u + 34u * 60u + 56u).CopyTo(headerBytes, 0x10); // 102:34:56
+                BitConverter.GetBytes(9999999u).CopyTo(headerBytes, 0x14);                        // 9,999,999 Gil
+                var entry = QuickEntry("q638", "Gagazet - Mountain Cave", 638);
+                entry.Header = new SaveHeader(headerBytes);
+                page.Present(new[] { entry }, _ => picture, menu: !standalone, saving: saving);
+                page.SetPlace("", "", true, "Last saved 3 min ago (quick save)");
+                host.LayoutAt(width, height, uiScale);
+                if (saving)
+                {
+                    var list = (ListView)typeof(AnywhereLoadView).GetField("_list", Any)!.GetValue(page)!;
+                    list.selectedIndex = 1;
+                    host.StepLayout(4);
+                }
+                var populate = typeof(AnywhereLoadView).GetMethod("PopulatePartyTable", Any)!;
+                populate.Invoke(page, new object[] { SevenMembers() });
+                host.StepLayout(4);
+
+                var details = page.Q<ScrollView>(className: "save-details")!;
+                var frame = page.Q<VisualElement>("save-picture-frame")!;
+                var table = page.Q<VisualElement>("save-party-table")!;
+                var intro = page.Q<VisualElement>("save-detail-intro")!;
+                var textBlock = page.Q<VisualElement>("save-detail-text")!;
+                var metaRow = page.Q<VisualElement>(className: "save-meta-row")!;
+                var viewport = details.contentViewport.worldBound;
+                float expectedAspect = (float)picture.width / picture.height;
+
+                Assert.That(ShownRows(table), Has.Count.EqualTo(8), "header + 7 rows");
+                Assert.That(frame.style.display.value, Is.EqualTo(DisplayStyle.Flex));
+                Assert.That(frame.layout.width / frame.layout.height, Is.EqualTo(expectedAspect).Within(0.03f), "picture keeps its aspect");
+                Assert.That(table.worldBound.yMax, Is.LessThanOrEqualTo(viewport.yMax + 0.5f),
+                    $"7 rows fit at {width}x{height} {uiScale:P0} standalone={standalone} saving={saving}: table yMax {table.worldBound.yMax:F1} vs pane {viewport.yMax:F1}");
+                Assert.That(metaRow.worldBound.xMax, Is.LessThanOrEqualTo(textBlock.worldBound.xMax + 0.5f),
+                    $"Play time / Gil stay inside text block at {width}x{height} {uiScale:P0}");
+                if (details.ClassListContains("save-details-compact"))
+                {
+                    Assert.That(textBlock.worldBound.xMax, Is.LessThanOrEqualTo(frame.worldBound.xMin + 0.5f),
+                        "text keeps clear of wide thumbnail in compact mode");
+                    Assert.That(frame.worldBound.xMax, Is.LessThanOrEqualTo(intro.worldBound.xMax + 1f));
+                }
+            }
+            finally { UnityEngine.Object.DestroyImmediate(picture); }
+        }
+
+        [Test]
+        public void DetailsPanelDoesNotAllocatePerFrameAndReadsPartyOncePerSelection()
+        {
+            // 1. Steady-state per-frame SetPlace ticks with 7 party rows allocate zero managed bytes.
+            using var host = new LayoutHost();
+            var page = new AnywhereLoadView();
+            host.Root.Add(page);
+            var save = QuickEntry("q1", "Gagazet", 1);
+            page.Present(new[] { save }, menu: true);
+            page.SetPlace("", "", true, "Last saved 1 min ago (quick save)");
+            host.LayoutAt(1920, 1080, 1.5f);
+            var populate = typeof(AnywhereLoadView).GetMethod("PopulatePartyTable", Any)!;
+            populate.Invoke(page, new object[] { SevenMembers() });
+            host.StepLayout(4);
+
+            if (AllocCounter.Available)
+            {
+                page.SetPlace("", "", true, "Last saved 1 min ago (quick save)");
+                long bytes = Allocations.LeastBytes(() =>
+                {
+                    long before = AllocCounter.TotalBytes();
+                    for (int i = 0; i < 60; i++)
+                        page.SetPlace("", "", true, "Last saved 1 min ago (quick save)");
+                    return AllocCounter.Since(before);
+                });
+                Assert.That(bytes, Is.EqualTo(0), "steady-state per-frame SetPlace ticks must allocate 0 bytes");
+            }
+
+            // 2. Reading happens strictly once per selected save, never re-reading on repeated UpdateActions/SetPlace.
+            var root = Path.Combine(Path.GetTempPath(), "ffxu-read-once-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                var library = new SaveLibrary(root);
+                var data = new byte[SaveLibrary.SaveSize];
+                for (int i = 0; i < 3; i++) data[SaveLibrary.FrontLineOffset + i] = 0xff;
+                for (int i = 0; i < 17; i++) data[SaveLibrary.ReserveOffset + i] = 0xff;
+                data[SaveLibrary.FrontLineOffset] = 0;
+                data[0x40 + 0x55cc + 0x2c] = 0x11;
+                var entryA = library.Save(data, "{}", null, "Save A", true);
+                var entryB = library.Save(data, "{}", null, "Save B", true);
+
+                page.Present(new[] { entryA, entryB }, menu: true);
+                typeof(AnywhereLoadView).GetField("_library", Any)!.SetValue(page, library);
+                var showDetails = typeof(AnywhereLoadView).GetMethod("ShowDetails", Any)!;
+                var updateActions = typeof(AnywhereLoadView).GetMethod("UpdateActions", Any)!;
+                // Reset _shown so the first selection triggers ReadParty.
+                typeof(AnywhereLoadView).GetField("_shown", Any)!.SetValue(page, null);
+
+                Assert.That(page.PartyReadCountForTest, Is.EqualTo(0));
+                showDetails.Invoke(page, new object?[] { entryA });
+                Assert.That(page.PartyReadCountForTest, Is.EqualTo(1), "selecting save A reads its party once");
+
+                // Repeated calls for the same selected save must not re-read.
+                for (int i = 0; i < 10; i++)
+                {
+                    showDetails.Invoke(page, new object?[] { entryA });
+                    updateActions.Invoke(page, null);
+                }
+                Assert.That(page.PartyReadCountForTest, Is.EqualTo(1), "repeated updates for the same save must not re-read");
+
+                // Selecting save B reads once for save B.
+                showDetails.Invoke(page, new object?[] { entryB });
+                Assert.That(page.PartyReadCountForTest, Is.EqualTo(2), "selecting save B reads once for save B");
+                page.Hide(); // bump generation so background tasks exit cleanly
+            }
+            finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
         }
 
         [TestCase(1920, 1080, 1.0f)]
