@@ -14,6 +14,7 @@
     position: relative;
     width: 94%;
     max-width: 1120px;
+    height: 640px;
     max-height: 94%;
     padding: 12px 18px 10px 18px;
     flex-direction: column;
@@ -414,6 +415,7 @@ Button.shop-tab-focused {
 
 .shop-detail-bottom {
     flex-shrink: 0;
+    margin-top: auto;
     padding-top: 8px;
 }
 
@@ -445,6 +447,18 @@ Button.shop-action-btn:disabled {
     color: #9bb0b3;
     border-color: #426a70;
     background-color: #162b30;
+}
+
+Button.shop-sell-marked-btn {
+    margin-left: 8px;
+    border-color: #f3a86b;
+    color: #ffe8cc;
+    background-color: #3a2d24;
+}
+
+Button.shop-sell-marked-btn:hover {
+    background-color: #523b2c;
+    border-color: #ffd3a8;
 }
 
 .shop-hint {
@@ -702,6 +716,16 @@ Button.shop-modal-btn-selected {
 .shop-classic .ui-row-selected > Label,
 .shop-classic .ui-row-selected > .ui-count {
     color: #fff27a;
+}
+
+.shop-classic .ui-row-selected > Label.ui-gear-mark-sale,
+.shop-classic .ui-row-disabled.ui-row-selected > Label.ui-gear-mark-sale {
+    color: #201204;
+}
+
+.shop-classic .ui-row-selected > Label.ui-gear-mark-fav,
+.shop-classic .ui-row-disabled.ui-row-selected > Label.ui-gear-mark-fav {
+    color: #1c1404;
 }
 
 .shop-classic .ui-row-disabled.ui-row-selected {

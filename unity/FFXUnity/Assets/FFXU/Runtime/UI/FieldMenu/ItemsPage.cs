@@ -340,7 +340,7 @@ namespace FFXU.Runtime.UI.FieldMenu
             float layer = _layer.contentRect.height, panel = _panel.layout.height, content = _listContentRow.layout.height;
             float avail;
             if (layer > 1f && panel > 1f && !float.IsNaN(content))
-                avail = Math.Max(content, layer * 0.92f - (panel - content));
+                avail = Math.Max(content, Math.Min(640f, layer * 0.92f) - (panel - content));
             else
                 avail = _listContentRow.contentRect.height;
             if (!(avail > 1f)) return;
@@ -359,7 +359,7 @@ namespace FFXU.Runtime.UI.FieldMenu
             float layer = _layer.contentRect.height, panel = _panel.layout.height, content = _targetContent.layout.height;
             float avail;
             if (layer > 1f && panel > 1f && !float.IsNaN(content))
-                avail = Math.Max(content, layer * 0.92f - (panel - content));
+                avail = Math.Max(content, Math.Min(640f, layer * 0.92f) - (panel - content));
             else
                 avail = _targetContent.contentRect.height;
             if (!(avail > 1f)) return;
