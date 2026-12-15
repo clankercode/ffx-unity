@@ -335,6 +335,168 @@ namespace FFXU.Tests
                 $"Abilities panel height jumped ({abLong.height:F1} -> {abShort.height:F1})");
         }
 
+        private static (int pw, int ph) LogicalPanelSize(int screenW, int screenH, float uiScale)
+        {
+            float ppu = InterfaceScale.PixelsPerUnit(screenW, screenH);
+            float panel = InterfaceScale.Panel(uiScale, screenW, screenH);
+            float scale = ppu * panel;
+            return (Mathf.RoundToInt(screenW / scale), Mathf.RoundToInt(screenH / scale));
+        }
+
+        private static void AssertInside(Rect child, Rect parent, string what)
+        {
+            Assert.That(child.width, Is.GreaterThan(1f), $"{what} width collapsed ({child})");
+            Assert.That(child.height, Is.GreaterThan(1f), $"{what} height collapsed ({child})");
+            Assert.That(child.xMin, Is.GreaterThanOrEqualTo(parent.xMin - 1.5f), $"{what} clipped left ({child} vs {parent})");
+            Assert.That(child.xMax, Is.LessThanOrEqualTo(parent.xMax + 1.5f), $"{what} clipped right ({child} vs {parent})");
+            Assert.That(child.yMin, Is.GreaterThanOrEqualTo(parent.yMin - 1.5f), $"{what} clipped top ({child} vs {parent})");
+            Assert.That(child.yMax, Is.LessThanOrEqualTo(parent.yMax + 1.5f), $"{what} clipped bottom ({child} vs {parent})");
+        }
+
+        [TestCase(1920, 1080, 0.85f)]
+        [TestCase(1920, 1080, 1.00f)]
+        [TestCase(1920, 1080, 1.25f)]
+        [TestCase(1920, 1080, 2.00f)]
+        [TestCase(2560, 1080, 0.85f)]
+        [TestCase(2560, 1080, 1.00f)]
+        [TestCase(2560, 1080, 1.25f)]
+        [TestCase(2560, 1080, 2.00f)]
+        [TestCase(1280, 960, 0.85f)]
+        [TestCase(1280, 960, 1.00f)]
+        [TestCase(1280, 960, 1.25f)]
+        [TestCase(1280, 960, 2.00f)]
+        public void EquipAndShopSteadyAndUnclippedAcrossScalesAndAspects(int screenW, int screenH, float uiScale)
+        {
+            var (pw, ph) = LogicalPanelSize(screenW, screenH, uiScale);
+            var viewport = new Rect(0, 0, pw, ph);
+            string tag = $"{screenW}x{screenH}@{Mathf.RoundToInt(uiScale * 100)}%(panel {pw}x{ph})";
+
+            using var harness = new PanelHarness(pw, ph);
+            using var page = new EquipmentPage(harness.Root, null);
+            var eqText = new FakeEquipText();
+
+            page.RenderStagedForTest(MakeEquipState(altMode: 0, listOpen: true, entryCount: 9, cursor: 7, first: 2, wornSlots: 4), eqText, classic: false);
+            harness.Layout();
+            var eqW = page.PanelBounds;
+            AssertInside(eqW, viewport, $"Equip panel {tag}");
+            AssertInside(page.SlotElement(0).worldBound, eqW, $"Equip weapon card {tag}");
+            AssertInside(page.SlotElement(1).worldBound, eqW, $"Equip armour card {tag}");
+            AssertInside(harness.Root.Q("equip-footer").worldBound, eqW, $"Equip footer {tag}");
+            AssertInside(harness.Root.Q("equip-lower").worldBound, eqW, $"Equip lower {tag}");
+            Assert.That(page.SlotElement(1).worldBound.yMax, Is.LessThanOrEqualTo(harness.Root.Q("equip-footer").worldBound.yMin + 1f),
+                $"Equip armour card overlaps footer at {tag}");
+
+            page.RenderStagedForTest(MakeEquipState(altMode: 1, listOpen: false, entryCount: 5, cursor: -1, first: 0, wornSlots: 1), eqText, classic: false);
+            harness.Layout();
+            var eqA = page.PanelBounds;
+            Assert.That(eqA.height, Is.EqualTo(eqW.height).Within(0.5f), $"Equip height jump at {tag}");
+            page.Show(false);
+
+            var shop = new ShopView(harness.Root, null);
+            var shopText = new FakeShopText();
+            var shopState = new ShopState
+            {
+                Flags = ShopState.FlagOpen | ShopState.FlagWeaponShop | ShopState.FlagReady | ShopState.FlagInputReady | ShopState.FlagFreeEquipSlot,
+                Page = ShopPage.SellList,
+                ActiveTab = 1,
+                ListCursor = 0,
+                ListVisible = 9,
+                Gil = 5000,
+                EquipUsed = 12,
+                EquipMax = 200,
+            };
+            for (int i = 0; i < 2; i++)
+                shopState.Buy.Add(new ShopEntry { Id = (ushort)(10 + i), Flags = ShopEntry.FlagIsGear | ShopEntry.FlagCanBuy, Price = 500, GearNameRec = (uint)(100 + i), OwnerChr = 0, Slots = 2 });
+            for (int i = 0; i < 12; i++)
+                shopState.Sell.Add(new ShopEntry { Id = (ushort)(0x5000 + i), Flags = ShopEntry.FlagIsGear | ShopEntry.FlagSellable, Price = 250, GearNameRec = (uint)(200 + i), OwnerChr = 0, Slots = 4, Ability0 = 0x8001, Ability1 = 0x8002 });
+
+            shop.RenderStagedForTest(shopState, shopText, classic: false);
+            harness.Layout();
+            var shSell = shop.PanelBounds;
+            AssertInside(shSell, viewport, $"Shop panel {tag}");
+            AssertInside(shop.ActionButton.worldBound, shSell, $"Shop Sell button {tag}");
+            AssertInside(shop.SellMarkedButton.worldBound, shSell, $"Shop Sell Marked button {tag}");
+            AssertInside(harness.Root.Q("shop-footer").worldBound, shSell, $"Shop footer {tag}");
+
+            shopState.Page = ShopPage.BuyList;
+            shopState.ActiveTab = 0;
+            shop.RenderStagedForTest(shopState, shopText, classic: false);
+            harness.Layout();
+            var shBuy = shop.PanelBounds;
+            Assert.That(shBuy.height, Is.EqualTo(shSell.height).Within(0.5f), $"Shop height jump at {tag}");
+        }
+
+        [Test]
+        public void StatusAndOverdrivePagesKeepSteadyPanelHeightsAcrossSubPages()
+        {
+            using var harness = new PanelHarness(1600, 900);
+            var text = new FakeSoText();
+
+            var status = new StatusPage(harness.Root, null);
+            var st = new StatusPageState
+            {
+                Update = 1,
+                Flags = StatusPageState.FlagOpen | StatusPageState.FlagInputReady | StatusPageState.FlagHasWeapon | StatusPageState.FlagHasArmor,
+                ChrId = 0,
+                SubPage = -1,
+                MemberCount = 4,
+                Hp = 520, MaxHp = 520, BaseMaxHp = 520,
+                Mp = 40, MaxMp = 40, BaseMaxMp = 40,
+            };
+            status.RenderStagedForTest(st, null, text, classic: false);
+            harness.Layout();
+            var stMain = status.PanelBounds;
+
+            st.Flags |= StatusPageState.FlagInSubPage;
+            st.SubPage = 0;
+            st.SubCommandCount = 4;
+            for (int i = 0; i < 4; i++) st.SubCommands[i] = (ushort)(0x3000 + i);
+            status.RenderStagedForTest(st, null, text, classic: false);
+            harness.Layout();
+            var stSub = status.PanelBounds;
+            status.Show(false);
+            Assert.That(stSub.height, Is.EqualTo(stMain.height).Within(0.5f),
+                $"Status panel height jumped ({stMain.height:F1} -> {stSub.height:F1})");
+
+            var od = new OverdrivePage(harness.Root, null);
+            var odState = new OverdriveMenuState
+            {
+                Flags = OverdriveMenuState.FlagOpen | OverdriveMenuState.FlagInputReady,
+                ChrId = 0,
+                Focus = OverdriveFocus.ModesList,
+                BarCursor = 1,
+                ModeCount = 17,
+                LearnedModeCount = 17,
+                ListCursor = 0,
+            };
+            for (int i = 0; i < 17; i++)
+                odState.Modes[i] = new OverdriveModeRecord { ModeId = (byte)i, Flags = OverdriveModeRecord.FlagLearned, GameListIndex = (sbyte)i };
+            od.RenderStagedForTest(odState, null, text, classic: false);
+            harness.Layout();
+            var odModes = od.PanelBounds;
+
+            odState.Focus = OverdriveFocus.OverdrivesList;
+            odState.BarCursor = 0;
+            odState.TechCount = 2;
+            odState.Techs[0] = new OverdriveTechRecord { Id = 0x3001, Kind = OverdriveTechRecord.KindCommand, Learned = 1 };
+            odState.Techs[1] = new OverdriveTechRecord { Id = 0x3002, Kind = OverdriveTechRecord.KindCommand, Learned = 1 };
+            od.RenderStagedForTest(odState, null, text, classic: false);
+            harness.Layout();
+            var odTechs = od.PanelBounds;
+            od.Show(false);
+            Assert.That(odTechs.height, Is.EqualTo(odModes.height).Within(0.5f),
+                $"Overdrive panel height jumped ({odModes.height:F1} -> {odTechs.height:F1})");
+        }
+
+        private sealed class FakeSoText : IStatusOverdriveText
+        {
+            public string Raw(byte[] bytes) => bytes != null && bytes.Length > 0 ? Encoding.UTF8.GetString(bytes) : "";
+            public string KernelName(int id) => $"K{id:x4}";
+            public string KernelHelp(int id) => $"Help {id:x4}";
+            public string Member(Snapshot? s, int index) => $"M{index}";
+            public string GearName(uint gearNameRec) => $"Gear {gearNameRec}";
+        }
+
         private sealed class FakeItemsText : IItemsTextResolver
         {
             public string Kernel(int id) => $"Item {id:x4}";
