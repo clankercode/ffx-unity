@@ -67,6 +67,8 @@ pub const BYTES: usize = 16 + MAX_ROWS * 8; // 96 bytes
 pub const COMP_NONE: u8 = 0;
 pub const COMP_LEAGUE: u8 = 1;
 pub const COMP_TOURNAMENT: u8 = 2;
+/// Competition selector for `read_competition` / `ffxu_blitz_competition_scorers` (auto-detect active competition).
+pub const COMP_AUTO: u8 = 0;
 
 /// Record flags in the wire record.
 pub const FLAG_IN_MATCH: u8 = 0x01;
@@ -154,7 +156,7 @@ fn has_setup_window(blitz: &BlitzState) -> bool {
 /// Reads the running competition's top scorers from guest memory (read-only, zero heap allocation).
 #[must_use]
 pub fn read<S: Source>(src: &S, blitz: &BlitzState) -> BlitzScorers {
-    let mut out = BlitzScorers { update: blitz.update, ..BlitzScorers::default() };
+    let out = BlitzScorers { update: blitz.update, ..BlitzScorers::default() };
     let in_match = (blitz.flags & FLAG_ACTIVE) != 0 && (blitz.flags & FLAG_TUTORIAL) == 0;
     let in_setup_event = (blitz.flags & FLAG_SETUP) != 0;
     if !in_match && !in_setup_event {
@@ -197,6 +199,102 @@ pub fn read<S: Source>(src: &S, blitz: &BlitzState) -> BlitzScorers {
         _ => return out,
     };
 
+    let include_live = in_match || (in_setup_event && half_time);
+    build_scorers(src, blitz.update, competition, round, goals_off, in_match, in_setup_event, half_time, include_live)
+        .unwrap_or(out)
+}
+
+/// Reads the save's Spira League or Yevon Cup top scorers on demand (API 23, `ffxu_blitz_competition_scorers`),
+/// including on the main stadium menu and on the field whenever a post-Luca save is loaded.
+///
+/// `comp_req`: `0` (`COMP_AUTO`) picks the active competition (preferring `COMPETITION_MODE`), `1` (`COMP_LEAGUE`)
+/// reads Spira League, `2` (`COMP_TOURNAMENT`) reads Yevon Cup. Live `GOAL_LOG` entries are added only when a
+/// match (or half-time) is running for the same competition.
+#[must_use]
+pub fn read_competition<S: Source>(src: &S, comp_req: u8, blitz: Option<&BlitzState>) -> Option<BlitzScorers> {
+    if !crate::cheats::is_game_loaded(src) {
+        return None;
+    }
+    let story = read_u16(src, SAVE_DATA + off::STORY_PROGRESS)?;
+    if story <= STORY_AFTER_LUCA {
+        return None;
+    }
+
+    let mode = read_u8(src, SAVE_DATA + off::COMPETITION_MODE)?;
+    let league_round = read_u8(src, SAVE_DATA + off::LEAGUE_ROUND).unwrap_or(0);
+    let tourney_state = read_u8(src, SAVE_DATA + off::TOURNEY_STATE).unwrap_or(0);
+    let league_active = (1..=10).contains(&league_round);
+    let tourney_active = (20..=22).contains(&tourney_state);
+
+    let (competition, round, goals_off) = match comp_req {
+        COMP_LEAGUE => {
+            if !league_active && !has_any_goals(src, off::LEAGUE_GOALS) {
+                return None;
+            }
+            let r = if league_active { league_round } else { 0 };
+            (COMP_LEAGUE, r, off::LEAGUE_GOALS)
+        }
+        COMP_TOURNAMENT => {
+            if !tourney_active && !has_any_goals(src, off::TOURNEY_GOALS) {
+                return None;
+            }
+            let r = if tourney_active { tourney_state - 19 } else { 0 };
+            (COMP_TOURNAMENT, r, off::TOURNEY_GOALS)
+        }
+        COMP_AUTO => {
+            if mode == 0 && league_active {
+                (COMP_LEAGUE, league_round, off::LEAGUE_GOALS)
+            } else if mode == 1 && tourney_active {
+                (COMP_TOURNAMENT, tourney_state - 19, off::TOURNEY_GOALS)
+            } else if league_active {
+                (COMP_LEAGUE, league_round, off::LEAGUE_GOALS)
+            } else if tourney_active {
+                (COMP_TOURNAMENT, tourney_state - 19, off::TOURNEY_GOALS)
+            } else if has_any_goals(src, off::LEAGUE_GOALS) {
+                (COMP_LEAGUE, 0, off::LEAGUE_GOALS)
+            } else if has_any_goals(src, off::TOURNEY_GOALS) {
+                (COMP_TOURNAMENT, 0, off::TOURNEY_GOALS)
+            } else {
+                return None;
+            }
+        }
+        _ => return None,
+    };
+
+    let mode_matches = (mode == 0 && competition == COMP_LEAGUE) || (mode == 1 && competition == COMP_TOURNAMENT);
+    let (update, in_match, in_setup) = match blitz {
+        Some(b) if mode_matches => {
+            let m = (b.flags & FLAG_ACTIVE) != 0 && (b.flags & FLAG_TUTORIAL) == 0;
+            let s = (b.flags & FLAG_SETUP) != 0 && has_setup_window(b);
+            (b.update, m, s)
+        }
+        _ => (0, false, false),
+    };
+    let half_time = (in_match || in_setup) && read_u8(src, SAVE_DATA + off::MATCH_HALF).is_some_and(|v| v != 0);
+    let include_live = in_match || (in_setup && half_time);
+
+    build_scorers(src, update, competition, round, goals_off, in_match, in_setup, half_time, include_live)
+}
+
+fn has_any_goals<S: Source>(src: &S, goals_off: u32) -> bool {
+    let mut raw = [0u8; PLAYERS * 2];
+    src.read(SAVE_DATA + goals_off, &mut raw) && raw.iter().any(|&b| b != 0)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_scorers<S: Source>(
+    src: &S,
+    update: u32,
+    competition: u8,
+    round: u8,
+    goals_off: u32,
+    in_match: bool,
+    in_setup: bool,
+    half_time: bool,
+    include_live: bool,
+) -> Option<BlitzScorers> {
+    let mut out = BlitzScorers { update, ..BlitzScorers::default() };
+
     // Map each player 0..60 to his current team (0..6, or FREE_AGENT_TEAM).
     let mut team_of = [FREE_AGENT_TEAM; PLAYERS];
     let mut sizes = [0u8; TEAMS];
@@ -217,10 +315,10 @@ pub fn read<S: Source>(src: &S, blitz: &BlitzState) -> BlitzScorers {
         }
     }
 
-    // Saved cumulative goals for the active competition (`u16[60]`).
+    // Saved cumulative goals for the selected competition (`u16[60]`).
     let mut raw_goals = [0u8; PLAYERS * 2];
     if !src.read(SAVE_DATA + goals_off, &mut raw_goals) {
-        return out;
+        return None;
     }
     let mut total_goals = [0u16; PLAYERS];
     for p in 0..PLAYERS {
@@ -231,7 +329,6 @@ pub fn read<S: Source>(src: &S, blitz: &BlitzState) -> BlitzScorers {
     // them at full-time; `bltz0200` pre-fills all 100 slots with sentinel `92` before kickoff).
     let mut live_goals = [0u16; PLAYERS];
     let mut live_included = false;
-    let include_live = in_match || (in_setup_event && half_time);
     if include_live {
         let mut log = [GOAL_LOG_SENTINEL; GOAL_LOG_LEN];
         if src.read(SAVE_DATA + off::GOAL_LOG, &mut log) {
@@ -298,7 +395,7 @@ pub fn read<S: Source>(src: &S, blitz: &BlitzState) -> BlitzScorers {
     if in_match {
         flags |= FLAG_IN_MATCH;
     }
-    if in_setup_event {
+    if in_setup {
         flags |= FLAG_IN_SETUP;
     }
     if half_time {
@@ -312,7 +409,7 @@ pub fn read<S: Source>(src: &S, blitz: &BlitzState) -> BlitzScorers {
     {
         out.count = take as u8;
     }
-    out
+    Some(out)
 }
 
 /// Encodes `s` into the fixed 96-byte `"FXBS"` v1 wire record.
@@ -584,5 +681,64 @@ mod tests {
         assert_eq!(top.rows[0].goals, 15);
         assert_eq!(top.rows[9].player, 5);
         assert_eq!(top.rows[9].goals, 6);
+    }
+
+    #[test]
+    fn read_competition_works_on_stadium_menu_in_match_and_respects_gates() {
+        let m = known_save();
+        m.u8(SAVE_DATA + off::COMPETITION_MODE, 0);
+        m.u8(SAVE_DATA + off::LEAGUE_ROUND, 4);
+        m.u8(SAVE_DATA + off::TOURNEY_STATE, 21);
+        m.u16(SAVE_DATA + off::LEAGUE_GOALS, 23); // Tidus
+        m.u16(SAVE_DATA + off::LEAGUE_GOALS + 10 * 2, 18); // Bickson
+        m.u16(SAVE_DATA + off::TOURNEY_GOALS + 1 * 2, 6); // Wakka
+        m.u8(SAVE_DATA + off::GOAL_LOG, 0); // Tidus live goal 1
+        m.u8(SAVE_DATA + off::GOAL_LOG + 1, 100); // Tidus live goal 2
+
+        // No game loaded (CURRENT_MAP missing or 0/title): None
+        assert!(read_competition(&m, COMP_AUTO, None).is_none());
+        m.put(crate::map_jump::CURRENT_MAP, &23u32.to_le_bytes()); // TITLE_MAP
+        assert!(read_competition(&m, COMP_AUTO, None).is_none());
+
+        // Loaded on stadium menu (no active match/setup): returns saved league scorers WITHOUT live goal_log
+        m.put(crate::map_jump::CURRENT_MAP, &347u32.to_le_bytes());
+        let stadium = read_competition(&m, COMP_AUTO, None).expect("league readable on stadium menu");
+        assert_eq!(stadium.competition, COMP_LEAGUE);
+        assert_eq!(stadium.round, 4);
+        assert_eq!(stadium.flags, 0);
+        assert_eq!(stadium.rows[0].player, 0);
+        assert_eq!(stadium.rows[0].goals, 23);
+        assert_eq!(stadium.rows[0].match_goals, 0);
+
+        // In a League match: live goals are included for League, NOT leaked into explicit Tournament read
+        let ms = match_state(55);
+        let live = read_competition(&m, COMP_AUTO, Some(&ms)).expect("league readable in match");
+        assert_eq!(live.rows[0].goals, 25);
+        assert_eq!(live.rows[0].match_goals, 2);
+        assert_ne!(live.flags & FLAG_LIVE_GOALS, 0);
+        assert_ne!(live.flags & FLAG_IN_MATCH, 0);
+
+        let cup = read_competition(&m, COMP_TOURNAMENT, Some(&ms)).expect("tournament explicitly readable");
+        assert_eq!(cup.competition, COMP_TOURNAMENT);
+        assert_eq!(cup.round, 2);
+        assert_eq!(cup.flags, 0, "league match flags and GOAL_LOG must not leak into tournament");
+        assert_eq!(cup.rows[0].player, 1);
+        assert_eq!(cup.rows[0].goals, 6);
+
+        // During an Exhibition match (mode == 2): flags must be 0 and GOAL_LOG must not be added
+        m.u8(SAVE_DATA + off::COMPETITION_MODE, 2);
+        let exh = read_competition(&m, COMP_LEAGUE, Some(&ms)).expect("league still readable during exhibition");
+        assert_eq!(exh.flags, 0);
+        assert_eq!(exh.rows[0].goals, 23);
+        assert_eq!(exh.rows[0].match_goals, 0);
+
+        // Out-of-range league_round (e.g. 11 after league finishes) clamps round to 0 when goals remain
+        m.u8(SAVE_DATA + off::LEAGUE_ROUND, 11);
+        let ended = read_competition(&m, COMP_LEAGUE, None).expect("finished league with goals stays readable");
+        assert_eq!(ended.round, 0);
+
+        // Pre-Luca save: None
+        m.u16(SAVE_DATA + off::STORY_PROGRESS, STORY_AFTER_LUCA);
+        assert!(read_competition(&m, COMP_AUTO, Some(&ms)).is_none());
     }
 }

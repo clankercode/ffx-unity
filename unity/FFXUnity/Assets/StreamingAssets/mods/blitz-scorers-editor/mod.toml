@@ -1,0 +1,11 @@
+# FFXU's own Lua mod (docs/modding.md, API 23): shows the active Spira League or Yevon Cup top scorers table
+# under Esc › Mods (in a match, at half-time, on the stadium menu, or on the field) and lets you adjust each
+# scorer's saved competition goals (-1, +1, -5, +5, 0). Off until Settings › Mods turns it on; edits work only
+# while Settings › Mods › "Allow cheat mods" is on too.
+id = "blitz-scorers-editor"
+name = "Blitz Scorers Editor"
+version = "1.0.0"
+api = 23
+enabled = false
+cheats = true              # goal edits require Settings › Mods › "Allow cheat mods"; viewing needs no cheat
+description = "View and edit Spira League or Yevon Cup top scorers under Esc > Mods."
