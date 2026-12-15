@@ -892,11 +892,25 @@ namespace FFXU.Runtime.UI
             SetAnim(ref _noItemsHeightAnim, items == 0 ? EmptyLineH : 0f, snapInitial);
             SetAnim(ref _noItemsOpacityAnim, items == 0 ? 1f : 0f, snapInitial);
 
-            RenderStolen(s, text, view, snapInitial);
-
             // the phases run in the game's order: rows and level-ups, the AP count, the gil count, the spoils
             uint state = e.State;
             _exchange = e.GearFull && state >= 0x1c && state <= 0x29;
+
+            // Gear full banner text & target height computed before the STOLEN band and the exchange row-fit: the
+            // band and the held list share one budget, so both count the banner's height in it (lane B430's review).
+            _lastGearFull = e.GearFull;
+            string fullText = !_exchange ? "Your equipment is full: next, choose what to keep."
+                : state is 0x22 or 0x23 or 0x28 or 0x29 ? "The spoils include a weapon that cannot be left behind. Make room for it."
+                : _picked ? "Now choose the piece to swap it with."
+                : "Your equipment is full. Pick a piece you hold and a piece you won to swap them; what stays in the list on the right is left behind.";
+            if (e.GearFull && !ReferenceEquals(fullText, _fullTextKey))
+            {
+                _fullTextKey = fullText;
+                Ui.Text(_full, fullText);
+            }
+            float fullTargetH = e.GearFull ? EstimateFullHeight(fullText) : 0f;
+
+            RenderStolen(s, text, view, snapInitial, fullTargetH);
             if (_exchange && !_wasExchange)
             {
                 _firstExchangeRender = true;
@@ -922,18 +936,6 @@ namespace FFXU.Runtime.UI
             _wasExchange = _exchange;
             _panel.EnableInClassList("br-exchange", _exchange);
 
-            // Gear full banner text & target height computed before exchange row-fit so available height is exact.
-            _lastGearFull = e.GearFull;
-            string fullText = !_exchange ? "Your equipment is full: next, choose what to keep."
-                : state is 0x22 or 0x23 or 0x28 or 0x29 ? "The spoils include a weapon that cannot be left behind. Make room for it."
-                : _picked ? "Now choose the piece to swap it with."
-                : "Your equipment is full. Pick a piece you hold and a piece you won to swap them; what stays in the list on the right is left behind.";
-            if (e.GearFull && !ReferenceEquals(fullText, _fullTextKey))
-            {
-                _fullTextKey = fullText;
-                Ui.Text(_full, fullText);
-            }
-            float fullTargetH = e.GearFull ? EstimateFullHeight(fullText) : 0f;
             SetAnim(ref _fullHeightAnim, fullTargetH, snapInitial);
             SetAnim(ref _fullMarginAnim, e.GearFull ? (_shortViewport ? 4f : 8f) : 0f, snapInitial);
             SetAnim(ref _fullOpacityAnim, e.GearFull ? 1f : 0f, snapInitial);
@@ -1096,6 +1098,13 @@ namespace FFXU.Runtime.UI
         private const float StolenRowNormalH = 32f, StolenRowTightH = 28f, StolenRowShortH = 26f;
         /// <summary>What the spoils keep for themselves when the band picks how many rows fit below them.</summary>
         private const float StolenSpareSpoilsH = 120f;
+        /// <summary>Whole rows the gear exchange's held list keeps under an open STOLEN band (lane B430's review).</summary>
+        private const int HeldRowsUnderBand = 2;
+        /// <summary>
+        /// Px the held list's chrome estimate and the spoils budget leave uncounted between them (the review of lane
+        /// B430 measured 2 px for the title's top margin and 2 px of the budget at 150%), kept free under the band.
+        /// </summary>
+        private const float HeldFitSlack = 4f;
         private readonly VisualElement _stolenBox, _stolen, _stolenHeadRow, _stolenRows;
         private readonly Label _stolenHead, _stolenMore;
         private readonly StolenRow[] _stolenItems = new StolenRow[MaxStolenRows];
@@ -1138,15 +1147,30 @@ namespace FFXU.Runtime.UI
         private float StolenRowHeight() => _shortViewport ? StolenRowShortH : _count > 4 ? StolenRowTightH : StolenRowNormalH;
 
         /// <summary>
-        /// How many steal rows fit below the spoils: once the band's own padding and heading are paid for, the spoils
-        /// keep <see cref="StolenSpareSpoilsH"/>; one row always fits. Read before the spoils' 80 px floor, so a
-        /// short panel never gets more rows than it has room for.
+        /// How many steal rows fit below the spoils. On the results page, once the band's own padding and heading
+        /// are paid for, the spoils keep <see cref="StolenSpareSpoilsH"/>; one row always fits. Read before the
+        /// spoils' 80 px floor, so a short panel never gets more rows than it has room for.
+        /// In the gear exchange (lane B386) the spoils are the held list, whose title and two "more" labels leave
+        /// less than that reserve at a large UI scale (the review of lane B430 found the list's one forced row cut
+        /// off at 150% under a long band): there the band is cut back to whole rows until the held list keeps its
+        /// chrome and <see cref="HeldRowsUnderBand"/> whole rows, counted from the same budget as the list's own fit.
         /// </summary>
-        private int StolenMaxRows()
+        private int StolenMaxRows(float fullTargetH)
         {
-            float spare = SpoilsBudget(false, _count > 4, 0f) + StolenBlockHeight()
-                - StolenSpareSpoilsH - StolenPadV - StolenHeadH;
-            return Math.Clamp(1 + (int)Math.Floor(spare / StolenRowHeight()), 1, MaxStolenRows);
+            bool tight = _count > 4;
+            if (!_exchange)
+            {
+                float spare = SpoilsBudget(false, tight, 0f) + StolenBlockHeight()
+                    - StolenSpareSpoilsH - StolenPadV - StolenHeadH;
+                return Math.Clamp(1 + (int)Math.Floor(spare / StolenRowHeight()), 1, MaxStolenRows);
+            }
+            float budget = SpoilsBudget(true, tight, fullTargetH) + StolenBlockHeight();
+            float margin = _shortViewport ? StolenMarginShort : StolenMargin;
+            float band = margin + StolenPadV + StolenHeadH;
+            float held = Math.Min(ComputeHeldChromeHeight() + HeldRowsUnderBand * HeldRowHeight(tight) + HeldFitSlack,
+                budget - band - StolenRowHeight());
+            int rows = (int)Math.Floor((budget - held - band) / StolenRowHeight());
+            return Math.Clamp(rows, 1, MaxStolenRows);
         }
 
         /// <summary>
@@ -1156,7 +1180,7 @@ namespace FFXU.Runtime.UI
         /// spoils' own lists never show it: the band has its own accent and never feeds the 3D spoil tray. The spoils
         /// keep their height first; rows that do not fit are counted up in the heading.
         /// </summary>
-        private void RenderStolen(Snapshot s, UiText text, BattleView view, bool snap)
+        private void RenderStolen(Snapshot s, UiText text, BattleView view, bool snap, float fullTargetH)
         {
             _stolenLines.Clear();
             int n = Math.Min(view.StolenCount, view.Stolen.Length);
@@ -1182,7 +1206,7 @@ namespace FFXU.Runtime.UI
             for (int i = 0; i < _stolenLines.Count; i++) if (_stolenLines[i].Item == 0) _stolenOrder.Add(_stolenLines[i]);
             (_stolenLines, _stolenOrder) = (_stolenOrder, _stolenLines);
             int total = _stolenLines.Count;
-            int shown = Math.Min(total, StolenMaxRows());
+            int shown = Math.Min(total, StolenMaxRows(fullTargetH));
             bool any = total > 0;
             float targetH = any ? StolenPadV + StolenHeadH + shown * StolenRowHeight() : 0f;
             SetAnim(ref _stolenHeightAnim, targetH, snap);
