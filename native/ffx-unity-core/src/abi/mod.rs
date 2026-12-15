@@ -36,6 +36,7 @@ mod import_recent; // lane B8 (loading screens)
 pub(crate) mod map; // lane B12 (map)
 mod media;
 mod minigame; // lane B163 (small-fixes)
+pub(crate) mod pause; // lane B418 (pause-menu-polish)
 mod lightning; // lane B248 (thunder-plains)
 mod ronso; // lane B270 (ronso-hint)
 mod capture; // lane B291 (capture-helper)

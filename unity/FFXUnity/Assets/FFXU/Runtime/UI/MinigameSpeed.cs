@@ -19,6 +19,36 @@ namespace FFXU.Runtime.UI
         /// polling loop for a moment between attempts, and a speed that flickers back and forth would help no one.</summary>
         internal const double ReleaseSeconds = 2.0;
 
+        /// <summary>
+        /// Lane B418 (the owner, 2026-12-15: "when we open the triangle menu, we should run game speed at 1x (and restore
+        /// it when the triangle menu closes)"): one of the game's menus where a speed above ×1 does nothing useful is open,
+        /// as a reason of its own (<see cref="MenuReasonOf"/>). It shares this one hold, so a menu and a mini-game never
+        /// fight over the speed; it gives the speed back <see cref="MenuReleaseSeconds"/> after the menu closes, with no
+        /// notice.
+        /// </summary>
+        internal const int MenuReason = 11;
+        /// <summary>A menu's short release: long enough for one menu handing over to the next, short enough that the
+        /// field runs at the player's speed as it comes back.</summary>
+        internal const double MenuReleaseSeconds = 0.3;
+
+        /// <summary>
+        /// The game's menus held at ×1 (bits of <c>Menus.MainMask</c>, <see cref="Battle.BattleCameraBar.GameMenus"/>):
+        /// the field (Triangle) menu 0x2, the config menu 0x400, the weapon and item shops 0x1000 / 0x2000, name entry
+        /// 0x4000, and the save and load menus 0x8000 / 0x10000. Not held: the battle results 0x20000 (their tally runs
+        /// faster at speed), the sphere grid's board 0x80000 (Move &amp; Sweep runs its steps faster at speed) and slot
+        /// 0x400000 (blitzball's).
+        /// </summary>
+        internal const uint MenuMask = 0x2 | 0x400 | 0x1000 | 0x2000 | 0x4000 | 0x8000 | 0x10000;
+
+        /// <summary><see cref="MenuReason"/> while one of <see cref="MenuMask"/>'s menus is open outside a battle, else 0.</summary>
+        internal static int MenuReasonOf(uint mainMask, bool battle) => !battle && (mainMask & MenuMask) != 0 ? MenuReason : 0;
+
+        /// <summary>How long a reason must be gone before the speed comes back.</summary>
+        internal static double ReleaseFor(int reason) => reason == MenuReason ? MenuReleaseSeconds : ReleaseSeconds;
+
+        /// <summary>Whether the hold says so on screen (a mini-game does; a menu does not, it would be noise).</summary>
+        internal static bool Announced(int reason) => reason != MenuReason;
+
         internal enum Action { None, Drop, Restore }
 
         private bool _held, _changed;
@@ -57,7 +87,8 @@ namespace FFXU.Runtime.UI
             if (reason != 0)
             {
                 _quietSince = -1;
-                if (_held) return Action.None;
+                if (_held) { Reason = reason; return Action.None; } // the newest reason sets the release
+
                 _held = true;
                 Reason = reason;
                 _saved = speed;
@@ -68,7 +99,7 @@ namespace FFXU.Runtime.UI
             }
             if (!_held) return Action.None;
             if (_quietSince < 0) { _quietSince = now; return Action.None; }
-            if (now - _quietSince < ReleaseSeconds) return Action.None;
+            if (now - _quietSince < ReleaseFor(Reason)) return Action.None;
             bool restore = _changed && Math.Abs(speed - 1) <= 1e-6;
             Reset();
             if (!restore) return Action.None;
@@ -97,6 +128,7 @@ namespace FFXU.Runtime.UI
             8 => "a patrol",
             9 => "the conveyor",
             10 => "the lightning dodge",
+            MenuReason => "a game menu",
             _ => "none",
         };
     }

@@ -206,6 +206,7 @@ fn run_frame_jobs(exec: &mut Exec, args: &Args, next: Next) -> Ret {
             }
         };
         crate::abi::saves::observe(exec);
+        crate::abi::pause::observe(exec);
         crate::abi::name_entry::observe(exec);
         crate::map_jump::observe(exec);
         for job in jobs {
