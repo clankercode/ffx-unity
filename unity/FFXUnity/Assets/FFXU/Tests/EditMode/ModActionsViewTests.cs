@@ -455,11 +455,16 @@ namespace FFXU.Tests
         }
 
         // lane B415: a section a mod marked cheats = true reaches the page Locked while "Allow cheat mods" is off (the
-        // loader sets it): it shows collapsed and greyed, and expanding is refused
+        // loader sets it): it shows collapsed and greyed, its badge reads "Cheats off", and expanding is refused with
+        // the reason on the status line (the rule B416 landed first; this lane's tests follow it)
         private static void LockSections(ModActionGroup g, params string[] ids)
         {
             foreach (var section in g.Sections) section.Locked = System.Array.IndexOf(ids, section.Id) >= 0;
         }
+
+        /// <summary>What a section header's badge (the count's place) reads.</summary>
+        private static string Badge(ModActionsView page, int row) =>
+            page.RowElementForTest(row).Q<Label>(className: "pc-mod-section-count").text;
 
         [Test]
         public void ALockedCheatsSectionIsCollapsedGreyedAndRefusesToExpand()
@@ -483,19 +488,29 @@ namespace FFXU.Tests
             Assert.That(page.RowText(0), Is.EqualTo("▸ Party AP"));
             Assert.That(page.RowText(1), Is.EqualTo("▸ Party Members"));
             Assert.That(page.RowElementForTest(0).ClassListContains("pc-mod-section-locked"), Is.True, "the locked header is greyed (pc-menu.uss)");
-            Assert.That(page.Description, Is.EqualTo(ModActions.CheatsOffNote), "the locked description is the cheats-off note");
+            Assert.That(Badge(page, 0), Is.EqualTo("Cheats off"), "a locked header's badge says so where its count was");
+            Assert.That(Badge(page, 1), Is.EqualTo("Cheats off"));
 
-            // Right and Enter on a header must not expand it; the note stays on the description line only
-            // (the status line must not repeat it — lead check on still 05b, lane B415)
+            // Right, Enter and a click on a locked header do not expand it; each says why once, on the status line
+            const string why = "Grant AP & Spheres: Party AP: cheat mods are off";
+            ModActions.SetNote("");
             _view.HandleOpenInput(Keys(right: true));
             Assert.That(page.IsSectionCollapsed("party"), Is.True, "Right on a locked header does not expand");
             Assert.That(page.RowCount, Is.EqualTo(2));
-            Assert.That(page.Description, Is.EqualTo(ModActions.CheatsOffNote), "the note stays on the description line");
-            Assert.That(ModActions.Note, Is.Not.EqualTo(ModActions.CheatsOffNote), "the status line must not repeat the note");
+            Assert.That(ModActions.Note, Does.Contain(why), "the status line says why");
+            Assert.That(page.Description, Is.EqualTo("Whole party AP"), "the description line stays the mod's own");
             _view.HandleOpenInput(Keys(confirm: true));
             Assert.That(page.IsSectionCollapsed("party"), Is.True, "Enter on a locked header does not expand");
             Assert.That(page.RowCount, Is.EqualTo(2));
-            Assert.That(ModActions.Note, Is.Not.EqualTo(ModActions.CheatsOffNote), "still no duplicate on the status line");
+            Assert.That(ModActions.Note, Does.Contain(why));
+            page.Select(0, true);
+            Assert.That(page.IsSectionCollapsed("party"), Is.True, "a click on a locked header does not expand");
+            Assert.That(ModActions.Note, Does.Contain(why));
+
+            // and the filter does not offer what a locked section holds
+            page.TypeFilter("Tidus");
+            Assert.That(page.Current, Is.EqualTo(ModActionsView.Level.Filter));
+            Assert.That(page.RowCount, Is.Zero, "a locked section's rows are not offered by the filter");
         }
 
         // lane B415 (review): only the sections a mod marks lock. airship-helper and primer-helper ask for cheats and
@@ -532,14 +547,25 @@ namespace FFXU.Tests
             _view.HandleOpenInput(Keys(confirm: true));
             Assert.That(_ran, Is.EqualTo(new[] { "tidus/100" }), "the readout section's rows run with cheats off");
 
-            // the locked one above it still refuses
+            // the locked one above it still refuses, and says why on the status line
             _view.HandleOpenInput(Keys(up: true));
             _view.HandleOpenInput(Keys(up: true));
             Assert.That(page.Cursor, Is.EqualTo(0));
-            Assert.That(page.Description, Is.EqualTo(ModActions.CheatsOffNote));
+            Assert.That(page.Description, Is.EqualTo("Whole party AP"), "the description line is the mod's own");
+            ModActions.SetNote("");
             _view.HandleOpenInput(Keys(confirm: true));
             Assert.That(page.IsSectionCollapsed("party"), Is.True);
             Assert.That(page.RowCount, Is.EqualTo(3));
+            Assert.That(ModActions.Note, Does.Contain("Grant AP & Spheres: Party AP: cheat mods are off"));
+
+            // the filter offers the unlocked section's buttons and none of the locked one's
+            page.TypeFilter("AP");
+            Assert.That(page.RowCount, Is.GreaterThan(0), "the unlocked section's buttons are offered");
+            for (int i = 0; i < page.RowCount; i++)
+            {
+                Assert.That(page.RowText(i), Does.Contain("Tidus"), page.RowText(i));
+                Assert.That(page.RowText(i), Does.Not.Contain("Party"), page.RowText(i));
+            }
         }
 
         [Test]
@@ -644,8 +670,9 @@ namespace FFXU.Tests
             Assert.That(page.RowCount, Is.EqualTo(2), "the locked header and the unlocked one");
             page.Tick(); // settles whatever the open queued
             Assert.That(page.RescrollQueuedForTest, Is.False);
-            Assert.That(page.IsSectionLocked("party"), Is.True);
-            Assert.That(page.Description, Is.EqualTo(ModActions.CheatsOffNote), "the cursor is on the locked header");
+            Assert.That(page.IsSectionLocked("party"), Is.True, "the cursor is on the locked header");
+            Assert.That(page.Cursor, Is.Zero);
+            Assert.That(Badge(page, 0), Is.EqualTo("Cheats off"));
 
             int blocks = Allocations.Least(() => { for (int i = 0; i < 100; i++) page.Tick(); });
             Assert.That(blocks, Is.Zero, "a shown page with no key and no new publish allocates nothing a Tick");

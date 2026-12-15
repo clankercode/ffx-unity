@@ -26,7 +26,7 @@ namespace FFXU.Modding
     /// </summary>
     [DefaultExecutionOrder(150)] // after the game UI (100) has read the snapshot
     public sealed class ModRuntime : MonoBehaviour, IModServices, IModCheats, IModItemCheats, IModAirship, IModAirshipCheats,
-        IModPrimers, IModPrimerCheats, IModMap, IModBlitzScorers, IModBlitzScorersCheats
+        IModPrimers, IModPrimerCheats, IModMap, IModBlitzScorers, IModBlitzScorersCheats, IModSaveEditor
     {
         public static ModRuntime Instance { get; private set; }
         /// <summary>Seconds a changed file waits for more changes before its mod reloads (editors save in steps).</summary>
@@ -48,8 +48,6 @@ namespace FFXU.Modding
         private bool _rescan, _loaded, _on;
         private long _lastUpdate = -1;
         private int _lastMap = -1, _pageVersion = -1, _actionsVersion = -1, _actionsHostVersion = -1, _settingsVersion = -1;
-        /// <summary>Lane B415: the last "Allow cheat mods" state the actions were published under, so flipping
-        /// the switch republishes (locked ⇄ unlocked) without waiting for a mod change.</summary>
         private bool _actionsCheatsAllowed;
         private readonly OverheadAnchorSmoother _anchorSmoother = new OverheadAnchorSmoother();
         private struct SmoothHeadCache
@@ -246,8 +244,7 @@ namespace FFXU.Modding
         private void Tick()
         {
             if (_pageVersion != _host.Version || _settingsVersion != _host.SettingsVersion) PublishPage();
-            if (_actionsVersion != _host.ActionsVersion || _actionsHostVersion != _host.Version
-                || _actionsCheatsAllowed != CheatsAllowed) PublishActions(); // lane B290; B415: cheats off locks the pages
+            if (_actionsVersion != _host.ActionsVersion || _actionsHostVersion != _host.Version || _actionsCheatsAllowed != CheatsAllowed) PublishActions(); // lane B290/B416
             _host.PollCheats(); // lane B290: one count check while no grant waits; runs with the Esc menu holding the game
             bool wanted = Wanted();
             if (!wanted)
@@ -1727,9 +1724,6 @@ namespace FFXU.Modding
             foreach (var m in _actionMods)
             {
                 var g = new ModActionGroup { ModId = m.Id, Name = m.Name };
-                // lane B415: a section the mod marked cheats = true is handed to the page locked while "Allow cheat
-                // mods" is off (collapsed, greyed); an unmarked section never is, whatever the mod's manifest says.
-                // Tick republishes as soon as the switch flips (no Lua runs)
                 foreach (var s in m.Sections)
                     g.Sections.Add(new ModActionSection { Id = s.Id, Label = s.Label, Description = s.Description, Collapsed = s.Collapsed, Locked = s.RequiresCheats && !cheatsAllowed });
                 foreach (var a in m.Actions)
@@ -1799,6 +1793,36 @@ namespace FFXU.Modding
             long ticket = game.GrantItems(itemIds, amounts);
             if (ticket <= 0) error = game.LastError;
             return ticket;
+        }
+
+        // ---- API 26: save editor (lane B416) ------------------------------------------------------------------------
+
+        public bool SaveEditorState(string section, out string json)
+        {
+            json = "";
+            if (GameHost.Instance is not { Started: true, Game: { } game }) return false;
+            return game.SaveEditorState(section, out json);
+        }
+
+        public long SaveEditorApply(string requestJson, out string error)
+        {
+            error = "";
+            if (GameHost.Instance is not { Started: true, Game: { } game }) { error = "the game is not running"; return 0; }
+            long ticket = game.SaveEditorApply(requestJson);
+            if (ticket <= 0) error = game.LastError;
+            return ticket;
+        }
+
+        public int SaveEditorResult(long ticket, out string json)
+        {
+            json = "";
+            if (GameHost.Instance?.Game is not { } game) return -1;
+            switch (game.SaveEditorResult(ticket, out json))
+            {
+                case FfxGame.GrantState.Pending: return 0;
+                case FfxGame.GrantState.Done: return 1;
+                default: return -1;
+            }
         }
 
         public int GrantItemsResult(long ticket, out string json)

@@ -96,5 +96,9 @@ int ffxu_c_smoke(void) {
     if (ffxu_extra_menus_state(NULL, extra_menus, sizeof extra_menus) != 0) return 38;
     if (ffxu_extra_menus_state(NULL, NULL, sizeof extra_menus) != 0) return 39;
     if (ffxu_extra_menus_state(NULL, extra_menus, sizeof extra_menus - 1) != 0) return 40;
+    /* lane B416: save editor refuses NULL game without writing */
+    if (ffxu_save_editor_state(NULL, "party", buf, sizeof buf) != -1) return 45;
+    if (ffxu_save_editor_apply(NULL, "{\"op\":\"set_party_join\",\"chr\":0,\"can_join\":true}") != 0) return 46;
+    if (ffxu_save_editor_result(NULL, 1, buf, sizeof buf) != -1) return 47;
     return 0;
 }

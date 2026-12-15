@@ -1,7 +1,7 @@
 // FFXU (lane grant-ap-spheres): mod API 16 tests — collapsible sections (ffxu.menu.section), inline button rows
 // (ffxu.menu.row), sectioned ffxu.menu.action, inventory item grants (ffxu.cheats.grant_item), API 15 isolation,
-// and the bundled grant-ap mod. Lane B415 (review): mod API 26, the section's cheats option (Api26... tests here),
-// ffxu.data.item_name, and the bundled mod's labels coming from that lookup.
+// and the bundled grant-ap mod. Lane B415 (review): the section's cheats option (mod API 26, landed with B416;
+// Api26... tests here), ffxu.data.item_name (mod API 29), and the bundled mod's labels coming from that lookup.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -182,9 +182,9 @@ ffxu.menu.section('text', 'Text', 'a description string')
 
         // lane B415 (review; the lead's decision): ffxu.data.item_name gives a mod the game's name of an item in the
         // player's language, the lookup the toast of a grant uses. A read, so no cheat gate; nil with a reason when
-        // the game gives no name, and nothing at all for a mod below API 26
+        // the game gives no name, and nothing at all for a mod below API 29
         [Test]
-        public void Api26DataItemNameGivesTheGamesNameOrNilWithAReason()
+        public void Api29DataItemNameGivesTheGamesNameOrNilWithAReason()
         {
             var cheats = new ItemCheatServices { Allowed = false };
             _services = cheats;
@@ -199,8 +199,8 @@ local n3, why3 = ffxu.data.item_name('nope')
 ffxu.log('kind:' .. tostring(n3) .. ':' .. why3)
 local n4, why4 = ffxu.data.item_name()
 ffxu.log('none:' .. tostring(n4) .. ':' .. why4)
-", Toml("names", 26)); // no cheats = true: the read needs none
-            Write("names25", "ffxu.log('item_name:' .. tostring(ffxu.data.item_name))", Toml("names25", 25));
+", Toml("names", 29)); // no cheats = true: the read needs none
+            Write("names28", "ffxu.log('item_name:' .. tostring(ffxu.data.item_name))", Toml("names28", 28));
             var host = Load();
             Assert.That(host.Find("names").Running, Is.True, host.Find("names").Error);
             var logs = cheats.Logs("names"); // one entry per ffxu.log line
@@ -211,16 +211,16 @@ ffxu.log('none:' .. tostring(n4) .. ':' .. why4)
             Assert.That(logs, Does.Contain("kind:nil:" + range));
             Assert.That(logs, Does.Contain("none:nil:" + range));
             Assert.That(logs, Has.Count.EqualTo(5), "nothing else was logged: no error, no refusal");
-            Assert.That(_services.Logs("names25"), Does.Contain("item_name:nil"), "an API 25 mod does not see the read");
+            Assert.That(_services.Logs("names28"), Does.Contain("item_name:nil"), "an API 28 mod does not see the read");
         }
 
         [Test]
-        public void Api26DataItemNameIsNilWhenTheHostHasNoItemNames()
+        public void Api29DataItemNameIsNilWhenTheHostHasNoItemNames()
         {
             Write("bare", @"
 local n, why = ffxu.data.item_name(0x2046)
 ffxu.log('bare:' .. tostring(n) .. ':' .. why)
-", Api26Toml("bare", false));
+", Toml("bare", 29));
             var host = Load(); // the plain test services implement no item names
             Assert.That(host.Find("bare").Running, Is.True, host.Find("bare").Error);
             Assert.That(_services.Logs("bare"), Does.Contain("bare:nil:no name for item 0x2046: no game is loaded, or it has no such item"));
@@ -324,7 +324,7 @@ ffxu.log('q3:' .. tostring(ffxu.cheats.grant_item({ { 0x2046, 10 }, { item = 'Ma
             var m = host.Find("grant-ap");
             Assert.That(m, Is.Not.Null);
             Assert.That(m.Running, Is.True, m.Error);
-            Assert.That(m.Manifest.Api, Is.EqualTo(26), "the per-section cheats option and ffxu.data.item_name are mod API 26");
+            Assert.That(m.Manifest.Api, Is.EqualTo(29), "cheats = true on a section is mod API 26 and ffxu.data.item_name is mod API 29");
             Assert.That(m.Manifest.Enabled, Is.False, "bundled grant-ap stays off by default");
             // Lane B415 layout: Party AP (open), Party Members (collapsed), and the five sphere groups
             Assert.That(m.Sections.Count, Is.EqualTo(7));

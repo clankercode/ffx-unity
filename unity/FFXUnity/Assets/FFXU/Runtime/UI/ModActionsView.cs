@@ -343,18 +343,25 @@ namespace FFXU.Runtime.UI
 
         private void SetCollapsed(string modId, ModActionSection section, bool collapsed)
         {
-            // lane B415: a locked section (cheats = true, "Allow cheat mods" off) stays collapsed: Right and Enter on
-            // its header do nothing, and set no status note, because the description line already is the cheats-off
-            // note for that header (SelectedDescription); a SetNote here would print it twice (lead, still 05b)
             if (section.Locked) return;
             _collapsed[SectionKey(modId, section.Id)] = collapsed;
             Rebuild(false);
+        }
+
+        private static void NoteSectionLocked(ModActionGroup group, ModActionSection section)
+        {
+            ModActions.SetNote($"{group.Name}: {section.Label}: cheat mods are off (Settings › Mods › Allow cheat mods)");
         }
 
         private void StepRowHorizontal(VisibleRow row, int dir)
         {
             if (row.Kind == RowKind.SectionHeader && row.Section != null && _group != null)
             {
+                if (row.Section.Locked)
+                {
+                    if (dir > 0) NoteSectionLocked(_group, row.Section);
+                    return;
+                }
                 bool collapsed = IsCollapsed(_group.ModId, row.Section);
                 if (dir > 0 && collapsed) SetCollapsed(_group.ModId, row.Section, false);
                 else if (dir < 0 && !collapsed) SetCollapsed(_group.ModId, row.Section, true);
@@ -376,7 +383,10 @@ namespace FFXU.Runtime.UI
             {
                 case RowKind.SectionHeader:
                     if (row.Section != null)
-                        SetCollapsed(_group.ModId, row.Section, !IsCollapsed(_group.ModId, row.Section));
+                    {
+                        if (row.Section.Locked) NoteSectionLocked(_group, row.Section);
+                        else SetCollapsed(_group.ModId, row.Section, !IsCollapsed(_group.ModId, row.Section));
+                    }
                     break;
                 case RowKind.Action:
                     if (row.Action != null) Run(_group, row.Action, null);
@@ -459,7 +469,10 @@ namespace FFXU.Runtime.UI
                     case Level.Filter:
                         ModActions.FilterItems(groups, _filterText, _found);
                         foreach (var m in _found) { _rows.Add(m.DisplayLabel); _counts.Add(""); }
-                        if (_found.Count == 0) empty = "No action matches \"" + _filterText.Trim() + "\".";
+                        if (_found.Count == 0)
+                            empty = ModActions.HasLockedMatch(groups, _filterText)
+                                ? "No unlocked action matches \"" + _filterText.Trim() + "\" (cheat mods are off in Settings › Mods)."
+                                : "No action matches \"" + _filterText.Trim() + "\".";
                         break;
                 }
             }
@@ -512,7 +525,7 @@ namespace FFXU.Runtime.UI
             title.AddToClassList("pc-mod-section-title");
             header.Add(title);
 
-            var badge = new Label(CountText(actionCount)) { enableRichText = false, pickingMode = PickingMode.Ignore };
+            var badge = new Label(section.Locked ? "Cheats off" : CountText(actionCount)) { enableRichText = false, pickingMode = PickingMode.Ignore };
             badge.AddToClassList("pc-mod-section-count");
             header.Add(badge);
 
@@ -682,8 +695,6 @@ namespace FFXU.Runtime.UI
             if (_richMode)
             {
                 var r = _visible[_cursor];
-                // lane B415: a locked (cheats-off) section's header shows the cheats-off note in place of its own
-                if (r.Kind == RowKind.SectionHeader && r.Section != null && r.Section.Locked) return ModActions.CheatsOffNote;
                 switch (r.Kind)
                 {
                     case RowKind.SectionHeader:
@@ -703,8 +714,7 @@ namespace FFXU.Runtime.UI
             {
                 case Level.Mods: return _cursor == ModActions.Groups.Count
                     ? "The mods' last lines: what they wrote, their errors and why one was stopped (Copy, Clear, by mod)." : "";
-                case Level.Actions: return _group != null && _cursor < _group.Actions.Count
-                    ? _group.Actions[_cursor].Description : "";
+                case Level.Actions: return _group != null && _cursor < _group.Actions.Count ? _group.Actions[_cursor].Description : "";
                 case Level.Filter: return _cursor < _found.Count ? _found[_cursor].Description : "";
                 default: return "";
             }

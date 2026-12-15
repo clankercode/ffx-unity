@@ -40,7 +40,7 @@ namespace FFXU.Tests
             Assert.That(newest.Running, Is.True, newest.Error);
             Assert.That(newest.OpenWindows[0].Collapsible, Is.True, "an API 24 mod folds");
             Assert.That(newest.OpenWindows[0].Collapsed, Is.True);
-            // At least 24, not equal: a later API (blitz-scorers-cheat is 25) must not break this; ModdingTests pins the newest.
+            // At least 24, not equal: a later API (blitz-scorers-cheat is 25, save-editor-1 is 26) must not break this; ModdingTests pins the newest.
             Assert.That(ModManifest.CurrentApi, Is.GreaterThanOrEqualTo(24), "collapsible windows are mod API 24, after lane B396's 23");
         }
 

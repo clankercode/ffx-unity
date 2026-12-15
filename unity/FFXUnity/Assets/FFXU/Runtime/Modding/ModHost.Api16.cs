@@ -22,21 +22,16 @@ namespace FFXU.Modding
         int GrantItemsResult(long ticket, out string json);
         /// <summary>Display name for item <paramref name="itemId"/> in the game's text, or empty/null when there is
         /// none (no game running, no such item): the caller falls back to the host default. Also the lookup behind
-        /// <c>ffxu.data.item_name</c> (API 26).</summary>
+        /// <c>ffxu.data.item_name</c> (API 29).</summary>
         string ItemName(uint itemId);
     }
 
-    /// <summary>One collapsible section a mod added with <c>ffxu.menu.section</c> (API 16).</summary>
+    /// <summary>One collapsible section a mod added with <c>ffxu.menu.section</c> (API 16; <see cref="RequiresCheats"/> API 26).</summary>
     public sealed class ModMenuSection
     {
         public string Id = "", Label = "", Description = "";
         public bool Collapsed;
-        /// <summary>
-        /// Lane B415 (mod API 26, <see cref="SectionCheatsOption"/>): the mod marked the section <c>cheats = true</c>
-        /// (its rows run cheats only). While Settings › Mods › "Allow cheat mods" is off, the loader hands the page
-        /// this section locked: collapsed, greyed, and not to expand. Sections a mod leaves unmarked never lock,
-        /// whatever the mod's manifest says. A mod below API 26 cannot set it (the key is not read).
-        /// </summary>
+        /// <summary>API 26: collapsed and greyed in Esc › Mods while Settings › Mods › "Allow cheat mods" is off.</summary>
         public bool RequiresCheats;
     }
 
@@ -99,7 +94,8 @@ namespace FFXU.Modding
                 throw new ScriptRuntimeException($"ffxu.menu.section: the id must be 1 to {ActionIdLength} characters");
             if (label.Trim().Length == 0)
                 throw new ScriptRuntimeException("ffxu.menu.section: the label is empty");
-            bool collapsed = false, requiresCheats = false;
+            bool collapsed = false;
+            bool requiresCheats = false;
             string description = "";
             if (a.Count > 2 && !a[2].IsNil())
             {
@@ -124,7 +120,16 @@ namespace FFXU.Modding
                             throw new ScriptRuntimeException("ffxu.menu.section: opts.description must be a string");
                         description = desc.String;
                     }
-                    if (m.Manifest.Api >= 26) requiresCheats = SectionCheatsOption(opts);
+                    if (m.Manifest.Api >= 26)
+                    {
+                        var ch = opts.Get("cheats");
+                        if (!ch.IsNil())
+                        {
+                            if (ch.Type != DataType.Boolean)
+                                throw new ScriptRuntimeException("ffxu.menu.section: opts.cheats must be a boolean");
+                            requiresCheats = ch.Boolean;
+                        }
+                    }
                 }
                 else
                 {
@@ -136,17 +141,13 @@ namespace FFXU.Modding
             foreach (var old in m.MenuSections)
                 if (old.Id == id)
                 {
-                    old.Label = label; old.Description = description; old.Collapsed = collapsed;
-                    old.RequiresCheats = requiresCheats;
+                    old.Label = label; old.Description = description; old.Collapsed = collapsed; old.RequiresCheats = requiresCheats;
                     ActionsVersion++;
                     return DynValue.True;
                 }
             if (m.MenuSections.Count >= MaxSections)
                 throw new ScriptRuntimeException($"ffxu.menu.section: a mod may add {MaxSections} sections at most");
-            m.MenuSections.Add(new ModMenuSection
-            {
-                Id = id, Label = label, Description = description, Collapsed = collapsed, RequiresCheats = requiresCheats,
-            });
+            m.MenuSections.Add(new ModMenuSection { Id = id, Label = label, Description = description, Collapsed = collapsed, RequiresCheats = requiresCheats });
             ActionsVersion++;
             return DynValue.True;
         }
