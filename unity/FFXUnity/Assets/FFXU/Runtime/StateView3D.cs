@@ -1718,6 +1718,10 @@ namespace FFXU.Runtime
             }
         }
 
+        internal static bool HasNegativeMapObjectPose(MapObjectEntry entry) =>
+            (entry.CurPose.Solid && entry.CurPose.Scale.x < 0f)
+            || (entry.Interpolates && entry.PrevPose.Solid && entry.PrevPose.Scale.x < 0f);
+
         private void UpdateObjects(GameStateView view, Snapshot s)
         {
             int placed = 0, unmatched = 0, moved = 0;
@@ -1729,6 +1733,7 @@ namespace FFXU.Runtime
                 bool cut = view.Cut;
                 float alpha = view.Alpha;
                 float span = view.Span;
+                bool anyNegativeScale = false;
                 foreach (var obj in s.Objects)
                 {
                     _previousObjects.TryGetValue(obj.Id, out var prev);
@@ -1737,10 +1742,11 @@ namespace FFXU.Runtime
                         if (!_objectNodes.TryGetValue((obj.Id, k), out var entry)) { unmatched++; continue; }
                         ApplyObjectMesh(entry, obj, prev, k, decoded, cut, alpha, span, _noMorph, _morphs, _morphBlock,
                             ref moved, probe, ref tMatrix, ref tTransform, ref tMorph);
+                        if (HasNegativeMapObjectPose(entry)) anyNegativeScale = true;
                         placed++;
                     }
                 }
-                _mapMirrorCull.Sync(_map, maybeBoneMirrored: false);
+                _mapMirrorCull.Sync(_map, maybeBoneMirrored: anyNegativeScale);
             }
             if (probe)
             {
