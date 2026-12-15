@@ -23,6 +23,28 @@ character models (use different poses at random)."
   `IdleOf`) and plays a `Clip` read with `ffxu_classic_motion_clip`; `PartyPickerStage` and `RagdollModels` also pose
   party models. Find which clips are already read and kept for the session; only those count as "always loaded".
 
+## Part 1 first: a resident party model cache (owner 2026-12-15)
+
+Owner: "if the party's character models aren't cached like aeon models are, they should be. we use them more than
+aeons." Today `ClassicLibrary` keeps a `chr` import once something loads it, but nothing preloads the party, and no
+staged instances or idle clips are kept the way `AeonModelCache` keeps the aeons; `PartyPickerStage` loads and
+instantiates on first open.
+
+1. Add the party (`c001`-`c007`: Tidus, Yuna, Auron, Kimahri, Wakka, Lulu, Rikku) to a resident cache built the
+   same way as `AeonModelCache`: preloaded once in the background after start-up, the same yield rules
+   (`ShouldYield`, load hold, per-tick budget), imports + battle idle clip (`ReserveIdle.BattleIdle`) + a staged,
+   framed instance each, borrow/return, `HasReady`. Prefer one shared cache class that both aeons and party use
+   over a copy of the file; keep `AeonModelCache`'s API working for its callers.
+2. Let the party picker (`PartyPickerStage`) and the menu model views that show party members use the resident
+   imports, so their first open no longer waits on a load. Don't rewrite them: use the held import where they
+   call `library.Load("chr", ...)` today, or borrow where it fits.
+3. Measure and report: preload time and its biggest main-thread tick, the memory it adds (GPU + managed), and the
+   party picker's first-open time before and after.
+4. Tests: the cache preloads both sets, yields when told to, borrow/return pairing for a party model, a busy model is
+   skipped not stolen. Add `PartyPicker|ReserveIdle|AeonsPage` to the test filter.
+
+Then do the loading-screen part above, with the party pool taken from this cache.
+
 ## Do
 
 1. Let `ShowcaseMemory` / `LoadingView` choose among three pools: held weapons/objects (as now), ready aeons
@@ -41,7 +63,7 @@ character models (use different poses at random)."
 
 ## Checks
 
-- `tools/unity.sh check`; `tools/unity.sh test EditMode "LoadingScreen|LoadingView|Showcase|AeonModelCache|ReserveIdle|QuitCodes|SelfTestRetapGuard|FloatSortGuard|AllocationWindowsRuleTests|UiOrderTests"`.
+- `tools/unity.sh check`; `tools/unity.sh test EditMode "LoadingScreen|LoadingView|Showcase|AeonModelCache|ReserveIdle|PartyPicker|AeonsPage|QuitCodes|SelfTestRetapGuard|FloatSortGuard|AllocationWindowsRuleTests|UiOrderTests"`.
 - Live: `--loading-check` on a developer save that has aeons (post-Valefor), with
   `FFXU_XLEFT_DIR=/data/shared/ffxu-runs/loading-showcase-models`; at least 6 loading screens; log which model, pool,
   clip and frame each showed, and the screen's main-thread and GPU cost against `ffxu-dev`. Save stills of an aeon,
