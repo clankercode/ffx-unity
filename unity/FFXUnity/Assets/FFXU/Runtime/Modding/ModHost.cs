@@ -194,6 +194,8 @@ end";
             internal bool PushedOnce, PauseHeld, HandlersDirty;
             internal DynValue ReadOnly;
             internal int LogSecond = -1, LogLines, SortDepth;
+            /// <summary>Lane B433 (frame-telemetry): Stopwatch ticks spent in this mod's Lua handlers/tasks during the current frame (only populated when <c>TelemetryProbe.Active</c>).</summary>
+            public long FrameTicks { get; internal set; }
             internal readonly DynValue[] Args0 = new DynValue[0], Args1 = new DynValue[1], Args2 = new DynValue[2], Args3 = new DynValue[3];
             /// <summary>The number of handlers registered now, all events (for the tests).</summary>
             public int HandlerCount { get { int n = 0; foreach (var h in Handlers) if (h != null) foreach (var f in h) if (f != null) n++; return n; } }
@@ -953,6 +955,7 @@ end";
         private void Invoke(Mod m, DynValue fn, DynValue[] args, double budgetMs, string what)
         {
             if (m.WarmCalls > 0) { m.WarmCalls--; budgetMs = Math.Max(budgetMs, LoadBudgetMs); }
+            long telemetryStart = FFXU.Runtime.TelemetryProbe.Begin();
             m.Budget.Begin(budgetMs);
             try
             {
@@ -963,7 +966,15 @@ end";
             }
             catch (InterpreterException e) { Fail(m, Describe(m, e, what)); }
             catch (Exception e) { Fail(m, $"{what}: {e.GetType().Name}: {e.Message}"); }
-            finally { m.Budget.End(); }
+            finally
+            {
+                m.Budget.End();
+                if (telemetryStart != 0L)
+                {
+                    long dt = System.Diagnostics.Stopwatch.GetTimestamp() - telemetryStart;
+                    if (dt > 0L) m.FrameTicks += dt;
+                }
+            }
         }
 
         /// <summary>Why a call failed. Lane B396: a call stopped for its time budget says so plainly (the page, the toast
