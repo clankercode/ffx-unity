@@ -130,7 +130,7 @@ namespace FFXU.Tests
             // would be cut), overlap, or run past the card, and the digits must stay inside the 17-high row.
             using var host = new CardHost();
             var parts = host.Parts;
-            (string Readout, string Unit)[] views = { ("999", "FPS"), ("99.9", "MS"), ("999", "TK/S"), ("33.3", "MS/TK") };
+            (string Readout, string Unit)[] views = { ("999", "FPS"), ("99.9", "MS"), ("999", "TK/S"), ("99", "MS/TK") };
             foreach (var (readout, unit) in views)
             {
                 parts.Readout.text = readout;
@@ -244,13 +244,13 @@ namespace FFXU.Tests
                 AssertHeader(parts, "0", "TK/S", parts.TabTicks);
                 FpsHud.SwapView();
                 refresh.Invoke(hud, null);
-                AssertHeader(parts, "99", "MS/TK", parts.TabTicks); // no rate yet: the clamped time
-                FpsHud.SelectTab(FpsHud.HudTab.Fps);
-                refresh.Invoke(hud, null);
-                AssertHeader(parts, "99.9", "MS", parts.TabFps);
-                FpsHud.SwapView();
+                AssertHeader(parts, "99.9", "MS/TK", parts.TabTicks); // no rate yet: the clamped time (tenths)
+                FpsHud.SelectTab(FpsHud.HudTab.Fps); // that tab kept its own view, the rate
                 refresh.Invoke(hud, null);
                 AssertHeader(parts, "0", "FPS", parts.TabFps);
+                FpsHud.SwapView();
+                refresh.Invoke(hud, null);
+                AssertHeader(parts, "99.9", "MS", parts.TabFps); // no rate yet: the clamped frame time
             }
             finally
             {
