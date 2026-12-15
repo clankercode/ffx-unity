@@ -3,21 +3,31 @@
 using System;
 using System.Collections.Generic;
 using System.Reflection;
+using FFXU.Interop;
 using FFXU.Runtime;
+using FFXU.Runtime.UI;
 using FFXU.Runtime.UI.Battle;
 using NUnit.Framework;
 using UnityEngine;
+using UnityEngine.InputSystem;
+using UnityEngine.InputSystem.LowLevel;
 using UnityEngine.UIElements;
 
 public sealed class GilEntryTests
 {
     private static readonly PropertyInfo GilOpenProp =
         typeof(BattleData).GetProperty("GilOpen", BindingFlags.Instance | BindingFlags.NonPublic)!;
+    private static readonly PropertyInfo AvailableProp =
+        typeof(BattleData).GetProperty("Available", BindingFlags.Instance | BindingFlags.NonPublic)!;
 
     private static void SetSharedGil(bool open, in GilEntry entry)
     {
         BattleData.Shared.Gil = open ? entry : default;
         GilOpenProp.SetValue(BattleData.Shared, open);
+        AvailableProp.SetValue(BattleData.Shared, open);
+        BattleData.Shared.View.InBattle = open;
+        BattleData.Shared.View.List.Open = open;
+        BattleData.Shared.View.List.Window = open ? entry.Window : 0;
     }
 
     /// <summary>A Pay window as the game opens it: amount 0, cursor on the ones, <paramref name="places"/> digits.</summary>
@@ -282,6 +292,140 @@ public sealed class GilEntryTests
             panel.Hide();
             SetSharedGil(false, default);
             UnityEngine.Object.DestroyImmediate(go);
+        }
+    }
+
+    [Test]
+    public void GuardGilInputClearsMouseSuppressionWhenWindowClosesOrBattleEnds()
+    {
+        try
+        {
+            GameInput.SuppressGameMouse = false;
+            var atZero = Pay(10000, 5, amount: 0, digit: 0);
+            Assert.IsTrue(BattleMenuView.ApplyGilInputGuard(true, atZero, null, false));
+            Assert.IsTrue(GameInput.SuppressGameMouse, "gil entry suppresses game mouse while open");
+
+            // Closing the window / battle ending / fleeing must leave no mouse guard behind.
+            Assert.IsFalse(BattleMenuView.ApplyGilInputGuard(false, default, null, false));
+            Assert.IsFalse(GameInput.SuppressGameMouse,
+                "closing the gil entry or leaving battle must clear SuppressGameMouse");
+
+            // Outside battle when Sphere Grid owns SuppressGameMouse, a closed gil guard must not clobber it.
+            GameInput.SuppressGameMouse = true;
+            Assert.IsFalse(BattleMenuView.ApplyGilInputGuard(false, default, null, false));
+            Assert.IsTrue(GameInput.SuppressGameMouse,
+                "gil guard must not clear SuppressGameMouse it did not set");
+        }
+        finally
+        {
+            BattleMenuView.ApplyGilInputGuard(false, default, null, false);
+            GameInput.SuppressGameMouse = false;
+        }
+    }
+
+    [Test]
+    public void GuardGilInputWithholdsConfirmAtZeroAndWhileConfirmLockedWithoutTrappingPlayer()
+    {
+        var prevBg = InputSystem.settings.backgroundBehavior;
+        InputSystem.settings.backgroundBehavior = InputSettings.BackgroundBehavior.IgnoreFocus;
+        var kb = InputSystem.AddDevice<Keyboard>("GilGuardTestKb");
+        kb.MakeCurrent();
+        var pad = InputSystem.AddDevice<Gamepad>("GilGuardTestPad");
+        pad.MakeCurrent();
+        var game = new FfxGame(false);
+        var input = new GameInput();
+        var go = new GameObject("GilGuard lock test");
+        var root = new VisualElement();
+        var panel = new GilPanel(root, () => { });
+        try
+        {
+            Array.Clear(GameInput.PressesSent, 0, GameInput.PressesSent.Length);
+            GameInput.HoldAll = false;
+            GameInput.SuppressGameMouse = false;
+            GameInput.ResetBindings();
+
+            // Idle frame so InputSystem transitions are armed cleanly.
+            InputSystem.Update();
+            input.Poll(game, focused: true, captured: false, update: 9);
+
+            var atZero = Pay(10000, 5, amount: 0, digit: 0);
+
+            // Press and hold Enter at 0 gil: withheld, does not reach game.
+            InputSystem.QueueStateEvent(kb, new KeyboardState(Key.Enter));
+            InputSystem.Update();
+            BattleMenuView.ApplyGilInputGuard(true, atZero, input.IsScanTapBusy, false);
+            input.Poll(game, focused: true, captured: false, update: 10);
+            Assert.AreEqual(0, GameInput.PressesSent[GilEntry.Confirm], "Enter at 0 must not reach game");
+
+            // While still holding Enter, Up and Cancel (X) still reach the game: player is never trapped.
+            InputSystem.QueueStateEvent(kb, new KeyboardState(Key.Enter, Key.UpArrow));
+            InputSystem.Update();
+            BattleMenuView.ApplyGilInputGuard(true, atZero, input.IsScanTapBusy, false);
+            input.Poll(game, focused: true, captured: false, update: 11);
+            Assert.AreEqual(0, GameInput.PressesSent[GilEntry.Confirm], "held Enter stays blocked");
+            Assert.AreEqual(1, GameInput.PressesSent[GilEntry.Up], "Up still reaches game while Enter is held");
+
+            InputSystem.QueueStateEvent(kb, new KeyboardState(Key.Enter, Key.X));
+            InputSystem.Update();
+            BattleMenuView.ApplyGilInputGuard(true, atZero, input.IsScanTapBusy, false);
+            input.Poll(game, focused: true, captured: false, update: 12);
+            Assert.AreEqual(1, GameInput.PressesSent[BattleMenuView.CancelKey], "Cancel still reaches game while Enter is held");
+
+            // Release keyboard, test gamepad South (Confirm) at 0 gil is also withheld.
+            InputSystem.QueueStateEvent(kb, new KeyboardState());
+            InputSystem.QueueStateEvent(pad, new GamepadState { buttons = 1u << (int)GamepadButton.South });
+            InputSystem.Update();
+            BattleMenuView.ApplyGilInputGuard(true, atZero, input.IsScanTapBusy, false);
+            input.Poll(game, focused: true, captured: false, update: 13);
+            Assert.AreEqual(0, input.SentPadButtonsForTest(0) & GameInput.PadConfirmAction,
+                "gamepad Confirm at 0 must not reach game");
+            InputSystem.QueueStateEvent(pad, new GamepadState());
+            InputSystem.Update();
+            input.Poll(game, focused: true, captured: false, update: 14);
+
+            // While a mouse Confirm is in flight (ConfirmLocked) or an arrow tap is busy, keyboard Enter is also withheld even at amount > 0.
+            var host = go.AddComponent<GameHost>();
+            var atHundred = Pay(10000, 5, amount: 100, digit: 0);
+            SetSharedGil(true, atHundred);
+            panel.Render(atHundred, "Gil");
+            panel.Request(100, confirm: true);
+            panel.Walk(host, update: 15, playerPressed: false);
+            Assert.IsTrue(panel.ConfirmLocked);
+
+            InputSystem.QueueStateEvent(kb, new KeyboardState(Key.Enter));
+            InputSystem.Update();
+            BattleMenuView.ApplyGilInputGuard(true, atHundred, input.IsScanTapBusy, GilPanel.AnyConfirmLocked);
+            input.Poll(game, focused: true, captured: false, update: 16);
+            Assert.AreEqual(0, GameInput.PressesSent[GilEntry.Confirm],
+                "player Confirm while mouse Confirm is in flight must be withheld");
+
+            // After unlocking Confirm and releasing Enter, a deliberate Enter at amount > 0 with idle taps goes through.
+            panel.Hide();
+            InputSystem.QueueStateEvent(kb, new KeyboardState());
+            InputSystem.Update();
+            BattleMenuView.ApplyGilInputGuard(true, atHundred, input.IsScanTapBusy, false);
+            input.Poll(game, focused: true, captured: false, update: 17);
+
+            InputSystem.QueueStateEvent(kb, new KeyboardState(Key.Enter));
+            InputSystem.Update();
+            BattleMenuView.ApplyGilInputGuard(true, atHundred, input.IsScanTapBusy, false);
+            input.Poll(game, focused: true, captured: false, update: 18);
+            Assert.AreEqual(1, GameInput.PressesSent[GilEntry.Confirm],
+                "deliberate Enter at amount > 0 with no walk tap in flight reaches the game");
+        }
+        finally
+        {
+            panel.Hide();
+            SetSharedGil(false, default);
+            BattleMenuView.ApplyGilInputGuard(false, default, null, false);
+            input.ReleaseHeld(game);
+            input.Dispose();
+            game.Dispose();
+            UnityEngine.Object.DestroyImmediate(go);
+            if (kb.added) InputSystem.RemoveDevice(kb);
+            if (pad.added) InputSystem.RemoveDevice(pad);
+            InputSystem.settings.backgroundBehavior = prevBg;
+            GameInput.SuppressGameMouse = false;
         }
     }
 }
