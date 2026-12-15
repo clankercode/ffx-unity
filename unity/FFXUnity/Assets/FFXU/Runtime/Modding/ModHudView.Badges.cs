@@ -382,7 +382,8 @@ namespace FFXU.Modding
             {
                 float fontSize = Mathf.Max(8f, BadgeRowLayout.FontSizeFor(b, scale) * textScale);
                 string font = (b.Bare && b.Pulse) ? "barlow" : "barlow-semibold";
-                float textX = b.HasIcon ? contentX : r.center.x;
+                float stripShift = !b.Bare ? Mathf.Max(1.5f, 1.8f * k) : 0f;
+                float textX = b.HasIcon ? contentX : r.center.x + stripShift;
                 int align = b.HasIcon ? 0 : 1;
                 // Vertically centre text inside r (PlaceLabel positions top of line box)
                 float textY = r.center.y - fontSize * 0.62f;
