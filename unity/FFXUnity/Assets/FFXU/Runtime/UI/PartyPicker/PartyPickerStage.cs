@@ -2202,12 +2202,18 @@ namespace FFXU.Runtime.UI.PartyPicker
             {
                 // Search inward toward the centre of the party first (left-edge overflow -> +yaw, right-edge -> -yaw)
                 // so the companion faces heroically toward the lineup rather than away toward the screen border.
+                // Soft-cap Tidus (c001) at 48 deg whenever that already keeps his body over his own plinth (e.g. wide
+                // 21:9), and only relax past 48 deg up to 72 deg when narrower aspects (16:9) would otherwise shove him
+                // onto Wakka's card.
                 float overLeft = float.IsFinite(safeMin) ? Math.Max(0f, (safeMin - maxShift) - bestMin) : 0f;
                 float overRight = float.IsFinite(safeMax) ? Math.Max(0f, bestMax - (safeMax + maxShift)) : 0f;
                 int preferDir = overLeft >= overRight ? 1 : -1;
-                int maxInward = Mathf.RoundToInt(PickerFraming.MaxInwardYawFor(m.GameModel));
-                for (int step = 6; step <= maxInward; step += 6)
+                int softMax = Mathf.RoundToInt(PickerFraming.MaxInwardYawFor(m.GameModel));
+                int hardMax = Mathf.RoundToInt(PickerFraming.HardMaxInwardYaw);
+                float plinthRelaxThreshold = 0.70f * Math.Max(0f, maxShift);
+                for (int step = 6; step <= hardMax; step += 6)
                 {
+                    if (step > softMax && bestOverflow <= plinthRelaxThreshold + 1e-4f) break;
                     float target = preferDir * step;
                     MeasureCachedExtent(cell, m, count, strip: false, hasYawOverride: true, yawTarget: target, out float cMin, out float cMax);
                     float ov = PickerFraming.ScreenOverflow(cMin, cMax, safeMin, safeMax, maxShift);
@@ -3031,12 +3037,19 @@ namespace FFXU.Runtime.UI.PartyPicker
             string.Equals(gameModel, "c001", StringComparison.OrdinalIgnoreCase) ? -8f : 0f;
 
         /// <summary>
-        /// Lane B382: maximum inward edge-foreshortening yaw (degrees) in <see cref="PartyPickerStage"/>. Tidus's long
-        /// sword previously pushed B260's edge search up to 60-72 deg (nearly profile); capping him at 48 deg (44 deg
-        /// when focused) keeps his chest and face clearly toward the camera while keeping him cleanly on his plinth.
+        /// Lane B382 / review: hard ceiling for inward edge-foreshortening yaw (degrees) when a narrower aspect (e.g.
+        /// 16:9) still leaves overflow past the card's plinth budget at <see cref="MaxInwardYawFor"/>.
+        /// </summary>
+        public const float HardMaxInwardYaw = 72f;
+
+        /// <summary>
+        /// Lane B382 / review: preferred soft cap for inward edge-foreshortening yaw (degrees) in
+        /// <see cref="PartyPickerStage"/>. Tidus (<c>c001</c>) stops at 48 deg (44 deg focused) whenever that keeps his
+        /// body over his own plinth, and relaxes up to <see cref="HardMaxInwardYaw"/> only when a narrower aspect would
+        /// otherwise shove him onto his neighbour's card.
         /// </summary>
         public static float MaxInwardYawFor(string? gameModel) =>
-            string.Equals(gameModel, "c001", StringComparison.OrdinalIgnoreCase) ? 48f : 72f;
+            string.Equals(gameModel, "c001", StringComparison.OrdinalIgnoreCase) ? 48f : HardMaxInwardYaw;
 
         /// <summary>
         /// Lane B382: per-character camera pitch offset in the party picker stage. Elevates the camera slightly (+0.10,
