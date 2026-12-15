@@ -147,6 +147,9 @@ namespace FFXU.Runtime.UI.FieldMenu
         private ListWindow _window;
         private int _dragPointerId = -1;
 
+        /// <summary>True while a pointer is actively dragging the scrollbar thumb.</summary>
+        internal bool IsDragging => _dragPointerId >= 0;
+
         internal MenuScrollBar(
             VisualElement parent,
             string name,

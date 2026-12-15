@@ -5,6 +5,7 @@ using FFXU.Api;
 using FFXU.Runtime.UI.Battle;
 using FFXU.Runtime.UI.FieldMenu;
 using UnityEngine;
+using UnityEngine.InputSystem;
 using UnityEngine.UIElements;
 
 namespace FFXU.Runtime.UI
@@ -120,10 +121,15 @@ namespace FFXU.Runtime.UI
         private bool _open, _closing, _backdropOpen, _hadBackdropThisOpen, _exchange, _wasExchange, _picked, _heldActive;
         private bool _firstExchangeRender = true, _inlineDetails, _shortViewport, _classicLook;
         private int _count, _side, _top, _heldViewTop, _heldVisibleRows = HeldRows, _lastHeldTotal, _lastGameHeldAbs = -1;
-        private int _heldCursorVis = -1, _wonCursorRow = -1, _lastScope;
+        private int _heldCursorVis = -1, _wonCursorRow = -1, _lastCursorWon = -1, _lastScope;
         private int _aboveKey = -1, _belowKey = -1;
         private int _heldWalkTarget = -1, _heldWalkTries, _heldWalkStalls, _heldWalkLastDist = -1;
         private uint _heldWalkSent, _lastSnapshotUpdate;
+        private bool _sentWalkTap;
+        /// <summary>Test seams for verifying click/walk/key conflict rules in EditMode without a native GameHost.</summary>
+        internal Func<int, bool> TapOverride;
+        internal Action<int> ClearTapOverride;
+        internal Func<bool> PlayerActedOverride;
         private float _appliedHeldBoxH = -1f, _lastFitRootH = -1f, _lastFitHeldRowH = -1f, _lastFitFullH = -1f;
         private bool _lastFitTight;
         private long _bonusKey = -1, _partyGil = -1, _countedKey = -1;
@@ -520,6 +526,7 @@ namespace FFXU.Runtime.UI
             // wheel scrolling caused rapid flicker between adjacent rows).
             _held.HoverSelects = false;
             _held.HoverChanged = row => _heldHoverRow = row;
+            _held.Root.RegisterCallback<PointerLeaveEvent>(_ => _heldHoverRow = -1);
             _heldParts = new GearRowParts(_held);
             _heldScrollBar = new MenuScrollBar(_heldListRow, "spoils-held-scroll", "br-scroll-track", "br-scroll-thumb", SeekHeldTop);
             _below = More(_heldColumn, 1);
@@ -528,7 +535,8 @@ namespace FFXU.Runtime.UI
             {
                 if (_exchange && _lastHeldTotal > _heldVisibleRows && e.delta.y != 0)
                 {
-                    StepHeldView(e.delta.y > 0 ? 1 : -1);
+                    if (Ui.Instance is not { Pause: { Blocking: true } } && !_heldScrollBar.IsDragging)
+                        StepHeldView(e.delta.y > 0 ? 1 : -1);
                     e.StopPropagation();
                 }
             });
@@ -542,6 +550,7 @@ namespace FFXU.Runtime.UI
             _gear = ui.Menu(_gearBox, "spoils-gear");
             _gear.HoverSelects = false;
             _gear.HoverChanged = row => _hoverRow = row;
+            _gear.GameMenuOpen = () => _open && _exchange && (_picked ? _side == 0 : _side == 1);
             _gearParts = new GearRowParts(_gear);
             _noGear = Ui.Label(_gearColumn, "br-empty", "No equipment");
             // the pointer over a row of the gear won shows its card / details without sending game taps
@@ -636,7 +645,7 @@ namespace FFXU.Runtime.UI
         /// <summary>Starts walking the game's held cursor to the clicked row and confirming it.</summary>
         private void OnHeldRowClick(int visibleRow, bool confirm)
         {
-            if (!confirm || !_exchange) return;
+            if (!confirm || !_exchange || !_heldActive || PlayerActedThisFrame()) return;
             int abs = _heldViewTop + visibleRow;
             if ((uint)abs >= (uint)_lastHeldTotal) return;
             if (_lastView != null && _lastView.Gear[abs].Worn) return;
@@ -645,7 +654,6 @@ namespace FFXU.Runtime.UI
             _heldWalkTries = 0;
             _heldWalkStalls = 0;
             _heldWalkLastDist = -1;
-            if (!_heldActive) _heldWalkSent = _lastSnapshotUpdate;
         }
 
         internal void Render(Snapshot s, UiText text)
@@ -674,9 +682,11 @@ namespace FFXU.Runtime.UI
                 else
                 {
                     _closing = false; _hadBackdropThisOpen = false; ReleaseSpoilModels();
-                    _hoverRow = _heldHoverRow = _wonCursorRow = _cardRow = -1;
+                    _hoverRow = _heldHoverRow = _wonCursorRow = _lastCursorWon = _cardRow = -1;
                     _gearRecordCount = _heldRecordCount = 0;
                     _heldWalkTarget = -1;
+                    ClearHeldWalkTaps();
+                    _gear.ClearIntent();
                     _card.Hide(); _heldDetail.Hide(); _wonDetail.Hide();
                 }
             }
@@ -846,12 +856,17 @@ namespace FFXU.Runtime.UI
                 _firstExchangeRender = true;
                 _heldHoverRow = -1;
                 _heldWalkTarget = -1;
+                ClearHeldWalkTaps();
                 _lastGameHeldAbs = -1;
+                _lastCursorWon = -1;
             }
             else if (!_exchange && _wasExchange)
             {
                 _heldHoverRow = -1;
                 _heldWalkTarget = -1;
+                ClearHeldWalkTaps();
+                _gear.ClearIntent();
+                _lastCursorWon = -1;
                 _heldDetail.Hide();
                 _wonDetail.Hide();
             }
@@ -885,11 +900,25 @@ namespace FFXU.Runtime.UI
             _gearNames.Clear(); _gearOwners.Clear(); _gearIds.Clear();
             foreach (var g in e.GearSpoils)
             {
-                if (!g.Used) continue;
+                if (!g.Used)
+                {
+                    if (_exchange)
+                    {
+                        _gearNames.Add("Empty slot");
+                        _gearOwners.Add("");
+                        _gearIds.Add(0);
+                    }
+                    continue;
+                }
                 _gearNames.Add(text.Gear(g));
                 // (the battle's names are cached: this allocates nothing per update)
                 _gearOwners.Add(OwnerName(s, text, g.Character));
                 _gearIds.Add(g.Id);
+            }
+            if (_exchange)
+            {
+                if (_lastCursorWon >= 0 && e.CursorWon != _lastCursorWon) _hoverRow = -1;
+                _lastCursorWon = e.CursorWon;
             }
             float gearRowH = GearRowHeight(_exchange, tight);
             SetAnim(ref _gearRowHeightAnim, gearRowH, snapInitial || _gearNames.Count == 0);
@@ -921,6 +950,7 @@ namespace FFXU.Runtime.UI
                 int gameAbs = total > 0 ? Math.Clamp(_top + Math.Max(0, e.Cursor), 0, total - 1) : -1;
                 if (_firstExchangeRender) _heldViewTop = _top;
                 bool cursorMoved = gameAbs != _lastGameHeldAbs;
+                if (cursorMoved && !_firstExchangeRender) _heldHoverRow = -1;
                 _lastGameHeldAbs = gameAbs;
                 PresentHeldWindow(s, text, e, view, scope, gameAbs, pinCursor: _firstExchangeRender || cursorMoved);
                 _firstExchangeRender = false;
@@ -1222,7 +1252,7 @@ namespace FFXU.Runtime.UI
             int visCursor = (_side == 0 || _picked) && gameAbs >= _heldViewTop && gameAbs < _heldViewTop + _heldNames.Count
                 ? gameAbs - _heldViewTop : -1;
             _heldCursorVis = visCursor;
-            _held.Present(_heldNames, visCursor, scope, _heldEnabled, _onHeldRowClick, _heldOwners, null);
+            _held.Present(_heldNames, visCursor, scope, _heldEnabled, _heldActive ? _onHeldRowClick : _otherSide, _heldOwners, null);
             ShowHeldParts();
 
             bool held = _heldNames.Count > 0;
@@ -1656,40 +1686,74 @@ namespace FFXU.Runtime.UI
         /// </summary>
         private void PumpHeldWalk(Snapshot s, uint state, BattleEnd e, int total)
         {
-            if (_heldWalkTarget < 0) return;
-            if (!_exchange || total <= 0 || (_picked && _side == 0) || _heldWalkTries > 240)
+            if (PlayerActedThisFrame())
             {
                 _heldWalkTarget = -1;
+                ClearHeldWalkTaps();
+                _gear.ClearIntent();
+                return;
+            }
+            if (_heldWalkTarget < 0) return;
+            if (!_exchange || total <= 0 || !_heldActive || (_picked && _side == 0) || _heldWalkTries > 240)
+            {
+                _heldWalkTarget = -1;
+                ClearHeldWalkTaps();
                 return;
             }
             if ((state != 0x20 && state != 0x25) || unchecked(s.Update - _heldWalkSent) < 5) return;
-            if (GameHost.Instance is not { } host || Ui.Instance is { Pause: { Blocking: true } }) return;
-            if (!_heldActive)
-            {
-                if (!_picked && _side == 1)
-                {
-                    host.TapUpdates(LeftKey);
-                    _heldWalkSent = s.Update;
-                    _heldWalkTries++;
-                }
-                else _heldWalkTarget = -1;
-                return;
-            }
+            if ((TapOverride == null && GameHost.Instance == null) || Ui.Instance is { Pause: { Blocking: true } }) return;
             int current = Math.Clamp(_top + Math.Max(0, e.Cursor), 0, total - 1);
             int dist = Math.Abs(_heldWalkTarget - current);
             if (_heldWalkLastDist >= 0 && dist >= _heldWalkLastDist)
             {
-                if (++_heldWalkStalls >= 6) { _heldWalkTarget = -1; return; }
+                if (++_heldWalkStalls >= 6) { _heldWalkTarget = -1; ClearHeldWalkTaps(); return; }
             }
             else _heldWalkStalls = 0;
             _heldWalkLastDist = dist;
 
             int tap = ExchangeHeldStep(current, _heldWalkTarget, total, _top);
             if (tap == 0) { _heldWalkTarget = -1; return; }
-            host.TapUpdates(tap);
-            _heldWalkSent = s.Update;
-            _heldWalkTries++;
-            if (tap == ConfirmKey) _heldWalkTarget = -1;
+            if (SendTap(tap))
+            {
+                _sentWalkTap = true;
+                _heldWalkSent = s.Update;
+                _heldWalkTries++;
+                if (tap == ConfirmKey) _heldWalkTarget = -1;
+            }
+        }
+
+        private bool PlayerActedThisFrame()
+        {
+            if (PlayerActedOverride != null) return PlayerActedOverride();
+            if (EquipmentPage.PlayerActedThisFrame()) return true;
+            var kb = Keyboard.current;
+            if (kb != null && kb.nKey.wasPressedThisFrame) return true;
+            var pad = Gamepad.current;
+            if (pad != null && (pad.selectButton.wasPressedThisFrame || Math.Abs(pad.leftStick.x.ReadValue()) > 0.55f)) return true;
+            return false;
+        }
+
+        private bool SendTap(int scan)
+        {
+            if (TapOverride != null) return TapOverride(scan);
+            return GameHost.Instance is { } host && host.TapUpdatesIfIdle(scan);
+        }
+
+        private void ClearHeldWalkTaps()
+        {
+            if (!_sentWalkTap) return;
+            _sentWalkTap = false;
+            if (ClearTapOverride != null)
+            {
+                ClearTapOverride(UpKey); ClearTapOverride(DownKey);
+                ClearTapOverride(L2Key); ClearTapOverride(R2Key);
+                ClearTapOverride(LeftKey); ClearTapOverride(ConfirmKey);
+                return;
+            }
+            if (GameHost.Instance is not { } host) return;
+            host.ClearTap(UpKey); host.ClearTap(DownKey);
+            host.ClearTap(L2Key); host.ClearTap(R2Key);
+            host.ClearTap(LeftKey); host.ClearTap(ConfirmKey);
         }
 
         /// <summary>The full-screen layer the results' <see cref="PcMenuBackdrop"/> dims (no stylesheet dim of its own).</summary>
@@ -1785,6 +1849,12 @@ namespace FFXU.Runtime.UI
 
         private void TickOpen(float dt)
         {
+            if (_exchange && PlayerActedThisFrame())
+            {
+                _heldWalkTarget = -1;
+                ClearHeldWalkTaps();
+                _gear.ClearIntent();
+            }
             // Real-time dt clamped so a frame-rate drop never leaps across an animation curve.
             float rawDt = Mathf.Clamp(dt, 0f, 0.1f);
             float stepDt = ResultsSizeAnimator.ClampDt(dt);
@@ -2295,7 +2365,7 @@ namespace FFXU.Runtime.UI
             _fadeOut = 1f;
             _closing = false;
             _hadBackdropThisOpen = false;
-            _hoverRow = _heldHoverRow = _wonCursorRow = _cardRow = -1;
+            _hoverRow = _heldHoverRow = _wonCursorRow = _lastCursorWon = _cardRow = -1;
             _ownerNamesVersion = -1;
             _lastTrayKey = int.MinValue;
             _trayWantEmpty = true;
@@ -2309,6 +2379,8 @@ namespace FFXU.Runtime.UI
             _lastGameHeldAbs = -1;
             _heldCursorVis = -1;
             _heldWalkTarget = -1;
+            ClearHeldWalkTaps();
+            _gear.ClearIntent();
             _heldRecordCount = 0;
             _appliedHeldBoxH = _lastFitRootH = _lastFitHeldRowH = _lastFitFullH = -1f;
             _apColsTarget = _apColsShown = 1;
@@ -2365,15 +2437,20 @@ namespace FFXU.Runtime.UI
         /// </summary>
         private void OnClick(ClickEvent evt)
         {
-            if (!_open || GameHost.Instance is not { } host) return;
+            if (!_open || (TapOverride == null && GameHost.Instance == null)) return;
             if (evt.pointerType == UnityEngine.UIElements.PointerType.mouse && evt.button != 0) return;
-            if (Ui.Instance is { Pause: { Blocking: true } }) return;
-            if (!_exchange) { host.TapUpdates(ConfirmKey); return; }
+            if (Ui.Instance is { Pause: { Blocking: true } } || PlayerActedThisFrame()) return;
+            if (!_exchange) { SendTap(ConfirmKey); return; }
             Vector2 at = evt.position;
-            if (_picked) { if (_back.worldBound.Contains(at)) { _heldWalkTarget = -1; host.TapUpdates(CancelAction); } return; }
-            if (_done.worldBound.Contains(at)) { _heldWalkTarget = -1; host.TapUpdates(SelectAction); }
-            else if (_heldColumn.worldBound.Contains(at)) { if (_side != 0) host.TapUpdates(LeftKey); }
-            else if (_gearColumn.worldBound.Contains(at) && _side != 1) { _heldWalkTarget = -1; host.TapUpdates(RightKey); }
+            if (_picked)
+            {
+                if (_back.worldBound.Contains(at)) { _heldWalkTarget = -1; ClearHeldWalkTaps(); SendTap(CancelAction); }
+                return;
+            }
+            if (_done.worldBound.Contains(at)) { _heldWalkTarget = -1; ClearHeldWalkTaps(); SendTap(SelectAction); }
+            else if (_above.worldBound.Contains(at) || _below.worldBound.Contains(at) || _heldScrollBar.Track.worldBound.Contains(at)) return;
+            else if (_heldColumn.worldBound.Contains(at)) { if (_side != 0) SendTap(LeftKey); }
+            else if (_gearColumn.worldBound.Contains(at) && _side != 1) { _heldWalkTarget = -1; ClearHeldWalkTaps(); SendTap(RightKey); }
         }
 
         private static VisualElement Column(VisualElement parent, string title, out Label heading)
