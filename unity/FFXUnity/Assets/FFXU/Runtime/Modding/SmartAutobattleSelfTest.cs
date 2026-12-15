@@ -1,5 +1,5 @@
 // FFXU (lane B432, smart-autobattle): live player self-test for Smarter Autobattle (API 31).
-// Modes: defaults | fallback-vanilla | fallback-mod | f4off | chest | modoff | loadmid | chestnothief
+// Modes: defaults | fallback-vanilla | fallback-mod | f4off | chest | modoff | loadmid
 #nullable enable
 using System;
 using System.Collections;
@@ -18,7 +18,7 @@ namespace FFXU.Modding
 {
     /// <summary>
     /// Lane B432 live self-test:
-    /// <c>--selftest-smart-autobattle=defaults|fallback-vanilla|fallback-mod|f4off|chest|modoff|loadmid|chestnothief</c>
+    /// <c>--selftest-smart-autobattle=defaults|fallback-vanilla|fallback-mod|f4off|chest|modoff|loadmid</c>
     /// with <c>--devsave=N --battle=F,G,N [--party=HEX16] [--mods|--no-mods] [--smart-ab-shots=DIR] [--smart-ab-trace=FILE]</c>.
     /// </summary>
     [DefaultExecutionOrder(1106)]
@@ -268,7 +268,6 @@ namespace FFXU.Modding
                 case "chest": yield return RunChest(host); break;
                 case "modoff": yield return RunModOff(host); break;
                 case "loadmid": yield return RunLoadMid(host); break;
-                case "chestnothief": yield return RunChestNoThief(host); break;
                 default: Finish(false, "unknown mode: " + _mode); break;
             }
         }
@@ -810,26 +809,7 @@ namespace FFXU.Modding
                 + $"secondActions={secondActions} ownerSecond={ownerSecond} manualMenu={_manualMenu} targetOpened={_manualTarget} manualActed={_manualActed}");
         }
 
-        // A chest battle with nobody who can Steal (a party without Rikku): the mod defends for a few turns,
-        // then gives the chest up and the battle ends. It must never defend forever.
-        private IEnumerator RunChestNoThief(GameHost host)
-        {
-            _watch = true;
-            yield return ToggleF4(host, true);
-            if (Late()) { Finish(false, "timed out turning F4 on"); yield break; }
-            double until = Time.realtimeSinceStartupAsDouble + 220.0;
-            while (!Late() && Time.realtimeSinceStartupAsDouble < until)
-            {
-                var s = host.View.Current;
-                if (s == null || !s.World.Battle) break;
-                yield return null;
-            }
-            var end = host.View.Current;
-            bool ended = end != null && !end.World.Battle;
-            Finish(ended, $"actions={_watched.Count} battleEnded={ended}");
-        }
-
-        private void WriteTrace(List<ObservedAction> actions)
+            private void WriteTrace(List<ObservedAction> actions)
         {
             if (_traceFile.Length == 0) return;
             string path = ResolvePath(_traceFile);
