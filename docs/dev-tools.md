@@ -1691,10 +1691,10 @@ The lead's listing: `tools/bug-reports.py --data DIR` prints the reports not lis
   player-loop systems over 0.5 ms in each open frame (`ffx pc-menu slow:`). `--pc-menu-ui-scale=S` or
   `--pc-menu-window=WxH` changes the UI scale or the window before the cold open, which is then the first open after
   that change. Judge it on test-box `--exclusive`.
-  Lane B280: last, it reopens the menu on Settings › Interface and drags the Interface scale slider one stop per frame
-  from the floor to the top and back with the press held (`drag_each_frame`), rests 90 frames on four stops so each
-  applies (`drag_rest`, one relayout per rest), then holds it within one stop (`drag_hold`). It leaves the saved
-  setting alone. Each logs
+  Lane B280, lane B395: last, it reopens the menu on Settings › Interface and drags the Interface scale slider one
+  stop per frame from the floor to the top and back with the press held (`drag_each_frame`). The knob and the value
+  follow; the size itself waits for the release, so a rest on a stop (`drag_rest`, 90 frames on four stops) does not
+  relayout. It then holds the pointer within one stop (`drag_hold`). It leaves the saved setting alone. Each logs
   `ffx pc-menu drag_...: work_ms render_ms gpu_ms` (mean/p95/p99/max), heap growth and collections; reported, not gated.
   Lane B140: these times are the main thread's work, not the box's. A hidden run sits in a control group with a CPU
   quota of 4 cores (`tmc launch` on local-box, `systemd-run` for test-box's headless runs) while the player asks for 5-7,
