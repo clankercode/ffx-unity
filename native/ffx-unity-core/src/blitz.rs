@@ -1019,24 +1019,36 @@ fn names() -> &'static Mutex<Names> {
     NAMES.get_or_init(|| Mutex::new(Names::default()))
 }
 
-/// Reads both dictionaries again when the loaded table or Tidus's custom name moved: zero allocation otherwise.
-pub fn ensure_names<S: Source>(src: &S) {
-    refresh_names(src);
+/// Set by [`request_names`] (any thread), cleared by the update-boundary observer once it has read the names.
+static NAMES_WANTED: AtomicBool = AtomicBool::new(false);
+
+/// Asks the game thread to read the players' and techniques' names at its next update boundary, also outside a
+/// match (API 23's competition scorers on the field). Never reads game memory itself: `MacroDic_Load` (boot,
+/// language load) sets `g_MacroDic` before it fills the 16 section pointers, so only the boundary, where the game
+/// thread is between updates, sees a whole dictionary.
+pub fn request_names() {
+    NAMES_WANTED.store(true, Ordering::Release);
 }
 
 /// Reads both dictionaries again when the loaded table or Tidus's custom name moved: zero allocation otherwise.
+/// Call only on the game thread at the update boundary.
 fn refresh_names<S: Source>(src: &S) {
+    let mut cache = names().lock().unwrap_or_else(PoisonError::into_inner);
+    refresh_names_into(&mut cache, src);
+}
+
+fn refresh_names_into<S: Source>(cache: &mut Names, src: &S) {
     let table: u32 = rd(src, MACRO_DIC).unwrap_or(0);
     let mut tidus = [0u8; SAVE_CHR_NAME_STRIDE as usize];
     let _ = src.read(SAVE_CHR_NAMES, &mut tidus);
-    let mut cache = names().lock().unwrap_or_else(PoisonError::into_inner);
     if table == 0 || (table == cache.table && tidus == cache.tidus) {
         return;
     }
     let players: Vec<Vec<u8>> = (0..PLAYER_NAME_ENTRIES).map(|e| dictionary_text(src, DICT_PLAYERS, e).unwrap_or_default()).collect();
     let techs: Vec<Vec<u8>> = (0..TECH_NAME_ENTRIES).map(|e| dictionary_text(src, DICT_TECHS, e).unwrap_or_default()).collect();
-    // a dictionary still loading reads empty: try again on the next update
-    if players.iter().all(Vec::is_empty) {
+    // a dictionary still loading reads empty: try again on the next update (both must be whole, or a half-filled
+    // table would be kept under its final key and never read again)
+    if players.iter().all(Vec::is_empty) || techs.iter().all(Vec::is_empty) {
         return;
     }
     *cache = Names { table, tidus, players, techs };
@@ -1068,6 +1080,7 @@ pub fn reset() {
     ACTIVE.store(false, Ordering::Release);
     *newest().lock().unwrap_or_else(PoisonError::into_inner) = BlitzState::default();
     *names().lock().unwrap_or_else(PoisonError::into_inner) = Names::default();
+    NAMES_WANTED.store(false, Ordering::Release);
     crate::blitz_scorers::reset();
 }
 
@@ -1088,6 +1101,9 @@ pub fn observe(shared: &Arc<Shared>) {
     let weak: Weak<Arena> = Arc::downgrade(shared.arena());
     shared.observers.add(Arc::new(move |snap| {
         let Some(arena) = weak.upgrade() else { return };
+        if NAMES_WANTED.swap(false, Ordering::AcqRel) {
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| refresh_names(&arena)));
+        }
         if rd::<u8, Arc<Arena>>(&arena, BLTZ_FLAG).unwrap_or(0) == 0 {
             if ACTIVE.swap(false, Ordering::AcqRel) {
                 *newest().lock().unwrap_or_else(PoisonError::into_inner) =
@@ -1523,6 +1539,31 @@ mod tests {
         f.put(SAVE_CHR_NAMES + 4 * SAVE_CHR_NAME_STRIDE, &[0x67, 0x70, 0x7a, 0x7a, 0x70, 0]);
         assert_eq!(dictionary_text(&f, 26, 0), Some(vec![0x64, 0x78, 0x73, 0x84, 0x82]));
         assert_eq!(dictionary_text(&f, 26, 1), Some(vec![0x67, 0x70, 0x7a, 0x7a, 0x70]));
+    }
+
+    /// `MacroDic_Load` sets `g_MacroDic` before it writes the 16 section pointers: a read in between (players
+    /// filled, techniques still 0) must not be kept under the new table, or the techniques never read again.
+    #[test]
+    fn names_refuse_a_half_loaded_dictionary_and_read_it_once_whole() {
+        let f = Fake::default();
+        let table = 0x0900_0100;
+        let players = 0x0900_1000;
+        let techs = 0x0900_2000;
+        f.u32(MACRO_DIC, table);
+        f.u32(table - 0x4c + DICT_PLAYERS * 4, players);
+        f.u32(table - 0x4c + DICT_TECHS * 4, 0);
+        f.u16(players, 4);
+        f.put(players + 4, &[0x50, 0]);
+        let mut cache = Names::default();
+        refresh_names_into(&mut cache, &f);
+        assert_eq!(cache.table, 0, "half-loaded dictionary kept");
+        f.u32(table - 0x4c + DICT_TECHS * 4, techs);
+        f.u16(techs, 4);
+        f.put(techs + 4, &[0x60, 0]);
+        refresh_names_into(&mut cache, &f);
+        assert_eq!(cache.table, table);
+        assert_eq!(cache.players[0], vec![0x50]);
+        assert_eq!(cache.techs[0], vec![0x60]);
     }
 
     #[test]

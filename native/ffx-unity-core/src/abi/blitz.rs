@@ -37,7 +37,8 @@ pub unsafe extern "C" fn ffxu_blitz_state(g: *mut Game, out: *mut u8, cap: u32) 
 /// with a closing 0 into `buf` when `cap` exceeds its length. Returns the
 /// length, 0 when the dictionary isn't loaded or the entry is out of range, or
 /// -1 without a game. Read at the update boundary like the record (both
-/// dictionaries once, again when the game loads another).
+/// dictionaries once, again when the game loads another); a miss asks the game
+/// thread to read them at its next boundary (API 23, also outside a match).
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ffxu_blitz_name(g: *mut Game, dict: u32, entry: u32, buf: *mut u8, cap: u32) -> i32 {
     if g.is_null() {
@@ -45,16 +46,14 @@ pub unsafe extern "C" fn ffxu_blitz_name(g: *mut Game, dict: u32, entry: u32, bu
     }
     unsafe {
         with_game(g, |g| {
-            let mut out = (!buf.is_null() && cap > 0).then(|| {
+            let out = (!buf.is_null() && cap > 0).then(|| {
                 // SAFETY: the caller passes at least `cap` writable bytes.
                 std::slice::from_raw_parts_mut(buf, cap as usize)
             });
-            let mut len = crate::blitz::copy_name(dict, entry, out.as_deref_mut());
-            if len == 0
-                && let Some(shared) = g.shared()
-            {
-                crate::blitz::ensure_names(shared.arena());
-                len = crate::blitz::copy_name(dict, entry, out);
+            let len = crate::blitz::copy_name(dict, entry, out);
+            if len == 0 && g.shared().is_some() {
+                // read at the next update boundary on the game thread, never here (the game may be loading it)
+                crate::blitz::request_names();
             }
             i32::try_from(len).unwrap_or(-1)
         })
