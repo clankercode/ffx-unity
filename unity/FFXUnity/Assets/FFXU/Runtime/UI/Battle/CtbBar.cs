@@ -197,35 +197,43 @@ namespace FFXU.Runtime.UI.Battle
                 return e;
             }
             if (_free.Count > 0) e = _free.Pop();
-            else
-            {
-                e = new Entry(_rows, _portraits);
-                var made = e;
-                e.Root.RegisterCallback<PointerEnterEvent>(evt =>
-                {
-                    if (!made.Pick || evt.pointerType != UnityEngine.UIElements.PointerType.mouse) return;
-                    _hoveredActor = made.Actor;
-                    _hover?.Invoke(made.Actor);
-                });
-                e.Root.RegisterCallback<PointerLeaveEvent>(evt =>
-                {
-                    if (evt.pointerType != UnityEngine.UIElements.PointerType.mouse || _hoveredActor != made.Actor) return;
-                    _hoveredActor = -1;
-                    _hover?.Invoke(-1);
-                });
-                e.Root.RegisterCallback<ClickEvent>(evt =>
-                {
-                    if (!made.Pick) return;
-                    _pick(made.Actor, true);
-                    evt.StopPropagation();
-                });
-                _entries.Add(e);
-            }
+            else e = Make();
             e.Key = key; e.Actor = -1; e.Fresh = true; e.Leaving = false;
             e.Reset();
             _byKey[key] = e;
             Ui.Show(e.Root, true);
             return e;
+        }
+
+        /// <summary>
+        /// A row that is not taken from the free ones: made with its pointer and click callbacks. They close over the
+        /// row, and C# makes what a method's lambdas close over on entering the method: so this is its own method, and
+        /// <see cref="Get"/>, which runs for every row on every frame of a battle, makes nothing for a row the bar
+        /// already holds (lane B378).
+        /// </summary>
+        private Entry Make()
+        {
+            var made = new Entry(_rows, _portraits);
+            made.Root.RegisterCallback<PointerEnterEvent>(evt =>
+            {
+                if (!made.Pick || evt.pointerType != UnityEngine.UIElements.PointerType.mouse) return;
+                _hoveredActor = made.Actor;
+                _hover?.Invoke(made.Actor);
+            });
+            made.Root.RegisterCallback<PointerLeaveEvent>(evt =>
+            {
+                if (evt.pointerType != UnityEngine.UIElements.PointerType.mouse || _hoveredActor != made.Actor) return;
+                _hoveredActor = -1;
+                _hover?.Invoke(-1);
+            });
+            made.Root.RegisterCallback<ClickEvent>(evt =>
+            {
+                if (!made.Pick) return;
+                _pick(made.Actor, true);
+                evt.StopPropagation();
+            });
+            _entries.Add(made);
+            return made;
         }
 
         private static readonly Dictionary<int, string> Numbers = new(), Changes = new();
