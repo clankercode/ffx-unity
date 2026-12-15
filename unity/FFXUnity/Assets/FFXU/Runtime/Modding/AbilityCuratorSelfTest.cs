@@ -178,12 +178,53 @@ namespace FFXU.Modding
             if (Learned(host.Game, chr, cmd) != false) { Finish(false, "after save + load the ability came back"); yield break; }
             Log($"after save + load: learned=false (game re-grant seen: {sawRegrant}); kept={Kept(host.Game, chr, cmd)}");
 
-            // 5. refused in battle
+            // 5. Esc › Mods: the list per character, both looks, cheats off
+            yield return OpenModsPage(ui);
+            if (_done) yield break;
+            var mp = ui.Pause.ModsViewForTest;
+            string section = "chr-" + chr;
+            mp.SetSectionCollapsedForTest(section, false);
+            yield return Wait(() => FindRow(mp, name) >= 0, 5.0);
+            int listed = FindRow(mp, name);
+            if (listed < 0) { Finish(false, $"'{name}' not listed on the Mods page"); yield break; }
+            mp.Select(listed, false);
+            yield return WaitFrames(8);
+            yield return Shot("06-mods-remastered");
+            LiveLook.Set(true, "curator selftest");
+            yield return WaitFrames(10);
+            yield return Shot("07-mods-classic");
+            LiveLook.Set(false, "curator selftest");
+            UserSettings.Current.AllowCheatMods = false;
+            yield return Wait(() => mp.IsSectionLocked(section) && mp.IsSectionCollapsed(section), 5.0);
+            if (!mp.IsSectionLocked(section) || !mp.IsSectionCollapsed(section))
+            { Finish(false, "cheats off did not lock the character's section"); yield break; }
+            yield return WaitFrames(6);
+            yield return Shot("08-mods-cheats-off");
+            UserSettings.Current.AllowCheatMods = true;
+            yield return Wait(() => !mp.IsSectionLocked(section), 5.0);
+            mp.SetSectionCollapsedForTest(section, false);
+            yield return WaitFrames(6);
+
+            // 6. Learn again
+            listed = FindRow(mp, name);
+            if (listed < 0 || !mp.ClickButtonForTest(listed, 0)) { Finish(false, $"could not click Learn again (row {listed})"); yield break; }
+            bool gridHas = GridHas(host.Game, chr, cmd) == true;
+            yield return Wait(() => Kept(host.Game, chr, cmd) == false && (!gridHas || Learned(host.Game, chr, cmd) == true), StepSeconds);
+            if (Kept(host.Game, chr, cmd) != false || (gridHas && Learned(host.Game, chr, cmd) != true))
+            { Finish(false, $"Learn again: kept={Kept(host.Game, chr, cmd)} learned={Learned(host.Game, chr, cmd)} grid={gridHas}"); yield break; }
+            yield return Wait(() => FindRow(mp, name) < 0, 5.0);
+            yield return WaitFrames(8);
+            yield return Shot("09-mods-learned-again");
+            yield return CloseEscMenu(ui);
+            if (_done) yield break;
+
+            // 7. refused in battle (last: FFXU.Modding may not ask for a battle win, so the run ends in the battle)
             if (!host.Game.RequestBattle(57, 0, 1)) { Finish(false, "RequestBattle(57, 0, 1) refused: " + host.Game.LastError); yield break; }
             yield return Wait(() => host.View.Current is { } bs && bs.World.Battle, 20.0);
             if (host.View.Current is not { World: { Battle: true } }) { Finish(false, "no battle started"); yield break; }
+            bool? learnedBefore = Learned(host.Game, chr, cmd);
             string battleAnswer = null;
-            long ticket = host.Game.AbilityCuratorApply($"{{\"op\":\"set_ability\",\"chr\":{chr},\"cmd\":{cmd},\"learned\":true}}");
+            long ticket = host.Game.AbilityCuratorApply($"{{\"op\":\"set_ability\",\"chr\":{chr},\"cmd\":{cmd},\"learned\":false}}");
             if (ticket <= 0) battleAnswer = host.Game.LastError;
             else
             {
@@ -199,69 +240,9 @@ namespace FFXU.Modding
             }
             bool check = host.Game.AbilityCuratorState($"command:{chr}:{cmd}", out string inBattle);
             Log("in battle: apply -> " + battleAnswer + "; row -> " + (check ? inBattle : "-"));
-            if (battleAnswer == null || !battleAnswer.Contains("not in battle") || Learned(host.Game, chr, cmd) != false)
+            if (battleAnswer == null || !battleAnswer.Contains("not in battle") || Learned(host.Game, chr, cmd) != learnedBefore)
             { Finish(false, "the edit in battle was not refused as 'not in battle': " + battleAnswer); yield break; }
-            yield return Shot("06-battle-refused");
-            // the win is refused until the battle runs its command window: ask again every 3 s until the results show
-            yield return Wait(() => host.View.Current is { } ws && ws.Menus.BattleWindow != 0, 20.0);
-            host.Game.RequestBattleWin();
-            double back = Time.realtimeSinceStartupAsDouble + 60.0, lastTap = 0, winAt = Time.realtimeSinceStartupAsDouble;
-            while (!FieldReady(host.View.Current))
-            {
-                double now = Time.realtimeSinceStartupAsDouble;
-                if (now > back) { Finish(false, "timed out returning to the field"); yield break; }
-                var cs = host.View.Current;
-                if (cs != null && cs.World.Battle && cs.Menus.BattleWindow != 0 && !cs.Menus.BattleEnd.Open && now - winAt > 3.0)
-                {
-                    host.Game.RequestBattleWin();
-                    winAt = now;
-                }
-                else if (cs != null && (cs.World.Battle || cs.Menus.BattleEnd.Open) && now - lastTap > 0.4
-                    && SelfTestInput.TapIfIdle(host, ConfirmScan, 2)) lastTap = now;
-                yield return null;
-            }
-            yield return WaitFrames(20);
-            if (Learned(host.Game, chr, cmd) != false) { Finish(false, "the bit came back after the battle"); yield break; }
-
-            // 6. Esc › Mods: the list per character, both looks, cheats off
-            yield return OpenModsPage(ui);
-            if (_done) yield break;
-            var mp = ui.Pause.ModsViewForTest;
-            string section = "chr-" + chr;
-            mp.SetSectionCollapsedForTest(section, false);
-            yield return Wait(() => FindRow(mp, name) >= 0, 5.0);
-            int listed = FindRow(mp, name);
-            if (listed < 0) { Finish(false, $"'{name}' not listed on the Mods page"); yield break; }
-            mp.Select(listed, false);
-            yield return WaitFrames(8);
-            yield return Shot("07-mods-remastered");
-            LiveLook.Set(true, "curator selftest");
-            yield return WaitFrames(10);
-            yield return Shot("08-mods-classic");
-            LiveLook.Set(false, "curator selftest");
-            UserSettings.Current.AllowCheatMods = false;
-            yield return Wait(() => mp.IsSectionLocked(section) && mp.IsSectionCollapsed(section), 5.0);
-            if (!mp.IsSectionLocked(section) || !mp.IsSectionCollapsed(section))
-            { Finish(false, "cheats off did not lock the character's section"); yield break; }
-            yield return WaitFrames(6);
-            yield return Shot("09-mods-cheats-off");
-            UserSettings.Current.AllowCheatMods = true;
-            yield return Wait(() => !mp.IsSectionLocked(section), 5.0);
-            mp.SetSectionCollapsedForTest(section, false);
-            yield return WaitFrames(6);
-
-            // 7. Learn again
-            listed = FindRow(mp, name);
-            if (listed < 0 || !mp.ClickButtonForTest(listed, 0)) { Finish(false, $"could not click Learn again (row {listed})"); yield break; }
-            bool gridHas = GridHas(host.Game, chr, cmd) == true;
-            yield return Wait(() => Kept(host.Game, chr, cmd) == false && (!gridHas || Learned(host.Game, chr, cmd) == true), StepSeconds);
-            if (Kept(host.Game, chr, cmd) != false || (gridHas && Learned(host.Game, chr, cmd) != true))
-            { Finish(false, $"Learn again: kept={Kept(host.Game, chr, cmd)} learned={Learned(host.Game, chr, cmd)} grid={gridHas}"); yield break; }
-            yield return Wait(() => FindRow(mp, name) < 0, 5.0);
-            yield return WaitFrames(8);
-            yield return Shot("10-mods-learned-again");
-            yield return CloseEscMenu(ui);
-            if (_done) yield break;
+            yield return Shot("10-battle-refused");
 
             UserSettings.Current.AllowCheatMods = savedAllow;
             Finish(true, $"chr {chr} 0x{cmd:x4} '{name}': page action (greyed on a refused row: {refusedWhy}), confirm, unlearn "
