@@ -354,14 +354,23 @@ Button.equip-back-btn:hover {
     color: #ffe1aa;
 }
 
+/* Lane B435: two fixed rows of two cells, never a wrap row (see SlotCard). */
 .equip-slot-abilities {
+    flex-direction: column;
+}
+
+.equip-slot-row {
     flex-direction: row;
-    flex-wrap: wrap;
-    min-height: 36px;
+    flex-wrap: nowrap;
+    flex-shrink: 0;
 }
 
 .equip-slot-ab {
-    width: 50%;
+    flex-grow: 1;
+    flex-shrink: 1;
+    flex-basis: 0;
+    min-width: 0;
+    height: 19px;
     margin: 0;
     padding: 1px 4px 1px 0;
     font-size: 13px;

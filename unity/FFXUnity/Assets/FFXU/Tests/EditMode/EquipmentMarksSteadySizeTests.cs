@@ -1,6 +1,7 @@
 #nullable enable
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Reflection;
 using System.Text;
 using FFXU.Api;
@@ -31,15 +32,21 @@ namespace FFXU.Tests
             private readonly object _phaseStyles, _phaseLayout, _phaseTransform;
             private readonly FontAsset? _font;
             internal readonly VisualElement Root;
+            /// <summary>Lane B435: what the panel lays out at (pixels per point); an editor panel may keep 1.</summary>
+            internal readonly float PanelScale;
 
-            internal PanelHarness(int width, int height)
+            internal PanelHarness(int width, int height, float scale = 1f)
             {
-                _owner = ScriptableObject.CreateInstance<PanelSettings>();
+                var settings = ScriptableObject.CreateInstance<PanelSettings>();
+                // lane B435: the player's panel scale (pixels per unit), at which layout rounds to whole pixels
+                settings.scale = scale;
+                _owner = settings;
                 var uiAsm = typeof(VisualElement).Assembly;
                 var panelType = uiAsm.GetType("UnityEngine.UIElements.Panel")!;
                 var create = panelType.GetMethod("CreateEditorPanel", Any, null, new[] { typeof(ScriptableObject) }, null)!;
                 _panel = create.Invoke(null, new object[] { _owner })!;
                 var panelAsm = _panel.GetType();
+                PanelScale = panelAsm.GetProperty("scaledPixelsPerPoint", Any)?.GetValue(_panel) is float p ? p : 1f;
                 var phaseType = uiAsm.GetType("UnityEngine.UIElements.VisualTreeUpdatePhase")!;
                 _updater = panelAsm.GetField("m_VisualTreeUpdater", Any)!.GetValue(_panel)!;
                 _updatePhase = _updater.GetType().GetMethod("UpdateVisualTreePhase", Any, null, new[] { phaseType }, null)!;
@@ -333,6 +340,121 @@ namespace FFXU.Tests
             Assert.That(abLong.height, Is.GreaterThan(400f), "abilities panel laid out");
             Assert.That(abShort.height, Is.EqualTo(abLong.height).Within(0.5f),
                 $"Abilities panel height jumped ({abLong.height:F1} -> {abShort.height:F1})");
+        }
+
+        // ---- lane B435 (owner report 2026-12-16 04:6 hiku05: "the formatting on 'Victorious' armour (bottom left of
+        // equipment window) is off/broken"): the slot cards' ability cells stay a grid of two columns inside the card ----
+
+        /// <summary>The slot card's shown ability cells, top row first, left to right.</summary>
+        private static List<Rect> AbilityCells(VisualElement card)
+        {
+            var cells = new List<Rect>();
+            // the cells sit in two rows under the grid
+            foreach (var label in card.Query(className: "equip-slot-ab").ToList())
+                if (label.resolvedStyle.display != DisplayStyle.None) cells.Add(label.worldBound);
+            cells.Sort((a, b) => a.yMin != b.yMin ? a.yMin.CompareTo(b.yMin) : a.xMin.CompareTo(b.xMin));
+            return cells;
+        }
+
+        private static string CellsLaidOut(VisualElement card, List<Rect> cells)
+        {
+            var sb = new StringBuilder();
+            sb.Append("card ").Append(card.worldBound).Append(" cells:");
+            foreach (var c in cells) sb.Append(' ').Append(c.x).Append(',').Append(c.y).Append(' ').Append(c.width).Append('x').Append(c.height);
+            var grid = card.Q(className: "equip-slot-abilities");
+            var rs = grid.resolvedStyle;
+            sb.Append(" | grid ").Append(grid.worldBound).Append(' ').Append(rs.flexDirection).Append(' ').Append(rs.flexWrap)
+              .Append(" min-height ").Append(rs.minHeight).Append(" items ").Append(rs.alignItems).Append(" content ").Append(rs.alignContent);
+            if (cells.Count > 0)
+            {
+                var cs = card.Q(className: "equip-slot-ab").resolvedStyle;
+                sb.Append(" | cell 0 width ").Append(cs.width).Append(" basis ").Append(cs.flexBasis).Append(" min ").Append(cs.minWidth)
+                  .Append(" max ").Append(cs.maxWidth).Append(" shrink ").Append(cs.flexShrink).Append(' ').Append(cs.whiteSpace);
+            }
+            return sb.ToString();
+        }
+
+        /// <summary>
+        /// The cells form <paramref name="rows"/> rows of two (the last may hold one): on a row both share the top line and
+        /// the second stands beside the first; each is one line of its 13 px text tall; none leaves the card.
+        /// </summary>
+        private static void AssertGridOfTwo(VisualElement card, int rows, string what)
+        {
+            var cells = AbilityCells(card);
+            string how = CellsLaidOut(card, cells);
+            Assert.That(cells.Count, Is.EqualTo(rows * 2), what + ": cells shown. " + how);
+            for (int r = 0; r < rows; r++)
+            {
+                Rect a = cells[2 * r], b = cells[2 * r + 1];
+                Assert.That(Mathf.Abs(a.yMin - b.yMin), Is.LessThan(0.75f), what + $": cells {2 * r} and {2 * r + 1} share a line. " + how);
+                Assert.That(b.xMin, Is.GreaterThanOrEqualTo(a.xMax - 0.75f), what + $": cell {2 * r + 1} stands beside cell {2 * r}. " + how);
+                Assert.That(Mathf.Abs(a.yMin - card.worldBound.yMin), Is.LessThan(80f), what + $": row {r} starts near the top. " + how);
+            }
+            foreach (var c in cells)
+            {
+                Assert.That(c.height, Is.LessThanOrEqualTo(24f), what + ": a cell is one line of text tall. " + how);
+                Assert.That(c.width, Is.GreaterThan(40f), what + ": a cell is a column wide. " + how);
+            }
+            if (rows > 1)
+                Assert.That(cells[2].yMin - cells[0].yMin, Is.LessThanOrEqualTo(26f), what + ": the rows follow one another. " + how);
+            Rect box = card.worldBound;
+            Assert.That(cells.Max(c => c.yMax), Is.LessThanOrEqualTo(box.yMax - 5f), what + ": no cell reaches the card's bottom edge. " + how);
+            Assert.That(cells.Max(c => c.xMax), Is.LessThanOrEqualTo(box.xMax - 5f), what + ": no cell reaches the card's right edge. " + how);
+        }
+
+        [TestCase(1920, 1080, 0.85f)]
+        [TestCase(1920, 1080, 1.00f)]
+        [TestCase(1920, 1080, 1.50f)]
+        [TestCase(2460, 1343, 0.85f)]
+        [TestCase(3440, 1440, 0.80f)]
+        [TestCase(2560, 1080, 1.00f)]
+        [TestCase(1280, 720, 1.50f)]
+        [TestCase(3840, 1080, 1.00f)]
+        public void GearSlotCardsKeepTheirAbilitiesInTwoColumnsInsideTheCard(int screenW, int screenH, float uiScale)
+        {
+            var (pw, ph) = LogicalPanelSize(screenW, screenH, uiScale);
+            float scale = screenW / (float)pw; // the player's panel scale (pixels per unit)
+            using var harness = new PanelHarness(pw, ph, scale);
+            string tag = $"{screenW}x{screenH}@{Mathf.RoundToInt(uiScale * 100)}% (panel {pw}x{ph}, scale {scale:0.###}, harness {harness.PanelScale:0.###})";
+            using var page = new EquipmentPage(harness.Root, null);
+            var text = new FakeEquipText();
+
+            // a weapon with four abilities, armour with three and an empty slot: the owner's Iron Grip and Victorious
+            var s = MakeEquipState(altMode: 0, listOpen: false, entryCount: 2, cursor: -1, first: 0, wornSlots: 4);
+            s.WornArmour = MakeGear(0x5010, 200, true, 4, 0, 0x8005, 0x8006, 0x8007, 0xff);
+            page.RenderStagedForTest(s, text, classic: false);
+            harness.Layout();
+            AssertGridOfTwo(page.SlotElement(0), 2, "a weapon of four abilities at " + tag);
+            AssertGridOfTwo(page.SlotElement(1), 2, "armour of three abilities and an empty slot at " + tag);
+
+            // one ability and an empty slot each (a plain start of the game)
+            s.WornWeapon = MakeGear(0x5000, 100, false, 2, 0, 0x8001, 0xff);
+            s.WornArmour = MakeGear(0x5010, 200, true, 2, 0, 0xff, 0xff);
+            page.RenderStagedForTest(s, text, classic: false);
+            harness.Layout();
+            AssertGridOfTwo(page.SlotElement(0), 1, "a weapon of one ability at " + tag);
+            AssertGridOfTwo(page.SlotElement(1), 1, "armour of two empty slots at " + tag);
+
+            // the Classic look draws the same cells
+            s.WornWeapon = MakeGear(0x5000, 100, false, 4, 0, 0x8001, 0x8002, 0x8003, 0x8004);
+            s.WornArmour = MakeGear(0x5010, 200, true, 4, 0, 0x8005, 0x8006, 0x8007, 0xff);
+            page.RenderStagedForTest(s, text, classic: true);
+            harness.Layout();
+            AssertGridOfTwo(page.SlotElement(0), 2, "a Classic weapon of four abilities at " + tag);
+            AssertGridOfTwo(page.SlotElement(1), 2, "Classic armour of three abilities and an empty slot at " + tag);
+        }
+
+        [Test]
+        public void GearSlotCardsTwoColumnsRuleIsInTheStyleSheet()
+        {
+            string uss = System.IO.File.ReadAllText("Assets/FFXU/Runtime/UI/Resources/ffxu-equipment.uss");
+            string Row() => System.Text.RegularExpressions.Regex.Match(uss, @"(?m)^\.equip-slot-row\s*\{([^}]*)\}").Groups[1].Value;
+            string Cell() => System.Text.RegularExpressions.Regex.Match(uss, @"(?m)^\.equip-slot-ab\s*\{([^}]*)\}").Groups[1].Value;
+            Assert.That(Row(), Does.Contain("flex-direction: row"), "a row holds two cells");
+            Assert.That(Row(), Does.Contain("flex-wrap: nowrap"), "and never wraps, however long the names");
+            Assert.That(Cell(), Does.Contain("flex-basis: 0"), "the cells share the row");
+            Assert.That(Cell(), Does.Contain("min-width: 0"), "a long name gets its ellipsis instead of pushing its neighbour down");
+            Assert.That(Cell(), Does.Contain("height: 19px"), "a cell is one line of its 13 px text");
         }
 
         private static (int pw, int ph) LogicalPanelSize(int screenW, int screenH, float uiScale)

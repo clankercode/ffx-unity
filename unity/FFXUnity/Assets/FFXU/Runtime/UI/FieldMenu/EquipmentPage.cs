@@ -966,8 +966,18 @@ namespace FFXU.Runtime.UI.FieldMenu
                 var abGrid = new VisualElement { pickingMode = PickingMode.Ignore };
                 abGrid.AddToClassList("equip-slot-abilities");
                 Root.Add(abGrid);
+                // Lane B435: two fixed rows of two cells. The old wrap row with 50 % cells laid each row 36 px tall (the
+                // grid's own min-height) and in the player put one cell on a line, so three abilities ran past the card.
                 for (int i = 0; i < EquipmentGear.MaxAbilities; i++)
-                    _abilities[i] = Ui.Label(abGrid, "equip-slot-ab", "");
+                {
+                    if (i % 2 == 0)
+                    {
+                        var abRow = new VisualElement { pickingMode = PickingMode.Ignore };
+                        abRow.AddToClassList("equip-slot-row");
+                        abGrid.Add(abRow);
+                    }
+                    _abilities[i] = Ui.Label(abGrid[i / 2], "equip-slot-ab", "");
+                }
 
                 _meta = Ui.Label(Root, "equip-slot-meta", "");
                 Ui.Show(_meta, false);
