@@ -55,6 +55,8 @@ namespace FFXU.Runtime.Looks.ModelDetail
             // Lane B302: FFX-2 HD cutscene models carry Eyelid.L/Eyelid.R chains (pt 21/22, local rest 0,0,0).
             ["x2_c201"] = new BlinkSpec(BothEyes, 34f), // Yuna Gunner HD
             ["x2_c202"] = new BlinkSpec(BothEyes, 34f), // Rikku Thief HD
+            // Lane B439: Yuna's HD wedding dress carries Eyelid.L/Eyelid.R chains like c102 (c043 has none).
+            ["c121"] = new BlinkSpec(BothEyes, 34f),
         };
 
         private readonly Transform[] _lids;
