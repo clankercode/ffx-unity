@@ -694,7 +694,34 @@ namespace FFXU.Tests
             Assert.That(problems, Is.Empty);
         }
 
-    }
+        // ---- Review of lane B379 ---------------------------------------------------------------------------------
+
+        /// <summary>
+        /// A row is one line and draws from its first character: a toast that begins with a line break drew an empty
+        /// row, and when it was too wide the host cut it to a bare ellipsis. The host now drops the leading line breaks
+        /// (they are not drawn in any case) and cuts what is left as any text, at a word's end.
+        /// </summary>
+        [Test]
+        public void AToastThatBeginsWithALineBreakShowsItsWordsNotAnEmptyRow()
+        {
+            const string words = "SupercalifragilisticexpialidociousSupercalifragilisticexpialidocious and more words after it";
+            var problems = new List<string>();
+            using (var feed = new FeedMeasure())
+            {
+                // The rule the fix rests on, pinned: a row is one line and draws a text's first line only ("ab\ncd" is
+                // as wide as "ab", not as "abcd"), so a text that begins with a line break draws nothing
+                float firstLine = feed.Width("ab\ncd", false);
+                TestContext.Out.WriteLine($"a row draws 'ab\\ncd' {firstLine:0} px wide, 'ab' {feed.Width("ab", false):0} px and 'abcd' {feed.Width("abcd", false):0} px");
+                Assert.That(firstLine, Is.EqualTo(feed.Width("ab", false)).Within(0.01f), "a row draws its first line only");
+                Assert.That(firstLine, Is.LessThan(feed.Width("abcd", false) - 10f), "what follows a line break is not drawn");
+                foreach (string start in new[] { "\n", "\r\n", "\n\n\r\n" })
+                {
+                    string toast = ModHost.ModToast(GrantApName, start + words);
+                    TestContext.Out.WriteLine($"'{start.Replace("\n", "\\n").Replace("\r", "\\r")}{words}': the toast is '{toast.Replace("\n", "\\n").Replace("\r", "\\r")}' ({feed.Width(toast, false):0} px)");
+                    JudgeOnce("a toast that begins with a line break", words, toast, feed, problems, bold: false);
+                    if (toast.IndexOfAny(new[] { '\n', '\r' }) >= 0)
+                        problems.Add($"'{toast}': a row draws its first line only, so this is cut where the break is, or draws nothing");
+                }
                 // One that fits shows its words too; one of line breaks alone is an empty toast, as "" is
                 if (ModHost.ModToast(GrantApName, "\r\nSaved the game now") != "Saved the game now")
                     problems.Add("a short toast that begins with a line break does not show its words whole");
@@ -704,7 +731,5 @@ namespace FFXU.Tests
         }
 
     }
-    }
-}
     }
 }
