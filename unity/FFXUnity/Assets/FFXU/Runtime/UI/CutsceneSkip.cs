@@ -71,28 +71,48 @@ namespace FFXU.Runtime.UI
         internal const byte WaitingModeBit = 0x10;
         /// <summary>
         /// Blitzball match pool room (HUD windows read as open messages; never auto-confirm). One of
-        /// <see cref="BlitzRooms"/>, which the skip reads; kept for the rules that name the pool alone.
+        /// <see cref="NoCutsceneRooms"/>, which the skip reads; kept for the rules that name the pool alone.
         /// </summary>
         internal const ushort BlitzMatchMap = 62;
-        /// <summary>
-        /// Lane B385: every blitzball room, in map order. A room is a blitzball room when its event is <c>bltz*</c> (the
-        /// map catalogue: the matches and the tutorial in level <c>lchb08</c>, the half-time screens in <c>bltz02</c>):
-        /// the match pool (62), the half-time score card and the results (212), another match script (340), the team
-        /// menus (347), the unused match copy (352), the Luca tutorial (355), its drills (356) and 359. None is a story
-        /// scene: the player has no control on the half-time screens and nothing is asked there, which is all a
-        /// cutscene is to the scene rule, so the owner saw the Skip cutscene button on the half-time card
-        /// (2026-12-15). The story scenes around Luca's match are the stadium's own events (<c>lchb08</c>'s rooms 121
-        /// and 124-126, <c>lchb13</c>, <c>lchb06</c>, <c>lchb00</c>), which are not in the set.
-        /// </summary>
-        internal static readonly ushort[] BlitzRooms = { 62, 212, 340, 347, 352, 355, 356, 359 };
 
-        /// <summary>Lane B385: whether <paramref name="map"/> is one of <see cref="BlitzRooms"/>.</summary>
-        internal static bool IsBlitzRoom(ushort map)
+        /// <summary>
+        /// Lane B385: every room that is never a story cutscene, in map order, each with the reason a running skip
+        /// ends with when the game comes into it. The button, the chord and the stop reason all read this one set.
+        /// A room belongs here only when none of its pages is a story scene.
+        /// <list type="bullet">
+        /// <item>Blitzball: a room is one when its event is <c>bltz*</c> (the map catalogue: the matches and the
+        /// tutorial in level <c>lchb08</c>, the half-time screens in <c>bltz02</c>): the match pool (62), the half-time
+        /// score card and the results (212), another match script (340), the team menus (347), the unused match copy
+        /// (352), the Luca tutorial (355), its drills (356) and 359. The player has no control on the half-time
+        /// screens and nothing is asked there, which is all a cutscene is to the scene rule, so the owner saw the
+        /// Skip cutscene button on the half-time card (2026-12-15). The story scenes around Luca's match are the
+        /// stadium's own events (<c>lchb08</c>'s rooms 121 and 124-126, <c>lchb13</c>, <c>lchb06</c>,
+        /// <c>lchb00</c>), which are not in the set.</item>
+        /// <item>The airship's menu: room 382 (<c>hi/hiku2100</c>, the NavMap), the game's own Flash menu: its three
+        /// options (List, Input, Search), the destination list, the password and search entry, and the airship
+        /// helper's windows over it (B355). Its script holds control off from the menu's first update and reads the
+        /// pad itself, with no choice, so each page looked like a cutscene (owner report 2026-12-15: "skip cutscene
+        /// can show up in the airship menu too"). Cid's talk on the bridge (<c>hiku0800</c>, 194) is a scene and
+        /// stays one.</item>
+        /// </list>
+        /// </summary>
+        internal static readonly (ushort Map, StopReason Reason)[] NoCutsceneRooms =
         {
-            var rooms = BlitzRooms;
+            (62, StopReason.Blitzball), (212, StopReason.Blitzball), (340, StopReason.Blitzball), (347, StopReason.Blitzball),
+            (352, StopReason.Blitzball), (355, StopReason.Blitzball), (356, StopReason.Blitzball), (359, StopReason.Blitzball),
+            (382, StopReason.Menu),
+        };
+
+        /// <summary>
+        /// Lane B385: the set's reason for <paramref name="map"/> (<see cref="NoCutsceneRooms"/>), or
+        /// <see cref="StopReason.None"/> when the room is not in it.
+        /// </summary>
+        internal static StopReason NotCutsceneReason(ushort map)
+        {
+            var rooms = NoCutsceneRooms;
             for (int i = 0; i < rooms.Length; i++)
-                if (rooms[i] == map) return true;
-            return false;
+                if (rooms[i].Map == map) return rooms[i].Reason;
+            return StopReason.None;
         }
 
         /// <summary>
@@ -328,7 +348,7 @@ namespace FFXU.Runtime.UI
             && !s.World.Battle
             && !s.World.Paused
             && !IsTitleOrBootMap(s.World.Map)
-            && !IsBlitzRoom(s.World.Map)
+            && NotCutsceneReason(s.World.Map) == StopReason.None
             && !MinigameLoop(minigame)
             && !HasBlockingMenu(s)
             && !HasChoice(s);
@@ -603,8 +623,9 @@ namespace FFXU.Runtime.UI
             }
             _skippedMidMovie = false;
 
+            StopReason roomReason = NotCutsceneReason(s.World.Map);
             StopReason stop = IsTitleOrBootMap(s.World.Map) ? StopReason.Title
-                : IsBlitzRoom(s.World.Map) ? StopReason.Blitzball
+                : roomReason != StopReason.None ? roomReason
                 : MinigameLoop(minigame) ? StopReason.Minigame
                 : s.World.Battle ? StopReason.Battle
                 : s.World.Paused ? StopReason.Paused

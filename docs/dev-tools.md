@@ -1908,8 +1908,9 @@ slot s in `v140` only when `v14[s]`, his mark, is the user. A match warped in wi
   room ...`). With `--skip-button-log` (any developer run) the button logs its state once a second
   (`ffx skip-button: visible .. scene .. map .. event .. ctl .. mask .. msgs .. choice .. menu .. mg ..`, the
   mini-game marker's reason last) and keeps a mouse of its own moving, so it shows wherever the scene rule lets it:
-  the census of the rooms where it must not (lane B385: none of the blitzball rooms,
-  `CutsceneSkip.BlitzRooms`). Recipe: `--devsave=24 --assume-focus --mute --selftest-blitz --blitz-skip-button
+  the census of the rooms where it must not (lane B385: none of the rooms in
+  `CutsceneSkip.NoCutsceneRooms`). On the airship: `--devsave=108 --assume-focus --mute --mods
+  --selftest-airship-helper=full --skip-button-log`. Recipe: `--devsave=24 --assume-focus --mute --selftest-blitz --blitz-skip-button
   --skip-button-log --blitz-speed=8 --blitz-match-speed=4 --blitz-drill=0 --blitz-warp=62,0
   --blitz-warp-story=440 --blitz-seconds=270` (player `--timeout 290`).
 `--blitz-mark-all` (with `--selftest-blitz`) marks opponent row p for each of our players p at the first half-time
