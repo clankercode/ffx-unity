@@ -3838,6 +3838,12 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   (d) Game › KO'd fighters line not traced in depth; (e) three stale FXXM "v2" doc comments (extra_menus.rs,
   ExtraMenusState.cs, ExtraStyledPage.cs); (f) `with_gear_prices` taken per row in read_customize, once per call
   would do.
+- B407 blitz-xp LANDED 8da65f968 (lane a4bfc6659; glm54 review: land with follow-ups, document only:
+  `docs/blitzball-xp.md`). Batch 36 POSTLAND OK (compile + 158/158). 754 award stores censused, level curve
+  recomputed at 15 levels. Nothing run in the game; the doc lists its unverified items (action durations, the
+  +3 trigger, overtime/forfeit, tournament and League prizes, tutorial matches, Hi-Risk halving) each with a
+  "what would settle it" line. Follow-ups: (a) play one League match on a developer save and compare the 16 bytes
+  of match EXP at save 0x140a with the table; (b) trace `v258`, `v164`, `v273` for a complete per-play list.
 - B396 primer-scan-budget LANDED ec66eda72 (lane b268b2aef; Opus-high review: land with follow-ups, merged with B391 and
   moved to mod API 23). Batch 32 POSTLAND OK (compile + 372/372). Owner check 364. Follow-ups: the one-time migration
   turns Primer Helper on for players who chose Off while Off was the default (no record of that choice); "Open log
