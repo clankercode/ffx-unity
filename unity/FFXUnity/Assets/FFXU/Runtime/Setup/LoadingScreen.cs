@@ -265,6 +265,9 @@ namespace FFXU.Runtime.Setup
             if (!host.Game!.RequestDevSave(next)) { Finish(false, $"developer save {next}: {host.Game.LastError}"); yield break; }
             bool listShot = false, fullShot = false, showcaseShot = false;
             string overflow = "";
+            // pools pictured so far: the base wait's own pick counts here, not later — once the screen hides, a
+            // borrowed aeon or party member goes back to its cache and the view's pick is cleared (lane B414)
+            var seenPools = new System.Collections.Generic.HashSet<string>();
             while (!Late() && host.View.Current?.World.Level == firstLevel) yield return null;
             var secondWait = new Wait();
             string secondLevel = host.View.Current?.World.Level ?? "";
@@ -274,10 +277,17 @@ namespace FFXU.Runtime.Setup
                 if (_view is { FullyShown: true } view)
                 {
                     var l = view.Listed;
-                    if (!listShot && (l.Loading + l.Loaded >= 12 || l.Loading + l.Loaded >= 3 && Time.realtimeSinceStartupAsDouble - secondWait.UpAt > 1.2))
+                    if (!listShot && (l.Loading + l.Loaded >= 12 || l.Loading + l.Loaded >= 3 && Time.realtimeSinceStartupAsDouble - secondWait.UpAt > 1.0))
                     { listShot = true; yield return Shot(dir, "1-first-visit-list"); }
-                    if (!showcaseShot && view.ShowcaseShown.Length > 0 && Time.realtimeSinceStartupAsDouble - secondWait.UpAt > 1.5)
-                    { showcaseShot = true; yield return Shot(dir, "2-showcase"); }
+                    if (!showcaseShot && view.ShowcaseShown.Length > 0 && Time.realtimeSinceStartupAsDouble - secondWait.UpAt > 1.0)
+                    {
+                        showcaseShot = true;
+                        Debug.Log($"ffx loading: showcase screen: model {view.ShowcaseShown} pool={view.PickPool} clip={view.PickClip} frame={view.PickFrame}"
+                            + $" pools g={view.GearPoolCount} a={view.AeonPoolCount} p={view.PartyPoolCount}");
+                        yield return Shot(dir, "2-showcase");
+                        if (seenPools.Add(view.PickPool))
+                            yield return Shot(dir, $"6-showcase-{view.PickPool}-{view.ShowcaseShown}");
+                    }
                     // the list at its tallest: both groups full, each with its "and N more"
                     if (!fullShot && l.Loaded == LoadingView.LoadedRoom && l.MoreLoaded > 0 && (l.Loading == LoadingView.LoadingRoom || l.MoreLoading > 0 || Time.realtimeSinceStartupAsDouble - secondWait.UpAt > 2.5))
                     { fullShot = true; yield return Shot(dir, "5-full-list"); }
@@ -316,14 +326,63 @@ namespace FFXU.Runtime.Setup
             while (!Late() && world!.MapLevel != host.View.Current?.World.Level) { againWait.Tick(this); yield return null; }
             againWait.Tick(this);
             Debug.Log($"ffx loading: room 2 again {host.View.Current?.World.Level}: the wait took {againWait.Seconds:F2}s, the screen up {againWait.Up:F2}s");
+            // 5. lane B414: more loading screens, each logged with its model, pool, clip and frame, and a still of
+            // each pool pictured once. The showcase draws at random from three resident pools (gear, staged aeons,
+            // held party members), so the waits cycle saves until every pool has been pictured or the rounds run
+            // out; a pool with nothing resident (aeons before their preload finishes, a room with no weapons seen)
+            // can never be pictured, and that is logged, not failed.
+            var extras = new System.Collections.Generic.List<int>();
+            foreach (var part in (GameSettings.Arg("loading-extra") ?? "").Split(',',
+                StringSplitOptions.RemoveEmptyEntries))
+                if (int.TryParse(part, out int save) && save > 0 && save != first && save != next) extras.Add(save);
+            int screens = secondWait.Showcase.Length > 0 ? 1 : 0, extraIdx = 0;
+            // --no-showcase (the list-alone baseline) shows no model: no rounds, and no screen count to pass
+            bool showcase = !LoadingView.NoShowcase && !GameSettings.Flag("no-loading-screen");
+            for (int round = 0; showcase && round < 16 && !Late() && (screens < 6 || seenPools.Count < 3); round++)
+            {
+                int save = extraIdx < extras.Count ? extras[extraIdx++] : round % 2 == 0 ? next : first;
+                while (!Late() && !InControl(host, world!)) yield return null;
+                for (double until = Time.realtimeSinceStartupAsDouble + 1; Time.realtimeSinceStartupAsDouble < until;) yield return null;
+                if (!host.Game!.RequestDevSave(save)) { Debug.Log($"ffx loading: developer save {save}: {host.Game.LastError}"); continue; }
+                string wasLevel = host.View.Current?.World.Level ?? "";
+                double askedAt = Time.realtimeSinceStartupAsDouble;
+                while (!Late() && host.View.Current?.World.Level == wasLevel
+                    && Time.realtimeSinceStartupAsDouble - askedAt < 8) yield return null;
+                if (host.View.Current?.World.Level == wasLevel) continue; // the save shares this room: no wait here
+                var oneWait = new Wait();
+                bool logged = false;
+                while (!Late() && world!.MapLevel != host.View.Current?.World.Level)
+                {
+                    oneWait.Tick(this);
+                    if (_view is { FullyShown: true } view && view.ShowcaseShown.Length > 0
+                        && Time.realtimeSinceStartupAsDouble - oneWait.UpAt > 1.0)
+                    {
+                        if (!logged)
+                        {
+                            logged = true;
+                            screens++;
+                            Debug.Log($"ffx loading: showcase screen {screens}: model {view.ShowcaseShown} "
+                                + $"pool={view.PickPool} clip={view.PickClip} frame={view.PickFrame}"
+                                + $" pools g={view.GearPoolCount} a={view.AeonPoolCount} p={view.PartyPoolCount}");
+                            if (seenPools.Add(view.PickPool))
+                                yield return Shot(dir, $"6-showcase-{view.PickPool}-{view.ShowcaseShown}");
+                        }
+                    }
+                    yield return null;
+                }
+            }
+            string pools = seenPools.Count > 0 ? string.Join("/", seenPools) : "none";
+            Debug.Log($"ffx loading: showcase screens {screens}, pools pictured {pools}"
+                + (seenPools.Count < 3 ? $" (a pool with nothing resident is never shown; wanted gear/aeons/party)" : ""));
             bool quick = backWait.Seconds >= LoadingView.Delay || backWait.Up == 0;
             // without the screen (--no-loading-screen, the timing's baseline) only the waits are measured
             bool screen = !GameSettings.Flag("no-loading-screen");
-            bool ok = !Late() && quick && (!screen || secondWait.Up > 0 && secondWait.MostListed >= 3 && listShot && overflow.Length == 0);
+            bool ok = !Late() && quick && (!screen || secondWait.Up > 0 && secondWait.MostListed >= 3 && listShot
+                && overflow.Length == 0 && (!showcase || screens >= 6));
             Finish(ok, $"first visit {secondWait.Seconds:F2}s with the screen up {secondWait.Up:F2}s and {secondWait.MostListed} files listed"
                 + $"{(overflow.Length > 0 ? " (" + overflow + ")" : "")}; "
                 + $"showcase '{secondWait.Showcase}' (remembered: {remembered}); the change back {backWait.Seconds:F2}s, screen up {backWait.Up:F2}s; "
-                + $"the revisit {againWait.Seconds:F2}s, screen up {againWait.Up:F2}s");
+                + $"the revisit {againWait.Seconds:F2}s, screen up {againWait.Up:F2}s; showcase screens {screens}, pools {pools}");
         }
 
         private static bool InControl(GameHost host, StateView3D world) => host.View.Current is { } s && s.World.PlayerControl && !s.World.MapChange
