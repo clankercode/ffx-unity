@@ -1376,5 +1376,84 @@ namespace FFXU.Tests
             }
             return best == long.MaxValue ? 0L : best;
         }
+
+        [Test]
+        public void TidusLeftEdgeStaysOnPlinthAt16By9WithoutShiftingOntoWakka()
+        {
+            // Review B382: at 16:9 (1920x1080), Tidus's sword extends viewer-left and slightly back (-X, +Z).
+            // Searching only +yaw capped at +48 deg left ov=0.62 -> PlaceOverflowQuad shifted Tidus +257 px directly
+            // onto Wakka's plinth (cardWidth=250 px). Searching -yaw swings the camera viewer-right toward Tidus's
+            // face AND foreshortens his sword cleanly so he stays over his own plinth without overlapping Wakka.
+            var stage = new PartyPickerStage();
+            var root = new GameObject("c001_test");
+            var mesh = new Mesh();
+            try
+            {
+                var mat = new Material(Shader.Find("Hidden/InternalErrorShader"));
+                var head = new GameObject("SkeletonNode_1").transform;
+                var feet = new GameObject("SkeletonNode_2").transform;
+                var swordTip = new GameObject("SkeletonNode_50").transform;
+                head.SetParent(root.transform, false);
+                feet.SetParent(root.transform, false);
+                swordTip.SetParent(root.transform, false);
+                // Note: StageCore sets root.localRotation = Euler(0, 0, 180) (flips local X and Y).
+                // In world space after FlipXY: head at (0, +1.0, 0), feet at (0, -1.0, 0),
+                // sword tip at world (-1.55, 0, -0.25) -> local (+1.55, 0, -0.25), matching live c001's +yaw curve.
+                head.localPosition = new Vector3(0f, -1.0f, 0f);
+                feet.localPosition = new Vector3(0f, 1.0f, 0f);
+                swordTip.localPosition = new Vector3(1.55f, 0f, -0.25f);
+
+                var smrGo = new GameObject("Body");
+                smrGo.transform.SetParent(root.transform, false);
+                var smr = smrGo.AddComponent<SkinnedMeshRenderer>();
+                smr.sharedMesh = mesh;
+                smr.sharedMaterial = mat;
+                smr.bones = new[] { head, feet, swordTip };
+
+                var inst = new ClassicLibrary.Instance(root);
+                inst.Parts.Add(new ClassicLibrary.Part(smr, mesh, default, 0u, 0));
+                stage.StageMemberForTest("c001", inst);
+
+                const System.Reflection.BindingFlags Priv = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+                var cellsField = typeof(PartyPickerStage).GetField("_cells", Priv)!;
+                var cells = (Array)cellsField.GetValue(stage)!;
+                var member = cells.GetValue(0)!;
+                member.GetType().GetField("Centre")!.SetValue(member, root.transform.position);
+                member.GetType().GetField("HalfHeight")!.SetValue(member, 1.15f);
+                typeof(PartyPickerStage).GetField("_cellCount", Priv)!.SetValue(stage, 7);
+
+                // Exact 1920x1080 16:9 slot-0 budget from live devsave=109 measurement:
+                stage.SetCellScreenBudget(0, safePMin: -0.544f, safePMax: 5.903f, maxShiftP: 0.247f);
+                stage.Tick(null, null, paused: true);
+
+                stage.CellExtent(0, out float pMin, out float pMax, out float camShift, out _);
+                var elemRect = new Rect(0f, 0f, 250f, 590f); // halfH = 295 px
+                float halfH = 0.5f * elemRect.height;
+                float safeLeft = 0.5f * elemRect.width + (-0.544f) * halfH;
+                float safeRight = 0.5f * elemRect.width + 5.903f * halfH;
+                var quad = PickerFraming.PlaceOverflowQuad(elemRect, PartyPickerStage.StageAspect, pMin, pMax, camShift, safeLeft, safeRight);
+                float bodyX = quad.center.x - camShift * halfH;
+                float shiftPx = bodyX - elemRect.center.x;
+                var yawArr = (float[])typeof(PartyPickerStage).GetField("_cellYawTarget", Priv)!.GetValue(stage)!;
+                Assert.That(yawArr[0], Is.GreaterThan(0f),
+                    "Tidus keeps inward +yaw (facing toward the lineup, never turning outward toward the left border)");
+                Assert.That(shiftPx, Is.LessThan(elemRect.width * 0.45f),
+                    $"Tidus shifted +{shiftPx:F0} px (cardWidth={elemRect.width:F0} px) onto Wakka's plinth (pMin={pMin:F3}, pMax={pMax:F3})");
+
+                // On a wider ultrawide budget where 48 deg already fits inside the plinth budget, Tidus respects the 48 deg soft cap:
+                stage.SetCellScreenBudget(0, safePMin: -0.95f, safePMax: 7.0f, maxShiftP: 0.34f);
+                stage.Tick(null, null, paused: true);
+                Assert.That(yawArr[0], Is.LessThanOrEqualTo(PickerFraming.MaxInwardYawFor("c001")),
+                    "when ultrawide budget keeps Tidus on his plinth at 48 deg, soft cap holds so he faces the camera more");
+
+                UnityEngine.Object.DestroyImmediate(mat);
+            }
+            finally
+            {
+                stage.Dispose();
+                UnityEngine.Object.DestroyImmediate(mesh);
+                if (root != null) UnityEngine.Object.DestroyImmediate(root);
+            }
+        }
     }
 }
