@@ -1428,6 +1428,9 @@ namespace FFXU.Modding
         /// <summary>Live panel-space worldBound of a shown window, or null when hidden (for self-tests).</summary>
         internal Rect? WorldBoundOf(ModWindow w) => _views.TryGetValue(w, out var v) && v.Shown ? v.Root.worldBound : (Rect?)null;
 
+        /// <summary>EditMode tests: true when pointer is over or actively dragging an interactive/draggable window.</summary>
+        public bool PointerOverForTest => PointerOver;
+
         /// <summary>The pointer is over a window that takes it (click-to-move and the game leave the click alone).</summary>
         internal bool PointerOver =>
             (_draggingView != null && _draggingView.Shown && _draggingView.Drag is { IsDragging: true })
