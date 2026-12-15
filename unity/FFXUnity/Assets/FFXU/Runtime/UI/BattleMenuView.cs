@@ -81,10 +81,9 @@ namespace FFXU.Runtime.UI
         internal Label TabOf(PageTab t) => _tab[(int)t];
         private readonly MenuList _commands, _targets;
         private readonly List<string> _rows = new(), _targetNames = new(), _targetHps = new();
-        // lane B272: per-row compact status badge strips inside #targets, pooled and rebuilt only when StatusMask changes
+        // lane B272/B424: per-row 2-row status chip strips inside #targets + shared hover tooltip (bottom-left at mouse)
         private readonly List<TargetStatusStrip> _targetStrips = new();
-        private readonly List<BattleStatusDef> _targetStatusScratch = new(16);
-        private const int MaxRowStatusBadges = 4;
+        private readonly BattleStatusTooltip _statusTooltip;
         private readonly List<bool> _enabled = new(), _greyed = new();
         private readonly List<string> _counts = new();
         private readonly List<int> _rowIcons = new();
@@ -127,6 +126,9 @@ namespace FFXU.Runtime.UI
         /// <summary>For checks (lane B272): displayed status mask on target list row <paramref name="row"/>.</summary>
         internal ulong TargetRowStatusMask(int row) =>
             (uint)row < (uint)_targetStrips.Count ? _targetStrips[row].ShownMask : 0UL;
+        internal BattleStatusTooltip StatusTooltip => _statusTooltip;
+        internal BattleStatusChipStrip? TargetStatusStripAt(int row) =>
+            (uint)row < (uint)_targetStrips.Count ? _targetStrips[row].Strip : null;
         private int _handsOpen, _top, _aboveKey = -1, _belowKey = -1;
         private readonly Label _above, _below;
         /// <summary>The rows of commands shown at once: the game's longer lists (items, magic) scroll under the cursor.</summary>
@@ -262,6 +264,7 @@ namespace FFXU.Runtime.UI
             Ui.Show(_partyBtn, false);
             _title = Ui.Label(_panel, "ui-title");
             _above = Ui.Label(_panel, "battle-more"); _commands = ui.Menu(_panel, "commands"); _below = Ui.Label(_panel, "battle-more");
+            _commands.FitLongLabels = true;
             _reserveRoot = new VisualElement { name = "battle-reserve", pickingMode = PickingMode.Ignore };
             _reserveRoot.AddToClassList("reserve-list");
             _reserveRoot.EnableInClassList("reserve-classic", Looks.LiveLook.Classic);
@@ -278,7 +281,8 @@ namespace FFXU.Runtime.UI
             _help = Ui.Label(_helpBox, "battle-help");
             _panel.RegisterCallback<GeometryChangedEvent>(_ => OnPanelGeometryChanged());
             var scanLayer = SafeArea.Attach(new VisualElement { name = UiOrder.ScanLayerName, pickingMode = PickingMode.Ignore, usageHints = UsageHints.DynamicTransform }, root);
-            _sensor = new SensorView(safe, _helpBox, _help, Looks.LiveLook.Classic, scanLayer);
+            _statusTooltip = new BattleStatusTooltip(root, Looks.LiveLook.Classic);
+            _sensor = new SensorView(safe, _helpBox, _help, Looks.LiveLook.Classic, scanLayer, _statusTooltip);
             _gear = new GearComparePane(safe, root);
             _aeon = new AeonPreviewPane(safe, root);
             _end = new BattleEndView(root, ui);
@@ -336,6 +340,7 @@ namespace FFXU.Runtime.UI
                 _whoRow.EnableInClassList("battle-tabs-classic", Looks.LiveLook.Classic);
                 _reserveRoot.EnableInClassList("reserve-classic", Looks.LiveLook.Classic);
                 _sensor.SetClassic(Looks.LiveLook.Classic);
+                _statusTooltip.SetClassic(Looks.LiveLook.Classic);
             }
             _end.Render(s, text);
             _status.Render(s, text);
@@ -351,7 +356,7 @@ namespace FFXU.Runtime.UI
             PanelOpen = open;
             _shown = s; _targeting = open && targeting; _side = target.Side; _aimMask = target.Mask;
             _currentTarget = _targeting ? target.Character : -1;
-            if (!_targeting) { _ctbHovered = -1; _listHovered = -1; HoveredTarget = -1; _aim.PickClosed(); _bodyPress.Reset(); _pressEventPending = false; }
+            if (!_targeting) { _ctbHovered = -1; _listHovered = -1; HoveredTarget = -1; _aim.PickClosed(); _bodyPress.Reset(); _pressEventPending = false; _statusTooltip.Hide(); }
             if (AimTrace && s.World.Battle && (BattleData.Shared.View.CursorType != _tracedLayout || target.Open != _tracedOpen))
             {
                 _tracedLayout = BattleData.Shared.View.CursorType; _tracedOpen = target.Open;
@@ -360,7 +365,7 @@ namespace FFXU.Runtime.UI
             Ui.Show(_panel, open);
             Ui.Show(_helpBox, open);
             _handsOpen = 0;
-            if (!open) { _gear.Hide(); _aeon.Hide(); CloseReserve(); _gil.Hide(); _wasGilOpen = false; _gilHelpWaitLayout = false; ClearGearListNav(); return; }
+            if (!open) { _gear.Hide(); _aeon.Hide(); CloseReserve(); _gil.Hide(); _wasGilOpen = false; _gilHelpWaitLayout = false; ClearGearListNav(); _statusTooltip.Hide(); return; }
             string who = m.BattleCharacter < 0 ? "" : BattleHudView.Name(s, text, m.BattleCharacter);
             Ui.Show(_who, who.Length > 0);
             Ui.Text(_who, who);
@@ -634,7 +639,7 @@ namespace FFXU.Runtime.UI
             }
         }
 
-        /// <summary>Lane B272: updates compact status pills beside each target's name/HP inside <c>#targets</c>.</summary>
+        /// <summary>Lane B272/B424: updates 2-row compact status chips beside each target's name/HP inside <c>#targets</c>.</summary>
         private void RenderTargetRowStatuses()
         {
             var view = BattleData.Shared.View;
@@ -643,13 +648,13 @@ namespace FFXU.Runtime.UI
             {
                 var rowEl = _targets.RowElement(i);
                 if (rowEl == null) continue;
-                while (_targetStrips.Count <= i) _targetStrips.Add(new TargetStatusStrip());
+                while (_targetStrips.Count <= i) _targetStrips.Add(new TargetStatusStrip(_statusTooltip));
                 var strip = _targetStrips[i];
                 strip.Attach(rowEl);
                 var info = view.Find(_targetIds[i]);
                 ulong mask = info is { HasStatusMask: true } ? (info.StatusMask & BattleStatuses.DisplayMask) : 0UL;
                 // lane B387: with Doom, the tag carries its countdown (the count B375's over-head badge reads)
-                strip.Render(mask, BattleStatuses.DoomChipCount(info), classic, _targetStatusScratch);
+                strip.Render(mask, BattleStatuses.DoomChipCount(info), classic);
             }
             for (int i = _targetIds.Count; i < _targetStrips.Count; i++)
                 _targetStrips[i].Hide();
@@ -658,34 +663,27 @@ namespace FFXU.Runtime.UI
         private sealed class TargetStatusStrip
         {
             private VisualElement? _parent;
-            private VisualElement? _root;
-            private readonly Label[] _tags = new Label[MaxRowStatusBadges + 1];
-            private ulong _mask = ulong.MaxValue;
-            private bool _classic;
-            private int _doom = -1;
-            private bool _shown;
-            internal ulong ShownMask => _shown ? _mask : 0UL;
+            private readonly VisualElement _root;
+            private readonly BattleStatusChipStrip _strip;
+            internal BattleStatusChipStrip Strip => _strip;
+            internal ulong ShownMask => _strip.ShownMask;
+
+            internal TargetStatusStrip(BattleStatusTooltip tooltip)
+            {
+                _root = new VisualElement { name = "target-statuses", pickingMode = PickingMode.Ignore };
+                _root.AddToClassList("target-statuses");
+                Ui.Show(_root, false);
+                _strip = new BattleStatusChipStrip(_root, "target-status-tag", shortLabels: true, gap: 3f, hPad: 10f, charWidth: 6.6f, fallbackWidth: 220f, tooltip: tooltip);
+            }
 
             internal void Attach(VisualElement rowEl)
             {
-                if (ReferenceEquals(_parent, rowEl) && _root != null)
+                if (ReferenceEquals(_parent, rowEl))
                 {
                     KeepBeforeCount(rowEl, _root);
                     return;
                 }
                 _parent = rowEl;
-                if (_root == null)
-                {
-                    _root = new VisualElement { name = "target-statuses", pickingMode = PickingMode.Ignore };
-                    _root.AddToClassList("target-statuses");
-                    for (int i = 0; i < _tags.Length; i++)
-                    {
-                        var l = Ui.Label(_root, "target-status-tag");
-                        Ui.Show(l, false);
-                        _tags[i] = l;
-                    }
-                    Ui.Show(_root, false);
-                }
                 KeepBeforeCount(rowEl, _root);
             }
 
@@ -707,64 +705,9 @@ namespace FFXU.Runtime.UI
                 }
             }
 
-            internal void Hide()
-            {
-                if (!_shown) return;
-                _shown = false;
-                if (_root != null) Ui.Show(_root, false);
-            }
+            internal void Hide() => _strip.Hide();
 
-            /// <summary>
-            /// The row's tags. <paramref name="doomCount"/> (lane B387) is the battler's Doom countdown: the Doom tag then
-            /// reads "Doom (N)"; it is part of the key, so a tick redraws the tags under the same mask. Nothing changes,
-            /// nothing is done.
-            /// </summary>
-            internal void Render(ulong mask, int doomCount, bool classic, List<BattleStatusDef> scratch)
-            {
-                if (_root == null) return;
-                if (_shown == (mask != 0) && _mask == mask && _classic == classic && _doom == doomCount) return;
-                _mask = mask;
-                _classic = classic;
-                _doom = doomCount;
-                _shown = mask != 0;
-                _root.EnableInClassList("status-classic", classic);
-                Ui.Show(_root, _shown);
-                if (!_shown) return;
-                int count = BattleStatuses.Collect(mask, scratch);
-                int shown = count <= MaxRowStatusBadges ? count : MaxRowStatusBadges;
-                for (int i = 0; i < shown; i++)
-                {
-                    var def = scratch[i];
-                    var tag = _tags[i];
-                    Ui.Show(tag, true);
-                    Ui.Text(tag, BattleStatuses.ChipText(def, def.ShortLabel, doomCount));
-                    string wantCss = def.CssClass;
-                    for (int c = 0; c < BattleStatuses.AllCssClasses.Length; c++)
-                        tag.EnableInClassList(BattleStatuses.AllCssClasses[c], BattleStatuses.AllCssClasses[c] == wantCss);
-                    tag.EnableInClassList("status-pill-more", false);
-                }
-                int used = shown;
-                if (count > MaxRowStatusBadges)
-                {
-                    var more = _tags[used++];
-                    Ui.Show(more, true);
-                    Ui.Text(more, MoreLabel(count - MaxRowStatusBadges));
-                    for (int c = 0; c < BattleStatuses.AllCssClasses.Length; c++)
-                        more.EnableInClassList(BattleStatuses.AllCssClasses[c], false);
-                    more.EnableInClassList("status-pill-more", true);
-                }
-                for (int i = used; i < _tags.Length; i++) Ui.Show(_tags[i], false);
-            }
-
-            private static readonly string[] MoreLabels = MakeMore();
-            private static string[] MakeMore()
-            {
-                var a = new string[40];
-                for (int i = 0; i < a.Length; i++) a[i] = "+" + i;
-                return a;
-            }
-            private static string MoreLabel(int extra) =>
-                (uint)extra < (uint)MoreLabels.Length ? MoreLabels[extra] : "+";
+            internal void Render(ulong mask, int doomCount, bool classic) => _strip.Render(mask, doomCount, classic);
         }
 
         /// <summary>Where a target hand points: over the body where it is drawn this frame (lanes R5, B146).</summary>
@@ -1821,6 +1764,7 @@ namespace FFXU.Runtime.UI
             _aeon.Dispose();
             _outline.Dispose();
             _end.Dispose();
+            _statusTooltip.Dispose();
         }
 
         internal void Place()
