@@ -472,10 +472,23 @@ namespace FFXU.Modding
 
             if (m.BattleDepth > 0)
             {
+                // First check if Candle of Life (0x2030) is in the open list (depth 2 under Special -> Use, or depth 1 if Use is top-level)
                 int idx = FindCellById(view.List, (int)CandleOfLifeId);
                 if (idx >= 0)
                 {
                     int key = CommandList.Step(view.List.Cursor, idx, view.List.Columns, view.List.Count);
+                    if (key == 0) Debug.Log($"ffx selftest overhead-badges: confirming Candle of Life at depth={m.BattleDepth} idx={idx}");
+                    host.TapUpdates(key == 0 ? Confirm : key, 1);
+                    _tapAt = s.Update;
+                    _nextTap = now + (key == 0 ? 0.35 : 0.12);
+                    return;
+                }
+                // Otherwise, if we're in Special (depth 1), find and confirm "Use"
+                int useIdx = FindCellByName(view.List, text, "Use");
+                if (useIdx >= 0)
+                {
+                    int key = CommandList.Step(view.List.Cursor, useIdx, view.List.Columns, view.List.Count);
+                    if (key == 0) Debug.Log($"ffx selftest overhead-badges: confirming Use at depth={m.BattleDepth} idx={useIdx}");
                     host.TapUpdates(key == 0 ? Confirm : key, 1);
                     _tapAt = s.Update;
                     _nextTap = now + (key == 0 ? 0.35 : 0.12);
@@ -488,7 +501,8 @@ namespace FFXU.Modding
             }
 
             int useRow = FindRow(m, text, "Use");
-            if (useRow < 0) { Finish(false, "Rikku's command menu has no 'Use' row"); return; }
+            if (useRow < 0) useRow = FindRow(m, text, "Special");
+            if (useRow < 0) { Finish(false, "Rikku's command menu has neither 'Use' nor 'Special' row"); return; }
             int press = m.BattleCursor == useRow ? Confirm : m.BattleCursor < useRow ? Down : Up;
             string seen = $"{m.BattleCharacter}/{m.BattleDepth}/{m.BattleCursor}/{m.BattleTarget.Open}";
             bool settled = seen == _menuSeen;
@@ -497,6 +511,17 @@ namespace FFXU.Modding
             if (press == Confirm && !settled) return;
             host.TapUpdates(press, 1);
             _tapAt = s.Update;
+        }
+
+        private static int FindCellByName(CommandList list, UiText text, string name)
+        {
+            for (int i = 0; i < list.Count; i++)
+            {
+                var c = list.Cells[i];
+                if (c.Id == ListCell.Empty || c.Usable < 0) continue;
+                if (string.Equals(text.Kernel(c.Id), name, StringComparison.OrdinalIgnoreCase)) return i;
+            }
+            return -1;
         }
 
         private static int FindRow(Menus m, UiText text, string name)
