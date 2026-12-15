@@ -1226,5 +1226,52 @@ namespace FFXU.Tests
             Assert.That(help, Does.Not.Match(@"\][↓↑←→]"), "nothing bare follows a key cap: " + help);
         }
 
+
+        [Test]
+        public void ThePointerBackOnTheCursorRowTakesTheTurnFromTheBarOnAModsPage()
+        {
+            // a rich page's rows (a section header, a button row, an action row) skipped the rule the plain list's rows
+            // keep: with the pointer back on the row that holds the cursor the bar stayed lit, and Enter pressed the bar
+            var g = MakeRichGroup();
+            g.Actions.Insert(1, new ModAction
+            {
+                Id = "plain", Label = "Plain", Description = "A plain action", SectionId = "party",
+                Run = () => { _ran.Add("plain"); return null; },
+            });
+            ModActions.Set(new[] { g });
+            Build();
+            _view.TickOpen(null, false);
+            _view.SelectHome(PauseView.HomeRow.Mods);
+            var page = _view.ModsViewForTest;
+            Assert.That(page.IsRichActions, Is.True);
+            Assert.That(page.RowCount, Is.EqualTo(4), "a header, a button row, an action row, a header");
+            int[] rows = { 0, 1, 2 };
+            string[] lines = { "Whole party AP", "Party gets 100 AP", "A plain action" };
+            for (int k = 0; k < rows.Length; k++)
+            {
+                if (k > 0) _view.HandleOpenInput(Keys(down: true));
+                Assert.That(page.Cursor, Is.EqualTo(rows[k]));
+                page.HoverNavForTest(0);
+                Assert.That(page.OnNav, Is.True, "the pointer over Back takes the turn (row " + rows[k] + ")");
+                page.HoverRowForTest(rows[k]);
+                Assert.That(page.OnNav, Is.False, "back on the cursor's row " + rows[k] + ": the row takes the turn back");
+                Assert.That(page.NavFocused(0), Is.False, "no button of the bar stays lit");
+                Assert.That(page.Cursor, Is.EqualTo(rows[k]), "the cursor did not move");
+                Assert.That(page.Description, Is.EqualTo(lines[k]), "the row's own line is back");
+            }
+            _view.HandleOpenInput(Keys(confirm: true));
+            Assert.That(_ran, Is.EqualTo(new[] { "plain" }), "Enter runs the row the pointer is on, not the bar");
+            Assert.That(_view.Screen, Is.EqualTo("Mods"), "the menu stays open");
+
+            // the bar still takes the turn from any row, and its click works after the pointer went back and forth
+            page.HoverNavForTest(1);
+            page.HoverRowForTest(2);
+            Assert.That(page.OnNav, Is.False);
+            page.HoverNavForTest(1);
+            Assert.That(page.OnNav, Is.True);
+            page.PressNavForTest(1);
+            Assert.That(_view.Screen, Is.Empty, "Resume closes the menu");
+        }
+
     }
 }

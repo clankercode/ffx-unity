@@ -595,10 +595,7 @@ namespace FFXU.Runtime.UI
             badge.AddToClassList("pc-mod-section-count");
             header.Add(badge);
 
-            header.RegisterCallback<PointerEnterEvent>(_ =>
-            {
-                if (_cursor != rowIndex) Move(rowIndex);
-            });
+            header.RegisterCallback<PointerEnterEvent>(_ => HoverRow(rowIndex));
             header.RegisterCallback<ClickEvent>(e =>
             {
                 Select(rowIndex, true);
@@ -659,10 +656,7 @@ namespace FFXU.Runtime.UI
                     buttons[i] = btn;
                 }
 
-                row.RegisterCallback<PointerEnterEvent>(_ =>
-                {
-                    if (_cursor != rowIndex) Move(rowIndex);
-                });
+                row.RegisterCallback<PointerEnterEvent>(_ => HoverRow(rowIndex));
                 FfxuKeys.DisableFocusRecursive(row);
                 _rich.Add(row);
 
@@ -685,10 +679,7 @@ namespace FFXU.Runtime.UI
                 label.AddToClassList("pc-mod-action-label");
                 row.Add(label);
 
-                row.RegisterCallback<PointerEnterEvent>(_ =>
-                {
-                    if (_cursor != rowIndex) Move(rowIndex);
-                });
+                row.RegisterCallback<PointerEnterEvent>(_ => HoverRow(rowIndex));
                 row.RegisterCallback<ClickEvent>(e =>
                 {
                     Select(rowIndex, true);
@@ -819,6 +810,19 @@ namespace FFXU.Runtime.UI
             if (up) _logs.SelectLastLine();
             else _logs.SelectBar(_logs.BarCursor);
         }
+
+        /// <summary>
+        /// Review of lane B435: the pointer entered row <paramref name="row"/>. The row takes the turn unless it is the
+        /// cursor's row and the bar is off (the plain list's rows always had that rule; a rich row's own handler skipped it
+        /// while the row held the cursor, so the bar stayed lit over the row the pointer was on, and Enter pressed the bar).
+        /// </summary>
+        private void HoverRow(int row)
+        {
+            if (!_shown || (!_navOn && _cursor == row)) return;
+            Move(row);
+        }
+
+        internal void HoverRowForTest(int row) => HoverRow(row);
 
         private void HoverNav(int which)
         {
