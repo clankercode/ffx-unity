@@ -342,15 +342,17 @@ namespace FFXU.Runtime.UI.FieldMenu
             int tabCount = Math.Max(1, Math.Min((int)_navState.CommandCount, AeonsModel.Tabs));
             var held = GameInput.ReadHeldDirection();
             var horiz = held is MenuNavDirection.Left or MenuNavDirection.Right ? held : MenuNavDirection.None;
+            bool steppedTab = false;
             if (tabCount > 1 && horiz != MenuNavDirection.None && horiz != _lastHoriz)
             {
                 GameInput.WithholdHorizontalPress();
                 _syncConsumedFrame = Time.frameCount;
                 StepTab(_navState, sit, horiz == MenuNavDirection.Right ? 1 : -1, now);
+                steppedTab = true;
             }
             _lastHoriz = horiz;
 
-            if (_navState.AeonCount > 1 && (_refusedAbilitiesView
+            if (!steppedTab && _navState.AeonCount > 1 && (_refusedAbilitiesView
                 || _navState.Focus is ExtraMenusState.FocusAeonGrowth or ExtraMenusState.FocusAeonStats))
             {
                 int shoulder = GameInput.ReadShoulderPress(withhold: true);

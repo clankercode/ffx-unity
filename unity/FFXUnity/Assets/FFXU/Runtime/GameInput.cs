@@ -262,11 +262,19 @@ namespace FFXU.Runtime
         /// <summary>Lane B392: keeps every Cancel control pressed this frame from the game until released. Call before <see cref="Poll"/>.</summary>
         internal static void WithholdCancelPress() => ScanCancel(withhold: true);
 
+        private static bool IsOwnModeWalkKey(Key keyCode)
+        {
+            if (!OwnModeDrawn && Turn == TurnIdentity) return false;
+            for (int i = 0; i < WasdArrows.Length; i++)
+                if (FfxuKeys.KeyOf(WasdArrows[i].Item1) == keyCode) return true;
+            return false;
+        }
+
         /// <summary>
         /// Lane B392: returns -1 (L1) or +1 (R1) if the player pressed a shoulder key or pad button this frame (0 none),
         /// optionally withholding it from the game until released. Zero allocation.
         /// </summary>
-        internal static int ReadShoulderPress(bool withhold)
+        internal static int ReadShoulderPress(bool withhold, bool includeHeld = false)
         {
             int dir = 0;
             var prefs = UserSettings.Current;
@@ -275,7 +283,7 @@ namespace FFXU.Runtime
             {
                 foreach (var key in kb.allKeys)
                 {
-                    if (!key.wasPressedThisFrame || OwnKey(key.keyCode) || ScanCode.Of(key.keyCode) is not int source) continue;
+                    if (!(key.wasPressedThisFrame || (includeHeld && key.isPressed)) || OwnKey(key.keyCode) || IsOwnModeWalkKey(key.keyCode) || ScanCode.Of(key.keyCode) is not int source) continue;
                     int own = OwnModeKeys ? OwnModeAction(source) : -1;
                     int action = own >= 0 ? own : ActionOf(prefs, source, false);
                     if (action == L1Action)
@@ -301,7 +309,7 @@ namespace FFXU.Runtime
                     int target = ActionOf(prefs, source, true);
                     if (target != PadL1Action && target != PadR1Action) continue;
                     var btn = PadButton(pad, source);
-                    if (btn == null || !btn.wasPressedThisFrame) continue;
+                    if (btn == null || !(btn.wasPressedThisFrame || (includeHeld && btn.isPressed))) continue;
                     if (dir == 0) dir = target == PadL1Action ? -1 : 1;
                     if (withhold) WithholdPadButtonUntilReleased((ushort)source);
                 }
@@ -362,7 +370,7 @@ namespace FFXU.Runtime
             {
                 foreach (var key in kb.allKeys)
                 {
-                    if (!key.wasPressedThisFrame || OwnKey(key.keyCode) || ScanCode.Of(key.keyCode) is not int source) continue;
+                    if (!key.wasPressedThisFrame || OwnKey(key.keyCode) || IsOwnModeWalkKey(key.keyCode) || ScanCode.Of(key.keyCode) is not int source) continue;
                     int own = OwnModeKeys ? OwnModeAction(source) : -1;
                     int action = own >= 0 ? own : ActionOf(prefs, source, false);
                     if (!IsCancelKeyAction(action)) continue;
@@ -397,7 +405,7 @@ namespace FFXU.Runtime
             {
                 foreach (var key in kb.allKeys)
                 {
-                    if (!(key.wasPressedThisFrame || (includeHeld && key.isPressed)) || OwnKey(key.keyCode) || ScanCode.Of(key.keyCode) is not int source) continue;
+                    if (!(key.wasPressedThisFrame || (includeHeld && key.isPressed)) || OwnKey(key.keyCode) || IsOwnModeWalkKey(key.keyCode) || ScanCode.Of(key.keyCode) is not int source) continue;
                     int own = OwnModeKeys ? OwnModeAction(source) : -1;
                     int action = own >= 0 ? own : ActionOf(prefs, source, false);
                     if (!IsConfirmKeyAction(action)) continue;
@@ -1245,12 +1253,15 @@ namespace FFXU.Runtime
                     int action = ActionOf(prefs, source, false);
                     bool isDir = action is ArrowUp or ArrowDown or ArrowLeft or ArrowRight
                         || source is ArrowUp or ArrowDown or ArrowLeft or ArrowRight;
-                    if (!isDir && OwnModeDrawn)
+                    if (!isDir && (OwnModeDrawn || Turn != TurnIdentity))
                     {
                         foreach (var (walk, _) in WasdArrows)
                             if (FfxuKeys.KeyOf(walk) == key.keyCode) { isDir = true; break; }
                     }
                     if (!isDir) continue;
+                    // Only block directions already held before the exit frame; a fresh press on the closing frame
+                    // (e.g. moving in the Main Menu as Aeons finishes closing) must not be eaten.
+                    if (key.wasPressedThisFrame || _eventKeySawPress[source]) continue;
                     if (key.isPressed) _blockedKeys[source] = true;
                     _eventKeySawPress[source] = false;
                     _eventKeySawRelease[source] = false;
@@ -1262,8 +1273,18 @@ namespace FFXU.Runtime
             ClearPendingKeyForScan(ArrowRight);
             for (int i = 0; i < _pads.Length; i++)
             {
-                _eventPadSawPress[i] &= unchecked((ushort)~0x0f);
-                _eventPadSawRelease[i] &= unchecked((ushort)~0x0f);
+                ushort freshDir = (ushort)(_eventPadSawPress[i] & 0x0f);
+                if (_pads[i] != null)
+                {
+                    for (int bit = 1; bit <= 8; bit <<= 1)
+                    {
+                        var btn = PadButton(_pads[i], bit);
+                        if (btn != null && btn.wasPressedThisFrame) freshDir |= (ushort)bit;
+                    }
+                }
+                ushort blockMask = (ushort)(0x0f & ~freshDir);
+                _eventPadSawPress[i] &= (ushort)~blockMask;
+                _eventPadSawRelease[i] &= (ushort)~blockMask;
                 _padRepressMask[i] &= unchecked((ushort)~0x0f);
                 _padRepressPending[i] &= unchecked((ushort)~0x0f);
                 if (_padRepressMask[i] == 0) _padRepressUntil[i] = 0;
@@ -1271,7 +1292,7 @@ namespace FFXU.Runtime
                 if (_padSubframeMask[i] == 0) _padSubframeUntil[i] = 0;
                 if (_pads[i] == null) continue;
                 var cur = ReadPad(_pads[i]);
-                _blockedPads[i].Buttons |= (ushort)(cur.Buttons & 0x0f);
+                _blockedPads[i].Buttons |= (ushort)(cur.Buttons & blockMask);
                 if (Math.Abs((int)cur.ThumbLX) > StickNavDeadzone || Math.Abs((int)cur.ThumbLY) > StickNavDeadzone)
                 {
                     _blockedPads[i].ThumbLX = cur.ThumbLX;

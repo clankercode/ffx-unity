@@ -41,6 +41,8 @@ namespace FFXU.Tests.EditMode
             GameInput.HorizontalListNav = false;
             GameInput.SuppressDirectionalInput = false;
             GameInput.SuppressGameMouse = false;
+            GameInput.OwnModeDrawn = false;
+            GameInput.OwnModeKeys = false;
             GameInput.Turn = GameInput.TurnIdentity;
             GameInput.ResetBindings();
             Array.Clear(GameInput.PressesSent, 0, GameInput.PressesSent.Length);
@@ -49,6 +51,8 @@ namespace FFXU.Tests.EditMode
         [TearDown]
         public void TearDown()
         {
+            GameInput.OwnModeDrawn = false;
+            GameInput.OwnModeKeys = false;
             _input.ReleaseHeld(_game);
             _input.Dispose();
             _game.Dispose();
@@ -618,6 +622,71 @@ namespace FFXU.Tests.EditMode
                 InputSystem.Update();
                 _input.Poll(_game, focused: true, captured: false, update: ++update);
             }
+        }
+
+        [Test]
+        public void ClosingSuppressDirectionalInputDoesNotEatFreshDirectionPress()
+        {
+            // Lane B392 review: exiting SuppressDirectionalInput (e.g. the frame Aeons finishes closing) must keep
+            // directions that were already held from leaking, without eating a brand-new press on the closing frame.
+            long update = 1500;
+            GameInput.SuppressDirectionalInput = true;
+            InputSystem.QueueStateEvent(_keyboard, new KeyboardState(Key.UpArrow));
+            InputSystem.QueueStateEvent(_gamepad, new GamepadState { buttons = 1u << (int)GamepadButton.DpadUp });
+            InputSystem.Update();
+            _input.Poll(_game, focused: true, captured: false, update: ++update);
+            Assert.That(GameInput.PressesSent[ScanUp], Is.EqualTo(0), "held UpArrow suppressed while page is open");
+            Assert.That(_input.SentPadButtonsForTest(0), Is.EqualTo(0), "held DpadUp suppressed while page is open");
+
+            // Next frame: page closes (SuppressDirectionalInput -> false); Up stays held, Down is freshly pressed.
+            GameInput.SuppressDirectionalInput = false;
+            InputSystem.QueueStateEvent(_keyboard, new KeyboardState(Key.UpArrow, Key.DownArrow));
+            InputSystem.QueueStateEvent(_gamepad, new GamepadState
+            {
+                buttons = (1u << (int)GamepadButton.DpadUp) | (1u << (int)GamepadButton.DpadDown),
+            });
+            InputSystem.Update();
+            _input.Poll(_game, focused: true, captured: false, update: ++update);
+
+            Assert.That(GameInput.PressesSent[ScanUp], Is.EqualTo(0),
+                "previously held UpArrow must remain blocked until released");
+            Assert.That(_input.SentPadButtonsForTest(0) & 1, Is.EqualTo(0),
+                "previously held DpadUp must remain blocked until released");
+            Assert.That(GameInput.PressesSent[ScanDown], Is.EqualTo(1),
+                "fresh DownArrow pressed on the closing frame must reach the game");
+            Assert.That(_input.SentPadButtonsForTest(0) & 2, Is.Not.EqualTo(0),
+                "fresh DpadDown pressed on the closing frame must reach the game");
+        }
+
+        [Test]
+        public void OwnModeWalkKeysDoNotTriggerShoulderPress()
+        {
+            // Lane B392 review: in Third/First-person camera (OwnModeDrawn = true), S and D are WASD Down/Right, not L1/R1.
+            long update = 1600;
+            InputSystem.Update();
+            _input.Poll(_game, focused: true, captured: false, update: update);
+            GameInput.OwnModeDrawn = false;
+            InputSystem.QueueStateEvent(_keyboard, new KeyboardState(Key.S));
+            InputSystem.Update();
+            Assert.That(GameInput.ReadShoulderPress(withhold: true, includeHeld: true), Is.EqualTo(-1), "Game camera: S triggers L1");
+            _input.Poll(_game, focused: true, captured: false, update: ++update);
+            InputSystem.QueueStateEvent(_keyboard, new KeyboardState());
+            InputSystem.Update();
+            _input.Poll(_game, focused: true, captured: false, update: ++update);
+
+            GameInput.OwnModeDrawn = true;
+            InputSystem.QueueStateEvent(_keyboard, new KeyboardState(Key.S));
+            InputSystem.Update();
+            Assert.That(GameInput.ReadShoulderPress(withhold: true, includeHeld: true), Is.EqualTo(0),
+                "OwnModeDrawn: S (WASD Down) must not trigger L1 shoulder press");
+            _input.Poll(_game, focused: true, captured: false, update: ++update);
+            Assert.That(GameInput.PressesSent[ScanDown], Is.EqualTo(1),
+                "OwnModeDrawn: S must reach the game as ArrowDown, not be withheld as L1");
+
+            InputSystem.QueueStateEvent(_keyboard, new KeyboardState(Key.D));
+            InputSystem.Update();
+            Assert.That(GameInput.ReadShoulderPress(withhold: true, includeHeld: true), Is.EqualTo(0),
+                "OwnModeDrawn: D (WASD Right) must not trigger R1 shoulder press");
         }
     }
 }
