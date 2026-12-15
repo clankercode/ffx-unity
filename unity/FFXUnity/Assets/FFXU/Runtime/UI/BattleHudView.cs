@@ -239,7 +239,8 @@ namespace FFXU.Runtime.UI
                 else MeasuredBytes = -1;
             }
             _overdrive.Render(text.Game, s);
-            _cameras.Render(text.Game, s, BattleCameras.Trace || BattleCameraBar.Enabled);
+            // lane B425: the KO framing needs to know the idle shot is showing while a body lies
+            _cameras.Render(text.Game, s, BattleCameras.Trace || BattleCameraBar.Enabled || FFXU.Runtime.Cameras.KoFraming.WantsCameras);
             // the status line ("Stole Grenade!") sits under the top middle too: the toolbar stands back while it shows
             // (read only while the toolbar is on, so with it off nothing more is asked of the game)
             _cameraBar.Render(s, text.Game, BattleCameraBar.Enabled && text.BattleStatus(s).Length != 0);
