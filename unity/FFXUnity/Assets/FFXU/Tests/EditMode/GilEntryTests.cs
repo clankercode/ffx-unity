@@ -3,6 +3,7 @@
 using System;
 using System.Collections.Generic;
 using System.Reflection;
+using FFXU.Api;
 using FFXU.Interop;
 using FFXU.Runtime;
 using FFXU.Runtime.UI;
@@ -426,6 +427,69 @@ public sealed class GilEntryTests
             if (pad.added) InputSystem.RemoveDevice(pad);
             InputSystem.settings.backgroundBehavior = prevBg;
             GameInput.SuppressGameMouse = false;
+        }
+    }
+
+    [Test]
+    public void GilOpenHidesHelpBoxUntilPanelLayoutSettles()
+    {
+        var go = new GameObject("BattleMenuView gil help layout test");
+        go.SetActive(false);
+        var ui = go.AddComponent<Ui>();
+        var root = new VisualElement();
+        var view = new BattleMenuView(root, ui);
+        var game = new FfxGame(false);
+        try
+        {
+            var s = new Snapshot { Update = 42 };
+            s.World.Battle = true;
+            s.Menus.BattleWindow = 1;
+            s.Menus.BattleDepth = 1;
+            s.Menus.BattleCharacter = -1;
+            s.Menus.BattleIds = new byte[] { 0x22, 0x31 };
+
+            var entry = Pay(464275, 6, amount: 0, digit: 0);
+            SetSharedGil(true, entry);
+            BattleData.Shared.View.BattleActive = true;
+            BattleData.Shared.View.ActingActor = BattleView.NoActor;
+            BattleData.Shared.View.List.Depth = 1;
+            BattleData.Shared.View.List.Count = 1;
+            BattleData.Shared.View.List.Cells[0].Id = 0x3122;
+
+            // Prime UiText._help cache for update 42 so BattleHelp(s) returns "How much?" without a live native game.
+            var text = new UiText();
+            text.Bind(game, 1);
+            var helpField = typeof(UiText).GetField("_help", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            object boxed = helpField.GetValue(text)!;
+            var perUpdate = boxed.GetType();
+            perUpdate.GetField("_read", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(boxed, true);
+            perUpdate.GetField("_update", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(boxed, 42u);
+            perUpdate.GetField("_glyphs", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(boxed, FFXU.Runtime.UI.Text.ButtonGlyphs.Version);
+            perUpdate.GetField("_language", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(boxed, text.Language);
+            perUpdate.GetField("_text", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(boxed, "How much?");
+            helpField.SetValue(text, boxed);
+
+            // Opening frame: panel has switched to the taller gil layout whose resolvedStyle.height is still stale/NaN.
+            // The help box must stay hidden on this opening frame (including same-frame Place) so "How much?" never overlaps the title.
+            view.Render(s, text);
+            Assert.IsTrue(view.GilOpen);
+            Assert.AreEqual(Visibility.Hidden, view.HelpBox.style.visibility.value,
+                "help box must stay hidden on the opening frame until panel geometry resolves");
+            view.Place();
+            Assert.AreEqual(Visibility.Hidden, view.HelpBox.style.visibility.value,
+                "same-frame Place must not reveal the help box before layout settles");
+
+            // Once panel geometry resolves, OnPanelGeometryChanged (from GeometryChangedEvent) places and reveals the help box cleanly.
+            view.OnPanelGeometryChanged();
+            Assert.AreEqual(Visibility.Visible, view.HelpBox.style.visibility.value,
+                "help box becomes visible once panel geometry resolves");
+        }
+        finally
+        {
+            view.Dispose();
+            game.Dispose();
+            SetSharedGil(false, default);
+            UnityEngine.Object.DestroyImmediate(go);
         }
     }
 }

@@ -42,6 +42,8 @@ namespace FFXU.Runtime.UI
         }
         /// <summary>Lane B374: the game's battle gil entry (Pay, Bribe, Spare Change) drawn in place of the list.</summary>
         private readonly Battle.GilPanel _gil;
+        private bool _wasGilOpen, _gilHelpWaitLayout, _gilHelpWantVisible;
+        private int _gilHelpWaitFrame = -1;
         internal Battle.GilPanel Gil => _gil;
         internal bool GilOpen => _gil.Open;
         private readonly List<ReserveRow> _reserveRows = new();
@@ -262,6 +264,7 @@ namespace FFXU.Runtime.UI
             _helpBox.AddToClassList("battle-help-box");
             safe.Add(_helpBox);
             _help = Ui.Label(_helpBox, "battle-help");
+            _panel.RegisterCallback<GeometryChangedEvent>(_ => OnPanelGeometryChanged());
             var scanLayer = SafeArea.Attach(new VisualElement { name = UiOrder.ScanLayerName, pickingMode = PickingMode.Ignore, usageHints = UsageHints.DynamicTransform }, root);
             _sensor = new SensorView(safe, _helpBox, _help, Looks.LiveLook.Classic, scanLayer);
             _gear = new GearComparePane(safe, root);
@@ -345,7 +348,7 @@ namespace FFXU.Runtime.UI
             Ui.Show(_panel, open);
             Ui.Show(_helpBox, open);
             _handsOpen = 0;
-            if (!open) { _gear.Hide(); _aeon.Hide(); CloseReserve(); _gil.Hide(); return; }
+            if (!open) { _gear.Hide(); _aeon.Hide(); CloseReserve(); _gil.Hide(); _wasGilOpen = false; _gilHelpWaitLayout = false; return; }
             string who = m.BattleCharacter < 0 ? "" : BattleHudView.Name(s, text, m.BattleCharacter);
             Ui.Show(_who, who.Length > 0);
             Ui.Text(_who, who);
@@ -397,6 +400,8 @@ namespace FFXU.Runtime.UI
             CloseReserve();
             if (gilOpen)
             {
+                bool opening = !_wasGilOpen;
+                _wasGilOpen = true;
                 _gil.Render(BattleData.Shared.Gil, list.Count > 0 ? RowName(s, text, list.Cells[0].Id) : "Gil");
                 Ui.Show(_commands.Root, false);
                 Ui.Show(_above, false);
@@ -408,11 +413,23 @@ namespace FFXU.Runtime.UI
                 _aeon.Hide();
                 _sensor.ClearTargetHelp();
                 string gHelp = text.BattleHelp(s);
-                _helpBox.style.visibility = gHelp.Length > 0 ? Visibility.Visible : Visibility.Hidden;
+                _gilHelpWantVisible = gHelp.Length > 0;
                 Ui.Text(_help, gHelp);
+                if (opening)
+                {
+                    _gilHelpWaitLayout = true;
+                    _gilHelpWaitFrame = Time.frameCount;
+                    _helpBox.style.visibility = Visibility.Hidden;
+                }
+                else if (!_gilHelpWaitLayout)
+                {
+                    _helpBox.style.visibility = _gilHelpWantVisible ? Visibility.Visible : Visibility.Hidden;
+                }
                 PlaceHelp();
                 return;
             }
+            _wasGilOpen = false;
+            _gilHelpWaitLayout = false;
             _gil.Hide();
             Ui.Show(_commands.Root, true);
             // A window of the list around the game's cursor, whole lines at a time, so a long list never grows off the
@@ -1232,6 +1249,18 @@ namespace FFXU.Runtime.UI
         /// The help box sits on the window's top edge, as wide as it: pinned to the same bottom-left corner of the
         /// safe area, raised by the window's height, so it moves only when the window's size does.
         /// </summary>
+        /// <summary>Lane B374 review: repositions the help box once the panel's layout settles and reveals it.</summary>
+        internal void OnPanelGeometryChanged()
+        {
+            if (!PanelOpen) return;
+            PlaceHelp();
+            if (_gilHelpWaitLayout)
+            {
+                _gilHelpWaitLayout = false;
+                _helpBox.style.visibility = _gilHelpWantVisible ? Visibility.Visible : Visibility.Hidden;
+            }
+        }
+
         private void PlaceHelp()
         {
             float height = _panel.resolvedStyle.height, width = _panel.resolvedStyle.width;
@@ -1599,6 +1628,8 @@ namespace FFXU.Runtime.UI
             _pressEventPending = false;
             CloseReserve();
             _gil.Hide();
+            _wasGilOpen = false;
+            _gilHelpWaitLayout = false;
         }
 
         /// <summary>The outline's pass and results screen's GPU resources freed (the UI's teardown).</summary>
@@ -1607,6 +1638,8 @@ namespace FFXU.Runtime.UI
             UnityEngine.InputSystem.InputSystem.onEvent -= OnInputEvent;
             CloseReserve();
             _gil.Hide();
+            _wasGilOpen = false;
+            _gilHelpWaitLayout = false;
             _aeon.Dispose();
             _outline.Dispose();
             _end.Dispose();
@@ -1617,7 +1650,15 @@ namespace FFXU.Runtime.UI
             _end.Tick(Time.unscaledDeltaTime);
             _aeon.Tick();
             if (_targeting) _sensor.PulseEnemyOd((int)(Time.realtimeSinceStartup * 2) % 2 == 0);
-            if (PanelOpen) PlaceHelp();
+            if (PanelOpen)
+            {
+                PlaceHelp();
+                if (_gilHelpWaitLayout && Time.frameCount != _gilHelpWaitFrame)
+                {
+                    _gilHelpWaitLayout = false;
+                    _helpBox.style.visibility = _gilHelpWantVisible ? Visibility.Visible : Visibility.Hidden;
+                }
+            }
             if (_gil.Open && GameHost.Instance is { } gilHost && gilHost.View.Current is { } gilState)
             {
                 var gilPad = UnityEngine.InputSystem.Gamepad.current;
