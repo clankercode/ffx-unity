@@ -878,7 +878,9 @@ namespace FFXU.Runtime.UI
             bool left = (stepped & 4) != 0;
             bool right = (stepped & 8) != 0;
             bool confirm = k?.cKey.wasPressedThisFrame == true;
-            if (up || down || left || right || confirm) _saves.Navigate(up, down, left, right, confirm);
+            bool toggle = k?.tabKey.wasPressedThisFrame == true || p?.buttonNorth.wasPressedThisFrame == true;
+            if (toggle && _saves.Confirming && !_saves.Renaming) _saves.ToggleConfirm();
+            else if (up || down || left || right || confirm) _saves.Navigate(up, down, left, right, confirm);
         }
 
         private void CloseOwnedSave()
@@ -934,12 +936,13 @@ namespace FFXU.Runtime.UI
                 if (_saves.Renaming)
                 {
                     var k = Keyboard.current;
-                    if (i.Escape || i.Pad == 8192) _saves.Cancel();
+                    if (i.Escape || i.Pad == 8192 || PcMenuRouting.MouseBack) _saves.Cancel();
                     else if (i.Pad == 4096 || k?.enterKey.wasPressedThisFrame == true || k?.numpadEnterKey.wasPressedThisFrame == true) _saves.Accept();
                     return;
                 }
                 if (i.Pad != 0) _saves.SetPad(true); else if (i.AnyKey) _saves.SetPad(false);
                 if (i.Back) _saves.GoBack();
+                else if (i.Toggle && _saves.Confirming) _saves.ToggleConfirm();
                 else if (i.Up || i.Down || i.Left || i.Right || i.Confirm) _saves.Navigate(i.Up, i.Down, i.Left, i.Right, i.Confirm);
             };
             Pause.CanQuickSave = () => UserSettings.Current.AnywhereSaves && GameHost.Instance?.Game is { IsRunning: true } game && game.SaveAvailability == 1;
@@ -1107,14 +1110,14 @@ namespace FFXU.Runtime.UI
         /// free control and on the title.</summary>
         private string LoadLeaves()
         {
-            if (GameHost.Instance is not { Game: { } game } host) return "";
+            if (_stoppedSaves || GameHost.Instance is not { GameStopped: false, Game: { IsRunning: true } game } host) return "";
             var s = host.View.Current;
             bool menu = s != null && (s.Menus.MainMask != 0 || s.Menus.EscMenu);
             return LoadRoute.Leaves(game.LoadAvailability, Media.MovieView.Instance is { PictureVisible: true }, menu);
         }
 
         /// <summary>"Undo a load": whether a load from the Saves page first keeps the current progress as a quick save.</summary>
-        private bool KeepsProgress() => GameHost.Instance?.Game is { } game
+        private bool KeepsProgress() => !_stoppedSaves && GameHost.Instance is { GameStopped: false, Game: { IsRunning: true } game }
             && SaveRules.KeepsProgress(UserSettings.Current.AnywhereSaves, game.SaveAvailability, UnsavedProgress);
 
         private void LoadFromMenu(SaveEntry entry)
@@ -1257,12 +1260,13 @@ namespace FFXU.Runtime.UI
                 if (_saves.Renaming)
                 {
                     var k = Keyboard.current;
-                    if (keys.Escape || keys.Pad == 8192) _saves.Cancel();
+                    if (keys.Escape || keys.Pad == 8192 || PcMenuRouting.MouseBack) _saves.Cancel();
                     else if (keys.Pad == 4096 || k?.enterKey.wasPressedThisFrame == true || k?.numpadEnterKey.wasPressedThisFrame == true) _saves.Accept();
                     return;
                 }
                 if (keys.Pad != 0) _saves.SetPad(true); else if (keys.AnyKey) _saves.SetPad(false);
                 if (keys.Back) _saves.GoBack();
+                else if (keys.Toggle && _saves.Confirming) _saves.ToggleConfirm();
                 else if (keys.Up || keys.Down || keys.Left || keys.Right || keys.Confirm)
                     _saves.Navigate(keys.Up, keys.Down, keys.Left, keys.Right, keys.Confirm);
                 return;
@@ -1424,8 +1428,9 @@ namespace FFXU.Runtime.UI
                 return;
             }
             var at = panel!.Value;
-            _saveNoticeBox.style.top = at.yMin - root!.worldBound.yMin + 15;
-            _saveNoticeBox.style.right = root.worldBound.xMax - at.xMax + 21;
+            _saveNoticeBox.style.top = at.yMin - root!.worldBound.yMin + 12;
+            // Clear of the top-right [X] close button (right: 16, width: 34) while staying inside PanelBounds.
+            _saveNoticeBox.style.right = root.worldBound.xMax - at.xMax + 60;
         }
 
         private void OnRepaired(IReadOnlyList<SaveRepair> repairs)
