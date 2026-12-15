@@ -3678,3 +3678,13 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   folder held them and is gone; take them with the next `--selftest-status-page` run); (c) `AeonWaits` is not applied
   under the story tutorial (B196); (d) hold path "no allocation" read, not measured (`--aeon-cost`/`--status-cost`);
   (e) `TabStorm` waits up to 60 s where other steps fail after 5 s without progress.
+- **B374 yojimbo-pay landed ee6e77185** (38b96866b; agy Neon review: land with follow-ups, 3 fixes: c38642a10
+  Confirm locked while in flight + walk taps wait on `IsScanTapBusy` + Back tab/stick cancel; ba8a50152
+  `GuardGilInput` reads native directly (no 1-frame stale state), clears its own `SuppressGameMouse`, withholds a held
+  Confirm at 0 or while a tap is in flight without trapping arrows/Cancel; 9f5748b1d no 1-frame "How much?" overlap).
+  Native `ffxu_battle_gil_input` offsets checked against ffx-rust. Live `--selftest-gil` devsave 109 both looks: Stray,
+  Keys 1, Mouse 1234, Max 464275 PASS; sweep 3/3. POSTLAND OK (native 844/0/4, compile,
+  `GilEntry|BattleMenu|MessageView|NumberEntry|Bribe|Battle` 327/327). Owner check 342. Follow-ups: (a) field number
+  entry (O'aka, Yojimbo hire `nagi0600`) has no mouse digit controls; (b) live Bribe / Spare Change not run (no
+  devsave with Bribe learned); Spare Change's button reads "Bribe" (parent command `w+0xc == 0x3024` tells them
+  apart); (c) `GilSelfTest` can't start a second battle after Yojimbo wins the Mouse round (run Max separately).

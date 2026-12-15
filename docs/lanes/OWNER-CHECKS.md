@@ -2423,6 +2423,12 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      switching Abilities ↔ Attributes over and over no longer closes the page or tries to raise a stat ("not enough
      items"); taps you make are sent at the game's next wait. Try both, also at ×2/×3, and L1/R1 between characters.
      Result:
+342. **Yojimbo Pay and Bribe: a gil entry you can see and set** (B374 yojimbo-pay, ee6e77185).
+     In battle, Yojimbo's Pay (and Bribe) now shows the amount as digits with ▲/▼ per digit, Max, Clear, Pay and Back,
+     and works with mouse, keys and pad. It never confirms 0 gil (which dismisses Yojimbo): Pay is greyed at 0 and a
+     key/pad Confirm at 0 is held back until released. Try Pay 1, a middle amount and Max, at ×1 and ×3, in both
+     looks. Does the game take exactly the amount shown?
+     Result:
 ## Done
 
 291. **Zanarkand cloister skip lands you at Spectral Keeper** (B321 zanarkand-cloister, 0c1f5f322). Enter the Zanarkand
