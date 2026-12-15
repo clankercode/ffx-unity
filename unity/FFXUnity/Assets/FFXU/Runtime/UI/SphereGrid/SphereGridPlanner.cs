@@ -83,6 +83,7 @@ namespace FFXU.Runtime.UI.SphereGrid
         internal int ItemId;
         internal int Need;
         internal int Held;
+        internal bool IsShort => Need > Held;
 
         internal SweepSphereNeed(int itemId, int need, int held)
         {
@@ -125,6 +126,72 @@ namespace FFXU.Runtime.UI.SphereGrid
         internal int OneMoveSlv;
         internal int SlvHave;
         internal int SplitSegments;
+        internal bool HaltedBeforeSkip;
+        internal int HaltNode = -1;
+        internal int FirstSkippedNode = -1;
+        internal int FirstSkippedSphereItemId;
+
+        internal bool HasShortSpheres
+        {
+            get
+            {
+                for (int i = 0; i < SphereNeeds.Count; i++)
+                    if (SphereNeeds[i].IsShort) return true;
+                return false;
+            }
+        }
+    }
+
+    /// <summary>Eligibility result for activating (removing) a Level Lock node with a matching Key Sphere.</summary>
+    internal readonly struct LockActivationPlan
+    {
+        internal readonly bool IsLock;
+        internal readonly bool CanActivate;
+        internal readonly bool Adjacent;
+        internal readonly int LockLevel;
+        internal readonly int KeyItemId;
+        internal readonly int HeldCount;
+        internal readonly string Reason;
+
+        internal LockActivationPlan(bool isLock, bool canActivate, bool adjacent, int lockLevel,
+            int keyItemId, int heldCount, string reason)
+        {
+            IsLock = isLock;
+            CanActivate = canActivate;
+            Adjacent = adjacent;
+            LockLevel = lockLevel;
+            KeyItemId = keyItemId;
+            HeldCount = heldCount;
+            Reason = reason;
+        }
+    }
+
+    /// <summary>One aggregated entry in a grouped sweep preview (e.g. "4× HP (+900)", "6× Defense (+15)", or "Sentinel").</summary>
+    internal readonly struct SweepLightGroup
+    {
+        internal readonly bool IsAbility;
+        internal readonly ushort StatBit;
+        internal readonly string Label;
+        internal readonly int Count;
+        internal readonly int TotalAmount;
+
+        internal SweepLightGroup(bool isAbility, ushort statBit, string label, int count, int totalAmount)
+        {
+            IsAbility = isAbility;
+            StatBit = statBit;
+            Label = label;
+            Count = count;
+            TotalAmount = totalAmount;
+        }
+
+        internal string Format()
+        {
+            if (!IsAbility && TotalAmount > 0)
+                return string.Format(CultureInfo.InvariantCulture, "{0}× {1} (+{2})", Count, Label, TotalAmount);
+            return Count > 1
+                ? string.Format(CultureInfo.InvariantCulture, "{0}× {1}", Count, Label)
+                : Label;
+        }
     }
 
     /// <summary>One directional tap step produced by the d-pad tap-graph router.</summary>
@@ -798,9 +865,12 @@ namespace FFXU.Runtime.UI.SphereGrid
         /// Plans a forward sweep for <paramref name="chr"/> to <paramref name="target"/>: activates every unactivated
         /// basic gain (stat or ability) ON or ADJACENT to the route in forward order using ordinary activator spheres
         /// only. Strictly skips Level Locks and never crosses locks.
+        /// When <paramref name="stopBeforeSkipped"/> is true and stock runs short, the sweep halts right before the
+        /// first skipped node (activating only earlier gains while preserving full-route <see cref="SweepPlan.SphereNeeds"/>
+        /// so short spheres remain visible).
         /// </summary>
         internal static SweepPlan PlanSweep(SphereGridBoard board, int chr, int target,
-            bool standOnTarget = true, bool leaveDark = true)
+            bool standOnTarget = true, bool leaveDark = true, bool stopBeforeSkipped = false)
         {
             board.RebuildAdjacencyIfNeeded();
             int slvHave = chr >= 0 && chr < SphereGridBoard.MaxCharacters ? (int)board.Characters[chr].SlvAvail : 0;
@@ -886,6 +956,7 @@ namespace FFXU.Runtime.UI.SphereGrid
             var needByItem = new Dictionary<int, int>();
             var lightable = new List<int>();
             var skippedBase = new List<SweepSkipped>();
+            int firstSkippedGainIdx = -1;
 
             for (int g = 0; g < gains.Count; g++)
             {
@@ -902,6 +973,7 @@ namespace FFXU.Runtime.UI.SphereGrid
 
                 if (fitAny < 0)
                 {
+                    if (firstSkippedGainIdx < 0) firstSkippedGainIdx = g;
                     skippedBase.Add(new SweepSkipped(cand.Node, 0, "No ordinary sphere fits"));
                     continue;
                 }
@@ -912,6 +984,7 @@ namespace FFXU.Runtime.UI.SphereGrid
 
                 if (fitWithStock < 0)
                 {
+                    if (firstSkippedGainIdx < 0) firstSkippedGainIdx = g;
                     skippedBase.Add(new SweepSkipped(cand.Node, chosenId, "Out of spheres"));
                     continue;
                 }
@@ -946,6 +1019,66 @@ namespace FFXU.Runtime.UI.SphereGrid
                 basePlan.Refusal = string.Format(CultureInfo.InvariantCulture,
                     "Short of spheres ({0} node(s) skipped)", skippedBase.Count);
                 return basePlan;
+            }
+
+            if (skippedBase.Count > 0 && stopBeforeSkipped && firstSkippedGainIdx >= 0)
+            {
+                SweepGainCandidate firstSkip = gains[firstSkippedGainIdx];
+                int haltIdx = Math.Clamp(firstSkip.Usable[0], 0, fullM);
+                int haltNode = fullRoute[haltIdx];
+                int firstSkipItem = skippedBase[0].SphereItemId;
+
+                var keptLightable = new List<int>(lightable.Count);
+                for (int k = 0; k < lightable.Count; k++)
+                {
+                    if (lightable[k] < firstSkippedGainIdx)
+                        keptLightable.Add(lightable[k]);
+                }
+
+                if (keptLightable.Count == 0)
+                {
+                    basePlan.Reachable = true;
+                    basePlan.CanAfford = false;
+                    basePlan.HaltedBeforeSkip = true;
+                    basePlan.HaltNode = haltNode;
+                    basePlan.FirstSkippedNode = firstSkip.Node;
+                    basePlan.FirstSkippedSphereItemId = firstSkipItem;
+                    basePlan.Route = fullRoute;
+                    basePlan.RouteLinks = fullRouteLinks;
+                    basePlan.OneMoveSlv = oneMoveFullSlv;
+                    basePlan.SphereNeeds.AddRange(sphereNeeds);
+                    basePlan.SkippedDark.AddRange(skippedBase);
+                    basePlan.Refusal = "Stops before skipped node (short of spheres)";
+                    return basePlan;
+                }
+
+                SweepPlan halted = SimulateSweep(board, chr, haltNode, home, slvHave, liftedSlv, fullRoute,
+                    fullRouteLinks, haltIdx, units, gains, keptLightable, sphereNeeds, skippedBase, heldByItem);
+                halted.Target = target;
+                halted.HaltedBeforeSkip = true;
+                halted.HaltNode = haltNode;
+                halted.FirstSkippedNode = firstSkip.Node;
+                halted.FirstSkippedSphereItemId = firstSkipItem;
+
+                if (!string.IsNullOrEmpty(halted.Refusal))
+                {
+                    halted.CanAfford = false;
+                    return halted;
+                }
+
+                halted.Reachable = true;
+                if (halted.TotalSlv <= slvHave)
+                {
+                    halted.CanAfford = true;
+                    halted.Refusal = "";
+                }
+                else
+                {
+                    halted.CanAfford = false;
+                    halted.Refusal = string.Format(CultureInfo.InvariantCulture,
+                        "Needs {0} S.Lv (have {1})", halted.TotalSlv, slvHave);
+                }
+                return halted;
             }
 
             SweepPlan landing = SimulateSweep(board, chr, target, home, slvHave, liftedSlv, fullRoute, fullRouteLinks,
@@ -1244,6 +1377,208 @@ namespace FFXU.Runtime.UI.SphereGrid
             if (bestItem == 0) return false;
             sphereItemId = bestItem;
             return true;
+        }
+
+        /// <summary>
+        /// Evaluates whether <paramref name="chr"/> can remove a Level Lock at <paramref name="targetNode"/> right
+        /// now using a held Key Sphere (<see cref="BoardSphere.Special"/> == lock level 1..4), or returns the exact
+        /// reason why not (not adjacent, missing Key Sphere, unknown lock, or character not joined).
+        /// </summary>
+        internal static LockActivationPlan EvaluateLockActivation(SphereGridBoard board, int chr, int targetNode)
+        {
+            board.RebuildAdjacencyIfNeeded();
+            if (targetNode < 0 || targetNode >= board.NodeCount || !board.Nodes[targetNode].Valid)
+                return new LockActivationPlan(false, false, false, 0, 0, 0, "");
+            if (!board.TryGetKind(board.Nodes[targetNode].Kind, out BoardKind info) || !info.IsLock)
+                return new LockActivationPlan(false, false, false, 0, 0, 0, "");
+
+            int lockLevel = info.LockLevel;
+            int keyItemId = 0;
+            int heldCount = 0;
+            if (lockLevel >= 1 && lockLevel <= 4)
+            {
+                for (int i = 0; i < board.SphereCount; i++)
+                {
+                    BoardSphere sp = board.Spheres[i];
+                    if (!sp.IsKeySphere || sp.Special != lockLevel) continue;
+                    if (keyItemId == 0 || sp.Count > heldCount || (sp.Count == heldCount && sp.ItemId < keyItemId))
+                    {
+                        keyItemId = sp.ItemId;
+                        heldCount = sp.Count;
+                    }
+                }
+            }
+
+            if (chr < 0 || chr >= SphereGridBoard.MaxCharacters || !board.IsJoined(chr))
+                return new LockActivationPlan(true, false, false, lockLevel, keyItemId, heldCount, "Character has not joined");
+
+            int home = board.Characters[chr].Node;
+            bool adjacent = targetNode == home || board.AreLinked(home, targetNode);
+
+            if (lockLevel < 1 || lockLevel > 4)
+                return new LockActivationPlan(true, false, adjacent, 0, 0, 0, "Unknown lock");
+            if (!adjacent)
+                return new LockActivationPlan(true, false, false, lockLevel, keyItemId, heldCount, "Not adjacent");
+            if (keyItemId == 0 || heldCount <= 0)
+            {
+                string reason = string.Format(CultureInfo.InvariantCulture, "Need Lv.{0} Key", lockLevel);
+                return new LockActivationPlan(true, false, true, lockLevel, keyItemId, heldCount, reason);
+            }
+
+            return new LockActivationPlan(true, true, true, lockLevel, keyItemId, heldCount, "");
+        }
+
+        /// <summary>
+        /// True when <paramref name="targetNode"/> is an Empty node on or linked to <paramref name="chr"/>'s current node.
+        /// </summary>
+        internal static bool IsEmptyNodeInRange(SphereGridBoard board, int chr, int targetNode)
+        {
+            board.RebuildAdjacencyIfNeeded();
+            if (chr < 0 || chr >= SphereGridBoard.MaxCharacters || !board.IsJoined(chr)) return false;
+            if (targetNode < 0 || targetNode >= board.NodeCount || !board.Nodes[targetNode].Valid) return false;
+            if (!board.TryGetKind(board.Nodes[targetNode].Kind, out BoardKind info) || !info.IsEmpty) return false;
+            int home = board.Characters[chr].Node;
+            return targetNode == home || board.AreLinked(home, targetNode);
+        }
+
+        /// <summary>
+        /// Collects all held (<c>Count &gt; 0</c>) fill spheres usable on an adjacent or current Empty node
+        /// (HP, MP, Strength, Defense, Magic, Magic Def, Agility, Evasion, Accuracy, Luck — never Clear, Key, or
+        /// ordinary activators) into <paramref name="dst"/> in deterministic HUD stat order.
+        /// </summary>
+        internal static int CollectEmptyNodeFillSpheres(SphereGridBoard board, int chr, int targetNode,
+            SphereStockEntry[] dst)
+        {
+            if (board == null || dst == null || dst.Length == 0) return 0;
+            if (!IsEmptyNodeInRange(board, chr, targetNode)) return 0;
+
+            int count = 0;
+            int n = Math.Min(board.SphereCount, SphereGridBoard.MaxSpheres);
+            for (int i = 0; i < n && count < dst.Length; i++)
+            {
+                BoardSphere sp = board.Spheres[i];
+                if (sp.Count == 0 || !sp.IsEmptyNodeFillSphere) continue;
+                if (!SphereGridStock.TryGetEmptyFillVisual(sp.Special, out byte order, out UnityEngine.Color col))
+                    continue;
+                dst[count++] = new SphereStockEntry
+                {
+                    Sphere = sp,
+                    Group = SphereStockGroup.Attribute,
+                    GroupOrder = order,
+                    Color = col,
+                };
+            }
+
+            for (int i = 1; i < count; i++)
+            {
+                SphereStockEntry cur = dst[i];
+                int j = i - 1;
+                while (j >= 0 && (dst[j].GroupOrder > cur.GroupOrder
+                    || (dst[j].GroupOrder == cur.GroupOrder && dst[j].Sphere.ItemId > cur.Sphere.ItemId)))
+                {
+                    dst[j + 1] = dst[j];
+                    j--;
+                }
+                dst[j + 1] = cur;
+            }
+            return count;
+        }
+
+        private static readonly ushort[] s_hudStatBits = new ushort[]
+        {
+            0x0100, // HP
+            0x0200, // MP
+            0x0001, // Strength
+            0x0002, // Defense
+            0x0004, // Magic
+            0x0008, // Magic Def
+            0x0010, // Agility
+            0x0020, // Luck
+            0x0040, // Evasion
+            0x0080, // Accuracy
+        };
+
+        private static readonly string[] s_hudStatNames = new string[]
+        {
+            "HP", "MP", "Strength", "Defense", "Magic", "Magic Def", "Agility", "Luck", "Evasion", "Accuracy",
+        };
+
+        /// <summary>
+        /// Aggregates <paramref name="lights"/> by stat type (in HUD stat order) with total stat increments
+        /// (e.g. "4× HP (+900)", "6× Defense (+15)"), followed by ability activations grouped by label.
+        /// </summary>
+        internal static List<SweepLightGroup> SummarizeSweepLights(SphereGridBoard board,
+            IReadOnlyList<SweepLight> lights, Func<ushort, BoardKind, string>? abilityNameResolver = null)
+        {
+            var result = new List<SweepLightGroup>();
+            if (board == null || lights == null || lights.Count == 0) return result;
+
+            int[] statCounts = new int[s_hudStatBits.Length];
+            int[] statTotals = new int[s_hudStatBits.Length];
+            var abilityOrder = new List<string>();
+            var abilityCounts = new Dictionary<string, int>(StringComparer.Ordinal);
+
+            for (int i = 0; i < lights.Count; i++)
+            {
+                int nodeIdx = lights[i].Node;
+                if ((uint)nodeIdx >= (uint)board.NodeCount) continue;
+                BoardNode nd = board.Nodes[nodeIdx];
+                if (!board.TryGetKind(nd.Kind, out BoardKind kind)) continue;
+
+                if (!kind.IsAbility && (kind.Bits & 0x03ff) != 0 && kind.Amount > 0)
+                {
+                    int slot = -1;
+                    for (int s = 0; s < s_hudStatBits.Length; s++)
+                    {
+                        if ((kind.Bits & s_hudStatBits[s]) != 0) { slot = s; break; }
+                    }
+                    if (slot >= 0)
+                    {
+                        statCounts[slot]++;
+                        statTotals[slot] += kind.DisplayAmount;
+                        continue;
+                    }
+                }
+
+                string label = abilityNameResolver != null ? abilityNameResolver(nd.Kind, kind) : kind.EffectLabel();
+                if (string.IsNullOrEmpty(label)) label = "Ability";
+                if (abilityCounts.TryGetValue(label, out int c))
+                    abilityCounts[label] = c + 1;
+                else
+                {
+                    abilityCounts[label] = 1;
+                    abilityOrder.Add(label);
+                }
+            }
+
+            for (int s = 0; s < s_hudStatBits.Length; s++)
+            {
+                if (statCounts[s] <= 0) continue;
+                result.Add(new SweepLightGroup(false, s_hudStatBits[s], s_hudStatNames[s], statCounts[s], statTotals[s]));
+            }
+
+            for (int i = 0; i < abilityOrder.Count; i++)
+            {
+                string label = abilityOrder[i];
+                result.Add(new SweepLightGroup(true, 0x0400, label, abilityCounts[label], 0));
+            }
+
+            return result;
+        }
+
+        /// <summary>Formats <see cref="SummarizeSweepLights"/> into a comma-separated summary string with no "+N more" truncation.</summary>
+        internal static string FormatSweepSummary(SphereGridBoard board, IReadOnlyList<SweepLight> lights,
+            Func<ushort, BoardKind, string>? abilityNameResolver = null)
+        {
+            List<SweepLightGroup> groups = SummarizeSweepLights(board, lights, abilityNameResolver);
+            if (groups.Count == 0) return "";
+            var sb = new System.Text.StringBuilder(groups.Count * 16);
+            for (int i = 0; i < groups.Count; i++)
+            {
+                if (i > 0) sb.Append(", ");
+                sb.Append(groups[i].Format());
+            }
+            return sb.ToString();
         }
 
         /// <summary>

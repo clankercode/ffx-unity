@@ -665,7 +665,7 @@
     left: 0;
     top: 0;
     min-width: 300px;
-    max-width: 65%;
+    max-width: 560px;
     max-height: 100%;
     padding: 12px 14px;
     background-color: rgba(9, 21, 31, 0.92);
@@ -782,6 +782,150 @@
     font-size: 12px;
     color: #d6c89e;
     white-space: normal;
+}
+
+.sg-insp-spheres-row {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    margin: 0 0 8px 0;
+}
+
+.sg-insp-spheres-row > .sg-insp-spheres {
+    margin: 0;
+    white-space: nowrap;
+}
+
+.sg-insp-spheres-row > .sg-insp-spheres-prefix {
+    margin-right: 5px;
+}
+
+.sg-insp-spheres-row > .sg-insp-spheres-sep {
+    margin-left: 6px;
+    margin-right: 6px;
+}
+
+.sg-insp-spheres-row > .sg-insp-spheres-suffix {
+    margin-left: 6px;
+}
+
+.sg-insp-sphere-short {
+    color: #ff6b6b;
+    -unity-font-style: bold;
+}
+
+.sg-insp-checkbox {
+    margin: 6px 0 2px 0;
+    padding: 0;
+    flex-direction: row;
+    align-items: center;
+    align-self: flex-start;
+}
+
+.sg-insp-checkbox > .unity-toggle__input {
+    flex-direction: row;
+    align-items: center;
+    flex-grow: 0;
+}
+
+.sg-insp-checkbox .unity-toggle__checkmark {
+    width: 15px;
+    height: 15px;
+    margin-right: 7px;
+    background-color: rgba(14, 34, 46, 0.90);
+    border-width: 1px;
+    border-color: rgba(132, 200, 186, 0.62);
+    border-radius: 3px;
+    -unity-background-image-tint-color: #ffe4a3;
+}
+
+.sg-insp-checkbox:hover .unity-toggle__checkmark {
+    border-color: #f0c97a;
+}
+
+.sg-insp-checkbox .unity-toggle__text {
+    margin: 0;
+    padding: 0;
+    font-size: 12px;
+    color: #cce2dc;
+    white-space: nowrap;
+}
+
+.sg-insp-checkbox:hover .unity-toggle__text {
+    color: #f6e6c4;
+}
+
+/* ---- Collapsible empty-node fill-sphere section ---- */
+.sg-empty-fill {
+    margin-top: 8px;
+    padding-top: 6px;
+    border-top-width: 1px;
+    border-top-color: rgba(132, 200, 186, 0.24);
+    flex-direction: column;
+    align-items: flex-start;
+}
+
+.sg-empty-fill-toggle {
+    padding: 4px 8px;
+    margin: 0;
+    font-size: 13px;
+    -unity-font-style: bold;
+    color: #d6eae6;
+    background-color: rgba(16, 38, 50, 0.78);
+    border-width: 1px;
+    border-color: rgba(132, 200, 186, 0.36);
+    border-radius: 4px;
+    white-space: nowrap;
+}
+
+.sg-empty-fill-toggle:hover {
+    background-color: rgba(28, 62, 76, 0.94);
+    border-color: #f0c97a;
+    color: #ffe6b3;
+}
+
+.sg-empty-fill-body {
+    flex-direction: row;
+    flex-wrap: wrap;
+    margin-top: 6px;
+}
+
+.sg-empty-fill-btn {
+    flex-direction: row;
+    align-items: center;
+    padding: 4px 8px;
+    margin: 0 5px 5px 0;
+    background-color: rgba(18, 44, 58, 0.88);
+    border-width: 1px;
+    border-color: rgba(132, 200, 186, 0.45);
+    border-radius: 4px;
+    flex-shrink: 0;
+}
+
+.sg-empty-fill-btn:hover {
+    background-color: rgba(34, 74, 90, 0.96);
+    border-color: #f0c97a;
+}
+
+.sg-empty-fill-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 4px;
+    margin-right: 5px;
+    flex-shrink: 0;
+}
+
+.sg-empty-fill-label {
+    margin: 0;
+    padding: 0;
+    font-size: 12px;
+    -unity-font-style: bold;
+    color: #eef5f0;
+    white-space: nowrap;
+}
+
+.sg-empty-fill-btn:hover > .sg-empty-fill-label {
+    color: #ffe6b3;
 }
 
 .sg-insp-actions {
@@ -1089,7 +1233,10 @@
 .sg-classic .sg-insp-close,
 .sg-classic .sg-panel-row,
 .sg-classic .sg-region-tag,
-.sg-classic .sg-unlock-chip {
+.sg-classic .sg-unlock-chip,
+.sg-classic .sg-empty-fill-toggle,
+.sg-classic .sg-empty-fill-btn,
+.sg-classic .sg-insp-checkbox .unity-toggle__checkmark {
     border-radius: 0;
 }
 
@@ -1242,6 +1389,54 @@
 
 .sg-classic .sg-insp-spheres {
     color: #f4e69a;
+}
+
+.sg-classic .sg-insp-sphere-short {
+    color: #ff7c7c;
+}
+
+.sg-classic .sg-insp-checkbox .unity-toggle__checkmark {
+    background-color: rgba(16, 22, 62, 0.94);
+    border-color: #7c84b4;
+    -unity-background-image-tint-color: #fff27a;
+}
+
+.sg-classic .sg-insp-checkbox:hover .unity-toggle__checkmark {
+    border-color: #fff27a;
+}
+
+.sg-classic .sg-insp-checkbox .unity-toggle__text {
+    color: #d4daf2;
+}
+
+.sg-classic .sg-insp-checkbox:hover .unity-toggle__text {
+    color: #fff27a;
+}
+
+.sg-classic .sg-empty-fill {
+    border-top-color: rgba(124, 132, 180, 0.40);
+}
+
+.sg-classic .sg-empty-fill-toggle,
+.sg-classic .sg-empty-fill-btn {
+    background-color: rgba(16, 22, 62, 0.92);
+    border-color: #5c6496;
+    color: #e2e6fa;
+}
+
+.sg-classic .sg-empty-fill-toggle:hover,
+.sg-classic .sg-empty-fill-btn:hover {
+    background-color: rgba(34, 46, 112, 0.96);
+    border-color: #fff27a;
+    color: #fff27a;
+}
+
+.sg-classic .sg-empty-fill-label {
+    color: #e2e6fa;
+}
+
+.sg-classic .sg-empty-fill-btn:hover > .sg-empty-fill-label {
+    color: #fff27a;
 }
 
 .sg-classic .sg-party-name,
