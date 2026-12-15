@@ -2534,6 +2534,52 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      alone. Open Triangle › Aeons right after loading a save and scroll fast: any letter? Does one Back leave?
      Result:
 
+359. **Equipment marks: sell and favourite marks, Sell Marked** (B391 equip-marks, ac19f1522). In Equip and the
+     weapon shop, mark gear as "sell" ($) or "favourite" (★); marks stay with each save, favourites sort first, and
+     the shop's Sell Marked sells only $-marked pieces after one confirm (never a favourite or its duplicate). Mods
+     read marks through Lua API 22 (`ffxu.equip_marks`). Mark two pieces, Sell Marked, then reload: right ones gone?
+     Result:
+
+360. **Sanubia sand: no floating sand sphere, no sand flash** (B393 desert-sand, 5a27aea5c). In Sanubia Desert
+     (bika03) the sand shell now surrounds the camera you see in Third, First and Free person (it hung in mid-air at
+     the game's camera with half its faces missing), and the big sand clouds no longer vanish for a frame about three
+     times a second. Both looks, every room with these effects. Walk Sanubia West in Third person at ×1 and ×4: any
+     floating faceted sphere, any sand cloud blinking?
+     Result:
+
+361. **Baaj seagrass: no diagonal stripes** (B394 seagrass-pattern, f80b0e014). Underwater in Baaj Temple (bjyt02) the seagrass
+     beds and kelp no longer show the ~30° dark/bright zebra stripes; blades vary in angle, height and green, and
+     the current still sways them as one field. Land grass (Besaid, Kilika, Mi'ihen) and Classic are unchanged.
+     Swim through bjyt02 in Remastered: any stripes or rows?
+     Result:
+
+362. **Blitzball Set Techs: HP and key techs under the menu, new tech grid** (B389 blitz-tech-menu, cbd57f068). On
+     the team set-up Set Techs screen (halftime or before a match), Remastered shows an FFXU tech grid (learned vs set,
+     HP cost, Drop Tech / Next Page) with the player's current HP, set techs and key techniques under it; Classic keeps
+     the game's menu with the same HP/techs strip lined up under it. Keys, pad and mouse still work; a click on a far
+     cell walks the short way round. Open Set Techs in both looks (F7): anything overlapping or a wrong count?
+     Result:
+
+363. **Click the minimap to open the room map** (minimap-mouse, c2b7711e6). Click the minimap (or its name): the
+     map opens once. The Close button or a still click on the dimmed room closes it; a drag there still orbits. A
+     click in the square's corner beside the circle walks (click-to-move) and leaves the map shut; with F12's
+     launcher or the operations menu up, a minimap click does nothing. Anything open twice, stuck, or a walk you
+     didn't ask for?
+     Result:
+
+364. **Primer Helper scans all your saves without stopping** (B396 primer-scan-budget, ec66eda72). Esc › Mods: turn
+     Primer Helper on, then "Scan all my saves". The scan should finish (a toast says how many) and the mod stay on,
+     even with many saves; the game should not hitch while it runs. Then open Esc › Mods › Logs and pick Primer Helper:
+     its log lines show there. Anything stopped, slow, or a toast twice?
+     Result:
+
+365. **Interface scale applies when you let go, airship list folds, 2D rooms stay sharp** (B395 small-ui-fixes,
+     cabf42845). (a) Esc › Settings › Interface: drag the Interface scale slider; the menus resize once, when you let
+     go of the button, not while dragging. (b) With Airship Helper on and all nine destinations found, its window
+     folds to "> Airship Destinations (9/9)"; a click on the title opens it. (c) With game upscaling on, a room
+     without a 3D model (a painted 2D room) stays sharp. Anything resizing mid-drag, not folding, or blurry?
+     Result:
+
 ## Done
 
 291. **Zanarkand cloister skip lands you at Spectral Keeper** (B321 zanarkand-cloister, 0c1f5f322). Enter the Zanarkand

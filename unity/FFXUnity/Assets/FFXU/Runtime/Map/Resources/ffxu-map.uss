@@ -63,3 +63,12 @@
     position: absolute; top: 17px; color: #1c1405; font-size: 11px; -unity-font-style: bold; letter-spacing: 1px; margin: 0;
     padding: 1px 7px 2px 7px; border-radius: 8px; background-color: #ffd67a;
 }
+/* owner 2026-12-15: the foot's "M Close" is a button for the mouse (the minimap itself opens the map on a click) */
+Button.map-close {
+    flex-direction: row; align-items: center; margin: 0; padding: 2px 8px 3px 6px; border-radius: 6px;
+    background-color: rgba(7, 24, 31, 0.5); border-width: 1px; border-color: rgba(132, 200, 186, 0.35);
+}
+Button.map-close:hover { background-color: rgba(39, 83, 91, 0.9); border-color: #f3c787; }
+Button.map-close:hover .map-hint { color: #f1e9cd; }
+Button.map-close:active { background-color: rgba(52, 106, 114, 0.95); }
+Button.map-close .map-hint { margin: 0; }

@@ -30,6 +30,7 @@ namespace FFXU.Runtime.UI.Shop
             ConfirmRow = 4,
             SingleTap = 5,
             AnswerDialog = 6,
+            SellBatch = 7,
         }
 
         private GoalKind _goal;
@@ -41,8 +42,18 @@ namespace FFXU.Runtime.UI.Shop
         private int _singleScan;
         private int _attempts;
         private double _startedAt;
+        private double _lastProgressAt;
+        private int _lastProgressCursor;
+        private ushort _lastProgressDialogCursor;
+        private ShopPage _lastProgressPage;
         private uint _sentAt;
         private bool _waiting;
+        private Func<ShopState, int>? _batchPicker;
+        private Func<ShopState, int, bool>? _batchValidator;
+        private int _batchTargetGameIdx = -1;
+        private int _batchSoldCount;
+        private int _batchTotalPlanned;
+        private bool _batchSawSellConfirm;
 
         // The gate between goals (never reset by Clear or a new goal): a click starts a new goal from the snapshot it
         // saw, which can still show the page the last tap is leaving. Without the gate a double click on the selected
@@ -59,6 +70,10 @@ namespace FFXU.Runtime.UI.Shop
         private double _commitAt;
 
         public bool Busy => _goal != GoalKind.None;
+        public bool SellingBatch => _goal == GoalKind.SellBatch;
+        public int BatchSoldCount => _batchSoldCount;
+        public int BatchTotalPlanned => _batchTotalPlanned;
+        public int PendingRowTarget => (_goal == GoalKind.SelectRow || _goal == GoalKind.ConfirmRow) ? _target : -1;
 
         public void Clear()
         {
@@ -67,6 +82,38 @@ namespace FFXU.Runtime.UI.Shop
             _singleScan = 0;
             _attempts = 0;
             _waiting = false;
+            _batchPicker = null;
+            _batchValidator = null;
+            _batchTargetGameIdx = -1;
+            _batchSawSellConfirm = false;
+        }
+
+        /// <summary>
+        /// Lane B391: sells one or more weapon-shop Sell list items one by one through the game's own Up/Down/Confirm
+        /// inputs (never writing gil or inventory directly). <paramref name="pickNextTarget"/> inspects the live
+        /// <see cref="ShopState"/> and returns the next game index in <c>Sell</c> to sell, or -1 when done.
+        /// </summary>
+        public bool StartSellBatch(Func<ShopState, int> pickNextTarget, int plannedCount, ShopState state, double now) =>
+            StartSellBatch(pickNextTarget, null, plannedCount, state, now);
+
+        /// <summary>
+        /// Overload with <paramref name="isTargetValid"/> checked before both initiating and confirming each sale so a
+        /// stray cursor move can never confirm a Favourite, worn piece, or unconfirmed row.
+        /// </summary>
+        public bool StartSellBatch(Func<ShopState, int> pickNextTarget, Func<ShopState, int, bool>? isTargetValid,
+            int plannedCount, ShopState state, double now)
+        {
+            if (pickNextTarget == null || plannedCount <= 0 || state == null || !state.Open || !state.Ready
+                || !state.IsWeaponShop || state.Page != ShopPage.SellList)
+                return false;
+            StartGoal(GoalKind.SellBatch, -1, state, now);
+            _batchPicker = pickNextTarget;
+            _batchValidator = isTargetValid;
+            _batchTargetGameIdx = -1;
+            _batchSoldCount = 0;
+            _batchTotalPlanned = Math.Min(plannedCount, 200);
+            _batchSawSellConfirm = false;
+            return true;
         }
 
         /// <summary>Switches to tab 0 (Buy) or 1 (Sell), entering that list so arrow/row input works immediately.</summary>
@@ -139,6 +186,10 @@ namespace FFXU.Runtime.UI.Shop
             _singleScan = 0;
             _attempts = 0;
             _startedAt = now;
+            _lastProgressAt = now;
+            _lastProgressCursor = state.ListCursor;
+            _lastProgressDialogCursor = state.DialogCursor;
+            _lastProgressPage = state.Page;
             _waiting = false;
         }
 
@@ -151,7 +202,24 @@ namespace FFXU.Runtime.UI.Shop
         {
             if (_goal == GoalKind.None) return 0;
             if (blocked || playerActed || !shopMaskUp || !state.Open || !state.Ready
-                || state.Page == ShopPage.Closed || now - _startedAt > 4.0 || _attempts > 80)
+                || state.Page == ShopPage.Closed)
+            {
+                Clear();
+                return 0;
+            }
+            if (state.ListCursor != _lastProgressCursor || state.Page != _lastProgressPage
+                || state.DialogCursor != _lastProgressDialogCursor)
+            {
+                _lastProgressCursor = state.ListCursor;
+                _lastProgressDialogCursor = state.DialogCursor;
+                _lastProgressPage = state.Page;
+                _lastProgressAt = now;
+            }
+            bool longWalk = _goal == GoalKind.SellBatch || _goal == GoalKind.SelectRow;
+            int maxAttempts = longWalk ? 250 : 80;
+            double refTime = longWalk ? _lastProgressAt : _startedAt;
+            double maxSeconds = _goal == GoalKind.SellBatch ? 6.0 : 4.0;
+            if (now - refTime > maxSeconds || _attempts > maxAttempts)
             {
                 Clear();
                 return 0;
@@ -175,7 +243,7 @@ namespace FFXU.Runtime.UI.Shop
             ShopPage page = state.Page;
             uint ctrl = state.CtrlState;
             bool dialog = state.DialogOpen;
-            int scan = PlanStep(state);
+            int scan = PlanStep(state, now);
             if (scan == 0) return 0;
 
             _attempts++;
@@ -191,7 +259,7 @@ namespace FFXU.Runtime.UI.Shop
             return scan;
         }
 
-        private int PlanStep(ShopState s)
+        private int PlanStep(ShopState s, double now)
         {
             switch (_goal)
             {
@@ -269,6 +337,64 @@ namespace FFXU.Runtime.UI.Shop
                         return 0;
                     }
                     Clear();
+                    return ScanConfirm;
+
+                case GoalKind.SellBatch:
+                    if (!s.IsWeaponShop || _batchPicker == null || _batchSoldCount >= _batchTotalPlanned || _batchSoldCount >= 200)
+                    {
+                        Clear();
+                        return 0;
+                    }
+                    if (s.Page == ShopPage.SellConfirm && s.DialogOpen)
+                    {
+                        // Never confirm a SellConfirm dialog if we didn't initiate it on this exact validated row.
+                        if (_batchTargetGameIdx < 0 || s.ListCursor != _batchTargetGameIdx
+                            || (_batchValidator != null && !_batchValidator(s, s.ListCursor)))
+                        {
+                            Clear();
+                            return 0;
+                        }
+                        _batchSawSellConfirm = true;
+                        if (!s.DialogIsYesNo) return ScanConfirm;
+                        if (s.DialogCursor != 0) return ScanUp;
+                        return ScanConfirm;
+                    }
+                    if (s.Page == ShopPage.Notice || s.Page != ShopPage.SellList)
+                    {
+                        Clear();
+                        return 0;
+                    }
+                    if (_batchSawSellConfirm)
+                    {
+                        _batchSawSellConfirm = false;
+                        _batchTargetGameIdx = -1;
+                        _batchSoldCount++;
+                        _startedAt = now;
+                        _attempts = 0;
+                        if (_batchSoldCount >= _batchTotalPlanned)
+                        {
+                            Clear();
+                            return 0;
+                        }
+                    }
+                    if (s.ListCursor < 0) { Clear(); return 0; }
+                    int nextTarget = _batchPicker(s);
+                    if (nextTarget < 0 || nextTarget >= s.Sell.Count)
+                    {
+                        Clear();
+                        return 0;
+                    }
+                    if (s.ListCursor != nextTarget)
+                    {
+                        _batchTargetGameIdx = -1;
+                        return StepList(s.ListCursor, nextTarget, s.ListColumns, s.ListCount);
+                    }
+                    if (_batchValidator != null && !_batchValidator(s, nextTarget))
+                    {
+                        Clear();
+                        return 0;
+                    }
+                    _batchTargetGameIdx = nextTarget;
                     return ScanConfirm;
 
                 default:

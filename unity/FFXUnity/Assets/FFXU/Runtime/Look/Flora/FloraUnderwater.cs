@@ -976,26 +976,33 @@ namespace FFXU.Runtime.Looks.Flora
             const int blades = 4;
             float[] ys = { 0f, .25f, .52f, .78f, 1f };
             float[] ws = { .26f, .24f, .20f, .12f, 0f };
+            // Asymmetric angles, heights and leans so clumps read organically rather than as rigid 90-degree crosses.
+            float[] bladeAngles = { .15f, 1.82f, 3.28f, 4.95f };
+            float[] bladeHeights = { 1f, .78f, .91f, .69f };
+            float[] bladeLeans = { .68f, .52f, .61f, .45f };
             var verts = new List<Vector3>();
             var norms = new List<Vector3>();
+            var uvs = new List<Vector2>();
             var cols = new List<Color>();
             var idx = new List<int>();
             for (int b = 0; b < blades; b++)
             {
-                float ang = b * (Mathf.PI * 2f / blades) + .35f;
+                float ang = bladeAngles[b];
                 Vector3 fwd = new Vector3(Mathf.Cos(ang), 0f, Mathf.Sin(ang));
                 Vector3 right = new Vector3(-fwd.z, 0f, fwd.x);
-                Vector3 root = fwd * .42f + right * ((b % 2 == 0 ? 1 : -1) * .18f);
-                float hScale = (b % 2 == 0) ? 1f : .76f;
+                Vector3 root = fwd * (.36f + (b % 2) * .09f) + right * ((b % 2 == 0 ? 1 : -1) * .18f);
+                float hScale = bladeHeights[b];
+                float lean = bladeLeans[b];
                 int bv = verts.Count;
                 for (int s = 0; s < ys.Length; s++)
                 {
                     float y = ys[s];
-                    Vector3 center = root + fwd * (y * y * .65f) + Vector3.up * (y * hScale);
+                    Vector3 center = root + fwd * (y * y * lean) + Vector3.up * (y * hScale);
                     if (s == ys.Length - 1)
                     {
                         verts.Add(center);
                         norms.Add(fwd);
+                        uvs.Add(new Vector2(.5f, 1f));
                         cols.Add(new Color(y, 1f, b / (float)blades, 1f));
                     }
                     else
@@ -1003,6 +1010,8 @@ namespace FFXU.Runtime.Looks.Flora
                         verts.Add(center - right * ws[s]);
                         verts.Add(center + right * ws[s]);
                         norms.Add(fwd); norms.Add(fwd);
+                        uvs.Add(new Vector2(0f, y));
+                        uvs.Add(new Vector2(1f, y));
                         cols.Add(new Color(y, Mathf.Lerp(.55f, 1f, y), b / (float)blades, 1f));
                         cols.Add(new Color(y, Mathf.Lerp(.55f, 1f, y), b / (float)blades, 1f));
                     }
@@ -1017,7 +1026,7 @@ namespace FFXU.Runtime.Looks.Flora
                 idx.Add(last); idx.Add(last + 2); idx.Add(last + 1);
             }
             var mesh = new Mesh { name = "FloraSeaGrass", hideFlags = HideFlags.HideAndDontSave };
-            mesh.SetVertices(verts); mesh.SetNormals(norms); mesh.SetColors(cols);
+            mesh.SetVertices(verts); mesh.SetNormals(norms); mesh.SetUVs(0, uvs); mesh.SetColors(cols);
             mesh.SetIndices(idx, MeshTopology.Triangles, 0, calculateBounds: false);
             mesh.bounds = new Bounds(Vector3.zero, Vector3.one * 1e4f);
             mesh.UploadMeshData(true);
@@ -1030,6 +1039,7 @@ namespace FFXU.Runtime.Looks.Flora
             const int segs = 6;
             var verts = new List<Vector3>();
             var norms = new List<Vector3>();
+            var uvs = new List<Vector2>();
             var cols = new List<Color>();
             var idx = new List<int>();
             for (int r = 0; r < 2; r++)
@@ -1048,6 +1058,7 @@ namespace FFXU.Runtime.Looks.Flora
                     {
                         verts.Add(mid);
                         norms.Add(fwd);
+                        uvs.Add(new Vector2(.5f, 1f));
                         cols.Add(new Color(1f, 1.05f, r * .5f, 1f));
                     }
                     else
@@ -1055,6 +1066,8 @@ namespace FFXU.Runtime.Looks.Flora
                         verts.Add(mid - right * (w + ruffle) + fwd * (ruffle * .6f));
                         verts.Add(mid + right * (w - ruffle) - fwd * (ruffle * .6f));
                         norms.Add(fwd); norms.Add(fwd);
+                        uvs.Add(new Vector2(0f, y));
+                        uvs.Add(new Vector2(1f, y));
                         cols.Add(new Color(y, Mathf.Lerp(.48f, 1.05f, y), r * .5f, 1f));
                         cols.Add(new Color(y, Mathf.Lerp(.48f, 1.05f, y), r * .5f, 1f));
                     }
@@ -1069,7 +1082,7 @@ namespace FFXU.Runtime.Looks.Flora
                 idx.Add(last); idx.Add(last + 2); idx.Add(last + 1);
             }
             var mesh = new Mesh { name = "FloraKelp", hideFlags = HideFlags.HideAndDontSave };
-            mesh.SetVertices(verts); mesh.SetNormals(norms); mesh.SetColors(cols);
+            mesh.SetVertices(verts); mesh.SetNormals(norms); mesh.SetUVs(0, uvs); mesh.SetColors(cols);
             mesh.SetIndices(idx, MeshTopology.Triangles, 0, calculateBounds: false);
             mesh.bounds = new Bounds(Vector3.zero, Vector3.one * 1e4f);
             mesh.UploadMeshData(true);

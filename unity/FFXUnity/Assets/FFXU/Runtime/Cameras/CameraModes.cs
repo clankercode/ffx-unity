@@ -131,7 +131,13 @@ namespace FFXU.Runtime.Cameras
         private static readonly bool NoVfxCullBypass = GameSettings.Flag("no-vfx-cull-bypass");
         /// <summary>Lane B110: self-test toggle to isolate VFX cull bypass cost without changing character culling.</summary>
         internal static bool ForceNoVfxCullBypass;
+        /// <summary>Lane B393: dev flag to keep the game's camera matrix in <c>pppFpLoop</c> during own cameras (A/B runs).</summary>
+        private static readonly bool NoOwnVfxCamera = GameSettings.Flag("no-own-vfx-camera");
+        /// <summary>Lane B393: self-test toggle to compare own-camera VFX before and after in one run.</summary>
+        internal static bool ForceNoOwnVfxCamera;
         private bool _vfxCullBypass;
+        private readonly float[] _ownVfxView = new float[16];
+        private bool _ownVfxCameraSent;
         private Vector3 _freePosition, _pivot, _eye;
         // the walls' distance field, cells a side: fine enough (a few units in a room) that the third-person boom stops
         // at the floor's edge and not in the bushes past it; built once a room, off the main thread
@@ -321,6 +327,9 @@ namespace FFXU.Runtime.Cameras
                 case CameraMode.Third: Third(camera, dt, input, s); break;
                 case CameraMode.First: EnsureWalk(s); First(camera, dt, input, view); break;
             }
+            // lane B393: supply the drawn own-camera view matrix to pppFpLoop so camera-attached VFX
+            // (e.g. Sanubia's sand sphere, rain, snow, infinite shells) and drawMdl 0x10 winding tests match the drawn camera
+            SyncOwnVfxCamera(host.Game, effective, camera);
             // lane B41: with the camera lock on, First person stays through talks and scenes; the leader is turned only while the player walks
             TurnLeader(s.World.PlayerControl ? effective : CameraMode.Game, host);
             // the input turn for the next frame's poll: the view's forward taken into the game camera's
@@ -450,11 +459,32 @@ namespace FFXU.Runtime.Cameras
         private void SyncVfxCullBypass(CameraMode mode)
         {
             bool want = CameraMath.BypassVfxCull(mode, GameStateView.GameCameraCull || NoVfxCullBypass || ForceNoVfxCullBypass);
+            if (!want && _ownVfxCameraSent)
+            {
+                _ownVfxCameraSent = false;
+                GameHost.Instance?.Game?.SetOwnVfxCamera(false, null);
+            }
             if (want == _vfxCullBypass) return;
             var game = GameHost.Instance?.Game;
             if (want && game == null) return;
             _vfxCullBypass = want;
             game?.SetFxCullBypass(want);
+        }
+
+        private void SyncOwnVfxCamera(FfxGame? game, CameraMode effective, Camera? camera)
+        {
+            bool want = _vfxCullBypass && !NoOwnVfxCamera && !ForceNoOwnVfxCamera
+                && effective != CameraMode.Game && camera != null && game != null;
+            if (want && CameraMath.BuildFieldViewMatrix(camera!.transform.position, camera.transform.forward, camera.transform.up, _ownVfxView))
+            {
+                game!.SetOwnVfxCamera(true, _ownVfxView);
+                _ownVfxCameraSent = true;
+            }
+            else if (_ownVfxCameraSent)
+            {
+                _ownVfxCameraSent = false;
+                game?.SetOwnVfxCamera(false, null);
+            }
         }
 
         private void Enter(CameraMode mode, bool wasVfxBypass)

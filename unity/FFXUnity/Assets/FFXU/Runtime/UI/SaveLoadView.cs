@@ -11,8 +11,8 @@ namespace FFXU.Runtime.UI
         private readonly MenuList _list, _buttons;
         private readonly List<string> _rows = new();
         private readonly string[] _answers = new string[2];
-        private int _version = -1, _top, _askedLoad = -1;
-        private bool _open;
+        private int _version = -1, _top, _askedLoad = -1, _classicLoadSlot = -1;
+        private bool _open, _sawClassicLoadConfirm;
         private uint _state;
 
         internal SaveLoadView(VisualElement root, Ui ui)
@@ -56,8 +56,33 @@ namespace FFXU.Runtime.UI
 
         internal void Render(Snapshot s, FlashScreens flash)
         {
-            bool open = MachineShowsScreen(s.Menus.SaveState) && flash.Shown > 0;
-            _state = s.Menus.SaveState;
+            uint st = s.Menus.SaveState;
+            bool inLoad = st is >= 0xb and <= 0x11;
+            if (inLoad)
+            {
+                int listIndex = flash.Focus >= 0 ? flash.Focus : (s.Menus.SaveCursor >= 0 ? s.Menus.SaveTop + s.Menus.SaveCursor : -1);
+                if (listIndex >= 0)
+                {
+                    _classicLoadSlot = flash.Items.TryGetValue(listIndex, out var item) && item.SlotNumber >= 0
+                        ? item.SlotNumber
+                        : listIndex;
+                }
+                // 0x0d is the Yes/No prompt (may be cancelled back to 0x0c); 0x0e/0x0f run only after Yes; 0x10 is CRC/rename error.
+                if (st is 0xe or 0xf) _sawClassicLoadConfirm = true;
+                else if (st is 0xc or 0x10) _sawClassicLoadConfirm = false;
+            }
+            else if (_sawClassicLoadConfirm)
+            {
+                _sawClassicLoadConfirm = false;
+                if (_classicLoadSlot >= 0)
+                {
+                    bool classic = !(GameHost.Instance?.Game?.AnywhereActive ?? false);
+                    EquipmentMarks.EquipmentMarksStore.Current.SetSaveIdentity(
+                        EquipmentMarks.EquipmentMarksStore.SaveKeyForSlot(classic, _classicLoadSlot), forceReload: true);
+                }
+            }
+            bool open = MachineShowsScreen(st) && flash.Shown > 0;
+            _state = st;
             Ui.Show(_dim, open);
             bool wasOpen = _open; _open = open;
             if (!open || wasOpen && _version == flash.Version && _top == s.Menus.SaveTop) return;

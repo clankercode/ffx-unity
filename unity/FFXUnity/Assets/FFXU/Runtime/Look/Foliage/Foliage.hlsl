@@ -25,7 +25,25 @@ float4 _FoliageLight;
 
 #define FOLIAGE_W (6.28318530718 / 1024.0)
 
-float FoliageHash(float n) { return frac(sin(n * 12.9898) * 43758.5453); }
+float FoliageHash(float n)
+{
+    float p = frac(n * .1031);
+    p *= p + 33.33;
+    p *= p + p;
+    return frac(p);
+}
+
+// Domain-separated per-attribute hash (lane B394): produces independent [0, 1) values for yaw, height, tint and
+// sway phase from one per-instance seed without sin() precision drift or cross-channel correlation.
+float FoliageHash2(float seed, float channel)
+{
+    float3 p = frac(float3(
+        seed * 127.1 + channel * 311.7,
+        seed * 269.5 + channel * 183.3,
+        seed * 419.2 + channel * 371.9) * float3(.1031, .1030, .0973));
+    p += dot(p, p.yzx + 33.33);
+    return frac((p.x + p.y) * p.z);
+}
 
 // Lane B295: generated flora never fills a camera's view (the game's cutscene cameras included). An item whose height
 // `size` (world units) would cover more than FLORA_VIEW_FULL of the view's height shrinks away, gone by
@@ -77,10 +95,14 @@ float3 FoliageWindOffsetEx(float3 world, float weight, float seed, float amplitu
     float flutterKeep = saturate(1.0 - _FoliageWindCalm.x);
     float gustKeep = saturate(1.0 - _FoliageWindCalm.y);
     float gust = lerp(.22, FoliageGustValue(world), gustKeep);
-    float phase = seed * 6.2831853 + dot(world.xz, float2(.071, .053));
-    float fastFlutter = sin(t * (1120 * FOLIAGE_W) + phase) * .62 + sin(t * (1840 * FOLIAGE_W) + phase * 1.73) * .30;
-    float slowWave = sin(along * .009 - t * (144 * FOLIAGE_W) + seed * 3.14159) * .5 + .5;
-    float slowSway = sin(t * (144 * FOLIAGE_W) + seed * 6.2831853) * .72 + sin(t * (232 * FOLIAGE_W) + seed * 4.9 + 1.2) * .28;
+    // lane B394: derive independent hashed phases per blade/plant (decorrelated from yaw and free of linear world ramps)
+    float phFlut1 = FoliageHash2(seed, 11.0) * 6.2831853;
+    float phFlut2 = FoliageHash2(seed, 17.0) * 6.2831853;
+    float phSlow1 = FoliageHash2(seed, 23.0) * 6.2831853;
+    float phSlow2 = FoliageHash2(seed, 29.0) * 6.2831853;
+    float fastFlutter = sin(t * (1120 * FOLIAGE_W) + phFlut1) * .62 + sin(t * (1840 * FOLIAGE_W) + phFlut2) * .30;
+    float slowWave = sin(along * .009 - t * (144 * FOLIAGE_W) + phSlow1 * .5) * .5 + .5;
+    float slowSway = sin(t * (144 * FOLIAGE_W) + phSlow1) * .72 + sin(t * (232 * FOLIAGE_W) + phSlow2) * .28;
 
     float grassBend = (.18 + gust * 1.15) * strength;
     float grassFlut = fastFlutter * (.30 + gust * .95) * strength * flutterKeep;
@@ -109,9 +131,24 @@ float3 FoliageWindOffset(float3 world, float weight, float seed, float amplitude
 float3 FoliageCurrentOffset(float3 world, float weight, float seed, float amplitude)
 {
     float t = _FoliageWind.w;
-    float phase = seed * 6.2831853 + dot(world.xz, float2(.018, .013));
-    float2 swell = float2(sin(t * (150 * FOLIAGE_W) + phase), sin(t * (113 * FOLIAGE_W) + phase * 1.3 + 1.1));
-    float ripple = sin(t * (530 * FOLIAGE_W) + phase * 2.3) * .2;
+    // lane B394: coherent warped macro current surge with gentle per-blade phase lag (never lockstep or linear
+    // diagonal phase ramps) plus independent secondary drift/ripple so beds flow together as a field.
+    float hX = FoliageHash2(seed, 31.0);
+    float hZ = FoliageHash2(seed, 37.0);
+    float hR = FoliageHash2(seed, 43.0);
+    float warpX = sin(world.z * .013 + cos(world.x * .007) * 1.1) * 1.15;
+    float warpZ = cos(world.x * .011 + sin(world.z * .008) * 1.1) * 1.15;
+    float fieldX = world.x * .007 + warpX;
+    float fieldZ = world.z * .006 + warpZ;
+    float2 fieldSwell = float2(
+        sin(t * (150 * FOLIAGE_W) + fieldX + (hX - .5) * 1.25),
+        sin(t * (113 * FOLIAGE_W) + fieldZ + (hZ - .5) * 1.25));
+    float phInd = hR * 6.2831853;
+    float2 indSwell = float2(
+        sin(t * (197 * FOLIAGE_W) + phInd),
+        sin(t * (163 * FOLIAGE_W) + phInd * 1.7 + 1.1));
+    float2 swell = fieldSwell * .76 + indSwell * .28;
+    float ripple = sin(t * (530 * FOLIAGE_W) + phInd * 2.3) * .18;
     float3 offset = float3(swell.x + ripple, ripple * .5, swell.y);
     return offset * (weight * amplitude * 1.8 * _FoliageWater.z);
 }
@@ -146,8 +183,8 @@ float3 FoliageMotionScaled(float3 world, float weight, float seed, float amplitu
 // kind: 1 leaf, 2 grass, 3 frond, 5 sea plant; translucency 0..1; variation 0..1.
 float3 FoliageShade(float3 rgb, float3 world, float3 normal, float weight, float seed, float kind, float translucency, float variation)
 {
-    float h = FoliageHash(seed * 91.7 + 3.1);
-    float h2 = FoliageHash(seed * 37.3 + 11.9);
+    float h = FoliageHash2(seed, 53.0);
+    float h2 = FoliageHash2(seed, 59.0);
     // variety: brightness and a shift between a yellower and a bluer green
     float3 tint = float3(1 + (h2 - .5) * .16, 1, 1 - (h2 - .5) * .22) * (1 + (h - .5) * .22);
     rgb *= lerp(float3(1, 1, 1), tint, variation);
