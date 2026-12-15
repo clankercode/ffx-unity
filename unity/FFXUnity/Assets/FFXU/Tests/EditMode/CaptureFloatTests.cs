@@ -140,7 +140,10 @@ namespace FFXU.Tests.EditMode
             host.Fire(ModEvent.EnemiesChanged);
         }
 
-        /// <summary>In battle with Capture ready and one arena fiend of <paramref name="captures"/> so far: the mod's first refresh has run.</summary>
+        /// <summary>
+        /// In battle with Capture ready and one arena fiend of <paramref name="captures"/> so far: the mod's first refresh has
+        /// run, then one more, so the fiend counts as tracked (the mod takes a fiend for a badged one from its second sighting).
+        /// </summary>
         private void EnterBattle(ModHost host, int index, int arena, int captures)
         {
             _state.ArenaKnown = true;
@@ -149,6 +152,7 @@ namespace FFXU.Tests.EditMode
             AddFiend(index, arena, captures);
             _state.Update = 1;
             host.Fire(ModEvent.Update);
+            EnemiesChanged(host);
         }
 
         private void SetEnemy(int slot, bool dead, int captures)
@@ -329,14 +333,18 @@ namespace FFXU.Tests.EditMode
             Assert.That(host.HudWords.Count, Is.EqualTo(1));
         }
 
+        /// <summary>
+        /// How the game shows a captured fiend as it dies (measured live, lane B412: developer save 7, two Piranhas): in the
+        /// update the arena's count rises, the fiend is still listed and not yet dead, but already off the arena's list (no
+        /// row, no count); some updates later it leaves the list. The first live check failed on this: the word never came.
+        /// </summary>
         [Test]
-        public void CaptureHelperFloatsCapturedEvenWhenTheDeadFiendLosesItsArenaRow()
+        public void CaptureHelperFloatsCapturedWhileTheDyingFiendIsStillListedAlive()
         {
             var host = LoadCaptureHelper();
             EnterBattle(host, 20, 13, 3);
-            // The game clears a dead fiend's arena link for some fiends: its row and count are gone when it is read dead
             var e = _state.Battlers[0];
-            e.Dead = true;
+            e.Dead = false;
             e.ArenaId = -1;
             e.Captures = 0;
             _state.Battlers[0] = e;
@@ -344,7 +352,77 @@ namespace FFXU.Tests.EditMode
             _state.Update = 2;
             host.Fire(ModEvent.EnemiesChanged);
             Assert.That(host.HudWords.Count, Is.EqualTo(1), "the row the badge showed is remembered");
+            Assert.That((host.HudWords[0].Battler, host.HudWords[0].Text), Is.EqualTo((20, "CAPTURED")));
+
+            // Then the arena's own event, the fiend leaving the list, and another enemy event: still the one word
+            host.Fire(ModEvent.CapturesChanged);
+            _state.Battlers.Clear();
+            EnemiesChanged(host);
+            EnemiesChanged(host);
+            Assert.That(host.HudWords.Count, Is.EqualTo(1));
+        }
+
+        [Test]
+        public void CaptureHelperFloatsCapturedWhenTheArenasCountComesAfterTheFiendIsGone()
+        {
+            var host = LoadCaptureHelper();
+            EnterBattle(host, 20, 13, 3);
+            // The fiend is gone first, the count still where it was: nothing is said yet
+            _state.Battlers.Clear();
+            EnemiesChanged(host);
+            Assert.That(host.HudWords.Count, Is.EqualTo(0), "no capture is shown before the arena's count rose");
+
+            // The count rises an update later: the capture is the fiend that died
+            ArenaCount(13, 4);
+            host.Fire(ModEvent.CapturesChanged);
+            Assert.That(host.HudWords.Count, Is.EqualTo(1));
             Assert.That(host.HudWords[0].Battler, Is.EqualTo(20));
+
+            // A count that never rises (a kill by a weapon without Capture) says nothing
+            var host2 = LoadCaptureHelper();
+            _state.Battlers.Clear();
+            EnterBattle(host2, 21, 16, 5);
+            _state.Battlers.Clear();
+            EnemiesChanged(host2);
+            host2.Fire(ModEvent.CapturesChanged);
+            Assert.That(host2.HudWords.Count, Is.EqualTo(0));
+        }
+
+        [Test]
+        public void AFiendSeenOnceIsNotTakenForACapturedOne()
+        {
+            // At a battle's first updates the game lists its enemies before their arena link: every one reads as row 0
+            // with 0 captures. A fiend seen that once only, then gone (or listed without its row), is no capture, even
+            // where row 0 has captures of its own.
+            ArenaCount(0, 5);
+            var host = LoadCaptureHelper();
+            _state.ArenaKnown = true;
+            _state.Battle = true;
+            _state.CaptureReady = true;
+            AddFiend(20, 0, 0);
+            _state.Update = 1;
+            host.Fire(ModEvent.Update);
+            _state.Battlers.Clear();
+            EnemiesChanged(host);
+            ArenaCount(0, 6);
+            host.Fire(ModEvent.CapturesChanged);
+            Assert.That(host.HudWords.Count, Is.EqualTo(0));
+
+            // Listed without its row instead: the same
+            var host2 = LoadCaptureHelper();
+            _state.Battlers.Clear();
+            _state.ArenaKnown = true;
+            _state.Battle = true;
+            _state.CaptureReady = true;
+            AddFiend(20, 0, 0);
+            _state.Update = 1;
+            host2.Fire(ModEvent.Update);
+            var e = _state.Battlers[0];
+            e.ArenaId = -1;
+            e.Captures = 0;
+            _state.Battlers[0] = e;
+            EnemiesChanged(host2);
+            Assert.That(host2.HudWords.Count, Is.EqualTo(0));
         }
 
         [Test]
@@ -404,6 +482,7 @@ namespace FFXU.Tests.EditMode
             EnterBattle(host, 20, 13, 9);
             AddFiend(21, 13, 9);
             EnemiesChanged(host);
+            EnemiesChanged(host);
             Assert.That(host.Badges.Find(Helper, 20, "capture")?.Text, Is.EqualTo("C 9/10"));
             Assert.That(host.Badges.Find(Helper, 21, "capture")?.Text, Is.EqualTo("C 9/10"));
             // Both die at once, but the row has room for one
@@ -420,6 +499,7 @@ namespace FFXU.Tests.EditMode
             _state.Battlers.Clear();
             EnterBattle(host2, 20, 16, 3);
             AddFiend(21, 16, 3);
+            EnemiesChanged(host2);
             EnemiesChanged(host2);
             SetEnemy(0, dead: true, captures: 5);
             SetEnemy(1, dead: true, captures: 5);
