@@ -6,20 +6,22 @@ reviewed head c03bb6bef
 `c03bb6bef` is the lane head as the review started: the reported `6db959750`, its report, and the lane's own merge of
 `ffxu-dev` (other lanes' work only). The lane's own changes are the same as at `6db959750`.
 
-The review's commits on top, head now `27fa88733`:
+The review's commits on top. Head now `9adadbe00`:
 
 - `b288dd8fa` tests only: seven view-level tests (the edge cases and the frame cost).
 - `d62dae5a2` fix: no Confirm while a script page is up.
-- `27fa88733` merge of `ffxu-dev` (18 commits, lane B432 smart-autobattle and docs). No file overlapped; clean merge.
+- `27fa88733`, `238a42388`, `9adadbe00`: three merges of `ffxu-dev`, as other lanes landed (B432 smart-autobattle,
+  B435 small-ui-fixes-3, B426 menu-models-sharp, docs). No file of this lane's overlapped; all three were clean.
 
 Evidence in `.scratch/auto-battle-results/review/`:
 
 - `red.txt`, `test-red.log`, `red-run-4.xml`: the red run (fix not wired).
 - `test-state1.log` and `.xml`: the tests alone on the lane's code. `test-final.log` and `.xml`, `check-final.log`,
-  `build.log`, `logs/`: before the merge, on `d62dae5a2`.
-- `merged/` (`test.log` and `test.xml`, `check.log`, `build.log`, the native build and install logs, the live runs' tool
-  logs): on `27fa88733`.
-- `live-lines.txt`: the lines cited from every live run. `check-final.sh`, `live.sh`, `check-merged.sh`: the commands.
+  `build.log`, `logs/`: before any merge, on `d62dae5a2`.
+- `merged/`, `merged2/`, `merged3/`: on `27fa88733`, `238a42388` and `9adadbe00` (test log and `.xml`, compile log,
+  and for the first two the build log and the live runs' tool logs; `merged/` also the native logs).
+- `live-lines.txt`: the lines cited from every live run. `check-final.sh`, `live.sh`, `check-merged.sh`,
+  `check-merged2.sh`, `check-merged3.sh`: the commands.
 
 ## Findings
 
@@ -101,33 +103,36 @@ Evidence in `.scratch/auto-battle-results/review/`:
 
 ## Checks
 
-On `27fa88733`, the head to land. Developer saves only; the review's own folder on x-left.
+Developer saves only; the review's own folder on x-left. The brief's EditMode filter is 201 passed, 0 failed,
+0 skipped on every head below (`AutoBattleResultsSkipTests` 22, `EmptyResultsSkipTests` 5).
 
-- Native: `tools/native.sh build linux` and `install-unity linux` (the merge brought B432's native code).
-  The plug-in is built at `27fa88733`.
-- EditMode, the brief's filter: 201 passed, 0 failed, 0 skipped
-  (`AutoBattleResultsSkipTests` 22, `EmptyResultsSkipTests` 5). `review/merged/test.log`, `review/merged/test.xml`.
-- `tools/unity.sh check`: `FFXU compile ok`.
-- `tools/unity.sh build linux64`: `Succeeded (0 errors)`.
-- Live on x-left, ×2, `--devsave=7 --battle=6,0,0`, player "synced from 27fa88733" (`review/live-lines.txt`):
-  - Row On (`--rlf-mode=auto --auto-battle-results=on`): PASS 3/3. `autoTaps=4` a battle (0xc 0xe 0x18 0x1a),
-    results open 128/129/128 game updates (1.07-1.11 s). Battle 3 has a level-up and gear.
-    Hold lines: "held by" and "let go by the auto-battle results skip" once each a battle.
-  - Row Off (`--rlf-mode=autooff --auto-battle-results=off`): PASS 3/3. `autoTaps=0`. The results stay up 7.40 s a
-    battle (884/880/881 updates), the self-test's own Confirm at 0xe.
-  - Flee (`--rlf-mode=flee`): PASS 3/3, `view=0,skipped=1` each. B402's skip still skips, now waiting for a page.
-  - Row On with `--mods` (B432's Smarter Autobattle loaded and driving): PASS 3/3, `autoTaps=4` each,
-    136/130/132 updates.
-  - Every run: `log-scan: ok`, 0 exception/error lines.
-- Before the merge, on `d62dae5a2`: the same three runs PASS, EditMode 201/201 (`review/test-final.xml`), compile ok,
-  build Succeeded.
+- `d62dae5a2`, before any merge: EditMode 201/201 (`review/test-final.xml`), compile ok, build Succeeded.
+- `27fa88733` (B432 in; `review/merged/`): native rebuilt and installed (the merge brought native code), EditMode
+  201/201, `tools/unity.sh check` ok, `tools/unity.sh build linux64` Succeeded (0 errors), and live:
+  - Row On (`--rlf-mode=auto --auto-battle-results=on`): PASS 3/3.
+  - Row Off (`--rlf-mode=autooff --auto-battle-results=off`): PASS 3/3.
+  - Flee (`--rlf-mode=flee`): PASS 3/3.
+  - Row On with `--mods` (B432's Smarter Autobattle loaded and driving): PASS 3/3, `autoTaps=4` each.
+- `238a42388` (B435 in; native unchanged; `review/merged2/`): EditMode 201/201, check ok, build Succeeded, and live:
+  row On PASS 3/3, row Off PASS 3/3, flee PASS 3/3.
+- `9adadbe00`, the head to land (B426 and docs in: no native, no results code, no file of this lane's;
+  `review/merged3/`): EditMode 201/201, check ok. No build and no live run on this one.
 - Native tests were not run by the review: the lane changes no native code, and B432's landed with its own.
+
+Live on x-left, ×2, `--devsave=7 --battle=6,0,0`, the same on every head (`review/live-lines.txt`):
+
+- Row On: `autoTaps=4` a battle (0xc 0xe 0x18 0x1a), results open 128-131 game updates (1.07-1.14 s).
+  The last battle has a level-up and gear. Hold lines: "held by" and "let go by the auto-battle results skip",
+  once each a battle.
+- Row Off: `autoTaps=0`. The results stay up 7.40-7.41 s a battle (865-884 updates), the self-test's own Confirm at 0xe.
+- Flee: `view=0,skipped=1` each. B402's skip still skips, now waiting for a page.
+- Every run: `log-scan: ok`, 0 exception/error lines.
 - Two things seen on the box, not from this lane:
-  - One row-Off run timed out (exit 124). It waited for another lane's GPU benchmark, then shared the box with two
-    other players (others 55% of the GPU at most, box CPU 73% on average). 2 of 3 battles were done and ok.
-    The rerun passed.
-  - `startUnderruns=1` in the first battle in 3 of the 9 runs (row Off, flee, and row On with mods; one of them on a
-    quiet box). It is an audio start underrun at the first battle's start, before this lane's code runs.
+  - One row-Off run on `27fa88733` timed out (exit 124). It waited for another lane's GPU benchmark, then shared the
+    box with two other players (others 55% of the GPU at most, box CPU 73% on average). 2 of 3 battles were done and
+    ok. The rerun passed.
+  - `startUnderruns=1` in the first battle in 4 of the 12 runs (row Off twice, flee, row On with mods; two of them on
+    a quiet box). It is an audio start underrun at the first battle's start, before this lane's code runs.
     The self-test counts an underrun only with `--rlf-music-gaps`, which was not given.
 
 ## Follow-ups
@@ -140,4 +145,4 @@ On `27fa88733`, the head to land. Developer saves only; the review's own folder 
   them. Whether one can be up while the results wait for Confirm was not checked.
 - A message window that stays open (state 1, 2 or 4) while the results wait holds both skips until the player closes
   it. The results of the live battles show none (4 taps each).
-- B402's empty skip now waits for a script page too (its branch changed in d62dae5a2). Its flee run passes.
+- B402's empty skip now waits for a script page too (its branch changed in d62dae5a2). Its flee runs pass.
