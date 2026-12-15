@@ -144,7 +144,9 @@ local function guide_items(items, known, most_regions)
     for _, e in ipairs(open.missing) do
       items[#items + 1] = { "text", e.numeral .. " · " .. place(e.place), id = "guide-" .. e.n, size = 14 }
       if e.missable then
-        items[#items + 1] = { "text", "missable after " .. e.missable, id = "guide-m" .. e.n, color = "gold", size = 12 }
+        -- review B399: the region in the game's own words (no game names typed into the mod)
+        items[#items + 1] = { "text", "missable: gone once the story leaves " .. guide.area(place(open.place)),
+          id = "guide-m" .. e.n, color = "gold", size = 12 }
       elseif e.also then
         items[#items + 1] = { "text", "also at " .. place(e.also) .. " while you lack it", id = "guide-a" .. e.n,
           color = "muted", size = 12 }
