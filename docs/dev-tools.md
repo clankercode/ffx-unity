@@ -750,11 +750,16 @@ first leave (`LoadWait.ForceEndSeconds`) the load asks `ffxu_request_battle_forc
 the battle stayed busy 3 s after the leave; ending it`, then `battle force end: END_KIND 5 set ...`). It sets the end
 kind a soft reset sets, 5 (back to the field) rather than the reset's 6, which closes the window. It does this only
 where the game's own `MsCheckSoftResetOk` would allow a reset: status 1, no game over, no file read or sound transfer,
-no reset hold, no petrify shatter, no effect motion (`battle::force_end_rule`). Otherwise it is refused and asked again
+no reset hold, no petrify shatter, no effect motion (`battle::force_end_rule`). It also needs the battle to stand still:
+the actors' command state (`summon_trace::command_signature`, the bytes `--summon-trace` logs) unchanged for 120 host
+updates (`FORCE_END_STILL_UPDATES`, 4 s at ×1; pause and frame steps add none). A long animation, an Overdrive or a
+summon at ×1 changes it at least every ~90 updates, so it ends on its own. Otherwise it is refused and asked again
 every 0.5 s; the 30 s limit still fails the load with "The battle did not end". Quit to Start Screen takes the same way out.
 After 1 s of waiting the loading screen's title says what the load waits on ("Waiting for the battle to end…",
-"The battle is stuck: ending it…", a movie, a menu, a map change), followed by "Cancel: stay here". Cancel (the game's
-Cancel key or button) then drops the load or the quit, and the cover goes.
+"The battle is stuck: ending it…", "The battle is ending…", a movie, a menu, a map change), followed by "Cancel: stay
+here" while Cancel can still keep the player where they were. Cancel (the game's Cancel key or button) drops the load or
+the quit at once before the leave or forced end took; after it, it waits 0.5 s and drops only if the battle did not start
+to end; once the battle is ending, Cancel is refused and the screen stops offering it (`LoadWait.CanCancel`).
 Checks: `--no-summon-wait` turns the summon bound below off, which keeps Evrae stuck. `--load-no-force-end` keeps the
 old wait, which fails at 30 s. `--selftest-pose --pose-summon --pose-summon-load=S` asks for developer save `--devsave`
 (or the start screen, with `--pose-summon-load-title`) S seconds into a summon whose aeon has not come. It passes when
