@@ -442,7 +442,10 @@ namespace FFXU.Modding
             bool wrap = false;
             if (naturalW > viewport.width)
             {
-                float singleRowK = (viewport.width - (n - 1) * Mathf.Max(1f, safeGap * minK)) / Math.Max(1f, sumW);
+                // Exact single-row scale factor accounting for effGap = max(1, safeGap * k)
+                float singleRowK = viewport.width / Math.Max(1f, naturalW);
+                if (safeGap * singleRowK < 1f)
+                    singleRowK = (viewport.width - (n - 1) * 1f) / Math.Max(1f, sumW);
                 if (singleRowK >= minK)
                 {
                     k = Mathf.Clamp(singleRowK, minK, 1f);
