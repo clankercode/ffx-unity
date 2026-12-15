@@ -79,6 +79,35 @@ namespace FFXU.Modding
         public int OverkillThreshold;
         /// <summary>Lane B328 (API 15): live overkill damage still needed by the current action (<c>+0xf60</c> clamped &gt;= 0); 0 once spent, under <c>NO_OVERKILL</c>, or party.</summary>
         public int OverkillLeft;
+        /// <summary>Lane B375 (API 19): Doom countdown (<c>+0x5c8</c>) and initial count (<c>+0x5c9</c>); active when Doom bit 39 is set.</summary>
+        public int DoomCounter, DoomStart;
+        /// <summary>Lane B375 (API 19): true when <see cref="DoomCounter"/> and status counters came from the native battle view.</summary>
+        public bool HasStatusCounters;
+        /// <summary>Lane B375 (API 19): the 13 status duration counters (<c>+0x608..+0x614</c>) packed inline (0..7 in Lo, 8..12 in Hi; zero heap alloc).</summary>
+        public ulong StatusCountersLo, StatusCountersHi;
+
+        public byte StatusCounter(int slot)
+        {
+            if ((uint)slot >= 13u) return 0;
+            return slot < 8
+                ? (byte)((StatusCountersLo >> (slot * 8)) & 0xffUL)
+                : (byte)((StatusCountersHi >> ((slot - 8) * 8)) & 0xffUL);
+        }
+
+        public void SetStatusCounter(int slot, byte value)
+        {
+            if ((uint)slot >= 13u) return;
+            if (slot < 8)
+            {
+                int shift = slot * 8;
+                StatusCountersLo = (StatusCountersLo & ~(0xffUL << shift)) | ((ulong)value << shift);
+            }
+            else
+            {
+                int shift = (slot - 8) * 8;
+                StatusCountersHi = (StatusCountersHi & ~(0xffUL << shift)) | ((ulong)value << shift);
+            }
+        }
 
         public bool Same(in ModBattler o) =>
             Index == o.Index && Hp == o.Hp && MaxHp == o.MaxHp && Mp == o.Mp && MaxMp == o.MaxMp && Ctb == o.Ctb
@@ -89,7 +118,9 @@ namespace FFXU.Modding
             && Limit == o.Limit && LimitMax == o.LimitMax && LimitBar == o.LimitBar
             && RonsoRage == o.RonsoRage && ArenaId == o.ArenaId && Captures == o.Captures
             && MonsterId == o.MonsterId && Overkill == o.Overkill && OverkillThreshold == o.OverkillThreshold && OverkillLeft == o.OverkillLeft
-            && Targeted == o.Targeted && Depth == o.Depth;
+            && Targeted == o.Targeted && Depth == o.Depth
+            && DoomCounter == o.DoomCounter && DoomStart == o.DoomStart && HasStatusCounters == o.HasStatusCounters
+            && StatusCountersLo == o.StatusCountersLo && StatusCountersHi == o.StatusCountersHi;
     }
 
     /// <summary>

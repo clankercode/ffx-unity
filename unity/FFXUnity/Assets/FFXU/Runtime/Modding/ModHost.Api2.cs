@@ -533,9 +533,16 @@ namespace FFXU.Modding
                         data.Set("statuses", ReadOnly(m, statuses, "ffxu.state.battlers[" + (i + 1) + "].statuses"));
                     }
                     m.BattlerStatusTables.Add(statuses);
+                    Table counters = null;
+                    if (api >= 19)
+                    {
+                        counters = new Table(m.Script);
+                        data.Set("status_counters", ReadOnly(m, counters, "ffxu.state.battlers[" + (i + 1) + "].status_counters"));
+                    }
+                    m.BattlerCounterTables.Add(counters);
                     was.Add(now);
                     m.Battlers.Set(i + 1, ReadOnly(m, data, "ffxu.state.battlers[" + (i + 1) + "]"));
-                    Battler(data, now, default, true, battleInfo, api);
+                    Battler(data, counters, now, default, true, battleInfo, api);
                     if (statuses != null) PushBattlerStatuses(statuses, now);
                     enemies = true;
                 }
@@ -544,7 +551,8 @@ namespace FFXU.Modding
                     var prev = was[i];
                     if (now.Index != prev.Index || now.Enemy != prev.Enemy) enemies = true;
                     was[i] = now;
-                    Battler(m.BattlerTables[i], now, prev, all, battleInfo, api);
+                    Table counters = i < m.BattlerCounterTables.Count ? m.BattlerCounterTables[i] : null;
+                    Battler(m.BattlerTables[i], counters, now, prev, all, battleInfo, api);
                     if (battleInfo && m.BattlerStatusTables[i] is { } st
                         && (all || EffectiveStatusMask(now) != EffectiveStatusMask(prev)))
                         PushBattlerStatuses(st, now);
@@ -556,6 +564,7 @@ namespace FFXU.Modding
                 m.Battlers.Remove(last + 1);
                 m.BattlerTables.RemoveAt(last);
                 m.BattlerStatusTables.RemoveAt(last);
+                if (last < m.BattlerCounterTables.Count) m.BattlerCounterTables.RemoveAt(last);
                 was.RemoveAt(last);
                 enemies = true;
             }
@@ -592,7 +601,7 @@ namespace FFXU.Modding
             for (int k = statuses.Length; k > n; k--) statuses.Remove(k);
         }
 
-        private static void Battler(Table t, in ModBattler b, in ModBattler was, bool all, bool battleInfo, int api)
+        private static void Battler(Table t, Table counters, in ModBattler b, in ModBattler was, bool all, bool battleInfo, int api)
         {
             bool hidden = b.Enemy && !b.Revealed, wasHidden = was.Enemy && !was.Revealed;
             if (all || b.Index != was.Index) t.Set("index", DynValue.NewNumber(b.Index));
@@ -630,6 +639,7 @@ namespace FFXU.Modding
             if (api >= 13) BattlerArena(t, b, was, all);
             if (api >= 14) Battler14(t, b, was, all);
             if (api >= 15) Battler15(t, b, was, all);
+            if (api >= 19) Battler19(t, counters, b, was, all);
         }
 
         /// <summary>
