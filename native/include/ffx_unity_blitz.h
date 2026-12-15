@@ -126,8 +126,9 @@ int32_t ffxu_blitz_competition_scorers(ffxu_game *g, uint32_t comp, uint8_t *out
 /* ffxu_blitz_name (lane B180; team names 70..76 lane B384): entry `entry` of the
  * game's macro dictionary `dict` (26 the blitzball players, 27 the techniques 0..60
  * and team names 70..75 plus "Free" 76), read once at an update boundary of a match
- * or the team menus (again when the game loads another dictionary), as the game's
- * encoded text: copied with a closing 0 into buf when cap exceeds its length.
+ * or the team menus (again when the game loads another dictionary; API 23: a miss
+ * asks the game thread to read them at its next boundary, also outside a match), as
+ * the game's encoded text: copied with a closing 0 into buf when cap exceeds its length.
  * Returns the length; 0 when not read or out of range; -1 without a game. */
 int32_t ffxu_blitz_name(ffxu_game *g, uint32_t dict, uint32_t entry, uint8_t *buf, uint32_t cap);
 
