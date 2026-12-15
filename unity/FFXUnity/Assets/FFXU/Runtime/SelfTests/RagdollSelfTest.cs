@@ -565,10 +565,13 @@ namespace FFXU.Runtime
                 + $"lying {spread:F2} of its length, hips {above:F1} above the floor, lowest {lowest:F1}, {inside:F1} inside the arena, "
                 + $"{(inView ? "in" : "OUT OF")} the camera's view, size {rig.Size:F1}; B425: lowest part {touch:F2} and highest part's "
                 + $"bottom {raised:F2} above the floor under them, asleep {Asleep(rig)}, woken {body.Wakes}, whole body "
-                + $"{(allInView ? "in" : "OUT OF")} the drawn frame, KO framing {(KoFraming.Enabled ? "on" : "off")} back {KoFraming.Back:F1} "
+                + $"{(allInView ? "seen in" : "NOT SEEN in")} the drawn frame (clear of the HUD), own shot {KoFraming.OwnShotNow}, KO framing {(KoFraming.Enabled ? "on" : "off")} back {KoFraming.Back:F1} "
                 + $"wider x{KoFraming.Wider:F3} (needs back {KoFraming.NeedBack:F1} x{KoFraming.NeedWider:F3}, reachable {KoFraming.Reachable}, "
                 + $"frames adjusted {KoFraming.FramesAdjusted}, needed {KoFraming.FramesNeeded})");
             if (RagdollRig.LegacyFallRest) return;
+            // lane B425: on the battle's own idle shot, with the framing on and the body within its limits, it is seen
+            if (KoFraming.Enabled && KoFraming.OwnShotNow && KoFraming.Reachable)
+                Verdict(allInView, $"census {body.Model.Name}: the KO framing keeps the whole body seen (in the frame, clear of the HUD)");
             // without the rest pose the joints are about the pose it fell in, and "not curled" would hold by construction
             Verdict(rig.FromRest, $"census {body.Model.Name}: joints made about the rest pose (a rig without it can't be judged)");
             // the rules (B345): every joint unfolded to within its own limits about the rest pose (a few degrees of the
@@ -596,14 +599,22 @@ namespace FFXU.Runtime
         }
 
         /// <summary>Lane B425: every part's centre inside the drawn camera's frame.</summary>
+        private static readonly Vector3[] CensusCovers = new Vector3[8];
+
+        /// <summary>
+        /// Lane B425: every part of the rig inside the drawn frame and clear of the battle HUD's bottom panels (a body
+        /// under the command menu is not seen).
+        /// </summary>
         private static bool BodyInView(RagdollRig rig)
         {
             if (StateView3D.ClassicCamera is not { } cam) return false;
+            int covers = KoFraming.GatherCovers(cam, CensusCovers);
             foreach (var part in rig.Parts)
             {
                 if (part.Body == null) continue;
                 var v = cam.WorldToViewportPoint(part.Body.position);
                 if (!(v.z > 0 && v.x > 0 && v.x < 1 && v.y > 0 && v.y < 1)) return false;
+                if (KoFraming.Covered(new Vector2(v.x * 2 - 1, v.y * 2 - 1), CensusCovers, covers)) return false;
             }
             return true;
         }

@@ -104,6 +104,8 @@ namespace FFXU.Runtime.UI
         internal CtbBar Bar => _bar;
         internal BattlePortraits Portraits => _portraits;
         internal static BattleHudView Current { get; private set; }
+        /// <summary>The HUD's root element (lane B425: its panel gives the screen the HUD's panels are measured in).</summary>
+        internal VisualElement Root => _root;
 
         /// <summary>
         /// Lane B320: appends live screen bounds (in <paramref name="layer"/>'s local coordinates) of the active battle

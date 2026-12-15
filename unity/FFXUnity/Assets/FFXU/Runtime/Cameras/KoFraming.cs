@@ -1,5 +1,6 @@
 // FFXU (lane B425, ko-body): the battle camera pulls back or widens, within limits, to keep a KO'd fighter's body in frame.
 #nullable enable
+using System.Collections.Generic;
 using FFXU.Api;
 using FFXU.Runtime.Battle.Ragdolls;
 using UnityEngine;
@@ -44,8 +45,18 @@ namespace FFXU.Runtime.Cameras
         internal static bool Reachable { get; private set; } = true;
         /// <summary>For the checks: frames the framing moved the camera, and frames a body was out of the game camera's frame.</summary>
         internal static int FramesAdjusted, FramesNeeded;
+        /// <summary>The battle's own idle shot showed on the last frame (the framing may move it).</summary>
+        internal static bool OwnShotNow { get; private set; }
 
         private static readonly Vector3[] Points = new Vector3[64];
+        /// <summary>
+        /// The frame's covered corners: the battle HUD's panels anchored to the bottom (command menu, its tabs and help
+        /// line, the party's HP panel), each as (side -1 left / +1 right, its inner edge's x, its top's y) in the
+        /// camera's normalised device coordinates (-1..1). A body under one counts as out of view (lane B425: build 198's
+        /// KO'd Yuna and Lulu lay whole inside the frame, under the command menu).
+        /// </summary>
+        private static readonly Vector3[] Covers = new Vector3[8];
+        private static readonly List<UI.HudKeepOut> KeepOuts = new(16);
 
         /// <summary>
         /// Whether the battle's idle cameras must be read for the framing (the HUD reads them only when someone asks):
@@ -82,11 +93,13 @@ namespace FFXU.Runtime.Cameras
                 cameras.Moving, cameras.Pending, UI.Battle.BattleData.Shared.View.ActingActor != UI.Battle.BattleView.NoActor);
             float needBack = 0, needWider = 1;
             bool reachable = true;
+            OwnShotNow = own;
             if (own)
             {
                 var m = camera.projectionMatrix;
+                int covers = GatherCovers(camera, Covers);
                 reachable = Fit(camera.transform.position, camera.transform.rotation, m.m00, m.m02, m.m11, m.m12, camera.nearClipPlane,
-                    Points, count, MostBack * BodySize(), WiderLimit(camera.fieldOfView), out needBack, out needWider);
+                    Points, count, Covers, covers, MostBack * BodySize(), WiderLimit(camera.fieldOfView), out needBack, out needWider);
                 if (needBack > 0 || needWider > 1) FramesNeeded++;
             }
             NeedBack = needBack; NeedWider = needWider; Reachable = reachable;
@@ -114,7 +127,49 @@ namespace FFXU.Runtime.Cameras
         }
 
         /// <summary>Forgets the framing (a new battle, the setting off, tests).</summary>
-        internal static void Reset() { Back = 0; Wider = 1; Adjusting = false; NeedBack = 0; NeedWider = 1; Reachable = true; }
+        internal static void Reset() { Back = 0; Wider = 1; Adjusting = false; NeedBack = 0; NeedWider = 1; Reachable = true; OwnShotNow = false; }
+
+        /// <summary>
+        /// The bottom-anchored battle HUD panels now shown, as covered corners of <paramref name="camera"/>'s frame (see
+        /// <see cref="Covers"/>) into <paramref name="into"/>; returns how many. No allocation.
+        /// </summary>
+        internal static int GatherCovers(Camera camera, Vector3[] into)
+        {
+            KeepOuts.Clear();
+            var tree = UI.BattleHudView.Current?.Root?.panel?.visualTree;
+            if (tree == null) return 0;
+            var whole = tree.worldBound;
+            if (whole.width <= 1 || whole.height <= 1) return 0;
+            UI.BattleHudView.CollectKeepOuts(tree, KeepOuts);
+            var view = camera.rect;
+            if (view.width <= 1e-3f || view.height <= 1e-3f) return 0;
+            int n = 0;
+            for (int i = 0; i < KeepOuts.Count && n < into.Length; i++)
+            {
+                var k = KeepOuts[i];
+                if (k.Dir != UI.HudAvoidDir.Up || !k.IsValid) continue;
+                // the panel's corners: a share of the whole screen (y up), then of the camera's view, then -1..1
+                float x0 = ((k.Bounds.xMin - whole.xMin) / whole.width - view.x) / view.width * 2 - 1;
+                float x1 = ((k.Bounds.xMax - whole.xMin) / whole.width - view.x) / view.width * 2 - 1;
+                float top = ((1 - (k.Bounds.yMin - whole.yMin) / whole.height) - view.y) / view.height * 2 - 1;
+                if (top <= -1 || x1 <= -1 || x0 >= 1) continue;
+                float side = x0 + x1 < 0 ? -1 : 1;
+                into[n++] = new Vector3(side, side < 0 ? x1 : x0, top);
+            }
+            return n;
+        }
+
+        /// <summary>Whether a point at <paramref name="ndc"/> (-1..1) lies under one of <paramref name="count"/> covered corners.</summary>
+        internal static bool Covered(Vector2 ndc, Vector3[] covers, int count)
+        {
+            for (int i = 0; i < count; i++)
+            {
+                var c = covers[i];
+                bool across = c.x < 0 ? ndc.x < c.y : ndc.x > c.y;
+                if (across && ndc.y < c.z) return true;
+            }
+            return false;
+        }
 
         /// <summary>How many times wider the tangent may grow from a view of <paramref name="fovDegrees"/>.</summary>
         internal static float WiderLimit(float fovDegrees)
@@ -166,15 +221,15 @@ namespace FFXU.Runtime.Cameras
         /// 0 and 1 when every point is in frame already. No allocation.
         /// </summary>
         internal static bool Fit(Vector3 eye, Quaternion turn, float m00, float m02, float m11, float m12, float near,
-            Vector3[] points, int count, float mostBack, float mostWider, out float back, out float wider)
+            Vector3[] points, int count, Vector3[]? covers, int coverCount, float mostBack, float mostWider, out float back, out float wider)
         {
             back = 0; wider = 1;
             if (count <= 0 || m00 <= 0 || m11 <= 0) return true;
-            float needAt1 = Needed(eye, turn, m00, m02, m11, m12, near, points, count, 1);
+            float needAt1 = Needed(eye, turn, m00, m02, m11, m12, near, points, count, covers, coverCount, 1);
             if (needAt1 <= 0) return true;
             if (needAt1 <= mostBack) { back = needAt1; return true; }
             back = mostBack;
-            if (mostWider <= 1 || Needed(eye, turn, m00, m02, m11, m12, near, points, count, mostWider) > mostBack)
+            if (mostWider <= 1 || Needed(eye, turn, m00, m02, m11, m12, near, points, count, covers, coverCount, mostWider) > mostBack)
             {
                 wider = Mathf.Max(1, mostWider);
                 return false;
@@ -184,17 +239,20 @@ namespace FFXU.Runtime.Cameras
             for (int k = 0; k < 24; k++)
             {
                 float mid = .5f * (lo + hi);
-                if (Needed(eye, turn, m00, m02, m11, m12, near, points, count, mid) <= mostBack) hi = mid; else lo = mid;
+                if (Needed(eye, turn, m00, m02, m11, m12, near, points, count, covers, coverCount, mid) <= mostBack) hi = mid; else lo = mid;
             }
             wider = hi;
             // with the view that wide, step back only as far as still needed
-            back = Mathf.Max(0, Needed(eye, turn, m00, m02, m11, m12, near, points, count, wider));
+            back = Mathf.Max(0, Needed(eye, turn, m00, m02, m11, m12, near, points, count, covers, coverCount, wider));
             return true;
         }
 
-        /// <summary>How far back the camera must step for every point to be in frame with the view <paramref name="wider"/> times wider.</summary>
+        /// <summary>
+        /// How far back the camera must step for every point to be in frame, and out from under every covered corner, with
+        /// the view <paramref name="wider"/> times wider (at or below 0: in frame as it is; very large: no step back is enough).
+        /// </summary>
         private static float Needed(Vector3 eye, Quaternion turn, float m00, float m02, float m11, float m12, float near,
-            Vector3[] points, int count, float wider)
+            Vector3[] points, int count, Vector3[]? covers, int coverCount, float wider)
         {
             var into = Quaternion.Inverse(turn);
             float edge = 1 - 2 * Margin;
@@ -202,15 +260,63 @@ namespace FFXU.Runtime.Cameras
             for (int i = 0; i < count; i++)
             {
                 var local = into * (points[i] - eye);
-                float depth = local.z;
                 // a Unity frustum: the view space looks down -z, so at depth d in front of the eye (the camera's turned
                 // space, +z ahead) ndc x = m00 x / d - m02 (and y with m11, m12)
                 float needX = DepthFor(local.x, m00 / wider, -m02, edge);
                 float needY = DepthFor(local.y, m11 / wider, -m12, edge);
-                float need = Mathf.Max(Mathf.Max(needX, needY), near * 2) - depth;
+                float need = Mathf.Max(Mathf.Max(needX, needY), near * 2) - local.z;
                 if (need > most) most = need;
             }
-            return most;
+            if (covers == null || coverCount <= 0 || count <= 0) return most;
+            // then out from under the covered corners: stepping back only ever adds, so each pass either moves a point past
+            // a corner for good (it heads for the centre, past the corner's far side) or ends
+            float back = Mathf.Max(0, most);
+            bool moved = false;
+            for (int pass = 0; pass <= count * coverCount; pass++)
+            {
+                bool again = false;
+                for (int i = 0; i < count; i++)
+                {
+                    var local = into * (points[i] - eye);
+                    float d = local.z + back;
+                    if (d <= near) continue;
+                    for (int c = 0; c < coverCount; c++)
+                    {
+                        float clear = ClearOf(covers[c], d, m00 / wider * local.x, -m02, m11 / wider * local.y, -m12);
+                        if (clear <= d) continue;
+                        if (clear >= float.MaxValue / 8) return float.MaxValue / 4;
+                        back = clear - local.z + 1e-3f; d = clear + 1e-3f; again = moved = true;
+                    }
+                }
+                if (!again) break;
+            }
+            return moved ? back : most;
+        }
+
+        /// <summary>
+        /// The depth a point (at <paramref name="depth"/> now; ndc x = <paramref name="cx"/> + <paramref name="ux"/>/d, y
+        /// likewise) must reach to leave the covered corner <paramref name="cover"/> (kept <see cref="Margin"/> of the
+        /// frame clear of its edges) stepping back; 0 when it is not under it at this depth.
+        /// </summary>
+        private static float ClearOf(Vector3 cover, float depth, float ux, float cx, float uy, float cy)
+        {
+            // in t = 1/d each edge is a straight line: under the corner while k*(c + u t) < k*edge across, and below its top
+            float k = -cover.x, edge = cover.y - cover.x * 2 * Margin, top = cover.z + 2 * Margin;
+            if (!Under(k * cx, k * ux, k * edge, out float lo1, out float hi1)) return 0;
+            if (!Under(cy, uy, top, out float lo2, out float hi2)) return 0;
+            float lo = Mathf.Max(lo1, lo2), hi = Mathf.Min(hi1, hi2), t = 1 / depth;
+            if (hi <= lo || t <= lo || t >= hi) return 0;
+            return lo > 1e-6f ? 1 / lo : float.MaxValue / 4;
+        }
+
+        /// <summary>The t &gt; 0 where <c>a + b t &lt; e</c>: from <paramref name="lo"/> to <paramref name="hi"/>; false: none.</summary>
+        private static bool Under(float a, float b, float e, out float lo, out float hi)
+        {
+            lo = 0; hi = float.PositiveInfinity;
+            if (b > 0) hi = (e - a) / b;
+            else if (b < 0) lo = Mathf.Max(0, (e - a) / b);
+            else if (a >= e) return false;
+            return hi > lo;
         }
 
         /// <summary>The depth at which a point <paramref name="off"/> to the side comes inside <c>±edge</c> of the frame.</summary>
