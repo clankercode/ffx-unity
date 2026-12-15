@@ -269,7 +269,21 @@ namespace FFXU.Runtime.Setup
         public Entry? Pick(Func<string, bool> loaded) => Pick(loaded, null);
 
         /// <summary>As <see cref="Pick(Func{string, bool})"/>, skipping <paramref name="except"/> (the one already on screen).</summary>
-        public Entry? Pick(Func<string, bool> loaded, string? except)
+        public Entry? Pick(Func<string, bool> loaded, string? except) => Best(except, loaded, null);
+
+        /// <summary>
+        /// As <see cref="Pick(Func{string, bool}, string)"/>, for the models <paramref name="library"/> holds. It takes
+        /// the library itself, not a lambda over it: a lambda in a caller's method takes what it uses into a closure,
+        /// which C# makes on every call, and <c>LoadingView</c> asks on every frame of the loading screen (176 B a
+        /// frame; lane B378).
+        /// </summary>
+        public Entry? PickHeld(ClassicLibrary library, string? except = null) => Best(except, null, library);
+
+        /// <summary>
+        /// The best entry that <paramref name="loaded"/> says the library holds, or that <paramref name="library"/> holds
+        /// itself: exactly one of the two is given.
+        /// </summary>
+        private Entry? Best(string? except, Func<string, bool>? loaded, ClassicLibrary? library)
         {
             Entry? best = null;
             int bestRank = -1;
@@ -277,7 +291,10 @@ namespace FFXU.Runtime.Setup
             {
                 if (except != null && e.Model == except) continue;
                 int rank = e.Weapon ? (e.Name.Length > 0 ? 2 : 1) : 0;
-                if ((rank > bestRank || rank == bestRank && e.Seen > best!.Seen) && loaded(e.Model)) { best = e; bestRank = rank; }
+                if (rank > bestRank || rank == bestRank && e.Seen > best!.Seen)
+                {
+                    if (library != null ? library.Held("chr", e.Model) != null : loaded!(e.Model)) { best = e; bestRank = rank; }
+                }
             }
             return best;
         }

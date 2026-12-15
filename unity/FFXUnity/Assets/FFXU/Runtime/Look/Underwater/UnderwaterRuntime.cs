@@ -28,7 +28,7 @@ namespace FFXU.Runtime.Looks.Underwater
     /// <para>Every moving part runs on the game's clock, interpolated between updates (<see cref="EffectClock"/>), so it
     /// is smooth at any frame rate, follows the game speed and holds still while the game is paused.</para>
     /// </summary>
-    [DefaultExecutionOrder(160)] // after EffectsRuntime (150): the frame's capture is chosen
+    [DefaultExecutionOrder(165)] // after EffectsRuntime (150) and FoliageRuntime (160): capture and water level are current
     public sealed class UnderwaterRuntime : MonoBehaviour
     {
         public static UnderwaterRuntime? Instance { get; private set; }
@@ -193,7 +193,7 @@ namespace FFXU.Runtime.Looks.Underwater
                 // lane B93: a room drawn from the game's 2D layers only (Kilika's inn) is never under water: the look
                 // rebuilds world points from depth, which its painted backdrop and the side fills beside it do not have
                 bool flat = world.LayersOnly;
-                Sense.Tick(s, fx, Water(host, s), fx != null && fx.Draw.ListedUnderwaterDraws > 0, flat);
+                Sense.Tick(s, fx, Water(host, s), fx != null && fx.Draw.ListedUnderwaterDraws > 0, flat, world);
                 bool frozen = s.World.Paused || s.Menus.EscMenu || GameStateView.Frozen;
                 float dt = _clock.Advance(s.Update, host.View.Alpha, frozen);
                 // the ease is on real time (a menu over a paused game still finishes it); a cut or revealed room snaps
