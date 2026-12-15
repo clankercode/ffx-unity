@@ -118,6 +118,26 @@ no byte 50, never alongside the flags, because the same grid is heat haze in hot
 The room's water surface (foliage's water finder, `FoliageRuntime.WaterLevel`, R6) is read when the room has one, to
 fade the surface light with depth below it.
 
+### Only below the surface in a partly dry room (lane B381)
+
+The owner (build 176, `bjyt02`): "underwater look in remastered still looks wrong ... we have like caustics playing
+over above-water stuff". The cause: at Baaj the sense comes from the drawn overlay (`Why` "overlay", the flags read
+dry), and the look then covered the whole view. The surface light's depth fade is 1 above the surface, so the dry
+stone platform (camera at y 210.6, water at 121.3) got the grade, the fog, the caustics, the shafts and the motes.
+
+The gate (`UnderwaterParams.Wet`, the shader's `Wet`, `_UwGate`) holds the look to the part of the view below the
+room's surface, eased over ±3 units (`GateSoft`), **only** when the sense is "overlay" and the room has a surface
+(`UnderwaterSense.GatesBySurface`). A battle ("battle"), a room whose flags say wet ("field", Via Purifico) and the
+swim grid keep today's full look: there the eye is in the water whatever the surface finder says (bjyt08's finder
+reads a puddle at −4 while the camera swims far below the room's real water). In a gated room the eye's own side is
+eased over the same band, so the look never jumps as the camera crosses the surface (`Wet` = the point's share, plus
+the rest of the way to 1 as the eye goes under). Above the surface a pixel the look does not reach is copied as is.
+`--underwater-gate=off` (dev builds) draws without the gate, for before-and-after pictures.
+
+Classic at bjyt02 draws the game's own overlay: a flat grey haze over the water and nothing on the platform.
+Remastered keeps the platform dry the same way and adds, below the surface only, the clear look: the blue-green
+grade and fog, caustics on the sunken floor, the shafts and the motes.
+
 ## How the overlay is hidden, Remastered only
 
 `EffectDrawView.Build` counts the listed overlay effects as it builds the frame's draws and leaves them out while
@@ -205,6 +225,15 @@ a menu over a paused game still finishes it.
   is the live check (below); with `--battle=F,G,N` it starts that fight (Echuilles: dev save 12, `--battle=9,1,0`).
   With `--underwater-dry=MAP` it warps to that room once the player has control and passes only if the room stays
   dry: no look, no overlay left out, no reason from the sense (Kilika's tavern: `--devsave=13 --underwater-dry=151`).
+- Dev builds, lane B381: `--underwater-gate=off` draws without the surface gate (above). `--underwater-census=DIR`
+  logs, for each room in `--underwater-census-rooms=SAVE:MAP[:ENT][@X/Z;X/Z...][+dive|+swim[S]],...` (MAP 0: the
+  save's own room; MAP may be a room code, `lchb05`) and each look in `--underwater-census-looks=rem,cla`: one row a
+  frame (`frames-TAG.tsv`: the sense, the strength, the surface, the eye, the game's screen layers, the view's
+  brightness), each frame's 16x9 grid of brightness (`cells-TAG.tsv`) and one summary line (`rooms.tsv`: frames the
+  look drew, flips of the look and the sense, the biggest whole-view step, and cell flashes: a cell that steps over
+  3/255 and back within two frames). `@` walks the leader there with the game's stick, `+swim` swims and dives first,
+  `--underwater-census-still` walks first and then measures standing, `--underwater-census-fps=N` sets the frame
+  rate, `--underwater-census-clip=N` keeps the first N frames as JPGs and `--shot-dir` takes a picture per room.
 
 ## Files
 
@@ -217,6 +246,7 @@ a menu over a paused game still finishes it.
 | `../../Effects/DistortionView.cs` | The swim grid, untinted under water with the look on |
 | `Resources/UnderwaterLook.shader` | The full-screen pass and the motes |
 | `UnderwaterProbe.cs` | `--underwater-probe` (dev builds) |
+| `UnderwaterCensus.cs` | `--underwater-census=DIR` (dev builds, lane B381): per room and look, what the look did and whether anything over the screen flashes |
 | `UnderwaterSelfTest.cs` | `--selftest-underwater` (with `--battle=F,G,N` any fight; `--underwater-cost=S` the cost of Off, R8, Clear and Atmospheric; `--underwater-dry=MAP` a dry room) |
 
 ## Evidence (lane B93)
