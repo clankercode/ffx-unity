@@ -184,6 +184,36 @@ with the GPU held alone (1861×1024; others 2.5% of the GPU on average, 3.5% at 
 2.43 ms (means; the p95s alike too: 5.4-5.6, 1.2 and 2.5 ms). The game thread as well (`--selftest-host-cost`): its
 observers at the boundary took 0.45 ms with the setting off and with it on, at the game's 30 updates a second.
 
+## Keeping a KO'd body in view (lane B425)
+
+When a KO'd fighter's ragdoll lies out of the picture, the drawn camera steps back along its own view, and then
+widens if it must, to keep every part of every lying body in frame (`Runtime/Cameras/KoFraming.cs`).
+
+- **Only FFXU's own shot.** It acts only while the battle shows one of its idle shots: the camera record is valid,
+  the live eye stands at a learned shot's place (`Showing` ≥ 0), nothing moves it (`Moving`, `Pending`), no action
+  plays (`BattleView.ActingActor`), the drawn camera is the game's (not First or Third person) and no close-up is
+  set. As soon as the game moves its camera (an action, a script, a summon), the framing lets go of it at once.
+  It never writes to the game. It changes only the drawn Unity camera, after `StateView3D` set it from the game.
+- **Limits:** at most 3 body sizes back (about 5 m), then at most 15° wider and never past 75°. It eases in at
+  3/s and out at 6/s. A body still out of frame at both limits gets the limits (`Reachable` false).
+- **The fit** (`KoFraming.Fit`) works on the game's own off-centre frustum terms (`m00`, `m02`, `m11`, `m12`), so the
+  game's shift is kept. Every capsule's two ends are kept 8% of the frame in from its edges. It steps back first;
+  if that is not enough, it searches for the smallest widening that needs no more than the most step back.
+- **The HUD covers part of the frame.** The bottom-anchored battle panels (command menu, its tabs and help line,
+  the party's HP panel; `BattleHudView.CollectKeepOuts`, direction Up) count as covered corners. A body under one
+  is out of view, so the shot steps back until it clears the corner by the same 8% margin. Build 198's census
+  stills showed KO'd Yuna and Lulu whole inside the frame but under the command menu.
+- **Effects:** while it moves the camera, `StateView3D.IsGameCameraActive` is false, so effects that need the game's
+  own camera use their fallback for those frames.
+- **Cost:** nothing runs unless the setting is on, a battle is shown and a body lies. Then it gathers up to 64
+  capsule ends and does one fit a frame. It allocates nothing.
+- **Setting:** "Keep KO'd fighters in view" (Game page, on by default), `--ko-framing=on|off` for a run. The HUD reads
+  the battle's idle cameras while a body lies so the framing can tell which shot is showing.
+- **Check:** `--selftest-ragdolls --ragdoll-census` logs, for each fall, whether the whole body is seen (in the drawn
+  frame and clear of the HUD's panels) and the framing's state. On the battle's own shot, with the framing on and
+  the body within its limits, an unseen body fails the run. `--ragdoll-shove=N` throws each drawing-only KO sideways (N body sizes a second) so it
+  lands out of the shot (docs/dev-tools.md, "Ragdoll check").
+
 ## Limits
 
 - 22 formation files have no idle entry of this shape (no `0x1c`, or a split entry). There FFXU offers nothing: no
