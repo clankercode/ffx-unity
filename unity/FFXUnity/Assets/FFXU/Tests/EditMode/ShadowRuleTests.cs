@@ -1,4 +1,6 @@
 // FFXU (lane R7, shadows): the light rule, prop bounds, material gating and setting parsing.
+using System.IO;
+using System.Text.RegularExpressions;
 using FFXU.Runtime;
 using FFXU.Runtime.Looks;
 using NUnit.Framework;
@@ -41,6 +43,15 @@ namespace FFXU.Tests.EditMode
             Assert.That(ShadowRule.Elevation(ShadowRule.Travel(-ShadowRule.FromAngles(89, 100))), Is.EqualTo(ShadowRule.MaxElevation).Within(.01f));
             // a light from below still casts downwards
             Assert.That(ShadowRule.Elevation(ShadowRule.Travel(-ShadowRule.FromAngles(-30, 100))), Is.EqualTo(ShadowRule.MinElevation).Within(.01f));
+        }
+
+        [Test]
+        public void WithElevationKeepsTheBearing()
+        {
+            var t = ShadowRule.WithElevation(ShadowRule.FromAngles(44, 121), 20);
+            Assert.That(ShadowRule.Elevation(t), Is.EqualTo(20).Within(.01f));
+            Assert.That(Mathf.Atan2(t.x, t.z) * Mathf.Rad2Deg, Is.EqualTo(121).Within(.01f));
+            Assert.That(t.magnitude, Is.EqualTo(1).Within(1e-4f));
         }
 
         [Test]
@@ -599,6 +610,119 @@ namespace FFXU.Tests.EditMode
                 Object.DestroyImmediate(matRecv);
                 Object.DestroyImmediate(matNoRecv);
             }
+        }
+            // ---- lane B401: grass and plant cards take and throw the room's shadow ------------------------------------
+
+        private static Material MapMaterial(string shader, BlendMode src, BlendMode dst, bool depthWrite, bool alphaTest, float cut)
+        {
+            var m = new Material(Resources.Load<Shader>(shader));
+            m.SetFloat("_SrcBlend", (float)src);
+            m.SetFloat("_DstBlend", (float)dst);
+            m.SetFloat("_ZWrite", depthWrite ? 1 : 0);
+            m.SetFloat("_AlphaThreshold", cut);
+            if (alphaTest) m.EnableKeyword("FFX_ALPHA_TEST");
+            return m;
+        }
+
+        [Test]
+        public void BlendedCutGrassCardsReceiveAndTheirFoliageCopyCasts()
+        {
+            // lane B401 (nagi00, owner): the Calm Lands tufts (material 14) are drawn blended over with a cut and the depth
+            // write, like 2,108 materials in 276 maps; the rule kept only One/Zero, so they stayed lit in the chocobo's shadow
+            LiveLook.ResetForTest(classic: false, pinned: false);
+            var tuft = MapMaterial("ClassicMap", BlendMode.SrcAlpha, BlendMode.OneMinusSrcAlpha, true, true, .5f);
+            try
+            {
+                ShadowSettings.Material(tuft, "map");
+                Assert.That(tuft.GetFloat("_ShadowReceive"), Is.EqualTo(1), "a cut card takes the shadow");
+                Assert.IsFalse(tuft.GetShaderPassEnabled("ShadowCaster"), "the map's own part still never casts as a whole");
+                Assert.IsTrue(ShadowSettings.PlantCasts(tuft), "the foliage copy of a cut card casts");
+            }
+            finally { Object.DestroyImmediate(tuft); }
+        }
+
+        [Test]
+        public void GlowsFilmsAndUncutBlendsNeitherReceiveNorCast()
+        {
+            LiveLook.ResetForTest(classic: false, pinned: false);
+            var glow = MapMaterial("ClassicMap", BlendMode.SrcAlpha, BlendMode.One, true, true, .5f);
+            var film = MapMaterial("ClassicMap", BlendMode.SrcAlpha, BlendMode.OneMinusSrcAlpha, false, true, .5f);
+            var uncut = MapMaterial("ClassicMap", BlendMode.SrcAlpha, BlendMode.OneMinusSrcAlpha, true, false, 0);
+            var premul = MapMaterial("ClassicMap", BlendMode.One, BlendMode.OneMinusSrcAlpha, true, true, .5f);
+            try
+            {
+                foreach (var m in new[] { glow, film, uncut, premul })
+                {
+                    ShadowSettings.Material(m, "map");
+                    Assert.That(m.GetFloat("_ShadowReceive"), Is.EqualTo(0), $"{m.GetFloat("_SrcBlend")}/{m.GetFloat("_DstBlend")} zw {m.GetFloat("_ZWrite")}");
+                    Assert.IsFalse(m.GetShaderPassEnabled("ShadowCaster"));
+                    Assert.IsFalse(ShadowSettings.PlantCasts(m));
+                }
+            }
+            finally
+            {
+                Object.DestroyImmediate(glow); Object.DestroyImmediate(film);
+                Object.DestroyImmediate(uncut); Object.DestroyImmediate(premul);
+            }
+        }
+
+        [Test]
+        public void ClassicKeepsCutCardsUnshadowed()
+        {
+            var tuft = MapMaterial("ClassicMap", BlendMode.SrcAlpha, BlendMode.OneMinusSrcAlpha, true, true, .5f);
+            try
+            {
+                LiveLook.ResetForTest(classic: true, pinned: true);
+                ShadowSettings.Material(tuft, "map");
+                Assert.That(tuft.GetFloat("_ShadowReceive"), Is.EqualTo(0), "--look=classic: untouched");
+                Assert.IsFalse(ShadowSettings.PlantCasts(tuft));
+            }
+            finally { LiveLook.ResetForTest(classic: false, pinned: false); Object.DestroyImmediate(tuft); }
+        }
+
+        private static string[] FoliageShaders()
+        {
+            string look = Path.GetFullPath(Path.Combine(Application.dataPath, "FFXU", "Runtime", "Look"));
+            var all = new System.Collections.Generic.List<string>();
+            foreach (var dir in new[] { "Foliage", "Flora" })
+                foreach (var f in Directory.GetFiles(Path.Combine(look, dir), "*.shader", SearchOption.AllDirectories))
+                    if (!f.EndsWith("PathReliefBake.shader")) all.Add(f); // a texture bake, never drawn in the room
+            return all.ToArray();
+        }
+
+        [Test]
+        public void EveryFoliagePassTakesTheRoomsShadow()
+        {
+            // lane B401: every grass and plant kind receives: its forward pass compiles FFXU_SHADOWS and calls the map's
+            // receive (directly, or through the classic Frag it wraps)
+            var shaders = FoliageShaders();
+            Assert.That(shaders.Length, Is.GreaterThanOrEqualTo(9), "Foliage + Flora shaders found");
+            var pass = new Regex("\"LightMode\"\\s*=\\s*\"UniversalForward\"[\\s\\S]*?ENDHLSL", RegexOptions.CultureInvariant);
+            foreach (var path in shaders)
+            {
+                string text = File.ReadAllText(path);
+                var forward = pass.Match(text);
+                Assert.IsTrue(forward.Success, Path.GetFileName(path) + ": a forward pass");
+                StringAssert.Contains("multi_compile_fragment _ FFXU_SHADOWS", forward.Value, Path.GetFileName(path) + " compiles the shadow keyword");
+                bool wrapsClassic = text.Contains("FoliageSurface.hlsl") || text.Contains("FloraMossSurface.hlsl") || text.Contains("FloraPathSurface.hlsl");
+                Assert.IsTrue(wrapsClassic || text.Contains("FfxuMapShadow("), Path.GetFileName(path) + " applies the receive");
+            }
+        }
+
+        [Test]
+        public void PlantCardsReceiveUpAndCastFromBothFacesWithTheirSway()
+        {
+            // lane B401: a tuft card's own normal faced half its blades away from the sun, which the receive's facing
+            // term left lit; one-sided cards cast from one face only; the caster stood still while the blades swayed
+            string look = Path.GetFullPath(Path.Combine(Application.dataPath, "FFXU", "Runtime", "Look", "Foliage"));
+            string surface = File.ReadAllText(Path.Combine(look, "FoliageSurface.hlsl"));
+            StringAssert.Contains("c.normal = float3(0, 1, 0);", surface);
+            StringAssert.Contains("FfxuSunVisible(", surface);
+            string map = File.ReadAllText(Path.Combine(look, "Resources", "FoliageMap.shader"));
+            var caster = Regex.Match(map, "\"LightMode\"=\"ShadowCaster\"[\\s\\S]*?ENDHLSL");
+            Assert.IsTrue(caster.Success);
+            StringAssert.Contains("Cull Off", caster.Value);
+            StringAssert.Contains("#pragma vertex FoliageVert", caster.Value);
         }
     }
 }

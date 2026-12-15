@@ -124,6 +124,8 @@ Shader "Hidden/FFXU/Look/FloraUnderwater"
             col *= stripe;
         }
         float depth = -TransformWorldToView(i.world).z;
+        // lane B401: takes the room's real-time shadow like every other plant kind (up, as the sea floor under it)
+        col *= FfxuMapShadow(col, i.world, float3(0, 1, 0));
         float3 c = Fog(col, depth);
         c = Curve(c * _ffx_colour_scale);
         return saturate(float4(OutputColour(c), 1));
@@ -163,6 +165,7 @@ Shader "Hidden/FFXU/Look/FloraUnderwater"
             #pragma vertex SeaVert
             #pragma fragment SeaFrag
             #pragma target 4.5
+            #pragma multi_compile_fragment _ FFXU_SHADOWS // lane B401: real-time shadows (Remastered)
             ENDHLSL
         }
         Pass
