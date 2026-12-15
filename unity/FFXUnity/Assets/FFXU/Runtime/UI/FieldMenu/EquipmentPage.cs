@@ -91,6 +91,10 @@ namespace FFXU.Runtime.UI.FieldMenu
         private GameHost? _lastHost;
         private byte _ownedTapMask;
         internal const float CompactHeaderWidth = 960f;
+        /// <summary>Review of lane B435: from this many letters an ability cell's name is set smaller
+        /// (<c>equip-slot-ab-long</c>): the game's longest, the French "Déf physique/magique +10/20 %", needs 195 px where
+        /// half a card has 180 at UI 150 %; every other name of the five languages has 19 letters or fewer.</summary>
+        internal const int LongAbilityName = 20;
 
         /// <summary>Main-thread cost hooks for self-checks (stopwatch ticks per Render / Pump call).</summary>
         internal static Action<long>? RenderCost;
@@ -1002,6 +1006,7 @@ namespace FFXU.Runtime.UI.FieldMenu
                     {
                         Ui.Text(lbl, s.CellTexts[i]);
                         lbl.EnableInClassList("equip-slot-ab-empty", kind == EquipmentSlotCellKind.EmptySlot);
+                        lbl.EnableInClassList("equip-slot-ab-long", s.CellTexts[i].Length >= LongAbilityName);
                     }
                 }
 

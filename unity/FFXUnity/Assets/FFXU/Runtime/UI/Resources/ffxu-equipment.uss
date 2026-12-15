@@ -380,6 +380,13 @@ Button.equip-back-btn:hover {
     text-overflow: ellipsis;
 }
 
+/* Review of lane B435: a name too long for half a card at UI 150 % (the game's one such auto-ability, the French
+   "Déf physique/magique +10/20 %", needs 195 px in a 180 px cell) takes a smaller type, not an ellipsis; the two equal
+   columns stay. EquipmentPage.LongAbilityName says how long. */
+.equip-slot-ab-long {
+    font-size: 11px;
+}
+
 .equip-slot-ab-empty {
     color: #6f8f8a;
     -unity-font-style: italic;
