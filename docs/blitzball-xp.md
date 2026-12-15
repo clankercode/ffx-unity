@@ -153,17 +153,22 @@ Your own players' EXP comes only from the match you play.
 
 ## Levelling
 
-- Transfer after a match (bltz0201 16564-16610): `gain = need(level) - total`, capped at the match EXP;
-  the total is capped at 9999.
+- Transfer after a match (bltz0201 16534-16610) is an animation: it runs a little each frame while the
+  player's match EXP is not 0. A step moves `need(level) - total`, or the rest of the match EXP if that
+  is smaller, and never takes the total past 9999.
 - Level-up (18978-18989): when `total >= need(level)` and the total is not exactly 9999, the level goes
   up by one. Level 99 is the ceiling.
+- After a level-up the transfer goes on with the match EXP that is left (the jump back at 24471), so one
+  match can raise a player by several levels. The "Matches needed" table relies on that.
 - The EXP total is never reduced when the level goes up. `need(level)` is the total at which a player at
   that level moves up, not the cost of the single level.
 - The curve (11302-11566, table `v151`, a float table of 240 entries, four per player) is the same for all
   60 players: `need(L) = int(5L + 0.7L²)`. The script adds in 32-bit floats and stores an integer by
   truncation, as ffx-rust models it (`crates/ffx-script/src/vm/mod.rs`, `store_float`).
-- Unverified: for L = 10, 20, 30 ... the sum is a whole number to within 0.00001, so a build that kept
-  more precision between the multiply and the add would store one less (119 instead of 120).
+- Rounding at L = 10, 20, 30 ...: in 32-bit floats the sum is the whole number or a hair above it (120,
+  380, 780), so the truncating store keeps it. A build that kept more bits between the multiply and the
+  add would get a hair below (119, 379, 779). The script VM in ffx-rust holds 32-bit words, so FFXU shows
+  the whole number. Other builds are unverified.
 
 | Level L | 1 | 2 | 3 | 5 | 9 | 10 | 19 | 20 | 29 | 30 | 49 | 50 | 69 | 70 | 98 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -262,8 +267,9 @@ A League match against a weak team, at 60 EXP for each of five field players and
    the match EXP block (save 0x140a) and the totals (0x1568) before and after.
 4. **Forfeit and quit.** Quit a match and read the same two blocks. Check whether the results event ran.
 5. **Exhibition after Luca.** Play one exhibition match late in the story and read the totals.
-6. **The rounding at levels 10, 20, 30 ...** Read the "next EXP" value the team screen shows for a
-   player at level 9, 19 or 29 (bltz0200 `v62`); 120 against 119 settles it.
+6. **The rounding at levels 10, 20, 30 ... on other builds.** Read the "next EXP" value the team screen
+   shows for a player at level 10, 20 or 30 (bltz0200 `v62`): 120, 380, 780 with 32-bit sums, one less
+   with wider ones.
 7. **Game speed.** Play the same match at x1 and x4 and compare the match EXP and the real time.
 8. **Tournament length and prizes, and whether a new League season can be started at once.**
 9. **The 250 cap on simulated matches** for other teams' players.
