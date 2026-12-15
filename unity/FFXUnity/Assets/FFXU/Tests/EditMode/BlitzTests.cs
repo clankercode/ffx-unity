@@ -1151,7 +1151,31 @@ namespace FFXU.Tests
         }
 
         [Test]
-        public void AMessageLineIsTheSameInBothLooksThroughF7()
+        public void AMessageLineIsTheSameInBothLooksThroughF7() => SameLineInBothLooksThroughF7();
+
+        /// <summary>
+        /// The same frames counted while another thread of the editor allocates all the while: only this thread's
+        /// allocations count. Read through the process-wide counter alone, these 240 frames came to 223,744 B beside
+        /// such a thread (lane B367), which is how the test above failed twice with 1440 B of the finalizer thread.
+        /// </summary>
+        [Test]
+        public void AMessageLineIsTheSameWhileAnotherThreadAllocates()
+        {
+            bool stop = false;
+            long made = 0;
+            object sink = null;
+            var other = new System.Threading.Thread(() =>
+            {
+                while (!System.Threading.Volatile.Read(ref stop)) { sink = new byte[16]; made++; }
+                GC.KeepAlive(sink);
+            }) { IsBackground = true, Name = "allocating beside the message line" };
+            other.Start();
+            try { SameLineInBothLooksThroughF7(); }
+            finally { System.Threading.Volatile.Write(ref stop, true); other.Join(); }
+            Assert.That(made, Is.GreaterThan(1000), "the other thread allocated while the frames were counted");
+        }
+
+        private static void SameLineInBothLooksThroughF7()
         {
             // F7 while the game is paused (or a self-test holds it): no window update runs. Lane B216: the line has
             // nothing to restyle, so it is the same at once in both looks (the view no longer listens to the look),
@@ -1183,10 +1207,15 @@ namespace FFXU.Tests
                 {
                     FFXU.Runtime.Looks.LiveLook.Set(classic, "test");
                     for (int i = 0; i < 4; i++) view.Tick(1f / 60f); // warm
-                    before = FFXU.Runtime.Allocation.AllocCounter.TotalBytes();
-                    for (int i = 0; i < 240; i++) view.Tick(1f / 60f);
-                    Assert.That(FFXU.Runtime.Allocation.AllocCounter.Since(before), Is.EqualTo(0L),
-                        $"{(classic ? "Classic" : "Remastered")}: 240 frames with the line up");
+                    // lane B367: the counter is the whole editor's in batch tests, so the window is read through
+                    // Allocations.LeastBytes: what other threads allocate meanwhile is not this thread's
+                    long frames = Allocations.LeastBytes(() =>
+                    {
+                        long at = FFXU.Runtime.Allocation.AllocCounter.TotalBytes();
+                        for (int i = 0; i < 240; i++) view.Tick(1f / 60f);
+                        return FFXU.Runtime.Allocation.AllocCounter.Since(at);
+                    });
+                    Assert.That(frames, Is.EqualTo(0L), $"{(classic ? "Classic" : "Remastered")}: 240 frames with the line up");
                 }
                 // the counter is live in this test: a planted allocation is seen
                 before = FFXU.Runtime.Allocation.AllocCounter.TotalBytes();

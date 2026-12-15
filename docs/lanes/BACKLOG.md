@@ -3607,3 +3607,17 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   EditMode 180/0/1, devsave 32 live PASS, sweep 3/3. Owner check 332. Follow-ups: (a) cheats-off refusal toast is
   cut before its reason and its count (25) differs from the button (18); (b) one helper for the no-game map list
   in `cheats.rs` (5 copies); (c) the devsave timing test needs a C# path to the archived saves.
+- **B367 alloc-flake landed 78c2acc7a** (fafede14f; glm54 review: land with follow-ups, 3 fixes). Cause: the editor's
+  `AllocCounter.TotalBytes()` is Boehm whole-process, so Mono's finalizer-thread burst (when a collection finishes)
+  landed in zero-alloc windows. Tests use `Allocations.LeastBytes`: a window where this thread allocated is the
+  answer, otherwise least of two in a row; all 37+8 windows converted (BossBars, HudAnimAvoidance too); rule test
+  `AllocationWindowsRuleTests` allows raw `TotalBytes` reads only in 8 listed files. Planted allocations fail every
+  window. POSTLAND OK. Follow-ups: (a) LookTests' three `Is.Not.AllocatingGCMemory()` tests are the same class
+  (skipped in batch); (b) notes still call the editor counter "this thread only"; (c) LeastBytes leaves the GC.Alloc
+  recorder disabled and filtered after it returns.
+- **B369 gagazet-trial landed 00b1d5499** (86cd23953; agy Neon lane + agy Neon review: land, 2 fixes: underwater solid
+  occluder setup 5.4x faster on dense rooms (`bjyt02` 2.6 s → 0.48 s worker), hidden dynamic objects no longer count
+  as ceilings). Bug 1034: dry-floor occluder keeps sea flora off floors above the water; Gagazet caves indoors (only
+  `mtgz06`/`mtgz07` change class in the corpus census). Bug 1035: drawn rings = game within 0.011°; bounces are the
+  game's `mtgz0700.ebp` w22/w7 check. 142/142, sweep 3/3. POSTLAND OK. Owner checks 334-335. Follow-up: `cdsp07`
+  sits at indoor 0.84, just under the 0.85 sea-flora cutoff; watch it if the cutoff moves.
