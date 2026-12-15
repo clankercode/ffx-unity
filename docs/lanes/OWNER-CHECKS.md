@@ -2534,6 +2534,25 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      alone. Open Triangle › Aeons right after loading a save and scroll fast: any letter? Does one Back leave?
      Result:
 
+359. **Equipment marks: sell and favourite marks, Sell Marked** (B391 equip-marks, ac19f1522). In Equip and the
+     weapon shop, mark gear as "sell" ($) or "favourite" (★); marks stay with each save, favourites sort first, and
+     the shop's Sell Marked sells only $-marked pieces after one confirm (never a favourite or its duplicate). Mods
+     read marks through Lua API 22 (`ffxu.equip_marks`). Mark two pieces, Sell Marked, then reload: right ones gone?
+     Result:
+
+360. **Sanubia sand: no floating sand sphere, no sand flash** (B393 desert-sand, 5a27aea5c). In Sanubia Desert
+     (bika03) the sand shell now surrounds the camera you see in Third, First and Free person (it hung in mid-air at
+     the game's camera with half its faces missing), and the big sand clouds no longer vanish for a frame about three
+     times a second. Both looks, every room with these effects. Walk Sanubia West in Third person at ×1 and ×4: any
+     floating faceted sphere, any sand cloud blinking?
+     Result:
+
+361. **Baaj seagrass: no diagonal stripes** (B394 seagrass-pattern, f80b0e014). Underwater in Baaj Temple (bjyt02) the seagrass
+     beds and kelp no longer show the ~30° dark/bright zebra stripes; blades vary in angle, height and green, and
+     the current still sways them as one field. Land grass (Besaid, Kilika, Mi'ihen) and Classic are unchanged.
+     Swim through bjyt02 in Remastered: any stripes or rows?
+     Result:
+
 ## Done
 
 291. **Zanarkand cloister skip lands you at Spectral Keeper** (B321 zanarkand-cloister, 0c1f5f322). Enter the Zanarkand

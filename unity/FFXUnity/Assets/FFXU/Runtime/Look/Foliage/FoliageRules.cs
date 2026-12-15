@@ -480,7 +480,7 @@ namespace FFXU.Runtime.Looks.Foliage
                     var midWorld = localToWorld.MultiplyPoint3x4(mid);
                     float hW = (s.Max.y - s.Min.y) * scale;
                     float wW = Mathf.Max(s.Max.x - s.Min.x, s.Max.z - s.Min.z) * scale;
-                    float seed = Frac(Mathf.Sin(mid.x * 12.9898f + mid.y * 78.233f + mid.z * 37.719f) * 43758.5453f);
+                    float seed = IslandSeed(mid);
                     var vc = s.MeanColour;
                     var col = new Vector4(vc.r * texMeanColour.x, vc.g * texMeanColour.y, vc.b * texMeanColour.z, 1f);
                     bool uw = waterLevel is { } wl && midWorld.y < wl - 2f && waterArea.Contains(new Vector2(midWorld.x, midWorld.z));
@@ -543,12 +543,32 @@ namespace FFXU.Runtime.Looks.Foliage
                         break;
                 }
                 var c = s.Middle;
-                float seed = Frac(Mathf.Sin(c.x * 12.9898f + c.y * 78.233f + c.z * 37.719f) * 43758.5453f);
+                float seed = IslandSeed(c);
                 into[i] = new Vector4(w, seed, amplitude, (float)(int)kind + Mathf.Clamp(stiffness, .01f, .98f));
             }
         }
 
-        private static float Frac(float x) => x - Mathf.Floor(x);
+        private static float IslandSeed(Vector3 p)
+        {
+            unchecked
+            {
+                uint h = Mix32((uint)Mathf.RoundToInt(p.x * 16f));
+                h = Mix32(h + (uint)Mathf.RoundToInt(p.y * 16f) * 0x9E3779B9u);
+                h = Mix32(h + (uint)Mathf.RoundToInt(p.z * 16f) * 0x85EBCA6Bu);
+                return (h >> 8) * (1f / 16777216f);
+            }
+        }
+
+        private static uint Mix32(uint x)
+        {
+            unchecked
+            {
+                x ^= x >> 16; x *= 0x7feb352du;
+                x ^= x >> 15; x *= 0x846ca68bu;
+                x ^= x >> 16;
+                return x;
+            }
+        }
 
         private struct Island
         {
