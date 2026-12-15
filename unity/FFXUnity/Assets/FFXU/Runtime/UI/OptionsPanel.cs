@@ -257,7 +257,7 @@ namespace FFXU.Runtime.UI
                 i => { if (Looks.LiveLook.Classic || Looks.Foliage.FoliageRuntime.ForcedPathDetail.HasValue) return; _prefs.PathDetail = i != 0; },
                 overrideArg: "path-detail", enabledWhen: () => !Looks.LiveLook.Classic,
                 statusText: () => Looks.LiveLook.Classic ? Looks.Foliage.FoliageRuntime.PathDetailLabel(_prefs) : null,
-                description: "Generated relief, paving and small plants along the walkways of wooded rooms. Only in Remastered.");
+                description: "Adds relief and small plants between the stones to the game's paved paths. Only in Remastered.");
             // lane R7 / B75: real-time shadows (Remastered); applied at once, greyed and unchangeable while Classic is on
             ChoiceRow(GraphicsPage, "Shadows", Quality3Labels, () => Looks.LiveLook.Classic ? 0 : Mathf.Clamp((_run ?? Run()).Shadows, 0, 2), i =>
             { if (Looks.LiveLook.Classic) return; _prefs.Shadows = i; ApplyGraphics(Run()); },
