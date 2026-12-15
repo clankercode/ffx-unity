@@ -843,7 +843,13 @@ end";
         private static DynValue Answer(string refused) =>
             refused == null ? DynValue.True : DynValue.NewTuple(DynValue.False, DynValue.NewString(refused));
 
-        private static string Clip(string s, int most) => s == null ? "" : s.Length <= most ? s : s.Substring(0, most - 1) + "…";
+        /// <summary>
+        /// <paramref name="s"/> as at most <paramref name="most"/> characters: whole when it fits, else its first
+        /// <paramref name="most"/> - 1 and an ellipsis. Never between the two halves of a sign outside the Basic
+        /// Multilingual Plane (an emoji: B379's review): a lone half draws as a broken character. Both halves go.
+        /// </summary>
+        private static string Clip(string s, int most) =>
+            s == null ? "" : s.Length <= most ? s : s.Substring(0, most >= 2 && char.IsLowSurrogate(s[most - 1]) ? most - 2 : most - 1) + "…";
 
         /// <summary>
         /// The one way the host shows a toast (lane B379): <paramref name="row"/> goes to the pickup feed, cut to its

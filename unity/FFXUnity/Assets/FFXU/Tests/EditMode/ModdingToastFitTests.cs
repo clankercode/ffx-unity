@@ -730,6 +730,22 @@ namespace FFXU.Tests
             Assert.That(problems, Is.Empty);
         }
 
-    }
-    }
-}
+        /// <summary>
+        /// What the host keeps of a toast for the note (<see cref="ModHost.Clip"/>) is its first characters and an
+        /// ellipsis, and never ends between the two halves of a sign outside the Basic Multilingual Plane (an emoji):
+        /// a lone half draws as a broken character before the ellipsis.
+        /// </summary>
+        [Test]
+        public void WhatIsKeptOfAToastNeverEndsBetweenTheHalvesOfASign()
+        {
+            const int most = ModHost.ToastLength;
+            string signs = new string('a', most - 2) + "🎉 and the rest of a long text that goes past the limit of a toast";
+            Write("party", "ffxu.menu.action('go', 'Go', function() ffxu.ui.toast([==[" + signs + "]==]) end)\n", Named("party", GrantApName, 12));
+            var host = Load();
+            Assert.That(host.Find("party").Running, Is.True, host.Find("party").Error);
+            Assert.That(host.RunAction("party", "go"), Is.Null);
+            string kept = host.ToastWhole("party");
+            TestContext.Out.WriteLine($"kept: '{kept}'");
+            Assert.That(kept, Is.EqualTo(new string('a', most - 2) + "…"), "the sign is dropped whole, not halved");
+            Assert.That(kept.Any(char.IsSurrogate), Is.False, "no half of a sign is left");
+        }
