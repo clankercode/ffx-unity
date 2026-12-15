@@ -38,7 +38,7 @@ tables, multi-line strings or `[[arrays of tables]]`.
 id = "hello-ffxu"        # required: lowercase letters, digits, - and _ (64 at most), and the folder's name
 name = "Hello FFXU"      # required: shown on the Mods page
 version = "1.0.0"        # required: any text
-api = 1                  # required: the mod API it needs (this FFXU runs 24; a higher number is refused)
+api = 1                  # required: the mod API it needs (this FFXU runs 27; a higher number is refused)
 description = "..."      # optional: one-line description shown on the mod's card in Settings › Mods
 entry = "main.lua"       # optional, main.lua by default: a .lua file inside the folder
 enabled = true           # optional, true by default: on until the player switches it
@@ -114,7 +114,7 @@ Everything is in the global table `ffxu`, which is read-only, as are its tables.
 
 | Name | Since | What it does |
 | --- | --- | --- |
-| `ffxu.api` | 1 | the API version this FFXU runs (24) |
+| `ffxu.api` | 1 | the API version this FFXU runs (27) |
 | `ffxu.id`, `ffxu.name`, `ffxu.version` | 1 | the mod's own, from `mod.toml` |
 | `ffxu.log(...)` | 1 | a line in the player log, `[mod <id>] text` (arguments joined by tabs) |
 | `ffxu.on(event, fn)` | 1 | calls `fn` on each `event` (below); several handlers run in the order added |
@@ -211,6 +211,7 @@ ffxu.ui.window("counter", {
   on_key = function(key) end, -- keys pressed while the pointer is over the window ("H", "Digit1", "Space")
   collapsible = false,       -- (API 24) the title bar folds the body (a left click on it toggles it). Needs a title; ignored on a bare window
   collapsed = false,         -- (API 24) ask it folded. A title click holds until the mod passes a different value
+  on_fold = function(folded) end, -- (API 27) the player folded (true) or unfolded (false) it by its title
   items = {
     {"text", "Hello", size = 18, color = "gold", bold = true, align = "center"},
     {"row", "Battles", "3", id = "battles"},                 -- a label left, a value right
@@ -1038,7 +1039,7 @@ compilation sphere's own screen are allowed.
 
 ### The bundled mod: Primer Helper
 
-`StreamingAssets/mods/primer-helper` (`api = 23`, `enabled = true` since B396, `cheats = true`) shows on the compilation sphere's
+`StreamingAssets/mods/primer-helper` (`api = 27` since B399, `enabled = true` since B396, `cheats = true`) shows on the compilation sphere's
 own screen and when toggled from Esc › Mods: the primers known, the missing ones by number (Primer I..XXVI) or
 **All 26 primers known.**, and after **Scan all my saves** the 8 saves holding the most missing primers ("Save 200 (5)",
 ranked on the host with `ffxu.primers.holding`), then "... N more saves"; selecting a row lists that save's primers.
@@ -1047,6 +1048,22 @@ Thousands of saves stay within its budget (5,000 in the tests). Settings from be
 **Learn all 26**. Its toasts lead with what happened or why not (`Primer Helper: cheats are off`,
 `Primer Helper: no saves scanned yet`, `Primer Helper: not in battle`, `Primer Helper: learned 23 primers (III, IV, …)`), and a count in one is the number
 the button shows: the primers not known yet, not all the saves hold.
+
+Under the readout, the **guide** (lane B399, [API 27](#api-version-27)) says where each missing primer is: one line
+`Known: N/26`, then one row a region that still holds a missing primer, in story order (`> Area (2 missing)`, with
+`· missable` when a spot can be lost). A click on a row opens that region (one at a time): right under its row, each
+missing primer with its spot, and `missable: gone once the story leaves <region>` (the region's name read from the
+game) or the second place the game puts it while it is missing; the regions after it follow (a second list,
+`guide-rest`). With all 26 known the guide is the one line. The names are read
+once a language and an Esc › Mods row is sent again only when its label changed, so a redraw stays well inside the
+event budget. The table is `guide.lua` (primer, region, the game's place index, notes); the place and region names come
+from the game in the player's language (`ffxu.places.name`), so the mod carries no game text. The window lists the
+first 8 regions; **Esc › Mods › Primer Guide** has a row for every region (pad and keyboard open them there) and
+**Open / fold the window on the airship screen**.
+
+On the airship's destination screen (the NavMap, map 382) the window shows by itself, guide only, 300 wide, left of the
+Airship Helper's window, folded to its title (`> Al Bhed Primers 19/26`). A click on the title (or the Esc › Mods row)
+opens it; the mod keeps the player's fold for the session through `on_fold`.
 
 ## API version 19
 
@@ -1115,7 +1132,7 @@ that `bltz0000`/`bltz0002` append to on every goal before `bltz0201` commits the
 | --- | --- |
 | `ffxu.blitz.scorers()` | Returns `nil` outside an active League or Tournament (exhibition matches, the Luca story match, the tutorial, the main stadium menu, and outside blitz). Otherwise returns a cached read-only table `{ competition, round, in_match, in_setup, half_time, live_goals_included, update, rows }` where `competition` is `"league"` or `"tournament"`, `round` is `1..10` (League) or `1..3` (Tournament), and `rows` holds up to 10 ranked scorers (`goals > 0`, descending by goals, player's team first on ties) `{ rank, player, name, team_id, team, goals, match_goals, ours }`. |
 | `ffxu.blitz.scorers_version()` | Cheap integer revision (`0` outside League/Tournament) that increments only when the competition scorers snapshot changes. Lets mods skip work and allocations on steady-state frames. |
-| `ffxu.blitz.set_card_section(id, spec)` | Registers or updates a section (`id`: `1..48` letters/digits/`_`/`-`, at most 4 sections per mod) on FFXU's blitzball half-time intermission card (`BlitzCards`). `spec` takes `title` (up to 64 chars), `rows` (up to 12 tables of `{ label, value, highlight }`), optional `empty` text when `rows` is empty, and optional `standalone = true` to show on half-time set-up screens when no player stats card is open. Cleared automatically on mod stop/reload. |
+| `ffxu.blitz.set_card_section(id, spec)` | Registers or updates a section (`id`: `1..48` letters/digits/`_`/`-`, at most 4 sections per mod) on FFXU's blitzball half-time intermission card (`BlitzCards`). `spec` takes `title` (up to 64 chars), `rows` (up to 12 tables of `{ label, value, highlight }`), optional `empty` text when `rows` is empty, and optional `standalone = true` to show on half-time set-up screens when no player stats card is open. A standalone section's card sits below the game's Positions list on those screens and is cut off at the bottom of the game's frame rather than growing over the list, so keep a standalone section short (the bundled mod shows 5 rows). Cleared automatically on mod stop/reload. |
 | `ffxu.blitz.clear_card_section([id])` | Removes section `id` (or all of this mod's sections when omitted); returns `true` if any were removed. |
 
 ### Blitz window style & row highlight (`ffxu.ui.window`)
@@ -1251,6 +1268,114 @@ Requires `cheats = true` in `mod.toml` and Settings › Mods › "Allow cheat mo
 scorers table under Esc › Mods with an Auto / League / Cup switcher and inline `-1`, `+1`, `-5`, `+5`, `0` buttons to
 adjust any scorer's saved competition goals.
 
+## API version 26
+
+`api = 26` in `mod.toml` (lane B416, save-editor-1). Everything in API 1 to 25 stays; older mods (`api <= 25`) see none
+of the API 26 additions.
+
+### Read-only save-block inspection (`ffxu.save`)
+
+Exposes structured read-only snapshots of the running game's save block (`g_SaveData`) without requiring `cheats = true`.
+Every returned table is read-only and returns `nil` (never an error) when no game is loaded. Call on open / `map_loaded`
+/ refresh rather than every frame.
+
+| Name | What it does |
+| --- | --- |
+| `ffxu.save.party()` | Read-only table `{ members, front, reserve, aeons }` (or `nil` with no game). `members` (`1..7`, Tidus..Rikku) has `{ index, name, flags, can_join, left, fixed, ever_joined, location, slot }`; `front` (`1..3`) holds character indices (`0..6`) or `nil`; `reserve` holds joined reserve character indices; `aeons` (`1..10`, Valefor..Mindy) is a read-only summary `{ index, name, can_join, ever_joined }`. |
+| `ffxu.save.ronso()` | Read-only table `{ kimahri_joined, unlocked_count, total, rages }` (or `nil` with no game). `rages` (`1..12`, command IDs `0x3068..0x3073`) lists each Ronso Rage with `{ cmd, name, unlocked, starting, save_offset, bit_mask }`, reading `g_SaveSharedCommands` (`save+0x3d6d..0x3d6e`) and resolving `name` from the game's localized command text at run time. |
+| `ffxu.save.omega()` | Read-only table `{ current_map, in_omeg00, in_omeg01, chests, flags, last_save_sphere_omega, minigame_count, minigame_next_reward, minigame_rewards }` (or `nil` with no game). `chests` lists all 7 Omega Ruins chest save bits covering all 15 chest workers (`{ id, area, room, map, label, workers, opened, gives, cluster_size, minigame, save_offset, bit_mask }`). `flags` lists read-only Omega Ruins progress flags (`{ id, room, map, label, set, writable, save_offset, bit_mask, note }`). `minigame_count` reads `omeg0000.ebp`'s in-room counter `v31` (`storage 6 + 0x94`) while in `omeg00` (`nil` elsewhere). |
+
+### Cheat-gated save-block edits (`ffxu.cheats.save_*`)
+
+Requires `cheats = true` in `mod.toml` and **Settings › Mods › Allow cheat mods** turned on. Every edit is validated,
+queued through the shared cheat ticket cap (`MaxPendingGrants = 8`), and applied on the game thread at the next frame
+boundary. Refused (with toast, log, and `false, reason` / callback `{ ok = false, error = reason }`) when no game is
+loaded, in battle, with a game menu or the sphere grid open, while saving/loading, during a room change, or during a
+cutscene with the menu locked. Edits mutate the running game's save block (`g_SaveData`) that the next in-game save
+writes.
+
+| Name | What it does |
+| --- | --- |
+| `ffxu.cheats.save_set_party_join(chr, can_join[, done])` | Turns `can_join` (`ply_save +0x2c` bit 0) on or off for character `chr` (`0..6` or `"tidus"`..`"rikku"`) via `MsSetSavePlyJoin`, compacts `IN_PARTY`, and refreshes the Triangle menu party list (`TkMenuRefreshPartyList`). Refused if fixed (`bit 2`), locked by an event (`bit 1`), or removing the last front-line member. |
+| `ffxu.cheats.save_set_party_slot(chr, slot[, done])` | Moves joined character `chr` to front slot (`0..2` or `"front1"`..`"front3"`) or reserve (`3` or `"reserve"`) via `MsExchangeSaveParty`, compacts `IN_PARTY`, and refreshes `g_TkMenuPlayers`. Refused if not available to join, fixed, swapping onto a fixed character, or moving the last front-line member to reserve. |
+| `ffxu.cheats.save_set_chest(id, opened[, done])` | Sets or clears one Omega Ruins chest's opened bit (`id` from `ffxu.save.omega().chests`, e.g. `"omeg00_south"`, `"omeg00_center"`, `"omeg01_lower"`). Writes only that single bit in `g_SaveData`. Takes effect in the room on next room load / save. |
+| `ffxu.cheats.save_reset_omega_minigame([done])` | Clears all 4 Omega Ruins 12-chest minigame cluster bits (`save+0x03be` bits `0x08 \| 0x10 \| 0x20 \| 0x40`) without touching intro/boss/center-chest bits. |
+| `ffxu.cheats.save_set_ronso_rage(cmd, unlocked[, done])` | Unlocks or locks one of Kimahri's 12 Ronso Rages (`cmd` `0x3068..0x3073`) in `g_SaveSharedCommands` (`save+0x3d6d..0x3d6e`). Refuses locking the two starting Rages (`0x3068`, `0x3069`) so Kimahri's Overdrive menu never empties. Visible in Triangle › Overdrive and the next battle. |
+
+### Cheats-off section locking (`ffxu.menu.section`)
+
+`ffxu.menu.section(id, label, { collapsed = bool, description = str, cheats = bool })`: setting `cheats = true` locks
+the section collapsed and greyed in **Esc › Mods** (badge `Cheats off`, and hidden from Filter) whenever **Allow cheat
+mods** is off. Toggling **Allow cheat mods** updates the Mods page automatically.
+
+### The bundled mod: Save Editor
+
+`StreamingAssets/mods/save-editor` (`api = 26`, `enabled = false`, `cheats = true`) adds **Save Editor** under **Esc ›
+Mods** with sections for **Save Block**, **Party Members**, **Kimahri: Ronso Rages**, **Omega Ruins: 12-Chest
+Minigame**, **Omega Ruins: Fixed Chests**, and **Omega Ruins: Progress (Read-Only)**. Its edit sections stay collapsed
+and greyed while **Allow cheat mods** is off.
+
+## API version 27
+
+`api = 27` in `mod.toml` (lane B399, primer-guide; 25 is blitz-scorers-cheat's, 26 is lane B416 save-editor-1's).
+Everything before stays; older mods (`api <= 26`) see neither addition: no `ffxu.places`, and `on_fold` is not read.
+
+### The game's place names (`ffxu.places.name`)
+
+| Name | What it does |
+| --- | --- |
+| `ffxu.places.name(index)` | The game's own name for place `index` (1..1023; the numbers its save screens and map name rooms by, e.g. 112), in the game's current text language, cleaned of text tags: `"Area - Room"`. `""` when the game has no name for it. `nil, why` with no game loaded or in an FFXU without the dictionary. A bad index is an error. |
+
+A mod can name any room in the player's language without carrying the game's text. Each mod keeps the names it asked
+for (256 at most, then `nil, why`) until the language changes; an answer costs a table lookup after the first.
+
+### Fold callback (`on_fold`)
+
+`on_fold = function(folded) ... end` on a `collapsible` window ([API 24](#api-version-24)) is called after the player
+folds (`true`) or unfolds (`false`) it by its title, under the event budget. Pass the state back as `collapsed` the next
+time the window opens and the player's fold lasts as long as the mod wants (Primer Helper keeps its NavMap window's
+for the session). A value that is not a function is an error.
+
+## API version 28
+
+`api = 28` in `mod.toml` (lane B421, mix-tracker). Everything in API 1 to 27 stays; older mods (`api <= 27`) see none of
+the API 28 additions.
+
+### Draggable & rich windows (`ffxu.ui.window`, `ffxu.ui.scroll`)
+
+- Window options: `draggable = true` (left-drag title bar moves and clamps inside the layer via shared `WindowDrag`,
+  while a short click `< 4 px` still toggles `collapsible`), `drag_x` / `drag_y` (remembered top-left position in
+  layer-local UI pixels), `on_move = function(x, y) end` (fired on drop), and `max_height` (capped to viewport).
+- Rich item kinds: `"tabs"` (horizontal button strip with `active`, `disabled`, `color`, `on_click(id)`), `"section"`
+  (collapsible header with `collapsed`, `disabled`, `hint`, `on_toggle(collapsed)`), and `"cards"` (scrollable list of
+  up to 128 compact rows with `badge`, `badge_color`, `title`, `mark`, `mark_color`, `chips`, `sub`, `muted`,
+  `highlight`, `max_height`, `selected`, `on_select(row)`).
+- `ffxu.ui.scroll(window_id, item_id, delta)`: scrolls a `"cards"` item vertically by `delta` UI pixels (for keyboard
+  binds); gamepad Right Stick Y and L2/R2 also scroll/collapse visible `"cards"` windows without interfering with battle
+  menus.
+
+### Rikku's Mix observation, inventory & cheat-gated catalog (`ffxu.mix`)
+
+| Name | What it does |
+| --- | --- |
+| `ffxu.state.mix_menu` | `true` while Rikku's Mix item-pick battle list (window kind `0x14`) is open, `false` otherwise. |
+| Event `mix_used(ev)` | Fires once per executed Mix (`MsCheckRikkuLimit` + `MsCommandCueProcess`/`MsSetRikkuLimit`): read-only `{ item_a, item_a_name, item_b, item_b_name, result, result_name, actor, actor_name, update, game_time }`. |
+| Event `mix_changed()` | Fires when `mix_menu`, the party's item inventory hash, or cheat-mod allowance changes (so tracker mods need no `update`/`frame` handler). |
+| `ffxu.mix.inventory()` | Cached read-only `{ version, counts = { [item_id] = count }, items = { { id, count, name }, ... } }`, or `nil, reason` when no game is loaded. |
+| `ffxu.mix.item_name(id)` / `ffxu.mix.command_name(id)` | Localized runtime item or command name from the game's kernel text. |
+| `ffxu.mix.catalog()` | **Cheat-gated** (`cheats = true` + Settings › Mods › Allow cheat mods). Cached read-only array of all 64 Mix results from `battle/kernel/prepare.bin` pre-sorted by localized name and evaluated against live inventory (`{ result, name, available, pair_count, available_count, best_pair, sample_pair }`, each pair carrying `a`, `a_name`, `a_count`, `a_label`, `b`, `b_name`, `b_count`, `b_label`, `available`). |
+| `ffxu.mix.pairs_for(result_id)` | **Cheat-gated**. Read-only array of up to 256 `{ a, a_name, a_count, a_label, b, b_name, b_count, b_label, available }` pairs producing `result_id` (available pairs first). |
+
+### The bundled mod: Mix Tracker
+
+`StreamingAssets/mods/mix-tracker` (`api = 28`, `enabled = true`, `keep_store = true`, `cheats = true`) observes every
+Mix you make in battle, stores discovered pairs in `ffxu.store`, and opens a draggable, collapsible tracker window on
+Rikku's Mix menu (or on toggle with `K` in battle). Available mixes appear first with `READY` badges and live item-count
+chips; unavailable ones appear muted below, sorted by tier (`S`..`E` in `tiers.lua`, pure numeric IDs, no game text)
+then name. While Settings › Mods › **Allow cheat mods** is off, its Esc › Mods cheat section (`cheats = true`) and
+in-window cheat catalog section stay folded and greyed out; when on, it unlocks the **All Mixes (64)** tab with a
+**"You can make now"** callout singling out top craftable S/A Mixes and tier filter pills.
+
 ## Live reload
 
 A file watcher notes a change to any file in a mod's folder (the player's and the bundled one); a poll of each mod folder every 2 s stands behind it,
@@ -1291,6 +1416,17 @@ end)
 
 ## Checks
 
+- EditMode `SaveEditorTests` & native `save_editor` tests (API 26, lane B416): API 25 isolation for `ffxu.save`,
+  `ffxu.cheats.save_*`, and `ffxu.menu.section` `opts.cheats`; read-only party/Omega snapshots (nil with no game);
+  cheat gate, ticket queueing, callback, toast width, and `ModActionsView` cheats-off collapsed/greyed section locking
+  that unlocks on toggle; bundled `save-editor` manifest (`enabled = false`, `cheats = true`), 6 sections, and 0 B/frame
+  between events; native rule tests for party `can_join` (`MsSetSavePlyJoin`), front/reserve swaps
+  (`MsExchangeSaveParty`), `IN_PARTY` left-compaction, `TkMenuRefreshPartyList`, Kimahri's 12 Ronso Rages
+  (`g_SaveSharedCommands` `+0x3d6d..+0x3d6e`, starting-Rage lock refusal, `st_number.bin` census), Omega Ruins chest
+  bit writes & 4-cluster minigame reset, safety-gate refusals, and shipped VBF `omeg0000.ebp` / `omeg0100.ebp` chest
+  census; `--selftest-save-editor --devsave=108 --mods` verifies live cheats-off/on section locking, Triangle menu
+  party update, Kimahri Ronso Rage unlock -> save/reload -> battle Overdrive list -> lock, and Omega Ruins minigame +
+  fixed chest open/reset/reload and save+reload persistence.
 - EditMode `OverheadBadgeTests` & `ModdingTests` (API 20, `OverheadBadgeTests.cs`): 104-byte FXBV parsing (`doom_counter`,
   `doom_counter_init`, `status_counters[13]`) and 88-byte fallback, Doom badge value matching the game counter across
   ticks in Remastered and Classic (bare pulsing digits only), finite turn-counted statuses in Remastered only (skipping
@@ -1308,6 +1444,17 @@ end)
   `ffxu.state.compilation_sphere` (API 17 isolation, only sphere windows on that screen, the layer's place), and the
   bundled `primer-helper` (window, scan, rows, refusals, both learn buttons, nothing allocated between events);
   `FFXU_PRIMER_SCAN_DIR=<folder of developer saves>` adds the scan's time on them.
+- EditMode `ModdingTests` (API 27, `ModdingApi27Tests.cs`, lane B399): `ffxu.places.name` (API 26 isolation, the
+  game's name, "" for none, kept per mod and asked again when the language changes, bad indices, no game, no service,
+  the 256-name cap, read-only), `on_fold` (called with the new state on each title click, not for an API 26 mod, a
+  non-function refused), and the bundled `primer-helper` guide: `guide.lua`'s 26 primers once each in order with their
+  numerals and known regions, the four missable ones; the grouping for primers I and II known (Known 2/26, the first 8
+  regions in story order with counts, the rest as one line, a click opening one region's spots right under its row
+  with the later regions after them (a click there opens one too), another closing it, an
+  Esc › Mods row opening a region beyond the 8, a region gone when learnt, one line at 26/26, a place without a name);
+  and the NavMap (map 382) window: field only, folded by default, the player's unfold kept across leaving and coming
+  back, Esc › Mods folding it, left of the Airship Helper's window with a gap and clear of the game's list at 16:9 and
+  21:9.
 - EditMode `ModdingTests` (`ModdingCheatToastTests.cs`): a pickup feed in a laid-out panel measures every Primer
   Helper toast and every cheat's refusal (before the grant is queued and when the game thread says no): the toast is
   the mod's name and the reason first, every reason the host and the game can give is said short and shows whole

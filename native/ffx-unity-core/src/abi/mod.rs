@@ -5,6 +5,7 @@ mod atel; // lane B68 (atel-view)
 mod battle;
 mod battle_cameras; // lane B52 (battle-cameras)
 mod cheats; // lane B290 (mod-actions): grant AP for mods and menus
+mod save_editor; // lane B416 (save-editor-1): live save-block editor ABI
 mod classic;
 mod cloister; // lane B33 (cloister-skip)
 mod core;
@@ -36,6 +37,8 @@ mod import_recent; // lane B8 (loading screens)
 pub(crate) mod map; // lane B12 (map)
 mod media;
 mod minigame; // lane B163 (small-fixes)
+mod mix; // lane B421 (mix-tracker)
+pub(crate) mod pause; // lane B418 (pause-menu-polish)
 mod lightning; // lane B248 (thunder-plains)
 mod ronso; // lane B270 (ronso-hint)
 mod capture; // lane B291 (capture-helper)

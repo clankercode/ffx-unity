@@ -89,11 +89,12 @@ Button.pc-setting:hover, Button.pc-setting:focus, .pc-setting.ui-row-selected { 
 .pc-report-layer.pc-report-dragging { background-color: rgba(6, 21, 28, 0); }
 .pc-report-layer.pc-report-moved { background-color: rgba(6, 21, 28, 0.2); }
 .pc-report { margin-top: 16%; max-width: 86%; padding: 20px 24px; }
-/* the title row is the box's handle: its cursor says so over its whole width, and a two-bar grip lies beside the title */
-.pc-report-title-row { flex-direction: row; align-items: center; margin-bottom: 6px; -unity-cursor: move; }
+/* the title row is the box's handle: a two-bar grip lies beside the title. `cursor: move-arrow` shows in the Editor only
+   (players need a texture cursor; Unity has no `-unity-cursor`, which warned on import). */
+.pc-report-title-row { flex-direction: row; align-items: center; margin-bottom: 6px; cursor: move-arrow; }
 .pc-report-title { font-size: 24px; color: #f1e9cd; -unity-font-style: bold; }
 .pc-report-grip { flex-shrink: 0; width: 12px; height: 12px; margin-left: 8px; border-left-width: 4px; border-right-width: 4px; border-color: #7fa8a0; border-radius: 2px; }
-.pc-report-note { font-size: 15px; color: #cfe3dd; white-space: normal; margin-bottom: 10px; -unity-cursor: move; }
+.pc-report-note { font-size: 15px; color: #cfe3dd; white-space: normal; margin-bottom: 10px; cursor: move-arrow; }
 .pc-report-help { font-size: 14px; color: #ace0d4; margin: 8px 0 0 0; }
 .pc-report-input .unity-base-text-field__input { margin: 0; color: #f4f5ec; background-color: #091f29; border-width: 1px; border-color: #84c8ba; border-radius: 4px; padding: 8px 10px; font-size: 16px; white-space: normal; -unity-text-align: upper-left; --unity-cursor-color: #f4f5ec; --unity-selection-color: rgba(132, 200, 186, 0.35); }
 .pc-report-input:focus .unity-base-text-field__input { border-color: #f3c787; }
@@ -137,6 +138,10 @@ Button.pc-report-btn:active { background-color: #346a72; }
 .pc-mod-section:hover, .pc-mod-section.ui-row-selected { background-color: #214c56; border-color: #f3c787; border-left-color: #f3c787; }
 .pc-mod-section-title { color: #f1e9cd; font-size: 18px; -unity-font-style: bold; flex-shrink: 1; white-space: normal; }
 .pc-mod-section-count { color: #87cec0; font-size: 14px; flex-shrink: 0; margin-left: 10px; }
+.pc-mod-section-locked { background-color: #162930; border-color: #364e52; border-left-color: #4f6a6d; opacity: 0.72; }
+.pc-mod-section-locked:hover, .pc-mod-section-locked.ui-row-selected { background-color: #1d353d; border-color: #6b888c; border-left-color: #6b888c; }
+.pc-mod-section-locked .pc-mod-section-title { color: #9db2b3; }
+.pc-mod-section-locked .pc-mod-section-count { color: #7b9698; }
 .pc-mod-in-section { margin-left: 14px; }
 .pc-mod-action-row {
     flex-direction: row; align-items: center; margin: 2px 0; padding: 7px 12px; min-height: 38px; flex-shrink: 0;
