@@ -3749,6 +3749,33 @@ mod tests {
         }
     }
 
+    /// Lane B430's review: what a command's calculation pays the steal recorder when nothing was
+    /// stolen (an Attack, an Item, a missed Steal): two flag scans and no lock. The number is an
+    /// upper bound: the tests' memory is a hash map of bytes, far slower to read than the game's.
+    #[test]
+    fn a_command_without_a_steal_pays_two_flag_scans_and_no_lock() {
+        use std::time::Instant;
+        let m = battle();
+        let rec = hit_record();
+        let mut seen = Overkills::default();
+        read(&m, 0, &mut seen);
+        // one steal, taken; the game's hit frame has cleared its flag
+        calc(&m, |m| stole(m, rec));
+        m.put(rec + 7, &[0]);
+        const COMMANDS: u32 = 20_000;
+        let started = Instant::now();
+        for _ in 0..COMMANDS {
+            calc(&m, |_| {});
+        }
+        let ns = started.elapsed().as_nanos() as f64 / f64::from(COMMANDS);
+        eprintln!(
+            "ffxu battle: the steal recorder on a command calculation without a steal: {ns:.0} ns \
+             (two flag scans of 31 actors x 2 hit records x 2 flags, on the tests' hash-map memory)"
+        );
+        assert_eq!(read(&m, 1, &mut seen).stolen.as_slice().len(), 1, "nothing was taken from the commands without a steal");
+        assert!(ns < 100_000.0, "the recorder costs {ns} ns per command calculation");
+    }
+
     #[test]
     fn only_steals_that_got_something_are_kept() {
         let m = battle();
