@@ -171,6 +171,34 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void MapViewIsFogRevealedUsesWorldThenOrigin()
+        {
+            // Review B371: MapView.IsFogRevealed passed (origin, cell, world) into IsWorldRevealed(world, origin, cell).
+            var go = new GameObject("MapFog IsFogRevealed test");
+            try
+            {
+                var view = go.AddComponent<MapView>();
+                const System.Reflection.BindingFlags any = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+                var bitmap = (byte[])typeof(MapView).GetField("_fogBitmap", any)!.GetValue(view);
+                Array.Clear(bitmap, 0, bitmap.Length);
+                RevealDiamond(bitmap, 10, 20);
+                typeof(MapView).GetField("_fogRoomActive", any)!.SetValue(view, true);
+                typeof(MapView).GetField("_fogOriginX", any)!.SetValue(view, -1125f);
+                typeof(MapView).GetField("_fogOriginZ", any)!.SetValue(view, 1352.5f);
+                typeof(MapView).GetField("_fogCellSize", any)!.SetValue(view, 40f);
+
+                var inside = new Vector3(-1125f + 10.5f * 40f, 0f, 1352.5f - 20.5f * 40f);
+                var outside = new Vector3(-1125f + 40.5f * 40f, 0f, 1352.5f - 50.5f * 40f);
+                Assert.That(view.IsFogRevealed(inside), Is.True);
+                Assert.That(view.IsFogRevealed(outside), Is.False);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(go);
+            }
+        }
+
+        [Test]
         public void MarkersFollowFogRulesAndAlwaysShowPlayerAndDestination()
         {
             var bmp = new byte[MapFog.BitmapBytes];
