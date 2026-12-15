@@ -613,6 +613,7 @@ namespace FFXU.Modding
             public int IdentityHash;
             public Vector3 WorldAnchor;
             public float PeakHoldAge;
+            public bool Moving;
             public bool HasScreen;
             public Vector2 ScreenAnchor;
         }
@@ -622,7 +623,8 @@ namespace FFXU.Modding
         /// <summary>
         /// Steps battler <paramref name="battler"/>'s smoothed 3D world-space head anchor toward <paramref name="rawHead"/>.
         /// Idle oscillations within the world-space deadzone (scaled by <paramref name="battlerHeight"/>) produce zero
-        /// anchor motion; large moves (running forward to attack) follow smoothly; teleports / identity changes / cuts snap.
+        /// anchor motion; real moves (running forward or flying up/down) track directly to <paramref name="rawHead"/>
+        /// without permanent deadzone offset or jump discontinuities; teleports / identity changes / cuts snap.
         /// </summary>
         public Vector3 StepWorld(int battler, int identityHash, Vector3 rawHead, float battlerHeight, float dt, bool snap)
         {
@@ -634,66 +636,54 @@ namespace FFXU.Modding
                 slot.IdentityHash = identityHash;
                 slot.WorldAnchor = rawHead;
                 slot.PeakHoldAge = 0f;
+                slot.Moving = false;
                 return rawHead;
             }
 
             float h = Mathf.Clamp(battlerHeight > 1f ? battlerHeight : 16f, 8f, 45f);
             Vector3 diff = rawHead - slot.WorldAnchor;
             float dist = diff.magnitude;
-            if (dist > h * 2.5f)
+            if (dist > h * 2.0f)
             {
                 slot.WorldAnchor = rawHead;
                 slot.PeakHoldAge = 0f;
+                slot.Moving = false;
                 return rawHead;
             }
 
             float clampedDt = Mathf.Clamp(dt, 0f, 0.25f);
             if (clampedDt <= 0f) return slot.WorldAnchor;
 
-            // Horizontal XZ deadzone: absorbs idle swaying/breathing
             float dzXZ = Mathf.Clamp(h * 0.14f, 1.8f, 4.5f);
+            float dzDown = Mathf.Clamp(h * 0.28f, 3.8f, 7.5f);
             float horizDist = Mathf.Sqrt(diff.x * diff.x + diff.z * diff.z);
-            if (horizDist > dzXZ)
+
+            // Real motion beyond the idle deadzone enters active tracking so horizontal runs and flying
+            // ascents/descents follow tightly and settle directly onto the new head with zero permanent offset.
+            if (!slot.Moving && (horizDist > dzXZ || diff.y > dzDown || diff.y < -dzDown))
+                slot.Moving = true;
+
+            if (slot.Moving)
             {
-                float excess = horizDist - dzXZ;
-                float tau = horizDist > dzXZ * 2.5f ? 0.08f : 0.25f;
-                float a = 1f - Mathf.Exp(-clampedDt / tau);
-                float move = excess * a;
-                float inv = 1f / horizDist;
-                slot.WorldAnchor.x += diff.x * inv * move;
-                slot.WorldAnchor.z += diff.z * inv * move;
+                slot.PeakHoldAge = 0f;
+                float a = 1f - Mathf.Exp(-clampedDt / 0.06f);
+                slot.WorldAnchor += diff * a;
+                if ((rawHead - slot.WorldAnchor).magnitude <= 0.35f)
+                    slot.Moving = false;
+                return slot.WorldAnchor;
             }
 
-            // Vertical Y peak-holding crown: quickly latches onto the idle bob's crest and holds it steady across
-            // the full down-stroke (dzDown covers typical idle bobbing amplitude). If the battler genuinely moves
-            // lower (kneeling/landing) by more than dzDown, follow smoothly; if it stays stably below the crown for
-            // >1.4 s without returning near the crest, gently settle down.
-            float dzDown = Mathf.Clamp(h * 0.28f, 3.8f, 7.5f);
+            // Idle vertical Y peak-holding crown: latches onto the idle bob's crest and holds it steady across
+            // the full down-stroke (dzDown covers typical idle bobbing amplitude). If the battler settles lower
+            // within dzDown for >1.4 s without returning near the crest, gently drift down.
             if (diff.y > 0f)
             {
                 slot.PeakHoldAge = 0f;
-                if (diff.y <= dzDown)
-                {
-                    // Latch onto the idle bob's crest immediately so subsequent cycles produce 0.00 jitter.
-                    slot.WorldAnchor.y = rawHead.y;
-                }
-                else
-                {
-                    float a = 1f - Mathf.Exp(-clampedDt / 0.08f);
-                    slot.WorldAnchor.y += diff.y * a;
-                }
+                slot.WorldAnchor.y = rawHead.y;
             }
             else if (diff.y >= -0.6f)
             {
                 slot.PeakHoldAge = 0f;
-            }
-            else if (diff.y < -dzDown)
-            {
-                slot.PeakHoldAge = 0f;
-                float excess = diff.y + dzDown; // negative
-                float tau = -diff.y > dzDown * 2.0f ? 0.08f : 0.22f;
-                float a = 1f - Mathf.Exp(-clampedDt / tau);
-                slot.WorldAnchor.y += excess * a;
             }
             else
             {
