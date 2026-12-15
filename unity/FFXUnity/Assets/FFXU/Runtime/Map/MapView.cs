@@ -451,10 +451,23 @@ namespace FFXU.Runtime.RoomMap
 
         private void LoadRoom(FfxGame game, Snapshot s)
         {
+            var world = StateView3D.Instance;
+            // Lane B377: whether the 3D view has this level's map in is asked here and handed on as a fact, so the
+            // frame's own code below runs in a test without the 3D view (MapViewLoadRoomTests)
+            LoadRoom(game, s, world != null && world.MapLevel == s.World.Level);
+        }
+
+        /// <summary>
+        /// One frame of the room's load. <paramref name="mapIn"/>: the 3D view (<see cref="StateView3D.Instance"/>) has
+        /// this level's map in. The ways taken frame after frame (a room that is ready, no room with a map, a load in
+        /// flight) allocate nothing (<see cref="PlaceNamesLoad"/> and <see cref="RoomLoad"/> say why); a load that
+        /// starts or ends allocates, on those frames only.
+        /// </summary>
+        internal void LoadRoom(FfxGame game, Snapshot s, bool mapIn)
+        {
             string level = s.World.Level;
             int map = s.World.Map;
-            var world = StateView3D.Instance;
-            if (world == null || world.MapLevel != level || !level.StartsWith("/map/", StringComparison.Ordinal))
+            if (!mapIn || !level.StartsWith("/map/", StringComparison.Ordinal))
             {
                 if (_level != "" && (level != _level || map != _map)) Forget();
                 return;
@@ -469,7 +482,7 @@ namespace FFXU.Runtime.RoomMap
             {
                 _placesLanguage = language;
                 // the names come from the player's own files; parsing the catalogue is too slow for a frame
-                _loadingPlaces = FrameWorkers.Run(() => MapData.ParsePlaces(game.ClassicMapCatalogue(language)));
+                _loadingPlaces = new PlaceNamesLoad(game, language).Start();
             }
             if (_loadingPlaces is { IsCompleted: true })
             {
@@ -481,11 +494,7 @@ namespace FFXU.Runtime.RoomMap
             if (_loading == null)
             {
                 _loadingLevel = level; _loadingMap = map;
-                _loading = FrameWorkers.Run(() =>
-                {
-                    var data = MapData.Parse(game.ClassicMapGameData(level), map);
-                    return (data, data?.Walk != null ? WalkGeometry.Build(data.Walk, data.Exits) : null);
-                });
+                _loading = new RoomLoad(game, level, map).Start();
                 return;
             }
             if (!_loading.IsCompleted) return;
@@ -495,6 +504,9 @@ namespace FFXU.Runtime.RoomMap
             if (!done.IsCompletedSuccessfully)
                 Debug.LogWarning($"ffx: map: {level}: the room's data could not be read ({done.Exception?.GetBaseException().Message})");
             (_data, _walk) = done.IsCompletedSuccessfully ? done.Result : (null, null);
+            // the 3D view, read where its room is first needed: it had this level's map in at the top of this call
+            // (that is what mapIn says), and nothing in the call replaces it
+            if (StateView3D.Instance is not { } world) return;
             _renderer ??= new MapRenderer();
             _found.Clear();
             _foundKinds.Clear();
@@ -538,6 +550,46 @@ namespace FFXU.Runtime.RoomMap
             _snap = true;
             Name();
             Debug.Log($"ffx: map: {level}: {_renderer.RoomParts} room part(s) with {_renderer.RoomLayers} blended layer(s), {_renderer.FloorTriangles} floor triangle(s), {_data?.Exits.Length ?? 0} exit(s)");
+        }
+
+        /// <summary>
+        /// Lane B377: the place names' load. Its inputs are kept in an object that is made when the load starts. They
+        /// used to be kept by a lambda in <see cref="LoadRoom"/>, and C# makes a method's closures on entering the
+        /// method: every frame, in every room, allocated for work that starts on a few frames (64 B a frame).
+        /// </summary>
+        private sealed class PlaceNamesLoad
+        {
+            private readonly FfxGame _game;
+            private readonly string _language;
+
+            internal PlaceNamesLoad(FfxGame game, string language) { _game = game; _language = language; }
+
+            /// <summary>Reads the map catalogue's place names on a frame worker.</summary>
+            internal Task<Dictionary<int, string>> Start() => FrameWorkers.Run<Dictionary<int, string>>(Read);
+
+            private Dictionary<int, string> Read() => MapData.ParsePlaces(_game.ClassicMapCatalogue(_language));
+        }
+
+        /// <summary>
+        /// Lane B377: the room's data load (the map's data and its walkable floor's geometry), made when the load
+        /// starts like <see cref="PlaceNamesLoad"/>.
+        /// </summary>
+        private sealed class RoomLoad
+        {
+            private readonly FfxGame _game;
+            private readonly string _level;
+            private readonly int _map;
+
+            internal RoomLoad(FfxGame game, string level, int map) { _game = game; _level = level; _map = map; }
+
+            /// <summary>Reads the room on a frame worker.</summary>
+            internal Task<(MapData? Data, WalkGeometry? Walk)> Start() => FrameWorkers.Run<(MapData? Data, WalkGeometry? Walk)>(Read);
+
+            private (MapData? Data, WalkGeometry? Walk) Read()
+            {
+                var data = MapData.Parse(_game.ClassicMapGameData(_level), _map);
+                return (data, data?.Walk != null ? WalkGeometry.Build(data.Walk, data.Exits) : null);
+            }
         }
 
         internal static bool IsSkyRenderer(IReadOnlyList<Renderer>? skies, Renderer renderer)
