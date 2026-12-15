@@ -384,11 +384,27 @@ namespace FFXU.Modding
                     {
                         foundInOverdrive = BattleIdsContains(s.Menus.BattleIds, TargetRonsoRage);
                         Log($"Kimahri battle Overdrive list open: window=0x{s.Menus.BattleWindow:x}, depth={s.Menus.BattleDepth}, count={s.Menus.BattleIds.Length / 2}, has 0x{TargetRonsoRage:x4}={foundInOverdrive}");
-                        // Scroll down to row 10 so the newly unlocked 11th Rage is visibly highlighted in the still.
-                        for (int k = 0; k < 5; k++)
+                        // Verify live battle safety gate: save-editor edits are refused on the game thread while in battle.
+                        long bTicket = host.Game.SaveEditorApply("{\"op\":\"set_ronso_rage\",\"cmd\":12403,\"unlocked\":false}");
+                        if (bTicket <= 0)
+                        { Finish(false, "SaveEditorApply in battle did not return a ticket: " + host.Game.LastError); yield break; }
+                        string bJson = "";
+                        double bWait = Time.realtimeSinceStartupAsDouble + 5.0;
+                        FfxGame.GrantState bState = FfxGame.GrantState.Pending;
+                        while (bState == FfxGame.GrantState.Pending && Time.realtimeSinceStartupAsDouble < bWait)
+                        {
+                            bState = host.Game.SaveEditorResult(bTicket, out bJson);
+                            if (bState == FfxGame.GrantState.Pending) yield return null;
+                        }
+                        if (bState != FfxGame.GrantState.Done || !bJson.Contains("\"ok\":false") || !bJson.Contains("not in battle"))
+                        { Finish(false, $"in-battle save edit was not refused as 'not in battle': state={bState}, json={bJson}"); yield break; }
+                        Log("verified in-battle safety gate refusal: " + bJson);
+                        // Scroll down so the newly unlocked 11th Rage is visibly on screen in the still.
+                        yield return WaitUpdates(host, 10);
+                        for (int k = 0; k < 7; k++)
                         {
                             host.TapUpdates(DownScan);
-                            yield return WaitUpdates(host, 6);
+                            yield return WaitUpdates(host, 8);
                         }
                         yield return WaitFrames(12);
                         yield return Shot("08-battle-kimahri-overdrive");
