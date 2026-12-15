@@ -2622,6 +2622,13 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      Try ×2 and ×4 too: the pieces stay with the body.
      Result:
 
+372. **Drag the bug report box** (B409 report-drag, 0c785541f). Open the bug report (its key), then drag the box
+     by its title row, its note or an empty part of the panel: it follows the mouse 1:1 and stays on screen. A click
+     in the text field or on a button never starts a drag, and typing still works after a drag. The dim behind it
+     fades while dragging and stays light after a move; the box opens in the same place next time. Try a window
+     resize or another UI scale with it moved.
+     Result:
+
 ## Done
 
 291. **Zanarkand cloister skip lands you at Spectral Keeper** (B321 zanarkand-cloister, 0c1f5f322). Enter the Zanarkand
