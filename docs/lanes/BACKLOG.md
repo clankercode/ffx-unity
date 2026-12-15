@@ -3775,3 +3775,8 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   timing before the blur, room-load fog snap held until ready, blank row descriptions take no space; 411/0, sweep
   3/3, live omeg00 PASS). Batch 25 POSTLAND OK. Owner check 357. Added the settings-row description slot
   (`.pc-setting-desc`) that #362 fills. Follow-up: Map README still says "per-texel" start times (now per cell).
+- B392 aeons-page-ux LANDED 23285a30e (lane d8f1e818c; agy Neon lane + agy Neon review: land with follow-ups, fixes:
+  preload yields on character loads, framing sliced across frames 63 -> 32 ms tick, closing-frame presses kept, nav
+  taps cleared on Back; 211/211, sweep 3/3, 10/10 aeons in 1.66 s, +16.6 MB resident). Batch 26 POSTLAND OK. Owner
+  check 358. Follow-up: boot preload's FinishIdleFrames still runs FitView twice on one frame (32 ms tick, setup
+  19 ms) -> slice under 16 ms.

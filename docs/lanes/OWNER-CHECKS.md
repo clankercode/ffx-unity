@@ -2527,6 +2527,13 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      number". Walk into fog in the Omega Ruins: does it clear smoothly, at ×1 and ×4?
      Result:
 
+358. **Aeons page: models ready at once, one Back, every device** (B392 aeons-page-ux, 23285a30e).
+     All 10 aeon models load in the background from start-up, so scrolling never shows a placeholder letter; one
+     Back leaves the Aeons page from the roster or status; Yojimbo and the Magus Sisters' Abilities tab says they
+     can't learn abilities; Left/Right switch tabs and L1/R1 switch aeon from every view, with pad, keyboard or mouse
+     alone. Open Triangle › Aeons right after loading a save and scroll fast: any letter? Does one Back leave?
+     Result:
+
 ## Done
 
 291. **Zanarkand cloister skip lands you at Spectral Keeper** (B321 zanarkand-cloister, 0c1f5f322). Enter the Zanarkand
