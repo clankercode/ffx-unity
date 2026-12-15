@@ -2588,6 +2588,75 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      competition, or goals that don't stick after a save and reload?
      Result:
 
+367. **Settings rows say what they do** (B406 settings-descriptions, edca685ad). Esc › Settings: move through the rows
+     of each page; the line under the list explains the row in plain words (68 rows; a few, like the volume sliders,
+     stay blank on purpose). Audio › Movies now says it only sets the sound of replacement movies, since the game's
+     own movies follow Music, Sound effects and Voice. Any line wrong, unclear or clipped at your interface scale?
+     Result:
+
+368. **Customize shows who owns each piece, what is worn, and its sell price** (B410 customize-gear-info,
+     2c15f9c33). Main menu › Customize: each weapon/armour row names its owner, marks pieces being worn, and shows
+     its Gil sell price (the same as the Weapon Shop's Sell); the slot card shows "Cannot be sold" for Celestial
+     weapons and Brotherhood. Change equipment and come back: the marks follow. Wrong owner, missing mark or a price
+     that differs from the shop?
+     Result:
+
+369. **Calm Lands grass tufts take and cast shadows** (B401 calm-lands-grass-shadows, c8ef1932a). Remastered, Calm
+     Lands (nagi00) on a sunny slope: each tuft now sits in its own soft shadow, tufts inside the party's or the
+     chocobo's shadow darken, and posts' shadows cross blended ground. In Mi'ihen (mihn00) the swaying plants cast
+     too. Classic looks the same as before. Tufts still look pasted on, shadow acne, or a cost you can feel?
+     Result:
+
+370. **Battle UI polish** (B402 battle-ui-polish, a8d93bca7). (a) Dark Element (Cavern of the Stolen Fayth) at ×3:
+     the HP plate and badges stay steady while its parts float, and still follow it when it moves. (b) Flee a
+     battle with nothing gained: the empty results screen is skipped; with a level-up, items or gil it shows as
+     before. (c) A boss bar (e.g. Anima at Remiem) uses the same soft glass blur as the menu background. (d) The
+     CTB bar: small or dark fiends (Mimic in Omega Ruins) fill their portrait and are lit up. Note: after a steal
+     the results still show and read "No items" (stolen items go straight to the bag); say if you want those
+     skipped too or listed.
+     Result: owner 2026-12-16, on the steal note: list them under a "STOLEN" subheading; it should look nice and
+     be obvious it wasn't a drop. → B430 results-stolen. (a)-(d) not yet tried.
+
+371. **Omega Ruins Mimics draw whole** (B419 mimic-look, ff0271832). In Omega Ruins, fight a Mimic (the four
+     treasure-chest swarms): every floating chest, metal and stone piece (43-93 of them) now draws and moves around
+     the glowing core, in both looks, instead of the old dark lump. Their CTB portrait shows the swarm, not "M".
+     Try ×2 and ×4 too: the pieces stay with the body.
+     Result:
+
+372. **Drag the bug report box** (B409 report-drag, 0c785541f). Open the bug report (its key), then drag the box
+     by its title row, its note or an empty part of the panel: it follows the mouse 1:1 and stays on screen. A click
+     in the text field or on a button never starts a drag, and typing still works after a drag. The dim behind it
+     fades while dragging and stays light after a move; the box opens in the same place next time. Try a window
+     resize or another UI scale with it moved.
+     Result:
+
+373. **Save details list the whole party** (B420 save-party-all, 1ec81b992). Open a save list (Esc › Saves, the Save
+     game screen, or Load) and pick a late save (e.g. 638 in the Classic book, Gagazet): the details table lists
+     every character who has joined, the front line first, a thin rule, then the reserve; aeons never. An early
+     save lists only who had joined then. Try 85% and 150% UI scale, and a 21:9 window.
+     Result:
+
+374. **Ticks/s on the FPS card** (B408 fps-ticks, 65356e976). Press `-` for the FPS card: two tabs, FPS and TK/S.
+     TK/S shows the game's own ticks per second against what the speed asks (30 at ×1, 60 at ×2): green bars when
+     it keeps up, amber or red when it falls behind. Click the graph to swap rate and time (`144 FPS` ↔ `6.9 MS`,
+     `30 TK/S` ↔ `33 MS/TK`); clicks on the tabs or graph never reach the game. Try ×2 and ×4, a pause (bars stay
+     green) and a room load (reads red for a moment).
+     Result:
+
+375. **Save editor mod** (B416 save-editor-1, f9daf1332). Settings › Mods › Allow cheat mods on, then Esc › Mods ›
+     Save Editor: change who is in the party (join, front line, reserve; the Triangle menu follows at once), unlock
+     or lock Kimahri's Ronso Rages (the two starting ones stay), and set or reset the Omega Ruins chests and the
+     12-chest minigame. Save, reload: the changes stay. In battle it refuses ("not in battle"); with cheats off its
+     sections fold and grey out.
+     Result:
+
+376. **Quit to the start screen and menu polish** (B418 pause-menu-polish, 47785e1b0). Esc › Quit…: "Quit to Start
+     Screen" returns to the title from the field, a battle or a cutscene; greyed with a reason when it can't (game
+     paused with Start: "Resume the game first"; already quitting; save or load under way; at the start screen).
+     Move & Sweep: menus that hold ×1 (config, shops, name entry, save/load, Triangle) give the speed back on close,
+     and the sphere grid no longer drops to ×1 for a moment.
+     Result:
+
 ## Done
 
 291. **Zanarkand cloister skip lands you at Spectral Keeper** (B321 zanarkand-cloister, 0c1f5f322). Enter the Zanarkand

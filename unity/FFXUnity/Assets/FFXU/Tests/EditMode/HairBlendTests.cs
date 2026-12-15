@@ -283,7 +283,9 @@ namespace FFXU.Tests
                 Assert.That(body.GetFloat("_ShadowReceive"), Is.EqualTo(1));
                 Assert.That(body.GetShaderPassEnabled("ShadowCaster"), Is.True);
                 ShadowSettings.Material(mapBlend, "map");
-                Assert.That(mapBlend.GetFloat("_ShadowReceive"), Is.EqualTo(0), "a map's blended material: neither, as before");
+                // lane B401: a map's blended material with a cut and the depth write is a cut surface (grass tufts): it
+                // takes the shadow; it still never casts through the map's rule
+                Assert.That(mapBlend.GetFloat("_ShadowReceive"), Is.EqualTo(1), "a map's cut blended surface receives (B401)");
                 Assert.That(mapBlend.GetShaderPassEnabled("ShadowCaster"), Is.False);
             }
             finally

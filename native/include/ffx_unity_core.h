@@ -48,6 +48,9 @@ int32_t ffxu_timing(ffxu_game *g, char *buf, uint32_t cap);
 int32_t ffxu_snapshots(ffxu_game *g, ffxu_buf *prev, ffxu_buf *curr, char *buf, uint32_t cap);
 int32_t ffxu_snapshots_held(ffxu_game *g, ffxu_buf *prev, ffxu_buf *curr, char *buf, uint32_t cap);
 int64_t ffxu_snapshot_update(ffxu_game *g);
+/* The game's ticks (`Sg_MainLoop` calls, 30 a second at 1×) so far, or -1 without a game. The FPS
+ * HUD's ticks/s card samples this every display frame; a cheap counter read, no state parse. */
+int64_t ffxu_snapshot_tick(ffxu_game *g);
 
 /* ABI 3 FXDR: bit 0 of the little-endian word at offset 6 means glow
  * follows Main VFX (always before DTT). This bit describes the returned
@@ -174,6 +177,18 @@ int32_t ffxu_set_menu_repeat_speed(int32_t preset);
  * frontend keeps the player's speed there unless Settings > Game says otherwise).
  * For 1, 5, 7, 8, 9 and 10, bits 8..15 hold the controller and bits 16..31 the worker. 0 without a game. */
 uint32_t ffxu_minigame_state(ffxu_game *g);
+/* ffxu_pause_fade (lane B418): the game's own pause transition in the newest update, for the frontend's pause
+ * card and glass: its depth, 0 (none) to 64 (in full), 0x80 - g_PauseFade while g_PauseOn. Start steps it by 4
+ * an update each way, 16 updates in and 16 out (g_PauseOn stays set until the fade is back out). 0 without a game. */
+uint32_t ffxu_pause_fade(ffxu_game *g);
+/* ffxu_request_title (lane B418): "Quit to Start Screen": the game's own way back to the title (AtelJumpGameOver,
+ * as after a lost battle) at the next boundary, only where a load may go (load availability 1 or 7, not at the
+ * title). 1 queued, 0 refused or no game; the result is in ffxu_request_results. The frontend leaves a battle and
+ * closes a movie or menu first. */
+int32_t ffxu_request_title(ffxu_game *g);
+/* ffxu_take_title_result (lane B418): the last ffxu_request_title's outcome once its boundary job ran: 1 jumped,
+ * -1 refused (reason in ffxu_request_results), 0 not yet or nothing asked. A non-zero answer is read once. */
+int32_t ffxu_take_title_result(ffxu_game *g);
 
 /* ffxu_lightning_record (lane B248): the Thunder Plains' lightning dodge counters, as the game's own event scripts
  * keep them (native/ffx-unity-core/src/lightning.rs: each event's own variables, found as AtelGetRealVarAdrs

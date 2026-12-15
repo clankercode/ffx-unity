@@ -3830,6 +3830,56 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   `ffx_unity.h` lacks the blitz, classic, core and sphere_grid headers; no live read at the stadium menu or in a
   match; `SetBlitzGoals` (like every cheat) charges no mod Budget; Auto labelling at the stadium menu unchecked;
   smoke.c on ffxu-dev reuses return codes 7, 10, 33 and 36 (a failure there names two checks).
+- B406 settings-descriptions LANDED edca685ad (glm54 review: land with follow-ups, 7 line fixes); B410
+  customize-gear-info LANDED 2c15f9c33 (agy Neon review: land, 1 fix: owner index ≥18 shows no name); batch 35b
+  POSTLAND OK (native 874/0/4, EditMode 368/0/1 skipped). Follow-ups: (a) Mods footer rows (Reload all mods, Mods
+  folder) have no description and the allow-list test cannot see them; (b) Audio › Movies does not reach the game's
+  own movies (owner may want it to, or a plainer name); (c) no scrolled stills of lower Graphics/Game rows at 150%;
+  (d) Game › KO'd fighters line not traced in depth; (e) three stale FXXM "v2" doc comments (extra_menus.rs,
+  ExtraMenusState.cs, ExtraStyledPage.cs); (f) `with_gear_prices` taken per row in read_customize, once per call
+  would do.
+- B401 calm-lands-grass-shadows LANDED c8ef1932a (lane 04bd15496; agy Neon review: land, 5 fixes: BlendOp.Add cut
+  surfaces, back-facing caster normal, DrawPlantShadows guard, morph-only plants cast, far sky/emissive skipped).
+  Batch 37 POSTLAND OK (compile + 431/431). Owner check 369. mihn04 cost +0.149 ms main / +0.156 ms GPU. No follow-ups.
+- B402 battle-ui-polish LANDED a8d93bca7 (lane 02ddb4430; Opus review: land with follow-ups, 1 docs fix e925023cb).
+  Batch 37 POSTLAND OK. Owner check 370. Follow-ups: (a) Magic Urn B-E get no colour read-back (predates B402);
+  (b) boss-bar glass 20-battle leak check + p95 cost not run; (c) B411 reuses EmptyResultsSkip (brief updated
+  0d39d5735); (d) a steal of an item held at 99 is not a gain; (e) Mimic portrait live (sent to B419);
+  (f) `--portrait-until` timeout names its target; (g) ~625 command-line flags undocumented in dev-tools.md;
+  (h) results shown only for a steal read "No items" (owner's call, check 370).
+- B418 pause-menu-polish LANDED 47785e1b0 (lane c919571c2; Opus review: land with follow-ups, 4 fixes: no Quit to
+  Start Screen under the game's own pause (native title_rule + greyed row), the sphere grid keeps Move & Sweep speed,
+  Esc Home row reads "Quit…", a repeat quit reads "Already going to the start screen"). Owner check 376.
+  Follow-ups: (a) a Lua hook for the card titles and Quit rows; (b) the reset follows the game's start-up route.
+- B416 save-editor-1 LANDED f9daf1332 (lane 744f9dd48; agy Neon review: land with follow-ups, Mod API 26, 4 fix
+  commits: party slot/no-op moves, stale last_error, cheats-off lock in the Mods filter, short refusal toasts).
+  Owner check 375. Follow-ups: (a) the "Key bindings are corrupt" notice pokes out behind the Esc menu; (b) later
+  slices 2-5 (aeon attributes/join flags, gear, items/primers, blitzball); (c) census the 3 read-only OMEGA_FLAGS bits.
+- B408 fps-ticks LANDED 65356e976 (lane eb9613772; glm54 review: land with follow-ups, 5 fixes + 1 screenshot flag).
+  Owner check 374. Follow-ups: (a) paused time view reads "99 MS/TK" over full bars; (b) a room load reads red;
+  (c) presses on the card's number/unit reach the game; (d) whole-ms tick time; (e) GameInput claim lines per overlay.
+- B420 save-party-all LANDED 1ec81b992 (lane cd5ac62be; agy Neon review: land with follow-ups, 5 fixes: ReadParty
+  from the save body with join-flag + aeon guards (110/110 developer saves match), SavePartyTest no longer hijacks
+  SaveTest's flag, SaveHeader.Party removed, compact-layout caps for narrow/21:9, test fixtures fixed + fit/alloc
+  tests). Owner check 373. Follow-ups: (a) roomy mode with 1-4 members leaves spare space above the table (cosmetic);
+  (b) stock MenuSave_PackSave still writes front-line-only headers (FFXU no longer reads them).
+- B409 report-drag LANDED 0c785541f (lane 214b1581a; glm54 review: land with follow-ups, 2 fixes: 2f6b89327 five
+  pointer-id/cancel/mid-drag tests, 645c76d2a a cancelled pointer ends the drag + DragNoPointer instead of the panel's
+  invalid id -1). Batch 39 POSTLAND OK (91/91). Owner check 372. Follow-ups: (a) no check drives a real OS mouse,
+  touch or window focus loss (all synthetic events); (b) a window smaller than the box lets it overflow (predates
+  B409); (c) cursor during capture unverified; (d) share B421's WindowDrag later, once it has keep-focus,
+  zero-margin clamp, kept place and dim hooks.
+- B419 mimic-look LANDED ff0271832 (lane 713d7ca11; Opus-high review: land with follow-ups, fix ee8633d0b: Mimic
+  CTB portraits from the mesh-matrix pieces, ×2/×4 blend from the game's previous update). Batch 38 POSTLAND OK
+  (native + compile + 54/54). Owner check 371. The game draws Mimics with graphicAddMeshMatrix (0x00639170), 43-93
+  pieces; off-world base parts (ClassCharacter +0x20 = 1) are hidden. Follow-ups: (a) tests/smoke.c does not call
+  `ffxu_mesh_matrices`; (b) a live Mimic portrait self-test (Steal first, or a CTB shot from MimicLookSelfTest).
+- B407 blitz-xp LANDED 8da65f968 (lane a4bfc6659; glm54 review: land with follow-ups, document only:
+  `docs/blitzball-xp.md`). Batch 36 POSTLAND OK (compile + 158/158). 754 award stores censused, level curve
+  recomputed at 15 levels. Nothing run in the game; the doc lists its unverified items (action durations, the
+  +3 trigger, overtime/forfeit, tournament and League prizes, tutorial matches, Hi-Risk halving) each with a
+  "what would settle it" line. Follow-ups: (a) play one League match on a developer save and compare the 16 bytes
+  of match EXP at save 0x140a with the table; (b) trace `v258`, `v164`, `v273` for a complete per-play list.
 - B396 primer-scan-budget LANDED ec66eda72 (lane b268b2aef; Opus-high review: land with follow-ups, merged with B391 and
   moved to mod API 23). Batch 32 POSTLAND OK (compile + 372/372). Owner check 364. Follow-ups: the one-time migration
   turns Primer Helper on for players who chose Off while Off was the default (no record of that choice); "Open log

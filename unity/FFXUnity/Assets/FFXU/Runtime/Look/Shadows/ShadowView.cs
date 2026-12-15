@@ -106,6 +106,15 @@ namespace FFXU.Runtime.Looks
             go.AddComponent<Driver>();
         }
 
+        /// <summary>
+        /// Lane B401: <c>--shadows-sun=DEG</c> (dev builds) holds the shadow light at this elevation, the room's bearing
+        /// kept, for pictures with the sun low and high (5-85°).
+        /// </summary>
+        internal static readonly float? SunElevation =
+            BuildFlavor.IsDev && GameSettings.Arg("shadows-sun") is { Length: > 0 } s &&
+            float.TryParse(s, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float deg) &&
+            float.IsFinite(deg) ? Mathf.Clamp(deg, 5, 85) : (float?)null;
+
         private static readonly GlobalKeyword Keyword = GlobalKeyword.Create("FFXU_SHADOWS");
         private static readonly int ShadowId = Shader.PropertyToID("_FfxuShadow"), ToLightId = Shader.PropertyToID("_FfxuShadowToLight");
         private static Light? _light;
@@ -142,6 +151,7 @@ namespace FFXU.Runtime.Looks
             var light = Light();
             if (light == null) return;
             var want = ShadowRule.For(level, towardLight, keyColour, ambient, rebuiltRoom);
+            if (SunElevation is float sunEl) want = new ShadowLight(ShadowRule.WithElevation(want.Travel, sunEl), want.Strength);
             // classify the shown room's map parts immediately (after StateView3D has scaled and placed them)
             var parts = StateView3D.Instance?.MapParts;
             if (parts != null && parts.Count > 0 && !ReferenceEquals(parts, _trimmedParts))
