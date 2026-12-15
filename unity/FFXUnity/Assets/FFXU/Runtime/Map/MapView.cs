@@ -105,7 +105,7 @@ namespace FFXU.Runtime.RoomMap
             {
                 bool active = MapFog.ShouldMask(_fogRoomActive, FogOfWarEnabled);
                 _renderer.SetFog(active, Looks.LiveLook.Classic, _fogOriginX, _fogOriginZ, _fogCellSize, _fogBitmap, false, Time.realtimeSinceStartupAsDouble, snap: true);
-                if (active) _fogSnapNext = false;
+                if (active && _roomReady && _fogRevealedBits > 0) _fogSnapNext = false;
                 _fogLastEnabled = FogOfWarEnabled;
                 _fogLastClassic = Looks.LiveLook.Classic;
             }
@@ -757,6 +757,14 @@ namespace FFXU.Runtime.RoomMap
         {
             if (!game.ReadMapFog(_fogGeneration, out var info, _fogBitmap))
                 return false;
+            bool loading = GameHost.Instance?.View.Current is { } cur
+                && (cur.World.MapChange || cur.World.SceneLoading || cur.World.MapLoading);
+            return ApplyPolledFog(in info, loading, now);
+        }
+
+        internal bool ApplyPolledFog(in FfxGame.MapFogInfo info, bool loading, double now)
+        {
+            if (loading) _fogSnapNext = true;
 
             bool active = info.IsActive;
             bool enabled = FogOfWarEnabled;
@@ -770,6 +778,11 @@ namespace FFXU.Runtime.RoomMap
             if (!stateChanged && !originChanged && enabled == _fogLastEnabled && classic == _fogLastClassic
                 && (!active || _fogWalkableBuilt || _walk == null))
             {
+                if (!loading && _roomReady && _fogRoomActive && _fogRevealedBits > 0
+                    && _renderer != null && MapFog.ShouldMask(_fogRoomActive, enabled))
+                {
+                    _fogSnapNext = false;
+                }
                 return false;
             }
 
@@ -802,10 +815,11 @@ namespace FFXU.Runtime.RoomMap
             _fogLastEnabled = enabled;
             _fogLastClassic = classic;
             bool maskOn = MapFog.ShouldMask(active, enabled);
-            bool snap = _fogSnapNext || originChanged;
+            bool snap = _fogSnapNext || originChanged || loading || !_roomReady || _fogRevealedBits == 0;
             bool rendererChanged = _renderer != null
                 && _renderer.SetFog(maskOn, classic, _fogOriginX, _fogOriginZ, _fogCellSize, active ? _fogBitmap : null, bitmapChanged, now, snap);
-            if (_renderer != null && maskOn) _fogSnapNext = false;
+            if (_renderer != null && maskOn && !loading && _roomReady && _fogRevealedBits > 0)
+                _fogSnapNext = false;
             if (stateChanged || rendererChanged) FogUiRevision++;
             return stateChanged || rendererChanged;
         }
@@ -813,7 +827,9 @@ namespace FFXU.Runtime.RoomMap
         /// <summary>Lane B397 (fog-reveal): advances the Remastered fog reveal fade on real time; O(1) no-op when settled.</summary>
         private void TickFog(double now)
         {
-            if (_renderer != null && _renderer.TickFog(now))
+            if (_renderer == null) return;
+            bool wasAnimating = _renderer.FogAnimating;
+            if (_renderer.TickFog(now) || (wasAnimating && !_renderer.FogAnimating))
                 FogUiRevision++;
         }
 
