@@ -56,6 +56,7 @@ namespace FFXU.Tests
                 Flags = ExtraMenusStat.FlagGrows | ExtraMenusStat.FlagKnown,
             };
             st.AeonModel = 0; // no export: the tile falls back to the initial
+            st.Ctrl = 0x1a; // TkMenuCtrlSummon waits on the stat list
             return st;
         }
 
@@ -503,6 +504,189 @@ namespace FFXU.Tests
             Assert.That(s.Where, Is.EqualTo(ExtraWhere.Stats));
             Assert.That(s.ListCursor, Is.EqualTo(2));
             Assert.That(s.TabCount, Is.EqualTo(3));
+        }
+
+        [Test]
+        public void TheAeonPlacesTakeInputOnlyAtTheGamesWaitStates()
+        {
+            // lane B373 (owner report 2251): the record's focus comes from which windows are up, and they lag
+            // TkMenuCtrlSummon by a few updates. A place is ready only in the state the game waits for it in.
+            var st = AeonStats();
+            Assert.That(ExtraSituation.From(st).Ready, Is.True, "the stat list at 0x1a");
+            foreach (uint c in new uint[] { 0x18, 0x1b, 9, 0xb, 0xc })
+            {
+                st.Ctrl = c;
+                Assert.That(ExtraSituation.From(st).Ready, Is.False, $"stat window still up at ctrl {c:x}");
+            }
+            st.Focus = ExtraMenusState.FocusAeonList;
+            st.Window[3] = default;
+            foreach (uint c in new uint[] { 9, 0xb, 0xc, 0x10, 0x18, 0x22, 3 })
+            {
+                st.Ctrl = c;
+                Assert.That(ExtraSituation.From(st).Ready, Is.False, $"aeon list at ctrl {c:x}");
+            }
+            st.Ctrl = 0xd;
+            Assert.That(ExtraSituation.From(st).Ready, Is.True, "the aeon list at 0xd");
+            st.Focus = ExtraMenusState.FocusAeonCommands;
+            st.Window[0] = new ExtraMenusWindow { Present = true, Rows = 3, Cursor = 2, State = 5 };
+            foreach (uint c in new uint[] { 6, 0xd })
+            {
+                st.Ctrl = c;
+                Assert.That(ExtraSituation.From(st).Ready, Is.True, $"the tab bar at {c:x}");
+            }
+            st.Ctrl = 3;
+            Assert.That(ExtraSituation.From(st).Ready, Is.False, "the tab bar while the list reopens (3)");
+            st.Focus = ExtraMenusState.FocusAeonStatus;
+            st.Ctrl = 0xf;
+            Assert.That(ExtraSituation.From(st).Ready, Is.True, "the status view at 0xf");
+            st.Ctrl = 0xe;
+            Assert.That(ExtraSituation.From(st).Ready, Is.False, "the status view opening (0xe)");
+            // the tutorial drives its own steps: its readiness is the windows', as before
+            st.Flags |= ExtraMenusState.FlagTutorial;
+            Assert.That(ExtraSituation.From(st).Ready, Is.True);
+        }
+
+        /// <summary>
+        /// A scripted TkMenuCtrlSummon (ffx-menu tk.rs): each update steps the control state as the game does, and
+        /// the windows the record reads follow <paramref name="lag"/> updates behind, as live.
+        /// </summary>
+        private sealed class SummonGame
+        {
+            private readonly int _lag;
+            private readonly System.Collections.Generic.List<(uint ctrl, byte focus)> _shown = new();
+            public uint Ctrl = 0x1a;
+            public int ListCursor;
+            public int TabCursor = 2;
+            public uint Update = 1000;
+            public readonly StringBuilder Log = new();
+            public int StrayConfirms, StrayCancels, StrayMoves, MainMenuExits, NotEnough;
+
+            public SummonGame(int lag) { _lag = lag; }
+
+            private static byte FocusOf(uint ctrl) => ctrl switch
+            {
+                0xf or 0xe => ExtraMenusState.FocusAeonStatus,
+                0x10 or 0x11 or 0x12 or 0x13 or 0x14 or 0x15 or 0x16 or 0x17 => ExtraMenusState.FocusAeonGrowth,
+                0x18 or 0x19 or 0x1a or 0x1b or 0x1c or 0x1d or 0x1e or 0x1f => ExtraMenusState.FocusAeonStats,
+                9 or 0xa or 0xb or 0xc or 0xd => ExtraMenusState.FocusAeonList, // the summon list (re)opens
+                _ => ExtraMenusState.FocusAeonCommands, // 3-6: the tab bar
+            };
+
+            public ExtraMenusState Record()
+            {
+                var st = AeonStats();
+                st.Update = Update;
+                st.Ctrl = Ctrl;
+                // the windows show where the game was `_lag` updates ago
+                byte focus = _shown.Count > _lag ? _shown[_shown.Count - 1 - _lag].focus : FocusOf(Ctrl);
+                st.Focus = focus;
+                st.Window[0] = new ExtraMenusWindow { Present = true, Rows = 3, Cursor = (short)TabCursor, State = 5 };
+                st.Window[2] = focus == ExtraMenusState.FocusAeonGrowth
+                    ? new ExtraMenusWindow { Present = true, Rows = 8, Cursor = (short)ListCursor, State = 2 } : default;
+                st.Window[3] = focus == ExtraMenusState.FocusAeonStats
+                    ? new ExtraMenusWindow { Present = true, Rows = 10, Cursor = (short)ListCursor, State = 2 } : default;
+                return st;
+            }
+
+            /// <summary>One game update with the tapped scan (0 none).</summary>
+            public void Step(int scan)
+            {
+                _shown.Add((Ctrl, FocusOf(Ctrl)));
+                Update++;
+                uint before = Ctrl;
+                bool confirm = scan == ExtraMenusDriver.ScanConfirm, cancel = scan == ExtraMenusDriver.ScanCancel;
+                bool waits = Ctrl is 6 or 0xd or 0xf or 0x12 or 0x1a or 0x14 or 0x1c;
+                if (scan != 0 && !waits) { if (confirm) StrayConfirms++; else if (cancel) StrayCancels++; else StrayMoves++; }
+                switch (Ctrl)
+                {
+                    case 0xf: case 0x12: case 0x1a:
+                        if (cancel) Ctrl = 9;
+                        else if (confirm && Ctrl == 0x1a) { Ctrl = 0x1b; NotEnough++; } // HP: "not enough"
+                        else if (confirm && Ctrl == 0x12) Ctrl = 0x13;
+                        else if (scan == ExtraMenusDriver.ScanDown) ListCursor++;
+                        else if (scan == ExtraMenusDriver.ScanUp) ListCursor--;
+                        break;
+                    case 9: case 0xa: Ctrl = 0xb; break;
+                    case 0xb: Ctrl = 0xc; break;
+                    case 0xc: Ctrl = 0xd; break;
+                    case 0xd:
+                        if (cancel) Ctrl = 3; // more than one tab: back to the tab bar
+                        else if (confirm) Ctrl = TabCursor switch { 0 => 0xeu, 1 => 0x10u, _ => 0x18u };
+                        break;
+                    case 3: Ctrl = 4; break;
+                    case 4: Ctrl = 5; break;
+                    case 5: Ctrl = 6; break;
+                    case 6:
+                        if (cancel) { Ctrl = 0x22; MainMenuExits++; } // Aeons closes: the main Triangle menu
+                        else if (confirm) Ctrl = 0xa;
+                        else if (scan == ExtraMenusDriver.ScanRight) TabCursor = (TabCursor + 1) % 3;
+                        else if (scan == ExtraMenusDriver.ScanLeft) TabCursor = (TabCursor + 2) % 3;
+                        break;
+                    case 0xe: Ctrl = 0xf; ListCursor = 0; break;
+                    case 0x10: case 0x11: Ctrl = 0x12; ListCursor = 0; break;
+                    case 0x18: case 0x19: Ctrl = 0x1a; ListCursor = 0; break;
+                    case 0x1b: Ctrl = 0x1c; break;
+                    case 0x1c: if (confirm || cancel) Ctrl = 0x19; break;
+                    case 0x13: Ctrl = 0x14; break;
+                    case 0x14: if (confirm || cancel) Ctrl = 0x11; break;
+                }
+                if (scan != 0) Log.Append($"[{before:x}>{Ctrl:x} {Name(scan)}] ");
+            }
+        }
+
+        [Test]
+        public void TwentyFastTabSwitchesSendNoInputTheGameDoesntWaitFor([Values(0, 3, 6)] int lag, [Values(1, 3)] int speed)
+        {
+            // lane B373 (owner report 2251, ×3): Abilities ↔ Attributes clicked 20 times as fast as a mouse goes. Every
+            // tap the driver sends must land where TkMenuCtrlSummon waits for it: no Confirm on a stat list that just
+            // opened (HP: "not enough"), no Cancel on the tab bar (Aeons closes to the main menu), nothing in between.
+            // The page runs once a frame (60 fps), the game `speed` updates a frame; the record's windows lag `lag`.
+            var game = new SummonGame(lag);
+            var d = new ExtraMenusDriver();
+            double now = 0;
+            int clicks = 0, sent = 0;
+            for (int f = 0; f < 900; f++)
+            {
+                now += 1.0 / 60;
+                var s = ExtraSituation.From(game.Record());
+                if (f % 12 == 0 && clicks < 20) // a click every 0.2 s: faster than a view closes and opens
+                {
+                    int tab = clicks % 2 == 0 ? 1 : 2;
+                    if (d.ClickTab(tab, s, now)) clicks++;
+                }
+                int scan = d.NextScan(s, open: true, blocked: false, playerActed: false, now);
+                if (scan != 0) sent++;
+                game.Step(scan);
+                for (int k = 1; k < speed; k++) game.Step(0);
+            }
+            TestContext.WriteLine($"lag {lag} x{speed}: {clicks} clicks, {sent} taps, end {game.Ctrl:x}: {game.Log}");
+            Assert.That(clicks, Is.EqualTo(20));
+            Assert.That(game.NotEnough, Is.EqualTo(0), "a Confirm reached the stat list (HP: not enough)");
+            Assert.That(game.MainMenuExits, Is.EqualTo(0), "a Cancel at the tab bar closed Aeons");
+            Assert.That(game.StrayConfirms + game.StrayCancels + game.StrayMoves, Is.EqualTo(0), "a tap in a state that reads none");
+            Assert.That(game.Ctrl, Is.EqualTo(0x1au), "the last click (Attributes) is open");
+        }
+
+        [Test]
+        public void TheAeonsPageKeepsItsLastFrameWhileTheGameMovesBetweenPlaces()
+        {
+            // lane B373: the view (rows + cost) and the roster are different layouts; a state between two places
+            // keeps the frame drawn last instead of drawing one that lasts an update
+            var root = new VisualElement();
+            using var page = new AeonsPage(root, null);
+            var st = AeonStats();
+            page.RenderStaged(st, Snap(1u << 7), new Text(), classic: false);
+            Assert.That(page.List.VisibleCount, Is.EqualTo(10), "the stat list");
+            st.Ctrl = 9; st.Focus = ExtraMenusState.FocusAeonCommands; st.Window[3] = default;
+            page.RenderStaged(st, Snap(1u << 7), new Text(), classic: false);
+            Assert.That(page.List.VisibleCount, Is.EqualTo(10), "ctrl 9: still the stat list");
+            st.Ctrl = 0xd; st.Focus = ExtraMenusState.FocusAeonList;
+            page.RenderStaged(st, Snap(1u << 7), new Text(), classic: false);
+            Assert.That(page.List.VisibleCount, Is.EqualTo(2), "the roster at 0xd");
+            // a yes/no draws at once
+            st.Ctrl = 0x1c; st.SetDialog(Encoding.UTF8.GetBytes("Not enough."), new byte[0], new byte[0], 0);
+            page.RenderStaged(st, Snap(1u << 7), new Text(), classic: false);
+            Assert.That(page.Summary, Is.Not.Empty);
         }
 
         [Test]
