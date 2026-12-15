@@ -11,6 +11,7 @@ using FFXU.Runtime.UI;
 using FFXU.Runtime.UI.Battle;
 using NUnit.Framework;
 using UnityEngine;
+using UnityEngine.TextCore.Text;
 using UnityEngine.UIElements;
 
 namespace FFXU.Tests
@@ -412,6 +413,234 @@ namespace FFXU.Tests
             {
                 tooltip.Dispose();
             }
+        }
+
+        [Test]
+        public void PackRowsAccountsForTrailingMarginAndSingleWideChip()
+        {
+            // Yoga flex-wrap counts each chip's margin-right (gap = 3) on every item including the last on a row.
+            // At width 98, 3 chips take 3 * (30 + 3) = 99 > 98, so Yoga only fits 2 per row; packing 6 would wrap to row 3.
+            // Row 1 holds 2 chips (66 <= 98); row 2 holds 2 chips + "+2" (66 + 31 = 97 <= 98) -> 4 shown + "+2".
+            var w6 = new float[] { 30, 30, 30, 30, 30, 30 };
+            Assert.That(BattleStatusChipStrip.PackRows(w6, 6, 98f, 3f, 28f, maxRows: 2), Is.EqualTo(4),
+                "trailing margin-right must be counted so Yoga never spills chips onto a 3rd row");
+
+            // A single chip wider than the container (60 > 50) must not be packed past the panel edge when "+N" fits.
+            var wide = new float[] { 60, 30, 30 };
+            Assert.That(BattleStatusChipStrip.PackRows(wide, 3, 50f, 3f, 28f, maxRows: 2), Is.EqualTo(0),
+                "chip wider than available width must fall back to +N instead of overflowing");
+        }
+
+        [Test]
+        public void StatusTooltipNeverCoversHoveredChipOrStripRowsAcrossScalesAndAspects()
+        {
+            const BindingFlags Any = BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
+            var owner = ScriptableObject.CreateInstance<PanelSettings>();
+            object? panel = null;
+            FontAsset? fontAsset = null;
+            var go = new GameObject("battle-chip-layout-test");
+            go.SetActive(false);
+            BattleMenuView? menu = null;
+            FfxGame? game = null;
+            var view = BattleData.Shared.View;
+            try
+            {
+                var uiAsm = typeof(VisualElement).Assembly;
+                var panelType = uiAsm.GetType("UnityEngine.UIElements.Panel")!;
+                var create = panelType.GetMethod("CreateEditorPanel", Any, null, new[] { typeof(ScriptableObject) }, null)!;
+                panel = create.Invoke(null, new object[] { owner })!;
+                var basePanelType = panel.GetType();
+                var phaseType = uiAsm.GetType("UnityEngine.UIElements.VisualTreeUpdatePhase")!;
+                var updater = basePanelType.GetField("m_VisualTreeUpdater", Any)!.GetValue(panel)!;
+                var updatePhase = updater.GetType().GetMethod("UpdateVisualTreePhase", Any, null, new[] { phaseType }, null)!;
+                var phaseStyles = Enum.Parse(phaseType, "Styles");
+                var phaseLayout = Enum.Parse(phaseType, "Layout");
+                var phaseTransform = Enum.Parse(phaseType, "TransformClip");
+                var dispatcher = basePanelType.GetProperty("dispatcher", Any)?.GetValue(panel);
+                var processEvents = dispatcher?.GetType().GetMethod("ProcessEventQueue", Any, null, Type.EmptyTypes, null);
+                var scaleProp = basePanelType.GetProperty("scale", Any);
+                var pixelsPerPointProp = basePanelType.GetProperty("pixelsPerPoint", Any);
+
+                var root = (VisualElement)basePanelType.GetProperty("visualTree", Any)!.GetValue(panel)!;
+                root.AddToClassList("ui-game");
+                var theme = Resources.Load<ThemeStyleSheet>("GameUiTheme");
+                if (theme != null) root.styleSheets.Add(theme);
+                var ffxu = Resources.Load<StyleSheet>("ffxu");
+                if (ffxu != null) root.styleSheets.Add(ffxu);
+                var battleCss = Resources.Load<StyleSheet>("ffxu-battle");
+                if (battleCss != null) root.styleSheets.Add(battleCss);
+                var font = Resources.Load<Font>("Lato-Regular");
+                if (font != null)
+                {
+                    fontAsset = FontAsset.CreateFontAsset(font);
+                    if (fontAsset != null)
+                        root.style.unityFontDefinition = new StyleFontDefinition(FontDefinition.FromSDFFont(fontAsset));
+                }
+
+                void LayoutAt(int w, int h, float uiScale)
+                {
+                    var reference = SafeArea.Reference(w, h);
+                    float k = Mathf.Min(w / (float)reference.x, h / (float)reference.y);
+                    float panelScale = InterfaceScale.Panel(uiScale, w, h);
+                    float ppu = k * panelScale;
+                    if (scaleProp != null && scaleProp.CanWrite) scaleProp.SetValue(panel, panelScale);
+                    if (pixelsPerPointProp != null && pixelsPerPointProp.CanWrite) pixelsPerPointProp.SetValue(panel, k);
+                    root.style.width = w / ppu;
+                    root.style.height = h / ppu;
+                    for (int pass = 0; pass < 6; pass++)
+                    {
+                        updatePhase.Invoke(updater, new[] { phaseStyles });
+                        updatePhase.Invoke(updater, new[] { phaseLayout });
+                        updatePhase.Invoke(updater, new[] { phaseTransform });
+                        processEvents?.Invoke(dispatcher, null);
+                    }
+                }
+
+                var ui = go.AddComponent<Ui>();
+                menu = new BattleMenuView(root, ui);
+                game = new FfxGame(false);
+                var text = new UiText();
+                text.Bind(game, 1);
+
+                ulong fiveBuffs = Mask(
+                    BattleStatuses.BitProtect, BattleStatuses.BitShell, BattleStatuses.BitReflect,
+                    BattleStatuses.BitHaste, BattleStatuses.BitRegen);
+                ulong fifteenStatuses = fiveBuffs | Mask(
+                    BattleStatuses.BitAutoLife, BattleStatuses.BitNulBlaze, BattleStatuses.BitNulTide,
+                    BattleStatuses.BitNulShock, BattleStatuses.BitNulFrost, BattleStatuses.BitShield,
+                    BattleStatuses.BitBoost, BattleStatuses.BitPowerBreak, BattleStatuses.BitMagicBreak,
+                    BattleStatuses.BitArmorBreak);
+
+                var snap = new Snapshot { Update = 77 };
+                snap.World.Battle = true;
+                snap.Menus.BattleIds = Array.Empty<byte>();
+                snap.Menus.BattleTarget.Open = true;
+                snap.Menus.BattleTarget.Side = 0;
+                snap.Menus.BattleTarget.Character = 0;
+                snap.Menus.BattleTarget.Mask = 0x7;
+                snap.Menus.BattleTarget.Count = 3;
+                snap.Battlers.Add(new Battler { Index = 0, Exists = true });
+                snap.Battlers.Add(new Battler { Index = 3, Exists = true });
+                snap.Battlers.Add(new Battler { Index = 6, Exists = true });
+
+                view.List.Open = false;
+                view.HasTargetLists = false;
+                view.BattleActive = true;
+                view.ActingActor = BattleView.NoActor;
+                view.BattlerCount = 3;
+                view.Battlers[0].Index = 0; view.Battlers[0].HasStatusMask = true; view.Battlers[0].StatusMask = fiveBuffs;
+                view.Battlers[1].Index = 3; view.Battlers[1].HasStatusMask = true; view.Battlers[1].StatusMask = fifteenStatuses;
+                view.Battlers[2].Index = 6; view.Battlers[2].HasStatusMask = true; view.Battlers[2].StatusMask = 0;
+
+                menu.Render(snap, text);
+                menu.Targets.Present(new[] { "Tidus", "Kimahri", "Mech Scouter" }, cursor: 0, scope: 1,
+                    enabled: null, local: null, counts: new[] { "", "", "2750 / 2750" },
+                    greyed: null, icons: null, gearMarks: null);
+
+                var cases = new[]
+                {
+                    (1920, 1080, 0.85f),
+                    (1920, 1080, 1.00f),
+                    (1920, 1080, 1.50f),
+                    (1440, 1080, 0.85f),
+                    (1440, 1080, 1.00f),
+                    (1440, 1080, 1.50f),
+                };
+
+                foreach (var (w, h, scale) in cases)
+                {
+                    LayoutAt(w, h, scale);
+                    var strip1 = menu.TargetStatusStripAt(1)!;
+                    var strip2 = menu.TargetStatusStripAt(2)!;
+                    strip2.Render(fifteenStatuses, 0, false);
+                    LayoutAt(w, h, scale);
+
+                    Rect panelBound = menu.Panel.worldBound;
+                    foreach (var strip in new[] { strip1, strip2 })
+                    {
+                        Rect stripBound = strip.Root.worldBound;
+                        int visRows = 0;
+                        float lastY = float.NegativeInfinity;
+                        for (int i = 0; i < strip.Root.childCount; i++)
+                        {
+                            var chip = strip.Root[i];
+                            if (chip.style.display.value == DisplayStyle.None) continue;
+                            Rect cr = chip.worldBound;
+                            Assert.That(cr.xMax, Is.LessThanOrEqualTo(stripBound.xMax + 0.75f),
+                                $"chip {i} ('{((Label)chip).text}') spilled past strip at {w}x{h} {scale}: chip.xMax={cr.xMax:F1} > strip.xMax={stripBound.xMax:F1}");
+                            Assert.That(cr.xMax, Is.LessThanOrEqualTo(panelBound.xMax + 0.75f),
+                                $"chip {i} ('{((Label)chip).text}') spilled past panel at {w}x{h} {scale}: chip.xMax={cr.xMax:F1} > panel.xMax={panelBound.xMax:F1}");
+                            if (visRows == 0 || cr.yMin - lastY > Math.Max(4f, cr.height * 0.5f))
+                            {
+                                visRows++;
+                                lastY = cr.yMin;
+                            }
+                        }
+                        Assert.That(visRows, Is.LessThanOrEqualTo(BattleStatusChipStrip.MaxRows),
+                            $"status strip wrapped to {visRows} rows (max {BattleStatusChipStrip.MaxRows}) at {w}x{h} {scale}");
+                    }
+
+                    // Hover Kimahri's "+N" chip at its center and verify tooltip covers neither "+N" nor row 1 above it.
+                    Assert.That(strip1.HiddenCount, Is.GreaterThan(0), $"Kimahri should overflow into +N at {w}x{h} {scale}");
+                    int moreIdx = strip1.ShownChipCount;
+                    var moreChip = strip1.Root[moreIdx];
+                    Rect moreRect = moreChip.worldBound;
+                    Rect hostRect = menu.StatusTooltip.Root.parent.worldBound;
+                    Vector2 ptrLocal = new Vector2(moreRect.center.x - hostRect.xMin, moreRect.center.y - hostRect.yMin);
+                    Assert.That(strip1.HoverChipForTest(moreIdx, ptrLocal), Is.True);
+                    LayoutAt(w, h, scale);
+
+                    Rect tipBound = menu.StatusTooltip.Root.worldBound;
+                    Assert.That(tipBound.width, Is.GreaterThan(10f));
+                    Assert.That(tipBound.yMax, Is.LessThanOrEqualTo(moreRect.center.y + 0.5f),
+                        $"tooltip must sit above pointer at {w}x{h} {scale}");
+                    Assert.That(tipBound.Overlaps(moreRect), Is.False,
+                        $"tooltip must not cover the +N chip it explains at {w}x{h} {scale}: tip={tipBound}, chip={moreRect}");
+                    for (int i = 0; i < strip1.Root.childCount; i++)
+                    {
+                        var chip = strip1.Root[i];
+                        if (chip.style.display.value == DisplayStyle.None) continue;
+                        Assert.That(tipBound.Overlaps(chip.worldBound), Is.False,
+                            $"tooltip must not cover chip {i} ('{((Label)chip).text}') at {w}x{h} {scale}: tip={tipBound}, chip={chip.worldBound}");
+                    }
+                    menu.StatusTooltip.Hide();
+                }
+            }
+            finally
+            {
+                menu?.Dispose();
+                game?.Dispose();
+                view.BattlerCount = 0;
+                view.BattleActive = false;
+                if (panel is IDisposable d) d.Dispose();
+                if (fontAsset != null) UnityEngine.Object.DestroyImmediate(fontAsset);
+                UnityEngine.Object.DestroyImmediate(owner);
+                UnityEngine.Object.DestroyImmediate(go);
+            }
+        }
+
+        [Test]
+        public void TooltipMoveAndOverflowStripSteadyFrameAllocateZero()
+        {
+            using var menu = new Menu();
+            menu.Battler.StatusMask = Mask(
+                BattleStatuses.BitProtect, BattleStatuses.BitShell, BattleStatuses.BitReflect,
+                BattleStatuses.BitHaste, BattleStatuses.BitRegen, BattleStatuses.BitAutoLife,
+                BattleStatuses.BitNulBlaze, BattleStatuses.BitNulTide, BattleStatuses.BitNulShock,
+                BattleStatuses.BitNulFrost, BattleStatuses.BitShield, BattleStatuses.BitBoost,
+                BattleStatuses.BitPowerBreak, BattleStatuses.BitMagicBreak, BattleStatuses.BitArmorBreak);
+            menu.Battler.DoomCounter = 0;
+
+            menu.MenuView.Render(menu.Snap, menu.Text);
+            var strip = menu.MenuView.TargetStatusStripAt(0)!;
+            int moreIdx = strip.ShownChipCount;
+            Assert.That(strip.HoverChipForTest(moreIdx, new Vector2(200f, 500f)), Is.True);
+            var ownerChip = strip.Root[moreIdx];
+            var pass = menu.StripPass();
+
+            Allocations.None("steady 15-status +N target strip", pass);
+            Allocations.None("BattleStatusTooltip.Move while hovering", () =>
+                menu.MenuView.StatusTooltip.Move(ownerChip, new Vector2(205f, 498f)));
         }
     }
 }

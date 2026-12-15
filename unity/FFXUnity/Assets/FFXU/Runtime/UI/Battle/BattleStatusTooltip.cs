@@ -13,11 +13,14 @@ namespace FFXU.Runtime.UI.Battle
     /// </summary>
     internal sealed class BattleStatusTooltip
     {
+        public const float AvoidClearance = 4f;
+
         private readonly VisualElement _host;
         private readonly VisualElement _root;
         private readonly Label _label;
         private VisualElement? _owner;
         private Vector2 _pointerLocal;
+        private Rect _avoidLocal;
         private bool _shown;
 
         internal VisualElement Root => _root;
@@ -42,7 +45,7 @@ namespace FFXU.Runtime.UI.Battle
 
         internal void SetClassic(bool classic) => _root.EnableInClassList("battle-status-tooltip-classic", classic);
 
-        internal void Show(VisualElement owner, string text, Vector2 pointerWorldPos)
+        internal void Show(VisualElement owner, string text, Vector2 pointerWorldPos, Rect avoidWorldRect = default)
         {
             if (string.IsNullOrEmpty(text))
             {
@@ -51,13 +54,14 @@ namespace FFXU.Runtime.UI.Battle
             }
             _owner = owner;
             _pointerLocal = ToHostLocal(pointerWorldPos);
+            _avoidLocal = ToHostLocalRect(avoidWorldRect);
             _shown = true;
             Ui.Text(_label, text);
             Ui.Show(_root, true);
             Reposition();
         }
 
-        internal void ShowAtLocal(VisualElement owner, string text, Vector2 pointerLocal)
+        internal void ShowAtLocal(VisualElement owner, string text, Vector2 pointerLocal, Rect avoidLocalRect = default)
         {
             if (string.IsNullOrEmpty(text))
             {
@@ -66,16 +70,19 @@ namespace FFXU.Runtime.UI.Battle
             }
             _owner = owner;
             _pointerLocal = pointerLocal;
+            _avoidLocal = avoidLocalRect;
             _shown = true;
             Ui.Text(_label, text);
             Ui.Show(_root, true);
             Reposition();
         }
 
-        internal void Move(VisualElement owner, Vector2 pointerWorldPos)
+        internal void Move(VisualElement owner, Vector2 pointerWorldPos, Rect avoidWorldRect = default)
         {
             if (!_shown || !ReferenceEquals(_owner, owner)) return;
             _pointerLocal = ToHostLocal(pointerWorldPos);
+            if (avoidWorldRect.width > 0.5f && avoidWorldRect.height > 0.5f)
+                _avoidLocal = ToHostLocalRect(avoidWorldRect);
             Reposition();
         }
 
@@ -93,6 +100,7 @@ namespace FFXU.Runtime.UI.Battle
         {
             if (owner != null && !ReferenceEquals(_owner, owner)) return;
             _owner = null;
+            _avoidLocal = default;
             if (!_shown) return;
             _shown = false;
             Ui.Show(_root, false);
@@ -104,7 +112,7 @@ namespace FFXU.Runtime.UI.Battle
             _root.RemoveFromHierarchy();
         }
 
-        private Vector2 ToHostLocal(Vector2 pointerWorldPos)
+        internal Vector2 ToHostLocal(Vector2 pointerWorldPos)
         {
             if (_host.panel != null)
             {
@@ -112,6 +120,16 @@ namespace FFXU.Runtime.UI.Battle
                 if (float.IsFinite(local.x) && float.IsFinite(local.y)) return local;
             }
             return pointerWorldPos;
+        }
+
+        internal Rect ToHostLocalRect(Rect worldRect)
+        {
+            if (!float.IsFinite(worldRect.xMin) || !float.IsFinite(worldRect.yMin)
+                || worldRect.width <= 0.5f || worldRect.height <= 0.5f)
+                return default;
+            Vector2 min = ToHostLocal(new Vector2(worldRect.xMin, worldRect.yMin));
+            Vector2 max = ToHostLocal(new Vector2(worldRect.xMax, worldRect.yMax));
+            return Rect.MinMaxRect(Math.Min(min.x, max.x), Math.Min(min.y, max.y), Math.Max(min.x, max.x), Math.Max(min.y, max.y));
         }
 
         private void Reposition()
@@ -132,7 +150,7 @@ namespace FFXU.Runtime.UI.Battle
             }
             Vector2 container = _host.contentRect.size;
             if (!float.IsFinite(container.x) || container.x <= 1f) container = Vector2.zero;
-            Vector2 pos = PlaceBottomLeftAtPointer(_pointerLocal, size, container);
+            Vector2 pos = PlaceBottomLeftAtPointer(_pointerLocal, size, container, _avoidLocal);
             _root.style.left = pos.x;
             _root.style.top = pos.y;
         }
@@ -142,12 +160,33 @@ namespace FFXU.Runtime.UI.Battle
         /// <paramref name="pointer"/> (zero overlap with a standard down-right mouse cursor), clamped inside
         /// <paramref name="containerSize"/> when known.
         /// </summary>
-        public static Vector2 PlaceBottomLeftAtPointer(Vector2 pointer, Vector2 tooltipSize, Vector2 containerSize, float edgePad = 6f)
+        public static Vector2 PlaceBottomLeftAtPointer(Vector2 pointer, Vector2 tooltipSize, Vector2 containerSize, float edgePad = 6f) =>
+            PlaceBottomLeftAtPointer(pointer, tooltipSize, containerSize, default, edgePad);
+
+        /// <summary>
+        /// Places a tooltip of <paramref name="tooltipSize"/> with its bottom-left corner aligned at
+        /// <paramref name="pointer"/> and lifted above <paramref name="avoidRect"/> when set so neither the mouse
+        /// cursor nor the hovered chip (or rows above it in the same strip) is covered.
+        /// </summary>
+        public static Vector2 PlaceBottomLeftAtPointer(Vector2 pointer, Vector2 tooltipSize, Vector2 containerSize, Rect avoidRect, float edgePad = 6f)
         {
             float w = Math.Max(0f, tooltipSize.x);
             float h = Math.Max(0f, tooltipSize.y);
             float x = pointer.x;
-            float y = pointer.y - h;
+            float bottom = pointer.y;
+            bool hasAvoid = avoidRect.width > 0.5f && avoidRect.height > 0.5f;
+            if (hasAvoid)
+                bottom = Math.Min(bottom, avoidRect.yMin - AvoidClearance);
+            float y = bottom - h;
+            if (containerSize.y > 1f && y < edgePad)
+            {
+                y = edgePad;
+                if (hasAvoid && y + h > avoidRect.yMin && containerSize.x > 1f
+                    && avoidRect.xMax + AvoidClearance + w <= containerSize.x - edgePad)
+                {
+                    x = Math.Max(x, avoidRect.xMax + AvoidClearance);
+                }
+            }
             if (containerSize.x > 1f)
                 x = Mathf.Clamp(x, edgePad, Math.Max(edgePad, containerSize.x - w - edgePad));
             if (containerSize.y > 1f)

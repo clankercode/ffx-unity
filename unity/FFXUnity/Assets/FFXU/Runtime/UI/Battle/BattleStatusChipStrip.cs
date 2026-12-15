@@ -67,9 +67,15 @@ namespace FFXU.Runtime.UI.Battle
         {
             float w = e.newRect.width;
             if (!float.IsFinite(w) || w <= 1f) return;
-            if (Mathf.Abs(w - _measuredWidth) <= 0.5f) return;
-            _measuredWidth = w;
-            if (_shown && _active.Count > 0) ApplyLayout();
+            if (Mathf.Abs(w - _measuredWidth) > 0.5f)
+            {
+                _measuredWidth = w;
+                if (_shown && _active.Count > 0) ApplyLayout();
+            }
+            else if (_shown && _active.Count > 0)
+            {
+                VerifyPackedGeometry();
+            }
         }
 
         internal void Hide()
@@ -126,6 +132,13 @@ namespace FFXU.Runtime.UI.Battle
             }
             float moreWidth = MeasureChipWidth(sample, count >= 10 ? "+10" : "+9");
             int shown = PackRows(_widths, count, budget, _gap, moreWidth, MaxRows);
+            ApplyLayoutWithCount(shown);
+        }
+
+        private void ApplyLayoutWithCount(int shown)
+        {
+            int count = _active.Count;
+            shown = Math.Max(0, Math.Min(shown, count));
             _shownCount = shown;
             _moreTooltipDirty = true;
 
@@ -172,12 +185,48 @@ namespace FFXU.Runtime.UI.Battle
             }
         }
 
+        private void VerifyPackedGeometry()
+        {
+            if (!_shown || _shownCount <= 0 || _active.Count == 0 || _root.panel == null) return;
+            float avail = _root.contentRect.width;
+            if (!float.IsFinite(avail) || avail <= 1f) return;
+            int totalVisible = _shownCount + (_active.Count > _shownCount ? 1 : 0);
+            if (totalVisible <= 0 || totalVisible > _chips.Count) return;
+
+            int rows = 1;
+            float rowY = float.NaN;
+            float rowH = 0f;
+            bool overflow = false;
+            for (int i = 0; i < totalVisible; i++)
+            {
+                Rect r = _chips[i].layout;
+                if (!float.IsFinite(r.xMax) || !float.IsFinite(r.y) || r.width <= 0.1f || r.height <= 0.1f)
+                    return; // Yoga has not laid out this chip yet
+                if (r.xMax > avail + 0.5f) { overflow = true; break; }
+                if (float.IsNaN(rowY)) { rowY = r.y; rowH = r.height; }
+                else if (r.y - rowY > Math.Max(4f, rowH * 0.5f))
+                {
+                    rows++;
+                    rowY = r.y;
+                    rowH = r.height;
+                    if (rows > MaxRows) { overflow = true; break; }
+                }
+            }
+            if (overflow) ApplyLayoutWithCount(_shownCount - 1);
+        }
+
         private float MeasureChipWidth(Label sample, string text)
         {
             if (sample.panel != null)
             {
                 float w = sample.MeasureTextSize(text, 0f, VisualElement.MeasureMode.Undefined, 0f, VisualElement.MeasureMode.Undefined).x;
-                if (float.IsFinite(w) && w > 0.1f) return w + _hPad;
+                if (float.IsFinite(w) && w > 0.1f)
+                {
+                    float pad = sample.resolvedStyle.paddingLeft + sample.resolvedStyle.paddingRight
+                        + sample.resolvedStyle.borderLeftWidth + sample.resolvedStyle.borderRightWidth;
+                    if (!float.IsFinite(pad) || pad < _hPad) pad = _hPad;
+                    return w + pad;
+                }
             }
             return text.Length * _charWidth + _hPad;
         }
@@ -193,30 +242,58 @@ namespace FFXU.Runtime.UI.Battle
                 chip.RegisterCallback<PointerEnterEvent>(OnChipEnter);
                 chip.RegisterCallback<PointerMoveEvent>(OnChipMove);
                 chip.RegisterCallback<PointerLeaveEvent>(OnChipLeave);
+                chip.RegisterCallback<GeometryChangedEvent>(OnChipGeometryChanged);
                 Ui.Show(chip, false);
                 _chips.Add(chip);
             }
             return _chips[index];
         }
 
+        private void OnChipGeometryChanged(GeometryChangedEvent e)
+        {
+            if (_shown && _active.Count > 0) VerifyPackedGeometry();
+        }
+
+        private Rect VisibleChipsWorldBound(Label fallback)
+        {
+            int total = _shownCount + (_active.Count > _shownCount ? 1 : 0);
+            bool any = false;
+            float xMin = 0f, yMin = 0f, xMax = 0f, yMax = 0f;
+            for (int i = 0; i < total && i < _chips.Count; i++)
+            {
+                Rect r = _chips[i].worldBound;
+                if (!float.IsFinite(r.xMin) || !float.IsFinite(r.yMin) || r.width <= 0.5f || r.height <= 0.5f) continue;
+                if (!any) { xMin = r.xMin; yMin = r.yMin; xMax = r.xMax; yMax = r.yMax; any = true; }
+                else
+                {
+                    if (r.xMin < xMin) xMin = r.xMin;
+                    if (r.yMin < yMin) yMin = r.yMin;
+                    if (r.xMax > xMax) xMax = r.xMax;
+                    if (r.yMax > yMax) yMax = r.yMax;
+                }
+            }
+            return any ? Rect.MinMaxRect(xMin, yMin, xMax, yMax) : fallback.worldBound;
+        }
+
         private void OnChipEnter(PointerEnterEvent e)
         {
             if (_tooltip == null || e.currentTarget is not Label chip || chip.userData is not int idx) return;
             string tip = TooltipTextForChipIndex(idx);
-            if (tip.Length > 0) _tooltip.Show(chip, tip, e.position);
+            if (tip.Length > 0) _tooltip.Show(chip, tip, e.position, VisibleChipsWorldBound(chip));
         }
 
         private void OnChipMove(PointerMoveEvent e)
         {
             if (_tooltip == null || e.currentTarget is not Label chip || chip.userData is not int idx) return;
+            Rect avoid = VisibleChipsWorldBound(chip);
             if (_tooltip.IsOwnedBy(chip))
             {
-                _tooltip.Move(chip, e.position);
+                _tooltip.Move(chip, e.position, avoid);
             }
             else
             {
                 string tip = TooltipTextForChipIndex(idx);
-                if (tip.Length > 0) _tooltip.Show(chip, tip, e.position);
+                if (tip.Length > 0) _tooltip.Show(chip, tip, e.position, avoid);
             }
         }
 
@@ -244,7 +321,8 @@ namespace FFXU.Runtime.UI.Battle
             if ((uint)index >= (uint)totalVisible || index >= _chips.Count) return false;
             string tip = TooltipTextForChipIndex(index);
             if (tip.Length == 0) return false;
-            _tooltip.ShowAtLocal(_chips[index], tip, pointerLocal);
+            Rect avoidLocal = _tooltip.ToHostLocalRect(VisibleChipsWorldBound(_chips[index]));
+            _tooltip.ShowAtLocal(_chips[index], tip, pointerLocal, avoidLocal);
             return true;
         }
 
@@ -307,21 +385,26 @@ namespace FFXU.Runtime.UI.Battle
             float x = 0f;
             for (int i = 0; i < take; i++)
             {
+                // Yoga flex-wrap counts margin-right (gap) on every item on the line, including the last.
                 float w = chipWidths[i];
-                if (x > 0f && x + gap + w > availableWidth)
+                float step = w + gap;
+                if (x > 0f && x + step > availableWidth)
                 {
                     row++;
                     if (row >= maxRows) return false;
-                    x = w;
+                    if (w > availableWidth) return false;
+                    x = step;
                 }
                 else
                 {
-                    x = x > 0f ? x + gap + w : w;
+                    if (x == 0f && w > availableWidth) return false;
+                    x += step;
                 }
             }
             if (addMore)
             {
-                if (x > 0f && x + gap + moreWidth > availableWidth)
+                float step = moreWidth + gap;
+                if (x > 0f && x + step > availableWidth)
                 {
                     row++;
                     if (row >= maxRows) return false;

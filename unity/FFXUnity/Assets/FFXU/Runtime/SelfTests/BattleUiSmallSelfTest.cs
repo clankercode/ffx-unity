@@ -311,6 +311,33 @@ namespace FFXU.Runtime.SelfTests
             // Hover the "+N" chip on row 1 (or last chip if all fit) and verify bottom-left tooltip placement.
             if (strip1 != null)
             {
+                Rect panelBound = battle.Panel.worldBound;
+                int visRows = 0;
+                float lastY = float.NegativeInfinity;
+                for (int i = 0; i < strip1.Root.childCount; i++)
+                {
+                    var chip = strip1.Root[i];
+                    if (chip.style.display.value == DisplayStyle.None) continue;
+                    Rect cr = chip.worldBound;
+                    if (cr.xMax > panelBound.xMax + 0.75f)
+                    {
+                        _stageChipMasks = false;
+                        Finish(false, $"status chip {i} ('{((Label)chip).text}') spilled past panel ({cr.xMax:F1} > {panelBound.xMax:F1})");
+                        yield break;
+                    }
+                    if (visRows == 0 || cr.yMin - lastY > Math.Max(4f, cr.height * 0.5f))
+                    {
+                        visRows++;
+                        lastY = cr.yMin;
+                    }
+                }
+                if (visRows > BattleStatusChipStrip.MaxRows)
+                {
+                    _stageChipMasks = false;
+                    Finish(false, $"status strip wrapped to {visRows} rows (max {BattleStatusChipStrip.MaxRows})");
+                    yield break;
+                }
+
                 int hoverIdx = strip1.HiddenCount > 0 ? strip1.ShownChipCount : Math.Max(0, strip1.ShownChipCount - 1);
                 var chipEl = strip1.Root.childCount > hoverIdx ? strip1.Root[hoverIdx] : strip1.Root;
                 var chipRect = chipEl.worldBound;
@@ -327,7 +354,20 @@ namespace FFXU.Runtime.SelfTests
                     Finish(false, "status tooltip did not show on hover");
                     yield break;
                 }
-                Debug.Log($"ffx battle-ui-small: tooltip text='{battle.StatusTooltip.CurrentText.Replace("\n", " | ")}' pos={battle.StatusTooltip.CurrentPosition} ptr={ptrLocal}");
+                Rect tipBound = battle.StatusTooltip.Root.worldBound;
+                for (int i = 0; i < strip1.Root.childCount; i++)
+                {
+                    var chip = strip1.Root[i];
+                    if (chip.style.display.value == DisplayStyle.None) continue;
+                    if (tipBound.Overlaps(chip.worldBound))
+                    {
+                        _stageHoverChipIdx = -1;
+                        _stageChipMasks = false;
+                        Finish(false, $"status tooltip overlapped chip {i} ('{((Label)chip).text}'): tip={tipBound}, chip={chip.worldBound}");
+                        yield break;
+                    }
+                }
+                Debug.Log($"ffx battle-ui-small: tooltip text='{battle.StatusTooltip.CurrentText.Replace("\n", " | ")}' pos={battle.StatusTooltip.CurrentPosition} ptr={ptrLocal} tipBound={tipBound}");
                 yield return Capture("06-battle-chips-tooltip");
                 _stageHoverChipIdx = -1;
                 battle.StatusTooltip.Hide();
