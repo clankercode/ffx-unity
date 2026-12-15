@@ -251,6 +251,7 @@ namespace FFXU.Modding
             [NoPrimersReason] = "no primers in saves",
             [NothingNewReason] = "nothing new in saves",
             [DroppedRequest] = "game dropped it",
+            ["too many grants are waiting for the game"] = "too many grants waiting",
             ["no game is loaded"] = "no game loaded",
             // the game's gates
             ["the game is not running"] = "game not running",
@@ -443,6 +444,14 @@ namespace FFXU.Modding
             if (refused == $"{MaxPendingGrants} grants are already waiting for the game")
                 return $"{MaxPendingGrants} grants waiting";
             if (refused.StartsWith("the scan failed: ", StringComparison.Ordinal)) return "the scan failed";
+            if (refused.EndsWith(" is fixed in the party", StringComparison.Ordinal))
+                return refused.Substring(0, refused.Length - " is fixed in the party".Length) + " is fixed";
+            if (refused.EndsWith(" is fixed in that slot", StringComparison.Ordinal))
+                return refused.Substring(0, refused.Length - " is fixed in that slot".Length) + " is fixed";
+            if (refused.EndsWith(" cannot leave during this event", StringComparison.Ordinal))
+                return refused.Substring(0, refused.Length - " cannot leave during this event".Length) + " locked by event";
+            if (refused.EndsWith(" is not available to join the party", StringComparison.Ordinal))
+                return refused.Substring(0, refused.Length - " is not available to join the party".Length) + " not joined";
             return refused;
         }
 
