@@ -604,5 +604,266 @@ namespace FFXU.Tests.EditMode
             Assert.That(BattleEndView.ExchangeHeldStep(current: 30, target: 28, total: 200, top: 28), Is.EqualTo(0xc8));
             Assert.That(BattleEndView.ExchangeHeldStep(current: 15, target: 15, total: 200, top: 12), Is.EqualTo(0x1c));
         }
+
+        [Test]
+        public void WheelDuringScrollbarDragDoesNotFightDrag()
+        {
+            using var host = new EditorPanelHost(1600, 900);
+            BattleEndView.SuppressBackdrop = true;
+            SpoilsModelStage.SuppressRender = true;
+            using var view = new BattleEndView(host.Root, host.Ui);
+            try
+            {
+                var s = MakeExchangeSnapshot(out var end, out var bv, heldCount: 154, wonCount: 1, top: 0, cursor: 0);
+                view.Staged = end;
+                view.StagedView = bv;
+                view.StagedHeldGearRecords = MakeHeldRecords(bv);
+                var text = MakeText(end, bv);
+                view.Render(s, text);
+                for (int f = 0; f < 5; f++) { view.Tick(1f / 30f); host.Layout(); }
+
+                var track = host.Root.Q("spoils-held-scroll");
+                Assert.That(track, Is.Not.Null);
+                using (var down = PointerDownEvent.GetPooled(new Event
+                {
+                    type = EventType.MouseDown,
+                    button = 0,
+                    mousePosition = track.worldBound.center,
+                }))
+                {
+                    down.target = track;
+                    track.SendEvent(down);
+                }
+                int topDuringDrag = view.HeldViewTop;
+
+                using (var wheel = WheelEvent.GetPooled(new Event { type = EventType.ScrollWheel, delta = new Vector2(0f, 3f) }))
+                {
+                    wheel.target = view.HeldColumnElement;
+                    view.HeldColumnElement.SendEvent(wheel);
+                }
+                Assert.That(view.HeldViewTop, Is.EqualTo(topDuringDrag),
+                    "wheel event while dragging the scrollbar must not fight the drag");
+
+                using (var up = PointerUpEvent.GetPooled(new Event
+                {
+                    type = EventType.MouseUp,
+                    button = 0,
+                    mousePosition = track.worldBound.center,
+                }))
+                {
+                    up.target = track;
+                    track.SendEvent(up);
+                }
+            }
+            finally
+            {
+                BattleEndView.SuppressBackdrop = false;
+                SpoilsModelStage.SuppressRender = false;
+            }
+        }
+
+        [Test]
+        public void ClickingInactiveHeldRowDoesNotQueueWalkAndConfirm()
+        {
+            using var host = new EditorPanelHost(1600, 900);
+            BattleEndView.SuppressBackdrop = true;
+            SpoilsModelStage.SuppressRender = true;
+            using var view = new BattleEndView(host.Root, host.Ui);
+            try
+            {
+                var s = MakeExchangeSnapshot(out var end, out var bv, heldCount: 50, wonCount: 1, top: 0, cursor: 0);
+                end.Side = 1; // cursor is on Equipment won, nothing picked
+                view.Staged = end;
+                view.StagedView = bv;
+                view.StagedHeldGearRecords = MakeHeldRecords(bv);
+                var text = MakeText(end, bv);
+                view.Render(s, text);
+                for (int f = 0; f < 5; f++) { view.Tick(1f / 30f); host.Layout(); }
+
+                var heldRow2 = host.Root.Q("spoils-held").Q("row-2");
+                Assert.That(heldRow2, Is.Not.Null);
+                using (var click = ClickEvent.GetPooled(new Event
+                {
+                    type = EventType.MouseUp,
+                    button = 0,
+                    mousePosition = heldRow2.worldBound.center,
+                }))
+                {
+                    click.target = heldRow2;
+                    heldRow2.SendEvent(click);
+                }
+
+                int walkTarget = (int)typeof(BattleEndView).GetField("_heldWalkTarget", Any)!.GetValue(view)!;
+                Assert.That(walkTarget, Is.EqualTo(-1),
+                    "clicking a held row while Equipment won is active must only switch sides, never queue a walk+confirm");
+            }
+            finally
+            {
+                BattleEndView.SuppressBackdrop = false;
+                SpoilsModelStage.SuppressRender = false;
+            }
+        }
+
+        [Test]
+        public void ScopeChangeClearsHoverAndWonCursorMatchesGameIndexAfterEmptySlotSwap()
+        {
+            using var host = new EditorPanelHost(1600, 900);
+            BattleEndView.SuppressBackdrop = true;
+            SpoilsModelStage.SuppressRender = true;
+            using var view = new BattleEndView(host.Root, host.Ui);
+            try
+            {
+                var s = MakeExchangeSnapshot(out var end, out var bv, heldCount: 40, wonCount: 2, top: 0, cursor: 0);
+                view.Staged = end;
+                view.StagedView = bv;
+                var wonBuf = new byte[2 * WonGearCard.RecordBytes];
+                Array.Copy(MakeRecord(0x7000, 100, 4, true, 0, 0, 0, 4, 2718, 0x8001), 0, wonBuf, 0, WonGearCard.RecordBytes);
+                Array.Copy(MakeRecord(0x7001, 101, 0, false, 1, 16, 3, 3, 9450, 0x8005), 0, wonBuf, WonGearCard.RecordBytes, WonGearCard.RecordBytes);
+                view.StagedGearRecords = wonBuf;
+                view.StagedHeldGearRecords = MakeHeldRecords(bv);
+                var text = MakeText(end, bv);
+                view.Render(s, text);
+                for (int f = 0; f < 5; f++) { view.Tick(1f / 30f); host.Layout(); }
+
+                // Hover held row 2 via PointerEnterEvent, then change scope (Picked = true) and leave row 2.
+                var heldRow2 = host.Root.Q("spoils-held").Q("row-2");
+                using (var enter = PointerEnterEvent.GetPooled(new Event { type = EventType.MouseMove, mousePosition = heldRow2.worldBound.center }))
+                {
+                    enter.target = heldRow2;
+                    heldRow2.SendEvent(enter);
+                }
+                view.Render(s, text);
+                Assert.That(view.HeldDetailText, Does.Contain("Held Piece 2"));
+
+                end.Picked = true;
+                view.Render(s, text);
+                using (var leave = PointerLeaveEvent.GetPooled(new Event { type = EventType.MouseMove, mousePosition = Vector2.zero }))
+                {
+                    leave.target = heldRow2;
+                    heldRow2.SendEvent(leave);
+                }
+                end.Picked = false;
+                end.Cursor = 3;
+                view.Render(s, text);
+                Assert.That(view.HeldDetailText, Does.Contain("Held Piece 3"),
+                    "scope change + mouse leave must never leave _heldHoverRow stuck on row 2");
+
+                // Simulate swapping won slot 0 into an empty held slot: slot 0 becomes Used=false, slot 1 stays Used=true.
+                end.GearSpoils[0].Used = false;
+                end.Side = 1;
+                end.CursorWon = 1;
+                view.Render(s, text);
+                host.Layout();
+
+                var gearList = host.Root.Q("spoils-gear");
+                var gearRow0 = gearList.Q("row-0");
+                var gearRow1 = gearList.Q("row-1");
+                Assert.That(gearRow1, Is.Not.Null, "slot 1 must remain at visual row 1 when slot 0 is swapped empty");
+                Assert.That(gearRow0.ClassListContains("ui-row-selected"), Is.False);
+                Assert.That(gearRow1.ClassListContains("ui-row-selected"), Is.True,
+                    "drawn cursor on Equipment won must match game CursorWon == 1 after slot 0 becomes empty");
+            }
+            finally
+            {
+                BattleEndView.SuppressBackdrop = false;
+                SpoilsModelStage.SuppressRender = false;
+            }
+        }
+
+        [Test]
+        public void ScrollControlsIgnoreSideSwitchAndClickPlusKeyNeverDoubleInputs()
+        {
+            using var host = new EditorPanelHost(1600, 900);
+            BattleEndView.SuppressBackdrop = true;
+            SpoilsModelStage.SuppressRender = true;
+            using var view = new BattleEndView(host.Root, host.Ui);
+            try
+            {
+                var taps = new List<int>();
+                var cleared = new List<int>();
+                bool playerActed = false;
+                view.TapOverride = scan => { taps.Add(scan); return true; };
+                view.ClearTapOverride = scan => cleared.Add(scan);
+                view.PlayerActedOverride = () => playerActed;
+
+                var s = MakeExchangeSnapshot(out var end, out var bv, heldCount: 154, wonCount: 1, top: 10, cursor: 0);
+                end.Side = 1; // won list active
+                view.Staged = end;
+                view.StagedView = bv;
+                view.StagedHeldGearRecords = MakeHeldRecords(bv);
+                var text = MakeText(end, bv);
+                view.Render(s, text);
+                for (int f = 0; f < 5; f++) { view.Tick(1f / 30f); host.Layout(); }
+
+                // Clicking ↑ more, ↓ more, and scrollbar track on the held side while Side == 1 must never send LeftKey.
+                var above = (Label)typeof(BattleEndView).GetField("_above", Any)!.GetValue(view)!;
+                var below = (Label)typeof(BattleEndView).GetField("_below", Any)!.GetValue(view)!;
+                var track = host.Root.Q("spoils-held-scroll");
+                foreach (var ctrl in new VisualElement[] { above, below, track })
+                {
+                    using var click = ClickEvent.GetPooled(new Event
+                    {
+                        type = EventType.MouseUp,
+                        button = 0,
+                        mousePosition = ctrl.worldBound.center,
+                    });
+                    click.target = ctrl;
+                    ctrl.SendEvent(click);
+                }
+                Assert.That(taps, Is.Empty, "scrollbar and ↑/↓ more clicks must never trigger side-switch LeftKey");
+
+                // Click + key on the same frame on active held side: must send zero taps and queue no walk.
+                end.Side = 0;
+                s.Update = 100;
+                view.Render(s, text);
+                host.Layout();
+                playerActed = true;
+                var heldRow2 = host.Root.Q("spoils-held").Q("row-2");
+                using (var click = ClickEvent.GetPooled(new Event
+                {
+                    type = EventType.MouseUp,
+                    button = 0,
+                    mousePosition = heldRow2.worldBound.center,
+                }))
+                {
+                    click.target = heldRow2;
+                    heldRow2.SendEvent(click);
+                }
+                s.Update = 110;
+                view.Render(s, text);
+                Assert.That(taps, Is.Empty, "click + key on one frame must never emit competing game taps");
+
+                // Start a multi-step held walk (click row 2 while current is 0), verify it sends a tap, then key cancels it.
+                playerActed = false;
+                view.SeekHeldTopForTest(30);
+                var row3 = host.Root.Q("spoils-held").Q("row-3");
+                using (var click = ClickEvent.GetPooled(new Event
+                {
+                    type = EventType.MouseUp,
+                    button = 0,
+                    mousePosition = row3.worldBound.center,
+                }))
+                {
+                    click.target = row3;
+                    row3.SendEvent(click);
+                }
+                s.Update = 120;
+                view.Render(s, text);
+                Assert.That(taps.Count, Is.EqualTo(1), "walk starts with one R2 jump tap");
+                Assert.That(taps[0], Is.EqualTo(0xd1), "far target uses R2 jump");
+
+                // Player presses a key on a Tick frame between snapshots: walk must cancel and clear queued taps.
+                playerActed = true;
+                view.Tick(1f / 60f);
+                int walkAfterKey = (int)typeof(BattleEndView).GetField("_heldWalkTarget", Any)!.GetValue(view)!;
+                Assert.That(walkAfterKey, Is.EqualTo(-1), "key press during Tick must immediately cancel held walk");
+                Assert.That(cleared, Is.Not.Empty, "cancelling an active walk must clear its queued taps");
+            }
+            finally
+            {
+                BattleEndView.SuppressBackdrop = false;
+                SpoilsModelStage.SuppressRender = false;
+            }
+        }
     }
 }
