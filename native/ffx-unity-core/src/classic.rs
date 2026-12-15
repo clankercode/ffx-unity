@@ -486,6 +486,14 @@ impl Classic {
         open.importer.ply_save_limit_thresholds(language, chr)
     }
 
+    /// The learned-command words character `chr` starts with, from
+    /// `ply_save.bin` (`+0x3e..+0x4a`, lane B431).
+    #[must_use]
+    pub fn ply_save_learned(&self, chr: u8) -> Option<[u16; 6]> {
+        let open = lock(&self.open).clone()?;
+        open.importer.ply_save_learned(chr)
+    }
+
     /// Sphere grid node kind `kind`'s name in `language`, decoded
     /// (`ffx_import::Importer::grid_node_name`).
     #[must_use]
