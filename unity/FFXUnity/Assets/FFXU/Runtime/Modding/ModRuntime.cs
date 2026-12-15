@@ -27,8 +27,8 @@ namespace FFXU.Modding
     /// </summary>
     [DefaultExecutionOrder(150)] // after the game UI (100) has read the snapshot
     public sealed class ModRuntime : MonoBehaviour, IModServices, IModCheats, IModItemCheats, IModAirship, IModAirshipCheats,
-        IModPrimers, IModPrimerCheats, IModMap, IModBlitzScorers, IModBlitzScorersCheats, IModPlaces, IModSaveEditor, IModMix, IModAbilityCurator, IModAutoBattle
-    {
+        IModPrimers, IModPrimerCheats, IModMap, IModBlitzScorers, IModBlitzScorersCheats, IModPlaces, IModSaveEditor, IModMix, IModAbilityCurator, IModAutoBattle, IModEquipGear
+{
         public static ModRuntime Instance { get; private set; }
         /// <summary>Seconds a changed file waits for more changes before its mod reloads (editors save in steps).</summary>
         public const double Debounce = 0.25, PollEvery = 2.0;
@@ -342,6 +342,7 @@ namespace FFXU.Modding
             else _menus.Update(pcMenu, escMenu, mainMenu, _host);
             Look();
             Pickups();
+            EquipMarks();
             if (_host.Handles(ModEvent.Frame)) _host.Fire(ModEvent.Frame, Time.unscaledDeltaTime);
             _host.ResumeTasks(); // lane B396: each ffxu.task resumed once a frame, on its own budget
             _windows ??= _host.Windows.Count > 0 ? new ModWindows(_host) : null;
@@ -1109,6 +1110,36 @@ namespace FFXU.Modding
             foreach (var (text, count, kind) in _pickups)
                 _host.Fire(ModEvent.ItemGot, text, count, kind switch { 0 => "gil", 2 => "item", 5 => "equipment", 10 => "key_item", _ => "other" });
             _pickups.Clear();
+        }
+
+        /// <summary>equip_mark_changed (lane B449): the marks set since the frame before, raised here from the store's queue.</summary>
+        private void EquipMarks()
+        {
+            var store = FFXU.Runtime.EquipmentMarks.EquipmentMarksStore.Current;
+            int n = store.ChangeCount;
+            if (n == 0) return;
+            if (_host.Handles(ModEvent.EquipMarkChanged))
+                for (int i = 0; i < n; i++)
+                {
+                    var c = store.GetChange(i);
+                    _host.FireEquipMarkChanged(c.Slot, c.Mark, c.Reason);
+                }
+            store.ClearChanges();
+        }
+
+        private byte[] _gearRecord;
+
+        /// <summary>Lane B449: the piece in a g_Equipment slot for <c>ffxu.equip_marks.set</c>, read from the game now.</summary>
+        public bool TryGetGear(int slot, out FFXU.Runtime.EquipmentMarks.GearIdentity gear)
+        {
+            gear = default;
+            if (slot < 0 || slot >= FFXU.Runtime.EquipmentMarks.GearIdentity.MaxSlots) return false;
+            var game = GameHost.Instance?.Game;
+            if (game == null) return false;
+            _gearRecord ??= new byte[22];
+            return game.EquipmentRecord(slot, _gearRecord)
+                && (gear = new FFXU.Runtime.EquipmentMarks.GearIdentity((ushort)slot,
+                    FFXU.Runtime.EquipmentMarks.GearFingerprint.FromTableRecord(_gearRecord))).Valid;
         }
 
         private void OnPickup(PickupClaim c, string text)

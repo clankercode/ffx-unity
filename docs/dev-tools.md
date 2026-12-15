@@ -1191,6 +1191,37 @@ Settings › Game › "Skip battle results in auto battle" (default On; lane B41
 - Each results the skip goes through logs `ffx results: auto battle tapped Confirm at 0xc 0xe 0x18 0x1a; open for N game updates` when it closes. While the results are up the host logs `ffx input: FFXU's own input held by the auto-battle results skip`, then `let go by`: the skip's taps reach an unfocused window (lane B332).
 - `--selftest-results-load-flash --rlf-mode=auto` (with `--auto-battle-results=on`) fights `--rlf-battles=N` battles with auto battle and never taps in the results: it fails if one stays open 15 s or reaches the equipment exchange with the gear not full. `--rlf-mode=autooff` (with `--auto-battle-results=off`) checks the results wait 6 s with no press, then taps on as a player would. Each battle's line adds `autoTaps=` (the skip's Confirm taps), `resS=` and `resUpdates=` (how long the results stayed), `items=`, `gear=`, `levelUp=` and `ok=`.
 
+## Auto-mark gear for sale (lane B449)
+
+Settings › Game › "Auto-mark gear for sale" (default On) remembers each piece the player marks for sale by what it is
+(the `ffxu.equip_marks` fingerprint without its slot: name, owner, weapon or armour, slots and auto-abilities) and marks
+the next piece like it for sale as soon as it is in `g_Equipment`: a battle drop, a chest, a purchase, the equipment
+exchange, Bribe or Steal alike. No source is hooked. Native keeps `g_Equipment` as the newest update left it
+(`ffxu_equipment_watch`, `ffxu_equipment_stamp`, `ffxu_equipment_table`, `ffxu_equipment_record` in
+`native/include/ffx_unity_equipment.h`) with a stamp that moves only when a slot changes which piece it holds; the C#
+watch (`Runtime/EquipmentMarks/AutoSaleWatch.cs`, driven by `AutoSaleMarks.Tick`) compares the stamp each frame (0 B),
+reads the 4,400-byte table only after a change, and marks remembered gear in a slot that was empty or now holds a kind
+of piece the table has more of than before.
+
+- Never marked: a favourite, gear somebody wears, a slot the game does not count as owned, gear already held when the
+  baseline was taken (after a load, a new game or a save written), a piece customized where it lies, the list moved up
+  by a sale, and a piece the player unmarked since it arrived. A kind leaves the remembered list when the last piece
+  of it marked for sale is unmarked or made a favourite. More than 24 slots changing at once is a new inventory:
+  only the baseline moves.
+- The battle results list shows `$` on gear won that will be marked, on the first frame (gear not yet in the inventory
+  has no slot to mark, so the row shows what the remembered list will do).
+- Each marking logs `ffx auto-sale: N piece(s) marked for sale: slot 40 (name 0x0021)`. The marks file is version 2
+  (`remembered` beside `marks`; version 1 files load and are rewritten as version 2).
+- Cost: the native watch reads nothing while nobody asks for it, and is asked for only while the setting is on and
+  something is remembered; then one stamp (a P/Invoke) a frame.
+- Lua: `docs/modding.md`, "API version 33" (`ffxu.equip_marks.set`, `remembered()`, `remember`, `forget`,
+  `equip_mark_changed`).
+- `--selftest-auto-sale --devsave=79 --battle=17,0,1 --assume-focus [--auto-sale-shots=DIR]`
+  (`Runtime/SelfTests/AutoSaleSelfTest.cs`) fights an equipment-dropping battle, marks the piece won on the Equip page
+  the way a player does, fights it again, and passes when the results list shows `$` on the piece won from its first
+  frame, the second piece is marked for sale by itself as it arrives, and the Equip page shows both. Its lines start
+  `ffx selftest auto-sale:` (each results row and Equip row with its slot and mark).
+
 ## Manual save round trip
 
 Run two player processes sequentially under `timeout` in private GUI isolation. For both, set `FFX_NO_STEAM=1` and use the same explicit `--data-dir` below `.scratch` (empty before the first run). With private Xvfb pass `--assume-focus`; without a window manager the native input device may not acquire focus. Run `--selftest-saves` first to write a manual Besaid save, then `--selftest-saves=load` to check loading that save from the title menu. Keep the resulting private test folder out of git.
