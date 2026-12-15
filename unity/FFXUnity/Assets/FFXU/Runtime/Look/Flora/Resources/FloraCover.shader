@@ -40,8 +40,8 @@ Shader "Hidden/FFXU/Look/FloraCover"
     {
         CoverVaryings o;
         FloraCoverItem b = _FloraItems[_InstanceBase + (int)svInstanceID];
-        float h1 = FoliageHash(b.seed * 19.3 + 2.1);
-        float h2 = FoliageHash(b.seed * 37.7 + 7.4);
+        float h1 = FoliageHash2(b.seed, 5.0);
+        float h2 = FoliageHash2(b.seed, 7.0);
 
         float4 g = SAMPLE_TEXTURE2D_LOD(_Tex, sampler_Tex, b.uv + _UvOffset.xy, 1);
         float alive = CoverGreenMask(g.rgb) > h1 * .85 + .05 ? 1.0 : 0.0;
@@ -53,7 +53,7 @@ Shader "Hidden/FFXU/Look/FloraCover"
         fade *= FloraViewFade(b.position, 5.0 * b.scale); // lane B295: never fills the camera's view (meshes <= 5.4 tall)
 
         float sc = b.scale * fade * alive;
-        float ang = b.seed * 6.2831853;
+        float ang = FoliageHash2(b.seed, 1.0) * 6.2831853;
         float ca = cos(ang), sa = sin(ang);
         float3 lp = float3(i.p.x * ca - i.p.z * sa, i.p.y, i.p.x * sa + i.p.z * ca) * sc;
         float3 ln = float3(i.n.x * ca - i.n.z * sa, i.n.y, i.n.x * sa + i.n.z * ca);
