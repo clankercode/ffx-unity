@@ -199,14 +199,19 @@ widens if it must, to keep every part of every lying body in frame (`Runtime/Cam
 - **The fit** (`KoFraming.Fit`) works on the game's own off-centre frustum terms (`m00`, `m02`, `m11`, `m12`), so the
   game's shift is kept. Every capsule's two ends are kept 8% of the frame in from its edges. It steps back first;
   if that is not enough, it searches for the smallest widening that needs no more than the most step back.
+- **The HUD covers part of the frame.** The bottom-anchored battle panels (command menu, its tabs and help line,
+  the party's HP panel; `BattleHudView.CollectKeepOuts`, direction Up) count as covered corners. A body under one
+  is out of view, so the shot steps back until it clears the corner by the same 8% margin. Build 198's census
+  stills showed KO'd Yuna and Lulu whole inside the frame but under the command menu.
 - **Effects:** while it moves the camera, `StateView3D.IsGameCameraActive` is false, so effects that need the game's
   own camera use their fallback for those frames.
 - **Cost:** nothing runs unless the setting is on, a battle is shown and a body lies. Then it gathers up to 64
   capsule ends and does one fit a frame. It allocates nothing.
 - **Setting:** "Keep KO'd fighters in view" (Game page, on by default), `--ko-framing=on|off` for a run. The HUD reads
   the battle's idle cameras while a body lies so the framing can tell which shot is showing.
-- **Check:** `--selftest-ragdolls --ragdoll-census` logs, for each fall, whether the whole body is in the drawn frame
-  and the framing's state. `--ragdoll-shove=N` throws each drawing-only KO sideways (N body sizes a second) so it
+- **Check:** `--selftest-ragdolls --ragdoll-census` logs, for each fall, whether the whole body is seen (in the drawn
+  frame and clear of the HUD's panels) and the framing's state. On the battle's own shot, with the framing on and
+  the body within its limits, an unseen body fails the run. `--ragdoll-shove=N` throws each drawing-only KO sideways (N body sizes a second) so it
   lands out of the shot (docs/dev-tools.md, "Ragdoll check").
 
 ## Limits

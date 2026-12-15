@@ -328,7 +328,7 @@ namespace FFXU.Tests
         {
             var m = camera.projectionMatrix;
             return KoFraming.Fit(camera.transform.position, camera.transform.rotation, m.m00, m.m02, m.m11, m.m12, camera.nearClipPlane,
-                points, points.Length, mostBack, mostWider, out back, out wider);
+                points, points.Length, null, 0, mostBack, mostWider, out back, out wider);
         }
 
         [TestCase(0f)]
@@ -379,6 +379,41 @@ namespace FFXU.Tests
                 var seen = new[] { camera.transform.position + camera.transform.forward * 40 };
                 Assert.That(Fit(camera, seen, 20, 1.3f, out back, out wider), Is.True);
                 Assert.That(back, Is.EqualTo(0)); Assert.That(wider, Is.EqualTo(1));
+            }
+            finally { UnityEngine.Object.DestroyImmediate(go); }
+        }
+
+        [Test]
+        public void ABodyInFrameButUnderTheCommandMenuCountsAsOutOfViewAndTheShotStepsBackUntilItShows()
+        {
+            var camera = TestCamera(out var go, 0);
+            try
+            {
+                // the command menu as the 1280x720 stills show it: the lower-left corner of the frame, to 22% across and
+                // 41% up (build 198: KO'd Yuna and Lulu lay whole in the frame, under it)
+                var menu = new[] { new Vector3(-1, -.55f, -.17f) };
+                Vector2 Ndc(Vector3 v) => new Vector2(v.x * 2 - 1, v.y * 2 - 1);
+                // a body lying low on the left, in the frame
+                var eye = camera.transform.position; var fwd = camera.transform.forward; var right = camera.transform.right;
+                var up = camera.transform.up;
+                var at = eye + fwd * 50 - right * 22 - up * 14;
+                var body = new[] { at, at + right * 3, at + fwd * 2 };
+                var seen = Viewport(camera, body, body.Length, 0, 1);
+                Assert.That(seen.All(v => v.x > 0 && v.x < 1 && v.y > 0 && v.y < 1 && v.z > 0), Is.True, "whole body in the frame");
+                Assert.That(seen.All(v => KoFraming.Covered(Ndc(v), menu, 1)), Is.True, "and all of it under the menu");
+                // without the menu it needs nothing; with it, it steps back until the body clears the menu's corner
+                Assert.That(Fit(camera, body, 54, 1, out float back, out _), Is.True);
+                Assert.That(back, Is.EqualTo(0), "in frame, nothing covers it: nothing to do");
+                var m = camera.projectionMatrix;
+                Assert.That(KoFraming.Fit(eye, camera.transform.rotation, m.m00, m.m02, m.m11, m.m12, camera.nearClipPlane, body, body.Length,
+                    menu, 1, 54, 1, out back, out float wider), Is.True, "reachable");
+                Assert.That(back, Is.GreaterThan(0), "it steps back");
+                seen = Viewport(camera, body, body.Length, back, wider);
+                foreach (var v in seen)
+                {
+                    Assert.That(KoFraming.Covered(Ndc(v), menu, 1), Is.False, $"clear of the menu: {v}");
+                    Assert.That(v.x, Is.InRange(0f, 1f)); Assert.That(v.y, Is.InRange(0f, 1f));
+                }
             }
             finally { UnityEngine.Object.DestroyImmediate(go); }
         }
