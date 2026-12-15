@@ -159,6 +159,17 @@ uint32_t ffxu_battle_scene(ffxu_game *g);
  * places, cursor place (0 = ones), gil held, most it takes, amount entered, gil left. Returns 1 with the
  * words written, 0 with no gil window open or without a game, -1 when out is null or cap is below 8. */
 int32_t ffxu_battle_gil_input(ffxu_game *g, int32_t *out, uint32_t cap);
+/* ffxu_battle_stolen (lane B430): the battle's steals so far, each recorded from the game's own hit
+ * record as its command calculation flags it (a hook on MsCalcCommand takes what Steal and Mug wrote
+ * there: flag +7 with the item +0xa and count +8, flag +0xc with the gil +0x10, attacker +2; the hit
+ * frame clears the flags within an update, so reading them at the boundary missed most steals), so
+ * stolen items and gil reach the results screen although the game pays them into the bag at once. The
+ * records stay through the results screen (the game shows it once its battle state is gone) and end with
+ * the next battle. 8-byte records, little-endian, in order:
+ *      0 u8 thief (battler index)   1 u8 count (0 for gil)   2 u16 item id (0 for gil)   4 u32 gil (0 for an item)
+ * Writes as many as fit in cap bytes (at most 32). Returns how many (0 without a game), -1 when out is
+ * null. Kept out of ffxu_battle_view's bytes. */
+int32_t ffxu_battle_stolen(ffxu_game *g, uint8_t *out, uint32_t cap);
 /* A battler's name in the game's encoding, NUL-terminated (not UTF-8: decode
  * with ffxu_decode_text). Returns its byte length, 0 for none. */
 int32_t ffxu_battler_name(ffxu_game *g, int32_t index, char *buf, uint32_t cap);
