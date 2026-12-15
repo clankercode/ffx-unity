@@ -1,0 +1,481 @@
+// FFXU (lane B412, capture-float): EditMode tests for mod API 32 (ffxu.float_word) and the bundled capture-helper's
+// CAPTURED word: a mod on an older API does not see the call, its arguments are checked, queued words go when the mod
+// stops or clears its HUD, and the mod floats CAPTURED only when the game's arena count for a fiend it showed goes up.
+using System;
+using System.Collections.Generic;
+using System.IO;
+using FFXU.Modding;
+using NUnit.Framework;
+
+namespace FFXU.Tests.EditMode
+{
+    public class CaptureFloatTests
+    {
+        private sealed class FakeServices : IModServices
+        {
+            public readonly Dictionary<string, List<string>> LogsByMod = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+            public void Log(string modId, string message, bool error)
+            {
+                if (!LogsByMod.TryGetValue(modId, out var list)) { list = new List<string>(); LogsByMod[modId] = list; }
+                list.Add(message);
+            }
+            public void Toast(string modId, string text, bool error) { }
+            public void SetPanel(string modId, string title, IReadOnlyList<string> lines) { }
+            public string RequestSpeed(double speed) => null;
+            public string RequestPause(object owner, bool on) => null;
+            public string RequestQuickSave() => null;
+            public string BindKey(string modId, string modName, string name, string key, string label) => null;
+            public void ReleaseKeys(string modId) { }
+            public string ReadMonsterJson(int id) => null;
+            public string ReadKernelJson(string table, int id, out string error) { error = "n/a"; return null; }
+            public string ReadMessage(string document, string key, out string error) { error = "n/a"; return null; }
+            public string RegisterFileOverride(string modId, string archivePath, string hostPath) => null;
+            public bool ClearFileOverride(string modId, string archivePath) => false;
+            public void ClearFileOverrides(string modId) { }
+            public ModFireState ReadFireState() => default;
+            public FFXU.Runtime.UI.Blitz.BlitzState ReadBlitzState() => null;
+            public FFXU.Runtime.UI.FieldMenu.ExtraMenusState ReadExtraMenusState() => null;
+            public string SetFireTuning(string modId, float? brightness, float? warmth, bool? weaponFire, bool? bladeFire = null, bool? gearFire = null, string bladeStyle = null) => null;
+            public void ClearFireTuning(string modId) { }
+            public int RegisterClipOverride(string modId, ModClipRequest request, out string error) { error = "n/a"; return 0; }
+            public bool ClearClipOverride(string modId, int id) => false;
+            public void ClearClipOverrides(string modId) { }
+            public bool ReadRig(string model, out IReadOnlyList<string> bones, out IReadOnlyList<string> sockets, out string kind, out string error)
+            { bones = null; sockets = null; kind = null; error = "n/a"; return false; }
+            public bool ReadSocket(int slot, string name, out ModSocket frame, out string error)
+            { frame = default; error = "n/a"; return false; }
+        }
+
+        private const string Helper = "capture-helper";
+        private string _tempDir, _modsDir, _bundledDir, _settingsDir;
+        private FakeServices _services;
+        private ModState _state;
+
+        [SetUp]
+        public void SetUp()
+        {
+            _tempDir = Path.Combine(Path.GetTempPath(), "ffxu-capture-float-" + Guid.NewGuid().ToString("N"));
+            _modsDir = Path.Combine(_tempDir, "mods");
+            _bundledDir = Path.Combine(_tempDir, "bundled");
+            _settingsDir = Path.Combine(_tempDir, "mod-settings");
+            Directory.CreateDirectory(_modsDir);
+            Directory.CreateDirectory(_bundledDir);
+            Directory.CreateDirectory(_settingsDir);
+            _services = new FakeServices();
+            _state = new ModState();
+        }
+
+        [TearDown]
+        public void TearDown()
+        {
+            try { if (Directory.Exists(_tempDir)) Directory.Delete(_tempDir, true); } catch { }
+        }
+
+        private void WriteMod(string id, int api, string lua)
+        {
+            string dir = Path.Combine(_modsDir, id);
+            Directory.CreateDirectory(dir);
+            File.WriteAllText(Path.Combine(dir, "mod.toml"),
+                $"id = \"{id}\"\nname = \"{id}\"\nversion = \"1.0.0\"\napi = {api}\nenabled = true\n");
+            File.WriteAllText(Path.Combine(dir, "main.lua"), lua);
+        }
+
+        /// <summary>A mod for API 32 whose update handler runs <paramref name="calls"/> once and logs its results.</summary>
+        private void WriteWordMod(string id, string calls, int api = 32)
+        {
+            WriteMod(id, api, "local done = false\nffxu.on('update', function()\n  if done then return end\n  done = true\n  "
+                + calls + "\nend)\n");
+        }
+
+        private ModHost CreateHost()
+        {
+            var host = new ModHost(_services, _state) { SettingsFolder = _settingsDir };
+            host.LoadAll(_modsDir, _bundledDir);
+            return host;
+        }
+
+        /// <summary>Loads an API 32 mod whose update handler runs <paramref name="calls"/> once, fires that update, and answers the host.</summary>
+        private ModHost RunHost(string id, string calls)
+        {
+            WriteWordMod(id, calls);
+            var host = CreateHost();
+            host.Fire(ModEvent.Update);
+            Assert.That(host.Find(id).Running, Is.True, host.Find(id).Error);
+            return host;
+        }
+
+        /// <summary>As <see cref="RunHost"/> for a mod meant to fail: answers the mod, to read why it stopped.</summary>
+        private ModHost.Mod Run(string id, string calls, int api = 32)
+        {
+            WriteWordMod(id, calls, api);
+            var host = CreateHost();
+            host.Fire(ModEvent.Update);
+            return host.Find(id);
+        }
+
+        private static string Last(FakeServices services, string id)
+        {
+            var logs = services.LogsByMod[id];
+            return logs[logs.Count - 1];
+        }
+
+        private ModHost LoadCaptureHelper()
+        {
+            string bundledRoot = Path.Combine(UnityEngine.Application.streamingAssetsPath, "mods");
+            if (!Directory.Exists(Path.Combine(bundledRoot, Helper))) Assert.Ignore("capture-helper mod missing");
+            var host = new ModHost(_services, _state, id => id == Helper ? true : (bool?)false, () => 0) { SettingsFolder = _settingsDir };
+            host.LoadAll(_tempDir, bundledRoot);
+            var mod = host.Find(Helper);
+            Assert.That(mod, Is.Not.Null);
+            Assert.That(mod.Running, Is.True, mod.Error);
+            return host;
+        }
+
+        private void AddFiend(int index, int arena, int captures) =>
+            _state.Battlers.Add(new ModBattler { Index = index, Enemy = true, Name = "Fiend", ArenaId = arena, Captures = captures });
+
+        private void EnemiesChanged(ModHost host)
+        {
+            _state.Update++;
+            host.Fire(ModEvent.EnemiesChanged);
+        }
+
+        /// <summary>In battle with Capture ready and one arena fiend of <paramref name="captures"/> so far: the mod's first refresh has run.</summary>
+        private void EnterBattle(ModHost host, int index, int arena, int captures)
+        {
+            _state.ArenaKnown = true;
+            _state.Battle = true;
+            _state.CaptureReady = true;
+            AddFiend(index, arena, captures);
+            _state.Update = 1;
+            host.Fire(ModEvent.Update);
+        }
+
+        private void SetEnemy(int slot, bool dead, int captures)
+        {
+            var e = _state.Battlers[slot];
+            e.Dead = dead;
+            e.Captures = captures;
+            _state.Battlers[slot] = e;
+        }
+
+        private void ArenaCount(int row, int count)
+        {
+            _state.ArenaCaptures[row] = count;
+            _state.ArenaVersion++;
+        }
+
+        private static int Count(IReadOnlyList<ModHudWordTrigger> words, int battler)
+        {
+            int n = 0;
+            foreach (var w in words) if (w.Battler == battler) n++;
+            return n;
+        }
+
+        // ---- ffxu.float_word ------------------------------------------------------------------------------------------
+
+        [Test]
+        public void Api31ModDoesNotSeeFloatWord()
+        {
+            var m = Run("old31", "ffxu.log(tostring(ffxu.float_word))", api: 31);
+            Assert.That(m.Running, Is.True, m.Error);
+            Assert.That(ModManifest.CurrentApi, Is.EqualTo(32));
+            Assert.That(Last(_services, "old31"), Is.EqualTo("nil"));
+        }
+
+        [Test]
+        public void FloatWordQueuesATriggerWithItsSpec()
+        {
+            var host = RunHost("words", "ffxu.log(tostring(ffxu.float_word(20, ' Captured! ', { style = 'net', color = '#7ef7d6', size = 34, "
+                + "spacing = 0.25, duration = 1.5, rise = 60, anchor = 'head', x = 4, y = -8, scale = 1.2, glow = 0.5 })))");
+            Assert.That(Last(_services, "words"), Is.EqualTo("true"));
+            Assert.That(host.HudWords.Count, Is.EqualTo(1));
+            var w = host.HudWords[0];
+            Assert.That((w.ModId, w.Battler, w.Text), Is.EqualTo(("words", 20, "CAPTURED!")));
+            Assert.That((w.Style, w.Anchor), Is.EqualTo((ModHudWordStyle.Net, ModHudWordAnchor.Head)));
+            Assert.That(w.Rgb, Is.EqualTo(0x7EF7D6u));
+            Assert.That((w.Size, w.Spacing, w.Duration, w.Rise, w.X, w.Y, w.Scale, w.Glow),
+                Is.EqualTo((34f, 0.25f, 1.5f, 60f, 4f, -8f, 1.2f, 0.5f)));
+        }
+
+        [Test]
+        public void FloatWordDefaults()
+        {
+            var host = RunHost("def", "ffxu.float_word(20, 'hi')");
+            var w = host.HudWords[0];
+            Assert.That((w.ModId, w.Battler, w.Text), Is.EqualTo(("def", 20, "HI")));
+            Assert.That((w.Style, w.Anchor), Is.EqualTo((ModHudWordStyle.Ring, ModHudWordAnchor.Center)));
+            Assert.That(w.Rgb, Is.EqualTo(0x84C8BAu));
+            Assert.That((w.Size, w.Spacing, w.Duration, w.Rise, w.X, w.Y, w.Scale, w.Glow), Is.EqualTo((30f, 0.18f, 0.9f, 44f, 0f, 0f, 1f, 1f)));
+        }
+
+        [Test]
+        public void FloatWordClampsItsNumbersAndReadsNamedAndNumberColours()
+        {
+            var host = RunHost("big", "ffxu.float_word(20, 'X', { size = 999, spacing = 5, duration = 99, rise = -999, scale = 0, glow = -5, color = 'cyan' })\n"
+                + "ffxu.float_word(21, 'Y', { size = 1, scale = 9, glow = 4, color = 0x123456 })\n"
+                + "ffxu.float_word(22, 'Z', { color = 'crimson' })");
+            var words = host.HudWords;
+            Assert.That(words.Count, Is.EqualTo(3));
+            Assert.That((words[0].Size, words[0].Spacing, words[0].Duration, words[0].Rise, words[0].Scale, words[0].Glow, words[0].Rgb),
+                Is.EqualTo((64f, 1.0f, 6f, -100f, 0.5f, 0f, 0x7EF7D6u)));
+            Assert.That((words[1].Size, words[1].Scale, words[1].Glow, words[1].Rgb), Is.EqualTo((12f, 2f, 2f, 0x123456u)));
+            Assert.That(words[2].Rgb, Is.EqualTo(0xFF7A88u));
+        }
+
+        [Test]
+        public void FloatWordRefusesBadArgumentsAndStopsTheMod()
+        {
+            var cases = new (string Id, string Call, string Error)[]
+            {
+                ("range", "ffxu.float_word(32, 'X')", "out of range"),
+                ("neg", "ffxu.float_word(-1, 'X')", "out of range"),
+                ("frac", "ffxu.float_word(1.5, 'X')", "out of range"),
+                ("strb", "ffxu.float_word('20', 'X')", "integer 0..31"),
+                ("args", "ffxu.float_word(20)", "expected (battler, text, spec)"),
+                ("empty", "ffxu.float_word(20, '   ')", "1 to 16"),
+                ("long", "ffxu.float_word(20, 'ABCDEFGHIJKLMNOPQ')", "1 to 16"),
+                ("num", "ffxu.float_word(20, 5)", "must be a string"),
+                ("uni", "ffxu.float_word(20, 'caf\\195\\169')", "ASCII"),
+                ("style", "ffxu.float_word(20, 'X', { style = 'blob' })", "style must be one of"),
+                ("anchor", "ffxu.float_word(20, 'X', { anchor = 'feet' })", "anchor must be one of"),
+                ("cname", "ffxu.float_word(20, 'X', { color = 'nosuch' })", "unknown color"),
+                ("cnum", "ffxu.float_word(20, 'X', { color = 0x1FFFFFF })", "0..0xFFFFFF"),
+                ("ctype", "ffxu.float_word(20, 'X', { color = true })", "must be a color"),
+                ("size", "ffxu.float_word(20, 'X', { size = 'abc' })", "'size' must be a number"),
+                ("spec", "ffxu.float_word(20, 'X', 7)", "float_word"),
+            };
+            foreach (var (id, call, error) in cases)
+            {
+                var m = Run(id, call);
+                Assert.That(m.Running, Is.False, id + ": " + call);
+                Assert.That(m.Error, Does.Contain("ffxu.float_word"), id);
+                Assert.That(m.Error, Does.Contain(error), id + ": " + m.Error);
+            }
+        }
+
+        [Test]
+        public void FloatWordKeepsAtMostSixWordsPerModWaitingAndReplacesTheSameBattler()
+        {
+            var host = RunHost("many", string.Join("\n", new[]
+            {
+                "ffxu.log(tostring(ffxu.float_word(0, 'ONE')))", "ffxu.float_word(1, 'TWO')", "ffxu.float_word(2, 'THREE')",
+                "ffxu.float_word(3, 'FOUR')", "ffxu.float_word(4, 'FIVE')", "ffxu.float_word(5, 'SIX')", "ffxu.float_word(6, 'SEVEN')",
+                "ffxu.float_word(3, 'FOUR AGAIN')",
+            }));
+            var words = host.HudWords;
+            Assert.That(words.Count, Is.EqualTo(ModHost.MaxHudWordsPerMod));
+            Assert.That(Count(words, 0), Is.EqualTo(0), "the oldest waiting word goes first");
+            long top = long.MinValue;
+            foreach (var w in words) top = Math.Max(top, w.Seq);
+            Assert.That(Count(words, 3), Is.EqualTo(1), "a new word for the same battler replaces the old one");
+            foreach (var w in words) if (w.Battler == 3) Assert.That((w.Text, w.Seq), Is.EqualTo(("FOUR AGAIN", top)));
+        }
+
+        [Test]
+        public void QueuedFloatWordsGoWhenTheModStops()
+        {
+            var host = RunHost("gone", "ffxu.float_word(20, 'ONE')\nffxu.float_word(21, 'TWO')");
+            Assert.That(host.HudWords.Count, Is.EqualTo(2));
+            host.SetEnabled("gone", false);
+            Assert.That(host.HudWords.Count, Is.EqualTo(0), "a stopped mod leaves no waiting words");
+
+            // Enabled again, the mod runs from its start: its words come back with it
+            host.SetEnabled("gone", true);
+            host.Fire(ModEvent.Update);
+            Assert.That(host.HudWords.Count, Is.EqualTo(2));
+        }
+
+        [Test]
+        public void DrawClearDropsTheModsWaitingFloatWords()
+        {
+            var host = RunHost("clear", "ffxu.float_word(20, 'ONE')\nffxu.draw.clear()");
+            Assert.That(host.HudWords.Count, Is.EqualTo(0), "ffxu.draw.clear() takes the float words with the rest of the mod's HUD");
+        }
+
+        // ---- the bundled capture-helper ------------------------------------------------------------------------------
+
+        [Test]
+        public void CaptureHelperRunsOnApi32AndHoldsNoUpdateOrFrameHandler()
+        {
+            var host = LoadCaptureHelper();
+            var mod = host.Find(Helper);
+            Assert.That(mod.Manifest.Api, Is.EqualTo(32));
+            EnterBattle(host, 20, 13, 3);
+            Assert.That(host.Handles(ModEvent.Update), Is.False, "the capture helper must stay event-driven");
+            Assert.That(host.Handles(ModEvent.Frame), Is.False, "the capture helper must stay event-driven");
+            Assert.That(host.Badges.Find(Helper, 20, "capture")?.Text, Is.EqualTo("C 3/10"));
+        }
+
+        [Test]
+        public void CaptureHelperFloatsCapturedWhenATrackedFiendIsCaptured()
+        {
+            var host = LoadCaptureHelper();
+            EnterBattle(host, 20, 13, 3);
+
+            // The kill: the fiend is dead and the arena's count for its row went up by one, as the game does as it dies
+            SetEnemy(0, dead: true, captures: 4);
+            ArenaCount(13, 4);
+            _state.Update = 2;
+            host.Fire(ModEvent.EnemiesChanged);
+
+            Assert.That(host.HudWords.Count, Is.EqualTo(1), "a captured fiend gets one CAPTURED word");
+            var w = host.HudWords[0];
+            Assert.That((w.ModId, w.Battler, w.Text), Is.EqualTo((Helper, 20, "CAPTURED")));
+            Assert.That(w.Style, Is.EqualTo(ModHudWordStyle.Ring), "the soft ring is the default effect");
+
+            // The arena's own event, right after, must not say it again
+            host.Fire(ModEvent.CapturesChanged);
+            Assert.That(host.HudWords.Count, Is.EqualTo(1));
+        }
+
+        [Test]
+        public void CaptureHelperFloatsCapturedEvenWhenTheDeadFiendLosesItsArenaRow()
+        {
+            var host = LoadCaptureHelper();
+            EnterBattle(host, 20, 13, 3);
+            // The game clears a dead fiend's arena link for some fiends: its row and count are gone when it is read dead
+            var e = _state.Battlers[0];
+            e.Dead = true;
+            e.ArenaId = -1;
+            e.Captures = 0;
+            _state.Battlers[0] = e;
+            ArenaCount(13, 4);
+            _state.Update = 2;
+            host.Fire(ModEvent.EnemiesChanged);
+            Assert.That(host.HudWords.Count, Is.EqualTo(1), "the row the badge showed is remembered");
+            Assert.That(host.HudWords[0].Battler, Is.EqualTo(20));
+        }
+
+        [Test]
+        public void CaptureHelperSaysItOnceEvenIfTheFiendLeavesTheList()
+        {
+            var host = LoadCaptureHelper();
+            EnterBattle(host, 20, 13, 3);
+            _state.Battlers.Clear();
+            ArenaCount(13, 4);
+            _state.Update = 2;
+            host.Fire(ModEvent.EnemiesChanged);
+            host.Fire(ModEvent.CapturesChanged);
+            host.Fire(ModEvent.EnemiesChanged);
+            Assert.That(host.HudWords.Count, Is.EqualTo(1), "a fiend that is gone from the list is still the capture");
+        }
+
+        [Test]
+        public void CaptureHelperStaysQuietOnAnOrdinaryKillAndOnAFullRow()
+        {
+            var host = LoadCaptureHelper();
+            EnterBattle(host, 20, 13, 3);
+            AddFiend(21, 14, 10);
+            EnemiesChanged(host);
+            Assert.That(host.Badges.Find(Helper, 21, "capture"), Is.Null, "a fiend at 10 of 10 has no badge");
+
+            // Killed by a weapon without Capture: the arena's count does not move
+            SetEnemy(0, dead: true, captures: 3);
+            SetEnemy(1, dead: true, captures: 10);
+            _state.Update = 2;
+            host.Fire(ModEvent.EnemiesChanged);
+            host.Fire(ModEvent.CapturesChanged);
+            Assert.That(host.HudWords.Count, Is.EqualTo(0), "no capture, no word");
+
+            // A full row cannot take another: the count stays at 10
+            ArenaCount(14, 10);
+            _state.ArenaVersion++;
+            host.Fire(ModEvent.CapturesChanged);
+            Assert.That(host.HudWords.Count, Is.EqualTo(0));
+        }
+
+        [Test]
+        public void CaptureHelperFloatsTheLastCaptureOfARow()
+        {
+            var host = LoadCaptureHelper();
+            EnterBattle(host, 20, 13, 9);
+            SetEnemy(0, dead: true, captures: 10);
+            ArenaCount(13, 10);
+            _state.Update = 2;
+            host.Fire(ModEvent.EnemiesChanged);
+            Assert.That(host.HudWords.Count, Is.EqualTo(1), "9 to 10 is a capture");
+        }
+
+        [Test]
+        public void TwoOfAKindKilledTogetherFloatAsManyWordsAsTheArenaTook()
+        {
+            var host = LoadCaptureHelper();
+            EnterBattle(host, 20, 13, 9);
+            AddFiend(21, 13, 9);
+            EnemiesChanged(host);
+            Assert.That(host.Badges.Find(Helper, 20, "capture")?.Text, Is.EqualTo("C 9/10"));
+            Assert.That(host.Badges.Find(Helper, 21, "capture")?.Text, Is.EqualTo("C 9/10"));
+            // Both die at once, but the row has room for one
+            SetEnemy(0, dead: true, captures: 10);
+            SetEnemy(1, dead: true, captures: 10);
+            ArenaCount(13, 10);
+            _state.Update = 2;
+            host.Fire(ModEvent.EnemiesChanged);
+            host.Fire(ModEvent.CapturesChanged);
+            Assert.That(host.HudWords.Count, Is.EqualTo(1), "one slot left: one word");
+
+            // With room for both: two words
+            var host2 = LoadCaptureHelper();
+            _state.Battlers.Clear();
+            EnterBattle(host2, 20, 16, 3);
+            AddFiend(21, 16, 3);
+            EnemiesChanged(host2);
+            SetEnemy(0, dead: true, captures: 5);
+            SetEnemy(1, dead: true, captures: 5);
+            ArenaCount(16, 5);
+            _state.Update = 2;
+            host2.Fire(ModEvent.EnemiesChanged);
+            Assert.That(host2.HudWords.Count, Is.EqualTo(2));
+            Assert.That(Count(host2.HudWords, 20), Is.EqualTo(1));
+            Assert.That(Count(host2.HudWords, 21), Is.EqualTo(1));
+        }
+
+        [Test]
+        public void BattleEndForgetsTheFiendsTheModShowed()
+        {
+            var host = LoadCaptureHelper();
+            EnterBattle(host, 20, 13, 3);
+            _state.Battle = false;
+            _state.Update = 2;
+            host.Fire(ModEvent.BattleEnd);
+            Assert.That(host.Badges.CountForMod(Helper), Is.EqualTo(0));
+
+            // The count moves after the battle (a capture the mod did not see): no word for a fiend it no longer tracks
+            SetEnemy(0, dead: true, captures: 4);
+            ArenaCount(13, 4);
+            _state.Update = 3;
+            host.Fire(ModEvent.EnemiesChanged);
+            host.Fire(ModEvent.CapturesChanged);
+            Assert.That(host.HudWords.Count, Is.EqualTo(0));
+        }
+
+        [Test]
+        public void CaptureHelperEffectSettingPicksTheNextWordsStyleAndPersists()
+        {
+            var host = LoadCaptureHelper();
+            Assert.That(host.FormatModSetting(Helper, "effect"), Is.EqualTo("Soft ring"));
+            Assert.That(host.StepModSetting(Helper, "effect", +1), Is.True);
+            Assert.That(host.FormatModSetting(Helper, "effect"), Is.EqualTo("Net"));
+
+            EnterBattle(host, 20, 13, 3);
+            SetEnemy(0, dead: true, captures: 4);
+            ArenaCount(13, 4);
+            _state.Update = 2;
+            host.Fire(ModEvent.EnemiesChanged);
+            Assert.That(host.HudWords.Count, Is.EqualTo(1));
+            Assert.That(host.HudWords[0].Style, Is.EqualTo(ModHudWordStyle.Net));
+
+            // The choice is the player's: a fresh load starts with it
+            var host2 = LoadCaptureHelper();
+            Assert.That(host2.FormatModSetting(Helper, "effect"), Is.EqualTo("Net"));
+            EnterBattle(host2, 20, 13, 3);
+            SetEnemy(0, dead: true, captures: 4);
+            ArenaCount(13, 4);
+            _state.Update = 2;
+            host2.Fire(ModEvent.EnemiesChanged);
+            Assert.That(host2.HudWords.Count, Is.EqualTo(1));
+            Assert.That(host2.HudWords[0].Style, Is.EqualTo(ModHudWordStyle.Net));
+        }
+    }
+}
