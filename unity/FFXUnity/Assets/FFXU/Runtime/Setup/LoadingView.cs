@@ -43,6 +43,8 @@ namespace FFXU.Runtime.Setup
 
         private readonly VisualElement _screen, _art, _list, _loading, _loaded;
         private readonly Label _title, _name, _moreLoading, _moreLoaded;
+        private string _note = "";
+        private bool _canCancel = true;
         private readonly List<Label> _loadingRows = new(), _loadedRows = new();
         private double _since = -1, _nextList, _listedAt, _nextFrame, _shownAt, _stagedAt;
         // this wait's rows from the native ring and the library's own log
@@ -199,6 +201,14 @@ namespace FFXU.Runtime.Setup
         internal void Tick(bool waiting, double now, ClassicLibrary? library, ShowcaseMemory memory, bool immediate = false, float? deltaTime = null)
         {
             MaintainSpare(library, memory, now, waiting);
+            // lane B434: a load that waits says on what, and that Cancel stays (built once per change of note)
+            string note = Saves.LoadCover.Note;
+            bool canCancel = Saves.LoadCover.CanCancel;
+            if (!ReferenceEquals(note, _note) || canCancel != _canCancel)
+            {
+                _note = note; _canCancel = canCancel;
+                _title.text = Saves.LoadWait.ScreenTitle(note, canCancel);
+            }
             if (waiting && !_waiting) Begin(now, library);
             _waiting = waiting;
             bool show = waiting && (immediate || now - _since >= Delay);
