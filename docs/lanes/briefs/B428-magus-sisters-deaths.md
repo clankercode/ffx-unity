@@ -1,4 +1,4 @@
-# B428 magus-sisters-deaths: a defeated sister stays visible and each one fades into its own pyreflies
+# B428 magus-sisters-deaths: a defeated sister stays visible, each fades into its own pyreflies; Belgemine's farewell
 
 Owner reports, build 201, Remastered, ×2, Belgemine's last challenge (Remiem Temple, `lmyt01`). Read only their text, screenshots, `map.png` and `snapshot.txt`; never load or copy a report's saves.
 
@@ -11,6 +11,9 @@ Owner reports, build 201, Remastered, ×2, Belgemine's last challenge (Remiem Te
 4. `.scratch/owner-2026-12-16a/reports/2026-12-16_0216_lmyt01_a/`: "but in this latter instance, only the last one down produced remastered
    pyreflies"
 5. `.scratch/owner-2026-12-16a/reports/2026-12-16_0217_lmyt01_a/`: "when i kill all 3 at once, they fade out okay though"
+6. `.scratch/owner-2026-12-16a/reports/2026-12-16_0218_lmyt01/` (the cutscene after the fight, Belgemine: "Destroy Sin
+   and save Spira."): "We should have more pyreflies or they should be more concentrated lower down so this scene is
+   more dramatic/interesting"
 
 ## What is known
 
@@ -32,6 +35,10 @@ Owner reports, build 201, Remastered, ×2, Belgemine's last challenge (Remiem Te
    battle data) behaves the same.
 4. Tests that fail first (group death bookkeeping); live check on a developer save with the Magus Sisters (or a
    stand-in group battle via `--battle`).
+
+5. Belgemine's farewell (report 6): denser Remastered pyreflies, gathered lower around her as she is sent (event
+   pyreflies, not a battle death: find which effect/program draws them); judge against Classic and keep the cost
+   within the pyrefly budget (B210).
 
 ## Checks
 
