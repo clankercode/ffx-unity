@@ -268,7 +268,11 @@ namespace FFXU.Runtime.Saves
         /// </summary>
         internal bool QuitToTitle(FfxGame game)
         {
-            if (Busy) { Notice?.Invoke(SaveRules.Refusal("Quit to Start Screen", UI.PauseView.TitleBusy)); return false; }
+            if (Busy)
+            {
+                Notice?.Invoke(SaveRules.Refusal("Quit to Start Screen", TitleWaiting ? UI.PauseView.TitleOnItsWay : UI.PauseView.TitleBusy));
+                return false;
+            }
             int code = game.LoadAvailability;
             if (LoadRoute.Step(code) == LoadStep.Refuse)
             {

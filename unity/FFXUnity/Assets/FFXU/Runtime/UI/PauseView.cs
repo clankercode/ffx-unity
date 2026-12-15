@@ -60,7 +60,8 @@ namespace FFXU.Runtime.UI
         /// <summary>Lane B418: back to the start screen the game's own way (its game-over jump to the title), through the
         /// same route a load takes (a battle left first, a movie skipped, a menu closed); false when it could not start.</summary>
         internal Func<bool> QuitToTitle;
-        internal const string TitleBusy = "Not while a save or load is being written",
+        internal const string TitleBusy = "Not while a save or load is under way",
+            TitleOnItsWay = "Already going to the start screen",
             TitleHere = "Already at the start screen",
             TitleGamePaused = "Resume the game first";
         /// <summary>
@@ -68,10 +69,13 @@ namespace FFXU.Runtime.UI
         /// waiting for its moment), not at the title itself, and not where the game refuses a load (its save screen,
         /// name entry, blitzball, game over, booting: <see cref="Saves.LoadRoute.Refusal"/>). A battle, a cutscene or a
         /// map change is fine: the route leaves the battle or waits, as a load does. Not under the game's own pause (Start)
-        /// either: its jump to the title keeps that pause and the timers and sounds it stopped. "" when it can go.
+        /// either: its jump to the title keeps that pause and the timers and sounds it stopped. A quit already on its way
+        /// says so rather than blaming a save or load. "" when it can go.
         /// </summary>
-        internal static string TitleRefusalFor(bool saveBusy, int loadAvailability, bool atTitle, bool gamePaused = false) =>
-            saveBusy ? TitleBusy
+        internal static string TitleRefusalFor(bool saveBusy, int loadAvailability, bool atTitle, bool gamePaused = false,
+            bool titleWaiting = false) =>
+            titleWaiting ? TitleOnItsWay
+            : saveBusy ? TitleBusy
             : atTitle ? TitleHere
             : gamePaused ? TitleGamePaused
             : FFXU.Runtime.Saves.LoadRoute.Refusal(loadAvailability);
