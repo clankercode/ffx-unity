@@ -65,4 +65,15 @@ namespace (`ffxu.save` for reads, `ffxu.cheats.save_*` for writes); one mod with
 
 ## Not this lane
 
-Character and aeon stats, gear, items/key items/primers, blitzball (later slices). Editing save files on disk.
+Character and aeon stats, gear, items/key items/primers, blitzball (later slices). Editing save files on disk. Live
+in-room state edits / forced room reloads (withdrawn in Owner note 2; follow-up lane if wanted).
+
+## Owner note 1 & 2 (2026-12-15 23:2x–23:3x)
+
+- **Save-block edits only** (Owner note 2 withdrew note 1's live-edit / room-reload requirement): edits mutate
+  `g_SaveData` (what the next in-game save writes and what room load / menus read); no room reloads, no re-running
+  chest inits. Keep the Mods page wording plain about it.
+- **Omega Ruins minigame chests in particular** (Owner note 1 item 2, kept): list every chest of the 12-chest Omega
+  Ruins minigame with its prize table, the save bits (`save+0x03be` bits `0x08..0x40`) and in-room counter (`v31`,
+  `storage 6 + 0x94`, read-only because it lives in script RAM rather than `g_SaveData`), and let the minigame chests
+  be set or reset cleanly to the exact save-block bytes the game uses. Native rule tests pin the exact bytes written.

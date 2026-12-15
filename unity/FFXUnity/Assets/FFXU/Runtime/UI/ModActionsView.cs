@@ -237,6 +237,15 @@ namespace FFXU.Runtime.UI
             return false;
         }
 
+        /// <summary>Tests: whether <paramref name="sectionId"/> of the open mod is locked (cheats off).</summary>
+        internal bool IsSectionLocked(string sectionId)
+        {
+            if (_group == null || string.IsNullOrEmpty(sectionId)) return false;
+            foreach (var s in _group.Sections)
+                if (s.Id == sectionId) return s.Locked;
+            return false;
+        }
+
         /// <summary>Tests: clicks button <paramref name="buttonIndex"/> of rich row <paramref name="row"/>.</summary>
         internal bool ClickButtonForTest(int row, int buttonIndex) => ClickInlineButton(row, buttonIndex);
 
@@ -319,20 +328,32 @@ namespace FFXU.Runtime.UI
 
         private bool IsCollapsed(string modId, ModActionSection section)
         {
+            if (section.Locked) return true;
             string key = SectionKey(modId, section.Id);
             return _collapsed.TryGetValue(key, out bool val) ? val : section.Collapsed;
         }
 
         private void SetCollapsed(string modId, ModActionSection section, bool collapsed)
         {
+            if (section.Locked) return;
             _collapsed[SectionKey(modId, section.Id)] = collapsed;
             Rebuild(false);
+        }
+
+        private static void NoteSectionLocked(ModActionGroup group, ModActionSection section)
+        {
+            ModActions.SetNote($"{group.Name}: {section.Label}: cheat mods are off (Settings › Mods › Allow cheat mods)");
         }
 
         private void StepRowHorizontal(VisibleRow row, int dir)
         {
             if (row.Kind == RowKind.SectionHeader && row.Section != null && _group != null)
             {
+                if (row.Section.Locked)
+                {
+                    if (dir > 0) NoteSectionLocked(_group, row.Section);
+                    return;
+                }
                 bool collapsed = IsCollapsed(_group.ModId, row.Section);
                 if (dir > 0 && collapsed) SetCollapsed(_group.ModId, row.Section, false);
                 else if (dir < 0 && !collapsed) SetCollapsed(_group.ModId, row.Section, true);
@@ -354,7 +375,10 @@ namespace FFXU.Runtime.UI
             {
                 case RowKind.SectionHeader:
                     if (row.Section != null)
-                        SetCollapsed(_group.ModId, row.Section, !IsCollapsed(_group.ModId, row.Section));
+                    {
+                        if (row.Section.Locked) NoteSectionLocked(_group, row.Section);
+                        else SetCollapsed(_group.ModId, row.Section, !IsCollapsed(_group.ModId, row.Section));
+                    }
                     break;
                 case RowKind.Action:
                     if (row.Action != null) Run(_group, row.Action, null);
@@ -483,13 +507,14 @@ namespace FFXU.Runtime.UI
             var header = new VisualElement { name = "mod-section-" + section.Id };
             header.AddToClassList("pc-mod-section");
             if (collapsed) header.AddToClassList("pc-mod-section-collapsed");
+            if (section.Locked) header.AddToClassList("pc-mod-section-locked");
 
             string glyph = collapsed ? "▸ " : "▾ ";
             var title = new Label(glyph + section.Label) { enableRichText = false, pickingMode = PickingMode.Ignore };
             title.AddToClassList("pc-mod-section-title");
             header.Add(title);
 
-            var badge = new Label(CountText(actionCount)) { enableRichText = false, pickingMode = PickingMode.Ignore };
+            var badge = new Label(section.Locked ? "Cheats off" : CountText(actionCount)) { enableRichText = false, pickingMode = PickingMode.Ignore };
             badge.AddToClassList("pc-mod-section-count");
             header.Add(badge);
 
