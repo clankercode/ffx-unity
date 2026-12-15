@@ -76,7 +76,7 @@ namespace FFXU.Modding
             if (_done) return;
             _done = true;
             Log((ok ? "PASS " : "FAIL ") + msg);
-            Application.Quit(ok ? 0 : 1);
+            SelfTestExit.Quit(ok ? 0 : 1);
         }
 
         private IEnumerator Run()
