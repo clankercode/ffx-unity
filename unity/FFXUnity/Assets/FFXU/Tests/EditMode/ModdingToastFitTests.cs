@@ -6,12 +6,14 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 using System.Text;
 using System.Text.RegularExpressions;
 using FFXU.Modding;
 using FFXU.Runtime.UI;
 using NUnit.Framework;
 using UnityEngine;
+using UnityEngine.UIElements;
 
 namespace FFXU.Tests
 {
@@ -696,6 +698,79 @@ namespace FFXU.Tests
 
         // ---- Review of lane B379 ---------------------------------------------------------------------------------
 
+        /// <summary>Sets a private instance field of <paramref name="target"/>; fails the test when there is none.</summary>
+        private static void SetField(object target, string name, object value)
+        {
+            FieldInfo field = target.GetType().GetField(name, BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
+            Assert.That(field, Is.Not.Null, $"{target.GetType().Name} has a field {name}");
+            field.SetValue(target, value);
+        }
+
+        /// <summary>Sets a static property's private setter of <paramref name="type"/>, or an instance one of <paramref name="target"/>.</summary>
+        private static void SetProperty(Type type, object target, string name, object value)
+        {
+            PropertyInfo property = type.GetProperty(name, BindingFlags.Instance | BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public);
+            Assert.That(property, Is.Not.Null, $"{type.Name} has a property {name}");
+            Assert.That(property.GetSetMethod(true), Is.Not.Null, $"{type.Name}.{name} has a setter");
+            property.GetSetMethod(true).Invoke(target, new[] { value });
+        }
+
+        /// <summary>
+        /// The Esc menu covers the pickup feed, so its Mods page shows the last toast under its list (lane B290). With
+        /// the row cut to one line (lane B379) that note is what was said, whole: the mod runtime asks the host for it.
+        /// Through the runtime itself, as play has it: the feed's text is the row, and the note is set only while the
+        /// menu blocks.
+        /// </summary>
+        [Test]
+        public void TheEscModsNoteShowsTheWholeToastWhileTheMenuIsUp()
+        {
+            const string id = "talker";
+            const string said = "Battle 1 over in 45 s; the party is at 520, 318, 933 and 704 HP, and 2 items dropped";
+            const string row = "Battle 1 over in 45 s; the party is at 520,…";
+            Write(id, "ffxu.menu.action('go', 'Go', function() ffxu.ui.toast([==[" + said + "]==]) end)\n", Named(id, GrantApName, 12));
+            var mods = new GameObject("mod runtime, note test");
+            var gameUi = new GameObject("game ui, note test");
+            var runtime = mods.AddComponent<ModRuntime>();
+            var ui = gameUi.AddComponent<Ui>();
+            var root = new VisualElement();
+            var pause = new PauseView(root, ui);
+            pause.Options.SuppressSaveForTest = true;
+            Exception error = null;
+            try
+            {
+                // the runtime as its Awake builds it, without its Start (no folder of the machine's own is read)
+                var host = new ModHost(runtime, new ModState(), null, () => 0);
+                SetField(runtime, "_host", host);
+                host.LoadAll(_dir);
+                Assert.That(host.Find(id).Running, Is.True, host.Find(id).Error);
+                SetProperty(typeof(Ui), null, "Instance", ui);
+                Assert.That(Ui.Instance, Is.SameAs(ui));
+                Assert.That(Ui.Instance.Pause, Is.Null, "no Esc menu is up yet");
+
+                ModActions.SetNote("nothing yet");
+                Assert.That(host.RunAction(id, "go"), Is.Null);
+                Assert.That(runtime.Toasts[runtime.Toasts.Count - 1], Is.EqualTo(row), "the feed's text is the row");
+                Assert.That(ModActions.Note, Is.EqualTo("nothing yet"), "with no menu up the note is not the toast's");
+
+                SetProperty(typeof(Ui), ui, "Pause", pause);
+                pause.OpenForTest();
+                Assert.That(Ui.Instance.Pause.Blocking, Is.True);
+                Assert.That(host.RunAction(id, "go"), Is.Null);
+                Assert.That(runtime.Toasts[runtime.Toasts.Count - 1], Is.EqualTo(row));
+                Assert.That(ModActions.Note, Is.EqualTo(said), "the note shows what was said, whole");
+                TestContext.Out.WriteLine($"note: '{ModActions.Note}' ({said.Length} characters); row: '{row}'");
+            }
+            catch (Exception e) { error = e; }
+            // the cleanup must not hide a failure above
+            SetProperty(typeof(Ui), null, "Instance", null);
+            SetField(runtime, "_host", null);
+            pause.Dispose();
+            UnityEngine.Object.DestroyImmediate(gameUi);
+            UnityEngine.Object.DestroyImmediate(mods);
+            ModActions.SetNote("");
+            Assert.That(error, Is.Null, error?.ToString());
+        }
+
         /// <summary>
         /// A row is one line and draws from its first character: a toast that begins with a line break drew an empty
         /// row, and when it was too wide the host cut it to a bare ellipsis. The host now drops the leading line breaks
@@ -731,6 +806,99 @@ namespace FFXU.Tests
         }
 
         /// <summary>
+        /// A mod's name has no length limit. One wider than the row is cut to its first words (or its first letters)
+        /// and what it said shows after it, whole where it can; the row fits the feed as its own font draws it. Through
+        /// the host too: a mod with such a name that stops, and one that toasts with its name first.
+        /// </summary>
+        [Test]
+        public void ANameWiderThanTheRowIsCutAndWhatItSaidShowsAfterIt()
+        {
+            const string words = "A Mod Whose Name Goes On And On And On And On And On And On And On And On And On";
+            const string oneWord = "SupercalifragilisticexpialidociousSupercalifragilisticexpialidocious";
+            var problems = new List<string>();
+            using (var feed = new FeedMeasure())
+            {
+                foreach (bool bold in new[] { true, false })
+                    foreach (string who in new[] { words, oneWord, "Mod " + words })
+                        foreach (string what in new[] { "cheats are off", "not in battle", "the game did not learn primer 12" })
+                        {
+                            string toast = ModHost.FitToast(who, what, bold);
+                            JudgeNameLed($"'{who}: {what}'", who, what, toast, feed, problems, bold);
+                            if (toast.IndexOf(": ", StringComparison.Ordinal) < 4) problems.Add($"'{who}': the toast '{toast}' shows too little of the name to tell the mod");
+                        }
+                string read = ModHost.FitToast(words, "cheats are off", true);
+                TestContext.Out.WriteLine($"'{words}: cheats are off' reads '{read}' ({feed.Width(read, true):0} px)");
+                read = ModHost.FitToast(oneWord, "not in battle", false);
+                TestContext.Out.WriteLine($"'{oneWord}: not in battle' reads '{read}' ({feed.Width(read, false):0} px)");
+            }
+
+            const string stops = "ffxu.on('update', function() error('the update handler failed') end)\n";
+            Write("wide", stops, Named("wide", words, 1));
+            Write("longword", "ffxu.menu.action('x', 'Go', function() ffxu.ui.toast([==[" + oneWord + ": not in battle]==]) end)\n", Named("longword", oneWord, 12));
+            var host = Load();
+            foreach (string id in new[] { "wide", "longword" }) Assert.That(host.Find(id).Running, Is.True, id);
+            host.Fire(ModEvent.Update);
+            Assert.That(host.Find("wide").Running, Is.False);
+            string stopped = LastToast(_services, "wide") ?? "";
+            string whole = "Mod " + words + " stopped: " + host.Find("wide").Error;
+            Assert.That(host.RunAction("longword", "x"), Is.Null);
+            string own = LastToast(_services, "longword") ?? "";
+            using (var feed = new FeedMeasure())
+            {
+                JudgeCut("a wide name that stopped", whole, stopped, feed, problems, bold: true);
+                JudgeRowWidth("a wide name that stopped", stopped, feed, problems, bold: true);
+                Assert.That(stopped, Does.StartWith("Mod A Mod Whose Name"), "the row starts with the name");
+                Assert.That(stopped, Does.EndWith("…"), "and is cut");
+                Assert.That(stopped, Does.Not.Contain("stopped"), "the name alone is too wide for the row: nothing of the error fits");
+                JudgeNameLed("a long-worded name's own toast", oneWord, "not in battle", own, feed, problems, bold: false);
+            }
+            Assert.That(host.ToastWhole("wide"), Is.EqualTo(Clipped(whole, ModHost.ToastLength)), "the note keeps the whole of it");
+            Assert.That(host.ToastWhole("longword"), Is.EqualTo(oneWord + ": not in battle"));
+            Assert.That(problems, Is.Empty);
+        }
+
+        /// <summary>
+        /// A mod may put markup in a toast. The feed's row and the Mods page's note draw no rich text (lane B357's fix),
+        /// so the tags are letters like any other: nothing is stripped or read as a tag, the cut is at a word's end
+        /// with the tags as written, and the row fits the feed. The two labels are pinned to rich text off.
+        /// </summary>
+        [Test]
+        public void TagsInAToastAreDrawnAsWrittenAndTheRowStillFits()
+        {
+            const string id = "talker";
+            const string said = "<b>Saved</b> the game now, autosave 14, in the <color=red>Besaid</color> village by the dock";
+            Write(id, "ffxu.menu.action('go', 'Go', function() ffxu.ui.toast([==[" + said + "]==]) end)\n", Named(id, GrantApName, 12));
+            var host = Load();
+            Assert.That(host.Find(id).Running, Is.True, host.Find(id).Error);
+            var problems = new List<string>();
+            Assert.That(host.RunAction(id, "go"), Is.Null);
+            string toast = LastToast(_services, id) ?? "";
+            using (var feed = new FeedMeasure())
+            {
+                TestContext.Out.WriteLine($"'{said}': {feed.Width(said, false):0} px; the toast '{toast}' ({feed.Width(toast, false):0} px)");
+                JudgeOnce("a toast with tags", said, toast, feed, problems, bold: false);
+                // A text of tags that fits is said as it is, and a tag is never split by the cut unless it is a word
+                foreach (string fits in new[] { "<b>Saved</b>", "<size=32>Big</size> <i>and</i> small", "5 < 6 > 4" })
+                {
+                    string row = ModHost.ModToast(GrantApName, fits);
+                    if (row != fits) problems.Add($"'{fits}' fits, and the toast is '{row}'");
+                }
+            }
+            Assert.That(host.ToastWhole(id), Is.EqualTo(said), "the note keeps the tags as written");
+            Assert.That(toast, Does.StartWith("<b>Saved</b> the game now"), "the tags are neither stripped nor read");
+
+            // The premise: the row's label and the note's label draw no rich text
+            string runtime = Path.Combine(Application.dataPath, "FFXU", "Runtime");
+            string feedSource = File.ReadAllText(Path.Combine(runtime, "UI", "PickupFeed.cs"));
+            Assert.That(feedSource, Does.Contain("new Label { pickingMode = PickingMode.Ignore, enableRichText = false }"), "PickupFeed's row label");
+            string uiSource = File.ReadAllText(Path.Combine(runtime, "UI", "Ui.cs"));
+            Assert.That(uiSource, Does.Contain("new Label(text) { enableRichText = false, pickingMode = PickingMode.Ignore }"), "Ui.Label, the Mods page's note");
+            string modsSource = File.ReadAllText(Path.Combine(runtime, "UI", "ModActionsView.cs"));
+            Assert.That(modsSource, Does.Contain("_note = Ui.Label(_root, \"ui-copy\", \"\")"), "the note is a Ui.Label");
+            Assert.That(problems, Is.Empty);
+        }
+
+        /// <summary>
         /// What the host keeps of a toast for the note (<see cref="ModHost.Clip"/>) is its first characters and an
         /// ellipsis, and never ends between the two halves of a sign outside the Basic Multilingual Plane (an emoji):
         /// a lone half draws as a broken character before the ellipsis.
@@ -749,3 +917,5 @@ namespace FFXU.Tests
             Assert.That(kept, Is.EqualTo(new string('a', most - 2) + "…"), "the sign is dropped whole, not halved");
             Assert.That(kept.Any(char.IsSurrogate), Is.False, "no half of a sign is left");
         }
+    }
+}
