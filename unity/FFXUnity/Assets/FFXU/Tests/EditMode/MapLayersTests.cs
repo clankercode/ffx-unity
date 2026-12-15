@@ -578,10 +578,11 @@ namespace FFXU.Tests
                 Assert.That(MessageView.AnchorBorderless(new Vector2(3440, 1440), size, 25, 50, 0, 3440f / 1440f).x,
                     Is.EqualTo(57f * 3440f / 512f).Within(0.5f), "6.72 px per art pixel");
 
-                // the Airship NavMap (a sidebar) keeps lane B380's layout; a 2D room (kami00) keeps B250's box
+                // the Airship NavMap (a sidebar): its labels follow its art too (the review of lane B435; the next test says
+                // how); a 2D room (kami00) keeps B250's box
                 MapLayers.UiOverlayForTest(true, 1f, sidebar: true);
                 Assert.That(MessageView.AnchorBorderless(new Vector2(1920, 1080), size, 25, 50, 0, 16f / 9f).x,
-                    Is.EqualTo((1920f - 512f * 1080f / 416f) * 0.5f + 57f * 1080f / 416f).Within(0.5f));
+                    Is.EqualTo(57f * 1920f / 512f).Within(0.5f), "a sidebar overlay's art is drawn like any other's at 16:9");
                 MapLayers.UiOverlayForTest(false);
                 Assert.That(MessageView.AnchorBorderless(view, size, 25, 50, 0, aspect).x, Is.EqualTo(old).Within(0.5f));
             }
@@ -607,5 +608,39 @@ namespace FFXU.Tests
             Assert.That(pos21Centered.x - pos21Docked.x, Is.EqualTo(200f).Within(1e-2f));
             Assert.That(pos21Docked.y, Is.EqualTo(pos16.y).Within(1e-2f));
         }
+
+        // ---- review of lane B435 (its follow-up: "the NavMap's HELP text may be 1.44× off its bar too"). Measured on lane
+        // B380's still rem-16x9-main.png (1280x720): the HELP bar's art starts at x 102 and its caption ends at x 140; the line
+        // stood at x 330. It was off by the same 1.44× ----
+
+        [Test]
+        public void MapLayersNavMapHudLineFollowsItsDockedBar()
+        {
+            var size = new Vector2(320, 28);
+            try
+            {
+                // hiku2100 Window 1 (the Help line at TO (40, 30), anchor 0): 32 TO units inside the bar's left edge (art px 40.8)
+                var view = new Vector2(1280, 720);
+                float art = MapLayers.HorizontalScale(16f / 9f);
+                MapLayers.UiOverlayForTest(true, art, sidebar: true);
+                var at = MessageView.AnchorBorderless(view, size, 40, 30, 0, 16f / 9f, leftDocked: false);
+                Assert.That(at.x, Is.EqualTo(72f * view.x * art / 512f).Within(0.5f), "16:9: where the art draws TO x 72 (180 px)");
+                Assert.That(at.y, Is.EqualTo(42f * 720f / 416f).Within(0.5f), "y as before (inside the bar)");
+
+                // 21:9: the bar is a left-docked layer; the line keeps its place from the left edge, as lane B380's dock keeps the bar's
+                var wide = new Vector2(1680, 720);
+                float art21 = MapLayers.HorizontalScale(wide.x / wide.y);
+                MapLayers.UiOverlayForTest(true, art21, sidebar: true);
+                var docked = MessageView.AnchorBorderless(wide, size, 40, 30, 0, wide.x / wide.y, leftDocked: true);
+                Assert.That(docked.x, Is.EqualTo(at.x).Within(0.5f), "docked with its bar");
+                Assert.That(docked.y, Is.EqualTo(at.y).Within(0.5f));
+                // not docked (the same room from 16:9 down): the line follows the centred art
+                var centred = MessageView.AnchorBorderless(wide, size, 40, 30, 0, wide.x / wide.y, leftDocked: false);
+                Assert.That(centred.x, Is.EqualTo(72f * wide.x * art21 / 512f + (wide.x - wide.x * art21) * 0.5f).Within(0.5f),
+                    "centred like the art: 180 px inside the painting");
+            }
+            finally { MapLayers.UiOverlayForTest(false); }
+        }
+
     }
 }
