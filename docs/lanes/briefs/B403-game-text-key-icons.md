@@ -5,6 +5,10 @@ Owner report, build 194, Remastered. Read only their text, screenshots, `map.png
 1. `.scratch/owner-2026-12-15d/reports/2026-12-15_1829_nagi05/` (Cavern of the Stolen Fayth, map 56 `nagi05`, the warp pad): "These keys
    (rendered via stuff from the game) still use the old ugly 'key' icon things. we want nice pretty ones that
    align well."
+2. `.scratch/owner-2026-12-16a/reports/2026-12-16_0001_zkrn03/` (build 198, Zanarkand Ruins, `zkrn03`, the warp pad
+   by the Dome): "We had a similar ticket for cavern of stolen fayth: the up/down/c instrucitons here that are part
+   of the text in lower right have ugly buttons and they should be pretty instead." (Screenshot, lower right:
+   "↑: Dome Corridor / ↓: Ruins / C: Confirm" with grey key boxes.)
 
 ## What is known
 

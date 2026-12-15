@@ -54,6 +54,12 @@ namespace FFXU.Runtime
         private readonly VfxActorDraws _vfxActors = new(); // lane B181: VFX-drawn / mesh-alpha characters (aeon KO/dismiss/summon)
         /// <summary>Lane B181, for before/after pictures: <c>--no-vfx-actors</c> hides VFX-drawn actors when <c>Actor.Drawn</c> is false.</summary>
         private readonly bool _noVfxActors = GameSettings.Flag("no-vfx-actors");
+        private readonly MeshMatrixDraws _meshMatrices = new(); // lane B419: off-world characters and graphicAddMeshMatrix draws (Mimics, weapon trails)
+        /// <summary>Lane B419, for before/after pictures: <c>--no-mesh-matrices</c> disables off-world suppression and graphicAddMeshMatrix draws.</summary>
+        internal bool DisableMeshMatrices = GameSettings.Flag("no-mesh-matrices");
+        /// <summary>Lane B419: per-frame mesh-matrix draw manager (for diagnostics and self-tests).</summary>
+        internal MeshMatrixDraws MeshMatrices => _meshMatrices;
+        private Func<ushort, (ClassicLibrary.Instance? Instance, bool Active, int Layer)>? _meshMatrixLookup;
         private readonly ActorStoneLook _stoneLook = new(); // lane B193: game HSV pass and Remastered stone surface for petrified fighters
         private readonly CharacterTextureAnimations _charTexAnim = new(); // lane B324: per-character texture animation overlays
         /// <summary>Lane B193: true when the character in <paramref name="slot"/> is currently petrified.</summary>
@@ -1887,6 +1893,8 @@ namespace FFXU.Runtime
             public BodyOverride? Override;
             public ActorFader? Fader;
             public readonly SkinMirrorCull MirrorCull = new();
+            /// <summary>Lane B419: true while base parts are disabled because this slot lives in PhyreScene's off-world cluster (+0x1234).</summary>
+            public bool OffWorldHidden;
             public ActorNode(GameObject root, ushort id, string gameModel, string visualModel, string poolKey) : base(root)
             { Id = id; GameModel = gameModel; Model = visualModel; PoolKey = poolKey; }
         }
@@ -1947,6 +1955,7 @@ namespace FFXU.Runtime
             {
                 _hidden.Read(game, view.Decoded, drawnState.Update);
                 if (!_noVfxActors) _vfxActors.Read(game, view.Decoded, drawnState.Update);
+                _meshMatrices.Read(game, view.Decoded, drawnState.Update, view.Previous?.Update ?? drawnState.Update);
                 _stoneLook.Read(game, view.Decoded, drawnState.Update, view.Previous?.Update ?? drawnState.Update);
                 _charTexAnim.Read(game, view.Decoded, drawnState.Update, _library?.TextureRequests);
             }
@@ -2205,6 +2214,14 @@ namespace FFXU.Runtime
                     ulong mask = Looks.ModelDetail.ModelDetailSettings.RemapHiddenPartsMask(n.GameModel, n.Model, _hidden.Mask(a.Slot));
                     n.HiddenApplied = _hidden.Apply(n.Instance, mask, n.HiddenApplied);
                 }
+                bool offWorld = !DisableMeshMatrices && _meshMatrices.IsOffWorld(a.Slot);
+                if (n.OffWorldHidden != offWorld)
+                {
+                    n.OffWorldHidden = offWorld;
+                    var baseParts = n.Instance.Parts;
+                    for (int pi = 0; pi < baseParts.Count; pi++)
+                        if (baseParts[pi].Renderer != null) baseParts[pi].Renderer.enabled = !offWorld;
+                }
                 int stoneHolder = (!Looks.LiveLook.Classic && inBattle && a.Parent >= 0 && _stoneLook.HasActiveTransitions && !ActorGroup.Disabled)
                     ? ActorGroup.HolderOf(snapActors, a.Slot, UI.Battle.BattleData.Shared.View)
                     : -1;
@@ -2250,6 +2267,8 @@ namespace FFXU.Runtime
                         n.MirrorCull.Sync(n.Instance, n.Fader, maybeBoneMirrored: n.Bones == null || n.Bones.HasMirroredBone);
                 }
             }
+            _meshMatrixLookup ??= LookupActorForMeshMatrix;
+            _meshMatrices.Sync(transform, _meshMatrixLookup, view.Alpha, view.Cut, HideCharacters || DisableMeshMatrices);
             // lane B19: a room whose 2D layers are not shown yet, or whose animations' frame textures are still
             // read, is not complete either (a held picture taken before shows the room without its layers, or the
             // materials' own textures, by load timing). Unseen actors were already pooled at the start of this
@@ -2697,6 +2716,26 @@ namespace FFXU.Runtime
             return portraitSlots.Contains(slot);
         }
 
+        /// <summary>Lane B419: the model, whether it is drawn, and its layer, for a slot's <c>graphicAddMeshMatrix</c> pieces.</summary>
+        private (ClassicLibrary.Instance? Instance, bool Active, int Layer) LookupActorForMeshMatrix(ushort slot)
+        {
+            if (!_actors.TryGetValue(slot, out var n) || n.Instance == null || n.Root == null || !n.Root.activeSelf)
+                return (null, false, 0);
+            return (n.Instance, true, n.Root.layer);
+        }
+
+        /// <summary>
+        /// Review (B419): the <c>graphicAddMeshMatrix</c> pieces drawn for <paramref name="slot"/> while its base parts are
+        /// hidden because the game keeps them off-world (Omega Ruins Mimics), each with its mesh; false for any other slot.
+        /// The CTB portrait (<c>BattlePortraits</c>) draws these instead of the hidden base parts.
+        /// </summary>
+        internal bool OffWorldMeshMatrixDraws(ushort slot, List<(Renderer Renderer, Mesh Mesh)> into)
+        {
+            if (DisableMeshMatrices || !_actors.TryGetValue(slot, out var n) || !n.OffWorldHidden || n.Instance == null
+                || n.Root == null || !n.Root.activeInHierarchy) return false;
+            return _meshMatrices.AppendRendererMeshes(slot, into);
+        }
+
         /// <summary>
         /// Lane B28: the renderers drawing the model in <paramref name="slot"/>'s actor (enabled and shown ones), added
         /// to <paramref name="into"/>. False when no model is attached there or it is posed on <see cref="HiddenLayer"/>
@@ -2709,6 +2748,7 @@ namespace FFXU.Runtime
             int before = into.Count;
             foreach (var p in n.Instance.Parts)
                 if (p.Renderer != null && p.Renderer.enabled && p.Renderer.gameObject.activeInHierarchy) into.Add(p.Renderer);
+            if (!DisableMeshMatrices) _meshMatrices.AppendRenderers(slot, into);
             return into.Count > before;
         }
 
@@ -2947,6 +2987,13 @@ namespace FFXU.Runtime
             n.Fader?.Dispose();
             n.Fader = null;
             if (n.Instance == null) { Destroy(n.Root); return; }
+            if (n.OffWorldHidden)
+            {
+                n.OffWorldHidden = false;
+                var baseParts = n.Instance.Parts;
+                for (int pi = 0; pi < baseParts.Count; pi++)
+                    if (baseParts[pi].Renderer != null) baseParts[pi].Renderer.enabled = true;
+            }
             Effects.ClothView.ResetBindings(n.Instance);
             if (!ActorStoneLook.IsDefault(n.HsvApplied, n.StoneApplied, n.TintApplied))
             {
@@ -3747,6 +3794,7 @@ namespace FFXU.Runtime
             _map?.DisposeSkirts(); _parked?.DisposeSkirts();
             _mapAnimations?.Dispose(); _layers.Dispose(); // lane B19: the frames' textures
             _charTexAnim.Dispose(); // lane B324: character texture animation patches
+            _meshMatrices.Dispose(); // lane B419: pooled graphicAddMeshMatrix renderers
             DebugTools.AeonModelCache.Dispose();
             _cancel.Cancel(); _library?.Dispose(); _cancel.Dispose();
             if (Instance == this) Instance = null;

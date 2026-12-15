@@ -597,6 +597,7 @@ end";
             if (m.Manifest.Api >= 20) Api20(m, ffxu); // lane B375
             if (m.Manifest.Api >= 22) Api22(m, ffxu); // lane B391
             if (m.Manifest.Api >= 23) Api23(m, ffxu); // lane B396
+            if (m.Manifest.Api >= 26) Api26(m, ffxu); // lane B416
             if (m.Manifest.Api >= 27) Api27(m, ffxu); // lane B399 (25 blitz-scorers-cheat, 26 save-editor-1)
             ffxu.Set("ui", ReadOnly(m, ui, "ffxu.ui"));
 
