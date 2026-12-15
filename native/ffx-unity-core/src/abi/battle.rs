@@ -64,6 +64,28 @@ pub unsafe extern "C" fn ffxu_battle_reserve_gear(g: *mut Game, out: *mut u16, c
     i32::try_from(n).unwrap_or(0)
 }
 
+/// Lane B430: the battle's steals so far, each recorded from the game's own hit record by the hook on
+/// the command calculation (`battle::register_steals`, `battle::stolen_into`; they
+/// stay through the results screen, which the game shows once its battle state is gone, till the next
+/// battle): at most `battle::MAX_STOLEN` records of `battle::STOLEN_RECORD` bytes
+/// into the caller's `out` (as many as fit in `cap`). Kept apart from `ffxu_battle_view` so the
+/// "FXBV" layout other lanes extend is not touched. Returns how many were written, -1 for a null `out`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_battle_stolen(g: *mut Game, out: *mut u8, cap: u32) -> i32 {
+    if out.is_null() {
+        return -1;
+    }
+    let mut stolen = [0u8; crate::battle::STOLEN_RECORD * crate::battle::MAX_STOLEN];
+    let all = unsafe {
+        with_game(g, |_| crate::battle::stolen_into(&crate::battle::view(), &mut stolen))
+    };
+    let n = all.min(usize::try_from(cap).unwrap_or(0) / crate::battle::STOLEN_RECORD);
+    // SAFETY: the caller passes at least `cap` writable bytes, and `n` records come from the stack
+    // array.
+    unsafe { ptr::copy_nonoverlapping(stolen.as_ptr(), out, n * crate::battle::STOLEN_RECORD) };
+    i32::try_from(n).unwrap_or(0)
+}
+
 struct HeldAeons {
     update: u32,
     had: bool,
