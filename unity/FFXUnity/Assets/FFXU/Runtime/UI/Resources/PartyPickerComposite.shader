@@ -27,6 +27,7 @@ Shader "Hidden/FFXU/UI/PartyPickerComposite"
             float4 _PoParams;  // x: ring coverage boost, y: interior coverage divisor, z: 4-tap box offset, w: body U centre (0 => 0.5)
             float4 _PoState;   // x: focus (0..1), y: brightness/dim multiplier, z: desaturate (0..1), w: shadow strength (0..1)
             float4 _PoFloor;   // x: floor V (feet height in 0..1), y: shadow radius X, z: shadow radius Y, w: aura strength (0..1)
+            float _PoBodyScale; // 1 / gearScale (1.0 at default framing; < 1 when camera pulls back for long gear)
 
             struct Varyings { float4 positionCS : SV_POSITION; float2 uv : TEXCOORD0; };
 
@@ -124,8 +125,9 @@ Shader "Hidden/FFXU/UI/PartyPickerComposite"
                 float auraStr = _PoFloor.w;
                 if (auraStr > 1e-3)
                 {
+                    float bodyScale = _PoBodyScale > 0.001 ? _PoBodyScale : 1.0;
                     float auraRx = max(_PoFloor.y * 1.2, 1e-3);
-                    float2 ad = (uv - float2(bodyU, 0.48)) / float2(auraRx, 0.42);
+                    float2 ad = (uv - float2(bodyU, 0.48 * bodyScale)) / float2(auraRx, max(0.42 * bodyScale, 1e-3));
                     float aura = exp(-dot(ad, ad) * 2.1) * auraStr * edgeFade;
                     float4 auraLayer = float4(_PoColour.rgb * aura, aura);
                     bg = OverPremul(auraLayer, bg);
