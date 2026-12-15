@@ -85,12 +85,12 @@ namespace FFXU.Tests
         /// Review of lane B385: the set was read from the rule "a room is a blitzball room when its event is
         /// <c>bltz*</c>", but its rooms were written down by hand and one was missed (354, a match). So the skip reads
         /// the rule as well as the list: a <c>bltz</c> event is never a cutscene in whatever room it runs, one of the
-        /// set or one nobody has listed (348 here stands for any room outside it). With the mouse moving for 5 s the
-        /// button never shows, the chord does not start, and a skip begun in a story scene ends as blitzball when the
-        /// event begins.
+        /// set or one nobody has listed (room 17 here stands for any room outside it; not 348, which is the title map
+        /// and ends a skip as Title first). With the mouse moving for 5 s the button never shows, the chord does not
+        /// start, and a skip begun in a story scene ends as blitzball when the event begins.
         /// </summary>
-        [TestCase("a match script in a room nobody has listed", (ushort)348, "bl/bltz0004")]
-        [TestCase("the half-time card's event outside its own room", (ushort)348, "bl/bltz0201")]
+        [TestCase("a match script in a room nobody has listed", (ushort)17, "bl/bltz0004")]
+        [TestCase("the half-time card's event outside its own room", (ushort)17, "bl/bltz0201")]
         public void ABlitzEventIsNotACutsceneInAnyRoom(string what, ushort map, string ev)
         {
             Assert.That(CutsceneSkip.NotCutsceneReason(map), Is.EqualTo(CutsceneSkip.StopReason.None), "the room alone is not in the set");
