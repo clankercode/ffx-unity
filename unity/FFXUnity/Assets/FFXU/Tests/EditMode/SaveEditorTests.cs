@@ -351,7 +351,7 @@ namespace FFXU.Tests
             page.TypeFilter("Yuna");
             Assert.That(page.Current, Is.EqualTo(ModActionsView.Level.Filter));
             Assert.That(page.RowCount, Is.EqualTo(0), "locked cheat actions must not appear in Filter while cheats are off");
-            page.TypeFilter("Refresh");
+            page.TypeFilter("Refresh from save block");
             Assert.That(page.RowCount, Is.EqualTo(1), "unlocked read-only actions still match Filter while cheats are off");
             page.TypeFilter("");
             page.Select(0, true); // re-enter Save Editor after clearing filter
