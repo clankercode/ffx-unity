@@ -1348,5 +1348,20 @@ namespace FFXU.Tests
             Assert.That(page.Current, Is.EqualTo(ModActionsView.Level.Mods), "A on Back: the mods list");
         }
 
+
+        [Test]
+        public void TheMouseBackButtonTakesTheKeysBackFromTheFilterBoxOnTheModsPage()
+        {
+            OpenMods(30, 10);
+            var page = _view.ModsViewForTest;
+            _view.HandleOpenInput(Keys(toggle: true));
+            Assert.That(page.FilterHasKeys, Is.True, "Tab hands the box the keys");
+            PcMenuRouting.PressMouseBackForTest();
+            _view.PollOpenKeysForTest(null, null, 0.5);
+            Assert.That(page.FilterHasKeys, Is.False, "button 4 takes the keys back from the box");
+            Assert.That(page.FilterFocusable, Is.False);
+            Assert.That(_view.Screen, Is.EqualTo("Mods"), "the page stays open");
+        }
+
     }
 }
