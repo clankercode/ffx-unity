@@ -14,7 +14,9 @@ namespace FFXU.Runtime.RoomMap
     /// <summary>
     /// The minimap and the room map (lane B12). The minimap is a live 3D picture of the room around the player,
     /// in a corner; <see cref="OpenKey"/> (or the pad's right stick button) grows it into the room map, a large
-    /// view of the whole room that can be orbited, zoomed and panned while the game is held.
+    /// view of the whole room that can be orbited, zoomed and panned while the game is held. A left click on the
+    /// minimap or its name opens the room map too (<see cref="MinimapClickable"/>), and the open map's Close button
+    /// or a click outside its panel closes it.
     /// </summary>
     [DefaultExecutionOrder(150)] // after StateView3D and the game UI
     public sealed class MapView : MonoBehaviour
