@@ -348,7 +348,11 @@ namespace FFXU.Runtime.UI.Battle
                     _phase = 87; _entered = now; _nextTap = now + 4; _loadSeen = 0;
                     break;
                 // the next battle is fought out with Confirm (Attack on its first target); its results are judged
-                case 87 when s.World.Battle && _loadSeen == 0 && WorldReady(s) && ui.Battle.Commands.Cursor >= 0:
+                // judged on a view read in this battle: the native read that first sees the battle's state is
+                // the one that drops the steals of the battle before, so a view from the battle's first frames
+                // still has them (a run read one and failed)
+                case 87 when s.World.Battle && _loadSeen == 0 && WorldReady(s) && data.View.InBattle
+                    && ui.Battle.Commands.Cursor >= 0:
                     // a battle that starts after a load begins clean: the steal of the battle before is not in its view
                     _loadSeen = 1; _loadStale = data.View.StolenCount;
                     Debug.Log($"ffx battle-ui: the next battle's first command window: steals in the view {_loadStale}");
