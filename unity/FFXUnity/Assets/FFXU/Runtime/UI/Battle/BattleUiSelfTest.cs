@@ -76,8 +76,9 @@ namespace FFXU.Runtime.UI.Battle
         /// </summary>
         private bool _thenLoad, _loadSaved;
         private FFXU.Runtime.Saves.SaveEntry? _loadTarget;
-        private int _loadField, _loadGroup, _loadFormation, _loadStolen, _loadShot;
+        private int _loadField, _loadGroup, _loadFormation, _loadStolen, _loadShot, _loadSeen, _loadStale, _loadThief = -1;
         private double _loadFieldSince;
+        private byte[]? _loadParty;
         /// <summary>Turns passed with Attack while the acting character lacks <see cref="_command"/>; whether this one's target was confirmed.</summary>
         private int _turnsPassed;
         /// <summary>The top command whose list is looked in for <see cref="_command"/> (-1 not yet, MaxValue none left).</summary>
@@ -203,6 +204,7 @@ namespace FFXU.Runtime.UI.Battle
                     {
                         var bytes = new byte[8];
                         for (int i = 0; i < 8; i++) bytes[i] = Convert.ToByte(party.Substring(2 * i, 2), 16);
+                        if (_thenLoad) _loadParty = bytes;
                         Debug.Log(host.Game.SetBattleParty(bytes) ? $"ffx battle-ui: battle party {party}" : "ffx battle-ui: --party not written");
                     }
                     if (!host.Game.RequestBattle(field, group, formation)) { Finish(false, "cannot queue the battle"); break; }
@@ -307,6 +309,7 @@ namespace FFXU.Runtime.UI.Battle
                     if (data.View.StolenCount == 0)
                     { if (now - _entered > 25) Finish(false, "no steal was recorded in the battle before the load"); break; }
                     _loadStolen = data.View.StolenCount;
+                    if (data.View.StolenCount > 0) _loadThief = data.View.Stolen[0].Actor;
                     if (host.Game.LoadAvailability != 3)
                     { if (now - _entered > 25) Finish(false, $"the game does not allow the load from the battle (code {host.Game.LoadAvailability})"); break; }
                     if (_loadTarget == null || !ui.LoadSave(_loadTarget))
@@ -321,10 +324,35 @@ namespace FFXU.Runtime.UI.Battle
                     if (_loadFieldSince == 0) _loadFieldSince = now;
                     if (now - _loadFieldSince < 1.5) break;
                     Debug.Log($"ffx battle-ui: loaded {_loadTarget!.ShortName}: back on the field, steals in the view {data.View.StolenCount}; asking for battle {_loadField},{_loadGroup},{_loadFormation} again");
+                    // the thief moves to the reserves, where no command is taken: the next battle's results must be
+                    // empty of steals, not merely free of the ones taken before the load (with the thief still in
+                    // the party the first run of this check read a fresh steal as a leak)
+                    string nextParty = "the save's own";
+                    if (_loadParty is { } was)
+                    {
+                        var next = (byte[])was.Clone();
+                        int slot = Array.IndexOf(next, (byte)_loadThief);
+                        if (slot is >= 0 and < 3)
+                        {
+                            for (int i = 3; i < next.Length && next[i] != 0xff; i++)
+                            {
+                                if (next[i] == _loadThief) continue;
+                                next[slot] = next[i]; next[i] = (byte)_loadThief; break;
+                            }
+                        }
+                        nextParty = BitConverter.ToString(next).Replace("-", "").ToLowerInvariant();
+                        if (!host.Game.SetBattleParty(next)) Debug.Log("ffx battle-ui: the party for the next battle was not written");
+                    }
+                    Debug.Log($"ffx battle-ui: the next battle's party {nextParty}, without thief {_loadThief}");
                     if (!host.Game.RequestBattle(_loadField, _loadGroup, _loadFormation)) { Finish(false, "cannot queue the next battle"); break; }
-                    _phase = 87; _entered = now; _nextTap = now + 4;
+                    _phase = 87; _entered = now; _nextTap = now + 4; _loadSeen = 0;
                     break;
                 // the next battle is fought out with Confirm (Attack on its first target); its results are judged
+                case 87 when s.World.Battle && _loadSeen == 0 && WorldReady(s) && ui.Battle.Commands.Cursor >= 0:
+                    // a battle that starts after a load begins clean: the steal of the battle before is not in its view
+                    _loadSeen = 1; _loadStale = data.View.StolenCount;
+                    Debug.Log($"ffx battle-ui: the next battle's first command window: steals in the view {_loadStale}");
+                    break;
                 case 87 when end.Open: _phase = 88; _entered = now; break;
                 case 87 when s.World.Battle && now >= _nextTap && now - _entered > 5: Tap(host, now); break;
                 case 88 when now - _entered > 1.2 && _loadShot == 0: _loadShot = 1; Shot("next-battle-results"); break;
@@ -332,8 +360,10 @@ namespace FFXU.Runtime.UI.Battle
                 {
                     int stale = data.View.StolenCount, rows = ui.Battle.End.StolenRowsShown;
                     string text = ui.Battle.End.StolenText;
-                    Finish(stale == 0 && rows == 0, "battle UI then load: " + _itemSummary + $"; {_loadStolen} steal(s) recorded, then {_loadTarget!.ShortName} was loaded from the battle; "
-                        + $"the next battle's results list stolen {stale}, {rows} row(s) ({text})");
+                    Finish(_loadSeen == 1 && _loadStale == 0 && stale == 0 && rows == 0, "battle UI then load: " + _itemSummary
+                        + $"; {_loadStolen} steal(s) recorded by {_loadThief}, then {_loadTarget!.ShortName} was loaded from the battle; the next battle"
+                        + (_loadSeen == 1 ? $" opened its first command window with {_loadStale} steal(s) in the view" : " never opened its command window")
+                        + $" and its results list stolen {stale}, {rows} row(s) ({text})");
                     break;
                 }
                 // A command list longer than the window, laid out from made-up ids (fifteen items): the cursor at the
