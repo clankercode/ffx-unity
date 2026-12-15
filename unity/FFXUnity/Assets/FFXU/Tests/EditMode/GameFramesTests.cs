@@ -678,4 +678,36 @@ public sealed class GameFramesTests
         blend3.Starts(warped);
         Assert.AreEqual(warped.Positions[3], blend3.StartPositions[3], "vertex 3 of triangle (3,4,5) must not tear from warped vertex 5");
     }
+
+    [Test]
+    public void AtOneCrossFadeStillFadesScrambledTriangleMesh()
+    {
+        // Lane B383 review: EffectDrawView.AtOne.AppendBlend previously used `continue` when TrianglesScrambled
+        // fired, skipping the cross-fade `share` colour scaling for scrambled triangle draws.
+        Vector3[] frameA =
+        {
+            new(0, 0, 0), new(4, 0, 0), new(2, 4, 0),
+            new(10, 0, 0), new(14, 0, 0), new(12, 4, 0),
+            new(0, 18, 0), new(4, 18, 0), new(2, 22, 0),
+            new(15, 18, 0), new(19, 18, 0), new(17, 22, 0),
+        };
+        Vector3[] frameBScrambled =
+        {
+            new(10, 0, 0), new(16, 1, 3), new(12, 4, 0),
+            new(0, 18, 0), new(3, 25, -4), new(2, 22, 0),
+            new(15, 18, 0), new(21, 14, 5), new(17, 22, 0),
+            new(5, 5, 0), new(5, 5, 0), new(5, 5, 0),
+        };
+        var a = TriMesh(10, frameA);
+        var b = TriMesh(11, frameBScrambled);
+        var view = new EffectDrawView();
+        view.AtOneAppendBlendForTest(a, b, w: 0.5f, span: 1.0, share: 0.25f);
+        var mix = view.AtOneMixForTest;
+        Assert.AreEqual(b.VertexCount, mix.VertexCount);
+        for (int i = 0; i < mix.VertexCount; i++)
+        {
+            Assert.AreEqual(b.Positions[i], mix.Positions[i], $"scrambled vertex {i} position must not blend");
+            Assert.That(mix.Colours[i].a, Is.EqualTo(0.25f).Within(1e-4f), $"scrambled vertex {i} alpha must still scale by cross-fade share");
+        }
+    }
 }
