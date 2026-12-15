@@ -14,6 +14,9 @@ namespace FFXU.Interop
         private static extern int ffxu_blitz_scorers(IntPtr g, byte[] buffer, uint cap);
 
         [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        private static extern int ffxu_blitz_competition_scorers(IntPtr g, uint comp, byte[] buffer, uint cap);
+
+        [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         private static extern int ffxu_blitz_name(IntPtr g, uint dict, uint entry, byte[] buffer, uint cap);
 
         [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
@@ -22,7 +25,7 @@ namespace FFXU.Interop
         [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         private static extern void ffxu_set_blitz_techcopy_watch(IntPtr g, int watch);
 
-        private bool _noBlitzState, _noBlitzScorers, _noBlitzName, _noBlitzAutoTechCopy;
+        private bool _noBlitzState, _noBlitzScorers, _noBlitzCompScorers, _noBlitzName, _noBlitzAutoTechCopy;
 
         /// <summary>
         /// Lane B283: turns auto Tech Copy on or off in the native core (it presses the game's Confirm in a Tech Copy
@@ -100,6 +103,8 @@ namespace FFXU.Interop
         /// Lane B384: the blitzball top-scorers record's size ("FXBS" v1, 96 bytes).
         /// </summary>
         public const int BlitzScorersRecordBytes = 96;
+        /// <summary>Competition selectors for <see cref="BlitzCompetitionScorers"/> and <see cref="SetBlitzGoals"/>.</summary>
+        public const byte BlitzCompAuto = 0, BlitzCompLeague = 1, BlitzCompTournament = 2;
 
         /// <summary>
         /// Lane B384: copies the newest update's competition top-scorers record ("FXBS" v1) into
@@ -117,6 +122,28 @@ namespace FFXU.Interop
             catch (EntryPointNotFoundException)
             {
                 _noBlitzScorers = true;
+                return 0;
+            }
+        }
+
+        /// <summary>
+        /// API 23: reads the save's Spira League or Yevon Cup top scorers on demand ("FXBS" v1, 96 bytes),
+        /// including on the stadium menu and on the field whenever a post-Luca save is loaded.
+        /// <paramref name="competition"/> is <see cref="BlitzCompAuto"/> (0), <see cref="BlitzCompLeague"/> (1), or
+        /// <see cref="BlitzCompTournament"/> (2). Returns 96 on success, or 0 otherwise.
+        /// </summary>
+        public int BlitzCompetitionScorers(byte competition, byte[] buffer)
+        {
+            if (_game == IntPtr.Zero || _noBlitzCompScorers || competition > BlitzCompTournament
+                || buffer == null || buffer.Length < BlitzScorersRecordBytes)
+                return 0;
+            try
+            {
+                return Math.Max(0, ffxu_blitz_competition_scorers(_game, competition, buffer, (uint)buffer.Length));
+            }
+            catch (EntryPointNotFoundException)
+            {
+                _noBlitzCompScorers = true;
                 return 0;
             }
         }

@@ -1020,6 +1020,11 @@ fn names() -> &'static Mutex<Names> {
 }
 
 /// Reads both dictionaries again when the loaded table or Tidus's custom name moved: zero allocation otherwise.
+pub fn ensure_names<S: Source>(src: &S) {
+    refresh_names(src);
+}
+
+/// Reads both dictionaries again when the loaded table or Tidus's custom name moved: zero allocation otherwise.
 fn refresh_names<S: Source>(src: &S) {
     let table: u32 = rd(src, MACRO_DIC).unwrap_or(0);
     let mut tidus = [0u8; SAVE_CHR_NAME_STRIDE as usize];

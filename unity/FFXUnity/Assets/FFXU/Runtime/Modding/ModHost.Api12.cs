@@ -84,6 +84,7 @@ namespace FFXU.Modding
             internal bool IsItems;
             internal bool IsAirship;
             internal bool IsPrimers;
+            internal bool IsBlitzGoals;
         }
 
         private readonly List<PendingGrant> _grants = new List<PendingGrant>();
@@ -108,6 +109,7 @@ namespace FFXU.Modding
             if (m.Manifest.Api >= 16) Api16Cheats(m, cheats);
             if (m.Manifest.Api >= 17) Api17Cheats(m, cheats);
             if (m.Manifest.Api >= 18) Api18Cheats(m, cheats);
+            if (m.Manifest.Api >= 23) Api23Cheats(m, cheats);
             ffxu.Set("cheats", ReadOnly(m, cheats, "ffxu.cheats"));
         }
 
@@ -241,6 +243,8 @@ namespace FFXU.Modding
             [CheatsNotAsked] = "not a cheat mod",
             [CheatsMissing] = "no cheat support",
             ["primer cheats are not available in this FFXU"] = "no cheat support",
+            ["blitz cheats are not available in this FFXU"] = "no cheat support",
+            ["blitzball league is not unlocked yet"] = "blitzball locked",
             [NoScanReason] = "no saves scanned yet",
             [NoPrimersReason] = "no primers in saves",
             [NothingNewReason] = "nothing new in saves",
@@ -559,10 +563,19 @@ namespace FFXU.Modding
             var itemCheats = _services as IModItemCheats;
             var airshipCheats = _services as IModAirshipCheats;
             var primerCheats = _services as IModPrimerCheats;
+            var blitzCheats = _services as IModBlitzScorersCheats;
             for (int i = 0; i < _grants.Count; i++)
             {
                 var g = _grants[i];
-                if (g.IsPrimers)
+                if (g.IsBlitzGoals)
+                {
+                    if (blitzCheats == null) { _grants.RemoveAt(i--); AnsweredBlitzGoals(g, null); continue; }
+                    int state = blitzCheats.SetBlitzGoalsResult(g.Ticket, out string json);
+                    if (state == 0) continue;
+                    _grants.RemoveAt(i--);
+                    AnsweredBlitzGoals(g, state > 0 ? json : null);
+                }
+                else if (g.IsPrimers)
                 {
                     if (primerCheats == null) { _grants.RemoveAt(i--); AnsweredPrimers(g, null); continue; }
                     int state = primerCheats.LearnPrimersResult(g.Ticket, out string json);

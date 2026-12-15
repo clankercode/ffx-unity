@@ -115,6 +115,14 @@ int32_t ffxu_blitz_state(ffxu_game *g, uint8_t *out, uint32_t cap);
  */
 int32_t ffxu_blitz_scorers(ffxu_game *g, uint8_t *out, uint32_t cap);
 
+/* ffxu_blitz_competition_scorers (API 23): reads the save's Spira League or
+ * Yevon Cup top scorers on demand into out ("FXBS" v1, 96 bytes), including on
+ * the main stadium menu and on the field whenever a post-Luca save is loaded.
+ * comp: 0 auto, 1 league, 2 tournament. Live in-match GOAL_LOG entries are
+ * added only while a match/half-time runs for the same competition. Returns 96
+ * on success, or 0 without a game, pre-Luca, no active competition, or short cap. */
+int32_t ffxu_blitz_competition_scorers(ffxu_game *g, uint32_t comp, uint8_t *out, uint32_t cap);
+
 /* ffxu_blitz_name (lane B180; team names 70..76 lane B384): entry `entry` of the
  * game's macro dictionary `dict` (26 the blitzball players, 27 the techniques 0..60
  * and team names 70..75 plus "Free" 76), read once at an update boundary of a match

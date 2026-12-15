@@ -1136,6 +1136,32 @@ game's save) read-only to mods, cached per store version with zero steady-state 
 | `ffxu.equip_marks.all()` | Read-only array of marked gear entries `{ slot, mark, name_id, owner, is_armor, slots, abilities }` (`abilities` is a read-only array of non-empty `0x8000+` ability IDs). |
 | `ffxu.equip_marks.counts()` | Read-only table `{ sale, favourite, total }`. |
 
+## API version 23
+
+`api = 23` in `mod.toml` (blitz-scorers-cheat). Everything in API 1 to 22 stays; older mods (`api <= 22`) see none of
+the API 23 additions.
+
+### On-demand blitzball competition scorers (`ffxu.blitz.competition_scorers`)
+
+Reads the save's Spira League or Yevon Cup top scorers on demand — in a match, at half-time, on the main stadium menu,
+or on the field once post-Luca blitzball is unlocked. No cheat gate is required to read.
+
+| Name | What it does |
+| --- | --- |
+| `ffxu.blitz.competition_scorers([comp])` | `comp` is `"auto"` (default), `"league"`, or `"tournament"`. Returns `nil` when no post-Luca game is loaded or the competition has no active round/goals. Otherwise returns a read-only table `{ competition, round, in_match, in_setup, half_time, live_goals_included, update, rows }` where each row adds `saved_goals` (`goals - match_goals`) alongside the API 21 fields (`rank`, `player`, `name`, `team_id`, `team`, `goals`, `match_goals`, `ours`). Live in-match `GOAL_LOG` entries are added only when a match/half-time runs for the same competition. |
+
+### Blitzball goal cheat (`ffxu.cheats.set_blitz_goals`)
+
+Requires `cheats = true` in `mod.toml` and Settings › Mods › "Allow cheat mods" on.
+
+| Name | What it does |
+| --- | --- |
+| `ffxu.cheats.set_blitz_goals(comp, player, goals[, done])` | Queues setting blitzball player `player` (`0..59`)'s saved competition goal tally in `comp` (`"league"` or `"tournament"`) to `goals` (`0..9999`) on the game thread at the next frame boundary, immediately refreshing any active `ffxu.blitz.scorers()` snapshot. Refused in battle, in the sphere grid, during a room change, while saving/loading, with no game loaded, or before Luca blitzball unlocks. Logs one line, shows one toast, and invokes optional `done({ ok, error?, competition, player, name, goals_before, goals_after })`. |
+
+**Bundled mod (`blitz-scorers-editor`, off by default, `cheats = true`):** shows the Spira League / Yevon Cup top
+scorers table under Esc › Mods with an Auto / League / Cup switcher and inline `-1`, `+1`, `-5`, `+5`, `0` buttons to
+adjust any scorer's saved competition goals.
+
 ## Live reload
 
 A file watcher notes a change to any file in a mod's folder (the player's and the bundled one); a poll of each mod folder every 2 s stands behind it,

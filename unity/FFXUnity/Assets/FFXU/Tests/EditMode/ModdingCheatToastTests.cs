@@ -516,7 +516,7 @@ namespace FFXU.Tests
         // ---- Every reason ------------------------------------------------------------------------------------------
 
         /// <summary>The bundled cheat mods' names: the longest of them decides how short a reason must be said.</summary>
-        private static readonly string[] BundledCheatMods = { "Primer Helper", "Grant AP & Spheres", "Airship Helper" };
+        private static readonly string[] BundledCheatMods = { "Primer Helper", "Grant AP & Spheres", "Airship Helper", "Blitz Scorers Editor" };
 
         /// <summary>
         /// Every reason the host's own cheat code can give: its named ones, an answer with none, and every literal it
@@ -533,7 +533,7 @@ namespace FFXU.Tests
             };
             var literal = new Regex(
                 @"refused = (?:string\.IsNullOrEmpty\(error\) \? ""(?<l>[^""]+)"" : error|\$?""(?<l>[^""]+)"")|why = ""(?<l>[^""]+)""");
-            foreach (string file in new[] { "ModHost.Api12.cs", "ModHost.Api16.cs", "ModHost.Api17.cs", "ModHost.Api18.cs" })
+            foreach (string file in new[] { "ModHost.Api12.cs", "ModHost.Api16.cs", "ModHost.Api17.cs", "ModHost.Api18.cs", "ModHost.Api23.cs" })
             {
                 foreach (Match m in literal.Matches(RuntimeFile("Modding/" + file)))
                 {
@@ -576,6 +576,8 @@ namespace FFXU.Tests
             [ModHost.CheatsNotAsked] = "not a cheat mod",
             [ModHost.CheatsMissing] = "no cheat support",
             ["primer cheats are not available in this FFXU"] = "no cheat support",
+            ["blitz cheats are not available in this FFXU"] = "no cheat support",
+            ["blitzball league is not unlocked yet"] = "blitzball locked",
             [ModHost.NoScanReason] = "no saves scanned yet",
             [ModHost.NoPrimersReason] = "no primers in saves",
             [ModHost.NothingNewReason] = "nothing new in saves",
