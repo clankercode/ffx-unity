@@ -778,7 +778,10 @@ folder under `.scratch`, `tools/xleft.sh run --headless --size 1920x1080 -- ...`
 N the quick save key writes a save; the log says what its header holds beside the save body's front line and reserve.
 Esc → Saves must list `--save-party-expect` members with the whole table inside the details pane, and a picture is
 taken (`save-party-devsaveN-PERCENT-anywhere.png`). With `--save-party-classic` the same bytes go into the Classic
-book's slot 1 and its tab is checked and pictured the same way. The interface scale is set in memory only.
+book's slot 1 and its tab is checked and pictured the same way. With `--save-party-screens` (which includes the
+Classic book) the check goes on after the menu: Back, Back leaves it, then the save sphere's Save screen on its own
+(slot 1: `...-save-screen.png`) and the title's Load screen (the quick save: `...-load-screen.png`) are checked the
+same way. The interface scale is set in memory only.
 Good developer saves: 10 (early: four members), 31 (mid-game: six), 109, 110 or 82 (late: all seven).
 
 `--selftest-sphere-load --devsave=N --start-entrance=S` (lane B254; fresh data folder, `--language=en

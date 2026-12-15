@@ -766,9 +766,11 @@ namespace FFXU.Tests
         private static List<VisualElement> ShownRows(VisualElement table) => table.Query<VisualElement>(className: "save-party-row")
             .ToList().FindAll(row => row.style.display.value != DisplayStyle.None);
 
-        [TestCase(1920, 1080, 0.85f)]
-        [TestCase(1920, 1080, 1.5f)]
-        public void SevenPartyRowsFitAtWidescreenScales(int width, int height, float uiScale)
+        [TestCase(1920, 1080, 0.85f, false)]
+        [TestCase(1920, 1080, 1.5f, false)]
+        [TestCase(1920, 1080, 0.85f, true)]
+        [TestCase(1920, 1080, 1.5f, true)]
+        public void SevenPartyRowsFitAtWidescreenScales(int width, int height, float uiScale, bool standaloneSave)
         {
             var picture = new Texture2D(320, 180);
             try
@@ -776,10 +778,21 @@ namespace FFXU.Tests
                 using var host = new LayoutHost();
                 var page = new AnywhereLoadView();
                 host.Root.Add(page);
-                // the Esc menu's Saves page (the tallest: its bar above the list) with a 16:9 picture on the save
-                page.Present(new[] { QuickEntry("q1", "Gagazet - Mountain Cave", 638) }, _ => picture, menu: true);
+                // a 16:9 picture on the save: the Esc menu's Saves page (the tallest bar above the list), or the save
+                // sphere's Save screen on its own (no menu bar: where the owner saw three of seven)
+                page.Present(new[] { QuickEntry("q1", "Gagazet - Mountain Cave", 638) }, _ => picture, menu: !standaloneSave,
+                    saving: standaloneSave);
                 page.SetPlace("", "", true, "Last saved 3 min ago (quick save)");
                 host.LayoutAt(width, height, uiScale);
+                if (standaloneSave)
+                {
+                    // The Save screen opens on its "New save" row (an empty details pane): select the save under it, as a
+                    // player does, so the details of a save that would be overwritten are what is measured.
+                    var list = (ListView)typeof(AnywhereLoadView).GetField("_list", Any)!.GetValue(page)!;
+                    Assert.That(list.itemsSource!.Count, Is.EqualTo(2), "the New save row and the save");
+                    list.selectedIndex = 1;
+                    host.StepLayout(4);
+                }
                 var populate = typeof(AnywhereLoadView).GetMethod("PopulatePartyTable", Any)!;
 
                 var details = page.Q<ScrollView>(className: "save-details")!;
@@ -794,7 +807,7 @@ namespace FFXU.Tests
                 float pane = details.contentViewport.layout.height;
                 bool compact = details.ClassListContains("save-details-compact");
                 string Sizes() => $"picture {frame.layout.width:F0}x{frame.layout.height:F0}px, intro {intro.layout.width:F0}x{intro.layout.height:F0}px, "
-                    + $"table {table.layout.height:F0}px, details pane {pane:F0}px, compact {compact}, at {width}x{height} {uiScale:P0}; page rows "
+                    + $"table {table.layout.height:F0}px, details pane {pane:F0}px, compact {compact}, {(standaloneSave ? "the save sphere's Save screen" : "the Esc menu's Saves page")}, at {width}x{height} {uiScale:P0}; page rows "
                     + string.Join(", ", page.Q("save-screen")!.Children().Select(e => $"{e.name} {e.layout.height:F0}")) + "; chain " + string.Join(" | ", Chain(details, intro, textBlock));
                 void Whole()
                 {

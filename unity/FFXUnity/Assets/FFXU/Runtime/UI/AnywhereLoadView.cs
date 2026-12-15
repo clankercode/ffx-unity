@@ -485,12 +485,14 @@ namespace FFXU.Runtime.UI
             SwitchBook(classic);
         }
 
-        // Synthetic fixtures use the same recycled rows without filesystem IO.
-        internal void Present(IReadOnlyList<SaveEntry> rows, Func<SaveEntry, Texture2D?>? thumbnail = null, bool menu = false)
+        // Synthetic fixtures use the same recycled rows without filesystem IO. With <paramref name="saving"/> the page
+        // is laid out as the save sphere's Save screen on its own (lane B420's fit test covers it beside the others).
+        internal void Present(IReadOnlyList<SaveEntry> rows, Func<SaveEntry, Texture2D?>? thumbnail = null, bool menu = false,
+            bool saving = false)
         {
             _library = null;
             _thumbnail = thumbnail;
-            _saving = false;
+            _saving = saving;
             _book = false;
             _menu = menu;
             _zone = Zone.List; _zoneIndex = 0;
