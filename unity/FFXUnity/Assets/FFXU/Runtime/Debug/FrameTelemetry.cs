@@ -1127,9 +1127,15 @@ namespace FFXU.Runtime
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install()
         {
-            if (GameHost.Instance is not { } host || GameSettings.Flag("no-game")) return;
-            if (host.GetComponent<FrameTelemetryCollector>() == null)
-                host.gameObject.AddComponent<FrameTelemetryCollector>();
+            Ensure();
+        }
+
+        internal static FrameTelemetryCollector? Ensure()
+        {
+            if (Instance != null) return Instance;
+            if (GameHost.Instance is not { } host || GameSettings.Flag("no-game")) return null;
+            var existing = host.GetComponent<FrameTelemetryCollector>();
+            return existing != null ? existing : host.gameObject.AddComponent<FrameTelemetryCollector>();
         }
 
         private void Awake()
