@@ -1152,70 +1152,66 @@ end)", Toml("lt", 9));
             _state.Update = 2;
             host.Fire(ModEvent.Update);
 
-            // Before Kimahri joins: no icons at all, and update handler removed.
-            Assert.That(mod.OpenWindows.Count, Is.EqualTo(0), "no icons before Kimahri joins");
+            // Before Kimahri joins: no badges at all, and update handler removed.
+            Assert.That(host.Badges.CountForMod("ronso-hint"), Is.EqualTo(0), "no badges before Kimahri joins");
+            Assert.That(mod.OpenWindows.Count, Is.EqualTo(0), "ronso-hint uses badge registry, not separate windows");
             Assert.That(host.Handles(ModEvent.Update), Is.False, "update handler removed after first draw");
             Assert.That(host.Handles(ModEvent.Frame), Is.False, "no frame handler");
 
-            // Kimahri joins: only enemies 20, 21 (both 0x3069) and 22 (0x306a) get icons;
+            // Kimahri joins: only enemies 20, 21 (both 0x3069) and 22 (0x306a) get badges;
             // 23 (teaches none) and 24 (0x3068, already learnt) get none.
             _state.KimahriJoined = true;
             host.Fire(ModEvent.BattleStart);
-            Assert.That(mod.OpenWindows.Count, Is.EqualTo(3));
-            var w20 = Window(host, "ronso-hint", "ronso20");
-            var w21 = Window(host, "ronso-hint", "ronso21");
-            var w22 = Window(host, "ronso-hint", "ronso22");
-            Assert.That(w20, Is.Not.Null);
-            Assert.That(w21, Is.Not.Null);
-            Assert.That(w22, Is.Not.Null);
-            Assert.That(Window(host, "ronso-hint", "ronso23"), Is.Null, "non-teaching enemy gets no icon");
-            Assert.That(Window(host, "ronso-hint", "ronso24"), Is.Null, "already-learnt rage gets no icon");
-            Assert.That(w20.Follow, Is.EqualTo(20));
-            Assert.That(w20.Full, Is.True);
-            Assert.That(w20.Bare, Is.True);
-            Assert.That(w20.Title, Is.EqualTo(""));
-            Assert.That(w20.Show, Is.EqualTo(ModShow.Battle));
-            Assert.That(w20.Count, Is.EqualTo(1));
-            Assert.That(w20.Items[0].Kind, Is.EqualTo(ModItemKind.Image));
-            Assert.That(w20.Items[0].ImagePath, Does.EndWith("icon.png"));
+            Assert.That(host.Badges.CountForMod("ronso-hint"), Is.EqualTo(3));
+            var b20 = host.Badges.Find("ronso-hint", 20, "ronso");
+            var b21 = host.Badges.Find("ronso-hint", 21, "ronso");
+            var b22 = host.Badges.Find("ronso-hint", 22, "ronso");
+            Assert.That(b20, Is.Not.Null);
+            Assert.That(b21, Is.Not.Null);
+            Assert.That(b22, Is.Not.Null);
+            Assert.That(host.Badges.Find("ronso-hint", 23, "ronso"), Is.Null, "non-teaching enemy gets no badge");
+            Assert.That(host.Badges.Find("ronso-hint", 24, "ronso"), Is.Null, "already-learnt rage gets no badge");
+            Assert.That(b20.Bare, Is.True);
+            Assert.That(b20.Show, Is.EqualTo(ModShow.Battle));
+            Assert.That(b20.IconPath, Does.EndWith("icon.png"));
 
-            // room_enter firing mid-battle (e.g. a --battle= jump finishing map load) must keep active icons.
+            // room_enter firing mid-battle (e.g. a --battle= jump finishing map load) must keep active badges.
             host.Fire(ModEvent.RoomEnter, 30, 0, "Arena");
-            Assert.That(mod.OpenWindows.Count, Is.EqualTo(3), "mid-battle room_enter preserves active icons");
+            Assert.That(host.Badges.CountForMod("ronso-hint"), Is.EqualTo(3), "mid-battle room_enter preserves active badges");
 
-            // Kimahri learns 0x3069 by Lancet: both enemies that teach it lose their icons; 22 keeps its own.
+            // Kimahri learns 0x3069 by Lancet: both enemies that teach it lose their badges; 22 keeps its own.
             _state.KimahriRages.Add(0x3069);
             host.Fire(ModEvent.RageLearnt, 0x3069);
-            Assert.That(mod.OpenWindows.Count, Is.EqualTo(1));
-            Assert.That(Window(host, "ronso-hint", "ronso20"), Is.Null);
-            Assert.That(Window(host, "ronso-hint", "ronso21"), Is.Null);
-            Assert.That(Window(host, "ronso-hint", "ronso22"), Is.Not.Null);
+            Assert.That(host.Badges.CountForMod("ronso-hint"), Is.EqualTo(1));
+            Assert.That(host.Badges.Find("ronso-hint", 20, "ronso"), Is.Null);
+            Assert.That(host.Badges.Find("ronso-hint", 21, "ronso"), Is.Null);
+            Assert.That(host.Badges.Find("ronso-hint", 22, "ronso"), Is.Not.Null);
 
-            // Enemy 22 dies -> enemies_changed removes her icon.
+            // Enemy 22 dies -> enemies_changed removes her badge.
             var dead22 = _state.Battlers[2];
             dead22.Dead = true;
             _state.Battlers[2] = dead22;
             host.Fire(ModEvent.EnemiesChanged);
-            Assert.That(mod.OpenWindows.Count, Is.EqualTo(0), "dead enemy loses its icon");
+            Assert.That(host.Badges.CountForMod("ronso-hint"), Is.EqualTo(0), "dead enemy loses its badge");
 
-            // A reinforcement spawns teaching 0x306d -> icon appears.
+            // A reinforcement spawns teaching 0x306d -> badge appears.
             _state.Battlers.Add(new ModBattler { Index = 25, Name = "E25", Enemy = true, RonsoRage = 0x306d });
             host.Fire(ModEvent.EnemiesChanged);
-            Assert.That(mod.OpenWindows.Count, Is.EqualTo(1));
-            Assert.That(Window(host, "ronso-hint", "ronso25"), Is.Not.Null);
+            Assert.That(host.Badges.CountForMod("ronso-hint"), Is.EqualTo(1));
+            Assert.That(host.Badges.Find("ronso-hint", 25, "ronso"), Is.Not.Null);
 
-            // Reinforcement leaves the battle -> icon closes.
+            // Reinforcement leaves the battle -> badge closes.
             _state.Battlers.RemoveAt(_state.Battlers.Count - 1);
             host.Fire(ModEvent.EnemiesChanged);
-            Assert.That(mod.OpenWindows.Count, Is.EqualTo(0), "departed enemy loses its icon");
+            Assert.That(host.Badges.CountForMod("ronso-hint"), Is.EqualTo(0), "departed enemy loses its badge");
 
-            // Battle ends with an icon still up -> battle_end clears all icons.
+            // Battle ends with a badge still up -> battle_end clears all badges.
             _state.Battlers.Add(new ModBattler { Index = 26, Name = "E26", Enemy = true, RonsoRage = 0x306b });
             host.Fire(ModEvent.EnemiesChanged);
-            Assert.That(mod.OpenWindows.Count, Is.EqualTo(1));
+            Assert.That(host.Badges.CountForMod("ronso-hint"), Is.EqualTo(1));
             _state.Battle = false;
             host.Fire(ModEvent.BattleEnd, 12.0, "won");
-            Assert.That(mod.OpenWindows.Count, Is.EqualTo(0), "battle_end clears all icons");
+            Assert.That(host.Badges.CountForMod("ronso-hint"), Is.EqualTo(0), "battle_end clears all badges");
         }
 
         [Test]
@@ -1446,58 +1442,58 @@ end)", Toml("lt", 9));
             _state.Battlers.Add(new ModBattler { Index = 23, Name = "E23", Enemy = true, ArenaId = -1 });
             _state.Update = 2;
             host.Fire(ModEvent.Update);
-            Assert.That(mod.OpenWindows.Count, Is.EqualTo(0), "no labels without a Capture weapon");
+            Assert.That(host.Badges.CountForMod("capture-helper"), Is.EqualTo(0), "no badges without a Capture weapon");
+            Assert.That(mod.OpenWindows.Count, Is.EqualTo(0), "capture-helper uses badge registry, not separate windows");
             Assert.That(host.Handles(ModEvent.Update), Is.False, "the update handler goes after the first sync");
             Assert.That(host.Handles(ModEvent.Frame), Is.False);
 
             _state.CaptureReady = true;
             _state.Update = 3;
             host.Fire(ModEvent.CapturesChanged);
-            Assert.That(mod.OpenWindows.Count, Is.EqualTo(1), "single left-side capture panel for all uncompleted arena fiends");
-            var cap = Window(host, "capture-helper", "capture");
-            Assert.That(cap, Is.Not.Null);
-            Assert.That(cap.Follow, Is.EqualTo(-1), "anchored panel, never overlapping enemy HP bars");
-            Assert.That(cap.Anchor, Is.EqualTo(ModAnchor.TopLeft));
-            Assert.That(cap.Show, Is.EqualTo(ModShow.Battle));
-            Assert.That(cap.Count, Is.EqualTo(2), "20 and 21; 22 is at 10, 23 isn't an arena fiend");
-            Assert.That(cap.Items[0].Text, Is.EqualTo("E20"));
-            Assert.That(cap.Items[0].Value, Is.EqualTo("0/10"));
-            Assert.That(cap.Items[1].Text, Is.EqualTo("E21"));
-            Assert.That(cap.Items[1].Value, Is.EqualTo("7/10"));
+            Assert.That(host.Badges.CountForMod("capture-helper"), Is.EqualTo(2), "20 and 21; 22 is at 10, 23 isn't an arena fiend");
+            var b20 = host.Badges.Find("capture-helper", 20, "capture");
+            var b21 = host.Badges.Find("capture-helper", 21, "capture");
+            Assert.That(b20, Is.Not.Null);
+            Assert.That(b21, Is.Not.Null);
+            Assert.That(b20.Show, Is.EqualTo(ModShow.Battle));
+            Assert.That(b20.Text, Is.EqualTo("C 0/10"));
+            Assert.That(b21.Text, Is.EqualTo("C 7/10"));
+            Assert.That(host.Badges.Find("capture-helper", 22, "capture"), Is.Null, "fiend at 10 gets no badge");
+            Assert.That(host.Badges.Find("capture-helper", 23, "capture"), Is.Null, "non-arena enemy gets no badge");
 
-            // 21 is captured: its row counts up; at 10 it drops from the panel
+            // 21 is captured: its badge counts up; at 10 it drops
             var e21 = _state.Battlers[1];
             e21.Captures = 8; _state.Battlers[1] = e21;
             _state.Update = 4;
             host.Fire(ModEvent.EnemiesChanged);
-            Assert.That(Window(host, "capture-helper", "capture").Items[1].Value, Is.EqualTo("8/10"));
+            Assert.That(host.Badges.Find("capture-helper", 21, "capture")?.Text, Is.EqualTo("C 8/10"));
             e21.Captures = 10; _state.Battlers[1] = e21;
             _state.Update = 5;
             host.Fire(ModEvent.EnemiesChanged);
-            Assert.That(Window(host, "capture-helper", "capture").Count, Is.EqualTo(1), "a fiend at 10 drops from the panel");
+            Assert.That(host.Badges.CountForMod("capture-helper"), Is.EqualTo(1), "a fiend at 10 drops its badge");
 
-            // a dead enemy drops from the panel; the weapon coming off clears the rest
+            // a dead enemy drops its badge; the weapon coming off clears the rest
             var e20 = _state.Battlers[0];
             e20.Dead = true; _state.Battlers[0] = e20;
             _state.Update = 6;
             host.Fire(ModEvent.EnemiesChanged);
-            Assert.That(mod.OpenWindows.Count, Is.EqualTo(0));
+            Assert.That(host.Badges.CountForMod("capture-helper"), Is.EqualTo(0));
             e20.Dead = false; _state.Battlers[0] = e20;
             _state.Update = 7;
             host.Fire(ModEvent.EnemiesChanged);
-            Assert.That(mod.OpenWindows.Count, Is.EqualTo(1));
+            Assert.That(host.Badges.CountForMod("capture-helper"), Is.EqualTo(1));
             _state.CaptureReady = false;
             _state.Update = 8;
             host.Fire(ModEvent.CapturesChanged);
-            Assert.That(mod.OpenWindows.Count, Is.EqualTo(0), "panel hides once the Capture weapon is gone");
+            Assert.That(host.Badges.CountForMod("capture-helper"), Is.EqualTo(0), "badges clear once the Capture weapon is gone");
 
             _state.CaptureReady = true;
             _state.Update = 9;
             host.Fire(ModEvent.CapturesChanged);
-            Assert.That(mod.OpenWindows.Count, Is.EqualTo(1));
+            Assert.That(host.Badges.CountForMod("capture-helper"), Is.EqualTo(1));
             _state.Battle = false;
             host.Fire(ModEvent.BattleEnd, 3.0, "won");
-            Assert.That(mod.OpenWindows.Count, Is.EqualTo(0), "battle_end closes the panel");
+            Assert.That(host.Badges.CountForMod("capture-helper"), Is.EqualTo(0), "battle_end clears badges");
         }
 
         private static string Toml2(string id, string extra = "") => Toml(id, 2, extra);
@@ -1524,7 +1520,7 @@ end)", Toml("lt", 9));
             Assert.That(logs[1], Is.EqualTo("false"), "an API 1 mod can't take API 2 events");
             Assert.That(logs, Does.Contain("end 1 9.5"), "API 1 battle_end receives only seconds");
             Assert.That(_services.Panels["old"], Is.EqualTo("Old|still here"));
-            Assert.That(ModManifest.CurrentApi, Is.EqualTo(18));
+            Assert.That(ModManifest.CurrentApi, Is.EqualTo(19));
         }
 
         [Test]
