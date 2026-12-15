@@ -171,8 +171,10 @@ namespace FFXU.Tests
             Assert.That(m.Running, Is.True, m.Error);
             var w = m.OpenWindows[0];
             Assert.That(w.Collapsed, Is.True);
+            w.LayoutDirty = false;
             host.ToggleFold(w);
             Assert.That(w.Collapsed, Is.False);
+            Assert.That(w.LayoutDirty, Is.True, "a fold from anywhere is drawn, not only the view's own click");
             host.ToggleFold(w);
             Assert.That(w.Collapsed, Is.True);
             Assert.That(OwnLogs(_services, "fold-27"), Is.EqualTo(new[] { "folded false", "folded true" }), "the new state, each click");
