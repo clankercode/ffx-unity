@@ -1779,7 +1779,18 @@ pub struct ForceEndPlace {
     pub stone: i32,
     /// `MsEffectCheck`: actors in a motion phase (`+0xdfb`).
     pub effects: u32,
+    /// Host updates the battle's command state has held still
+    /// (`summon_trace::still_updates`): no cue, number, actor command,
+    /// motion, move or turn counter change.
+    pub still: u32,
 }
+
+/// Lane B434 review: how long a battle's command state must hold still
+/// before a load may end it ([`force_end_rule`]): 120 host updates, about
+/// 4 s at any game speed (a host update runs more game ticks above ×1). A
+/// battle at work (a summon's entrance at ×1, an Overdrive, a long walk)
+/// changes it every second or two; the stuck Evrae summon never did.
+pub const FORCE_END_STILL_UPDATES: u32 = 120;
 
 /// Lane B434: whether a battle a load could not leave (busy past the
 /// frontend's bound: a command that never ends, as the Evrae summon before
@@ -1815,13 +1826,17 @@ pub fn force_end_rule(p: ForceEndPlace) -> Result<(), &'static str> {
     if p.effects != 0 {
         return Err("an effect motion runs");
     }
+    if p.still < FORCE_END_STILL_UPDATES {
+        return Err("the battle is still at work (its commands moved lately)");
+    }
     Ok(())
 }
 
 /// Lane B434: ends the running battle at once through `END_KIND` 5 when
 /// [`force_end_rule`] allows it (called at the frame boundary, before the
-/// battle's next update). The line to log, or why it is refused.
-pub fn force_end_battle(mem: &mut impl Mem) -> Result<String, String> {
+/// battle's next update; `still`: `summon_trace::still_updates`). The line to
+/// log, or why it is refused.
+pub fn force_end_battle(mem: &mut impl Mem, still: u32) -> Result<String, String> {
     use ffx_battle::battle_end::bridge::{END_GAME_OVER, END_KIND};
     use ffx_battle::menu::bridge::END_FORCED;
     use ffx_battle::process::bridge::{RESET_WAIT, RESET_WAIT2};
@@ -1836,6 +1851,7 @@ pub fn force_end_battle(mem: &mut impl Mem) -> Result<String, String> {
         reset_wait: RESET_WAIT.get(mem) != 0 || RESET_WAIT2.get(mem) != 0,
         stone: i32::from(a) + i32::from(b),
         effects: ffx_battle::minor::bridge::ms_effect_check(mem),
+        still,
     };
     force_end_rule(place).map_err(|why| format!("battle force end refused: {why}"))?;
     let holds = end_holds(mem);
@@ -3060,7 +3076,7 @@ mod tests {
     #[test]
     fn a_busy_battle_is_force_ended_only_where_a_soft_reset_could_end_it() {
         // lane B434: the Evrae summon's held command (cue 1) is exactly what the rule does not look at
-        let running = ForceEndPlace { status: 1, ..ForceEndPlace::default() };
+        let running = ForceEndPlace { status: 1, still: FORCE_END_STILL_UPDATES, ..ForceEndPlace::default() };
         assert_eq!(force_end_rule(running), Ok(()));
         for (what, p) in [
             ("not in a battle", ForceEndPlace { status: 0, ..running }),
@@ -3075,6 +3091,7 @@ mod tests {
             ("the battle holds soft resets", ForceEndPlace { reset_wait: true, ..running }),
             ("a petrify shatter", ForceEndPlace { stone: 1, ..running }),
             ("an effect motion", ForceEndPlace { effects: 1, ..running }),
+            ("a battle still at work", ForceEndPlace { still: FORCE_END_STILL_UPDATES - 1, ..running }),
         ] {
             assert!(force_end_rule(p).is_err(), "{what}");
         }
@@ -3086,7 +3103,8 @@ mod tests {
         m.put(0x0112_a8e0, &[1]); // running
         m.put(0x0112_bde1, &[1]); // a command held in the cue, as at Evrae
         let mut mem = Overlay::new(&m);
-        let line = force_end_battle(&mut mem).expect("a running battle");
+        assert!(force_end_battle(&mut mem, FORCE_END_STILL_UPDATES - 1).is_err(), "a battle at work is left to end");
+        let line = force_end_battle(&mut mem, FORCE_END_STILL_UPDATES).expect("a running battle held still");
         assert!(line.contains("END_KIND 5"), "{line}");
         assert_eq!(mem.read::<u8>(0x0112_a8e3), 5, "END_KIND: ms_battle_process ends the battle this update");
         assert_eq!(mem.read::<u8>(0x0112_a8e0), 1, "STATUS untouched: the end path runs from 1");
@@ -3094,9 +3112,9 @@ mod tests {
         assert_eq!(mem.read::<u8>(0x0112_bde1), 1, "the cue is the battle's to free");
         let mut again = Overlay::new(&m);
         again.write(0x0112_a8e3u32, 5u8);
-        assert!(force_end_battle(&mut again).is_err(), "asked once");
+        assert!(force_end_battle(&mut again, FORCE_END_STILL_UPDATES).is_err(), "asked once");
         m.put(0x0112_c9f4, &[1]);
-        assert!(force_end_battle(&mut Overlay::new(&m)).is_err(), "game over refused");
+        assert!(force_end_battle(&mut Overlay::new(&m), FORCE_END_STILL_UPDATES).is_err(), "game over refused");
     }
 
     #[test]

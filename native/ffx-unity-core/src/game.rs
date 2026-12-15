@@ -1247,6 +1247,7 @@ fn run_game(
     crate::minigame::observe(s);
     // lane B434: --summon-trace command-state trace (nothing registered otherwise)
     crate::summon_trace::observe(s);
+    crate::summon_trace::observe_stillness(s); // lane B434 review: the load's forced end waits for a still battle
     // lane B32: the sphere grid's zoom and open panel, likewise before its snapshot
     crate::sphere_grid::observe(s);
     // lane B48: Sensor and Scan (Libra) state, stored before the snapshot it goes with is published
