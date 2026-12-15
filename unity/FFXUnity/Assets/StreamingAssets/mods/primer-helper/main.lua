@@ -57,12 +57,12 @@ end
 
 -- the names are read once a language: `names_stamp()` (the first region's name, read each draw) tells when the
 -- language changed, and then the cache starts again; a redraw then costs no host call a name
-local name_cache, name_stamp = {}, nil
+local name_cache, area_cache, name_stamp = {}, {}, nil
 local function names_stamp()
   local first = guide.regions[1].place
   local s = read_place(first)
   if s ~= name_stamp then
-    name_stamp, name_cache = s, {}
+    name_stamp, name_cache, area_cache = s, {}, {}
     name_cache[first] = s
   end
   return s
@@ -77,6 +77,17 @@ local function place(index)
   return name
 end
 
+-- review B399: a region's name (the part of its place name before " - "), cut once a language; every redraw labels
+-- all 20 Esc › Mods rows, and cutting each name again was most of a redraw's work
+local function area(index)
+  local a = area_cache[index]
+  if not a then
+    a = guide.area(place(index))
+    area_cache[index] = a
+  end
+  return a
+end
+
 -- the regions holding missing primers for these letters (one grouping a change of letters, shared by the window
 -- and Esc › Mods)
 local grouped_for, grouped = nil, nil
@@ -89,7 +100,7 @@ local function region_label(r, open)
   local n = #r.missing
   local missable = false
   for _, e in ipairs(r.missing) do if e.missable then missable = true end end
-  return string.format("%s %s (%d missing)%s", open and "v" or ">", guide.area(place(r.place)), n,
+  return string.format("%s %s (%d missing)%s", open and "v" or ">", area(r.place), n,
     missable and " · missable" or "")
 end
 
@@ -145,7 +156,7 @@ local function guide_items(items, known, most_regions)
       items[#items + 1] = { "text", e.numeral .. " · " .. place(e.place), id = "guide-" .. e.n, size = 14 }
       if e.missable then
         -- review B399: the region in the game's own words (no game names typed into the mod)
-        items[#items + 1] = { "text", "missable: gone once the story leaves " .. guide.area(place(open.place)),
+        items[#items + 1] = { "text", "missable: gone once the story leaves " .. area(open.place),
           id = "guide-m" .. e.n, color = "gold", size = 12 }
       elseif e.also then
         items[#items + 1] = { "text", "also at " .. place(e.also) .. " while you lack it", id = "guide-a" .. e.n,

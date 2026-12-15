@@ -84,12 +84,15 @@ function guide.is_known(known, n)
   return math.floor(known / 2 ^ (n - 1)) % 2 == 1
 end
 
---- How many of the 26 are known in `known`.
+--- How many of the 26 are known in `known` (the last answer is kept: a redraw asks for the same letters again).
+local counted_for, counted = nil, 0
 function guide.count(known)
+  if known == counted_for then return counted end
   local c = 0
   for n = 1, 26 do
     if guide.is_known(known, n) then c = c + 1 end
   end
+  counted_for, counted = known, c
   return c
 end
 
