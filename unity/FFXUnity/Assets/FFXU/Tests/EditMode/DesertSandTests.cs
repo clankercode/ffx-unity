@@ -4,6 +4,7 @@
 using System;
 using System.IO;
 using System.Text;
+using FFXU.Runtime.Allocation;
 using FFXU.Runtime.Cameras;
 using FFXU.Runtime.Effects;
 using NUnit.Framework;
@@ -318,6 +319,173 @@ namespace FFXU.Tests.EditMode
                 Assert.AreEqual(0, hold.CarriedDraws.Count);
             }
             finally { GrowthHold.LastOnly = was; }
+        }
+
+        [Test]
+        public void CarriedQuadsScalesTolerancesAcrossMultiUpdateStepsAtHighSpeed()
+        {
+            // Review B393: at 2x/4x speed, GrowthHold compares captures up to MostApart (4) updates apart.
+            // Over a 2-update step (500 -> 502), a carried live quad can grow by ~12% (size 100 -> 112),
+            // drift by ~18% (18 u on a 100 u quad), and fade by ~0.16 alpha while keeping the same RGB.
+            // A 1-update step (500 -> 501) must still reject that same jump, and RGB mismatches must stay rejected.
+            bool was = GrowthHold.LastOnly;
+            try
+            {
+                GrowthHold.LastOnly = false;
+                var colPrev = new Color(0.42f, 0.40f, 0.27f, 0.40f);
+                var colNext = new Color(0.42f, 0.40f, 0.27f, 0.24f); // |da| = 0.16 > 0.12 (1-step), <= 0.24 (2-step)
+
+                var prevPos = new Vector3[4];
+                var prevCol = new Color[4];
+                WriteQuad(prevPos, prevCol, 0, new Vector3(100f, 0f, 100f), 50f, colPrev); // size = 100
+
+                var curPos = new Vector3[8];
+                var curCol = new Color[8];
+                WriteQuad(curPos, curCol, 0, new Vector3(10f, 0f, 10f), 20f, new Color(0.42f, 0.40f, 0.27f, 0.02f));
+                WriteQuad(curPos, curCol, 1, new Vector3(118f, 0f, 100f), 56f, colNext); // size = 112 (+12%), dx = +18 (+18%)
+
+                // 1. Over a 1-update step, +12% size / +18% move / -0.16 alpha exceeds 1-step tolerances and stays held.
+                var g = new GrowthHold();
+                g.Begin(500);
+                Assert.AreEqual(4, g.Visible(0xD28BB800000004UL, "sand_hs", 4, prevPos, 0, prevCol));
+                g.End();
+
+                g.Begin(501);
+                Assert.AreEqual(4, g.Visible(0xD28BB800000004UL, "sand_hs", 8, curPos, 0, curCol));
+                Assert.IsFalse(g.LastCarried, "1-update step must keep strict 1-step tolerances");
+                g.End();
+
+                // 2. Over a 2-update step (x2), the same carried quad is released.
+                g.Reset();
+                g.Begin(500);
+                Assert.AreEqual(4, g.Visible(0xD28BB800000004UL, "sand_hs", 4, prevPos, 0, prevCol));
+                g.End();
+
+                g.Begin(502);
+                int vis2 = g.Visible(0xD28BB800000004UL, "sand_hs", 8, curPos, 0, curCol);
+                Assert.IsTrue(g.LastCarried, "2-update step at 2x must release smoothly moving/growing/fading carried quad");
+                Assert.AreEqual(8, vis2);
+                g.End();
+
+                // 3. Even over a 4-update step (x4), a stale green/purple RGB colour mismatch must stay held.
+                var badCol = new Color[8];
+                Array.Copy(curCol, badCol, 8);
+                WriteQuad(curPos, badCol, 1, new Vector3(118f, 0f, 100f), 56f, new Color(0f, 1f, 0.25f, 0.24f));
+
+                g.Reset();
+                g.Begin(500);
+                Assert.AreEqual(4, g.Visible(0xD28BB800000004UL, "sand_hs", 4, prevPos, 0, prevCol));
+                g.End();
+
+                g.Begin(504);
+                Assert.AreEqual(4, g.Visible(0xD28BB800000004UL, "sand_hs", 8, curPos, 0, badCol));
+                Assert.IsFalse(g.LastCarried, "RGB tolerance stays tight even across 4-update steps");
+                g.End();
+            }
+            finally { GrowthHold.LastOnly = was; }
+        }
+
+        private static ushort[] MakeQuadIndices(int quads)
+        {
+            var idx = new ushort[quads * 6];
+            for (int q = 0; q < quads; q++)
+            {
+                int v = q * 4, o = q * 6;
+                idx[o + 0] = (ushort)(v + 0);
+                idx[o + 1] = (ushort)(v + 1);
+                idx[o + 2] = (ushort)(v + 2);
+                idx[o + 3] = (ushort)(v + 2);
+                idx[o + 4] = (ushort)(v + 1);
+                idx[o + 5] = (ushort)(v + 3);
+            }
+            return idx;
+        }
+
+        [Test]
+        public void CarriedQuadsAndEffectBlendCoexistWithZeroAllocations()
+        {
+            // Review B393 + B383: GrowthHold.Apply (CarriedQuads) + EffectBlend.Begin/Starts work together
+            // cleanly on 56 -> 60 -> 60 carried ring-buffer cycles and on 56 -> 60 held stale growths,
+            // with 0 B managed allocations per steady-state tick.
+            bool was = GrowthHold.LastOnly;
+            try
+            {
+                GrowthHold.LastOnly = false;
+                var b56 = SandBatch(14, 0f, 0f, insertAtHead: false);
+                var b60a = SandBatch(14, 0.7f, 0.01f, insertAtHead: true);
+                var b60b = SandBatch(14, 1.4f, 0.02f, insertAtHead: true);
+                var idx14 = MakeQuadIndices(14);
+                var idx15 = MakeQuadIndices(15);
+
+                byte[] w56 = MakeFrameBytes(700, 0xD28BB800000004UL, "14272_sand", b56.Pos, b56.Col, idx14);
+                byte[] w60a = MakeFrameBytes(701, 0xD28BB800000004UL, "14272_sand", b60a.Pos, b60a.Col, idx15);
+                byte[] w60b = MakeFrameBytes(702, 0xD28BB800000004UL, "14272_sand", b60b.Pos, b60b.Col, idx15);
+
+                var frame = new EffectDrawView.Frame();
+                var hold = new GrowthHold();
+                var blend = new EffectBlend();
+
+                // 1. 56 -> 60 carried growth: GrowthHold releases all 60 verts; EffectBlend does not smear across 56 != 60.
+                Assert.IsTrue(frame.Decode(w56, w56.Length));
+                hold.Apply(frame);
+                blend.Begin(frame, blend: true, warp: 40f);
+                blend.Starts(frame);
+                Assert.AreEqual(0, frame.Draws[0].HeldVertices);
+
+                Assert.IsTrue(frame.Decode(w60a, w60a.Length));
+                hold.Apply(frame);
+                blend.Begin(frame, blend: true, warp: 40f);
+                blend.Starts(frame);
+                Assert.AreEqual(0, frame.Draws[0].HeldVertices, "carried growth drawn whole");
+                Assert.AreEqual(1, hold.CarriedDraws.Count);
+                Assert.AreEqual(0, blend.Matched, "56 -> 60 vertex-count shift must not cross-slot blend");
+
+                // 2. 60 -> 60 next update: EffectBlend matches and blends cleanly.
+                Assert.IsTrue(frame.Decode(w60b, w60b.Length));
+                hold.Apply(frame);
+                blend.Begin(frame, blend: true, warp: 40f);
+                blend.Starts(frame);
+                Assert.AreEqual(0, frame.Draws[0].HeldVertices);
+                Assert.AreEqual(1, blend.Matched, "steady 60 -> 60 resumes blending cleanly");
+
+                // 3. Steady-state zero-allocation check across repeated carried cycles (56 -> 60 -> 56 -> 60).
+                uint u = 800;
+                // Warm dictionaries & arrays.
+                for (int k = 0; k < 4; k++)
+                {
+                    var bytes = (k & 1) == 0 ? w56 : w60a;
+                    SetFrameUpdate(bytes, ++u);
+                    Assert.IsTrue(frame.Decode(bytes, bytes.Length));
+                    hold.Apply(frame);
+                    blend.Begin(frame, blend: true, warp: 40f);
+                    blend.Starts(frame);
+                }
+
+                long allocated = Allocations.LeastBytes(() =>
+                {
+                    long before = AllocCounter.TotalBytes();
+                    for (int k = 0; k < 40; k++)
+                    {
+                        var bytes = (k & 1) == 0 ? w56 : w60a;
+                        SetFrameUpdate(bytes, ++u);
+                        frame.Decode(bytes, bytes.Length);
+                        hold.Apply(frame);
+                        blend.Begin(frame, blend: true, warp: 40f);
+                        blend.Starts(frame);
+                    }
+                    return AllocCounter.Since(before);
+                });
+                Assert.AreEqual(0L, allocated, "CarriedQuads + EffectBlend steady state must allocate 0 B");
+            }
+            finally { GrowthHold.LastOnly = was; }
+        }
+
+        private static void SetFrameUpdate(byte[] wire, uint update)
+        {
+            wire[8] = (byte)update;
+            wire[9] = (byte)(update >> 8);
+            wire[10] = (byte)(update >> 16);
+            wire[11] = (byte)(update >> 24);
         }
 
         [Test]
