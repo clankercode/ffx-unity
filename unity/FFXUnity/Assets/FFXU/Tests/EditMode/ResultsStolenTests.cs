@@ -578,6 +578,154 @@ namespace FFXU.Tests.EditMode
             Assert.That(BattleData.StolenCount(available: true, records: 0, bytes, view), Is.EqualTo(0));
             Assert.That(BattleData.StolenCount(available: false, records: 1, bytes, view), Is.EqualTo(0), "no view");
         }
+
+        [TestCase(1600, 900, TestName = "16:9 UI scale 100%")]
+        [TestCase(1067, 600, TestName = "16:9 UI scale 150%")]
+        public void ALongItemNameGivesWayAndKeepsItsCountInsideTheRow(int width, int height)
+        {
+            using var host = new EditorPanelHost(width, height);
+            BattleEndView.SuppressBackdrop = true;
+            SpoilsModelStage.SuppressRender = true;
+            using var view = new BattleEndView(host.Root, host.Ui);
+            try
+            {
+                typeof(BattleData).GetMethod("Forget", Any)!.Invoke(BattleData.Shared, null);
+                // an item name far past the room the row has for it, and a thief name past the thief's column
+                string longName = string.Concat(System.Linq.Enumerable.Repeat("Supreme Gem of the ", 8));
+                var text = Text();
+                var kernel = (Dictionary<int, string>)typeof(UiText).GetField("_kernel", Any)!.GetValue(text)!;
+                kernel[Tonic] = longName;
+                var end = Results(gilWon: 500, state: 0x1c, (Potion, 2));
+                var s = Snap(end, "Tidus Tidus Tidus", "Yuna", "Auron");
+                view.Staged = end;
+                view.StagedView = StealsView((0, Tonic, 99, 0));
+                Settle(host, view, s, text);
+
+                string where = $"{width}x{height}";
+                var row = StolenRows(view)[0];
+                var thief = row.Q<Label>(className: "br-stolen-thief")!;
+                var name = row.Q<Label>(className: "br-stolen-name")!;
+                var count = row.Q<Label>(className: "br-stolen-count")!;
+                Assert.That(name.text, Is.EqualTo(longName), "the name is kept whole in the model");
+                Assert.That(name.resolvedStyle.whiteSpace, Is.EqualTo(WhiteSpace.NoWrap), "on one line: what does not fit is cut, never wrapped");
+                Assert.That(count.text, Is.EqualTo("×99"));
+                Rect r = row.worldBound;
+                Assert.That(name.worldBound.xMax, Is.LessThanOrEqualTo(count.worldBound.xMin + 0.5f), $"{where}: the name ends before the count");
+                Assert.That(count.worldBound.xMax, Is.LessThanOrEqualTo(r.xMax - row.resolvedStyle.paddingRight + 0.5f), $"{where}: the count ends inside the row");
+                Assert.That(count.worldBound.xMax, Is.LessThanOrEqualTo(view.StolenElement.worldBound.xMax + 0.5f), $"{where}: nothing of the count is cut off by the band");
+                Assert.That(thief.worldBound.width, Is.LessThanOrEqualTo(111f), $"{where}: the thief's column does not grow for a long name");
+                Assert.That(thief.worldBound.xMax, Is.LessThanOrEqualTo(name.worldBound.xMin + 0.5f), $"{where}: the thief's name ends before the item's");
+                Rect longName_ = name.worldBound, longCount = count.worldBound;
+
+                // the same row with a name that fits (the row's labels change with the steals): the name and the
+                // count sit exactly where they sat
+                kernel[Tonic] = "Hi-Potion";
+                view.StagedView = StealsView((0, Tonic, 3, 0));
+                Settle(host, view, s, text);
+                var shortRow = StolenRows(view)[0];
+                var shortName = shortRow.Q<Label>(className: "br-stolen-name")!;
+                var shortCount = shortRow.Q<Label>(className: "br-stolen-count")!;
+                Assert.That(RowText(shortRow), Is.EqualTo(("Tidus Tidus Tidus", "Hi-Potion", "×3")));
+                Assert.That(Math.Abs(shortName.worldBound.width - longName_.width), Is.LessThan(0.5f), $"{where}: the name's room is the same with a long name");
+                Assert.That(Math.Abs(shortCount.worldBound.xMin - longCount.xMin), Is.LessThan(0.5f), $"{where}: the count does not move for a long name");
+                Assert.That(Math.Abs(shortCount.worldBound.width - longCount.width), Is.LessThan(0.5f), $"{where}: the count is not squeezed by a long name");
+            }
+            finally
+            {
+                BattleEndView.SuppressBackdrop = false;
+                SpoilsModelStage.SuppressRender = false;
+            }
+        }
+
+        [Test]
+        public void TheBandFitsBothLooksAtEveryUiScaleAndAspect()
+        {
+            // the results panel's own size at each UI scale: of a 1080p 16:9 window, and of a 4:3 one (lane B51 keeps
+            // the width), as the game's UI scale test sizes go (1600x900 is 16:9 at 100%)
+            var sizes = new (int w, int h, string name)[]
+            {
+                (1882, 1059, "16:9 85%"), (1600, 900, "16:9 100%"), (1067, 600, "16:9 150%"),
+                (1882, 1412, "4:3 85%"), (1600, 1200, "4:3 100%"), (1067, 800, "4:3 150%"),
+            };
+            bool wasClassic = FFXU.Runtime.Looks.LiveLook.Classic;
+            try
+            {
+                foreach (bool classic in new[] { false, true })
+                foreach (var (w, h, scale) in sizes)
+                foreach (bool stealOnly in new[] { false, true })
+                {
+                    string where = $"{(classic ? "Classic" : "Remastered")} {scale} {w}x{h} {(stealOnly ? "steals only" : "with a drop and gil")}";
+                    using var host = new EditorPanelHost(w, h);
+                    BattleEndView.SuppressBackdrop = true;
+                    SpoilsModelStage.SuppressRender = true;
+                    using var view = new BattleEndView(host.Root, host.Ui);
+                    try
+                    {
+                        typeof(BattleData).GetMethod("Forget", Any)!.Invoke(BattleData.Shared, null);
+                        FFXU.Runtime.Looks.LiveLook.Set(classic, "ResultsStolenTests");
+                        view.SkipEmpty = new EmptyResultsSkip();
+                        // four thieves, five kinds of item (one taken 99 of), two mugs: seven rows; a drop and gil won
+                        // unless the steals are all the battle gave
+                        var end = stealOnly ? Results() : Results(500, 0x1c, (Potion, 2));
+                        var s = Snap(end, "Tidus", "Yuna", "Auron", "Wakka");
+                        view.Staged = end;
+                        view.StagedView = StealsView((0, Tonic, 3, 0), (1, Potion, 99, 0), (1, Potion + 11, 1, 0), (2, Tonic, 1, 0),
+                            (3, Potion + 12, 2, 0), (2, 0, 0, 1250), (0, 0, 0, 40));
+                        Settle(host, view, s, Text());
+
+                        Assert.That(view.Open, Is.True, $"{where}: the results show");
+                        Assert.That(view.ClassicLookActive, Is.EqualTo(classic), where);
+                        var band = view.StolenElement;
+                        Assert.That(Shown(band), Is.True, $"{where}: the band shows");
+                        int shown = view.StolenRowsShown;
+                        var rows = StolenRows(view);
+                        Assert.That(shown, Is.GreaterThanOrEqualTo(1), $"{where}: at least one row");
+                        Assert.That(shown, Is.LessThanOrEqualTo(BattleEndView.MaxStolenRows), where);
+                        Assert.That(rows.Count, Is.EqualTo(shown), where);
+                        Assert.That(TextOf(band, "br-stolen-more"), Is.EqualTo(shown < 7 ? "+" + (7 - shown) + " more" : ""), $"{where}: the rest are counted up");
+                        Assert.That(RowText(rows[0]), Is.EqualTo(("Tidus", "Hi-Potion", "×3")), $"{where}: items first");
+                        Assert.That(RowText(rows[1]), Is.EqualTo(("Yuna", "Potion", "×99")), $"{where}: a 99 count");
+                        if (shown == 7) Assert.That(RowText(rows[6]), Is.EqualTo(("Tidus", "40 gil", "")), $"{where}: the gil comes last");
+
+                        // the band takes its room below the spoils and above the hint row, whole, inside the panel
+                        var panel = view.PanelElement.worldBound;
+                        var hint = view.HintElement.worldBound;
+                        var box = band.worldBound;
+                        Assert.That(view.SpoilsElement.worldBound.yMax, Is.LessThanOrEqualTo(box.yMin + 0.5f), $"{where}: below the spoils");
+                        Assert.That(box.yMax, Is.LessThanOrEqualTo(hint.yMin + 0.5f), $"{where}: above the hint row");
+                        Assert.That(box.xMin, Is.GreaterThanOrEqualTo(panel.xMin - 0.5f), $"{where}: inside the panel's left edge");
+                        Assert.That(box.xMax, Is.LessThanOrEqualTo(panel.xMax + 0.5f), $"{where}: inside the panel's right edge");
+                        Assert.That(box.yMax, Is.LessThanOrEqualTo(panel.yMax + 0.5f), $"{where}: inside the panel's end");
+                        Assert.That(hint.yMax, Is.LessThanOrEqualTo(panel.yMax + 0.5f), $"{where}: the hint row inside the panel");
+                        Assert.That(hint.height, Is.GreaterThan(20f), $"{where}: the hint row is not crushed");
+                        Assert.That(view.SpoilsFit, Is.True, $"{where}: no row of the spoils reaches past its column");
+                        foreach (var r in rows)
+                        {
+                            Assert.That(r.worldBound.height, Is.GreaterThanOrEqualTo(20f), $"{where}: a row is laid out");
+                            Assert.That(r.worldBound.yMax, Is.LessThanOrEqualTo(box.yMax + 0.5f), $"{where}: a row is not cut off by the band");
+                            var count = r.Q<Label>(className: "br-stolen-count")!;
+                            Assert.That(count.worldBound.xMax, Is.LessThanOrEqualTo(box.xMax + 0.5f), $"{where}: a count is not cut off");
+                        }
+                        if (!stealOnly)
+                        {
+                            var drop = view.ItemRowElement(0);
+                            Assert.That(drop != null && Shown(drop), Is.True, $"{where}: the drop is still listed");
+                            Assert.That((TextOf(drop!, "br-item-name"), TextOf(drop!, "br-item-count")), Is.EqualTo(("Potion", "×2")), where);
+                        }
+                    }
+                    finally
+                    {
+                        BattleEndView.SuppressBackdrop = false;
+                        SpoilsModelStage.SuppressRender = false;
+                    }
+                }
+            }
+            finally
+            {
+                FFXU.Runtime.Looks.LiveLook.Set(wasClassic, "ResultsStolenTests");
+            }
+        }
+
         [Test]
         public void AnAddedUpCountPastTheTimesSeriesReadsItsOwnNumber()
         {
@@ -614,5 +762,29 @@ namespace FFXU.Tests.EditMode
             }
         }
 
+        [Test]
+        public void ReadingTheStealsEveryFrameAllocatesNothing()
+        {
+            // in a battle the view takes the native side's records each frame (BattleData.Refresh), a full list too
+            var view = StealsView();
+            var bytes = new byte[FfxGame.StolenRecord * BattleView.MaxStolen];
+            for (int i = 0; i < BattleView.MaxStolen; i++)
+            {
+                bytes[FfxGame.StolenRecord * i] = (byte)(i % 7);
+                bytes[FfxGame.StolenRecord * i + 1] = 99;
+                bytes[FfxGame.StolenRecord * i + 2] = 0x01;
+                bytes[FfxGame.StolenRecord * i + 3] = 0x20;
+            }
+            view.StolenCount = BattleData.ReadStolen(BattleView.MaxStolen, bytes, view);
+            long perFrame = Allocations.LeastBytes(() =>
+            {
+                long before = AllocCounter.TotalBytes();
+                for (int f = 0; f < 600; f++) view.StolenCount = BattleData.StolenCount(true, BattleView.MaxStolen, bytes, view);
+                return AllocCounter.Since(before);
+            });
+            Assert.That(perFrame, Is.EqualTo(0L), "32 steal records read per frame must allocate nothing");
+            Assert.That(view.StolenCount, Is.EqualTo(BattleView.MaxStolen));
+            Assert.That((view.Stolen[31].Actor, view.Stolen[31].Item, view.Stolen[31].Count), Is.EqualTo((3, Tonic, 99)), "the list was really read");
+        }
     }
 }
