@@ -200,6 +200,8 @@ namespace FFXU.Runtime.UI.SphereGrid
         /// <summary>Ordinary basic activator (Power, Mana, Speed, Ability, Fortune — never Key/Warp/Clear/Master/Creation).</summary>
         internal bool IsOrdinaryActivator => Special == 0 && Behaviour == 1 && Range != 0x20;
         internal bool IsKeySphere => Special >= 1 && Special <= 4;
+        /// <summary>Empty-node stat-creating fill sphere (Luck 5, HP 6, MP 7, Str..Acc 16..22; never Clear 23 or Key 1..4).</summary>
+        internal bool IsEmptyNodeFillSphere => (Special >= 5 && Special <= 7) || (Special >= 16 && Special <= 22);
         internal bool IsAnywhere => Range == 0x20;
     }
 

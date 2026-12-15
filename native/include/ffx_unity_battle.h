@@ -148,6 +148,10 @@ int32_t ffxu_battle_aeons(ffxu_game *g, ffxu_buf *out);
  * Read at each update boundary while the screen runs (g_TkMenuMainActiveMask bit 0x20000). Returns how many
  * records, 0 while the screen is closed or without a game, -1 when out is null or cap is below 24. */
 int32_t ffxu_battle_end_gear(ffxu_game *g, uint8_t *out, uint32_t cap);
+/* ffxu_battle_end_held_gear (lane B386): the battle results gear-exchange's held equipment, in the same
+ * 24-byte record layout as ffxu_battle_end_gear (at most 200 records). Returns how many records were written,
+ * 0 while the screen is closed or equipment is not full, -1 when out is null or cap is below 24. */
+int32_t ffxu_battle_end_held_gear(ffxu_game *g, uint8_t *out, uint32_t cap);
 /* ffxu_battle_scene (lane B320): MsGetBattleScene (field << 16 | formation), 0 outside battle or without a game. */
 uint32_t ffxu_battle_scene(ffxu_game *g);
 /* ffxu_battle_gil_input (lane B374): the open battle gil window (kinds 0x15/0x16: Spare Change, Bribe,

@@ -146,6 +146,10 @@ namespace FFXU.Runtime.UI.FieldMenu
         private readonly Action<int>? _onSeekLine;
         private ListWindow _window;
         private int _dragPointerId = -1;
+        private float _appliedThumbPct = -1f, _appliedTopPct = -1f;
+
+        /// <summary>True while a pointer is actively dragging the scrollbar thumb.</summary>
+        internal bool IsDragging => _dragPointerId >= 0;
 
         internal MenuScrollBar(
             VisualElement parent,
@@ -188,8 +192,16 @@ namespace FFXU.Runtime.UI.FieldMenu
             if (!show) return;
             float thumbPct = window.ThumbFraction * 100f;
             float topPct = window.ScrollFraction * (100f - thumbPct);
-            Thumb.style.height = Length.Percent(thumbPct);
-            Thumb.style.top = Length.Percent(topPct);
+            if (Math.Abs(thumbPct - _appliedThumbPct) > 0.01f)
+            {
+                _appliedThumbPct = thumbPct;
+                Thumb.style.height = Length.Percent(thumbPct);
+            }
+            if (Math.Abs(topPct - _appliedTopPct) > 0.01f)
+            {
+                _appliedTopPct = topPct;
+                Thumb.style.top = Length.Percent(topPct);
+            }
         }
 
         private void OnPointerDown(PointerDownEvent e)

@@ -64,6 +64,8 @@ namespace FFXU.Runtime.UI.Battle
             public Vector3 Eye;
             public float Near;
             public float Far;
+            public readonly SkinMirrorCull MirrorCull = new();
+            public int MirrorRevision;
             public readonly List<DrawCall> Draws = new();
         }
 
@@ -238,7 +240,13 @@ namespace FFXU.Runtime.UI.Battle
                 if (slot.Instance != null)
                 {
                     StageDetailSync.Sync(slot.Instance, out bool detailSwapped);
-                    if (detailSwapped) CollectDraws(slot, slot.Instance);
+                    slot.MirrorCull.Sync(slot.Instance, maybeBoneMirrored: false);
+                    bool mirrorChanged = slot.MirrorRevision != slot.MirrorCull.LocalRevision;
+                    if (detailSwapped || mirrorChanged)
+                    {
+                        slot.MirrorRevision = slot.MirrorCull.LocalRevision;
+                        CollectDraws(slot, slot.Instance);
+                    }
                 }
                 anyReady = true;
                 float angle = (_spinAge * 360f / TurnSeconds) + i * 35f;
@@ -414,6 +422,8 @@ namespace FFXU.Runtime.UI.Battle
             slot.Far = distance + radius * 1.5f;
             slot.Projection = Matrix4x4.Perspective(Fov, 1f, slot.Near, slot.Far);
 
+            slot.MirrorCull.Sync(model, maybeBoneMirrored: false);
+            slot.MirrorRevision = slot.MirrorCull.LocalRevision;
             CollectDraws(slot, model);
             HideFromWorld();
             model.Root.SetActive(true);
@@ -566,6 +576,7 @@ namespace FFXU.Runtime.UI.Battle
             var clear = Backdrop.linear;
             // Clear whole atlas once (including 2 px gutters) so tiled/Vulkan DontCare memory never bleeds.
             cmd.ClearRenderTarget(true, true, clear);
+            cmd.SetInvertCulling(false);
             for (int i = 0; i < _activeCount; i++)
             {
                 var slot = _slots[i];
@@ -625,6 +636,8 @@ namespace FFXU.Runtime.UI.Battle
                     }, TaskScheduler.FromCurrentSynchronizationContext());
                 }
             }
+            slot.MirrorCull.Dispose();
+            slot.MirrorRevision = 0;
             if (slot.Instance != null)
             {
                 slot.Instance.DisposeCloth();
