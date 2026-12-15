@@ -32,6 +32,7 @@ namespace FFXU.Runtime.Looks.Fire
         private string? _benchFile;
         private string? _pyreflyBenchFile;
         private string? _dumpCardsFile;
+        private bool _logoProbe;
         private bool _done;
 
         private readonly ConcurrentQueue<(string Path, byte[] Pixels, int Width, int Height)> _queue =
@@ -51,13 +52,15 @@ namespace FFXU.Runtime.Looks.Fire
             string? bench = GameSettings.Arg("intro-fire-bench");
             string? pyreflyBench = GameSettings.Arg("intro-pyrefly-bench");
             string? dumpCards = GameSettings.Arg("intro-dump-cards");
-            if (string.IsNullOrEmpty(dir) && string.IsNullOrEmpty(bench) && string.IsNullOrEmpty(pyreflyBench) && string.IsNullOrEmpty(dumpCards)) return;
+            bool logo = GameSettings.Flag("intro-logo-probe");
+            if (string.IsNullOrEmpty(dir) && string.IsNullOrEmpty(bench) && string.IsNullOrEmpty(pyreflyBench) && string.IsNullOrEmpty(dumpCards) && !logo) return;
             var test = runtime.gameObject.AddComponent<IntroFireSelfTest>();
             test._outDir = string.IsNullOrEmpty(dir) ? null : Path.GetFullPath(Path.Combine(Paths.Data, dir));
             test._clipMode = GameSettings.Arg("intro-clip-mode");
             test._benchFile = string.IsNullOrEmpty(bench) ? null : Path.GetFullPath(Path.Combine(Paths.Data, bench));
             test._pyreflyBenchFile = string.IsNullOrEmpty(pyreflyBench) ? null : Path.GetFullPath(Path.Combine(Paths.Data, pyreflyBench));
             test._dumpCardsFile = string.IsNullOrEmpty(dumpCards) ? null : Path.GetFullPath(Path.Combine(Paths.Data, dumpCards));
+            test._logoProbe = logo;
         }
 
         private void Start() => StartCoroutine(Run());
@@ -243,6 +246,13 @@ namespace FFXU.Runtime.Looks.Fire
                 yield return DumpCardsStandalone(host, effects, fireRt, Late);
                 if (Late()) { Finish(false, "timed out dumping opening pyrefly cards"); yield break; }
                 Finish(true, $"card dump written to {_dumpCardsFile}");
+                yield break;
+            }
+
+            // Mode D (lane B395): log the opening logo's draws and count near-white frames. No pictures.
+            if (_logoProbe)
+            {
+                yield return ProbeLogo(host, effects, Late);
                 yield break;
             }
 
@@ -1064,6 +1074,115 @@ namespace FFXU.Runtime.Looks.Fire
                 Buffer.BlockCopy(pixels, bottom * stride, pixels, top * stride, stride);
                 Buffer.BlockCopy(row, 0, pixels, bottom * stride, stride);
             }
+        }
+
+        /// <summary>Lane B395: on the opening (map 0x15d) log each Ui2d and FrameBuffer draw while the logo can be up,
+        /// and count frames whose centre band is near white. The owner's flash is one white frame behind the logo.</summary>
+        private IEnumerator ProbeLogo(GameHost host, EffectsRuntime effects, Func<bool> late)
+        {
+            // The owner's flash is one frame, 5-10 s after the logo starts fading in. At 120 fps that is past
+            // event frame 220, so the window is the whole opening on this map, and an opaque blend is logged
+            // again when it returns (a one-frame One/Zero draw is the suspect).
+            int white = 0, frames = 0, logged = 0, opaque = 0;
+            uint lastOpaqueEf = uint.MaxValue;
+            double beat = 0;
+            var seen = new System.Collections.Generic.HashSet<string>();
+            while (!late() && frames < 2400)
+            {
+                var s = host.View.Current;
+                if (s == null || s.World.Map != CampfireMap) { yield return null; continue; }
+                frames++;
+                uint ef = s.World.EventFrame;
+                var frame = effects.Draw != null ? effects.Draw.Capture : null;
+                if (frame != null && ef >= 20 && ef <= 900)
+                {
+                    int opaqueHere = 0;
+                    for (int i = 0; i < frame.Draws.Count; i++)
+                    {
+                        var d = frame.Draws[i];
+                        bool ui2d = d.Pass == ScreenFadeView.PassUi2d;
+                        bool fb = EffectDrawView.IsFrameBuffer(d.Texture);
+                        if (!ui2d && !fb) continue;
+                        byte b0 = 0, b1 = 0;
+                        if (d.BlendAt >= 0 && frame.Blends != null && d.BlendAt + 1 < frame.Blends.Length)
+                        {
+                            b0 = frame.Blends[d.BlendAt];
+                            b1 = frame.Blends[d.BlendAt + 1];
+                        }
+                        if (b0 == 0 && d.BlendAt >= 0) opaqueHere++;
+                        string key = d.Pass + ":" + d.Texture + ":" + d.Flags.ToString("x") + ":" + d.Technique + ":" + d.BlendAt + ":" + b0;
+                        if (!seen.Add(key) || logged > 80) continue;
+                        logged++;
+                        float minA = 1f, maxA = 0f, maxRgb = 0f;
+                        int end = System.Math.Min(d.First + d.VisibleVertices, frame.Colours.Length);
+                        for (int v = d.First; v < end; v++)
+                        {
+                            var c = frame.Colours[v];
+                            if (c.a < minA) minA = c.a;
+                            if (c.a > maxA) maxA = c.a;
+                            float rgb = c.r > c.g ? c.r : c.g;
+                            if (c.b > rgb) rgb = c.b;
+                            if (rgb > maxRgb) maxRgb = rgb;
+                        }
+                        Debug.Log("ffx logo probe: ef " + ef + " pass " + d.Pass + " tex " + d.Texture
+                            + " flags 0x" + d.Flags.ToString("x") + " tech " + d.Technique + " blendAt " + d.BlendAt
+                            + " b0 " + b0 + " b1 " + b1 + " verts " + d.VisibleVertices
+                            + " alpha " + minA.ToString("F2") + ".." + maxA.ToString("F2") + " maxRgb " + maxRgb.ToString("F2"));
+                    }
+                    if (opaqueHere > 0 && ef != lastOpaqueEf)
+                    {
+                        lastOpaqueEf = ef;
+                        opaque++;
+                        Debug.Log("ffx logo probe opaque: ef " + ef + " draws " + opaqueHere);
+                    }
+                }
+                yield return new WaitForEndOfFrame();
+                if (frames % 5 == 0)
+                {
+                    int band = WhiteBand();
+                    if (band != 0)
+                    {
+                        white++;
+                        Debug.Log("ffx logo probe white: ef " + ef + " frames " + frames);
+                    }
+                }
+                if (Time.realtimeSinceStartupAsDouble >= beat)
+                {
+                    beat = Time.realtimeSinceStartupAsDouble + 2.0;
+                    Debug.Log("ffx logo probe beat: ef " + ef + " frames " + frames + " white " + white + " lines " + logged);
+                }
+                yield return null;
+            }
+            bool pass = frames > 30;
+            Finish(pass, "logo probe frames " + frames + " white-band " + white + " draw-lines " + logged + " opaque-efs " + opaque);
+        }
+
+        /// <summary>1 when the centre band of the backbuffer is near white, else 0. Logged, not pictured.</summary>
+        private static int WhiteBand()
+        {
+            if (Screen.width < 16 || Screen.height < 9) return 0;
+            var rt = RenderTexture.GetTemporary(160, 90, 0, RenderTextureFormat.ARGB32);
+            ScreenCapture.CaptureScreenshotIntoRenderTexture(rt);
+            var read = RenderTexture.GetTemporary(16, 9, 0, RenderTextureFormat.ARGB32);
+            Graphics.Blit(rt, read);
+            var prev = RenderTexture.active;
+            RenderTexture.active = read;
+            var tex = new Texture2D(16, 9, TextureFormat.RGB24, false);
+            tex.ReadPixels(new Rect(0, 0, 16, 9), 0, 0);
+            RenderTexture.active = prev;
+            RenderTexture.ReleaseTemporary(rt);
+            RenderTexture.ReleaseTemporary(read);
+            var px = tex.GetPixels32();
+            UnityEngine.Object.Destroy(tex);
+            int white = 0, n = 0;
+            for (int y = 3; y <= 5; y++)
+                for (int x = 4; x <= 11; x++)
+                {
+                    var c = px[y * 16 + x];
+                    n++;
+                    if (c.r > 230 && c.g > 230 && c.b > 230) white++;
+                }
+            return white * 2 >= n ? 1 : 0;
         }
 
         private void Finish(bool pass, string why)

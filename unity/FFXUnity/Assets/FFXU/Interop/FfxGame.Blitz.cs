@@ -17,6 +17,9 @@ namespace FFXU.Interop
         private static extern int ffxu_blitz_competition_scorers(IntPtr g, uint comp, byte[] buffer, uint cap);
 
         [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        private static extern int ffxu_blitz_tech_menu(IntPtr g, byte[] buffer, uint cap);
+
+        [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         private static extern int ffxu_blitz_name(IntPtr g, uint dict, uint entry, byte[] buffer, uint cap);
 
         [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
@@ -25,7 +28,7 @@ namespace FFXU.Interop
         [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         private static extern void ffxu_set_blitz_techcopy_watch(IntPtr g, int watch);
 
-        private bool _noBlitzState, _noBlitzScorers, _noBlitzCompScorers, _noBlitzName, _noBlitzAutoTechCopy;
+        private bool _noBlitzState, _noBlitzScorers, _noBlitzCompScorers, _noBlitzTechMenu, _noBlitzName, _noBlitzAutoTechCopy;
 
         /// <summary>
         /// Lane B283: turns auto Tech Copy on or off in the native core (it presses the game's Confirm in a Tech Copy
@@ -144,6 +147,28 @@ namespace FFXU.Interop
             catch (EntryPointNotFoundException)
             {
                 _noBlitzCompScorers = true;
+                return 0;
+            }
+        }
+
+        /// <summary>Lane B389: the Set Techs menu record's size ("FXBT" v1, 172 bytes).</summary>
+        public const int BlitzTechMenuRecordBytes = 172;
+
+        /// <summary>
+        /// Lane B389: copies the newest update's Set Techs menu record ("FXBT" v1) into <paramref name="buffer"/>
+        /// (at least <see cref="BlitzTechMenuRecordBytes"/> bytes). Returns 172 while <c>bltz0200</c>'s Set Techs
+        /// screens run; 0 otherwise, without a game, or with an older native library.
+        /// </summary>
+        public int BlitzTechMenu(byte[] buffer)
+        {
+            if (_game == IntPtr.Zero || _noBlitzTechMenu || buffer == null || buffer.Length < BlitzTechMenuRecordBytes) return 0;
+            try
+            {
+                return Math.Max(0, ffxu_blitz_tech_menu(_game, buffer, (uint)buffer.Length));
+            }
+            catch (EntryPointNotFoundException)
+            {
+                _noBlitzTechMenu = true;
                 return 0;
             }
         }

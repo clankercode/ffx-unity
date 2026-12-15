@@ -565,7 +565,7 @@ fn window_messages<S: Source>(src: &S) -> [u8; WINDOWS] {
 }
 
 /// Window `w`'s cursor row, -1 while it lays out no rows (`ffx-state`'s `choice`).
-fn window_cursor<S: Source>(src: &S, w: u32) -> i8 {
+pub(crate) fn window_cursor<S: Source>(src: &S, w: u32) -> i8 {
     let Some(rec) = rd::<u32, S>(src, MSG_TABLE + 4 * w).filter(|&r| r != 0) else { return -1 };
     let b = |o: u32| rd::<i8, S>(src, rec.wrapping_add(o));
     match (b(2), b(4), b(5)) {
@@ -592,6 +592,19 @@ impl MatchVars {
 
     /// Element `index` of `bltz0000` variable `n` (see `Vars::get`).
     pub fn get<S: Source>(&self, src: &S, n: u32, index: u32) -> Option<i32> {
+        self.0.get(src, n, index)
+    }
+}
+
+/// Lane B389: `bltz0200`'s variable table for read-only setup-menu readers (`crate::blitz_tech_menu`).
+pub(crate) struct SetupVars(Vars);
+
+impl SetupVars {
+    pub(crate) fn find<S: Source>(src: &S) -> Option<SetupVars> {
+        Vars::find(src, Layout::SetUp).map(SetupVars)
+    }
+
+    pub(crate) fn get<S: Source>(&self, src: &S, n: u32, index: u32) -> Option<i32> {
         self.0.get(src, n, index)
     }
 }
@@ -1082,6 +1095,7 @@ pub fn reset() {
     *names().lock().unwrap_or_else(PoisonError::into_inner) = Names::default();
     NAMES_WANTED.store(false, Ordering::Release);
     crate::blitz_scorers::reset();
+    crate::blitz_tech_menu::reset();
 }
 
 /// Whether a match (or the team menus) ran on the newest game update.
@@ -1110,9 +1124,10 @@ pub fn observe(shared: &Arc<Shared>) {
                     BlitzState { update: snap.update, ..BlitzState::default() };
             }
             crate::blitz_scorers::clear(snap.update);
+            crate::blitz_tech_menu::clear(snap.update);
             return;
         }
-        let (s, sc) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let (s, sc, tm) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let mut state = read(&arena, snap.update);
             if (state.flags & FLAG_ACTIVE) != 0 {
                 state.techcopy = crate::blitz_techcopy::counts();
@@ -1121,18 +1136,21 @@ pub fn observe(shared: &Arc<Shared>) {
                 refresh_names(&arena);
             }
             let scorers = crate::blitz_scorers::read(&arena, &state);
-            (state, scorers)
+            let tech_menu = crate::blitz_tech_menu::read(&arena, &state);
+            (state, scorers, tech_menu)
         }))
         .unwrap_or_else(|_| {
             (
                 BlitzState { update: snap.update, ..BlitzState::default() },
                 crate::blitz_scorers::BlitzScorers { update: snap.update, ..Default::default() },
+                crate::blitz_tech_menu::BlitzTechMenu { update: snap.update, ..Default::default() },
             )
         });
         let active = (s.flags & (FLAG_ACTIVE | FLAG_SETUP)) != 0;
         *newest().lock().unwrap_or_else(PoisonError::into_inner) = s;
         ACTIVE.store(active, Ordering::Release);
         crate::blitz_scorers::store(sc);
+        crate::blitz_tech_menu::store(tm);
     }));
 }
 

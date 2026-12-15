@@ -88,6 +88,15 @@ namespace FFXU.Modding
         /// <summary>API 21 (lane B384): visual style (<see cref="ModWindowStyle.Blitz"/> matches blitz cards in Remastered and game windows in Classic).</summary>
         public ModWindowStyle Style;
         public string Title = "";
+        /// <summary>Lane B395: the title bar folds the body. A click overrides <see cref="Collapsed"/> until the mod
+        /// passes a different value. Ignored when the window is bare or has no title.</summary>
+        public bool Collapsible;
+        /// <summary>Lane B395: the body is hidden. The title stays, with a fold mark.</summary>
+        public bool Collapsed;
+        /// <summary>The <c>collapsed</c> value last passed by the mod. A player click holds until this changes.</summary>
+        internal bool CollapsedAsked;
+        /// <summary>False until the mod has passed <c>collapsed</c> once, so the first ask is always taken.</summary>
+        internal bool CollapsedSeen;
         /// <summary>The elements; the first <see cref="Count"/> are in use (the rest are kept to be reused).</summary>
         public readonly List<ModItem> Items = new List<ModItem>();
         public int Count;

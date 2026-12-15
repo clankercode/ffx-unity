@@ -3794,3 +3794,25 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   underwater current surge field, behavioural FloraPatternTests + empty-fern NaN; 204/204, sweep 3/3, cost flat,
   0 B/frame). Batch 29 POSTLAND OK. Owner check 361. Note: the reviewer left REVIEW.md uncommitted; the lead
   committed it (2f53cd12c) before landing.
+- B389 blitz-tech-menu LANDED cbd57f068 (lane 4b8bdd4b2; agy Neon lane + agy Neon review: land, 4 fixes: ring-wrap
+  mouse walks on the 32-cell grid, Classic footer realigns after F7 + learned count includes set techs, hidden-window
+  mask scoped to window 4, 120-column guard; 392/392, native 867/0/4, sweep 3/3). The land conflicted with B391 in
+  MenuList.cs; the lead kept B391's progress timeout in NextPumpScan and added the ring-wrap walk there. Batch 30
+  post-land: native, compile, EditMode 439 passed / 0 failed / 2 inconclusive (QuitCodes, EquipmentMarks: the
+  owner's player saved settings.json mid-run); rerun on its own 45/45. Owner check 362. Follow-up: in Classic the game's
+  player list shows through its own translucent window 4 (the game does this too).
+- minimap-mouse LANDED c2b7711e6 (lane 60adca836; glm54 review: land with follow-ups, 2 fixes: the click follows the
+  map key's rule (588b8d156), hit area is the drawn circle (686ffb7f3)). Batch 31 POSTLAND OK. Owner check 363.
+  Follow-ups: census other pickable field elements behind capturing screens that let clicks through; show the bound
+  key instead of the hard-coded "M" labels; `ClickSlop = 6` is UI units, scale it or fix the comment.
+- B395 small-ui-fixes LANDED cabf42845 (lane ea7f93d49; glm54 review: land with follow-ups, mod API 24 for the
+  `collapsible`/`collapsed` window fields; batch 33 POSTLAND OK 383/383; owner check 365). Follow-ups: the logo white
+  flash is not reproduced (probe every frame around the logo next); report 1750's map-382 cursor artifacts are not
+  FSR at scale 1.00 (SMAA or x2 texture-animation blending); the NavMap's 48 overlay layers are upscaled below scale
+  1 (own rule if the owner wants it sharp); `GameUpscalePass.NoteProbe` scans the command line each call (cache it);
+  B123's pc-menu open gates flip between runs on an idle box (release 199: open_cold 9.46 then 5.30 ms on x-left).
+- B396 primer-scan-budget LANDED ec66eda72 (lane b268b2aef; Opus-high review: land with follow-ups, merged with B391 and
+  moved to mod API 23). Batch 32 POSTLAND OK (compile + 372/372). Owner check 364. Follow-ups: the one-time migration
+  turns Primer Helper on for players who chose Off while Off was the default (no record of that choice); "Open log
+  folder" passes an unescaped `file://` path (`#` or `%` in a folder name breaks it); `TaskFrameBudgetMs` is static,
+  a Settings row could come later.

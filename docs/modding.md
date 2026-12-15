@@ -38,7 +38,7 @@ tables, multi-line strings or `[[arrays of tables]]`.
 id = "hello-ffxu"        # required: lowercase letters, digits, - and _ (64 at most), and the folder's name
 name = "Hello FFXU"      # required: shown on the Mods page
 version = "1.0.0"        # required: any text
-api = 1                  # required: the mod API it needs (this FFXU runs 21; a higher number is refused)
+api = 1                  # required: the mod API it needs (this FFXU runs 24; a higher number is refused)
 description = "..."      # optional: one-line description shown on the mod's card in Settings › Mods
 entry = "main.lua"       # optional, main.lua by default: a .lua file inside the folder
 enabled = true           # optional, true by default: on until the player switches it
@@ -87,8 +87,14 @@ Changed from plain Lua:
 
 **Time budgets.** Each call into a mod has a budget of real time: loading (the entry script) 100 ms, a `frame`
 handler 2 ms, any other handler 4 ms. A hook counts the interpreter's instructions and reads the clock every 256 of
-them. Over the budget, the call is stopped with an error that `pcall` cannot catch, and the mod stops ("stopped
-after 4 ms (its budget): an endless loop?"). A `while true do end` costs the frame its budget and no more.
+them. Over the budget, the call is stopped with an error that `pcall` cannot catch, and the mod stops. The Mods page
+and the toast say "<mod> took too long and was stopped; see Mods › Logs" (API 23 wording, every mod), and the log keeps
+the detail ("update: over its 4 ms budget"). Turning the mod on again from its row on the Mods page restarts it at once.
+A `while true do end` costs the frame its budget and no more. Work FFXU does for a mod inside one of its calls (building
+a result table, a read-only wrapper, a lazy list's row) is host work: it is not counted against the mod's budget (up
+to 50 ms of credit a call). Each host call still counts a few steps of the mod's own, so a loop that only calls host
+functions passes the free work and is stopped at its deadline like any other. Long work of the mod's own goes in
+`ffxu.task` (API 23) in slices.
 A mod's first three calls after it loads or reloads get the loading budget, since they also pay one-time warm-up
 (the runtime compiling the paths they take, a first window build) that a busy machine can stretch past 4 ms.
 A call over its time that has done little work (under 20,000 steps) is not stopped: the time went to the host (a
@@ -108,7 +114,7 @@ Everything is in the global table `ffxu`, which is read-only, as are its tables.
 
 | Name | Since | What it does |
 | --- | --- | --- |
-| `ffxu.api` | 1 | the API version this FFXU runs (21) |
+| `ffxu.api` | 1 | the API version this FFXU runs (24) |
 | `ffxu.id`, `ffxu.name`, `ffxu.version` | 1 | the mod's own, from `mod.toml` |
 | `ffxu.log(...)` | 1 | a line in the player log, `[mod <id>] text` (arguments joined by tabs) |
 | `ffxu.on(event, fn)` | 1 | calls `fn` on each `event` (below); several handlers run in the order added |
@@ -203,6 +209,8 @@ ffxu.ui.window("counter", {
   follow = nil,              -- a battler's index: the window floats over its drawn head instead, each frame (area "full" suits it)
   avoid_hud = nil,           -- smooth HUD keep-out avoidance: defaults to false for fixed anchors, true for follow windows
   on_key = function(key) end, -- keys pressed while the pointer is over the window ("H", "Digit1", "Space")
+  collapsible = false,       -- (API 24) the title bar folds the body (a left click on it toggles it). Needs a title; ignored on a bare window
+  collapsed = false,         -- (API 24) ask it folded. A title click holds until the mod passes a different value
   items = {
     {"text", "Hello", size = 18, color = "gold", bold = true, align = "center"},
     {"row", "Battles", "3", id = "battles"},                 -- a label left, a value right
@@ -222,6 +230,8 @@ Colours are `#rgb`, `#rrggbb`, `#rrggbbaa` or a name from FFXU's palette: `text`
 Every window hides under the Esc menu and FFXU's PC menu, in movies, and while the map, the developer panel, a save
 screen or the name entry is up. Windows sit over the HUD and under every FFXU screen. A window with a button, a list
 or `on_key` takes the mouse where it is drawn: a click on it never walks the party (click-to-move) or reaches the game.
+A `collapsible` window ([API 24](#api-version-24)) takes the mouse where it is drawn, as one with a button does: the title
+shows `v` while open and `>` while folded, the body hides, and a left click on the title folds or unfolds it at once.
 
 **Cost.** The view rebuilds only what changed: a window's layout when its place, its size or its elements' kinds
 changed, an element's content when its text or value changed. Calling `ffxu.ui.window` each update with the same spec
@@ -972,7 +982,7 @@ a room change, while saving/loading, or with no game loaded.
 
 ### The bundled mod: Airship Helper
 
-`StreamingAssets/mods/airship-helper` (`api = 17`, `enabled = true`, `cheats = true`) shows a helper window on the
+`StreamingAssets/mods/airship-helper` (`api = 24` since lane B395, `enabled = true`, `cheats = true`) shows a helper window on the
 airship NavMap (`hiku21`, map 382), on the airship password screen, and when toggled from Esc › Mods. It is on from
 the start, so a player sees it without visiting Settings › Mods; a player who switched it off there keeps it off.
 It lists all 9 discoverable destinations with live found state, Search coordinates, and password hints, plus
@@ -1028,10 +1038,12 @@ compilation sphere's own screen are allowed.
 
 ### The bundled mod: Primer Helper
 
-`StreamingAssets/mods/primer-helper` (`api = 18`, `enabled = false`, `cheats = true`) shows on the compilation sphere's
+`StreamingAssets/mods/primer-helper` (`api = 23`, `enabled = true` since B396, `cheats = true`) shows on the compilation sphere's
 own screen and when toggled from Esc › Mods: the primers known, the missing ones by number (Primer I..XXVI) or
-**All 26 primers known.**, and after **Scan all my saves** one row a save that holds a missing primer (the save holding
-the most first) with the primers it holds. Its cheat-gated buttons are **Learn all primers from my saves** and
+**All 26 primers known.**, and after **Scan all my saves** the 8 saves holding the most missing primers ("Save 200 (5)",
+ranked on the host with `ffxu.primers.holding`), then "... N more saves"; selecting a row lists that save's primers.
+Thousands of saves stay within its budget (5,000 in the tests). Settings from before B396 get it on once: an old
+"on" entry (it was off by default) is dropped as the default now, and an explicit "off" stays. Its cheat-gated buttons are **Learn all primers from my saves** and
 **Learn all 26**. Its toasts lead with what happened or why not (`Primer Helper: cheats are off`,
 `Primer Helper: no saves scanned yet`, `Primer Helper: not in battle`, `Primer Helper: learned 23 primers (III, IV, …)`), and a count in one is the number
 the button shows: the primers not known yet, not all the saves hold.
@@ -1135,6 +1147,83 @@ game's save) read-only to mods, cached per store version with zero steady-state 
 | `ffxu.equip_marks.get(slot)` | Returns `"sale"`, `"favourite"`, or `nil` for `g_Equipment` slot `0..199` (or gear ID `0x5000..0x50c7`). |
 | `ffxu.equip_marks.all()` | Read-only array of marked gear entries `{ slot, mark, name_id, owner, is_armor, slots, abilities }` (`abilities` is a read-only array of non-empty `0x8000+` ability IDs). |
 | `ffxu.equip_marks.counts()` | Read-only table `{ sale, favourite, total }`. |
+
+## API version 23
+
+`api = 23` in `mod.toml` (lane B396, primer-scan-budget). Everything in API 1 to 22 stays; older mods (`api <= 22`) see
+none of the API 23 additions. The host-work rule and the budget-stop wording (see **Time budgets**) apply to every mod.
+
+### `ffxu.task(fn)`: long work, a slice a frame
+
+`ffxu.task(fn)` runs `fn` as a coroutine. FFXU resumes it once a frame (after the `frame` event); each resume has its
+own event budget (4 ms), so work that would never fit one call fits when it yields between slices: `ffxu.yield()`
+(the same function as `coroutine.yield()`). Lua stays on the main thread; a task is not a thread. A task that
+returns is done; one that errs, or runs past its budget without yielding, stops its mod like any handler. A mod's tasks
+stop with it (stop, reload, turned off). Returns `true`, or `nil, reason` (`"8 tasks are already running"`); `fn`
+must be a function. At most 8 tasks a mod. All mods' tasks together get about 4 ms a frame: once a frame's tasks have
+used that, the rest wait for the next frame, which starts where this one stopped, so every task gets its turn.
+
+```lua
+-- count the primers every scanned save holds, 200 saves a frame
+ffxu.on("primers_scanned", function()
+  local r = ffxu.primers.last()
+  ffxu.task(function()
+    local total = 0
+    for i = 1, #r.saves do
+      total = total + r.saves[i].count
+      if i % 200 == 0 then ffxu.yield() end
+    end
+    ffxu.log("primers across all saves: " .. total)
+  end)
+end)
+```
+
+### Primers with many saves
+
+| Name | What it does |
+| --- | --- |
+| `ffxu.primers.last()` | Same shape and values as API 18, but `saves` and each `holders[n]` are lazy read-only lists: `#`, indexing, `ipairs` and `pairs` work as on a plain list, and a row is built (as host work) only when read. A handler that reads the counts of a 5,000-save scan costs a few hundred steps. |
+| `ffxu.primers.holding(mask[, most])` | The saves of the last scan holding any primer in `mask` (bit n-1 is primer n), the save holding the most first (ties: the order of `saves`), at most `most` rows (default 8, up to 64): `{ total, rows = { { index, name, count, mask }, ... } }`. `total` counts every such save; `index` is into `last().saves`; `mask` is the bits of `mask` it holds. `nil` before any scan finished. One pass on the host. |
+
+### Esc › Mods › Logs
+
+The last row of Esc › Mods (and the Home Mods row turns on once a mod has a log line, even with no actions) opens the
+mods' log: the last 1,000 lines every mod wrote (`ffxu.log`, `print`, its errors and why it stopped), one a line as
+`time · mod · text`, newest last, errors in the error colour. A bar above the lines: the mod filter (All mods, then
+each mod with a line; Confirm or a click steps on), **Copy** (the lines shown, errors marked `[error]`), **Clear**, and
+**Open log folder** (the folder of `Player.log` on a desktop; elsewhere it says there is none). Up/Down walk the lines,
+Left/Right the bar, Back returns to the mods. The page rebuilds only when a line comes.
+
+## API version 24
+
+`api = 24` in `mod.toml` (lane B395, small-ui-fixes; 23 is lane B396's, which landed first). Everything in API 1 to
+23 stays; older mods (`api <= 23`) see none of the API 24 additions: a window of theirs that passes `collapsible` or
+`collapsed` is the window it always was.
+
+### Collapsible windows (`ffxu.ui.window`)
+
+Two optional fields of a titled window (see [Windows](#windows)). `collapsible = true` lets the title bar fold the body:
+the title shows `v` while open and `>` while folded, and the body hides while folded. `collapsed = true` asks for it folded.
+
+| Field | What it does |
+| --- | --- |
+| `collapsible` | boolean, default false: a left click on the title folds or unfolds the body. It needs a title and is ignored on a bare window. |
+| `collapsed` | boolean, default false: the fold the mod wants. Taken on the mod's first ask and whenever the ask changes; the same ask again changes nothing. |
+
+The mod passes `collapsed` each update with the state it wants, as it passes every other field. The first value is taken;
+after that only a *change* is. So a player's click holds: a mod that asks "folded while all nine destinations are found"
+does not fold the list again on its next update after the player opened it, only once its ask has been something else.
+A window that stops being `collapsible` unfolds and forgets the click.
+
+The fold costs nothing per frame: the title's mark and the body's visibility are written when the window is laid out and
+on the click. A `collapsible` window takes the mouse where it is drawn, as a window with a button does.
+
+### The bundled mod: Airship Helper
+
+`StreamingAssets/mods/airship-helper` now asks for `api = 24` and uses it for one thing. Once every discoverable destination
+is found, its destinations window on the airship NavMap folds to its heading, `> Airship Destinations (9/9)`; a click on
+the heading shows the list again. The password window does not fold (the player is using it), and below nine found the
+window stays open as before.
 
 ## API version 25
 

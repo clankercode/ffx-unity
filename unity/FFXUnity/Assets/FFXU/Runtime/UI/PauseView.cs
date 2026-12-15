@@ -1067,7 +1067,7 @@ namespace FFXU.Runtime.UI
             bool renameAvailable = running && s != null && s.Save.Valid && s.World.Story != 0 && s.World.Map != PcMenuRouting.TitleMap;
             if (_homeEnabled[rename] != renameAvailable) { _homeEnabled[rename] = renameAvailable; _dirty = true; }
             int mods = (int)HomeRow.Mods; // lane B290
-            bool modsAvailable = ModActions.Count > 0;
+            bool modsAvailable = ModActions.Count > 0 || ModLogBook.Count > 0; // lane B396: or the mods' log has lines
             if (_homeEnabled[mods] != modsAvailable) { _homeEnabled[mods] = modsAvailable; _dirty = true; }
             if (_page == Page.Mods) { _mods.Tick(); if (_title.text != _mods.Title) _dirty = true; }
             if (_page == Page.Quit)
