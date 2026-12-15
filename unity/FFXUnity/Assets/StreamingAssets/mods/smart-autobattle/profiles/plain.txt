@@ -1,0 +1,7 @@
+# Smarter Autobattle profile: plain (all rules off -> exact vanilla F4 auto-battle)
+off chest_steal   | any   | chest_stealable                     | steal_chest | chest
+off chest_swap    | any   | chest_needs_thief                   | swap:thief  | default
+off chest_protect | any   | chest_last_fiend                    | defend      | default
+off rikku_mug     | rikku | cmd_available:Mug + enemy_stealable | cmd:Mug     | stealable
+off wakka_flyer   | wakka | enemy_flying                        | cmd:Attack  | flyer
+off auron_armored | auron | enemy_armored                       | cmd:Attack  | armored
