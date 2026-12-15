@@ -47,6 +47,8 @@ namespace FFXU.Runtime.UI.Cloister
 
         internal bool OfferVisible => _panelVisible;
         internal bool SkipActive => _state.Active;
+        /// <summary>Lane B443: the cloister skip holds the game at its own speed (and gives the player's back itself).</summary>
+        internal bool SpeedHeld => _speedHeld;
         internal CloisterState State => _state;
         internal int Cursor => _cursor;
         internal bool Choice1Greyed => _greyed[0];
@@ -229,7 +231,7 @@ namespace FFXU.Runtime.UI.Cloister
             }
             if (!_speedHeld)
             {
-                _savedSpeed = _game.Speed > 0 ? _game.Speed : 1.0;
+                _savedSpeed = PlayerSpeed(_game);
                 _speedHeld = true;
             }
             _startPendingUntil = Time.realtimeSinceStartupAsDouble + 1.0;
@@ -247,6 +249,13 @@ namespace FFXU.Runtime.UI.Cloister
             ReleaseSpeed(game, host);
             ShowNotice("Skip cancelled", Time.realtimeSinceStartupAsDouble + CloisterRules.ResultNoticeSeconds);
             LastResult = "Skip cancelled";
+        }
+
+        /// <summary>Lane B443: the speed to give back: the player's, not a menu's or a mini-game's ×1 hold.</summary>
+        private static double PlayerSpeed(FfxGame game)
+        {
+            double speed = Ui.Instance?.Pause is { } pause ? pause.PlayerSpeed(game) : game.Speed;
+            return speed > 0 ? speed : 1.0;
         }
 
         private void ReleaseSpeed(FfxGame? game, GameHost? host)
@@ -338,7 +347,7 @@ namespace FFXU.Runtime.UI.Cloister
                 HidePanel();
                 if (!_speedHeld)
                 {
-                    _savedSpeed = game.Speed > 0 ? game.Speed : 1.0;
+                    _savedSpeed = PlayerSpeed(game);
                     _speedHeld = true;
                     game.SetSpeed(CutsceneSkip.CloisterSkipSpeed);
                 }

@@ -86,6 +86,9 @@ namespace FFXU.Runtime.UI
         internal Action OpenModActions;
         /// <summary>Lane B356: raised when "Music in the Esc menu" changes so an open Esc menu updates its audio hold live.</summary>
         internal Action EscMusicChanged;
+        /// <summary>Lane B443: raised when the Game page's speed row applies a speed to a running game (the Esc menu
+        /// sets it to <see cref="PauseView.NoteHandPickedSpeed"/>).</summary>
+        internal Action HandPickedSpeed;
         private Row _modActionsRow;
         private static float _brightness = 1;
         private static bool _pipelineCopied;
@@ -469,6 +472,8 @@ namespace FFXU.Runtime.UI
             {
                 _prefs.Speed = UserSettings.Speeds[index];
                 _game?.SetSpeed(Run().Speed);
+                // lane B443: the player's pick; a mini-game's or a menu's ×1 hold gives nothing back over it
+                if (_game != null) HandPickedSpeed?.Invoke();
             }, UserSettings.Speeds.Length / 2, "speed", wheelSteps: true,
                 description: "How fast the game runs, from ¼× to 16×. Most timed mini-games drop to 1× while they run.");
             // lane B43 (always-1x): read every frame by the effects, so it takes effect at once

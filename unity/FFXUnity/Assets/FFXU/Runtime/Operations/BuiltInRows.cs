@@ -43,12 +43,14 @@ namespace FFXU.Runtime.Operations
         {
             if (GameHost.Instance?.Game is not { } game) return;
             if (!game.IsRunning) { OperationRows.Say(GameStoppedRules.StoppedLabel + "."); return; }
-            int index = UserSettings.StepSpeed(game.Speed, direction);
+            // lane B443: from the player's speed, not a mini-game's or a menu's ×1 hold
+            var pause = Ui.Instance?.Pause;
+            int index = UserSettings.StepSpeed(pause != null ? pause.PlayerSpeed(game) : game.Speed, direction);
             double speed = UserSettings.Speeds[index];
             game.SetSpeed(speed);
             // saved as the PC menu's Game page saves it; a running cutscene skip leaves this speed alone (lane B215)
-            Ui.Instance?.Pause?.Options?.SetSpeed(speed);
-            Ui.Instance?.Pause?.NoteHandPickedSpeed();
+            pause?.Options?.SetSpeed(speed);
+            pause?.NoteHandPickedSpeed();
             OperationRows.Say(UserSettings.SpeedNotices[index] + ".");
         }
 
