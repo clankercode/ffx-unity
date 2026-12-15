@@ -1609,6 +1609,9 @@ shown in Cinzel, upper case. The optional `spec` table:
   screen when it starts is dropped: there is nothing to float over.
 - A word lasts `duration` + about 1.2 s. It ends with the battle, when the mod stops, and with `ffxu.draw.clear()`.
 - It costs nothing while none plays: no `update` or `frame` handler is needed. While one plays it allocates nothing.
+  One thing is paid once: the frame in which the mods' shared HUD view is first created (in a battle, with its first
+  badge, float or word) allocates about 160 KB (EditMode: a fresh view's first word), as any HUD view's creation does;
+  a later word in the same view allocates nothing.
 - **OVERKILL** (the bundled `boss-bars`, B338) is not a float word: its number, its word behind it and each letter's own
   burn keep their motion. Its letters go through the same layout and placement as float words, so both read as one
   family.
