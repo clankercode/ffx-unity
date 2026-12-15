@@ -15,6 +15,13 @@ The per-region set this lane adds covers Baaj too: a Baaj underwater set (darker
 seaweed with some grass) next to the Macalania one, using the same region rule (B394 seagrass-pattern and R8/B93
 underwater are the earlier work there). Pictures of bjyt02 before/after in the Checks too.
 
+## Added 2026-12-16: Moonflow (owner report, build 201, Remastered)
+
+`.scratch/owner-2026-12-16b/reports/2026-12-16_0355_genk16/` (Moonflow - North Bank Road, map 97 `genk16`): "This
+environment is a good target for additional remastered flora (should be new and should match the environment; not
+as green as besaid/killika)". So the lane builds per-region flora sets: Macalania, Baaj underwater and Moonflow
+(drier, yellower riverbank plants), each picked by region, not by room.
+
 ## What is known
 
 - The screenshot shows bright green leafy hanging vines (R12 kilika-woods, `Runtime/Look/Flora/FloraVines.cs`)

@@ -3885,3 +3885,17 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   turns Primer Helper on for players who chose Off while Off was the default (no record of that choice); "Open log
   folder" passes an unescaped `file://` path (`#` or `%` in a folder name breaks it); `TaskFrameBudgetMs` is static,
   a Settings row could come later.
+- Release 202 batch (B413, B414, B399, B421, B427, B417, B415) shipped in build 202 (6a3560fad). Owner checks 377-383.
+  Review follow-ups: B413 (a) the card may sit over the game's "Proceed?" prompt on the same page (not photographed).
+  B414 (a) 20-load leak census not run live; (b) like-for-like `--no-showcase` timing before calling it free;
+  (c) first-draw spikes (s003 58 ms max, c001 48.5 ms). B399 (a) `macrodic.dcp` decoded per first name read: a shared
+  native dictionary; (b) worst redraw 16,311 of 17,000 steps; (c) compilation-sphere screen only covered by tests.
+  B421 (a) share WindowDrag with B409; (b) title-bar collapse vs `O` resync. B427 (a) free `FloraPathDetail._bakeTemp`
+  after BakeRelief. B417 (a) root fix: a tap should last one game update (FFX repeats keys held 6+ updates; ×3/×4
+  under long frames gives up cleanly); (b) only Tidus live-tested, 3-node routes at most; (c) the Stop path. B415
+  (a) other cheat mods should use `cheats=true` sections the same way.
+- Flaky EditMode test: `ModdingTests.TasksGoWithTheirModOverAHundredReloads` ("no reloaded mod kept alive, expected 0
+  but was 1") failed release 202 try 4 (1 of 5011) and passed alone and in the next full run: a reload/GC timing
+  flake. Make it deterministic (force a full collect + finalizers before the count, or count live mods by weak ref
+  after N collects). Owner 12-16: flaky tests never block releases; tools/release.sh should rerun only the failed
+  tests once and pass on a clean rerun.
