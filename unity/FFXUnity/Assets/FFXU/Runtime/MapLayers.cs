@@ -77,6 +77,22 @@ namespace FFXU.Runtime
         internal static bool UiOverlayActive { get; private set; }
         /// <summary>Lane B380: true while a left-docked UI prerender overlay (e.g. Airship NavMap <c>hiku21</c>) is docked flush left at ultrawide (&gt; 16:9).</summary>
         internal static bool UiOverlayLeftDocked { get; private set; }
+
+        /// <summary>Lane B435: true while the UI prerender overlay shown has the left sidebar (the Airship NavMap).</summary>
+        internal static bool UiOverlayHasSidebar { get; private set; }
+
+        /// <summary>
+        /// Lane B435: the horizontal clip-space scale (<see cref="UiOverlayEffectiveScaleX"/>) the overlay's art was last
+        /// drawn with. Names over a route map use it (<see cref="UiOverlayViewX"/>): the `TOWideWindowX` box is 512 x H/416
+        /// wide, 1.44 times narrower than the art at 16:9, so on genk10 every name stood 300-400 px right of its mark.
+        /// </summary>
+        internal static float UiOverlayScaleX { get; private set; } = 1f;
+
+        /// <summary>Tests (lane B435): an overlay is drawing (or not), its art drawn with <paramref name="scaleX"/>.</summary>
+        internal static void UiOverlayForTest(bool active, float scaleX = 1f, bool sidebar = false)
+        {
+            UiOverlayActive = active; UiOverlayScaleX = scaleX; UiOverlayHasSidebar = sidebar;
+        }
         /// <summary>Lane R13: the room is drawn rebuilt in 3D this frame (planes and a walk-mesh floor, not flat layers).</summary>
         internal bool RebuiltDrawing => _rebuilt?.Drawing == true;
         /// <summary>Lane R13: the rebuild of the shown room (null: none, Classic-only, or not a 2D room).</summary>
@@ -272,6 +288,19 @@ namespace FFXU.Runtime
         /// </summary>
         internal static float UiOverlayEffectiveScaleX(bool uiOverlay, bool fullScreenSingle, float scaleX) =>
             uiOverlay && fullScreenSingle && scaleX < 1f - 1e-4f ? 1f : scaleX;
+
+        /// <summary>
+        /// Lane B435: the view x of a UI prerender overlay's art pixel <paramref name="px"/> (0..512) in a view
+        /// <paramref name="view"/> wide, the art drawn with <paramref name="scaleX"/> (<see cref="UiOverlayScaleX"/>): where
+        /// <see cref="LayerToNdc"/> puts it. A name the script set at a TO x belongs at this x (the same pixel), so
+        /// MessageView.AnchorBorderless lays names out with it over such an overlay.
+        /// </summary>
+        internal static float UiOverlayViewX(float px, float view, float windowAspect, float scaleX)
+        {
+            float painting = view * HorizontalScale(windowAspect);
+            float unit = scaleX / HorizontalScale(windowAspect) * painting / 512f;
+            return (view - painting) * 0.5f + (painting - 512f * unit) * 0.5f + px * unit;
+        }
 
         private void ClearSideFill()
         {
@@ -510,6 +539,7 @@ namespace FFXU.Runtime
             float aspect = CurrentAspect();
             float scaleX = HorizontalScale(aspect);
             float effectiveScaleX = UiOverlayEffectiveScaleX(uiOverlay, _isFullScreenSingleOverlay, scaleX);
+            if (uiOverlay) UiOverlayScaleX = effectiveScaleX;
             var window = uiOverlay ? LayerWindowUiOverlay(aspect) : LayerWindow(c, aspect);
             Shader.SetGlobalFloat("_ffx_layer_far", far * .99f);
             Shader.SetGlobalFloat("_ffx_layer_scale_x", effectiveScaleX);
@@ -598,6 +628,7 @@ namespace FFXU.Runtime
                 SetSceneryBounds(SceneryClipBounds(true, uiOverlay, aspect, window));
                 UiOverlayActive = false;
                 UiOverlayLeftDocked = false;
+                UiOverlayHasSidebar = false;
             }
             else
             {
@@ -605,6 +636,7 @@ namespace FFXU.Runtime
                 SetSceneryBounds(Vector4.zero);
                 UiOverlayActive = uiOverlay && _visible.Count > 0;
                 UiOverlayLeftDocked = UiOverlayActive && _hasLeftSidebar && scaleX < 1f - 1e-4f;
+                UiOverlayHasSidebar = UiOverlayActive && _hasLeftSidebar;
             }
         }
     }
