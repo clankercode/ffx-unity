@@ -613,7 +613,7 @@ namespace FFXU.Tests
                 view.BattlerCount = 0;
                 view.BattleActive = false;
                 if (panel is IDisposable d) d.Dispose();
-                if (fontAsset != null) UnityEngine.Object.DestroyImmediate(fontAsset);
+                TextCoreTestFonts.Destroy(fontAsset);
                 UnityEngine.Object.DestroyImmediate(owner);
                 UnityEngine.Object.DestroyImmediate(go);
             }
