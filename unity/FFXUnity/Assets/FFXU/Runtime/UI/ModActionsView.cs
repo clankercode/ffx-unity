@@ -20,7 +20,7 @@ namespace FFXU.Runtime.UI
     {
         /// <summary>With more actions than this (all mods together), the filter box shows.</summary>
         internal const int FilterAt = 12;
-        internal enum Level { Mods, Actions, Filter }
+        internal enum Level { Mods, Actions, Filter, Logs }
 
         private enum RowKind { SectionHeader, Action, ButtonRow }
 
@@ -51,17 +51,21 @@ namespace FFXU.Runtime.UI
         private int _cursor, _buttonCursor, _version = -1, _noteVersion = -1, _modCursor;
         private bool _shown, _filterOn, _richMode;
         private string _filterText = "";
+        /// <summary>Lane B396: Mods › Logs, the last row of the mods list.</summary>
+        private readonly ModLogsView _logs;
+        internal const string LogsRow = "Logs";
 
         internal VisualElement Root => _root;
         internal Level Current => _level;
         internal int Cursor => _cursor;
         internal int ButtonCursor => _buttonCursor;
         internal bool IsRichActions => _level == Level.Actions && _richMode;
-        internal int RowCount => _richMode ? _visible.Count : _rows.Count;
-        internal string RowText(int i) => _richMode
+        internal int RowCount => _level == Level.Logs ? _logs.LineCount : _richMode ? _visible.Count : _rows.Count;
+        internal string RowText(int i) => _level == Level.Logs ? _logs.LineText(i) : _richMode
             ? ((uint)i < (uint)_visible.Count ? _visible[i].Text : "")
             : ((uint)i < (uint)_rows.Count ? _rows[i] : "");
-        internal string Title => _level == Level.Actions && _group != null ? _group.Name : "Mods";
+        internal string Title => _level == Level.Actions && _group != null ? _group.Name : _level == Level.Logs ? "Mods › Logs" : "Mods";
+        internal ModLogsView LogsForTest => _logs;
         internal bool FilterShown => _filterOn;
         internal string Description => _description.text;
         internal string NoteText => _note.text;
@@ -105,6 +109,9 @@ namespace FFXU.Runtime.UI
             Ui.Show(_rich, false);
             _scroll.contentContainer.Add(_rich);
             _empty = Ui.Label(_scroll.contentContainer, "ui-copy", "");
+            _logs = new ModLogsView(_root);
+            _logs.Note = ModActions.SetNote;
+            _logs.Moved = () => Ui.Text(_description, _logs.Describe());
             _description = Ui.Label(_root, "ui-copy", "");
             _description.AddToClassList("pc-mods-description");
             _note = Ui.Label(_root, "ui-copy", "");
@@ -123,6 +130,7 @@ namespace FFXU.Runtime.UI
             _buttonCursor = 0;
             _level = Level.Mods;
             _group = null;
+            _logs.Hide();
             if (ModActions.Groups.Count == 1) OpenGroup(ModActions.Groups[0]);
             else Rebuild(true);
             OptionsPanel.Move(_root, true);
@@ -132,6 +140,7 @@ namespace FFXU.Runtime.UI
         {
             if (!_shown) return;
             _shown = false;
+            _logs.Hide();
             BlurFilter();
             OptionsPanel.Move(_root, false);
         }
@@ -151,6 +160,7 @@ namespace FFXU.Runtime.UI
                 if (age >= FocusFrames) _focusFrom = -1;
             }
             if (_version != ModActions.Version) Rebuild(false);
+            if (_level == Level.Logs) _logs.Tick();
             if (_noteVersion != ModActions.NoteVersion) { _noteVersion = ModActions.NoteVersion; Ui.Text(_note, ModActions.Note); }
         }
 
@@ -166,6 +176,7 @@ namespace FFXU.Runtime.UI
                 if (confirm || down) { BlurFilter(); if (RowCount > 0) Move(0); }
                 return;
             }
+            if (_level == Level.Logs) { _logs.Navigate(up, down, left, right, confirm); return; }
             if (toggle && _filterOn) { FocusFilter(); return; }
             int count = RowCount;
             if ((up || down) && count > 0) Move((_cursor + (up ? count - 1 : 1)) % count);
@@ -180,6 +191,7 @@ namespace FFXU.Runtime.UI
         {
             if (FilterHasKeys) { BlurFilter(); return true; }
             if (_level == Level.Mods) return false;
+            if (_level == Level.Logs) { _logs.Hide(); _modCursor = ModActions.Groups.Count; }
             if (_level == Level.Filter) { _filter.SetValueWithoutNotify(""); _filterText = ""; }
             _level = Level.Mods;
             _group = null;
@@ -193,7 +205,7 @@ namespace FFXU.Runtime.UI
             int count = RowCount;
             if ((uint)row >= (uint)count) return;
             Move(row);
-            if (!confirm) return;
+            if (!confirm || _level == Level.Logs) return;
             BlurFilter();
             if (_richMode)
             {
@@ -205,6 +217,7 @@ namespace FFXU.Runtime.UI
                 case Level.Mods:
                     _modCursor = row;
                     if (row < ModActions.Groups.Count) OpenGroup(ModActions.Groups[row]);
+                    else OpenLogs();
                     break;
                 case Level.Actions:
                     if (_group != null && row < _group.Actions.Count) Run(_group, _group.Actions[row], null);
@@ -282,6 +295,17 @@ namespace FFXU.Runtime.UI
             Rebuild(true);
         }
 
+        /// <summary>Lane B396: Mods › Logs, the mods' last lines.</summary>
+        internal void OpenLogs()
+        {
+            BlurFilter();
+            _level = Level.Logs;
+            _group = null;
+            Rebuild(true);
+            _logs.Open();
+            Ui.Text(_description, _logs.Describe());
+        }
+
         private static bool NeedsRichLayout(ModActionGroup group)
         {
             if (group == null) return false;
@@ -353,8 +377,17 @@ namespace FFXU.Runtime.UI
             if (filterWanted != _filterOn)
             {
                 _filterOn = filterWanted;
-                Ui.Show(_filter, filterWanted);
                 if (!filterWanted) { BlurFilter(); _filterText = ""; _filter.SetValueWithoutNotify(""); }
+            }
+            Ui.Show(_filter, _filterOn && _level != Level.Logs);
+            bool logs = _level == Level.Logs;
+            Ui.Show(_scroll, !logs);
+            if (logs)
+            {
+                // the Logs page keeps itself (ModLogsView); a republish of the mods' actions leaves it be
+                _rows.Clear();
+                _counts.Clear();
+                return;
             }
             if (_level == Level.Actions && _group != null)
             {
@@ -391,6 +424,9 @@ namespace FFXU.Runtime.UI
                             _rows.Add(g.Name);
                             _counts.Add(CountText(g.ActionCount));
                         }
+                        // lane B396: the mods' log, always last (a mod stopped for its budget says "see Mods › Logs")
+                        _rows.Add(LogsRow);
+                        _counts.Add("");
                         if (groups.Count == 0)
                             empty = "No mod has added an action. Mods add them with ffxu.menu.action (mod API 12, docs/modding.md); "
                                 + "turn mods on in Settings › Mods.";
@@ -587,6 +623,7 @@ namespace FFXU.Runtime.UI
 
         private void Present()
         {
+            if (_level == Level.Logs) return;
             if (_richMode)
             {
                 for (int i = 0; i < _visible.Count; i++)
@@ -633,6 +670,8 @@ namespace FFXU.Runtime.UI
             }
             switch (_level)
             {
+                case Level.Mods: return _cursor == ModActions.Groups.Count
+                    ? "The mods' last lines: what they wrote, their errors and why one was stopped (Copy, Clear, by mod)." : "";
                 case Level.Actions: return _group != null && _cursor < _group.Actions.Count ? _group.Actions[_cursor].Description : "";
                 case Level.Filter: return _cursor < _found.Count ? _found[_cursor].Description : "";
                 default: return "";
