@@ -2473,6 +2473,21 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      pick of yours survive a restart?
      Result:
 
+350. **Load a save: a popup under the cursor, double-click loads** (B390 load-popup, f655f66a2).
+     Title › Load, Esc › Saves and the save screen now ask in a small popup over the page (the page no longer
+     grows), opened so the pointer sits on its default button. On the title screen a double-click on a save loads
+     it at once; elsewhere a double-click opens the popup with Load under the pointer, so one more click loads.
+     "Back" is now an [×] at the top right; Esc cancels the popup first. Quick and save-anywhere saves show bigger
+     pictures, and the details show the party as a table. Does anything move under the pointer, and does the
+     double-click feel right?
+     Result:
+
+351. **Party chooser: draw order, Tidus facing, FFX-2 Yuna and Rikku** (B382 party-chooser-poses, 000997405).
+     In the Triangle menu's party chooser (Gagazet mtgz06 was the report) the models no longer draw over each
+     other's cards, Tidus faces forward, and with FFX-2 models on, Yuna and Rikku stand in FFX idles holding their
+     FFX weapons, Rikku framed like the others. Toggle FFX-2 models with the chooser open: do the poses follow?
+     Result:
+
 ## Done
 
 291. **Zanarkand cloister skip lands you at Spectral Keeper** (B321 zanarkand-cloister, 0c1f5f322). Enter the Zanarkand

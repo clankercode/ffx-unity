@@ -3739,3 +3739,11 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   IDs + empty-node glyph, CLI override + focus steal + halted route preview, panel wheel/Command/row clicks, inspector
   width under the toast; 0 B over 64 steady frames). Owner check 348. Follow-up: at the largest UI scale a toast can
   sit behind an open inspector card. underwater-default-off LANDED 31a375433: owner check 349.
+- B390 load-popup LANDED f655f66a2 (lane 6bd22bd83; agy Neon review: land, 5 findings fixed, no follow-ups): popup
+  confirm under the pointer for every saves-page confirm, title double-click loads at once, [×] close, bigger
+  Anywhere pictures, party table. Owner check 350.
+- B382 party-chooser-poses LANDED 000997405 (lane 5444b55b6; agy Neon review: land, 5 fixes: shared retarget math in
+  RetargetClipPose, stale hover/holder cache, BoneDriver.ElementTransform 0 B (was 64 B/call), +580 GOs per live FFX-2
+  toggle (hidden actors reuse the pool), 16:9 Tidus offset). Merge conflict with B386 in ReserveGearStage.Piece (both
+  fields kept). Post-land: SelfTestRetapGuard caught two raw re-taps in PartyPickerSelfTest (now TapIfIdle). Owner
+  check 351. Follow-up: x-left lacks FFX2_Data.vbf for FFX-2 GPU benchmarks there.
