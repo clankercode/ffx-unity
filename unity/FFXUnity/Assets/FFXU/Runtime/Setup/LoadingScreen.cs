@@ -336,7 +336,9 @@ namespace FFXU.Runtime.Setup
                 StringSplitOptions.RemoveEmptyEntries))
                 if (int.TryParse(part, out int save) && save > 0 && save != first && save != next) extras.Add(save);
             int screens = secondWait.Showcase.Length > 0 ? 1 : 0, extraIdx = 0;
-            for (int round = 0; round < 16 && !Late() && (screens < 6 || seenPools.Count < 3); round++)
+            // --no-showcase (the list-alone baseline) shows no model: no rounds, and no screen count to pass
+            bool showcase = !LoadingView.NoShowcase && !GameSettings.Flag("no-loading-screen");
+            for (int round = 0; showcase && round < 16 && !Late() && (screens < 6 || seenPools.Count < 3); round++)
             {
                 int save = extraIdx < extras.Count ? extras[extraIdx++] : round % 2 == 0 ? next : first;
                 while (!Late() && !InControl(host, world!)) yield return null;
@@ -376,7 +378,7 @@ namespace FFXU.Runtime.Setup
             // without the screen (--no-loading-screen, the timing's baseline) only the waits are measured
             bool screen = !GameSettings.Flag("no-loading-screen");
             bool ok = !Late() && quick && (!screen || secondWait.Up > 0 && secondWait.MostListed >= 3 && listShot
-                && overflow.Length == 0 && screens >= 6);
+                && overflow.Length == 0 && (!showcase || screens >= 6));
             Finish(ok, $"first visit {secondWait.Seconds:F2}s with the screen up {secondWait.Up:F2}s and {secondWait.MostListed} files listed"
                 + $"{(overflow.Length > 0 ? " (" + overflow + ")" : "")}; "
                 + $"showcase '{secondWait.Showcase}' (remembered: {remembered}); the change back {backWait.Seconds:F2}s, screen up {backWait.Up:F2}s; "
