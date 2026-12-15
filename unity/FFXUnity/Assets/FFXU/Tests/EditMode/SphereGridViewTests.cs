@@ -1079,5 +1079,40 @@ namespace FFXU.Tests
             Assert.That(view.HandlePanelWheelForTest(-3f), Is.True);
             Assert.That(view.Driver.PanelTargetRow, Is.EqualTo(3));
         }
+
+        [Test]
+        public void KeySphereFallbackNamesMatchGameItemIdsAndEmptyFillRequiresEmptyGlyph()
+        {
+            const System.Reflection.BindingFlags StaticNonPublic = System.Reflection.BindingFlags.Static
+                | System.Reflection.BindingFlags.NonPublic;
+            var emptyText = (UiText)System.Runtime.Serialization.FormatterServices.GetUninitializedObject(typeof(UiText));
+            typeof(UiText).GetField("_kernel", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
+                .SetValue(emptyText, new System.Collections.Generic.Dictionary<int, string>());
+            var shortName = typeof(SphereGridView).GetMethod("SphereShortName", StaticNonPublic);
+            Assert.That(shortName, Is.Not.Null);
+
+            Assert.That(shortName.Invoke(null, new object[] { emptyText, 0x2051 }), Is.EqualTo("Lv. 1 Key"));
+            Assert.That(shortName.Invoke(null, new object[] { emptyText, 0x2052 }), Is.EqualTo("Lv. 2 Key"));
+            Assert.That(shortName.Invoke(null, new object[] { emptyText, 0x2053 }), Is.EqualTo("Lv. 3 Key"));
+            Assert.That(shortName.Invoke(null, new object[] { emptyText, 0x2054 }), Is.EqualTo("Lv. 4 Key"));
+            Assert.That(shortName.Invoke(null, new object[] { emptyText, 0x2055 }), Is.EqualTo("HP"));
+            Assert.That(shortName.Invoke(null, new object[] { emptyText, 0x2056 }), Is.EqualTo("MP"));
+
+            // Game truth (abmap_special_effect): empty-node fill spheres apply strictly to panel type 0x01 (Empty),
+            // never to a blank/sentinel kind with Bits == 0 and Glyph != 0x01.
+            var board = new FFXU.Runtime.UI.SphereGrid.SphereGridBoard();
+            board.ResetSynthetic(gridKind: 1, joinedMask: 0x01);
+            board.SetKind(0, bits: 0x0000, amount: 0, command: 0, glyph: 0x00); // Non-empty sentinel glyph
+            board.SetKind(1, bits: 0x0000, amount: 0, command: 0, glyph: 0x01); // True Empty node (ty == 1)
+            board.AddNode(0, 0, kind: 1);
+            board.AddNode(40, 0, kind: 0);
+            board.AddLink(0, 1);
+            board.SetCharacter(0, node: 0, slvAvail: 1);
+            board.RebuildAdjacencyIfNeeded();
+
+            Assert.That(FFXU.Runtime.UI.SphereGrid.SphereGridPlanner.IsEmptyNodeInRange(board, 0, 0), Is.True);
+            Assert.That(FFXU.Runtime.UI.SphereGrid.SphereGridPlanner.IsEmptyNodeInRange(board, 0, 1), Is.False,
+                "Blank kind with Glyph != 0x01 must not be treated as a fillable Empty node");
+        }
     }
 }

@@ -1436,7 +1436,7 @@ namespace FFXU.Runtime.UI.SphereGrid
             board.RebuildAdjacencyIfNeeded();
             if (chr < 0 || chr >= SphereGridBoard.MaxCharacters || !board.IsJoined(chr)) return false;
             if (targetNode < 0 || targetNode >= board.NodeCount || !board.Nodes[targetNode].Valid) return false;
-            if (!board.TryGetKind(board.Nodes[targetNode].Kind, out BoardKind info) || !info.IsEmpty) return false;
+            if (!board.TryGetKind(board.Nodes[targetNode].Kind, out BoardKind info) || !info.IsEmpty || info.Glyph != 0x01) return false;
             int home = board.Characters[chr].Node;
             return targetNode == home || board.AreLinked(home, targetNode);
         }

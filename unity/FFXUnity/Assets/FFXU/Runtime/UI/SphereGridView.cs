@@ -3219,10 +3219,20 @@ namespace FFXU.Runtime.UI
                 case 0x2048: return "Speed";
                 case 0x2049: return "Ability";
                 case 0x204a: return "Fortune";
-                case 0x2053: return "Lv. 1 Key";
-                case 0x2054: return "Lv. 2 Key";
-                case 0x2055: return "Lv. 3 Key";
-                case 0x2056: return "Lv. 4 Key";
+                case 0x2051: return "Lv. 1 Key";
+                case 0x2052: return "Lv. 2 Key";
+                case 0x2053: return "Lv. 3 Key";
+                case 0x2054: return "Lv. 4 Key";
+                case 0x2055: return "HP";
+                case 0x2056: return "MP";
+                case 0x2057: return "Strength";
+                case 0x2058: return "Defense";
+                case 0x2059: return "Magic";
+                case 0x205a: return "Magic Def";
+                case 0x205b: return "Agility";
+                case 0x205c: return "Evasion";
+                case 0x205d: return "Accuracy";
+                case 0x205e: return "Luck";
                 default: return $"#{itemId}";
             }
         }
