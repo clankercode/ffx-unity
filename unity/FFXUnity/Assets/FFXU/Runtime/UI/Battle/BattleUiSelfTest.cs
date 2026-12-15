@@ -29,7 +29,8 @@ namespace FFXU.Runtime.UI.Battle
     /// <c>--battle-ui-command=Steal</c> instead uses that top command on its first target, passing the turns of
     /// characters who lack it with Attack (<c>--party=HEX</c> picks the battle party, as for the pose check).
     /// <c>--battle-ui-then-flee</c> (lane B402, with <c>--battle-ui-command</c>) flees after the command and passes when
-    /// the results show exactly when the battle gained something (a steal) and the game is back on the field.
+    /// the results show exactly when the battle gained something: in the bag, or as a steal the game's own hit record
+    /// shows (lane B430, the STOLEN band, logged as <c>stolen N, listed R</c>).
     /// <c>--battle-ui-full-gauge=ACTOR</c> has the native library fill that party actor's Overdrive gauge at the
     /// first turn menu (self-checks only), for the Overdrive gauge and tab.
     ///
@@ -62,6 +63,8 @@ namespace FFXU.Runtime.UI.Battle
         /// <summary>Lane B402 (<c>--battle-ui-then-flee</c>): after the command the party flees (Escape on the right
         /// page); the results must show exactly when the battle gained something (a steal), and stay hidden otherwise.</summary>
         private bool _thenFlee, _fleeGained, _fleeViewSeen, _fleeShot, _fleeWon;
+        private int _fleeStolen, _fleeStolenRows;
+        private string _fleeStolenText = "";
         private int _fleeSkipped0;
         private uint _fleeTapAt;
         private string _fleeMenuSeen = "";
@@ -224,7 +227,7 @@ namespace FFXU.Runtime.UI.Battle
                     _phase = 4; _entered = now; break;
                 // lane B402: flee after the command; the results open with what the battle gained
                 case 80 when end.Open:
-                    _fleeGained = data.EmptySkip.Gained; _phase = 81; _entered = now;
+                    _fleeGained = data.EmptySkip.Gained; _fleeStolen = data.View.StolenCount; _phase = 81; _entered = now;
                     // a real flee earns no gil and no AP on the game's own results (a win does; a stolen item may
                     // still be listed, so items are not the test)
                     _fleeWon = end.GilWon != 0 || Array.Exists(end.Ap, b => b != 0);
@@ -236,13 +239,20 @@ namespace FFXU.Runtime.UI.Battle
                 case 81:
                     bool viewOpen = ui.Battle.End.Open;
                     if (viewOpen) _fleeViewSeen = true;
+                    // lane B430: the stolen item is listed apart from the spoils
+                    if (viewOpen && ui.Battle.End.StolenRowsShown > _fleeStolenRows)
+                    { _fleeStolenRows = ui.Battle.End.StolenRowsShown; _fleeStolenText = ui.Battle.End.StolenText; }
                     if (viewOpen && !_fleeShot && now - _entered > 1.2) { _fleeShot = true; Shot("flee-results"); _nextTap = now + 0.6; }
                     else if (viewOpen && _fleeShot && end.Open && now >= _nextTap) Tap(host, now);
                     if (!end.Open && !s.World.Battle && now - _entered > 1)
                     {
                         int skipped = data.EmptySkip.SkippedCount - _fleeSkipped0;
-                        string line = $"{_itemSummary}; {(_fleeWon ? "won, NOT fled" : "fled")}; gained in battle {_fleeGained}, results shown {_fleeViewSeen}, skipped {skipped}; back on the field";
-                        Finish(!_fleeWon && _fleeViewSeen == _fleeGained && skipped == (_fleeGained ? 0 : 1), "battle UI then flee: " + line);
+                        bool stolenOk = _fleeStolen == 0 ? _fleeStolenRows == 0 : _fleeStolenRows > 0 && _fleeStolenText.Length > 0;
+                        // lane B430: a steal the game's own hit record shows counts as a gain too (one into a full stack
+                        // moves nothing the bag's counts can see)
+                        bool shouldShow = _fleeGained || _fleeStolen > 0;
+                        string line = $"{_itemSummary}; {(_fleeWon ? "won, NOT fled" : "fled")}; gained in battle {_fleeGained}, results shown {_fleeViewSeen}, skipped {skipped}; stolen {_fleeStolen}, listed {_fleeStolenRows} ({_fleeStolenText}); back on the field";
+                        Finish(!_fleeWon && _fleeViewSeen == shouldShow && skipped == (shouldShow ? 0 : 1) && stolenOk, "battle UI then flee: " + line);
                     }
                     break;
                 // lane B94: lower party HP in a real battle by targeting allies with Attack, verify classes, and snap
@@ -340,7 +350,9 @@ namespace FFXU.Runtime.UI.Battle
                     if (r.Done && now - _entered > 1.2 && now - _doneAt > 0.6)
                     {
                         if (r.Count == 0) { Finish(false, "the results have no rows"); break; }
-                        Debug.Log($"ffx battle-ui: results counted: {Describe(r)}");
+                        Debug.Log($"ffx battle-ui: results counted: {Describe(r)}; stolen {data.View.StolenCount}, listed {ui.Battle.End.StolenRowsShown} ({ui.Battle.End.StolenText})");
+                        if (data.View.StolenCount > 0 && ui.Battle.End.StolenRowsShown == 0)
+                        { Finish(false, $"{data.View.StolenCount} steal(s) in the battle and the STOLEN band lists none"); break; }
                         _summary = Describe(r);
                         Shot("results-done"); Tap(host, now); _resultState = (int)end.State; Next(now);
                     }

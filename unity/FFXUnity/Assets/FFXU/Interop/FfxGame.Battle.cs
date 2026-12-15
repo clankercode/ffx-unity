@@ -31,7 +31,16 @@ namespace FFXU.Interop
         [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         private static extern int ffxu_battle_gil_input(IntPtr g, [Out] int[] buffer, uint cap);
 
-        private bool _noBattleView, _noSpoilModels, _noBattleAeons, _noEndGear, _noEndHeldGear, _noReserveGear, _noBattleScene, _noGilInput;
+        [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        private static extern int ffxu_battle_stolen(IntPtr g, [Out] byte[] buffer, uint cap);
+
+        private bool _noBattleView, _noSpoilModels, _noBattleAeons, _noEndGear, _noEndHeldGear, _noReserveGear, _noBattleScene, _noGilInput, _noStolen;
+
+        /// <summary>Lane B430: the bytes of one steal record (<see cref="BattleStolen"/>): u8 thief, u8 count, u16 item, u32 gil.</summary>
+        public const int StolenRecord = 8;
+
+        /// <summary>Lane B430: the most steal records one battle keeps (the native side keeps the same number).</summary>
+        public const int StolenMost = 32;
 
         /// <summary>Lane B374: the ints <see cref="BattleGilInput"/> fills.</summary>
         public const int GilInputLength = 8;
@@ -191,6 +200,27 @@ namespace FFXU.Interop
             {
                 _noGilInput = true;
                 return false;
+            }
+        }
+
+        /// <summary>
+        /// Lane B430: the battle's steals so far (Steal's and Mug's items, Mug's gil; the game pays them into the bag
+        /// at once, so they are read from the game's own hit records at each update boundary), as
+        /// <see cref="StolenRecord"/>-byte records into <paramref name="buffer"/>: u8 thief (battler index), u8 count,
+        /// u16 item id, u32 gil; little-endian. Returns how many (at most <see cref="StolenMost"/>; they stay until the
+        /// battle ends), 0 with a native library from before this call existed.
+        /// </summary>
+        public int BattleStolen(byte[] buffer)
+        {
+            if (_game == IntPtr.Zero || _noStolen || buffer == null || buffer.Length < StolenRecord) return 0;
+            try
+            {
+                return Math.Max(0, ffxu_battle_stolen(_game, buffer, (uint)buffer.Length));
+            }
+            catch (EntryPointNotFoundException)
+            {
+                _noStolen = true;
+                return 0;
             }
         }
     }
