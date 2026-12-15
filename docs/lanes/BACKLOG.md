@@ -3637,6 +3637,15 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   sweep 3/3, Gemini cost flat. Owner check 337. Follow-ups: (a) `BattlePortraits.Render` allocates 48 + 96 B per
   non-party avatar per frame (older than B372); (b) `LoadingView`, `SpoilsModelStage`, `ReserveGearStage` aren't
   wired to `SkinMirrorCull` (no mirrored assets today); (c) a submesh mixing bone parities would need a split.
+- **B381 baaj-underwater landed fc16a1541** (dbc6b35a6; Opus-high lane + agy Neon review: land with follow-ups, 3
+  fixes: OpenGL depth remap + sky fallback + derivative-safe early-out, UnderwaterRuntime after FoliageRuntime and
+  surface cleared on room/battle change + a fallback when foliage is off, census paths confined and 2-frame drops
+  detected). bjyt02: the look is gated per pixel by the water surface (dry_mean 0.444 → 0); bjyt08's flashes are
+  the game's (Remastered 9 vs Classic 21). Cost: gate on is ~0.19 ms faster at steady clocks; the 1× p95/p99 rise
+  is the RX 5700 XT dropping its clock. Underwater filter 236/236, sweep 3/3. POSTLAND OK. Owner check 346.
+  Follow-ups: (a) a one-frame step as the eye breaks the bjyt02 surface (shift the ease band above the surface);
+  (b) bjyt08 fp0/fp1 un-hide while the look is held for 0.35 s on surfacing; (c) bsil00 water flicker while wading;
+  (d) a Via Purifico devsave for the census; (e) unpause before census warps (bsil03, lchb13).
 - **B378 tick-closures landed b43183bce** (06549cb5e; lane + glm54-medium review: land with follow-ups, 1 fix
   625df65de: a room with no walk mesh is asked again a second later, not every frame). Eight per-frame methods that
   allocated 48-176 B a frame now allocate 0 (IL census of 28453 methods; closes B377's `AutosaveKeeper` follow-up).

@@ -134,11 +134,25 @@ namespace FFXU.Runtime.Looks.Underwater
         public string Why { get; private set; } = "";
         /// <summary>The water surface's height (world y), when the room has one (foliage's water finder).</summary>
         public float? Surface { get; private set; }
+        /// <summary>EditMode tests: sets <see cref="Surface"/> (the live one comes from foliage's water finder).</summary>
+        internal float? SurfaceForTest { set => Surface = value; }
+
+        /// <summary>
+        /// Lane B381: whether the look is held below the room's water surface (the pixels and motes above it get none).
+        /// Only for a room the game's flags call dry while one of its listed overlays draws (Baaj's <c>bjyt02</c>: a
+        /// platform above a pool), and only with a surface found. A room the flags call wet ("field"), a battle and the
+        /// fallback keep the whole view: there the surface finder's height is not the water the camera is in (bjyt08,
+        /// all under water, reads a surface below the floor).
+        /// </summary>
+        public static bool GatesBySurface(string why, float? surface) => why == "overlay" && surface.HasValue;
 
         private double _lastSeen = double.NegativeInfinity;
         private string _lastWhy = "";
         private string _senseLevel = "";
         private bool _senseBattle;
+        private string _waterLevelRoom = "";
+        private object? _waterLevelParts;
+        private float? _waterLevelCached;
         /// <summary>How long the look holds after the last sign (real seconds).</summary>
         public const double Hold = 0.35;
 
@@ -146,6 +160,7 @@ namespace FFXU.Runtime.Looks.Underwater
         {
             Under = false; Why = ""; Surface = null; WetByFlags = false; WetLevel = "";
             _lastSeen = double.NegativeInfinity; _lastWhy = ""; _senseLevel = ""; _senseBattle = false;
+            _waterLevelRoom = ""; _waterLevelParts = null; _waterLevelCached = null;
             _found.Clear(); _foundLevel = "";
         }
 
@@ -153,27 +168,67 @@ namespace FFXU.Runtime.Looks.Underwater
         public int Water { get; private set; } = -1;
 
         /// <summary>
+        /// Lane B381 review: picks the room's water surface height from foliage when available, falling back to the
+        /// room-parts scan when foliage is off or deferred.
+        /// </summary>
+        internal static float? ResolveSurface(float? foliageLevel, float? scannedLevel) => foliageLevel ?? scannedLevel;
+
+        private float? ScanRoomWaterLevel(StateView3D? world)
+        {
+            if (world == null) return null;
+            var parts = world.MapParts;
+            if (world.MapLevel == _waterLevelRoom && ReferenceEquals(parts, _waterLevelParts))
+                return _waterLevelCached;
+            _waterLevelRoom = world.MapLevel;
+            _waterLevelParts = parts;
+            float? top = null;
+            for (int i = 0; i < parts.Count; i++)
+            {
+                var r = parts[i].Renderer;
+                if (r == null) continue;
+                var shared = r.sharedMaterials;
+                for (int m = 0; m < shared.Length; m++)
+                {
+                    var mat = shared[m];
+                    if (mat == null || mat.shader == null || mat.shader.name != "FFXU/Classic/Water") continue;
+                    var b = r.bounds;
+                    if (Flora.FloraUnderwater.IsLevelWaterBounds(b) && (top == null || b.max.y > top))
+                        top = b.max.y;
+                }
+            }
+            _waterLevelCached = top;
+            return top;
+        }
+
+        /// <summary>
         /// <paramref name="water"/>: the game's water bits (-1 from an older library); <paramref name="listedOverlay"/>:
         /// the frame's capture holds one of the listed <see cref="Overlays"/> (never a kind-found draw, so a found draw
         /// cannot keep the look on by itself).
         /// </summary>
-        internal void Tick(Snapshot s, EffectsRuntime? fx, int water, bool listedOverlay, bool flatRoom)
+        internal void Tick(Snapshot s, EffectsRuntime? fx, int water, bool listedOverlay, bool flatRoom, StateView3D? world = null)
         {
             bool grid = fx != null && fx.Distortion.Visible;
             bool swimGrid = water < 0 && fx != null && IsSwimGrid(grid, fx.Draw.Capture);
             TickAt(s.World.Level, s.World.Battle, water, listedOverlay, flatRoom, grid, swimGrid, Time.realtimeSinceStartupAsDouble);
-            Surface = Foliage.FoliageRuntime.Instance?.WaterLevel;
+            if (flatRoom && !s.World.Battle) { Surface = null; return; }
+            float? foliageLevel = Foliage.FoliageRuntime.Instance?.WaterLevel;
+            float? scannedLevel = foliageLevel.HasValue ? null : ScanRoomWaterLevel(world);
+            Surface = ResolveSurface(foliageLevel, scannedLevel);
         }
 
         internal void TickAt(string level, bool battle, int water, bool listedOverlay, bool flatRoom, bool grid, bool swimGrid, double now)
         {
-            // Never carry Hold across a room or battle transition (leaving water into a dry room must be dry on frame 0).
+            // Never carry Hold or Surface across a room or battle transition (leaving water into a dry room must be dry on frame 0).
             if (level != _senseLevel || battle != _senseBattle)
             {
                 _senseLevel = level;
                 _senseBattle = battle;
                 _lastSeen = double.NegativeInfinity;
                 _lastWhy = "";
+                Surface = null;
+                _waterLevelRoom = "";
+                _waterLevelParts = null;
+                _waterLevelCached = null;
             }
             Water = water;
             WetLevel = level;
@@ -184,6 +239,7 @@ namespace FFXU.Runtime.Looks.Underwater
                 _lastWhy = "";
                 Under = false;
                 Why = "";
+                Surface = null;
                 return;
             }
             string why = Decide(water, battle, listedOverlay, swimGrid, grid);

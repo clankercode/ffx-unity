@@ -451,6 +451,208 @@ namespace FFXU.Tests.EditMode
         public void TheGameCameraDrawsWithTheGamesNearPlane(float gameNear, bool gameCamera, float expected) =>
             Assert.AreEqual(expected, StateView3D.NearFor(gameNear, gameCamera), 1e-6f);
 
+        // lane B381, the owner (build 176, bjyt02): "underwater look in remastered still looks wrong", "we have like
+        // caustics playing over above-water stuff". Baaj's flags read dry; the listed overlay wets the room; the room's
+        // water surface is at y 121.3 while the platform the player stands on is at about 197
+        [Test]
+        public void OnlyAnOverlayRoomIsHeldBelowItsSurface()
+        {
+            Assert.IsTrue(UnderwaterSense.GatesBySurface("overlay", 121.3f), "Baaj's platform above the pool");
+            Assert.IsFalse(UnderwaterSense.GatesBySurface("overlay", null), "no surface found: the whole view, as before");
+            Assert.IsFalse(UnderwaterSense.GatesBySurface("field", -4f), "bjyt08: all under water, a surface below the floor");
+            Assert.IsFalse(UnderwaterSense.GatesBySurface("battle", 10f), "a battle under water");
+            Assert.IsFalse(UnderwaterSense.GatesBySurface("swim", 10f));
+            Assert.IsFalse(UnderwaterSense.GatesBySurface("", 10f), "dry");
+        }
+
+        [Test]
+        public void AboveTheSurfaceGetsNoLookWhenHeld()
+        {
+            const float surface = 121.3f;
+            Assert.AreEqual(0f, UnderwaterParams.Wet(true, surface, eyeY: 260f, pointY: 197f), 1e-6f, "the dry platform");
+            Assert.AreEqual(1f, UnderwaterParams.Wet(true, surface, eyeY: 260f, pointY: 60f), 1e-6f, "the pool's floor");
+            Assert.AreEqual(0.5f, UnderwaterParams.Wet(true, surface, eyeY: 260f, pointY: surface), 1e-6f, "on the surface");
+            Assert.AreEqual(1f, UnderwaterParams.Wet(true, surface, eyeY: 100f, pointY: 197f), 1e-6f, "the eye under water sees all through it");
+            Assert.AreEqual(1f, UnderwaterParams.Wet(false, surface, eyeY: 260f, pointY: 197f), 1e-6f, "not held: the whole view");
+            float a = UnderwaterParams.Wet(true, surface, 260f, surface + UnderwaterParams.GateSoft * .5f);
+            float b = UnderwaterParams.Wet(true, surface, 260f, surface - UnderwaterParams.GateSoft * .5f);
+            Assert.That(a, Is.GreaterThan(0f).And.LessThan(0.5f), "eased above");
+            Assert.That(b, Is.GreaterThan(0.5f).And.LessThan(1f), "eased below");
+        }
+
+        // lane B381, the steady rule (bjyt08: "some of the effects over the screen here flash a bit"): no pixel's share of
+        // the look may jump from one frame to the next while the camera moves smoothly, here the eye crossing a held
+        // room's surface (a camera that bobs at the water line would flash the whole look on and off)
+        [Test]
+        public void TheLookNeverJumpsAsTheEyeCrossesTheSurface()
+        {
+            const float surface = 121.3f;
+            foreach (float pointY in new[] { 60f, surface - 1f, surface, surface + 1f, 197f })
+            {
+                float last = UnderwaterParams.Wet(true, surface, surface + 8f, pointY);
+                for (float eye = surface + 8f; eye >= surface - 8f; eye -= 0.05f)
+                {
+                    float w = UnderwaterParams.Wet(true, surface, eye, pointY);
+                    Assert.That(Mathf.Abs(w - last), Is.LessThanOrEqualTo(0.02f),
+                        $"point {pointY}: the look jumps {last:F3} -> {w:F3} with the eye at {eye:F2}");
+                    last = w;
+                }
+            }
+            Assert.AreEqual(1f, UnderwaterParams.Wet(true, surface, surface - 8f, 197f), 1e-6f, "well under: the whole view");
+            Assert.AreEqual(0f, UnderwaterParams.Wet(true, surface, surface + 8f, 197f), 1e-6f, "well above: the platform dry");
+        }
+
+        [Test]
+        public void TheGateReachesTheShaderOnlyForAnOverlayRoom()
+        {
+            var sense = new UnderwaterSense();
+            sense.TickAt("/map/bjyt/bjyt02/", false, 0, listedOverlay: true, flatRoom: false, grid: false, swimGrid: false, now: 10);
+            sense.SurfaceForTest = 121.3f;
+            Assert.AreEqual("overlay", sense.Why);
+            var g = UnderwaterParams.GateOf(sense);
+            Assert.AreEqual(1f, g.x, "held");
+            Assert.AreEqual(UnderwaterParams.GateSoft, g.y);
+            var wet = new UnderwaterSense();
+            wet.TickAt("/map/bjyt/bjyt08/", false, BattleView.WaterField, listedOverlay: false, flatRoom: false, grid: true, swimGrid: true, now: 10);
+            wet.SurfaceForTest = -4f;
+            Assert.AreEqual("field", wet.Why);
+            Assert.AreEqual(0f, UnderwaterParams.GateOf(wet).x, "bjyt08 keeps today's look");
+        }
+
+        // B381 review: OpenGL Core (!UNITY_REVERSED_Z) stores raw depth in [0, 1] while clip-space Z is [-1, 1],
+        // so WorldAt must remap raw via UNITY_NEAR_CLIP_VALUE; sky depth must not be a no-op lerp; and screen-space
+        // derivatives (ddx/ddy, implicit LOD sampling) and wobble sines must not sit on the wrong side of wet <= 0.
+        [Test]
+        public void UnderwaterShaderHandlesOpenGlDepthAndKeepsDerivativesBeforeEarlyOut()
+        {
+            var shader = Resources.Load<Shader>("UnderwaterLook");
+            Assert.IsNotNull(shader, "UnderwaterLook shader is in Resources");
+            Assert.IsTrue(shader.isSupported, "UnderwaterLook shader compiles and is supported");
+
+            string path = System.IO.Path.Combine(Application.dataPath, "FFXU/Runtime/Look/Underwater/Resources/UnderwaterLook.shader");
+            string src = System.IO.File.ReadAllText(path);
+
+            int worldAt = src.IndexOf("float3 WorldAt(", System.StringComparison.Ordinal);
+            int isSky = src.IndexOf("bool IsSky(", System.StringComparison.Ordinal);
+            Assert.That(worldAt, Is.GreaterThan(0));
+            Assert.That(isSky, Is.GreaterThan(worldAt));
+            string worldAtBody = src.Substring(worldAt, isSky - worldAt);
+            Assert.That(worldAtBody, Does.Contain("!UNITY_REVERSED_Z"), "WorldAt must handle OpenGL non-reversed Z");
+            Assert.That(worldAtBody, Does.Contain("UNITY_NEAR_CLIP_VALUE"), "WorldAt must remap [0, 1] raw depth to OpenGL clip Z");
+
+            Assert.That(src, Does.Not.Contain("lerp(raw, UNITY_RAW_FAR_CLIP_VALUE"), "sky fallback must not be a no-op lerp against raw");
+
+            int frag = src.IndexOf("float4 Frag(", System.StringComparison.Ordinal);
+            int motes = src.IndexOf("// ---- motes ----", System.StringComparison.Ordinal);
+            Assert.That(frag, Is.GreaterThan(0));
+            Assert.That(motes, Is.GreaterThan(frag));
+            string fragBody = src.Substring(frag, motes - frag);
+
+            int earlyOut = fragBody.IndexOf("if (wet <= 0)", System.StringComparison.Ordinal);
+            Assert.That(earlyOut, Is.GreaterThan(0), "Frag keeps the wet <= 0 early-out");
+            string beforeEarlyOut = fragBody.Substring(0, earlyOut);
+            string afterEarlyOut = fragBody.Substring(earlyOut);
+
+            Assert.That(beforeEarlyOut, Does.Not.Contain("sin("), "wobble sines must not run before the wet <= 0 early-out");
+            Assert.That(beforeEarlyOut, Does.Contain("ddx("), "ddx must run before non-uniform early return");
+            Assert.That(beforeEarlyOut, Does.Contain("ddy("), "ddy must run before non-uniform early return");
+            Assert.That(afterEarlyOut, Does.Not.Contain("ddx("), "no ddx after non-uniform early return");
+            Assert.That(afterEarlyOut, Does.Not.Contain("ddy("), "no ddy after non-uniform early return");
+            Assert.That(afterEarlyOut, Does.Not.Contain("SAMPLE_TEXTURE2D_X("), "no implicit-LOD texture sample after non-uniform early return");
+
+            string moteBody = src.Substring(motes);
+            int vertMote = moteBody.IndexOf("VertMote(", System.StringComparison.Ordinal);
+            int fragMote = moteBody.IndexOf("FragMote(", System.StringComparison.Ordinal);
+            string vertMoteBody = moteBody.Substring(vertMote, fragMote - vertMote);
+            Assert.That(vertMoteBody, Does.Contain("if (wet <= 0)"), "VertMote culls dry motes before rasterization");
+        }
+
+        // B381 review: UnderwaterRuntime must run after FoliageRuntime (160) so FoliageRuntime.WaterLevel is already
+        // updated for the current room on frame 0, and UnderwaterSense must clear Surface on room/battle transitions.
+        [Test]
+        public void UnderwaterRuntimeExecutesAfterFoliageRuntime()
+        {
+            var uwOrder = (DefaultExecutionOrder)System.Attribute.GetCustomAttribute(
+                typeof(UnderwaterRuntime), typeof(DefaultExecutionOrder));
+            var folOrder = (DefaultExecutionOrder)System.Attribute.GetCustomAttribute(
+                typeof(FFXU.Runtime.Looks.Foliage.FoliageRuntime), typeof(DefaultExecutionOrder));
+            Assert.IsNotNull(uwOrder);
+            Assert.IsNotNull(folOrder);
+            Assert.That(uwOrder.order, Is.GreaterThan(folOrder.order),
+                "UnderwaterRuntime must run after FoliageRuntime so WaterLevel is never stale on frame 0");
+        }
+
+        [Test]
+        public void SurfaceAndGateClearOnRoomAndBattleTransitions()
+        {
+            var sense = new UnderwaterSense();
+            sense.TickAt("/map/bjyt/bjyt02/", battle: false, water: 0, listedOverlay: true, flatRoom: false, grid: false, swimGrid: false, now: 10);
+            sense.SurfaceForTest = 121.3f;
+            Assert.AreEqual(1f, UnderwaterParams.GateOf(sense).x, "bjyt02 is gated");
+
+            // Room change into a fully underwater room must clear Surface and Gate immediately
+            sense.TickAt("/map/stbv/stbv00/", battle: false, water: BattleView.WaterField, listedOverlay: false, flatRoom: false, grid: true, swimGrid: false, now: 10.05);
+            Assert.IsNull(sense.Surface, "old room's Surface must not survive a room transition");
+            Assert.AreEqual(Vector4.zero, UnderwaterParams.GateOf(sense), "gate must clear in a fully underwater room");
+
+            // Re-enter bjyt02 then enter a battle: Surface and Gate must clear
+            sense.TickAt("/map/bjyt/bjyt02/", battle: false, water: 0, listedOverlay: true, flatRoom: false, grid: false, swimGrid: false, now: 20);
+            sense.SurfaceForTest = 121.3f;
+            sense.TickAt("/map/bjyt/bjyt02/", battle: true, water: BattleView.WaterBattle, listedOverlay: false, flatRoom: false, grid: false, swimGrid: false, now: 20.05);
+            Assert.IsNull(sense.Surface, "field room's Surface must clear on entering a battle");
+            Assert.AreEqual(Vector4.zero, UnderwaterParams.GateOf(sense), "battle must not keep the field gate");
+
+            Assert.AreEqual(121.3f, UnderwaterSense.ResolveSurface(121.3f, 99f));
+            Assert.AreEqual(121.3f, UnderwaterSense.ResolveSurface(null, 121.3f), "fallback surface when foliage is off");
+            Assert.IsNull(UnderwaterSense.ResolveSurface(null, null));
+        }
+
+        // B381 review: dev-only census must never activate in release builds, must confine output and shot paths inside
+        // Paths.Data, and must sanitize tags so no look/level argument can traverse outside its folder.
+        [Test]
+        public void CensusNeverRunsInReleaseAndNeverWritesOutsideItsFolder()
+        {
+            Assert.IsFalse(UnderwaterCensus.Allowed(isDev: false, "census"), "release builds never run census");
+            Assert.IsFalse(UnderwaterCensus.Allowed(isDev: true, null));
+            Assert.IsFalse(UnderwaterCensus.Allowed(isDev: true, ""));
+            Assert.IsTrue(UnderwaterCensus.Allowed(isDev: true, "census"));
+
+            string root = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "ffxu-census-root");
+            Assert.IsNotNull(UnderwaterCensus.ResolveDirInRoot(root, "census"));
+            Assert.IsNotNull(UnderwaterCensus.ResolveDirInRoot(root, System.IO.Path.Combine(root, "sub")));
+            Assert.IsNull(UnderwaterCensus.ResolveDirInRoot(root, "../escape"), "relative traversal rejected");
+            Assert.IsNull(UnderwaterCensus.ResolveDirInRoot(root, "../../etc"), "parent traversal rejected");
+            Assert.IsNull(UnderwaterCensus.ResolveDirInRoot(root, root + "-sibling"), "sibling prefix rejected");
+            Assert.IsNull(UnderwaterCensus.ResolveDirInRoot(root, System.IO.Path.GetTempPath()), "outside root rejected");
+
+            string safe = UnderwaterCensus.SafeSegment("../../evil/look");
+            Assert.That(safe, Does.Not.Contain(".."));
+            Assert.That(safe, Does.Not.Contain("/"));
+            Assert.That(safe, Does.Not.Contain("\\"));
+
+            Assert.IsNotNull(UnderwaterCensus.ResolveChildPath(root, "frames-bjyt02-0-rem.tsv"));
+            Assert.IsNull(UnderwaterCensus.ResolveChildPath(root, "../outside.tsv"), "child path traversal rejected");
+        }
+
+        // B381 review: at 120 fps / x2, a single 60 Hz game-update drop spans 2 rendered frames ([50, 60, 60, 50]);
+        // a 1-frame-only reversal check misses it.
+        [Test]
+        public void CensusDetectsTwoFrameSingleUpdateOverlayDrops()
+        {
+            float[] Frame(float luma)
+            {
+                var row = new float[16 * 9 + 1];
+                for (int i = 0; i < row.Length; i++) row[i] = luma;
+                return row;
+            }
+            var frames = new System.Collections.Generic.List<float[]>
+            {
+                Frame(50f), Frame(60f), Frame(60f), Frame(50f), Frame(50f)
+            };
+            var res = UnderwaterCensus.ComputeFlicker(frames);
+            Assert.GreaterOrEqual(res.CellFlash, 16 * 9, "2-frame single-update drop must register as cell flashes");
+        }
+
         [Test]
         public void TargetOutlineShaderProvidesGridWarpPassesForUnderwaterDistortion()
         {
