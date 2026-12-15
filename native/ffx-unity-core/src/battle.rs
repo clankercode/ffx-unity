@@ -505,6 +505,55 @@ pub struct ReserveMember {
     pub armour_model: u16,
 }
 
+/// Lane B374: the battle gil window (window kinds 0x15/0x16: Spare Change,
+/// Bribe, Yojimbo's Pay), `TOInitGilInput`'s block at `0x01340454` that
+/// `TOWaitBtlWinInputGil` drives (`ffx_system::tolib::bridge::gil`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct GilInput {
+    /// The window kind (0x15 or 0x16) and the command whose list it is
+    /// (the open level's first cell: 0x3121 Spare Change/Bribe, 0x3122 Pay).
+    pub window: u8,
+    pub command: u16,
+    /// The number of places (the highest digit + 1) and the cursor's place
+    /// (0 the ones).
+    pub places: u8,
+    pub digit: u8,
+    /// The party's gil, the most the window takes, the amount entered and
+    /// the gil that would be left.
+    pub owned: i32,
+    pub most: i32,
+    pub amount: i32,
+    pub left: i32,
+}
+
+/// The battle gil window kinds (`TOBtlSetWindowLayout`'s 0x15/0x16).
+pub const GIL_WINDOWS: [u8; 2] = [0x15, 0x16];
+
+/// Lane B374: the gil window's state while the open list is one, else `None`.
+fn gil_input(mem: &impl Mem, list: &List) -> Option<GilInput> {
+    use ffx_system::tolib::bridge::gil;
+    if list.kind == 1 || !GIL_WINDOWS.contains(&list.window) {
+        return None;
+    }
+    let top = mem.read::<i16>(gil::TOP_DIGIT);
+    let digit = mem.read::<i16>(gil::DIGIT);
+    // the game keeps the cursor within 0..=8 (`wait_btl_win_input_gil`): anything else is not its block yet
+    if !(0..=8).contains(&top) || !(0..=top).contains(&digit) {
+        return None;
+    }
+    let byte = |v: i16| u8::try_from(v).unwrap_or(0);
+    Some(GilInput {
+        window: list.window,
+        command: list.cells.first().map_or(0, |c| c.id),
+        places: byte(top) + 1,
+        digit: byte(digit),
+        owned: mem.read(gil::OWNED),
+        most: mem.read(gil::MOST),
+        amount: mem.read(gil::AMOUNT),
+        left: mem.read(gil::LEFT),
+    })
+}
+
 /// What the battle UI shows of one update.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct View {
@@ -568,6 +617,10 @@ pub struct View {
     /// Lane B320: `MsGetBattleScene` (`field << 16 | formation`, 0 outside
     /// battle), for `ffxu_battle_scene` (kept out of the "FXBV" bytes).
     pub scene: u32,
+    /// Lane B374: the gil window's digits while the open list is one
+    /// (Bribe, Spare Change, Yojimbo's Pay), for `ffxu_battle_gil_input`
+    /// (kept out of the "FXBV" bytes).
+    pub gil: Option<GilInput>,
 }
 
 /// The game's live target lists (`TOBtlMakeTargetTargetBit`, lane B92).
@@ -609,6 +662,7 @@ impl Default for View {
             spoil_models: Vec::new(),
             aeons: None,
             scene: 0,
+            gil: None,
         }
     }
 }
@@ -1245,6 +1299,8 @@ pub fn read<S: Source>(source: &S, update: u32, overkills: &mut Overkills) -> Vi
         .as_ref()
         .and_then(crate::aeon_preview::summon_cells)
         .map(|cells| crate::aeon_preview::read_cached(&mut Overlay::new(source), &cells, &mut overkills.aeon_cache));
+    // lane B374: the gil window's digits (Bribe, Spare Change, Pay)
+    let gil = command_list.as_ref().and_then(|l| gil_input(&mem, l));
     profile::add(profile::LIST, list_started);
     // the order as it stands: the port without the menu command
     MENU_COMMAND_SET.set(&mut mem, 0);
@@ -1286,6 +1342,7 @@ pub fn read<S: Source>(source: &S, update: u32, overkills: &mut Overkills) -> Vi
         spoil_models: spoil_models(&mem),
         aeons,
         scene: ffx_battle::state::bridge::ms_get_battle_scene(&mem),
+        gil,
     }
 }
 
@@ -2203,6 +2260,57 @@ mod tests {
         m.u32(global, at);
         m.put(at, &1u16.to_le_bytes());
         m.put(at + 8, &[0, 0, 0xff, 0x0f, 0x40, 0, 0, 0, 0x20, 0, 0, 0]);
+    }
+
+    #[test]
+    fn the_gil_window_carries_its_digits_amount_and_most() {
+        use ffx_system::tolib::bridge::gil;
+        let m = battle();
+        kernel_table(&m, 0x0112_a92c, 0x2100_0000);
+        kernel_table(&m, 0x0112_a940, 0x2200_0000);
+        // Yojimbo's Pay: level 1 is the gil window (kind 0x16) listing one cell, 0x3122
+        let w = BTL_LEVELS + BTL_LEVEL;
+        let ids = 0x3300_0000;
+        m.put(BTL_ACTION_DEPTH, &[1]);
+        m.u32(w + 0x20, ids);
+        m.put(w + 0x44, &1u16.to_le_bytes());
+        m.put(w + 6, &[0x16]);
+        m.put(ids, &0x3122u16.to_le_bytes());
+        m.put(gil::TOP_DIGIT, &4i16.to_le_bytes());
+        m.put(gil::DIGIT, &1i16.to_le_bytes());
+        m.u32(gil::OWNED, 76_054);
+        m.u32(gil::MOST, 76_054);
+        m.u32(gil::AMOUNT, 120);
+        m.u32(gil::LEFT, 75_934);
+        let v = read(&m, 0, &mut Overkills::default());
+        assert_eq!(
+            v.gil,
+            Some(GilInput {
+                window: 0x16,
+                command: 0x3122,
+                places: 5,
+                digit: 1,
+                owned: 76_054,
+                most: 76_054,
+                amount: 120,
+                left: 75_934,
+            })
+        );
+        // Bribe's window (0x15) the same way
+        m.put(w + 6, &[0x15]);
+        m.put(ids, &0x3121u16.to_le_bytes());
+        let g = read(&m, 1, &mut Overkills::default()).gil.expect("Bribe's gil window");
+        assert_eq!((g.window, g.command), (0x15, 0x3121));
+        // a cursor outside the places is not the window's block yet
+        m.put(gil::DIGIT, &5i16.to_le_bytes());
+        assert_eq!(read(&m, 2, &mut Overkills::default()).gil, None);
+        m.put(gil::DIGIT, &0i16.to_le_bytes());
+        // another list, or the target pick after the window, has none
+        m.put(w + 6, &[6]);
+        assert_eq!(read(&m, 3, &mut Overkills::default()).gil, None);
+        m.put(w + 6, &[0x16]);
+        m.put(w + 2, &[1]);
+        assert_eq!(read(&m, 4, &mut Overkills::default()).gil, None);
     }
 
     #[test]
