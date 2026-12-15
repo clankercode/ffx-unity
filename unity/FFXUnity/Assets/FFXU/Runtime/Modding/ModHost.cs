@@ -613,6 +613,7 @@ end";
             if (m.Manifest.Api >= 27) Api27(m, ffxu); // lane B399 (25 blitz-scorers-cheat, 26 save-editor-1)
             if (m.Manifest.Api >= 28) Api28(m, ffxu, ui); // lane B421
             if (m.Manifest.Api >= 31) Api31(m, ffxu); // lane B432 (smart-autobattle)
+            if (m.Manifest.Api >= 32) Api32(m, ffxu); // lane B412 (capture-float)
             ffxu.Set("ui", ReadOnly(m, ui, "ffxu.ui"));
 
             var request = new Table(script);

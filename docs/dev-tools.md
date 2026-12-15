@@ -1587,8 +1587,9 @@ tools/xleft.sh run --timeout 300 -- --devsave=7 --language=en --assume-focus --m
 - `shot`: takes one still with the icon shown (for aspect / UI scale checks).
 
 `--selftest-capture-helper=capture|no-capture --devsave=N --battle=F,G,N --mods --assume-focus [--give-capture=CHR[,CHR...]]
-[--capture-shots=DIR] [--capture-shot-tag=NAME] [--capture-cost=S]` (lane B291) isolates FFXU's bundled `capture-helper`
-mod (API 13, copied with `enabled = true`). In the field it checks that the arena list was read; a plug-in without
+[--capture-shots=DIR] [--capture-shot-tag=NAME] [--capture-cost=S] [--capture-kill] [--capture-effect=ring|net]
+[--capture-clip=S]` (lanes B291 and B412) isolates FFXU's bundled `capture-helper`
+mod (API 13's badges, API 32's CAPTURED word; copied with `enabled = true`). In the field it checks that the arena list was read; a plug-in without
 `ffxu_capture_record` or `ffxu_selfcheck_give_capture` fails it with "native plug-in lacks ...: rebuild with
 tools/native.sh install-unity" (the player also logs that warning once per run). Then:
 - `capture`: puts Capture on the equipped weapons of `--give-capture` (save indices, default 0) before the battle (no
@@ -1598,6 +1599,15 @@ tools/native.sh install-unity" (the player also logs that warning once per run).
 - `no-capture`: no grant; the first three must read not ready and no window is shown (`no-capture.png`);
 - `--capture-cost=S` (either mode): S seconds each of the mod off, on, off, on in the battle (only this mod is switched):
   the mods' own time and allocations, main-thread work minus waits, render thread and GPU (mean, p95, p99).
+- `--capture-kill` (lane B412, either mode): after the badge checks it switches Supercharge on and attacks once. In
+  `capture` the fiend that dies must get one `CAPTURED` float word (`ffxu.float_word`, Mod API 32) and its arena row's
+  count must rise by exactly one; in `no-capture` no word may float and the count must not move. It logs where the word
+  started against the fiend's head and the middle of its body (canvas pixels), and takes `TAG-captured-1.png` (the ring
+  closing in), `TAG-captured-2.png` (the seal as the word lands) and `TAG-captured-3.png` (the word held).
+- `--capture-effect=ring|net`: the mod's *Captured effect* setting is written before the battle (`ring` is the default).
+- `--capture-clip=S`: S seconds of consecutive frames from just before the confirm, as `TAG-kill-clip/0000.jpg...` with
+  `frames.csv` (its first line says whether the rows are stored bottom first: `-vf vflip` when encoding with
+  `ffmpeg -framerate 60`).
 
 `--selftest-overhead-badges --devsave=82 --battle=57,0,1 --party=00060301020405ff --mods --assume-focus
 [--overhead-shots=DIR] [--overhead-cost=S]` (lane B375) runs `boss-bars`, `capture-helper` and `ronso-hint` together in a

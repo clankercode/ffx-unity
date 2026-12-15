@@ -54,9 +54,15 @@ namespace FFXU.Modding
         {
             public bool Valid;
             public float X, Y, Depth;
+            /// <summary>Lane B412: where the battler's root (its feet) is drawn, for the middle of its body: viewport x and y (y up from the bottom edge).</summary>
+            public bool HasBody;
+            public float BodyX, BodyY;
         }
         private readonly SmoothHeadCache[] _smoothHeads = new SmoothHeadCache[OverheadAnchorSmoother.MaxBattlers];
         private ModHudView.SmoothedHeadProvider _smoothHeadDelegate;
+        private ModHudView.BattlerPointsProvider _smoothPointsDelegate;
+        /// <summary>Lane B412: the HUD view exists only while a float word plays (no mod has a HUD group or a badge).</summary>
+        private bool _hudViewForWords;
         private int _smoothMap = -1;
         private bool _smoothBattle;
         /// <summary>Self-test toggle: bypasses anchor smoothing to measure raw vs smoothed jitter in the same battle.</summary>
@@ -125,6 +131,59 @@ namespace FFXU.Modding
         private readonly List<ModCardSlot> _cardSlots = new List<ModCardSlot>();
         public int HudBadgesShown => _hudView?.ShownBadges ?? 0;
         internal void CopyDrawnBadges(List<ModHudView.DrawnBadgeInfo> into) => _hudView?.CopyDrawnBadges(into);
+        /// <summary>
+        /// Lane B412: where <paramref name="battler"/> is drawn on a canvas of <paramref name="canvasW"/> x
+        /// <paramref name="canvasH"/> pixels (its head, the middle of its body and half its drawn height), for a float
+        /// word that plays over it. False when the battler is not on screen.
+        /// </summary>
+        internal bool TryGetBattlerPoints(int battler, float canvasW, float canvasH, out HudBattlerPoints pt)
+        {
+            pt = default;
+            if (!DisableAnchorSmootherForTest && (uint)battler < (uint)_smoothHeads.Length && _smoothHeads[battler].Valid)
+            {
+                ref var sh = ref _smoothHeads[battler];
+                pt.HeadX = sh.X * canvasW;
+                pt.HeadY = sh.Y * canvasH;
+                pt.Depth = sh.Depth;
+                bool hasBody = sh.HasBody && sh.BodyX >= -0.5f && sh.BodyX <= 1.5f && sh.BodyY >= -0.5f && sh.BodyY <= 1.5f;
+                BattlerCentre(pt.HeadX, pt.HeadY, hasBody, sh.BodyX * canvasW, (1f - sh.BodyY) * canvasH,
+                    out pt.CentreX, out pt.CentreY, out pt.Reach);
+                return true;
+            }
+            if (!TryGetSmoothedHead(battler, canvasW, canvasH, out pt.HeadX, out pt.HeadY, out pt.Depth)) return false;
+            pt.CentreX = pt.HeadX;
+            pt.CentreY = pt.HeadY;
+            pt.Reach = 0f;
+            return true;
+        }
+
+        /// <summary>
+        /// The middle of a battler from its head and its root (feet) on screen: a little below half way down (a body's
+        /// weight sits low) and half its height in pixels as the reach of an effect drawn around it. A battler whose
+        /// root is not drawn, or is not below its head, is taken at its head (reach 0: the caller's default).
+        /// </summary>
+        public static void BattlerCentre(float headX, float headY, bool hasBody, float bodyX, float bodyY,
+            out float x, out float y, out float reach)
+        {
+            if (!hasBody || bodyY <= headY + 4f)
+            {
+                x = headX;
+                y = headY;
+                reach = 0f;
+                return;
+            }
+            x = (headX + bodyX) * 0.5f;
+            y = headY + (bodyY - headY) * 0.56f;
+            reach = (bodyY - headY) * 0.5f;
+        }
+
+        private ModHudView NewHudView()
+        {
+            _smoothHeadDelegate ??= TryGetSmoothedHead;
+            _smoothPointsDelegate ??= TryGetBattlerPoints;
+            return new ModHudView(_host) { SmoothedHead = _smoothHeadDelegate, BattlerPoints = _smoothPointsDelegate };
+        }
+
         internal bool TryGetSmoothedHead(int battler, float canvasW, float canvasH, out float x, out float y, out float depth)
         {
             if (!DisableAnchorSmootherForTest && (uint)battler < (uint)_smoothHeads.Length && _smoothHeads[battler].Valid)
@@ -352,13 +411,19 @@ namespace FFXU.Modding
                 _windows.TickAnchored(s, baseHidden, _state.Battle, mainMenu, now, _state.Paused);
             }
             _host.Badges.SyncBuiltIns(_state, _state.Classic);
-            if (_hudView == null && (_host.HudGroups.Count > 0 || _host.Badges.Badges.Count > 0))
+            if (_hudView == null && (_host.HudGroups.Count > 0 || _host.Badges.Badges.Count > 0 || _host.HudWords.Count > 0))
             {
-                _hudView = new ModHudView(_host);
-                _smoothHeadDelegate ??= TryGetSmoothedHead;
-                _hudView.SmoothedHead = _smoothHeadDelegate;
+                // Lane B412: a mod that only floats words gets a view for as long as one has something to draw
+                _hudViewForWords = _host.HudGroups.Count == 0 && _host.Badges.Badges.Count == 0;
+                _hudView = NewHudView();
             }
             _hudView?.Tick(s, baseHidden || nameEntryOpen || _sphereOpen, _state.Battle, mainMenu, now, _state.Paused, _windows);
+            if (_hudViewForWords && _hudView != null && _host.HudWords.Count == 0 && !_hudView.HasTransientContent(now))
+            {
+                _hudView.Dispose();
+                _hudView = null;
+                _hudViewForWords = false;
+            }
             _windows?.TickFollow(s, baseHidden, _state.Battle, mainMenu, _hudView);
         }
 
@@ -404,12 +469,7 @@ namespace FFXU.Modding
             bool nameEntryOpen = Ui.Instance is { NameEntry: { Open: true } };
             bool baseHidden = BaseWindowsHidden(s);
             bool paused = game.IsPaused || s.World.Paused;
-            if (_hudView == null && _host.Badges.Badges.Count > 0)
-            {
-                _hudView = new ModHudView(_host);
-                _smoothHeadDelegate ??= TryGetSmoothedHead;
-                _hudView.SmoothedHead = _smoothHeadDelegate;
-            }
+            if (_hudView == null && _host.Badges.Badges.Count > 0) _hudView = NewHudView();
             _hudView?.Tick(s, baseHidden || nameEntryOpen, battle: true, gameMenu: mainMenu,
                 Time.realtimeSinceStartupAsDouble, paused: paused, windows: null);
         }
@@ -496,6 +556,7 @@ namespace FFXU.Modding
             _windows = null;
             _hudView?.Dispose();
             _hudView = null;
+            _hudViewForWords = false;
             _lastMap = -1;
             _lastTurn = -1;
             _wasBattle = false;
@@ -1039,6 +1100,9 @@ namespace FFXU.Modding
                                     X = smPx.x / pxW,
                                     Y = smPx.y / pxH,
                                     Depth = smoothVp.z > 0f ? smoothVp.z : 10f,
+                                    HasBody = hasBody && bodyVp.z > 0f,
+                                    BodyX = bodyVp.x,
+                                    BodyY = bodyVp.y,
                                 };
                             }
                         }

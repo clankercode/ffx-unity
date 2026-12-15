@@ -333,6 +333,7 @@ namespace FFXU.Modding
             if (!leftBattle && !mapChanged) return;
 
             _detached.ClearBattleOnly();
+            ClearFloatWords(); // lane B412: a word plays over a fiend in this battle only
             foreach (var gs in _groups.Values)
             {
                 if (IsBattleOnly(gs.Model.Show))
@@ -378,6 +379,7 @@ namespace FFXU.Modding
             if (!float.IsFinite(_canvasW) || !float.IsFinite(_canvasH) || _canvasW <= 1f || _canvasH <= 1f) return;
 
             ConsumeFloats(animNow, battle);
+            ConsumeFloatWords(animNow, battle); // lane B412 (API 32): words mods queued since the last frame
             if (modelsDirty) DetachAndRemoveGoneModels(animNow, battle);
             PruneDetached(animNow);
 
@@ -562,6 +564,9 @@ namespace FFXU.Modding
 
             // Pass 3b (lane B375): draw per-battler over-head badge rows above their bars (or smoothed heads)
             DrawBadgeRows(battle, gameMenu, hidden, scale, animNow, dt, hasBossBand, bossBand, hudCount);
+
+            // Pass 3c (lane B412): float words over their battlers (their ring is on the canvas, their net over the labels)
+            DrawFloatWords(hidden, battle, scale, animNow, dt);
 
             // Pass 4: draw detached floats that outlived removed bars/groups
             if (!hidden)
@@ -1761,14 +1766,9 @@ namespace FFXU.Modding
                             float baseWSize = Mathf.Max(10f, ov.WordPxTo * us);
                             float curWSize = Mathf.Max(10f, wpx * us);
                             float wk = curWSize / baseWSize;
-                            float tls = lsEm * wpx * us;
-                            float tw = 0f;
-                            for (int gi = 0; gi < OverkillLetters.Length; gi++)
-                            {
-                                _wordGx[gi] = tw;
-                                float adv = OverkillLetterEm[gi] * baseWSize * wk;
-                                tw += adv + (gi < OverkillLetters.Length - 1 ? tls : 0f);
-                            }
+                                            float tls = lsEm * wpx * us;
+                            // Lane B412: the same letter layout and placement as the float words
+                            float tw = HudWordLayout.Layout(OverkillLetterEm, OverkillLetters.Length, baseWSize, wk, tls, _wordGx);
                             float wcx = ov.WordCenterX(baseAx, restNumW);
                             float wcy = ov.WordCentreY(travel, restAy, baseFont, us);
                             float wx0 = wcx - tw * 0.5f;
@@ -1778,17 +1778,20 @@ namespace FFXU.Modding
                             float waEff = wa * alpha * (1f - 0.5f * travel * l.Alpha);
                             float haloPx = wHalo * us;
 
-                            for (int gi = 0; gi < OverkillLetters.Length; gi++)
+                            // Each letter burns on its own (alpha, rise, heat); the shared placement lays them down
+                            int gl = OverkillLetters.Length;
+                            for (int gi = 0; gi < gl; gi++)
                             {
-                                ov.WordGlyph(gi, OverkillLetters.Length, l.Kt, out float ga, out float gdy, out float gheat);
-                                if (ga <= 0.004f) continue;
-                                float letterA = waEff * ga;
-                                if (letterA <= 0.003f) continue;
-                                uint gcol = HudPhaseAnim.BurnRgb(wrgb, gheat);
-                                PlaceLabel(OverkillLetters[gi], "cinzel", baseWSize, 0f, gcol, letterA,
-                                    wx0 + _wordGx[gi], wty + gdy * us, 0, true, false, wk, wk, 0f,
-                                    underLayer: true, haloRadius: haloPx, haloColor: gcol);
+                                ov.WordGlyph(gi, gl, l.Kt, out _wordGlyphAlpha[gi], out _wordGlyphDy[gi], out float gheat);
+                                _wordGlyphCol[gi] = HudPhaseAnim.BurnRgb(wrgb, gheat);
                             }
+                            PlaceTrackedWord(new TrackedWord
+                            {
+                                Letters = OverkillLetters, Count = gl, Xs = _wordGx, Size = baseWSize, Scale = wk,
+                                Left = wx0, Top = wty, Unit = us, Rgb = wrgb, Alpha = waEff,
+                                GlyphAlpha = _wordGlyphAlpha, GlyphDy = _wordGlyphDy, GlyphCol = _wordGlyphCol,
+                                UnderLayer = true, HaloPx = haloPx,
+                            });
 
                             // Rising burn-away embers during the last 840 ms (drawn OVER text on _frontCanvas)
                             if (l.Kt >= ov.WordFadeFrom)
@@ -3061,6 +3064,7 @@ namespace FFXU.Modding
             bool modelsDirty = _hudVersion != _host.HudVersion;
             if (modelsDirty) SyncAddModels();
             ConsumeFloats(animNow, battle);
+            ConsumeFloatWords(animNow, battle);
             if (modelsDirty) DetachAndRemoveGoneModels(animNow, battle);
             PruneDetached(animNow);
 
@@ -3091,6 +3095,7 @@ namespace FFXU.Modding
                 gs.Shown = true;
                 DrawGroup(gs, animNow, dt, gs.Alpha, ref anyGlass, ref shownBars, ref shownPlates);
             }
+            DrawFloatWords(false, battle, scale, animNow, dt);
             for (int i = 0; i < _labels.Count; i++)
                 if (!_labels[i].Used && _labels[i].Container.style.display != DisplayStyle.None)
                     _labels[i].Container.style.display = DisplayStyle.None;
@@ -3141,6 +3146,7 @@ namespace FFXU.Modding
             bool modelsDirty = _hudVersion != _host.HudVersion;
             if (modelsDirty) SyncAddModels();
             ConsumeFloats(now, battle);
+            ConsumeFloatWords(now, battle);
             if (modelsDirty) DetachAndRemoveGoneModels(now, battle);
             PruneDetached(now);
         }
@@ -3203,6 +3209,7 @@ namespace FFXU.Modding
         {
             _groups.Clear(); _bars.Clear(); _plates.Clear(); _texts.Clear(); _groupsByKey.Clear();
             _detached.Clear();
+            ClearFloatWords();
             _labels.Clear();
             _underLabels.Clear();
             DisposeBadges();

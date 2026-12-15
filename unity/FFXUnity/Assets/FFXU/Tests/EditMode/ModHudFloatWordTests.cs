@@ -1,0 +1,465 @@
+// FFXU (lane B412, capture-float): EditMode tests for float words in the HUD view (mod API 32): the word condenses over
+// the middle of its battler, follows it, holds its place when the battler is gone, ends on time, at the battle's end and
+// when its mod stops; the three styles draw what they should; nothing allocates while none plays or while one does.
+using System;
+using System.Collections.Generic;
+using System.IO;
+using FFXU.Modding;
+using FFXU.Runtime.Allocation;
+using NUnit.Framework;
+using UnityEngine;
+using UnityEngine.UIElements;
+
+namespace FFXU.Tests.EditMode
+{
+    public class ModHudFloatWordTests
+    {
+        private sealed class FakeServices : IModServices
+        {
+            public void Log(string modId, string message, bool error) { }
+            public void Toast(string modId, string text, bool error) { }
+            public void SetPanel(string modId, string title, IReadOnlyList<string> lines) { }
+            public string RequestSpeed(double speed) => null;
+            public string RequestPause(object owner, bool on) => null;
+            public string RequestQuickSave() => null;
+            public string BindKey(string modId, string modName, string name, string key, string label) => null;
+            public void ReleaseKeys(string modId) { }
+            public string ReadMonsterJson(int id) => null;
+            public string ReadKernelJson(string table, int id, out string error) { error = "n/a"; return null; }
+            public string ReadMessage(string document, string key, out string error) { error = "n/a"; return null; }
+            public string RegisterFileOverride(string modId, string archivePath, string hostPath) => null;
+            public bool ClearFileOverride(string modId, string archivePath) => false;
+            public void ClearFileOverrides(string modId) { }
+            public ModFireState ReadFireState() => default;
+            public FFXU.Runtime.UI.Blitz.BlitzState ReadBlitzState() => null;
+            public FFXU.Runtime.UI.FieldMenu.ExtraMenusState ReadExtraMenusState() => null;
+            public string SetFireTuning(string modId, float? brightness, float? warmth, bool? weaponFire, bool? bladeFire = null, bool? gearFire = null, string bladeStyle = null) => null;
+            public void ClearFireTuning(string modId) { }
+            public int RegisterClipOverride(string modId, ModClipRequest request, out string error) { error = "n/a"; return 0; }
+            public bool ClearClipOverride(string modId, int id) => false;
+            public void ClearClipOverrides(string modId) { }
+            public bool ReadRig(string model, out IReadOnlyList<string> bones, out IReadOnlyList<string> sockets, out string kind, out string error)
+            { bones = null; sockets = null; kind = null; error = "n/a"; return false; }
+            public bool ReadSocket(int slot, string name, out ModSocket frame, out string error)
+            { frame = default; error = "n/a"; return false; }
+        }
+
+        private const float W = 1280f, H = 720f;
+        /// <summary>The HUD's scale at 720 px high (its reference is 1080p).</summary>
+        private const float S = 720f / 1080f;
+        private const float HeadY = 300f, CentreX = 640f, CentreY = 420f, Reach = 120f;
+
+        private string _tempDir, _modsDir, _bundledDir;
+
+        [SetUp]
+        public void SetUp()
+        {
+            _tempDir = Path.Combine(Path.GetTempPath(), "ffxu-float-word-" + Guid.NewGuid().ToString("N"));
+            _modsDir = Path.Combine(_tempDir, "mods");
+            _bundledDir = Path.Combine(_tempDir, "bundled");
+            Directory.CreateDirectory(_modsDir);
+            Directory.CreateDirectory(_bundledDir);
+        }
+
+        [TearDown]
+        public void TearDown()
+        {
+            try { if (Directory.Exists(_tempDir)) Directory.Delete(_tempDir, true); } catch { }
+        }
+
+        /// <summary>
+        /// A host whose one mod (API 32) counts its updates in <c>n</c> and runs <paramref name="body"/> on each.
+        /// </summary>
+        private ModHost HostWith(string body)
+        {
+            string dir = Path.Combine(_modsDir, "words");
+            Directory.CreateDirectory(dir);
+            File.WriteAllText(Path.Combine(dir, "mod.toml"), "id = \"words\"\nname = \"words\"\nversion = \"1.0.0\"\napi = 32\nenabled = true\n");
+            File.WriteAllText(Path.Combine(dir, "main.lua"),
+                "local n = 0\nffxu.on('update', function()\n  n = n + 1\n  " + body + "\nend)\n");
+            var host = new ModHost(new FakeServices(), new ModState());
+            host.LoadAll(_modsDir, _bundledDir);
+            Assert.That(host.Find("words").Running, Is.True, host.Find("words").Error);
+            return host;
+        }
+
+        /// <summary><paramref name="calls"/> on the mod's first update only.</summary>
+        private static string Once(string calls) => "if n == 1 then " + calls + " end";
+
+        private const string Hold = "{ duration = 6 }";
+
+        /// <summary>
+        /// A view over one such mod, on a 1280x720 canvas, with every battler drawn where <see cref="Point"/> says
+        /// (<see cref="OnScreen"/> false: not drawn). Its first update has run and the frame after it has been drawn, so
+        /// a word the mod floated then has just started (age 0).
+        /// </summary>
+        private sealed class Rig : IDisposable
+        {
+            internal readonly ModHost Host;
+            internal readonly ModHudView View;
+            internal HudBattlerPoints Point = new HudBattlerPoints
+            { HeadX = CentreX, HeadY = HeadY, CentreX = CentreX, CentreY = CentreY, Reach = Reach, Depth = 10f };
+            internal bool OnScreen;
+            internal double T = 1.0, Start;
+            /// <summary>Where each battler is drawn, when not the one <see cref="Point"/>.</summary>
+            internal Func<int, HudBattlerPoints> Place;
+
+            internal Rig(ModHudFloatWordTests test, string body, bool onScreen = true)
+            {
+                OnScreen = onScreen;
+                Host = test.HostWith(body);
+                View = new ModHudView(Host);
+                View.AttachForTest(new VisualElement(), W, H);
+                View.BattlerPointsForTest = (int b, float w, float h, out HudBattlerPoints pt) =>
+                {
+                    pt = Place != null ? Place(b) : Point;
+                    return OnScreen;
+                };
+                Host.Fire(ModEvent.Update);
+                Tick();
+                Start = T;
+            }
+
+            /// <summary>One frame (1/60 s later by default).</summary>
+            internal void Tick(double dt = 1.0 / 60.0, bool battle = true)
+            {
+                T += dt;
+                View.TickDrawForTest(T, W, H, battle);
+            }
+
+            /// <summary>Draws to <paramref name="age"/> seconds after the rig's first frame.</summary>
+            internal void To(double age)
+            {
+                while (T < Start + age - 1e-9) Tick();
+            }
+
+            /// <summary>The mod's next update.</summary>
+            internal void Update() => Host.Fire(ModEvent.Update);
+
+            internal bool Letter(char c, out Label fill, out VisualElement box) =>
+                View.TryGetActiveLabelForTest(c.ToString(), false, out _, out fill, out box);
+
+            /// <summary>How many different letters of <paramref name="word"/> are down this frame.</summary>
+            internal int Letters(string word)
+            {
+                int n = 0;
+                foreach (char c in word) if (View.TryGetActiveLabelForTest(c.ToString(), false, out _, out _, out _)) n++;
+                return n;
+            }
+
+            public void Dispose() => View.Dispose();
+        }
+
+        private static float X(VisualElement box) => box.style.translate.value.x.value;
+        private static float Y(VisualElement box) => box.style.translate.value.y.value;
+
+        /// <summary>Where the first letter of a settled word starts: the word is centred on <paramref name="cx"/>.</summary>
+        private static float LeftOf(string word, float size, float spacing, float unit, float cx)
+        {
+            int n = word.Length;
+            var em = new float[n];
+            var xs = new float[n];
+            for (int i = 0; i < n; i++) em[i] = HudGeom.CinzelAdvanceEm(word[i]);
+            float font = size * unit;
+            return cx - HudWordLayout.Layout(em, n, font, 1f, spacing * font, xs) * 0.5f;
+        }
+
+        private const float Settled = HudFloatWordAnim.WordInAt + HudFloatWordAnim.WordInSec + 0.05f;
+
+        // ---- where the word is, and how long it lasts ----------------------------------------------------------------
+
+        [Test]
+        public void FloatWordCondensesOverTheMiddleOfItsBattlerAndEnds()
+        {
+            using var rig = new Rig(this, Once("ffxu.float_word(20, 'Captured', { duration = 1.0 })"));
+            Assert.That(rig.View.LiveFloatWordCount, Is.EqualTo(1));
+            Assert.That(rig.Host.HudWords.Count, Is.EqualTo(0), "the view took the queued word");
+            Assert.That(rig.Letters("CAPTURED"), Is.EqualTo(0), "nothing is drawn before the word starts to condense");
+            Assert.That(rig.View.TryGetLiveFloatWord("words", 20, rig.T, out var info), Is.True);
+            Assert.That(info.Text, Is.EqualTo("CAPTURED"), "upper case as given to the canvas");
+            Assert.That((info.X, info.Y, info.Reach), Is.EqualTo((CentreX, CentreY, Reach)), "over the fiend's middle");
+
+            rig.To(Settled);
+            Assert.That(rig.Letters("CAPTURED"), Is.EqualTo(8), "every letter of the word is down");
+            Assert.That(rig.Letter('C', out _, out var first), Is.True);
+            Assert.That(rig.Letter('D', out _, out var last), Is.True);
+            Assert.That(X(first), Is.EqualTo(LeftOf("CAPTURED", 30f, 0.18f, S, CentreX)).Within(0.05f), "the word is centred on the fiend");
+            Assert.That(X(last), Is.GreaterThan(X(first)), "letters run left to right");
+            Assert.That(Y(first), Is.EqualTo(CentreY - 0.57f * 30f * S).Within(0.05f), "the capitals' middle is the fiend's middle");
+
+            rig.To(HudFloatWordAnim.TotalSec(1.0f) + 0.1);
+            Assert.That(rig.View.LiveFloatWordCount, Is.EqualTo(0), "the word is gone when its time is up");
+            Assert.That(rig.Letters("CAPTURED"), Is.EqualTo(0));
+        }
+
+        [Test]
+        public void FloatWordIsDroppedWhenItsBattlerIsNotOnScreen()
+        {
+            using var rig = new Rig(this, Once("ffxu.float_word(20, 'CAPTURED', " + Hold + ")"), onScreen: false);
+            Assert.That(rig.View.LiveFloatWordCount, Is.EqualTo(0), "there is nothing to float over");
+            Assert.That(rig.Host.HudWords.Count, Is.EqualTo(0), "and the word is not kept for later");
+            rig.OnScreen = true;
+            rig.To(1.0);
+            Assert.That(rig.Letters("CAPTURED"), Is.EqualTo(0));
+        }
+
+        [Test]
+        public void FloatWordFollowsItsBattlerWhileItIsDrawnThenHoldsItsLastPlace()
+        {
+            using var rig = new Rig(this, Once("ffxu.float_word(20, 'CAPTURED', " + Hold + ")"));
+            rig.To(0.20);
+            rig.Point = new HudBattlerPoints { HeadX = 760f, HeadY = HeadY, CentreX = 760f, CentreY = CentreY, Reach = Reach, Depth = 10f };
+            rig.To(0.50);
+            Assert.That(rig.View.TryGetLiveFloatWord("words", 20, rig.T, out var moved), Is.True);
+            Assert.That(moved.X, Is.GreaterThan(CentreX + 40f).And.LessThan(760f), "the word eases after its battler, a step behind");
+            Assert.That(moved.Y, Is.EqualTo(CentreY).Within(0.01f));
+
+            // The battler is gone (its death is over): the word stays where it last was
+            rig.OnScreen = false;
+            float held = moved.X;
+            rig.To(1.5);
+            Assert.That(rig.View.TryGetLiveFloatWord("words", 20, rig.T, out var still), Is.True);
+            Assert.That(still.X, Is.EqualTo(held).Within(0.01f), "no jump when the battler vanishes");
+        }
+
+        [Test]
+        public void FloatWordHeadAnchorAndOffsetsMoveTheWord()
+        {
+            using (var head = new Rig(this, Once("ffxu.float_word(20, 'CAPTURED', { anchor = 'head' })")))
+            {
+                Assert.That(head.View.TryGetLiveFloatWord("words", 20, head.T, out var atHead), Is.True);
+                Assert.That((atHead.X, atHead.Y), Is.EqualTo((CentreX, HeadY)), "over the fiend's head instead");
+            }
+            using (var off = new Rig(this, Once("ffxu.float_word(20, 'CAPTURED', { x = 100, y = -50, scale = 2 })")))
+            {
+                off.To(Settled);
+                float unit = S * 2f;
+                float cx = CentreX + 100f * unit, cy = CentreY - 50f * unit;
+                Assert.That(off.Letter('C', out _, out var first), Is.True);
+                Assert.That(X(first), Is.EqualTo(LeftOf("CAPTURED", 30f, 0.18f, unit, cx)).Within(0.05f), "the offset moves the word, the scale grows it");
+                Assert.That(Y(first), Is.EqualTo(cy - 0.57f * 30f * unit).Within(0.05f));
+            }
+        }
+
+        [Test]
+        public void FloatWordRisesAsItFades()
+        {
+            using var rig = new Rig(this, Once("ffxu.float_word(20, 'CAPTURED', { duration = 0.5, rise = 100 })"));
+            rig.To(Settled);
+            Assert.That(rig.Letter('C', out _, out var before), Is.True);
+            float y0 = Y(before);
+            Assert.That(before.style.opacity.value, Is.EqualTo(1f).Within(0.01f));
+            rig.To(HudFloatWordAnim.HoldEnd(0.5f) + HudFloatWordAnim.FadeSec * 0.5);
+            Assert.That(rig.Letter('C', out _, out var after), Is.True);
+            Assert.That(Y(after), Is.LessThan(y0 - 20f), "the word lifts as it goes");
+            Assert.That(after.style.opacity.value, Is.InRange(0.3f, 0.7f), "half way through its rise it is half faded");
+            rig.To(HudFloatWordAnim.TotalSec(0.5f) + 0.05);
+            Assert.That(rig.View.LiveFloatWordCount, Is.EqualTo(0));
+        }
+
+        [Test]
+        public void TwoWordsAtOnceKeepTheirOwnLettersAndANewOneForABattlerReplacesTheOld()
+        {
+            string body = "if n == 1 then ffxu.float_word(20, 'CAPTURED', " + Hold + ") ffxu.float_word(21, 'STOLEN', " + Hold + ")"
+                + " elseif n == 2 then ffxu.float_word(20, 'TAKEN', " + Hold + ") end";
+            using var rig = new Rig(this, body);
+            rig.Place = b => new HudBattlerPoints
+            { HeadX = b == 20 ? 420f : 860f, HeadY = HeadY, CentreX = b == 20 ? 420f : 860f, CentreY = CentreY, Reach = Reach, Depth = 10f };
+            // The words started over the default point; while their fiends are drawn they follow them
+            rig.To(HudFloatWordAnim.TrackSec + 0.1);
+            Assert.That(rig.View.LiveFloatWordCount, Is.EqualTo(2));
+            Assert.That(rig.View.TryGetLiveFloatWord("words", 21, rig.T, out var stolen), Is.True);
+            Assert.That(stolen.Text, Is.EqualTo("STOLEN"));
+            Assert.That(rig.Letter('C', out _, out var c), Is.True);
+            Assert.That(X(c), Is.EqualTo(LeftOf("CAPTURED", 30f, 0.18f, S, 420f)).Within(0.5f), "CAPTURED over its fiend");
+            Assert.That(rig.Letter('S', out _, out var s), Is.True);
+            Assert.That(X(s), Is.EqualTo(LeftOf("STOLEN", 30f, 0.18f, S, 860f)).Within(0.5f), "STOLEN over the other");
+
+            rig.Update();
+            rig.To(rig.T - rig.Start + 0.5);
+            Assert.That(rig.View.LiveFloatWordCount, Is.EqualTo(2), "the new word for battler 20 took the old one's place");
+            Assert.That(rig.View.TryGetLiveFloatWord("words", 20, rig.T, out var taken), Is.True);
+            Assert.That(taken.Text, Is.EqualTo("TAKEN"));
+            Assert.That(rig.Letters("TAKEN"), Is.EqualTo(5));
+            Assert.That(rig.Letters("STOLEN"), Is.EqualTo(6));
+        }
+
+        [Test]
+        public void FloatWordEndsWhenTheBattleEndsOrItsModStopsOrClears()
+        {
+            using (var rig = new Rig(this, Once("ffxu.float_word(20, 'CAPTURED', " + Hold + ")")))
+            {
+                rig.To(0.5);
+                Assert.That(rig.View.LiveFloatWordCount, Is.EqualTo(1));
+                rig.Tick(battle: false);
+                Assert.That(rig.View.LiveFloatWordCount, Is.EqualTo(0), "a word belongs to the battle it was floated in");
+            }
+            using (var stopped = new Rig(this, Once("ffxu.float_word(20, 'CAPTURED', " + Hold + ")")))
+            {
+                stopped.Host.SetEnabled("words", false);
+                stopped.Tick();
+                Assert.That(stopped.View.LiveFloatWordCount, Is.EqualTo(0), "a stopped mod's word goes with it");
+            }
+            using (var cleared = new Rig(this, "if n == 1 then ffxu.float_word(20, 'CAPTURED', " + Hold + ") elseif n == 2 then ffxu.draw.clear() end"))
+            {
+                cleared.To(0.5);
+                Assert.That(cleared.View.LiveFloatWordCount, Is.EqualTo(1));
+                cleared.Update();
+                cleared.Tick();
+                Assert.That(cleared.View.LiveFloatWordCount, Is.EqualTo(0), "ffxu.draw.clear() takes the word with the rest of the mod's HUD");
+            }
+        }
+
+        // ---- the styles ----------------------------------------------------------------------------------------------
+
+        [Test]
+        public void RingNetAndPlainDrawTheirOwnGeometry()
+        {
+            // While the seal closes (0.20 s in): the ring is behind the labels, the net in front of them, plain nothing yet
+            using (var ring = new Rig(this, Once("ffxu.float_word(20, 'CAPTURED')")))
+            {
+                ring.To(0.20);
+                Assert.That(ring.View.MainVertexCount, Is.GreaterThan(0), "the ring closes behind the word");
+                Assert.That(ring.View.FrontVertexCount, Is.EqualTo(0), "the ring draws nothing in front of the labels");
+            }
+            using (var net = new Rig(this, Once("ffxu.float_word(20, 'CAPTURED', { style = 'net' })")))
+            {
+                net.To(0.20);
+                Assert.That(net.View.FrontVertexCount, Is.EqualTo(14 * 4), "the lattice is 14 lines over the fiend, in front of the labels");
+                Assert.That(net.View.MainVertexCount, Is.EqualTo(0));
+            }
+            using (var plain = new Rig(this, Once("ffxu.float_word(20, 'CAPTURED', { style = 'plain' })")))
+            {
+                plain.To(0.20);
+                Assert.That((plain.View.MainVertexCount, plain.View.FrontVertexCount), Is.EqualTo((0, 0)), "plain has no effect before its glow");
+                plain.To(HudFloatWordAnim.SealSec + 0.05);
+                Assert.That(plain.View.MainVertexCount, Is.GreaterThan(0), "then the glow behind the word");
+            }
+        }
+
+        [Test]
+        public void GlowOffLeavesOnlyTheWord()
+        {
+            using var rig = new Rig(this, Once("ffxu.float_word(20, 'CAPTURED', { glow = 0 })"));
+            rig.To(HudFloatWordAnim.SealSec + 0.1);
+            Assert.That((rig.View.MainVertexCount, rig.View.FrontVertexCount), Is.EqualTo((0, 0)), "no ring, no glow, no motes");
+            rig.To(Settled);
+            Assert.That((rig.View.MainVertexCount, rig.View.FrontVertexCount), Is.EqualTo((0, 0)));
+            Assert.That(rig.Letters("CAPTURED"), Is.EqualTo(8), "the word itself still plays");
+        }
+
+        // ---- no allocation -------------------------------------------------------------------------------------------
+
+        [Test]
+        public void FloatWordsAllocateNothingWhileIdleOrPlaying()
+        {
+            if (!AllocCounter.Available) Assert.Inconclusive("AllocCounter unavailable on this runtime");
+            using (var idle = new Rig(this, Once("")))
+            {
+                idle.To(0.2);
+                long idleAlloc = Allocations.LeastBytes(() =>
+                {
+                    long before = AllocCounter.TotalBytes();
+                    for (int f = 0; f < 120; f++) idle.Tick();
+                    return AllocCounter.Since(before);
+                });
+                Assert.That(idleAlloc, Is.EqualTo(0), $"120 frames with no word must allocate 0 bytes (allocated {idleAlloc} B)");
+            }
+
+            // The mod floats a word on every odd update. Each window: two updates (one of them floats), then 120 frames
+            // (2 s) of a 6 s word from its first frame: the ring closing, the seal, the motes, the word condensing, its hold.
+            string body = "if n % 2 == 1 then ffxu.float_word(20, 'CAPTURED', " + Hold + ") end";
+            using var play = new Rig(this, body);
+            void Window()
+            {
+                play.Update();
+                play.Update();
+                long before = AllocCounter.TotalBytes();
+                for (int f = 0; f < 120; f++) play.Tick();
+                _windowBytes = AllocCounter.Since(before);
+            }
+            for (int round = 0; round < 3; round++) Window();
+            Assert.That(play.View.LiveFloatWordCount, Is.EqualTo(1));
+            long playAlloc = Allocations.LeastBytes(() => { Window(); return _windowBytes; });
+            Assert.That(playAlloc, Is.EqualTo(0), $"120 frames with a word playing must allocate 0 bytes (allocated {playAlloc} B)");
+            Assert.That(play.View.LiveFloatWordCount, Is.EqualTo(1), "the word is still playing after the window");
+        }
+
+        [System.NonSerialized] private long _windowBytes;
+
+        // ---- the pieces ----------------------------------------------------------------------------------------------
+
+        [Test]
+        public void TrackedWordLayoutSpacesLettersByTheirAdvances()
+        {
+            // OVERKILL's own advances (B338): the layout is the one its word always had
+            const string word = "OVERKILL";
+            var em = new float[word.Length];
+            var xs = new float[word.Length];
+            for (int i = 0; i < word.Length; i++) em[i] = HudGeom.CinzelAdvanceEm(word[i]);
+            float width = HudWordLayout.Layout(em, word.Length, 30f, 1f, 2f, xs);
+            Assert.That(xs[0], Is.EqualTo(0f));
+            Assert.That(width, Is.EqualTo(xs[word.Length - 1] + em[word.Length - 1] * 30f).Within(1e-4f), "no tracking after the last letter");
+            for (int i = 1; i < word.Length; i++)
+                Assert.That(xs[i] - xs[i - 1], Is.EqualTo(em[i - 1] * 30f + 2f).Within(1e-4f), $"letter {i}");
+
+            Assert.That(HudGeom.CinzelAdvanceEm('W'), Is.EqualTo(0.97f), "the measured table");
+            Assert.That(HudGeom.CinzelAdvanceEm('I'), Is.EqualTo(0.39f));
+            Assert.That(HudGeom.CinzelAdvanceEm(' '), Is.EqualTo(0.25f));
+            Assert.That(HudGeom.CinzelAdvanceEm('a'), Is.EqualTo(0.72f * 0.92f).Within(1e-6f), "lower case is the capital's, a little narrower");
+            Assert.That(ReferenceEquals(HudWordLayout.Glyph('A'), HudWordLayout.Glyph('A')), Is.True, "a letter's string is kept, not made again");
+        }
+
+        [Test]
+        public void FloatWordTimingClosesAtBothEndsAndOnlyDims()
+        {
+            foreach (float duration in new[] { 0.2f, 0.9f, 6f })
+            {
+                void At(float t, out float a, out float k, out float spread, out float heat, out float rise) =>
+                    HudFloatWordAnim.Word(t, duration, out a, out k, out spread, out heat, out rise);
+
+                At(-1f, out var a, out var k, out var spread, out var heat, out var rise);
+                Assert.That((a, k, spread, heat, rise), Is.EqualTo((0f, 1.30f, 2.30f, 1f, 0f)), "before the word starts");
+                At(HudFloatWordAnim.WordInAt + HudFloatWordAnim.WordInSec - 0.001f, out a, out k, out spread, out heat, out rise);
+                Assert.That((k, spread, rise), Is.EqualTo((1f, 1f, 0f)), "settled and holding");
+                Assert.That(a, Is.EqualTo(1f).Within(1e-4f), "full");
+                Assert.That(heat, Is.EqualTo(0f).Within(1e-4f), "cooled to its colour");
+
+                float last = 1f;
+                for (float t = HudFloatWordAnim.HoldEnd(duration); t < HudFloatWordAnim.TotalSec(duration); t += 1f / 240f)
+                {
+                    At(t, out a, out k, out spread, out heat, out rise);
+                    Assert.That(a, Is.LessThanOrEqualTo(last + 1e-5f), $"t={t}: the fade only ever dims");
+                    Assert.That(rise, Is.InRange(0f, 1f));
+                    last = a;
+                }
+                At(HudFloatWordAnim.TotalSec(duration), out a, out k, out spread, out heat, out rise);
+                Assert.That((a, rise), Is.EqualTo((0f, 1f)), "gone at the end");
+                foreach (float t in new[] { -100f, 0f, 0.05f, 0.3f, 1000f })
+                {
+                    At(t, out a, out k, out spread, out heat, out rise);
+                    Assert.That(float.IsNaN(a) || float.IsNaN(k) || float.IsNaN(spread) || float.IsNaN(heat) || float.IsNaN(rise), Is.False, $"t={t}");
+                }
+            }
+            Assert.That(HudFloatWordAnim.Bloom(0f), Is.EqualTo(0f));
+            Assert.That(HudFloatWordAnim.Bloom(HudFloatWordAnim.SealSec), Is.InRange(0.7f, 0.9f), "rising as the seal lands");
+            Assert.That(HudFloatWordAnim.Bloom(HudFloatWordAnim.SealSec + 0.04f), Is.GreaterThan(0.98f), "at its most just after");
+            Assert.That(HudFloatWordAnim.Bloom(HudFloatWordAnim.SealSec + 0.95f), Is.EqualTo(0f));
+            Assert.That(HudFloatWordAnim.Closing(0f), Is.EqualTo(0f));
+            Assert.That(HudFloatWordAnim.Closing(HudFloatWordAnim.SealSec * 0.5f), Is.EqualTo(0.5f));
+        }
+
+        [Test]
+        public void BattlerCentreSitsALittleBelowHalfWayAndFallsBackToTheHead()
+        {
+            ModRuntime.BattlerCentre(600f, 200f, true, 640f, 500f, out float x, out float y, out float reach);
+            Assert.That(x, Is.EqualTo(620f));
+            Assert.That(y, Is.EqualTo(200f + 300f * 0.56f).Within(1e-3f), "56% of the way from the head to the feet");
+            Assert.That(reach, Is.EqualTo(150f), "half the drawn height");
+            ModRuntime.BattlerCentre(600f, 200f, false, 640f, 500f, out x, out y, out reach);
+            Assert.That((x, y, reach), Is.EqualTo((600f, 200f, 0f)), "no root drawn: the head, and the caller's default reach");
+            ModRuntime.BattlerCentre(600f, 200f, true, 640f, 190f, out x, out y, out reach);
+            Assert.That((x, y, reach), Is.EqualTo((600f, 200f, 0f)), "a root that is not below the head is no body to measure");
+        }
+    }
+}
