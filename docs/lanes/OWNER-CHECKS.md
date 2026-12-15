@@ -2463,8 +2463,8 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
 348. **Sphere Grid with the mouse** (B388 sphere-grid-mouse, 9f33a6579).
      On the Sphere Grid, a locked node's inspector has an Activate button for the right Key Sphere; an empty node
      lists the spheres that can fill it; a Command button and the mouse wheel over the command panel work like the
-     pad; a grouped sweep shows its stat sums and, with "Stop before a skipped node" on, stops before the first node
-     it can't pay for. Try each with the mouse only: does anything fire twice or move the canvas by itself?
+     pad; a grouped sweep shows its stat sums and, with "Stop before a skipped node (missing sphere)" on (the
+     default since B398, check 356), stops before the first node it can't pay for. Try each with the mouse only: does anything fire twice or move the canvas by itself?
      Result:
 
 349. **Underwater look: "Off (the game's)" is the default** (underwater-default-off, 31a375433).
@@ -2493,6 +2493,31 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      Bevelle conveyor no longer show the Skip cutscene button or take the skip chord; the story scenes around the
      Luca match still can be skipped. Play to half-time and open the airship map: is the button gone there, and still
      there in a normal cutscene?
+     Result:
+
+353. **Blitzball top scorers: half-time card and an in-match window** (B384 blitz-top-scorers, fbb218ba1).
+     A bundled Lua mod (on by default, Esc › Mods) reads the game's own league / tournament goal tallies. In a Spira
+     League or Yevon Cup match, a small "Top scorers" window sits at the bottom right (hidden in exhibition, the Luca
+     story match and the tutorial), and the half-time card lists the current top scorers. Score a goal: does the count
+     go up at once? Does the window keep clear of the radar and the score? Try both looks (F7).
+     Result:
+
+354. **Battle: Scan window X, Doom (N) chips, bug report Save/Cancel** (B387 close-buttons-doom-chip).
+     The Scan window has an X that closes it with one click (also while it is still sliding in; a double-click closes
+     it once and picks no command). A unit under Doom shows a "Doom (N)" chip with the count. The bug report (Insert)
+     has Save and Cancel buttons. Do all three work with the mouse, and does nothing carry over to the next window?
+     Result:
+
+355. **Summon effects: Shiva's face, Anima and Yojimbo shards** (B383 summon-fx, 5bd86a2be).
+     Screen-copy effects now read the frame the right way up on Vulkan and OpenGL: Shiva's face in her ice shards is
+     upright, Anima's shockwave has no holes, and Yojimbo's and Anima's shards show the field cleanly. Summon Shiva,
+     Anima and Yojimbo in both looks (F7): is every face upright and every shard clean, with no flicker at ×2?
+     Result:
+
+356. **Sphere Grid: "Stop before a skipped node (missing sphere)" is on by default** (B398 sphere-stop-default,
+     4ed0877b3). The checkbox now starts checked; a sweep stops before the first node you can't pay for. If you
+     picked Off in build 195, it moves to On once; later picks stay. Open the Sphere Grid: is the box checked, does
+     the label fit, and does an Off pick survive a restart?
      Result:
 
 ## Done

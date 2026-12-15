@@ -657,7 +657,7 @@ namespace FFXU.Runtime.UI
                     _techCopyInput.Sync(host, FFXU.Runtime.UI.Blitz.BlitzAutoTechCopy.SendsInput(Blitz.State));
                     // lane B283: a line for each auto Tech Copy result (the game's own message doesn't name the tech)
                     if (_techCopyResults.Step(Blitz.State, _techCopyName) is { } techCopyLine) Notice(techCopyLine);
-                    if (MessageView.IsBlitzEvent(s.World.Event)) BlitzCards.Render(Blitz.State, s, _text, blitzBlocked);
+                    if (MessageView.IsBlitzEvent(s.World.Event)) BlitzCards.Render(Blitz.State, Blitz.Scorers, s, _text, blitzBlocked);
                     else BlitzCards.Hide();
                     long renderBegan = MessageCost != null ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
                     Messages.Render(s, _text, PickupToasts.Active ? game.PickupHidden(s.Update) : 0);

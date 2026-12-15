@@ -235,7 +235,8 @@ namespace FFXU.Runtime.Effects
                     if (p.Copy.IsValid())
                     {
                         ctx.cmd.SetGlobalTexture(CopyId, p.Copy);
-                        FrameBufferSample.Bind(ctx.cmd, p.CopyW, p.CopyH, p.Draw.Capture.Update);
+                        bool copyBottomLeft = ctx.GetTextureUVOrigin(p.Copy) == TextureUVOrigin.BottomLeft;
+                        FrameBufferSample.Bind(ctx.cmd, p.CopyW, p.CopyH, p.Draw.Capture.Update, copyBottomLeft);
                     }
                     p.Draw.DrawPass(ctx.cmd, p.Pass);
                     // Clear _ffx_effect_copy so a transient RenderGraph copy handle cannot linger into a later
@@ -385,13 +386,13 @@ namespace FFXU.Runtime.Effects
         internal const float OwnCameraMaxOffset = 0.25f;
         internal const float OwnCameraMaxRawDelta = 0.5f;
 
-        /// <summary>Packs <c>(scaleX, scaleY, mode, 0)</c> for <c>_ffx_fb_params</c>.</summary>
-        internal static Vector4 ParamsFor(Viewport.Frame frame, bool hasGameVp, bool isGameCamera)
+        /// <summary>Packs <c>(scaleX, scaleY, mode, copyBottomLeftSign)</c> for <c>_ffx_fb_params</c>.</summary>
+        internal static Vector4 ParamsFor(Viewport.Frame frame, bool hasGameVp, bool isGameCamera, bool copyBottomLeft = true)
         {
             float sx = Viewport.LayerScaleX(frame);
             float sy = Viewport.LayerScaleY(frame);
             float mode = !hasGameVp ? ModeDirect : isGameCamera ? ModeGameCamera : ModeOwnCamera;
-            return new Vector4(sx, sy, mode, 0f);
+            return new Vector4(sx, sy, mode, copyBottomLeft ? 1f : -1f);
         }
 
         /// <summary>Packs half-texel bilinear clamp bounds <c>(minU, minV, maxU, maxV)</c> for a copy of size <paramref name="width"/>x<paramref name="height"/>.</summary>
@@ -402,31 +403,48 @@ namespace FFXU.Runtime.Effects
             return new Vector4(hx, hy, 1f - hx, 1f - hy);
         }
 
-        internal static void Bind(RasterCommandBuffer cmd, int copyWidth, int copyHeight, long captureUpdate = -1)
+        internal static void Bind(RasterCommandBuffer cmd, int copyWidth, int copyHeight, long captureUpdate = -1, bool copyBottomLeft = true)
         {
             cmd.SetGlobalMatrix(GameVpId, StateView3D.GameViewProjectionFor(captureUpdate));
-            cmd.SetGlobalVector(ParamsId, ParamsFor(Viewport.Current, StateView3D.HasGameViewProjection, StateView3D.IsGameCameraActive));
+            cmd.SetGlobalVector(ParamsId, ParamsFor(Viewport.Current, StateView3D.HasGameViewProjection, StateView3D.IsGameCameraActive, copyBottomLeft));
             cmd.SetGlobalVector(TexelId, TexelBounds(copyWidth, copyHeight));
         }
 
         /// <summary>
-        /// Direct fallback mapping of a y-up 16:9 game <c>FrameBuffer</c> UV into the copy texture's UV space
-        /// (<paramref name="uvStartsAtTop"/> true on Vulkan/D3D11/Metal where copy <c>v = 0</c> is visual top; false on OpenGL).
+        /// Direct fallback mapping of a y-up 16:9 game <c>FrameBuffer</c> UV (<c>KeDttSpr</c>/<c>KeDttMdl</c>, Form 11)
+        /// into the copy texture's UV space (<paramref name="copyBottomLeft"/> true when RenderGraph's copy has
+        /// <c>TextureUVOrigin.BottomLeft</c> — OpenGL and Vulkan/D3D11/Metal intermediate RTs — where <c>v = 0</c> is visual bottom).
         /// </summary>
-        internal static Vector2 MapDirectUv(Vector2 gameUvUp, Viewport.Frame frame, bool uvStartsAtTop)
+        internal static Vector2 MapDirectUv(Vector2 gameUvUp, Viewport.Frame frame, bool copyBottomLeft)
         {
             float u = 0.5f + (gameUvUp.x - 0.5f) * Viewport.LayerScaleX(frame);
             float vUp = 0.5f + (gameUvUp.y - 0.5f) * Viewport.LayerScaleY(frame);
-            return new Vector2(Mathf.Clamp01(u), Mathf.Clamp01(uvStartsAtTop ? 1f - vUp : vUp));
+            return new Vector2(Mathf.Clamp01(u), Mathf.Clamp01(copyBottomLeft ? vUp : 1f - vUp));
         }
 
         /// <summary>
-        /// Anchored mapping matching <c>ClassicEffect.shader</c>: extracts the distortion delta from <paramref name="gameUvUp"/>
-        /// against <paramref name="gameClip"/> (the vertex projected by the game's 16:9 camera) and applies it around the
-        /// fragment's actual <paramref name="screenUv"/> in copy-texture space.
+        /// Lane B383: direct mapping of a y-down 16:9 model-segment <c>FrameBuffer</c> UV (<c>h4_m8</c> texture
+        /// <c>0xd00</c>/<c>0x1a00</c>, e.g. Shiva's ice shards <c>0x208</c>) into the copy texture's UV space.
+        /// Authored UVs have <c>v = 0</c> at visual top and <c>v = 1</c> at visual bottom.
+        /// </summary>
+        internal static Vector2 MapModelUv(Vector2 gameUvDown, Viewport.Frame frame, bool copyBottomLeft, Vector4 texelBounds)
+        {
+            float u = 0.5f + (gameUvDown.x - 0.5f) * Viewport.LayerScaleX(frame);
+            float vDown = 0.5f + (gameUvDown.y - 0.5f) * Viewport.LayerScaleY(frame);
+            float v = copyBottomLeft ? 1f - vDown : vDown;
+            if (texelBounds.z > texelBounds.x && texelBounds.w > texelBounds.y)
+                return new Vector2(Mathf.Clamp(u, texelBounds.x, texelBounds.z), Mathf.Clamp(v, texelBounds.y, texelBounds.w));
+            return new Vector2(Mathf.Clamp01(u), Mathf.Clamp01(v));
+        }
+
+        /// <summary>
+        /// Anchored mapping matching <c>ClassicEffect.shader</c> for <c>VSP_DTT_SPECIAL</c> (Form 11): extracts the
+        /// distortion delta from y-up <paramref name="gameUvUp"/> against <paramref name="gameClip"/> (the vertex
+        /// projected by the game's 16:9 camera) and applies it around the fragment's actual <paramref name="screenUv"/>
+        /// in copy-texture space (<paramref name="copyBottomLeft"/> from RenderGraph <c>GetTextureUVOrigin</c>).
         /// </summary>
         internal static Vector2 MapAnchoredUv(Vector2 screenUv, Vector2 gameUvUp, Vector4 gameClip, Viewport.Frame frame,
-            bool uvStartsAtTop, bool hasGameVp, bool isGameCamera, Vector4 texelBounds)
+            bool copyBottomLeft, bool hasGameVp, bool isGameCamera, Vector4 texelBounds)
         {
             Vector2 uv;
             float sx = Viewport.LayerScaleX(frame), sy = Viewport.LayerScaleY(frame);
@@ -449,7 +467,7 @@ namespace FFXU.Runtime.Effects
                                 Mathf.Clamp(deltaUp.x, -OwnCameraMaxOffset, OwnCameraMaxOffset),
                                 Mathf.Clamp(deltaUp.y, -OwnCameraMaxOffset, OwnCameraMaxOffset));
                     }
-                    Vector2 deltaScreen = new Vector2(deltaUp.x * sx, (uvStartsAtTop ? -deltaUp.y : deltaUp.y) * sy);
+                    Vector2 deltaScreen = new Vector2(deltaUp.x * sx, (copyBottomLeft ? deltaUp.y : -deltaUp.y) * sy);
                     uv = screenUv + deltaScreen;
                 }
                 else
@@ -461,7 +479,7 @@ namespace FFXU.Runtime.Effects
             {
                 float u = 0.5f + (gameUvUp.x - 0.5f) * sx;
                 float vUp = 0.5f + (gameUvUp.y - 0.5f) * sy;
-                uv = new Vector2(u, uvStartsAtTop ? 1f - vUp : vUp);
+                uv = new Vector2(u, copyBottomLeft ? vUp : 1f - vUp);
             }
             if (texelBounds.z > texelBounds.x && texelBounds.w > texelBounds.y)
                 return new Vector2(Mathf.Clamp(uv.x, texelBounds.x, texelBounds.z), Mathf.Clamp(uv.y, texelBounds.y, texelBounds.w));

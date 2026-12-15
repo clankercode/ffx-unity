@@ -1088,6 +1088,54 @@ matching the original game. Built-in badges render even when Lua mods are disabl
 
 Both bundled mods `ronso-hint` and `capture-helper` now target `api = 20` and place their badges in the shared row.
 
+## API version 21
+
+`api = 21` in `mod.toml` (lane B384, blitz-top-scorers). Everything in API 1 to 20 stays; older mods (`api <= 20`) see
+none of the API 21 additions.
+
+### Blitzball competition top scorers & half-time card sections (`ffxu.blitz`)
+
+Read-only competition goal tallies for the running Spira League or Yevon Cup tournament, combining the save's cumulative
+goal table (`g_SaveData + 0x1894` for League, `+ 0x190c` for Tournament) with the live in-match goal log (`+ 0x16a2`)
+that `bltz0000`/`bltz0002` append to on every goal before `bltz0201` commits them at full-time.
+
+| Call | What it does |
+| --- | --- |
+| `ffxu.blitz.scorers()` | Returns `nil` outside an active League or Tournament (exhibition matches, the Luca story match, the tutorial, the main stadium menu, and outside blitz). Otherwise returns a cached read-only table `{ competition, round, in_match, in_setup, half_time, live_goals_included, update, rows }` where `competition` is `"league"` or `"tournament"`, `round` is `1..10` (League) or `1..3` (Tournament), and `rows` holds up to 10 ranked scorers (`goals > 0`, descending by goals, player's team first on ties) `{ rank, player, name, team_id, team, goals, match_goals, ours }`. |
+| `ffxu.blitz.scorers_version()` | Cheap integer revision (`0` outside League/Tournament) that increments only when the competition scorers snapshot changes. Lets mods skip work and allocations on steady-state frames. |
+| `ffxu.blitz.set_card_section(id, spec)` | Registers or updates a section (`id`: `1..48` letters/digits/`_`/`-`, at most 4 sections per mod) on FFXU's blitzball half-time intermission card (`BlitzCards`). `spec` takes `title` (up to 64 chars), `rows` (up to 12 tables of `{ label, value, highlight }`), optional `empty` text when `rows` is empty, and optional `standalone = true` to show on half-time set-up screens when no player stats card is open. Cleared automatically on mod stop/reload. |
+| `ffxu.blitz.clear_card_section([id])` | Removes section `id` (or all of this mod's sections when omitted); returns `true` if any were removed. |
+
+### Blitz window style & row highlight (`ffxu.ui.window`)
+
+- `style = "default" | "blitz"` on `ffxu.ui.window`: `"blitz"` draws the window with FFXU's blitz-card look in
+  Remastered and switches live (F7) to the square Classic game-window look in Classic.
+- `highlight = true` on `"row"` items: marks the row with the blitz-card accent stripe and highlight tint (used for the
+  player's team).
+- While a blitzball match runs, windows with `avoid_hud = true` smoothly avoid the blitzball radar, the game's
+  bottom-right TIME/score box, the bottom-left minimap, the top-left play menu, the top-right stat rows, and FFXU's
+  technique card across aspect ratios and UI scales.
+
+Bundled mod `StreamingAssets/mods/blitz-scorers` (`api = 21`, on by default) uses these APIs to add a "Top Scorers"
+section to the half-time intermission card and a compact bottom-right "Top Scorers" window during League and Tournament
+matches.
+
+## API version 22
+
+`api = 22` in `mod.toml` (lane B391, equip-marks). Everything in API 1 to 21 stays; older mods (`api <= 21`) see none of
+the API 22 additions.
+
+### Read-only equipment marks (`ffxu.equip_marks`)
+
+Exposes the current save's player-assigned equipment marks (stored by FFXU beside the save, never written into the
+game's save) read-only to mods, cached per store version with zero steady-state allocations.
+
+| Name | What it does |
+| --- | --- |
+| `ffxu.equip_marks.get(slot)` | Returns `"sale"`, `"favourite"`, or `nil` for `g_Equipment` slot `0..199` (or gear ID `0x5000..0x50c7`). |
+| `ffxu.equip_marks.all()` | Read-only array of marked gear entries `{ slot, mark, name_id, owner, is_armor, slots, abilities }` (`abilities` is a read-only array of non-empty `0x8000+` ability IDs). |
+| `ffxu.equip_marks.counts()` | Read-only table `{ sale, favourite, total }`. |
+
 ## Live reload
 
 A file watcher notes a change to any file in a mod's folder (the player's and the bundled one); a poll of each mod folder every 2 s stands behind it,
@@ -1102,22 +1150,6 @@ start of the next frame, that mod alone is reloaded:
 
 A reload never happens inside a call: changes are noted on the watcher's thread and applied on the main thread
 between frames.
-
-## API version 21
-
-`api = 21` in `mod.toml` (lane B391, equip-marks). Everything in API 1 to 20 stays; older mods see none of the API 21
-additions.
-
-### Read-only equipment marks (`ffxu.equip_marks`)
-
-Exposes the current save's player-assigned equipment marks (stored by FFXU beside the save, never written into the
-game's save) read-only to mods, cached per store version with zero steady-state allocations.
-
-| Name | What it does |
-| --- | --- |
-| `ffxu.equip_marks.get(slot)` | Returns `"sale"`, `"favourite"`, or `nil` for `g_Equipment` slot `0..199` (or gear ID `0x5000..0x50c7`). |
-| `ffxu.equip_marks.all()` | Read-only array of marked gear entries `{ slot, mark, name_id, owner, is_armor, slots, abilities }` (`abilities` is a read-only array of non-empty `0x8000+` ability IDs). |
-| `ffxu.equip_marks.counts()` | Read-only table `{ sale, favourite, total }`. |
 
 ## Examples
 
