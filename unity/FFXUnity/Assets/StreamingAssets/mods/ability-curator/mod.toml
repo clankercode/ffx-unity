@@ -1,0 +1,12 @@
+# FFXU's own Lua mod (docs/modding.md, API 30): the Ability Curator. Unlearns an ability from Triangle › Abilities
+# (the "Unlearn" button, Z or pad Square, pressed twice) and lists what it unlearned under Esc › Mods so each can be
+# learned again. Edits the running game's learned-ability bits (written by the next in-game save), never .dat files.
+# Off until Settings › Mods turns it on; its sections stay collapsed and greyed while "Allow cheat mods" is off.
+id = "ability-curator"
+name = "Ability Curator"
+version = "1.0.0"
+api = 30
+enabled = false
+cheats = true
+keep_store = true
+description = "Unlearn abilities from Triangle › Abilities (Unlearn, Z or Square, twice) and learn them again here. Story, starting and last-in-tab abilities stay."

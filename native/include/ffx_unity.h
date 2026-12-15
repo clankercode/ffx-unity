@@ -39,6 +39,7 @@ typedef struct ffxu_buf { const uint8_t *ptr; uint32_t len; } ffxu_buf;
 #include "ffx_unity_ap_share.h"
 #include "ffx_unity_cheats.h"
 #include "ffx_unity_save_editor.h"
+#include "ffx_unity_ability_curator.h"
 #include "ffx_unity_name_entry.h"
 #include "ffx_unity_cloister.h"
 #include "ffx_unity_heading.h"
