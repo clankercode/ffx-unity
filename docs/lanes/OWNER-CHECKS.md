@@ -2394,6 +2394,11 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      survive a save and reload? FFXU also hides chests, primers, exits, save spheres and NPC markers in unwalked
      cells; the game draws them through fog. Keep that, or match the game?
      Result:
+337. **Mirrored monsters no longer inside out** (B372 mirrored-models, 19bcd4f63). Gemini B (Sin, `--battle=77,0,3`
+     or the real fight), Sin's Right Fin and Penance's Left Arm were drawn inside out: their skinned bodies showed the
+     inside faces. They now look solid like their unmirrored twins, in battle, in CTB portraits and target outlines,
+     in both looks. Gemini A, Gandarewa and other monsters are unchanged. Do any other monsters look hollow?
+     Result:
 ## Done
 
 291. **Zanarkand cloister skip lands you at Spectral Keeper** (B321 zanarkand-cloister, 0c1f5f322). Enter the Zanarkand

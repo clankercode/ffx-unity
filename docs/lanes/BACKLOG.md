@@ -3629,3 +3629,11 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   Follow-ups: (a) `MapView.LoadRoom` allocates its two `FrameWorkers.Run` closures on every call (64 B/frame in every
   room, older than B371); (b) owner choice on hiding markers in fog (the game draws them through); (c) optional
   settings round-trip test for `Minimap.FogOfWar`.
+- **B372 mirrored-models landed 19bcd4f63** (894720b87; agy Neon lane + agy Neon review: land with follow-ups, 2 fix
+  commits: no per-frame ancestor walk on unmirrored models and mesh swap during fade keeps its fade-depth material;
+  dynamic negative-scale map objects). Skinned draws never get Unity's hardware mirror flip, so `SkinMirrorCull`
+  flips `_Cull` per submesh when bone world det × bindpose sign < 0, in every culling pass; mirror cameras compose.
+  Gemini B, Sin's Right Fin and Penance's Left Arm solid in both looks; B339's old test expectation was wrong. 515/517,
+  sweep 3/3, Gemini cost flat. Owner check 337. Follow-ups: (a) `BattlePortraits.Render` allocates 48 + 96 B per
+  non-party avatar per frame (older than B372); (b) `LoadingView`, `SpoilsModelStage`, `ReserveGearStage` aren't
+  wired to `SkinMirrorCull` (no mirrored assets today); (c) a submesh mixing bone parities would need a split.
