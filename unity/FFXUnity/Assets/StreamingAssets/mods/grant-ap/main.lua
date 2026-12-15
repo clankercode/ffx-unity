@@ -21,7 +21,9 @@ local ALL_SPHERES = { "power_sphere", "mana_sphere", "speed_sphere", "ability_sp
 
 local function grant_ap(who, amount)
   if ffxu.state.battle then
-    ffxu.ui.toast("Grant AP & Spheres: not in battle (the results pay AP there)")
+    -- FFXU cuts a toast to the pickup feed's one row, the reason ahead of the mod's name: this shows whole, with the
+    -- name cut ("Grant AP &…: not in battle (results pay AP)")
+    ffxu.ui.toast("Grant AP & Spheres: not in battle (results pay AP)")
     return
   end
   -- ffxu.cheats refuses (false, reason) with cheat mods off; it shows the toast itself

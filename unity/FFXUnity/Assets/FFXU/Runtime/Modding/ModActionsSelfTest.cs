@@ -193,6 +193,7 @@ namespace FFXU.Modding
             if (ModActions.Note != refusedNote)
             { Finish(false, $"the refusal's note under the list is '{ModActions.Note}', wanted '{refusedNote}'"); yield break; }
             Log("refused: " + ModActions.Note);
+            LogToasts(ui);
             yield return Shot("04-refused");
 
             // 4. On: paid at the frame boundary, one log line, the note says what it did.
@@ -204,6 +205,7 @@ namespace FFXU.Modding
             if (!ModActions.Note.Contains("S.Lv")) { Finish(false, "the grant did not answer: '" + ModActions.Note + "'"); yield break; }
             if (CountLogs(mods, "cheat grant") != logs1 + 1) { Finish(false, "the grant did not write exactly one log line"); yield break; }
             Log("granted: " + ModActions.Note);
+            LogToasts(ui);
             yield return Shot("05-granted");
 
             // 4b. Open Grant AP & Spheres directly: verify collapsible sections + button rows, and grant all 4 spheres.
@@ -225,6 +227,7 @@ namespace FFXU.Modding
             if (!ModActions.Note.Contains("Power Sphere"))
             { Finish(false, "sphere grant did not answer: '" + ModActions.Note + "'"); yield break; }
             Log("spheres granted: " + ModActions.Note);
+            LogToasts(ui);
             yield return Shot("05c-spheres-granted");
 
             // 5. Close; the snapshot shows both the AP grant and all 4 spheres at 99.
@@ -477,6 +480,16 @@ namespace FFXU.Modding
         }
 
         private static void Log(string text) => Debug.Log("ffx selftest mod-actions: " + text);
+
+        /// <summary>Logs every row the pickup feed shows now with its width as the row draws it (a reviewer cannot read
+        /// the pictures).</summary>
+        private static void LogToasts(Ui ui)
+        {
+            var rows = new List<string>();
+            for (int i = 0; i < ui.Pickups.Count; i++)
+                rows.Add($"[{i}] '{ui.Pickups.RowText(i)}' {ui.Pickups.RowTextWidth(i):0.0} px");
+            Log($"toast rows now ({ui.Pickups.Count}): " + string.Join(" | ", rows));
+        }
 
         private void Finish(bool pass, string why)
         {

@@ -2756,7 +2756,12 @@ ffxu.on('update', function() show('upd') end)");
             Assert.That(got, Does.StartWith("got nil "));
             Assert.That(got, Does.Contain(why));
             Assert.That(_services.Errors.Exists(e => e.Contains("ffxu.anim.override") && e.Contains(why)), Is.True, "logged as an error");
-            Assert.That(_services.Calls.Exists(c => c.StartsWith("toast bad:", StringComparison.Ordinal) && c.Contains(why)), Is.True, "shown over the game");
+            // Shown over the game: the toast names the refused call. One row of the pickup feed has no room for most of
+            // these reasons after it, so the toast is cut at a word's end there (lane B379); the whole reason is in the
+            // log line above and kept for the Esc › Mods page's note
+            Assert.That(_services.Calls.Exists(c => c.StartsWith("toast bad: Mod " + host.Find("bad").Name + ": ffxu.anim.override", StringComparison.Ordinal)),
+                Is.True, "shown over the game");
+            Assert.That(host.ToastWhole("bad"), Does.Contain(why), "the whole reason is kept");
             Assert.That(FFXU.Runtime.Animation.ClipOverrides.Count, Is.EqualTo(0));
         }
 
