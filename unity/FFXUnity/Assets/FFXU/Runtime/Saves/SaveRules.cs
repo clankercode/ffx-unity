@@ -167,20 +167,21 @@ namespace FFXU.Runtime.Saves
         internal static (string Heading, string Note) SplitPrompt(string text)
         {
             if (string.IsNullOrEmpty(text)) return ("", "");
-            int sep = text.IndexOf("? ", StringComparison.Ordinal);
+            int sep = text.LastIndexOf("? ", StringComparison.Ordinal);
             if (sep < 0) return (text, "");
             return (text.Substring(0, sep + 1), text.Substring(sep + 2).Trim());
         }
 
         /// <summary>Whether double-clicking a save row loads at once with no popup (lane B390): title screen Load, or
-        /// a Saves-page load whose prompt says there is no unsaved progress. Never true on the Save screen.</summary>
+        /// a Saves-page load whose prompt note says there is no unsaved progress. Never true on the Save screen.</summary>
         internal static bool InstantDoubleClickLoad(bool menuMode, bool saving, string prompt)
         {
             if (saving) return false;
             if (!menuMode) return true;
             if (string.IsNullOrEmpty(prompt)) return false;
-            return prompt.IndexOf(NoChangesNote, StringComparison.OrdinalIgnoreCase) >= 0
-                || prompt.IndexOf("no unsaved progress", StringComparison.OrdinalIgnoreCase) >= 0;
+            var (_, note) = SplitPrompt(prompt);
+            return string.Equals(note, NoChangesNote, StringComparison.OrdinalIgnoreCase)
+                || note.IndexOf("no unsaved progress", StringComparison.OrdinalIgnoreCase) >= 0;
         }
 
         /// <summary>The "kind" of a load: the game then stands where a save does, but nothing was saved.</summary>

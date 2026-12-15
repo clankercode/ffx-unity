@@ -1110,14 +1110,14 @@ namespace FFXU.Runtime.UI
         /// free control and on the title.</summary>
         private string LoadLeaves()
         {
-            if (GameHost.Instance is not { Game: { } game } host) return "";
+            if (_stoppedSaves || GameHost.Instance is not { GameStopped: false, Game: { IsRunning: true } game } host) return "";
             var s = host.View.Current;
             bool menu = s != null && (s.Menus.MainMask != 0 || s.Menus.EscMenu);
             return LoadRoute.Leaves(game.LoadAvailability, Media.MovieView.Instance is { PictureVisible: true }, menu);
         }
 
         /// <summary>"Undo a load": whether a load from the Saves page first keeps the current progress as a quick save.</summary>
-        private bool KeepsProgress() => GameHost.Instance?.Game is { } game
+        private bool KeepsProgress() => !_stoppedSaves && GameHost.Instance is { GameStopped: false, Game: { IsRunning: true } game }
             && SaveRules.KeepsProgress(UserSettings.Current.AnywhereSaves, game.SaveAvailability, UnsavedProgress);
 
         private void LoadFromMenu(SaveEntry entry)

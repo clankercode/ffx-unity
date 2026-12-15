@@ -617,5 +617,27 @@ namespace FFXU.Tests
             Assert.That(page.panel.focusController.focusedElement, Is.SameAs(list), "focus must return to the list after Cancel");
             Assert.That(list.selectedIndex, Is.EqualTo(1), "selected row must stay intact after Cancel");
         }
+
+        [Test]
+        public void RenamedSaveLabelNeverTricksInstantDoubleClickAndSplitPromptKeepsQuestions()
+        {
+            Assert.That(SaveRules.SplitPrompt("Load “Where? Here”? Unsaved progress will be lost."),
+                Is.EqualTo(("Load “Where? Here”?", "Unsaved progress will be lost.")));
+            Assert.That(SaveRules.InstantDoubleClickLoad(menuMode: true, saving: false,
+                    "Load “No unsaved progress”? Unsaved progress will be lost."),
+                Is.False, "a save named 'No unsaved progress' must never skip the popup when progress is unsaved");
+            Assert.That(SaveRules.InstantDoubleClickLoad(menuMode: true, saving: false,
+                    "Load “Nothing has changed since your last save.”? Leaves this battle; progress since your last save is lost."),
+                Is.False, "a save named after NoChangesNote must never skip the popup in battle");
+            Assert.That(SaveRules.InstantDoubleClickLoad(menuMode: true, saving: false,
+                    "Load “Wait? no unsaved progress”? Unsaved progress will be lost."),
+                Is.False, "a save name containing '? no unsaved progress' must never skip the popup");
+            Assert.That(SaveRules.InstantDoubleClickLoad(menuMode: true, saving: false,
+                    "Load “Where? Here”? Nothing has changed since your last save."),
+                Is.True, "genuinely unchanged state still instant-loads on double-click");
+            Assert.That(SaveRules.InstantDoubleClickLoad(menuMode: false, saving: false,
+                    "Load this save? Unsaved progress will be lost."),
+                Is.True, "title screen double-click still loads at once");
+        }
     }
 }
