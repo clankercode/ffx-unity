@@ -625,6 +625,41 @@ namespace FFXU.Tests
             }
         }
 
+        // lane B415 (review; lead check): nothing per frame. A shown page holding a locked section, in a real panel,
+        // allocates nothing on an idle Tick; and the re-scroll a move queues runs on the next Tick and is cleared
+        // there: once per move, not every frame
+        [Test]
+        public void AShownActionsPageWithALockedSectionSpendsNothingWhileIdle()
+        {
+            var g = MakeRichGroup();
+            LockSections(g, "party");
+            ModActions.Set(new[] { g });
+            using var panel = new TestUiPanel(1600, 900);
+            Build(panel.Root);
+            panel.Root[0].style.height = 900; // the ui-dimmer layer (ffxu.uss) is not loaded here: give it its height
+            _view.TickOpen(null, false);
+            _view.SelectHome(PauseView.HomeRow.Mods);
+            var page = _view.ModsViewForTest;
+            _view.HandleOpenInput(Keys(confirm: true)); // open the mod
+            Assert.That(page.RowCount, Is.EqualTo(2), "the locked header and the unlocked one");
+            page.Tick(); // settles whatever the open queued
+            Assert.That(page.RescrollQueuedForTest, Is.False);
+            Assert.That(page.IsSectionLocked("party"), Is.True);
+            Assert.That(page.Description, Is.EqualTo(ModActions.CheatsOffNote), "the cursor is on the locked header");
+
+            int blocks = Allocations.Least(() => { for (int i = 0; i < 100; i++) page.Tick(); });
+            Assert.That(blocks, Is.Zero, "a shown page with no key and no new publish allocates nothing a Tick");
+
+            // the deferred re-scroll: a move queues it, the next Tick runs it and drops it
+            _view.HandleOpenInput(Keys(down: true));
+            Assert.That(page.Cursor, Is.EqualTo(1));
+            Assert.That(page.RescrollQueuedForTest, Is.True, "a move queues the re-scroll");
+            page.Tick();
+            Assert.That(page.RescrollQueuedForTest, Is.False, "the Tick after the move ran it: once, not every frame");
+            Assert.That(Allocations.Least(() => { for (int i = 0; i < 100; i++) page.Tick(); }), Is.Zero,
+                "the Ticks after it scroll no more");
+        }
+
         // lane B415 (lead check on still 05b; review): a locked header reads as greyed, not just dimmed — muted
         // title/count colours like other disabled rows — and still shows the cursor: its hover/selected style must
         // differ from its plain one (the lane's first cut gave both the same colours, so on the locked page the cursor

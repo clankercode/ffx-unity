@@ -732,6 +732,10 @@ namespace FFXU.Runtime.UI
             ? ((uint)row < (uint)_visible.Count ? _visible[row].Element : null)
             : _list.RowElement(row);
 
+        /// <summary>Tests: whether a move's deferred re-scroll is still queued (B415: the next Tick runs it,
+        /// once).</summary>
+        internal bool RescrollQueuedForTest => _rescrollElement != null;
+
         /// <summary>Tests: expands or collapses <paramref name="sectionId"/> of the open mod through the same rule a
         /// press takes (a locked section refuses here as it does for the player).</summary>
         internal bool SetSectionCollapsedForTest(string sectionId, bool collapsed)
