@@ -1,0 +1,471 @@
+// FFXU (lane B390, load-popup): EditMode layout and interaction tests for AnywhereLoadView's popup confirm,
+// double-click load, top-right [X] close button, bigger pictures, and details/party table.
+#nullable enable
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Reflection;
+using FFXU.Runtime.Saves;
+using FFXU.Runtime.UI;
+using NUnit.Framework;
+using UnityEngine;
+using UnityEngine.TextCore.Text;
+using UnityEngine.UIElements;
+
+namespace FFXU.Tests
+{
+    [TestFixture]
+    public sealed class AnywhereLoadPopupTests
+    {
+        private const BindingFlags Any = BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
+
+        private static SaveEntry QuickEntry(string id = "q1", string label = "Quick save", long seq = 12) => new()
+        {
+            id = id,
+            label = label,
+            sequence = seq,
+            saved = "2026-12-15T10:00:00Z",
+            Stock = false,
+            Classic = false,
+        };
+
+        private static SaveEntry DamagedEntry() => new()
+        {
+            id = "3",
+            label = "Save 3",
+            saved = "2026-12-15T09:00:00Z",
+            Stock = true,
+            Classic = false,
+            Damaged = true,
+        };
+
+        private sealed class LayoutHost : IDisposable
+        {
+            private readonly ScriptableObject _owner;
+            private readonly object _panel;
+            private readonly object _updater;
+            private readonly MethodInfo _updatePhase;
+            private readonly object _phaseStyles;
+            private readonly object _phaseLayout;
+            private readonly object _phaseTransform;
+            private readonly object? _dispatcher;
+            private readonly MethodInfo? _processEvents;
+            private readonly PropertyInfo? _scaleProp;
+            private readonly PropertyInfo? _pixelsPerPointProp;
+            private readonly FontAsset? _font;
+
+            internal readonly VisualElement Root;
+
+            internal LayoutHost()
+            {
+                _owner = ScriptableObject.CreateInstance<PanelSettings>();
+                var uiAsm = typeof(VisualElement).Assembly;
+                var panelType = uiAsm.GetType("UnityEngine.UIElements.Panel");
+                Assert.That(panelType, Is.Not.Null);
+                var create = panelType!.GetMethod("CreateEditorPanel", Any, null, new[] { typeof(ScriptableObject) }, null);
+                Assert.That(create, Is.Not.Null);
+                _panel = create!.Invoke(null, new object[] { _owner })!;
+                var basePanelType = _panel.GetType();
+                var phaseType = uiAsm.GetType("UnityEngine.UIElements.VisualTreeUpdatePhase");
+                _updater = basePanelType.GetField("m_VisualTreeUpdater", Any)!.GetValue(_panel)!;
+                _updatePhase = _updater.GetType().GetMethod("UpdateVisualTreePhase", Any, null, new[] { phaseType! }, null)!;
+                _phaseStyles = Enum.Parse(phaseType!, "Styles");
+                _phaseLayout = Enum.Parse(phaseType!, "Layout");
+                _phaseTransform = Enum.Parse(phaseType!, "TransformClip");
+                _dispatcher = basePanelType.GetProperty("dispatcher", Any)?.GetValue(_panel);
+                _processEvents = _dispatcher?.GetType().GetMethod("ProcessEventQueue", Any, null, Type.EmptyTypes, null);
+                _scaleProp = basePanelType.GetProperty("scale", Any);
+                _pixelsPerPointProp = basePanelType.GetProperty("pixelsPerPoint", Any);
+                Root = (VisualElement)basePanelType.GetProperty("visualTree", Any)!.GetValue(_panel)!;
+                Root.AddToClassList("ui-game");
+
+                var theme = Resources.Load<ThemeStyleSheet>("GameUiTheme");
+                if (theme != null) Root.styleSheets.Add(theme);
+                var ffxu = Resources.Load<StyleSheet>("ffxu");
+                if (ffxu != null) Root.styleSheets.Add(ffxu);
+
+                var font = Resources.Load<Font>("Lato-Regular");
+                if (font != null)
+                {
+                    _font = FontAsset.CreateFontAsset(font);
+                    if (_font != null)
+                        Root.style.unityFontDefinition = new StyleFontDefinition(FontDefinition.FromSDFFont(_font));
+                }
+            }
+
+            internal void LayoutAt(int screenWidth, int screenHeight, float uiScale)
+            {
+                var reference = SafeArea.Reference(screenWidth, screenHeight);
+                float k = Mathf.Min(screenWidth / (float)reference.x, screenHeight / (float)reference.y);
+                float panelScale = InterfaceScale.Panel(uiScale, screenWidth, screenHeight);
+                float pixelsPerUnit = k * panelScale;
+                float logicalW = screenWidth / pixelsPerUnit;
+                float logicalH = screenHeight / pixelsPerUnit;
+
+                if (_scaleProp != null && _scaleProp.CanWrite) _scaleProp.SetValue(_panel, panelScale);
+                if (_pixelsPerPointProp != null && _pixelsPerPointProp.CanWrite) _pixelsPerPointProp.SetValue(_panel, k);
+
+                Root.style.width = logicalW;
+                Root.style.height = logicalH;
+                StepLayout();
+            }
+
+            internal void StepLayout(int passes = 3)
+            {
+                for (int i = 0; i < passes; i++)
+                {
+                    _updatePhase.Invoke(_updater, new[] { _phaseStyles });
+                    _updatePhase.Invoke(_updater, new[] { _phaseLayout });
+                    _updatePhase.Invoke(_updater, new[] { _phaseTransform });
+                    _processEvents?.Invoke(_dispatcher, null);
+                }
+            }
+
+            internal void SendPointerDown(VisualElement target, Vector2 panelPos, int clickCount = 1, int pointerId = 0)
+            {
+                using var evt = PointerDownEvent.GetPooled(new Event
+                {
+                    type = EventType.MouseDown,
+                    button = 0,
+                    clickCount = clickCount,
+                    mousePosition = panelPos,
+                });
+                evt.target = target;
+                target.SendEvent(evt);
+                _processEvents?.Invoke(_dispatcher, null);
+                StepLayout();
+            }
+
+            internal void SendPointerUp(VisualElement target, Vector2 panelPos, int clickCount = 1)
+            {
+                using var evt = PointerUpEvent.GetPooled(new Event
+                {
+                    type = EventType.MouseUp,
+                    button = 0,
+                    clickCount = clickCount,
+                    mousePosition = panelPos,
+                });
+                evt.target = target;
+                target.SendEvent(evt);
+                _processEvents?.Invoke(_dispatcher, null);
+                StepLayout();
+            }
+
+            public void Dispose()
+            {
+                Root.Clear();
+                if (_font != null) UnityEngine.Object.DestroyImmediate(_font);
+                if (_owner != null) UnityEngine.Object.DestroyImmediate(_owner);
+            }
+        }
+
+        [TestCase(1920, 1080, 1.0f, false)]
+        [TestCase(1920, 1080, 1.0f, true)]
+        [TestCase(2560, 1080, 1.0f, true)]
+        [TestCase(1920, 1080, 2.0f, true)]
+        public void PageSizeIsIdenticalWithAndWithoutConfirmPopup(int width, int height, float uiScale, bool menuMode)
+        {
+            using var host = new LayoutHost();
+            var page = new AnywhereLoadView();
+            host.Root.Add(page);
+            page.Present(new[] { QuickEntry("q1", "Quick save", 2), QuickEntry("q2", "Boss", 1) }, menu: menuMode);
+            page.SetPlace("", "", true, "Last saved 3 min ago (quick save)");
+            host.LayoutAt(width, height, uiScale);
+
+            var before = page.PanelBounds;
+            var listBefore = page.Q<ListView>()!.worldBound;
+            Assert.That(before.width, Is.GreaterThan(200f));
+            Assert.That(before.height, Is.GreaterThan(200f));
+
+            page.LoadPrompt = e => $"Load {SaveRules.PromptName(e)}? Your current progress is kept as a quick save first.";
+            page.Submit();
+            host.StepLayout();
+
+            Assert.That(page.Confirming, Is.True);
+            var during = page.PanelBounds;
+            var listDuring = page.Q<ListView>()!.worldBound;
+            Assert.That(during.width, Is.EqualTo(before.width).Within(0.5f), "panel width must not change when confirming");
+            Assert.That(during.height, Is.EqualTo(before.height).Within(0.5f), "panel height must not change when confirming");
+            Assert.That(during.x, Is.EqualTo(before.x).Within(0.5f), "panel x must not shift when confirming");
+            Assert.That(during.y, Is.EqualTo(before.y).Within(0.5f), "panel y must not shift when confirming");
+            Assert.That(listDuring.height, Is.EqualTo(listBefore.height).Within(0.5f), "list height must not change when confirming");
+            Assert.That(listDuring.y, Is.EqualTo(listBefore.y).Within(0.5f), "list y must not shift when confirming");
+
+            page.Cancel();
+            host.StepLayout();
+            var after = page.PanelBounds;
+            Assert.That(after.height, Is.EqualTo(before.height).Within(0.5f), "panel height must stay identical after cancel");
+        }
+
+        [Test]
+        public void CloseButtonSitsTopRightAndLeavesWhileEscCancelsPopupFirst()
+        {
+            using var host = new LayoutHost();
+            var page = new AnywhereLoadView();
+            host.Root.Add(page);
+            page.Present(new[] { QuickEntry() }, menu: true);
+            page.SetPlace("", "", true, "");
+            host.LayoutAt(1920, 1080, 1.0f);
+
+            var backButtons = page.Query<Button>().ToList().FindAll(b => b.text == "Back");
+            Assert.That(backButtons, Is.Empty, "Back button must be removed from the action bar");
+
+            var close = page.Q<Button>("save-close");
+            Assert.That(close, Is.Not.Null, "Top-right [X] close button (#save-close) must exist");
+            var panel = page.PanelBounds;
+            Assert.That(close!.worldBound.xMax, Is.GreaterThan(panel.xMax - 60f), "[X] must be near top-right");
+            Assert.That(close.worldBound.yMin, Is.LessThan(panel.yMin + 50f), "[X] must be near top-right");
+
+            int closedCount = 0;
+            page.Closed += () => closedCount++;
+
+            // Clicking [X] when no popup is open leaves the page immediately.
+            var closePt = close.worldBound.center;
+            host.SendPointerDown(close, closePt);
+            host.SendPointerUp(close, closePt);
+            Assert.That(closedCount, Is.EqualTo(1), "[X] leaves the page when idle");
+
+            // Open confirm popup: Esc (GoBack) cancels the popup first without closing the page.
+            page.Submit();
+            host.StepLayout();
+            Assert.That(page.Confirming, Is.True);
+            page.GoBack();
+            Assert.That(page.Confirming, Is.False, "Esc/GoBack cancels the popup first");
+            Assert.That(closedCount, Is.EqualTo(1), "Esc/GoBack must not close the page while cancelling the popup");
+
+            // Esc/GoBack again leaves the page.
+            page.GoBack();
+            Assert.That(closedCount, Is.EqualTo(2), "Second Esc/GoBack leaves the page");
+
+            // Clicking [X] while a confirm popup is open still leaves the page directly (not dual-use).
+            page.Submit();
+            host.StepLayout();
+            Assert.That(page.Confirming, Is.True);
+            var scrim = page.Q<VisualElement>("save-confirm-scrim")!;
+            host.SendPointerDown(scrim, closePt);
+            Assert.That(closedCount, Is.EqualTo(3), "[X] leaves the page immediately even while confirming");
+            Assert.That(page.Confirming, Is.False);
+        }
+
+        [Test]
+        public void RowDoubleClickLoadsImmediatelyWhenNothingCanBeLostAndRefusesWhenBlocked()
+        {
+            using var host = new LayoutHost();
+            var page = new AnywhereLoadView();
+            host.Root.Add(page);
+
+            // 1. Title screen (menu: false): nothing can be lost -> double-click loads at once with no popup.
+            var save = QuickEntry("q1", "Besaid", 5);
+            SaveEntry? loaded = null;
+            page.Load += e => loaded = e;
+            page.Present(new[] { save, DamagedEntry() }, menu: false);
+            host.LayoutAt(1920, 1080, 1.0f);
+
+            var rows = page.Query<VisualElement>(className: "save-row").ToList();
+            Assert.That(rows.Count, Is.GreaterThanOrEqualTo(2));
+            host.SendPointerDown(rows[0], rows[0].worldBound.center, clickCount: 2);
+            Assert.That(loaded, Is.SameAs(save), "double-click on title screen loads immediately");
+            Assert.That(page.Confirming, Is.False, "no popup on title screen double-click");
+
+            // 2. Damaged save still refuses on double-click.
+            loaded = null;
+            host.SendPointerDown(rows[1], rows[1].worldBound.center, clickCount: 2);
+            Assert.That(loaded, Is.Null, "damaged save must never load on double-click");
+            Assert.That(page.Confirming, Is.False);
+            Assert.That(page.Status, Does.Contain(AnywhereLoadView.DamagedText));
+
+            // 3. Menu mode with no unsaved progress ("Nothing has changed since your last save."): loads at once.
+            loaded = null;
+            page.Present(new[] { save }, menu: true);
+            page.SetPlace("", "", true, "Last saved less than a minute ago (quick save)");
+            page.LoadPrompt = e => SaveRules.LoadPrompt(SaveRules.PromptName(e), false, false);
+            host.StepLayout();
+            var menuRow = page.Q<VisualElement>(className: "save-row");
+            Assert.That(menuRow, Is.Not.Null);
+            host.SendPointerDown(menuRow!, menuRow!.worldBound.center, clickCount: 2);
+            Assert.That(loaded, Is.SameAs(save), "double-click in menu with nothing unsaved loads immediately");
+            Assert.That(page.Confirming, Is.False);
+
+            // 4. Menu mode with a load refusal still refuses on double-click.
+            loaded = null;
+            page.SetPlace(SaveRules.LoadReason(8), "", true, "");
+            host.StepLayout();
+            host.SendPointerDown(menuRow, menuRow.worldBound.center, clickCount: 2);
+            Assert.That(loaded, Is.Null, "refused load must not fire on double-click");
+            Assert.That(page.Confirming, Is.False);
+            Assert.That(page.Status, Does.Contain("Loading is off here"));
+        }
+
+        [Test]
+        public void RowDoubleClickWithUnsavedProgressOpensPopupUnderCursorAndIgnoresOpeningRelease()
+        {
+            using var host = new LayoutHost();
+            var page = new AnywhereLoadView();
+            host.Root.Add(page);
+
+            var save = QuickEntry("q9", "Luca", 9);
+            SaveEntry? loaded = null;
+            page.Load += e => loaded = e;
+            page.Present(new[] { save }, menu: true);
+            page.SetPlace("", "", true, "");
+            page.LoadPrompt = e => SaveRules.LoadPrompt(SaveRules.PromptName(e), false, true);
+            host.LayoutAt(1920, 1080, 1.0f);
+
+            var row = page.Q<VisualElement>(className: "save-row");
+            Assert.That(row, Is.Not.Null);
+            var pointer = row!.worldBound.center;
+
+            // Double-click down opens the popup with Load centred under the pointer.
+            host.SendPointerDown(row, pointer, clickCount: 2);
+            Assert.That(page.Confirming, Is.True, "double-click with unsaved progress opens confirm popup");
+            Assert.That(loaded, Is.Null);
+
+            var card = page.Q<VisualElement>("save-confirm-card");
+            var accept = page.Q<Button>("save-confirm-accept");
+            Assert.That(card, Is.Not.Null, "popup card (#save-confirm-card) must exist");
+            Assert.That(accept, Is.Not.Null, "popup accept button (#save-confirm-accept) must exist");
+            Assert.That(accept!.worldBound.center.x, Is.EqualTo(pointer.x).Within(2f), "Load button centre X sits at pointer");
+            Assert.That(accept.worldBound.center.y, Is.EqualTo(pointer.y).Within(2f), "Load button centre Y sits at pointer");
+
+            // Release of the click that opened the popup MUST NOT trigger Load.
+            host.SendPointerUp(accept, pointer, clickCount: 2);
+            Assert.That(loaded, Is.Null, "release of opening click must not fire Load");
+            Assert.That(page.Confirming, Is.True);
+
+            // One more click at the exact same spot loads the save.
+            host.SendPointerDown(accept, pointer, clickCount: 1);
+            host.SendPointerUp(accept, pointer, clickCount: 1);
+            Assert.That(loaded, Is.SameAs(save), "second click in the same spot loads");
+            Assert.That(page.Confirming, Is.False);
+        }
+
+        [Test]
+        public void PopupClampsInsideViewportAtEdges()
+        {
+            using var host = new LayoutHost();
+            var page = new AnywhereLoadView();
+            host.Root.Add(page);
+
+            var save = QuickEntry("q5", "Kilika", 5);
+            page.Present(new[] { save }, menu: true);
+            page.SetPlace("", "", true, "");
+            page.LoadPrompt = e => SaveRules.LoadPrompt(SaveRules.PromptName(e), true, true);
+            host.LayoutAt(1920, 1080, 1.0f);
+
+            var row = page.Q<VisualElement>(className: "save-row")!;
+            var viewport = host.Root.worldBound;
+
+            // Near top-left corner
+            host.SendPointerDown(row, new Vector2(4f, 4f), clickCount: 2);
+            var card = page.Q<VisualElement>("save-confirm-card");
+            Assert.That(card, Is.Not.Null);
+            Assert.That(card!.worldBound.xMin, Is.GreaterThanOrEqualTo(viewport.xMin), "clamped left");
+            Assert.That(card.worldBound.yMin, Is.GreaterThanOrEqualTo(viewport.yMin), "clamped top");
+            Assert.That(card.worldBound.xMax, Is.LessThanOrEqualTo(viewport.xMax), "clamped right");
+            Assert.That(card.worldBound.yMax, Is.LessThanOrEqualTo(viewport.yMax), "clamped bottom");
+            page.Cancel();
+            host.StepLayout();
+
+            // Near bottom-right corner
+            host.SendPointerDown(row, new Vector2(viewport.xMax - 4f, viewport.yMax - 4f), clickCount: 2);
+            Assert.That(card.worldBound.xMin, Is.GreaterThanOrEqualTo(viewport.xMin), "clamped left at bottom-right");
+            Assert.That(card.worldBound.yMin, Is.GreaterThanOrEqualTo(viewport.yMin), "clamped top at bottom-right");
+            Assert.That(card.worldBound.xMax, Is.LessThanOrEqualTo(viewport.xMax), "clamped right at bottom-right");
+            Assert.That(card.worldBound.yMax, Is.LessThanOrEqualTo(viewport.yMax), "clamped bottom at bottom-right");
+        }
+
+        [Test]
+        public void PopupNoteNeverExceedsMinOfHeadingAndButtonRowWidthAndKeyboardCentersOnList()
+        {
+            using var host = new LayoutHost();
+            var page = new AnywhereLoadView();
+            host.Root.Add(page);
+
+            var save = QuickEntry("q2", "Quick save", 2);
+            page.Present(new[] { save }, menu: true);
+            page.SetPlace("", "", true, "");
+            page.LoadPrompt = e => SaveRules.LoadPrompt(SaveRules.PromptName(e), true, true);
+            host.LayoutAt(1920, 1080, 1.0f);
+
+            // Keyboard open: centred on the list, default button is Load, Tab toggles.
+            page.Submit();
+            host.StepLayout(4);
+
+            Assert.That(page.ConfirmHeading, Is.EqualTo("Load Q-2?"));
+            Assert.That(page.ConfirmNote, Is.EqualTo("Your current progress is kept as a quick save first."));
+            Assert.That(page.Prompt, Is.EqualTo("Load Q-2? Your current progress is kept as a quick save first."));
+
+            var heading = page.Q<Label>("save-confirm-heading")!;
+            var note = page.Q<Label>("save-confirm-note")!;
+            var buttons = page.Q<VisualElement>("save-confirm-buttons")!;
+            var card = page.Q<VisualElement>("save-confirm-card")!;
+            var list = page.Q<ListView>()!;
+
+            float limit = Mathf.Min(heading.worldBound.width, buttons.worldBound.width);
+            Assert.That(note.worldBound.width, Is.LessThanOrEqualTo(limit + 1.5f),
+                $"note width {note.worldBound.width:F1} must be <= min(heading {heading.worldBound.width:F1}, buttons {buttons.worldBound.width:F1})");
+            Assert.That(card.worldBound.center.x, Is.EqualTo(list.worldBound.center.x).Within(3f), "keyboard popup centred X on list");
+            Assert.That(card.worldBound.center.y, Is.EqualTo(list.worldBound.center.y).Within(3f), "keyboard popup centred Y on list");
+
+            Assert.That(page.ConfirmAccepts, Is.True);
+            page.ToggleConfirm();
+            Assert.That(page.ConfirmAccepts, Is.False, "Tab moves selection from Load to Cancel");
+            page.ToggleConfirm();
+            Assert.That(page.ConfirmAccepts, Is.True, "Tab moves selection back to Load");
+        }
+
+        [Test]
+        public void SplitPromptInstantLoadPlacementMathAndSavedPartyMpWork()
+        {
+            Assert.That(SaveRules.SplitPrompt("Load this save? Unsaved progress will be lost."),
+                Is.EqualTo(("Load this save?", "Unsaved progress will be lost.")));
+            Assert.That(SaveRules.SplitPrompt("Overwrite this save?"),
+                Is.EqualTo(("Overwrite this save?", "")));
+            Assert.That(SaveRules.SplitPrompt("Delete Save 2? It is removed from the list."),
+                Is.EqualTo(("Delete Save 2?", "It is removed from the list.")));
+
+            Assert.That(SaveRules.InstantDoubleClickLoad(menuMode: false, saving: false, "Load this save? Unsaved progress will be lost."), Is.True);
+            Assert.That(SaveRules.InstantDoubleClickLoad(menuMode: false, saving: true, "Overwrite this save?"), Is.False);
+            Assert.That(SaveRules.InstantDoubleClickLoad(menuMode: true, saving: false, "Load Q-1? Nothing has changed since your last save."), Is.True);
+            Assert.That(SaveRules.InstantDoubleClickLoad(menuMode: true, saving: false, "Load Q-1? Unsaved progress will be lost."), Is.False);
+            Assert.That(SaveRules.InstantDoubleClickLoad(menuMode: true, saving: false, "Load Q-1? Your current progress is kept as a quick save first."), Is.False);
+
+            var bounds = new Rect(0, 0, 1280, 720);
+            var size = new Vector2(260, 120);
+            var btnCenter = new Vector2(190, 92);
+            var p = AnywhereLoadView.PlacePopupAtPointer(bounds, size, btnCenter, new Vector2(500, 400), 8f);
+            Assert.That(p + btnCenter, Is.EqualTo(new Vector2(500, 400)));
+            var topLeft = AnywhereLoadView.PlacePopupAtPointer(bounds, size, btnCenter, new Vector2(10, 10), 8f);
+            Assert.That(topLeft.x, Is.EqualTo(8f));
+            Assert.That(topLeft.y, Is.EqualTo(8f));
+            var bottomRight = AnywhereLoadView.PlacePopupAtPointer(bounds, size, btnCenter, new Vector2(1275, 715), 8f);
+            Assert.That(bottomRight.x + size.x, Is.LessThanOrEqualTo(1280f - 8f + 0.01f));
+            Assert.That(bottomRight.y + size.y, Is.LessThanOrEqualTo(720f - 8f + 0.01f));
+
+            // SavedPartyMember reads MP and MaxMp alongside HP, MaxHp, and SphereLevels.
+            var root = Path.Combine(Path.GetTempPath(), "ffxu-party-mp-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                var library = new SaveLibrary(root);
+                var bytes = new byte[SaveLibrary.SaveSize];
+                for (int i = 5; i < 12; ++i) bytes[i] = 0xff;
+                bytes[5] = 0; // Tidus
+                const int rec = 0x40 + 0x55cc;
+                BitConverter.GetBytes(520u).CopyTo(bytes, rec + 0x1c);  // Hp
+                BitConverter.GetBytes(12u).CopyTo(bytes, rec + 0x20);   // Mp
+                BitConverter.GetBytes(720u).CopyTo(bytes, rec + 0x24);  // MaxHp
+                BitConverter.GetBytes(36u).CopyTo(bytes, rec + 0x28);   // MaxMp
+                bytes[rec + 0x3b] = 4;                                  // SphereLevels
+                var entry = library.Save(bytes, "{}", null, "Besaid", true);
+                var party = library.ReadParty(entry);
+                Assert.That(party, Has.Count.EqualTo(1));
+                Assert.That(party[0].Hp, Is.EqualTo(520u));
+                Assert.That(party[0].MaxHp, Is.EqualTo(720u));
+                Assert.That(party[0].Mp, Is.EqualTo(12u));
+                Assert.That(party[0].MaxMp, Is.EqualTo(36u));
+                Assert.That(party[0].SphereLevels, Is.EqualTo(4));
+            }
+            finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+        }
+    }
+}
