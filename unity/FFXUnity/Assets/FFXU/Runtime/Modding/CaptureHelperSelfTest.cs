@@ -225,9 +225,10 @@ namespace FFXU.Modding
 
             if (_mode == "capture")
             {
-                // A kill must count from whichever member strikes first, so --capture-kill arms the front line
+                // A kill must count from whichever member strikes first, so --capture-kill arms every member
+                // (developer save 7's front line is Tidus and Lulu, 0 and 4)
                 var chrs = new List<byte>();
-                foreach (var c in (GameSettings.Arg("give-capture") ?? (_doKill ? "0,1,2" : "0")).Split(','))
+                foreach (var c in (GameSettings.Arg("give-capture") ?? (_doKill ? "0,1,2,3,4,5,6" : "0")).Split(','))
                 {
                     if (!byte.TryParse(c.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out byte chr) || chr > 17)
                     { Finish(false, $"--give-capture: '{c}' is not a character 0-17"); yield break; }
@@ -331,26 +332,25 @@ namespace FFXU.Modding
             return sb.Length > 0 ? sb.ToString() : "no count moved";
         }
 
-        /// <summary>How many enemies read dead, and which (with the arena row and count they were read with).</summary>
-        private static int DeadEnemies(ModState s, out string which)
+        /// <summary>
+        /// Of the enemies alive when the check began (<paramref name="atStart"/>), those no longer alive now are added to
+        /// <paramref name="died"/>, each named in <paramref name="why"/>: read dead, gone from the list, or (how the game
+        /// shows a fiend as it dies, measured live on developer save 7: still listed and not yet dead) off the arena's list.
+        /// </summary>
+        private static void NoteDied(ModState s, IReadOnlyCollection<int> atStart, HashSet<int> died, StringBuilder why)
         {
-            int n = 0;
-            var sb = new StringBuilder();
-            foreach (var b in s.Battlers)
+            foreach (int idx in atStart)
             {
-                if (!b.Enemy || !b.Dead) continue;
-                if (sb.Length > 0) sb.Append("; ");
-                sb.Append("battler ").Append(b.Index).Append(" (arena ").Append(b.ArenaId).Append(", ").Append(b.Captures).Append(" captures as read dead)");
-                n++;
+                if (died.Contains(idx)) continue;
+                ModBattler b = default;
+                bool listed = false;
+                foreach (var x in s.Battlers) if (x.Index == idx) { b = x; listed = true; break; }
+                string how = !listed ? "gone from the list" : b.Dead ? "read dead" : b.ArenaId < 0 ? "still listed as alive, but off the arena's list" : null;
+                if (how == null) continue;
+                died.Add(idx);
+                if (why.Length > 0) why.Append("; ");
+                why.Append("battler ").Append(idx).Append(' ').Append(how);
             }
-            which = sb.ToString();
-            return n;
-        }
-
-        private static int DeadIndex(ModState s)
-        {
-            foreach (var b in s.Battlers) if (b.Enemy && b.Dead) return b.Index;
-            return -1;
         }
 
         private static string Secs(double since, double now) => since >= 0 ? (now - since).ToString("F3", CultureInfo.InvariantCulture) + " s" : "?";
@@ -383,9 +383,11 @@ namespace FFXU.Modding
         /// <summary>
         /// Lane B412 (either mode): Supercharge on, then Confirm at each command window until a fiend dies. It watches for
         /// the CAPTURED word and the arena's counts, and takes stills over the word (straight from the screen, or from
-        /// the clip's frames with <c>--capture-clip</c>). To pass, one fiend must have died; in <c>capture</c> exactly one
-        /// word must have started over it (none dropped) and its arena row's count gone up by one; in <c>no-capture</c>
-        /// no word may start and no count may move. What it found goes into <see cref="_killLine"/>.
+        /// the clip's frames with <c>--capture-clip</c>). A fiend counts as died when one of those alive at the start is
+        /// read dead, gone from the list, or off the arena's list (see <see cref="NoteDied"/>). To pass, exactly one
+        /// fiend must have died; in <c>capture</c> exactly one word must have started over it (none dropped) and its arena
+        /// row's count gone up by one; in <c>no-capture</c> no word may start and no count may move. What it found goes
+        /// into <see cref="_killLine"/>.
         /// </summary>
         private IEnumerator CaptureKill(GameHost host, ModRuntime mods, bool capture, double deadline)
         {
@@ -399,6 +401,7 @@ namespace FFXU.Modding
             int started0 = mods.FloatWordsStarted, dropped0 = mods.FloatWordsDropped;
             Debug.Log($"ffx selftest capture-helper: kill: {rowBefore.Count} enemies alive, arena count {sumBefore}, words started {started0}, dropped {dropped0}: {Describe(mods)}");
             if (rowBefore.Count == 0) { Finish(false, "no living enemy to attack: " + Describe(mods)); yield break; }
+            var deadSet = new HashSet<int>();
 
             // Supercharge (F2): the hit is 9,999, so one attack kills a fiend
             if (host.View.Current is { } s0 && !s0.Boosters.Powerup) host.Tap(F2Supercharge);
@@ -423,11 +426,14 @@ namespace FFXU.Modding
                 var s = host.View.Current;
                 var view = mods.HudView;
 
-                if (!dead && DeadEnemies(mods.State, out string died) > 0)
+                // While the battle runs: a fiend that was alive at the start and is no longer (the list empties when it ends)
+                var diedNow = new StringBuilder();
+                if (!dead && state.Battle) NoteDied(mods.State, rowBefore.Keys, deadSet, diedNow);
+                if (!dead && deadSet.Count > 0)
                 {
                     dead = true;
                     deadAt = now;
-                    Debug.Log($"ffx selftest capture-helper: kill: a fiend died: {died}; arena {ArenaChanges(arenaBefore, state)}; "
+                    Debug.Log($"ffx selftest capture-helper: kill: a fiend died: {diedNow}; arena {ArenaChanges(arenaBefore, state)}; "
                         + $"words started {mods.FloatWordsStarted - started0}, dropped {mods.FloatWordsDropped - dropped0}");
                 }
                 if (!sawWord && view != null && view.TryGetLiveFloatWord(ModId, -1, view.AnimNow, out var info))
@@ -528,7 +534,10 @@ namespace FFXU.Modding
             }
 
             int started = mods.FloatWordsStarted - started0, dropped = mods.FloatWordsDropped - dropped0;
-            int deadCount = DeadEnemies(mods.State, out string deadText);
+            int deadCount = deadSet.Count;
+            string deadText = string.Join(", ", deadSet);
+            int diedIndex = -1;
+            foreach (int idx in deadSet) diedIndex = idx;
             string arena = ArenaChanges(arenaBefore, state);
             _killLine = $"kill: {deadCount} dead ({deadText}); CAPTURED words started {started}, dropped {dropped}; arena {arena}"
                 + (sawOverkill ? "; OVERKILL float seen" : "") + $"; {attacks} attack(s), {taps} confirms";
@@ -538,7 +547,6 @@ namespace FFXU.Modding
             { Finish(false, $"no fiend died in {attacks} attack(s) ({taps} confirms): {_killLine}: {Describe(mods)}"); yield break; }
             if (deadCount != 1)
             { Finish(false, $"{deadCount} fiends died, not the one this check attacks: {_killLine}"); yield break; }
-            int diedIndex = DeadIndex(mods.State);
             bool wasKnown = rowBefore.TryGetValue(diedIndex, out var was);
             int rowDelta = wasKnown && was.Arena >= 0 && was.Arena < arenaBefore.Length ? state.ArenaCaptures[was.Arena] - arenaBefore[was.Arena] : 0;
             int sumDelta = ArenaSum(state) - sumBefore;
