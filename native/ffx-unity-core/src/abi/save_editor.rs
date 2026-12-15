@@ -73,6 +73,7 @@ pub unsafe extern "C" fn ffxu_save_editor_apply(g: *mut Game, request_json: *con
                 Ok(format!("save editor: {out}"))
             });
             if !queued {
+                g.fail("the game is not running");
                 cheats::close_ticket(ticket, r#"{"ok":false,"error":"the game is not running"}"#.into());
                 return 0;
             }
