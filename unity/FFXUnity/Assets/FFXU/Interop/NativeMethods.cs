@@ -84,6 +84,9 @@ namespace FFXU.Interop
         internal static extern long ffxu_snapshot_update(IntPtr g);
 
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern long ffxu_snapshot_tick(IntPtr g);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern int ffxu_effect_draws(IntPtr g, long update, out Buffer result);
 
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
