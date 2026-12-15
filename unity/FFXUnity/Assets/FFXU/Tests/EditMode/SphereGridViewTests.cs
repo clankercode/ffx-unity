@@ -1114,5 +1114,83 @@ namespace FFXU.Tests
             Assert.That(FFXU.Runtime.UI.SphereGrid.SphereGridPlanner.IsEmptyNodeInRange(board, 0, 1), Is.False,
                 "Blank kind with Glyph != 0x01 must not be treated as a fillable Empty node");
         }
+
+        [Test]
+        public void StopBeforeSkipToggleNeverStealsFocusAndPreviewShowsHaltedRoute()
+        {
+            const System.Reflection.BindingFlags Flags = System.Reflection.BindingFlags.Instance
+                | System.Reflection.BindingFlags.NonPublic;
+            var root = new UnityEngine.UIElements.VisualElement();
+            using var view = new SphereGridView(root);
+            var type = typeof(SphereGridView);
+
+            // Toggle and its internal visual input must never take keyboard focus (avoiding Space/Enter double-toggle).
+            var toggle = view.StopBeforeSkipToggle;
+            Assert.That(toggle.focusable, Is.False);
+            Assert.That(toggle.delegatesFocus, Is.False);
+            var toggleInput = UnityEngine.UIElements.UQueryExtensions.Q<UnityEngine.UIElements.VisualElement>(
+                toggle, className: UnityEngine.UIElements.Toggle.inputUssClassName);
+            Assert.That(toggleInput, Is.Not.Null);
+            Assert.That(toggleInput.focusable, Is.False, "Toggle visualInput must not be focusable");
+
+            // Halted sweep route preview: 0(Empty) -> 1(Str+4, 1 Power) -> 2(Str+4, SHORT) -> 3(Mag+3, 5 Mana), slvHave=1.
+            // Full route to #3 needs 3 S.Lv (unaffordable), but halted sweep stops at #1 (1 S.Lv, affordable!).
+            var board = (FFXU.Runtime.UI.SphereGrid.SphereGridBoard)type.GetField("_board", Flags).GetValue(view);
+            board.ResetSynthetic(gridKind: 1, joinedMask: 0x01);
+            board.SetKind(0, bits: 0x0000, amount: 0, command: 0, glyph: 0x01); // Empty
+            board.SetKind(1, bits: 0x0001, amount: 4, command: 0, glyph: 0x02); // Strength +4 (Power)
+            board.SetKind(2, bits: 0x0004, amount: 3, command: 0, glyph: 0x03); // Magic +3 (Mana)
+            board.AddNode(0, 0, kind: 0);
+            board.AddNode(30, 0, kind: 1);
+            board.AddNode(60, 0, kind: 1);
+            board.AddNode(90, 0, kind: 2);
+            board.AddLink(0, 1);
+            board.AddLink(1, 2);
+            board.AddLink(2, 3);
+            board.SetCharacter(0, node: 0, slvAvail: 1);
+            board.AddSphere(0x2046, sphereId: 0, count: 1, behaviour: 1, activates: 0x0103, range: 1, special: 0);
+            board.AddSphere(0x2047, sphereId: 1, count: 5, behaviour: 1, activates: 0x020c, range: 1, special: 0);
+            board.RebuildAdjacencyIfNeeded();
+
+            var text = MakeTestUiText();
+            type.GetField("_open", Flags).SetValue(view, true);
+            type.GetField("_lastText", Flags).SetValue(view, text);
+
+            view.SetStopBeforeSkipForTest(true);
+            view.InspectNodeForTest(3);
+
+            Assert.That(view.PreviewSweep, Is.Not.Null);
+            Assert.That(view.PreviewSweep!.HaltedBeforeSkip, Is.True);
+            Assert.That(view.PreviewSweep.CanAfford, Is.True);
+            var routeLinks = (int[])type.GetField("_previewRouteLinks", Flags).GetValue(view);
+            var affordable = (bool)type.GetField("_previewAffordable", Flags).GetValue(view);
+            Assert.That(routeLinks, Is.Not.Null);
+            Assert.That(routeLinks.Length, Is.EqualTo(1), "Canvas route preview must stop at HaltNode when halted");
+            Assert.That(affordable, Is.True, "Halted sweep within S.Lv budget must preview as affordable");
+
+            // CLI override --sphere-grid-stop-before-skip=off overrides saved true without mutating UserSettings.Current.
+            Assert.That(FFXU.Runtime.UserSettings.Current.SphereGridStopBeforeSkip, Is.True);
+            SphereGridView.SetStopBeforeSkipCliForTest(false);
+            view.InspectNodeForTest(3);
+            Assert.That(toggle.value, Is.False, "CLI override=off must take effect in SphereGridView");
+            Assert.That(view.PreviewSweep!.HaltedBeforeSkip, Is.False);
+            Assert.That(FFXU.Runtime.UserSettings.Current.SphereGridStopBeforeSkip, Is.True,
+                "CLI override must not mutate saved settings");
+
+            // CLI override=on overrides saved false without mutating UserSettings.Current.
+            FFXU.Runtime.UserSettings.Current.SphereGridStopBeforeSkip = false;
+            SphereGridView.SetStopBeforeSkipCliForTest(true);
+            view.InspectNodeForTest(3);
+            Assert.That(toggle.value, Is.True, "CLI override=on must take effect in SphereGridView");
+            Assert.That(view.PreviewSweep!.HaltedBeforeSkip, Is.True);
+            Assert.That(FFXU.Runtime.UserSettings.Current.SphereGridStopBeforeSkip, Is.False);
+
+            // Interactive checkbox toggle supersedes the session CLI override and persists to UserSettings.
+            view.SetStopBeforeSkipForTest(false);
+            Assert.That(toggle.value, Is.False);
+            Assert.That(view.PreviewSweep!.HaltedBeforeSkip, Is.False);
+            Assert.That(FFXU.Runtime.UserSettings.Current.SphereGridStopBeforeSkip, Is.False);
+            SphereGridView.ResetStopBeforeSkipForTest();
+        }
     }
 }
