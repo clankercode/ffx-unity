@@ -1132,3 +1132,11 @@ and `MenuItem_ListWindowCtrl` cut short their 1-row scroll timer when a vertical
 dropped at ×1. Virtual-clock runs (sweep, replays) remain untouched.
 
 Checks: `MenuHoldRepeatTests` (EditMode); native `input_timing::tests` and `platform::tests::bridge_key_and_pad_latches_add_at_most_one_poll_to_first_repeat`; live `--selftest-hold-repeat`.
+
+## Party chooser poses, draw order & FFX-2 retargeting (lane B382)
+
+- **Highlighted member drawn in front (`PartyPickerView.cs`)**: `PickerEnsembleLayer` draws all visible party-chooser 3D quads in one batched element behind the stat plinths in `PickerDrawOrder.Build` order (unhighlighted in lineup order, then secondary highlight, then the active highlight on top for mouse hover, keys, and pad) while preserving card flex layout and CSS transitions.
+- **Per-character camera yaw & pitch (`PartyPickerStage.cs`)**: `PickerFraming.CharacterYawOffset("c001")` (`-8°`) and `MaxInwardYawFor("c001")` (`48°`, turning 4° closer to the lens on focus) keep Tidus facing the camera without altering any model; `CharacterPitchOffset` elevates the camera `+0.10` for FFX-2 Rikku (`x2_c026`/`x2_c202`) so her pose reads modest alongside her draped scarf chains.
+- **FFX-2 Yuna & Rikku FFX idles & weapons (`RetargetClipPose.cs`, `PartyPickerStage.cs`, `ReserveGearStage.cs`, `StateView3D.cs`)**: when FFX-2 replacements are active, both the party chooser / `MemberStrip` and battle swap-party reserve avatars retarget the FFX battle idles (`c002` `0x1047`, `c007` `0x1000`) onto the X-2 skeletons via `RetargetClipPose` and attach FFX weapons/armour via mapped sockets and joint-chain followers (`MatchFollowElements`/`PoseFollowJoints`). Live Settings toggles invalidate `PartyPickerView.RenderCore` via `ModelDetailSettings.Revision`.
+
+Checks: `PartyPickerTests` (`HighlightedCardDrawsInFrontOfNeighboursForCursorAndHover`, `TidusFacesCameraMoreAndRikkuUsesModestCameraAngle`, `X2ModelsUseFfxBattleIdleAndKeepFfxWeaponsWhenRetargeted`), `ReserveIdleTests` (`RetargetClipPoseDrivesRenumberedSkeletonAndResolvesWeaponSockets`); live `--selftest-party-picker --picker-all-cards` and `--selftest-battle-ux=part2-swap`.

@@ -215,6 +215,10 @@ namespace FFXU.Runtime
             public ClassicLibrary.Instance? Instance;
             public readonly Dictionary<int, Transform> AllBones = new();
             public readonly List<(Transform Target, int Element)> ExtraBones = new();
+            public Animation.RetargetClipPose? RetargetClip;
+            public Transform[][] Hang = Array.Empty<Transform[]>();
+            public UI.PartyPicker.PartyPickerStage.BodyCapsule[] Body = Array.Empty<UI.PartyPicker.PartyPickerStage.BodyCapsule>();
+            public UI.PartyPicker.PartyPickerStage.PosedCapsule[] BodyPosed = Array.Empty<UI.PartyPicker.PartyPickerStage.PosedCapsule>();
         }
 
         /// <summary>Lane B145, for the cost check: reserve members hold their last pose instead of playing on.</summary>
@@ -245,12 +249,21 @@ namespace FFXU.Runtime
             for (int i = 0; i < slots.Count; i++)
                 if (slots[i] >= 0 && slots[i] <= ushort.MaxValue) _portraitReserveSlots.Add((ushort)slots[i]);
             _reserveRestApplied.IntersectWith(_portraitReserveSlots);
-            if (_reserveClips.Count > 0)
+            if (_reserveClips.Count > 0 || _reserveHolderCache.Count > 0)
             {
                 _reserveClipDrop.Clear();
                 foreach (var k in _reserveClips.Keys) if (!_portraitReserveSlots.Contains(k)) _reserveClipDrop.Add(k);
-                foreach (var k in _reserveClipDrop) { _reserveClips.Remove(k); _reserveHolderCache.Remove(k); }
+                foreach (var k in _reserveHolderCache.Keys)
+                    if (!_portraitReserveSlots.Contains(k) && !_reserveClipDrop.Contains(k)) _reserveClipDrop.Add(k);
+                for (int i = 0; i < _reserveClipDrop.Count; i++) ClearReserveSlot(_reserveClipDrop[i]);
             }
+        }
+
+        private void ClearReserveSlot(ushort slot)
+        {
+            _reserveRestApplied.Remove(slot);
+            _reserveClips.Remove(slot);
+            _reserveHolderCache.Remove(slot);
         }
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -893,23 +906,9 @@ namespace FFXU.Runtime
             var driver = new BoneDriver(n.Instance!);
             var gameMap = _library != null ? Animation.RigMaps.For(n.GameModel, _library.Path("chr", n.GameModel, quiet: true)) : null;
             var shownMap = _library != null ? Animation.RigMaps.For(n.Model, _library.Path("chr", n.Model, quiet: true)) : null;
-            Animation.RetargetRig? rig = null;
-            if (gameMap != null && shownMap != null && gameMap.Kind == Animation.RigKind.Person && shownMap.Kind == Animation.RigKind.Person)
+            var rig = Animation.RetargetRig.TryBuildCanonical(gameMap, shownMap, driver.Descs, n.Instance!.Root.transform.localRotation);
+            if (rig != null)
             {
-                var shownNames = new string?[driver.BoneCount];
-                for (int i = 0; i < driver.BoneCount; i++)
-                {
-                    int elem = driver.Descs[i].Element;
-                    if (elem >= 0)
-                    {
-                        string name = shownMap.BoneOn(elem);
-                        if (name.Length > 0) shownNames[i] = name;
-                    }
-                }
-                rig = Animation.RetargetRig.Build(
-                    gameMap, shownNames, driver.Descs,
-                    n.Instance!.Root.transform.localRotation,
-                    1f, Vector3.zero, Animation.HipsScaling.LegLength);
                 driver.Retarget = new Animation.RetargetState(rig) { GameMap = gameMap };
                 driver.RetargetAlways = true;
             }
@@ -2001,8 +2000,7 @@ namespace FFXU.Runtime
                     _deathFades.Remove(a.Slot);
                     _stoneLook.ClearSlot(a.Slot);
                     _charTexAnim.ClearSlot(a.Slot);
-                    _reserveRestApplied.Remove(a.Slot);
-                    _reserveClips.Remove(a.Slot);
+                    ClearReserveSlot(a.Slot);
                     if (n != null) ReleaseNode(n);
                     n = Rent(a.Model, visual, key, a.Id, f.Shown);
                     _actors[a.Slot] = n;
@@ -2010,8 +2008,8 @@ namespace FFXU.Runtime
                 }
                 // A slot can already have an empty node while a spare instance sits staged. The reveal counts that
                 // spare as ready; claim it, or the first frame draws the room without this character.
-                // A hidden actor must not take the spare the reveal counted for a shown one.
-                if (f.Shown && n.Instance == null && visual.Length > 0 && TakeStaged(key, a.Id) is { } staged)
+                // A hidden actor must not take the spare the reveal counted for a shown one; after reveal it may reuse _actorPool.
+                if (n.Instance == null && visual.Length > 0 && TakeStaged(key, a.Id, f.Shown, _revealLevel == MapLevel) is { } staged)
                 {
                     if (n.Loading != null) _spareLoads.Add(n);
                     else if (n != staged) Destroy(n.Root);
@@ -2114,11 +2112,14 @@ namespace FFXU.Runtime
                     bool applied = _reserveRestApplied.Contains(a.Slot);
                     if (n.Bones is { BoneCount: > 0 } reserveBones)
                     {
+                        var cache = EnsureReserveHolderCache(a.Slot, n);
+                        bool hasRetarget = cache.RetargetClip != null;
                         bool first = false;
                         if (!applied)
                         {
-                            bool x2 = Looks.ModelDetail.ModelDetailSettings.IsX2Model(n.Model);
-                            if (!ReserveIdle.TryFor(x2 ? n.Model : n.GameModel, x2 ? 0u : a.Motion, out var loaded))
+                            string idleModel = UI.PartyPicker.PartyPickerStage.ResolveIdleModel(n.GameModel, n.Model, hasRetarget);
+                            uint fallbackMotion = string.Equals(idleModel, n.GameModel, StringComparison.OrdinalIgnoreCase) ? a.Motion : 0u;
+                            if (!ReserveIdle.TryFor(idleModel, fallbackMotion, out var loaded))
                                 continue;
                             _reserveRestApplied.Add(a.Slot);
                             _reserveClips[a.Slot] = loaded;
@@ -2131,8 +2132,20 @@ namespace FFXU.Runtime
                             // (in double and wrapped to the loop, so hours of play keep the blend smooth)
                             double at = reserveTime + a.Slot * 0.37;
                             float seconds = (float)(at % idle.Length);
-                            posed += reserveBones.Play(idle, seconds);
-                            PoseReserveExtraBones(a.Slot, n, idle, seconds);
+                            if (cache.RetargetClip != null)
+                            {
+                                posed += cache.RetargetClip.Evaluate(idle, seconds, reserveBones);
+                                if (cache.Hang.Length > 0)
+                                {
+                                    UI.PartyPicker.PartyPickerStage.PoseBody(cache.Body, cache.BodyPosed);
+                                    UI.PartyPicker.PartyPickerStage.HangChains(cache.Hang, cache.BodyPosed);
+                                }
+                            }
+                            else
+                            {
+                                posed += reserveBones.Play(idle, seconds);
+                                PoseReserveExtraBones(a.Slot, n, idle, seconds);
+                            }
                             ReserveIdlePlays++;
                             BenchProbe.End("pose/reserve_idle", tIdle);
                         }
@@ -2144,9 +2157,7 @@ namespace FFXU.Runtime
                     }
                     continue;
                 }
-                _reserveRestApplied.Remove(a.Slot);
-                _reserveClips.Remove(a.Slot);
-                _reserveHolderCache.Remove(a.Slot);
+                ClearReserveSlot(a.Slot);
                 if (!active || n.Instance == null)
                 {
                     DisposeActorFade(ref n.Fader, n.MirrorCull);
@@ -2951,26 +2962,45 @@ namespace FFXU.Runtime
             _actorPool.Add((n.PoolKey, n));
             // trimmed after this frame's rents: dropping the oldest here can destroy the model the new room is about to claim
         }
-        /// <summary>A staged or pooled instance of <paramref name="key"/>, or null when the room still has to load one.</summary>
-        private ActorNode? TakeStaged(string key, ushort id)
+        /// <summary>
+        /// Review B382: shared take rule for <see cref="TakeStaged"/>. Before reveal, hidden actors take nothing (so
+        /// they never steal spares counted for shown actors). After reveal, hidden/reserve actors may reuse an
+        /// already-pooled instance from <paramref name="pool"/> (never <paramref name="ready"/>), avoiding repeated
+        /// re-instantiation and GameObject growth when toggling replacement models live.
+        /// </summary>
+        internal static T? TakeFromLists<T>(List<(string Name, T Node)> ready, List<(string Name, T Node)> pool,
+            string key, bool shown, bool revealed) where T : class
         {
-            for (int i = _ready.Count - 1; i >= 0; i--)
-                if (_ready[i].Name == key)
-                {
-                    var n = _ready[i].Node; _ready.RemoveAt(i); n.Id = id;
-                    SyncAttachedDetailMesh(n);
-                    RegisterActorBounds(n);
-                    return n;
-                }
-            for (int i = _actorPool.Count - 1; i >= 0; i--)
-                if (_actorPool[i].Name == key)
-                {
-                    var n = _actorPool[i].Node; _actorPool.RemoveAt(i); n.Id = id;
-                    SyncAttachedDetailMesh(n);
-                    RegisterActorBounds(n);
-                    return n;
-                }
+            if (shown)
+            {
+                for (int i = ready.Count - 1; i >= 0; i--)
+                    if (ready[i].Name == key)
+                    {
+                        var n = ready[i].Node; ready.RemoveAt(i);
+                        return n;
+                    }
+            }
+            if (shown || revealed)
+            {
+                for (int i = pool.Count - 1; i >= 0; i--)
+                    if (pool[i].Name == key)
+                    {
+                        var n = pool[i].Node; pool.RemoveAt(i);
+                        return n;
+                    }
+            }
             return null;
+        }
+
+        /// <summary>A staged or pooled instance of <paramref name="key"/>, or null when the room still has to load one.</summary>
+        private ActorNode? TakeStaged(string key, ushort id, bool shown = true, bool revealed = true)
+        {
+            var n = TakeFromLists(_ready, _actorPool, key, shown, revealed);
+            if (n == null) return null;
+            n.Id = id;
+            SyncAttachedDetailMesh(n);
+            RegisterActorBounds(n);
+            return n;
         }
 
         /// <summary>A load that lost its slot to a spare instance, parked once it finishes so the mesh is not leaked.</summary>
@@ -2996,8 +3026,9 @@ namespace FFXU.Runtime
 
         private ActorNode Rent(string gameModel, string visualModel, string key, ushort id, bool shown)
         {
-            // A hidden actor must not take the spare the reveal counted for a shown one.
-            if (shown && TakeStaged(key, id) is { } staged) return staged;
+            // A hidden actor must not take the spare the reveal counted for a shown one,
+            // but once the room has revealed it may reuse an already-pooled instance from _actorPool.
+            if (TakeStaged(key, id, shown, _revealLevel == MapLevel) is { } staged) return staged;
             var root = new GameObject("Actor " + visualModel);
             root.transform.SetParent(transform, false);
             return new ActorNode(root, id, gameModel, visualModel, key);
@@ -3009,6 +3040,7 @@ namespace FFXU.Runtime
             private readonly (Transform Target, int Parent, int Element, Matrix4x4 RestMatrix)[] _bones;
             private readonly int[] _rawElements;
             private readonly Dictionary<Transform, int> _boneElements = new();
+            private readonly Dictionary<int, Transform> _elementTransforms = new();
             private readonly (Transform Target, int Model, Matrix4x4 ParentInv)[] _rigid;
             private readonly Matrix4x4[] _globals;
             private readonly Pose[] _rest;
@@ -3033,20 +3065,9 @@ namespace FFXU.Runtime
                 return true;
             }
             internal Transform BoneTransform(int i) => _bones[i].Target;
-            /// <summary>Lane B146: the node posed from game element <paramref name="element"/> (null: none; prefers primary <c>SkeletonNode_N</c> over numbered copies).</summary>
-            internal Transform? ElementTransform(int element)
-            {
-                Transform? fallback = null;
-                for (int i = 0; i < _bones.Length; i++)
-                {
-                    if (_bones[i].Element != element) continue;
-                    var t = _bones[i].Target;
-                    if (t != null && TryParseSkeletonElement(t.name, out _, out bool isPrimary) && isPrimary)
-                        return t;
-                    if (fallback == null) fallback = t;
-                }
-                return fallback;
-            }
+            /// <summary>Lane B146: the node posed from game element <paramref name="element"/> (null: none; prefers primary <c>SkeletonNode_N</c> over numbered copies; O(1), zero GC).</summary>
+            internal Transform? ElementTransform(int element) =>
+                _elementTransforms.TryGetValue(element, out var t) && t != null ? t : null;
             internal NativeBoneDesc[] Descs => _descs;
             internal int[] RawElements => _rawElements;
             internal NativePose[] SavedPresent => _savedPresent;
@@ -3177,12 +3198,14 @@ namespace FFXU.Runtime
                 var bones = new List<(Transform, int, int, Matrix4x4)>();
                 var rawElements = new List<int>();
                 var map = new Dictionary<Transform, int>();
+                var elementPrimary = new HashSet<int>();
                 int Add(Transform t)
                 {
                     if (t == root || t == null) return -1;
                     if (map.TryGetValue(t, out int i)) return i;
                     int parent = Add(t.parent);
-                    int rawElement = TryParseSkeletonElement(t.name, out var e) ? e : -1;
+                    bool parsed = TryParseSkeletonElement(t.name, out var e, out bool isPrimary);
+                    int rawElement = parsed ? e : -1;
                     int element = rawElement;
                     Quaternion restRot = t.localRotation;
                     if (retarget != null && rawElement >= 0)
@@ -3197,6 +3220,18 @@ namespace FFXU.Runtime
                     }
                     i = bones.Count; map.Add(t, i);
                     _boneElements[t] = element;
+                    if (element >= 0)
+                    {
+                        if (!_elementTransforms.ContainsKey(element))
+                        {
+                            _elementTransforms[element] = t;
+                            if (isPrimary) elementPrimary.Add(element);
+                        }
+                        else if (isPrimary && elementPrimary.Add(element))
+                        {
+                            _elementTransforms[element] = t;
+                        }
+                    }
                     rawElements.Add(rawElement);
                     bones.Add((t, parent, element, Matrix4x4.TRS(t.localPosition, restRot, t.localScale)));
                     return i;
@@ -3899,6 +3934,30 @@ namespace FFXU.Runtime
                 cache.AllBones[57] = b57;
                 cache.ExtraBones.Add((b57, 57));
             }
+            cache.RetargetClip = null;
+            cache.Hang = Array.Empty<Transform[]>();
+            cache.Body = Array.Empty<UI.PartyPicker.PartyPickerStage.BodyCapsule>();
+            cache.BodyPosed = Array.Empty<UI.PartyPicker.PartyPickerStage.PosedCapsule>();
+            if (holder.Bones?.Retarget is { Rig: { Identity: false } rig })
+            {
+                cache.RetargetClip = Animation.RetargetClipPose.TryCreate(holder.GameModel, rig, _library);
+                if (cache.RetargetClip != null && _library != null)
+                {
+                    var shownMap = Animation.RigMaps.For(holder.Model, _library.Path("chr", holder.Model, quiet: true));
+                    if (shownMap != null)
+                    {
+                        cache.Hang = Animation.RetargetClipPose.UnmappedRigChains(shownMap, cache.AllBones, holder.Bones, rig);
+                        if (cache.Hang.Length > 0)
+                        {
+                            cache.Body = UI.PartyPicker.PartyPickerStage.ClearOfChains(
+                                UI.PartyPicker.PartyPickerStage.BodyCapsules(holder.Instance), cache.Hang);
+                            cache.BodyPosed = cache.Body.Length > 0
+                                ? new UI.PartyPicker.PartyPickerStage.PosedCapsule[cache.Body.Length]
+                                : Array.Empty<UI.PartyPicker.PartyPickerStage.PosedCapsule>();
+                        }
+                    }
+                }
+            }
             return cache;
         }
 
@@ -3964,8 +4023,9 @@ namespace FFXU.Runtime
                     continue;
                 }
                 var cache = EnsureReserveHolderCache(slot, holder);
-                var points = UI.PartyPicker.PartyPickerStage.PointsOf(holder.Model);
-                if (stage.Place(slot, holder.Instance, holder.Bones, cache.AllBones, points, show: true))
+                string pointsModel = cache.RetargetClip != null ? holder.GameModel : holder.Model;
+                var points = UI.PartyPicker.PartyPickerStage.PointsOf(pointsModel);
+                if (stage.Place(slot, holder.Instance, holder.Bones, cache.AllBones, points, show: true, cache.RetargetClip))
                     _reserveWeaponPlaced.Add(slot);
             }
         }

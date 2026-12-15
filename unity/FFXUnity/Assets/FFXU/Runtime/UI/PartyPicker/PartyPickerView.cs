@@ -36,6 +36,7 @@ namespace FFXU.Runtime.UI.PartyPicker
         private static readonly Color ClassicBack = new Color32(10, 14, 42, 255);
 
         private readonly VisualElement _layer, _panel, _header, _cards, _footer;
+        private readonly PickerEnsembleLayer _modelsLayer;
         private readonly Label _title, _prompt, _hint;
         private readonly Button _back;
         private readonly Card[] _slots = new Card[PartyPickerState.MaxRows];
@@ -56,8 +57,8 @@ namespace FFXU.Runtime.UI.PartyPicker
         private ulong _lastChangeKey;
         private bool _hasChangeKey;
         private VisualElement? _lastStripHost;
-        private int _builtLook = -1, _hover = -1, _stageVersion = -1;
-        private bool _layoutDirty = true, _logged, _layerShown, _triangleOpen;
+        private int _builtLook = -1, _hover = -1, _lastCursor = -1, _stageVersion = -1;
+        private bool _layoutDirty = true, _logged, _layerShown, _triangleOpen, _hoverOverCursor;
         private int _warmStep;
         private bool _warmDone;
         private float _laidOutWidth = -1, _laidOutHeight = -1;
@@ -79,6 +80,8 @@ namespace FFXU.Runtime.UI.PartyPicker
 
         /// <summary>Main-thread cost hooks for the self-check (stopwatch ticks per Render / Pump call).</summary>
         internal static Action<long>? RenderCost, PumpCost;
+        /// <summary>Review B382: bytes allocated inside Render/Pump while cost hooks are active, for the checks.</summary>
+        internal static long OwnAllocBytes;
         /// <summary>Main-thread time in the stage's Show and the cards' Present (Stopwatch ticks), for the checks.</summary>
         internal static long ShowTicks, PresentTicks;
 
@@ -247,12 +250,15 @@ namespace FFXU.Runtime.UI.PartyPicker
             rule.AddToClassList("picker-header-rule");
             _header.Add(rule);
 
+            _modelsLayer = new PickerEnsembleLayer(_stage, _slots);
+            _panel.Add(_modelsLayer);
+
             _cards = new VisualElement { name = "picker-cards", pickingMode = PickingMode.Ignore };
             _cards.AddToClassList("picker-cards");
             _panel.Add(_cards);
             for (int i = 0; i < _slots.Length; i++)
             {
-                var card = new Card(_cards, _panel, _stage, i);
+                var card = new Card(_cards, _panel, _stage, i, delegatedToLayer: true);
                 int slot = i;
                 card.Root.RegisterCallback<PointerEnterEvent>(_ => Hover(slot, true));
                 card.Root.RegisterCallback<PointerLeaveEvent>(_ => Hover(slot, false));
@@ -355,9 +361,11 @@ namespace FFXU.Runtime.UI.PartyPicker
         {
             if (!field && _shown == PickerMode.None && _owned == 0 && !_triangleOpen) return PickerMode.None;
             if (RenderCost == null) return RenderCore(s, game, text, field, stripHost);
+            long b0 = Allocation.AllocCounter.Available ? Allocation.AllocCounter.TotalBytes() : -1;
             long began = System.Diagnostics.Stopwatch.GetTimestamp();
             var shown = RenderCore(s, game, text, field, stripHost);
             RenderCost(System.Diagnostics.Stopwatch.GetTimestamp() - began);
+            if (b0 >= 0) { long d = Allocation.AllocCounter.Since(b0); if (d > 0) OwnAllocBytes += d; }
             return shown;
         }
 
@@ -384,7 +392,8 @@ namespace FFXU.Runtime.UI.PartyPicker
                 return PickerMode.None;
             }
             if (!_warmDone) { _warmDone = true; _layer.style.opacity = 1f; }
-            ulong key = PartyPickerModel.ChangeKey(_state, s, mode, look, text.Language);
+            ulong key = PartyPickerModel.ChangeKey(_state, s, mode, look, text.Language)
+                ^ ((ulong)Looks.ModelDetail.ModelDetailSettings.Revision * 0x9e3779b97f4a7c15ul);
             if (_hasChangeKey && key == _lastChangeKey && mode == _shown
                 && (mode != PickerMode.Page || ReferenceEquals(_lastStripHost, stripHost)))
                 return mode;
@@ -405,6 +414,7 @@ namespace FFXU.Runtime.UI.PartyPicker
             if (mode == PickerMode.Page)
             {
                 if (_layerShown) SetLayerShown(false);
+                _modelsLayer.Reset();
                 _strip.Attach(stripHost!);
                 _strip.Present(_model);
                 SyncStripMarks();
@@ -480,6 +490,9 @@ namespace FFXU.Runtime.UI.PartyPicker
             ResetGridNav();
             _laidOutPerRow = 0;
             _hover = -1;
+            _lastCursor = -1;
+            _hoverOverCursor = false;
+            _modelsLayer.Reset();
             _hasChangeKey = false;
             _lastStripHost = null;
             _driver.Reset();
@@ -496,6 +509,11 @@ namespace FFXU.Runtime.UI.PartyPicker
             bool all = _state.Mode == PickerMode.Target && !_state.Single;
             Ui.Text(_prompt, all ? "All members" : "Choose a member");
             Ui.Text(_hint, all ? "Confirm or click to use on all" : "← / →  Select   •   Confirm   •   Click to choose");
+            if (_state.Cursor != _lastCursor)
+            {
+                _lastCursor = _state.Cursor;
+                _hoverOverCursor = false;
+            }
             int count = _model.Rows.Count;
             for (int i = 0; i < _slots.Length; i++)
             {
@@ -506,6 +524,7 @@ namespace FFXU.Runtime.UI.PartyPicker
                 _stage.SetMark(i, marked ? PartyPickerStage.Mark.Cursor
                     : i == _hover && !row.Greyed ? PartyPickerStage.Mark.Hover : PartyPickerStage.Mark.None);
             }
+            _modelsLayer.Sync(count, _hoverOverCursor);
             _layoutDirty |= _cards.childCount > 0 && count != _laidOutCount;
         }
 
@@ -551,6 +570,7 @@ namespace FFXU.Runtime.UI.PartyPicker
                     _slots[i].Size(cardWidth, modelHeight, i % Math.Max(1, perRow) != 0);
                     _slots[i].Model.MarkDirtyRepaint();
                 }
+            _modelsLayer.MarkDirtyRepaint();
         }
 
         private (int PerRow, float CardWidth, float ModelHeight) ComputeCardMetrics(int count, float width, float height)
@@ -603,14 +623,30 @@ namespace FFXU.Runtime.UI.PartyPicker
 
         private void Hover(int slot, bool on)
         {
-            if (on) _hover = slot;
-            else if (_hover == slot) _hover = -1;
+            int prevHover = _hover;
+            if (on)
+            {
+                _hover = slot;
+                _hoverOverCursor = true;
+            }
+            else if (_hover == slot)
+            {
+                _hover = -1;
+                _hoverOverCursor = false;
+            }
             if (CardsOpen && slot < _model.Rows.Count)
             {
-                var row = _model.Rows[slot];
                 bool all = _state.Mode == PickerMode.Target && !_state.Single;
+                if (on && prevHover >= 0 && prevHover != slot && prevHover < _model.Rows.Count)
+                {
+                    var prevRow = _model.Rows[prevHover];
+                    bool prevMarked = prevRow.IsCursor || (all && !prevRow.Greyed);
+                    if (!prevMarked) _stage.SetMark(prevHover, PartyPickerStage.Mark.None);
+                }
+                var row = _model.Rows[slot];
                 bool marked = row.IsCursor || (all && !row.Greyed);
                 if (!marked) _stage.SetMark(slot, on && !row.Greyed ? PartyPickerStage.Mark.Hover : PartyPickerStage.Mark.None);
+                _modelsLayer.Sync(_model.Rows.Count, _hoverOverCursor);
             }
         }
 
@@ -646,9 +682,11 @@ namespace FFXU.Runtime.UI.PartyPicker
                 return;
             }
             if (PumpCost == null) { PumpCore(host, s, blocked, now); return; }
+            long b0 = Allocation.AllocCounter.Available ? Allocation.AllocCounter.TotalBytes() : -1;
             long began = System.Diagnostics.Stopwatch.GetTimestamp();
             PumpCore(host, s, blocked, now);
             PumpCost(System.Diagnostics.Stopwatch.GetTimestamp() - began);
+            if (b0 >= 0) { long d = Allocation.AllocCounter.Since(b0); if (d > 0) OwnAllocBytes += d; }
         }
 
         private void PumpCore(GameHost host, Snapshot s, bool blocked, double now)
@@ -663,6 +701,7 @@ namespace FFXU.Runtime.UI.PartyPicker
                     for (int i = 0; i < _slots.Length; i++) _slots[i].Model.Refresh();
                     _strip.Refresh();
                 }
+                if (CardsOpen) _modelsLayer.Sync(_model.Rows.Count, _hoverOverCursor);
             }
             bool menuOpen = _shown != PickerMode.None && _state.Open && s.Save.Valid && !s.World.Battle
                 && !s.World.MapLoading && !s.World.MapChange && !s.World.SceneLoading
@@ -775,8 +814,16 @@ namespace FFXU.Runtime.UI.PartyPicker
 
         internal void HoverForTest(int slot, bool on) => Hover(slot, on);
 
+        internal void OpenSelectForTest(IReadOnlyList<PickerRow> rows)
+        {
+            _shown = PickerMode.Select;
+            _model.Rows.Clear();
+            for (int i = 0; i < rows.Count; i++) _model.Rows.Add(rows[i]);
+            Present();
+        }
+
         /// <summary>One companion column: frameless transparent 3D figure standing above a sleek obsidian stat plinth.</summary>
-        private sealed class Card
+        internal sealed class Card
         {
             internal readonly VisualElement Root;
             internal readonly PickerModelElement Model;
@@ -787,14 +834,14 @@ namespace FFXU.Runtime.UI.PartyPicker
             private uint _shownHp = uint.MaxValue, _shownMaxHp = uint.MaxValue, _shownMp = uint.MaxValue, _shownMaxMp = uint.MaxValue;
             private bool _shownKo;
 
-            internal Card(VisualElement parent, VisualElement safePanel, PartyPickerStage stage, int slot)
+            internal Card(VisualElement parent, VisualElement safePanel, PartyPickerStage stage, int slot, bool delegatedToLayer = false)
             {
                 _slot = slot;
                 Root = new VisualElement { name = "picker-card-" + slot, pickingMode = PickingMode.Position };
                 Root.AddToClassList("picker-card");
                 parent.Add(Root);
 
-                Model = new PickerModelElement(stage, slot, allowHorizontalOverflow: true, safePanel: safePanel, cardsRow: parent, cardRoot: Root);
+                Model = new PickerModelElement(stage, slot, allowHorizontalOverflow: true, safePanel: safePanel, cardsRow: parent, cardRoot: Root, delegatedToLayer: delegatedToLayer);
                 Model.AddToClassList("picker-model");
                 Root.Add(Model);
 
@@ -950,30 +997,43 @@ namespace FFXU.Runtime.UI.PartyPicker
 
         private readonly PartyPickerStage _stage;
         private readonly bool _allowHorizontalOverflow;
+        private readonly bool _delegatedToLayer;
         private readonly VisualElement? _safePanel, _cardsRow, _cardRoot;
         private int _cell;
         private int _framingVersion = -1;
         private bool _ready;
         private RenderTexture? _bound;
 
+        internal int Cell => _cell;
+
         internal PickerModelElement(PartyPickerStage stage, int cell, bool allowHorizontalOverflow = false,
-            VisualElement? safePanel = null, VisualElement? cardsRow = null, VisualElement? cardRoot = null)
+            VisualElement? safePanel = null, VisualElement? cardsRow = null, VisualElement? cardRoot = null,
+            bool delegatedToLayer = false)
         {
             _stage = stage;
             _cell = cell;
             _allowHorizontalOverflow = allowHorizontalOverflow;
+            _delegatedToLayer = delegatedToLayer;
             _safePanel = safePanel;
             _cardsRow = cardsRow;
             _cardRoot = cardRoot;
             pickingMode = PickingMode.Ignore;
-            generateVisualContent += Generate;
-            RegisterCallback<GeometryChangedEvent>(_ => MarkDirtyRepaint());
-            if (_cardRoot != null) _cardRoot.RegisterCallback<GeometryChangedEvent>(_ => MarkDirtyRepaint());
+            if (!delegatedToLayer)
+            {
+                generateVisualContent += Generate;
+                RegisterCallback<GeometryChangedEvent>(_ => MarkDirtyRepaint());
+                if (_cardRoot != null) _cardRoot.RegisterCallback<GeometryChangedEvent>(_ => MarkDirtyRepaint());
+            }
         }
 
         internal void Sync(int cell)
         {
-            if (cell != _cell) { _cell = cell; _framingVersion = -1; MarkDirtyRepaint(); }
+            if (cell != _cell)
+            {
+                _cell = cell;
+                _framingVersion = -1;
+                if (!_delegatedToLayer) MarkDirtyRepaint();
+            }
             Refresh();
         }
 
@@ -986,15 +1046,17 @@ namespace FFXU.Runtime.UI.PartyPicker
             _ready = ready;
             _bound = tex;
             _framingVersion = fv;
-            MarkDirtyRepaint();
+            if (!_delegatedToLayer) MarkDirtyRepaint();
         }
 
-        private void Generate(MeshGenerationContext context)
+        internal bool TryComputeQuad(out Rect quad, out Rect uv)
         {
-            if (!_ready || _bound == null) return;
+            quad = default;
+            uv = default;
+            if (!_stage.Ready(_cell) || _stage.Atlas == null) return false;
             var r = contentRect;
-            if (r.width < 1f || r.height < 1f) return;
-            var uv = _stage.Uv(_cell);
+            if (r.width < 1f || r.height < 1f) return false;
+            uv = _stage.Uv(_cell);
             if (_allowHorizontalOverflow)
             {
                 _stage.CellExtent(_cell, out float pMin, out float pMax, out float camShift, out _);
@@ -1011,16 +1073,23 @@ namespace FFXU.Runtime.UI.PartyPicker
                         safeRight = localCenterX + (panelW - ScreenEdgePad - cardCenterX) / CursorScale;
                     }
                 }
-                r = PickerFraming.PlaceOverflowQuad(r, PartyPickerStage.StageAspect, pMin, pMax, camShift, safeLeft, safeRight);
+                quad = PickerFraming.PlaceOverflowQuad(r, PartyPickerStage.StageAspect, pMin, pMax, camShift, safeLeft, safeRight);
             }
             else
             {
-                r = PickerFit.Inside(r, PartyPickerStage.CellAspect);
+                quad = PickerFit.Inside(r, PartyPickerStage.CellAspect);
                 float frac = PartyPickerStage.CellAspect / PartyPickerStage.StageAspect;
                 float bodyU = Mathf.Clamp(_stage.CellBodyU(_cell), 0.5f * frac, 1f - 0.5f * frac);
                 float uMin = uv.xMin + (bodyU - 0.5f * frac) * uv.width;
                 uv = new Rect(uMin, uv.yMin, frac * uv.width, uv.height);
             }
+            return true;
+        }
+
+        private void Generate(MeshGenerationContext context)
+        {
+            if (!_ready || _bound == null) return;
+            if (!TryComputeQuad(out var r, out var uv)) return;
             var mesh = context.Allocate(4, 6, _bound);
             var tint = new Color32(255, 255, 255, 255);
             mesh.SetNextVertex(new Vertex { position = new Vector3(r.xMin, r.yMin, Vertex.nearZ), tint = tint, uv = new Vector2(uv.xMin, uv.yMax) });
@@ -1029,6 +1098,144 @@ namespace FFXU.Runtime.UI.PartyPicker
             mesh.SetNextVertex(new Vertex { position = new Vector3(r.xMin, r.yMax, Vertex.nearZ), tint = tint, uv = new Vector2(uv.xMin, uv.yMin) });
             mesh.SetNextIndex(0); mesh.SetNextIndex(1); mesh.SetNextIndex(2);
             mesh.SetNextIndex(0); mesh.SetNextIndex(2); mesh.SetNextIndex(3);
+        }
+    }
+
+    /// <summary>
+    /// Lane B382: single batched layer inside <c>picker-panel</c> (behind the stat plinths) that draws every visible
+    /// party member's 3D quad in <see cref="PickerDrawOrder"/> order so the highlighted member (keys/pad cursor or
+    /// mouse hover) always draws in front of its neighbours without changing flex layout or interrupting CSS transitions.
+    /// </summary>
+    internal sealed class PickerEnsembleLayer : VisualElement
+    {
+        private readonly PartyPickerStage _stage;
+        private readonly PartyPickerView.Card[] _slots;
+        private readonly PartyPickerStage.Mark[] _marks = new PartyPickerStage.Mark[PartyPickerState.MaxRows];
+        private readonly int[] _order = new int[PartyPickerState.MaxRows];
+        private readonly Rect[] _lastBounds = new Rect[PartyPickerState.MaxRows];
+        private readonly float[] _lastOpacity = new float[PartyPickerState.MaxRows];
+        private readonly bool[] _lastReady = new bool[PartyPickerState.MaxRows];
+        private readonly int[] _lastFraming = new int[PartyPickerState.MaxRows];
+        private RenderTexture? _lastAtlas;
+        private int _count;
+        private bool _hoverOverCursor;
+
+        internal PickerEnsembleLayer(PartyPickerStage stage, PartyPickerView.Card[] slots)
+        {
+            _stage = stage;
+            _slots = slots;
+            name = "picker-models-layer";
+            pickingMode = PickingMode.Ignore;
+            style.position = Position.Absolute;
+            style.left = 0f;
+            style.top = 0f;
+            style.right = 0f;
+            style.bottom = 0f;
+            style.overflow = Overflow.Visible;
+            generateVisualContent += Generate;
+        }
+
+        internal void Reset()
+        {
+            if (_count == 0 && _lastAtlas == null) return;
+            _count = 0;
+            _lastAtlas = null;
+            Array.Clear(_lastReady, 0, _lastReady.Length);
+            MarkDirtyRepaint();
+        }
+
+        internal void Sync(int count, bool hoverOverCursor)
+        {
+            int n = Math.Min(count, _slots.Length);
+            bool dirty = n != _count || hoverOverCursor != _hoverOverCursor;
+            var atlas = _stage.Atlas;
+            if (!ReferenceEquals(atlas, _lastAtlas)) { _lastAtlas = atlas; dirty = true; }
+            _count = n;
+            _hoverOverCursor = hoverOverCursor;
+            for (int i = 0; i < n; i++)
+            {
+                var mark = _stage.MarkOf(i);
+                if (mark != _marks[i]) { _marks[i] = mark; dirty = true; }
+                bool ready = _stage.Ready(i);
+                if (ready != _lastReady[i]) { _lastReady[i] = ready; dirty = true; }
+                int fv = _stage.CellFramingVersion(i);
+                if (fv != _lastFraming[i]) { _lastFraming[i] = fv; dirty = true; }
+                var wb = _slots[i].Model.worldBound;
+                var lb = _lastBounds[i];
+                if (Mathf.Abs(wb.x - lb.x) > 0.05f || Mathf.Abs(wb.y - lb.y) > 0.05f
+                    || Mathf.Abs(wb.width - lb.width) > 0.05f || Mathf.Abs(wb.height - lb.height) > 0.05f)
+                {
+                    _lastBounds[i] = wb;
+                    dirty = true;
+                }
+                float op = _slots[i].Root.resolvedStyle.opacity;
+                if (Mathf.Abs(op - _lastOpacity[i]) > 0.002f)
+                {
+                    _lastOpacity[i] = op;
+                    dirty = true;
+                }
+            }
+            if (dirty) MarkDirtyRepaint();
+        }
+
+        private void Generate(MeshGenerationContext context)
+        {
+            var tex = _stage.Atlas;
+            if (tex == null || _count <= 0) return;
+            int n = PickerDrawOrder.Build(_marks, _count, _hoverOverCursor, _order);
+            int drawable = 0;
+            for (int k = 0; k < n; k++)
+            {
+                int slot = _order[k];
+                if (_slots[slot].Model.TryComputeQuad(out _, out _)) drawable++;
+            }
+            if (drawable == 0) return;
+            var mesh = context.Allocate(4 * drawable, 6 * drawable, tex);
+            ushort vBase = 0;
+            for (int k = 0; k < n; k++)
+            {
+                int slot = _order[k];
+                var card = _slots[slot];
+                if (!card.Model.TryComputeQuad(out var localQuad, out var uv)) continue;
+                Vector2 tl = card.Model.ChangeCoordinatesTo(this, new Vector2(localQuad.xMin, localQuad.yMin));
+                Vector2 br = card.Model.ChangeCoordinatesTo(this, new Vector2(localQuad.xMax, localQuad.yMax));
+                byte alpha = (byte)Mathf.RoundToInt(Mathf.Clamp01(card.Root.resolvedStyle.opacity) * 255f);
+                var tint = new Color32(255, 255, 255, alpha);
+                mesh.SetNextVertex(new Vertex { position = new Vector3(tl.x, tl.y, Vertex.nearZ), tint = tint, uv = new Vector2(uv.xMin, uv.yMax) });
+                mesh.SetNextVertex(new Vertex { position = new Vector3(br.x, tl.y, Vertex.nearZ), tint = tint, uv = new Vector2(uv.xMax, uv.yMax) });
+                mesh.SetNextVertex(new Vertex { position = new Vector3(br.x, br.y, Vertex.nearZ), tint = tint, uv = new Vector2(uv.xMax, uv.yMin) });
+                mesh.SetNextVertex(new Vertex { position = new Vector3(tl.x, br.y, Vertex.nearZ), tint = tint, uv = new Vector2(uv.xMin, uv.yMin) });
+                mesh.SetNextIndex(vBase);
+                mesh.SetNextIndex((ushort)(vBase + 1));
+                mesh.SetNextIndex((ushort)(vBase + 2));
+                mesh.SetNextIndex(vBase);
+                mesh.SetNextIndex((ushort)(vBase + 2));
+                mesh.SetNextIndex((ushort)(vBase + 3));
+                vBase += 4;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Lane B382: pure draw-order rule for overlapping party picker figures. Unhighlighted members draw in lineup order
+    /// (0..count-1); highlighted members draw last (in front of their neighbours). When both cursor and mouse hover are
+    /// active on different slots, <paramref name="hoverOverCursor"/> puts the most recent highlight on top.
+    /// </summary>
+    internal static class PickerDrawOrder
+    {
+        public static int Build(ReadOnlySpan<PartyPickerStage.Mark> marks, int count, bool hoverOverCursor, Span<int> order)
+        {
+            int n = Math.Min(count, Math.Min(marks.Length, order.Length));
+            int outCount = 0;
+            for (int i = 0; i < n; i++)
+                if (marks[i] == PartyPickerStage.Mark.None) order[outCount++] = i;
+            var second = hoverOverCursor ? PartyPickerStage.Mark.Cursor : PartyPickerStage.Mark.Hover;
+            var top = hoverOverCursor ? PartyPickerStage.Mark.Hover : PartyPickerStage.Mark.Cursor;
+            for (int i = 0; i < n; i++)
+                if (marks[i] == second) order[outCount++] = i;
+            for (int i = 0; i < n; i++)
+                if (marks[i] == top) order[outCount++] = i;
+            return outCount;
         }
     }
 

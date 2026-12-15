@@ -1165,5 +1165,295 @@ namespace FFXU.Tests
             // No gear: returns the body list directly without copying.
             Assert.That(PartyPickerStage.CellDrawsOf(body, null, null, scratch), Is.SameAs(body));
         }
+
+        [Test]
+        public void HighlightedCardDrawsInFrontOfNeighboursForCursorAndHover()
+        {
+            // Lane B382: highlighted (cursor / hover) member must draw last (in front of neighbours) while
+            // unhighlighted members preserve lineup order; works for keys/pad cursor and mouse hover.
+            var marks = new PartyPickerStage.Mark[7];
+            var order = new int[7];
+
+            // 1. Cursor on leftmost card (Tidus, slot 0): slot 0 draws last (in front of Wakka [1] et al.).
+            marks[0] = PartyPickerStage.Mark.Cursor;
+            int n = PickerDrawOrder.Build(marks, 7, hoverOverCursor: false, order);
+            Assert.That(n, Is.EqualTo(7));
+            Assert.That(order[6], Is.EqualTo(0), "cursor on slot 0 draws in front of neighbours");
+            Assert.That(order[0], Is.EqualTo(1));
+            Assert.That(order[5], Is.EqualTo(6));
+
+            // 2. Cursor on middle card (slot 3): slot 3 draws last.
+            Array.Clear(marks, 0, marks.Length);
+            marks[3] = PartyPickerStage.Mark.Cursor;
+            PickerDrawOrder.Build(marks, 7, hoverOverCursor: false, order);
+            Assert.That(order[6], Is.EqualTo(3), "cursor on middle slot draws last");
+            Assert.That(order[0..6], Is.EqualTo(new[] { 0, 1, 2, 4, 5, 6 }));
+
+            // 3. Mouse hover on slot 1 while cursor is on slot 0 (hover more recent): slot 1 draws on top.
+            Array.Clear(marks, 0, marks.Length);
+            marks[0] = PartyPickerStage.Mark.Cursor;
+            marks[1] = PartyPickerStage.Mark.Hover;
+            PickerDrawOrder.Build(marks, 7, hoverOverCursor: true, order);
+            Assert.That(order[6], Is.EqualTo(1), "hovered neighbour draws in front of cursor when mouse hovered");
+            Assert.That(order[5], Is.EqualTo(0), "cursor stays in front of unhighlighted members");
+
+            // 4. Keys/pad moved cursor to slot 0 while mouse rests on slot 1: cursor draws on top.
+            PickerDrawOrder.Build(marks, 7, hoverOverCursor: false, order);
+            Assert.That(order[6], Is.EqualTo(0), "cursor draws in front when keys/pad moved more recently");
+            Assert.That(order[5], Is.EqualTo(1));
+
+            // 5. All-target mode (all Cursor): keeps natural lineup order 0..6.
+            for (int i = 0; i < 7; i++) marks[i] = PartyPickerStage.Mark.Cursor;
+            PickerDrawOrder.Build(marks, 7, hoverOverCursor: false, order);
+            Assert.That(order, Is.EqualTo(new[] { 0, 1, 2, 3, 4, 5, 6 }));
+        }
+
+        [Test]
+        public void TidusFacesCameraMoreAndRikkuUsesModestCameraAngle()
+        {
+            // Lane B382: Tidus's edge-foreshortening yaw previously pushed him up to 60-72 deg sideways; capping his
+            // inward yaw and applying a gentle negative per-character yaw offset faces him toward the lens without
+            // twisting his torso sideways or touching the model or other members.
+            float tidusYaw = PickerFraming.CharacterYawOffset("c001");
+            Assert.That(tidusYaw, Is.LessThan(-4f), "Tidus gets a negative yaw offset to face the camera more");
+            Assert.That(PickerFraming.MaxInwardYawFor("c001"), Is.LessThan(PickerFraming.MaxInwardYawFor("c003")),
+                "Tidus caps inward edge yaw noticeably below the default 72 deg profile cap");
+            foreach (var other in new[] { "c002", "c003", "c004", "c005", "c006" })
+                Assert.That(PickerFraming.CharacterYawOffset(other), Is.EqualTo(0f), $"{other} keeps default yaw");
+
+            var tidusDir = PartyPickerStage.CellViewDirForTest(0, 7, focus: 1f, strip: false, "c001", "c001");
+            var yunaDir = PartyPickerStage.CellViewDirForTest(0, 7, focus: 1f, strip: false, "c002", "c002");
+            Assert.That(tidusDir.x, Is.GreaterThan(yunaDir.x + 0.10f), "Tidus camera sits further viewer-right (+X)");
+
+            var edgeRest = PartyPickerStage.CellViewDirForTest(0, 7, focus: 0f, strip: false, "c001", "c001",
+                hasYawOverride: true, yawTarget: 42f);
+            var edgeFocused = PartyPickerStage.CellViewDirForTest(0, 7, focus: 1f, strip: false, "c001", "c001",
+                hasYawOverride: true, yawTarget: 42f);
+            Assert.That(edgeFocused.x, Is.GreaterThan(edgeRest.x + 0.02f),
+                "Focusing an edge-overridden companion turns closer to the camera rather than further sideways");
+
+            // FFX-2 Rikku gets a slightly elevated camera angle (higher pitch, never looking upward) for modesty.
+            float x2RikkuPitch = PickerFraming.CharacterPitchOffset("c007", "x2_c026");
+            Assert.That(x2RikkuPitch, Is.GreaterThan(0.03f), "FFX-2 Rikku elevates camera pitch for a modest angle");
+            var x2RikkuDir = PartyPickerStage.CellViewDirForTest(4, 7, focus: 1f, strip: false, "c007", "x2_c026");
+            var defaultDir = PartyPickerStage.CellViewDirForTest(4, 7, focus: 1f, strip: false, "c002", "c002");
+            Assert.That(x2RikkuDir.y, Is.GreaterThan(defaultDir.y + 0.03f), "FFX-2 Rikku camera looks gently downward");
+        }
+
+        [Test]
+        public void X2ModelsUseFfxBattleIdleAndKeepFfxWeaponsWhenRetargeted()
+        {
+            // Lane B382: FFX-2 Yuna (x2_c001) and Rikku (x2_c026) play their FFX battle idles (retargeted)
+            // and keep their equipped FFX weapons when retargeting is ready.
+            Assert.That(PartyPickerStage.ResolveIdleModel("c002", "x2_c001", hasRetarget: true), Is.EqualTo("c002"));
+            Assert.That(PartyPickerStage.ResolveIdleModel("c007", "x2_c026", hasRetarget: true), Is.EqualTo("c007"));
+            Assert.That(PartyPickerStage.ResolveIdleModel("c002", "x2_c201", hasRetarget: true), Is.EqualTo("c002"));
+            Assert.That(PartyPickerStage.ResolveIdleModel("c007", "x2_c202", hasRetarget: true), Is.EqualTo("c007"));
+            Assert.That(ReserveIdle.BattleIdle(PartyPickerStage.ResolveIdleModel("c002", "x2_c001", true)), Is.EqualTo(0x1047));
+            Assert.That(ReserveIdle.BattleIdle(PartyPickerStage.ResolveIdleModel("c007", "x2_c026", true)), Is.EqualTo(0x1000));
+
+            Assert.That(PartyPickerStage.ResolveWeaponModel("c002", "x2_c001", "w002", hasRetarget: true), Is.EqualTo("w002"));
+            Assert.That(PartyPickerStage.ResolveWeaponModel("c007", "x2_c026", "w056", hasRetarget: true), Is.EqualTo("w056"));
+            Assert.That(PartyPickerStage.ResolveWeaponModel("c002", "x2_c201", "w002", hasRetarget: true), Is.EqualTo("w002"));
+            Assert.That(PartyPickerStage.ResolveWeaponModel("c007", "x2_c202", "w056", hasRetarget: true), Is.EqualTo("w056"));
+
+            // Without a retarget rig (fallback): falls back to the model's own idle and hides unmapped weapons.
+            Assert.That(PartyPickerStage.ResolveIdleModel("c002", "x2_c001", hasRetarget: false), Is.EqualTo("x2_c001"));
+            Assert.That(PartyPickerStage.ResolveWeaponModel("c002", "x2_c001", "w002", hasRetarget: false), Is.EqualTo(""));
+
+            // Normal FFX models keep their own idle and weapon regardless.
+            Assert.That(PartyPickerStage.ResolveIdleModel("c001", "c001", hasRetarget: false), Is.EqualTo("c001"));
+            Assert.That(PartyPickerStage.ResolveWeaponModel("c001", "c001", "w001", hasRetarget: false), Is.EqualTo("w001"));
+        }
+
+        [Test]
+        public void DirectHoverTransferClearsPreviousHoverMarkAndEnsembleLayerPreservesHitAreas()
+        {
+            // Review B382: PickerEnsembleLayer must sit behind picker-cards with PickingMode.Ignore so card hit areas
+            // stay unchanged, and moving hover directly from slot A to slot B without an intervening leave must clear
+            // slot A's Mark.Hover so only one card stays hover-highlighted.
+            var root = new VisualElement();
+            var view = new PartyPickerView(root);
+            try
+            {
+                var panel = root.Q("picker-panel");
+                var modelsLayer = root.Q("picker-models-layer");
+                var cards = root.Q("picker-cards");
+                Assert.That(panel, Is.Not.Null);
+                Assert.That(modelsLayer, Is.Not.Null);
+                Assert.That(cards, Is.Not.Null);
+                Assert.That(panel!.IndexOf(modelsLayer!), Is.LessThan(panel.IndexOf(cards!)),
+                    "ensemble model layer draws behind stat plinths");
+                Assert.That(modelsLayer!.pickingMode, Is.EqualTo(PickingMode.Ignore),
+                    "ensemble model layer must never steal pointer hit-testing from cards");
+                Assert.That(view.CardElement(0)!.pickingMode, Is.EqualTo(PickingMode.Position));
+
+                var rows = new[]
+                {
+                    new PickerRow { Row = 0, Character = 0, Name = "Tidus", IsCursor = true, Hp = 100, MaxHp = 100 },
+                    new PickerRow { Row = 1, Character = 4, Name = "Wakka", IsCursor = false, Hp = 100, MaxHp = 100 },
+                    new PickerRow { Row = 2, Character = 6, Name = "Rikku", IsCursor = false, Hp = 100, MaxHp = 100 },
+                };
+                view.OpenSelectForTest(rows);
+                Assert.That(view.Stage.MarkOf(0), Is.EqualTo(PartyPickerStage.Mark.Cursor));
+                Assert.That(view.Stage.MarkOf(1), Is.EqualTo(PartyPickerStage.Mark.None));
+                Assert.That(view.Stage.MarkOf(2), Is.EqualTo(PartyPickerStage.Mark.None));
+
+                view.HoverForTest(1, true);
+                Assert.That(view.Stage.MarkOf(1), Is.EqualTo(PartyPickerStage.Mark.Hover));
+
+                // Direct hover transfer to slot 2 without an intervening leave on slot 1:
+                view.HoverForTest(2, true);
+                Assert.That(view.Stage.MarkOf(2), Is.EqualTo(PartyPickerStage.Mark.Hover));
+                Assert.That(view.Stage.MarkOf(1), Is.EqualTo(PartyPickerStage.Mark.None),
+                    "previous hover slot must be cleared when hover moves directly to another slot");
+            }
+            finally
+            {
+                view.Dispose();
+            }
+        }
+
+        [Test]
+        public void BoneDriverElementTransformPrefersPrimaryAndAllocatesZeroBytes()
+        {
+            // Review B382: PartyPickerStage.PoseGear queries BoneDriver.ElementTransform every animated frame; reading
+            // Transform.name per call marshalled fresh strings (64 B/call -> 320-512 B/frame). Pre-indexing elements at
+            // construction must keep primary SkeletonNode_N precedence while allocating 0 B per lookup.
+            var root = new GameObject("Root");
+            var mesh = new Mesh();
+            try
+            {
+                var dup = new GameObject("SkeletonNode1_13").transform;
+                dup.SetParent(root.transform, false);
+                var primary = new GameObject("SkeletonNode_13").transform;
+                primary.SetParent(root.transform, false);
+                var solo = new GameObject("SkeletonNode2_50").transform;
+                solo.SetParent(root.transform, false);
+
+                var smrGo = new GameObject("Body");
+                smrGo.transform.SetParent(root.transform, false);
+                var smr = smrGo.AddComponent<SkinnedMeshRenderer>();
+                smr.sharedMesh = mesh;
+                smr.bones = new[] { dup, primary, solo };
+
+                var inst = new ClassicLibrary.Instance(root);
+                inst.Parts.Add(new ClassicLibrary.Part(smr, mesh, default, 0u, 0));
+                var driver = new StateView3D.BoneDriver(inst);
+
+                Assert.That(driver.ElementTransform(13), Is.SameAs(primary), "primary SkeletonNode_13 beats SkeletonNode1_13");
+                Assert.That(driver.ElementTransform(50), Is.SameAs(solo), "numbered fallback still resolves when no primary exists");
+                Assert.That(driver.ElementTransform(99), Is.Null);
+
+                // Warm up then assert 0 B allocated over 20 steady-state lookups.
+                _ = driver.ElementTransform(13);
+                long delta = FFXU.Runtime.Allocation.AllocCounter.Available ? MeasureMin(() =>
+                {
+                    long b0 = FFXU.Runtime.Allocation.AllocCounter.TotalBytes();
+                    for (int i = 0; i < 20; i++)
+                    {
+                        _ = driver.ElementTransform(13);
+                        _ = driver.ElementTransform(50);
+                    }
+                    return FFXU.Runtime.Allocation.AllocCounter.Since(b0);
+                }) : 0L;
+                Assert.That(delta, Is.EqualTo(0L), "BoneDriver.ElementTransform must not allocate per frame");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(mesh);
+                UnityEngine.Object.DestroyImmediate(root);
+            }
+        }
+
+        private static long MeasureMin(Func<long> probe)
+        {
+            long best = long.MaxValue;
+            for (int i = 0; i < 5; i++)
+            {
+                long bytes = probe();
+                if (bytes >= 0 && bytes < best) best = bytes;
+            }
+            return best == long.MaxValue ? 0L : best;
+        }
+
+        [Test]
+        public void TidusLeftEdgeStaysOnPlinthAt16By9WithoutShiftingOntoWakka()
+        {
+            // Review B382: at 16:9 (1920x1080), Tidus's sword extends viewer-left and slightly back (-X, +Z).
+            // Searching only +yaw capped at +48 deg left ov=0.62 -> PlaceOverflowQuad shifted Tidus +257 px directly
+            // onto Wakka's plinth (cardWidth=250 px). Searching -yaw swings the camera viewer-right toward Tidus's
+            // face AND foreshortens his sword cleanly so he stays over his own plinth without overlapping Wakka.
+            var stage = new PartyPickerStage();
+            var root = new GameObject("c001_test");
+            var mesh = new Mesh();
+            try
+            {
+                var mat = new Material(Shader.Find("Hidden/InternalErrorShader"));
+                var head = new GameObject("SkeletonNode_1").transform;
+                var feet = new GameObject("SkeletonNode_2").transform;
+                var swordTip = new GameObject("SkeletonNode_50").transform;
+                head.SetParent(root.transform, false);
+                feet.SetParent(root.transform, false);
+                swordTip.SetParent(root.transform, false);
+                // Note: StageCore sets root.localRotation = Euler(0, 0, 180) (flips local X and Y).
+                // In world space after FlipXY: head at (0, +1.0, 0), feet at (0, -1.0, 0),
+                // sword tip at world (-1.55, 0, -0.25) -> local (+1.55, 0, -0.25), matching live c001's +yaw curve.
+                head.localPosition = new Vector3(0f, -1.0f, 0f);
+                feet.localPosition = new Vector3(0f, 1.0f, 0f);
+                swordTip.localPosition = new Vector3(1.55f, 0f, -0.25f);
+
+                var smrGo = new GameObject("Body");
+                smrGo.transform.SetParent(root.transform, false);
+                var smr = smrGo.AddComponent<SkinnedMeshRenderer>();
+                smr.sharedMesh = mesh;
+                smr.sharedMaterial = mat;
+                smr.bones = new[] { head, feet, swordTip };
+
+                var inst = new ClassicLibrary.Instance(root);
+                inst.Parts.Add(new ClassicLibrary.Part(smr, mesh, default, 0u, 0));
+                stage.StageMemberForTest("c001", inst);
+
+                const System.Reflection.BindingFlags Priv = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+                var cellsField = typeof(PartyPickerStage).GetField("_cells", Priv)!;
+                var cells = (Array)cellsField.GetValue(stage)!;
+                var member = cells.GetValue(0)!;
+                member.GetType().GetField("Centre")!.SetValue(member, root.transform.position);
+                member.GetType().GetField("HalfHeight")!.SetValue(member, 1.15f);
+                typeof(PartyPickerStage).GetField("_cellCount", Priv)!.SetValue(stage, 7);
+
+                // Exact 1920x1080 16:9 slot-0 budget from live devsave=109 measurement:
+                stage.SetCellScreenBudget(0, safePMin: -0.544f, safePMax: 5.903f, maxShiftP: 0.247f);
+                stage.Tick(null, null, paused: true);
+
+                stage.CellExtent(0, out float pMin, out float pMax, out float camShift, out _);
+                var elemRect = new Rect(0f, 0f, 250f, 590f); // halfH = 295 px
+                float halfH = 0.5f * elemRect.height;
+                float safeLeft = 0.5f * elemRect.width + (-0.544f) * halfH;
+                float safeRight = 0.5f * elemRect.width + 5.903f * halfH;
+                var quad = PickerFraming.PlaceOverflowQuad(elemRect, PartyPickerStage.StageAspect, pMin, pMax, camShift, safeLeft, safeRight);
+                float bodyX = quad.center.x - camShift * halfH;
+                float shiftPx = bodyX - elemRect.center.x;
+                var yawArr = (float[])typeof(PartyPickerStage).GetField("_cellYawTarget", Priv)!.GetValue(stage)!;
+                Assert.That(yawArr[0], Is.GreaterThan(0f),
+                    "Tidus keeps inward +yaw (facing toward the lineup, never turning outward toward the left border)");
+                Assert.That(shiftPx, Is.LessThan(elemRect.width * 0.45f),
+                    $"Tidus shifted +{shiftPx:F0} px (cardWidth={elemRect.width:F0} px) onto Wakka's plinth (pMin={pMin:F3}, pMax={pMax:F3})");
+
+                // On a wider ultrawide budget where 48 deg already fits inside the plinth budget, Tidus respects the 48 deg soft cap:
+                stage.SetCellScreenBudget(0, safePMin: -0.95f, safePMax: 7.0f, maxShiftP: 0.34f);
+                stage.Tick(null, null, paused: true);
+                Assert.That(yawArr[0], Is.LessThanOrEqualTo(PickerFraming.MaxInwardYawFor("c001")),
+                    "when ultrawide budget keeps Tidus on his plinth at 48 deg, soft cap holds so he faces the camera more");
+
+                UnityEngine.Object.DestroyImmediate(mat);
+            }
+            finally
+            {
+                stage.Dispose();
+                UnityEngine.Object.DestroyImmediate(mesh);
+                if (root != null) UnityEngine.Object.DestroyImmediate(root);
+            }
+        }
     }
 }
