@@ -99,17 +99,60 @@ namespace FFXU.Runtime.UI.Battle
         internal bool ScanShown => _scanShown;
         internal VisualElement ScanPanel => _scanPanel;
 
-        /// <summary>For checks (lane B387): close clicks answered, and the scan code each one tapped (-1 none).</summary>
+        /// <summary>For checks (lane B387): the Confirms the X sent, and the scan code of the last one (-1 none).</summary>
         internal static int ScanCloseClicks;
         internal static int LastScanCloseTap = -1;
 
+        // lane B387: the X's one close per showing of the Scan window, by the game's own state machine for it
+        // (TOBtlCtrlLibraWindow). State 2 slides the window in (20 frames) and 3 is one update: neither reads a key. 4 is
+        // the only state that reads Confirm, and that starts the slide-out (5, 6). FFXU shows the window from 2 to 6, and
+        // a Confirm sent in any other state is not the window's: whatever the battle shows once it is gone may take it.
+        private const int ScanSlidingIn = 2, ScanListening = 4, ScanSlidingOut = 5;
+        /// <summary>
+        /// How long the X stays quiet after its Confirm while the window is still up. The game closes the window on its
+        /// next update, so it is still there after this only when that tap never reached it (the window lost the focus in
+        /// between, which clears queued taps): then the X answers again.
+        /// </summary>
+        private const double ScanCloseGuardSeconds = 1.0;
+        /// <summary>The X was clicked while the window slides in: its Confirm is sent once the game reads keys.</summary>
+        private bool _scanCloseAsked;
+        /// <summary>The X's Confirm was sent for this showing: no second one while the window is still up.</summary>
+        private bool _scanCloseSent;
+        private double _scanCloseSentAt;
+        private int _scanState;
+
         /// <summary>
         /// Lane B387: the Scan window's X: the game's own Confirm, the key that closes the window (its footer says
-        /// "Confirm to close"), only while the window is up.
+        /// "Confirm to close"), once per showing of the window and only in the state the game reads it in. A click while
+        /// the window slides in is kept and answered when the game reads keys; one while it slides out does nothing.
         /// </summary>
-        internal void ClickScanClose()
+        internal void ClickScanClose() => ClickScanCloseAt(Time.realtimeSinceStartupAsDouble);
+
+        /// <summary><see cref="ClickScanClose"/> at a given time, for checks.</summary>
+        internal void ClickScanCloseAt(double now)
         {
             if (!_scanShown) return;
+            if (_scanCloseSent)
+            {
+                if (now - _scanCloseSentAt < ScanCloseGuardSeconds) return;
+                _scanCloseSent = false;
+            }
+            if (_scanState == ScanListening)
+            {
+                SendScanClose(now);
+            }
+            else
+            {
+                // sliding out (a key or auto-battle already closed it): nothing to add
+                _scanCloseAsked = _scanState >= ScanSlidingIn && _scanState < ScanListening;
+            }
+        }
+
+        private void SendScanClose(double now)
+        {
+            _scanCloseAsked = false;
+            _scanCloseSent = true;
+            _scanCloseSentAt = now;
             ScanCloseClicks++;
             LastScanCloseTap = GameInput.ConfirmAction;
             GameHost.Instance?.TapUpdates(GameInput.ConfirmAction, 2);
@@ -168,7 +211,8 @@ namespace FFXU.Runtime.UI.Battle
             Ui.Label(head, "scan-badge", "SCAN");
             _scanName = Ui.Label(head, "scan-name");
             // lane B387: the X at the right end of the head row, for the mouse. Its click taps the game's own Confirm,
-            // the key the footer names; it takes no focus and no key, and keeps a click on it off the battle beneath.
+            // the key the footer names, once per showing of the window (ClickScanCloseAt: the game reads that key in one
+            // state of the window's own); it takes no focus and no key, and keeps a click on it off the battle beneath.
             // Wired through the Button's own Clickable (left button only, pointer captured), as the other windows' X are
             // (B31): in Unity 6000.3 a Clickable runs its action on pointer-up and sends no ClickEvent itself (those
             // come from a live panel, which the EditMode checks do not have).
@@ -501,7 +545,11 @@ namespace FFXU.Runtime.UI.Battle
         }
 
         /// <summary>Renders the Scan (Libra) popup window whenever the game's Scan window is open.</summary>
-        internal void RenderScan(Snapshot s, UiText text, SensorState sensor)
+        internal void RenderScan(Snapshot s, UiText text, SensorState sensor) =>
+            RenderScanAt(s, text, sensor, Time.realtimeSinceStartupAsDouble);
+
+        /// <summary><see cref="RenderScan"/> at a given time, for checks: the frame that answers the X's early click.</summary>
+        internal void RenderScanAt(Snapshot s, UiText text, SensorState sensor, double now)
         {
             bool open = s.World.Battle && !s.Menus.EscMenu && !s.Menus.BattleEnd.Open && sensor.ScanOpen;
             if (open != _scanShown)
@@ -509,7 +557,14 @@ namespace FFXU.Runtime.UI.Battle
                 _scanShown = open;
                 Ui.Show(_scanPanel, open);
             }
+            // lane B387: the X's close belongs to one showing of the window. A window that is down or sliding out, or
+            // whose state went back (it only rises within a showing), takes nothing along from the one before.
+            int scanState = open ? sensor.ScanState : 0;
+            if (!open || scanState < _scanState || scanState >= ScanSlidingOut) _scanCloseAsked = _scanCloseSent = false;
+            _scanState = scanState;
             if (!open) return;
+            // the X was clicked while the window slid in: now the game reads keys
+            if (_scanCloseAsked && scanState == ScanListening) SendScanClose(now);
 
             // decode and join only when the native arrays (or the language) changed, not each frame the popup is up
             if (!ReferenceEquals(_textLanguage, text.Language))
