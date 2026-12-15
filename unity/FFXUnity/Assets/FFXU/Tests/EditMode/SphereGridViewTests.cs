@@ -1004,15 +1004,21 @@ namespace FFXU.Tests
 
             view.InspectNodeForTest(3);
             var toggle = UnityEngine.UIElements.UQueryExtensions.Q<UnityEngine.UIElements.Toggle>(root, "sphere-stop-before-skip");
-            Assert.That(toggle, Is.Not.Null, "Inspector must expose 'Stop before a skipped node' checkbox under Move & Sweep");
-            Assert.That(toggle.text, Is.EqualTo("Stop before a skipped node"));
+            Assert.That(toggle, Is.Not.Null, "Inspector must expose 'Stop before a skipped node (missing sphere)' checkbox under Move & Sweep");
+            Assert.That(toggle.text, Is.EqualTo("Stop before a skipped node (missing sphere)"));
 
-            // Default false: sweeps past skipped node 2 and activates node 1 and node 3 (2 lights).
-            Assert.That(toggle.value, Is.False);
+            // Default ON (lane B398): halts before skipped node 2 -> only activates node 1, never walks past node 2 to node 3.
+            Assert.That(toggle.value, Is.True, "Stop before a skipped node must default to on");
             Assert.That(view.PreviewSweep, Is.Not.Null);
+            Assert.That(view.PreviewSweep!.AllLights.Count, Is.EqualTo(1));
+            Assert.That(view.PreviewSweep.AllLights[0].Node, Is.EqualTo(1));
+
+            // Turn OFF: sweeps past skipped node 2 and activates node 1 and node 3 (2 lights).
+            view.SetStopBeforeSkipForTest(false);
+            Assert.That(toggle.value, Is.False);
             Assert.That(view.PreviewSweep!.AllLights.Count, Is.EqualTo(2));
 
-            // Turn ON: halts before skipped node 2 -> only activates node 1, never walks past node 2 to node 3.
+            // Turn ON again: halts before skipped node 2 -> only activates node 1.
             view.SetStopBeforeSkipForTest(true);
             Assert.That(toggle.value, Is.True);
             Assert.That(view.PreviewSweep!.AllLights.Count, Is.EqualTo(1));
