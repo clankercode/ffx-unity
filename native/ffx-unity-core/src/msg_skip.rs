@@ -120,6 +120,10 @@ pub const FLOOR_MS: u64 = 150;
 pub const X1_UPDATES_PER_SECOND: u64 = 30;
 /// Lane B294: the longest a voice's end is held back above ×1 (real milliseconds).
 pub const VOICE_HOLD_CAP_MS: u64 = 4000;
+/// Lane B380: maximum game ticks a window may sit silent before claiming a voice stream
+/// (real voiced dialogue opens within ~15 ticks of `Native_VoiceStart_End`; stale windows
+/// left open for seconds before an uncaptioned voice clip must not attach to it).
+pub const MAX_PRE_VOICE_TICKS: u32 = 30;
 
 static START: OnceLock<Instant> = OnceLock::new();
 static TRACE: OnceLock<bool> = OnceLock::new();
@@ -444,6 +448,9 @@ pub struct Eligibility {
     pub msg_sel_1e: u16,
     pub msg_sel_1c: u16,
     pub pad_fn_is_normal: bool,
+    /// Lane B380: true for corner-anchored borderless HUD/help/map labels (`TO_WINDOWS +4` kind 1 or 2,
+    /// `TO_MSG_WINDOWS +0x18` anchor != 4), matching `MessageView.IsBorderlessLabel`.
+    pub borderless_label: bool,
     pub classic_ticks: u32,
 }
 
@@ -451,14 +458,16 @@ pub struct Eligibility {
 /// per-page lock (`is_eligible`, `on_control_message_window`) and the voiced-line end hold
 /// (`voice_hold_allowed`). Excludes battle (`BTL_STATUS`), menus and tutorials (`MENU_MAIN_MASK` /
 /// `TkMenuCtrlTuto`, `MENU_DUMMY_CONTROLER_FLAG`, non-zero `ATEL_BANK`), movie subtitles
-/// (`MESSAGE_WINDOW_MODE`), choice/number windows (`atel_flags`, `atel_mode`, `msg_sel_1c`/`1e`,
-/// non-normal pad handler), and closed/closing windows.
+/// (`MESSAGE_WINDOW_MODE`), corner-anchored borderless HUD labels (lane B380: `borderless_label`,
+/// e.g. airship NavMap Help bar and route-map place names), choice/number windows (`atel_flags`,
+/// `atel_mode`, `msg_sel_1c`/`1e`, non-normal pad handler), and closed/closing windows.
 #[must_use]
 pub const fn is_dialogue_window(e: Eligibility) -> bool {
     !e.in_battle
         && !e.menu_active
         && !e.movie_subtitle
         && !e.dummy_controller
+        && !e.borderless_label
         && e.bank == 0
         && (e.atel_state == 1 || e.atel_state == 2)
         && (e.atel_flags >> 8) == 0
@@ -813,18 +822,26 @@ fn read_eligibility_from(
     let atel_type = mem.read::<u32>(aw + 0x18);
     let atel_mode = mem.read::<u8>(aw + 0x1d);
     let mw: u32 = mem.read(TO_MSG_WINDOWS + win.min(7) * 4);
-    let (msg_in_use, msg_auto_12, msg_sel_1c, msg_sel_1e, pad_fn) =
+    let (msg_in_use, msg_auto_12, msg_anchor, msg_sel_1c, msg_sel_1e, pad_fn) =
         if mw != 0 && arena.is_mapped(mw, MSG_WINDOW_RECORD_LEN) {
             (
                 mem.read::<u16>(mw),
                 mem.read::<u16>(mw + 0x12),
+                mem.read::<u16>(mw + 0x18),
                 mem.read::<u16>(mw + 0x1c),
                 mem.read::<u16>(mw + 0x1e),
                 mem.read::<u32>(mw + 0xfc),
             )
         } else {
-            (0, 0, 0, 0, 0)
+            (0, 0, 4, 0, 0, 0)
         };
+    let to_w: u32 = mem.read(TO_WINDOWS + win.min(7) * 4);
+    let win_kind = if to_w != 0 && arena.is_mapped(to_w, 6) && mem.read::<u16>(to_w) != 0 {
+        mem.read::<i16>(to_w + 4)
+    } else {
+        0
+    };
+    let borderless_label = (win_kind == 1 || win_kind == 2) && msg_anchor != 4;
     Eligibility {
         fast_mode,
         in_battle: mem.read::<u8>(BTL_STATUS) != 0,
@@ -842,6 +859,7 @@ fn read_eligibility_from(
         msg_sel_1e,
         msg_sel_1c,
         pad_fn_is_normal: pad_fn == mem.rebase(TO_FUNC_PAD_MESSAGE_NORMAL),
+        borderless_label,
         classic_ticks,
     }
 }
@@ -892,7 +910,7 @@ fn on_snd_get_stream_state(e: &mut Exec, args: &Args, next: Next) -> Ret {
         let mut t = lock();
         t.mark_all_voiced();
         for s in &mut t.slots {
-            if s.active {
+            if s.active && (s.voice_heard || s.ticks_open <= MAX_PRE_VOICE_TICKS) {
                 s.voice_heard = true;
             }
         }
@@ -1660,6 +1678,7 @@ mod tests {
             msg_sel_1e: 0,
             msg_sel_1c: 0,
             pad_fn_is_normal: true,
+            borderless_label: false,
             classic_ticks: 85,
         }
     }
@@ -2287,6 +2306,73 @@ mod tests {
             exec.call_cdecl(SND_GET_STREAM_STATE, &[]).unwrap(),
             0,
             "cutscene skip at ×8 must not hold voice end"
+        );
+    }
+
+    #[test]
+    fn voice_hold_does_not_hold_borderless_hud_label() {
+        let _guard = HookTestGuard::acquire();
+        // B380: hiku21 Window 1 (Help bar: style/kind 1, anchor 0 top-left, 0x3002) stays open while
+        // Cid's uncaptioned voice plays; holding voice end stalls map change for up to 4 s at ×3.
+        let mut exec = setup_voiced_dialogue_exec(3.0);
+        let to_win: u32 = 0x0200_1000;
+        let mw: u32 = 0x0200_0000;
+        {
+            let mut m = exec.mem();
+            m.write(ATEL_MSG_WINDOWS + 0x18, 0x3002u32);
+            m.write(mw + 0x18, 0u16); // anchor 0 (top-left)
+            m.write(TO_WINDOWS, to_win);
+            m.write(to_win, 1u16); // active
+            m.write(to_win + 4, 1i16); // kind 1 (borderless pop label)
+        }
+        assert_eq!(
+            exec.call_cdecl(SND_GET_STREAM_STATE, &[]).unwrap(),
+            0,
+            "corner-anchored borderless HUD label (kind 1, anchor 0) must not hold voice end at ×3"
+        );
+    }
+
+    #[test]
+    fn voice_hold_keeps_centered_style1_voiced_subtitle() {
+        let _guard = HookTestGuard::acquire();
+        // Cutscene subtitles (e.g. bsvr0002/djyt0300) use style/kind 1 with anchor 4 (centred).
+        let mut exec = setup_voiced_dialogue_exec(3.0);
+        let to_win: u32 = 0x0200_1000;
+        let mw: u32 = 0x0200_0000;
+        {
+            let mut m = exec.mem();
+            m.write(mw + 0x18, 4u16); // anchor 4 (centred subtitle)
+            m.write(TO_WINDOWS, to_win);
+            m.write(to_win, 1u16);
+            m.write(to_win + 4, 1i16);
+        }
+        assert_eq!(
+            exec.call_cdecl(SND_GET_STREAM_STATE, &[]).unwrap(),
+            1,
+            "centred style-1 voiced subtitle (anchor 4) must still hold voice end at ×3"
+        );
+    }
+
+    #[test]
+    fn voice_hold_ignores_stale_window_open_long_before_voice_starts() {
+        let _guard = HookTestGuard::acquire();
+        // B380: a window already open for 3 s (90 ticks) with no voice when an uncaptioned voice clip
+        // starts playing must not claim that voice and hold SndGetStreamState after it finishes.
+        let mut exec = setup_voiced_dialogue_exec(3.0);
+        {
+            let mut t = lock();
+            t.slots[0].voice_heard = false;
+            t.slots[0].ticks_open = 90;
+        }
+        // Voice starts (raw SndGetStreamState returns 1 because SND_VOICE_FLAGS[0] != 0).
+        exec.mem().write(SND_VOICE_FLAGS, 1u32);
+        assert_eq!(exec.call_cdecl(SND_GET_STREAM_STATE, &[]).unwrap(), 1);
+        // Voice ends (raw returns 0); the stale window must not hold it.
+        exec.mem().write(SND_VOICE_FLAGS, 0u32);
+        assert_eq!(
+            exec.call_cdecl(SND_GET_STREAM_STATE, &[]).unwrap(),
+            0,
+            "stale window open 90 ticks before voice must not hold voice end"
         );
     }
 
