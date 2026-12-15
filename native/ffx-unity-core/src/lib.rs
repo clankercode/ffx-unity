@@ -63,6 +63,7 @@ mod media;
 mod message_text;
 mod movie_eof;
 mod minigame; // lane B163 (small-fixes): the game's timed mini-games, for game speed ×1
+mod mix; // lane B421 (mix-tracker): Rikku's Mix recipe table, live Mix observer, and item inventory snapshot
 mod lightning; // lane B248 (thunder-plains): the Thunder Plains' lightning dodges
 mod ronso; // lane B270 (ronso-hint): Kimahri's Ronso Rages and enemy Lancet learn commands
 mod rwtt; // lane B354 (ground-effects): Render World To Texture camera state observer
