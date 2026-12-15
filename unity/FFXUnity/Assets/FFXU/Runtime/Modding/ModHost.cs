@@ -595,6 +595,7 @@ end";
             if (m.Manifest.Api >= 18) Api18(m, ffxu); // lane B365
             if (m.Manifest.Api >= 19) Api19(m, ffxu); // lane B371
             if (m.Manifest.Api >= 20) Api20(m, ffxu); // lane B375
+            if (m.Manifest.Api >= 22) Api22(m, ffxu); // lane B396
             ffxu.Set("ui", ReadOnly(m, ui, "ffxu.ui"));
 
             var request = new Table(script);
@@ -630,8 +631,15 @@ end";
         private DynValue ReadOnly(Mod m, Table data, string what)
         {
             // review B134: from inside a mod's call (ffxu.data.monster) the call's own budget keeps counting; a Begin/End
-            // here would reset it and then switch it off, so the rest of that call could loop for ever
-            if (m.Budget.Active) return m.Script.Call(m.ReadOnly, DynValue.NewTable(data), DynValue.NewString(what));
+            // here would reset it and then switch it off, so the rest of that call could loop for ever.
+            // Lane B396: the wrapping is FFXU's work, not the mod's: it is credited to the call (ModBudget.BeginHost), so a
+            // result of many rows (a scan of 2,000 saves) no longer spends the mod's own milliseconds
+            if (m.Budget.Active)
+            {
+                m.Budget.BeginHost();
+                try { return m.Script.Call(m.ReadOnly, DynValue.NewTable(data), DynValue.NewString(what)); }
+                finally { m.Budget.EndHost(); }
+            }
             m.Budget.Begin(LoadBudgetMs);
             try { return m.Script.Call(m.ReadOnly, DynValue.NewTable(data), DynValue.NewString(what)); }
             finally { m.Budget.End(); }
@@ -948,8 +956,14 @@ end";
             finally { m.Budget.End(); }
         }
 
-        private static string Describe(Mod m, InterpreterException e, string what) =>
-            m.Budget.Tripped ? $"{what}: stopped after {m.Budget.BudgetMs:0.#} ms (its budget): an endless loop?" : $"{what}: {Message(e)}";
+        /// <summary>Why a call failed. Lane B396: a call stopped for its time budget says so plainly (the page, the toast
+        /// and the log lead with <see cref="TookTooLong"/>), and the detail (which call, which budget) follows.</summary>
+        private static string Describe(Mod m, InterpreterException e, string what)
+        {
+            if (!m.Budget.Tripped) return $"{what}: {Message(e)}";
+            m.StoppedForBudget = true;
+            return $"{TookTooLong} ({what}: over its {m.Budget.BudgetMs:0.#} ms budget)";
+        }
 
         private static string Message(InterpreterException e) => string.IsNullOrEmpty(e.DecoratedMessage) ? e.Message : e.DecoratedMessage;
 
@@ -959,7 +973,8 @@ end";
             m.Error = error ?? "failed";
             Version++;
             _services.Log(m.Id, m.Error, true);
-            string whole = $"Mod {m.Name} stopped: {Clip(m.Error, ToastLength)}";
+            // lane B396: a budget stop is told plainly, the mod's name first; the detail is on the page and in the log
+            string whole = m.StoppedForBudget ? $"{m.Name} {TookTooLong}" : $"Mod {m.Name} stopped: {Clip(m.Error, ToastLength)}";
             // The mod's name is the news here (its error is on the Mods page and in the log), so this one is cut where the
             // row ends, name first; a "who: what" toast puts what first (FitToast)
             Toast(m, CutTo(whole, ToastRoom, true), true, whole);
@@ -979,6 +994,7 @@ end";
             StopApi14(m, keepSettings); // lane B320 / B357
             StopApi20(m); // lane B375
             StopApi21(m); // lane B384
+            StopApi22(m); // lane B396
             m.Running = false;
             for (int i = 0; i < m.Handlers.Length; i++) m.Handlers[i] = null;
             m.Required.Clear();

@@ -80,8 +80,9 @@ namespace FFXU.Modding
                     File.Copy(file, Path.Combine(dst, Path.GetFileName(file)));
             string toml = Path.Combine(dst, "mod.toml");
             string text = File.ReadAllText(toml);
-            if (!text.Contains("enabled = false")) throw new IOException("primer-helper/mod.toml lacks 'enabled = false'");
-            File.WriteAllText(toml, text.Replace("enabled = false", "enabled = true"));
+            // lane B396: Primer Helper is on by default now; an older copy (off by default) is switched on here
+            if (text.Contains("enabled = false")) File.WriteAllText(toml, text.Replace("enabled = false", "enabled = true"));
+            else if (!text.Contains("enabled = true")) throw new IOException("primer-helper/mod.toml has no 'enabled' line");
         }
 
         private void Awake() => _begun = Time.realtimeSinceStartupAsDouble;

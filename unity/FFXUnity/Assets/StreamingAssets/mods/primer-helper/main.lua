@@ -1,8 +1,9 @@
--- Primer Helper (FFXU's own Lua mod, API 18): scans every save FFXU can see (both books' slots, whatever their number,
+-- Primer Helper (FFXU's own Lua mod, API 22): scans every save FFXU can see (both books' slots, whatever their number,
 -- the autosaves and the quick saves) for the 26 Al Bhed primers, shows the primers known now, the missing ones (Primer
 -- I..XXVI) and which save holds each, and with cheat mods allowed learns them the way picking a primer up does. The
 -- window shows on the compilation sphere's own screen (the game's list stops at slot 199) and can be toggled from
 -- Esc › Mods. The scan reads each save once and writes nothing.
+-- Lane B396: the saves are ranked by FFXU (ffxu.primers.holding), so drawing costs the same for 20 saves or 5,000.
 
 local WINDOW_ID = "primer-helper"
 local LINE = 8            -- primers a line
@@ -15,6 +16,7 @@ local selected = 1
 local window_open = false
 local last_known, last_scanning, last_cheats, last_pinned, last_on_sphere = -1, false, false, false, nil
 local last_result = false
+local held, held_for, held_mask = nil, nil, -1   -- ffxu.primers.holding() for this result and these missing primers
 local draw
 
 local function learn(target)
@@ -92,50 +94,45 @@ draw = function(force)
     end
   end
 
-  -- one row a save that holds a missing primer (the list FFXU scanned; the game's own list stops at slot 199)
+  -- one row a save that holds a missing primer, the save holding the most first (FFXU ranks them: one pass over the
+  -- saves on its side, so the scan's size does not count against this mod's time)
+  local missing_mask = 0
+  for i = 1, missing_count do missing_mask = missing_mask + 2 ^ (missing[i] - 1) end
   local gain = 0
-  local per_save = {}
+  local shown = {}
   if result and not result.error then
-    local by_save = {}
     for i = 1, missing_count do
-      local holders = result.holders[missing[i]]
-      if holders and #holders > 0 then
-        gain = gain + 1
-        for _, idx in ipairs(holders) do
-          local row = by_save[idx]
-          if not row then
-            row = { index = idx, count = 0, nums = {} }
-            by_save[idx] = row
-            per_save[#per_save + 1] = row
-          end
-          row.count = row.count + 1
-          row.nums[#row.nums + 1] = missing[i]
-        end
-      end
+      if #result.holders[missing[i]] > 0 then gain = gain + 1 end
     end
-    table.sort(per_save, function(a, b)
-      if a.count ~= b.count then return a.count > b.count end
-      return a.index < b.index
-    end)
+    if gain > 0 then
+      if held_for ~= result or held_mask ~= missing_mask then
+        held, held_for, held_mask = ffxu.primers.holding(missing_mask, MOST_ROWS), result, missing_mask
+      end
+      if held then shown = held.rows end
+    end
   end
 
   local rows = {}
-  for i = 1, math.min(#per_save, MOST_ROWS) do
-    rows[i] = string.format("%s (%d)", result.saves[per_save[i].index].name, per_save[i].count)
+  for i = 1, #shown do
+    rows[i] = string.format("%s (%d)", shown[i].name, shown[i].count)
   end
-  if #per_save > MOST_ROWS then
-    rows[#rows + 1] = string.format("... %d more saves", #per_save - MOST_ROWS)
+  if held and gain > 0 and held.total > #shown then
+    rows[#rows + 1] = string.format("... %d more saves", held.total - #shown)
   end
   if selected < 1 or selected > #rows then selected = 1 end
 
   local function hint_lines()
-    local row = per_save[selected]
+    local row = shown[selected]
     if not row then return { "Every save that holds a primer you are missing is listed here, most first." } end
+    local nums = {}
+    for n = 1, 26 do
+      if math.floor(row.mask / 2 ^ (n - 1)) % 2 == 1 then nums[#nums + 1] = n end
+    end
     local lines, at = {}, 1
-    local prefix = result.saves[row.index].name .. " holds Primer "
-    while at <= #row.nums do
-      local to = math.min(at + LINE - 1, #row.nums)
-      local text = numerals(row.nums, at, to)
+    local prefix = row.name .. " holds Primer "
+    while at <= #nums do
+      local to = math.min(at + LINE - 1, #nums)
+      local text = numerals(nums, at, to)
       lines[#lines + 1] = prefix == "" and text or prefix .. text
       prefix = ""
       at = to + 1
