@@ -1,4 +1,4 @@
-# FFXU's own Lua mod (docs/modding.md, API 17): shows every discoverable airship destination (Search coordinates and
+# FFXU's own Lua mod (docs/modding.md, API 23): shows every discoverable airship destination (Search coordinates and
 # passwords) on the airship screen and password screen, with optional cheat-gated buttons to unlock one or all of them.
 # On from the start, passwords hidden: "Show passwords" on the window, Esc › Mods or Settings › Mods reveals them.
 # Search coordinates and destination names show either way. Unlocks work only while Settings › Mods › "Allow cheat
@@ -6,7 +6,7 @@
 id = "airship-helper"
 name = "Airship Helper"
 version = "1.0.0"
-api = 17
+api = 23
 enabled = true
 cheats = true              # unlocks require Settings › Mods › "Allow cheat mods"; the helper readout itself needs no cheat
 
