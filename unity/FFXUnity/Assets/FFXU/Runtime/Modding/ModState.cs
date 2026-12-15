@@ -224,6 +224,10 @@ namespace FFXU.Modding
         /// <summary>True while the compilation sphere's own screens are up (the game's save machine in its merge states, 0x15..0x1b).</summary>
         public bool CompilationSphere;
 
+        // ---- API 28 (lane B421) ----
+        /// <summary>True while Rikku's Mix item-pick battle list (window kind 0x14) is open.</summary>
+        public bool MixMenu;
+
         // ---- API 31 (lane B432) ----
         /// <summary>True while F4 auto-battle (<c>s.Boosters.AutoBattle</c>) is active.</summary>
         public bool AutoBattle;
