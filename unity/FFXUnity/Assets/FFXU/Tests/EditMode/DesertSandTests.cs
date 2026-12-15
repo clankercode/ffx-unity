@@ -1,0 +1,200 @@
+// FFXU (lane B393, desert-sand): tests for carried-over ring-buffer quads in GrowthHold (bika03-fp15 sand flash)
+// and Unity-to-field view matrix conversion for own-camera VFX (bika03-fp14 sand sphere).
+#nullable enable
+using System;
+using FFXU.Runtime.Cameras;
+using FFXU.Runtime.Effects;
+using NUnit.Framework;
+using UnityEngine;
+
+namespace FFXU.Tests.EditMode
+{
+    public sealed class DesertSandTests
+    {
+        private static void WriteQuad(Vector3[] pos, Color[] col, int q, Vector3 center, float half, Color c)
+        {
+            int b = q * 4;
+            pos[b + 0] = center + new Vector3(-half, half, 0);
+            pos[b + 1] = center + new Vector3(half, half, 0);
+            pos[b + 2] = center + new Vector3(-half, -half, 0);
+            pos[b + 3] = center + new Vector3(half, -half, 0);
+            col[b + 0] = c;
+            col[b + 1] = c;
+            col[b + 2] = c;
+            col[b + 3] = c;
+        }
+
+        private static (Vector3[] Pos, Color[] Col) SandBatch(int quads, float drift, float alphaShift, bool insertAtHead)
+        {
+            var sandRgb = new Color(0.421f, 0.406f, 0.271f, 1f);
+            int total = insertAtHead ? quads + 1 : quads;
+            var pos = new Vector3[total * 4];
+            var col = new Color[total * 4];
+            int offset = 0;
+            if (insertAtHead)
+            {
+                WriteQuad(pos, col, 0, new Vector3(195f, -65f, -170f), 120f,
+                    new Color(sandRgb.r, sandRgb.g, sandRgb.b, 0.019f));
+                offset = 1;
+            }
+            for (int q = 0; q < quads; q++)
+            {
+                var ctr = new Vector3(260f + q * 11f + drift, -40f + (q % 3) * 15f + drift * 0.15f, -175f);
+                float alpha = 0.20f + 0.03f * (q % 10) + alphaShift;
+                WriteQuad(pos, col, q + offset, ctr, 160f + drift * 0.1f,
+                    new Color(sandRgb.r, sandRgb.g, sandRgb.b, alpha));
+            }
+            return (pos, col);
+        }
+
+        [Test]
+        public void RingBufferWrapShiftingLiveQuadIntoTailIsNotHeld()
+        {
+            // Models bika03-fp15 (key D28BB800000004, pppDrawShapeField): 14 live sand quads (56 verts).
+            // On the spawn tick, a newborn inserts into an earlier free ring slot before the oldest alpha-0 slot
+            // retires, shifting all live quads up by +1 (+4 verts -> 60 verts) so tail quad 14 is old quad 13
+            // with smooth motion (~0.7 u on a 320 u quad) and smooth alpha. Holding tail quad 14 hid a bright
+            // sand cloud for 1 update every 10 updates (the owner's periodic sand flash in 1740/1743_bika03).
+            bool was = GrowthHold.LastOnly;
+            try
+            {
+                GrowthHold.LastOnly = false;
+                var g = new GrowthHold();
+                var prev = SandBatch(14, 0f, 0f, insertAtHead: false);
+                g.Begin(349);
+                Assert.AreEqual(56, g.Visible(0xD28BB800000004UL, "14272_sand", 56, prev.Pos, 0, prev.Col));
+                Assert.IsFalse(g.LastCarried);
+                g.End();
+
+                var curr = SandBatch(14, 0.7f, 0.015f, insertAtHead: true);
+                g.Begin(350);
+                int vis = g.Visible(0xD28BB800000004UL, "14272_sand", 60, curr.Pos, 0, curr.Col);
+                Assert.IsTrue(g.LastCarried, "shifted live tail quad must be released by the carried-quad rule");
+                g.End();
+
+                Assert.AreEqual(60, vis, "shifted live tail quad (old q13 at q14) must draw whole without a 1-tick flash");
+
+                // Rebuilding the exact same capture (e.g. look toggle) must give the exact same answer.
+                g.Begin(350);
+                Assert.AreEqual(60, g.Visible(0xD28BB800000004UL, "14272_sand", 60, curr.Pos, 0, curr.Col));
+                Assert.IsTrue(g.LastCarried);
+                g.End();
+            }
+            finally { GrowthHold.LastOnly = was; }
+        }
+
+        [Test]
+        public void CarriedQuadsStillHoldsStaleUnwrittenAndBrandNewTails()
+        {
+            bool was = GrowthHold.LastOnly;
+            try
+            {
+                GrowthHold.LastOnly = false;
+                var prev = SandBatch(14, 0f, 0f, insertAtHead: false);
+
+                // 1. B248 kami00-style stale tail: same position, leftover colour (0, 1, 0.25, 1) -> HELD.
+                var g = new GrowthHold();
+                g.Begin(400); g.Visible(1, "mist", 56, prev.Pos, 0, prev.Col); g.End();
+                var stale = SandBatch(14, 0.5f, 0.01f, insertAtHead: true);
+                for (int k = 56; k < 60; k++) stale.Col[k] = new Color(0f, 1f, 0.25f, 1f);
+                g.Begin(401);
+                Assert.AreEqual(56, g.Visible(1, "mist", 60, stale.Pos, 0, stale.Col), "B248 stale colour tail stays held");
+                Assert.IsFalse(g.LastCarried);
+                g.End();
+
+                // 2. Garbage float colour (azit03-style -15.775, 169.739) -> HELD.
+                g = new GrowthHold();
+                g.Begin(410); g.Visible(1, "smoke", 56, prev.Pos, 0, prev.Col); g.End();
+                var garbage = SandBatch(14, 0.5f, 0.01f, insertAtHead: true);
+                garbage.Col[58] = new Color(-15.775f, 169.739f, 0.5f, 1f);
+                g.Begin(411);
+                Assert.AreEqual(56, g.Visible(1, "smoke", 60, garbage.Pos, 0, garbage.Col), "unset/garbage colour corner stays held");
+                g.End();
+
+                // 3. New spatial row far from any prior quad (growing mist sheet / brand-new tail particle) -> HELD.
+                g = new GrowthHold();
+                g.Begin(420); g.Visible(1, "mist", 56, prev.Pos, 0, prev.Col); g.End();
+                var newRow = SandBatch(14, 0.5f, 0.01f, insertAtHead: true);
+                for (int k = 56; k < 60; k++) newRow.Pos[k] += new Vector3(0f, 0f, 120f);
+                g.Begin(421);
+                Assert.AreEqual(56, g.Visible(1, "mist", 60, newRow.Pos, 0, newRow.Col), "new tail quad at new location stays held");
+                g.End();
+
+                // 4. Degenerate zero-size quad in tail -> HELD.
+                g = new GrowthHold();
+                g.Begin(430); g.Visible(1, "mist", 56, prev.Pos, 0, prev.Col); g.End();
+                var degen = SandBatch(14, 0.5f, 0.01f, insertAtHead: true);
+                for (int k = 56; k < 60; k++) degen.Pos[k] = degen.Pos[56];
+                g.Begin(431);
+                Assert.AreEqual(56, g.Visible(1, "mist", 60, degen.Pos, 0, degen.Col), "degenerate tail quad stays held");
+                g.End();
+
+                // 5. --fx-hold-last-only disables carried-quad release for A/B comparison.
+                GrowthHold.LastOnly = true;
+                g = new GrowthHold();
+                g.Begin(440); g.Visible(1, "sand", 56, prev.Pos, 0, prev.Col); g.End();
+                var valid = SandBatch(14, 0.7f, 0.015f, insertAtHead: true);
+                g.Begin(441);
+                Assert.AreEqual(56, g.Visible(1, "sand", 60, valid.Pos, 0, valid.Col), "--fx-hold-last-only holds carried tail");
+                Assert.IsFalse(g.LastCarried);
+                g.End();
+            }
+            finally { GrowthHold.LastOnly = was; }
+        }
+
+        [Test]
+        public void BuildFieldViewMatrixMatchesFfxCameraMatrixConvention()
+        {
+            var m = new float[16];
+
+            // 1. Canonical camera at Unity (-269.8, +40.5, -213.6) looking along +Z with Unity up +Y.
+            // Field space is (x, -y, z), so field eye = (-269.8, -40.5, -213.6), forward d = (0,0,1),
+            // field up = (0,-1,0), side c = d x up = (1,0,0), screen-down e = d x c = (0,1,0).
+            var eyeU = new Vector3(-269.8f, 40.5f, -213.6f);
+            Assert.IsTrue(CameraMath.BuildFieldViewMatrix(eyeU, Vector3.forward, Vector3.up, m));
+            Assert.AreEqual(1f, m[0], 1e-5f); Assert.AreEqual(0f, m[1], 1e-5f); Assert.AreEqual(0f, m[2], 1e-5f); Assert.AreEqual(0f, m[3], 1e-5f);
+            Assert.AreEqual(0f, m[4], 1e-5f); Assert.AreEqual(1f, m[5], 1e-5f); Assert.AreEqual(0f, m[6], 1e-5f); Assert.AreEqual(0f, m[7], 1e-5f);
+            Assert.AreEqual(0f, m[8], 1e-5f); Assert.AreEqual(0f, m[9], 1e-5f); Assert.AreEqual(1f, m[10], 1e-5f); Assert.AreEqual(0f, m[11], 1e-5f);
+            Assert.AreEqual(269.8f, m[12], 1e-4f);
+            Assert.AreEqual(40.5f, m[13], 1e-4f);
+            Assert.AreEqual(213.6f, m[14], 1e-4f);
+            Assert.AreEqual(1f, m[15], 1e-5f);
+
+            // 2. Arbitrary rotated + pitched third-person camera: verify M maps field eye to (0,0,0,1),
+            // M's 3x3 is proper orthogonal (det = +1), and inv(M) places eye at row 3.
+            var rot = Quaternion.Euler(18f, 158f, 0f);
+            var eye2 = new Vector3(-327.4f, 25.2f, -96.8f);
+            Assert.IsTrue(CameraMath.BuildFieldViewMatrix(eye2, rot * Vector3.forward, rot * Vector3.up, m));
+
+            var fieldEye = new Vector3(eye2.x, -eye2.y, eye2.z);
+            float vx = fieldEye.x * m[0] + fieldEye.y * m[4] + fieldEye.z * m[8] + m[12];
+            float vy = fieldEye.x * m[1] + fieldEye.y * m[5] + fieldEye.z * m[9] + m[13];
+            float vz = fieldEye.x * m[2] + fieldEye.y * m[6] + fieldEye.z * m[10] + m[14];
+            Assert.AreEqual(0f, vx, 1e-3f, "eye maps to view origin x");
+            Assert.AreEqual(0f, vy, 1e-3f, "eye maps to view origin y");
+            Assert.AreEqual(0f, vz, 1e-3f, "eye maps to view origin z");
+
+            // Point 10 units ahead of camera in Unity space must map to (0, 0, +10) in FFX view space.
+            var aheadU = eye2 + rot * Vector3.forward * 10f;
+            var aheadF = new Vector3(aheadU.x, -aheadU.y, aheadU.z);
+            float ax = aheadF.x * m[0] + aheadF.y * m[4] + aheadF.z * m[8] + m[12];
+            float ay = aheadF.x * m[1] + aheadF.y * m[5] + aheadF.z * m[9] + m[13];
+            float az = aheadF.x * m[2] + aheadF.y * m[6] + aheadF.z * m[10] + m[14];
+            Assert.AreEqual(0f, ax, 1e-3f);
+            Assert.AreEqual(0f, ay, 1e-3f);
+            Assert.AreEqual(10f, az, 1e-3f);
+
+            // Orthonormal right-handed 3x3 (det = +1)
+            var c0 = new Vector3(m[0], m[4], m[8]);
+            var c1 = new Vector3(m[1], m[5], m[9]);
+            var c2 = new Vector3(m[2], m[6], m[10]);
+            Assert.AreEqual(1f, Vector3.Dot(Vector3.Cross(c0, c1), c2), 1e-4f, "proper right-handed rotation");
+
+            // 3. Reject degenerate / non-finite inputs.
+            Assert.IsFalse(CameraMath.BuildFieldViewMatrix(new Vector3(float.NaN, 0, 0), Vector3.forward, Vector3.up, m));
+            Assert.IsFalse(CameraMath.BuildFieldViewMatrix(Vector3.zero, Vector3.zero, Vector3.up, m));
+            Assert.IsFalse(CameraMath.BuildFieldViewMatrix(Vector3.zero, Vector3.up, Vector3.up, m));
+            Assert.IsFalse(CameraMath.BuildFieldViewMatrix(Vector3.zero, Vector3.forward, Vector3.up, new float[8]));
+        }
+    }
+}
