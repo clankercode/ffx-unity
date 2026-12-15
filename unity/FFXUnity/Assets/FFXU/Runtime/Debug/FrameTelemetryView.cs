@@ -252,7 +252,11 @@ namespace FFXU.Runtime
             string shortLevel = ShortLevelSlug(level);
             string dir = Path.Combine(Paths.Data, "telemetry");
             string file = $"telemetry_{DateTime.Now:yyyy-MM-dd_HHmmss}_{shortLevel}.csv";
-            string path = Path.Combine(dir, file);
+            if (!TelemetryCsv.TryResolveCsvPath(file, dir, allowAbsolute: false, out string path))
+            {
+                SetExportNote("Export refused (invalid path)");
+                return "";
+            }
             int rows = collector.ExportCsv(path, WindowSeconds);
             if (rows >= 0)
             {

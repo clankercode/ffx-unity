@@ -434,5 +434,73 @@ namespace FFXU.Tests.EditMode
                 UnityEngine.Object.DestroyImmediate(go);
             }
         }
+
+        [Test]
+        public void InactiveBugReportGameThreadDoesNotClaimZeroTicksPerSecond()
+        {
+            var gt = GameThreadSnapshot.FromWindow(
+                spanSeconds: 10.0, tickMeterRate: 0f, runningSpeed: 1f,
+                Array.Empty<GameUpdateSample>(), 0);
+            var sb = new StringBuilder();
+            gt.AppendMarkdown(sb);
+            string md = sb.ToString();
+            Assert.That(md, Does.Not.Contain("0.0 ticks/s"), "inactive telemetry must not report a fake 0.0 ticks/s");
+            Assert.That(md, Does.Contain("not sampled"));
+            Assert.That(md, Does.Contain("expected 30"));
+
+            using var sw = new StringWriter(CultureInfo.InvariantCulture);
+            gt.WriteSnapshotSection(sw);
+            string snap = sw.ToString();
+            Assert.That(snap, Does.Not.Contain("0.0 ticks/s"));
+            Assert.That(snap, Does.Contain("not sampled"));
+        }
+
+        [Test]
+        public void CsvPathResolutionSandboxesRelativeAndPanelPaths()
+        {
+            string baseDir = Path.Combine(_root, "telemetry");
+            Assert.That(TelemetryCsv.TryResolveCsvPath("telemetry_ok.csv", baseDir, allowAbsolute: false, out string ok), Is.True);
+            Assert.That(Paths.IsInside(ok, baseDir), Is.True);
+
+            Assert.That(TelemetryCsv.TryResolveCsvPath("../escape.csv", baseDir, allowAbsolute: false, out _), Is.False,
+                "parent traversal must be refused");
+            Assert.That(TelemetryCsv.TryResolveCsvPath("../../escape.csv", baseDir, allowAbsolute: true, out _), Is.False,
+                "relative parent traversal must be refused even when absolute CLI paths are allowed");
+            Assert.That(TelemetryCsv.TryResolveCsvPath("/tmp/outside.csv", baseDir, allowAbsolute: false, out _), Is.False,
+                "absolute paths must be refused for UI/panel exports");
+            Assert.That(TelemetryCsv.TryResolveCsvPath("/tmp/cli-explicit.csv", baseDir, allowAbsolute: true, out string cli), Is.True);
+            Assert.That(cli, Is.EqualTo(Path.GetFullPath("/tmp/cli-explicit.csv")));
+        }
+
+        [Test]
+        public void PlayerLoopHasNoTelemetryHooksWhenClosedAndCleansUpOnRelease()
+        {
+            var go = new UnityEngine.GameObject("TelemetryLoopTest");
+            var owner = new object();
+            FrameTelemetryCollector? collector = null;
+            try
+            {
+                Assert.That(FrameTelemetryCollector.HasLoopHooks(UnityEngine.LowLevel.PlayerLoop.GetCurrentPlayerLoop()), Is.False,
+                    "no FrameTelemetryLoop hooks before activation");
+                collector = go.AddComponent<FrameTelemetryCollector>();
+                Assert.That(FrameTelemetryCollector.HasLoopHooks(UnityEngine.LowLevel.PlayerLoop.GetCurrentPlayerLoop()), Is.False,
+                    "adding inactive collector must not splice PlayerLoop");
+
+                collector.Acquire(owner);
+                Assert.That(collector.IsActive, Is.True);
+                Assert.That(FrameTelemetryCollector.HasLoopHooks(UnityEngine.LowLevel.PlayerLoop.GetCurrentPlayerLoop()), Is.True,
+                    "active collector splices PlayerLoop brackets");
+
+                collector.Release(owner);
+                Assert.That(collector.IsActive, Is.False);
+                Assert.That(FrameTelemetryCollector.HasLoopHooks(UnityEngine.LowLevel.PlayerLoop.GetCurrentPlayerLoop()), Is.False,
+                    "releasing collector strips every FrameTelemetryLoop entry");
+            }
+            finally
+            {
+                collector?.Release(owner);
+                UnityEngine.Object.DestroyImmediate(go);
+            }
+        }
     }
 }
