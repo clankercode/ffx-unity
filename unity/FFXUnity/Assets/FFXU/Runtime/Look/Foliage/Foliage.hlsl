@@ -131,13 +131,24 @@ float3 FoliageWindOffset(float3 world, float weight, float seed, float amplitude
 float3 FoliageCurrentOffset(float3 world, float weight, float seed, float amplitude)
 {
     float t = _FoliageWind.w;
-    // lane B394: independent hashed phases per blade plus a gentle warped macro swell (no straight diagonal phase ramp)
-    float phX = FoliageHash2(seed, 31.0) * 6.2831853;
-    float phZ = FoliageHash2(seed, 37.0) * 6.2831853;
-    float phRip = FoliageHash2(seed, 43.0) * 6.2831853;
-    float macroSwell = sin(world.x * .009 + sin(world.z * .011) * 1.3) * .45;
-    float2 swell = float2(sin(t * (150 * FOLIAGE_W) + phX + macroSwell), sin(t * (113 * FOLIAGE_W) + phZ - macroSwell));
-    float ripple = sin(t * (530 * FOLIAGE_W) + phRip) * .2;
+    // lane B394: coherent warped macro current surge with gentle per-blade phase lag (never lockstep or linear
+    // diagonal phase ramps) plus independent secondary drift/ripple so beds flow together as a field.
+    float hX = FoliageHash2(seed, 31.0);
+    float hZ = FoliageHash2(seed, 37.0);
+    float hR = FoliageHash2(seed, 43.0);
+    float warpX = sin(world.z * .013 + cos(world.x * .007) * 1.1) * 1.15;
+    float warpZ = cos(world.x * .011 + sin(world.z * .008) * 1.1) * 1.15;
+    float fieldX = world.x * .007 + warpX;
+    float fieldZ = world.z * .006 + warpZ;
+    float2 fieldSwell = float2(
+        sin(t * (150 * FOLIAGE_W) + fieldX + (hX - .5) * 1.25),
+        sin(t * (113 * FOLIAGE_W) + fieldZ + (hZ - .5) * 1.25));
+    float phInd = hR * 6.2831853;
+    float2 indSwell = float2(
+        sin(t * (197 * FOLIAGE_W) + phInd),
+        sin(t * (163 * FOLIAGE_W) + phInd * 1.7 + 1.1));
+    float2 swell = fieldSwell * .76 + indSwell * .28;
+    float ripple = sin(t * (530 * FOLIAGE_W) + phInd * 2.3) * .18;
     float3 offset = float3(swell.x + ripple, ripple * .5, swell.y);
     return offset * (weight * amplitude * 1.8 * _FoliageWater.z);
 }
