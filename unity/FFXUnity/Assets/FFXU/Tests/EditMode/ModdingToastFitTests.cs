@@ -545,6 +545,9 @@ namespace FFXU.Tests
             {
                 [("primer-helper", "Primer Helper: ")] = new[]
                     { "a scan is already running", "primer data is not available in this FFXU", "the scan was refused" },
+                [("smart-autobattle", "Smarter Autobattle: profile ")] = new[] { "default", "steal-first", "boss-safe", "plain" },
+                [("smart-autobattle", "Smarter Autobattle: reloaded ")] = new[] { "default", "steal-first" },
+                [("smart-autobattle", "Smarter Autobattle: added ")] = new[] { "chest_steal", "rikku_mug", "wakka_flyer", "auron_armored" },
             };
 
         /// <summary>
@@ -692,7 +695,7 @@ namespace FFXU.Tests
                 }
             }
             TestContext.Out.WriteLine($"{texts} toast texts, {cut} cut, {listed} listed");
-            Assert.That(texts, Is.EqualTo(7), "the bundled toast texts this test reads");
+            Assert.That(texts, Is.EqualTo(21), "the bundled toast texts this test reads");
             Assert.That(problems, Is.Empty);
         }
 

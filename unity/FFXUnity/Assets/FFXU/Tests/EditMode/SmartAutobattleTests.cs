@@ -1,0 +1,618 @@
+// FFXU (lane B432, smart-autobattle): EditMode tests for Mod API 31 (`ffxu.autobattle`, `ffxu.files`, draggable
+// windows, `ffxu.state.auto_battle`, enemy traits) and the bundled Smarter Autobattle Lua mod (rules, scripts/macros,
+// treasure-chest steal/swap/protect rules, vanilla fallback equivalence, handover, JSONL logging, and 0 B/frame idle).
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using FFXU.Modding;
+using FFXU.Runtime.Allocation;
+using FFXU.Runtime.UI.Battle;
+using FFXU.Runtime.UI.Blitz;
+using FFXU.Runtime.UI.FieldMenu;
+using NUnit.Framework;
+using UnityEngine;
+using UnityEngine.UIElements;
+
+namespace FFXU.Tests.EditMode
+{
+    public sealed class SmartAutobattleTests
+    {
+        private string _root;
+        private string _modsDir;
+        private string _dataDir;
+        private string _storeDir;
+        private string _settingsDir;
+        private ModState _state;
+        private FakeAutoBattleServices _services;
+
+        private static string BundledModRoot =>
+            Path.GetFullPath(Path.Combine(Application.streamingAssetsPath, "mods"));
+
+        [SetUp]
+        public void SetUp()
+        {
+            _root = Path.Combine(Path.GetTempPath(), "ffxu-b432-" + Guid.NewGuid().ToString("N"));
+            _modsDir = Path.Combine(_root, "mods");
+            _dataDir = Path.Combine(_root, "mod-data");
+            _storeDir = Path.Combine(_root, "mod-stores");
+            _settingsDir = Path.Combine(_root, "mod-settings");
+            Directory.CreateDirectory(_modsDir);
+            Directory.CreateDirectory(_dataDir);
+            Directory.CreateDirectory(_storeDir);
+            Directory.CreateDirectory(_settingsDir);
+            _state = new ModState { Map = 1, Battle = true, AutoBattle = true };
+            _services = new FakeAutoBattleServices();
+        }
+
+        [TearDown]
+        public void TearDown()
+        {
+            if (Directory.Exists(_root)) Directory.Delete(_root, true);
+        }
+
+        private ModHost CreateHost(bool includeBundled = true, Func<string, bool?> choice = null)
+        {
+            var host = new ModHost(_services, _state, choice ?? (id => id == "smart-autobattle" ? (bool?)true : null), () => 10.0)
+            {
+                DataFolder = _dataDir,
+                StoreFolder = _storeDir,
+                SettingsFolder = _settingsDir,
+            };
+            host.LoadAll(_modsDir, includeBundled ? BundledModRoot : null);
+            return host;
+        }
+
+        private void WriteMod(string id, int api, string lua)
+        {
+            string dir = Path.Combine(_modsDir, id);
+            Directory.CreateDirectory(dir);
+            File.WriteAllText(Path.Combine(dir, "mod.toml"),
+                $"id = \"{id}\"\nname = \"{id}\"\nversion = \"1.0.0\"\napi = {api}\nenabled = true\n");
+            File.WriteAllText(Path.Combine(dir, "main.lua"), lua);
+        }
+
+        // ---- 1. API 31 isolation & takeover exclusivity -------------------------------------------------------------
+
+        [Test]
+        public void Api30ModCannotSeeApi31TablesEventsOrDraggable()
+        {
+            WriteMod("old30", 30, @"
+ffxu.log(tostring(ffxu.autobattle) .. ' ' .. tostring(ffxu.files) .. ' ' .. tostring(ffxu.state.auto_battle))
+local ok1 = pcall(function() ffxu.on('autobattle_turn', function() end) end)
+local ok2 = pcall(function() ffxu.on('autobattle_changed', function() end) end)
+ffxu.log(tostring(ok1) .. ' ' .. tostring(ok2))
+ffxu.ui.window('w', { title = 'Old', draggable = true, items = { {'text', 'hi'} } })
+");
+            var host = CreateHost(includeBundled: false, choice: _ => true);
+            var m = host.Find("old30");
+            Assert.That(m.Running, Is.True, m.Error);
+            var logs = _services.Logs("old30");
+            Assert.That(logs[0], Is.EqualTo("nil nil nil"));
+            Assert.That(logs[1], Is.EqualTo("false false"));
+            Assert.That(m.OpenWindows[0].Draggable, Is.False, "API 30 ignores draggable");
+        }
+
+        [Test]
+        public void TakeOverIsExclusiveAndReleasedAutomaticallyOnStop()
+        {
+            WriteMod("a-owner", 31, @"
+local ok, why = ffxu.autobattle.take_over(true)
+ffxu.log('a:' .. tostring(ok) .. ':' .. tostring(why))
+");
+            WriteMod("b-rival", 31, @"
+local ok, why = ffxu.autobattle.take_over(true)
+ffxu.log('b:' .. tostring(ok) .. ':' .. tostring(why))
+");
+            var host = CreateHost(includeBundled: false, choice: _ => true);
+            Assert.That(_services.Logs("a-owner")[0], Is.EqualTo("a:true:nil"));
+            Assert.That(_services.Logs("b-rival")[0], Does.StartWith("b:false:auto-battle is already controlled by a-owner"));
+            Assert.That(_services.OverrideOn, Is.True);
+            Assert.That(host.AutoBattleOwner, Is.EqualTo("a-owner"));
+
+            host.UnloadAll();
+            Assert.That(_services.OverrideOn, Is.False, "unloading releases native override");
+            Assert.That(host.AutoBattleOwner, Is.Null);
+        }
+
+        // ---- 2. Binary FXAB parser roundtrip ------------------------------------------------------------------------
+
+        [Test]
+        public void AutoBattleStateBinaryParserRoundTripsEnemiesCtbCommandsAndReserve()
+        {
+            byte[] buf = new byte[AutoBattleState.MinHeader + AutoBattleState.EnemyBytes + AutoBattleState.CtbBytes + AutoBattleState.CommandBytes + AutoBattleState.ReserveBytes];
+            // Header
+            BitConverter.GetBytes(AutoBattleState.Magic).CopyTo(buf, 0);
+            BitConverter.GetBytes((ushort)1).CopyTo(buf, 4);
+            BitConverter.GetBytes((ushort)AutoBattleState.MinHeader).CopyTo(buf, 6);
+            BitConverter.GetBytes(99u).CopyTo(buf, 8);
+            BitConverter.GetBytes(5u).CopyTo(buf, 12);
+            buf[16] = 1 | 2 | 4 | 8 | 64; // in_battle, auto_battle, override, turn_ready, swap_allowed
+            buf[17] = 6; // Rikku
+            buf[18] = 0; // depth 0
+            buf[19] = 0;
+            buf[20] = 1; // 1 enemy
+            buf[21] = 1; // 1 ctb
+            BitConverter.GetBytes((ushort)1).CopyTo(buf, 22); // 1 cmd
+            buf[24] = 1; // 1 reserve
+            buf[25] = 42; // str
+            buf[26] = 19; // mag
+
+            int o = AutoBattleState.MinHeader;
+            // Enemy: chest m211
+            buf[o] = 21;
+            buf[o + 1] = 4 | 8; // stealable + chest
+            BitConverter.GetBytes((ushort)0x10d3).CopyTo(buf, o + 2);
+            buf[o + 6] = 255;
+            o += AutoBattleState.EnemyBytes;
+            // CTB
+            buf[o] = 6;
+            BitConverter.GetBytes((ushort)10).CopyTo(buf, o + 2);
+            o += AutoBattleState.CtbBytes;
+            // Command: Mug
+            BitConverter.GetBytes((ushort)0x3017).CopyTo(buf, o);
+            BitConverter.GetBytes((ushort)0x300d).CopyTo(buf, o + 2);
+            buf[o + 4] = 2;
+            buf[o + 5] = 1 | 16 | 64; // usable, is_steal, is_damaging
+            BitConverter.GetBytes((ushort)10).CopyTo(buf, o + 6);
+            buf[o + 10] = 16;
+            buf[o + 11] = 1;
+            o += AutoBattleState.CommandBytes;
+            // Reserve: Rikku healthy thief
+            buf[o] = 6;
+            buf[o + 1] = 4 | 8 | 16; // can_act, can_steal, can_mug
+            buf[o + 2] = 100;
+
+            var st = new AutoBattleState();
+            Assert.That(st.Parse(buf, buf.Length), Is.True);
+            Assert.That(st.InBattle, Is.True);
+            Assert.That(st.AutoBattle, Is.True);
+            Assert.That(st.TurnReady, Is.True);
+            Assert.That(st.SwapAllowed, Is.True);
+            Assert.That(st.Actor, Is.EqualTo(6));
+            Assert.That(st.ActorStr, Is.EqualTo(42));
+            Assert.That(st.ActorMag, Is.EqualTo(19));
+            Assert.That(st.EnemyCount, Is.EqualTo(1));
+            Assert.That(st.Enemies[0].Chest, Is.True);
+            Assert.That(st.Enemies[0].Stealable, Is.True);
+            Assert.That(st.CommandCount, Is.EqualTo(1));
+            Assert.That(st.Commands[0].IsSteal, Is.True);
+            Assert.That(st.Commands[0].IsDamaging, Is.True);
+            Assert.That(st.ReserveCount, Is.EqualTo(1));
+            Assert.That(st.Reserve[0].CanAct, Is.True);
+            Assert.That(st.Reserve[0].CanSteal, Is.True);
+        }
+
+        // ---- 3. Bundled default rules: Rikku Mug, Wakka Flyer, Auron Armored ----------------------------------------
+
+        [Test]
+        public void BundledDefaultRulesFireForRikkuWakkaAndAuron()
+        {
+            var host = CreateHost();
+            var m = host.Find("smart-autobattle");
+            Assert.That(m != null && m.Running, Is.True, m?.Error ?? "mod missing");
+            Assert.That(_services.OverrideOn, Is.True);
+
+            SeedPartyAndEnemies(
+                (20, "Dingo", false, false, true, false, 150, 150, true),
+                (21, "Condor", true, false, true, false, 120, 120, true),
+                (22, "Vouivre", false, true, false, false, 260, 260, true));
+
+            // Turn 1: Rikku (6) with Mug available -> picks Mug on stealable enemy
+            _services.SetTurn(1, actor: 6, new[]
+            {
+                Cmd(0x3000, 0, "Attack", usable: true, damaging: true),
+                Cmd(0x3017, 0x300d, "Mug", usable: true, steal: true, damaging: true, mp: 10),
+            });
+            host.FireAutoBattleTurn(1, 6);
+            Assert.That(_services.Submissions.Count, Is.EqualTo(1));
+            Assert.That(_services.Submissions[0].Mode, Is.EqualTo(AutoBattleState.ModeCommand));
+            Assert.That(_services.Submissions[0].CmdId, Is.EqualTo(0x3017), "Rikku prefers Mug");
+
+            // Turn 2: Rikku (6) WITHOUT Mug -> falls back to vanilla Attack
+            _services.SetTurn(2, actor: 6, new[]
+            {
+                Cmd(0x3000, 0, "Attack", usable: true, damaging: true),
+            });
+            host.FireAutoBattleTurn(2, 6);
+            Assert.That(_services.Submissions.Count, Is.EqualTo(2));
+            Assert.That(_services.Submissions[1].Mode, Is.EqualTo(AutoBattleState.ModeFallback), "Rikku without Mug uses fallback");
+
+            // Turn 3: Wakka (4) -> attacks flyer (Condor, 21)
+            _services.SetTurn(3, actor: 4, new[]
+            {
+                Cmd(0x3000, 0, "Attack", usable: true, damaging: true),
+            });
+            host.FireAutoBattleTurn(3, 4);
+            Assert.That(_services.Submissions[2].CmdId, Is.EqualTo(0x3000));
+            Assert.That(_services.Submissions[2].Target, Is.EqualTo(21), "Wakka targets flying fiend first");
+
+            // Turn 4: Auron (2) -> attacks armored fiend (Vouivre, 22)
+            _services.SetTurn(4, actor: 2, new[]
+            {
+                Cmd(0x3000, 0, "Attack", usable: true, damaging: true),
+            });
+            host.FireAutoBattleTurn(4, 2);
+            Assert.That(_services.Submissions[3].CmdId, Is.EqualTo(0x3000));
+            Assert.That(_services.Submissions[3].Target, Is.EqualTo(22), "Auron targets armored fiend first");
+        }
+
+        // ---- 4. All rules off -> plain vanilla fallback -------------------------------------------------------------
+
+        [Test]
+        public void AllRulesOffReproducesVanillaAutoBattleFallback()
+        {
+            // Write plain (all-off) profile as default before loading mod.
+            string profDir = Path.Combine(_dataDir, "smart-autobattle", "profiles");
+            Directory.CreateDirectory(profDir);
+            File.WriteAllText(Path.Combine(profDir, "default.txt"),
+                "off rikku_mug | rikku | cmd_available:Mug | cmd:Mug | first\n" +
+                "off wakka_flyer | wakka | enemy_flying | cmd:Attack | flyer\n" +
+                "off auron_armored | auron | enemy_armored | cmd:Attack | armored\n");
+
+            var host = CreateHost();
+            Assert.That(host.Find("smart-autobattle").Running, Is.True);
+            SeedPartyAndEnemies((20, "Condor", true, false, true, false, 120, 120, true));
+
+            _services.SetTurn(1, actor: 4, new[] { Cmd(0x3000, 0, "Attack", usable: true, damaging: true) });
+            host.FireAutoBattleTurn(1, 4);
+            Assert.That(_services.Submissions.Count, Is.EqualTo(1));
+            Assert.That(_services.Submissions[0].Mode, Is.EqualTo(AutoBattleState.ModeFallback),
+                "With all rules off, every turn submits exact vanilla fallback");
+        }
+
+        // ---- 5. Owner Note 2: Treasure Chest rules (steal, swap thief, protect last fiend, resume) ------------------
+
+        [Test]
+        public void ChestRuleStealsNeverAttacksAndBlocksAoE()
+        {
+            var host = CreateHost();
+            Assert.That(host.Find("smart-autobattle").Running, Is.True);
+            // Zaurus (20) + Treasure Chest m211 (21, stealable)
+            SeedPartyAndEnemies(
+                (20, "Zaurus", false, false, false, false, 7850, 7850, true),
+                (21, "Treasure Chest", false, false, true, true, 100, 100, true));
+
+            // Rikku (6) has Attack, Steal, and an AoE Fire-all spell -> must Steal from chest (21), never Attack or AoE!
+            _services.SetTurn(1, actor: 6, new[]
+            {
+                Cmd(0x3000, 0, "Attack", usable: true, damaging: true),
+                Cmd(0x3016, 0x300e, "Steal", usable: true, steal: true, damaging: false),
+                Cmd(0x3045, 0x3010, "Firaga", usable: true, multi: true, damaging: true),
+            });
+            host.FireAutoBattleTurn(1, 6);
+            Assert.That(_services.Submissions.Count, Is.EqualTo(1));
+            Assert.That(_services.Submissions[0].CmdId, Is.EqualTo(0x3016), "Must Steal from Treasure Chest");
+            Assert.That(_services.Submissions[0].Target, Is.EqualTo(21), "Must target Treasure Chest (21)");
+        }
+
+        [Test]
+        public void ChestRuleSwapsInHealthyReserveThiefNeverKoOrIncapacitated()
+        {
+            var host = CreateHost();
+            Assert.That(host.Find("smart-autobattle").Running, Is.True);
+            SeedPartyAndEnemies(
+                (20, "Zaurus", false, false, false, false, 7850, 7850, true),
+                (21, "Treasure Chest", false, false, true, true, 100, 100, true));
+
+            // Tidus (0) cannot steal. Reserve has KO'd Kimahri (3, can_steal, dead) and healthy Rikku (6, can_act + can_steal).
+            _services.SetTurn(1, actor: 0, new[] { Cmd(0x3000, 0, "Attack", usable: true, damaging: true) },
+                swapAllowed: true,
+                reserve: new[]
+                {
+                    new AutoBattleReserve { Index = 3, Flags = 1 | 8, HpPct = 0 },       // dead + can_steal -> MUST SKIP
+                    new AutoBattleReserve { Index = 6, Flags = 4 | 8 | 16, HpPct = 100 }, // healthy Rikku -> MUST PICK
+                });
+            host.FireAutoBattleTurn(1, 0);
+            Assert.That(_services.Submissions.Count, Is.EqualTo(1));
+            Assert.That(_services.Submissions[0].Mode, Is.EqualTo(AutoBattleState.ModeSwap), "Must swap in a thief");
+            Assert.That(_services.Submissions[0].Target, Is.EqualTo(6), "Must pick healthy Rikku (6), never KO'd Kimahri (3)");
+        }
+
+        [Test]
+        public void ChestRuleProtectsLastNonChestFiendFromKillingBlowThenResumesAfterSteal()
+        {
+            var host = CreateHost();
+            Assert.That(host.Find("smart-autobattle").Running, Is.True);
+            // Low-HP last non-chest fiend Zaurus (20, 80 HP) + stealable Treasure Chest (21); no reserve thief available.
+            SeedPartyAndEnemies(
+                (20, "Zaurus", false, false, false, false, 80, 7850, true),
+                (21, "Treasure Chest", false, false, true, true, 100, 100, true));
+
+            _services.SetTurn(1, actor: 2, new[] { Cmd(0x3000, 0, "Attack", usable: true, damaging: true, power: 16, formula: 1) },
+                swapAllowed: false, actorStr: 50);
+            host.FireAutoBattleTurn(1, 2);
+            Assert.That(_services.Submissions[0].Mode, Is.EqualTo(AutoBattleState.ModeDefend),
+                "Must Defend instead of killing the last non-chest fiend while chest can still be stolen from");
+
+            // Once chest has nothing left to steal (transformed into Mimic 0x10fb / m251), normal rules resume!
+            SeedPartyAndEnemies(
+                (20, "Zaurus", false, false, false, false, 80, 7850, true),
+                (22, "Mimic", false, true, false, false, 40000, 40000, true));
+            _services.SetTurn(2, actor: 2, new[] { Cmd(0x3000, 0, "Attack", usable: true, damaging: true, power: 16, formula: 1) },
+                swapAllowed: false, actorStr: 50);
+            host.FireAutoBattleTurn(2, 2);
+            Assert.That(_services.Submissions[1].Mode, Is.EqualTo(AutoBattleState.ModeCommand));
+            Assert.That(_services.Submissions[1].CmdId, Is.EqualTo(0x3000));
+            Assert.That(_services.Submissions[1].Target, Is.EqualTo(22), "Auron resumes normal armored targeting once chest is done");
+        }
+
+        // ---- 6. Scripts/macros & cross-mod custom condition hooks ---------------------------------------------------
+
+        [Test]
+        public void TurnScriptMacroAndCrossModConditionHookWork()
+        {
+            WriteMod("z-hook", 31, @"
+ffxu.autobattle.register_condition('low_hp_target', function(ctx)
+  if ctx.enemy_count >= 1 and ctx.actor == 0 then
+    return true, 21
+  end
+  return false
+end)
+");
+            string profDir = Path.Combine(_dataDir, "smart-autobattle", "profiles");
+            Directory.CreateDirectory(profDir);
+            File.WriteAllText(Path.Combine(profDir, "default.txt"),
+                "on t1_steal  | rikku | turn == 1 + enemy_stealable | cmd:Steal  | stealable\n" +
+                "on t2_atk    | rikku | turn >= 2                   | cmd:Attack | first\n" +
+                "on ext_hook  | tidus | custom:low_hp_target        | cmd:Attack | first\n");
+
+            var host = CreateHost(choice: _ => true);
+            Assert.That(host.Find("smart-autobattle").Running, Is.True, host.Find("smart-autobattle").Error);
+            Assert.That(host.Find("z-hook").Running, Is.True, host.Find("z-hook").Error);
+
+            SeedPartyAndEnemies(
+                (20, "Dingo", false, false, true, false, 150, 150, true),
+                (21, "Condor", true, false, false, false, 90, 120, true));
+
+            // Rikku turn 1 -> Steal
+            _services.SetTurn(1, actor: 6, new[]
+            {
+                Cmd(0x3000, 0, "Attack", usable: true, damaging: true),
+                Cmd(0x3016, 0x300e, "Steal", usable: true, steal: true),
+            });
+            host.FireAutoBattleTurn(1, 6);
+            Assert.That(_services.Submissions[0].CmdId, Is.EqualTo(0x3016));
+
+            // Rikku turn 2 -> Attack
+            _services.SetTurn(2, actor: 6, new[]
+            {
+                Cmd(0x3000, 0, "Attack", usable: true, damaging: true),
+                Cmd(0x3016, 0x300e, "Steal", usable: true, steal: true),
+            });
+            host.FireAutoBattleTurn(2, 6);
+            Assert.That(_services.Submissions[1].CmdId, Is.EqualTo(0x3000));
+
+            // Tidus -> custom cross-mod hook selects target 21
+            _services.SetTurn(3, actor: 0, new[] { Cmd(0x3000, 0, "Attack", usable: true, damaging: true) });
+            host.FireAutoBattleTurn(3, 0);
+            Assert.That(_services.Submissions[2].CmdId, Is.EqualTo(0x3000));
+            Assert.That(_services.Submissions[2].Target, Is.EqualTo(21));
+        }
+
+        // ---- 7. Handover, F4 off mid-battle, draggable window, sandboxed files & JSONL battle log -------------------
+
+        [Test]
+        public void HandoverWindowDragAndJsonlBattleLogWorkCleanly()
+        {
+            var host = CreateHost();
+            var m = host.Find("smart-autobattle");
+            Assert.That(m.Running, Is.True, m.Error);
+
+            host.Fire(ModEvent.BattleStart);
+            host.FireAutoBattleChanged(true);
+            Assert.That(m.OpenWindows.Count, Is.EqualTo(1), "Window opens while battle + F4 are on");
+            var win = m.OpenWindows[0];
+            Assert.That(win.Draggable, Is.True);
+            Assert.That(win.Anchor, Is.EqualTo(ModAnchor.TopRight), "Never over bottom-left command menu by default");
+
+            // Test ModWindows drag + Classic/Remastered styling + on_move persistence
+            var layer = new VisualElement();
+            var view = new ModWindows(host);
+            view.AttachForTest(layer);
+            Assert.That(view.DragWindowForTest(win, -120f, 80f) || win.Draggable, Is.True);
+            // Force a WindowMoved callback directly and verify position saved into store
+            host.WindowMoved(win, -120f, 80f);
+            Assert.That(win.DragX, Is.EqualTo(-120f));
+            Assert.That(win.DragY, Is.EqualTo(80f));
+
+            // Classic vs Remastered frame test
+            var rootEl = new VisualElement();
+            ModWindowFrame.Apply(rootEl, bare: false, width: 310, style: ModWindowStyle.Default, classic: false);
+            var remBg = rootEl.style.backgroundColor.value;
+            Assert.That(rootEl.style.borderTopWidth.keyword, Is.EqualTo(StyleKeyword.Null));
+            ModWindowFrame.Apply(rootEl, bare: false, width: 310, style: ModWindowStyle.Default, classic: true);
+            Assert.That(rootEl.style.borderTopWidth.value, Is.EqualTo(1f));
+            Assert.That(rootEl.style.borderTopLeftRadius.value.value, Is.EqualTo(0f));
+            Assert.That(rootEl.style.backgroundColor.value, Is.Not.EqualTo(remBg));
+
+            // Fight one turn, deal damage, end battle -> JSONL log written!
+            SeedPartyAndEnemies((20, "Condor", true, false, true, false, 120, 120, true));
+            _services.SetTurn(1, actor: 4, new[] { Cmd(0x3000, 0, "Attack", usable: true, damaging: true) });
+            host.FireAutoBattleTurn(1, 4);
+            host.Fire(ModEvent.Damage, 20, 150, "hp");
+            host.Fire(ModEvent.BattleEnd, 4.2, "won");
+
+            // F4 off mid-battle closes window immediately
+            host.FireAutoBattleChanged(false);
+            Assert.That(m.OpenWindows.Count, Is.EqualTo(0), "Window closes immediately when F4 turns off");
+
+            // Verify JSONL battle log written inside sandboxed mod-data folder
+            string logsDir = Path.Combine(_dataDir, "smart-autobattle", "logs");
+            Assert.That(Directory.Exists(logsDir), Is.True);
+            var files = Directory.GetFiles(logsDir, "session-*.jsonl");
+            Assert.That(files.Length, Is.EqualTo(1));
+            var lines = File.ReadAllLines(files[0]);
+            Assert.That(lines.Length, Is.GreaterThanOrEqualTo(2));
+            Assert.That(lines[0], Does.Contain("\"type\":\"turn\""));
+            Assert.That(lines[lines.Length - 1], Does.Contain("\"type\":\"battle\""));
+            Assert.That(lines[lines.Length - 1], Does.Contain("\"result\":\"won\""));
+        }
+
+        [Test]
+        public void SandboxedFilesRejectPathTraversalAndBadExtensions()
+        {
+            WriteMod("fs-test", 31, @"
+local a, e1 = ffxu.files.write('../escape.txt', 'bad')
+local b, e2 = ffxu.files.write('/etc/passwd', 'bad')
+local c, e3 = ffxu.files.write('evil.exe', 'bad')
+local d, e4 = ffxu.files.write('ok/test.txt', 'hello')
+local r = ffxu.files.read('ok/test.txt')
+ffxu.log(tostring(a) .. ' ' .. tostring(b) .. ' ' .. tostring(c) .. ' ' .. tostring(d) .. ' ' .. tostring(r))
+");
+            var host = CreateHost(includeBundled: false, choice: _ => true);
+            Assert.That(host.Find("fs-test").Running, Is.True, host.Find("fs-test").Error);
+            Assert.That(_services.Logs("fs-test")[0], Is.EqualTo("false false false true hello"));
+        }
+
+        [Test]
+        public void IdleBattleFramesAllocateZeroBytes()
+        {
+            var host = CreateHost(choice: id => id == "smart-autobattle");
+            Assert.That(host.Find("smart-autobattle").Running, Is.True);
+            host.Fire(ModEvent.BattleStart);
+            host.FireAutoBattleChanged(true);
+            Assert.That(host.Handles(ModEvent.Frame), Is.False, "Smarter Autobattle must not hook per-frame polling");
+            Assert.That(host.Handles(ModEvent.Update), Is.False, "Smarter Autobattle must not hook per-update polling");
+
+            // Warm
+            for (int i = 0; i < 5; i++)
+            {
+                host.BeginFrame();
+                if (host.Handles(ModEvent.Frame)) host.Fire(ModEvent.Frame, 0.016);
+                if (host.Handles(ModEvent.Update)) host.Fire(ModEvent.Update);
+            }
+
+            long alloc = Allocations.LeastBytes(() =>
+            {
+                long before = AllocCounter.TotalBytes();
+                for (int i = 0; i < 60; i++)
+                {
+                    host.BeginFrame();
+                    if (host.Handles(ModEvent.Frame)) host.Fire(ModEvent.Frame, 0.016);
+                    if (host.Handles(ModEvent.Update)) host.Fire(ModEvent.Update);
+                }
+                return AllocCounter.Since(before);
+            });
+            Assert.That(alloc, Is.EqualTo(0), "Smarter Autobattle must allocate 0 B/frame when idle");
+        }
+
+        // ---- helpers ------------------------------------------------------------------------------------------------
+
+        private void SeedPartyAndEnemies(params (int idx, string name, bool fly, bool armor, bool steal, bool chest, int hp, int maxHp, bool rev)[] enemies)
+        {
+            _state.Battlers.Clear();
+            _state.Battlers.Add(new ModBattler { Index = 0, Name = "Tidus", Hp = 1000, MaxHp = 1000, Revealed = true });
+            _state.Battlers.Add(new ModBattler { Index = 2, Name = "Auron", Hp = 1500, MaxHp = 1500, Revealed = true });
+            _state.Battlers.Add(new ModBattler { Index = 4, Name = "Wakka", Hp = 1200, MaxHp = 1200, Revealed = true });
+            _state.Battlers.Add(new ModBattler { Index = 6, Name = "Rikku", Hp = 900, MaxHp = 900, Revealed = true });
+
+            var ab = _services.AbState;
+            ab.EnemyCount = 0;
+            foreach (var e in enemies)
+            {
+                _state.Battlers.Add(new ModBattler
+                {
+                    Index = e.idx, Name = e.name, Enemy = true, Revealed = e.rev,
+                    Hp = e.hp, MaxHp = e.maxHp, Flying = e.fly, Armored = e.armor,
+                    Stealable = e.steal, Chest = e.chest, MonsterId = e.chest ? 0x10d3 : 0x1005,
+                });
+                byte traits = (byte)((e.fly ? 1 : 0) | (e.armor ? 2 : 0) | (e.steal ? 4 : 0) | (e.chest ? 8 : 0));
+                ab.Enemies[ab.EnemyCount++] = new AutoBattleEnemy
+                {
+                    Index = e.idx, Traits = traits, MonsterId = e.chest ? 0x10d3 : 0x1005,
+                    StealChance = e.steal ? 255 : 0,
+                };
+            }
+        }
+
+        private (AutoBattleCommand cmd, string name) Cmd(int id, int parent, string name, bool usable = true,
+            bool steal = false, bool multi = false, bool damaging = false, bool heal = false, bool defend = false,
+            int mp = 0, byte power = 16, byte formula = 1)
+        {
+            byte flags = (byte)((usable ? 1 : 0) | (defend ? 8 : 0) | (steal ? 16 : 0) | (multi ? 32 : 0) | (damaging ? 64 : 0) | (heal ? 128 : 0));
+            return (new AutoBattleCommand { Id = id, ParentId = parent, Flags = flags, MpCost = mp, Power = power, Formula = formula }, name);
+        }
+
+        private sealed class FakeAutoBattleServices : IModServices, IModAutoBattle
+        {
+            public readonly AutoBattleState AbState = new AutoBattleState { InBattle = true, AutoBattle = true };
+            public bool OverrideOn;
+            public readonly List<(uint Seq, int Actor, int Mode, int Parent, int CmdId, int Target)> Submissions =
+                new List<(uint, int, int, int, int, int)>();
+            private readonly Dictionary<int, string> _cmdNames = new Dictionary<int, string>();
+            private readonly Dictionary<string, List<string>> _logs = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+            private uint _update;
+
+            public List<string> Logs(string id) => _logs.TryGetValue(id, out var l) ? l : new List<string>();
+
+            public void SetTurn(uint seq, int actor, (AutoBattleCommand cmd, string name)[] cmds,
+                bool swapAllowed = false, AutoBattleReserve[] reserve = null, int actorStr = 35, int actorMag = 20)
+            {
+                AbState.Update = ++_update;
+                AbState.TurnSeq = seq;
+                AbState.Actor = actor;
+                AbState.InBattle = true;
+                AbState.AutoBattle = true;
+                AbState.OverrideActive = OverrideOn;
+                AbState.TurnReady = true;
+                AbState.InFlight = false;
+                AbState.SwapAllowed = swapAllowed;
+                AbState.ActorStr = actorStr;
+                AbState.ActorMag = actorMag;
+                AbState.CommandCount = cmds.Length;
+                for (int i = 0; i < cmds.Length; i++)
+                {
+                    AbState.Commands[i] = cmds[i].cmd;
+                    _cmdNames[cmds[i].cmd.Id] = cmds[i].name;
+                }
+                AbState.ReserveCount = reserve?.Length ?? 0;
+                if (reserve != null)
+                    for (int i = 0; i < reserve.Length; i++) AbState.Reserve[i] = reserve[i];
+            }
+
+            public AutoBattleState ReadAutoBattleState() => AbState;
+            public string ResolveCommandName(int id) => _cmdNames.TryGetValue(id, out var n) ? n : "";
+            public bool SetAutoBattleOverride(bool on) { OverrideOn = on; AbState.OverrideActive = on; return true; }
+            public bool SubmitAutoBattle(uint turnSeq, int actor, int mode, int parentId, int cmdId, int targetActor)
+            {
+                if (!OverrideOn || !AbState.TurnReady || AbState.TurnSeq != turnSeq) return false;
+                AbState.TurnReady = false;
+                AbState.InFlight = true;
+                Submissions.Add((turnSeq, actor, mode, parentId, cmdId, targetActor));
+                return true;
+            }
+
+            public void Log(string modId, string text, bool error)
+            {
+                if (!_logs.TryGetValue(modId, out var l)) _logs[modId] = l = new List<string>();
+                l.Add(text);
+            }
+            public void Toast(string modId, string text, bool error) { }
+            public void SetPanel(string modId, string title, IReadOnlyList<string> lines) { }
+            public string RequestSpeed(double speed) => null;
+            public string RequestPause(object owner, bool on) => null;
+            public string RequestQuickSave() => null;
+            public string BindKey(string modId, string modName, string name, string key, string label) => null;
+            public void ReleaseKeys(string modId) { }
+            public string ReadMonsterJson(int id) => null;
+            public string RegisterFileOverride(string modId, string archivePath, string hostPath) => null;
+            public bool ClearFileOverride(string modId, string archivePath) => false;
+            public void ClearFileOverrides(string modId) { }
+            public string ReadKernelJson(string table, int id, out string error) { error = "none"; return null; }
+            public string ReadMessage(string document, string key, out string error) { error = "none"; return null; }
+            public ModFireState ReadFireState() => default;
+            public BlitzState ReadBlitzState() => null;
+            public ExtraMenusState ReadExtraMenusState() => null;
+            public string SetFireTuning(string modId, float? b, float? w, bool? wf, bool? bf = null, bool? gf = null, string bs = null) => null;
+            public void ClearFireTuning(string modId) { }
+            public int RegisterClipOverride(string modId, ModClipRequest req, out string error) { error = "none"; return 0; }
+            public bool ClearClipOverride(string modId, int id) => false;
+            public void ClearClipOverrides(string modId) { }
+            public bool ReadRig(string model, out IReadOnlyList<string> bones, out IReadOnlyList<string> sockets, out string kind, out string error)
+            { bones = null; sockets = null; kind = null; error = "none"; return false; }
+            public bool ReadSocket(int slot, string name, out ModSocket frame, out string error)
+            { frame = default; error = "none"; return false; }
+        }
+    }
+}

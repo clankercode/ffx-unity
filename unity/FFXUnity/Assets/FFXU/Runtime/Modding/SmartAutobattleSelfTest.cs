@@ -1,0 +1,603 @@
+// FFXU (lane B432, smart-autobattle): live player self-test for Smarter Autobattle (API 31).
+// Modes: defaults | fallback-vanilla | fallback-mod | f4off | chest
+#nullable enable
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Text;
+using FFXU.Api;
+using FFXU.Runtime;
+using FFXU.Runtime.Looks;
+using FFXU.Runtime.UI.Battle;
+using UnityEngine;
+using Debug = UnityEngine.Debug;
+
+namespace FFXU.Modding
+{
+    /// <summary>
+    /// Lane B432 live self-test:
+    /// <c>--selftest-smart-autobattle=defaults|fallback-vanilla|fallback-mod|f4off|chest</c>
+    /// with <c>--devsave=N --battle=F,G,N [--party=HEX16] [--mods|--no-mods] [--smart-ab-shots=DIR] [--smart-ab-trace=FILE]</c>.
+    /// </summary>
+    [DefaultExecutionOrder(1106)]
+    internal sealed class SmartAutobattleSelfTest : MonoBehaviour
+    {
+        private const int TitleMap = 0x17;
+        private const int MemoCheckMap = 0x15c;
+        private const int LoopDemoMap = 0x15d;
+
+        private const int F4AutoBattle = 0x3e;
+        private const int Confirm = 0x1c;
+        private const int Defend = 0x2f;
+
+        private string _mode = "defaults";
+        private string _battleArg = "88,0,12";
+        private string _partyArg = "";
+        private string _shotDir = "smart-ab-shots";
+        private string _traceFile = "";
+        private int _maxTurns = 6;
+        private double _deadline;
+        private bool _done;
+
+        private struct ObservedAction
+        {
+            public int Actor;
+            public int Command;
+            public uint Targets;
+            public string Name;
+        }
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+        private static void Install()
+        {
+            if (GameSettings.Arg("selftest-smart-autobattle") == null) return;
+            var go = new GameObject("Smarter Autobattle self-test");
+            DontDestroyOnLoad(go);
+            var t = go.AddComponent<SmartAutobattleSelfTest>();
+            t._mode = (GameSettings.Arg("selftest-smart-autobattle") ?? "defaults").ToLowerInvariant();
+            t._battleArg = GameSettings.Arg("battle") ?? "88,0,12";
+            t._partyArg = GameSettings.Arg("party") ?? "";
+            t._shotDir = GameSettings.Arg("smart-ab-shots") ?? "smart-ab-shots";
+            t._traceFile = GameSettings.Arg("smart-ab-trace") ?? "";
+            t._maxTurns = Math.Max(1, GameSettings.Int("smart-ab-turns", 6));
+        }
+
+        private void Start()
+        {
+            _deadline = Time.realtimeSinceStartupAsDouble + GameSettings.Int("selftest-timeout", 180);
+            StartCoroutine(Run());
+        }
+
+        private void OnDestroy()
+        {
+            if (GameHost.Instance?.Game is { } g) g.SetSpeed(1.0);
+        }
+
+        private bool Late() => Time.realtimeSinceStartupAsDouble >= _deadline;
+
+        private static void HideDebugOverlays()
+        {
+            foreach (var o in FindObjectsByType<StateOverlay>(FindObjectsSortMode.None)) o.enabled = false;
+            foreach (var o in FindObjectsByType<FpsOverlay>(FindObjectsSortMode.None)) o.enabled = false;
+        }
+
+        private IEnumerator WaitFrames(int n)
+        {
+            for (int i = 0; i < n; i++) yield return null;
+        }
+
+        private static string ResolvePath(string raw) =>
+            Path.IsPathRooted(raw) ? raw : Path.GetFullPath(Path.Combine(Paths.Data, raw));
+
+        private IEnumerator CapturePng(string name)
+        {
+            yield return new WaitForEndOfFrame();
+            string path = Path.Combine(ResolvePath(_shotDir), name);
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            var tex = ScreenCapture.CaptureScreenshotAsTexture();
+            File.WriteAllBytes(path, tex.EncodeToPNG());
+            Destroy(tex);
+            Debug.Log($"ffx smart-ab: captured {name} (look={LiveLook.Label})");
+        }
+
+        private IEnumerator ToggleF4(GameHost host, bool wantOn)
+        {
+            uint lastTapUpdate = 0;
+            while (!Late())
+            {
+                var s = host.View.Current;
+                if (s != null && s.Boosters.AutoBattle == wantOn) yield break;
+                if (s != null && unchecked(s.Update - lastTapUpdate) >= 10)
+                {
+                    if (SelfTestInput.TapIfIdle(host, F4AutoBattle, 2))
+                        lastTapUpdate = s.Update;
+                }
+                yield return null;
+            }
+        }
+
+        private static string CommandLabel(BattleData data, int cmdId)
+        {
+            if (cmdId == 0xffff) return "";
+            string? k = data.Text?.Kernel(cmdId);
+            return string.IsNullOrEmpty(k) ? $"0x{cmdId:x4}" : k!;
+        }
+
+        private static bool RecordPartyAction(BattleData data, ref int prevActor, ref int prevCmd, ref uint prevTargets, List<ObservedAction> into)
+        {
+            var v = data.View;
+            int actor = v.ActingActor;
+            int cmd = v.ActingCommand;
+            uint tgts = v.ActingTargets;
+            if (actor == BattleView.NoActor || actor >= 8 || cmd == 0xffff)
+            {
+                if (actor == BattleView.NoActor)
+                {
+                    prevActor = -1;
+                    prevCmd = -1;
+                    prevTargets = 0;
+                }
+                return false;
+            }
+            if (actor == prevActor && cmd == prevCmd && tgts == prevTargets) return false;
+            prevActor = actor;
+            prevCmd = cmd;
+            prevTargets = tgts;
+            string name = CommandLabel(data, cmd);
+            into.Add(new ObservedAction { Actor = actor, Command = cmd, Targets = tgts, Name = name });
+            Debug.Log($"ffx smart-ab: action #{into.Count} actor={actor} cmd=0x{cmd:x4} ({name}) targets=0x{tgts:x}");
+            return true;
+        }
+
+        private void DumpEnemies(BattleData data)
+        {
+            var ab = data.AutoBattle;
+            var sb = new StringBuilder();
+            sb.Append($"ffx smart-ab: enemies={ab.EnemyCount} reserve={ab.ReserveCount} swap={ab.SwapAllowed}: ");
+            for (int i = 0; i < ab.EnemyCount; i++)
+            {
+                var e = ab.Enemies[i];
+                sb.Append($"[{e.Index}:mid=0x{e.MonsterId:x4},fly={e.Flying},arm={e.Armored},steal={e.Stealable},chest={e.Chest}] ");
+            }
+            for (int i = 0; i < ab.ReserveCount; i++)
+            {
+                var r = ab.Reserve[i];
+                sb.Append($"(res={r.Index},act={r.CanAct},steal={r.CanSteal},mug={r.CanMug}) ");
+            }
+            Debug.Log(sb.ToString());
+        }
+
+        private IEnumerator EnterBattle(GameHost host, StateView3D world)
+        {
+            // 1. Wait for devsave field room to settle.
+            double settleFrom = -1;
+            while (!Late())
+            {
+                if (host.Error.Length != 0) { Finish(false, host.Error); yield break; }
+                var s = host.View.Current;
+                bool ready = s != null && !host.StartupPackPending
+                    && s.World.Map != TitleMap && s.World.Map != MemoCheckMap && s.World.Map != LoopDemoMap
+                    && MapPrefetch.IsMapLevel(s.World.Level)
+                    && world.MapLevel == s.World.Level
+                    && !s.World.MapChange && !s.World.SceneLoading && !world.LoadHolding
+                    && world.ModelsPending == 0;
+                if (ready && settleFrom < 0) settleFrom = Time.realtimeSinceStartupAsDouble;
+                if (!ready) settleFrom = -1;
+                if (settleFrom >= 0 && Time.realtimeSinceStartupAsDouble - settleFrom >= 1.2) break;
+                yield return null;
+            }
+            if (Late()) { Finish(false, "timed out waiting for field settle"); yield break; }
+
+            // 2. Optional party override.
+            if (_partyArg.Length == 16)
+            {
+                var bytes = new byte[8];
+                for (int i = 0; i < 8; i++)
+                    bytes[i] = Convert.ToByte(_partyArg.Substring(2 * i, 2), 16);
+                bool okParty = host.Game!.SetBattleParty(bytes);
+                Debug.Log($"ffx smart-ab: SetBattleParty({_partyArg}) -> {okParty}");
+            }
+
+            // 3. Request battle.
+            var bp = _battleArg.Split(',');
+            if (bp.Length != 3 || !int.TryParse(bp[0], out int f) || !int.TryParse(bp[1], out int g) || !int.TryParse(bp[2], out int n))
+            {
+                Finish(false, $"bad --battle={_battleArg}");
+                yield break;
+            }
+            if (!host.Game!.RequestBattle(f, g, n))
+            {
+                Finish(false, $"RequestBattle({_battleArg}) failed: {host.Game.LastError}");
+                yield break;
+            }
+
+            // 4. Wait for battle to settle and first party command window to appear.
+            double bSettle = -1;
+            while (!Late())
+            {
+                if (host.Error.Length != 0) { Finish(false, host.Error); yield break; }
+                var s = host.View.Current;
+                bool bReady = s != null && s.World.Battle && !s.World.MapChange && !s.World.SceneLoading
+                    && !world.LoadHolding && world.MapLevel == s.World.Level && world.ModelsPending == 0
+                    && s.Menus.BattleWindow != 0;
+                if (bReady && bSettle < 0) bSettle = Time.realtimeSinceStartupAsDouble;
+                if (!bReady) bSettle = -1;
+                if (bSettle >= 0 && Time.realtimeSinceStartupAsDouble - bSettle >= 1.0) break;
+                yield return null;
+            }
+            if (Late()) { Finish(false, "timed out waiting for battle settle"); yield break; }
+
+            DumpEnemies(BattleData.Shared);
+        }
+
+        private IEnumerator Run()
+        {
+            while (!Late() && (GameHost.Instance == null || !GameHost.Instance.Started || GameHost.Instance.Game == null || StateView3D.Instance == null))
+                yield return null;
+            if (Late()) { Finish(false, "timed out waiting for boot"); yield break; }
+
+            var host = GameHost.Instance!;
+            var world = StateView3D.Instance!;
+            HideDebugOverlays();
+
+            yield return EnterBattle(host, world);
+            if (_done) yield break;
+
+            switch (_mode)
+            {
+                case "defaults": yield return RunDefaults(host); break;
+                case "fallback-vanilla": yield return RunFallback(host, withMod: false); break;
+                case "fallback-mod": yield return RunFallback(host, withMod: true); break;
+                case "f4off": yield return RunF4Off(host); break;
+                case "chest": yield return RunChest(host); break;
+                default: Finish(false, "unknown mode: " + _mode); break;
+            }
+        }
+
+        private IEnumerator RunDefaults(GameHost host)
+        {
+            var rt = ModRuntime.Instance;
+            if (rt == null || !rt.On || rt.Host == null)
+            {
+                Finish(false, "ModRuntime not active (pass --mods)");
+                yield break;
+            }
+            var mod = rt.Host.Find("smart-autobattle");
+            if (mod == null || !mod.Running)
+            {
+                Finish(false, $"smart-autobattle not running: {mod?.Error ?? "missing"}");
+                yield break;
+            }
+            if (!string.Equals(rt.Host.AutoBattleOwner, "smart-autobattle", StringComparison.Ordinal))
+            {
+                Finish(false, $"expected AutoBattleOwner=smart-autobattle, got {rt.Host.AutoBattleOwner ?? "null"}");
+                yield break;
+            }
+
+            // Pause first so we can capture crisp Remastered + Dragged + Classic stills before the battle ends quickly.
+            rt.Host.RunActionButton("smart-autobattle", "sab-ctrl-run", "pause");
+            yield return ToggleF4(host, true);
+            if (Late()) { Finish(false, "timed out turning F4 on"); yield break; }
+
+            // Wait for the in-battle Smarter Autobattle window to draw.
+            double wStart = Time.realtimeSinceStartupAsDouble;
+            while (!Late() && rt.DrawnTitle("smart-autobattle", "panel") == null && Time.realtimeSinceStartupAsDouble - wStart < 10.0)
+                yield return null;
+            if (rt.DrawnTitle("smart-autobattle", "panel") == null)
+            {
+                Finish(false, "smart-autobattle panel window did not open when F4 turned on");
+                yield break;
+            }
+            yield return WaitFrames(8);
+
+            var boundBefore = rt.DrawnWorldBound("smart-autobattle", "panel");
+            yield return CapturePng("defaults_rem.png");
+
+            // Drag the window and verify bounds actually moved.
+            bool dragged = rt.DragWindowForTest("smart-autobattle", "panel", -180f, 80f);
+            yield return WaitFrames(8);
+            var boundAfter = rt.DrawnWorldBound("smart-autobattle", "panel");
+            if (!dragged || boundBefore == null || boundAfter == null
+                || (Mathf.Abs(boundAfter.Value.x - boundBefore.Value.x) < 10f && Mathf.Abs(boundAfter.Value.y - boundBefore.Value.y) < 10f))
+            {
+                Finish(false, $"drag failed: dragged={dragged} before={boundBefore} after={boundAfter}");
+                yield break;
+            }
+            yield return CapturePng("defaults_drag_rem.png");
+
+            // Switch to Classic look (F7 equivalent) and capture dragged window in Classic look.
+            LiveLook.Set(true, "smart-autobattle");
+            yield return WaitFrames(8);
+            yield return CapturePng("defaults_drag_cla.png");
+            LiveLook.Set(false, "smart-autobattle");
+            yield return WaitFrames(4);
+
+            // Step 1 turn while paused, then Resume and let Smarter Autobattle fight!
+            var actions = new List<ObservedAction>();
+            int pa = -1, pc = -1;
+            uint pt = 0;
+
+            rt.Host.RunActionButton("smart-autobattle", "sab-ctrl-run", "step");
+            double stepDeadline = Time.realtimeSinceStartupAsDouble + 12.0;
+            while (!Late() && Time.realtimeSinceStartupAsDouble < stepDeadline && actions.Count < 1)
+            {
+                RecordPartyAction(BattleData.Shared, ref pa, ref pc, ref pt, actions);
+                yield return null;
+            }
+            if (actions.Count < 1)
+            {
+                Finish(false, "Step 1 Turn did not produce a party action");
+                yield break;
+            }
+
+            // Resume and observe remaining turns (at 2x speed so battle completes swiftly).
+            rt.Host.RunActionButton("smart-autobattle", "sab-ctrl-run", "pause");
+            host.Game!.SetSpeed(2.0);
+            double fightEnd = Time.realtimeSinceStartupAsDouble + 45.0;
+            while (!Late() && Time.realtimeSinceStartupAsDouble < fightEnd && actions.Count < _maxTurns)
+            {
+                var s = host.View.Current;
+                if (s == null || !s.World.Battle) break;
+                RecordPartyAction(BattleData.Shared, ref pa, ref pc, ref pt, actions);
+                yield return null;
+            }
+            host.Game!.SetSpeed(1.0);
+
+            // Verify JSONL log exists and has rows.
+            string logDir = Path.Combine(rt.Host.DataFolder ?? Path.Combine(Paths.Data, "mod-data"), "smart-autobattle", "logs");
+            string[] logs = Directory.Exists(logDir) ? Directory.GetFiles(logDir, "session-*.jsonl") : Array.Empty<string>();
+            int logLines = 0;
+            string latestLog = "";
+            if (logs.Length > 0)
+            {
+                Array.Sort(logs, StringComparer.Ordinal);
+                latestLog = logs[logs.Length - 1];
+                logLines = File.ReadAllLines(latestLog).Length;
+            }
+            if (logLines == 0)
+            {
+                Finish(false, $"no JSONL log lines written in {logDir}");
+                yield break;
+            }
+
+            WriteTrace(actions);
+            Finish(true, $"actions={actions.Count} drag=({boundBefore.Value.x:F0},{boundBefore.Value.y:F0})->({boundAfter.Value.x:F0},{boundAfter.Value.y:F0}) logLines={logLines} file={Path.GetFileName(latestLog)}");
+        }
+
+        private IEnumerator RunFallback(GameHost host, bool withMod)
+        {
+            if (withMod)
+            {
+                var rt = ModRuntime.Instance;
+                if (rt == null || !rt.On || rt.Host == null)
+                {
+                    Finish(false, "ModRuntime not active for fallback-mod");
+                    yield break;
+                }
+                if (!string.Equals(rt.Host.AutoBattleOwner, "smart-autobattle", StringComparison.Ordinal))
+                {
+                    Finish(false, $"expected AutoBattleOwner=smart-autobattle, got {rt.Host.AutoBattleOwner ?? "null"}");
+                    yield break;
+                }
+                // Turn every rule off -> mod submits mode="fallback" every turn.
+                rt.Host.RunActionButton("smart-autobattle", "sab-ctrl-rules", "all-off");
+                yield return WaitFrames(4);
+            }
+
+            yield return ToggleF4(host, true);
+            if (Late()) { Finish(false, "timed out turning F4 on"); yield break; }
+
+            var actions = new List<ObservedAction>();
+            int pa = -1, pc = -1;
+            uint pt = 0;
+            host.Game!.SetSpeed(2.0);
+            double fightEnd = Time.realtimeSinceStartupAsDouble + 45.0;
+            while (!Late() && Time.realtimeSinceStartupAsDouble < fightEnd && actions.Count < _maxTurns)
+            {
+                var s = host.View.Current;
+                if (s == null || !s.World.Battle) break;
+                RecordPartyAction(BattleData.Shared, ref pa, ref pc, ref pt, actions);
+                yield return null;
+            }
+            host.Game!.SetSpeed(1.0);
+
+            WriteTrace(actions);
+            bool ok = actions.Count >= 1;
+            Finish(ok, $"withMod={withMod} actions={actions.Count}");
+        }
+
+        private IEnumerator RunF4Off(GameHost host)
+        {
+            var rt = ModRuntime.Instance;
+            if (rt == null || !rt.On || rt.Host == null)
+            {
+                Finish(false, "ModRuntime not active for f4off");
+                yield break;
+            }
+            yield return ToggleF4(host, true);
+            if (Late()) { Finish(false, "timed out turning F4 on"); yield break; }
+
+            // Wait for 1 auto-battle action while window is open.
+            var actions = new List<ObservedAction>();
+            int pa = -1, pc = -1;
+            uint pt = 0;
+            double waitAction = Time.realtimeSinceStartupAsDouble + 15.0;
+            while (!Late() && Time.realtimeSinceStartupAsDouble < waitAction && actions.Count < 1)
+            {
+                RecordPartyAction(BattleData.Shared, ref pa, ref pc, ref pt, actions);
+                yield return null;
+            }
+            if (actions.Count < 1)
+            {
+                Finish(false, "no auto-battle action before F4 off");
+                yield break;
+            }
+
+            // Turn F4 OFF mid-battle.
+            yield return ToggleF4(host, false);
+            if (Late()) { Finish(false, "timed out turning F4 off"); yield break; }
+            yield return WaitFrames(10);
+
+            // Assert Smarter Autobattle window closed promptly.
+            if (rt.DrawnTitle("smart-autobattle", "panel") != null)
+            {
+                Finish(false, "smart-autobattle panel stayed open after F4 turned off");
+                yield break;
+            }
+
+            // Wait for a manual party command window to appear and verify manual Defend (Triangle) works cleanly.
+            double menuWait = Time.realtimeSinceStartupAsDouble + 25.0;
+            bool manualMenuSeen = false;
+            while (!Late() && Time.realtimeSinceStartupAsDouble < menuWait)
+            {
+                var s = host.View.Current;
+                if (s == null || !s.World.Battle) break;
+                if (s.Menus.BattleWindow != 0 && BattleData.Shared.View.ActingActor == BattleView.NoActor)
+                {
+                    manualMenuSeen = true;
+                    break;
+                }
+                yield return null;
+            }
+            if (!manualMenuSeen)
+            {
+                Finish(false, "manual battle command window did not return after F4 off");
+                yield break;
+            }
+
+            // Send a manual Defend tap and verify the turn advances cleanly.
+            int beforeActor = host.View.Current!.Menus.BattleCharacter;
+            uint tapUpdate = host.View.Current!.Update;
+            SelfTestInput.TapIfIdle(host, Defend, 2);
+            double manualWait = Time.realtimeSinceStartupAsDouble + 10.0;
+            bool manualAdvanced = false;
+            while (!Late() && Time.realtimeSinceStartupAsDouble < manualWait)
+            {
+                var s = host.View.Current;
+                if (s == null || !s.World.Battle) { manualAdvanced = true; break; }
+                if (s.Update > tapUpdate + 4 && (s.Menus.BattleWindow == 0 || s.Menus.BattleCharacter != beforeActor || BattleData.Shared.View.ActingActor != BattleView.NoActor))
+                {
+                    manualAdvanced = true;
+                    break;
+                }
+                yield return null;
+            }
+            Finish(manualAdvanced, $"autoActions={actions.Count} manualMenu={manualMenuSeen} manualAdvanced={manualAdvanced}");
+        }
+
+        private IEnumerator RunChest(GameHost host)
+        {
+            var rt = ModRuntime.Instance;
+            if (rt == null || !rt.On || rt.Host == null)
+            {
+                Finish(false, "ModRuntime not active for chest");
+                yield break;
+            }
+            var ab0 = BattleData.Shared.AutoBattle;
+            int chestIdx = -1;
+            for (int i = 0; i < ab0.EnemyCount; i++)
+            {
+                if (ab0.Enemies[i].Chest)
+                {
+                    chestIdx = ab0.Enemies[i].Index;
+                    break;
+                }
+            }
+            if (chestIdx < 0)
+            {
+                Finish(false, "no Treasure Chest (m211) detected in battle formation");
+                yield break;
+            }
+
+            yield return ToggleF4(host, true);
+            if (Late()) { Finish(false, "timed out turning F4 on"); yield break; }
+
+            var actions = new List<ObservedAction>();
+            int pa = -1, pc = -1;
+            uint pt = 0;
+            bool sawRikkuAct = false;
+            bool sawChestStolen = false;
+            bool badHitOnChest = false;
+            string badDetail = "";
+
+            host.Game!.SetSpeed(1.5);
+            double fightEnd = Time.realtimeSinceStartupAsDouble + 60.0;
+            while (!Late() && Time.realtimeSinceStartupAsDouble < fightEnd)
+            {
+                var s = host.View.Current;
+                if (s == null || !s.World.Battle) break;
+
+                var ab = BattleData.Shared.AutoBattle;
+                bool chestStillStealable = false;
+                for (int i = 0; i < ab.EnemyCount; i++)
+                {
+                    if (ab.Enemies[i].Index == chestIdx && ab.Enemies[i].Chest && ab.Enemies[i].Stealable)
+                    {
+                        chestStillStealable = true;
+                        break;
+                    }
+                }
+
+                if (RecordPartyAction(BattleData.Shared, ref pa, ref pc, ref pt, actions))
+                {
+                    var last = actions[actions.Count - 1];
+                    if (last.Actor == 6) sawRikkuAct = true;
+                    bool targetedChest = (last.Targets & (1u << chestIdx)) != 0;
+                    if (targetedChest)
+                    {
+                        bool isSteal = string.Equals(last.Name, "Steal", StringComparison.OrdinalIgnoreCase)
+                            || string.Equals(last.Name, "Mug", StringComparison.OrdinalIgnoreCase)
+                            || last.Command == 0x3059 || last.Command == 0x305a;
+                        if (isSteal)
+                            sawChestStolen = true;
+                        else if (chestStillStealable)
+                        {
+                            badHitOnChest = true;
+                            badDetail = $"non-steal {last.Name} (0x{last.Command:x4}) targeted stealable chest {chestIdx}";
+                        }
+                    }
+                }
+
+                if (!chestStillStealable && (sawRikkuAct || sawChestStolen))
+                {
+                    sawChestStolen = true;
+                    host.Game!.SetSpeed(1.0);
+                    yield return WaitFrames(15);
+                    yield return CapturePng("chest_rem.png");
+                    break;
+                }
+                yield return null;
+            }
+            host.Game!.SetSpeed(1.0);
+            WriteTrace(actions);
+
+            bool ok = !badHitOnChest && sawChestStolen && sawRikkuAct;
+            Finish(ok, badHitOnChest ? badDetail : $"chestIdx={chestIdx} rikkuActed={sawRikkuAct} chestStolen={sawChestStolen} actions={actions.Count}");
+        }
+
+        private void WriteTrace(List<ObservedAction> actions)
+        {
+            if (_traceFile.Length == 0) return;
+            string path = ResolvePath(_traceFile);
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            var sb = new StringBuilder();
+            for (int i = 0; i < actions.Count; i++)
+            {
+                var a = actions[i];
+                sb.AppendLine(FormattableString.Invariant($"{i + 1}\t{a.Actor}\t0x{a.Command:x4}\t0x{a.Targets:x}\t{a.Name}"));
+            }
+            File.WriteAllText(path, sb.ToString());
+            Debug.Log($"ffx smart-ab: wrote trace ({actions.Count} actions) to {path}");
+        }
+
+        private void Finish(bool ok, string detail)
+        {
+            if (_done) return;
+            _done = true;
+            Debug.Log($"ffx selftest smart-autobattle [{_mode}]: {(ok ? "PASS" : "FAIL")} — {detail}");
+            SelfTestExit.Quit(ok ? 0 : 1);
+        }
+    }
+}
