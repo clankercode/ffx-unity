@@ -38,6 +38,7 @@ namespace FFXU.Runtime.UI.Battle
             public ClassicLibrary.Instance? FollowHolder;
             public int FollowElement = -1;
             public readonly List<(Transform Gear, Transform Holder)> Follow = new();
+            public readonly SkinMirrorCull MirrorCull = new();
         }
 
         /// <summary>The most pieces kept in one battle (eight members × weapon and armour, and room for gear changes).</summary>
@@ -169,6 +170,7 @@ namespace FFXU.Runtime.UI.Battle
             p.FollowElement = -1;
             p.Follow.Clear();
             p.Placed = false;
+            p.MirrorCull.Sync(model, maybeBoneMirrored: false);
             model.Root.SetActive(false);
         }
 
@@ -225,6 +227,7 @@ namespace FFXU.Runtime.UI.Battle
                         if (gear != null && own != null) gear.SetPositionAndRotation(own.position, own.rotation);
                     }
                 }
+                p.MirrorCull.Sync(p.Instance, maybeBoneMirrored: p.Follow.Count > 0);
                 p.Placed = true;
                 Show(p, true);
                 if (!p.Armour) weaponPlaced = true;
@@ -250,7 +253,11 @@ namespace FFXU.Runtime.UI.Battle
         internal void SyncDetail()
         {
             for (int i = 0; i < _pieces.Count; i++)
-                if (_pieces[i].Instance is { } inst && _pieces[i].Wanted) StageDetailSync.Sync(inst, out _);
+                if (_pieces[i].Instance is { } inst && _pieces[i].Wanted)
+                {
+                    StageDetailSync.Sync(inst, out _);
+                    _pieces[i].MirrorCull.Sync(inst, maybeBoneMirrored: _pieces[i].Follow.Count > 0);
+                }
         }
 
         /// <summary>Hides every piece (the switch list shut); they stay loaded for the battle.</summary>
@@ -299,6 +306,7 @@ namespace FFXU.Runtime.UI.Battle
                 }, TaskScheduler.FromCurrentSynchronizationContext());
             }
             p.Make = null;
+            p.MirrorCull.Dispose();
             if (p.Instance != null)
             {
                 p.Instance.DisposeCloth();
