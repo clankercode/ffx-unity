@@ -2008,8 +2008,8 @@ namespace FFXU.Runtime
                 }
                 // A slot can already have an empty node while a spare instance sits staged. The reveal counts that
                 // spare as ready; claim it, or the first frame draws the room without this character.
-                // A hidden actor must not take the spare the reveal counted for a shown one.
-                if (f.Shown && n.Instance == null && visual.Length > 0 && TakeStaged(key, a.Id) is { } staged)
+                // A hidden actor must not take the spare the reveal counted for a shown one; after reveal it may reuse _actorPool.
+                if (n.Instance == null && visual.Length > 0 && TakeStaged(key, a.Id, f.Shown, _revealLevel == MapLevel) is { } staged)
                 {
                     if (n.Loading != null) _spareLoads.Add(n);
                     else if (n != staged) Destroy(n.Root);
@@ -2962,26 +2962,45 @@ namespace FFXU.Runtime
             _actorPool.Add((n.PoolKey, n));
             // trimmed after this frame's rents: dropping the oldest here can destroy the model the new room is about to claim
         }
-        /// <summary>A staged or pooled instance of <paramref name="key"/>, or null when the room still has to load one.</summary>
-        private ActorNode? TakeStaged(string key, ushort id)
+        /// <summary>
+        /// Review B382: shared take rule for <see cref="TakeStaged"/>. Before reveal, hidden actors take nothing (so
+        /// they never steal spares counted for shown actors). After reveal, hidden/reserve actors may reuse an
+        /// already-pooled instance from <paramref name="pool"/> (never <paramref name="ready"/>), avoiding repeated
+        /// re-instantiation and GameObject growth when toggling replacement models live.
+        /// </summary>
+        internal static T? TakeFromLists<T>(List<(string Name, T Node)> ready, List<(string Name, T Node)> pool,
+            string key, bool shown, bool revealed) where T : class
         {
-            for (int i = _ready.Count - 1; i >= 0; i--)
-                if (_ready[i].Name == key)
-                {
-                    var n = _ready[i].Node; _ready.RemoveAt(i); n.Id = id;
-                    SyncAttachedDetailMesh(n);
-                    RegisterActorBounds(n);
-                    return n;
-                }
-            for (int i = _actorPool.Count - 1; i >= 0; i--)
-                if (_actorPool[i].Name == key)
-                {
-                    var n = _actorPool[i].Node; _actorPool.RemoveAt(i); n.Id = id;
-                    SyncAttachedDetailMesh(n);
-                    RegisterActorBounds(n);
-                    return n;
-                }
+            if (shown)
+            {
+                for (int i = ready.Count - 1; i >= 0; i--)
+                    if (ready[i].Name == key)
+                    {
+                        var n = ready[i].Node; ready.RemoveAt(i);
+                        return n;
+                    }
+            }
+            if (shown || revealed)
+            {
+                for (int i = pool.Count - 1; i >= 0; i--)
+                    if (pool[i].Name == key)
+                    {
+                        var n = pool[i].Node; pool.RemoveAt(i);
+                        return n;
+                    }
+            }
             return null;
+        }
+
+        /// <summary>A staged or pooled instance of <paramref name="key"/>, or null when the room still has to load one.</summary>
+        private ActorNode? TakeStaged(string key, ushort id, bool shown = true, bool revealed = true)
+        {
+            var n = TakeFromLists(_ready, _actorPool, key, shown, revealed);
+            if (n == null) return null;
+            n.Id = id;
+            SyncAttachedDetailMesh(n);
+            RegisterActorBounds(n);
+            return n;
         }
 
         /// <summary>A load that lost its slot to a spare instance, parked once it finishes so the mesh is not leaked.</summary>
@@ -3007,8 +3026,9 @@ namespace FFXU.Runtime
 
         private ActorNode Rent(string gameModel, string visualModel, string key, ushort id, bool shown)
         {
-            // A hidden actor must not take the spare the reveal counted for a shown one.
-            if (shown && TakeStaged(key, id) is { } staged) return staged;
+            // A hidden actor must not take the spare the reveal counted for a shown one,
+            // but once the room has revealed it may reuse an already-pooled instance from _actorPool.
+            if (TakeStaged(key, id, shown, _revealLevel == MapLevel) is { } staged) return staged;
             var root = new GameObject("Actor " + visualModel);
             root.transform.SetParent(transform, false);
             return new ActorNode(root, id, gameModel, visualModel, key);

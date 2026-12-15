@@ -960,6 +960,11 @@ namespace FFXU.Runtime.UI.Battle
                         if (!_costStarted) { _costStarted = true; StartCoroutine(RunReserveCost()); }
                         _shotSub = 99; return;
                     }
+                    if (GameSettings.Flag("battle-ux-x2-toggle"))
+                    {
+                        if (!_costStarted) { _costStarted = true; StartCoroutine(RunReserveX2Toggle(view, tag)); }
+                        _shotSub = 99; return;
+                    }
                     LiveLook.Set(true, "selftest-battle-ux");
                     _pendingShot = $"part2-list-{tag}-classic";
                     _captureWait = 10; _shotSub = 3; return;
@@ -1124,6 +1129,69 @@ namespace FFXU.Runtime.UI.Battle
                     + $"hold their weapons, {_p2OldChooser} among them; left the battle: {_reopenGearLive} live gear pieces -> 0 "
                     + $"(made {ReserveGearStage.Made} = destroyed {ReserveGearStage.Destroyed})");
             }
+        }
+
+        /// <summary>Review B382: toggles FFX-2 models OFF/ON live while the battle swap-party list (0xa) is open.</summary>
+        private IEnumerator RunReserveX2Toggle(BattleMenuView view, string tag)
+        {
+            var world = StateView3D.Instance;
+            int rows = view.ReserveRowCount;
+            IEnumerator WaitReadyAndMoving(string step, string expectYuna, string expectRikku)
+            {
+                double deadline = Time.realtimeSinceStartupAsDouble + 12.0;
+                while (Time.realtimeSinceStartupAsDouble < deadline)
+                {
+                    if (view.ReserveReadyPortraits >= rows && world != null)
+                    {
+                        world.DescribeReserveIdles(_p2Idles);
+                        bool hasY = false, hasR = false;
+                        for (int i = 0; i < _p2Idles.Count; i++)
+                        {
+                            if (string.Equals(_p2Idles[i].Model, expectYuna, StringComparison.OrdinalIgnoreCase)) hasY = true;
+                            if (string.Equals(_p2Idles[i].Model, expectRikku, StringComparison.OrdinalIgnoreCase)) hasR = true;
+                        }
+                        if (hasY && hasR) break;
+                    }
+                    yield return null;
+                }
+                if (world == null || view.ReserveReadyPortraits < rows)
+                { Finish(false, $"battle-ux x2-toggle {step}: portraits not ready ({view.ReserveReadyPortraits}/{rows})"); yield break; }
+                world.DescribeReserveIdles(_p2Idles);
+                for (int f = 0; f < 18; f++) yield return null;
+                world.DescribeReserveIdles(_p2IdlesLater);
+                if (!ReserveIdlesMoved(out string note))
+                { Finish(false, $"battle-ux x2-toggle {step}: reserve idles stalled ({note})"); yield break; }
+                Debug.Log($"ffx battle-ux: x2-toggle {step} OK ({note})");
+            }
+
+            // Initial ON -> toggle OFF once (warm pool) -> measure baseline -> 2 full OFF/ON cycles -> check no RT/GO leaks.
+            Looks.ModelDetail.ModelDetailSettings.OverrideX2ForTest("", "", true);
+            yield return WaitReadyAndMoving("warm-off", "c002", "c007");
+            if (_finish) yield break;
+            Looks.ModelDetail.ModelDetailSettings.OverrideX2ForTest("x2_c001", "x2_c026", true);
+            yield return WaitReadyAndMoving("warm-on", "x2_c001", "x2_c026");
+            if (_finish) yield break;
+
+            int rts0 = Resources.FindObjectsOfTypeAll<RenderTexture>().Length;
+            int gos0 = Resources.FindObjectsOfTypeAll<GameObject>().Length;
+            for (int c = 0; c < 2; c++)
+            {
+                Looks.ModelDetail.ModelDetailSettings.OverrideX2ForTest("", "", true);
+                yield return WaitReadyAndMoving($"cycle{c}-off", "c002", "c007");
+                if (_finish) yield break;
+                Looks.ModelDetail.ModelDetailSettings.OverrideX2ForTest("x2_c001", "x2_c026", true);
+                yield return WaitReadyAndMoving($"cycle{c}-on", "x2_c001", "x2_c026");
+                if (_finish) yield break;
+            }
+            int rts1 = Resources.FindObjectsOfTypeAll<RenderTexture>().Length;
+            int gos1 = Resources.FindObjectsOfTypeAll<GameObject>().Length;
+            Looks.ModelDetail.ModelDetailSettings.OverrideX2ForTest(null, null, null);
+            string summary = $"part2-swap live X2 toggle ({tag}, 2 cycles): rts {rts0}->{rts1}, gos {gos0}->{gos1}";
+            Debug.Log("ffx battle-ux: " + summary);
+            if (rts1 > rts0 || gos1 > gos0)
+                Finish(false, "leaked during mid-battle X2 toggle: " + summary);
+            else
+                Finish(true, summary);
         }
 
         /// <summary>Lane B145: the idles with the swap screen open, playing and held (main-thread work, render, GPU).</summary>
