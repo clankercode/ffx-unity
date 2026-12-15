@@ -387,7 +387,14 @@ to `34,0,7` hold Melusine, Kusariqqu, Aerouge, Buer and Qactuars. For comparing:
 - `--no-party-outline` outlines the fiends only, and `--no-portrait-outline` nobody;
 - `--portrait-frames=N [--portrait-actor=NAME]` captures N consecutive idle frames of one avatar (post-outline PNG and
   linear pre-outline canvas dump) to check temporal stability;
-- `--portrait-cost=SECONDS` measures per-frame work (main, render thread, GPU) with avatars off, no-outline, and on.
+- `--portrait-cost=SECONDS` measures per-frame work (main, render thread, GPU) with avatars off, no-outline, and on;
+- `--portrait-until=NAME` (lane B402) waits until a battler whose name contains NAME is in the turn bar with its
+  picture ready (one who joins later, the Mimic); the party attacks its first target meanwhile. The run times out
+  (`--selftest-timeout`, 150 s) in phase 1 if NAME never joins;
+- `--no-portrait-crop` (lane B402) leaves out the crop to the drawn pixels and the dark fiend's extra light, for
+  before pictures. Without it each fiend's read-back logs `battler N's drawn pixels ... crop ..., light xL`: the
+  drawn share and box (in disc radii), `at the edge` when the box touches the slot's edge (no crop then), and the
+  crop and light chosen.
 
 ## Ragdoll check
 
@@ -943,6 +950,18 @@ through loading screens and transitions, as in the base game. Only owner-initiat
 minimized") hold `AudioPause`. `--selftest-results-load-flash --rlf-music-gaps` counts the mix's pauses and underruns
 across battle start, battle end/results (`startPauses`, `endPauses`, `startUnderruns`) and cold room changes
 (`--rlf-mode=room`), and fails on any.
+
+Empty results after a flee are skipped (lane B402, `Runtime/UI/Battle/EmptyResultsSkip.cs`): when the game's results
+have nothing on them (no AP, gil, items, gear or level-up) and nothing was gained in the battle (a steal), FFXU hides
+its results view and taps Confirm only where the game's own results states wait for it (`0x13`, `0x1a`), never
+writing game memory. `--selftest-results-load-flash --rlf-mode=flee` checks it: each battle's line adds `view=` (FFXU's
+results view opened) and `skipped=` (the empty results were skipped); a flee gains nothing, so `view=0,skipped=1`.
+`--selftest-battle-ui` with `--battle-ui-command=NAME` and `--battle-ui-then-flee` (e.g. `--devsave=82
+--battle=6,0,0 --party=00060301020405ff --battle-ui-command=Steal`, Rikku in the party) uses that top command on its
+first target (characters without it Attack), then flees,
+and passes only when the battle was fled, not won, and the results were shown exactly when the battle gained
+something (`results shown True, skipped 0` after a steal; `results shown False, skipped 1` when nothing was gained).
+It saves `flee-results.png` while the results show.
 `--rlf-census=DIR` (lane B248 review, the colour-bar flashes after battles) adds a texture census: from the battle's
 end until 3 s after the field is back it logs, each frame, every texture created since the end began and every render
 texture whose surface was re-made, reads each new 2D colour render texture back at the end of that frame and saves it
