@@ -40,6 +40,10 @@ namespace FFXU.Runtime.UI
                 return n;
             }
         }
+        /// <summary>Lane B374: the game's battle gil entry (Pay, Bribe, Spare Change) drawn in place of the list.</summary>
+        private readonly Battle.GilPanel _gil;
+        internal Battle.GilPanel Gil => _gil;
+        internal bool GilOpen => _gil.Open;
         private readonly List<ReserveRow> _reserveRows = new();
         private readonly List<int> _reserveSlots = new();
         // lane B284: each reserve slot's worn gear (weapon model id | armour model id << 16), for ReserveGearStage
@@ -249,6 +253,7 @@ namespace FFXU.Runtime.UI
             _reserveRoot.EnableInClassList("reserve-classic", Looks.LiveLook.Classic);
             Ui.Show(_reserveRoot, false);
             _panel.Add(_reserveRoot);
+            _gil = new Battle.GilPanel(_panel, GilBack);
             _target = Ui.Label(_panel, "battle-target"); _targets = ui.Menu(_panel, "targets");
             _targets.Root.RegisterCallback<PointerLeaveEvent>(e => { if (e.pointerType == UnityEngine.UIElements.PointerType.mouse) _listHovered = -1; });
             // The help line in a box of its own above the window, two lines high whatever it says (lane B21): as the
@@ -340,7 +345,7 @@ namespace FFXU.Runtime.UI
             Ui.Show(_panel, open);
             Ui.Show(_helpBox, open);
             _handsOpen = 0;
-            if (!open) { _gear.Hide(); _aeon.Hide(); CloseReserve(); return; }
+            if (!open) { _gear.Hide(); _aeon.Hide(); CloseReserve(); _gil.Hide(); return; }
             string who = m.BattleCharacter < 0 ? "" : BattleHudView.Name(s, text, m.BattleCharacter);
             Ui.Show(_who, who.Length > 0);
             Ui.Text(_who, who);
@@ -356,11 +361,13 @@ namespace FFXU.Runtime.UI
             var list = BattleData.Shared.View.List;
             bool known = StagedIds == null && list.Open && list.Depth == m.BattleDepth && list.Count > 0;
             bool reserveOpen = !targeting && known && list.Window == ChangeWindow;
+            // lane B374: the gil entry (Pay, Bribe, Spare Change) draws its digits, not a one-row list
+            bool gilOpen = !targeting && known && Battle.GilEntry.IsGilWindow(list.Window) && BattleData.Shared.GilOpen;
             int total = StagedIds != null ? StagedIds.Length / 2 : known ? list.Count : m.BattleIds.Length / 2;
             int columns = StagedIds != null ? Math.Max(1, StagedColumns) : known ? Math.Max(1, list.Columns) : 1;
             int cursor = targeting ? -1 : StagedIds != null ? StagedCursor : known ? list.Cursor : m.BattleCursor;
             if (cursor >= total) cursor = total - 1;
-            int widthMode = columns > 1 ? 2 : (reserveOpen || targeting) ? 1 : 0;
+            int widthMode = columns > 1 && !gilOpen ? 2 : (reserveOpen || targeting || gilOpen) ? 1 : 0;
             if (columns != _columnsShown || widthMode != _widthMode)
             {
                 _columnsShown = columns;
@@ -388,6 +395,25 @@ namespace FFXU.Runtime.UI
                 return;
             }
             CloseReserve();
+            if (gilOpen)
+            {
+                _gil.Render(BattleData.Shared.Gil, list.Count > 0 ? RowName(s, text, list.Cells[0].Id) : "Gil");
+                Ui.Show(_commands.Root, false);
+                Ui.Show(_above, false);
+                Ui.Show(_below, false);
+                AboveCount = BelowCount = 0;
+                Ui.Show(_target, false);
+                Ui.Show(_targets.Root, false);
+                _gear.Hide();
+                _aeon.Hide();
+                _sensor.ClearTargetHelp();
+                string gHelp = text.BattleHelp(s);
+                _helpBox.style.visibility = gHelp.Length > 0 ? Visibility.Visible : Visibility.Hidden;
+                Ui.Text(_help, gHelp);
+                PlaceHelp();
+                return;
+            }
+            _gil.Hide();
             Ui.Show(_commands.Root, true);
             // A window of the list around the game's cursor, whole lines at a time, so a long list never grows off the
             // screen. The window is part of the list's scope: a row asked for with the pointer is forgotten when the
@@ -831,6 +857,39 @@ namespace FFXU.Runtime.UI
             _partyBtn.EnableInClassList("battle-tab-live", swap.Enabled);
             _partyBtn.EnableInClassList("battle-tab-disabled", !swap.Enabled && !swap.Active);
         }
+
+        /// <summary>Lane B374: the gil entry's Back: the game's own Cancel, one step back out of the entry.</summary>
+        private void GilBack()
+        {
+            double now = Time.realtimeSinceStartupAsDouble;
+            if (now - _backClicked < 0.35) return;
+            _backClicked = now;
+            BackClicks++;
+            GameHost.Instance?.TapUpdates(CancelKey, 2);
+        }
+
+        /// <summary>
+        /// Lane B374, called just before the frame's input reaches the game (<see cref="GameInput.Poll"/>): while the
+        /// game's gil entry is open, the mouse is FFXU's (a click on its panel is never the game's), and a Confirm the
+        /// player presses (key, pad) is held back while the entry holds 0, which the game would take as a dismissal.
+        /// </summary>
+        internal static bool GuardGilInput()
+        {
+            var data = BattleData.Shared;
+            bool open = data.Available && data.View.InBattle && data.View.List.Open
+                && Battle.GilEntry.IsGilWindow(data.View.List.Window);
+            if (!open) return false;
+            GameInput.SuppressGameMouse = true;
+            if (Battle.GilEntry.WithholdConfirm(true, data.GilOpen ? data.Gil : default) && GameInput.ConfirmPressedThisFrame())
+            {
+                GameInput.WithholdConfirmPress();
+                GilConfirmsHeld++;
+                Debug.Log($"ffx gil: confirm held back at {(data.GilOpen ? data.Gil.Amount : -1)} gil");
+            }
+            return true;
+        }
+        /// <summary>For the checks: player Confirms held back at 0 gil.</summary>
+        internal static int GilConfirmsHeld;
 
         private void CloseReserve()
         {
@@ -1508,6 +1567,7 @@ namespace FFXU.Runtime.UI
             _bodyPress.Reset();
             _pressEventPending = false;
             CloseReserve();
+            _gil.Hide();
         }
 
         /// <summary>The outline's pass and results screen's GPU resources freed (the UI's teardown).</summary>
@@ -1515,6 +1575,7 @@ namespace FFXU.Runtime.UI
         {
             UnityEngine.InputSystem.InputSystem.onEvent -= OnInputEvent;
             CloseReserve();
+            _gil.Hide();
             _aeon.Dispose();
             _outline.Dispose();
             _end.Dispose();
@@ -1526,6 +1587,12 @@ namespace FFXU.Runtime.UI
             _aeon.Tick();
             if (_targeting) _sensor.PulseEnemyOd((int)(Time.realtimeSinceStartup * 2) % 2 == 0);
             if (PanelOpen) PlaceHelp();
+            if (_gil.Open && GameHost.Instance is { } gilHost && gilHost.View.Current is { } gilState)
+            {
+                bool pressed = UnityEngine.InputSystem.Keyboard.current?.anyKey.wasPressedThisFrame == true
+                    || UnityEngine.InputSystem.Gamepad.current is { } gilPad && GameInput.PressedPad(gilPad) != 0;
+                _gil.Walk(gilHost, gilState.Update, pressed);
+            }
             if (ReserveOpen)
             {
                 WalkReserve();
