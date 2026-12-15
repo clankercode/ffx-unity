@@ -23,6 +23,13 @@
 //! - no plain field line waits for Confirm (state 2 with the waiting bit `0x10`; a window a pickup toast hides is
 //!   FFXU's own and never pressed).
 //!
+//! Lane B443 (the owner, 2026-12-16, dome04: "when skipping a cutscene, it goes faster if i mash confirm button"):
+//! a plain line counts as waiting as soon as it is open and the game's own pad handler takes Confirm on it
+//! ([`open_dialogue_line`]), voiced or not, as the player's mashing does. Before, a voiced line (`0x2002`) was pressed
+//! only once its script reached `Native_MsgWait` (the waiting bit), so a skip sat through every voiced line's crawl.
+//! The refusals above still hold: choices, number entries, auto-advance windows, battles, menus, the player's
+//! control. `--cutscene-skip-press=waiting` keeps the old rule for an A/B run.
+//!
 //! Off (no skip running) the observer returns after one atomic load: no guest reads and no key.
 
 use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, AtomicU64, Ordering};
@@ -197,9 +204,62 @@ fn unvoiced_dialogue_waiting<S: Source + ImageBase>(src: &S, at: u32, w: u32, fl
         && matches!(u16_at(src, to.wrapping_add(0x2e)), 1..=3)
 }
 
-/// Reads the game's state for one update; `hidden` are the windows a pickup toast hides (bit `i`: window `i`).
+/// Lane B443: whether an open (`state == 2`) non-choice window is a plain line that takes Confirm the way a player's
+/// press does: the game's normal pad handler (`TOFuncPadMessageNormal`, which turns a `{01}` page or ends the line on
+/// the trigger bit 0x20) owns it, it is drawn (`+0x2e` 1..=3), and nothing advances it on its own (no auto-advance
+/// type bit `0x0400`, no `+0x12` timer, no `+0x16` low bits). Voiced and unvoiced lines alike: Confirm on a voiced line
+/// ends it early, which is what the skip is for. The unvoiced rule ([`unvoiced_dialogue_waiting`]) is the subset
+/// without a voice; it stays for `--cutscene-skip-press=waiting`.
+fn open_dialogue_line<S: Source + ImageBase>(src: &S, at: u32, w: u32, flags: u16) -> bool {
+    if (flags & 0x0f) != 0 || (u32_at(src, at + 0x18) & ATEL_TYPE_AUTO_ADVANCE) != 0 {
+        return false;
+    }
+    let to = u32_at(src, TO_MSG_WINDOWS + 4 * w);
+    to != 0
+        && u16_at(src, to) == 1
+        && u16_at(src, to.wrapping_add(0x12)) == 0
+        && u32_at(src, to.wrapping_add(0xfc)) == src.rebase(TO_FUNC_PAD_MESSAGE_NORMAL)
+        && matches!(u16_at(src, to.wrapping_add(0x2e)), 1..=3)
+}
+
+/// Lane B443: which lines the pacer presses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PressRule {
+    /// Every open plain line the normal pad handler owns ([`open_dialogue_line`]): the default.
+    Open,
+    /// B344's rule: lines with the waiting bit, and unvoiced lines before it (`--cutscene-skip-press=waiting`).
+    Waiting,
+}
+
+impl PressRule {
+    /// From the command line: `--cutscene-skip-press=waiting` is B344's rule, anything else the open-line rule.
+    pub fn from_args<I, S>(args: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<std::ffi::OsStr>,
+    {
+        if args.into_iter().any(|a| a.as_ref() == "--cutscene-skip-press=waiting") {
+            Self::Waiting
+        } else {
+            Self::Open
+        }
+    }
+}
+
+fn press_rule() -> PressRule {
+    static RULE: OnceLock<PressRule> = OnceLock::new();
+    *RULE.get_or_init(|| PressRule::from_args(std::env::args_os()))
+}
+
+/// Reads the game's state for one update with the run's press rule ([`press_rule`]).
 #[must_use]
 pub fn sample<S: Source + ImageBase>(src: &S, hidden: u32) -> Sample {
+    sample_with(src, hidden, press_rule())
+}
+
+/// Reads the game's state for one update; `hidden` are the windows a pickup toast hides (bit `i`: window `i`).
+#[must_use]
+pub fn sample_with<S: Source + ImageBase>(src: &S, hidden: u32, rule: PressRule) -> Sample {
     let mut s = Sample::default();
     let bank = u8_at(src, ATEL_BANK).cast_signed().clamp(0, 1).cast_unsigned();
     for w in 0..8u32 {
@@ -218,7 +278,11 @@ pub fn sample<S: Source + ImageBase>(src: &S, hidden: u32) -> Sample {
         if state == 2
             && text != 0
             && hidden & (1 << w) == 0
-            && (mode & MODE_WAITING != 0 || unvoiced_dialogue_waiting(src, at, w, flags))
+            && (mode & MODE_WAITING != 0
+                || match rule {
+                    PressRule::Open => open_dialogue_line(src, at, w, flags),
+                    PressRule::Waiting => unvoiced_dialogue_waiting(src, at, w, flags),
+                })
         {
             s.waiting |= 1 << w;
         }
@@ -689,7 +753,8 @@ mod tests {
     }
 
     #[test]
-    fn sample_advances_unvoiced_dialogue_pages_before_mode_waiting_and_skips_voiced_or_auto() {
+    fn b344_rule_advances_unvoiced_dialogue_pages_before_mode_waiting_and_skips_voiced_or_auto() {
+        let sample = |f: &Fake, hidden: u32| sample_with(f, hidden, PressRule::Waiting);
         const TO_NORMAL: u32 = 0x008b_64a0;
         let setup_unvoiced = |image_base: u32, atel_type: u32, st2e: u16, auto_12: u16, pad_fn: u32| {
             let f = Fake::with_image_base(image_base);
@@ -722,5 +787,78 @@ mod tests {
         let voiced = setup_unvoiced(IMAGE_BASE, 0x3002, 2, 0, TO_NORMAL);
         voiced.put(0x0132_5ae4, &1u32.to_le_bytes()); // VOICE_PLAYING_FLAG
         assert_eq!(sample(&voiced, 0).waiting, 0, "active voice flag");
+    }
+
+    /// Lane B443 (the owner's dome04 report: mashing Confirm made the skip faster): an open voiced or caption line
+    /// (`0x2002`, mode 0, as the report's snapshot showed) is pressed like an unvoiced one, voice playing or not;
+    /// auto-advance lines, timers, choices and number entries are still never pressed.
+    #[test]
+    fn open_rule_presses_open_voiced_lines_as_mashing_does_and_still_refuses_choices_and_auto_lines() {
+        const TO_NORMAL: u32 = 0x008b_64a0;
+        let line = |atel_type: u32, st2e: u16, auto_12: u16, pad_fn: u32, flags: u16| {
+            let f = Fake::default();
+            f.window(0, 2, 0, flags);
+            f.put(ATEL_MSG_WINDOWS + 0x18, &atel_type.to_le_bytes());
+            f.put(TO_MSG_WINDOWS, &0x0400_0000u32.to_le_bytes());
+            f.put(0x0400_0000, &1u16.to_le_bytes());
+            f.put(0x0400_0012, &auto_12.to_le_bytes());
+            f.put(0x0400_002e, &st2e.to_le_bytes());
+            f.put(0x0400_00fc, &pad_fn.to_le_bytes());
+            f
+        };
+        let open = |f: &Fake| sample_with(f, 0, PressRule::Open);
+        let waiting = |f: &Fake| sample_with(f, 0, PressRule::Waiting);
+
+        // the owner's dome04 line: voiced, mode 0, crawling or done: pressed now, never before
+        for st2e in 1..=3u16 {
+            let f = line(0x2002, st2e, 0, TO_NORMAL, 0);
+            assert_eq!(open(&f).waiting, 1, "voiced line st2e={st2e}");
+            assert_eq!(waiting(&f).waiting, 0, "B344's rule left it for the script's wait");
+        }
+        // its voice still playing: pressed (mashing ends the line and its voice)
+        let playing = line(0x2002, 2, 0, TO_NORMAL, 0x0080);
+        playing.put(VOICE_PLAYING_FLAG, &1u32.to_le_bytes());
+        assert_eq!(open(&playing).waiting, 1, "voice playing");
+        // unvoiced lines as before
+        assert_eq!(open(&line(0x3002, 2, 0, TO_NORMAL, 0)).waiting, 1, "unvoiced");
+
+        // never: auto-advance type, a +0x12 timer, +0x16 low bits, another pad handler, not drawn yet, closing
+        assert_eq!(open(&line(0x2402, 2, 0, TO_NORMAL, 0)).waiting, 0, "auto-advance type");
+        assert_eq!(open(&line(0x2002, 2, 1, TO_NORMAL, 0)).waiting, 0, "msg_auto_12 timer");
+        assert_eq!(open(&line(0x2002, 2, 0, TO_NORMAL, 0x0001)).waiting, 0, "+0x16 low bits");
+        assert_eq!(open(&line(0x2002, 2, 0, 0, 0)).waiting, 0, "no normal pad handler");
+        assert_eq!(open(&line(0x2002, 0, 0, TO_NORMAL, 0)).waiting, 0, "not drawn yet");
+        assert_eq!(open(&line(0x2002, 4, 0, TO_NORMAL, 0)).waiting, 0, "closing");
+        let opening = line(0x2002, 2, 0, TO_NORMAL, 0);
+        opening.window(0, 1, 0, 0);
+        assert_eq!(open(&opening).waiting, 0, "still opening (state 1)");
+
+        // a real choice beside it: reported, and the pacer never presses on that update
+        for (mode, flags) in [(0x20u8, 0u16), (0x02, 0), (0x40, 0), (0, 0x0200)] {
+            let f = line(0x2002, 2, 0, TO_NORMAL, 0);
+            f.window(1, 2, mode, flags);
+            let s = open(&f);
+            assert!(s.choice, "mode {mode:#x} flags {flags:#x}");
+            let mut p = Pacer::default();
+            assert!(!p.step(true, s), "a choice open: no press");
+        }
+        for pad in [TO_FUNC_PAD_MESSAGE_SELECT, TO_FUNC_PAD_MESSAGE_INPUT_VALUE] {
+            let f = line(0x2002, 2, 0, pad, 0);
+            let s = open(&f);
+            assert!(s.choice && s.waiting == 0, "pad {pad:#x}: a choice, never a line");
+        }
+        // and every block still holds over an open voiced line
+        let blocked = line(0x2002, 2, 0, TO_NORMAL, 0);
+        blocked.put(CTRL_WORK, &[CTRL_CONTROL]);
+        let s = open(&blocked);
+        assert!(s.blocked);
+        assert!(!Pacer::default().step(true, s), "the player's control: no press");
+    }
+
+    #[test]
+    fn the_press_rule_comes_from_the_command_line() {
+        assert_eq!(PressRule::from_args(["ffxu"]), PressRule::Open);
+        assert_eq!(PressRule::from_args(["ffxu", "--cutscene-skip-press=waiting"]), PressRule::Waiting);
+        assert_eq!(PressRule::from_args(["ffxu", "--cutscene-skip-press=open"]), PressRule::Open);
     }
 }
