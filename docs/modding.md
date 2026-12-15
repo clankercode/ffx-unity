@@ -103,7 +103,7 @@ Everything is in the global table `ffxu`, which is read-only, as are its tables.
 
 | Name | Since | What it does |
 | --- | --- | --- |
-| `ffxu.api` | 1 | the API version this FFXU runs (18) |
+| `ffxu.api` | 1 | the API version this FFXU runs (19) |
 | `ffxu.id`, `ffxu.name`, `ffxu.version` | 1 | the mod's own, from `mod.toml` |
 | `ffxu.log(...)` | 1 | a line in the player log, `[mod <id>] text` (arguments joined by tabs) |
 | `ffxu.on(event, fn)` | 1 | calls `fn` on each `event` (below); several handlers run in the order added |
@@ -1018,6 +1018,22 @@ own screen and when toggled from Esc › Mods: the primers known, the missing on
 **All 26 primers known.**, and after **Scan all my saves** one row a save that holds a missing primer (the save holding
 the most first) with the primers it holds. Its cheat-gated buttons are **Learn all primers from my saves** and
 **Learn all 26**.
+
+## API version 19
+
+`api = 19` in `mod.toml` (lane B371, map-fog). Everything in API 1 to 18 stays; older mods see none of the API 19
+additions.
+
+### Read-only map fog of war (`ffxu.map`)
+
+On the four rooms whose guide keeps fog of war (`sins02` Sin - Sea of Sorrow, `sins04` Sin - City of Dying Dreams,
+`omeg00` / `omeg01` Omega Ruins; `rcbgGuideSetWalkFog` `0x0091ce50`), `ffxu.map` exposes the current room's fog state
+and revealed share (read-only, no cheat gate, cached per mod until the fog generation or setting changes):
+
+| Name | What it does |
+| --- | --- |
+| `ffxu.map.fog()` | Read-only table `{ active, enabled, revealed_share, revealed_cells, total_cells, walkable_revealed, walkable_total }`, or `nil, reason` when no game is loaded. `active` is `true` when the room's guide keeps fog (`guide + 0x70 != 0`); `enabled` is FFXU's Settings › Interface › Map › Fog of war toggle; `revealed_share` is in `0..1` (`walkable_revealed / walkable_total` when the walk mesh is loaded, else `revealed_cells / total_cells`; `1` on rooms without fog). |
+| `ffxu.map.revealed_share()` | Shortcut returning just `revealed_share` (`0..1`), or `nil, reason` when no game is loaded. |
 
 ## Live reload
 

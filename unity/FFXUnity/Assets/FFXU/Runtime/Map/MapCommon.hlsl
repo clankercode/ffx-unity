@@ -43,4 +43,32 @@ float MapRoundedBox(float2 p, float2 size, float radius)
     float2 q = abs(p) - (size * .5 - radius);
     return length(max(q, 0)) + min(max(q.x, q.y), 0) - radius;
 }
+#ifdef FFXU_MAP_FOG
+// Lane B371 (map-fog): xy = (originX, originZ), z = 1 / (64 * cellSize), w = 1 when active
+float4 _MapFogRect;
+// x: 1 Remastered (soft blurred mask + slight mist veil), 0 Classic (crisp 40-unit cells)
+float4 _MapFogStyle;
+float4x4 _MapFogClipToPlane;
+TEXTURE2D(_MapFogTex);
+float MapFogReveal(float2 worldXZ)
+{
+    float2 uv = float2(worldXZ.x - _MapFogRect.x, _MapFogRect.y - worldXZ.y) * _MapFogRect.z;
+    float inside = step(0, uv.x) * step(uv.x, 1) * step(0, uv.y) * step(uv.y, 1);
+    float mask = _MapFogStyle.x >= .5
+        ? SAMPLE_TEXTURE2D_LOD(_MapFogTex, sampler_LinearClamp, saturate(uv), 0).r
+        : SAMPLE_TEXTURE2D_LOD(_MapFogTex, sampler_PointClamp, saturate(uv), 0).r;
+    return mask * inside;
+}
+float MapFogVisibility(float reveal)
+{
+    return _MapFogStyle.x >= .5 ? smoothstep(.02, .90, reveal) : step(.5, reveal);
+}
+// World-anchored sea-glass mist variation for Remastered unrevealed fog (zero texture lookups).
+float MapFogVeilNoise(float2 p)
+{
+    float a = sin(p.x * .017 + sin(p.y * .013) * 1.4) * cos(p.y * .019 - cos(p.x * .011) * 1.2);
+    float b = sin((p.x + p.y) * .029) * cos((p.x - p.y) * .023);
+    return saturate(.5 + .32 * a + .18 * b);
+}
+#endif
 #endif
