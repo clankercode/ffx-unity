@@ -238,15 +238,21 @@ namespace FFXU.Runtime
         /// Lane B293 review: whether the player pressed, this frame, a key or pad button the game would take as
         /// Confirm (after the player's bindings and own-mode keys). Zero allocation.
         /// </summary>
-        internal static bool ConfirmPressedThisFrame() => ScanConfirm(withhold: false);
+        internal static bool ConfirmPressedThisFrame() => ScanConfirm(withhold: false, includeHeld: false);
 
         /// <summary>
         /// Keeps every Confirm control pressed this frame from the game until it is let go (a page that answers the
         /// press itself, e.g. by walking the game's cursor to the drawn highlight first). Call before <see cref="Poll"/>.
         /// </summary>
-        internal static void WithholdConfirmPress() => ScanConfirm(withhold: true);
+        internal static void WithholdConfirmPress() => ScanConfirm(withhold: true, includeHeld: false);
 
-        private static bool ScanConfirm(bool withhold)
+        /// <summary>
+        /// Lane B374 review: keeps every Confirm control currently held (keyboard or any connected pad) from reaching
+        /// the game until released, so a Confirm held across an unpause or menu open cannot emit a rising edge at 0 gil.
+        /// </summary>
+        internal static void WithholdHeldConfirm() => ScanConfirm(withhold: true, includeHeld: true);
+
+        private static bool ScanConfirm(bool withhold, bool includeHeld)
         {
             bool any = false;
             var prefs = UserSettings.Current;
@@ -255,7 +261,7 @@ namespace FFXU.Runtime
             {
                 foreach (var key in kb.allKeys)
                 {
-                    if (!key.wasPressedThisFrame || OwnKey(key.keyCode) || ScanCode.Of(key.keyCode) is not int source) continue;
+                    if (!(key.wasPressedThisFrame || (includeHeld && key.isPressed)) || OwnKey(key.keyCode) || ScanCode.Of(key.keyCode) is not int source) continue;
                     int own = OwnModeKeys ? OwnModeAction(source) : -1;
                     int action = own >= 0 ? own : ActionOf(prefs, source, false);
                     if (!IsConfirmKeyAction(action)) continue;
@@ -263,14 +269,17 @@ namespace FFXU.Runtime
                     if (withhold) WithholdUntilReleased(source);
                 }
             }
-            var pad = Gamepad.current;
-            if (pad != null)
+            var pads = Gamepad.all;
+            for (int p = 0; p < pads.Count; p++)
             {
+                var pad = pads[p];
+                if (pad == null) continue;
                 for (int bit = 0; bit < PadCount; bit++)
                 {
                     int source = 1 << bit;
                     if (ActionOf(prefs, source, true) != PadConfirmAction) continue;
-                    if (PadButton(pad, source) is not { wasPressedThisFrame: true }) continue;
+                    var btn = PadButton(pad, source);
+                    if (btn == null || !(btn.wasPressedThisFrame || (includeHeld && btn.isPressed))) continue;
                     any = true;
                     if (withhold) WithholdPadButtonUntilReleased((ushort)source);
                 }

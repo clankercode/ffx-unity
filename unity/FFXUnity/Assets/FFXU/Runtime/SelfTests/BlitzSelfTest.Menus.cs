@@ -28,6 +28,10 @@ namespace FFXU.Runtime.SelfTests
         private bool _techsOpened, _techMoved, _techMovedShot, _techsDone;
         private int _techCancels;
         private bool _markHover, _markHoverShot, _markOpened, _markMoved, _markMovedShot, _markDone;
+        // lane B376: the Mark list's hover, logged once per row (the colour each of the hovered opponent's techniques is
+        // drawn in), and the picture at the first opponent with a technique to learn and one not to
+        private int _colourRow = -1;
+        private bool _colourWait, _colourShot;
         private bool _techCardShot, _techEquippedShot, _passRingShot;
         private readonly HashSet<string> _menuSized = new HashSet<string>();
         // the arrows against the game's facing: the worst lag in the last second, and over the run
@@ -86,7 +90,29 @@ namespace FFXU.Runtime.SelfTests
                     if (!_markMovedShot) { _markMovedShot = true; shot = $"menu-mark-moved-c{marks.Choice}"; return Hold; }
                     // "No Mark" (the last row): the tour leaves the marks as the save had them as far as it can
                     int last = (int)(marks.Flags >> 8) - 1;
-                    if (marks.Choice < last) return DownScan;
+                    if (marks.Choice < last)
+                    {
+                        // lane B376: a call after the cursor moved, the hovered opponent's card with the colour each of
+                        // its lines is drawn in (the game's help: "Players can only learn Techs highlighted in blue"),
+                        // and a picture at the first opponent with a technique to learn and one not to (his card is
+                        // one of the game's messages 103-132: a mask of the techniques to learn, not none, not all)
+                        if (_colourRow != marks.Choice)
+                        {
+                            if (!_colourWait) { _colourWait = true; return Hold; }
+                            _colourWait = false;
+                            _colourRow = marks.Choice;
+                            string colours = ui.Messages.ColoursForTest(0, all: true);
+                            int card = state.MessageIn(0);
+                            Log($"mark colours: row {marks.Choice} card {card}{colours}");
+                            if (!_colourShot && card > 102 && card < 133 && colours.Contains("#9cf6fb"))
+                            {
+                                _colourShot = true;
+                                shot = $"menu-mark-colours-c{marks.Choice}";
+                                return Hold;
+                            }
+                        }
+                        return DownScan;
+                    }
                     _markDone = true;
                     return ConfirmScan;
                 }
@@ -198,7 +224,9 @@ namespace FFXU.Runtime.SelfTests
                 if (m.State != 2) continue;
                 b.Append(" | w").Append(m.Window).Append(" msg ").Append(state.MessageIn(m.Window))
                     .Append(" flags ").Append(m.Flags).Append(" choice ").Append(m.Choice)
-                    .Append(' ').Append(ui.Messages.RowsForTest(m.Window));
+                    .Append(' ').Append(ui.Messages.RowsForTest(m.Window))
+                    // lane B376: the lines the window draws in a colour of their own, with their colour
+                    .Append(" colours ").Append(ui.Messages.ColoursForTest(m.Window));
             }
             var cards = ui.BlitzCards;
             if (cards.SetupShown) b.Append(" | card ").Append(cards.SetupText.Replace('\n', '/'));

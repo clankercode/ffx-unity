@@ -109,6 +109,13 @@ namespace FFXU.Runtime.UI.FieldMenu
         public bool IsAeon => (Flags & FlagIsAeon) != 0;
         public bool InSubPage => (Flags & FlagInSubPage) != 0 && SubPage >= 0;
 
+        /// <summary>
+        /// Lane B373: <c>TkMenuCtrlStatus</c> waits on the player here (4 the main page, 6/8/10/12/14 the five ability
+        /// pages, 16 the extra page). Every other state opens or closes a page for one update and reads as "not in a
+        /// sub-page", so a page drawn from it would flash the main body's size.
+        /// </summary>
+        public bool Settled => IsFallback || CtrlState is 4 or 6 or 8 or 10 or 12 or 14 or 16;
+
         public void Clear()
         {
             Update = 0; Flags = 0; ChrId = 0xff; SubPage = -1; CtrlState = 0; MainMask = 0;
