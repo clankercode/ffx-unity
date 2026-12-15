@@ -148,7 +148,7 @@ namespace FFXU.Runtime.UI.FieldMenu
         }
 
         protected override int ScrollKey => _gear.Scroll * 1024 + _abilities.Scroll;
-        protected override int ExtraRebuildKey => EquipmentMarksStore.Current.Version;
+        protected override int ExtraRebuildKey => (MarksOverride ?? EquipmentMarksStore.Current).Version;
 
         /// <summary>EditMode override: draws with an isolated mark store instead of <see cref="EquipmentMarksStore.Current"/>.</summary>
         internal EquipmentMarksStore? MarksOverride;

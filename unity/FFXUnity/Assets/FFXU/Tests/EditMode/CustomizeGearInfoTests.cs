@@ -30,6 +30,8 @@ namespace FFXU.Tests
                 4 => "Wakka",
                 5 => "Lulu",
                 6 => "Rikku",
+                7 => "Seymour",
+                8 => "Valefor",
                 _ => $"#{index}",
             };
             public string Raw(byte[] bytes) => Encoding.UTF8.GetString(bytes);
@@ -290,6 +292,117 @@ namespace FFXU.Tests
             Assert.That(SellValue.CardText(123_499, true), Is.EqualTo("Sells for 123,499 G"));
             Assert.That(SellValue.CardText(0, true), Is.EqualTo("Cannot be sold"));
             Assert.That(SellValue.CardText(12_500, false), Is.Empty);
+        }
+
+        [Test]
+        public void OutOfRangeOrUnownedOwnerShowsNoNameAndAeonOwnerShowsItsName()
+        {
+            var st = SyntheticGearState();
+            // Row 0: out-of-range owner byte 18 (past the 18 party+aeon slots), unequipped
+            st.Rows[0].GearCharacter = 18;
+            var r0 = st.RowExt[0]; r0.OwnerChr = 18; r0.EquippedBy = 0xff; st.RowExt[0] = r0;
+            st.GearCharacter = 18; st.GearExt = r0;
+            // Row 1: out-of-range owner byte 0xfe, unequipped
+            st.Rows[1].GearCharacter = 0xfe;
+            var r1 = st.RowExt[1]; r1.OwnerChr = 0xfe; r1.EquippedBy = 0xff; st.RowExt[1] = r1;
+            // Row 2: explicitly unowned (0xff)
+            st.Rows[2].GearCharacter = 0xff;
+            var r2 = st.RowExt[2]; r2.OwnerChr = 0xff; r2.EquippedBy = 0xff; st.RowExt[2] = r2;
+            // Row 3: aeon-only piece (Valefor, index 8)
+            st.Rows[3].GearCharacter = 8;
+            var r3 = st.RowExt[3]; r3.OwnerChr = 8; r3.EquippedBy = 0xff; st.RowExt[3] = r3;
+
+            var root = new VisualElement();
+            using var page = new CustomizePage(root, null);
+            page.RenderStaged(st, Snap(), new FakeText(), classic: false);
+
+            Assert.That(page.Model.Gear[0].Badge, Is.Empty, "owner index 18 is out of range and must show no name");
+            Assert.That(page.Model.PieceWearer, Is.Empty, "slot card must hide out-of-range owner index");
+            Assert.That(page.Model.Gear[1].Badge, Is.Empty, "owner byte 0xfe must show no name");
+            Assert.That(page.Model.Gear[2].Badge, Is.Empty, "unowned piece (0xff) must show no name");
+            Assert.That(page.Model.Gear[3].Badge, Is.EqualTo("Valefor"), "aeon-only piece shows its aeon name");
+
+            page.RenderStaged(st, Snap(), new FakeText(), classic: false, hover: 1);
+            Assert.That(page.Model.PieceWearer, Is.Empty);
+            page.RenderStaged(st, Snap(), new FakeText(), classic: false, hover: 2);
+            Assert.That(page.Model.PieceWearer, Is.Empty);
+            page.RenderStaged(st, Snap(), new FakeText(), classic: false, hover: 3);
+            Assert.That(page.Model.PieceWearer, Is.EqualTo("Valefor"));
+        }
+
+        [Test]
+        public void EquippedChangeUpdatesRowAndCardWithoutReopenAndChangesRebuildKey()
+        {
+            var st = SyntheticGearState();
+            var snap = Snap();
+            var bufBefore = new byte[ExtraMenusState.WireBytes];
+            st.Encode(bufBefore);
+            ulong keyBefore = ExtraStyledPage.Key(bufBefore, bufBefore.Length, snap, hover: -1, scroll: -1, classic: false, language: "en");
+
+            var root = new VisualElement();
+            using var page = new CustomizePage(root, null);
+            page.RenderStaged(st, snap, new FakeText(), classic: false);
+            var row0Eq = page.GearList.RowElement(0).Q<Label>(className: "equip-badge-equipped")!;
+            var row1Eq = page.GearList.RowElement(1).Q<Label>(className: "equip-badge-equipped")!;
+            var cardEq = page.Board.Q<Label>(className: "equip-badge-equipped")!;
+            Assert.That(row0Eq.style.display.value, Is.EqualTo(DisplayStyle.None));
+            Assert.That(row1Eq.style.display.value, Is.Not.EqualTo(DisplayStyle.None));
+            Assert.That(cardEq.style.display.value, Is.EqualTo(DisplayStyle.None));
+
+            // Equip row 0 on Auron (2) and unequip row 1 without closing Customize
+            var r0 = st.RowExt[0]; r0.EquippedBy = 2; st.RowExt[0] = r0;
+            var r1 = st.RowExt[1]; r1.EquippedBy = 0xff; st.RowExt[1] = r1;
+            st.GearExt = r0;
+
+            var bufAfter = new byte[ExtraMenusState.WireBytes];
+            st.Encode(bufAfter);
+            ulong keyAfter = ExtraStyledPage.Key(bufAfter, bufAfter.Length, snap, hover: -1, scroll: -1, classic: false, language: "en");
+            Assert.That(keyAfter, Is.Not.EqualTo(keyBefore), "equip change in FXXM must invalidate rebuild key");
+
+            page.RenderStaged(st, snap, new FakeText(), classic: false);
+            Assert.That(page.Model.Gear[0].Equipped, Is.True);
+            Assert.That(page.Model.Gear[1].Equipped, Is.False);
+            Assert.That(page.Model.PieceEquipped, Is.True);
+            Assert.That(page.GearList.RowElement(0).ClassListContains("equip-row-worn"), Is.True);
+            Assert.That(page.GearList.RowElement(1).ClassListContains("equip-row-worn"), Is.False);
+            Assert.That(row0Eq.style.display.value, Is.Not.EqualTo(DisplayStyle.None));
+            Assert.That(row1Eq.style.display.value, Is.EqualTo(DisplayStyle.None));
+            Assert.That(cardEq.style.display.value, Is.Not.EqualTo(DisplayStyle.None));
+        }
+
+        private sealed class JpText : IExtraMenusText
+        {
+            public string Kernel(int id) => $"k{id:x4}";
+            public string GearName(long record) => $"gear{record & 0xffff:x}";
+            public string Member(int index) => index switch
+            {
+                0 => "ティーダ",
+                1 => "ユウナ",
+                2 => "アーロン",
+                3 => "キマリ",
+                _ => $"#{index}",
+            };
+            public string Raw(byte[] bytes) => Encoding.UTF8.GetString(bytes);
+        }
+
+        [Test]
+        public void OwnerNamesFollowGameLanguageAndInvalidateRebuildKey()
+        {
+            var st = SyntheticGearState();
+            var snap = Snap();
+            var buf = new byte[ExtraMenusState.WireBytes];
+            st.Encode(buf);
+            ulong keyEn = ExtraStyledPage.Key(buf, buf.Length, snap, hover: -1, scroll: -1, classic: false, language: "en");
+            ulong keyJp = ExtraStyledPage.Key(buf, buf.Length, snap, hover: -1, scroll: -1, classic: false, language: "jp");
+            Assert.That(keyJp, Is.Not.EqualTo(keyEn), "language change must invalidate rebuild key");
+
+            var root = new VisualElement();
+            using var page = new CustomizePage(root, null);
+            page.RenderStaged(st, snap, new JpText(), classic: false);
+            Assert.That(page.Model.Gear[0].Badge, Is.EqualTo("アーロン"));
+            Assert.That(page.Model.Gear[1].Badge, Is.EqualTo("ティーダ"));
+            Assert.That(page.Model.Gear[3].Badge, Is.EqualTo("キマリ"));
+            Assert.That(page.Model.PieceWearer, Is.EqualTo("アーロン"));
         }
 
         [Test]
