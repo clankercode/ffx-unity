@@ -52,7 +52,7 @@ namespace FFXU.Runtime.SelfTests
         private readonly List<string> _passed = new();
         private string? _garmentModels;
         private string? _closeUp;
-        private bool _hurtViaBattle;
+        private bool _hurtViaBattle, _allCards, _x2Toggle;
         private int _battleField = 3, _battleGroup = 0, _battleFormation = 0;
         private readonly List<Effects.GarmentAudit.Surface> _surfaces = new();
 
@@ -74,6 +74,8 @@ namespace FFXU.Runtime.SelfTests
             _garmentModels = GameSettings.Flag("picker-garments") ? "all" : GameSettings.Arg("picker-garments");
             _closeUp = GameSettings.Arg("picker-closeup");
             _hurtViaBattle = GameSettings.Flag("picker-hurt");
+            _allCards = GameSettings.Flag("picker-all-cards");
+            _x2Toggle = GameSettings.Flag("picker-x2-toggle");
             string? btl = GameSettings.Arg("picker-battle");
             if (!string.IsNullOrEmpty(btl))
             {
@@ -153,6 +155,32 @@ namespace FFXU.Runtime.SelfTests
             if (_done) yield break;
             yield return CheckCards(picker, "Status");
             if (_done) yield break;
+            if (_x2Toggle)
+            {
+                yield return VerifyLiveX2Toggle(host!, picker);
+                if (_done) yield break;
+                picker.BackForTest();
+                yield return WaitUntil(() => picker.State.Mode == PickerMode.None, "Back closes x2-toggle picker");
+                if (_done) yield break;
+                host!.TapUpdates(CancelScan);
+                yield return WaitUntil(() => host.View.Current is { } cs && cs.Menus.MainMask == 0, "Triangle menu closes");
+                if (_done) yield break;
+                Finish(true, $"live X2 toggle verified while picker open ({_rows} rows, zero leaks)");
+                yield break;
+            }
+            if (_allCards)
+            {
+                yield return CaptureAllHighlights(host!, picker);
+                if (_done) yield break;
+                picker.BackForTest();
+                yield return WaitUntil(() => picker.State.Mode == PickerMode.None, "Back closes all-cards picker");
+                if (_done) yield break;
+                host!.TapUpdates(CancelScan);
+                yield return WaitUntil(() => host.View.Current is { } cs && cs.Menus.MainMask == 0, "Triangle menu closes");
+                if (_done) yield break;
+                Finish(true, $"all-cards highlights captured ({_rows} rows, both looks)");
+                yield break;
+            }
             yield return Pictures(picker, "status-select");
             if (_done) yield break;
             if (_hurtViaBattle)
@@ -693,6 +721,121 @@ namespace FFXU.Runtime.SelfTests
             _passed.Add($"{_cycles} cycles");
         }
 
+        private IEnumerator VerifyLiveX2Toggle(GameHost host, PartyPickerView picker)
+        {
+            var stage = picker.Stage;
+            int rows = picker.Model.Rows.Count;
+            bool HasModel(string name)
+            {
+                bool found = false;
+                stage.Staged((m, _) => { if (string.Equals(m, name, StringComparison.OrdinalIgnoreCase)) found = true; });
+                return found;
+            }
+            bool AllReady()
+            {
+                for (int i = 0; i < rows; i++) if (!stage.Ready(i)) return false;
+                return true;
+            }
+            // Start with FFX-2 OFF -> toggle ON -> OFF -> ON -> OFF while picker stays open; verify swap, pose updates, no leaks.
+            Looks.ModelDetail.ModelDetailSettings.OverrideX2ForTest("", "", true);
+            yield return WaitUntil(() => AllReady() && HasModel("c002") && HasModel("c007"), "FFX-2 OFF ready");
+            if (_done) yield break;
+            if (!string.IsNullOrEmpty(_shotsDir)) yield return Capture("toggle-01-ffx-off.png");
+
+            // Warm both variants once so baseline RT/GO counts include both cached pool entries, then cycle twice and assert no growth.
+            Looks.ModelDetail.ModelDetailSettings.OverrideX2ForTest("x2_c001", "x2_c026", true);
+            yield return WaitUntil(() => AllReady() && HasModel("x2_c001") && HasModel("x2_c026"), "FFX-2 ON ready");
+            if (_done) yield break;
+            long posesOn0 = stage.Poses;
+            yield return WaitSeconds(0.25);
+            if (stage.Poses <= posesOn0) { Finish(false, "live X2 toggle ON: poses did not advance"); yield break; }
+            if (!string.IsNullOrEmpty(_shotsDir)) yield return Capture("toggle-02-x2-on.png");
+
+            int rts0 = Resources.FindObjectsOfTypeAll<RenderTexture>().Length;
+            int gos0 = Resources.FindObjectsOfTypeAll<GameObject>().Length;
+            int kept0 = stage.KeptCount, live0 = stage.LiveInstances;
+
+            for (int cycle = 0; cycle < 3; cycle++)
+            {
+                Looks.ModelDetail.ModelDetailSettings.OverrideX2ForTest("", "", true);
+                yield return WaitUntil(() => AllReady() && HasModel("c002") && HasModel("c007"), $"toggle cycle {cycle} OFF");
+                if (_done) yield break;
+                long pOff = stage.Poses;
+                yield return WaitSeconds(0.15);
+                if (stage.Poses <= pOff) { Finish(false, $"toggle cycle {cycle} OFF: stale pose"); yield break; }
+
+                Looks.ModelDetail.ModelDetailSettings.OverrideX2ForTest("x2_c001", "x2_c026", true);
+                yield return WaitUntil(() => AllReady() && HasModel("x2_c001") && HasModel("x2_c026"), $"toggle cycle {cycle} ON");
+                if (_done) yield break;
+                long pOn = stage.Poses;
+                yield return WaitSeconds(0.15);
+                if (stage.Poses <= pOn) { Finish(false, $"toggle cycle {cycle} ON: stale pose"); yield break; }
+            }
+
+            int rts1 = Resources.FindObjectsOfTypeAll<RenderTexture>().Length;
+            int gos1 = Resources.FindObjectsOfTypeAll<GameObject>().Length;
+            Looks.ModelDetail.ModelDetailSettings.OverrideX2ForTest(null, null, null);
+            string summary = $"live X2 toggle (3 cycles): kept {kept0}->{stage.KeptCount}, live {live0}->{stage.LiveInstances}, rts {rts0}->{rts1}, gos {gos0}->{gos1}";
+            Debug.Log("ffx selftest picker: " + summary);
+            if (stage.KeptCount > kept0 || stage.LiveInstances > live0 || rts1 > rts0 || gos1 > gos0)
+                Finish(false, "leaked during live X2 toggle: " + summary);
+        }
+
+        private IEnumerator CaptureAllHighlights(GameHost host, PartyPickerView picker)
+        {
+            if (string.IsNullOrEmpty(_shotsDir)) yield break;
+            picker.Stage.CloseUpForTest = _closeUp;
+            int count = picker.Model.Rows.Count;
+            picker.Stage.CellExtent(0, out float tMin, out float tMax, out float tShift, out int tVer);
+            Debug.Log(string.Format(CultureInfo.InvariantCulture,
+                "ffx selftest picker: cell0 extent pMin={0:F3} pMax={1:F3} camShift={2:F3} ver={3} panel={4:F0}x{5:F0} card0={6:F0}x{7:F0}",
+                tMin, tMax, tShift, tVer, picker.PanelBounds.width, picker.PanelBounds.height,
+                picker.CardElement(0)?.worldBound.width ?? 0f, picker.CardElement(0)?.worldBound.height ?? 0f));
+            bool saved = LiveLook.Classic;
+            foreach (bool classic in new[] { false, true })
+            {
+                LiveLook.Set(classic, "party picker all-cards");
+                string look = classic ? "classic" : "remastered";
+                yield return WaitSeconds(0.35);
+                for (int r = 0; r < count; r++)
+                {
+                    if (picker.State.Cursor != r)
+                    {
+                        int step = PartyPickerDriver.Step(picker.State.Cursor, r, picker.State.Rows);
+                        if (step != 0) host.TapUpdates(step);
+                        yield return WaitUntil(() => picker.State.InputReady && picker.State.Cursor == r, $"walk cursor to {r}");
+                        if (_done) yield break;
+                        yield return WaitSeconds(0.28);
+                    }
+                    string who = picker.Model.Rows[r].Name.ToLowerInvariant();
+                    yield return Capture($"{++_shot:00}-hi-{r}-{who}-{look}.png");
+                }
+                // Return cursor to slot 0 (Tidus) and test mouse hover over slot 1 (Wakka)
+                if (count >= 2)
+                {
+                    int guard = 0;
+                    while (picker.State.Cursor != 0 && guard++ < count + 2)
+                    {
+                        int before = picker.State.Cursor;
+                        int step = PartyPickerDriver.Step(before, 0, picker.State.Rows);
+                        if (step != 0) host.TapUpdates(step);
+                        yield return WaitUntil(() => picker.State.InputReady && picker.State.Cursor != before, "walk cursor toward 0");
+                        if (_done) yield break;
+                    }
+                    yield return WaitUntil(() => picker.State.InputReady && picker.State.Cursor == 0, "cursor at 0 for hover check");
+                    if (_done) yield break;
+                    yield return WaitSeconds(0.28);
+                    picker.HoverForTest(1, true);
+                    yield return WaitSeconds(0.28);
+                    yield return Capture($"{++_shot:00}-hover-1-over-0-{look}.png");
+                    picker.HoverForTest(1, false);
+                    yield return WaitSeconds(0.2);
+                }
+            }
+            LiveLook.Set(saved, "party picker all-cards");
+            yield return WaitSeconds(0.2);
+        }
+
         private IEnumerator Pictures(PartyPickerView picker, string name)
         {
             if (string.IsNullOrEmpty(_shotsDir)) yield break;
@@ -772,6 +915,7 @@ namespace FFXU.Runtime.SelfTests
             var gpu = new List<double>(4096);
             var own = new List<double>(4096);
             long ticks = 0;
+            PartyPickerView.OwnAllocBytes = 0;
             PartyPickerView.RenderCost = t => ticks += t;
             PartyPickerView.PumpCost = t => ticks += t;
             var main = Unity.Profiling.ProfilerRecorder.StartNew(Unity.Profiling.ProfilerCategory.Internal, "Main Thread", 4);
@@ -783,6 +927,7 @@ namespace FFXU.Runtime.SelfTests
             int frames = 0;
             double until = Time.realtimeSinceStartupAsDouble + seconds;
             yield return null;
+            PartyPickerView.OwnAllocBytes = 0;
             while (Time.realtimeSinceStartupAsDouble < until && !_done)
             {
                 yield return null;
@@ -798,12 +943,14 @@ namespace FFXU.Runtime.SelfTests
                 own.Add(ticks * 1000.0 / System.Diagnostics.Stopwatch.Frequency);
                 ticks = 0;
             }
+            long ownGc = PartyPickerView.OwnAllocBytes;
             PartyPickerView.RenderCost = null;
             PartyPickerView.PumpCost = null;
             main.Dispose(); wait.Dispose(); rt.Dispose(); gp.Dispose();
             Application.targetFrameRate = cap; QualitySettings.vSyncCount = vsync;
+            double fDiv = frames > 0 ? frames : 1.0;
             Debug.Log($"ffx selftest picker: cost {label} frames={frames} main-work {Dist(work)} render {Dist(render)} gpu {Dist(gpu)} "
-                + $"picker {Dist(own)} " + (gcKnown ? $"gc {(frames > 0 ? gcBytes / (double)frames : 0):F0} B/frame" : AllocCounter.NotMeasurable));
+                + $"picker {Dist(own)} " + (gcKnown ? $"gc {gcBytes / fDiv:F0} B/frame (picker-own {ownGc / fDiv:F1} B/frame)" : AllocCounter.NotMeasurable));
         }
 
         private static string Dist(List<double> v)
