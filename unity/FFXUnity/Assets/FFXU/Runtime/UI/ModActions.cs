@@ -4,12 +4,12 @@ using System.Collections.Generic;
 
 namespace FFXU.Runtime.UI
 {
-    /// <summary>One collapsible section a mod declared (<c>ffxu.menu.section</c>, mod API 16; <see cref="Locked"/> API 25).</summary>
+    /// <summary>One collapsible section a mod declared (<c>ffxu.menu.section</c>, mod API 16; <see cref="Locked"/> API 26).</summary>
     public sealed class ModActionSection
     {
         public string Id = "", Label = "", Description = "";
         public bool Collapsed;
-        /// <summary>API 25 (B415/B416 rule): true while a cheat-only section is locked because "Allow cheat mods" is off.</summary>
+        /// <summary>API 26 (B415/B416 rule): true while a cheat-only section is locked because "Allow cheat mods" is off.</summary>
         public bool Locked;
     }
 

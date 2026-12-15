@@ -3,6 +3,19 @@
 The lead keeps this list. Each entry gives the owner's request, its date, and where it goes. When a lane takes an
 entry, move it into that lane's brief and delete it here.
 
+## Save editor (owner, 2026-12-15 23:0x; lower priority, after B416 slice 1)
+
+The owner wants a comprehensive save editor, built chunk by chunk as sections of the `save-editor` cheat mod (B416
+sets up the native edit queue, `ffxu.save` reads and `ffxu.cheats.save_*` writes). Each slice is its own lane:
+
+- **Slice 2: party and aeon attributes.** HP/MP and their maximums, Strength to Luck, AP, S.Lv, Overdrive modes and
+  learned abilities, kills; aeon stats and abilities. Refuse values the game can't hold.
+- **Slice 3: gear and gear attributes.** The equipment table: add, remove and edit pieces (abilities, slot count,
+  owner, equipped flags), with the same rules as the shop and Customize.
+- **Slice 4: party items.** Items and counts, key items, Al Bhed primers (with the B396 Primer Helper reading the
+  same bits).
+- **Slice 5: blitzball.** Players, contracts, techs, levels, league and tournament state (B384/B389 readers).
+
 ## Dev tools
 
 - **x-boss hold lock outlives its run** (lead, 2026-12-14 20:5x; found by the B336 review). The remote `bash -s`
@@ -3805,6 +3818,41 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   map key's rule (588b8d156), hit area is the drawn circle (686ffb7f3)). Batch 31 POSTLAND OK. Owner check 363.
   Follow-ups: census other pickable field elements behind capturing screens that let clicks through; show the bound
   key instead of the hard-coded "M" labels; `ClickSlop = 6` is UI units, scale it or fix the comment.
+- B395 small-ui-fixes LANDED cabf42845 (lane ea7f93d49; glm54 review: land with follow-ups, mod API 24 for the
+  `collapsible`/`collapsed` window fields; batch 33 POSTLAND OK 383/383; owner check 365). Follow-ups: the logo white
+  flash is not reproduced (probe every frame around the logo next); report 1750's map-382 cursor artifacts are not
+  FSR at scale 1.00 (SMAA or x2 texture-animation blending); the NavMap's 48 overlay layers are upscaled below scale
+  1 (own rule if the owner wants it sharp); `GameUpscalePass.NoteProbe` scans the command line each call (cache it);
+  B123's pc-menu open gates flip between runs on an idle box (release 199: open_cold 9.46 then 5.30 ms on x-left).
+- blitz-scorers-cheat LANDED 8e718cb0a (lane c8251693a, outside agent; Opus-high review: land with follow-ups, mod
+  API 25, merged with B389/B395/B396; batch 34 POSTLAND OK, native + 403/403; owner check 366). Follow-ups: a first
+  name miss reads `macro:macrodic` on the main thread once per session (rely on the boundary refresh); the umbrella
+  `ffx_unity.h` lacks the blitz, classic, core and sphere_grid headers; no live read at the stadium menu or in a
+  match; `SetBlitzGoals` (like every cheat) charges no mod Budget; Auto labelling at the stadium menu unchecked;
+  smoke.c on ffxu-dev reuses return codes 7, 10, 33 and 36 (a failure there names two checks).
+- B406 settings-descriptions LANDED edca685ad (glm54 review: land with follow-ups, 7 line fixes); B410
+  customize-gear-info LANDED 2c15f9c33 (agy Neon review: land, 1 fix: owner index ≥18 shows no name); batch 35b
+  POSTLAND OK (native 874/0/4, EditMode 368/0/1 skipped). Follow-ups: (a) Mods footer rows (Reload all mods, Mods
+  folder) have no description and the allow-list test cannot see them; (b) Audio › Movies does not reach the game's
+  own movies (owner may want it to, or a plainer name); (c) no scrolled stills of lower Graphics/Game rows at 150%;
+  (d) Game › KO'd fighters line not traced in depth; (e) three stale FXXM "v2" doc comments (extra_menus.rs,
+  ExtraMenusState.cs, ExtraStyledPage.cs); (f) `with_gear_prices` taken per row in read_customize, once per call
+  would do.
+- B401 calm-lands-grass-shadows LANDED c8ef1932a (lane 04bd15496; agy Neon review: land, 5 fixes: BlendOp.Add cut
+  surfaces, back-facing caster normal, DrawPlantShadows guard, morph-only plants cast, far sky/emissive skipped).
+  Batch 37 POSTLAND OK (compile + 431/431). Owner check 369. mihn04 cost +0.149 ms main / +0.156 ms GPU. No follow-ups.
+- B402 battle-ui-polish LANDED a8d93bca7 (lane 02ddb4430; Opus review: land with follow-ups, 1 docs fix e925023cb).
+  Batch 37 POSTLAND OK. Owner check 370. Follow-ups: (a) Magic Urn B-E get no colour read-back (predates B402);
+  (b) boss-bar glass 20-battle leak check + p95 cost not run; (c) B411 reuses EmptyResultsSkip (brief updated
+  0d39d5735); (d) a steal of an item held at 99 is not a gain; (e) Mimic portrait live (sent to B419);
+  (f) `--portrait-until` timeout names its target; (g) ~625 command-line flags undocumented in dev-tools.md;
+  (h) results shown only for a steal read "No items" (owner's call, check 370).
+- B407 blitz-xp LANDED 8da65f968 (lane a4bfc6659; glm54 review: land with follow-ups, document only:
+  `docs/blitzball-xp.md`). Batch 36 POSTLAND OK (compile + 158/158). 754 award stores censused, level curve
+  recomputed at 15 levels. Nothing run in the game; the doc lists its unverified items (action durations, the
+  +3 trigger, overtime/forfeit, tournament and League prizes, tutorial matches, Hi-Risk halving) each with a
+  "what would settle it" line. Follow-ups: (a) play one League match on a developer save and compare the 16 bytes
+  of match EXP at save 0x140a with the table; (b) trace `v258`, `v164`, `v273` for a complete per-play list.
 - B396 primer-scan-budget LANDED ec66eda72 (lane b268b2aef; Opus-high review: land with follow-ups, merged with B391 and
   moved to mod API 23). Batch 32 POSTLAND OK (compile + 372/372). Owner check 364. Follow-ups: the one-time migration
   turns Primer Helper on for players who chose Off while Off was the default (no record of that choice); "Open log

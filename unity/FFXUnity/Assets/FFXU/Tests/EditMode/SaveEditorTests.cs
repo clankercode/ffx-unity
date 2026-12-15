@@ -1,4 +1,4 @@
-// FFXU (lane B416, save-editor-1): EditMode tests for mod API 25 (ffxu.save, ffxu.cheats.save_*, opts.cheats section
+// FFXU (lane B416, save-editor-1): EditMode tests for mod API 26 (ffxu.save, ffxu.cheats.save_*, opts.cheats section
 // locking), the bundled save-editor mod's sections and zero per-frame allocation, and ModActionsView cheats-off folding.
 using System;
 using System.Collections.Generic;
@@ -180,27 +180,27 @@ namespace FFXU.Tests
         }
 
         [Test]
-        public void Api25IsGatedAndOlderModsDoNotSeeSaveApisOrSectionCheatsFlag()
+        public void Api26IsGatedAndOlderModsDoNotSeeSaveApisOrSectionCheatsFlag()
         {
-            WriteMod("old24",
+            WriteMod("old25",
                 "ffxu.log('save=' .. tostring(ffxu.save) .. ' join=' .. tostring(ffxu.cheats.save_set_party_join))\n" +
                 "ffxu.menu.section('s', 'Sec', { cheats = true })\n" +
-                "ffxu.menu.action('a', 'Act', function() end, { section = 's' })\n", 24, cheats: true);
-            WriteMod("new25",
+                "ffxu.menu.action('a', 'Act', function() end, { section = 's' })\n", 25, cheats: true);
+            WriteMod("new26",
                 "ffxu.log('save=' .. type(ffxu.save) .. ' ronso=' .. type(ffxu.save.ronso) .. ' join=' .. type(ffxu.cheats.save_set_party_join) .. ' slot=' .. type(ffxu.cheats.save_set_party_slot) .. ' chest=' .. type(ffxu.cheats.save_set_chest) .. ' reset=' .. type(ffxu.cheats.save_reset_omega_minigame) .. ' rage=' .. type(ffxu.cheats.save_set_ronso_rage))\n" +
                 "ffxu.menu.section('s', 'Sec', { cheats = true })\n" +
-                "ffxu.menu.action('a', 'Act', function() end, { section = 's' })\n", 25, cheats: true);
+                "ffxu.menu.action('a', 'Act', function() end, { section = 's' })\n", 26, cheats: true);
 
             var host = Load();
-            Assert.That(ModManifest.CurrentApi, Is.GreaterThanOrEqualTo(25));
-            var old24 = host.Find("old24");
-            var new25 = host.Find("new25");
-            Assert.That(old24.Running, Is.True, old24.Error);
-            Assert.That(new25.Running, Is.True, new25.Error);
-            Assert.That(_services.Logged, Has.Some.Matches<(string Mod, string Text, bool Error)>(l => l.Mod == "old24" && l.Text == "save=nil join=nil"));
-            Assert.That(_services.Logged, Has.Some.Matches<(string Mod, string Text, bool Error)>(l => l.Mod == "new25" && l.Text == "save=table ronso=function join=function slot=function chest=function reset=function rage=function"));
-            Assert.That(old24.Sections[0].RequiresCheats, Is.False, "API 24 ignores opts.cheats");
-            Assert.That(new25.Sections[0].RequiresCheats, Is.True, "API 25 records opts.cheats");
+            Assert.That(ModManifest.CurrentApi, Is.GreaterThanOrEqualTo(26));
+            var old25 = host.Find("old25");
+            var new26 = host.Find("new26");
+            Assert.That(old25.Running, Is.True, old25.Error);
+            Assert.That(new26.Running, Is.True, new26.Error);
+            Assert.That(_services.Logged, Has.Some.Matches<(string Mod, string Text, bool Error)>(l => l.Mod == "old25" && l.Text == "save=nil join=nil"));
+            Assert.That(_services.Logged, Has.Some.Matches<(string Mod, string Text, bool Error)>(l => l.Mod == "new26" && l.Text == "save=table ronso=function join=function slot=function chest=function reset=function rage=function"));
+            Assert.That(old25.Sections[0].RequiresCheats, Is.False, "API 25 ignores opts.cheats");
+            Assert.That(new26.Sections[0].RequiresCheats, Is.True, "API 26 records opts.cheats");
         }
 
         [Test]
@@ -219,7 +219,7 @@ namespace FFXU.Tests
                 "  local ok2 = pcall(function() o.chests[1].opened = false end)\n" +
                 "  local ok3 = pcall(function() r.rages[1].unlocked = false end)\n" +
                 "  ffxu.log('ro=' .. tostring(ok1) .. ',' .. tostring(ok2) .. ',' .. tostring(ok3))\n" +
-                "end)\n", 25);
+                "end)\n", 26);
 
             var host = Load();
             var mod = host.Find("reader");
@@ -240,14 +240,14 @@ namespace FFXU.Tests
         {
             WriteMod("nocheat",
                 "local ok, err = ffxu.cheats.save_set_chest('omeg00_center', true)\n" +
-                "ffxu.log('nc=' .. tostring(ok) .. ':' .. tostring(err))\n", 25, cheats: false);
+                "ffxu.log('nc=' .. tostring(ok) .. ':' .. tostring(err))\n", 26, cheats: false);
             WriteMod("editor",
                 "ffxu.menu.action('go', 'Go', function()\n" +
                 "  local ok, err = ffxu.cheats.save_set_party_join('yuna', false, function(r)\n" +
                 "    ffxu.log('cb=' .. tostring(r.ok) .. ':' .. tostring(r.name or r.error))\n" +
                 "  end)\n" +
                 "  ffxu.log('q=' .. tostring(ok) .. ':' .. tostring(err))\n" +
-                "end)\n", 25, cheats: true);
+                "end)\n", 26, cheats: true);
 
             var host = Load();
             Assert.That(_services.Logged, Has.Some.Matches<(string Mod, string Text, bool Error)>(l => l.Mod == "nocheat" && l.Text.Contains(ModHost.CheatsNotAsked)));
@@ -280,7 +280,7 @@ namespace FFXU.Tests
             string tomlText = File.ReadAllText(Path.Combine(bundledDir, "mod.toml"));
             var manifest = ModManifest.Parse(tomlText, "save-editor", out string err);
             Assert.That(manifest, Is.Not.Null, err);
-            Assert.That(manifest.Api, Is.EqualTo(25));
+            Assert.That(manifest.Api, Is.EqualTo(26));
             Assert.That(manifest.Enabled, Is.False, "bundled save-editor must be opt-in (enabled = false)");
             Assert.That(manifest.Cheats, Is.True, "bundled save-editor must declare cheats = true");
 

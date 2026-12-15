@@ -24,12 +24,12 @@ namespace FFXU.Modding
         string ItemName(uint itemId);
     }
 
-    /// <summary>One collapsible section a mod added with <c>ffxu.menu.section</c> (API 16; <see cref="RequiresCheats"/> API 25).</summary>
+    /// <summary>One collapsible section a mod added with <c>ffxu.menu.section</c> (API 16; <see cref="RequiresCheats"/> API 26).</summary>
     public sealed class ModMenuSection
     {
         public string Id = "", Label = "", Description = "";
         public bool Collapsed;
-        /// <summary>API 25: collapsed and greyed in Esc › Mods while Settings › Mods › "Allow cheat mods" is off.</summary>
+        /// <summary>API 26: collapsed and greyed in Esc › Mods while Settings › Mods › "Allow cheat mods" is off.</summary>
         public bool RequiresCheats;
     }
 
@@ -118,7 +118,7 @@ namespace FFXU.Modding
                             throw new ScriptRuntimeException("ffxu.menu.section: opts.description must be a string");
                         description = desc.String;
                     }
-                    if (m.Manifest.Api >= 25)
+                    if (m.Manifest.Api >= 26)
                     {
                         var ch = opts.Get("cheats");
                         if (!ch.IsNil())

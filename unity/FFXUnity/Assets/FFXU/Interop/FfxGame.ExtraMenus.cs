@@ -13,8 +13,8 @@ namespace FFXU.Interop
 
         private bool _noExtraMenusState;
 
-        /// <summary>The record's size (version 2, lane B211; <c>ExtraMenusState.WireBytes</c>).</summary>
-        public const int ExtraMenusStateBytes = 2784;
+        /// <summary>The record's size (version 3, lane B410; <c>ExtraMenusState.WireBytes</c>).</summary>
+        public const int ExtraMenusStateBytes = 3300;
 
         /// <summary>
         /// Copies the newest update's extra menus record ("FXXM", <see cref="ExtraMenusStateBytes"/>) into <paramref name="buffer"/> (at least
