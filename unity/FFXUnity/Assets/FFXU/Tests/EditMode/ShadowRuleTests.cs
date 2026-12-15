@@ -1,6 +1,9 @@
 // FFXU (lane R7, shadows): the light rule, prop bounds, material gating and setting parsing.
+using System.IO;
+using System.Text.RegularExpressions;
 using FFXU.Runtime;
 using FFXU.Runtime.Looks;
+using FFXU.Runtime.Looks.Foliage;
 using NUnit.Framework;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -41,6 +44,15 @@ namespace FFXU.Tests.EditMode
             Assert.That(ShadowRule.Elevation(ShadowRule.Travel(-ShadowRule.FromAngles(89, 100))), Is.EqualTo(ShadowRule.MaxElevation).Within(.01f));
             // a light from below still casts downwards
             Assert.That(ShadowRule.Elevation(ShadowRule.Travel(-ShadowRule.FromAngles(-30, 100))), Is.EqualTo(ShadowRule.MinElevation).Within(.01f));
+        }
+
+        [Test]
+        public void WithElevationKeepsTheBearing()
+        {
+            var t = ShadowRule.WithElevation(ShadowRule.FromAngles(44, 121), 20);
+            Assert.That(ShadowRule.Elevation(t), Is.EqualTo(20).Within(.01f));
+            Assert.That(Mathf.Atan2(t.x, t.z) * Mathf.Rad2Deg, Is.EqualTo(121).Within(.01f));
+            Assert.That(t.magnitude, Is.EqualTo(1).Within(1e-4f));
         }
 
         [Test]
@@ -598,6 +610,260 @@ namespace FFXU.Tests.EditMode
                 Object.DestroyImmediate(mFloor);
                 Object.DestroyImmediate(matRecv);
                 Object.DestroyImmediate(matNoRecv);
+            }
+        }
+            // ---- lane B401: grass and plant cards take and throw the room's shadow ------------------------------------
+
+        private static Material MapMaterial(string shader, BlendMode src, BlendMode dst, bool depthWrite, bool alphaTest, float cut)
+        {
+            var m = new Material(Resources.Load<Shader>(shader));
+            m.SetFloat("_SrcBlend", (float)src);
+            m.SetFloat("_DstBlend", (float)dst);
+            m.SetFloat("_ZWrite", depthWrite ? 1 : 0);
+            m.SetFloat("_AlphaThreshold", cut);
+            if (alphaTest) m.EnableKeyword("FFX_ALPHA_TEST");
+            return m;
+        }
+
+        [Test]
+        public void BlendedCutGrassCardsReceiveAndTheirFoliageCopyCasts()
+        {
+            // lane B401 (nagi00, owner): the Calm Lands tufts (material 14) are drawn blended over with a cut and the depth
+            // write, like 2,108 materials in 276 maps; the rule kept only One/Zero, so they stayed lit in the chocobo's shadow
+            LiveLook.ResetForTest(classic: false, pinned: false);
+            var tuft = MapMaterial("ClassicMap", BlendMode.SrcAlpha, BlendMode.OneMinusSrcAlpha, true, true, .5f);
+            try
+            {
+                ShadowSettings.Material(tuft, "map");
+                Assert.That(tuft.GetFloat("_ShadowReceive"), Is.EqualTo(1), "a cut card takes the shadow");
+                Assert.IsFalse(tuft.GetShaderPassEnabled("ShadowCaster"), "the map's own part still never casts as a whole");
+                Assert.IsTrue(ShadowSettings.PlantCasts(tuft), "the foliage copy of a cut card casts");
+            }
+            finally { Object.DestroyImmediate(tuft); }
+        }
+
+        [Test]
+        public void GlowsFilmsAndUncutBlendsNeitherReceiveNorCast()
+        {
+            LiveLook.ResetForTest(classic: false, pinned: false);
+            var glow = MapMaterial("ClassicMap", BlendMode.SrcAlpha, BlendMode.One, true, true, .5f);
+            var film = MapMaterial("ClassicMap", BlendMode.SrcAlpha, BlendMode.OneMinusSrcAlpha, false, true, .5f);
+            var uncut = MapMaterial("ClassicMap", BlendMode.SrcAlpha, BlendMode.OneMinusSrcAlpha, true, false, 0);
+            var premul = MapMaterial("ClassicMap", BlendMode.One, BlendMode.OneMinusSrcAlpha, true, true, .5f);
+            try
+            {
+                foreach (var m in new[] { glow, film, uncut, premul })
+                {
+                    ShadowSettings.Material(m, "map");
+                    Assert.That(m.GetFloat("_ShadowReceive"), Is.EqualTo(0), $"{m.GetFloat("_SrcBlend")}/{m.GetFloat("_DstBlend")} zw {m.GetFloat("_ZWrite")}");
+                    Assert.IsFalse(m.GetShaderPassEnabled("ShadowCaster"));
+                    Assert.IsFalse(ShadowSettings.PlantCasts(m));
+                }
+            }
+            finally
+            {
+                Object.DestroyImmediate(glow); Object.DestroyImmediate(film);
+                Object.DestroyImmediate(uncut); Object.DestroyImmediate(premul);
+            }
+        }
+
+        [Test]
+        public void ClassicKeepsCutCardsUnshadowed()
+        {
+            var tuft = MapMaterial("ClassicMap", BlendMode.SrcAlpha, BlendMode.OneMinusSrcAlpha, true, true, .5f);
+            try
+            {
+                LiveLook.ResetForTest(classic: true, pinned: true);
+                ShadowSettings.Material(tuft, "map");
+                Assert.That(tuft.GetFloat("_ShadowReceive"), Is.EqualTo(0), "--look=classic: untouched");
+                Assert.IsFalse(ShadowSettings.PlantCasts(tuft));
+            }
+            finally { LiveLook.ResetForTest(classic: false, pinned: false); Object.DestroyImmediate(tuft); }
+        }
+
+        private static string[] FoliageShaders()
+        {
+            string look = Path.GetFullPath(Path.Combine(Application.dataPath, "FFXU", "Runtime", "Look"));
+            var all = new System.Collections.Generic.List<string>();
+            foreach (var dir in new[] { "Foliage", "Flora" })
+                foreach (var f in Directory.GetFiles(Path.Combine(look, dir), "*.shader", SearchOption.AllDirectories))
+                    if (!f.EndsWith("PathReliefBake.shader")) all.Add(f); // a texture bake, never drawn in the room
+            return all.ToArray();
+        }
+
+        [Test]
+        public void EveryFoliagePassTakesTheRoomsShadow()
+        {
+            // lane B401: every grass and plant kind receives: its forward pass compiles FFXU_SHADOWS and calls the map's
+            // receive (directly, or through the classic Frag it wraps)
+            var shaders = FoliageShaders();
+            Assert.That(shaders.Length, Is.GreaterThanOrEqualTo(9), "Foliage + Flora shaders found");
+            var pass = new Regex("\"LightMode\"\\s*=\\s*\"UniversalForward\"[\\s\\S]*?ENDHLSL", RegexOptions.CultureInvariant);
+            foreach (var path in shaders)
+            {
+                string text = File.ReadAllText(path);
+                var forward = pass.Match(text);
+                Assert.IsTrue(forward.Success, Path.GetFileName(path) + ": a forward pass");
+                StringAssert.Contains("multi_compile_fragment _ FFXU_SHADOWS", forward.Value, Path.GetFileName(path) + " compiles the shadow keyword");
+                bool wrapsClassic = text.Contains("FoliageSurface.hlsl") || text.Contains("FloraMossSurface.hlsl") || text.Contains("FloraPathSurface.hlsl");
+                Assert.IsTrue(wrapsClassic || text.Contains("FfxuMapShadow("), Path.GetFileName(path) + " applies the receive");
+            }
+        }
+
+        [Test]
+        public void PlantCardsReceiveUpAndCastFromBothFacesWithTheirSway()
+        {
+            // lane B401: a tuft card's own normal faced half its blades away from the sun, which the receive's facing
+            // term left lit; one-sided cards cast from one face only; the caster stood still while the blades swayed
+            string look = Path.GetFullPath(Path.Combine(Application.dataPath, "FFXU", "Runtime", "Look", "Foliage"));
+            string surface = File.ReadAllText(Path.Combine(look, "FoliageSurface.hlsl"));
+            StringAssert.Contains("c.normal = float3(0, 1, 0);", surface);
+            StringAssert.Contains("FfxuSunVisible(", surface);
+            string map = File.ReadAllText(Path.Combine(look, "Resources", "FoliageMap.shader"));
+            var caster = Regex.Match(map, "\"LightMode\"=\"ShadowCaster\"[\\s\\S]*?ENDHLSL");
+            Assert.IsTrue(caster.Success);
+            StringAssert.Contains("Cull Off", caster.Value);
+            StringAssert.Contains("#pragma vertex FoliageVert", caster.Value);
+        }
+
+        [Test]
+        public void NonAddBlendOpCutMaterialsNeitherReceiveNorCast()
+        {
+            // lane B401 review: subtractive / reverse-subtractive cut blends are darkening effects, not opaque-like
+            // cut surfaces, so IsCutSurface must require BlendOp.Add
+            LiveLook.ResetForTest(classic: false, pinned: false);
+            var sub = MapMaterial("ClassicMap", BlendMode.SrcAlpha, BlendMode.OneMinusSrcAlpha, true, true, .5f);
+            var revSub = MapMaterial("ClassicMap", BlendMode.SrcAlpha, BlendMode.OneMinusSrcAlpha, true, true, .5f);
+            sub.SetFloat("_BlendOp", (float)BlendOp.Subtract);
+            revSub.SetFloat("_BlendOp", (float)BlendOp.ReverseSubtract);
+            try
+            {
+                foreach (var m in new[] { sub, revSub })
+                {
+                    ShadowSettings.Material(m, "map");
+                    Assert.That(m.GetFloat("_ShadowReceive"), Is.EqualTo(0), $"BlendOp {m.GetFloat("_BlendOp")} must not receive");
+                    Assert.IsFalse(m.GetShaderPassEnabled("ShadowCaster"));
+                    Assert.IsFalse(ShadowSettings.PlantCasts(m));
+                }
+            }
+            finally { Object.DestroyImmediate(sub); Object.DestroyImmediate(revSub); }
+        }
+
+        [Test]
+        public void TwoSidedPlantCasterFlipsBackFacingNormalTowardLight()
+        {
+            // lane B401 review: FoliageMap's ShadowCaster is Cull Off, so half of a plant's cards have vertex normals
+            // facing away from _LightDirection; URP's negative normal bias would push those vertices toward the sun
+            // and cancel depth bias unless the normal is flipped toward _LightDirection first.
+            string look = Path.GetFullPath(Path.Combine(Application.dataPath, "FFXU", "Runtime", "Look", "Foliage"));
+            string surface = File.ReadAllText(Path.Combine(look, "FoliageSurface.hlsl"));
+            var caster = Regex.Match(surface, "#if FFXU_SHADOW_CASTER[\\s\\S]*?#else");
+            Assert.IsTrue(caster.Success, "FoliageVert must have an FFXU_SHADOW_CASTER branch");
+            StringAssert.Contains("_LightDirection", caster.Value, "two-sided caster must check normal against _LightDirection");
+            StringAssert.DoesNotContain("FfxuShadowCasterClip(world, c.normal)", caster.Value, "must pass light-facing normal, not raw c.normal");
+        }
+
+        [Test]
+        public void DrawPlantShadowsRespectsLegacySkySkinAndPropertyBlock()
+        {
+            // lane B401 review: DrawPlantShadows must honour --shadows-legacy-plants (even for solid plant submeshes
+            // inside room-sized parts), skip sky domes and SkinnedMeshRenderers, and forward per-renderer property
+            // blocks (UV scroll/morph/HiddenParts) without allocating per frame.
+            string runtime = File.ReadAllText(Path.Combine(Application.dataPath, "FFXU", "Runtime", "Look", "Foliage", "FoliageRuntime.cs"));
+            var draw = Regex.Match(runtime, @"private void DrawPlantShadows\(\)[\s\S]*?private void CountPlantShadows\(\)");
+            Assert.IsTrue(draw.Success, "DrawPlantShadows method found");
+            StringAssert.Contains("LegacyPlants", draw.Value, "--shadows-legacy-plants must stop DrawPlantShadows for solid plants too");
+            StringAssert.Contains("IsSky", draw.Value, "sky domes must never cast plant shadows");
+            StringAssert.Contains("HasBones", draw.Value, "bone-skinned renderers must not draw unskinned bind-pose shadows via RenderMesh");
+            StringAssert.DoesNotContain("s.Skin != null", draw.Value, "morph-target-only SkinnedMeshRenderers (zero bones) must still cast");
+            StringAssert.Contains("GetPropertyBlock", draw.Value, "per-renderer property blocks must be forwarded to RenderParams");
+
+            Assert.IsTrue(FoliageRuntime.ShouldDrawPlantShadows(foliageOn: true, shadowsOn: true, classic: false, fallbackActive: false, legacyPlants: false));
+            Assert.IsFalse(FoliageRuntime.ShouldDrawPlantShadows(foliageOn: true, shadowsOn: true, classic: false, fallbackActive: false, legacyPlants: true), "legacy flag suppresses standalone plant casters");
+            Assert.IsFalse(FoliageRuntime.ShouldDrawPlantShadows(foliageOn: true, shadowsOn: true, classic: true, fallbackActive: false, legacyPlants: false), "Classic never draws plant shadows");
+            Assert.IsFalse(FoliageRuntime.ShouldDrawPlantShadows(foliageOn: true, shadowsOn: true, classic: false, fallbackActive: true, legacyPlants: false), "B149 fallback suppresses standalone plant casters");
+            Assert.IsFalse(FoliageRuntime.ShouldDrawPlantShadows(foliageOn: false, shadowsOn: true, classic: false, fallbackActive: false, legacyPlants: false), "Foliage Off suppresses standalone plant casters");
+
+            Assert.IsTrue(FoliageRuntime.PartDrawsPlantShadowAlone(hasPlants: true, isSky: false, hasBones: false, ShadowCastingMode.Off, rendererActive: true));
+            Assert.IsFalse(FoliageRuntime.PartDrawsPlantShadowAlone(hasPlants: true, isSky: true, hasBones: false, ShadowCastingMode.Off, rendererActive: true), "sky domes never cast");
+            Assert.IsFalse(FoliageRuntime.PartDrawsPlantShadowAlone(hasPlants: true, isSky: false, hasBones: true, ShadowCastingMode.Off, rendererActive: true), "bone-skinned renderers never draw unskinned RenderMesh");
+            Assert.IsFalse(FoliageRuntime.PartDrawsPlantShadowAlone(hasPlants: true, isSky: false, hasBones: false, ShadowCastingMode.On, rendererActive: true), "prop-sized parts already casting are not doubled");
+            Assert.IsFalse(FoliageRuntime.PartDrawsPlantShadowAlone(hasPlants: true, isSky: false, hasBones: false, ShadowCastingMode.Off, rendererActive: false), "hidden parts never cast");
+        }
+
+        [Test]
+        public void MorphTargetOnlySkinnedPlantStillCastsAlone()
+        {
+            // lane B401 review: glTFast creates a SkinnedMeshRenderer with zero bones for any map mesh with morph
+            // targets (4/6 tuft parts in nagi00, 99/111 plant submeshes in mihn04). Only genuinely bone-skinned
+            // renderers must be skipped; morph-only plants must still cast through DrawPlantShadows.
+            string runtime = File.ReadAllText(Path.Combine(Application.dataPath, "FFXU", "Runtime", "Look", "Foliage", "FoliageRuntime.cs"));
+            var draw = Regex.Match(runtime, @"private void DrawPlantShadows\(\)[\s\S]*?private void CountPlantShadows\(\)");
+            Assert.IsTrue(draw.Success);
+            StringAssert.DoesNotContain("s.Skin != null", draw.Value, "morph-only SkinnedMeshRenderers (zero bones) must still cast");
+            var count = Regex.Match(runtime, @"private void CountPlantShadows\(\)[\s\S]*?private readonly Dictionary");
+            Assert.IsTrue(count.Success);
+            StringAssert.DoesNotContain("s.Skin == null", count.Value, "CountPlantShadows must match DrawPlantShadows on morph-only SkinnedMeshRenderers");
+
+            var go = new GameObject("MorphPlant");
+            var bone = new GameObject("Bone");
+            var mesh = new Mesh();
+            mesh.vertices = new[] { Vector3.zero, Vector3.up, Vector3.right };
+            mesh.triangles = new[] { 0, 1, 2 };
+            mesh.AddBlendShapeFrame("sway", 100f, new[] { Vector3.zero, new Vector3(0.1f, 0f, 0f), Vector3.zero }, null, null);
+            try
+            {
+                var smr = go.AddComponent<SkinnedMeshRenderer>();
+                smr.sharedMesh = mesh;
+                Assert.IsFalse(FoliageRuntime.HasBoneSkinning(smr, mesh), "morph-only SkinnedMeshRenderer has no bones");
+
+                smr.bones = new[] { bone.transform };
+                Assert.IsTrue(FoliageRuntime.HasBoneSkinning(smr, mesh), "bone-skinned SkinnedMeshRenderer is detected");
+            }
+            finally
+            {
+                Object.DestroyImmediate(mesh);
+                Object.DestroyImmediate(bone);
+                Object.DestroyImmediate(go);
+            }
+        }
+
+        [Test]
+        public void FarSkyAndEmissiveCutMaterialsNeitherReceiveNorCast()
+        {
+            // lane B401 review: across 224 3D maps, 132 blended+cut+depth-writing materials are far/sky-class
+            // (dobjKind == 1, ClassicMaterials.RenderQueue 2600..3099) or postTransparent (>= 3790), and 20 are
+            // self-lit emissive billboards/lights (_Emissiveness >= 0.5 in znkd03/07/08/09/14). None of those
+            // should take room shadows or cast plant shadows, while normal room cut surfaces (queue 3100..3599) still do.
+            LiveLook.ResetForTest(classic: false, pinned: false);
+            var farSky = MapMaterial("ClassicMap", BlendMode.SrcAlpha, BlendMode.OneMinusSrcAlpha, true, true, .5f);
+            var postCut = MapMaterial("ClassicMap", BlendMode.SrcAlpha, BlendMode.OneMinusSrcAlpha, true, true, .5f);
+            var neon = MapMaterial("ClassicMap", BlendMode.SrcAlpha, BlendMode.OneMinusSrcAlpha, true, true, .5f);
+            var roomTuft = MapMaterial("ClassicMap", BlendMode.SrcAlpha, BlendMode.OneMinusSrcAlpha, true, true, .5f);
+            farSky.renderQueue = ClassicMaterials.RenderQueue(ClassicMaterials.EffectiveRenderOrder(0, dobjKind: 1), layer: false, post: false, blend: true);
+            postCut.renderQueue = ClassicMaterials.RenderQueue(0, layer: false, post: true, blend: true);
+            neon.renderQueue = ClassicMaterials.RenderQueue(0, layer: false, post: false, blend: true);
+            neon.SetVector("_Emissiveness", new Vector4(.52f, .52f, .52f, 1f));
+            roomTuft.renderQueue = ClassicMaterials.RenderQueue(0, layer: false, post: false, blend: true);
+            try
+            {
+                foreach (var m in new[] { farSky, postCut, neon })
+                {
+                    ShadowSettings.Material(m, "map");
+                    Assert.That(m.GetFloat("_ShadowReceive"), Is.EqualTo(0), $"queue={m.renderQueue} em={m.GetVector("_Emissiveness")} must not receive");
+                    Assert.IsFalse(m.GetShaderPassEnabled("ShadowCaster"));
+                    Assert.IsFalse(ShadowSettings.PlantCasts(m));
+                }
+                ShadowSettings.Material(roomTuft, "map");
+                Assert.That(roomTuft.GetFloat("_ShadowReceive"), Is.EqualTo(1), "normal room cut tuft still receives");
+                Assert.IsTrue(ShadowSettings.PlantCasts(roomTuft), "normal room cut tuft still casts");
+            }
+            finally
+            {
+                Object.DestroyImmediate(farSky);
+                Object.DestroyImmediate(postCut);
+                Object.DestroyImmediate(neon);
+                Object.DestroyImmediate(roomTuft);
             }
         }
     }
