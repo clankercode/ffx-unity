@@ -1763,6 +1763,7 @@ namespace FFXU.Runtime.Looks.Foliage
                 explicitSpeed = sp;
             int battleCostSeconds = GameSettings.Int("foliage-battle-cost", 0);
             int stripTarget = Math.Max(12, GameSettings.Int("foliage-strip-frames", 48));
+            bool expectCold = GameSettings.Flag("foliage-expect-cold");
 
             var modes = new List<string>();
             foreach (var raw in modesSpec.Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries))
@@ -1774,18 +1775,26 @@ namespace FFXU.Runtime.Looks.Foliage
             if (modes.Count == 0) modes.Add("win");
 
             _report.AppendLine(FormattableString.Invariant(
-                $"after-battle start: room={startLevel} (map {startMap}, biome {foliage.RoomBiome}), battle={bf},{bg},{bn}, modes={string.Join(",", modes)}"));
+                $"after-battle start: room={startLevel} (map {startMap}, biome {foliage.RoomBiome}, look={(LiveLook.Classic ? "classic" : "remastered")}), battle={bf},{bg},{bn}, modes={string.Join(",", modes)}"));
 
             bool costMeasured = false;
             for (int mi = 0; mi < modes.Count && !late(); mi++)
             {
                 string mode = modes[mi];
                 string tag = $"{mi:00}-{mode}";
+                if (mode == "leak20")
+                {
+                    bool leakOk = false;
+                    yield return BattleLeak20Check(host, foliage, startLevel, bf, bg, bn, explicitSpeed > 0 ? explicitSpeed : 4.0, late, r => leakOk = r);
+                    if (!leakOk) ok = false;
+                    continue;
+                }
                 while (!late() && (!Settled(host) || !foliage.Ready)) yield return null;
                 if (late() || StateView3D.Instance?.MapLevel != startLevel)
                 { ok = false; _report.AppendLine($"  FAIL [{tag}]: did not settle on {startLevel} before battle ({Where(host)})"); break; }
                 for (int i = 0; i < 8; i++) yield return null;
 
+                bool classicStart = LiveLook.Classic;
                 int prePlants = foliage.Plants;
                 int preGround = foliage.GroundParts;
                 int preBlades = foliage.Blades;
@@ -1798,15 +1807,17 @@ namespace FFXU.Runtime.Looks.Foliage
                 int preUnderwater = foliage.UnderwaterCount;
                 int preGenerated = preCover + preBushes + preDetail + preJoints + preVines + preUnderwater;
                 _report.AppendLine(FormattableString.Invariant(
-                    $"  [{tag}] pre ({startLevel}): plants={prePlants}, ground={preGround}, blades={preBlades}, cover={preCover}, bushes={preBushes}, moss={preMoss}, detail={preDetail}, joints={preJoints}, vines={preVines}, uw={preUnderwater}"));
-                if (prePlants + preBlades + preCover + preBushes + preMoss == 0)
+                    $"  [{tag}] pre ({startLevel}, {(classicStart ? "classic" : "remastered")}): plants={prePlants}, ground={preGround}, blades={preBlades}, cover={preCover}, bushes={preBushes}, moss={preMoss}, detail={preDetail}, joints={preJoints}, vines={preVines}, uw={preUnderwater}"));
+                if (!classicStart && prePlants + preBlades + preCover + preBushes + preMoss == 0)
                 { ok = false; _report.AppendLine($"  FAIL [{tag}]: starting room {startLevel} has no foliage/flora"); continue; }
 
-                yield return Shot(Path.Combine(_dir, $"{tag}-pre-remastered.png"), t => Destroy(t));
+                yield return Shot(Path.Combine(_dir, $"{tag}-pre-{(classicStart ? "classic" : "remastered")}.png"), t => Destroy(t));
 
                 // For game-over retry, write a fresh Anywhere quick save on this room, then trigger AtelJumpGameOver
                 // (SavesTestHook(1), which runs from field free control) -> Opening -> Title -> Load quick save.
                 bool sawParkedInBattle = false;
+                bool evictedInBattle = false;
+                bool switchedF7InBattle = false;
                 if (mode == "retry")
                 {
                     var ui = UI.Ui.Instance;
@@ -1832,6 +1843,27 @@ namespace FFXU.Runtime.Looks.Foliage
                 }
                 else
                 {
+                    // For load-during-battle mode, write a fresh quick save on startLevel before entering battle.
+                    Saves.SaveEntry? loadTarget = null;
+                    if (mode == "load")
+                    {
+                        var ui = UI.Ui.Instance;
+                        if (ui == null) { ok = false; _report.AppendLine($"  FAIL [{tag}]: Ui.Instance is null"); continue; }
+                        double saveWait = Time.realtimeSinceStartupAsDouble + 10.0;
+                        while (!late() && Time.realtimeSinceStartupAsDouble < saveWait && (ui.SaveBusy || host.Game!.SaveAvailability != 1))
+                            yield return null;
+                        ui.SaveHere(host.Game!);
+                        if (!ui.SaveBusy)
+                        { ok = false; _report.AppendLine($"  FAIL [{tag}]: quick save refused ({host.Game!.LastError})"); continue; }
+                        double savingLimit = Time.realtimeSinceStartupAsDouble + 15.0;
+                        while (!late() && Time.realtimeSinceStartupAsDouble < savingLimit && ui.SaveBusy) yield return null;
+                        var userSaves = ui.SaveLibrary.Read().FindAll(e => !e.Stock);
+                        if (ui.SaveBusy || userSaves.Count == 0)
+                        { ok = false; _report.AppendLine($"  FAIL [{tag}]: quick save did not complete"); continue; }
+                        loadTarget = userSaves[0];
+                        for (int i = 0; i < 6; i++) yield return null;
+                    }
+
                     // Configure speed and boosters for battle modes.
                     double runSpeed = explicitSpeed > 0 ? explicitSpeed : (mode == "auto" ? 3.0 : 1.0);
                     host.Game!.SetSpeed(runSpeed);
@@ -1857,6 +1889,37 @@ namespace FFXU.Runtime.Looks.Foliage
                     for (int i = 0; i < 3; i++) yield return null;
                     sawParkedInBattle = foliage.ParkedForBattle;
 
+                    if (mode == "f7")
+                    {
+                        if (!LiveLook.Pinned)
+                        {
+                            LiveLook.Set(true, "after-battle-f7");
+                            switchedF7InBattle = true;
+                            for (int i = 0; i < 4; i++) yield return null;
+                            evictedInBattle = !foliage.ParkedForBattle;
+                            CountFoliageResources(out int f7Meshes, out int f7Mats, out int f7PathRt, out int f7TmpRt);
+                            _report.AppendLine(FormattableString.Invariant(
+                                $"  [{tag}] after F7 in battle: parked={foliage.ParkedForBattle}, foliageMeshes={f7Meshes}, foliageMats={f7Mats}, pathRT={f7PathRt}, tempRT={f7TmpRt}"));
+                            if (!evictedInBattle || f7Meshes != 0 || f7Mats != 0 || f7PathRt != 0 || f7TmpRt != 0)
+                            { ok = false; _report.AppendLine($"  FAIL [{tag}]: F7 in battle did not evict parked foliage resources (parked={foliage.ParkedForBattle}, meshes={f7Meshes}, mats={f7Mats}, pathRT={f7PathRt}, tempRT={f7TmpRt})"); }
+                        }
+                        else
+                        { ok = false; _report.AppendLine($"  FAIL [{tag}]: F7 mode requires switchable look (omit --look=)"); }
+                    }
+                    else if (mode == "load" && loadTarget != null)
+                    {
+                        var ui = UI.Ui.Instance;
+                        if (ui == null || !ui.LoadSave(loadTarget))
+                        { ok = false; _report.AppendLine($"  FAIL [{tag}]: LoadSave during battle refused"); continue; }
+                        for (int i = 0; i < 4; i++) yield return null;
+                        evictedInBattle = !foliage.ParkedForBattle;
+                        CountFoliageResources(out int ldMeshes, out int ldMats, out int ldPathRt, out int ldTmpRt);
+                        _report.AppendLine(FormattableString.Invariant(
+                            $"  [{tag}] after LoadSave in battle: parked={foliage.ParkedForBattle}, loadActive={Saves.LoadCover.Rule.Active}, foliageMeshes={ldMeshes}, foliageMats={ldMats}, pathRT={ldPathRt}, tempRT={ldTmpRt}"));
+                        if (!evictedInBattle || ldMeshes != 0 || ldMats != 0 || ldPathRt != 0 || ldTmpRt != 0)
+                        { ok = false; _report.AppendLine($"  FAIL [{tag}]: LoadSave during battle did not evict parked foliage resources"); }
+                    }
+
                     // Optional battle cost measurement (measures CPU main-work, render, GPU, memory and RTs while in battle).
                     if (battleCostSeconds > 0 && !costMeasured)
                     {
@@ -1870,7 +1933,7 @@ namespace FFXU.Runtime.Looks.Foliage
                 // Drive the requested exit from battle / game-over until StateView3D switches back to startLevel.
                 bool leftStartRoom = true;
                 double driveStart = Time.realtimeSinceStartupAsDouble;
-                double driveLimit = driveStart + (mode == "retry" ? 90.0 : 50.0);
+                double driveLimit = driveStart + (mode == "retry" || mode == "load" ? 90.0 : 50.0);
                 double nextTap = driveStart + 0.35;
                 double winSentAt = -10.0;
                 bool loadAccepted = false;
@@ -1885,10 +1948,16 @@ namespace FFXU.Runtime.Looks.Foliage
                     if (cur != null && stall.Check(now, $"after-battle {tag} drive", cur.Update, 15.0, $"battle exit ({mode})"))
                     { ok = false; _report.AppendLine($"  FAIL [{tag}]: {stall.Message}"); break; }
 
-                    if (world != null && leftStartRoom && world.MapLevel == startLevel)
+                    if (mode == "load")
+                    {
+                        if (world != null && world.MapLevel == startLevel && !Saves.LoadCover.Rule.Asked
+                            && !(cur != null && (cur.World.MapChange || cur.World.MapLoading || cur.World.SceneLoading)))
+                            break;
+                    }
+                    else if (world != null && leftStartRoom && world.MapLevel == startLevel)
                         break;
 
-                    if (mode == "win")
+                    if (mode == "win" || mode == "f7")
                     {
                         if (cur != null && cur.World.Battle && cur.Menus.BattleWindow != 0 && !cur.Menus.BattleEnd.Open && now - winSentAt > 3.0)
                         {
@@ -2133,60 +2202,226 @@ namespace FFXU.Runtime.Looks.Foliage
                 }
 
                 // Wait for any late rebuild to settle, then shoot frozen Remastered vs Classic references.
+                bool classicNow = LiveLook.Classic;
                 while (!late() && !foliage.Ready) yield return null;
                 for (int i = 0; i < 6; i++) yield return null;
                 host.HoldPause(this, true);
                 GameStateView.Frozen = true;
                 for (int i = 0; i < 4; i++) yield return null;
                 Texture2D? postRem = null, postCls = null;
-                foliage.Apply(true, true, true);
-                yield return null;
-                yield return Shot(Path.Combine(_dir, $"{tag}-post-remastered.png"), t => postRem = t);
-                foliage.Apply(false, false, false);
-                yield return null;
-                yield return Shot(Path.Combine(_dir, $"{tag}-post-classic.png"), t => postCls = t);
-                foliage.Apply(true, true, true);
+                if (classicNow)
+                {
+                    yield return Shot(Path.Combine(_dir, $"{tag}-post-classic.png"), t => postCls = t);
+                }
+                else
+                {
+                    foliage.Apply(true, true, true);
+                    yield return null;
+                    yield return Shot(Path.Combine(_dir, $"{tag}-post-remastered.png"), t => postRem = t);
+                    foliage.Apply(false, false, false);
+                    yield return null;
+                    yield return Shot(Path.Combine(_dir, $"{tag}-post-classic.png"), t => postCls = t);
+                    foliage.Apply(true, true, true);
+                }
                 GameStateView.Frozen = false;
                 host.HoldPause(this, false);
 
-                long settledRemVsClassic = DiffPixels(postRem, postCls);
+                long settledRemVsClassic = !classicNow ? DiffPixels(postRem, postCls) : 0;
                 long firstBrightVsClassic = firstBrightTex != null ? DiffPixels(firstBrightTex, postCls) : -1;
-                long firstBrightVsRem = firstBrightTex != null ? DiffPixels(firstBrightTex, postRem) : -1;
+                long firstBrightVsRem = !classicNow && firstBrightTex != null ? DiffPixels(firstBrightTex, postRem) : -1;
                 if (postRem != null) Destroy(postRem);
                 if (postCls != null) Destroy(postCls);
                 if (firstBrightTex != null) Destroy(firstBrightTex);
 
                 int passDelta = passAfterFirstFewUncov - passBeforeFirstUncov;
-                bool expectKept = mode != "retry";
+                bool expectKept = !classicNow && !expectCold && mode != "retry" && mode != "f7" && mode != "load";
                 _report.AppendLine(FormattableString.Invariant(
-                    $"  [{tag}] post ({startLevel}): parkedInBattle={sawParkedInBattle}, returnNotReady={returnNotReadyFrames}f, returnMissing={returnMissingFloraFrames}f, returnHold={returnRevealHoldFrames}f, setupFrames={foliage.SetupFrames}, ")
+                    $"  [{tag}] post ({startLevel}, {(classicNow ? "classic" : "remastered")}): parkedInBattle={sawParkedInBattle}, returnNotReady={returnNotReadyFrames}f, returnMissing={returnMissingFloraFrames}f, returnHold={returnRevealHoldFrames}f, setupFrames={foliage.SetupFrames}, ")
                     + FormattableString.Invariant($"uncov={uncoveredCount}f, uncovNotReady={uncoveredNotReady}f, uncovMissing={uncoveredMissingFlora}f, uncovBeforeReveal={foliage.UncoveredFramesBeforeReveal}f, visRebuildsUncov={visRebuildsDuringUncov}, ")
                     + FormattableString.Invariant($"minUncov(plants={minUncovPlants}, blades={minUncovBlades}, cover={minUncovCover}, moss={minUncovMoss}), ")
                     + FormattableString.Invariant($"first3PassDelta={passDelta}, settledRemVsCls={settledRemVsClassic}px, firstBright(u{firstBrightUncov})VsCls={firstBrightVsClassic}px, firstBrightVsRem={firstBrightVsRem}px"));
 
-                if (expectKept)
+                if (classicNow)
                 {
-                    if (!sawParkedInBattle) { ok = false; _report.AppendLine($"  FAIL [{tag}]: field foliage was not parked during battle"); }
-                    if (returnNotReadyFrames > 0) { ok = false; _report.AppendLine($"  FAIL [{tag}]: kept foliage was not Ready on {returnNotReadyFrames} return frame(s)"); }
-                    if (returnMissingFloraFrames > 0) { ok = false; _report.AppendLine($"  FAIL [{tag}]: kept foliage/grass/flora/moss was missing on {returnMissingFloraFrames} return frame(s)"); }
-                    if (returnRevealHoldFrames > 0 || foliage.SetupFrames > 0) { ok = false; _report.AppendLine($"  FAIL [{tag}]: foliage rebuilt/held after parked battle return (holdFrames={returnRevealHoldFrames}, setupFrames={foliage.SetupFrames})"); }
+                    if (uncoveredCount == 0) { ok = false; _report.AppendLine($"  FAIL [{tag}]: screen never became uncovered after Classic battle return"); }
+                    if (returnRevealHoldFrames > 0) { ok = false; _report.AppendLine($"  FAIL [{tag}]: Classic battle return engaged RevealHold ({returnRevealHoldFrames}f)"); }
+                    if (passDelta > 0) { ok = false; _report.AppendLine($"  FAIL [{tag}]: FloraDrawPass drew in Classic after battle return (delta={passDelta})"); }
                 }
-                if (uncoveredCount == 0) { ok = false; _report.AppendLine($"  FAIL [{tag}]: screen never became uncovered after battle return"); }
-                if (uncoveredNotReady > 0) { ok = false; _report.AppendLine($"  FAIL [{tag}]: foliage was not Ready on {uncoveredNotReady} uncovered frame(s)"); }
-                if (uncoveredMissingFlora > 0) { ok = false; _report.AppendLine($"  FAIL [{tag}]: foliage/grass/flora/moss missing on {uncoveredMissingFlora} uncovered frame(s)"); }
-                if (foliage.UncoveredFramesBeforeReveal > 0) { ok = false; _report.AppendLine($"  FAIL [{tag}]: UncoveredFramesBeforeReveal={foliage.UncoveredFramesBeforeReveal}"); }
-                if (visRebuildsDuringUncov > 0) { ok = false; _report.AppendLine($"  FAIL [{tag}]: {visRebuildsDuringUncov} late visibility rebuild(s) after uncover"); }
-                if (preGenerated > 0 && uncoveredCount >= 3 && passDelta <= 0) { ok = false; _report.AppendLine($"  FAIL [{tag}]: FloraDrawPass did not draw on first uncovered frames (delta={passDelta})"); }
-                if (settledRemVsClassic > 2000 && firstBrightVsClassic < 0)
-                { ok = false; _report.AppendLine($"  FAIL [{tag}]: no bright uncovered frame was captured after battle return"); }
-                if (settledRemVsClassic > 2000 && firstBrightVsClassic >= 0 && firstBrightVsClassic < settledRemVsClassic / 2)
-                { ok = false; _report.AppendLine($"  FAIL [{tag}]: first bright frame matches Classic too closely ({firstBrightVsClassic}px vs settled {settledRemVsClassic}px)"); }
+                else
+                {
+                    if (expectKept)
+                    {
+                        if (!sawParkedInBattle) { ok = false; _report.AppendLine($"  FAIL [{tag}]: field foliage was not parked during battle"); }
+                        if (returnNotReadyFrames > 0) { ok = false; _report.AppendLine($"  FAIL [{tag}]: kept foliage was not Ready on {returnNotReadyFrames} return frame(s)"); }
+                        if (returnMissingFloraFrames > 0) { ok = false; _report.AppendLine($"  FAIL [{tag}]: kept foliage/grass/flora/moss was missing on {returnMissingFloraFrames} return frame(s)"); }
+                        if (returnRevealHoldFrames > 0 || foliage.SetupFrames > 0) { ok = false; _report.AppendLine($"  FAIL [{tag}]: foliage rebuilt/held after parked battle return (holdFrames={returnRevealHoldFrames}, setupFrames={foliage.SetupFrames})"); }
+                    }
+                    if (uncoveredCount == 0) { ok = false; _report.AppendLine($"  FAIL [{tag}]: screen never became uncovered after battle return"); }
+                    if (uncoveredNotReady > 0) { ok = false; _report.AppendLine($"  FAIL [{tag}]: foliage was not Ready on {uncoveredNotReady} uncovered frame(s)"); }
+                    if (uncoveredMissingFlora > 0) { ok = false; _report.AppendLine($"  FAIL [{tag}]: foliage/grass/flora/moss missing on {uncoveredMissingFlora} uncovered frame(s)"); }
+                    if (foliage.UncoveredFramesBeforeReveal > 0) { ok = false; _report.AppendLine($"  FAIL [{tag}]: UncoveredFramesBeforeReveal={foliage.UncoveredFramesBeforeReveal}"); }
+                    if (visRebuildsDuringUncov > 0) { ok = false; _report.AppendLine($"  FAIL [{tag}]: {visRebuildsDuringUncov} late visibility rebuild(s) after uncover"); }
+                    if (preGenerated > 0 && uncoveredCount >= 3 && passDelta <= 0) { ok = false; _report.AppendLine($"  FAIL [{tag}]: FloraDrawPass did not draw on first uncovered frames (delta={passDelta})"); }
+                    if (settledRemVsClassic > 2000 && firstBrightVsClassic < 0)
+                    { ok = false; _report.AppendLine($"  FAIL [{tag}]: no bright uncovered frame was captured after battle return"); }
+                    if (settledRemVsClassic > 2000 && firstBrightVsClassic >= 0 && firstBrightVsClassic < settledRemVsClassic / 2)
+                    { ok = false; _report.AppendLine($"  FAIL [{tag}]: first bright frame matches Classic too closely ({firstBrightVsClassic}px vs settled {settledRemVsClassic}px)"); }
+                }
 
-                // Restore normal speed / off auto-battle between modes.
+                // Restore look / normal speed / off auto-battle between modes.
+                if (switchedF7InBattle && !LiveLook.Pinned) { LiveLook.Set(false, "after-battle-f7-restore"); for (int i = 0; i < 6; i++) yield return null; }
                 host.Game.SetSpeed(1.0);
                 if (host.View.Current is { Boosters: { AutoBattle: true } }) { host.Tap(autoBattleKey); for (int i = 0; i < 6; i++) yield return null; }
             }
 
+            verdict(ok);
+        }
+
+        private static void CountFoliageResources(out int foliageMeshes, out int foliageMats, out int pathRt, out int tempRt)
+        {
+            foliageMeshes = 0;
+            var meshes = Resources.FindObjectsOfTypeAll<Mesh>();
+            for (int i = 0; i < meshes.Length; i++)
+                if (meshes[i] != null && meshes[i].name.EndsWith(" (foliage)", StringComparison.Ordinal)) foliageMeshes++;
+            foliageMats = 0;
+            var mats = Resources.FindObjectsOfTypeAll<Material>();
+            for (int i = 0; i < mats.Length; i++)
+            {
+                var m = mats[i];
+                if (m == null) continue;
+                string n = m.name;
+                if (n.EndsWith(" (foliage)", StringComparison.Ordinal) || n.EndsWith(" (moss)", StringComparison.Ordinal)
+                    || n.EndsWith(" (path)", StringComparison.Ordinal))
+                    foliageMats++;
+            }
+            CountPathRenderTextures(out _, out pathRt, out tempRt);
+        }
+
+        private IEnumerator BattleLeak20Check(GameHost host, FoliageRuntime foliage, string startLevel,
+            int bf, int bg, int bn, double speed, Func<bool> late, Action<bool> verdict)
+        {
+            const int confirmKey = 0x1c;
+            const int totalBattles = 20;
+            bool ok = true;
+            var stall = new SelfTestProgress("FoliageLeak20");
+            host.Game!.SetSpeed(speed);
+
+            int baseMeshes = -1, baseMats = -1, basePathRt = -1, baseTmpRt = -1, baseTotRt = -1;
+            long baseAlloc = 0;
+            for (int b = 1; b <= totalBattles && !late(); b++)
+            {
+                while (!late() && (!Settled(host) || !foliage.Ready)) yield return null;
+                if (late() || StateView3D.Instance?.MapLevel != startLevel)
+                { ok = false; _report.AppendLine($"  FAIL [leak20 #{b}]: did not settle on {startLevel}"); break; }
+                if (!host.Game.RequestBattle(bf, bg, bn))
+                { ok = false; _report.AppendLine($"  FAIL [leak20 #{b}]: RequestBattle refused: {host.Game.LastError}"); break; }
+
+                double lim = Time.realtimeSinceStartupAsDouble + 25.0;
+                while (!late() && Time.realtimeSinceStartupAsDouble < lim
+                    && !(host.View.Current is { World: { Battle: true } } && StateView3D.Instance is { MapLevel: var ml } && ml.StartsWith("/btlmap/", StringComparison.Ordinal)))
+                    yield return null;
+                if (host.View.Current?.World.Battle != true)
+                { ok = false; _report.AppendLine($"  FAIL [leak20 #{b}]: did not enter battle"); break; }
+                yield return null;
+                yield return null;
+                if (!foliage.ParkedForBattle)
+                { ok = false; _report.AppendLine($"  FAIL [leak20 #{b}]: foliage was not parked during battle"); break; }
+
+                double driveStart = Time.realtimeSinceStartupAsDouble;
+                double driveLimit = driveStart + 40.0;
+                double winSent = -10.0, nextTap = driveStart + 0.25;
+                while (!late() && Time.realtimeSinceStartupAsDouble < driveLimit)
+                {
+                    var cur = host.View.Current;
+                    var world = StateView3D.Instance;
+                    double now = Time.realtimeSinceStartupAsDouble;
+                    if (cur != null && stall.Check(now, $"leak20 #{b}", cur.Update, 15.0, "battle exit"))
+                    { ok = false; _report.AppendLine($"  FAIL [leak20 #{b}]: {stall.Message}"); break; }
+                    if (world != null && world.MapLevel == startLevel) break;
+                    if (cur != null && cur.World.Battle && cur.Menus.BattleWindow != 0 && !cur.Menus.BattleEnd.Open && now - winSent > 2.5)
+                    {
+                        host.Game.RequestBattleWin();
+                        winSent = now;
+                    }
+                    else if (cur != null && now >= nextTap && (cur.Menus.BattleEnd.Open || !cur.World.Battle || (now - driveStart > 1.2 && winSent > 0)))
+                    {
+                        if (SelfTestInput.TapIfIdle(host, confirmKey, 2)) nextTap = now + 0.25;
+                    }
+                    yield return null;
+                }
+                if (StateView3D.Instance?.MapLevel != startLevel)
+                { ok = false; _report.AppendLine($"  FAIL [leak20 #{b}]: did not return to {startLevel}"); break; }
+                if (!foliage.Ready || foliage.SetupFrames > 0)
+                { ok = false; _report.AppendLine($"  FAIL [leak20 #{b}]: rebuilt on return (ready={foliage.Ready}, setupFrames={foliage.SetupFrames})"); break; }
+
+                // Tap through any trailing results/fade briefly until settled.
+                double settleLim = Time.realtimeSinceStartupAsDouble + 10.0;
+                nextTap = Time.realtimeSinceStartupAsDouble + 0.2;
+                while (!late() && Time.realtimeSinceStartupAsDouble < settleLim && !Settled(host))
+                {
+                    var cur = host.View.Current;
+                    double now = Time.realtimeSinceStartupAsDouble;
+                    if (cur?.Menus.BattleEnd.Open == true && now >= nextTap && SelfTestInput.TapIfIdle(host, confirmKey, 2))
+                        nextTap = now + 0.25;
+                    yield return null;
+                }
+
+                if (b == 1 || b == 5 || b == 10 || b == 15 || b == totalBattles)
+                {
+                    GC.Collect();
+                    GC.WaitForPendingFinalizers();
+                    CountFoliageResources(out int meshes, out int mats, out int pathRt, out int tmpRt);
+                    CountPathRenderTextures(out int totRt, out _, out _);
+                    long natMem = UnityEngine.Profiling.Profiler.GetTotalAllocatedMemoryLong();
+                    long manMem = GC.GetTotalMemory(true);
+                    if (b == 1) { baseMeshes = meshes; baseMats = mats; basePathRt = pathRt; baseTmpRt = tmpRt; baseTotRt = totRt; baseAlloc = natMem; }
+                    _report.AppendLine(FormattableString.Invariant(
+                        $"  [leak20 #{b:00}/{totalBattles}] totalRT={totRt} pathRT={pathRt} tempRT={tmpRt} foliageMeshes={meshes} foliageMats={mats} alloc={natMem / (1024.0 * 1024.0):F1}MB gc={manMem / (1024.0 * 1024.0):F1}MB"));
+                    if (meshes != baseMeshes || mats != baseMats || pathRt != basePathRt || tmpRt != baseTmpRt)
+                    {
+                        ok = false;
+                        _report.AppendLine(FormattableString.Invariant(
+                            $"  FAIL [leak20 #{b:00}]: foliage resource drift (meshes {baseMeshes}->{meshes}, mats {baseMats}->{mats}, pathRT {basePathRt}->{pathRt}, tempRT {baseTmpRt}->{tmpRt})"));
+                    }
+                    if (b == totalBattles && totRt > baseTotRt + 2)
+                    {
+                        ok = false;
+                        _report.AppendLine(FormattableString.Invariant($"  FAIL [leak20]: totalRT grew from {baseTotRt} to {totRt}"));
+                    }
+                    if (b == totalBattles && (natMem - baseAlloc) > 32L * 1024 * 1024)
+                    {
+                        ok = false;
+                        _report.AppendLine(FormattableString.Invariant(
+                            $"  FAIL [leak20]: native alloc grew by {(natMem - baseAlloc) / (1024.0 * 1024.0):F1} MB over {totalBattles} battles"));
+                    }
+                }
+            }
+
+            // Verify clean eviction after the 20 battles: enter battle 21, press F7 -> all parked foliage resources drop to 0.
+            if (ok && !late() && !LiveLook.Pinned && host.Game.RequestBattle(bf, bg, bn))
+            {
+                double lim = Time.realtimeSinceStartupAsDouble + 25.0;
+                while (!late() && Time.realtimeSinceStartupAsDouble < lim
+                    && !(host.View.Current is { World: { Battle: true } } && StateView3D.Instance is { MapLevel: var ml } && ml.StartsWith("/btlmap/", StringComparison.Ordinal)))
+                    yield return null;
+                yield return null;
+                yield return null;
+                LiveLook.Set(true, "leak20-evict");
+                for (int i = 0; i < 4; i++) yield return null;
+                GC.Collect();
+                GC.WaitForPendingFinalizers();
+                CountFoliageResources(out int evMeshes, out int evMats, out int evPathRt, out int evTmpRt);
+                long evMem = UnityEngine.Profiling.Profiler.GetTotalAllocatedMemoryLong();
+                _report.AppendLine(FormattableString.Invariant(
+                    $"  [leak20 evict] parked={foliage.ParkedForBattle} foliageMeshes={evMeshes} foliageMats={evMats} pathRT={evPathRt} tempRT={evTmpRt} alloc={evMem / (1024.0 * 1024.0):F1}MB"));
+                if (foliage.ParkedForBattle || evMeshes != 0 || evMats != 0 || evPathRt != 0 || evTmpRt != 0)
+                {
+                    ok = false;
+                    _report.AppendLine($"  FAIL [leak20 evict]: parked resources not freed on eviction");
+                }
+                LiveLook.Set(false, "leak20-restore");
+            }
+            host.Game.SetSpeed(1.0);
             verdict(ok);
         }
 
