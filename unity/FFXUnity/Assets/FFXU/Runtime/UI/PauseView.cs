@@ -731,6 +731,8 @@ namespace FFXU.Runtime.UI
             /// <summary>Lane B290: Enter alone (Confirm also takes Space and C, which a text box types).</summary>
             internal bool Enter;
             internal int Pad;
+            /// <summary>Review of lane B435: the mouse's back button this frame, read once with the rest.</summary>
+            internal bool MouseBack;
         }
 
         /// <summary>The EditMode tests' stand-in for the frame's Esc (true when pressed; null in a player).</summary>
@@ -862,11 +864,16 @@ namespace FFXU.Runtime.UI
             HandleOpenInput(OpenKeys(k, pad, steppedMask, false, false, false));
         }
 
-        private static MenuKeys OpenKeys(Keyboard k, int pad, int steppedMask, bool escape, bool view, bool settings) => new MenuKeys
+        private static MenuKeys OpenKeys(Keyboard k, int pad, int steppedMask, bool escape, bool view, bool settings)
         {
-            Escape = escape, View = view, Settings = settings, Pad = pad,
+            // review of lane B435: the mouse's back button is read once a frame, with the rest (the Mods page's filter
+            // branch read it a second time)
+            bool mouseBack = PcMenuRouting.MouseBack;
+            return new MenuKeys
+            {
+            Escape = escape, View = view, Settings = settings, Pad = pad, MouseBack = mouseBack,
             Back = escape || pad == 8192 || k?.xKey.wasPressedThisFrame == true || k?.backspaceKey.wasPressedThisFrame == true
-                || PcMenuRouting.MouseBack,
+                || mouseBack,
             Up = (steppedMask & 1) != 0,
             Down = (steppedMask & 2) != 0,
             Left = (steppedMask & 4) != 0,
@@ -875,7 +882,8 @@ namespace FFXU.Runtime.UI
             Toggle = pad == 32768 || k?.tabKey.wasPressedThisFrame == true,
             AnyKey = k?.anyKey.wasPressedThisFrame == true,
             Enter = k?.enterKey.wasPressedThisFrame == true || k?.numpadEnterKey.wasPressedThisFrame == true,
-        };
+            };
+        }
 
         /// <summary>
         /// [ / ] and Ctrl+Shift+Down / Up step the game speed through <see cref="UserSettings.Speeds"/>;
@@ -1399,7 +1407,7 @@ namespace FFXU.Runtime.UI
             _dirty = true;
             if (_mods.FilterHasKeys)
             {
-                if (i.Escape || i.Pad == 8192 || PcMenuRouting.MouseBack) _mods.Back();
+                if (i.Escape || i.Pad == 8192 || i.MouseBack) _mods.Back();
                 else if (i.Enter || i.Down || i.Pad == 4096) _mods.Navigate(false, true, false, false);
                 return;
             }
