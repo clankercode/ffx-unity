@@ -230,7 +230,7 @@ namespace FFXU.Modding
         /// The reasons with fixed words that do not fit a toast line after a mod's name, each with what the toast
         /// says instead: the host's own, and the game thread's, which answers a cheat with them as they come
         /// (<c>cheats.rs</c>: its gates, then its jobs). A row of the pickup feed shows 380 px as
-        /// <see cref="ToastWidth"/> measures it and the longest bundled cheat mod's name takes 192 of them, so a
+        /// <see cref="ToastWidth"/> measures it and the longest bundled cheat mod's name takes 182 of them, so a
         /// short form is kept to about 170 px. A reason short enough as it is (<c>not in battle</c>,
         /// <c>not in the party</c>, <c>the game refused</c>) needs no entry and is said as it is.
         /// </summary>
@@ -363,9 +363,9 @@ namespace FFXU.Modding
         }
 
         /// <summary>
-        /// A character's width in a toast as the pickup feed draws it. Bold is lane B370's table (Lato, 19 px): rounded
-        /// up to the widest of its class, measured by ModdingCheatToastTests against the font. Regular is each ASCII
-        /// character's own advance (<see cref="RegularToastWidth"/>). In both, a character outside ASCII (an accented
+        /// A character's width in a toast as the pickup feed draws it. Bold is an error's row (Lato, bold, 19 px) and
+        /// regular a mod's own (<see cref="BoldToastWidth"/>, <see cref="RegularToastWidth"/>): each ASCII character's own
+        /// advance, rounded up to a quarter pixel and measured against the feed's own font. In both, a character outside ASCII (an accented
         /// letter, a CJK sign, an emoji) counts as a wide capital's, and so does the ellipsis; a tab is a little wider
         /// than a capital, and any other control character counts as a space.
         /// </summary>
@@ -374,7 +374,8 @@ namespace FFXU.Modding
             if (c == '\t') return 29.5f;
             if (c < ' ') c = ' ';
             if (c > '~') return 21.25f;
-            return bold ? BoldToastCharWidth(c) : RegularToastWidth[c - ' '];
+            float[] table = bold ? BoldToastWidth : RegularToastWidth;
+            return table[c - ' '];
         }
 
         /// <summary>
@@ -395,33 +396,25 @@ namespace FFXU.Modding
             7f, 10.75f, 10f, 15f, 9.5f, 10f, 8.75f, 5.75f, 5f, 5.75f, 11.25f, // 'tuvwxyz{|}~'
         };
 
-        /// <summary>A character of a bold toast row (Lato, bold, 19 px), by lane B370's classes.</summary>
-        private static float BoldToastCharWidth(char c)
+        /// <summary>
+        /// Each ASCII character's advance in a bold toast row (Lato, bold, 19 px), rounded up to a quarter pixel, from
+        /// the space to the tilde: measured by ModdingToastFitTests against the feed's own font, as the regular table
+        /// is. Lane B370 rounded each character up to the widest of its class instead; that ran a tenth over on
+        /// letters ("Grant AP & Spheres: the game refused" counted 373 px and drew 331, so the name was cut for
+        /// nothing) and under on two: a backslash counted 7.25 and drew 9.9, and a space 5.5 and 6.22, so a bold
+        /// toast of many backslashes that fit by the count was cut again by the row (B379's review).
+        /// </summary>
+        private static readonly float[] BoldToastWidth =
         {
-            if (c == ' ') return 5.5f;
-            if (c > '~') return 21.25f;
-            if (c == 'W') return 21.25f;
-            if (c == 'M') return 19.25f;
-            if (c == '@') return 17.25f;
-            if ("OQ%m".IndexOf(c) >= 0) return 17f;
-            if (c == 'w') return 16.5f;
-            if ("DUHN".IndexOf(c) >= 0) return 16f;
-            if (c == 'G') return 15.25f;
-            if (c == '&') return 15f;
-            if ("BCKXAV".IndexOf(c) >= 0) return 14.25f;
-            if ("STPZEFRY".IndexOf(c) >= 0) return 13.25f;
-            if ("o0123456789+<=>^~#$".IndexOf(c) >= 0) return 12.5f;
-            if ("bdhnpqu".IndexOf(c) >= 0) return 12f;
-            if (c == 'e') return 11.5f;
-            if ("agkvxyJL_".IndexOf(c) >= 0) return 11.25f;
-            if ("csz?/*`".IndexOf(c) >= 0) return 10.5f;
-            if (c == 's') return 10f;
-            if ("-\"".IndexOf(c) >= 0) return 8.5f;
-            if ("frt".IndexOf(c) >= 0) return 8.25f;
-            if (":;()!|".IndexOf(c) >= 0) return 6.5f;
-            if ("ijl.,'".IndexOf(c) >= 0) return 6f;
-            return 7.25f;
-        }
+            6.25f, 6.5f, 8.5f, 12.5f, 12.5f, 16.5f, 15f, 5.25f, 6.5f, 6.5f, 9.5f, 12.5f, // ' !"#$%&'()*+'
+            5.75f, 8.5f, 5.75f, 10f, 12.5f, 12.5f, 12.5f, 12.5f, 12.5f, 12.5f, 12.5f, 12.5f, // ',-./01234567'
+            12.5f, 12.5f, 6.25f, 6.25f, 12.5f, 12.5f, 12.5f, 10f, 17.25f, 14.25f, 13.75f, 14f, // '89:;<=>?@ABC'
+            15.75f, 12.25f, 12.25f, 15.25f, 16f, 6.75f, 9.5f, 14f, 11.25f, 19f, 16f, 16.5f, // 'DEFGHIJKLMNO'
+            12.75f, 16.5f, 13.25f, 11.75f, 12.5f, 15.25f, 14.25f, 21f, 13.75f, 13.25f, 12.75f, 7.25f, // 'PQRSTUVWXYZ['
+            10f, 7.25f, 12.5f, 10f, 9f, 10.75f, 12f, 10.5f, 12f, 11.5f, 8f, 11.25f, // '\\]^_`abcdefg'
+            12f, 6f, 6f, 11f, 5.75f, 17f, 12f, 12.25f, 12f, 12f, 8.25f, 9.5f, // 'hijklmnopqrs'
+            8.25f, 12f, 11.25f, 16.25f, 10.75f, 11.25f, 10f, 7f, 6.25f, 7f, 12.5f, // 'tuvwxyz{|}~'
+        };
 
         /// <summary>
         /// What a reason says in a toast (B370's review): no reason falls through long or empty. One with fixed words

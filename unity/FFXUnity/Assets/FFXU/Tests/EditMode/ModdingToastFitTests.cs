@@ -5,6 +5,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
 using FFXU.Modding;
@@ -203,7 +204,7 @@ namespace FFXU.Tests
 
                 // A refused clip registration (bold): the name, the call, then as much of the reason as fits
                 const string reason = "ffxu.anim.override: motion must be 'model:number' such as 'c001:0x1040' or a number";
-                foreach (var (id, who, row) in new[] { ("cap", "Mod cap", "Mod cap: ffxu.anim.override: motion…"), ("clipper", "Mod " + GrantApName, "Mod Grant…: ffxu.anim.override:…") })
+                foreach (var (id, who, row) in new[] { ("cap", "Mod cap", "Mod cap: ffxu.anim.override: motion…"), ("clipper", "Mod " + GrantApName, "Mod Grant AP…: ffxu.anim.override:…") })
                 {
                     Assert.That(host.RunAction(id, "x"), Is.Null, id);
                     string toast = LastToast(svc, id);
@@ -294,7 +295,7 @@ namespace FFXU.Tests
                 // B370's rule
                 ("Mod plain-cprim", "not a cheat mod", true, "Mod plain-cprim: not a cheat mod"),
                 (GrantApName, "nothing new in saves", true, "Grant AP &…: nothing new in saves"),
-                ("Mod " + GrantApName, anim, true, "Mod Grant…: ffxu.anim.override:…"),
+                ("Mod " + GrantApName, anim, true, "Mod Grant AP…: ffxu.anim.override:…"),   // three more letters of the name since the bold table is each letter's own
                 ("Mod cap", "no such party member (mask 0x80; members are 0 Tidus .. 6 Rikku)", true, "Mod cap: no such party member…"),
                 // B379: the same call refused for a narrow name, and a grant's answer under one
                 ("Mod cap", anim, true, "Mod cap: ffxu.anim.override: motion…"),
@@ -417,6 +418,111 @@ namespace FFXU.Tests
             Assert.That(under, Is.Empty, "the estimate is under what the row draws");
             Assert.That(over, Is.Empty, "the estimate is far over what the row draws");
             Assert.That(wider, Is.Empty, "a sign is drawn wider than the host counts it");
+        }
+
+        /// <summary>
+        /// The same for a bold row (review of lane B379). An error's toast is drawn bold, and its words are the host's
+        /// own or a mod's: a stopped mod's error, a refused call's reason. Lane B370's bold table rounded each character
+        /// up to the widest of its class and was held to the row on whole toasts only: it was under on a space and on a
+        /// backslash (a bold toast of many backslashes that fit by the count was cut again by the row) and a tenth over
+        /// on letters (a name was cut where it fit). Now each bold character is held to the row's as the regular one is.
+        /// </summary>
+        [Test]
+        public void TheHostsBoldToastWidthMatchesWhatTheFeedDraws()
+        {
+            var under = new List<string>();
+            var over = new List<string>();
+            var wider = new List<string>();
+            const float slack = 0.26f;   // the table rounds each character up to a quarter pixel
+            using (var feed = new FeedMeasure())
+            {
+                for (int c = 33; c < 127; c++)
+                {
+                    string twenty = new string((char)c, 20);
+                    JudgeGlyph(((char)c).ToString(), feed.Width(twenty, true) / 20, ModHost.ToastWidth(twenty, true) / 20, slack, under, over);
+                }
+                // The space: a row collapses a run of spaces, so it is measured between letters
+                const string spaced = "n n n n n n n n n n", plain = "nnnnnnnnnn";
+                float real = (feed.Width(spaced, true) - feed.Width(plain, true)) / 9, estimate = ModHost.ToastWidth(" ", true);
+                TestContext.Out.WriteLine($"a bold space: drawn {real:0.000} px, counted {estimate:0.000} px");
+                JudgeGlyph("space", real, estimate, slack, under, over);
+
+                // Words of every letter (B370's alphabet, another seed), with B370's tolerances
+                var random = new System.Random(380);
+                const string letters = "abcdefghij klmnopqrstuvwxyzABC DEFGHIJKLMNOPQRSTUVWXYZ0123456789&.,'-";
+                for (int i = 0; i < 240; i++)
+                {
+                    int length = 4 + random.Next(40);
+                    var chars = new char[length];
+                    for (int j = 0; j < length; j++) chars[j] = letters[random.Next(letters.Length)];
+                    string text = new string(chars).Trim();
+                    if (text.Length == 0) continue;
+                    float drawn = feed.Width(text, true), counted = ModHost.ToastWidth(text, true);
+                    if (counted < drawn - 1f) under.Add($"'{text}': estimated {counted:0.0} px, drawn {drawn:0} px");
+                    else if (counted > drawn * 1.1f + 6f) over.Add($"'{text}': estimated {counted:0.0} px, drawn {drawn:0} px");
+                }
+
+                // A tab is drawn wider than any letter, so the host counts it as one
+                const string tabbed = "ab\tcd", none = "abcd";
+                float tabReal = feed.Width(tabbed, true) - feed.Width(none, true);
+                float tabCounted = ModHost.ToastWidth(tabbed, true) - ModHost.ToastWidth(none, true);
+                if (tabCounted < tabReal - 0.02f) wider.Add($"a tab: drawn {tabReal:0.00} px, counted {tabCounted:0.00} px");
+            }
+            foreach (string line in under.Concat(over).Concat(wider)) TestContext.Out.WriteLine(line);
+            Assert.That(under, Is.Empty, "the bold estimate is under what the row draws");
+            Assert.That(over, Is.Empty, "the bold estimate is far over what the row draws");
+            Assert.That(wider, Is.Empty, "a tab is drawn wider than the host counts it");
+        }
+
+        /// <summary>
+        /// A toast the host cut to the row is no wider than the row as its own font draws it, for any words: each kind
+        /// the host shows, bold and regular, over texts built to be hard to estimate (many spaces, many backslashes, wide
+        /// capitals, one long word, digits and signs), judged by the drawn width and not by the estimate, and each read
+        /// as a cut: an ellipsis at a word's end, or inside one word too wide for the row.
+        /// </summary>
+        [Test]
+        public void ACutToastFitsTheRowAsItsFontDrawsItWhateverItsLetters()
+        {
+            var random = new System.Random(381);
+            var problems = new List<string>();
+            string[] seeds =
+            {
+                "a b c d e f g h i j k l m n o p q r s t u v w x y z A B C D E F G H I J K L M N O P Q R",
+                "\\ \\ \\ \\ \\ \\ \\ \\ \\ \\ \\ \\ \\ \\ \\ \\ \\ \\ \\ \\ \\ \\ \\ \\ \\ \\ \\ \\ \\ \\ \\ \\ \\",
+                "Wmwm Wmwm Wmwm Wmwm Wmwm Wmwm Wmwm Wmwm Wmwm Wmwm Wmwm Wmwm Wmwm Wmwm Wmwm Wmwm",
+                "Supercalifragilisticexpialidocious Supercalifragilisticexpialidocious Supercalifragilisticexpialidocious",
+                "TkMsImportantSet failed: 0x00012345; the update handler could not find the party table it saved at start-up",
+                "WWWW WWWWW WmWmWmWmWmWmWmWmWmWmWmWmWmWmWmWmWmWmWmWmWmWmWmWmWmWmWmWmWmWmWmWmWmWmWmWm",
+            };
+            int cut = 0;
+            using (var feed = new FeedMeasure())
+            {
+                for (int i = 0; i < 300; i++)
+                {
+                    // a stretch of a seed, 20 to 100 characters, in a row drawn bold or regular, with a name in front
+                    // every third time (a "who: what" toast), else as a mod's own toast
+                    string seed = seeds[random.Next(seeds.Length)];
+                    int at = random.Next(seed.Length / 2), length = 20 + random.Next(80);
+                    string words = seed.Substring(at, Math.Min(length, seed.Length - at));
+                    bool bold = i % 2 == 0, named = i % 3 == 0;
+                    string name = bold ? "Mod " + (i % 4 == 0 ? "cap" : GrantApName) : GrantApName;
+                    string where = $"({(bold && named ? "bold" : "regular")}) '{words}'";
+                    if (!named)
+                    {
+                        // a mod's own toast is always drawn regular
+                        string toast = ModHost.ModToast(GrantApName, words);
+                        if (toast != words) cut++;
+                        JudgeOnce(where, words, toast, feed, problems, bold: false);
+                        continue;
+                    }
+                    string row = ModHost.FitToast(name, words, bold);
+                    if (row != name + ": " + words) cut++;
+                    JudgeNameLed(where, name, words, row, feed, problems, bold);
+                }
+            }
+            TestContext.Out.WriteLine($"{300} toasts, {cut} of them cut");
+            Assert.That(cut, Is.GreaterThan(100), "most of these texts are too wide for the row");
+            Assert.That(problems, Is.Empty);
         }
 
         /// <summary>One character's advance: the host's estimate against the row's, to a quarter pixel.</summary>
@@ -587,5 +693,18 @@ namespace FFXU.Tests
             Assert.That(texts, Is.EqualTo(6), "the bundled toast texts this test reads");
             Assert.That(problems, Is.Empty);
         }
+
+    }
+                // One that fits shows its words too; one of line breaks alone is an empty toast, as "" is
+                if (ModHost.ModToast(GrantApName, "\r\nSaved the game now") != "Saved the game now")
+                    problems.Add("a short toast that begins with a line break does not show its words whole");
+                if (ModHost.ModToast(GrantApName, "\n\r\n") != "") problems.Add("a toast of line breaks alone is not empty");
+            }
+            Assert.That(problems, Is.Empty);
+        }
+
+    }
+    }
+}
     }
 }
