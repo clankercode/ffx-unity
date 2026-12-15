@@ -1,7 +1,11 @@
 // FFXU (lane R1, fx-remaster): counting a test's own allocations.
 using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Text;
 using System.Threading;
 using NUnit.Framework;
+using UnityEngine;
 using UnityEngine.Profiling;
 
 namespace FFXU.Tests
@@ -58,51 +62,100 @@ namespace FFXU.Tests
         }
 
         /// <summary>
-        /// The bytes a window of code allocates each time it runs, for tests that read <c>AllocCounter</c>: the least
-        /// of up to <paramref name="attempts"/> windows. <paramref name="measureOnce"/> opens the window
-        /// (<c>AllocCounter.TotalBytes()</c>), runs the code and answers <c>AllocCounter.Since</c>. A window counts
-        /// only when this thread allocated: in the editor the counter is the whole process's (Boehm's running total,
-        /// every thread), so one window also reads whatever another thread allocated meanwhile. Lane B367 measured
-        /// what that is: Mono's finalizer thread allocates about 15 small objects (1.3 to 1.4 KB) each time a
-        /// collection begins, a collection begins inside whichever allocation crosses the heap's limit (the test's
-        /// own set-up included), and the burst lands up to 100 us later. Under collection pressure 95 of 9000 such
-        /// windows read 192 to 5280 B while the test's thread's sampler saw nothing, and
-        /// <c>MessageViewBareTests.AMessageLineIsTheSameInBothLooksThroughF7</c> failed that way (1440 B).
+        /// The bytes a window of code allocates on this thread, for tests that read <c>AllocCounter</c>.
+        /// <paramref name="measureOnce"/> opens the window (<c>AllocCounter.TotalBytes()</c>), runs the code and answers
+        /// <c>AllocCounter.Since</c>. In the editor the counter is the whole process's (Boehm's running total, every
+        /// thread), so a window also reads whatever another thread allocated meanwhile. Lane B367 found what that is:
+        /// Mono's finalizer thread, when a collection ends (about 1.3 KB for the editor's own finalizers; 4048 B for each
+        /// 4000-byte array a finalizer allocates, measured in its review), and now and then the timer scheduler or a
+        /// thread-pool worker. <c>MessageViewBareTests.AMessageLineIsTheSameInBothLooksThroughF7</c> failed that way
+        /// (1440 B).
         /// <para>
-        /// A window during which the per-thread sampler (<see cref="OnThisThread"/>) saw nothing is this thread's 0
-        /// whatever the counter read; the test's output then says how much was other threads'. A window that read 0
-        /// ends the asking, and a negative answer (the counter cannot be read) is passed on as it is.
+        /// Up to <paramref name="attempts"/> windows are read, by <see cref="Judge"/>: a window that read 0 ends the
+        /// asking; a window in which the per-thread sampler (<see cref="OnThisThread"/>) saw this thread allocate is the
+        /// answer, as one window always was, and is not dropped because a later window was clean (a lazy path first used
+        /// inside the window allocates once); a window with bytes and nothing on this thread is another thread's and
+        /// does not count. The sampler missed no allocation of the test's thread in 75,000 measurements of the B367
+        /// review (one object to fifteen arrays, after 72 MB of garbage in the frame, beside a thread allocating
+        /// non-stop). A negative answer (the counter cannot be read) is passed on as it is.
         /// </para>
         /// </summary>
-        public static long LeastBytes(Func<long> measureOnce, int attempts = 3)
+        public static long LeastBytes(Func<long> measureOnce, int attempts = 3) => Judge(() => OneWindow(measureOnce), attempts);
+
+        /// <summary>
+        /// One window: the counter's bytes (<paramref name="measureOnce"/> opens it, runs the code and answers
+        /// <c>AllocCounter.Since</c>), and how many blocks the per-thread sampler counted on this thread meanwhile.
+        /// The sampler's count is readable only once the recorder is disabled (measured in the B367 review).
+        /// </summary>
+        private static (long bytes, int mine) OneWindow(Func<long> measureOnce)
         {
-            long least = long.MaxValue;
-            for (int i = 0; i < attempts && least > 0; i++)
+            var recorder = Recorder.Get("GC.Alloc");
+            recorder.enabled = false;
+            recorder.FilterToCurrentThread();
+            recorder.enabled = true;
+            long bytes;
+            int mine;
+            try { bytes = measureOnce(); }
+            finally
             {
-                var recorder = Recorder.Get("GC.Alloc");
                 recorder.enabled = false;
-                recorder.FilterToCurrentThread();
-                recorder.enabled = true;
-                long bytes;
-                int mine;
-                try { bytes = measureOnce(); }
-                finally
-                {
-                    recorder.enabled = false;
-                    mine = recorder.sampleBlockCount;
-                    recorder.CollectFromAllThreads();
-                }
-                if (bytes > 0 && mine == 0)
-                {
-                    // this thread allocated nothing, so the bytes are another thread's
-                    TestContext.WriteLine("allocation window: " + bytes
-                        + " B were allocated by other threads of the editor while this thread allocated nothing; not counted");
-                    return 0;
-                }
-                // 0, this thread's bytes, or (below 0) that the counter could not be read
-                if (bytes < least) least = bytes;
+                mine = recorder.sampleBlockCount;
+                recorder.CollectFromAllThreads();
             }
-            return least == long.MaxValue ? 0 : least;
+            return (bytes, mine);
+        }
+
+        /// <summary>
+        /// The rule behind <see cref="LeastBytes"/>, over <paramref name="attempts"/> windows read from
+        /// <paramref name="nextWindow"/> (each: the counter's bytes, and the sampler's blocks on this thread), and one
+        /// window more when this thread allocated in the last of them.
+        /// <list type="bullet">
+        /// <item><description>A window that read 0 ends the asking: nothing was allocated at all.</description></item>
+        /// <item><description>A window in which this thread allocated is the answer (the least of two in a row): one
+        /// window always failed a test for it, and a later clean window must not hide a lazy path first used inside
+        /// the window.</description></item>
+        /// <item><description>A window with bytes and nothing on this thread is another thread's: it does not
+        /// count.</description></item>
+        /// <item><description>The sampler lets one count of another thread's allocation through now and then while that
+        /// thread allocates (lane R1: 3 in 4500; the B367 review: 5 in 20,000 beside a thread allocating non-stop, 0 in
+        /// 20,000 in a quiet editor). So a single count is taken back when the window after it shows another thread's
+        /// allocation with nothing of this thread's; followed by a clean window, or by more of this thread's, it
+        /// stands.</description></item>
+        /// </list>
+        /// </summary>
+        internal static long Judge(Func<(long bytes, int mine)> nextWindow, int attempts)
+        {
+            long pending = -1, others = 0;
+            int pendingMine = 0, otherWindows = 0, windows = 0;
+            for (int i = 0; i <= attempts; i++)
+            {
+                bool extra = i == attempts; // the one window after this thread's allocation in the last ordinary window
+                if (extra && pending < 0) break;
+                var (bytes, mine) = nextWindow();
+                windows++;
+                if (bytes < 0) return bytes;
+                if (bytes == 0) break;
+                if (mine == 0)
+                {
+                    others += bytes;
+                    otherWindows++;
+                    if (pending >= 0 && pendingMine <= 1)
+                    {
+                        TestContext.WriteLine("allocation window: " + pending + " B with a single count on this thread, then " + bytes
+                            + " B with none: the sampler's stray count while another thread allocates; not counted");
+                        pending = -1;
+                    }
+                    continue;
+                }
+                if (pending >= 0) return Math.Min(pending, bytes);
+                pending = bytes;
+                pendingMine = mine;
+            }
+            if (pending >= 0) return pending;
+            if (otherWindows > 0)
+                TestContext.WriteLine("allocation window: " + others + " B were allocated by other threads of the editor in "
+                    + otherWindows + " of " + windows + " windows while this thread allocated nothing; not counted");
+            return 0;
         }
 
         /// <summary>Runs <paramref name="body"/> once (the first call of a method may allocate), then requires it to allocate nothing.</summary>
@@ -212,6 +265,72 @@ namespace FFXU.Tests
             }
             finally { Volatile.Write(ref stop, true); other.Join(); }
             Assert.That(made, Is.GreaterThan(1000));
+        }
+
+        [Test]
+        public void ALazyPathFirstUsedInsideTheWindowIsNotHiddenByTheNextWindow()
+        {
+            // The body allocates once, the first time it runs: a lazy path the warm-up did not cover. One window fails
+            // a test for it, so the next windows being clean must not turn that into 0.
+            byte[] sink = null;
+            int runs = 0;
+            long bytes = Allocations.LeastBytes(() =>
+            {
+                long before = FFXU.Runtime.Allocation.AllocCounter.TotalBytes();
+                if (runs++ == 0) sink = new byte[80];
+                return FFXU.Runtime.Allocation.AllocCounter.Since(before);
+            });
+            GC.KeepAlive(sink);
+            Assert.That(bytes, Is.GreaterThan(0), "an allocation in the first window only is this thread's");
+        }
+
+        [Test]
+        public void AnAllocationInTwoWindowsOfThreeIsNotAnsweredByTheCleanOne()
+        {
+            byte[] sink = null;
+            int runs = 0;
+            long bytes = Allocations.LeastBytes(() =>
+            {
+                long before = FFXU.Runtime.Allocation.AllocCounter.TotalBytes();
+                if (runs++ != 1) sink = new byte[80]; // the first and the third window, not the second
+                return FFXU.Runtime.Allocation.AllocCounter.Since(before);
+            });
+            GC.KeepAlive(sink);
+            Assert.That(bytes, Is.GreaterThan(0), "a clean window between two that allocated is not the answer");
+        }
+
+        private static long JudgeOf(params (long bytes, int mine)[] windows)
+        {
+            int i = 0;
+            return Allocations.Judge(() => windows[Math.Min(i++, windows.Length - 1)], 3);
+        }
+
+        [Test]
+        public void TheRuleOnPaper()
+        {
+            // bytes of the whole process, and the sampler's blocks on this thread, window by window
+            Assert.That(JudgeOf((0, 0)), Is.EqualTo(0), "a clean window");
+            Assert.That(JudgeOf((1344, 0), (218624, 0), (60032, 0)), Is.EqualTo(0),
+                "another thread's bytes in every window");
+            Assert.That(JudgeOf((1344, 0), (0, 0)), Is.EqualTo(0), "another thread's, then a clean one");
+            Assert.That(JudgeOf((1440, 15)), Is.EqualTo(1440), "this thread allocated: once is enough");
+            Assert.That(JudgeOf((1440, 15), (0, 0)), Is.EqualTo(1440),
+                "once, then a clean window: a lazy path first used inside the window");
+            Assert.That(JudgeOf((65584, 1), (65584, 1)), Is.EqualTo(65584), "twice in a row: the least, as before");
+            Assert.That(JudgeOf((60000, 1), (218624, 0)), Is.EqualTo(0),
+                "a stray count: one count, and the next window shows another thread's bytes and none of this thread's");
+            Assert.That(JudgeOf((218624, 0), (218624, 1), (218624, 0)), Is.EqualTo(0),
+                "a stray count after a noisy window");
+            Assert.That(JudgeOf((218624, 1), (0, 0)), Is.EqualTo(218624),
+                "a single count followed by a clean window stands");
+            Assert.That(JudgeOf((1440, 15), (218624, 0)), Is.EqualTo(1440), "fifteen counts are not a stray");
+            Assert.That(JudgeOf((1344, 0), (1344, 0), (4096, 5)), Is.EqualTo(4096),
+                "this thread allocated in the last window");
+            Assert.That(JudgeOf((1344, 0), (1344, 0), (4096, 5), (0, 0)), Is.EqualTo(4096),
+                "in the last window, then a clean one");
+            Assert.That(JudgeOf((1344, 0), (1344, 0), (218624, 1), (218624, 0)), Is.EqualTo(0),
+                "a stray count in the last window, judged by one more");
+            Assert.That(JudgeOf((-1, 0)), Is.EqualTo(-1), "not measurable");
         }
     }
 }
