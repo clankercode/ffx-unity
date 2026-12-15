@@ -660,6 +660,12 @@ Enter (a click, the pad's A) runs one. With more than 12 actions in all, a filte
 keys in it): it lists every action whose mod name, label, description or id holds every word typed. Each list scrolls.
 A mod without actions is not listed, and the Mods row is greyed while no mod has one.
 
+Every Esc › Mods page (the mods list, a mod's actions, the filter's results, Logs) ends in a **‹ Back · Resume** bar
+(lane B435). The pointer clicks it; Down past the last row (on Logs, Up off its bar) moves onto it and Left/Right
+choose; Confirm, the pad's A and clicks press it. Esc, the pad's B and the mouse's back button stay Back everywhere on
+the page. Back returns to the PC menu's Home from the mods list and to the mods list from further in; Resume closes
+the menu from any of these pages.
+
 | Call | What it does |
 | --- | --- |
 | `ffxu.menu.action(id, label, fn[, description])` | Adds an action, or replaces the one with the same `id` (1 to 64 characters). `label` (64 at most) is its row; `description` (160 at most) shows under the list while it is selected. `fn()` runs on the main thread when the player confirms it, under the event budget; a mod that fails in it stops, and the page shows why. 32 actions a mod. |
