@@ -267,9 +267,11 @@ namespace FFXU.Runtime.SelfTests
             {
                 foreach (var (page, size) in shots)
                 {
-                    if (page >= 0 && Ui.Instance?.Pause?.Options is { } pageOptions)
+                    // The menu's own way onto a page, so its title and rail mark follow the body (as the up and down
+                    // keys do). Options.SetCategory alone switches the body and leaves both on the old page.
+                    if (page >= 0 && Ui.Instance is { Pause: { } pause })
                     {
-                        pageOptions.SetCategory(page);
+                        pause.SetCategoryForTest(page);
                         yield return new WaitForSeconds(0.3f);
                     }
                     Stage($"aspect size {size.x}x{size.y}", Math.Max(15, _costSeconds + 15), "the size to settle and its picture");
@@ -437,6 +439,9 @@ namespace FFXU.Runtime.SelfTests
         {
             var options = Ui.Instance?.Pause?.Options;
             if (options == null) { Debug.LogError($"ffx aspects: settings layout page {page}: Settings is not open"); return 1; }
+            // the menu's title and its rail mark, to see that both follow the page without a picture
+            var pause = Ui.Instance.Pause;
+            string title = pause.BoxForTest.Query<Label>(className: "pc-heading").First()?.text ?? "?";
             int rows = 0, described = 0, mostLines = 0, bad = 0;
             foreach (var row in options.RowsForTest(page))
             {
@@ -469,8 +474,9 @@ namespace FFXU.Runtime.SelfTests
                 }
             }
             Debug.Log(string.Format(CultureInfo.InvariantCulture,
-                "ffx aspects: settings layout page {0} {1}x{2} scale {3:F3}: rows {4} described {5} mostLines {6} bad {7}",
-                page, Screen.width, Screen.height, InterfaceScale.Current, rows, described, mostLines, bad));
+                "ffx aspects: settings layout page {0} {1}x{2} scale {3:F3}: rows {4} described {5} mostLines {6} bad {7} title \"{8}\" rail {9}",
+                page, Screen.width, Screen.height, InterfaceScale.Current, rows, described, mostLines, bad, title,
+                pause == null ? -1 : pause.RailCursorForTest));
             return bad;
         }
 
