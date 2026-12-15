@@ -81,13 +81,11 @@ namespace FFXU.Modding
             if (!Directory.Exists(src)) throw new IOException("missing bundled mod folder " + src);
             string dst = Path.Combine(_bundled, ModId);
             Directory.CreateDirectory(dst);
+            // The copy is the bundled mod as shipped: it is on from the start (mod.toml `enabled = true`), so a data
+            // folder with no saved choice for it exercises that default.
             foreach (var file in Directory.GetFiles(src))
                 if (!file.EndsWith(".meta", StringComparison.Ordinal))
                     File.Copy(file, Path.Combine(dst, Path.GetFileName(file)));
-            string toml = Path.Combine(dst, "mod.toml");
-            string text = File.ReadAllText(toml);
-            if (!text.Contains("enabled = false")) throw new IOException("airship-helper/mod.toml lacks 'enabled = false'");
-            File.WriteAllText(toml, text.Replace("enabled = false", "enabled = true"));
         }
 
         private void Awake() => _started = Time.realtimeSinceStartupAsDouble;
