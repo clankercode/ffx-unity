@@ -1,10 +1,11 @@
-# FFXU's own Lua mod (docs/modding.md, API 16): grant AP and every sphere item in the game's kernel item table
-# (x1 or x99; the IDs are the kernel item table's, pinned by a native test) from Esc › Mods (a debug / cheat
-# helper). Off until Settings › Mods turns it on, and it works only while Settings › Mods › "Allow cheat mods" is
-# on too: every section is declared cheats = true, so while cheats are off the host draws them collapsed and greyed.
+# FFXU's own Lua mod (docs/modding.md, API 26): grant AP and every sphere item in the game's kernel item table
+# (x1 or x99; the IDs are the kernel item table's, pinned by a native test; the names come from the game at run time)
+# from Esc › Mods (a debug / cheat helper). Off until Settings › Mods turns it on, and it works only while
+# Settings › Mods › "Allow cheat mods" is on too: every section is declared cheats = true, so while cheats are off
+# the host draws them collapsed and greyed.
 id = "grant-ap"
 name = "Grant AP & Spheres"
-version = "3.0.0"
-api = 16
+version = "3.1.0"
+api = 26
 enabled = false
 cheats = true              # asks for ffxu.cheats (the player must still allow cheat mods)

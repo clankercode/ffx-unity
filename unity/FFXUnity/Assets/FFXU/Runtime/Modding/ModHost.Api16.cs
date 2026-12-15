@@ -20,7 +20,9 @@ namespace FFXU.Modding
         long GrantItems(uint[] itemIds, uint[] amounts, out string error);
         /// <summary>The ticket's answer: 0 pending, 1 done (<paramref name="json"/> is the native result), -1 unknown.</summary>
         int GrantItemsResult(long ticket, out string json);
-        /// <summary>Display name for item <paramref name="itemId"/>, or empty/null to fall back to the host default.</summary>
+        /// <summary>Display name for item <paramref name="itemId"/> in the game's text, or empty/null when there is
+        /// none (no game running, no such item): the caller falls back to the host default. Also the lookup behind
+        /// <c>ffxu.data.item_name</c> (API 26).</summary>
         string ItemName(uint itemId);
     }
 
@@ -30,9 +32,10 @@ namespace FFXU.Modding
         public string Id = "", Label = "", Description = "";
         public bool Collapsed;
         /// <summary>
-        /// Lane B415: the mod marked the section <c>cheats = true</c> (its rows run cheats only). While Settings ›
-        /// Mods › "Allow cheat mods" is off, the loader hands the page this section locked: collapsed, greyed, and
-        /// not to expand. Sections a mod leaves unmarked never lock, whatever the mod's manifest says.
+        /// Lane B415 (mod API 26, <see cref="SectionCheatsOption"/>): the mod marked the section <c>cheats = true</c>
+        /// (its rows run cheats only). While Settings › Mods › "Allow cheat mods" is off, the loader hands the page
+        /// this section locked: collapsed, greyed, and not to expand. Sections a mod leaves unmarked never lock,
+        /// whatever the mod's manifest says. A mod below API 26 cannot set it (the key is not read).
         /// </summary>
         public bool RequiresCheats;
     }
@@ -121,15 +124,7 @@ namespace FFXU.Modding
                             throw new ScriptRuntimeException("ffxu.menu.section: opts.description must be a string");
                         description = desc.String;
                     }
-                    // lane B415: cheats = true marks a section whose rows are cheats; Esc › Mods keeps it collapsed and
-                    // greyed while "Allow cheat mods" is off. An older build ignores the key (nothing locks there)
-                    var ch = opts.Get("cheats");
-                    if (!ch.IsNil())
-                    {
-                        if (ch.Type != DataType.Boolean)
-                            throw new ScriptRuntimeException("ffxu.menu.section: opts.cheats must be a boolean");
-                        requiresCheats = ch.Boolean;
-                    }
+                    if (m.Manifest.Api >= 26) requiresCheats = SectionCheatsOption(opts);
                 }
                 else
                 {

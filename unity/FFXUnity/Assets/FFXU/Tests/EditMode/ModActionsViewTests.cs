@@ -682,6 +682,23 @@ namespace FFXU.Tests
             Assert.That(UssProperty(selected, "border-color"), Is.Not.EqualTo(UssProperty(UssRule(uss, ".pc-mod-section.ui-row-selected"), "border-color")));
         }
 
+        // lane B415 (review; the lead's decision): a mod's button labels may be the game's text in the player's
+        // language, so they can be longer than English ones (the host cuts a button label at 32 characters). By these
+        // rules a button keeps the width its label needs and its line wraps onto another one, never past the page,
+        // and a long row name wraps inside its row. Checked as rules: this test panel loads no stylesheet
+        [Test]
+        public void LongButtonLabelsWrapInsideTheirRowInTheStylesheet()
+        {
+            string uss = System.IO.File.ReadAllText("Assets/FFXU/Runtime/UI/Resources/pc-menu.uss");
+            foreach (string selector in new[] { ".pc-mod-btn-row", ".pc-mod-btn-line" })
+                Assert.That(UssProperty(UssRule(uss, selector), "flex-wrap"), Is.EqualTo("wrap"), selector + " wraps");
+            string name = UssRule(uss, ".pc-mod-btn-name");
+            Assert.That(UssProperty(name, "white-space"), Is.EqualTo("normal"), "a long row name wraps");
+            Assert.That(UssProperty(name, "max-width"), Is.EqualTo("100%"), "a long row name never passes its row");
+            Assert.That(UssProperty(UssRule(uss, ".pc-mod-btn"), "flex-shrink"), Is.EqualTo("0"),
+                "a button keeps the width its label needs: the line wraps under it instead of squeezing it");
+        }
+
         /// <summary>The body of the first rule of <paramref name="uss"/> that counts <paramref name="selector"/> among
         /// its selectors; null when the sheet has none.</summary>
         private static string UssRule(string uss, string selector)
