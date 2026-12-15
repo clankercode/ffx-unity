@@ -2750,6 +2750,16 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      battle). The Sphere Grid node stays activated. Unlearn one, save, load: does it stay unlearned?
      Result:
 
+392. **Auto battle skips the results** (B411 auto-battle-results, 38534c4dc). With auto battle on (F4) and Settings ›
+     Game › "Skip battle results in auto battle" on (default), the results screen runs through the AP/gil count and the
+     spoils by itself. Win a battle with your equipment full: the results stop at the gil count and the exchange is
+     yours to answer. With the row Off, the results wait for you as before.
+     Result:
+
+393. **No Primer Helper window on the airship map at 26/26** (B440 primer-navmap-complete, f9cac23fb). With all 26 primers
+     known, the destination screen shows no Primer Helper window. Load a save with fewer: the folded window comes back.
+     Result:
+
 ## Done
 
 291. **Zanarkand cloister skip lands you at Spectral Keeper** (B321 zanarkand-cloister, 0c1f5f322). Enter the Zanarkand
