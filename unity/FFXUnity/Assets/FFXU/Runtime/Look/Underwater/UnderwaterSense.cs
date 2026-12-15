@@ -134,6 +134,17 @@ namespace FFXU.Runtime.Looks.Underwater
         public string Why { get; private set; } = "";
         /// <summary>The water surface's height (world y), when the room has one (foliage's water finder).</summary>
         public float? Surface { get; private set; }
+        /// <summary>EditMode tests: sets <see cref="Surface"/> (the live one comes from foliage's water finder).</summary>
+        internal float? SurfaceForTest { set => Surface = value; }
+
+        /// <summary>
+        /// Lane B381: whether the look is held below the room's water surface (the pixels and motes above it get none).
+        /// Only for a room the game's flags call dry while one of its listed overlays draws (Baaj's <c>bjyt02</c>: a
+        /// platform above a pool), and only with a surface found. A room the flags call wet ("field"), a battle and the
+        /// fallback keep the whole view: there the surface finder's height is not the water the camera is in (bjyt08,
+        /// all under water, reads a surface below the floor).
+        /// </summary>
+        public static bool GatesBySurface(string why, float? surface) => why == "overlay" && surface.HasValue;
 
         private double _lastSeen = double.NegativeInfinity;
         private string _lastWhy = "";

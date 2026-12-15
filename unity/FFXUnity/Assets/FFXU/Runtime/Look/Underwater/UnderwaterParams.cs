@@ -129,9 +129,41 @@ namespace FFXU.Runtime.Looks.Underwater
             SurfaceId = Shader.PropertyToID("_UwSurface"), LightId = Shader.PropertyToID("_UwLight"), CausticId = Shader.PropertyToID("_UwCaustic"),
             ShaftsId = Shader.PropertyToID("_UwShafts"), WobbleId = Shader.PropertyToID("_UwWobble"), LightColourId = Shader.PropertyToID("_UwLightColour"),
             MotesId = Shader.PropertyToID("_UwMotes"), MoteColourId = Shader.PropertyToID("_UwMoteColour"), DebugId = Shader.PropertyToID("_UwDebug"),
-            GradeId = Shader.PropertyToID("_UwGrade"), LiftId = Shader.PropertyToID("_UwLift");
+            GradeId = Shader.PropertyToID("_UwGrade"), LiftId = Shader.PropertyToID("_UwLift"), GateId = Shader.PropertyToID("_UwGate");
         // --underwater-debug: developer builds only (R8's review follow-up)
         private static readonly float Debug = BuildFlavor.IsDev ? GameSettings.Int("underwater-debug", 0) : 0;
+
+        /// <summary>Lane B381: the soft band around the surface (world units) over which the held look fades.</summary>
+        public const float GateSoft = 3f;
+
+        /// <summary>
+        /// Lane B381: how much of the look a point gets when it is held below the surface (the shader's <c>Wet</c>, kept
+        /// the same): with the eye above the water, 1 below the surface and 0 above it, eased over <see cref="GateSoft"/>
+        /// each side; with the eye under water, all of it (everything is seen through water). The eye's side is eased over
+        /// the same band, so a camera crossing the surface never switches the look at once (the steady rule). 1 when not
+        /// held.
+        /// </summary>
+        public static float Wet(bool gate, float surface, float eyeY, float pointY)
+        {
+            if (!gate) return 1f;
+            float held = Ease((surface + GateSoft - pointY) / (2f * GateSoft));
+            float under = Ease((surface + GateSoft - eyeY) / (2f * GateSoft));
+            return held + (1f - held) * under;
+        }
+
+        private static float Ease(float x)
+        {
+            float t = Mathf.Clamp01(x);
+            return t * t * (3f - 2f * t);
+        }
+
+        /// <summary>Lane B381: the shader's <c>_UwGate</c>: (held, soft band, 0, 0).</summary>
+        public static Vector4 GateOf(UnderwaterSense sense) =>
+            !GateOff && UnderwaterSense.GatesBySurface(sense.Why, sense.Surface) ? new Vector4(1f, GateSoft, 0f, 0f) : Vector4.zero;
+
+        /// <summary>Lane B381, developer builds: <c>--underwater-gate=off</c> draws the look as before the gate (before
+        /// and after pictures and cost from one build).</summary>
+        private static readonly bool GateOff = BuildFlavor.IsDev && GameSettings.Arg("underwater-gate") == "off";
 
         /// <summary>Sets the material's values for this frame.</summary>
         public void Apply(Material m, UnderwaterSense sense, float strength, float time)
@@ -144,6 +176,7 @@ namespace FFXU.Runtime.Looks.Underwater
             m.SetVector(FogId, new Vector4(FogColour.r, FogColour.g, FogColour.b, FogAmount));
             m.SetVector(AbsorbId, new Vector4(Absorb.x, Absorb.y, Absorb.z, FogStart));
             m.SetVector(SurfaceId, new Vector4(sense.Surface ?? 0, sense.Surface.HasValue ? 1 : 0, DepthFade, SkyFog));
+            m.SetVector(GateId, GateOf(sense));
             m.SetVector(LightId, LightDirection);
             m.SetVector(CausticId, new Vector4(CausticScale, CausticStrength, CausticTint, CausticFacing));
             m.SetVector(ShaftsId, new Vector4(ShaftStrength, ShaftScale, ShaftLength, ShaftSamples));
