@@ -776,6 +776,27 @@ battle (load-anywhere), and save on the Classic tab at the sphere (verifying boo
 Pictures: `save-books-classic-tab-after-anywhere`, `save-books-anywhere-tab-after-anywhere`, `save-books-anywhere-tab`,
 `save-books-anywhere-tab-after-classic`, `save-books-classic-tab-after-battle-load`; 400 s limit (`--selftest-timeout=S`).
 
+### The party table lists everyone who joined (lane B420)
+
+The details table of every save screen (the title's Load, a save sphere's Save, the Esc menu's Saves page, both books)
+lists the whole party from the save body: the front line, a thin rule, then the reserve and any member who is away
+with the story; aeons never. The PC header's bytes +5..+0xc are not the party (the game menu's player list when the
+save was packed: sometimes the front line only), so they are not read for it. The details pane keeps the table's
+columns: in a roomy pane (the body 385 px or taller, as at 16:9 85%) the picture takes the height the table leaves
+(143 px with seven rows); in a shorter one (16:9 150%) the rows tighten and the picture sits beside the head, 84 px
+tall, so all seven rows are in view.
+
+`--selftest-save-party --devsave=N [--party-ui-scale=85] [--save-party-expect=7] [--save-party-classic]` (a fresh data
+folder under `.scratch`, `tools/test-box.sh (not published) run --headless --size 1920x1080 -- ...`): in the field of the developer save
+N the quick save key writes a save; the log says what its header holds beside the save body's front line and reserve.
+Esc → Saves must list `--save-party-expect` members with the whole table inside the details pane, and a picture is
+taken (`save-party-devsaveN-PERCENT-anywhere.png`). With `--save-party-classic` the same bytes go into the Classic
+book's slot 1 and its tab is checked and pictured the same way. With `--save-party-screens` (which includes the
+Classic book) the check goes on after the menu: Back, Back leaves it, then the save sphere's Save screen on its own
+(slot 1: `...-save-screen.png`) and the title's Load screen (the quick save: `...-load-screen.png`) are checked the
+same way. The interface scale is set in memory only.
+Good developer saves: 10 (early: four members), 31 (mid-game: six), 109, 110 or 82 (late: all seven).
+
 `--selftest-sphere-load --devsave=N --start-entrance=S` (lane B254; fresh data folder, `--language=en
 --assume-focus`) checks that a sphere save loads at the sphere. Developer save N must be made at a sphere: it
 loads there, and the leader's place and entrance are the sphere's. S is another entrance of the same room. The
