@@ -1273,5 +1273,45 @@ namespace FFXU.Tests
             Assert.That(_view.Screen, Is.Empty, "Resume closes the menu");
         }
 
+
+        [Test]
+        public void ThePointerOnTheLogsOwnControlsTakesTheTurnFromTheBarOnTheModsPage()
+        {
+            LogLines();
+            OpenMods(0, 0);
+            var page = _view.ModsViewForTest;
+            var logs = page.LogsForTest;
+            page.OpenLogs();
+            Assert.That(logs.LineCount, Is.EqualTo(3));
+
+            // the pointer on Resume, then on a button of the logs' own bar
+            page.HoverNavForTest(1);
+            Assert.That(page.OnNav, Is.True, "the pointer over Resume takes the turn");
+            Assert.That(logs.BarFocused(ModLogsView.Bar.Filter), Is.False, "the logs' own cursor is dark meanwhile");
+            logs.HoverBarForTest((int)ModLogsView.Bar.Copy);
+            Assert.That(page.OnNav, Is.False, "a button of the logs' own bar takes the turn back");
+            Assert.That(page.NavFocused(1), Is.False, "no button of the bar stays lit");
+            Assert.That(logs.BarFocused(ModLogsView.Bar.Copy), Is.True, "and the button lights");
+            Assert.That(logs.OuterFocus, Is.False);
+            _view.HandleOpenInput(Keys(left: true));
+            Assert.That(logs.BarFocused(ModLogsView.Bar.Folder), Is.True, "Left is the logs' again");
+            Assert.That(page.OnNav, Is.False);
+
+            // the pointer on Back, then on a line
+            page.HoverNavForTest(0);
+            Assert.That(page.OnNav, Is.True);
+            logs.PointLineForTest(1);
+            Assert.That(page.OnNav, Is.False, "a line of the logs takes the turn back too");
+            Assert.That(logs.LineFocused(1), Is.True, "and lights");
+            Assert.That(logs.BarFocused(ModLogsView.Bar.Folder), Is.False, "the bar's button went dark");
+            _view.HandleOpenInput(Keys(up: true));
+            Assert.That(logs.LineFocused(0), Is.True, "Up is the logs' again");
+            Assert.That(page.OnNav, Is.False, "not off the bar's end");
+            logs.PointLineForTest(2);
+            _view.HandleOpenInput(Keys(down: true));
+            Assert.That(page.OnNav, Is.True, "Down off the line the pointer chose reaches the bar, as off the last line by keys");
+            Assert.That(page.NavCursor, Is.EqualTo(0), "on Back");
+        }
+
     }
 }

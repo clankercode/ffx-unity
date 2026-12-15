@@ -132,6 +132,14 @@ namespace FFXU.Runtime.UI
             _logs = new ModLogsView(_root);
             _logs.Note = ModActions.SetNote;
             _logs.Moved = () => Ui.Text(_description, _logs.Describe());
+            // review of lane B435: the pointer on one of the logs' own controls takes the turn from Back / Resume
+            _logs.InnerPointer = () =>
+            {
+                if (!_shown || !(_navOn || _logs.OuterFocus)) return;
+                _navOn = false;
+                _logs.OuterFocus = false;
+                Present();
+            };
             _description = Ui.Label(_root, "ui-copy", "");
             _description.AddToClassList("pc-mods-description");
             _note = Ui.Label(_root, "ui-copy", "");

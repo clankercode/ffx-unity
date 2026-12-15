@@ -43,6 +43,9 @@ namespace FFXU.Runtime.UI
         internal Action<string> Note = _ => { };
         /// <summary>The cursor moved: the page's description line follows (<see cref="Describe"/>).</summary>
         internal Action Moved = () => { };
+        /// <summary>Review of lane B435: the pointer took one of this view's own controls (a bar button, a line): the page
+        /// gives them the turn back.</summary>
+        internal Action InnerPointer = () => { };
 
         /// <summary>What the cursor is on, for the description line under the page.</summary>
         internal string Describe() => _lineCursor >= 0
@@ -92,7 +95,7 @@ namespace FFXU.Runtime.UI
                 int index = i;
                 var b = new Button { text = labels[i], tooltip = _tips[i], focusable = false };
                 b.AddToClassList("pc-mod-btn");
-                b.RegisterCallback<PointerEnterEvent>(_ => { _barCursor = index; _lineCursor = -1; Present(); });
+                b.RegisterCallback<PointerEnterEvent>(_ => HoverBar(index));
                 b.RegisterCallback<ClickEvent>(e => { _barCursor = index; _lineCursor = -1; Press((Bar)index, 1); e.StopPropagation(); });
                 _bar.Add(b);
                 _buttons[i] = b;
@@ -163,6 +166,15 @@ namespace FFXU.Runtime.UI
             }
             if (confirm && _lineCursor < 0) Press((Bar)_barCursor, 1);
         }
+
+        /// <summary>Review of lane B435: the pointer entered bar button <paramref name="index"/>.</summary>
+        private void HoverBar(int index) { InnerPointer(); _barCursor = index; _lineCursor = -1; Present(); }
+
+        /// <summary>Review of lane B435: the pointer went down on line <paramref name="index"/>.</summary>
+        private void PointLine(int index) { InnerPointer(); _lineCursor = index; Present(); }
+
+        internal void HoverBarForTest(int index) => HoverBar(index);
+        internal void PointLineForTest(int index) => PointLine(index);
 
         /// <summary>Moves the bar's cursor (tests).</summary>
         internal void SelectBar(Bar bar) { _barCursor = (int)bar; _lineCursor = -1; Present(); }
@@ -235,7 +247,7 @@ namespace FFXU.Runtime.UI
                 var label = new Label { enableRichText = false, pickingMode = PickingMode.Position };
                 label.AddToClassList("pc-mod-log-line");
                 int index = _lines.Count;
-                label.RegisterCallback<PointerDownEvent>(_ => { _lineCursor = index; Present(); });
+                label.RegisterCallback<PointerDownEvent>(_ => PointLine(index));
                 _scroll.contentContainer.Add(label);
                 _lines.Add(label);
             }
