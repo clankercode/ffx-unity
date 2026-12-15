@@ -81,6 +81,16 @@ const SAVE_MACHINE_STATE: u32 = 0x00ce_72e8;
 const SAVE_SCREEN_STATE: u32 = 0x00cc_b994;
 const SAVE_SCREEN_IS_SAVE: u32 = 0x00cc_b99c;
 
+/// The maps that mean no game is loaded: `g_CurrentMapNo` is 0 before the game starts, then the title, the opening
+/// and the attract movie. Every cheat gate and reader asks [`no_game_map`], so the list is written once (lane B370).
+const NO_GAME_MAPS: [u32; 4] =
+    [0, crate::map_jump::TITLE_MAP, crate::map_jump::OPENING_MAP, crate::map_jump::ATTRACT_MAP];
+
+/// Whether `map` is one of [`NO_GAME_MAPS`]: no game is loaded there.
+fn no_game_map(map: u32) -> bool {
+    NO_GAME_MAPS.contains(&map)
+}
+
 /// What one member's grant did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Grant {
@@ -392,7 +402,7 @@ pub fn check_airship_request(mask: u32) -> Result<(), String> {
 pub fn read_airship_destinations(src: &impl Source) -> Option<u32> {
     use crate::map_jump::CURRENT_MAP;
     let map = read_u32(src, CURRENT_MAP)?;
-    if map == 0 || map == 23 || map == 0x15c || map == 0x15d {
+    if no_game_map(map) {
         return None;
     }
     let lo = read_u8(src, AIRSHIP_DEST_FLAGS)?;
@@ -527,8 +537,7 @@ fn gate_inner(src: &impl Source, battle_reason: &'static str, allow_airship_pass
     let Some(map) = read_u32(src, CURRENT_MAP) else {
         return Some("the game is not running");
     };
-    // 0 before init, 23 the title, 0x15c/0x15d the opening and the attract movie
-    if map == 0 || map == 23 || map == 0x15c || map == 0x15d {
+    if no_game_map(map) {
         return Some("no game is loaded");
     }
     if read_u8(src, BATTLE).is_some_and(|v| v != 0) || read_u8(src, BATTLE_PENDING).is_some_and(|v| v != 0) {
@@ -700,7 +709,7 @@ pub fn check_primer_request(mask: u32) -> Result<(), String> {
 pub fn read_primers(src: &impl Source) -> Option<u32> {
     use crate::map_jump::CURRENT_MAP;
     let map = read_u32(src, CURRENT_MAP)?;
-    if map == 0 || map == 23 || map == 0x15c || map == 0x15d {
+    if no_game_map(map) {
         return None;
     }
     Some(read_u32(src, PRIMER_KNOWN)? & PRIMER_ALL)
@@ -710,7 +719,7 @@ pub fn read_primers(src: &impl Source) -> Option<u32> {
 #[cfg(test)]
 fn game_loaded(src: &impl Source) -> bool {
     use crate::map_jump::CURRENT_MAP;
-    matches!(read_u32(src, CURRENT_MAP), Some(map) if map != 0 && map != 23 && map != 0x15c && map != 0x15d)
+    matches!(read_u32(src, CURRENT_MAP), Some(map) if !no_game_map(map))
 }
 
 /// Learns the letters in `mask` as picking up their primers does: `TkMsImportantSet(0xa004 + bit)` for each letter not
@@ -751,8 +760,7 @@ pub fn gate_primers(src: &impl Source) -> Option<&'static str> {
     let Some(map) = read_u32(src, CURRENT_MAP) else {
         return Some("the game is not running");
     };
-    // 0 before init, 23 the title, 0x15c/0x15d the opening and the attract movie
-    if map == 0 || map == 23 || map == 0x15c || map == 0x15d {
+    if no_game_map(map) {
         return Some("no game is loaded");
     }
     if read_u8(src, BATTLE).is_some_and(|v| v != 0) || read_u8(src, BATTLE_PENDING).is_some_and(|v| v != 0) {
@@ -895,6 +903,8 @@ mod tests {
     const ITEM_TABLE: u32 = 0x0114_4000;
     const PLY_ROM: u32 = 0x0112_a938;
     const ITEM_ROM: u32 = 0x0112_a940;
+    /// The maps with no game, as the tests write them: pinned against the gates' one list.
+    const NO_GAME: [u32; 4] = [0, 23, 0x15c, 0x15d];
 
     /// A save with one kernel `ply_rom` table (all members share `cubic`, `quadratic`, `linear`) and `item` table.
     fn save(level: u8, ap: u32, cubic: u8, quadratic: u8, linear: u8) -> MemSave<VecMem> {
@@ -1104,12 +1114,28 @@ mod tests {
         assert!(gate(&f).unwrap().contains("no game"));
     }
 
+    /// The gates and readers share one list of the maps with no game (lane B370), and it is the four it always was:
+    /// 0 before init, the title, the opening and the attract movie (`map_jump`'s own names), and no other map.
+    #[test]
+    fn the_no_game_maps_are_one_list_and_the_four_they_always_were() {
+        assert_eq!(NO_GAME_MAPS, NO_GAME);
+        assert_eq!(crate::map_jump::TITLE_MAP, 0x17);
+        assert_eq!(crate::map_jump::OPENING_MAP, 0x15c);
+        assert_eq!(crate::map_jump::ATTRACT_MAP, 0x15d);
+        for map in NO_GAME {
+            assert!(no_game_map(map), "map {map:#x}");
+        }
+        for map in [1u32, 70, 265, 382, 0x15b, 0x15e, u32::MAX] {
+            assert!(!no_game_map(map), "map {map:#x} is a loaded game's");
+        }
+    }
+
     /// Every `ffxu.cheats` write and reader refuses every map that is not a loaded game, not only the title (review
     /// of B365: the older gates were pinned at map 23 alone): 0 before init, 23 the title, 0x15c/0x15d the opening and
     /// the attract movie.
     #[test]
     fn every_cheat_gate_refuses_every_no_game_map() {
-        for map in [0u32, 23, 0x15c, 0x15d] {
+        for map in NO_GAME {
             let mut f = Fake::field();
             f.put32(crate::map_jump::CURRENT_MAP, map);
             assert_eq!(gate(&f), Some("no game is loaded"), "grant_ap, map {map:#x}");
@@ -1459,7 +1485,7 @@ mod tests {
         f.put32(PRIMER_KNOWN, (1 << 4) | (1 << 19));
         assert_eq!(read_primers(&f), Some((1 << 4) | (1 << 19)));
         assert!(game_loaded(&Fake::field()));
-        for map in [0u32, 23, 0x15c, 0x15d] {
+        for map in NO_GAME {
             let mut f = Fake::field();
             f.put32(crate::map_jump::CURRENT_MAP, map);
             assert_eq!(read_primers(&f), None, "map {map}");
@@ -1512,7 +1538,7 @@ mod tests {
         let mut f = Fake::field();
         f.put32(crate::map_jump::JUMP_REQUEST, 1);
         assert!(gate_primers(&f).unwrap().contains("room"));
-        for map in [0u32, 23, 0x15c, 0x15d] {
+        for map in NO_GAME {
             let mut f = Fake::field();
             f.put32(crate::map_jump::CURRENT_MAP, map);
             assert_eq!(gate_primers(&f), Some("no game is loaded"), "map {map}");
@@ -1572,7 +1598,7 @@ mod tests {
         );
         let mut exec = crate::test_support::test_exec(table);
         // nothing written with no game loaded: before the game runs, the title, the opening, the attract movie
-        for map in [0u32, 23, 0x15c, 0x15d] {
+        for map in NO_GAME {
             exec.mem().write(CURRENT_MAP, map);
             let out = run_learn_primers(&mut exec, PRIMER_ALL);
             assert!(out.contains("\"ok\":false") && out.contains("no game is loaded"), "map {map}: {out}");

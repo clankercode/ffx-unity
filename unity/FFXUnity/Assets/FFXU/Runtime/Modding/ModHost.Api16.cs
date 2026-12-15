@@ -255,6 +255,7 @@ namespace FFXU.Modding
             ModMenuButton button = null;
             foreach (var b in action.Buttons) if (b.Id == buttonId) { button = b; break; }
             if (button == null) return "the mod no longer has that button";
+            m.LastRefusal = null;
             PushState(m);
             Invoke(m, button.Fn, m.Args0, EventBudgetMs, $"menu action '{actionId}:{buttonId}'");
             return m.Running ? null : m.Error;
@@ -282,8 +283,7 @@ namespace FFXU.Modding
             }
             if (refused != null)
             {
-                _services.Log(m.Id, $"cheat {what}: refused: {refused}", true);
-                _services.Toast(m.Id, Clip($"{m.Name}: {what} refused: {refused}", ToastLength), true);
+                RefuseCheat(m, what, refused);
                 return Answer(refused);
             }
             _grants.Add(new PendingGrant { Mod = m, Ticket = ticket, Done = done.IsNil() ? null : done, IsItems = true });
@@ -389,11 +389,11 @@ namespace FFXU.Modding
             try { if (json != null) result = JObject.Parse(json); }
             catch (Newtonsoft.Json.JsonException) { result = null; }
             bool ok = result != null && (bool?)result["ok"] == true;
-            string error = result == null ? "the game dropped the request" : (string)result["error"] ?? "";
+            string error = result == null ? DroppedRequest : (string)result["error"] ?? "";
             string summary = ok ? ItemsSummary(result, compact: false) : "refused: " + error;
-            string toastSummary = ok ? ItemsSummary(result, compact: true) : "refused: " + error;
+            string toastSummary = ok ? ItemsSummary(result, compact: true) : null;
             _services.Log(m.Id, "cheat grant item: " + summary, !ok);
-            _services.Toast(m.Id, Clip($"{m.Name}: {toastSummary}", ToastLength), !ok);
+            _services.Toast(m.Id, toastSummary == null ? CheatRefusalToast(m.Name, error) : Clip($"{m.Name}: {toastSummary}", ToastLength), !ok);
             if (g.Done == null || !m.Running) return;
             var t = new Table(m.Script);
             t.Set("ok", DynValue.NewBoolean(ok));

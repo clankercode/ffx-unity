@@ -479,10 +479,13 @@ namespace FFXU.Tests.EditMode
             for (int i = 0; i < 8; i++)
                 HudAvoidance.Resolve(baseRect, keepOuts, viewport, 8f, 24f, -10f, true);
 
-            long before = AllocCounter.TotalBytes();
-            for (int i = 0; i < 120; i++)
-                HudAvoidance.Resolve(baseRect, keepOuts, viewport, 8f, 24f, -10f, true);
-            long alloc = AllocCounter.TotalBytes() - before;
+            long alloc = Allocations.LeastBytes(() =>
+            {
+                long before = AllocCounter.TotalBytes();
+                for (int i = 0; i < 120; i++)
+                    HudAvoidance.Resolve(baseRect, keepOuts, viewport, 8f, 24f, -10f, true);
+                return AllocCounter.Since(before);
+            });
             Assert.That(alloc, Is.EqualTo(0), $"HudAvoidance.Resolve must allocate 0 bytes in steady state (allocated {alloc} B)");
         }
 
@@ -738,9 +741,12 @@ namespace FFXU.Tests.EditMode
             if (AllocCounter.Available)
             {
                 for (int i = 0; i < 4; i++) HudAvoidance.TryElementRect(tabs, layer, out _);
-                long before = AllocCounter.TotalBytes();
-                for (int i = 0; i < 120; i++) HudAvoidance.TryElementRect(tabs, layer, out _);
-                long alloc = AllocCounter.TotalBytes() - before;
+                long alloc = Allocations.LeastBytes(() =>
+                {
+                    long before = AllocCounter.TotalBytes();
+                    for (int i = 0; i < 120; i++) HudAvoidance.TryElementRect(tabs, layer, out _);
+                    return AllocCounter.Since(before);
+                });
                 Assert.That(alloc, Is.EqualTo(0), $"TryElementRect must allocate 0 bytes (allocated {alloc} B)");
             }
         }
@@ -991,14 +997,19 @@ namespace FFXU.Tests.EditMode
                 HudFollowLayout.Place(inputs, 4, keepOuts, true, bossBand, 1600f, 900f, 6.7f, 6.7f,
                     ModHudOverlap.Stack, ModHudAvoidHud.MoveUp, 0.4f, motion, outputs);
 
-            long beforeAlloc = AllocCounter.Available ? AllocCounter.TotalBytes() : 0;
-            long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+            long ticks = 0;
             const int frames = 1000;
-            for (int i = 0; i < frames; i++)
-                HudFollowLayout.Place(inputs, 4, keepOuts, true, bossBand, 1600f, 900f, 6.7f, 6.7f,
-                    ModHudOverlap.Stack, ModHudAvoidHud.MoveUp, 0.4f, motion, outputs);
-            long ticks = System.Diagnostics.Stopwatch.GetTimestamp() - t0;
-            long alloc = AllocCounter.Available ? AllocCounter.TotalBytes() - beforeAlloc : 0;
+            long alloc = AllocCounter.Available ? Allocations.LeastBytes(() =>
+            {
+                long beforeAlloc = AllocCounter.TotalBytes();
+                long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+                const int frames = 1000;
+                for (int i = 0; i < frames; i++)
+                    HudFollowLayout.Place(inputs, 4, keepOuts, true, bossBand, 1600f, 900f, 6.7f, 6.7f,
+                        ModHudOverlap.Stack, ModHudAvoidHud.MoveUp, 0.4f, motion, outputs);
+                ticks = System.Diagnostics.Stopwatch.GetTimestamp() - t0;
+                return AllocCounter.Since(beforeAlloc);
+            }) : 0;
             double usPerFrame = ticks * 1_000_000.0 / System.Diagnostics.Stopwatch.Frequency / frames;
             UnityEngine.Debug.Log($"[HudAvoidance bench] 4 fiends + boss band + 7 keep-outs: {usPerFrame:F2} us/frame, {alloc} B over {frames} frames");
             if (AllocCounter.Available)

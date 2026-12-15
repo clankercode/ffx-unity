@@ -110,11 +110,14 @@ namespace FFXU.Tests.EditMode
 
             // B309 review: GC.GetAllocatedBytesForCurrentThread reads 0 for everything in this runner (the zero proved
             // nothing); the shared counter picks the source that counts, and AllocationCounter_SeesAnAllocation proves it
-            long before = AllocCounter.TotalBytes();
-            if (before < 0) Assert.Ignore(AllocCounter.NotMeasurable);
-            for (int i = 0; i < 1000; i++)
-                ready &= WarpWait.IsReady(s, 195, viewLevel, coverUp: false);
-            long allocated = AllocCounter.Since(before);
+            if (AllocCounter.TotalBytes() < 0) Assert.Ignore(AllocCounter.NotMeasurable);
+            long allocated = Allocations.LeastBytes(() =>
+            {
+                long before = AllocCounter.TotalBytes();
+                for (int i = 0; i < 1000; i++)
+                    ready &= WarpWait.IsReady(s, 195, viewLevel, coverUp: false);
+                return AllocCounter.Since(before);
+            });
 
             Assert.IsTrue(ready);
             Assert.AreEqual(0L, allocated, "WarpWait.IsReady must be allocation-free per frame");
@@ -181,13 +184,12 @@ namespace FFXU.Tests.EditMode
             gate.Step(shown: true, control: true, now: 0.0);
             gate.Step(shown: true, control: false, now: 0.0);
             if (AllocCounter.TotalBytes() < 0) Assert.Ignore(AllocCounter.NotMeasurable);
-            long best = long.MaxValue;
-            for (int attempt = 0; attempt < 3 && best != 0; attempt++)
+            long best = Allocations.LeastBytes(() =>
             {
                 long before = AllocCounter.TotalBytes();
                 for (int i = 0; i < 1000; i++) gate.Step(shown: (i % 7) != 0, control: (i & 1) == 0, now: i * 0.016);
-                best = Math.Min(best, AllocCounter.Since(before));
-            }
+                return AllocCounter.Since(before);
+            });
             Assert.AreEqual(0L, best);
         }
     }

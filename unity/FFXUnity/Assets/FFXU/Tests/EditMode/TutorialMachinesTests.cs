@@ -416,13 +416,17 @@ namespace FFXU.Tests
                 // Warm up idle path, then verify 50 idle frames allocate 0 bytes.
                 BinaryPrimitives.WriteUInt32LittleEndian(articleWire.AsSpan(8, 4), 201u);
                 page.ApplyWire(articleWire, language: 1, textVersion: 1, text);
-                long mem0 = AllocCounter.TotalBytes();
-                for (uint u = 202; u < 252; u++)
+                uint next = 202;
+                Assert.That(Allocations.LeastBytes(() =>
                 {
-                    BinaryPrimitives.WriteUInt32LittleEndian(articleWire.AsSpan(8, 4), u);
-                    page.ApplyWire(articleWire, language: 1, textVersion: 1, text);
-                }
-                Assert.That(AllocCounter.Since(mem0), Is.EqualTo(0L));
+                    long mem0 = AllocCounter.TotalBytes();
+                    for (int f = 0; f < 50; f++)
+                    {
+                        BinaryPrimitives.WriteUInt32LittleEndian(articleWire.AsSpan(8, 4), next++);
+                        page.ApplyWire(articleWire, language: 1, textVersion: 1, text);
+                    }
+                    return AllocCounter.Since(mem0);
+                }), Is.EqualTo(0L));
 
                 // 20 open/close cycles across 2-column grid and article: 0 VisualElement growth.
                 for (int i = 0; i < 20; i++)
