@@ -58,6 +58,8 @@ namespace FFXU.Runtime.UI
         public string Snapshot = "";
         /// <summary>Lane B231: the last ~10 s of display-frame timings captured in the key's frame (null when not collected).</summary>
         public FrameTimeSnapshot? FrameTimes;
+        /// <summary>Lane B433: game-thread pace and per-update timing breakdown captured beside <see cref="FrameTimes"/>.</summary>
+        internal GameThreadSnapshot? GameThread;
         /// <summary>The game named the place. The name is read on a worker and can come after the key's frame: the report
         /// takes it then.</summary>
         public bool Named;
@@ -246,6 +248,11 @@ namespace FFXU.Runtime.UI
             {
                 b.Append("\n## Frame times\n\n");
                 d.FrameTimes.AppendMarkdown(b);
+            }
+            if (d.GameThread != null)
+            {
+                b.Append("\n## Game thread\n\n");
+                d.GameThread.AppendMarkdown(b);
             }
             b.Append("\n## Settings that matter\n\n");
             foreach (string setting in d.Settings) b.Append("- ").Append(setting).Append('\n');
@@ -537,17 +544,18 @@ namespace FFXU.Runtime.UI
                 }
                 if (map != null) { map.WriteTo(Path.Combine(folder, MapFile)); files.Add(MapLine); }
                 else files.Add("no map picture: " + d.MapMissing);
-                if (d.Snapshot.Length != 0 || d.FrameTimes != null)
+                if (d.Snapshot.Length != 0 || d.FrameTimes != null || d.GameThread != null)
                 {
                     using (var writer = new StreamWriter(Path.Combine(folder, SnapshotFile), false, new UTF8Encoding(false)))
                     {
                         if (d.Snapshot.Length != 0)
                         {
                             writer.Write(d.Snapshot);
-                            if (d.FrameTimes != null && !d.Snapshot.EndsWith("\n", StringComparison.Ordinal))
+                            if ((d.FrameTimes != null || d.GameThread != null) && !d.Snapshot.EndsWith("\n", StringComparison.Ordinal))
                                 writer.WriteLine();
                         }
                         d.FrameTimes?.WriteSnapshotSection(writer);
+                        d.GameThread?.WriteSnapshotSection(writer);
                     }
                     files.Add(SnapshotLine);
                 }

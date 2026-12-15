@@ -26,7 +26,7 @@ namespace FFXU.Modding
     /// </summary>
     [DefaultExecutionOrder(150)] // after the game UI (100) has read the snapshot
     public sealed class ModRuntime : MonoBehaviour, IModServices, IModCheats, IModItemCheats, IModAirship, IModAirshipCheats,
-        IModPrimers, IModPrimerCheats, IModMap, IModBlitzScorers, IModBlitzScorersCheats, IModPlaces, IModSaveEditor, IModMix
+        IModPrimers, IModPrimerCheats, IModMap, IModBlitzScorers, IModBlitzScorersCheats, IModPlaces, IModSaveEditor, IModMix, IModAutoBattle
     {
         public static ModRuntime Instance { get; private set; }
         /// <summary>Seconds a changed file waits for more changes before its mod reloads (editors save in steps).</summary>
@@ -191,6 +191,7 @@ namespace FFXU.Modding
             {
                 StoreFolder = StoreOverride ?? Path.Combine(Paths.Data, "mod-stores"),
                 SettingsFolder = StoreOverride != null ? Path.Combine(StoreOverride, "settings") : Path.Combine(Paths.Data, "mod-settings"),
+                DataFolder = StoreOverride != null ? Path.Combine(StoreOverride, "mod-data") : Path.Combine(Paths.Data, "mod-data"),
             };
             BattleHudView.EnemyOverdriveCoveredByMod = HasVisibleEnemyOverdriveWindow;
             PublishPage();
@@ -224,6 +225,19 @@ namespace FFXU.Modding
             catch (Exception e) { Debug.LogException(e); }
             LastFrameTicks = Stopwatch.GetTimestamp() - began;
             LastFrameBytes = AllocCounter.Since(bytes);
+            if (TelemetryProbe.Active)
+            {
+                TelemetryProbe.AddTicks(TelemetryPart.Mods, LastFrameTicks);
+                if (_host != null)
+                {
+                    var mods = _host.Mods;
+                    for (int i = 0; i < mods.Count; i++)
+                    {
+                        var m = mods[i];
+                        if (m.Running) TelemetryProbe.ReportMod(m.Id, m.Name, m.FrameTicks);
+                    }
+                }
+            }
             if (AllocLog) LogAllocs();
         }
 
@@ -313,6 +327,7 @@ namespace FFXU.Modding
                 PrimerEvents();
                 ScanEvents();
                 MixEvents(game);
+                AutoBattleEvents();
                 _host.Fire(ModEvent.Update);
             }
             else
@@ -585,6 +600,7 @@ namespace FFXU.Modding
             _state.Speed = game.Speed;
             _state.Paused = game.IsPaused || w.Paused;
             _state.Battle = w.Battle;
+            _state.AutoBattle = s.Boosters.AutoBattle;
             _state.Control = w.PlayerControl;
             _state.Movie = Runtime.Media.MovieView.Instance is { IsActive: true };
             _state.Menu = s.Menus.MainMask != 0 || s.SphereGrid.Open || s.Menus.EscMenu || Ui.Instance is { Pause: { Blocking: true } };
@@ -792,6 +808,26 @@ namespace FFXU.Modding
                     mb.Targetable = v.BattleActive && (target.Open
                         ? TargetList.IsTargetable(v, target, s.Battlers, info.Index)
                         : !info.Dead);
+                    if (info.Monster && data.AutoBattle.FindEnemy(info.Index, out var abEnemy))
+                    {
+                        mb.Flying = abEnemy.Flying;
+                        mb.Armored = abEnemy.Armored;
+                        mb.Stealable = abEnemy.Stealable;
+                        mb.Chest = abEnemy.Chest;
+                        mb.Evasion = (byte)abEnemy.Evasion;
+                        mb.StealCount = (byte)abEnemy.StealCount;
+                        mb.StealChance = (byte)abEnemy.StealChance;
+                        mb.ElemWeak = abEnemy.ElemWeak;
+                        mb.ElemAbsorb = abEnemy.ElemAbsorb;
+                        mb.ElemImmune = abEnemy.ElemImmune;
+                        mb.ElemHalf = abEnemy.ElemHalf;
+                    }
+                    else
+                    {
+                        mb.Flying = mb.Armored = mb.Stealable = mb.Chest = false;
+                        mb.Evasion = mb.StealCount = mb.StealChance = 0;
+                        mb.ElemWeak = mb.ElemAbsorb = mb.ElemImmune = mb.ElemHalf = 0;
+                    }
                     if (n < list.Count) list[n] = mb; else list.Add(mb);
                     n++;
                 }
@@ -1877,6 +1913,109 @@ namespace FFXU.Modding
             string raw = game.KernelName((int)itemId, lang);
             return string.IsNullOrEmpty(raw) ? "" : MessageView.Clean(raw).Trim();
         }
+
+        // ---- API 31 (lane B432): Smarter Autobattle runtime bridge --------------------------------------------------
+
+        private bool? _lastAutoBattleOn;
+        private uint _lastAutoBattleTurnSeq;
+        private bool? _autoBattleWanted;
+        private int _abFetchFrame = -1;
+
+        private void AutoBattleEvents()
+        {
+            SyncAutoBattleWanted();
+            if (!RunningApi(31)) return;
+            bool on = _state.AutoBattle;
+            if (_lastAutoBattleOn != on)
+            {
+                _lastAutoBattleOn = on;
+                _host.FireAutoBattleChanged(on);
+                if (!on) _lastAutoBattleTurnSeq = 0;
+            }
+            if (!_state.Battle)
+            {
+                _lastAutoBattleTurnSeq = 0;
+                return;
+            }
+            // BattleData fetches the record only in frames that need it: with F4 off and nobody holding the
+            // takeover that is one static bool check (no native call, no bytes).
+            BattleData.AutoBattleWanted = on || _host.AutoBattleOwner != null;
+            var ab = BattleData.Shared.AutoBattle;
+            // The owner's takeover was lost natively (a new game core after a Load): take it again.
+            if (_host.AutoBattleOwner != null && ab.Fetched && !ab.OverrideActive
+                && GameHost.Instance is { Started: true, Game: { } again } && again.SetAutoBattleOverride(true))
+                _lastAutoBattleTurnSeq = 0;
+            if (on && ab.InBattle && ab.TurnReady && ab.TurnSeq != 0 && ab.TurnSeq != _lastAutoBattleTurnSeq)
+            {
+                _lastAutoBattleTurnSeq = ab.TurnSeq;
+                _host.FireAutoBattleTurn(ab.TurnSeq, ab.Actor);
+            }
+        }
+
+        public AutoBattleState ReadAutoBattleState()
+        {
+            if (GameHost.Instance is not { Started: true }) return null;
+            // F4 off and nobody took over: no frame fetches the record, so fetch it here (once a frame at most).
+            if (!_state.AutoBattle && _host.AutoBattleOwner == null && _abFetchFrame != Time.frameCount)
+            {
+                _abFetchFrame = Time.frameCount;
+                BattleData.Shared.RefreshAutoBattleState(GameHost.Instance.Game);
+            }
+            return BattleData.Shared.AutoBattle;
+        }
+
+        public string ResolveCommandName(int id)
+        {
+            if (GameHost.Instance is not { Started: true, Game: { } game }) return "";
+            var text = BattleData.Shared.Text ?? Ui.Instance?.GameText;
+            if (text != null)
+            {
+                string k = text.Kernel(id);
+                if (!string.IsNullOrEmpty(k)) return k;
+            }
+            string lang = _mapNameLanguage.Length > 0 ? _mapNameLanguage : "en";
+            string raw = game.KernelName(id, lang);
+            return string.IsNullOrEmpty(raw) ? "" : MessageView.Clean(raw).Trim();
+        }
+
+        public bool SetAutoBattleOverride(bool on)
+        {
+            if (GameHost.Instance is not { Started: true, Game: { } game }) return !on;
+            return game.SetAutoBattleOverride(on);
+        }
+
+        public bool SubmitAutoBattle(uint turnSeq, int actor, int mode, int parentId, int cmdId, int targetActor)
+        {
+            if (GameHost.Instance is not { Started: true, Game: { } game }) return false;
+            return game.SubmitAutoBattle(turnSeq, actor, mode, parentId, cmdId, targetActor);
+        }
+
+        /// <summary>API 31: the takeover changed hands (taken, released, reloaded, stopped): a turn that is open
+        /// now is announced again, so a new owner is never left with a battle waiting on nobody.</summary>
+        public void AutoBattleOwnerChanged() => _lastAutoBattleTurnSeq = 0;
+
+        public bool SetAutoBattleHold(bool on)
+        {
+            if (GameHost.Instance is not { Started: true, Game: { } game }) return false;
+            return game.SetAutoBattleHold(on);
+        }
+
+        /// <summary>API 31: tells native whether any mod can read the record; only then is it refreshed.</summary>
+        private void SyncAutoBattleWanted()
+        {
+            bool wanted = RunningApi(31);
+            if (_autoBattleWanted == wanted) return;
+            if (GameHost.Instance is { Started: true, Game: { } game })
+            {
+                game.SetAutoBattleWanted(wanted);
+                _autoBattleWanted = wanted;
+                _lastAutoBattleTurnSeq = 0;
+            }
+        }
+
+        /// <summary>Live self-test helper: drags an open API 31 draggable window by <paramref name="dx"/>, <paramref name="dy"/>.</summary>
+        internal bool DragWindowForTest(string modId, string windowId, float dx, float dy) =>
+            _windows != null && Window(modId, windowId) is { } w && _windows.DragWindowForTest(w, dx, dy);
 
         // ---- API 17 (lane B355): read-only airship destination state & localized text, plus cheat unlock -----------
 
