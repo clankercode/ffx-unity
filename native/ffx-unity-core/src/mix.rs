@@ -46,6 +46,10 @@ const G_SAVE_ITEM_COUNTS: u32 = 0x0113_0b5c;
 const ITEM_SLOTS: usize = 0x70;
 /// Actor offset `+0x717`: set to 1 by `MsSetRikkuLimit` once the two items are spent and `cue + 8` holds the result.
 const ACTOR_MIX_DONE_OFF: u32 = 0x717;
+/// Actor offset `+0xdf0`: command execution stage (`3` or `4` when `MsCommandCueProcess` succeeded; `2` or `0` on failure).
+const ACTOR_STAGE_OFF: u32 = 0xdf0;
+/// Maximum command slots in one `0x48`-byte FFX battle command cue entry (`8 + 4 * 16 = 0x48`).
+const MAX_CUE_SLOTS: u32 = 4;
 /// Maximum number of Mix events retained in the ring buffer.
 const EVENT_CAP: usize = 32;
 /// Maximum item count accepted from `prepare.bin` (FFX has 112 items, `0x00..0x6f`).
@@ -146,8 +150,7 @@ impl MixTable {
         let mut row_buf = Vec::new();
         for (first, last, stride, data_off) in parsed_segs {
             let rec_count = usize::from(last - first) + 1;
-            let span = rec_count.checked_mul(usize::from(stride))?;
-            let start = base.wrapping_add(data_off);
+            let (start, span) = segment_span_range(base, data_off, rec_count, stride)?;
             if !arena.is_mapped(start, span) {
                 return None;
             }
@@ -216,6 +219,56 @@ pub(crate) struct MixEvent {
     pub(crate) actor: u8,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PendingOutcome {
+    Wait,
+    Clear,
+    Emit(u16),
+}
+
+/// Evaluates the post-`MsCommandCueProcess` state for a stashed `PendingMix`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn evaluate_pending_mix(
+    pending_chr: u8,
+    cue_actor: u8,
+    cue_state: u8,
+    mix_done: u8,
+    actor_stage: u8,
+    ret_eax: u32,
+    targets: u32,
+    result: u16,
+) -> PendingOutcome {
+    if cue_actor != pending_chr {
+        return PendingOutcome::Clear;
+    }
+    if mix_done != 0 {
+        if ret_eax != 0
+            && targets != 0
+            && matches!(actor_stage, 3 | 4)
+            && result != 0
+            && result != 0xff
+            && result != 0x311e
+        {
+            PendingOutcome::Emit(result)
+        } else {
+            PendingOutcome::Clear
+        }
+    } else if matches!(cue_state, 4 | 5) {
+        PendingOutcome::Wait
+    } else {
+        PendingOutcome::Clear
+    }
+}
+
+/// Computes `(start_addr, byte_span)` for a `g_MixTable` segment in guest RAM, rejecting 32-bit wraparound.
+pub(crate) fn segment_span_range(base: u32, data_off: u32, rec_count: usize, stride: u16) -> Option<(u32, usize)> {
+    let span = rec_count.checked_mul(usize::from(stride))?;
+    let span_u32 = u32::try_from(span).ok()?;
+    let start = base.checked_add(data_off)?;
+    start.checked_add(span_u32)?;
+    Some((start, span))
+}
+
 #[derive(Clone, Copy, Debug)]
 struct PendingMix {
     chr: u8,
@@ -254,11 +307,12 @@ pub fn self_check_running<A: AsRef<std::ffi::OsStr>>(args: impl IntoIterator<Ite
     })
 }
 
-/// Resets transient pending/event state at boot (keeps loaded table cleared until `load_table_from_game`).
+/// Resets transient pending/event state and cached table at boot (reloaded by `load_table_from_game`).
 pub(crate) fn reset() {
     HAS_PENDING.store(false, Ordering::Release);
     LATEST_SEQ.store(0, Ordering::Release);
     let mut s = lock();
+    s.table = None;
     s.pending = None;
     s.events.clear();
     s.next_seq = 0;
@@ -304,7 +358,7 @@ where
 {
     let mut items = [0xffu16; 2];
     let mut n = 0usize;
-    for k in 0..u32::from(count).min(16) {
+    for k in 0..u32::from(count).min(MAX_CUE_SLOTS) {
         for o in [8u32, 10u32] {
             let id = read_u16(k * 16 + o);
             if !matches!(id, 0xff | 0x311e | 0x3001) && n < 2 {
@@ -325,16 +379,21 @@ fn on_check_rikku_limit(e: &mut Exec, args: &Args, next: Next) -> Ret {
     let actor = args.arg(Conv::Cdecl, 1);
     let cue = args.arg(Conv::Cdecl, 2);
     let arena = e.arena();
-    if actor == 0 || cue == 0 || !arena.is_mapped(cue, 0x30) || !arena.is_mapped(actor.wrapping_add(ACTOR_MIX_DONE_OFF), 1) {
+    let Some(done_addr) = actor.checked_add(ACTOR_MIX_DONE_OFF) else {
+        return ret;
+    };
+    if actor == 0 || cue == 0 || !arena.is_mapped(cue, 0x48) || !arena.is_mapped(done_addr, 1) {
         return ret;
     }
     let mem = e.mem();
-    if mem.read::<u8>(actor.wrapping_add(ACTOR_MIX_DONE_OFF)) != 0 {
+    if mem.read::<u8>(done_addr) != 0 {
         return ret;
     }
     let count = mem.read::<u8>(cue.wrapping_add(3));
     if let Some((item_a, item_b)) = extract_cue_items(count, |off| {
-        let addr = cue.wrapping_add(off);
+        let Some(addr) = cue.checked_add(off) else {
+            return 0xff;
+        };
         if arena.is_mapped(addr, 2) {
             mem.read::<u16>(addr)
         } else {
@@ -371,33 +430,59 @@ fn on_command_cue_process(e: &mut Exec, args: &Args, next: Next) -> Ret {
     };
     let arena = e.arena();
     let mem = e.mem();
-    let in_battle = arena.is_mapped(BATTLE_STATUS.sym, 4) && BATTLE_STATUS.get(&mem) != 0;
-    if !in_battle || !arena.is_mapped(pending.actor.wrapping_add(ACTOR_MIX_DONE_OFF), 1) || !arena.is_mapped(pending.cue, 16) {
+    let battle_status_addr = mem.rebase(BATTLE_STATUS.sym);
+    let in_battle = arena.is_mapped(battle_status_addr, 4) && BATTLE_STATUS.get(&mem) != 0;
+    let done_addr = pending.actor.checked_add(ACTOR_MIX_DONE_OFF);
+    let stage_addr = pending.actor.checked_add(ACTOR_STAGE_OFF);
+    if !in_battle
+        || done_addr.is_none_or(|a| !arena.is_mapped(a, 1))
+        || stage_addr.is_none_or(|a| !arena.is_mapped(a, 1))
+        || !arena.is_mapped(pending.cue, 0x14)
+    {
         let mut s = lock();
         s.pending = None;
         HAS_PENDING.store(false, Ordering::Release);
         return ret;
     }
-    let done = mem.read::<u8>(pending.actor.wrapping_add(ACTOR_MIX_DONE_OFF));
-    if done != 0 {
-        let result = mem.read::<u16>(pending.cue.wrapping_add(8));
-        let update = e.shared().clock.frame();
-        // Refresh cached Mix table from live g_MixTable once so modded prepare.bin is reflected.
-        let live_table = {
-            let need_live = lock().table.as_ref().is_none_or(|t| !t.from_live);
-            if need_live {
-                MixTable::from_guest_ram(arena, G_MIX_TABLE)
-            } else {
-                None
-            }
-        };
-        let mut s = lock();
-        if let Some(tbl) = live_table {
-            s.table = Some(tbl);
+    let cue_actor = mem.read::<u8>(pending.cue);
+    let cue_state = mem.read::<u8>(pending.cue.wrapping_add(4));
+    let mix_done = mem.read::<u8>(done_addr.unwrap());
+    let actor_stage = mem.read::<u8>(stage_addr.unwrap());
+    let targets = mem.read::<u32>(pending.cue.wrapping_add(0x10));
+    let result = mem.read::<u16>(pending.cue.wrapping_add(8));
+    match evaluate_pending_mix(
+        pending.chr,
+        cue_actor,
+        cue_state,
+        mix_done,
+        actor_stage,
+        ret.eax,
+        targets,
+        result,
+    ) {
+        PendingOutcome::Wait => {}
+        PendingOutcome::Clear => {
+            let mut s = lock();
+            s.pending = None;
+            HAS_PENDING.store(false, Ordering::Release);
         }
-        s.pending = None;
-        HAS_PENDING.store(false, Ordering::Release);
-        if result != 0 && result != 0xff && result != 0x311e {
+        PendingOutcome::Emit(result) => {
+            let update = e.shared().clock.frame();
+            // Refresh cached Mix table from live g_MixTable once so modded prepare.bin is reflected.
+            let live_table = {
+                let need_live = lock().table.as_ref().is_none_or(|t| !t.from_live);
+                if need_live {
+                    MixTable::from_guest_ram(arena, mem.rebase(G_MIX_TABLE))
+                } else {
+                    None
+                }
+            };
+            let mut s = lock();
+            if let Some(tbl) = live_table {
+                s.table = Some(tbl);
+            }
+            s.pending = None;
+            HAS_PENDING.store(false, Ordering::Release);
             s.next_seq = s.next_seq.wrapping_add(1).max(1);
             let seq = s.next_seq;
             if s.events.len() >= EVENT_CAP {
@@ -413,11 +498,6 @@ fn on_command_cue_process(e: &mut Exec, args: &Args, next: Next) -> Ret {
             });
             LATEST_SEQ.store(seq, Ordering::Release);
         }
-    } else if mem.read::<u8>(pending.cue.wrapping_add(4)) == 0 {
-        // Cue cleared/cancelled before Mix ran (e.g. actor KO'd).
-        let mut s = lock();
-        s.pending = None;
-        HAS_PENDING.store(false, Ordering::Release);
     }
     ret
 }
@@ -568,8 +648,8 @@ mod tests {
 
     #[test]
     fn extract_cue_items_skips_mix_sentinel_and_uses_first_two() {
-        // Cue entry 0: +8 = 0x311e (Mix), +10 = 0x2000 (Potion)
-        // Cue entry 1: +24 = 0x2001 (Hi-Potion), +26 = 0xff
+        // Cue entry 0: +8 = 0x311e (Mix), +10 = 0x2000 (item 0)
+        // Cue entry 1: +24 = 0x2001 (item 1), +26 = 0xff
         let words: [(u32, u16); 4] = [(8, 0x311e), (10, 0x2000), (24, 0x2001), (26, 0x00ff)];
         let got = extract_cue_items(2, |off| {
             words.iter().find(|(o, _)| *o == off).map_or(0xff, |(_, v)| *v)
@@ -579,6 +659,58 @@ mod tests {
         // Single item only -> None
         let one = extract_cue_items(1, |off| if off == 8 { 0x311e } else if off == 10 { 0x2000 } else { 0xff });
         assert_eq!(one, None);
+    }
+
+    #[test]
+    fn extract_cue_items_stops_at_four_slot_cue_boundary() {
+        // Items placed only at slot 4 (offset 4*16+8 = 72, past the 0x48-byte cue entry) must not be read.
+        let got = extract_cue_items(8, |off| match off {
+            72 => 0x2000,
+            74 => 0x2001,
+            _ => 0xff,
+        });
+        assert_eq!(got, None);
+    }
+
+    #[test]
+    fn evaluate_pending_mix_rejects_failed_and_shifted_cues() {
+        // Happy path: Rikku's cue succeeded (targets != 0, started = 1, stage = 3 or 4).
+        assert_eq!(
+            evaluate_pending_mix(6, 6, 1, 1, 3, 1, 0x100, 0x3090),
+            PendingOutcome::Emit(0x3090)
+        );
+        assert_eq!(
+            evaluate_pending_mix(6, 6, 2, 1, 4, 1, 0x100, 0x30bc),
+            PendingOutcome::Emit(0x30bc)
+        );
+        // Waiting in state 4 or 5 while async prepare.bin load finishes.
+        assert_eq!(evaluate_pending_mix(6, 6, 4, 0, 0, 0, 0, 0x311e), PendingOutcome::Wait);
+        assert_eq!(evaluate_pending_mix(6, 6, 5, 0, 0, 0, 0, 0x311e), PendingOutcome::Wait);
+        // Failed Mix: targets == 0 (ms_set_rikku_limit sets +0x717=1 but returns 1, started=0).
+        assert_eq!(evaluate_pending_mix(6, 6, 5, 1, 0, 0, 0, 0x30b4), PendingOutcome::Clear);
+        // Failed Mix: targets != 0 in ms_set_rikku_limit, then !done in MsCommandCueProcess (stage stays 2).
+        assert_eq!(evaluate_pending_mix(6, 6, 1, 1, 2, 1, 0x100, 0x30b4), PendingOutcome::Clear);
+        // Shifted cue: Rikku's cue deleted, another actor's cue (chr=1, state=1) shifted into slot 0.
+        assert_eq!(evaluate_pending_mix(6, 1, 1, 0, 0, 0, 0, 0x3000), PendingOutcome::Clear);
+        assert_eq!(evaluate_pending_mix(6, 1, 1, 1, 3, 1, 0x100, 0x3090), PendingOutcome::Clear);
+        // Cancelled/replaced cue for same actor: no longer in state 4 or 5 while mix_done == 0.
+        assert_eq!(evaluate_pending_mix(6, 6, 1, 0, 0, 0, 0, 0x3000), PendingOutcome::Clear);
+    }
+
+    #[test]
+    fn segment_span_range_rejects_32bit_wraparound() {
+        assert!(segment_span_range(0x0173_0870, 0xffff_ff00, 4, 8).is_none());
+        assert!(segment_span_range(0xffff_fff0, 0x10, 1, 2).is_none());
+        assert_eq!(segment_span_range(0x0173_0870, 0x20, 4, 8), Some((0x0173_0890, 32)));
+    }
+
+    #[test]
+    fn reset_clears_cached_table() {
+        let bytes = synthetic_prepare_bin(&[&[0x308b]]);
+        let tbl = MixTable::from_excel_bytes(&bytes).expect("valid table");
+        lock().table = Some(tbl);
+        reset();
+        assert!(lock().table.is_none(), "reset() must clear cached table");
     }
 
     #[test]
