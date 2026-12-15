@@ -7,6 +7,20 @@ Owner reports, build 201, Remastered, ×2, Belgemine's last challenge (`lmyt01`)
 2. `.scratch/owner-2026-12-16a/reports/2026-12-16_0213_lmyt01_a/`: "the blur on the bars when transparent can sometimes show a weird effect when in
    this overdrive scene (delta attack)"
 
+## Added 2026-12-16 (owner reports, build 201, Remastered, ×3)
+
+3. `.scratch/owner-2026-12-16b/reports/2026-12-16_0222_zkrn02_a/` (Zanarkand Ruins overpass, a Dark Flan): "the badge
+   and bossbar attachment point still moves around a bit too much with this dark flan".
+4. `.scratch/owner-2026-12-16b/reports/2026-12-16_0231_omeg00_a/` (Omega Ruins, Black Element): "the Black Element
+   health bars here move around a LOT still. Also, the name should squish a bit or the bar can expand a bit when the
+   name is too long (and would otherwise be truncated). we want to avoid truncation."
+
+Do for 3-4: the anchor of bars and overhead badges follows a smoothed, bounded point (a body bone or bounds centre
+filtered over a few updates, not the raw idle-wobbling bone); fix it for every floating/amorphous fiend class, not
+these two (census the bar anchor's per-frame motion over the boss and multipart battles on developer saves and give
+a max px/frame before/after). Long names: squeeze the name (letter spacing/scale down to a floor), then widen the
+bar up to a cap; never truncate. Tests that fail first for the anchor filter and the name fit.
+
 ## What is known
 
 - Boss bars are the Lua mod `StreamingAssets/mods/boss-bars/` (B320 boss-bars, B338, B402 put them on the menu's
