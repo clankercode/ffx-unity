@@ -981,6 +981,8 @@ namespace FFXU.Modding
                         }
                     }
                 }
+                if (!on && (uint)mb.Index < (uint)_smoothHeads.Length)
+                    _anchorSmoother.ResetBattler(mb.Index);
                 if (mb.OnScreen != on || mb.X != x || mb.Y != y || mb.InFront != front || mb.Depth != depth)
                 {
                     mb.OnScreen = on; mb.X = x; mb.Y = y; mb.InFront = front; mb.Depth = depth; list[i] = mb;

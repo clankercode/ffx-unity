@@ -767,5 +767,59 @@ end)
                 }
             }
         }
+
+        [Test]
+        public void SmoothedHeadAnchorFollowsRealHorizontalAndFlyingMovesWithoutLagOffsetOrSnapJump()
+        {
+            const int battler = 20;
+            const int idHash = 2020;
+            const float height = 18f;
+            const float dt = 1f / 60f;
+
+            // 1. Horizontal run (20 units at 25 u/s) then stop: must stay close during run and settle right on target
+            var smoother = new OverheadAnchorSmoother();
+            Vector3 anchor = smoother.StepWorld(battler, idHash, new Vector3(0f, 16f, 0f), height, dt, snap: false);
+            float maxRunLag = 0f;
+            for (int f = 1; f <= 48; f++)
+            {
+                var raw = new Vector3(20f * (f / 48f), 16f, 0f);
+                anchor = smoother.StepWorld(battler, idHash, raw, height, dt, snap: false);
+                float lag = Vector3.Distance(anchor, raw);
+                if (lag > maxRunLag) maxRunLag = lag;
+            }
+            for (int f = 0; f < 30; f++)
+                anchor = smoother.StepWorld(battler, idHash, new Vector3(20f, 16f, 0f), height, dt, snap: false);
+            Assert.That(maxRunLag, Is.LessThan(4.0f), $"real run must not lag far behind (got max lag {maxRunLag:F2})");
+            Assert.That(Vector3.Distance(anchor, new Vector3(20f, 16f, 0f)), Is.LessThan(0.5f),
+                $"stopped battler must not retain permanent horizontal deadzone offset (got {anchor.x:F2} vs 20.00)");
+
+            // 2. Flying UP (+15 units) then holding: no single-frame snap discontinuity when crossing dzDown
+            smoother.Clear();
+            anchor = smoother.StepWorld(battler, idHash, new Vector3(0f, 10f, 0f), height, dt, snap: false);
+            float maxUpStep = 0f;
+            Vector3 prev = anchor;
+            for (int f = 1; f <= 30; f++)
+            {
+                var raw = new Vector3(0f, 25f, 0f); // jumped up by 15 units
+                anchor = smoother.StepWorld(battler, idHash, raw, height, dt, snap: false);
+                float step = Math.Abs(anchor.y - prev.y);
+                if (f >= 2 && step > maxUpStep) maxUpStep = step;
+                prev = anchor;
+            }
+            Assert.That(maxUpStep, Is.LessThan(3.5f),
+                $"upward tracking must not snap-jump across dzDown (got max step {maxUpStep:F2})");
+            Assert.That(Math.Abs(anchor.y - 25f), Is.LessThan(0.5f),
+                $"upward flying move must converge to target height (got {anchor.y:F2} vs 25.00)");
+
+            // 3. Flying DOWN (-15 units) then holding: must converge quickly without 1.4s stall at +dzDown
+            prev = anchor;
+            for (int f = 1; f <= 30; f++)
+            {
+                var raw = new Vector3(0f, 10f, 0f);
+                anchor = smoother.StepWorld(battler, idHash, raw, height, dt, snap: false);
+            }
+            Assert.That(Math.Abs(anchor.y - 10f), Is.LessThan(0.5f),
+                $"downward flying move must converge promptly without deadzone stall (got {anchor.y:F2} vs 10.00)");
+        }
     }
 }
