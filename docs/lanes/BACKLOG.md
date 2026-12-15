@@ -3621,3 +3621,11 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   `mtgz06`/`mtgz07` change class in the corpus census). Bug 1035: drawn rings = game within 0.011°; bounces are the
   game's `mtgz0700.ebp` w22/w7 check. 142/142, sweep 3/3. POSTLAND OK. Owner checks 334-335. Follow-up: `cdsp07`
   sits at indoor 0.84, just under the 0.85 sea-flora cutoff; watch it if the cutoff moves.
+- **B371 map-fog landed e2e8ac811** (e00c7ebe3; agy Neon lane + Opus-high review: land with follow-ups, 3 fixes:
+  masks rebuild when fog comes back on, `MapView.IsFogRevealed` argument order, fog ABI layout test both sides).
+  Native `ffxu_map_fog` reads the game's guide fog bitmap (read-only, copied only on change); only maps
+  0x246/0x248/0x24e/0x24f set it, other rooms do no mask work. Minimap, room map and Esc map, both looks, Settings
+  toggle, Lua API 19. Live sins02/omeg00, sweep 3/3. POSTLAND OK (native, compile, 413/416/0/3). Owner check 336.
+  Follow-ups: (a) `MapView.LoadRoom` allocates its two `FrameWorkers.Run` closures on every call (64 B/frame in every
+  room, older than B371); (b) owner choice on hiding markers in fog (the game draws them through); (c) optional
+  settings round-trip test for `Minimap.FogOfWar`.

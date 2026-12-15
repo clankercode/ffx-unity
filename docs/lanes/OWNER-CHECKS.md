@@ -2387,6 +2387,13 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      game's rule: it checks the gap 44 frames after the throw starts (wind-up + flight), when the rings have turned
      on, and only counts the inner ring's two 60° windows. Try a few throws: does it now feel like the game?
      Result:
+336. **Fog of war on the maps in Sin and Omega Ruins** (B371 map-fog, e2e8ac811). In `sins02`/`sins04` (inside
+     Sin) and `omeg00`/`omeg01` (Omega Ruins) the minimap, room map and Esc map now show only ground you have walked,
+     as the game's own map does (soft edge in Remastered, 40-unit cells in Classic, F7). Every other room is
+     unchanged. Settings › Interface › Map › Fog of war (default On): off shows the whole map at once; does the reveal
+     survive a save and reload? FFXU also hides chests, primers, exits, save spheres and NPC markers in unwalked
+     cells; the game draws them through fog. Keep that, or match the game?
+     Result:
 ## Done
 
 291. **Zanarkand cloister skip lands you at Spectral Keeper** (B321 zanarkand-cloister, 0c1f5f322). Enter the Zanarkand
