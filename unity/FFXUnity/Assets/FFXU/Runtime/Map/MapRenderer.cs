@@ -786,18 +786,16 @@ namespace FFXU.Runtime.RoomMap
         }
 
         /// <summary>
-        /// Lane B397: samples the current animated Remastered fog mask (0..1) at <paramref name="world"/> so newly
-        /// uncovered discovery markers fade in alongside the receding mist. Zero allocations.
+        /// Lane B397: normalized reveal progress (0..1) for a marker at <paramref name="world"/> so brand-new discovery
+        /// markers fade in alongside the receding mist while already-revealed edge markers stay at full opacity.
+        /// Zero allocations.
         /// </summary>
-        internal float SampleFogReveal(Vector3 world)
+        internal float SampleFogMarkerAlpha(Vector3 world, double now)
         {
-            if (!_fogActive || _fogClassicLook || _fogSmoothBytes == null) return 1f;
+            if (!_fogActive || _fogClassicLook || _fogReveal == null || !_fogReveal.IsAnimating) return 1f;
             float u = (world.x - _fogRect.x) * _fogRect.z;
             float v = (_fogRect.y - world.z) * _fogRect.z;
-            if (u < 0f || u > 1f || v < 0f || v > 1f) return 0f;
-            int x = Mathf.Clamp((int)(u * MapFog.SmoothSize), 0, MapFog.SmoothSize - 1);
-            int y = Mathf.Clamp((int)(v * MapFog.SmoothSize), 0, MapFog.SmoothSize - 1);
-            return _fogSmoothBytes[y * MapFog.SmoothSize + x] * (1f / 255f);
+            return _fogReveal.SampleRevealProgress(u, v, now);
         }
 
         // ---- targets -----------------------------------------------------------------------------------------------

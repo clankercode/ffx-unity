@@ -1137,6 +1137,7 @@ namespace FFXU.Runtime.RoomMap
             // where each one goes on the screen
             bool fogMask = FogMaskingNow;
             bool fogFadeMarkers = fogMask && _renderer.FogAnimating;
+            double fogNow = fogFadeMarkers ? Time.realtimeSinceStartupAsDouble : 0.0;
             _playerMarker = -1;
             for (int i = 0; i < _list.Count; i++)
             {
@@ -1148,8 +1149,7 @@ namespace FFXU.Runtime.RoomMap
                 float r = MapMarkers.Radius(m.Icon) * size * (m.Size > 0 ? m.Size : 1), alpha = m.Colour.a / 255f;
                 if (fogFadeMarkers && !MapFog.AlwaysVisibleMarker(m.Icon))
                 {
-                    float reveal = _renderer.SampleFogReveal(m.Position);
-                    alpha *= Mathf.SmoothStep(0.02f, 0.90f, reveal);
+                    alpha *= _renderer.SampleFogMarkerAlpha(m.Position, fogNow);
                     if (alpha < .02f) continue;
                 }
                 byte how = MapMarkers.Drawn;

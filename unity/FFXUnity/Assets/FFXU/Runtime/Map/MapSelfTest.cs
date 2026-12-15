@@ -903,7 +903,7 @@ namespace FFXU.Runtime.RoomMap
 
             int beforeBits = map.FogRevealedBits;
             string clipDir = Path.Combine(dir, tag);
-            var clip = new UI.Battle.Overdrive.FrameClip(clipDir, 240);
+            var clip = new UI.Battle.Overdrive.FrameClip(clipDir, 300);
             var endOfFrame = new WaitForEndOfFrame();
 
             // 15 frames standing before walking.
@@ -919,13 +919,13 @@ namespace FFXU.Runtime.RoomMap
             double walkStart = Time.realtimeSinceStartupAsDouble, lastMove = walkStart;
             var lastPos = map.PlayerAt;
             int animFrames = 0;
-            while (!late() && clip.Frames < 180)
+            while (!late() && clip.Frames < 240)
             {
                 double now = Time.realtimeSinceStartupAsDouble;
                 var p = map.PlayerAt;
                 if (Flat(p - lastPos).sqrMagnitude > 1f) { lastPos = p; lastMove = now; }
                 if (now - lastMove > 5.0) { Steer(host, Vector3.zero, side); host.Capture(this, false); clip.Close(); Finish(false, $"stuck walking in fog clip at {p:F1}"); yield break; }
-                if (Flat(goal.Value - p).magnitude <= 30f || now - walkStart >= 2.2) break;
+                if (Flat(goal.Value - p).magnitude <= 30f || now - walkStart >= 3.2) break;
                 int near = 0;
                 float nearest = float.MaxValue;
                 for (int i = 0; i < way.Count; i++)
@@ -944,7 +944,7 @@ namespace FFXU.Runtime.RoomMap
             host.Capture(this, false);
 
             // 48 frames (~0.8 s) standing after stopping so the final reveal fade settles on camera.
-            for (int k = 0; k < 48 && clip.Frames < 240; k++)
+            for (int k = 0; k < 48 && clip.Frames < 300; k++)
             {
                 if (map.FogAnimating) animFrames++;
                 yield return endOfFrame;

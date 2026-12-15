@@ -243,6 +243,36 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void AlreadyRevealedEdgeMarkerStaysAtFullAlphaWhileNewCellFadesIn()
+        {
+            // Regression caught on live sins02 60 fps clip: an already-revealed exit diamond on the blurred boundary
+            // of the initial revealed diamond must stay at alpha 1.0 when a new cell starts revealing elsewhere.
+            var before = new byte[MapFog.BitmapBytes];
+            RevealDiamond(before, 10, 10);
+            var after = (byte[])before.Clone();
+            RevealDiamond(after, 35, 35);
+
+            using var renderer = new MapRenderer();
+            float ox = -500f, oz = 500f, cell = 40f;
+            renderer.SetFog(true, false, ox, oz, cell, before, true, now: 10.0);
+            renderer.SetFog(true, false, ox, oz, cell, after, true, now: 11.0);
+            Assert.That(renderer.FogAnimating, Is.True);
+
+            // Outer edge of the already-revealed diamond (cell 10, 8): must stay at 1.0 throughout the new reveal.
+            var edgeOld = new Vector3(ox + 10.5f * cell, 0f, oz - 8.5f * cell);
+            // Newly revealed cell (35, 35): fades 0 -> mid -> 1 over 0.5 s.
+            var newPos = new Vector3(ox + 35.5f * cell, 0f, oz - 35.5f * cell);
+
+            Assert.That(renderer.SampleFogMarkerAlpha(edgeOld, 11.0), Is.EqualTo(1f), "already-revealed edge marker must not dip at t=0");
+            Assert.That(renderer.SampleFogMarkerAlpha(newPos, 11.0), Is.LessThan(0.05f), "brand-new marker starts hidden");
+            Assert.That(renderer.SampleFogMarkerAlpha(edgeOld, 11.25), Is.EqualTo(1f), "already-revealed edge marker must not dip mid-fade");
+            Assert.That(renderer.SampleFogMarkerAlpha(newPos, 11.25), Is.InRange(0.35f, 0.65f), "brand-new marker is mid-fade at +0.25 s");
+            renderer.TickFog(11.6);
+            Assert.That(renderer.FogAnimating, Is.False);
+            Assert.That(renderer.SampleFogMarkerAlpha(newPos, 11.6), Is.EqualTo(1f));
+        }
+
+        [Test]
         public void MaskRebuildsWhenBitsChangedWhileFogWasOff()
         {
             // Review B371: bits the game revealed (or another fog room's bitmap) while Fog of war was off must show
