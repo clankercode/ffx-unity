@@ -151,22 +151,6 @@ namespace FFXU.Modding
             Fire(ModEvent.AutoBattleTurn, DynValue.NewNumber(turnSeq), Num(actor), DynValue.Nil, 2);
         }
 
-        /// <summary>API 31: the player finished dragging <paramref name="w"/>; records its offset and invokes <c>on_move(x, y)</c>.</summary>
-        public void WindowMoved(ModWindow w, float x, float y)
-        {
-            if (w == null || !w.Draggable) return;
-            w.DragX = x;
-            w.DragY = y;
-            w.DragMoved = true;
-            w.DragPosSeen = true;
-            var m = Find(w.ModId);
-            if (m == null || !m.Running || !m.Windows.Contains(w) || w.OnMove == null) return;
-            PushState(m);
-            m.Args2[0] = DynValue.NewNumber(Math.Round(x, 1));
-            m.Args2[1] = DynValue.NewNumber(Math.Round(y, 1));
-            Invoke(m, w.OnMove, m.Args2, EventBudgetMs, "on_move");
-        }
-
         // ---- ffxu.autobattle ----------------------------------------------------------------------------------------
 
         private DynValue AutoBattleTakeOver(Mod m, CallbackArguments a)

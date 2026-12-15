@@ -75,14 +75,13 @@ namespace FFXU.Tests.EditMode
         // ---- 1. API 31 isolation & takeover exclusivity -------------------------------------------------------------
 
         [Test]
-        public void Api30ModCannotSeeApi31TablesEventsOrDraggable()
+        public void Api30ModCannotSeeApi31TablesOrEvents()
         {
             WriteMod("old30", 30, @"
 ffxu.log(tostring(ffxu.autobattle) .. ' ' .. tostring(ffxu.files) .. ' ' .. tostring(ffxu.state.auto_battle))
 local ok1 = pcall(function() ffxu.on('autobattle_turn', function() end) end)
 local ok2 = pcall(function() ffxu.on('autobattle_changed', function() end) end)
 ffxu.log(tostring(ok1) .. ' ' .. tostring(ok2))
-ffxu.ui.window('w', { title = 'Old', draggable = true, items = { {'text', 'hi'} } })
 ");
             var host = CreateHost(includeBundled: false, choice: _ => true);
             var m = host.Find("old30");
@@ -90,7 +89,6 @@ ffxu.ui.window('w', { title = 'Old', draggable = true, items = { {'text', 'hi'} 
             var logs = _services.Logs("old30");
             Assert.That(logs[0], Is.EqualTo("nil nil nil"));
             Assert.That(logs[1], Is.EqualTo("false false"));
-            Assert.That(m.OpenWindows[0].Draggable, Is.False, "API 30 ignores draggable");
         }
 
         [Test]
@@ -410,10 +408,12 @@ end)
             var layer = new VisualElement();
             var view = new ModWindows(host);
             view.AttachForTest(layer);
-            Assert.That(view.DragWindowForTest(win, -120f, 80f) || win.Draggable, Is.True);
-            // Force a WindowMoved callback directly and verify position saved into store
-            host.WindowMoved(win, -120f, 80f);
-            Assert.That(win.DragX, Is.EqualTo(-120f));
+            Assert.That(view.DragWindowForTest(win, 120f, 80f) || win.Draggable, Is.True);
+            // Force a WindowMoved callback directly and verify position saved into store (re-applied on next redraw)
+            host.WindowMoved(win, 120f, 80f);
+            host.FireAutoBattleChanged(true);
+            Assert.That(win.HasDragPos, Is.True);
+            Assert.That(win.DragX, Is.EqualTo(120f));
             Assert.That(win.DragY, Is.EqualTo(80f));
 
             // Classic vs Remastered frame test

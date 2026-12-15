@@ -133,6 +133,23 @@ Built on R6/R9 for dense woods and paved paths (Remastered look only; Classic st
     pause-locking the game) until the first non-sky part becomes visible (1.5 s safety cap), tracks `MapParts`
     reference reloads, and monotonically rebuilds once if previously hidden flora-relevant parts turn visible later.
     Dev flags `--flora-legacy-biome` and `--flora-legacy-visibility` restore pre-B179 behaviour for A/B checks.
+- Lane B427 (`foliage-after-battle`):
+  - **Keep field foliage parked across battles (`FoliageBattlePark`):** when leaving a ready field room (`/map/...`)
+    for a battle arena (`/btlmap/...`) whose pre-battle map stays parked in `StateView3D`, `FoliageRuntime` hands
+    Classic materials/meshes back to the parked renderers (`Apply(false, false, false)`), clears moss/path shader
+    globals and room water/stats, and keeps all foliage materials, meshes, RTs, and GPU buffers dormant (zero draws
+    and zero per-frame work during battle). On the first frame back in that parked field room (win, flee, auto battle),
+    `ResumeFromBattle` re-applies the kept foliage, grass, flora, moss, vines, joint plants, and plant shadows
+    immediately with zero rebuild and zero pop-in. Any other room transition, second battle arena evicting `_parked`,
+    look switch (F7), quit, save load during battle (including same-room loads), cold reload (game-over retry), or
+    quality/layer build-config change evicts the parked foliage cleanly.
+    Dev flag `--foliage-legacy-battle-rebuild` restores teardown-and-rebuild on battle entry for before/after checks
+    and battle-cost measurement.
+  - **Non-parked return guards:** `TickRevealHold` lets non-parked setup run in the background while Battle Results
+    covers the screen without pause-locking results input or burning the reveal-hold decision; `FoliageRevealHold.Reset()`
+    allows same-room reloads and covered visibility rebuilds to engage a reveal hold; and
+    `FloraVisibilityGate.ShouldSettlePartialVisibility` briefly settles covered non-parked loads when fewer than half of
+    the room's non-sky parts are enabled on frame 0 (0.12 s cap).
 - Lane B215 (`skip-nits`), the set-up's cost and where it goes:
   - **The room's log line.** After "set up in N ms main-thread" the next line, `set-up time:`, splits those ms by
     step (each without the parts it timed itself) with the process's bytes allocated meanwhile, and names
@@ -206,10 +223,14 @@ Built on R6/R9 for dense woods and paved paths (Remastered look only; Classic st
 ## Checks
 
 - `tools/unity.sh test EditMode "Foliage|Flora|KilikaFlora"`: `FoliageRulesTests`, `FoliageGrassTests`, `FloraTests`, `FoliageRevealHoldTests`, `FoliageBudgetSplitterTests`.
-- Battle-return & cutscene checks (lane B179): `--selftest-foliage=DIR --devsave=32 --foliage-return-check` (launches
-  and wins a battle, verifies zero ferns in `mihn00` and full flora preserved on return; fails with
+- Battle-return & cutscene checks (lane B179, B427): `--selftest-foliage=DIR --devsave=32 --foliage-return-check`
+  (launches and wins a battle, verifies zero ferns in `mihn00` and full flora preserved on return; fails with
   `--flora-legacy-visibility`); `--selftest-foliage=DIR --devsave=32 --foliage-cutscene-check` (walks into a `mihn00`
-  cutscene, verifies flora draws during the cutscene and survives returning to the field).
+  cutscene, verifies flora draws during the cutscene and survives returning to the field);
+  `--selftest-foliage=DIR --devsave=10 --foliage-jump=69,2 --foliage-after-battle=win,flee,auto,retry` (records frame-by-frame
+  CSVs and frame strips on every battle return path, verifies kept foliage resumes on frame 0 with zero rebuild/pop-in on
+  win/flee/auto and clean covered rebuild on game-over retry, and measures battle-phase cost with `--foliage-battle-cost=S`;
+  fails with `--foliage-legacy-battle-rebuild`).
 - Pop-in (lane B141): each room line in `report.txt` ends `pop-in Nf uncovered before the reveal (hold M ms)`;
   `--foliage-popin-check` fails a planted room with N above 0. `--foliage-room-clip=S` reports the same for bsil00 to bsil02.
 - Distances (lane B141): `--foliage-distance-ab=S` takes a held picture of each room at 1x and 2x (and each

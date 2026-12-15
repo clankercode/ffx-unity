@@ -32,14 +32,19 @@ namespace FFXU.Modding
             internal ModWindow Window;
             internal VisualElement Root, Body;
             internal Label Title;
+            internal WindowDrag.Controller Drag;
             internal readonly List<VisualElement> Items = new List<VisualElement>();
             internal readonly List<ModItemKind> Kinds = new List<ModItemKind>();
+            internal readonly List<int> CardScrollVersions = new List<int>();
             internal bool Shown;
             internal bool FrameClassic;
             /// <summary>Lane B248: the mark beside a window that follows a battler which is off the screen.</summary>
             internal TextElement Pin;
             /// <summary>The window's size when it was last laid out (0 before the first layout).</summary>
             internal float W, H;
+            /// <summary>Lane B421: last layer and window sizes used to clamp a dragged or max-height window (re-clamps on UI scale / aspect / content growth).</summary>
+            internal Vector2 ClampedLayerSize;
+            internal Vector2 ClampedWinSize;
             /// <summary>Lane B349: temporally eased avoidance offset in the parent layer's local coordinates.</summary>
             internal Vector2 AvoidOffset;
             internal Vector2 AppliedAvoidOffset;
@@ -47,15 +52,21 @@ namespace FFXU.Modding
             internal bool AvoidPlaced;
             internal bool HasAppliedAvoid;
             internal Rect PlacedLocal;
-            /// <summary>Lane B432 (API 31): zero-allocation title-bar drag state (reuses B409 two-slot Translate pattern).</summary>
-            internal int DragPointer = int.MinValue;
-            internal bool Dragging;
-            internal Vector2 DragPress, DragStartOffset;
-            internal readonly Translate[] DragMoves = { new Translate(0, 0), new Translate(0, 0) };
-            internal int DragMoveSlot;
-            internal bool DragApplied;
-            internal float DragAppliedX, DragAppliedY, DragAppliedW, DragAppliedH;
         }
+
+        private static readonly Color CardBack = new Color32(19, 48, 58, 220),
+            CardHighlightBack = new Color32(36, 67, 68, 235),
+            CardSelectedBack = new Color32(33, 70, 77, 245),
+            CardBorder = new Color32(58, 96, 104, 210),
+            ChipBack = new Color32(25, 58, 68, 230),
+            ChipMutedBack = new Color32(20, 38, 46, 175),
+            ChipBorder = new Color32(84, 146, 148, 210),
+            ChipMutedBorder = new Color32(72, 86, 92, 160),
+            SectionBack = new Color32(24, 54, 64, 225),
+            SectionDisabledBack = new Color32(22, 36, 42, 175),
+            TabBack = new Color32(22, 50, 58, 225),
+            TabActiveBack = new Color32(39, 83, 91, 245),
+            TabDisabledBack = new Color32(20, 34, 40, 165);
 
         private readonly ModHost _host;
         private readonly Dictionary<ModWindow, View> _views = new Dictionary<ModWindow, View>();
@@ -68,7 +79,7 @@ namespace FFXU.Modding
         private VisualElement _safe, _full, _overPassword, _overSphere;
         private int _version = -1;
         private bool _hidden, _nameEntryOpen, _passwordOpen, _passwordActive, _sphereOpen, _sphereActive, _classic, _testAttached;
-        private View _hover;
+        private View _hover, _draggingView;
         private double _lastNow = double.NaN;
         private float _frameMotion = 1f;
         private int _anchoredShown;
@@ -180,18 +191,18 @@ namespace FFXU.Modding
                 {
                     v.Shown = want;
                     v.Root.style.display = want ? DisplayStyle.Flex : DisplayStyle.None;
-                    if (!want) { v.AvoidPlaced = false; v.AvoidOffset = default; v.HasAppliedAvoid = false; v.AppliedAvoidOffset = default; v.PlacedLocal = default; }
+                    if (!want)
+                    {
+                        v.Drag?.Cancel();
+                        if (_draggingView == v) _draggingView = null;
+                        v.AvoidPlaced = false; v.AvoidOffset = default; v.HasAppliedAvoid = false; v.AppliedAvoidOffset = default; v.PlacedLocal = default;
+                    }
                     SyncHover();
                 }
                 if (want)
                 {
-                    if (w.Draggable && w.DragMoved)
-                    {
-                        ApplyClampedDrag(v, w.DragX, w.DragY);
-                        var wb = v.Root.worldBound;
-                        if (wb.width > 1f && wb.height > 1f) _placedAnchored.Add(wb);
-                    }
-                    else if (w.AvoidHud)
+                    if (w.HasDragPos || w.MaxHeight > 0f) ClampDraggedOrHeight(v);
+                    if (w.AvoidHud && !w.HasDragPos)
                     {
                         AvoidAnchored(v, battle);
                     }
@@ -247,6 +258,7 @@ namespace FFXU.Modding
             }
             Shown = shown;
             Keys();
+            GamepadScroll();
         }
 
         private VisualElement LayerFor(ModWindow w) =>
@@ -365,6 +377,8 @@ namespace FFXU.Modding
             foreach (var w in _gone)
             {
                 if (_hover != null && _hover.Window == w) { _hover = null; SyncHover(); }
+                if (_draggingView != null && _draggingView.Window == w) { _draggingView = null; SyncHover(); }
+                _views[w].Drag?.Dispose();
                 _views[w].Root.RemoveFromHierarchy();
                 _views[w].Pin?.RemoveFromHierarchy();
                 _views.Remove(w);
@@ -384,15 +398,47 @@ namespace FFXU.Modding
                     v.Title.AddToClassList("ui-title");
                     v.Title.style.fontSize = 16; v.Title.style.marginBottom = 4;
                     v.Root.Add(v.Title);
-                    // Lane B395: a collapsible window's title takes the click and folds the body. ">" / "v" are in Lato.
-                    // Lane B399: through the host, which tells the mod (on_fold, API 27).
-                    // Lane B432 (API 31): draggable windows drag by the title bar (click < 4px still folds if collapsible).
+                    // Lane B395 + B399 + B421: non-draggable collapsible windows fold immediately on PointerDown
+                    // (through _host.ToggleFold for API 27 on_fold); draggable windows use WindowDrag (drag >= 4px
+                    // moves, click < 4px folds via _host.ToggleFold).
                     var title = v.Title;
-                    title.RegisterCallback<PointerDownEvent>(e => OnTitlePointerDown(v, e));
-                    title.RegisterCallback<PointerMoveEvent>(e => OnTitlePointerMove(v, e));
-                    title.RegisterCallback<PointerUpEvent>(e => OnTitlePointerEnd(v, e.pointerId, isUp: true));
-                    title.RegisterCallback<PointerCancelEvent>(e => OnTitlePointerEnd(v, e.pointerId, isUp: false));
-                    title.RegisterCallback<PointerCaptureOutEvent>(e => OnTitlePointerEnd(v, e.pointerId, isUp: false));
+                    title.RegisterCallback<PointerDownEvent>(e =>
+                    {
+                        if (e.button != 0 || v.Window == null || !v.Window.Collapsible || v.Window.Draggable) return;
+                        e.StopPropagation();
+                        _host.ToggleFold(v.Window);
+                        ApplyFold(v);
+                    });
+                    v.Drag = WindowDrag.Attach(
+                        v.Title,
+                        v.Root,
+                        () => v.Window != null ? LayerFor(v.Window) : null,
+                        () => v.Window != null && v.Window.Draggable,
+                        pos =>
+                        {
+                            if (v.Window == null) return;
+                            if (_draggingView != v) { _draggingView = v; SyncHover(); }
+                            v.Window.HasDragPos = true;
+                            v.Window.DragX = pos.x;
+                            v.Window.DragY = pos.y;
+                            WindowDrag.ApplyTopLeft(v.Root, pos);
+                        },
+                        pos =>
+                        {
+                            if (_draggingView == v) { _draggingView = null; SyncHover(); }
+                            if (v.Window == null) return;
+                            v.Window.HasDragPos = true;
+                            v.Window.DragX = pos.x;
+                            v.Window.DragY = pos.y;
+                            WindowDrag.ApplyTopLeft(v.Root, pos);
+                            _host.WindowMoved(v.Window, pos.x, pos.y);
+                        },
+                        () =>
+                        {
+                            if (v.Window == null || !v.Window.Collapsible || !v.Window.Draggable) return;
+                            _host.ToggleFold(v.Window);
+                            ApplyFold(v);
+                        });
                     v.Body = new VisualElement { pickingMode = PickingMode.Ignore };
                     v.Root.Add(v.Body);
                     var root = v.Root;
@@ -470,7 +516,20 @@ namespace FFXU.Modding
             // Lane B248: under the minimap is laid out from the top left corner and moved there each frame (Tick)
             bool under = w.Anchor == ModAnchor.UnderMinimap;
             int col = under ? 0 : (int)w.Anchor % 3, row = under ? 0 : (int)w.Anchor / 3;
-            if (w.Follow < 0)
+            if (w.Follow < 0 && w.HasDragPos)
+            {
+                Vector2 layerSize = layer != null ? layer.layout.size : Vector2.zero;
+                Vector2 winSize = new Vector2(w.Width > 0 ? w.Width : v.Root.layout.width, v.Root.layout.height);
+                Vector2 clamped = layerSize.x > 1f && layerSize.y > 1f
+                    ? WindowDrag.Clamp(new Vector2(w.DragX, w.DragY), winSize, layerSize)
+                    : new Vector2(w.DragX, w.DragY);
+                w.DragX = clamped.x;
+                w.DragY = clamped.y;
+                WindowDrag.ApplyTopLeft(v.Root, clamped);
+                v.ClampedLayerSize = layerSize;
+                v.ClampedWinSize = (v.Root.layout.width > 1f && v.Root.layout.height > 1f) ? v.Root.layout.size : Vector2.zero;
+            }
+            else if (w.Follow < 0)
             {
                 if (col == 0) st.left = margin + w.X; else if (col == 2) st.right = margin - w.X; else st.left = Length.Percent(50);
                 if (row == 0) st.top = margin + w.Y; else if (row == 2) st.bottom = margin - w.Y; else st.top = Length.Percent(50);
@@ -492,6 +551,13 @@ namespace FFXU.Modding
             ModWindowFrame.Apply(v.Root, w.Bare, w.Width, w.Style, _classic);
             v.FrameClassic = _classic;
             st.height = w.Height > 0 ? new StyleLength(w.Height) : auto;
+            if (w.MaxHeight > 0f)
+            {
+                float cap = layer != null && layer.layout.height > 40f ? Math.Min(w.MaxHeight, layer.layout.height - 24f) : w.MaxHeight;
+                st.maxHeight = cap;
+                v.ClampedLayerSize = layer != null ? layer.layout.size : Vector2.zero;
+            }
+            else st.maxHeight = new StyleLength(StyleKeyword.None);
             st.overflow = Overflow.Hidden;
             if (w.Style == ModWindowStyle.Blitz)
             {
@@ -509,7 +575,6 @@ namespace FFXU.Modding
             }
             ApplyFold(v);
             v.Root.pickingMode = w.Interactive || w.Collapsible || w.Draggable ? PickingMode.Position : PickingMode.Ignore;
-            if (w.Draggable && w.DragMoved) ApplyClampedDrag(v, w.DragX, w.DragY);
             if (_hover == v) SyncHover();
             // the elements: rebuilt where their kind changed, kept where it didn't
             for (int i = 0; i < w.Count; i++)
@@ -517,8 +582,8 @@ namespace FFXU.Modding
                 var kind = w.Items[i].Kind;
                 if (i < v.Items.Count && v.Kinds[i] == kind) continue;
                 var e = Make(v, i, kind);
-                if (i < v.Items.Count) { v.Body.Insert(i, e); v.Items[i].RemoveFromHierarchy(); v.Items[i] = e; v.Kinds[i] = kind; }
-                else { v.Body.Add(e); v.Items.Add(e); v.Kinds.Add(kind); }
+                if (i < v.Items.Count) { v.Body.Insert(i, e); v.Items[i].RemoveFromHierarchy(); v.Items[i] = e; v.Kinds[i] = kind; v.CardScrollVersions[i] = 0; }
+                else { v.Body.Add(e); v.Items.Add(e); v.Kinds.Add(kind); v.CardScrollVersions.Add(0); }
                 w.Items[i].Dirty = true;
                 w.Dirty = true;
             }
@@ -528,6 +593,7 @@ namespace FFXU.Modding
                 v.Items[last].RemoveFromHierarchy();
                 v.Items.RemoveAt(last);
                 v.Kinds.RemoveAt(last);
+                v.CardScrollVersions.RemoveAt(last);
             }
         }
 
@@ -597,6 +663,53 @@ namespace FFXU.Modding
                     var space = new VisualElement { pickingMode = PickingMode.Ignore };
                     return space;
                 }
+                case ModItemKind.Tabs:
+                {
+                    var tabs = new VisualElement { name = "mod-tabs", pickingMode = PickingMode.Ignore };
+                    tabs.style.flexDirection = FlexDirection.Row;
+                    tabs.style.flexWrap = Wrap.Wrap;
+                    tabs.style.marginTop = 2; tabs.style.marginBottom = 4;
+                    return tabs;
+                }
+                case ModItemKind.Section:
+                {
+                    var sec = new VisualElement { name = "mod-section", pickingMode = PickingMode.Position };
+                    sec.style.flexDirection = FlexDirection.Row;
+                    sec.style.justifyContent = Justify.SpaceBetween;
+                    sec.style.alignItems = Align.Center;
+                    sec.style.marginTop = 4; sec.style.marginBottom = 3;
+                    sec.style.paddingLeft = 8; sec.style.paddingRight = 8;
+                    sec.style.paddingTop = 4; sec.style.paddingBottom = 4;
+                    sec.style.borderLeftWidth = 3;
+                    Round(sec, 3);
+                    var head = TextLabel(13, TitleColor);
+                    head.style.unityFontStyleAndWeight = FontStyle.Bold;
+                    var hint = TextLabel(11, Muted);
+                    hint.style.marginLeft = 8;
+                    hint.style.unityTextAlign = TextAnchor.MiddleRight;
+                    sec.Add(head);
+                    sec.Add(hint);
+                    var w = v.Window;
+                    sec.RegisterCallback<PointerDownEvent>(e =>
+                    {
+                        if (e.button != 0) return;
+                        e.StopPropagation();
+                        int idx = v.Items.IndexOf(sec);
+                        if (idx >= 0) _host.ToggleSection(w, idx);
+                    });
+                    return sec;
+                }
+                case ModItemKind.Cards:
+                {
+                    var scroll = new ScrollView(ScrollViewMode.Vertical) { name = "mod-cards" };
+                    scroll.horizontalScrollerVisibility = ScrollerVisibility.Hidden;
+                    scroll.verticalScrollerVisibility = ScrollerVisibility.Auto;
+                    scroll.mouseWheelScrollSize = 28f;
+                    scroll.style.marginTop = 2; scroll.style.marginBottom = 2;
+                    scroll.style.flexShrink = 1;
+                    scroll.contentContainer.style.paddingRight = 4;
+                    return scroll;
+                }
                 default: return TextLabel(15, TextColor);
             }
         }
@@ -618,133 +731,78 @@ namespace FFXU.Modding
             return l;
         }
 
-        /// <summary>Lane B395: the title shows a fold mark and the body hides while collapsed. Called from layout and
-        /// from a title click, so a click does not wait for the next layout.</summary>
+        /// <summary>Lane B395 + B421: the title shows a fold mark and drag border; body hides while collapsed.</summary>
         private static void ApplyFold(View v)
         {
             var w = v.Window;
-            bool fold = w.Collapsible && w.Title.Length > 0;
-            bool drag = w.Draggable && w.Title.Length > 0;
+            bool hasTitle = w.Title.Length > 0;
+            bool fold = w.Collapsible && hasTitle;
+            bool drag = w.Draggable && hasTitle;
             v.Title.pickingMode = (fold || drag) ? PickingMode.Position : PickingMode.Ignore;
+            v.Title.style.display = hasTitle ? DisplayStyle.Flex : DisplayStyle.None;
+            v.Title.style.borderBottomWidth = drag ? 1 : 0;
+            v.Title.style.borderBottomColor = drag ? Edge : Color.clear;
+            v.Title.style.paddingBottom = drag ? 4 : 0;
             v.Title.text = fold ? (w.Collapsed ? "> " : "v ") + w.Title : w.Title;
-            v.Title.style.display = w.Title.Length > 0 ? DisplayStyle.Flex : DisplayStyle.None;
             v.Body.style.display = w.Collapsed ? DisplayStyle.None : DisplayStyle.Flex;
         }
 
-        // ---- API 31 (lane B432): zero-allocation title-bar drag -----------------------------------------------------
-
-        private const float DragThresholdSq = 16f; // 4 px
-
-        private Vector2 ToLayer(View v, Vector2 panelPos)
-        {
-            var layer = LayerFor(v.Window);
-            if (layer == null) return panelPos;
-            var origin = layer.worldBound.position;
-            return new Vector2(panelPos.x - origin.x, panelPos.y - origin.y);
-        }
-
-        private void OnTitlePointerDown(View v, PointerDownEvent e)
-        {
-            var w = v.Window;
-            if (e.button != 0 || w == null || (!w.Collapsible && !w.Draggable)) return;
-            e.StopPropagation();
-            if (!w.Draggable)
-            {
-                _host.ToggleFold(w);
-                ApplyFold(v);
-                return;
-            }
-            if (v.DragPointer != int.MinValue) return;
-            v.DragPointer = e.pointerId;
-            v.Dragging = false;
-            v.DragPress = ToLayer(v, e.position);
-            // Start from current visible offset (including any HUD-avoidance shift before first drag).
-            if (!w.DragMoved && v.HasAppliedAvoid)
-            {
-                w.DragX = v.AppliedAvoidOffset.x;
-                w.DragY = v.AppliedAvoidOffset.y;
-            }
-            v.DragStartOffset = new Vector2(w.DragX, w.DragY);
-            v.Title.CapturePointer(e.pointerId);
-        }
-
-        private void OnTitlePointerMove(View v, PointerMoveEvent e)
-        {
-            if (e.pointerId != v.DragPointer || v.Window == null || !v.Window.Draggable) return;
-            var local = ToLayer(v, e.position);
-            var delta = local - v.DragPress;
-            if (!v.Dragging)
-            {
-                if (delta.sqrMagnitude < DragThresholdSq) return;
-                v.Dragging = true;
-                v.Window.DragMoved = true;
-            }
-            ApplyClampedDrag(v, v.DragStartOffset.x + delta.x, v.DragStartOffset.y + delta.y);
-        }
-
-        private void OnTitlePointerEnd(View v, int pointerId, bool isUp)
-        {
-            if (pointerId != v.DragPointer) return;
-            v.DragPointer = int.MinValue;
-            if (v.Title.HasPointerCapture(pointerId)) v.Title.ReleasePointer(pointerId);
-            var w = v.Window;
-            if (w == null) { v.Dragging = false; return; }
-            if (v.Dragging)
-            {
-                v.Dragging = false;
-                _host.WindowMoved(w, w.DragX, w.DragY);
-            }
-            else if (isUp && w.Collapsible)
-            {
-                _host.ToggleFold(w);
-                ApplyFold(v);
-            }
-        }
-
-        private void ApplyClampedDrag(View v, float ox, float oy)
+        private void ClampDraggedOrHeight(View v)
         {
             var w = v.Window;
             var layer = LayerFor(w);
-            var ly = v.Root.layout;
-            if (layer != null && layer.layout.width > 16f && layer.layout.height > 16f
-                && !float.IsNaN(ly.width) && ly.width > 1f && ly.height > 1f)
+            if (layer == null || layer.layout.width <= 1f || layer.layout.height <= 1f) return;
+            Vector2 layerSize = layer.layout.size;
+            float curW = v.Root.layout.width > 1f ? v.Root.layout.width : w.Width;
+            float curH = v.Root.layout.height > 1f ? v.Root.layout.height : 0f;
+            bool layerChanged = Mathf.Abs(layerSize.x - v.ClampedLayerSize.x) >= 0.5f || Mathf.Abs(layerSize.y - v.ClampedLayerSize.y) >= 0.5f;
+            bool winChanged = curH > 1f && (Mathf.Abs(curW - v.ClampedWinSize.x) >= 0.5f || Mathf.Abs(curH - v.ClampedWinSize.y) >= 0.5f);
+            if (!layerChanged && !winChanged) return;
+            v.ClampedLayerSize = layerSize;
+            if (curH > 1f) v.ClampedWinSize = new Vector2(curW, curH);
+            if (layerChanged && w.MaxHeight > 0f)
             {
-                const float inset = 8f;
-                var baseRect = AnchoredBaseRect(w.Anchor, ly);
-                var viewport = new Rect(inset, inset, Math.Max(0f, layer.layout.width - 2f * inset), Math.Max(0f, layer.layout.height - 2f * inset));
-                var clamped = HudAvoidance.ClampToViewport(new Rect(baseRect.x + ox, baseRect.y + oy, baseRect.width, baseRect.height), viewport);
-                ox = clamped.x - baseRect.x;
-                oy = clamped.y - baseRect.y;
+                float cap = Math.Min(w.MaxHeight, Math.Max(80f, layerSize.y - 24f));
+                if (Mathf.Abs(v.Root.style.maxHeight.value.value - cap) > 0.5f) v.Root.style.maxHeight = cap;
+                for (int i = 0; i < v.Kinds.Count && i < w.Count; i++)
+                {
+                    if (v.Kinds[i] == ModItemKind.Cards && w.Items[i].MaxHeight > 0 && v.Items[i] is ScrollView sv)
+                    {
+                        float cardCap = Math.Min(w.Items[i].MaxHeight, Math.Max(90f, layerSize.y * 0.52f));
+                        if (Mathf.Abs(sv.style.maxHeight.value.value - cardCap) > 0.5f) sv.style.maxHeight = cardCap;
+                    }
+                }
             }
-            w.DragX = ox;
-            w.DragY = oy;
-            float lw = float.IsNaN(ly.width) ? 0f : ly.width;
-            float lh = float.IsNaN(ly.height) ? 0f : ly.height;
-            if (v.DragApplied
-                && Mathf.Abs(ox - v.DragAppliedX) < 0.05f && Mathf.Abs(oy - v.DragAppliedY) < 0.05f
-                && Mathf.Abs(lw - v.DragAppliedW) < 0.5f && Mathf.Abs(lh - v.DragAppliedH) < 0.5f)
-                return;
-            v.DragApplied = true;
-            v.DragAppliedX = ox;
-            v.DragAppliedY = oy;
-            v.DragAppliedW = lw;
-            v.DragAppliedH = lh;
-            var t = AnchoredTranslate(w.Anchor, new Vector2(lw, lh), new Vector2(ox, oy));
-            v.DragMoveSlot ^= 1;
-            v.DragMoves[v.DragMoveSlot] = t;
-            v.Root.style.translate = v.DragMoves[v.DragMoveSlot];
+            if (w.HasDragPos)
+            {
+                Vector2 winSize = new Vector2(curW, curH);
+                Vector2 clamped = WindowDrag.Clamp(new Vector2(w.DragX, w.DragY), winSize, layerSize);
+                if (Mathf.Abs(clamped.x - w.DragX) > 0.5f || Mathf.Abs(clamped.y - w.DragY) > 0.5f)
+                {
+                    w.DragX = clamped.x;
+                    w.DragY = clamped.y;
+                    WindowDrag.ApplyTopLeft(v.Root, clamped);
+                }
+            }
         }
 
-        /// <summary>EditMode &amp; live self-tests: drags <paramref name="w"/> by <paramref name="dx"/>, <paramref name="dy"/>
-        /// through the exact clamp + host <c>on_move</c> path.</summary>
+        /// <summary>EditMode &amp; live self-tests (lane B432): moves <paramref name="w"/> by <paramref name="dx"/>, <paramref name="dy"/>
+        /// through <see cref="WindowDrag"/> clamping and invokes <c>on_move</c>.</summary>
         public bool DragWindowForTest(ModWindow w, float dx, float dy)
         {
             if (w == null || !w.Draggable || !_views.TryGetValue(w, out var v)) return false;
-            float baseX = w.DragMoved ? w.DragX : (v.HasAppliedAvoid ? v.AppliedAvoidOffset.x : 0f);
-            float baseY = w.DragMoved ? w.DragY : (v.HasAppliedAvoid ? v.AppliedAvoidOffset.y : 0f);
-            w.DragMoved = true;
-            ApplyClampedDrag(v, baseX + dx, baseY + dy);
-            _host.WindowMoved(w, w.DragX, w.DragY);
+            var layer = LayerFor(w);
+            Vector2 layerSize = layer != null ? layer.layout.size : Vector2.zero;
+            Vector2 winSize = new Vector2(v.Root.layout.width > 1f ? v.Root.layout.width : w.Width, v.Root.layout.height > 1f ? v.Root.layout.height : 0f);
+            Vector2 cur = w.HasDragPos
+                ? new Vector2(w.DragX, w.DragY)
+                : (v.Root.layout.width > 1f ? v.Root.layout.position : new Vector2(w.X, w.Y));
+            Vector2 next = WindowDrag.Clamp(cur + new Vector2(dx, dy), winSize, layerSize);
+            w.HasDragPos = true;
+            w.DragX = next.x;
+            w.DragY = next.y;
+            WindowDrag.ApplyTopLeft(v.Root, next);
+            _host.WindowMoved(w, next.x, next.y);
             return true;
         }
 
@@ -846,6 +904,329 @@ namespace FFXU.Modding
                     }
                     case ModItemKind.List: List(v, e, item); break;
                     case ModItemKind.Space: e.style.height = (float)item.Number; break;
+                    case ModItemKind.Tabs: RenderTabs(v, e, item); break;
+                    case ModItemKind.Section: RenderSection(e, item); break;
+                    case ModItemKind.Cards: RenderCards(v, i, (ScrollView)e, item); break;
+                }
+            }
+        }
+
+        private void RenderTabs(View v, VisualElement host, ModItem item)
+        {
+            var w = v.Window;
+            while (host.childCount > item.Tabs.Count) host.RemoveAt(host.childCount - 1);
+            while (host.childCount < item.Tabs.Count)
+            {
+                var b = new Button { focusable = false };
+                b.style.marginLeft = 0; b.style.marginRight = 4; b.style.marginTop = 1; b.style.marginBottom = 2;
+                b.style.paddingLeft = 8; b.style.paddingRight = 8; b.style.paddingTop = 2; b.style.paddingBottom = 2;
+                b.style.fontSize = 12;
+                b.style.borderLeftWidth = 1; b.style.borderRightWidth = 1; b.style.borderTopWidth = 1; b.style.borderBottomWidth = 2;
+                Round(b, 3);
+                b.clicked += () =>
+                {
+                    if (b.userData is string tabId && tabId.Length > 0)
+                    {
+                        int idx = v.Items.IndexOf(host);
+                        if (idx >= 0) _host.ClickTab(w, idx, tabId);
+                    }
+                };
+                host.Add(b);
+            }
+            for (int i = 0; i < item.Tabs.Count; i++)
+            {
+                var tab = item.Tabs[i];
+                var b = (Button)host[i];
+                b.text = tab.Label;
+                b.userData = tab.Disabled ? "" : tab.Id;
+                b.SetEnabled(!tab.Disabled);
+                Color accent = tab.Color != 0 ? Rgba(tab.Color) : Gold;
+                if (tab.Disabled)
+                {
+                    b.style.backgroundColor = TabDisabledBack;
+                    b.style.color = Muted;
+                    b.style.borderLeftColor = ChipMutedBorder; b.style.borderRightColor = ChipMutedBorder;
+                    b.style.borderTopColor = ChipMutedBorder; b.style.borderBottomColor = ChipMutedBorder;
+                    b.style.opacity = 0.55f;
+                    b.style.unityFontStyleAndWeight = FontStyle.Normal;
+                }
+                else if (tab.Active)
+                {
+                    b.style.backgroundColor = TabActiveBack;
+                    b.style.color = SelectedText;
+                    b.style.borderLeftColor = accent; b.style.borderRightColor = accent;
+                    b.style.borderTopColor = accent; b.style.borderBottomColor = accent;
+                    b.style.opacity = 1f;
+                    b.style.unityFontStyleAndWeight = FontStyle.Bold;
+                }
+                else
+                {
+                    b.style.backgroundColor = TabBack;
+                    b.style.color = tab.Color != 0 ? accent : TextColor;
+                    b.style.borderLeftColor = Edge; b.style.borderRightColor = Edge;
+                    b.style.borderTopColor = Edge; b.style.borderBottomColor = Edge;
+                    b.style.opacity = 1f;
+                    b.style.unityFontStyleAndWeight = FontStyle.Normal;
+                }
+            }
+        }
+
+        private static void RenderSection(VisualElement sec, ModItem item)
+        {
+            var head = (Label)sec[0];
+            var hint = (Label)sec[1];
+            bool folded = item.Disabled || item.Collapsed;
+            head.text = (folded ? "> " : "v ") + item.Text;
+            hint.text = item.Hint;
+            hint.style.display = item.Hint.Length > 0 ? DisplayStyle.Flex : DisplayStyle.None;
+            if (item.Disabled)
+            {
+                sec.style.backgroundColor = SectionDisabledBack;
+                sec.style.borderLeftColor = ChipMutedBorder;
+                head.style.color = Muted;
+                sec.style.opacity = 0.58f;
+            }
+            else
+            {
+                sec.style.backgroundColor = SectionBack;
+                sec.style.borderLeftColor = item.Color != 0 ? Rgba(item.Color) : Top;
+                head.style.color = item.Color != 0 ? Rgba(item.Color) : TitleColor;
+                sec.style.opacity = 1f;
+            }
+        }
+
+        private void RenderCards(View v, int itemIndex, ScrollView scroll, ModItem item)
+        {
+            var w = v.Window;
+            if (item.MaxHeight > 0)
+            {
+                var layer = LayerFor(w);
+                float cap = layer != null && layer.layout.height > 120f
+                    ? Math.Min(item.MaxHeight, Math.Max(90f, layer.layout.height * 0.52f))
+                    : item.MaxHeight;
+                scroll.style.maxHeight = cap;
+            }
+            else scroll.style.maxHeight = new StyleLength(StyleKeyword.None);
+
+            var content = scroll.contentContainer;
+            while (content.childCount > item.Cards.Count) content.RemoveAt(content.childCount - 1);
+            while (content.childCount < item.Cards.Count)
+            {
+                int rowNum = content.childCount + 1;
+                var card = new VisualElement { name = "mod-card", pickingMode = PickingMode.Position };
+                card.style.marginBottom = 4;
+                card.style.paddingLeft = 7; card.style.paddingRight = 7;
+                card.style.paddingTop = 4; card.style.paddingBottom = 4;
+                card.style.borderLeftWidth = 3;
+                card.style.borderTopWidth = 1; card.style.borderRightWidth = 1; card.style.borderBottomWidth = 1;
+                Round(card, 3);
+
+                var topLine = new VisualElement { pickingMode = PickingMode.Ignore };
+                topLine.style.flexDirection = FlexDirection.Row;
+                topLine.style.alignItems = Align.Center;
+                topLine.style.justifyContent = Justify.SpaceBetween;
+
+                var leftHead = new VisualElement { pickingMode = PickingMode.Ignore };
+                leftHead.style.flexDirection = FlexDirection.Row;
+                leftHead.style.alignItems = Align.Center;
+                leftHead.style.flexShrink = 1;
+
+                var badge = TextLabel(11, Color.black);
+                badge.name = "mod-card-badge";
+                badge.style.unityFontStyleAndWeight = FontStyle.Bold;
+                badge.style.unityTextAlign = TextAnchor.MiddleCenter;
+                badge.style.minWidth = 20;
+                badge.style.paddingLeft = 5; badge.style.paddingRight = 5;
+                badge.style.paddingTop = 1; badge.style.paddingBottom = 1;
+                badge.style.marginRight = 6;
+                badge.style.flexShrink = 0;
+                Round(badge, 3);
+
+                var title = TextLabel(14, TextColor);
+                title.name = "mod-card-title";
+                title.style.unityFontStyleAndWeight = FontStyle.Bold;
+                title.style.flexShrink = 1;
+
+                leftHead.Add(badge);
+                leftHead.Add(title);
+
+                var mark = TextLabel(11, Top);
+                mark.name = "mod-card-mark";
+                mark.style.unityFontStyleAndWeight = FontStyle.Bold;
+                mark.style.marginLeft = 8;
+                mark.style.flexShrink = 0;
+
+                topLine.Add(leftHead);
+                topLine.Add(mark);
+
+                var chips = new VisualElement { name = "mod-card-chips", pickingMode = PickingMode.Ignore };
+                chips.style.flexDirection = FlexDirection.Row;
+                chips.style.flexWrap = Wrap.Wrap;
+                chips.style.marginTop = 3;
+
+                var sub = TextLabel(11, Muted);
+                sub.name = "mod-card-sub";
+                sub.style.marginTop = 2;
+
+                card.Add(topLine);
+                card.Add(chips);
+                card.Add(sub);
+
+                card.RegisterCallback<PointerDownEvent>(e =>
+                {
+                    if (e.button != 0) return;
+                    e.StopPropagation();
+                    int idx = v.Items.IndexOf(scroll);
+                    if (idx >= 0) _host.ClickCard(w, idx, rowNum);
+                });
+                content.Add(card);
+            }
+
+            for (int i = 0; i < item.Cards.Count; i++)
+            {
+                var data = item.Cards[i];
+                var card = content[i];
+                bool selected = item.Selected == i + 1;
+                Color bg = selected ? CardSelectedBack : data.Highlight ? CardHighlightBack : CardBack;
+                Color leftCol = selected ? Gold : data.Highlight ? Gold : (data.BadgeColor != 0 ? Rgba(data.BadgeColor) : Edge);
+                card.style.backgroundColor = bg;
+                card.style.borderLeftColor = leftCol;
+                card.style.borderTopColor = CardBorder;
+                card.style.borderRightColor = CardBorder;
+                card.style.borderBottomColor = CardBorder;
+                card.style.opacity = data.Muted ? 0.56f : 1f;
+
+                var topLine = card[0];
+                var leftHead = topLine[0];
+                var badge = (Label)leftHead[0];
+                var title = (Label)leftHead[1];
+                var mark = (Label)topLine[1];
+                var chips = card[1];
+                var sub = (Label)card[2];
+
+                bool hasBadge = data.Badge.Length > 0;
+                badge.style.display = hasBadge ? DisplayStyle.Flex : DisplayStyle.None;
+                if (hasBadge)
+                {
+                    badge.text = data.Badge;
+                    badge.style.backgroundColor = data.BadgeColor != 0 ? Rgba(data.BadgeColor) : Top;
+                    badge.style.color = data.BadgeTextColor != 0 ? Rgba(data.BadgeTextColor) : (Color)new Color32(10, 18, 22, 255);
+                }
+
+                title.text = data.Title;
+                title.style.color = selected ? SelectedText : data.Muted ? Muted : TextColor;
+
+                bool hasMark = data.Mark.Length > 0;
+                mark.style.display = hasMark ? DisplayStyle.Flex : DisplayStyle.None;
+                if (hasMark)
+                {
+                    mark.text = data.Mark;
+                    mark.style.color = data.MarkColor != 0 ? Rgba(data.MarkColor) : Top;
+                }
+
+                bool hasChips = data.Chips.Count > 0;
+                chips.style.display = hasChips ? DisplayStyle.Flex : DisplayStyle.None;
+                while (chips.childCount > data.Chips.Count) chips.RemoveAt(chips.childCount - 1);
+                while (chips.childCount < data.Chips.Count)
+                {
+                    var chip = TextLabel(11, TextColor);
+                    chip.style.paddingLeft = 5; chip.style.paddingRight = 5;
+                    chip.style.paddingTop = 1; chip.style.paddingBottom = 1;
+                    chip.style.marginRight = 4; chip.style.marginBottom = 2;
+                    chip.style.borderLeftWidth = 1; chip.style.borderRightWidth = 1;
+                    chip.style.borderTopWidth = 1; chip.style.borderBottomWidth = 1;
+                    chip.style.whiteSpace = WhiteSpace.NoWrap;
+                    Round(chip, 3);
+                    chips.Add(chip);
+                }
+                for (int c = 0; c < data.Chips.Count; c++)
+                {
+                    var cd = data.Chips[c];
+                    var cl = (Label)chips[c];
+                    cl.text = cd.Text;
+                    cl.style.backgroundColor = cd.Muted ? ChipMutedBack : ChipBack;
+                    Color bc = cd.Color != 0 ? Rgba(cd.Color) : (cd.Muted ? ChipMutedBorder : ChipBorder);
+                    cl.style.borderLeftColor = bc; cl.style.borderRightColor = bc;
+                    cl.style.borderTopColor = bc; cl.style.borderBottomColor = bc;
+                    cl.style.color = cd.Muted ? Muted : (cd.Color != 0 ? Rgba(cd.Color) : TextColor);
+                }
+
+                bool hasSub = data.Sub.Length > 0;
+                sub.style.display = hasSub ? DisplayStyle.Flex : DisplayStyle.None;
+                if (hasSub) sub.text = data.Sub;
+            }
+
+            if (itemIndex < v.CardScrollVersions.Count && v.CardScrollVersions[itemIndex] != item.ScrollVersion)
+            {
+                v.CardScrollVersions[itemIndex] = item.ScrollVersion;
+                float delta = item.ScrollDelta;
+                item.ScrollDelta = 0f;
+                ScrollCardsBy(scroll, delta);
+            }
+        }
+
+        private static void ScrollCardsBy(ScrollView scroll, float delta)
+        {
+            if (Mathf.Abs(delta) < 0.01f) return;
+            var off = scroll.scrollOffset;
+            float maxY = scroll.verticalScroller != null ? Math.Max(0f, scroll.verticalScroller.highValue) : float.MaxValue;
+            off.y = Mathf.Clamp(off.y + delta, 0f, maxY);
+            scroll.scrollOffset = off;
+        }
+
+        private bool _padL2Held, _padR2Held;
+
+        /// <summary>
+        /// Lane B421: gamepad Right Stick Y scrolls the visible scrollable <c>cards</c> list without touching D-pad,
+        /// left stick, or face buttons (which FFX's Mix grid uses); L2 collapses/expands a collapsible window.
+        /// Zero allocations when no gamepad is active or no scrollable window is shown.
+        /// </summary>
+        private void GamepadScroll()
+        {
+            if (_nameEntryOpen || _hidden) return;
+            var pad = Gamepad.current;
+            if (pad == null) { _padL2Held = _padR2Held = false; return; }
+            float rsy = pad.rightStick.y.ReadValue();
+            bool l2 = pad.leftTrigger.ReadValue() > 0.5f;
+            bool r2 = pad.rightTrigger.ReadValue() > 0.5f;
+            bool l2Edge = l2 && !_padL2Held;
+            bool r2Edge = r2 && !_padR2Held;
+            _padL2Held = l2;
+            _padR2Held = r2;
+            if (Mathf.Abs(rsy) < 0.2f && !l2Edge && !r2Edge) return;
+
+            // Find top-most shown window that has a Cards scroll view (or collapsible+draggable window).
+            View target = null;
+            ScrollView targetScroll = null;
+            var windows = _host.Windows;
+            for (int i = windows.Count - 1; i >= 0; i--)
+            {
+                var w = windows[i];
+                if (!_views.TryGetValue(w, out var v) || !v.Shown) continue;
+                for (int k = 0; k < v.Kinds.Count; k++)
+                {
+                    if (v.Kinds[k] == ModItemKind.Cards && v.Items[k] is ScrollView sv)
+                    {
+                        target = v;
+                        targetScroll = sv;
+                        break;
+                    }
+                }
+                if (target != null) break;
+            }
+            if (target == null) return;
+            if (l2Edge && target.Window.Collapsible)
+            {
+                _host.ToggleFold(target.Window);
+                ApplyFold(target);
+            }
+            if (!target.Window.Collapsed && targetScroll != null)
+            {
+                if (r2Edge) ScrollCardsBy(targetScroll, 140f);
+                else if (Mathf.Abs(rsy) >= 0.2f)
+                {
+                    float dt = Math.Min(0.05f, Time.unscaledDeltaTime);
+                    ScrollCardsBy(targetScroll, -rsy * 360f * dt);
                 }
             }
         }
@@ -1069,14 +1450,19 @@ namespace FFXU.Modding
         /// <summary>Live panel-space worldBound of a shown window, or null when hidden (for self-tests).</summary>
         internal Rect? WorldBoundOf(ModWindow w) => _views.TryGetValue(w, out var v) && v.Shown ? v.Root.worldBound : (Rect?)null;
 
+        /// <summary>EditMode tests: true when pointer is over or actively dragging an interactive/draggable window.</summary>
+        public bool PointerOverForTest => PointerOver;
+
         /// <summary>The pointer is over a window that takes it (click-to-move and the game leave the click alone).</summary>
-        internal bool PointerOver => _hover != null && _hover.Shown && (_hover.Window.Interactive || _hover.Window.Collapsible || _hover.Window.Draggable);
+        internal bool PointerOver =>
+            (_draggingView != null && _draggingView.Shown && _draggingView.Drag is { IsDragging: true })
+            || (_hover != null && _hover.Shown && (_hover.Window.Interactive || _hover.Window.Collapsible || _hover.Window.Draggable));
 
         private void SyncHover() => ModKeys.PointerOverWindow = PointerOver;
 
         internal void Dispose()
         {
-            foreach (var v in _views.Values) v.Root.RemoveFromHierarchy();
+            foreach (var v in _views.Values) { v.Drag?.Dispose(); v.Root.RemoveFromHierarchy(); }
             _views.Clear();
             _full?.RemoveFromHierarchy();
             _safe?.RemoveFromHierarchy();
@@ -1086,6 +1472,7 @@ namespace FFXU.Modding
             foreach (var t in _images.Values) if (t != null) UnityEngine.Object.Destroy(t);
             _images.Clear();
             _hover = null;
+            _draggingView = null;
             ModKeys.PointerOverWindow = false;
         }
     }
