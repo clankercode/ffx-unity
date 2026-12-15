@@ -44,7 +44,7 @@ namespace FFXU.Runtime
         internal static HudView ViewOf(HudTab tab) => _views[(int)tab];
         /// <summary>Rises at every click the card takes: the header redraws when it changes.</summary>
         internal static int ChoiceVersion => _choiceVersion;
-        /// <summary>Switches what the card measures; the header picks it up on its next text refresh.</summary>
+        /// <summary>Switches what the card measures; the header redraws it on its next frame.</summary>
         internal static void SelectTab(HudTab tab)
         {
             if (_tab == tab) return;
@@ -106,8 +106,10 @@ namespace FFXU.Runtime
         private bool _allocKnown = true;
 #endif
 
+        /// <summary>Start of the session. Not named Reset: that is an editor message, and Unity tried to send it to
+        /// this static method whenever a test added the component (an error in the log).</summary>
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
-        private static void Reset()
+        private static void Initialize()
         {
             var args = Environment.GetCommandLineArgs();
             _automated = Application.isBatchMode || IsAutomated(args);
@@ -254,7 +256,8 @@ namespace FFXU.Runtime
                 _nextPlot = now + 1.0 / 60;
                 _plot!.MarkDirtyRepaint();
             }
-            if (now < _nextText) return;
+            // The numbers refresh 4 times a second; a click on a tab or on the plot shows on the next frame.
+            if (now < _nextText && _lastChoiceVersion == _choiceVersion) return;
             _nextText = now + .25;
             _expectedTicks = game != null ? TickMath.ExpectedRate((float)game.RunningSpeed) : 0f;
             UpdateHeader(_overlay.History.FpsOver(.5f));
