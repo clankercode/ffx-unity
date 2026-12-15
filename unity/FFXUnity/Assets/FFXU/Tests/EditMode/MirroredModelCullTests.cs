@@ -678,5 +678,79 @@ namespace FFXU.Tests.EditMode
                 Object.DestroyImmediate(mesh);
             }
         }
+
+        [Test]
+        public void DynamicNegativeScaleMapObjectFlipsSkinnedMapSubmesh()
+        {
+            var shader = CharacterShader();
+            var mapRoot = new GameObject("dyn-map-root");
+            var smrGo = new GameObject("DynSkinnedMapObject");
+            var boneGo = new GameObject("SkeletonNode_0");
+            var mesh = MakeSkinnedTwoSubmeshMesh();
+            var origMat = new Material(shader);
+            var cull = new SkinMirrorCull();
+            try
+            {
+                smrGo.transform.SetParent(mapRoot.transform, false);
+                boneGo.transform.SetParent(smrGo.transform, false);
+                origMat.SetFloat("_Cull", (float)CullMode.Back);
+
+                var smr = smrGo.AddComponent<SkinnedMeshRenderer>();
+                smr.sharedMesh = mesh;
+                smr.rootBone = boneGo.transform;
+                smr.bones = new[] { boneGo.transform };
+                smr.sharedMaterials = new[] { origMat, origMat };
+
+                var part = new ClassicLibrary.Part(smr, mesh, default, 0, 0);
+                var map = new ClassicLibrary.Instance(mapRoot);
+                map.Parts.Add(part);
+
+                var morphs = new Dictionary<Renderer, (int Kind, Vector2 Last)>();
+                var driven = new HashSet<Transform> { smrGo.transform };
+                var entry = new StateView3D.MapObjectEntry(new List<ClassicLibrary.Part> { part }, morphs, mapRoot.transform, driven);
+                var block = new MaterialPropertyBlock();
+
+                // Frame 1: positive map object matrix -> inspected as positive, stays Cull Back.
+                // ObjectMatrix(m) reads cols: (m[3],-m[7],-m[11]), (-m[0],m[1],m[2]), (-m[4],m[5],m[6]).
+                float[] posWorld = { 0f, 1f, 0f, 1f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 0f };
+                var objPos = new FFXU.Api.SceneObject
+                {
+                    Id = 1,
+                    Meshes = new List<FFXU.Api.SceneMesh> { new FFXU.Api.SceneMesh { Drawn = true, World = posWorld } },
+                };
+                int moved = 0; long tm = 0, tt = 0, tmo = 0;
+                StateView3D.ApplyObjectMesh(entry, objPos, null, 0, 1, cut: true, 1f, 1f, noMorph: true, morphs, block, ref moved, false, ref tm, ref tt, ref tmo);
+                Assert.That(StateView3D.HasNegativeMapObjectPose(entry), Is.False);
+                cull.Sync(map, maybeBoneMirrored: StateView3D.HasNegativeMapObjectPose(entry));
+                Assert.That(smr.sharedMaterials[0].GetFloat("_Cull"), Is.EqualTo((float)CullMode.Back));
+
+                // Frame 2: dynamic map object flips to negative determinant (X axis negated: m[3] = -1).
+                float[] negWorld = { 0f, 1f, 0f, -1f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 0f };
+                var objNeg = new FFXU.Api.SceneObject
+                {
+                    Id = 1,
+                    Meshes = new List<FFXU.Api.SceneMesh> { new FFXU.Api.SceneMesh { Drawn = true, World = negWorld } },
+                };
+                StateView3D.ApplyObjectMesh(entry, objNeg, objPos, 0, 2, cut: true, 1f, 1f, noMorph: true, morphs, block, ref moved, false, ref tm, ref tt, ref tmo);
+                Assert.That(StateView3D.HasNegativeMapObjectPose(entry), Is.True,
+                    "negative-determinant map object pose must be flagged so SkinMirrorCull does not early-out");
+                cull.Sync(map, maybeBoneMirrored: StateView3D.HasNegativeMapObjectPose(entry));
+                Assert.That(smr.sharedMaterials[0].GetFloat("_Cull"), Is.EqualTo((float)CullMode.Front),
+                    "dynamically mirrored skinned map object must flip Cull Back -> Front");
+
+                // Frame 3: back to positive -> restores Cull Back.
+                StateView3D.ApplyObjectMesh(entry, objPos, objNeg, 0, 3, cut: true, 1f, 1f, noMorph: true, morphs, block, ref moved, false, ref tm, ref tt, ref tmo);
+                Assert.That(StateView3D.HasNegativeMapObjectPose(entry), Is.False);
+                cull.Sync(map, maybeBoneMirrored: StateView3D.HasNegativeMapObjectPose(entry));
+                Assert.That(smr.sharedMaterials[0].GetFloat("_Cull"), Is.EqualTo((float)CullMode.Back));
+            }
+            finally
+            {
+                cull.Dispose();
+                Object.DestroyImmediate(origMat);
+                Object.DestroyImmediate(mesh);
+                Object.DestroyImmediate(mapRoot);
+            }
+        }
     }
 }
