@@ -143,6 +143,40 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void CarriedQuadsReleasesGradientAlphaQuadShiftedIntoTail()
+        {
+            // Review B393: TrySummarizeQuad accepts quads with at least one corner a > 0 (e.g. soft-edged
+            // gradient quads with two corners a = 0 and two corners a = 0.5). SameCarriedColour must not
+            // reject the a = 0 corners of an identical carried-over gradient quad.
+            bool was = GrowthHold.LastOnly;
+            try
+            {
+                GrowthHold.LastOnly = false;
+                var prev = SandBatch(14, 0f, 0f, insertAtHead: false);
+                var curr = SandBatch(14, 0.7f, 0.015f, insertAtHead: true);
+                // Make the tail-bound quad (prev q13 -> curr q14) a soft-edged gradient quad (top corners a = 0).
+                int pBase = 13 * 4, cBase = 14 * 4;
+                for (int k = 0; k < 2; k++)
+                {
+                    var pc = prev.Col[pBase + k]; pc.a = 0f; prev.Col[pBase + k] = pc;
+                    var cc = curr.Col[cBase + k]; cc.a = 0f; curr.Col[cBase + k] = cc;
+                }
+
+                var g = new GrowthHold();
+                g.Begin(500);
+                Assert.AreEqual(56, g.Visible(0xD28BB800000004UL, "grad_sand", 56, prev.Pos, 0, prev.Col));
+                g.End();
+
+                g.Begin(501);
+                int vis = g.Visible(0xD28BB800000004UL, "grad_sand", 60, curr.Pos, 0, curr.Col);
+                Assert.IsTrue(g.LastCarried, "gradient-alpha carried quad must be released");
+                Assert.AreEqual(60, vis);
+                g.End();
+            }
+            finally { GrowthHold.LastOnly = was; }
+        }
+
+        [Test]
         public void BuildFieldViewMatrixMatchesFfxCameraMatrixConvention()
         {
             var m = new float[16];
