@@ -1256,6 +1256,24 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void WeddingDressUsesYunasBattleIdleAndKeepsHerStaff()
+        {
+            // Lane B439: the wedding dress (c043 standard, c121 HD) has its own skeleton like FFX-2 Yuna, so the picker
+            // and status page pose it with Yuna's FFX battle idle through the retarget and keep her equipped staff.
+            foreach (string dress in new[] { "c043", "c121" })
+            {
+                Assert.That(PartyPickerStage.ResolveIdleModel("c002", dress, hasRetarget: true), Is.EqualTo("c002"), dress);
+                Assert.That(PartyPickerStage.ResolveWeaponModel("c002", dress, "w002", hasRetarget: true), Is.EqualTo("w002"), dress);
+                Assert.That(PartyPickerStage.ResolveIdleModel("c002", dress, hasRetarget: false), Is.EqualTo(dress), dress);
+                Assert.That(PartyPickerStage.ResolveWeaponModel("c002", dress, "w002", hasRetarget: false), Is.EqualTo(""), dress);
+            }
+            Assert.That(ReserveIdle.BattleIdle(PartyPickerStage.ResolveIdleModel("c002", "c121", true)), Is.EqualTo(0x1047));
+            // Seymour's wedding robes (c044/c122) are not an outfit swap and keep their own idle and weapon.
+            Assert.That(PartyPickerStage.ResolveIdleModel("c122", "c122", hasRetarget: false), Is.EqualTo("c122"));
+            Assert.That(PartyPickerStage.ResolveWeaponModel("c044", "c044", "w044", hasRetarget: false), Is.EqualTo("w044"));
+        }
+
+        [Test]
         public void DirectHoverTransferClearsPreviousHoverMarkAndEnsembleLayerPreservesHitAreas()
         {
             // Review B382: PickerEnsembleLayer must sit behind picker-cards with PickingMode.Ignore so card hit areas
