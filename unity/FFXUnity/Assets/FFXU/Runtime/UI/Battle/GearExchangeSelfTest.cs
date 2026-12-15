@@ -482,7 +482,7 @@ namespace FFXU.Runtime.UI.Battle
             _finished = true;
             string line = $"ffx gear-exchange: {(ok ? "PASS" : "FAIL")} ({detail})";
             if (ok) Debug.Log(line); else Debug.LogError(line);
-            Application.Quit(ok ? 0 : 1);
+            SelfTestExit.Quit(ok ? 0 : 1);
         }
     }
 }
