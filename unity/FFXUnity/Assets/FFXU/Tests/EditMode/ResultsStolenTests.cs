@@ -565,18 +565,18 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
-        public void TheStealsAreReadThroughTheResultsAndEndOnTheField()
+        public void TheStealsAreReadWheneverTheNativeSideHasThem()
         {
-            // in a battle they are read; without one seen there is nothing to keep
-            Assert.That(BattleData.StealsShown(true, false, false, false), Is.True);
-            Assert.That(BattleData.StealsShown(false, false, false, false), Is.False, "no battle was seen");
-            Assert.That(BattleData.StealsShown(false, false, true, true), Is.False, "the results without a battle first");
-            // the game shows the results of a fled or won battle once its battle state is gone (lane B430 live)
-            Assert.That(BattleData.StealsShown(false, true, false, true), Is.True, "results open, battle state gone");
-            Assert.That(BattleData.StealsShown(false, true, true, false), Is.True, "still in the game's battle");
-            Assert.That(BattleData.StealsShown(false, true, true, true), Is.True);
-            // back on the field with the results closed the next battle starts clean
-            Assert.That(BattleData.StealsShown(false, true, false, false), Is.False, "back on the field");
+            // the game is out of its battle state for some updates before it shows the results of a fled or won
+            // battle (lane B430 live): the steals follow the native list, not a battle or the results being open
+            var view = new BattleView();
+            byte[] bytes = { 6, 1, 0x25, 0x20, 0, 0, 0, 0 };
+            Assert.That(BattleData.StolenCount(available: true, records: 1, bytes, view), Is.EqualTo(1), "after the battle");
+            Assert.That(view.Stolen[0].Actor, Is.EqualTo(6));
+            Assert.That(view.Stolen[0].Item, Is.EqualTo(0x2025));
+            // nothing read (a library from before the steals, or a battle without one), or no view: nothing is listed
+            Assert.That(BattleData.StolenCount(available: true, records: 0, bytes, view), Is.EqualTo(0));
+            Assert.That(BattleData.StolenCount(available: false, records: 1, bytes, view), Is.EqualTo(0), "no view");
         }
     }
 }
