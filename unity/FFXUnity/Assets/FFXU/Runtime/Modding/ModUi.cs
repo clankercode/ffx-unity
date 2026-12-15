@@ -12,7 +12,7 @@ namespace FFXU.Modding
     /// <summary>The kinds of element a window lays out, top to bottom.</summary>
     public enum ModItemKind { Text, Row, Bar, Image, Button, List, Space, Tabs, Section, Cards }
 
-    /// <summary>API 26 (lane B421): one tab/pill entry inside a <see cref="ModItemKind.Tabs"/> strip.</summary>
+    /// <summary>API 28 (lane B421): one tab/pill entry inside a <see cref="ModItemKind.Tabs"/> strip.</summary>
     public struct ModTabEntry
     {
         public string Id, Label;
@@ -23,7 +23,7 @@ namespace FFXU.Modding
             Id == o.Id && Label == o.Label && Active == o.Active && Disabled == o.Disabled && Color == o.Color;
     }
 
-    /// <summary>API 26 (lane B421): one compact chip (e.g. ingredient + count) inside a <see cref="ModCardRow"/>.</summary>
+    /// <summary>API 28 (lane B421): one compact chip (e.g. ingredient + count) inside a <see cref="ModCardRow"/>.</summary>
     public struct ModCardChip
     {
         public string Text;
@@ -33,7 +33,7 @@ namespace FFXU.Modding
         public bool SameAs(in ModCardChip o) => Text == o.Text && Color == o.Color && Muted == o.Muted;
     }
 
-    /// <summary>API 26 (lane B421): one compact structured row inside a scrollable <see cref="ModItemKind.Cards"/> list.</summary>
+    /// <summary>API 28 (lane B421): one compact structured row inside a scrollable <see cref="ModItemKind.Cards"/> list.</summary>
     public sealed class ModCardRow
     {
         public string Badge = "", Title = "", Mark = "", Sub = "";
@@ -82,7 +82,7 @@ namespace FFXU.Modding
         /// <summary>List: the rows. Selected is 1-based (0 none).</summary>
         public readonly List<string> Rows = new List<string>();
         public int Selected;
-        /// <summary>API 26: Section collapsed/disabled/hint; Cards max height &amp; scroll delta; Tabs/Cards storage.</summary>
+        /// <summary>API 28: Section collapsed/disabled/hint; Cards max height &amp; scroll delta; Tabs/Cards storage.</summary>
         public bool Collapsed, Disabled;
         public string Hint = "";
         public int MaxHeight;
@@ -136,14 +136,14 @@ namespace FFXU.Modding
         internal bool CollapsedAsked;
         /// <summary>False until the mod has passed <c>collapsed</c> once, so the first ask is always taken.</summary>
         internal bool CollapsedSeen;
-        /// <summary>API 26 (lane B421): title bar drags the window inside its layer and clamps to viewport.</summary>
+        /// <summary>API 28 (lane B421): title bar drags the window inside its layer and clamps to viewport.</summary>
         public bool Draggable;
-        /// <summary>API 26: active top-left position in layer-local UI pixels when dragged or restored from store.</summary>
+        /// <summary>API 28: active top-left position in layer-local UI pixels when dragged or restored from store.</summary>
         public bool HasDragPos;
         public float DragX, DragY;
         internal bool HasDragPosAsked;
         internal float DragPosAskedX, DragPosAskedY;
-        /// <summary>API 26: optional maximum window height (clamped to viewport).</summary>
+        /// <summary>API 28: optional maximum window height (clamped to viewport).</summary>
         public float MaxHeight;
         internal DynValue OnMove;
         /// <summary>The elements; the first <see cref="Count"/> are in use (the rest are kept to be reused).</summary>

@@ -1326,7 +1326,7 @@ and greyed while **Allow cheat mods** is off.
 | `ffxu.mix.inventory()` | Cached read-only `{ version, counts = { [item_id] = count }, items = { { id, count, name }, ... } }`, or `nil, reason` when no game is loaded. |
 | `ffxu.mix.item_name(id)` / `ffxu.mix.command_name(id)` | Localized runtime item or command name from the game's kernel text. |
 | `ffxu.mix.catalog()` | **Cheat-gated** (`cheats = true` + Settings › Mods › Allow cheat mods). Cached read-only array of all 64 Mix results from `battle/kernel/prepare.bin` pre-sorted by localized name and evaluated against live inventory (`{ result, name, available, pair_count, available_count, best_pair, sample_pair }`, each pair carrying `a`, `a_name`, `a_count`, `a_label`, `b`, `b_name`, `b_count`, `b_label`, `available`). |
-| `ffxu.mix.pairs_for(result_id)` | **Cheat-gated**. Read-only array of all `{ a, a_name, a_count, a_label, b, b_name, b_count, b_label, available }` pairs producing `result_id` (available pairs first). |
+| `ffxu.mix.pairs_for(result_id)` | **Cheat-gated**. Read-only array of up to 256 `{ a, a_name, a_count, a_label, b, b_name, b_count, b_label, available }` pairs producing `result_id` (available pairs first). |
 
 ### The bundled mod: Mix Tracker
 

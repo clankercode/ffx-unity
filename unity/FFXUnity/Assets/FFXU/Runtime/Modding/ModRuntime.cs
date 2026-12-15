@@ -503,12 +503,14 @@ namespace FFXU.Modding
             _state.NoOverkill = false;
             _state.MixMenu = false;
             _mixTable = null;
+            _lastMixSeq = 0;
             _mixInvHash = 0;
+            _mixInvVersion = 0;
+            _lastMixInvVersion = 0;
             _mixInvValid = false;
             _mixInvCounts.Clear();
             _lastMixMenu = false;
             _lastMixCheats = false;
-            _lastMixInvHash = 0;
             Array.Clear(_scanned, 0, _scanned.Length);
             Debug.Log("ffx mods: off");
         }
@@ -2337,7 +2339,7 @@ namespace FFXU.Modding
 
         private MixTableData _mixTable;
         private uint _lastMixSeq;
-        private ulong _mixInvHash, _lastMixInvHash;
+        private ulong _mixInvHash, _mixInvVersion, _lastMixInvVersion;
         private bool _mixInvValid, _lastMixMenu, _lastMixCheats;
         private readonly List<MixEventRecord> _mixEventScratch = new List<MixEventRecord>(8);
         private readonly List<MixInventorySlot> _mixInvScratch = new List<MixInventorySlot>(112);
@@ -2346,6 +2348,8 @@ namespace FFXU.Modding
         private readonly Dictionary<int, string> _mixCmdNames = new Dictionary<int, string>(128);
         private string _mixNameLang = "";
         private int _mixTextVersion;
+
+        internal static uint NormalizeMixSeq(uint currentSeq, uint lastSeq) => currentSeq < lastSeq ? 0u : lastSeq;
 
         public int MixTextVersion
         {
@@ -2365,6 +2369,7 @@ namespace FFXU.Modding
                 _mixItemNames.Clear();
                 _mixCmdNames.Clear();
                 _mixTextVersion++;
+                if (_mixInvValid) _mixInvVersion++;
             }
         }
 
@@ -2378,9 +2383,10 @@ namespace FFXU.Modding
 
         public bool ReadMixInventory(out ulong version, out IReadOnlyDictionary<int, int> counts)
         {
+            EnsureMixNameLanguage();
             if (!_mixInvValid && GameHost.Instance is { Started: true, Game: { } game })
                 PollMixInventory(game);
-            version = _mixInvHash;
+            version = _mixInvVersion;
             counts = _mixInvCounts;
             return _mixInvValid;
         }
@@ -2414,6 +2420,7 @@ namespace FFXU.Modding
             if (rc == 1)
             {
                 _mixInvHash = newHash;
+                _mixInvVersion++;
                 _mixInvValid = true;
                 _mixInvCounts.Clear();
                 for (int i = 0; i < _mixInvScratch.Count; i++)
@@ -2431,12 +2438,14 @@ namespace FFXU.Modding
         private void MixEvents(FfxGame game)
         {
             if (!RunningApi(28)) return;
+            EnsureMixNameLanguage();
             var list = BattleData.Shared.View.List;
             bool mixMenu = _state.Battle && list.Open && list.Kind != 1 && list.Window == 0x14;
             _state.MixMenu = mixMenu;
 
             // Single atomic load in the common case (no Mix used this frame -> 0 allocations).
             uint seq = game.MixEventSeq();
+            _lastMixSeq = NormalizeMixSeq(seq, _lastMixSeq);
             if (seq > _lastMixSeq)
             {
                 _mixEventScratch.Clear();
@@ -2457,11 +2466,11 @@ namespace FFXU.Modding
             // Read inventory only in battle (or before first valid read); native hash check is O(112) with 0 allocs when unchanged.
             if (_state.Battle || !_mixInvValid) PollMixInventory(game);
             bool cheats = CheatsAllowed;
-            if (mixMenu != _lastMixMenu || cheats != _lastMixCheats || _mixInvHash != _lastMixInvHash)
+            if (mixMenu != _lastMixMenu || cheats != _lastMixCheats || _mixInvVersion != _lastMixInvVersion)
             {
                 _lastMixMenu = mixMenu;
                 _lastMixCheats = cheats;
-                _lastMixInvHash = _mixInvHash;
+                _lastMixInvVersion = _mixInvVersion;
                 _host.Fire(ModEvent.MixChanged);
             }
         }
