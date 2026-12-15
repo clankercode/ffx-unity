@@ -254,8 +254,10 @@ pub unsafe extern "C" fn ffxu_autobattle_set_override(g: *mut Game, on: i32) -> 
 }
 
 /// Lane B432 (smart-autobattle, API 31): submits one turn decision for `turn_seq`.
-/// `mode`: 0 fallback, 1 defend, 2 command (`parent_id`, `cmd_id`, `target_actor` 0xff default).
-/// Returns 1 if accepted, 0 if rejected (stale turn, duplicate, or override off), -1 without game.
+/// `mode`: 0 fallback (the game's own pick), 1 defend, 2 command (`parent_id`, `cmd_id`,
+/// `target_actor` 0xff = the game's target), 3 swap in reserve member `target_actor` (0..8).
+/// Returns 1 if accepted, 0 if rejected (stale turn, duplicate, a turn given up after
+/// `MAX_WAIT_UPDATES` without a decision, or override off), -1 without game.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ffxu_autobattle_submit(
     g: *mut Game,
@@ -280,6 +282,22 @@ pub unsafe extern "C" fn ffxu_autobattle_submit(
             ))
         })
     }
+}
+
+/// Lane B432 (smart-autobattle, API 31): the owner holds the open turn itself (Pause). Suspends
+/// the decision watchdog; cleared with the takeover. Always returns 1.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_autobattle_set_hold(_g: *mut Game, on: i32) -> i32 {
+    crate::autobattle::set_hold(on != 0);
+    1
+}
+
+/// Lane B432 (smart-autobattle, API 31): an API 31 mod is running (`on != 0`) or none is. With
+/// none the frame observer does nothing and any takeover is released. Always returns 1.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_autobattle_set_wanted(_g: *mut Game, on: i32) -> i32 {
+    crate::autobattle::set_wanted(on != 0);
+    1
 }
 
 #[cfg(test)]

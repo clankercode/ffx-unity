@@ -32,6 +32,14 @@
 //!     Change window (`0x3002` -> `TOBtlGetChangePad`).
 //! - Turning F4 off (`0x0133_d6e0 == 0`) or disabling override immediately clears any
 //!   pending submission and hands control back to the game with zero held inputs.
+//! - A window nothing is flying in is only held for `MAX_WAIT_UPDATES` game updates (a hold,
+//!   `set_hold`, suspends that): then the hooks stand aside until the window changes and the
+//!   game's own auto-battle runs, so an owner that stops answering never hangs the battle.
+//! - The Right, Prepare and gil windows are intercepted only while a decision unwinds them;
+//!   otherwise the game's handler runs (vanilla auto mode cancels or pays there).
+//! - Nothing is inspected for a mod that is not there: with nobody wanting the record
+//!   (`set_wanted`) the frame observer returns at once; with F4 off only enemies and CTB are
+//!   read; the command catalog and reserve only under a takeover.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
@@ -89,6 +97,11 @@ pub const RES_CAN_ACT: u8 = 1 << 2;
 pub const RES_CAN_STEAL: u8 = 1 << 3;
 pub const RES_CAN_MUG: u8 = 1 << 4;
 
+/// Header byte 27 (`party_thief`): bit 0 an active party member who can act now knows Steal or
+/// Mug, bit 1 any active member knows one (dead or incapacitated included).
+pub const PARTY_THIEF_CAN_ACT: u8 = 1 << 0;
+pub const PARTY_THIEF_KNOWS: u8 = 1 << 1;
+
 /// Window kind markers in the command catalog.
 pub const KIND_MAIN: u8 = 0;
 pub const KIND_LEFT: u8 = 0x0c;
@@ -112,8 +125,6 @@ pub const MAX_RESERVE: usize = 8;
 
 /// Game addresses (`upstream/ffx-rust`, `ffx.sym`).
 const AUTO_BATTLE: u32 = 0x0133_d6e0;
-#[cfg(test)]
-const AUTO_FLAG: u32 = 0x0133_d6e4;
 const COMMAND_MISSED: u32 = 0x0133_d6ec;
 const BTL_WINDOW_CHR: u32 = 0x023c_c088;
 const BTL_WINDOW_OPEN: u32 = 0x023c_c08c;
@@ -173,6 +184,9 @@ const CHECK_FRAME: u32 = 0xfe00_2000;
 
 /// Safety tick cap for an in-flight multi-step submission before falling back.
 const MAX_FLIGHT_TICKS: u32 = 45;
+/// Game updates a battle window may sit open with nothing in flight and no hold before the turn
+/// is given up (see `Controller::note_wait`).
+pub const MAX_WAIT_UPDATES: u32 = 300;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct EnemyTrait {
@@ -234,6 +248,8 @@ pub struct State {
     pub ctb: Vec<CtbEntry>,
     pub commands: Vec<CommandEntry>,
     pub reserve: Vec<ReserveEntry>,
+    /// `PARTY_THIEF_*` bits; 0 outside a takeover's command window.
+    pub party_thief: u8,
 }
 
 impl Default for State {
@@ -257,6 +273,7 @@ impl Default for State {
             ctb: Vec::new(),
             commands: Vec::new(),
             reserve: Vec::new(),
+            party_thief: 0,
         }
     }
 }
@@ -294,31 +311,98 @@ struct Controller {
     window_open: bool,
     window_actor: u8,
     pending: Option<PendingAction>,
+    wait_update: Option<u32>,
+    wait_ticks: u32,
+    expired: bool,
+    /// Bumped by every change made off the game thread's hook step (`submit`, `set_override`): a hook that
+    /// read `pending` under an older generation must not write its copy back over a newer decision (a lost
+    /// submission would leave the turn waiting forever).
+    generation: u64,
 }
 
 impl Controller {
-    fn on_boundary(&mut self, in_battle: bool, auto_battle: bool, open: bool, actor: u8) {
+    /// What a pad hook starts its step from: the pending action and the generation it was read at.
+    fn peek(&self) -> (Option<PendingAction>, u64) {
+        (self.pending, self.generation)
+    }
+
+    /// A pad hook's step result. Dropped when the controller changed meanwhile (the Unity thread
+    /// submitted or released the takeover during the step): that newer state wins. Returns whether
+    /// it was stored.
+    fn poke(&mut self, seen: u64, action: Option<PendingAction>) -> bool {
+        if self.generation != seen {
+            return false;
+        }
+        self.pending = action;
+        true
+    }
+
+    /// The game's own handlers take this window: nobody decided it within `MAX_WAIT_UPDATES`
+    /// updates and nobody holds it (see [`Controller::note_wait`]).
+    fn given_up(&self) -> bool {
+        self.expired
+    }
+
+    fn forget_turn(&mut self) {
+        self.pending = None;
+        self.wait_update = None;
+        self.wait_ticks = 0;
+        self.expired = false;
+    }
+
+    /// Frame-boundary update. `open` is "a battle window is open at a valid level"; `hold` is
+    /// the owner's Pause.
+    fn on_boundary(
+        &mut self,
+        in_battle: bool,
+        auto_battle: bool,
+        open: bool,
+        actor: u8,
+        update: u32,
+        hold: bool,
+    ) {
         if !in_battle {
             self.window_open = false;
             self.window_actor = NO_ACTOR;
-            self.pending = None;
+            self.forget_turn();
             return;
         }
         if !auto_battle {
             // Instant handover: F4 turned off mid-battle clears any in-flight mod submission.
-            self.pending = None;
+            self.forget_turn();
         }
         if open && actor < FIRST_MONSTER as u8 {
             if !self.window_open || self.window_actor != actor {
                 self.window_open = true;
                 self.window_actor = actor;
                 self.turn_seq = self.turn_seq.wrapping_add(1).max(1);
-                self.pending = None;
+                self.forget_turn();
             }
         } else {
             self.window_open = false;
             self.window_actor = NO_ACTOR;
-            self.pending = None;
+            self.forget_turn();
+        }
+        self.note_wait(update, hold);
+    }
+
+    /// Decision watchdog. While a battle window is open with nothing in flight and no hold, counts
+    /// the game updates spent waiting (each once). Past `MAX_WAIT_UPDATES` the window is given up
+    /// until it changes: the hooks stand aside and the game's own auto-battle runs, so an owner
+    /// that stops answering never hangs the battle.
+    fn note_wait(&mut self, update: u32, hold: bool) {
+        if !self.window_open || self.pending.is_some() || hold {
+            self.wait_update = None;
+            self.wait_ticks = 0;
+            return;
+        }
+        if self.wait_update == Some(update) {
+            return;
+        }
+        self.wait_update = Some(update);
+        self.wait_ticks = self.wait_ticks.saturating_add(1);
+        if self.wait_ticks > MAX_WAIT_UPDATES {
+            self.expired = true;
         }
     }
 
@@ -345,6 +429,7 @@ impl Controller {
             || turn_seq != self.turn_seq
             || self.submitted_seq == turn_seq
             || self.pending.is_some()
+            || self.expired
         {
             return false;
         }
@@ -358,6 +443,7 @@ impl Controller {
             return false;
         }
         self.submitted_seq = turn_seq;
+        self.generation = self.generation.wrapping_add(1);
         self.pending = Some(PendingAction {
             turn_seq,
             actor: self.window_actor,
@@ -373,6 +459,8 @@ impl Controller {
 }
 
 static OVERRIDE_ACTIVE: AtomicBool = AtomicBool::new(false);
+static HOLD: AtomicBool = AtomicBool::new(false);
+static WANTED: AtomicBool = AtomicBool::new(false);
 static CTRL: OnceLock<Mutex<Controller>> = OnceLock::new();
 static LATEST: OnceLock<Mutex<State>> = OnceLock::new();
 
@@ -384,13 +472,36 @@ fn latest() -> &'static Mutex<State> {
     LATEST.get_or_init(|| Mutex::new(State::default()))
 }
 
-/// Enable or disable Smarter Autobattle takeover while F4 auto-battle is on.
+/// Enable or disable the takeover while F4 auto-battle is on.
 pub fn set_override(on: bool) {
     OVERRIDE_ACTIVE.store(on, Ordering::SeqCst);
-    if !on
-        && let Ok(mut c) = ctrl().lock()
-    {
-        c.pending = None;
+    if !on {
+        // The owner let go (stop, unload, reload): nothing of it stays behind.
+        HOLD.store(false, Ordering::SeqCst);
+        let mut c = ctrl().lock().unwrap_or_else(PoisonError::into_inner);
+        c.forget_turn();
+        c.generation = c.generation.wrapping_add(1);
+    }
+}
+
+/// The owner holds the open turn itself (Pause): suspends the decision watchdog. Cleared with
+/// the takeover.
+pub fn set_hold(on: bool) {
+    HOLD.store(on && override_active(), Ordering::SeqCst);
+}
+
+fn hold_active() -> bool {
+    HOLD.load(Ordering::Relaxed)
+}
+
+/// Whether anything reads the state record (an API 31 mod is running). With nothing the
+/// frame observer returns at once, so a game without such a mod never inspects the battle for
+/// it; turning it off also releases any takeover.
+pub fn set_wanted(on: bool) {
+    WANTED.store(on, Ordering::SeqCst);
+    if !on {
+        set_override(false);
+        *latest().lock().unwrap_or_else(PoisonError::into_inner) = State::default();
     }
 }
 
@@ -398,7 +509,9 @@ pub fn override_active() -> bool {
     OVERRIDE_ACTIVE.load(Ordering::Relaxed)
 }
 
-/// Submit one decision for `turn_seq`. Returns `true` if accepted.
+/// Submit one decision for `turn_seq` (`MODE_FALLBACK`, `MODE_DEFEND`, `MODE_COMMAND` with
+/// `parent_id`/`cmd_id`/`target_actor`, or `MODE_SWAP` of reserve member `target_actor < 8`).
+/// Returns `true` if accepted; false for a stale turn, a duplicate, a turn given up, or no takeover.
 pub fn submit(
     turn_seq: u32,
     actor: u8,
@@ -426,6 +539,7 @@ pub fn state() -> State {
 
 pub fn reset() {
     OVERRIDE_ACTIVE.store(false, Ordering::SeqCst);
+    HOLD.store(false, Ordering::SeqCst);
     *ctrl().lock().unwrap_or_else(PoisonError::into_inner) = Controller::default();
     *latest().lock().unwrap_or_else(PoisonError::into_inner) = State::default();
 }
@@ -454,6 +568,10 @@ pub fn observe(shared: &Arc<Shared>) {
     reset();
     let weak: Weak<Shared> = Arc::downgrade(shared);
     shared.observers.add(Arc::new(move |snap| {
+        // Nothing asked for the record (no API 31 mod, no takeover): the game runs its own code only.
+        if !(WANTED.load(Ordering::Relaxed) || OVERRIDE_ACTIVE.load(Ordering::Relaxed)) {
+            return;
+        }
         let Some(shared) = weak.upgrade() else {
             return;
         };
@@ -487,6 +605,8 @@ impl Mem for ArenaMem<'_> {
     }
 }
 
+/// Whether this pad call runs under the takeover: the owner asked for it, F4 is on and the open
+/// window was not given up. Mod off: one atomic load.
 fn should_intercept(exec: &Exec) -> bool {
     if !OVERRIDE_ACTIVE.load(Ordering::Relaxed) {
         return false;
@@ -498,12 +618,11 @@ fn should_intercept(exec: &Exec) -> bool {
     let mut b = [0u8; 4];
     arena.read_bytes(AUTO_BATTLE, &mut b);
     let auto_on = u32::from_le_bytes(b) == 1;
-    if !auto_on
-        && let Ok(mut c) = ctrl().lock()
-    {
+    let mut c = ctrl().lock().unwrap_or_else(PoisonError::into_inner);
+    if !auto_on {
         c.pending = None;
     }
-    auto_on
+    auto_on && !c.given_up()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -518,124 +637,66 @@ fn call_exec(exec: &mut Exec, addr: u32, args: &[u32]) -> u32 {
     exec.call_cdecl(addr, args).unwrap_or(0)
 }
 
+/// Body shared by the eight pad hooks: under the takeover, step the decision in flight (or hold
+/// the window until one arrives) and hand the frame to the game's own handler only when the step
+/// says so. The step works on a copy of the pending action; it is stored only if the controller
+/// did not change meanwhile (a decision the Unity thread submitted during the step is never lost).
+macro_rules! pad_hook {
+    ($exec:ident, $args:ident, $next:ident, $ret_one:expr, $step:ident $(, $extra:expr)*) => {{
+        if !should_intercept($exec) {
+            return $next.call($exec, $args);
+        }
+        let w = $args.stack.first().copied().unwrap_or(0);
+        let (mut action, seen) = ctrl().lock().unwrap_or_else(PoisonError::into_inner).peek();
+        let outcome = {
+            let arena = $exec.arena().clone();
+            let mut mem = ArenaMem(&arena);
+            $step(
+                &mut mem,
+                w,
+                $($extra,)*
+                &mut action,
+                |_, addr, a| call_exec($exec, addr, a),
+            )
+        };
+        ctrl().lock().unwrap_or_else(PoisonError::into_inner).poke(seen, action);
+        match outcome {
+            PadOutcome::PassThrough => $next.call($exec, $args),
+            PadOutcome::Intercepted => Ret::eax(u32::from($ret_one)),
+        }
+    }};
+}
+
 fn hook_main_pad(exec: &mut Exec, args: &Args, next: Next) -> Ret {
-    if !should_intercept(exec) {
-        return next.call(exec, args);
-    }
-    let w = args.stack.first().copied().unwrap_or(0);
-    let mut action = ctrl().lock().unwrap_or_else(PoisonError::into_inner).pending;
-    let outcome = {
-        let arena = exec.arena().clone();
-        let mut mem = ArenaMem(&arena);
-        step_main_pad(&mut mem, w, &mut action, |_, addr, a| call_exec(exec, addr, a))
-    };
-    ctrl().lock().unwrap_or_else(PoisonError::into_inner).pending = action;
-    match outcome {
-        PadOutcome::PassThrough => next.call(exec, args),
-        PadOutcome::Intercepted => Ret::eax(0),
-    }
+    pad_hook!(exec, args, next, false, step_main_pad)
 }
 
 fn hook_std_pad(exec: &mut Exec, args: &Args, next: Next) -> Ret {
-    if !should_intercept(exec) {
-        return next.call(exec, args);
-    }
-    let w = args.stack.first().copied().unwrap_or(0);
-    let mut action = ctrl().lock().unwrap_or_else(PoisonError::into_inner).pending;
-    let outcome = {
-        let arena = exec.arena().clone();
-        let mut mem = ArenaMem(&arena);
-        step_sub_pad(&mut mem, w, false, &mut action, |_, addr, a| call_exec(exec, addr, a))
-    };
-    ctrl().lock().unwrap_or_else(PoisonError::into_inner).pending = action;
-    match outcome {
-        PadOutcome::PassThrough => next.call(exec, args),
-        PadOutcome::Intercepted => Ret::eax(0),
-    }
+    pad_hook!(exec, args, next, false, step_sub_pad, false)
 }
 
 fn hook_left_pad(exec: &mut Exec, args: &Args, next: Next) -> Ret {
-    if !should_intercept(exec) {
-        return next.call(exec, args);
-    }
-    let w = args.stack.first().copied().unwrap_or(0);
-    let mut action = ctrl().lock().unwrap_or_else(PoisonError::into_inner).pending;
-    let outcome = {
-        let arena = exec.arena().clone();
-        let mut mem = ArenaMem(&arena);
-        step_sub_pad(&mut mem, w, true, &mut action, |_, addr, a| call_exec(exec, addr, a))
-    };
-    ctrl().lock().unwrap_or_else(PoisonError::into_inner).pending = action;
-    match outcome {
-        PadOutcome::PassThrough => next.call(exec, args),
-        PadOutcome::Intercepted => Ret::eax(0),
-    }
+    pad_hook!(exec, args, next, false, step_sub_pad, true)
 }
 
 fn hook_target_pad(exec: &mut Exec, args: &Args, next: Next) -> Ret {
-    if !should_intercept(exec) {
-        return next.call(exec, args);
-    }
-    let w = args.stack.first().copied().unwrap_or(0);
-    let mut action = ctrl().lock().unwrap_or_else(PoisonError::into_inner).pending;
-    let outcome = {
-        let arena = exec.arena().clone();
-        let mut mem = ArenaMem(&arena);
-        step_target_pad(&mut mem, w, &mut action, |_, addr, a| call_exec(exec, addr, a))
-    };
-    ctrl().lock().unwrap_or_else(PoisonError::into_inner).pending = action;
-    match outcome {
-        PadOutcome::PassThrough => next.call(exec, args),
-        PadOutcome::Intercepted => Ret::eax(0),
-    }
+    pad_hook!(exec, args, next, false, step_target_pad)
 }
 
 fn hook_change_pad(exec: &mut Exec, args: &Args, next: Next) -> Ret {
-    if !should_intercept(exec) {
-        return next.call(exec, args);
-    }
-    let w = args.stack.first().copied().unwrap_or(0);
-    let mut action = ctrl().lock().unwrap_or_else(PoisonError::into_inner).pending;
-    let outcome = {
-        let arena = exec.arena().clone();
-        let mut mem = ArenaMem(&arena);
-        step_change_pad(&mut mem, w, &mut action, |_, addr, a| call_exec(exec, addr, a))
-    };
-    ctrl().lock().unwrap_or_else(PoisonError::into_inner).pending = action;
-    match outcome {
-        PadOutcome::PassThrough => next.call(exec, args),
-        PadOutcome::Intercepted => Ret::eax(0),
-    }
-}
-
-fn hook_cancel_to_main(exec: &mut Exec, args: &Args, next: Next, ret_one: bool) -> Ret {
-    if !should_intercept(exec) {
-        return next.call(exec, args);
-    }
-    let w = args.stack.first().copied().unwrap_or(0);
-    let mut action = ctrl().lock().unwrap_or_else(PoisonError::into_inner).pending;
-    let outcome = {
-        let arena = exec.arena().clone();
-        let mut mem = ArenaMem(&arena);
-        step_unwind_pad(&mut mem, w, &mut action, |_, addr, a| call_exec(exec, addr, a))
-    };
-    ctrl().lock().unwrap_or_else(PoisonError::into_inner).pending = action;
-    match outcome {
-        PadOutcome::PassThrough => next.call(exec, args),
-        PadOutcome::Intercepted => Ret::eax(u32::from(ret_one)),
-    }
+    pad_hook!(exec, args, next, false, step_change_pad)
 }
 
 fn hook_prepare_pad(exec: &mut Exec, args: &Args, next: Next) -> Ret {
-    hook_cancel_to_main(exec, args, next, false)
+    pad_hook!(exec, args, next, false, step_unwind_pad)
 }
 
 fn hook_right_pad(exec: &mut Exec, args: &Args, next: Next) -> Ret {
-    hook_cancel_to_main(exec, args, next, false)
+    pad_hook!(exec, args, next, false, step_unwind_pad)
 }
 
 fn hook_gil_pad(exec: &mut Exec, args: &Args, next: Next) -> Ret {
-    hook_cancel_to_main(exec, args, next, true)
+    pad_hook!(exec, args, next, true, step_unwind_pad)
 }
 
 // ---- Pure Mem-generic step functions (unit-tested directly against ffx-rust) ----------------
@@ -702,36 +763,6 @@ fn execute_defend<M: Mem>(
     true
 }
 
-/// Runs the exact fallback decision on `TOBtlGetMainPad` (mirrors `ffx_system::tolib::bridge::to_btl_get_main_pad`
-/// with `LIBRA_AUTO == 1`).
-#[cfg(test)]
-pub fn execute_fallback_main<M: Mem>(
-    mem: &mut M,
-    w: u32,
-    call: &mut impl FnMut(&mut M, u32, &[u32]) -> u32,
-) {
-    if !window_idle(mem, w) {
-        return;
-    }
-    let actor = i32::from(mem.read::<i16>(w.wrapping_add(8))).cast_unsigned();
-    if mem.read::<u32>(mem.rebase(COMMAND_MISSED)) == 1 && execute_defend(mem, actor, call) {
-        return;
-    }
-    mem.write(mem.rebase(AUTO_FLAG), 0u32);
-    if mem.read::<i16>(w.wrapping_add(0x42)) > 0 {
-        mem.write(w.wrapping_add(0x42), 0i16);
-    }
-    let chr = i32::from(mem.read::<i16>(mem.rebase(BTL_WINDOW_CHR))).cast_unsigned();
-    if call(mem, FN_CHECK_CMD_USE, &[chr, 0x3000]).cast_signed() < 0 {
-        call(mem, FN_FORCE_AUTO_OFF, &[]);
-    }
-    let list_ptr: u32 = mem.read(w.wrapping_add(0x20));
-    let cmd0: u16 = if list_ptr != 0 { mem.read(list_ptr) } else { 0x3000 };
-    if call(mem, FN_CHECK_CMD_USE, &[actor, u32::from(cmd0)]).cast_signed() >= 0 {
-        commit_window_command(mem, w, actor, cmd0, call);
-    }
-}
-
 /// Step `TOBtlGetMainPad(w)` under Smarter Autobattle override.
 pub fn step_main_pad<M: Mem>(
     mem: &mut M,
@@ -752,6 +783,13 @@ pub fn step_main_pad<M: Mem>(
     }
     if act.stage == FlightStage::Done {
         return PadOutcome::Intercepted;
+    }
+    if act.mode != MODE_FALLBACK && mem.read::<u32>(mem.rebase(COMMAND_MISSED)) == 1 {
+        // The game reports the actor's earlier pick as missed; its own auto mode answers that with
+        // the skip command. Leave the whole turn to it instead of committing over the flag.
+        act.mode = MODE_FALLBACK;
+        act.stage = FlightStage::NeedTarget;
+        return PadOutcome::PassThrough;
     }
     let actor = i32::from(mem.read::<i16>(w.wrapping_add(8))).cast_unsigned();
     match act.mode {
@@ -1013,9 +1051,17 @@ pub fn step_target_pad<M: Mem>(
         return PadOutcome::Intercepted;
     }
 
-    if act.target_actor != TARGET_DEFAULT
-        && let Some((side, index, bits)) = find_target_slot(mem, act.target_actor)
-    {
+    if act.target_actor != TARGET_DEFAULT {
+        let Some((side, index, bits)) = find_target_slot(mem, act.target_actor) else {
+            // The chosen target is not among the game's live targetable actors (gone, untargetable,
+            // or not a legal target of this command): leave the game's cursor alone and hand the
+            // whole turn back to it (back to the main window, then its own pick).
+            call(mem, FN_RESET_BTL_TARGET, &[actor]);
+            call(mem, FN_SET_PREV_ACTION, &[]);
+            act.mode = MODE_FALLBACK;
+            act.stage = FlightStage::NeedMain;
+            return PadOutcome::Intercepted;
+        };
         let (count_addr, list_addr) = if side == 0 {
             (TARGET_PARTY_COUNT, TARGET_PARTY_LIST)
         } else {
@@ -1061,7 +1107,10 @@ pub fn step_target_pad<M: Mem>(
     PadOutcome::Intercepted
 }
 
-/// Unwind auxiliary sub-windows (Right page, Prepare, Gil) back to main window.
+/// Unwind the auxiliary windows (Right page, Prepare, gil) while a decision makes its way back
+/// to the main window. With nothing in flight the game's own handler runs, exactly as without
+/// the takeover: vanilla auto mode cancels the first two and answers the gil prompt, and holding
+/// them would hang Yojimbo's payment prompt whenever F4 is on.
 pub fn step_unwind_pad<M: Mem>(
     mem: &mut M,
     w: u32,
@@ -1069,9 +1118,15 @@ pub fn step_unwind_pad<M: Mem>(
     mut call: impl FnMut(&mut M, u32, &[u32]) -> u32,
 ) -> PadOutcome {
     let Some(act) = pending.as_mut() else {
-        return PadOutcome::Intercepted;
+        return PadOutcome::PassThrough;
     };
     if act.mode == MODE_FALLBACK {
+        return PadOutcome::PassThrough;
+    }
+    act.ticks = act.ticks.saturating_add(1);
+    if act.ticks > MAX_FLIGHT_TICKS {
+        // Not the window this decision was made for (or it never closes): the game's handler.
+        act.mode = MODE_FALLBACK;
         return PadOutcome::PassThrough;
     }
     if mem.read::<i8>(mem.rebase(BTL_ACTION_DEPTH)) > 0 {
@@ -1130,7 +1185,10 @@ fn read_cmd_meta(mem: &impl Mem, rec: u32) -> (u8, u8, u8) {
     if (flags & 0x200) != 0 {
         out |= CMD_IS_STEAL;
     }
-    if (target_flags & 0x0c) != 0 {
+    // `+0x1a` bits 2-3 are the command's default target scope (`MsGetCommandTarget`): 0 one
+    // actor, 1 a group, 2 the whole side, 3 the user. Only a group or a side can hit more than
+    // the chosen actor.
+    if matches!((target_flags >> 2) & 3, 1 | 2) {
         out |= CMD_IS_MULTI;
     }
     let heals = (dmg_flags & 0x10) != 0;
@@ -1140,6 +1198,18 @@ fn read_cmd_meta(mem: &impl Mem, rec: u32) -> (u8, u8, u8) {
         out |= CMD_IS_DAMAGING;
     }
     (out, power, formula)
+}
+
+/// A command with the `0x40000` flag takes its power and formula from the user's weapon
+/// (`ffx_battle::damage`: actor `+0x5c7` and `+0x5c1`), not from its own record.
+fn with_weapon_stats(mem: &impl Mem, rec: u32, user: u32, power: u8, formula: u8) -> (u8, u8) {
+    if rec == 0 || user == 0 || mem.read::<u32>(rec.wrapping_add(0x1c)) & 0x40000 == 0 {
+        return (power, formula);
+    }
+    (
+        mem.read(user.wrapping_add(0x5c7)),
+        mem.read(user.wrapping_add(0x5c1)),
+    )
 }
 
 fn read_enemies(mem: &impl Mem) -> Vec<EnemyTrait> {
@@ -1237,6 +1307,38 @@ fn character_steal_caps(mem: &mut impl Mem, chr: u32) -> (bool, bool) {
     (has_steal, has_mug)
 }
 
+/// `(dead, stone, can_act)` for a party member record: dead (`+0xdcc`), petrified (`+0x606`
+/// bit 2), asleep (`+0x608`), confused or berserk (`+0x606 & 0x300`) cannot act.
+fn member_state<S: Source>(mem: &Overlay<'_, S>, a: u32) -> (bool, bool, bool) {
+    let dead = mem.read::<u8>(a.wrapping_add(0xdcc)) != 0;
+    let status = mem.read::<u16>(a.wrapping_add(0x606));
+    let stone = (status & 4) != 0;
+    let sleep = mem.read::<u8>(a.wrapping_add(0x608)) != 0;
+    (dead, stone, !dead && !stone && !sleep && (status & 0x300) == 0)
+}
+
+/// Header byte 27: which active (on-field, `+0xdc8 != 0`) party members know Steal or Mug: bit 0
+/// one who can act now, bit 1 any of them.
+fn read_party_thief<S: Source>(source: &S) -> u8 {
+    let mut mem = Overlay::new(source);
+    let mut out = 0u8;
+    for i in 0..8u32 {
+        let a = ms_get_chr(&mem, i);
+        if a == 0 || mem.read::<u8>(a.wrapping_add(0xdc8)) == 0 {
+            continue;
+        }
+        let (steal, mug) = character_steal_caps(&mut mem, i);
+        if !(steal || mug) {
+            continue;
+        }
+        out |= PARTY_THIEF_KNOWS;
+        if member_state(&mem, a).2 {
+            out |= PARTY_THIEF_CAN_ACT;
+        }
+    }
+    out
+}
+
 fn read_reserve<S: Source>(source: &S, choosing_actor: u32) -> (bool, Vec<ReserveEntry>) {
     let mut mem = Overlay::new(source);
     let swap_ok = if choosing_actor < FIRST_MONSTER {
@@ -1273,12 +1375,7 @@ fn read_reserve<S: Source>(source: &S, choosing_actor: u32) -> (bool, Vec<Reserv
         if b(&mem, 0x10) == 0 || b(&mem, 0xdc8) != 0 || b(&mem, 0xdcd) != 0 {
             continue;
         }
-        let dead = b(&mem, 0xdcc) != 0;
-        let stone = (b(&mem, 0x606) & 4) != 0;
-        let sleep = b(&mem, 0x608) != 0;
-        let confuse = (b(&mem, 0x606) & 0x100u16.to_le_bytes()[0]) != 0
-            || (mem.read::<u16>(a.wrapping_add(0x606)) & 0x300) != 0;
-        let can_act = !dead && !stone && !sleep && !confuse;
+        let (dead, stone, can_act) = member_state(&mem, a);
         let hp = ffx_battle::actor::bridge::ms_get_ram_chr_hp(&mem, i).cast_signed().max(0);
         let max_hp = ffx_battle::actor::bridge::ms_get_ram_chr_hp_max(&mem, i).cast_signed().max(1);
         #[allow(clippy::cast_possible_truncation)]
@@ -1349,6 +1446,7 @@ fn read_actor_commands<S: Source>(source: &S, actor: u32) -> Vec<CommandEntry> {
                 0
             };
             let (meta, power, formula) = read_cmd_meta(&mem, rec);
+            let (power, formula) = with_weapon_stats(&mem, rec, ms_get_chr(&mem, actor), power, formula);
             let flags = (u8::from(usable) * CMD_USABLE) | meta;
             out.push(CommandEntry {
                 id,
@@ -1395,6 +1493,11 @@ fn read_actor_commands<S: Source>(source: &S, actor: u32) -> Vec<CommandEntry> {
             let rec = ffx_battle::stat::bridge::ms_get_com_data(&mut sub_mem, u32::from(id), 0);
             let (meta, power, formula) = read_cmd_meta(&sub_mem, rec);
             let mut flags = (u8::from(usable) * CMD_USABLE) | meta;
+            let (power, formula) = if is_item {
+                (power, formula)
+            } else {
+                with_weapon_stats(&sub_mem, rec, ms_get_chr(&sub_mem, actor), power, formula)
+            };
             let (mp_cost, item_count) = if is_item {
                 flags |= CMD_IS_ITEM;
                 let qty = u16::try_from(
@@ -1453,6 +1556,8 @@ fn read_actor_commands<S: Source>(source: &S, actor: u32) -> Vec<CommandEntry> {
                 }
                 let rec = ffx_battle::stat::bridge::ms_get_com_data(&mut left_mem, u32::from(id), 0);
                 let (meta, power, formula) = read_cmd_meta(&left_mem, rec);
+                let (power, formula) =
+                    with_weapon_stats(&left_mem, rec, ms_get_chr(&left_mem, actor), power, formula);
                 let flags = (u8::from(use_res >= 0) * CMD_USABLE) | meta;
                 out.push(CommandEntry {
                     id,
@@ -1502,7 +1607,7 @@ pub fn read_state<S: Source>(source: &S, update: u32) -> State {
         ctrl()
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .on_boundary(false, auto_battle, false, NO_ACTOR);
+            .on_boundary(false, auto_battle, false, NO_ACTOR, update, false);
         return State {
             update,
             auto_battle,
@@ -1525,8 +1630,19 @@ pub fn read_state<S: Source>(source: &S, update: u32) -> State {
 
     let (turn_seq, turn_ready, in_flight) = {
         let mut c = ctrl().lock().unwrap_or_else(PoisonError::into_inner);
-        c.on_boundary(true, auto_battle, open && depth >= 0, actor);
-        (c.turn_seq, c.turn_ready(true), c.pending.is_some())
+        c.on_boundary(
+            true,
+            auto_battle,
+            open && depth >= 0,
+            actor,
+            update,
+            hold_active(),
+        );
+        (
+            c.turn_seq,
+            c.turn_ready(true) && !c.given_up(),
+            c.pending.is_some(),
+        )
     };
 
     let (actor_str, actor_mag) = if u32::from(actor) < FIRST_MONSTER {
@@ -1552,13 +1668,17 @@ pub fn read_state<S: Source>(source: &S, update: u32) -> State {
         })
         .collect();
 
-    let (swap_allowed, reserve, commands) = if open && depth >= 0 && u32::from(actor) < FIRST_MONSTER {
-        let (sw, res) = read_reserve(source, u32::from(actor));
-        let cmds = read_actor_commands(source, u32::from(actor));
-        (sw, res, cmds)
-    } else {
-        (false, Vec::new(), Vec::new())
-    };
+    // The reserve, the command catalog and the party's thieves are read only for a takeover's
+    // command window: with F4 off, or no takeover, a mod costs no more than the enemy and CTB read.
+    let takeover = override_on && auto_battle;
+    let (swap_allowed, reserve, commands, party_thief) =
+        if takeover && open && depth >= 0 && u32::from(actor) < FIRST_MONSTER {
+            let (sw, res) = read_reserve(source, u32::from(actor));
+            let cmds = read_actor_commands(source, u32::from(actor));
+            (sw, res, cmds, read_party_thief(source))
+        } else {
+            (false, Vec::new(), Vec::new(), 0)
+        };
 
     State {
         update,
@@ -1579,6 +1699,7 @@ pub fn read_state<S: Source>(source: &S, update: u32) -> State {
         ctb,
         commands,
         reserve,
+        party_thief,
     }
 }
 
@@ -1638,7 +1759,7 @@ pub fn encode_into(out: &mut Vec<u8>, s: &State) {
     }
     out.push(s.actor_str);
     out.push(s.actor_mag);
-    out.push(0);
+    out.push(s.party_thief);
 
     for e in &s.enemies[..enemies] {
         out.push(e.index);
@@ -1765,8 +1886,88 @@ mod tests {
         (mem, w)
     }
 
+    fn pages_equal(a: &SparseMem, b: &SparseMem) -> bool {
+        a.pages == b.pages
+    }
+
+    type CallLog = Vec<(u32, Vec<u32>)>;
+
+    /// The game's callees for the pad tests: Attack unusable when `attack_ok` is false.
+    fn game_dispatch(m: &mut SparseMem, log: &mut CallLog, attack_ok: bool, addr: u32, args: &[u32]) -> u32 {
+        match addr {
+            FN_CHECK_CMD_USE => {
+                if args.get(1) == Some(&0x3000) && !attack_ok {
+                    (-1i32).cast_unsigned()
+                } else {
+                    0xfe
+                }
+            }
+            FN_GET_SKIP_CMD => 0x3004,
+            FN_SET_NEXT_ACTION
+            | FN_SET_BTL_COMMAND
+            | FN_FORCE_AUTO_OFF
+            | FN_CLOSE_BTL_WINDOW
+            | FN_SEQ_INIT_ALL_SCENE => {
+                log.push((addr, args.to_vec()));
+                if addr == FN_FORCE_AUTO_OFF {
+                    m.put(AUTO_BATTLE, 0u32);
+                }
+                1
+            }
+            _ => 0,
+        }
+    }
+
+    fn fallback_action(actor: u8) -> Option<PendingAction> {
+        Some(PendingAction {
+            turn_seq: 1,
+            actor,
+            mode: MODE_FALLBACK,
+            parent_id: 0,
+            cmd_id: 0x3000,
+            target_actor: TARGET_DEFAULT,
+            stage: FlightStage::NeedMain,
+            ticks: 0,
+        })
+    }
+
+    fn command_action(actor: u8, target_actor: u8, stage: FlightStage) -> Option<PendingAction> {
+        Some(PendingAction {
+            turn_seq: 1,
+            actor,
+            mode: MODE_COMMAND,
+            parent_id: 0x300e,
+            cmd_id: 0x3017,
+            target_actor,
+            stage,
+            ticks: 0,
+        })
+    }
+
+    fn setup_target_window(mem: &mut SparseMem) -> u32 {
+        let w = BTL_LEVELS + BTL_LEVEL_SIZE;
+        mem.put(BTL_ACTION_DEPTH, 1i8);
+        mem.put(w + 2, 1u8);
+        mem.put(w + 8, 4u16);
+        mem.put(ACTION_CHR, 4u16);
+        mem.put(TARGET_MODE, 0u32);
+        mem.put(TARGET_SIDE, 1u16);
+        mem.put(TARGET_INDEX, 0u16);
+        mem.put(TARGET_COUNT, 2u16);
+        mem.put(TARGET_LIST_PTR, TARGET_MONSTER_LIST);
+        mem.put(TARGET_MONSTER_COUNT, 2u16);
+        mem.put(TARGET_MONSTER_LIST, 1u32 << 20);
+        mem.put(TARGET_MONSTER_LIST + 4, 1u32 << 21);
+        mem.put(TARGET_SEL_MASK, 1u32 << 20);
+        mem.put(TARGET_CHR, 20u16);
+        w
+    }
+
+    /// The proof the brief asks for: a `fallback` decision goes through the live step functions
+    /// (the ones the hooks call) and then the game's own ported pad handlers from ffx-rust, and
+    /// ends exactly where running those handlers alone ends: same calls, same order, same bytes.
     #[test]
-    fn fallback_main_matches_ported_vanilla_autobattle() {
+    fn fallback_turn_through_the_live_steps_equals_the_games_own_pads() {
         for (case, cursor, missed, attack_ok) in [
             ("normal row 0", 0i16, 0u32, true),
             ("cursor reset from row 2", 2, 0, true),
@@ -1775,86 +1976,145 @@ mod tests {
         ] {
             let (mut vanilla, w) = setup_main_window(6, &[0x3000, 0x300d, 0x3005], cursor, missed);
             let mut ours = vanilla.clone();
+            let mut pending = fallback_action(6);
 
-            let mut vanilla_actions: Vec<(u32, Vec<u32>)> = Vec::new();
-            let mut our_actions: Vec<(u32, Vec<u32>)> = Vec::new();
-
-            let dispatch_test = |log: &mut Vec<(u32, Vec<u32>)>, m: &mut SparseMem, addr: u32, args: &[u32]| -> u32 {
-                match addr {
-                    FN_CHECK_CMD_USE => {
-                        let cmd = args.get(1).copied().unwrap_or(0);
-                        if cmd == 0x3000 && !attack_ok {
-                            (-1i32).cast_unsigned()
-                        } else {
-                            0xfe
-                        }
-                    }
-                    FN_GET_SKIP_CMD => 0x3004,
-                    FN_SET_NEXT_ACTION | FN_SET_BTL_COMMAND | FN_FORCE_AUTO_OFF => {
-                        log.push((addr, args.to_vec()));
-                        if addr == FN_FORCE_AUTO_OFF {
-                            m.put(AUTO_BATTLE, 0u32);
-                        }
-                        1
-                    }
-                    _ => 0,
-                }
-            };
-
-            ffx_system::tolib::bridge::to_btl_get_main_pad(
-                &mut vanilla,
-                w,
-                0x2000_1000,
-                |m, addr, args| dispatch_test(&mut vanilla_actions, m, addr, args),
-            );
-            execute_fallback_main(&mut ours, w, &mut |m, addr, args| {
-                dispatch_test(&mut our_actions, m, addr, args)
+            // 1. The live main-pad step: nothing written, nothing called, the frame passed on.
+            let before = ours.clone();
+            let mut step_calls: CallLog = Vec::new();
+            let outcome = step_main_pad(&mut ours, w, &mut pending, |_, addr, args| {
+                step_calls.push((addr, args.to_vec()));
+                1
             });
+            assert_eq!(outcome, PadOutcome::PassThrough, "case '{case}'");
+            assert!(step_calls.is_empty(), "case '{case}': a fallback step must not call the game");
+            assert!(pages_equal(&ours, &before), "case '{case}': a fallback step must not write");
+            assert_eq!(
+                pending.as_ref().map(|a| a.stage),
+                Some(FlightStage::NeedTarget),
+                "case '{case}'"
+            );
 
-            assert_eq!(our_actions, vanilla_actions, "case '{case}': fallback calls must match vanilla");
-            assert_eq!(ours.read::<u32>(AUTO_BATTLE), vanilla.read::<u32>(AUTO_BATTLE), "case '{case}'");
-            assert_eq!(ours.read::<i16>(w + 0x42), vanilla.read::<i16>(w + 0x42), "case '{case}'");
-            assert_eq!(ours.read::<u16>(BTL_COMMAND_REC + 8), vanilla.read::<u16>(BTL_COMMAND_REC + 8), "case '{case}'");
+            // 2. The hook hands the frame to the game's own handler on both copies.
+            let mut vanilla_calls: CallLog = Vec::new();
+            let mut our_calls: CallLog = Vec::new();
+            ffx_system::tolib::bridge::to_btl_get_main_pad(&mut vanilla, w, 0x2000_1000, |m, addr, args| {
+                game_dispatch(m, &mut vanilla_calls, attack_ok, addr, args)
+            });
+            ffx_system::tolib::bridge::to_btl_get_main_pad(&mut ours, w, 0x2000_1000, |m, addr, args| {
+                game_dispatch(m, &mut our_calls, attack_ok, addr, args)
+            });
+            assert_eq!(our_calls, vanilla_calls, "case '{case}': main pad calls");
+            assert!(pages_equal(&ours, &vanilla), "case '{case}': memory after the main pad");
+
+            // 3. A target window: the live target step passes through untouched, then the game's pad.
+            let wt = setup_target_window(&mut ours);
+            setup_target_window(&mut vanilla);
+            let before = ours.clone();
+            let mut step_calls: CallLog = Vec::new();
+            let outcome = step_target_pad(&mut ours, wt, &mut pending, |_, addr, args| {
+                step_calls.push((addr, args.to_vec()));
+                1
+            });
+            assert_eq!(outcome, PadOutcome::PassThrough, "case '{case}'");
+            assert!(step_calls.is_empty(), "case '{case}': a fallback target step must not call");
+            assert!(pages_equal(&ours, &before), "case '{case}': a fallback target step must not write");
+            assert_eq!(pending.unwrap().stage, FlightStage::Done, "case '{case}'");
+            let mut vanilla_calls: CallLog = Vec::new();
+            let mut our_calls: CallLog = Vec::new();
+            let game = |_: &mut SparseMem, addr: u32, _args: &[u32]| -> u32 {
+                if addr == 0x0078_0ce0 { 0 } else { 1 }
+            };
+            ffx_system::btl::bridge::get_target_pad(&mut vanilla, wt, |m, addr, args| {
+                vanilla_calls.push((addr, args.to_vec()));
+                game(m, addr, args)
+            });
+            ffx_system::btl::bridge::get_target_pad(&mut ours, wt, |m, addr, args| {
+                our_calls.push((addr, args.to_vec()));
+                game(m, addr, args)
+            });
+            assert_eq!(our_calls, vanilla_calls, "case '{case}': target pad calls");
+            assert!(pages_equal(&ours, &vanilla), "case '{case}': memory after the target pad");
         }
     }
 
     #[test]
-    fn fallback_target_matches_ported_vanilla_target_pad() {
-        let mut vanilla = SparseMem::default();
+    fn a_missed_command_turn_is_left_wholly_to_the_game() {
+        let (mut mem, w) = setup_main_window(6, &[0x3000, 0x300d, 0x3005], 0, 1);
+        let mut pending = command_action(6, TARGET_DEFAULT, FlightStage::NeedMain);
+        let before = mem.clone();
+        let outcome = step_main_pad(&mut mem, w, &mut pending, |_, addr, _| {
+            panic!("a missed turn must not be committed by the mod: {addr:#x}")
+        });
+        assert_eq!(outcome, PadOutcome::PassThrough);
+        assert!(pages_equal(&mem, &before));
+        let act = pending.unwrap();
+        assert_eq!((act.mode, act.stage), (MODE_FALLBACK, FlightStage::NeedTarget));
+    }
+
+    #[test]
+    fn a_target_outside_the_games_lists_hands_the_turn_back_to_the_game() {
+        let mut mem = SparseMem::default();
         let w = BTL_LEVELS + BTL_LEVEL_SIZE;
-        vanilla.put(AUTO_BATTLE, 1u32);
-        vanilla.put(BTL_ACTION_DEPTH, 1i8);
-        vanilla.put(w + 2, 1u8);
-        vanilla.put(w + 8, 4u16);
-        vanilla.put(ACTION_CHR, 4u16);
-        vanilla.put(TARGET_MODE, 0u32);
-        vanilla.put(TARGET_SIDE, 1u16);
-        vanilla.put(TARGET_INDEX, 0u16);
-        vanilla.put(TARGET_COUNT, 2u16);
-        vanilla.put(TARGET_LIST_PTR, TARGET_MONSTER_LIST);
-        vanilla.put(TARGET_MONSTER_COUNT, 2u16);
-        vanilla.put(TARGET_MONSTER_LIST, 1u32 << 20);
-        vanilla.put(TARGET_MONSTER_LIST + 4, 1u32 << 21);
-        vanilla.put(TARGET_SEL_MASK, 1u32 << 20);
-        vanilla.put(TARGET_CHR, 20u16);
-
-        let mut ours = vanilla.clone();
-        ffx_system::btl::bridge::get_target_pad(&mut vanilla, w, |_, addr, _| {
-            if addr == 0x0078_0ce0 { 0 } else { 1 }
+        mem.put(w + 8, 4u16);
+        // Only monster 20 is targetable; the decision wants 21.
+        mem.put(TARGET_MONSTER_COUNT, 1u16);
+        mem.put(TARGET_MONSTER_LIST, 1u32 << 20);
+        mem.put(TARGET_SEL_MASK, 1u32 << 20);
+        let mut pending = command_action(4, 21, FlightStage::NeedTarget);
+        let mut calls: CallLog = Vec::new();
+        let outcome = step_target_pad(&mut mem, w, &mut pending, |_, addr, args| {
+            calls.push((addr, args.to_vec()));
+            1
         });
+        assert_eq!(outcome, PadOutcome::Intercepted);
+        assert_eq!(calls, vec![(FN_RESET_BTL_TARGET, vec![4]), (FN_SET_PREV_ACTION, vec![])]);
+        assert_eq!(mem.read::<u32>(TARGET_SEL_MASK), 1u32 << 20, "the game's cursor is left alone");
+        assert_eq!(mem.read::<u16>(TARGET_CHR), 0);
+        let act = pending.unwrap();
+        assert_eq!((act.mode, act.stage), (MODE_FALLBACK, FlightStage::NeedMain));
+    }
 
-        let mut pending = Some(PendingAction {
-            turn_seq: 1,
-            actor: 4,
-            mode: MODE_FALLBACK,
-            parent_id: 0,
-            cmd_id: 0x3000,
-            target_actor: TARGET_DEFAULT,
-            stage: FlightStage::NeedTarget,
-            ticks: 0,
-        });
-        assert_eq!(step_target_pad(&mut ours, w, &mut pending, |_, _, _| 1), PadOutcome::PassThrough);
-        assert_eq!(pending.unwrap().stage, FlightStage::Done);
+    #[test]
+    fn side_windows_run_the_games_handler_unless_a_decision_is_unwinding() {
+        let mut mem = SparseMem::default();
+        mem.put(BTL_ACTION_DEPTH, 0i8);
+        let w = BTL_LEVELS + BTL_LEVEL_SIZE;
+        // Nothing in flight (no turn waiting either: Yojimbo's gil prompt, the Right page).
+        let mut none = None;
+        assert_eq!(
+            step_unwind_pad(&mut mem, w, &mut none, |_, _, _| panic!("nothing to unwind")),
+            PadOutcome::PassThrough
+        );
+        let mut falling = fallback_action(4);
+        assert_eq!(
+            step_unwind_pad(&mut mem, w, &mut falling, |_, _, _| panic!("a fallback runs the game")),
+            PadOutcome::PassThrough
+        );
+        // A decision on its way back to the main window goes back one level.
+        mem.put(BTL_ACTION_DEPTH, 1i8);
+        let mut flying = command_action(4, 20, FlightStage::NeedMain);
+        let mut calls: CallLog = Vec::new();
+        assert_eq!(
+            step_unwind_pad(&mut mem, w, &mut flying, |_, addr, args| {
+                calls.push((addr, args.to_vec()));
+                1
+            }),
+            PadOutcome::Intercepted
+        );
+        assert_eq!(calls, vec![(FN_SET_PREV_ACTION, vec![])]);
+        assert_eq!(mem.read::<u8>(w + 1), 1);
+        // A window the decision was never made for: bounded, then the game's handler.
+        flying.as_mut().unwrap().ticks = MAX_FLIGHT_TICKS;
+        let mut calls: CallLog = Vec::new();
+        assert_eq!(
+            step_unwind_pad(&mut mem, w, &mut flying, |_, addr, args| {
+                calls.push((addr, args.to_vec()));
+                1
+            }),
+            PadOutcome::PassThrough
+        );
+        assert!(calls.is_empty());
+        assert_eq!(flying.unwrap().mode, MODE_FALLBACK);
     }
 
     #[test]
@@ -1980,18 +2240,176 @@ mod tests {
     #[test]
     fn controller_enforces_one_choice_per_turn_and_instant_f4_off_handover() {
         let mut c = Controller::default();
-        c.on_boundary(true, true, true, 6);
+        c.on_boundary(true, true, true, 6, 1, false);
         assert!(c.turn_ready(true));
         let seq = c.turn_seq;
         assert!(c.submit(seq, 6, MODE_COMMAND, 0x300d, 0x3017, 20));
         assert!(!c.turn_ready(true));
         assert!(!c.submit(seq, 6, MODE_FALLBACK, 0, 0, TARGET_DEFAULT));
-        c.on_boundary(true, false, true, 6);
+        c.on_boundary(true, false, true, 6, 2, false);
         assert!(c.pending.is_none());
-        c.on_boundary(true, true, false, NO_ACTOR);
-        c.on_boundary(true, true, true, 4);
+        c.on_boundary(true, true, false, NO_ACTOR, 3, false);
+        c.on_boundary(true, true, true, 4, 4, false);
         assert!(c.turn_seq > seq);
         assert!(c.turn_ready(true));
+    }
+
+    /// A pad hook reads the pending action, steps, writes it back. If Unity submits in between,
+    /// the hook's stale copy (no action) must not overwrite the submission: the turn would wait
+    /// forever.
+    #[test]
+    fn a_submission_made_during_a_hook_step_is_never_overwritten() {
+        let mut c = Controller::default();
+        c.on_boundary(true, true, true, 6, 10, false);
+        let (seen_action, seen_gen) = c.peek();
+        assert!(seen_action.is_none());
+        assert!(c.submit(c.turn_seq, 6, MODE_DEFEND, 0, 0, TARGET_DEFAULT));
+        assert!(!c.poke(seen_gen, seen_action), "a stale write-back is dropped");
+        let kept = c.pending.expect("the submission survives the stale write-back");
+        assert_eq!((kept.mode, kept.turn_seq), (MODE_DEFEND, c.turn_seq));
+        // Unchanged controller: the step result is stored.
+        let (action, generation) = c.peek();
+        assert!(c.poke(generation, action));
+    }
+
+    #[test]
+    fn a_window_nobody_decides_goes_to_the_game_after_a_bounded_wait() {
+        let mut c = Controller::default();
+        for update in 1..=MAX_WAIT_UPDATES {
+            c.on_boundary(true, true, true, 6, update, false);
+            assert!(c.turn_ready(true) && !c.given_up(), "update {update}");
+        }
+        c.on_boundary(true, true, true, 6, MAX_WAIT_UPDATES + 1, false);
+        assert!(c.given_up());
+        assert!(!c.submit(c.turn_seq, 6, MODE_DEFEND, 0, 0, TARGET_DEFAULT), "a late choice is refused");
+        // Still given up while the same window stays open, clean for the next one.
+        c.on_boundary(true, true, true, 6, MAX_WAIT_UPDATES + 2, false);
+        assert!(c.given_up());
+        c.on_boundary(true, true, false, NO_ACTOR, MAX_WAIT_UPDATES + 3, false);
+        c.on_boundary(true, true, true, 4, MAX_WAIT_UPDATES + 4, false);
+        assert!(!c.given_up() && c.turn_ready(true));
+        // One update counts once.
+        let mut d = Controller::default();
+        for _ in 0..1000 {
+            d.on_boundary(true, true, true, 6, 5, false);
+        }
+        assert!(!d.given_up());
+        // F4 off (the player's own manual window) and a hold (Pause) do not count.
+        let mut e = Controller::default();
+        for update in 1..=1000 {
+            e.on_boundary(true, false, true, 6, update, false);
+        }
+        assert!(!e.given_up());
+        let mut h = Controller::default();
+        for update in 1..=1000 {
+            h.on_boundary(true, true, true, 6, update, true);
+        }
+        assert!(!h.given_up() && h.turn_ready(true));
+    }
+
+    #[test]
+    fn multi_target_flag_follows_the_commands_default_target_scope() {
+        let rec = 0x2100_0000u32;
+        // `+0x1a`: bit 1 other side, bits 2-3 scope (0 one actor, 1 group, 2 whole side, 3 self).
+        for (bits, multi) in [
+            (0x00u8, false),
+            (0x02, false),
+            (0x04, true),
+            (0x06, true),
+            (0x08, true),
+            (0x0a, true),
+            (0x0c, false),
+            (0x0e, false),
+        ] {
+            let mut mem = SparseMem::default();
+            mem.put(rec + 0x1a, bits);
+            let (meta, _, _) = read_cmd_meta(&mem, rec);
+            assert_eq!(meta & CMD_IS_MULTI != 0, multi, "+0x1a = {bits:#04x}");
+        }
+    }
+
+    #[test]
+    fn weapon_commands_report_the_users_attack_and_formula() {
+        let (rec, user) = (0x2100_0000u32, 0x2200_0000u32);
+        let mut mem = SparseMem::default();
+        mem.put(rec + 0x1c, 0x40000u32);
+        mem.put(user + 0x5c7, 30u8);
+        mem.put(user + 0x5c1, 2u8);
+        assert_eq!(with_weapon_stats(&mem, rec, user, 16, 1), (30, 2));
+        mem.put(rec + 0x1c, 0u32);
+        assert_eq!(with_weapon_stats(&mem, rec, user, 16, 1), (16, 1), "not a weapon command");
+        assert_eq!(with_weapon_stats(&mem, rec, 0, 16, 1), (16, 1), "no user record");
+        assert_eq!(with_weapon_stats(&mem, 0, user, 16, 1), (16, 1), "no command record");
+    }
+
+    /// Game memory for `read_state`: bytes to return, and the pages that were read.
+    struct FakeSource(std::sync::Mutex<(HashMap<u32, u8>, std::collections::HashSet<u32>)>);
+
+    impl FakeSource {
+        fn new() -> Self {
+            Self(std::sync::Mutex::new((HashMap::new(), std::collections::HashSet::new())))
+        }
+
+        fn put(&self, addr: u32, v: &[u8]) {
+            let mut g = self.0.lock().unwrap();
+            for (i, &b) in v.iter().enumerate() {
+                g.0.insert(addr.wrapping_add(u32::try_from(i).unwrap_or(u32::MAX)), b);
+            }
+        }
+
+        fn forget_reads(&self) {
+            self.0.lock().unwrap().1.clear();
+        }
+
+        fn read_page(&self, page: u32) -> bool {
+            self.0.lock().unwrap().1.contains(&page)
+        }
+    }
+
+    impl Source for FakeSource {
+        fn read(&self, addr: u32, out: &mut [u8]) -> bool {
+            let mut g = self.0.lock().unwrap();
+            for (i, b) in out.iter_mut().enumerate() {
+                let a = addr.wrapping_add(u32::try_from(i).unwrap_or(u32::MAX));
+                g.1.insert(a >> 12);
+                *b = g.0.get(&a).copied().unwrap_or(0);
+            }
+            true
+        }
+    }
+
+    /// With F4 off (or no takeover) a mod on must not cost the reserve and command reads: only a
+    /// takeover's command window reads them.
+    #[test]
+    fn reserve_and_commands_are_only_read_for_a_takeover_with_f4_on() {
+        let src = FakeSource::new();
+        let probe = Overlay::new(&src);
+        let at = |a: u32| probe.rebase(a);
+        src.put(at(0x0112_a8e0), &[1u8]); // `STATUS` (ffx_battle::state): in battle
+        src.put(at(0x0113_34d4), &16u32.to_le_bytes()); // `CHR_TOP` (ffx_battle::actor)
+        src.put(at(CTB_BASE), &1u32.to_le_bytes());
+        src.put(at(BTL_WINDOW_OPEN), &1u32.to_le_bytes());
+        src.put(at(BTL_ACTION_DEPTH), &[0u8]);
+        src.put(at(BTL_LEVELS + 8), &0u16.to_le_bytes());
+        let party_extra_page = at(0x0112_c8a3) >> 12; // `PARTY_EXTRA`: only the reserve reads it
+        for (label, f4, takeover, want_catalog) in [
+            ("mod on, F4 off", 0u32, true, false),
+            ("F4 on, no takeover", 1, false, false),
+            ("takeover with F4 on", 1, true, true),
+        ] {
+            src.put(at(AUTO_BATTLE), &f4.to_le_bytes());
+            set_override(takeover);
+            src.forget_reads();
+            let st = read_state(&src, 1);
+            assert!(st.in_battle, "{label}");
+            assert_eq!(st.override_active, takeover, "{label}");
+            assert_eq!(
+                src.read_page(party_extra_page),
+                want_catalog,
+                "{label}: the reserve is read only for a takeover"
+            );
+        }
+        set_override(false);
     }
 
     #[test]
@@ -2040,6 +2458,7 @@ mod tests {
                 flags: RES_CAN_ACT | RES_CAN_STEAL | RES_CAN_MUG,
                 hp_pct: 100,
             }],
+            party_thief: PARTY_THIEF_CAN_ACT | PARTY_THIEF_KNOWS,
         };
         let mut buf = Vec::new();
         encode_into(&mut buf, &st);
@@ -2050,5 +2469,6 @@ mod tests {
         assert_eq!(buf[24], 1); // reserve_count
         assert_eq!(buf[25], 45); // actor_str
         assert_eq!(buf[26], 18); // actor_mag
+        assert_eq!(buf[27], PARTY_THIEF_CAN_ACT | PARTY_THIEF_KNOWS);
     }
 }
