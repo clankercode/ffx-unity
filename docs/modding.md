@@ -1136,10 +1136,10 @@ game's save) read-only to mods, cached per store version with zero steady-state 
 | `ffxu.equip_marks.all()` | Read-only array of marked gear entries `{ slot, mark, name_id, owner, is_armor, slots, abilities }` (`abilities` is a read-only array of non-empty `0x8000+` ability IDs). |
 | `ffxu.equip_marks.counts()` | Read-only table `{ sale, favourite, total }`. |
 
-## API version 23
+## API version 25
 
-`api = 23` in `mod.toml` (blitz-scorers-cheat). Everything in API 1 to 22 stays; older mods (`api <= 22`) see none of
-the API 23 additions.
+`api = 25` in `mod.toml` (blitz-scorers-cheat). Everything in API 1 to 24 stays; older mods (`api <= 24`) see none of
+the API 25 additions.
 
 ### On-demand blitzball competition scorers (`ffxu.blitz.competition_scorers`)
 

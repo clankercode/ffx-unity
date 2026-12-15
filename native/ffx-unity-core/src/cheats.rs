@@ -854,7 +854,7 @@ pub(crate) fn run_learn_primers(exec: &mut ffx_host::exec::Exec, mask: u32) -> S
     }
 }
 
-// ---- Blitzball top scorers (API 23) ----------------------------------------------------------------------------
+// ---- Blitzball top scorers (API 25) ----------------------------------------------------------------------------
 
 /// Maximum saved goals assignable to one blitzball player in a competition (`u16` in `g_SaveData`).
 pub const BLITZ_GOAL_MAX: u32 = 9999;

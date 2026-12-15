@@ -1,5 +1,5 @@
-// FFXU (API 23, blitz-scorers-cheat): EditMode tests for ffxu.blitz.competition_scorers,
-// ffxu.cheats.set_blitz_goals (cheat gates, validation, ticket callback, toast fit, API 22 isolation),
+// FFXU (API 25, blitz-scorers-cheat): EditMode tests for ffxu.blitz.competition_scorers,
+// ffxu.cheats.set_blitz_goals (cheat gates, validation, ticket callback, toast fit, API 24 isolation),
 // and the bundled blitz-scorers-editor Lua mod.
 using System;
 using System.Collections.Generic;
@@ -12,7 +12,7 @@ using UnityEngine;
 
 namespace FFXU.Tests.EditMode
 {
-    public sealed class BlitzScorersApi23Tests
+    public sealed class BlitzScorersApi25Tests
     {
         private sealed class FakeBlitzCheatServices : IModServices, IModCheats, IModBlitzScorers, IModBlitzScorersCheats
         {
@@ -117,7 +117,7 @@ namespace FFXU.Tests.EditMode
         [SetUp]
         public void SetUp()
         {
-            _tempDir = Path.Combine(Path.GetTempPath(), "ffxu-blitz-api23-" + Guid.NewGuid().ToString("N"));
+            _tempDir = Path.Combine(Path.GetTempPath(), "ffxu-blitz-api25-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(_tempDir);
             _services = new FakeBlitzCheatServices();
             _state = new ModState();
@@ -165,24 +165,24 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
-        public void Api22ModCannotSeeApi23BlitzCompetitionScorersOrCheat()
+        public void Api24ModCannotSeeApi25BlitzCompetitionScorersOrCheat()
         {
-            WriteMod("old22", 22, @"
+            WriteMod("old24", 24, @"
 ffxu.log('comp=' .. tostring(ffxu.blitz.competition_scorers))
 ffxu.log('cheat=' .. tostring(ffxu.cheats.set_blitz_goals))
 ", cheats: true);
 
             var host = new ModHost(_services, _state);
             host.LoadAll(_tempDir);
-            var m = host.Find("old22");
+            var m = host.Find("old24");
             Assert.That(m.Running, Is.True, m.Error);
-            var logs = _services.ModLogs["old22"];
+            var logs = _services.ModLogs["old24"];
             Assert.That(logs, Does.Contain("comp=nil"));
             Assert.That(logs, Does.Contain("cheat=nil"));
         }
 
         [Test]
-        public void Api23CompetitionScorersReadsAutoLeagueAndTournamentReadOnly()
+        public void Api25CompetitionScorersReadsAutoLeagueAndTournamentReadOnly()
         {
             _services.LeagueScorers = MakeScorers(BlitzScorers.CompLeague, 5,
                 BlitzScorers.FlagInMatch | BlitzScorers.FlagLiveGoals,
@@ -190,7 +190,7 @@ ffxu.log('cheat=' .. tostring(ffxu.cheats.set_blitz_goals))
             _services.TournamentScorers = MakeScorers(BlitzScorers.CompTournament, 2, 0,
                 new BlitzScorers.Row { Player = 20, Team = 2, Rank = 1, Flags = 0, Goals = 8, MatchGoals = 0 });
 
-            WriteMod("reader23", 23, @"
+            WriteMod("reader25", 25, @"
 local a = ffxu.blitz.competition_scorers()
 local l = ffxu.blitz.competition_scorers('league')
 local t = ffxu.blitz.competition_scorers('tournament')
@@ -205,23 +205,23 @@ ffxu.log(string.format('a=%s l=%s:%d:%d:%d t=%s:%s:%d ro=%s,%s bad=%s',
 
             var host = new ModHost(_services, _state);
             host.LoadAll(_tempDir);
-            var m = host.Find("reader23");
+            var m = host.Find("reader25");
             Assert.That(m.Running, Is.True, m.Error);
-            Assert.That(_services.ModLogs["reader23"],
+            Assert.That(_services.ModLogs["reader25"],
                 Does.Contain("a=league l=league:25:23:2 t=tournament:Eigaar:8 ro=true,true bad=true"));
         }
 
         [Test]
-        public void Api23SetBlitzGoalsEnforcesGatesValidationAndCallback()
+        public void Api25SetBlitzGoalsEnforcesGatesValidationAndCallback()
         {
-            WriteMod("no-cheats-flag", 23, @"
+            WriteMod("no-cheats-flag", 25, @"
 ffxu.menu.action('try', 'Try', function()
   local ok, why = ffxu.cheats.set_blitz_goals('league', 0, 24)
   ffxu.log('res=' .. tostring(ok) .. ':' .. tostring(why))
 end)
 ", cheats: false);
 
-            WriteMod("editor23", 23, @"
+            WriteMod("editor25", 25, @"
 ffxu.menu.action('bad_args', 'BadArgs', function()
   local e1 = not pcall(function() ffxu.cheats.set_blitz_goals('other', 0, 1) end)
   local e2 = not pcall(function() ffxu.cheats.set_blitz_goals('league', 60, 1) end)
@@ -247,24 +247,24 @@ end)
             Assert.That(_services.ModLogs["no-cheats-flag"], Does.Contain("res=false:this mod's mod.toml does not ask for cheats (cheats = true)"));
 
             // 2. Argument validation rejects bad comp/player/goals/non-int
-            Assert.That(host.RunAction("editor23", "bad_args"), Is.Null);
-            Assert.That(_services.ModLogs["editor23"], Does.Contain("bad=true,true,true,true"));
+            Assert.That(host.RunAction("editor25", "bad_args"), Is.Null);
+            Assert.That(_services.ModLogs["editor25"], Does.Contain("bad=true,true,true,true"));
 
             // 3. Cheats off refuses without queueing
             _services.CheatsAllowed = false;
-            Assert.That(host.RunAction("editor23", "set22"), Is.Null);
+            Assert.That(host.RunAction("editor25", "set22"), Is.Null);
             Assert.That(_services.QueuedEdits.Count, Is.EqualTo(0));
 
             // 4. In battle refuses without queueing
             _services.CheatsAllowed = true;
             _state.Battle = true;
-            Assert.That(host.RunAction("editor23", "set22"), Is.Null);
+            Assert.That(host.RunAction("editor25", "set22"), Is.Null);
             Assert.That(_services.QueuedEdits.Count, Is.EqualTo(0));
             _state.Battle = false;
 
             // 5. Valid request queues, completes, calls callback, and emits a fitted toast
             _services.Toasts.Clear();
-            Assert.That(host.RunAction("editor23", "set22"), Is.Null);
+            Assert.That(host.RunAction("editor25", "set22"), Is.Null);
             Assert.That(_services.QueuedEdits.Count, Is.EqualTo(1));
             var q = _services.QueuedEdits[0];
             Assert.That((q.Comp, q.Player, q.Goals), Is.EqualTo((1u, 0u, 22u)));
@@ -272,7 +272,7 @@ end)
             _services.CompletedJson[q.Ticket] = "{\"ok\":true,\"competition\":\"league\",\"player\":0,\"goals_before\":23,\"goals_after\":22}";
             host.PollCheats();
             Assert.That(host.PendingGrants, Is.EqualTo(0));
-            Assert.That(_services.ModLogs["editor23"], Does.Contain("cb=true:league:Tidus:23:22"));
+            Assert.That(_services.ModLogs["editor25"], Does.Contain("cb=true:league:Tidus:23:22"));
             Assert.That(_services.Toasts.Count, Is.EqualTo(1));
             Assert.That(_services.Toasts[0].Error, Is.False);
             Assert.That(_services.Toasts[0].Text, Does.Contain("Tidus: 23 → 22 goals"));
@@ -290,7 +290,7 @@ end)
             string toml = File.ReadAllText(Path.Combine(bundledDir, "mod.toml"));
             Assert.That(toml, Does.Contain("enabled = false"), "cheat mod must ship off by default");
             Assert.That(toml, Does.Contain("cheats = true"), "cheat mod must declare cheats = true");
-            Assert.That(toml, Does.Contain("api = 23"));
+            Assert.That(toml, Does.Contain("api = 25"));
             File.WriteAllText(Path.Combine(modCopy, "mod.toml"), toml.Replace("enabled = false", "enabled = true"));
             File.Copy(Path.Combine(bundledDir, "main.lua"), Path.Combine(modCopy, "main.lua"));
 

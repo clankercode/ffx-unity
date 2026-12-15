@@ -1537,7 +1537,7 @@ overlaps against fiend bars/badges in Remastered, Classic (bare pulsing Doom dig
 1.5× UI scale, measures fiend-bar jitter before (raw head) vs after (smoothed head), and logs A/B/A/B 3-enemy battle cost.
 
 `--selftest-blitz-scorers-editor --devsave=82 --mods --assume-focus [--scorers-editor-shots=DIR]` (review of
-blitz-scorers-cheat, Mod API 23) switches on a copy of the bundled `blitz-scorers-editor`, reads
+blitz-scorers-cheat, Mod API 25) switches on a copy of the bundled `blitz-scorers-editor`, reads
 `ffxu_blitz_competition_scorers` for auto, Spira League and Yevon Cup on the field, sets the top league scorer's saved
 goals +7 through `ffxu_set_blitz_goals` and reads them back, presses the mod's +1 on Esc › Mods with "Allow cheat mods"
 off (refused toast, unchanged) and on (one more), writes the first value back, and saves `01-mods-table.png`,

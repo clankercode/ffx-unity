@@ -38,7 +38,7 @@ pub unsafe extern "C" fn ffxu_blitz_state(g: *mut Game, out: *mut u8, cap: u32) 
 /// length, 0 when the dictionary isn't loaded or the entry is out of range, or
 /// -1 without a game. Read at the update boundary like the record (both
 /// dictionaries once, again when the game loads another); a miss asks the game
-/// thread to read them at its next boundary (API 23, also outside a match).
+/// thread to read them at its next boundary (API 25, also outside a match).
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ffxu_blitz_name(g: *mut Game, dict: u32, entry: u32, buf: *mut u8, cap: u32) -> i32 {
     if g.is_null() {
@@ -91,7 +91,7 @@ pub unsafe extern "C" fn ffxu_blitz_scorers(g: *mut Game, out: *mut u8, cap: u32
     }
 }
 
-/// API 23: reads the save's Spira League or Yevon Cup top scorers on demand ("FXBS" v1, 96 bytes) into
+/// API 25: reads the save's Spira League or Yevon Cup top scorers on demand ("FXBS" v1, 96 bytes) into
 /// `out` (`cap` at least 96) and returns 96, including on the main stadium menu and on the field whenever a
 /// post-Luca save is loaded. `comp`: 0 auto, 1 league, 2 tournament. Returns 0 when unavailable or invalid.
 #[unsafe(no_mangle)]

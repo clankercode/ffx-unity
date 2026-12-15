@@ -1,4 +1,4 @@
--- Blitz Scorers Editor (FFXU's own Lua mod, API 23): shows the active Spira League or Yevon Cup top scorers table
+-- Blitz Scorers Editor (FFXU's own Lua mod, API 25): shows the active Spira League or Yevon Cup top scorers table
 -- under Esc › Mods (in a match, at half-time, on the stadium menu, or on the field) and provides inline buttons
 -- (-1, +1, -5, +5, 0) to adjust each scorer's saved competition goal tally through ffxu.cheats.set_blitz_goals.
 -- Edits are applied on the game thread at the next frame boundary and refused while Settings › Mods › "Allow cheat

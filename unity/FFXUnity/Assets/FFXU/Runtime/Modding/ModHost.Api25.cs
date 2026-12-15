@@ -1,4 +1,4 @@
-// FFXU (API 23, blitz-scorers-cheat): on-demand blitzball competition top scorers reader
+// FFXU (API 25, blitz-scorers-cheat): on-demand blitzball competition top scorers reader
 // (ffxu.blitz.competition_scorers) and cheat-gated goal editor (ffxu.cheats.set_blitz_goals).
 using System;
 using FFXU.Interop;
@@ -9,7 +9,7 @@ using Newtonsoft.Json.Linq;
 namespace FFXU.Modding
 {
     /// <summary>
-    /// API 23: on-demand competition top-scorers read (including stadium menu and field) and cheat-gated
+    /// API 25: on-demand competition top-scorers read (including stadium menu and field) and cheat-gated
     /// saved-goals edit (<c>ffxu.blitz.competition_scorers</c>, <c>ffxu.cheats.set_blitz_goals</c>).
     /// Kept apart from <see cref="IModServices"/> so existing test fakes compile unchanged. Main thread only.
     /// </summary>
@@ -28,14 +28,14 @@ namespace FFXU.Modding
 
     public sealed partial class ModHost
     {
-        /// <summary>Adds API 23 (<c>ffxu.blitz.competition_scorers</c>) to <c>ffxu.blitz</c> before lock.</summary>
-        private void Api23Blitz(Mod m, Table blitz)
+        /// <summary>Adds API 25 (<c>ffxu.blitz.competition_scorers</c>) to <c>ffxu.blitz</c> before lock.</summary>
+        private void Api25Blitz(Mod m, Table blitz)
         {
             blitz.Set("competition_scorers", DynValue.NewCallback((c, a) => BlitzCompetitionScorersOf(m, a), "competition_scorers"));
         }
 
-        /// <summary>Adds API 23 (<c>ffxu.cheats.set_blitz_goals</c>) to <c>ffxu.cheats</c> before lock.</summary>
-        private void Api23Cheats(Mod m, Table cheats)
+        /// <summary>Adds API 25 (<c>ffxu.cheats.set_blitz_goals</c>) to <c>ffxu.cheats</c> before lock.</summary>
+        private void Api25Cheats(Mod m, Table cheats)
         {
             cheats.Set("set_blitz_goals", DynValue.NewCallback((c, a) => SetBlitzGoals(m, a), "set_blitz_goals"));
         }
