@@ -3747,3 +3747,9 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   toggle (hidden actors reuse the pool), 16:9 Tidus offset). Merge conflict with B386 in ReserveGearStage.Piece (both
   fields kept). Post-land: SelfTestRetapGuard caught two raw re-taps in PartyPickerSelfTest (now TapIfIdle). Owner
   check 351. Follow-up: x-left lacks FFX2_Data.vbf for FFX-2 GPU benchmarks there.
+- B385 blitz-skip-button LANDED b0b6987e3 (lane 6990bf524; glm54 review: land with follow-ups): one named set
+  `CutsceneSkip.NoCutsceneRooms` (bltz rooms 62-359 + airship NavMap 382, each with its reason) read by the button,
+  the chord and the stop reason, plus the native mini-game marker (Bevelle conveyor). Owner check 352. Follow-ups:
+  (a) native pacer `NEVER_PRESS_MAPS` (cutscene_skip.rs:82) has no mini-game guard: refuse on a `bltz` event and on
+  the marker (defence in depth); (b) ride destination lists (374, 375) need a list-window signal, not a room rule;
+  (c) `CutsceneSkipSelfTest` l.469/588 calls the rule without the marker; (d) reason 6 BLITZ is reserved, never set.

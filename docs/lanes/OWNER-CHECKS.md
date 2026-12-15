@@ -2488,6 +2488,13 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      FFX weapons, Rikku framed like the others. Toggle FFX-2 models with the chooser open: do the poses follow?
      Result:
 
+352. **No "Skip cutscene" button on Blitzball screens or the airship map** (B385 blitz-skip-button, b0b6987e3).
+     Blitzball's half-time card, team menus and other blitz screens, the airship's destination map (NavMap) and the
+     Bevelle conveyor no longer show the Skip cutscene button or take the skip chord; the story scenes around the
+     Luca match still can be skipped. Play to half-time and open the airship map: is the button gone there, and still
+     there in a normal cutscene?
+     Result:
+
 ## Done
 
 291. **Zanarkand cloister skip lands you at Spectral Keeper** (B321 zanarkand-cloister, 0c1f5f322). Enter the Zanarkand
