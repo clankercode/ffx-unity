@@ -536,4 +536,86 @@ namespace FFXU.Tests.EditMode
             }
         }
     }
+    /// <summary>
+    /// <c>ClickToMoveController.EnsureNav</c> asks for a room's walk mesh on a worker. In a room whose map has none
+    /// the read answers "none", and the next frame asked again: a task and its closure a frame, in a room that never
+    /// gets a mesh (lane B378's review).
+    /// </summary>
+    public sealed class ClickToMoveNavReadTests
+    {
+        private const string Level = "/map/azit/azit07/";
+        private const BindingFlags Any = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
+
+        /// <summary>A pointer control in a field room whose read has answered, not taken yet: no walk mesh.</summary>
+        private static ClickToMoveController RoomWithoutAWalkMesh(out Snapshot s, bool failed = false)
+        {
+            var move = FrameCall.Bare<ClickToMoveController>();
+            s = new Snapshot();
+            s.World.Level = Level;
+            s.World.Map = 281;
+            FrameCall.Set(move, "_navLoadingLevel", Level);
+            FrameCall.Set(move, "_navLoadingMap", 281);
+            FrameCall.Set(move, "_navLoading", failed
+                ? Task.FromException<WalkMeshNav?>(new IOException("the read failed"))
+                : Task.FromResult<WalkMeshNav?>(null));
+            return move;
+        }
+
+        private static Action<FfxGame, Snapshot> Ensure(ClickToMoveController move) =>
+            FrameCall.Of<Action<FfxGame, Snapshot>>(move, "EnsureNav");
+
+        private static Action<Snapshot> Poll(ClickToMoveController move) =>
+            FrameCall.Of<Action<Snapshot>>(move, "PollNavTask");
+
+        /// <summary>The room's read in flight (null when none is).</summary>
+        private static Task<WalkMeshNav?>? Reading(ClickToMoveController move) =>
+            (Task<WalkMeshNav?>?)typeof(ClickToMoveController).GetField("_navLoading", Any)!.GetValue(move);
+
+        [TestCase(false)] // the map's data has no walk mesh
+        [TestCase(true)] // the read failed
+        public void AFrameAfterTheReadGaveNoMeshAllocatesNothing(bool failed)
+        {
+            if (!AllocCounter.Available) Assert.Ignore("this editor has no allocation counter");
+            var move = FrameCall.Bare<ClickToMoveController>();
+            var s = new Snapshot();
+            s.World.Level = Level;
+            s.World.Map = 281;
+            FrameCall.Set(move, "_navLoadingLevel", Level);
+            FrameCall.Set(move, "_navLoadingMap", 281);
+            var answered = failed
+                ? Task.FromException<WalkMeshNav?>(new IOException("the read failed"))
+                : Task.FromResult<WalkMeshNav?>(null);
+            // the read's field, set through a delegate made once (a call through it makes nothing)
+            var loading = typeof(ClickToMoveController).GetField("_navLoading", Any)!;
+            var set = (Action<object, object?>)Delegate.CreateDelegate(
+                typeof(Action<object, object?>), loading, "SetValue");
+            var ensure = Ensure(move);
+            var poll = Poll(move);
+            // a frame: the room's read has answered "none"; the answer is taken, then the room is asked for its mesh
+            void frame() { set(move, answered); poll(s); ensure(null!, s); }
+            Assert.That(FrameCall.BytesOf(frame), Is.EqualTo(0L),
+                "a frame of a room whose read gave no walk mesh asks for none");
+        }
+
+        [Test]
+        public void TheRoomIsAskedAgainASecondLaterAndANewRoomAtOnce()
+        {
+            var move = RoomWithoutAWalkMesh(out var s);
+            var ensure = Ensure(move);
+            Poll(move)(s);
+            ensure(null!, s);
+            Assert.That(Reading(move), Is.Null, "not at once: the room was just answered");
+            typeof(ClickToMoveController).GetField("_navNoneAt", Any)!.SetValue(move,
+                Stopwatch.GetTimestamp() - 2 * Stopwatch.Frequency);
+            var again = Reading(move);
+            ensure(null!, s);
+            Assert.That(Reading(move), Is.Not.Null.And.Not.SameAs(again), "a second later the room is asked again");
+
+            var next = RoomWithoutAWalkMesh(out var s2);
+            s2.World.Level = "/map/azit/azit03/"; // the pointer moved on before the answer was taken
+            Poll(next)(s2);
+            Ensure(next)(null!, s2);
+            Assert.That(Reading(next), Is.Not.Null, "another room is asked at once");
+        }
+    }
 }
