@@ -103,6 +103,7 @@ namespace FFXU.Runtime
             while (!Late() && !(Settled(host) && host.View.Current!.World.PlayerControl)) yield return null;
             if (Late()) { Finish(false, "initial devsave never settled"); yield break; }
             host.Game!.SetSpeed(1.0);
+            yield return WaitSeconds(2.0);
             Directory.CreateDirectory(_outDir);
 
             switch (_mode)
@@ -153,7 +154,8 @@ namespace FFXU.Runtime
                     { Finish(false, $"devsave {sc.Save} refused: {game.LastError}"); yield break; }
                     loaded = sc.Save;
                     yield return WaitSeconds(1.2);
-                    while (!late() && !(Settled(host) && (!sc.RequireControl || host.View.Current!.World.PlayerControl) && !host.View.Current!.World.Battle))
+                    while (!late() && !(Settled(host)
+                        && (!sc.RequireControl || (host.View.Current!.World.PlayerControl && !host.View.Current!.World.Battle))))
                         yield return null;
                     if (late()) { Finish(false, $"{sc.Label} never settled"); yield break; }
                     yield return WaitSeconds(1.5);
