@@ -370,6 +370,15 @@ namespace FFXU.Modding
                     v.Title.AddToClassList("ui-title");
                     v.Title.style.fontSize = 16; v.Title.style.marginBottom = 4;
                     v.Root.Add(v.Title);
+                    // Lane B395: a collapsible window's title takes the click and folds the body. ">" / "v" are in Lato.
+                    var title = v.Title;
+                    title.RegisterCallback<PointerDownEvent>(e =>
+                    {
+                        if (e.button != 0 || v.Window == null || !v.Window.Collapsible) return;
+                        e.StopPropagation();
+                        v.Window.Collapsed = !v.Window.Collapsed;
+                        ApplyFold(v);
+                    });
                     v.Body = new VisualElement { pickingMode = PickingMode.Ignore };
                     v.Root.Add(v.Body);
                     var root = v.Root;
@@ -470,8 +479,6 @@ namespace FFXU.Modding
             v.FrameClassic = _classic;
             st.height = w.Height > 0 ? new StyleLength(w.Height) : auto;
             st.overflow = Overflow.Hidden;
-            v.Title.text = w.Title;
-            v.Title.style.display = w.Title.Length > 0 ? DisplayStyle.Flex : DisplayStyle.None;
             if (w.Style == ModWindowStyle.Blitz)
             {
                 v.Title.RemoveFromClassList("ui-title");
@@ -486,7 +493,8 @@ namespace FFXU.Modding
                 v.Title.style.fontSize = 16;
                 v.Title.style.marginBottom = 4;
             }
-            v.Root.pickingMode = w.Interactive ? PickingMode.Position : PickingMode.Ignore;
+            ApplyFold(v);
+            v.Root.pickingMode = w.Interactive || w.Collapsible ? PickingMode.Position : PickingMode.Ignore;
             if (_hover == v) SyncHover();
             // the elements: rebuilt where their kind changed, kept where it didn't
             for (int i = 0; i < w.Count; i++)
@@ -593,6 +601,18 @@ namespace FFXU.Modding
             l.style.marginLeft = 0; l.style.marginRight = 0; l.style.marginTop = 0; l.style.marginBottom = 0;
             l.style.paddingLeft = 0; l.style.paddingRight = 0; l.style.paddingTop = 0; l.style.paddingBottom = 0;
             return l;
+        }
+
+        /// <summary>Lane B395: the title shows a fold mark and the body hides while collapsed. Called from layout and
+        /// from a title click, so a click does not wait for the next layout.</summary>
+        private static void ApplyFold(View v)
+        {
+            var w = v.Window;
+            bool fold = w.Collapsible && w.Title.Length > 0;
+            v.Title.pickingMode = fold ? PickingMode.Position : PickingMode.Ignore;
+            v.Title.text = fold ? (w.Collapsed ? "> " : "v ") + w.Title : w.Title;
+            v.Title.style.display = w.Title.Length > 0 ? DisplayStyle.Flex : DisplayStyle.None;
+            v.Body.style.display = w.Collapsed ? DisplayStyle.None : DisplayStyle.Flex;
         }
 
         /// <summary>A click on an element: its index in the window found from the element (it may have moved).</summary>

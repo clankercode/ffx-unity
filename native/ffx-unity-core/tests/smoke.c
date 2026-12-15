@@ -1,4 +1,5 @@
 #include "ffx_unity.h"
+#include "ffx_unity_blitz.h"
 #include <string.h>
 
 int ffxu_c_smoke(void) {
@@ -17,6 +18,12 @@ int ffxu_c_smoke(void) {
     ffxu_fx_set_cull_bypass(1);
     ffxu_fx_set_cull_bypass(0);
     if (ffxu_fx_cull_bypassed() != 0) return 10;
+    /* lane B393: own-camera VFX view matrix toggles safely without a game */
+    const float ident[16] = { 1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1 };
+    ffxu_fx_set_own_camera(1, ident);
+    ffxu_fx_set_own_camera(1, NULL);
+    ffxu_fx_set_own_camera(0, NULL);
+    if (ffxu_fx_own_camera_applied() != 0) return 37;
     /* lane B354: no RWTT state without a game or null out */
     if (ffxu_fx_rwtt(NULL, &held) != 0 || ffxu_fx_rwtt(NULL, NULL) != 0) return 36;
     /* AP share: disabled by default and toggles safely without a game */
@@ -77,5 +84,15 @@ int ffxu_c_smoke(void) {
     if (ffxu_classic_has_x2_archive() != 0) return 33;
     /* lane B320: battle scene returns 0 without a game */
     if (ffxu_battle_scene(NULL) != 0) return 36;
+    /* API 25 (blitz-scorers-cheat): competition scorers, goal writer and its result refuse NULL / short buffers */
+    if (ffxu_blitz_competition_scorers(NULL, 0, (uint8_t *)buf, sizeof buf) != 0) return 41;
+    if (ffxu_blitz_competition_scorers(NULL, 1, (uint8_t *)buf, 8) != 0) return 42;
+    if (ffxu_set_blitz_goals(NULL, 1, 0, 0) != 0) return 43;
+    if (ffxu_set_blitz_goals_result(NULL, 1, buf, sizeof buf) != 0) return 44;
+    /* lane B410: extra menus record (v3, 3300 bytes) returns 0 without a game, null buf or short cap */
+    uint8_t extra_menus[3300];
+    if (ffxu_extra_menus_state(NULL, extra_menus, sizeof extra_menus) != 0) return 38;
+    if (ffxu_extra_menus_state(NULL, NULL, sizeof extra_menus) != 0) return 39;
+    if (ffxu_extra_menus_state(NULL, extra_menus, sizeof extra_menus - 1) != 0) return 40;
     return 0;
 }

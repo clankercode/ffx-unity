@@ -391,7 +391,7 @@ namespace FFXU.Runtime
                     break;
                 case Step.Drag:
                     // Held and moved to a new stop every frame, floor to top and back (the fastest drag): the knob and
-                    // the value follow; the UI's size waits for a rest. The frame before is sampled each frame.
+                    // the value follow; the UI's size waits for the release (lane B395). The frame before is sampled each frame.
                     if (_frames > 1) SampleDrag(m);
                     if (_frames <= _dragStopCount * 2)
                     {
@@ -404,7 +404,7 @@ namespace FFXU.Runtime
                     Next(Step.DragRest);
                     break;
                 case Step.DragRest:
-                    // Held and resting on a stop: the UI takes it after the rest, one relayout per rest (4 rests)
+                    // Held and resting on a stop: the UI does not take it (lane B395). The window still times the rest.
                     if (_frames > 1) SampleDrag(m);
                     if (_frames <= DragRests * DragRestFrames)
                     {
@@ -414,7 +414,7 @@ namespace FFXU.Runtime
                         break;
                     }
                     ReportDrag("drag_rest", m.EndWindow("drag_rest"));
-                    _dragRow.Dragged(_dragFrom); // back to the setting the bench started at, applied after its rest
+                    _dragRow.Dragged(_dragFrom); // back to the setting the bench started at; applied on the later release
                     Next(Step.DragHoldSettle);
                     break;
                 case Step.DragHoldSettle:

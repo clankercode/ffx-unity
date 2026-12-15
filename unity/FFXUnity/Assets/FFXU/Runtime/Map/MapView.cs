@@ -14,7 +14,9 @@ namespace FFXU.Runtime.RoomMap
     /// <summary>
     /// The minimap and the room map (lane B12). The minimap is a live 3D picture of the room around the player,
     /// in a corner; <see cref="OpenKey"/> (or the pad's right stick button) grows it into the room map, a large
-    /// view of the whole room that can be orbited, zoomed and panned while the game is held.
+    /// view of the whole room that can be orbited, zoomed and panned while the game is held. A left click on the
+    /// minimap or its name opens the room map too (<see cref="MinimapClickable"/>), and the open map's Close button
+    /// or a click outside its panel closes it.
     /// </summary>
     [DefaultExecutionOrder(150)] // after StateView3D and the game UI
     public sealed class MapView : MonoBehaviour
@@ -75,6 +77,12 @@ namespace FFXU.Runtime.RoomMap
         private MapSettings? _run;
         private bool? _roomNumberOverride, _fogOfWarOverride;
         private bool _automated, _holding, _captured, _pauseRefused, _wasActive, _available;
+        // owner 2026-12-15: the minimap opens and closes with the mouse. A click on the minimap (or its name) opens the
+        // room map; the open map's Close button, or a click outside its panel that doesn't drag, closes it.
+        private bool _clickOpen, _clickClose, _outsidePress;
+        private Vector2 _outsidePressAt;
+        private Button? _closeButton;
+        private const float ClickSlop = 6; // pixels a press may move and still be a click (more is an orbit or pan)
 
         // Lane B371 (map-fog): native guide fog bitmap and cached walkable share (zero alloc per frame).
         private readonly byte[] _fogBitmap = new byte[MapFog.BitmapBytes];
@@ -312,6 +320,7 @@ namespace FFXU.Runtime.RoomMap
             var actors = field ? host.View.Actors() : null;
             bool available = field && (s.World.PlayerControl || _state.Active) && FindPlayer(actors!);
             _available = available;
+            _inputFree = FfxuKeys.HotkeysFree(host); // the map key's own rule: a click on the minimap counts as that key
 
             ReadInput(host, available, menu, dt);
             if (ForcedProgress is float forced && available) _state.Seek(forced);
@@ -970,7 +979,7 @@ namespace FFXU.Runtime.RoomMap
 
         private void ReadInput(GameHost host, bool available, bool menu, float dt)
         {
-            if (BugReports.Active) return; // lane B183: the bug report box owns all input while open
+            if (BugReports.Active) { _clickOpen = _clickClose = _outsidePress = false; return; } // lane B183: the bug report box owns all input while open
             var k = Keyboard.current;
             var pad = Gamepad.current;
             bool focused = host.Focused; // a key pressed in the window counts as focus (GameHost)
@@ -980,9 +989,10 @@ namespace FFXU.Runtime.RoomMap
             bool back = focused && !FfxuKeys.TextFieldFocused() && (k != null && (k.escapeKey.wasPressedThisFrame || k.backspaceKey.wasPressedThisFrame || k.xKey.wasPressedThisFrame)
                 || pad != null && (pad.buttonEast.wasPressedThisFrame || pad.startButton.wasPressedThisFrame)
                 || UI.PcMenuRouting.MouseBack);
-            if (menu || !available) { if (_state.Active) _state.Reset(); }
-            else if (_state.HoldsGame && (toggle || back)) _state.Close();
-            else if (!_state.HoldsGame && toggle) _state.Open();
+            _menuShown = menu;
+            bool clickOpen = _clickOpen, clickClose = _clickClose || OutsideClick(Mouse.current, focused);
+            _clickOpen = _clickClose = false;
+            Decide(menu, available, toggle || clickOpen && !_state.HoldsGame, back || clickClose);
             // the player's keys, mouse and pad go to the room map, not to the game, until the closing keys are let go
             bool held = k != null && (FfxuKeys.Held(k, FfxuAction.RoomMap) || k.escapeKey.isPressed || k.backspaceKey.isPressed || k.xKey.isPressed)
                 || pad != null && (pad.buttonEast.isPressed || pad.startButton.isPressed || pad.rightStickButton.isPressed);
@@ -1039,6 +1049,99 @@ namespace FFXU.Runtime.RoomMap
             _zoomTarget = Mathf.Clamp(_zoomTarget, .16f, 1.35f);
             _zoom = Mathf.Lerp(_zoomTarget, _zoom, Mathf.Exp(-dt * 14));
             if (slide != default) Slide(slide);
+        }
+
+        /// <summary>
+        /// One frame's open-or-close rule: an FFXU menu or a frame without the map shuts it at once; else
+        /// <paramref name="open"/> (the map key, the pad's stick button, a click on the minimap) opens it and, while it is
+        /// up, closes it, as <paramref name="close"/> (Esc, Back, the Close button, a click outside the panel) does.
+        /// </summary>
+        internal void Decide(bool menu, bool available, bool open, bool close)
+        {
+            if (menu || !available) { if (_state.Active) _state.Reset(); }
+            else if (_state.HoldsGame && (open || close)) _state.Close();
+            else if (!_state.HoldsGame && open) _state.Open();
+        }
+
+        private void OnMinimapPointerDown(PointerDownEvent e)
+        {
+            if (e.button != 0 || !MinimapClickable) return;
+            GameInput.WithholdMouseButton(0); // the press is the map's: the game and click-to-move never see it
+            ClickMinimap();
+            e.StopPropagation();
+        }
+
+        /// <summary>The minimap and its name take clicks only while they can open the map; else clicks go through them.</summary>
+        private void SyncPicking(bool on)
+        {
+            if (_pickable == on || _corner == null || _pill == null) return;
+            _pickable = on;
+            _corner.pickingMode = _pill.pickingMode = on ? PickingMode.Position : PickingMode.Ignore;
+        }
+        private bool _pickable;
+
+        /// <summary>
+        /// For the game's mouse poll (which runs before the UI's events): a left press at this screen point (Input
+        /// System coordinates, y up) is the minimap's, so the game must not see it.
+        /// </summary>
+        internal static bool ClaimsPress(Vector2 screenPos)
+        {
+            var me = Instance;
+            if (me == null || !me._pickable || me._root?.panel is not { } panel) return false;
+            var at = RuntimePanelUtils.ScreenToPanel(panel, new Vector2(screenPos.x, Screen.height - screenPos.y));
+            return InCircle(me._corner!.worldBound, at)
+                || me._caption!.resolvedStyle.display != DisplayStyle.None && me._pill!.worldBound.Contains(at);
+        }
+
+        /// <summary>
+        /// Whether <paramref name="at"/> lies in the circle inscribed in <paramref name="square"/> (both in one space).
+        /// The minimap's picture is that circle, drawn in its square's bounds with its ring inside the edge. A square
+        /// never laid out, or hidden, takes nothing.
+        /// </summary>
+        internal static bool InCircle(Rect square, Vector2 at)
+        {
+            float radius = Mathf.Min(square.width, square.height) * .5f;
+            if (radius <= 0) return false;
+            return (at - square.center).sqrMagnitude <= radius * radius;
+        }
+
+        /// <summary>The minimap or its name was clicked: the room map opens on the next frame's input.</summary>
+        internal void ClickMinimap() { if (MinimapClickable) _clickOpen = true; }
+
+        /// <summary>The open room map's Close button was clicked.</summary>
+        internal void ClickClose() { if (_state.HoldsGame) _clickClose = true; }
+
+        /// <summary>
+        /// The minimap at rest takes clicks: shown, the map closed, no menu, the player in control (<c>_available</c>, as
+        /// <see cref="Decide"/> asks) and the input free (<see cref="FfxuKeys.HotkeysFree(GameHost)"/>, the map key's own
+        /// rule: no other screen owns the input, no text field has the keys, the window is focused). Hidden, fading out,
+        /// growing or spoken for, it lets them through.
+        /// </summary>
+        internal bool MinimapClickable => _shown > .5f && _state.Current == MapOpenState.Phase.Closed && !_menuShown && _available && _inputFree;
+        private bool _menuShown, _inputFree;
+
+        /// <summary>
+        /// Whether a left press and its release make a click outside the panel: both outside it, and the pointer moved
+        /// at most <paramref name="slop"/> (more is a drag, which orbits the map). Points are on the map's root.
+        /// </summary>
+        internal static bool IsOutsideClick(Rect panel, Vector2 pressAt, Vector2 releaseAt, float slop) =>
+            !panel.Contains(pressAt) && !panel.Contains(releaseAt) && (releaseAt - pressAt).sqrMagnitude <= slop * slop;
+
+        /// <summary>A left click on the dimmed room outside the open map's panel (its release this frame).</summary>
+        private bool OutsideClick(Mouse? mouse, bool focused)
+        {
+            if (mouse == null || !focused || _state.Current != MapOpenState.Phase.Open || _root?.panel == null) { _outsidePress = false; return false; }
+            if (!mouse.leftButton.wasPressedThisFrame && !mouse.leftButton.wasReleasedThisFrame) return false;
+            var p = mouse.position.ReadValue();
+            var at = RuntimePanelUtils.ScreenToPanel(_root.panel, new Vector2(p.x, Screen.height - p.y)) - _root.worldBound.position;
+            if (mouse.leftButton.wasPressedThisFrame)
+            {
+                _outsidePress = !_pictureRect.Contains(at);
+                _outsidePressAt = at;
+            }
+            if (!_outsidePress || !mouse.leftButton.wasReleasedThisFrame) return false;
+            _outsidePress = false;
+            return IsOutsideClick(_pictureRect, _outsidePressAt, at, ClickSlop);
         }
 
         /// <summary>Slides the room under the panel by a drag of that many pixels (the opposite way: a drag pulls the picture along).</summary>
@@ -1271,7 +1374,10 @@ namespace FFXU.Runtime.RoomMap
             parent.Insert(0, _root); // behind every game screen: messages, menus and the pause dimmer cover the map
 
             _dim = Element(_root, "map-dim");
-            _corner = Element(_root, "map-corner");
+            // the minimap's square is its own kind of element: a click in a corner beside its circle goes on to the room
+            _corner = new MinimapTarget();
+            _corner.AddToClassList("map-corner");
+            _root.Add(_corner);
             _corner.style.position = Position.Absolute;
             _corner.style.right = Margin; _corner.style.top = Margin;
             _picture = new Picture();
@@ -1279,6 +1385,10 @@ namespace FFXU.Runtime.RoomMap
             _root.Add(_picture);
             _caption = Element(_root, "map-caption");
             _pill = Element(_caption, "map-caption-pill");
+            // owner 2026-12-15: a left click on the minimap or its name opens the room map (they take clicks only while
+            // the minimap is up at rest: see SyncPicking); the press never reaches the game or click-to-move
+            _corner.RegisterCallback<PointerDownEvent>(OnMinimapPointerDown);
+            _pill.RegisterCallback<PointerDownEvent>(OnMinimapPointerDown);
             Text(_pill, "map-key", "M");
             _captionText = Text(_pill, "map-caption-text", "");
 
@@ -1322,7 +1432,15 @@ namespace FFXU.Runtime.RoomMap
                 _legendItems[i] = item;
             }
             var hints = Element(foot, "map-row");
-            Hint(hints, "Drag", "Orbit"); Hint(hints, "Wheel", "Zoom"); Hint(hints, "Right-drag", "Pan"); Hint(hints, "M", "Close");
+            Hint(hints, "Drag", "Orbit"); Hint(hints, "Wheel", "Zoom"); Hint(hints, "Right-drag", "Pan");
+            // the last hint is a button: M (or Esc) closes the map, and so does a click on it
+            _closeButton = new Button(ClickClose) { name = "map-close", focusable = false };
+            _closeButton.AddToClassList("map-close");
+            Text(_closeButton, "map-key", "M");
+            Text(_closeButton, "map-hint", "Close");
+            _closeButton.RegisterCallback<PointerDownEvent>(e => { if (e.button == 0) GameInput.WithholdMouseButton(0); }, TrickleDown.TrickleDown);
+            hints.Add(_closeButton);
+            _pickable = true; SyncPicking(false);
             Show(0, 0, Settings, false);
             return true;
         }
@@ -1538,6 +1656,7 @@ namespace FFXU.Runtime.RoomMap
             Fade(_pins!, ref _pinsShown, Mathf.InverseLerp(.9f, 1, e));
             // gone as the panel starts to grow: its edge reaches the caption within a frame
             Fade(_caption!, ref _captionShown, e > 0 || _captionText!.text.Length == 0 ? 0 : shown);
+            SyncPicking(MinimapClickable);
             if (shown <= 0 || e > 0) return;
             // the place's name hangs just under the circle (on its edge it covered the markers pinned to the lower rim),
             // centred under it, and a long name is moved in from the screen's edge rather than cut off by it
@@ -1562,6 +1681,23 @@ namespace FFXU.Runtime.RoomMap
             if (current < 0 || current <= 0 != value <= 0) element.style.display = value <= 0 ? DisplayStyle.None : DisplayStyle.Flex;
             current = value;
             element.style.opacity = value;
+        }
+
+        /// <summary>
+        /// The minimap's square. The picture in it is the circle inscribed in the square, so a click in a corner beside
+        /// the circle is a click on the room: <see cref="ContainsPoint(Vector2)"/> answers for the circle only, for the
+        /// UI's pointer events and for click-to-move's pointer-over-UI test alike (<see cref="ClaimsPress"/> asks the
+        /// same circle for the game's mouse poll).
+        /// </summary>
+        private sealed class MinimapTarget : VisualElement
+        {
+            public MinimapTarget()
+            {
+                pickingMode = PickingMode.Ignore; // as every map element, until the minimap can be clicked (SyncPicking)
+            }
+
+            /// <summary>UI Toolkit asks with the point in this element's own space (its corner is 0, 0), not the panel's.</summary>
+            public override bool ContainsPoint(Vector2 localPoint) => InCircle(new Rect(Vector2.zero, layout.size), localPoint);
         }
 
         /// <summary>The compass: a ring and a needle whose bright end points up; the element is turned as a whole.</summary>

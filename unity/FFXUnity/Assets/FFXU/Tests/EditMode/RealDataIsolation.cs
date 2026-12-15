@@ -222,6 +222,7 @@ public sealed class RealDataIsolation
         GameHost.FocusSentForTest = null; // lane B322
         GameHost.PlantNoAutoInput = false;
         BackgroundPower.PlantNoLift = false;
+        FFXU.Runtime.EquipmentMarks.EquipmentMarksStore.ResetForTest();
     }
 }
 

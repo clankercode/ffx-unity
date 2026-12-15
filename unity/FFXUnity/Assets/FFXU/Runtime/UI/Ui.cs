@@ -21,6 +21,8 @@ namespace FFXU.Runtime.UI
         internal Blitz.BlitzRadar Blitz { get; private set; }
         /// <summary>Lane B180: the holder's techniques and the team menus' player cards.</summary>
         internal Blitz.BlitzCards BlitzCards { get; private set; }
+        /// <summary>Lane B389: bltz0200 Set Techs redesigned menu (Remastered) and HP/key/set footer (both looks).</summary>
+        internal Blitz.BlitzTechMenu BlitzTechMenu { get; private set; }
         /// <summary>
         /// The game's text as the views draw it (the bound language, cached), for tests and checks. Named apart from
         /// <see cref="Text(Label, string)"/>.
@@ -304,6 +306,15 @@ namespace FFXU.Runtime.UI
             Blitz = new Blitz.BlitzRadar(blitzLayer);
             BlitzCards = new Blitz.BlitzCards(blitzLayer);
             Messages = new MessageView(root, this);
+            // lane B389: the Set Techs menu / footer sits above game messages (covers window 1's lower rows cleanly,
+            // as the game's opaque box does), shares MessageView's full-viewport root coordinates so DesignFrame and
+            // Window 4's PlacedBox match at every aspect, and sits below Esc/Saves/Rename/Stopped
+            var blitzTechLayer = new VisualElement { name = "blitz-tech-menu-layer", pickingMode = PickingMode.Ignore };
+            blitzTechLayer.style.position = Position.Absolute;
+            blitzTechLayer.style.left = 0; blitzTechLayer.style.top = 0;
+            blitzTechLayer.style.right = 0; blitzTechLayer.style.bottom = 0;
+            root.Add(blitzTechLayer);
+            BlitzTechMenu = new Blitz.BlitzTechMenu(blitzTechLayer, this);
             _boosters = new BoosterView(root);
             _pickups = new PickupFeed(root);
             Cloister = new Cloister.CloisterView(root, this);
@@ -659,9 +670,13 @@ namespace FFXU.Runtime.UI
                     if (_techCopyResults.Step(Blitz.State, _techCopyName) is { } techCopyLine) Notice(techCopyLine);
                     if (MessageView.IsBlitzEvent(s.World.Event)) BlitzCards.Render(Blitz.State, Blitz.Scorers, s, _text, blitzBlocked);
                     else BlitzCards.Hide();
+                    uint hiddenMask = (PickupToasts.Active ? game.PickupHidden(s.Update) : 0)
+                        | FFXU.Runtime.UI.Blitz.BlitzTechMenu.HiddenMessageMask(Blitz.State, Blitz.TechMenu, s, Looks.LiveLook.Classic, blitzBlocked);
                     long renderBegan = MessageCost != null ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
-                    Messages.Render(s, _text, PickupToasts.Active ? game.PickupHidden(s.Update) : 0);
+                    Messages.Render(s, _text, hiddenMask);
                     if (MessageCost != null) messageCost = System.Diagnostics.Stopwatch.GetTimestamp() - renderBegan;
+                    if (MessageView.IsBlitzEvent(s.World.Event)) BlitzTechMenu.Render(Blitz.State, Blitz.TechMenu, s, _text, Messages, blitzBlocked);
+                    else BlitzTechMenu.Hide();
                 }
                 else if (_lookRevision != Looks.LiveLook.Revision)
                 {
@@ -671,6 +686,14 @@ namespace FFXU.Runtime.UI
                     _field.SyncLook();
                     Shop.SyncLook();
                     Battle.Render(s, _text);
+                    bool blitzBlocked = Pause.Blocking || _menuSaves || _menuRename;
+                    if (MessageView.IsBlitzEvent(s.World.Event))
+                    {
+                        uint hiddenMask = (PickupToasts.Active ? game.PickupHidden(s.Update) : 0)
+                            | FFXU.Runtime.UI.Blitz.BlitzTechMenu.HiddenMessageMask(Blitz.State, Blitz.TechMenu, s, Looks.LiveLook.Classic, blitzBlocked);
+                        Messages.Render(s, _text, hiddenMask);
+                        BlitzTechMenu.Render(Blitz.State, Blitz.TechMenu, s, _text, Messages, blitzBlocked);
+                    }
                 }
                 long tickBegan = MessageCost != null ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
                 Messages.Tick(Time.unscaledDeltaTime);
@@ -720,6 +743,7 @@ namespace FFXU.Runtime.UI
                 bool blitzCoverBlocked = Pause.Blocking || _menuSaves || _menuRename || saveBlocking;
                 Blitz.Cover(blitzCoverBlocked);
                 BlitzCards.Cover(blitzCoverBlocked);
+                BlitzTechMenu.Cover(blitzCoverBlocked);
                 Cloister.Tick(host, game, s,
                     Pause.Blocking || saveBlocking || NameEntry.Open || _menuSaves || _menuRename || RoomMap.MapView.Active || host.Captured,
                     now);
@@ -753,7 +777,7 @@ namespace FFXU.Runtime.UI
                 for (int i = 0; i < _menus.Count; i++)
                     if (!saveBlocking) _menus[i].Pump(host, now, Pause.Blocking);
                 _field.Pump(host, s, Pause.Blocking || saveBlocking || NameEntry.Open || host.Captured || RoomMap.MapView.Active || StateOverlay.FullOpen, now);
-                Shop.Pump(host, s, Pause.Blocking || saveBlocking || NameEntry.Open, now);
+                Shop.Pump(host, s, Pause.Blocking || saveBlocking || NameEntry.Open || RoomMap.MapView.Active || StateOverlay.FullOpen, now);
             }
             catch (Exception e)
             {

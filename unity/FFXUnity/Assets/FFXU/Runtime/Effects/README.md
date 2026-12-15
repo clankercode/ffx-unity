@@ -17,6 +17,23 @@ from one update to the next. Drawn whole, the swing is about 2%. The holds flash
 quad's size) with exactly equal colours. Stale B248 slots never pass, because their colours differ from their
 neighbour's. `--fx-hold-last-only` turns this off as well.
 
+**Carried-over ring-buffer quads and own-camera field effects (lane B393).** Ring-buffer particle emitters
+(`pppDrawShapeField*`, `pppDrawShapeCamera*`) emit active slots in slot order; when a new particle spawns into an
+earlier free slot before an expired slot retires (such as `bika03-fp15` cycling 56 → 60 → 56 vertices every 10 updates),
+already-live quads shift up by +4 vertices into the tail. Holding that tail hid a full-brightness sand cloud for one
+update every spawn cycle in both looks. `GrowthHold.CarriedQuads` keeps zero-allocation per-quad summaries of each quad draw's drawn vertices (skipping
+`LineList` and non-quad triangle meshes) and draws a growth whole when every new tail quad matches a distinct previously
+drawn quad 1-to-1 in size (±8% per update, capped at 25%), position (within max 12% of size or 1.5 u per update, capped
+at 36%), and corner colours (±0.025 RGB, ±0.12 alpha per update capped at 0.35, allowing gradient-alpha quads with at
+least one non-zero alpha corner); stale B248/azit03 slots and brand-new tail particles stay held, and
+`--fx-hold-last-only` turns it off. For own cameras
+(Third, First, Free), `CameraModes` supplies the drawn camera's field-space view matrix (`CameraMath.BuildFieldViewMatrix`)
+to `vfx_cull` (`ffxu_fx_set_own_camera`), which substitutes it into `g_pppCameraMatrix` (`0x0230ff60`) strictly inside
+`pppFpLoop` (restoring `g_pppCameraMatrix` and `g_pppFillMatrix` on return, and leaving Game camera untouched). Camera-
+attached shells (`pppDrawMdlCamera*`, `pppDrawShapeCamera*`, `pppDrawRain*`, `pppDrawMdlInf*`), billboards, and
+`drawMdl` flag `0x10` CPU winding tests then follow the drawn camera instead of floating around the invisible game
+camera. `--no-own-vfx-camera` disables this override for A/B comparison.
+
 **Flickering lights at 1× (lanes B43, B331; `AlwaysAtOne.cs`, `FlickerLightClassifier.cs`, `EffectDrawView.AtOne.cs`).** Above 1× while Settings › Game › "Flickering lights at normal speed" (`AlwaysAtOne.On`, `--always-1x`) is on, `EffectDrawView.AtOne` plays flickering lights and hand-listed falls at 30 ticks/s on the wall clock via `AtOnePlayhead` with GPU shader blending (`_ffx_fx_t` via `MaterialPropertyBlock`, uploading `_atMesh` once per 30 Hz state bracket) and 0.2 s cross-fades across segment jumps. `FlickerLightClassifier` runs zero-allocation on each decoded capture (`EffectOwners.PlacedByMatrixAt` filters out `0x10f` actor-attached and script-placed effects such as Save Spheres and Cloister pedestals, `AlwaysAtOne.IsFieldProgram` excludes `magic-*` battle spells and unowned draws, `FrameBuffer`/`VideoTexture` programs and far-coordinate/zero-size draws are disqualified, and flat horizontal water sheets `> 80 u` plus UV-scrolling/drifting flat water ripples are rejected while static-UV table light pools stay in) and qualifies any static map field program whose additive light draw (fixed vertex count, stationary centroid/size, mean per-vertex luminance) or compact stationary additive emitter (`<= 32 u`) loops in emitted brightness (`MinSamples = 10`, `MinReversals = 2`, `MinCv = 0.06`, `MinEffCv = 0.035`, `MinPeakSwingRatio = 0.15`). In `Build` and `AtOneTakeAt`, Remastered falling-water, underwater overlay, whole-ID `EffectReplacements`, and per-draw `EffectDrawFilter` (`FieldPyreflies`) keep priority ahead of `AtOne` so replaced fires/water/pyreflies never double-draw and F7 Classic↔Remastered toggles stay clean.
 
 Use the Linux player with `FFX_NO_STEAM=1`, an isolated display and `--documents` under `.scratch/`; see [the reference runner](../../../../../../docs/reference-oracle.md). `--selftest-effects --devsave=7` checks the owned save-sphere draw and moving, matched cloth. `--selftest-effects-battle --devsave=7 --shot=.scratch/battle-fx.png --shots=3` requests formation (3,0,0) and captures drawn effects during the fight. Use the usual `--shot ... --hold-shot --hold-update=...` for field pictures (use `--shot=PATH` syntax).
