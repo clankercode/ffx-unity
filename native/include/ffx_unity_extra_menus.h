@@ -14,13 +14,13 @@ extern "C" {
 
 typedef struct ffxu_game ffxu_game;
 
-/* ffxu_extra_menus_state (lane B196, version 2 lane B211): copies the newest
- * update's record ("FXXM", version 2, 2784 bytes, little-endian) into out
- * (cap >= 2784) while one of those slots is open, returning 2784; 0 without a
- * game, without enough room, or shut. Bytes 0..1512 are version 1's layout.
+/* ffxu_extra_menus_state (lane B196, v2 lane B211, v3 lane B410): copies the
+ * newest update's record ("FXXM", version 3, 3300 bytes, little-endian) into
+ * out (cap >= 3300) while one of those slots is open, returning 3300; 0 without
+ * a game, without enough room, or shut. Bytes 0..1512 are version 1's layout.
  *
  * Header (104 bytes):
- *    0 u32 magic "FXXM"   4 u16 version (2)   6 u16 bytes (2784)
+ *    0 u32 magic "FXXM"   4 u16 version (3)   6 u16 bytes (3300)
  *    8 u32 update        12 u16 flags: 0x01 open, 0x02 tutorial (slot 0x16 active), 0x04 kana
  *   14 u8  slot (7 aeons, 9 customise, 0/0x14/0x17 other)
  *   15 u8  focus: 0 other, 1 aeon commands, 2 aeon status, 3 aeon growth list,
@@ -43,18 +43,20 @@ typedef struct ffxu_game ffxu_game;
  *          u8 value (record index), u16 item, u8 count needed, u8 flags
  *          (0x01 item known, 0x02 gear), u16 gear name, u8 gear owner, u8 kana
  *
- * Version 2 (lane B211, aeon-pages):
+ * Version 2/3 (lane B211, aeon-pages; lane B410, customize-gear-info):
  * 1512 aeon (24): u16 model id (MsGetChrID's table), u8 customise state (0x0186aa68),
  *          u8 command ids, u8 overdrive ids, 3 spare, u8[16] the aeons listed (0xff none)
  * 1536 10 stats of 16 bytes: u32 value drawn, u32 limit, u16 sphere item, u8 spheres
  *          needed (1..99), u8 rise, u8 spheres owned (at most 255),
  *          u8 flags (0x01 can still grow, 0x02 price known), 2 spare
  * 1696 u16[32] the aeon's first command list, then u16[16] its second (overdrives)
- * 1792 64 row extras of 12 bytes: u16[4] abilities (0xff empty), u8 slots, u8 wearer
- *          (0xff none), u8 gear flags (record +3), u8 items owned (ability rows)
- * 2560 gear (24): u8 valid, u8 kind (0 weapon), u16 id, u16 name, u8 owner, u8 kana,
- *          then a 12-byte row extra for the piece the ability list is for
- * 2584 yes/no window (200): u8 present, u8 choices (0 notice), u8 state (1..3),
+ * 1792 64 row extras of 20 bytes: u16[4] abilities (0xff empty), u8 slots, u8 wearer
+ *          (equipped_by, 0xff none), u8 gear flags (record +3), u8 items owned (ability rows),
+ *          u8 owner_chr (record +4, 0xff none), 3 spare, u32 sell_price (0xffffffff unknown,
+ *          0 cannot sell, else MenuShop_WeaponSellPrice from arms_rate.bin)
+ * 3072 gear (28): u8 valid, u8 kind (0 weapon), u16 id, u16 name, u8 owner, u8 kana,
+ *          then a 20-byte row extra for the piece the ability list is for
+ * 3100 yes/no window (200): u8 present, u8 choices (0 notice), u8 state (1..3),
  *          u8 text length, i16 cursor (0 Yes), u8 yes length, u8 no length,
  *          u8[128] text (expanded, game-encoded), u8[32] yes, u8[32] no */
 int32_t ffxu_extra_menus_state(ffxu_game *g, uint8_t *out, uint32_t cap);

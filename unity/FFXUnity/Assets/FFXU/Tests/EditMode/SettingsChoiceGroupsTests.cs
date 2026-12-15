@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Reflection;
 using FFXU.Runtime;
 using FFXU.Runtime.Looks;
@@ -608,9 +609,9 @@ namespace FFXU.Tests
         [TestCase(2560, 1080, 2.00f)]
         public void LongRowDescriptionWrapsCleanlyAcrossScalesAndAspectsWithoutAffectingEmptyRowsOrFocus(int width, int height, float uiScale)
         {
-            // Review B397: verify empty rows take no height (only 1 .pc-setting-desc on Interface, no Map header),
-            // long text wraps cleanly inside page bounds at 85/100/125/200% on 16:9 and 21:9, and focus / hit area
-            // of the row itself are unchanged.
+            // Review B397, lane B406: a row without a description takes no height (one .pc-setting-desc label per
+            // described row on Interface, no Map header), long text wraps cleanly inside page bounds at 85/100/125/200%
+            // on 16:9 and 21:9, and focus / hit area of the row itself are unchanged.
             InterfaceScale.WindowForTest = new Vector2Int(width, height);
             UserSettings.Current.UiScale = uiScale;
             float panelScale = InterfaceScale.Panel(uiScale, width, height);
@@ -636,22 +637,33 @@ namespace FFXU.Tests
                 // Empty rows take no height: only "Minimap: fog of war" has a .pc-setting-desc label, and no "Map" header exists.
                 var fogRow = panel.Root.Q<VisualElement>("choice-minimap:-fog-of-war");
                 var roomNumRow = panel.Root.Q<VisualElement>("choice-minimap:-room-number");
-                var sphereBgRow = panel.Root.Q<VisualElement>("choice-vanilla-sphere-grid-bg");
-                var autoHideRow = panel.Root.Q<VisualElement>("choice-auto-hide-cursor");
-                var showFpsRow = panel.Root.Q<VisualElement>("choice-show-fps");
                 Assert.That(fogRow, Is.Not.Null);
                 Assert.That(roomNumRow, Is.Not.Null);
                 var page = fogRow.parent;
+                // Lane B406: every Interface row has a description, one label each, and nothing else carries the class.
+                var described = options.RowsForTest(OptionsPanel.InterfacePage).Where(r => !string.IsNullOrWhiteSpace(r.Description)).ToList();
+                Assert.That(described.Count, Is.GreaterThan(0));
                 var allDescs = page.Query<Label>(className: "pc-setting-desc").ToList();
-                Assert.That(allDescs.Count, Is.EqualTo(1), "rows without descriptions must not create .pc-setting-desc elements");
+                Assert.That(allDescs.Select(l => l.name), Is.EquivalentTo(described.Select(r => r.Label.name)),
+                    "each row with a description has one .pc-setting-desc label and no other element has the class");
                 foreach (var lbl in page.Query<Label>().ToList())
                     Assert.That(lbl.text, Is.Not.EqualTo("Map"), "standalone Map section header must remain removed");
 
-                // Empty row gap matches non-described neighbour pair, and described row keeps identical hit-area height.
-                float emptyGap = sphereBgRow.layout.yMin - roomNumRow.layout.yMax;
-                float baselineGap = showFpsRow.layout.yMin - autoHideRow.layout.yMax;
+                // A row without a description takes no extra room: on Audio, "Voice" (no description) sits as close to
+                // "Movies" as "Voice" sits to "Sound effects" (no description either). The described row keeps the
+                // hit-area height of its neighbour.
+                options.SetCategory(OptionsPanel.AudioPage);
+                view.FitShell();
+                panel.Layout();
+                var audio = options.RowsForTest(OptionsPanel.AudioPage);
+                VisualElement AudioRow(string name) => audio.First(r => r.Name == name).Element;
+                float emptyGap = AudioRow("Movies").layout.yMin - AudioRow("Voice").layout.yMax;
+                float baselineGap = AudioRow("Voice").layout.yMin - AudioRow("Sound effects").layout.yMax;
                 Assert.That(emptyGap, Is.EqualTo(baselineGap).Within(0.5f), "empty row must add zero extra vertical space");
                 Assert.That(fogRow.layout.height, Is.EqualTo(roomNumRow.layout.height).Within(0.5f), "row hit-area height must be unchanged");
+                options.SetCategory(OptionsPanel.InterfacePage);
+                view.FitShell();
+                panel.Layout();
 
                 // Focus / input invariants: description is non-focusable and ignores pointer picking; keyboard navigation
                 // steps directly across the described row without landing on the description.
@@ -685,18 +697,20 @@ namespace FFXU.Tests
         public void WhitespaceOnlyDescriptionCreatesNoDescriptionElement()
         {
             // Review B397: AttachDescription must ignore whitespace-only strings just like null/empty so a blank
-            // description never inserts an empty line into the Settings page.
+            // description never inserts an empty line into the Settings page. (Lane B406 gave every Interface row a
+            // description, so the probe is a fresh row instead of a real one.)
             var options = _view.Options;
-            var attach = typeof(OptionsPanel).GetMethod("AttachDescription", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
-            var rowsField = typeof(OptionsPanel).GetField("_rows", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+            var attach = typeof(OptionsPanel).GetMethod("AttachDescription", Any);
+            var rowType = typeof(OptionsPanel).GetNestedType("Row", BindingFlags.NonPublic);
             Assert.That(attach, Is.Not.Null);
-            var pages = (System.Collections.IList[])rowsField!.GetValue(options);
-            var roomNumRow = pages[OptionsPanel.InterfacePage][6]; // "Minimap: room number"
-            attach!.Invoke(options, new object[] { OptionsPanel.InterfacePage, roomNumRow, "   \t  " });
+            Assert.That(rowType, Is.Not.Null);
+            var probe = Activator.CreateInstance(rowType, nonPublic: true);
+            rowType!.GetField("Name", Any)!.SetValue(probe, "Whitespace probe");
+            attach!.Invoke(options, new object[] { OptionsPanel.InterfacePage, probe, "   \t  " });
 
-            Assert.That(options.TryRowDescriptionForTest(OptionsPanel.InterfacePage, "Minimap: room number", out string desc, out Label label), Is.True);
-            Assert.That(desc, Is.Null, "whitespace-only description must be ignored");
-            Assert.That(label, Is.Null, "whitespace-only description must not create a Label");
+            Assert.That(rowType.GetField("Description", Any)!.GetValue(probe), Is.Null, "whitespace-only description must be ignored");
+            Assert.That(rowType.GetField("DescriptionLabel", Any)!.GetValue(probe), Is.Null, "whitespace-only description must not create a Label");
+            Assert.That(_root.Query<Label>(name: "desc-whitespace-probe").First(), Is.Null, "no label may be added for it");
         }
 
         private sealed class MenuPanel : IDisposable

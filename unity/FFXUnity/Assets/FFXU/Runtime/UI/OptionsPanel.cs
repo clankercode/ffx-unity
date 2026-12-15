@@ -164,7 +164,8 @@ namespace FFXU.Runtime.UI
                 if (size.x == 0) Sizes.HoldCurrent(Screen.width, Screen.height);
                 else Sizes.Expect(size.x, size.y);
                 ApplyWindow(_prefs);
-            }, commandLine: runDisplay.SizeFromCommandLine);
+            }, commandLine: runDisplay.SizeFromCommandLine,
+                description: "The window's size in Windowed mode. Current keeps the size it opens at; a hand resize is saved.");
             ChoiceRow(0, "Window mode", ModeNames, () =>
             {
                 int m = RunDisplay.ModeFromCommandLine ? RunDisplay.WindowMode : _prefs.WindowMode;
@@ -176,21 +177,25 @@ namespace FFXU.Runtime.UI
             {
                 if (RunDisplay.ModeFromCommandLine) return;
                 _prefs.WindowMode = i; ApplyWindow(_prefs);
-            }, commandLine: runDisplay.ModeFromCommandLine);
+            }, commandLine: runDisplay.ModeFromCommandLine,
+                description: "Borderless, Windowed or Fullscreen (exclusive needs Windows). F11 switches Windowed and Borderless.");
             Choice(0, "Monitor", () => runDisplay.MonitorFromCommandLine
                 ? (runDisplay.Monitor >= 0 && runDisplay.Monitor < _monitors.Count ? _monitors[runDisplay.Monitor].name : "Current")
                 : _prefs.Monitor >= 0 && _prefs.Monitor < _monitors.Count ? _monitors[_prefs.Monitor].name : "Current", d =>
             {
                 if (runDisplay.MonitorFromCommandLine || _monitors.Count == 0) return;
                 _prefs.Monitor = Cycle(_prefs.Monitor, d, _monitors.Count); MoveWindow(_prefs.Monitor);
-            }, commandLine: runDisplay.MonitorFromCommandLine);
-            ChoiceRow(0, "VSync", OffOnLabels, () => _prefs.VSync ? 1 : 0, i => { _prefs.VSync = i != 0; ApplyFrameLimit(Run()); }, overrideArg: "vsync");
+            }, commandLine: runDisplay.MonitorFromCommandLine, description: "The monitor the game window is placed on.");
+            ChoiceRow(0, "VSync", OffOnLabels, () => _prefs.VSync ? 1 : 0, i => { _prefs.VSync = i != 0; ApplyFrameLimit(Run()); }, overrideArg: "vsync",
+                description: "Waits for the monitor's refresh before showing a frame, which avoids screen tearing.");
             Choice(0, "Frame limit", () => _prefs.FrameLimit < 0 ? "Unlimited" : $"{_prefs.FrameLimit} fps", d =>
-            { var caps = UserSettings.FrameLimits; _prefs.FrameLimit = caps[Cycle(Array.IndexOf(caps, _prefs.FrameLimit), d, caps.Length)]; ApplyFrameLimit(Run()); }, "frame-limit");
+            { var caps = UserSettings.FrameLimits; _prefs.FrameLimit = caps[Cycle(Array.IndexOf(caps, _prefs.FrameLimit), d, caps.Length)]; ApplyFrameLimit(Run()); }, "frame-limit",
+                description: "The frame rate cap while the window is in front. Behind other windows, Save power caps it lower.");
             // lane B61 (background-power): minimized or behind another window, Save power paces Unity's frame down (read live)
             ChoiceRow(0, "In the background", BackgroundLabels, () => BackgroundPower.FullSpeed ? 1 : 0,
                 i => { if (BackgroundPower.CommandLineFullSpeed != null) return; _prefs.BackgroundFullSpeed = i != 0; },
-                commandLine: BackgroundPower.CommandLineFullSpeed != null);
+                commandLine: BackgroundPower.CommandLineFullSpeed != null,
+                description: "Save power lowers FFXU's frame rate when minimized or behind another window; the game keeps running.");
             // lane B81 (min-pause): pause game and sound while minimized, and configurable unfocused frame limit (read live)
             bool pauseMinimizedPinned = BackgroundPower.CommandLinePauseMinimized != null;
             ChoiceRow(DisplayPage, "Pause while minimized", OffOnLabels, () => BackgroundPower.PauseWhileMinimized ? 1 : 0,
@@ -211,44 +216,54 @@ namespace FFXU.Runtime.UI
             SettingNote(DisplayPage, "Caps the frame rate while behind another window under Save power; never above Frame limit.");
             // lane B11 (viewport): how wide a cutscene is drawn on a wider window; past it the strips are dimmed and soft
             ChoiceRow(0, "Cutscene width", Viewport.CutsceneWidthNames, () => Mathf.Clamp(Run().CutsceneWidth, 0, 2), i =>
-            { _prefs.CutsceneWidth = i; ApplyGraphics(Run()); }, overrideArg: "cutscene-width");
+            { _prefs.CutsceneWidth = i; ApplyGraphics(Run()); }, overrideArg: "cutscene-width",
+                description: "In cutscenes on a wider window, the side strips past this width are dimmed and blurred, not cut off.");
             // lane B84 (battle-hud): how wide the UI lays out on landscape widescreen (live on change; portrait/below 4:3 stay B11)
             bool uiLayoutPinned = SafeArea.ParseLayout(GameSettings.Arg("ui-layout") ?? GameSettings.Arg("ui-width")) != null;
             ChoiceRow(0, "UI layout", SafeArea.LayoutNames, () => Mathf.Clamp(Run().UiLayout, 0, SafeArea.LayoutNames.Length - 1), i =>
             { if (uiLayoutPinned) return; _prefs.UiLayout = i; ApplyGraphics(Run()); },
-                split: 2, commandLine: uiLayoutPinned);
+                split: 2, commandLine: uiLayoutPinned,
+                description: "How wide the interface spreads on an ultrawide window: to its corners, or inside a centred 16:9 box.");
             // lane B67 (live-look): the whole game's look, as F7; the frame after a step is already the other look
             ChoiceRow(GraphicsPage, "Look", LookLabels, () => Looks.LiveLook.Classic ? 1 : 0, i =>
             { if ((i == 1) != Looks.LiveLook.Classic) Looks.LiveLook.Toggle("Settings"); },
-                commandLine: Looks.LiveLook.Pinned);
+                commandLine: Looks.LiveLook.Pinned,
+                description: "The whole picture: FFXU's Remastered look, or the original game's (Classic). F7 switches it too.");
             // Below 100%: uses the active upscaler when Apply to == Movies and the game, otherwise plain bilinear stretch.
             Choice(1, "Render scale", RenderScaleText, d =>
-            { _prefs.RenderScale = Mathf.Clamp(Mathf.Round((_prefs.RenderScale + d * 0.05f) * 20) / 20, 0.5f, 1); ApplyGraphics(Run()); }, "render-scale");
-            ChoiceRow(1, "Glow", OffOnLabels, () => _prefs.Glow ? 1 : 0, i => { _prefs.Glow = i != 0; RestoreGlow(); });
+            { _prefs.RenderScale = Mathf.Clamp(Mathf.Round((_prefs.RenderScale + d * 0.05f) * 20) / 20, 0.5f, 1); ApplyGraphics(Run()); }, "render-scale",
+                description: "The resolution the game renders at; below 100% it is stretched or upscaled to fill the window.");
+            ChoiceRow(1, "Glow", OffOnLabels, () => _prefs.Glow ? 1 : 0, i => { _prefs.Glow = i != 0; RestoreGlow(); },
+                description: "The game's own glow effect, which makes bright parts of the picture bloom.");
             // lane R1b / B75: read every frame by the effects; greyed and unchangeable while Classic is on
             ChoiceRow(GraphicsPage, "Pyreflies", PyreflyLabels, () => Looks.LiveLook.Classic ? 1 : (Effects.Remaster.PyreflyLook.Smoke(_prefs) ? 0 : 1),
                 i => { if (Looks.LiveLook.Classic) return; _prefs.ClassicPyreflies = i != 0; },
                 overrideArg: "pyreflies", enabledWhen: () => !Looks.LiveLook.Classic,
-                statusText: () => Looks.LiveLook.Classic ? Effects.Remaster.PyreflyLook.Label(_prefs) : null);
+                statusText: () => Looks.LiveLook.Classic ? Effects.Remaster.PyreflyLook.Label(_prefs) : null,
+                description: "What a fiend's death releases: FFXU's smoke-like pyreflies, or the game's own. Only in Remastered.");
             // lane R6 / B75: read every frame by the foliage runtime; greyed and unchangeable while Classic is on
             ChoiceRow(GraphicsPage, "Foliage", Quality3Labels, () => Looks.LiveLook.Classic ? 0 : Mathf.Clamp((int)(Looks.Foliage.FoliageRuntime.Forced ?? _prefs.Foliage), 0, 2),
                 i => { if (Looks.LiveLook.Classic) return; _prefs.Foliage = (Looks.Foliage.FoliageQuality)i; },
                 overrideArg: "foliage", enabledWhen: () => !Looks.LiveLook.Classic,
-                statusText: () => Looks.LiveLook.Classic ? Looks.Foliage.FoliageRuntime.Label(_prefs) : null);
+                statusText: () => Looks.LiveLook.Classic ? Looks.Foliage.FoliageRuntime.Label(_prefs) : null,
+                description: "Wind in the plants, light through the leaves and generated grass; Low has less. Only in Remastered.");
             // lane R12 (kilika-woods): live-switchable hanging/climbing vines and path relief + joint plants (Remastered only)
             ChoiceRow(GraphicsPage, "Vines", OffOnLabels, () => Looks.LiveLook.Classic ? 0 : ((Looks.Foliage.FoliageRuntime.ForcedVines ?? _prefs.Vines) ? 1 : 0),
                 i => { if (Looks.LiveLook.Classic || Looks.Foliage.FoliageRuntime.ForcedVines.HasValue) return; _prefs.Vines = i != 0; },
                 overrideArg: "vines", enabledWhen: () => !Looks.LiveLook.Classic,
-                statusText: () => Looks.LiveLook.Classic ? Looks.Foliage.FoliageRuntime.VinesLabel(_prefs) : null);
+                statusText: () => Looks.LiveLook.Classic ? Looks.Foliage.FoliageRuntime.VinesLabel(_prefs) : null,
+                description: "Generated hanging and climbing vines in wooded rooms. Only in Remastered.");
             ChoiceRow(GraphicsPage, "Path detail", OffOnLabels, () => Looks.LiveLook.Classic ? 0 : ((Looks.Foliage.FoliageRuntime.ForcedPathDetail ?? _prefs.PathDetail) ? 1 : 0),
                 i => { if (Looks.LiveLook.Classic || Looks.Foliage.FoliageRuntime.ForcedPathDetail.HasValue) return; _prefs.PathDetail = i != 0; },
                 overrideArg: "path-detail", enabledWhen: () => !Looks.LiveLook.Classic,
-                statusText: () => Looks.LiveLook.Classic ? Looks.Foliage.FoliageRuntime.PathDetailLabel(_prefs) : null);
+                statusText: () => Looks.LiveLook.Classic ? Looks.Foliage.FoliageRuntime.PathDetailLabel(_prefs) : null,
+                description: "Adds relief and small plants between the stones to the game's paved paths. Only in Remastered.");
             // lane R7 / B75: real-time shadows (Remastered); applied at once, greyed and unchangeable while Classic is on
             ChoiceRow(GraphicsPage, "Shadows", Quality3Labels, () => Looks.LiveLook.Classic ? 0 : Mathf.Clamp((_run ?? Run()).Shadows, 0, 2), i =>
             { if (Looks.LiveLook.Classic) return; _prefs.Shadows = i; ApplyGraphics(Run()); },
                 overrideArg: "shadows", enabledWhen: () => !Looks.LiveLook.Classic,
-                statusText: () => Looks.LiveLook.Classic ? Looks.ShadowSettings.Label((_run ?? Run()).Shadows, true, false) : null);
+                statusText: () => Looks.LiveLook.Classic ? Looks.ShadowSettings.Label((_run ?? Run()).Shadows, true, false) : null,
+                description: "Real-time shadows of characters, fiends and props. High is sharper and costs more. Remastered only.");
             // lane B124 (ssao-normals): screen-space ambient occlusion (Remastered only); greyed and off while Classic is on
             bool aoCommandLine = Looks.AmbientOcclusion.AmbientOcclusionSettings.CommandLineOverride().HasValue;
             ChoiceRow(GraphicsPage, "Ambient occlusion", OffOnLabels,
@@ -267,7 +282,8 @@ namespace FFXU.Runtime.UI
                 () => UnderwaterIndex(Looks.LiveLook.Classic ? Looks.Underwater.UnderwaterLook.Off : (Looks.Underwater.UnderwaterRuntime.Forced ?? _prefs.Underwater)),
                 i => { if (Looks.LiveLook.Classic) return; _prefs.Underwater = UnderwaterByIndex(i); },
                 overrideArg: "underwater", enabledWhen: () => !Looks.LiveLook.Classic,
-                statusText: () => Looks.LiveLook.Classic ? Looks.Underwater.UnderwaterRuntime.Label(_prefs) : null);
+                statusText: () => Looks.LiveLook.Classic ? Looks.Underwater.UnderwaterRuntime.Label(_prefs) : null,
+                description: "The picture under water: FFXU's clear or moody overlay, or the game's own (Off). Only in Remastered.");
             // lane R10 / B75: read every frame by the falling-water look; greyed and unchangeable while Classic is on
             ChoiceRow(GraphicsPage, "Falling water", FallingWaterLabels,
                 () => Looks.LiveLook.Classic ? 0 : ((Looks.FallingWater.FallingWaterRuntime.Forced ?? _prefs.FallingWater) == Looks.FallingWater.FallingWaterLook.Remastered ? 1 : 0),
@@ -276,7 +292,8 @@ namespace FFXU.Runtime.UI
                     if (Looks.LiveLook.Classic) return;
                     _prefs.FallingWater = i != 0 ? Looks.FallingWater.FallingWaterLook.Remastered : Looks.FallingWater.FallingWaterLook.Classic;
                 }, overrideArg: "falling-water", enabledWhen: () => !Looks.LiveLook.Classic,
-                statusText: () => Looks.LiveLook.Classic ? Looks.FallingWater.FallingWaterRuntime.Label(_prefs) : null);
+                statusText: () => Looks.LiveLook.Classic ? Looks.FallingWater.FallingWaterRuntime.Label(_prefs) : null,
+                description: "Remastered draws waterfalls smoothly; Classic as the game does, in steps that show most above 1×.");
             // lane R11: the water (read every frame by Looks.Water.WaterRuntime); greyed and unchangeable while Classic is on
             ChoiceRow(GraphicsPage, "Water", WaterLabels,
                 () => Looks.LiveLook.Classic ? 0 : Mathf.Clamp((int)(Looks.Water.WaterRuntime.Forced ?? _prefs.Water), 0, 2),
@@ -285,7 +302,8 @@ namespace FFXU.Runtime.UI
                     if (Looks.LiveLook.Classic || Looks.Water.WaterRuntime.Forced.HasValue) return;
                     _prefs.Water = (Looks.Water.WaterLook)i;
                 }, overrideArg: "water", enabledWhen: () => !Looks.LiveLook.Classic,
-                statusText: () => Looks.LiveLook.Classic ? Looks.Water.WaterRuntime.Label(_prefs) : null);
+                statusText: () => Looks.LiveLook.Classic ? Looks.Water.WaterRuntime.Label(_prefs) : null,
+                description: "The game's water: as it was, clear by depth, or clear with real reflections. Remastered only.");
             // lane B127: no "Reflection quality" row; Low (a quarter-size mirror) cost no less than High on x-left (the
             // second camera's own work dominates), so the one choice left is the Water row's reflections on or off
             // lane B116 (hands-smooth): load-time hand subdivision (Remastered default On, live-switchable)
@@ -299,7 +317,8 @@ namespace FFXU.Runtime.UI
                     _prefs.SmoothHands = i != 0;
                     Looks.ModelDetail.ModelDetailSettings.NotifyChanged();
                 }, commandLine: smoothHandsPinned, enabledWhen: () => !Looks.LiveLook.Classic,
-                statusText: () => Looks.LiveLook.Classic ? Looks.ModelDetail.ModelDetailSettings.SmoothHandsLabel(_prefs) : null);
+                statusText: () => Looks.LiveLook.Classic ? Looks.ModelDetail.ModelDetailSettings.SmoothHandsLabel(_prefs) : null,
+                description: "Smooths characters' hands and fingers by subdividing their meshes. Only in Remastered.");
             bool highDetailPinned = Looks.ModelDetail.ModelDetailSettings.HighDetailCommandLine;
             ChoiceRow(GraphicsPage, "High-detail field models", OffOnLabels,
                 () => Looks.LiveLook.Classic ? 0 : (Looks.ModelDetail.ModelDetailSettings.HighDetailFieldLabel(_prefs).StartsWith("On", StringComparison.Ordinal) ? 1 : 0),
@@ -323,7 +342,8 @@ namespace FFXU.Runtime.UI
                     Looks.ModelDetail.ModelDetailSettings.NotifyChanged();
                 }, commandLine: x2YunaPinned && Looks.ModelDetail.ModelDetailSettings.X2ArchiveAvailable,
                 enabledWhen: () => Looks.ModelDetail.ModelDetailSettings.X2ArchiveAvailable,
-                statusText: () => !Looks.ModelDetail.ModelDetailSettings.X2ArchiveAvailable ? Looks.ModelDetail.ModelDetailSettings.MissingX2DataLabel : null);
+                statusText: () => !Looks.ModelDetail.ModelDetailSettings.X2ArchiveAvailable ? Looks.ModelDetail.ModelDetailSettings.MissingX2DataLabel : null,
+                description: "Yuna's model in the field, in battle and in menus: her FFX outfit or her FFX-2 Gunner outfit.");
             bool x2RikkuPinned = Looks.ModelDetail.ModelDetailSettings.RikkuOutfitCommandLine;
             ChoiceRow(GraphicsPage, "Rikku", OutfitLabels,
                 () => Looks.ModelDetail.ModelDetailSettings.RikkuOutfitLabel(_prefs) == "FFX-2" ? 1 : 0,
@@ -334,10 +354,12 @@ namespace FFXU.Runtime.UI
                     Looks.ModelDetail.ModelDetailSettings.NotifyChanged();
                 }, commandLine: x2RikkuPinned && Looks.ModelDetail.ModelDetailSettings.X2ArchiveAvailable,
                 enabledWhen: () => Looks.ModelDetail.ModelDetailSettings.X2ArchiveAvailable,
-                statusText: () => !Looks.ModelDetail.ModelDetailSettings.X2ArchiveAvailable ? Looks.ModelDetail.ModelDetailSettings.MissingX2DataLabel : null);
+                statusText: () => !Looks.ModelDetail.ModelDetailSettings.X2ArchiveAvailable ? Looks.ModelDetail.ModelDetailSettings.MissingX2DataLabel : null,
+                description: "Rikku's model in the field, in battle and in menus: her FFX outfit or her FFX-2 Thief outfit.");
             SettingNote(GraphicsPage, "Uses Yuna (Gunner) and Rikku (Thief) from FFX2_Data.vbf in both Remastered and Classic looks. Story-specific FFX outfits keep their FFX model.");
             Choice(1, "Brightness", () => Mathf.RoundToInt(_prefs.Brightness * 100) + "%", d =>
-            { _prefs.Brightness = Mathf.Clamp(Mathf.Round((_prefs.Brightness + d * 0.05f) * 20) / 20, 0.5f, 1.5f); _brightness = _prefs.Brightness; });
+            { _prefs.Brightness = Mathf.Clamp(Mathf.Round((_prefs.Brightness + d * 0.05f) * 20) / 20, 0.5f, 1.5f); _brightness = _prefs.Brightness; },
+                description: "Brightens or darkens the whole picture, from 50% to 150%.");
             // lane B63 / B75 (anti-aliasing): Remastered only; "Off (Classic look)", greyed and unchangeable while Classic is on
             bool aaCommandLine = Looks.AntiAliasing.AntiAliasingSettings.TryParse(GameSettings.Arg("aa"), out _);
             bool aaMsaa = Looks.AntiAliasing.AntiAliasingSettings.MsaaSupported;
@@ -350,7 +372,8 @@ namespace FFXU.Runtime.UI
                     _prefs.AntiAliasing = i;
                     ApplyGraphics(Run());
                 }, commandLine: aaCommandLine, enabled: !Looks.LiveLook.ClassicOnly, enabledWhen: () => !Looks.LiveLook.Classic,
-                statusText: () => AntiAliasingStatusNote((_run ?? Run()).AntiAliasing, Looks.LiveLook.Classic, aaMsaa));
+                statusText: () => AntiAliasingStatusNote((_run ?? Run()).AntiAliasing, Looks.LiveLook.Classic, aaMsaa),
+                description: "Smooths the jagged edges of the 3D picture, never of text or movies. Only in Remastered.");
             // lane B45 (upscalers): Settings > Graphics > Upscalers section
             SectionHeader(GraphicsPage, "Upscalers");
             ChoiceRow(GraphicsPage, "Upscaler", Looks.Upscale.UpscaleSettings.UpscalerNames,
@@ -359,35 +382,41 @@ namespace FFXU.Runtime.UI
                 {
                     _prefs.Upscale.Kind = (Looks.Upscale.UpscalerKind)i;
                     ApplyGraphics(Run());
-                }, split: 3, overrideArg: "upscaler");
+                }, split: 3, overrideArg: "upscaler",
+                description: "How a movie, or the game under 100% Render scale, is fitted to the window (see Apply to).");
             Choice(GraphicsPage, "Sharpness", () => Mathf.RoundToInt(Run().Upscale.Sharpness * 100) + "%", d =>
             {
                 _prefs.Upscale.Sharpness = Mathf.Clamp01(Mathf.Round((_prefs.Upscale.Sharpness + d * 0.05f) * 20f) / 20f);
                 ApplyGraphics(Run());
-            }, "upscaler-sharpness", visible: () => Looks.Upscale.UpscaleSettings.UsesSharpness(Run().Upscale.Kind));
+            }, "upscaler-sharpness", visible: () => Looks.Upscale.UpscaleSettings.UsesSharpness(Run().Upscale.Kind),
+                description: "Edge sharpening of AMD FSR 1 and NVIDIA NIS.");
             ChoiceRow(GraphicsPage, "Anime4K quality", Looks.Upscale.UpscaleSettings.Anime4kVariantNames,
                 () => Mathf.Clamp((int)Run().Upscale.Anime4kQuality, 0, Looks.Upscale.UpscaleSettings.Anime4kVariantNames.Length - 1),
                 i =>
                 {
                     _prefs.Upscale.Anime4kQuality = (Looks.Upscale.Anime4kVariant)i;
                     ApplyGraphics(Run());
-                }, overrideArg: "upscaler-variant", visible: () => Looks.Upscale.UpscaleSettings.UsesAnime4kVariant(Run().Upscale.Kind));
+                }, overrideArg: "upscaler-variant", visible: () => Looks.Upscale.UpscaleSettings.UsesAnime4kVariant(Run().Upscale.Kind),
+                description: "Which Anime4K network is used: Fast is the lighter one, Quality the heavier.");
             ChoiceRow(GraphicsPage, "Apply to", Looks.Upscale.UpscaleSettings.ScopeNames,
                 () => Mathf.Clamp((int)Run().Upscale.Scope, 0, Looks.Upscale.UpscaleSettings.ScopeNames.Length - 1),
                 i =>
                 {
                     _prefs.Upscale.Scope = (Looks.Upscale.UpscaleScope)i;
                     ApplyGraphics(Run());
-                }, commandLine: GameSettings.Flag("upscale-game") || GameSettings.Arg("upscale-game") != null);
+                }, commandLine: GameSettings.Flag("upscale-game") || GameSettings.Arg("upscale-game") != null,
+                description: "Where the upscaler is used: movies only, or the game as well when Render scale is below 100%.");
             // lane B60 (skip-fmv): "Skip FMV" button in the lower left while a movie plays (after the mouse moves)
             SectionHeader(GraphicsPage, "Movies");
             ChoiceRow(GraphicsPage, "Skip FMV button", OffOnLabels, () => SkipFmvEffective() ? 1 : 0,
                 i => { if (SkipFmvOverridden) return; _prefs.SkipFmvButton = i != 0; },
-                commandLine: SkipFmvOverridden);
+                commandLine: SkipFmvOverridden,
+                description: "Shows a Skip FMV button in the lower left while a movie plays, once the mouse moves.");
             // lane B344 (cutscene-skip-fast): "Skip cutscene" button over in-engine cutscenes (after 4 s, while the mouse moves)
             ChoiceRow(GraphicsPage, "Skip cutscene button", OffOnLabels, () => SkipCutsceneEffective() ? 1 : 0,
                 i => { if (SkipCutsceneOverridden) return; _prefs.SkipCutsceneButton = i != 0; },
-                commandLine: SkipCutsceneOverridden);
+                commandLine: SkipCutsceneOverridden,
+                description: "Shows a Skip cutscene button over in-engine cutscenes after 4 s, while the mouse moves.");
             // lane B119 (movie-fsr3): live AMD FSR 3 30 -> 60 fps movie frame generation (default On, Remastered only)
             bool movieFgCli = Looks.FrameGen.MovieFrameGenRuntime.CliOverride.HasValue;
             ChoiceRow(GraphicsPage, "60 fps movies", OffOnLabels,
@@ -401,18 +430,24 @@ namespace FFXU.Runtime.UI
                 }, commandLine: movieFgCli,
                 enabledWhen: () => !Looks.LiveLook.Classic && Looks.FrameGen.MovieFrameGenResources.HasComputeSupport,
                 statusText: () => (Looks.LiveLook.Classic || !Looks.FrameGen.MovieFrameGenResources.HasComputeSupport)
-                    ? Looks.FrameGen.MovieFrameGenRuntime.Label(_prefs, Looks.FrameGen.MovieFrameGenResources.HasComputeSupport) : null);
-            Audio("Master", () => _prefs.Master, () => _prefs.MuteMaster, (v, m) => { _prefs.Master = v; _prefs.MuteMaster = m; }, "master-volume");
+                    ? Looks.FrameGen.MovieFrameGenRuntime.Label(_prefs, Looks.FrameGen.MovieFrameGenResources.HasComputeSupport) : null,
+                description: "Generates in-between frames so the 30 fps movies play at 60. Remastered only, at 1× speed.");
+            Audio("Master", () => _prefs.Master, () => _prefs.MuteMaster, (v, m) => { _prefs.Master = v; _prefs.MuteMaster = m; }, "master-volume",
+                description: "Scales every other volume. Its speaker button mutes all sound.");
             Audio("Music", () => _prefs.Music, () => _prefs.MuteMusic, (v, m) => { _prefs.Music = v; _prefs.MuteMusic = m; });
             Audio("Sound effects", () => _prefs.Effects, () => _prefs.MuteEffects, (v, m) => { _prefs.Effects = v; _prefs.MuteEffects = m; });
             Audio("Voice", () => _prefs.Voice, () => _prefs.MuteVoice, (v, m) => { _prefs.Voice = v; _prefs.MuteVoice = m; });
-            Audio("Movies", () => _prefs.Movies, () => _prefs.MuteMovies, (v, m) => { _prefs.Movies = v; _prefs.MuteMovies = m; });
-            Audio("Background volume", () => _prefs.Background, () => _prefs.MuteBackground, (v, m) => { _prefs.Background = v; _prefs.MuteBackground = m; });
+            Audio("Movies", () => _prefs.Movies, () => _prefs.MuteMovies, (v, m) => { _prefs.Movies = v; _prefs.MuteMovies = m; },
+                description: "The soundtrack of a replacement movie from a pack or mod. The game's own movies ignore it.");
+            Audio("Background volume", () => _prefs.Background, () => _prefs.MuteBackground, (v, m) => { _prefs.Background = v; _prefs.MuteBackground = m; },
+                description: "How loud everything is while another window is in front of the game.");
             // lane B24 (audio-buses): music and ambience in real time (Normal) or at the game's speed; live
             ChoiceRow(AudioPage, "Music speed", BusSpeedLabels, () => Run().MusicAtGameSpeed ? 1 : 0,
-                i => { _prefs.MusicAtGameSpeed = i != 0; ApplyBusSpeeds(Run()); }, overrideArg: "music-speed");
+                i => { _prefs.MusicAtGameSpeed = i != 0; ApplyBusSpeeds(Run()); }, overrideArg: "music-speed",
+                description: "Normal plays music in real time at every game speed; Game speed stretches it along with the game.");
             ChoiceRow(AudioPage, "Ambience speed", BusSpeedLabels, () => Run().AmbienceAtGameSpeed ? 1 : 0,
-                i => { _prefs.AmbienceAtGameSpeed = i != 0; ApplyBusSpeeds(Run()); }, overrideArg: "ambience-speed");
+                i => { _prefs.AmbienceAtGameSpeed = i != 0; ApplyBusSpeeds(Run()); }, overrideArg: "ambience-speed",
+                description: "Normal plays the room's ambience in real time at every game speed; Game speed follows the game.");
             // lane B356 (esc-music): music and ambience keep playing in the Esc menu by default; live
             ChoiceRow(AudioPage, "Music in the Esc menu", EscMusicLabels, () => EscMusicPausedEffective() ? 1 : 0,
                 i =>
@@ -434,20 +469,24 @@ namespace FFXU.Runtime.UI
             {
                 _prefs.Speed = UserSettings.Speeds[index];
                 _game?.SetSpeed(Run().Speed);
-            }, UserSettings.Speeds.Length / 2, "speed", wheelSteps: true);
+            }, UserSettings.Speeds.Length / 2, "speed", wheelSteps: true,
+                description: "How fast the game runs, from ¼× to 16×. Most timed mini-games drop to 1× while they run.");
             // lane B43 (always-1x): read every frame by the effects, so it takes effect at once
             ChoiceRow(3, "Flickering lights at normal speed", OffOnLabels, () => AlwaysAtOne.On ? 1 : 0,
-                i => _prefs.AlwaysAtOne = i != 0, overrideArg: "always-1x");
+                i => _prefs.AlwaysAtOne = i != 0, overrideArg: "always-1x",
+                description: "Flickering lights and flashing waterfalls (a short list) animate at 1× whatever the game speed.");
             // lane R5 / B75: read every game update; Classic turns ragdolls off, greyed and unchangeable while Classic is on
             bool? ragdollArg = ParseRagdollArg(GameSettings.Arg("ragdolls"));
             ChoiceRow(GamePage, "KO'd fighters", RagdollLabels, () => Looks.LiveLook.Classic ? 0 : ((ragdollArg ?? _prefs.Ragdolls) ? 1 : 0),
                 i => { if (Looks.LiveLook.Classic || ragdollArg.HasValue) return; _prefs.Ragdolls = i != 0; },
                 overrideArg: "ragdolls", enabledWhen: () => !Looks.LiveLook.Classic,
-                statusText: () => Looks.LiveLook.Classic ? RagdollLabel(_prefs, true, ragdollArg) : null);
+                statusText: () => Looks.LiveLook.Classic ? RagdollLabel(_prefs, true, ragdollArg) : null,
+                description: "How a knocked-out fighter falls: as a physics ragdoll, or as the game animates it. Remastered only.");
             // lane B52 (battle-cameras): the battle camera toolbar, read by the battle's HUD every update, so it takes effect at once
             ChoiceRow(3, "Battle camera controls", OffOnLabels,
                 () => (FFXU.Runtime.UI.Battle.BattleCameraBar.Forced ?? _prefs.BattleCameras) ? 1 : 0,
-                i => _prefs.BattleCameras = i != 0, overrideArg: "battle-cameras");
+                i => _prefs.BattleCameras = i != 0, overrideArg: "battle-cameras",
+                description: "In battle, a small bar and a key step through the battle's cameras and back to Auto.");
             // Optional full-party AP share (default Off): gives all party members AP at end of battle as if they had participated.
             ChoiceRow(GamePage, "AP share", OffOnLabels, () => ApShareEffective() ? 1 : 0,
                 i => { if (ApShareOverridden) return; _prefs.ApShare = i != 0; },
@@ -463,46 +502,57 @@ namespace FFXU.Runtime.UI
                 () => (Looks.LiveLook.Classic && PickupToasts.Forced != true) ? 0 : ((PickupToasts.Forced ?? !_prefs.ClassicPickups) ? 1 : 0),
                 i => { if (Looks.LiveLook.Classic && PickupToasts.Forced != true) return; _prefs.ClassicPickups = i == 0; },
                 overrideArg: "pickups", enabledWhen: () => !(Looks.LiveLook.Classic && PickupToasts.Forced != true),
-                statusText: () => (Looks.LiveLook.Classic && PickupToasts.Forced != true) ? PickupsLabel(_prefs, true, PickupToasts.Forced) : null);
+                statusText: () => (Looks.LiveLook.Classic && PickupToasts.Forced != true) ? PickupsLabel(_prefs, true, PickupToasts.Forced) : null,
+                description: "What a chest gives shows as a toast (the game's window closes at once) or in the game's own window.");
             // lane B98 (msg-skip): Fast (1/10) (default) cuts unvoiced dialogue locks to 1/10 with a 0.15 s floor; Classic keeps the game's own
             ChoiceRow(GamePage, "Message skip", MessageSkipLabels, () => MessageSkipFastEffective() ? 1 : 0,
                 i => { if (MessageSkipOverridden) return; _prefs.ClassicMessageSkip = i == 0; },
-                commandLine: MessageSkipOverridden);
+                commandLine: MessageSkipOverridden,
+                description: "Fast lets unvoiced dialogue be dismissed after a tenth of its usual wait; Classic keeps the game's.");
             // lane B33 (cloister-skip): Ask (default) offers the panel on entering an unfinished Cloister of Trials; Off hides it
             ChoiceRow(3, "Cloister of Trials", CloisterLabels, () => Cloister.CloisterRules.AskEnabled ? 1 : 0,
-                i => _prefs.CloisterSkipAsk = i != 0, overrideArg: "cloister-skip");
+                i => _prefs.CloisterSkipAsk = i != 0, overrideArg: "cloister-skip",
+                description: "Ask offers to skip an unfinished Cloister of Trials when you enter it; Off never asks.");
             // lane B196 (aeon-tutorial): Skip (default) skips a story tutorial as it opens; Show plays it with a Skip button
             ChoiceRow(3, "Story tutorials", TutorialLabels, () => _prefs.AutoSkipTutorials ? 1 : 0,
-                i => _prefs.AutoSkipTutorials = i != 0, overrideArg: "tutorial-skip");
+                i => _prefs.AutoSkipTutorials = i != 0, overrideArg: "tutorial-skip",
+                description: "Skip ends each story tutorial as it opens; Show plays it, with a Skip tutorial button.");
             // lane B248: the lightning dodge keeps the player's speed by default; x1 holds it like the other mini-games
             ChoiceRow(3, "Lightning dodge", LightningLabels, () => _prefs.LightningDodgeAtOne ? 1 : 0,
-                i => _prefs.LightningDodgeAtOne = i != 0, overrideArg: "lightning-dodge-1x");
+                i => _prefs.LightningDodgeAtOne = i != 0, overrideArg: "lightning-dodge-1x",
+                description: "The Thunder Plains lightning dodge keeps your game speed, or runs at 1× like the other mini-games.");
             // lane B283 (blitz-techcopy): Blitzball section; auto Tech Copy (default Off)
             SectionHeader(GamePage, "Blitzball");
             ChoiceRow(GamePage, Blitz.BlitzAutoTechCopy.RowName, OffOnLabels, () => BlitzAutoTechCopyEffective() ? 1 : 0,
                 i => { if (BlitzAutoTechCopyOverridden) return; _prefs.BlitzAutoTechCopy = i != 0; },
                 commandLine: BlitzAutoTechCopyOverridden);
             SettingNote(GamePage, Blitz.BlitzAutoTechCopy.Note);
-            ChoiceRow(3, "Skip intro · next launch", OffOnLabels, () => _prefs.SkipIntro ? 1 : 0, i => _prefs.SkipIntro = i != 0, overrideArg: "skip-intro");
+            ChoiceRow(3, "Skip intro · next launch", OffOnLabels, () => _prefs.SkipIntro ? 1 : 0, i => _prefs.SkipIntro = i != 0, overrideArg: "skip-intro",
+                description: "Skips the start-up logos and opening screens. The story's opening movie still plays.");
             // lane B14 (save-anywhere)
-            ChoiceRow(3, "Save anywhere", SaveAnywhereLabels, () => _prefs.AnywhereSaves ? 1 : 0, i => _prefs.AnywhereSaves = i != 0);
+            ChoiceRow(3, "Save anywhere", SaveAnywhereLabels, () => _prefs.AnywhereSaves ? 1 : 0, i => _prefs.AnywhereSaves = i != 0,
+                description: "Off hides Quick save, Keep as a save and the quick save key, for a run without them.");
             Choice(3, "Quick save slots", () => _prefs.QuickSlots.ToString(System.Globalization.CultureInfo.InvariantCulture), d =>
-                _prefs.QuickSlots = QuickSlotChoices[Cycle(Array.IndexOf(QuickSlotChoices, NearestQuickSlots(_prefs.QuickSlots)), d, QuickSlotChoices.Length)]);
+                _prefs.QuickSlots = QuickSlotChoices[Cycle(Array.IndexOf(QuickSlotChoices, NearestQuickSlots(_prefs.QuickSlots)), d, QuickSlotChoices.Length)],
+                description: "How many quick saves are kept; the oldest unpinned one gives way to a new one.");
             Choice(3, "Text language · restart", () => _prefs.TextLanguage.Length == 0 ? "Game default" : _prefs.TextLanguage.ToUpperInvariant(), d =>
             {
                 var codes = GameSettings.GameLanguages;
                 int next = Cycle(Array.IndexOf(codes, _prefs.TextLanguage) + 1, d, codes.Length + 1);
                 _prefs.TextLanguage = next == 0 ? "" : codes[next - 1];
-            }, "language");
-            Choice(3, "Game folder", () => FolderChangeAvailable ? "Change…" : "After the game starts", _ => ChangeFolder());
+            }, "language", description: "The language of the game's text. Game default keeps its own setting. Takes effect after a restart.");
+            Choice(3, "Game folder", () => FolderChangeAvailable ? "Change…" : "After the game starts", _ => ChangeFolder(),
+                description: "Choose another copy of the game, used at the next start. Only once the game has started.");
             Ui.Label(_pages[3], "ui-copy", "Voice follows the game language. Story dialogue keeps its in-game settings.");
             // lane B39 (first-person-turn): the leader faces where the First person view looks
             ChoiceRow(4, "First person turns the leader", OffOnLabels, () => _prefs.FirstPersonTurnsLeader ? 1 : 0,
-                i => _prefs.FirstPersonTurnsLeader = i != 0);
+                i => _prefs.FirstPersonTurnsLeader = i != 0,
+                description: "In First person view, the standing party leader turns to face where you look.");
             // lane B70 (click-to-move): click/tap floor to walk, click NPC/object to talk
             ChoiceRow(4, "Click to move", OffOnLabels,
                 () => (Field.ClickToMove.ClickToMoveController.Forced ?? _prefs.ClickToMove) ? 1 : 0,
-                i => _prefs.ClickToMove = i != 0, overrideArg: "click-to-move");
+                i => _prefs.ClickToMove = i != 0, overrideArg: "click-to-move",
+                description: "Click or tap the floor to walk there; click a person, chest or save sphere to walk up and use it.");
             // lane B359 (hold-repeat): button row (Normal / Fast / Fastest, default Fast) live-applied to every FFXU and native menu
             _repeatSpeed = ChoiceRow(ControlsPage, "Menu repeat speed", MenuRepeat.Labels,
                 () => (int)(MenuRepeat.CliOverride ?? MenuRepeat.Clamp(_prefs.MenuRepeatSpeed)),
@@ -511,22 +561,28 @@ namespace FFXU.Runtime.UI
                     if (MenuRepeat.CliOverride.HasValue) return;
                     _prefs.MenuRepeatSpeed = (int)MenuRepeat.Clamp(index);
                     MenuRepeat.Apply(_prefs.MenuRepeatSpeed);
-                }, -1, overrideArg: "menu-repeat", commandLine: MenuRepeat.CliOverride.HasValue);
+                }, -1, overrideArg: "menu-repeat", commandLine: MenuRepeat.CliOverride.HasValue,
+                description: "How fast a held direction repeats in menus: Normal, Fast or Fastest.");
             BuildControlColumns();
             // lane B273/B280: the window's range (InterfaceScale), 100% = 0.8x of the size before
-            ScaleRow(InterfacePage, "Interface scale");
-            ChoiceRow(5, "Auto-hide cursor", OffOnLabels, () => _prefs.AutoHideCursor ? 1 : 0, i => _prefs.AutoHideCursor = i != 0);
-            ChoiceRow(5, "Show FPS", OffOnLabels, () => FpsHud.Visible ? 1 : 0, i => { FpsHud.Visible = i != 0; _prefs.ShowFps = FpsHud.Visible; });
+            ScaleRow(InterfacePage, "Interface scale",
+                description: "The size of FFXU's menus, dialogue and HUD. The range depends on the window.");
+            ChoiceRow(5, "Auto-hide cursor", OffOnLabels, () => _prefs.AutoHideCursor ? 1 : 0, i => _prefs.AutoHideCursor = i != 0,
+                description: "Hides the mouse pointer during play after 2.5 s without movement. Menus always show it.");
+            ChoiceRow(5, "Show FPS", OffOnLabels, () => FpsHud.Visible ? 1 : 0, i => { FpsHud.Visible = i != 0; _prefs.ShowFps = FpsHud.Visible; },
+                description: "A frame rate counter and a frame-time graph at the top left. The - key toggles it too.");
             // lane R3: the backdrop reads the mode each frame, so a change shows behind the menu at once.
             ChoiceRow(5, "Menu background", Looks.MenuBackgroundSettings.ModeNames, () => (int)PcMenuBackdrop.Settings.Mode, i =>
             {
                 PcMenuBackdrop.Settings.Mode = (Looks.MenuBackground)i;
-            }, overrideArg: "menu-background");
+            }, overrideArg: "menu-background",
+                description: "What shows behind the Esc menu: moving water glass, a plain blur, or a dimmed picture.");
             // lane B107 / B121 (drops-3d / spoils-classic): turning 3D models for dropped equipment on the battle results screen (both looks)
             bool spoils3dCli = Battle.SpoilsModelRules.CliOverride().HasValue;
             ChoiceRow(InterfacePage, "3D spoils", OffOnLabels, () => (Battle.SpoilsModelRules.CliOverride() ?? _prefs.Spoils3D) ? 1 : 0,
                 i => { if (spoils3dCli) return; _prefs.Spoils3D = i != 0; },
-                commandLine: spoils3dCli);
+                commandLine: spoils3dCli,
+                description: "The battle results show dropped weapons and armour as slowly turning 3D models.");
             // lane B371 / B397 (map-fog / fog-reveal): Minimap rows (prefixed like Subtitle rows; no standalone Map header
             // since the Interface rows below are unrelated to the map).
             bool? mapFogArg = RoomMap.MapSettings.ParseSwitch(MapFogArgForTest ?? GameSettings.Arg("minimap-fog"));
@@ -547,7 +603,8 @@ namespace FFXU.Runtime.UI
                 {
                     if (roomNumberArg.HasValue) return;
                     _prefs.Minimap.RoomNumber = i != 0 ? 1 : 0;
-                }, commandLine: roomNumberArg.HasValue);
+                }, commandLine: roomNumberArg.HasValue,
+                description: "Shows the map's number and room code (like Map 53 · ptkl10) beside the room map's place name.");
             // Vanilla Sphere Grid background (default Off: shares Remastered field menu backdrop; On: deep-space cosmos)
             ChoiceRow(InterfacePage, "Vanilla sphere grid bg", OffOnLabels,
                 () => SphereGridBackgroundRules.Enabled(_prefs.VanillaSphereGridBackground, SphereGridBackgroundRules.CliOverride) ? 1 : 0,
@@ -556,7 +613,8 @@ namespace FFXU.Runtime.UI
                     if (SphereGridBackgroundRules.CliPinned) return;
                     _prefs.VanillaSphereGridBackground = i != 0;
                 },
-                overrideArg: "vanilla-sphere-grid-bg", commandLine: SphereGridBackgroundRules.CliPinned);
+                overrideArg: "vanilla-sphere-grid-bg", commandLine: SphereGridBackgroundRules.CliPinned,
+                description: "The Sphere Grid draws the original FFX's deep-space background instead of the field menu's.");
             // lane B184 (subtitle-look): the soft dark band behind subtitles and other bare lines (off by default; in
             // both looks since lane B216)
             bool subtitleBgCli = MessageView.SubtitleBackgroundArg.HasValue;
@@ -567,11 +625,15 @@ namespace FFXU.Runtime.UI
                     if (subtitleBgCli) return;
                     _prefs.SubtitleBackground = i != 0;
                     _ui.Messages?.SyncBands();
-                }, commandLine: subtitleBgCli);
+                }, commandLine: subtitleBgCli,
+                description: "Draws a soft dark band behind subtitles and other lines that have no plate.");
             ChoiceRow(InterfacePage, "Subtitle speaker", MessageView.SubtitleNameStyles,
                 () => MessageView.SubtitleNameStyle(_prefs.SubtitleNameStyle),
-                i => _prefs.SubtitleNameStyle = i);
-            SubtitleScaleRow(InterfacePage, "Subtitle size"); // lane B282: 50%-200% on top of Interface scale
+                i => _prefs.SubtitleNameStyle = i,
+                description: "The speaker's name before a subtitle: tinted, in a badge, or gold. Legacy keeps it inside the text.");
+            // lane B282: 50%-200% on top of Interface scale
+            SubtitleScaleRow(InterfacePage, "Subtitle size",
+                description: "Subtitle text size, 50% to 200%, on top of Interface scale. Confirm returns to the default.");
             // lane B217 (autosave-chocobo): Chocobo (default), Text ("Autosaving…"), or Off
             bool autosaveIndicatorCli = AutosaveChocobo.CliPinned;
             ChoiceRow(InterfacePage, "Autosave indicator", AutosaveChocobo.ModeNames,
@@ -580,7 +642,8 @@ namespace FFXU.Runtime.UI
                 {
                     if (autosaveIndicatorCli) return;
                     _prefs.AutosaveIndicator = i;
-                }, commandLine: autosaveIndicatorCli);
+                }, commandLine: autosaveIndicatorCli,
+                description: "What appears at the bottom right while the game autosaves: a chocobo, text or nothing.");
             BuildModsPage(); // lane B62
             if (DeveloperPageIndex >= 0)
             {
@@ -1296,6 +1359,29 @@ namespace FFXU.Runtime.UI
                 }
             description = null; label = null; return false;
         }
+        /// <summary>What a row is (lane B406): the Settings-descriptions test describes the settings alone.</summary>
+        internal enum RowKind { Setting, Binding, ModCard, ModSetting, Developer }
+
+        /// <summary>
+        /// Lane B406: every row of a page in order, with its kind, its description and the elements that show the two.
+        /// <see cref="RowKind.Setting"/> is a row the shared helpers build (a stepper, a button row, a slider);
+        /// a <see cref="RowKind.Binding"/> is a Controls key binding, a mod card is a Mods page card or one of its
+        /// inner settings, and a developer row is on the Developer page (dev builds only).
+        /// </summary>
+        internal IReadOnlyList<(string Name, RowKind Kind, string Description, VisualElement Element, Label Label)> RowsForTest(int page)
+        {
+            var list = new List<(string, RowKind, string, VisualElement, Label)>(_rows[page].Count);
+            foreach (var r in _rows[page])
+            {
+                RowKind kind = r.ModCard != null ? (r.ModSetting != null ? RowKind.ModSetting : RowKind.ModCard)
+                    : r.Column >= 0 ? RowKind.Binding
+                    : page == DeveloperPageIndex ? RowKind.Developer
+                    : RowKind.Setting;
+                list.Add((r.Name, kind, r.Description, r.Element, r.DescriptionLabel));
+            }
+            return list;
+        }
+
         /// <summary>Enter or the pad's South on a row: a slider row's own confirm (mute, back to 100%), else a
         /// step.</summary>
         private void Confirm(Row row) => Change(row, row.Audio != null || row.Scale != null || row.SubtitleScale != null ? 0 : 1);
@@ -2035,17 +2121,20 @@ namespace FFXU.Runtime.UI
                     commandLine: modsCliPinned,
                     statusText: () => LuaModsStatusNote(_prefs.Mods,
                         UserSettings.ModsForRun(_prefs.Mods, GameSettings.Arg, GameSettings.Flag, UserSettings.Automated),
-                        modsCliPinned));
+                        modsCliPinned),
+                    description: "Whether the Lua mods in FFXU's mods folder run. Off stops them all; On loads them again.");
                 _modsTopRows.Add(_rows[page][_rows[page].Count - 1]);
                 _modsStatus = Ui.Label(_pages[page], "ui-copy", ModsPage.Status);
                 // lane B290: the mods' actions (the same page as Esc › Mods) and the cheat gate
-                Choice(page, "Mod actions", ModActionsText, _ => OpenModActions?.Invoke(), enabledWhen: () => ModActions.Count > 0);
+                Choice(page, "Mod actions", ModActionsText, _ => OpenModActions?.Invoke(), enabledWhen: () => ModActions.Count > 0,
+                    description: "Opens the Esc menu's Mods page, which lists the actions the installed mods offer.");
                 _modActionsRow = _rows[page][_rows[page].Count - 1];
                 _modsTopRows.Add(_modActionsRow);
                 ChoiceRow(page, "Allow cheat mods", OffOnLabels,
                     () => (_prefs.AllowCheatMods || GameSettings.Flag("allow-cheat-mods")) ? 1 : 0,
                     i => { if (GameSettings.Flag("allow-cheat-mods")) return; _prefs.AllowCheatMods = i != 0; },
-                    commandLine: GameSettings.Flag("allow-cheat-mods"));
+                    commandLine: GameSettings.Flag("allow-cheat-mods"),
+                    description: "Lets mods run game-changing actions (cheats). Off, every mod is refused them.");
                 _modsTopRows.Add(_rows[page][_rows[page].Count - 1]);
 
                 _modCardsHost = new VisualElement { name = "mods-cards-host" };

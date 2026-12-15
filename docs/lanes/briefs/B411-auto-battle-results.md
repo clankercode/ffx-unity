@@ -30,3 +30,9 @@ report's saves (none were copied):
 - `tools/unity.sh check`; `tools/unity.sh test EditMode "BattleEnd|Results|Booster|PcSettings|OptionsPanel|QuitCodes|SelfTestRetapGuard|FloatSortGuard|AllocationWindowsRuleTests|UiOrderTests"`.
 - Live: a developer save with auto battle on, 3 battles in a row, on then off; a battle with an item drop and one with
   a level-up; `FFXU_XLEFT_DIR=/data/shared/ffxu-runs/auto-battle-results`. Developer saves only.
+
+## Lead note (2026-12-16 00:5x)
+
+B402 battle-ui-polish landed `EmptyResultsSkip` (skips fully empty results by tapping through the game's own waits,
+states 0x13/0x1a). Reuse its step/tap seam for the auto-battle skip; don't add a second tapper. B402's review also
+notes a steal of an item already held at 99 isn't counted as a gain; keep that in mind if the rule is shared.

@@ -65,15 +65,21 @@ namespace FFXU.Runtime.UI.FieldMenu
         public bool Enough => Known && Owned >= Need;
     }
 
-    /// <summary>Lane B211: a row's extra: a gear row's abilities, slots, wearer and flags; an ability row's items owned.</summary>
+    /// <summary>Lane B211/B410: a row's extra: a gear row's abilities, slots, owner, wearer, flags and sell price; an ability row's items owned.</summary>
     public struct ExtraMenusRowExt
     {
         public const ushort NoAbility = 0xff;
+        public const uint SellUnknown = 0xffff_ffff;
         public ushort A0, A1, A2, A3;
         public byte Slots;
         public byte EquippedBy;
         public byte GearFlags;
         public byte Owned;
+        public byte OwnerChr;
+        public uint SellPrice;
+
+        public bool IsEquipped => EquippedBy != 0xff;
+        public bool SellKnown => SellPrice != SellUnknown;
 
         public ushort Ability(int i) => i switch { 0 => A0, 1 => A1, 2 => A2, 3 => A3, _ => NoAbility };
 
@@ -102,7 +108,7 @@ namespace FFXU.Runtime.UI.FieldMenu
             }
         }
         public static ExtraMenusRowExt Empty => new ExtraMenusRowExt
-            { A0 = NoAbility, A1 = NoAbility, A2 = NoAbility, A3 = NoAbility, EquippedBy = 0xff };
+            { A0 = NoAbility, A1 = NoAbility, A2 = NoAbility, A3 = NoAbility, EquippedBy = 0xff, OwnerChr = 0xff, SellPrice = SellUnknown };
     }
 
     /// <summary>
@@ -112,7 +118,7 @@ namespace FFXU.Runtime.UI.FieldMenu
     /// </summary>
     public sealed class ExtraMenusState
     {
-        public const ushort WireVersion = 2;
+        public const ushort WireVersion = 3;
         public const int HeaderBytes = 104;
         public const int HelpBytes = 128;
         public const int Labels = 16;
@@ -129,9 +135,9 @@ namespace FFXU.Runtime.UI.FieldMenu
         public const int MaxOverdrives = 16;
         public const int ExtCommands = ExtStats + 10 * StatBytes;
         public const int ExtRows = ExtCommands + 2 * (MaxCommands + MaxOverdrives);
-        public const int RowExtBytes = 12;
+        public const int RowExtBytes = 20;
         public const int ExtGear = ExtRows + RowExtBytes * MaxRows;
-        public const int ExtDialog = ExtGear + 24;
+        public const int ExtDialog = ExtGear + 28;
         public const int DialogText = 128;
         public const int DialogLabel = 32;
         public const int WireBytes = ExtDialog + 8 + DialogText + 2 * DialogLabel;
@@ -351,6 +357,8 @@ namespace FFXU.Runtime.UI.FieldMenu
                 EquippedBy = s[9],
                 GearFlags = s[10],
                 Owned = s[11],
+                OwnerChr = s[12],
+                SellPrice = BinaryPrimitives.ReadUInt32LittleEndian(s.Slice(16)),
             };
         }
 
@@ -361,6 +369,8 @@ namespace FFXU.Runtime.UI.FieldMenu
             BinaryPrimitives.WriteUInt16LittleEndian(s.Slice(4), r.A2);
             BinaryPrimitives.WriteUInt16LittleEndian(s.Slice(6), r.A3);
             s[8] = r.Slots; s[9] = r.EquippedBy; s[10] = r.GearFlags; s[11] = r.Owned;
+            s[12] = r.OwnerChr;
+            BinaryPrimitives.WriteUInt32LittleEndian(s.Slice(16), r.SellPrice);
         }
 
         private void ParseV2(byte[] b)

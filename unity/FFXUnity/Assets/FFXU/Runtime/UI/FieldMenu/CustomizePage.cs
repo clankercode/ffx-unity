@@ -2,6 +2,7 @@
 #nullable enable
 using System.Text;
 using FFXU.Api;
+using FFXU.Runtime.EquipmentMarks;
 using FFXU.Runtime.UI.Battle;
 using UnityEngine.UIElements;
 
@@ -22,7 +23,7 @@ namespace FFXU.Runtime.UI.FieldMenu
         public override string Title => "Customize";
 
         private readonly CustomizeModel _model = new();
-        private readonly Label _pieceKind, _pieceCelestial, _pieceName, _pieceWearer, _pieceStatus;
+        private readonly Label _pieceKind, _pieceMark, _pieceCelestial, _pieceEquipped, _pieceName, _piecePrice, _pieceWearer, _pieceStatus;
         private readonly VisualElement _piece;
         private readonly VisualElement[] _slotRows = new VisualElement[4];
         private readonly Label[] _cells = new Label[4];
@@ -63,10 +64,18 @@ namespace FFXU.Runtime.UI.FieldMenu
             _piece.AddToClassList("xm-board");
             var head = Box(_piece, "equip-slot-head");
             _pieceKind = Ui.Label(head, "equip-slot-kind", "");
+            _pieceMark = Ui.Label(head, "ui-gear-mark", "");
+            Ui.Show(_pieceMark, false);
             _pieceCelestial = Ui.Label(head, "equip-slot-celestial", "CELESTIAL");
             Ui.Show(_pieceCelestial, false);
+            _pieceEquipped = Ui.Label(head, "equip-row-badge", "Equipped");
+            _pieceEquipped.AddToClassList("equip-badge-equipped");
+            _pieceEquipped.AddToClassList("xm-slot-equipped");
+            Ui.Show(_pieceEquipped, false);
             _pieceWearer = Ui.Label(head, "equip-slot-count", "");
             _pieceName = Ui.Label(_piece, "equip-slot-name", "");
+            _piecePrice = Ui.Label(_piece, "xm-board-price", "");
+            Ui.Show(_piecePrice, false);
             var slots = Box(_piece, "xm-slots");
             for (int i = 0; i < 4; i++)
             {
@@ -139,13 +148,18 @@ namespace FFXU.Runtime.UI.FieldMenu
         }
 
         protected override int ScrollKey => _gear.Scroll * 1024 + _abilities.Scroll;
+        protected override int ExtraRebuildKey => (MarksOverride ?? EquipmentMarksStore.Current).Version;
+
+        /// <summary>EditMode override: draws with an isolated mark store instead of <see cref="EquipmentMarksStore.Current"/>.</summary>
+        internal EquipmentMarksStore? MarksOverride;
 
         protected override void Apply(Snapshot s, IExtraMenusText text, string help)
         {
             var st = State;
-            _model.Build(st, s, text, Hover, help, st.Tutorial);
+            _model.Build(st, s, text, Hover, help, st.Tutorial, MarksOverride);
             var m = _model;
             bool list = m.Focus == ExtraMenusState.FocusCustomizeList;
+            Panel.EnableInClassList("xm-customize-gear", !list);
             Ui.Text(TitleLabel, m.PieceName.Length > 0 && list ? $"{Title} / {m.PieceName}" : Title);
             // the gear list: the game's rows while it has the input; the piece alone while its abilities are open
             Ui.Show(_gear.Root, !list);
@@ -162,9 +176,21 @@ namespace FFXU.Runtime.UI.FieldMenu
             }
             Ui.Text(_pieceKind, m.PieceKind);
             Ui.Show(_pieceKind, m.PieceKind.Length > 0);
+            bool hasPieceMark = m.PieceMark != EquipmentMark.None;
+            Ui.Show(_pieceMark, hasPieceMark);
+            if (hasPieceMark)
+            {
+                Ui.Text(_pieceMark, EquipmentMarkText.Glyph(m.PieceMark));
+                _pieceMark.EnableInClassList("ui-gear-mark-sale", m.PieceMark == EquipmentMark.ForSale);
+                _pieceMark.EnableInClassList("ui-gear-mark-fav", m.PieceMark == EquipmentMark.Favourite);
+            }
             Ui.Show(_pieceCelestial, m.PieceCelestial);
+            Ui.Show(_pieceEquipped, m.PieceEquipped);
             Ui.Text(_pieceName, m.PieceName.Length > 0 ? m.PieceName : "—");
+            Ui.Text(_piecePrice, m.PiecePrice);
+            Ui.Show(_piecePrice, m.PiecePrice.Length > 0);
             Ui.Text(_pieceWearer, m.PieceWearer);
+            Ui.Show(_pieceWearer, m.PieceWearer.Length > 0);
             for (int i = 0; i < 4; i++)
             {
                 string c = m.PieceCells[i] ?? "";
@@ -223,7 +249,10 @@ namespace FFXU.Runtime.UI.FieldMenu
             {
                 if (i > 0) _sb.Append(" ; ");
                 _sb.Append(rows[i].Name);
-                if (rows[i].Detail.Length > 0) _sb.Append(' ').Append(rows[i].Detail);
+                if (!string.IsNullOrEmpty(rows[i].Detail)) _sb.Append(' ').Append(rows[i].Detail);
+                if (!string.IsNullOrEmpty(rows[i].Price)) _sb.Append(' ').Append(rows[i].Price);
+                if (rows[i].Equipped) _sb.Append(" [E]");
+                if (!string.IsNullOrEmpty(rows[i].Badge)) _sb.Append(' ').Append(rows[i].Badge);
             }
             if (m.CostLine.Length > 0) _sb.Append(" | cost ").Append(m.CostLine).Append(' ').Append(m.CostHave);
             return _sb.ToString();
