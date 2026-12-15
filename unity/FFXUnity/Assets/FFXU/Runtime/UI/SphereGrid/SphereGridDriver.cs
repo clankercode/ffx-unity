@@ -47,6 +47,7 @@ namespace FFXU.Runtime.UI.SphereGrid
             UseSphere = 3,
             Sweep = 4,
             PanelRow = 5,
+            OpenCommandMenu = 6,
         }
 
         private enum StepKind : byte
@@ -203,6 +204,9 @@ namespace FFXU.Runtime.UI.SphereGrid
         internal string LastNotice { get; private set; } = "";
         internal double LastNoticeAt { get; private set; }
         internal bool LastNoticeIsError { get; private set; }
+        internal int PanelTargetRow => _goal == GoalKind.PanelRow ? _panelTargetRow : -1;
+        /// <summary>True while stepping an open list panel via mouse wheel (non-confirming; silent UI, click-through).</summary>
+        internal bool IsPanelWheelScroll => _goal == GoalKind.PanelRow && !_panelConfirm;
 
         /// <summary>Starts switching the active character on the Sphere Grid to <paramref name="targetChr"/> (0..6).</summary>
         internal bool StartSwitchCharacter(int targetChr)
@@ -308,6 +312,39 @@ namespace FFXU.Runtime.UI.SphereGrid
             _panelTargetRow = targetRow;
             _panelConfirm = confirm;
             _panelConfirmed = false;
+            return true;
+        }
+
+        /// <summary>
+        /// Steps an open interactive panel list cursor up or down by one row from a mouse wheel notch.
+        /// Accumulates consecutive wheel notches onto an already-running non-confirming panel scroll goal without
+        /// dropping in-flight taps; refuses to interrupt Move/Use/Sweep goals.
+        /// </summary>
+        internal bool StepPanelWheel(SphereGridPanel? panel, int deltaRows)
+        {
+            if (deltaRows == 0 || panel == null || !panel.Open || !panel.Shown
+                || panel.Handler == 0 || panel.EntryCount <= 1)
+                return false;
+
+            int step = deltaRows > 0 ? 1 : -1;
+            if (_goal == GoalKind.PanelRow && !_panelConfirm && _panelIndex == panel.Panel)
+            {
+                int next = Math.Clamp(_panelTargetRow + step, 0, panel.EntryCount - 1);
+                if (next == _panelTargetRow) return false;
+                _panelTargetRow = next;
+                return true;
+            }
+
+            if (_goal != GoalKind.None) return false;
+            int target = Math.Clamp(panel.Cursor + step, 0, panel.EntryCount - 1);
+            if (target == panel.Cursor) return false;
+            return StartPanelRow(panel.Panel, target, confirm: false);
+        }
+
+        /// <summary>Opens the game's Command panel (Move / Use) using paced game inputs (mouse-only button).</summary>
+        internal bool StartOpenCommandMenu()
+        {
+            BeginGoal(GoalKind.OpenCommandMenu, "Opening command menu...", "", 1);
             return true;
         }
 
@@ -654,6 +691,8 @@ namespace FFXU.Runtime.UI.SphereGrid
                     return StepSweep(board, panel, mode, now);
                 case GoalKind.PanelRow:
                     return StepPanelRow(panel);
+                case GoalKind.OpenCommandMenu:
+                    return StepOpenCommandMenu(mode, panel);
                 default:
                     return StepDecision.Done();
             }
@@ -1055,6 +1094,19 @@ namespace FFXU.Runtime.UI.SphereGrid
             int curCol = cur % cols;
             int tgtCol = _panelTargetRow % cols;
             return StepDecision.Tap(curCol < tgtCol ? ScanRight : ScanLeft);
+        }
+
+        private static StepDecision StepOpenCommandMenu(SphereGridMode mode, SphereGridPanel? panel)
+        {
+            if (mode == SphereGridMode.CommandPanel)
+                return StepDecision.Done();
+            if (mode == SphereGridMode.ConfirmMove || mode == SphereGridMode.QuitConfirm)
+                return StepDecision.Fail("Confirm or cancel pending dialog first");
+            if (mode == SphereGridMode.Browse)
+                return StepDecision.Tap(ScanConfirm);
+            if (mode == SphereGridMode.ItemsPanel)
+                return StepDecision.Tap(ScanCancel);
+            return StepBackToBrowse(mode, panel);
         }
 
         private static StepDecision StepBackToBrowse(SphereGridMode mode, SphereGridPanel? panel)

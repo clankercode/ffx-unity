@@ -2,8 +2,10 @@
 #nullable enable
 using System;
 using FFXU.Api;
+using FFXU.Interop;
 using UnityEngine;
 using UnityEngine.InputSystem;
+using UnityEngine.InputSystem.LowLevel;
 using UnityEngine.TextCore.Text;
 using UnityEngine.UIElements;
 
@@ -43,11 +45,11 @@ namespace FFXU.Runtime.UI
         /// (<see cref="CutsceneSkip.CanStartInEngine"/>) with no movie, nothing of FFXU's over it, no tutorial (its own
         /// button), no map change or scene load.
         /// </summary>
-        internal static bool InEngineCutscene(Snapshot? s, bool movieActive, bool uiBlocked) =>
+        internal static bool InEngineCutscene(Snapshot? s, bool movieActive, bool uiBlocked, int minigame = 0) =>
             s != null
             && !s.World.MapChange && !s.World.SceneLoading
             && !CutsceneSkip.TutorialActive(s) && !CutsceneSkip.TutorialGridOpen(s)
-            && CutsceneSkip.CanStartInEngine(s, movieActive, uiBlocked);
+            && CutsceneSkip.CanStartInEngine(s, movieActive, uiBlocked, minigame);
 
         /// <summary>Pure visibility and click logic, free of Unity objects so EditMode tests reach every branch.</summary>
         internal sealed class Controller
@@ -142,11 +144,16 @@ namespace FFXU.Runtime.UI
 
         private void LateUpdate()
         {
+            if (Logging) MoveProbeMouse();
             bool cutscene = ReadCutscene(out bool otherSkipShown, out bool skipping);
             bool enabled = Enabled;
             bool moved = PollPointerMoved(cutscene && enabled);
             bool show = _controller.Tick(cutscene, enabled, otherSkipShown, skipping, moved, Time.realtimeSinceStartupAsDouble);
-            if (!show && !_visible) return;
+            if (!show && !_visible)
+            {
+                if (Logging) LogState(cutscene, otherSkipShown, skipping, Time.realtimeSinceStartupAsDouble);
+                return;
+            }
             if (show && _button == null) CreatePanel();
             if (_settings != null)
             {
@@ -155,7 +162,60 @@ namespace FFXU.Runtime.UI
                 if (Mathf.Abs(_settings.scale - scale) > 0.001f) _settings.scale = scale;
             }
             SetVisible(show);
+            if (Logging) LogState(cutscene, otherSkipShown, skipping, Time.realtimeSinceStartupAsDouble);
         }
+
+        /// <summary>
+        /// Lane B385: <c>--skip-button-log</c> (a developer run) logs the button's state once a second
+        /// (<c>ffx skip-button: visible .. scene .. map .. mg ..</c>, the mini-game marker's reason last) and keeps a
+        /// mouse of its own moving, so an unattended
+        /// run shows the button wherever the scene rule lets it (<c>--selftest-blitz --blitz-skip-button</c> holds the
+        /// half-time screens for it).
+        /// </summary>
+        private static readonly bool Logging = GameSettings.Flag("skip-button-log");
+        private Mouse? _probeMouse;
+        private bool _probeFlip;
+        private double _nextLogAt = -1;
+
+        /// <summary>Lane B385: a second mouse, current from here on, moves two pixels to and fro every frame.</summary>
+        private void MoveProbeMouse()
+        {
+            if (_probeMouse == null)
+            {
+                _probeMouse = InputSystem.AddDevice<Mouse>();
+                _probeMouse.MakeCurrent();
+            }
+            _probeFlip = !_probeFlip;
+            InputSystem.QueueStateEvent(_probeMouse, new MouseState
+            {
+                position = new Vector2(Screen.width * 0.5f, Screen.height * 0.5f),
+                delta = new Vector2(_probeFlip ? 2f : -2f, 0f),
+            });
+        }
+
+        private void LogState(bool cutscene, bool otherSkipShown, bool skipping, double now)
+        {
+            if (now < _nextLogAt) return;
+            _nextLogAt = now + 1;
+            var host = GameHost.Instance;
+            var s = host != null ? host.View.Current : null;
+            var game = host != null ? host.Game : null;
+            int minigame = MinigameReason(game);
+            Debug.Log(s == null
+                ? "ffx skip-button: visible False scene False (no snapshot)"
+                : $"ffx skip-button: visible {_visible} scene {cutscene} map {s.World.Map} event {s.World.Event}"
+                    + $" ctl {s.World.PlayerControl} mask 0x{s.Menus.MainMask:x} msgs {s.Messages.Count}"
+                    + $" choice {CutsceneSkip.HasChoice(s)} menu {CutsceneSkip.HasBlockingMenu(s)}"
+                    + $" otherSkip {otherSkipShown} skipping {skipping} mg {minigame}");
+        }
+
+        /// <summary>
+        /// Lane B385: the native mini-game marker of the newest update (<see cref="FfxGame.MinigameState"/>, the reason
+        /// in the low byte), 0 while no game runs. The skip's callers hand it to <see cref="CutsceneSkip"/>: a
+        /// mini-game's loop is not a cutscene, even where the player has no control (<see cref="CutsceneSkip.MinigameLoop"/>).
+        /// </summary>
+        internal static int MinigameReason(FfxGame? game) =>
+            game != null && game.IsRunning ? (int)(game.MinigameState() & 0xff) : 0;
 
         /// <summary>The frame's inputs: an in-engine cutscene the skip could start on, another Skip button (or a movie)
         /// up in the same corner, a skip already running.</summary>
@@ -170,7 +230,7 @@ namespace FFXU.Runtime.UI
                 || SkipTutorialButton.Instance is { IsVisible: true };
             skipping = pause != null && pause.Skipping;
             if (host == null || host.Game == null || pause == null || !pause.Warm) return false;
-            return InEngineCutscene(host.View.Current, movieActive, UiBlocked(host, ui!));
+            return InEngineCutscene(host.View.Current, movieActive, UiBlocked(host, ui!), MinigameReason(host.Game));
         }
 
         /// <summary>The skip's own refusals (<c>PauseView.TriggerCutsceneSkip</c>) and every FFXU screen over the game.</summary>

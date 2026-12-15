@@ -223,6 +223,7 @@ namespace FFXU.Runtime.UI
         internal string RowCount(int i) => (uint)i < (uint)_rows.Count && _rows[i].Count != null && i < _shownRows ? _rows[i].Count.text : "";
         internal int RowIcon(int i) => (uint)i < (uint)_rows.Count && _rows[i].Icon != null && i < _shownRows ? _rows[i].Icon.IconIndex : -1;
         internal bool RowIconShown(int i) => (uint)i < (uint)_rows.Count && _rows[i].Icon != null && i < _shownRows && _rows[i].Icon.Shown;
+        internal string RowGearMarkText(int i) => (uint)i < (uint)_rows.Count && _rows[i].GearMark != null && i < _shownRows && _rows[i].GearMark.style.display != DisplayStyle.None ? _rows[i].GearMark.text : "";
         internal bool RowActive(int i) => (uint)i < (uint)_rows.Count && i < _shownRows && _rows[i].Active;
         internal bool RowGreyed(int i) => (uint)i < (uint)_rows.Count && i < _shownRows && _rows[i].Greyed;
 
@@ -243,7 +244,8 @@ namespace FFXU.Runtime.UI
         /// <paramref name="icons"/>: 2D item icon indices from <see cref="ItemIcons"/> (<c>-1</c> none, lane B121).
         /// </summary>
         internal void Present(IReadOnlyList<string> text, int cursor, int scope, IReadOnlyList<bool> enabled, Action<int, bool> local,
-            IReadOnlyList<string> counts, IReadOnlyList<bool> greyed, IReadOnlyList<int> icons = null)
+            IReadOnlyList<string> counts, IReadOnlyList<bool> greyed, IReadOnlyList<int> icons = null,
+            IReadOnlyList<EquipmentMarks.EquipmentMark> gearMarks = null)
         {
             if (_scope != scope)
             {
@@ -324,6 +326,26 @@ namespace FFXU.Runtime.UI
                     else row.Element.Add(row.Icon);
                 }
                 if (row.Icon != null) row.Icon.SetIcon(icon);
+                var gearMark = gearMarks != null && i < gearMarks.Count ? gearMarks[i] : EquipmentMarks.EquipmentMark.None;
+                if (gearMark != EquipmentMarks.EquipmentMark.None && row.GearMark == null)
+                {
+                    row.GearMark = new Label { pickingMode = PickingMode.Ignore, enableRichText = false };
+                    row.GearMark.AddToClassList("ui-gear-mark");
+                    int textIndex = row.Element.IndexOf(row.Text);
+                    if (textIndex >= 0) row.Element.Insert(textIndex, row.GearMark);
+                    else row.Element.Add(row.GearMark);
+                }
+                if (row.GearMark != null)
+                {
+                    bool showMark = gearMark != EquipmentMarks.EquipmentMark.None;
+                    Ui.Show(row.GearMark, showMark);
+                    if (showMark)
+                    {
+                        Ui.Text(row.GearMark, EquipmentMarks.EquipmentMarkText.Glyph(gearMark));
+                        row.GearMark.EnableInClassList("ui-gear-mark-sale", gearMark == EquipmentMarks.EquipmentMark.ForSale);
+                        row.GearMark.EnableInClassList("ui-gear-mark-fav", gearMark == EquipmentMarks.EquipmentMark.Favourite);
+                    }
+                }
                 string count = counts != null && i < counts.Count ? counts[i] : "";
                 if (count.Length > 0 && row.Count == null) { row.Count = Ui.Label(row.Element, "ui-count"); }
                 if (row.Count != null) { Ui.Text(row.Count, count); Ui.Show(row.Count, count.Length > 0); }
@@ -331,6 +353,21 @@ namespace FFXU.Runtime.UI
                 row.Element.EnableInClassList("ui-row-selected", i == cursor);
                 row.Element.EnableInClassList("ui-row-disabled", !row.Active || row.Greyed);
             }
+        }
+
+        /// <summary>Walks the game cursor directly to <paramref name="gameRow"/> (used by favourites-first layout navigation).</summary>
+        internal void SelectGameRow(int gameRow, bool confirm)
+        {
+            SelectGameRow(gameRow, confirm, UnityEngine.Time.realtimeSinceStartupAsDouble);
+        }
+
+        internal void SelectGameRow(int gameRow, bool confirm, double now)
+        {
+            if (gameRow < 0 || !Drives) return;
+            if (!confirm && _intent.ConfirmPending) return;
+            _attempts = 0; _stalls = 0; _distance = -1;
+            _lastRequest = now;
+            _intent.Set(gameRow, confirm);
         }
 
         internal void Select(int row, bool confirm)
@@ -387,15 +424,23 @@ namespace FFXU.Runtime.UI
 
         internal void Pump(GameHost host, double now, bool blocked)
         {
-            if (blocked || !Root.visible || Root.panel == null || now - _lastRequest > 2 || _attempts > Math.Max(16, 2 * _shownRows)
-                || !Drives)
-            { _intent.Clear(); return; }
+            if (!Root.visible || Root.panel == null) { _intent.Clear(); return; }
             for (var ancestor = Root; ancestor != null; ancestor = ancestor.parent)
                 if (ancestor.style.display.value == DisplayStyle.None) { _intent.Clear(); return; }
             if (host.View.Current is not { } state) return;
+            int scan = NextPumpScan(state.Update, now, blocked);
+            if (scan != 0) host.TapUpdates(scan);
+        }
+
+        /// <summary>Computes the next scan code for an active walk (progress-based timeout so long gear lists never time out mid-walk).</summary>
+        internal int NextPumpScan(uint update, double now, bool blocked)
+        {
+            int rowCap = Total > 0 && Total < 1000 ? Math.Max(_shownRows, Total) : _shownRows;
+            if (blocked || now - _lastRequest > 4 || _attempts > Math.Max(16, 2 * rowCap) || !Drives)
+            { _intent.Clear(); return 0; }
             // Wait for the press and its release to be sampled before calculating another
             // step from the authoritative cursor. Do not enqueue duplicate moves on a slow frame.
-            if (_waiting && unchecked(state.Update - _sentAt) < 5) return;
+            if (_waiting && unchecked(update - _sentAt) < 5) return 0;
             _waiting = false;
             int current = AbsoluteCursor >= 0 ? AbsoluteCursor : (_cursor < 0 ? -1 : Base + _cursor);
             if (_columns > 0 && _intent.Target >= 0 && current >= 0)
@@ -403,18 +448,20 @@ namespace FFXU.Runtime.UI
                 // Each tap is planned again from the game's cursor. One that took the cursor further from the row
                 // asked for means the layout isn't the game's: give up rather than swing (re-asked by the next pick).
                 int distance = _intent.Distance(current, _columns);
-                if (_distance >= 0 && distance > _distance) { WrongWays++; _intent.Clear(); _distance = -1; return; }
+                if (_distance >= 0 && distance > _distance) { WrongWays++; _intent.Clear(); _distance = -1; return 0; }
+                // Progress toward target refreshes the stall clock so walking 30+ rows in a reordered gear list succeeds.
+                if (_distance >= 0 && distance < _distance) { _stalls = 0; _lastRequest = now; }
                 // a tap the game didn't take (a window still opening) is sent again a few times
-                if (_distance >= 0 && distance == _distance && distance > 0 && ++_stalls > 6) { _intent.Clear(); _distance = -1; return; }
+                if (_distance >= 0 && distance == _distance && distance > 0 && ++_stalls > 6) { _intent.Clear(); _distance = -1; return 0; }
                 _distance = distance;
             }
             int scan = _columns > 0 ? _intent.Next(current, _columns, Total) : _intent.Next(current, _horizontal);
-            if (scan == 0) { _distance = -1; return; }
+            if (scan == 0) { _distance = -1; return 0; }
             if (scan == 0x1c) Confirms++;
             _attempts++;
-            host.TapUpdates(scan);
-            _sentAt = state.Update;
+            _sentAt = update;
             _waiting = true;
+            return scan;
         }
 
         private sealed class Row
@@ -422,6 +469,7 @@ namespace FFXU.Runtime.UI
             internal readonly VisualElement Element;
             internal readonly Label Mark, Text;
             internal ItemIconElement Icon;
+            internal Label GearMark;
             internal Label Count;
             internal bool Active, Greyed;
             internal int Touch = -1;

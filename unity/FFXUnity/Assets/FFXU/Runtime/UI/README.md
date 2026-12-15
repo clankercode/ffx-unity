@@ -140,6 +140,32 @@ of it as of Skip FMV (`MessageView.SkipFmvRect`). Settings › Graphics › Movi
 default) turns it off; `--skip-cutscene-button=on|off` overrides. Lua: nothing new is exposed. The pacer must run on
 the game's own update, under the native core's observer, which Lua cannot reach; the button is one more lower-left
 Skip button beside two C# ones, driving the C# skip controller.
+Lane B385 (owner reports 2026-12-15: "skip cutscene button comes up in blitzball intermission screen", "skip cutscene
+can show up in the airship menu too"): the scene rule (`CutsceneSkip.CanStartInEngine`) takes a cutscene to be "no
+control, nothing asked", which is what a game screen or a menu page is too. The half-time score card (212) and the
+team menus (347) between their windows are blitzball, so the button came up on the card after 4 s and the chord would
+have started a x16 skip through it. For rooms that are never a story cutscene the skip reads one named set,
+`CutsceneSkip.NoCutsceneRooms` (in map order, each room with the reason a running skip ends with there): every room
+whose event is `bltz*` (62, 212, 340, 347, 352, 354, 355, 356, 359; `StopReason.Blitzball`) and the airship's menu room
+(382, `hiku2100`: its three options List, Input and Search, the destination list, the password and search entry, and
+the airship helper's windows over it; `StopReason.Menu`). The button, the chord and the stop reason read the set
+(`CutsceneSkip.NotCutsceneReason`) and the rule behind it: a running `bltz*` event (`MessageView.IsBlitzEvent`) is
+never a cutscene in any room. The lane's review found the ninth blitzball room (354, a match the team menus end into)
+missing from the hand-written list. The
+story scenes around Luca's match are the stadium's own events (`lchb08`, `lchb13`, `lchb06`, `lchb00`) and the
+airship's other rooms keep their own scenes (Cid's talk on the bridge, 194; the rides, 374 and 375): both stay
+cutscenes. The pacer's map list above still names the pool alone: no skip can be running when the game comes into
+another blitzball room, and C# stops it on its next frame. A room is the wrong rule where a game runs inside a room
+that also has its own scenes: the live census found the button up for half a minute on the Bevelle conveyor (room 306:
+control off, no window, no choice, no menu slot, the pad read by the script), and a skip would have run at x16 through
+the trial. There the skip reads the native mini-game marker (`minigame.rs`, `FfxGame.MinigameState`):
+`CutsceneSkip.MinigameLoop` is true for its loop reasons (1 a raw-pad loop, 5 a clock, 6 blitzball, 7 a challenge, 8 a
+patrol, 9 the conveyor) and not for the booster's tables (3, 4) or the lightning dodge (10): that reason is a worker
+that reads the pad for the rest of the room, so counting it made the Thunder Plains' scenes unskippable (the lane's
+review; live on developer save 51 it read 10 for every logged second). The button and the chord
+get the marker from `SkipCutsceneButton.MinigameReason`, and a skip that is running when a loop begins ends as
+`StopReason.Minigame`. Not covered: the seconds before a loop begins while control is already off (the start of the
+conveyor's ride) still look like a scene.
 
 ### The PC menu (lane B7)
 
@@ -424,10 +450,26 @@ page. While a save or load from the page is on its way the menu stays open
   removes the save just written.
 - **Controls** are the save screen's: arrows or the d-pad move, C / Enter / pad
   South choose, Left and Right switch the book (and pick Cancel or the action
-  in a confirmation), X / Esc / pad East go back one step. Up from the first
-  save reaches the bar; Confirm on a save reaches its actions. In menu mode
-  nothing on the page takes UI Toolkit's focus (every press comes from the
+  in a confirmation, along with Tab), X / Esc / pad East go back one step
+  (cancelling an open confirmation popup first, then leaving the page). Up from
+  the first save reaches the bar; Confirm on a save reaches its actions. In menu
+  mode nothing on the page takes UI Toolkit's focus (every press comes from the
   menu), except the rename box: there Enter renames and Esc cancels.
+- **Confirm popup, double-click load, `[×]` close, and details polish** (lane B390):
+  every confirmation in `AnywhereLoadView` (load, overwrite, delete, rename)
+  draws as an overlaid popup card (`#save-confirm-card`) over a dimmed scrim so
+  the page keeps its exact size and nothing shifts under the cursor. Mouse
+  clicks place the popup with its default button (Load for loads; Cancel for
+  delete/overwrite) centred under the pointer, clamped inside the viewport, and
+  ignore the release of the click that opened it. Double-clicking a save row
+  opens the load popup under the cursor (so one more click in the same spot
+  loads), or loads immediately when nothing can be lost (title Load screen, or
+  when the prompt says nothing has changed since the last save); refusals and
+  damaged saves still refuse. Keyboard/pad opens the popup centred on the list.
+  A top-right `[×]` button (`#save-close`) leaves the page directly without dual
+  use. The details panel draws larger 16:9 pictures, a header + Play time / Gil
+  bar, and a right-aligned party table (Name, S.Lv, HP, MP). Verified live by
+  `LoadPopupSelfTest` (`--selftest-load-popup=shots|mouse|keyboard --devsave=7`).
 - **Settings › Controls** (lane B54) has two columns: **Gameplay**, the game's keyboard and pad actions, and **FFXU**, FFXU's own keys (`FfxuKeys.Table`: quick save, Settings, game speed, FPS display, room map, sound replacements, movie skip, click to move / talk, the bug report, and the camera keys), each row with its key and pad button and each column with its Reset to defaults. Above the columns sit **First person turns the leader** (lane B39) and **Click to move** (lane B70, on by default; `--click-to-move=on|off`). Enter or a click on a row takes the next key; one the other column holds is refused with the action holding it (a game action never lands on a key FFXU keeps from the game, and the reverse). Esc, `\` (the operations menu), the Ctrl+Shift chords, Click to move / talk (`Left click · Tap`) and F9/F12 are fixed (greyed). Left and right move between the columns. The keys named in this README are the defaults.
 - **F6 is the quick save key** during play by default (`FfxuAction.QuickSave`, rebindable; `GameInput.OwnKey` keeps it from the game; the game's
   default tables bind nothing to it, and F5 stays the game's HUD toggle). The
@@ -1116,3 +1158,11 @@ and `MenuItem_ListWindowCtrl` cut short their 1-row scroll timer when a vertical
 dropped at ×1. Virtual-clock runs (sweep, replays) remain untouched.
 
 Checks: `MenuHoldRepeatTests` (EditMode); native `input_timing::tests` and `platform::tests::bridge_key_and_pad_latches_add_at_most_one_poll_to_first_repeat`; live `--selftest-hold-repeat`.
+
+## Party chooser poses, draw order & FFX-2 retargeting (lane B382)
+
+- **Highlighted member drawn in front (`PartyPickerView.cs`)**: `PickerEnsembleLayer` draws all visible party-chooser 3D quads in one batched element behind the stat plinths in `PickerDrawOrder.Build` order (unhighlighted in lineup order, then secondary highlight, then the active highlight on top for mouse hover, keys, and pad) while preserving card flex layout and CSS transitions.
+- **Per-character camera yaw & pitch (`PartyPickerStage.cs`)**: `PickerFraming.CharacterYawOffset("c001")` (`-8°`) and `MaxInwardYawFor("c001")` (`48°`, turning 4° closer to the lens on focus) keep Tidus facing the camera without altering any model; `CharacterPitchOffset` elevates the camera `+0.10` for FFX-2 Rikku (`x2_c026`/`x2_c202`) so her pose reads modest alongside her draped scarf chains.
+- **FFX-2 Yuna & Rikku FFX idles & weapons (`RetargetClipPose.cs`, `PartyPickerStage.cs`, `ReserveGearStage.cs`, `StateView3D.cs`)**: when FFX-2 replacements are active, both the party chooser / `MemberStrip` and battle swap-party reserve avatars retarget the FFX battle idles (`c002` `0x1047`, `c007` `0x1000`) onto the X-2 skeletons via `RetargetClipPose` and attach FFX weapons/armour via mapped sockets and joint-chain followers (`MatchFollowElements`/`PoseFollowJoints`). Live Settings toggles invalidate `PartyPickerView.RenderCore` via `ModelDetailSettings.Revision`.
+
+Checks: `PartyPickerTests` (`HighlightedCardDrawsInFrontOfNeighboursForCursorAndHover`, `TidusFacesCameraMoreAndRikkuUsesModestCameraAngle`, `X2ModelsUseFfxBattleIdleAndKeepFfxWeaponsWhenRetargeted`), `ReserveIdleTests` (`RetargetClipPoseDrivesRenumberedSkeletonAndResolvesWeaponSockets`); live `--selftest-party-picker --picker-all-cards` and `--selftest-battle-ux=part2-swap`.
