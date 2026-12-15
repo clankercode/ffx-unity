@@ -2399,6 +2399,11 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      inside faces. They now look solid like their unmirrored twins, in battle, in CTB portraits and target outlines,
      in both looks. Gemini A, Gandarewa and other monsters are unchanged. Do any other monsters look hollow?
      Result:
+338. **Mod refusal messages say why first** (B370 primer-nits, d55f1b0cd). With **Allow cheat mods** off, press
+     **Learn all primers from my saves** (Primer Helper) or an airship-helper button: the toast now starts with the
+     reason (for example "cheat mods are off") and fits on one line; a long mod name is cut with "…" instead of the
+     reason. The note under Esc › Mods shows the whole reason. Is every refusal clear?
+     Result:
 ## Done
 
 291. **Zanarkand cloister skip lands you at Spectral Keeper** (B321 zanarkand-cloister, 0c1f5f322). Enter the Zanarkand
