@@ -549,6 +549,15 @@ namespace FFXU.Tests.EditMode
             Assert.That(FloraVisibilityGate.MergeNewlyVisibleRelevant(seen, new[] { true, true, false, true }, relevant), Is.EqualTo(0));
             // Part 2 (another hidden terrain part) turns on later -> triggers 1 rebuild
             Assert.That(FloraVisibilityGate.MergeNewlyVisibleRelevant(seen, new[] { true, true, true, true }, relevant), Is.EqualTo(1));
+
+            // Lane B427: covered non-parked room with fewer than half its non-sky parts visible settles briefly
+            Assert.IsTrue(FloraVisibilityGate.ShouldSettlePartialVisibility(totalNonSkyParts: 31, visibleNonSkyParts: 12, screenCovered: true, waitedSeconds: 0.0));
+            Assert.IsFalse(FloraVisibilityGate.ShouldSettlePartialVisibility(totalNonSkyParts: 31, visibleNonSkyParts: 12, screenCovered: false, waitedSeconds: 0.0),
+                "never stalls an uncovered room");
+            Assert.IsFalse(FloraVisibilityGate.ShouldSettlePartialVisibility(totalNonSkyParts: 31, visibleNonSkyParts: 12, screenCovered: true, waitedSeconds: FloraVisibilityGate.PartialVisibleSettleSeconds),
+                "capped cleanly at PartialVisibleSettleSeconds");
+            Assert.IsFalse(FloraVisibilityGate.ShouldSettlePartialVisibility(totalNonSkyParts: 31, visibleNonSkyParts: 20, screenCovered: true, waitedSeconds: 0.0),
+                "proceeds immediately once at least half of non-sky parts are visible");
         }
     }
 }

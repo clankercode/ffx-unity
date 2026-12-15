@@ -51,6 +51,9 @@ namespace FFXU.Runtime.UI
         private int _cursor, _buttonCursor, _version = -1, _noteVersion = -1, _modCursor;
         private bool _shown, _filterOn, _richMode;
         private string _filterText = "";
+        // lane B415: a row Move() picked before layout ran (fresh expand/filter) re-scrolls on the next Tick
+        private VisualElement _rescrollElement;
+        private int _rescrollRow;
         /// <summary>Lane B396: Mods › Logs, the last row of the mods list.</summary>
         private readonly ModLogsView _logs;
         internal const string LogsRow = "Logs";
@@ -160,6 +163,11 @@ namespace FFXU.Runtime.UI
                 if (age >= FocusFrames) _focusFrom = -1;
             }
             if (_version != ModActions.Version) Rebuild(false);
+            if (_rescrollElement != null)
+            {
+                if (_rescrollRow == _cursor && _scroll.panel != null) _scroll.ScrollTo(_rescrollElement);
+                _rescrollElement = null;
+            }
             if (_level == Level.Logs) _logs.Tick();
             if (_noteVersion != ModActions.NoteVersion) { _noteVersion = ModActions.NoteVersion; Ui.Text(_note, ModActions.Note); }
         }
@@ -643,10 +651,16 @@ namespace FFXU.Runtime.UI
             _cursor = row;
             Present();
             if (_scroll.panel == null) return;
-            VisualElement e = _richMode
-                ? ((uint)row < (uint)_visible.Count ? _visible[row].Element : null)
-                : _list.RowElement(row);
-            if (e != null) _scroll.ScrollTo(e);
+            VisualElement e = RowElementForTest(row);
+            if (e != null)
+            {
+                _scroll.ScrollTo(e);
+                // lane B415: rows built this frame (section expand, filter) have no layout yet, so the
+                // ScrollTo above can no-op and the selected row stays half-clipped; queue a re-scroll for
+                // the next Tick, once layout has run
+                _rescrollElement = e;
+                _rescrollRow = row;
+            }
         }
 
         private void Present()
@@ -719,6 +733,28 @@ namespace FFXU.Runtime.UI
 
         /// <summary>Tests: the frame passed that hands the box the keys (what <see cref="Tick"/> does a frame on).</summary>
         internal void TickFocusForTest() { if (_focusFrom >= 0) { _focusFrom = Time.frameCount - FocusFrames; Tick(); } }
+
+        /// <summary>Tests: the page's scroll view (B415: a selected row must land fully inside its viewport).</summary>
+        internal ScrollView ScrollForTest => _scroll;
+
+        /// <summary>Tests: row <paramref name="row"/>'s list element (B415 scroll check).</summary>
+        internal VisualElement RowElementForTest(int row) => _richMode
+            ? ((uint)row < (uint)_visible.Count ? _visible[row].Element : null)
+            : _list.RowElement(row);
+
+        /// <summary>Tests: whether a move's deferred re-scroll is still queued (B415: the next Tick runs it,
+        /// once).</summary>
+        internal bool RescrollQueuedForTest => _rescrollElement != null;
+
+        /// <summary>Tests: expands or collapses <paramref name="sectionId"/> of the open mod through the same rule a
+        /// press takes (a locked section refuses here as it does for the player).</summary>
+        internal bool SetSectionCollapsedForTest(string sectionId, bool collapsed)
+        {
+            if (_group == null || string.IsNullOrEmpty(sectionId)) return false;
+            foreach (var s in _group.Sections)
+                if (s.Id == sectionId) { SetCollapsed(_group.ModId, s, collapsed); return true; }
+            return false;
+        }
 
         private void BlurFilter()
         {
