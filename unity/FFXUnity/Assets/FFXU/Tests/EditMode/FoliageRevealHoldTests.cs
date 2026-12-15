@@ -358,6 +358,21 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void SameRoomLoadAfterEvictionResetsRevealHoldEvenWhenPreviousRoomWasCleared()
+        {
+            var hold = new FoliageRevealHold();
+            // Transient frame on Bsil02 after eviction left hold decided for Bsil02 while FoliageRuntime._room was ""
+            Assert.That(hold.Step(Bsil02, settingUp: false, covered: true, allowed: true, now: 1.0), Is.EqualTo(Decision.None));
+            Assert.That(FoliageBattlePark.ShouldResetRevealHoldOnBuild(previousRoom: "", revealHoldRoom: hold.Room, nextRoom: Bsil02), Is.True);
+            if (FoliageBattlePark.ShouldResetRevealHoldOnBuild(previousRoom: "", revealHoldRoom: hold.Room, nextRoom: Bsil02))
+                hold.Reset();
+            // Fresh load build in Bsil02 under LoadCover engages RevealHold cleanly
+            Assert.That(hold.Step(Bsil02, settingUp: true, covered: true, allowed: true, now: 1.5), Is.EqualTo(Decision.Hold));
+            Assert.That(hold.Holding, Is.True);
+            Assert.That(hold.Step(Bsil02, settingUp: false, covered: true, allowed: true, now: 1.8), Is.EqualTo(Decision.Release));
+        }
+
+        [Test]
         public void RevealHoldResetAllowsSameRoomReloadAndCoveredRebuildToHold()
         {
             var hold = new FoliageRevealHold();

@@ -533,9 +533,9 @@ namespace FFXU.Runtime.Looks.Foliage
                     else
                     {
                         // a new room (or reloaded map instance): its parts are new objects; the old room's copies go with it
-                        bool sameRoomReload = room == _room && room.Length > 0;
+                        bool resetHold = FoliageBattlePark.ShouldResetRevealHoldOnBuild(_room, _revealHold.Room, room);
                         TeardownRoom();
-                        if (sameRoomReload) _revealHold.Reset();
+                        if (resetHold) _revealHold.Reset();
                         if (deferBuildForLoad)
                         {
                             _room = "";
@@ -625,7 +625,7 @@ namespace FFXU.Runtime.Looks.Foliage
                 }
             }
             Tick(host);
-            TickRevealHold(host, world, room, show || showPath || showVines);
+            TickRevealHold(host, world, room, show || showPath || showVines, deferBuildForLoad);
         }
 
         private void ParkForBattle(string battleRoom, IReadOnlyList<ClassicLibrary.Part>? battleParts, bool show, bool showPath, bool showVines)
@@ -886,10 +886,20 @@ namespace FFXU.Runtime.Looks.Foliage
         internal static bool HoldAllowed(bool running, bool foliageShown, string shownRoom, string room, string? gameRoom) =>
             running && foliageShown && shownRoom == room && gameRoom == room;
 
-        private void TickRevealHold(GameHost? host, StateView3D? world, string room, bool foliageShown)
+        private void TickRevealHold(GameHost? host, StateView3D? world, string room, bool foliageShown, bool deferBuildForLoad = false)
         {
             double now = Time.realtimeSinceStartupAsDouble;
             var snapshot = host?.View.Current;
+            // Lane B427 review: while a save load or Quit-to-Start-Screen is abandoning a battle/room under LoadCover,
+            // do not lock in _revealHold for the transient room being left behind.
+            if (deferBuildForLoad)
+            {
+                if (_revealHold.Holding) ReleaseRevealHold(_revealHold.ForceRelease(now));
+                _waitHeldBlack = false;
+                _waitHeldBlackRoom = "";
+                Effects.ScreenFilterView.HoldBlack = false;
+                return;
+            }
             // Lane B179: while waiting for a transiently hidden room (e.g. battle return with m.Drawn == false) to
             // expose its first visible map part, do not pause-lock the game and do not finalize _revealHold for this
             // room yet; keep black cover if the screen is already covered so there is still zero pop-in.
