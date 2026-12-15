@@ -41,6 +41,19 @@ namespace FFXU.Runtime
         private int _upgradePlannedLights;
         private int _upgradeLocksTotal;
         private bool _upgradeSweepStarted;
+        /// <summary>Lane B417: <c>--grid-long</c> sweeps to the affordable target with the longest walk instead of a short one.</summary>
+        private bool _longPick;
+        /// <summary>
+        /// Lane B417: <c>--grid-hitch=MS:EVERY</c> holds the main thread MS ms every EVERYth Unity frame while the live Move &amp;
+        /// Sweep runs (1, or the part left out: every frame). A frame of 67 ms or more at x3 keeps a tapped direction key down
+        /// for 6 game updates, and the game's own repeat moves the cursor a second time, as on the owner's loaded machine.
+        /// </summary>
+        private int _hitchMs, _hitchEvery = 1, _hitchedFrames;
+    /// <summary>Lane B417: when the live sweep started and the worst Unity frame interval while it ran.</summary>
+    private float _sweepAt, _sweepWorstFrame;
+    private int _sweepFrame;
+    /// <summary>Lane B417 (review): the confirm-move cards the game opened while the live sweep ran.</summary>
+    private SphereGridConfirmCards _confirmCards;
         private double _upgradeStepAt;
         private bool _clipping;
         private int _clipFrame;
@@ -103,6 +116,22 @@ namespace FFXU.Runtime
             // until the sweep ends; --grid-plant-hold refuses the host's auto-input hold, as before the lane, so the check
             // must fail
             _unfocused = GameSettings.Flag("grid-unfocused");
+            _longPick = GameSettings.Flag("grid-long");
+            string? hitch = GameSettings.Arg("grid-hitch");
+            if (!string.IsNullOrEmpty(hitch))
+            {
+                string[] parts = hitch.Split(':');
+                if (int.TryParse(parts[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out int ms) && ms > 0)
+                {
+                    _hitchMs = Math.Min(ms, 250);
+                    if (parts.Length > 1 && int.TryParse(parts[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out int every) && every > 0)
+                        _hitchEvery = Math.Min(every, 600);
+                }
+                if (_hitchMs > 0)
+                    Debug.Log($"ffx selftest sphere-grid: --grid-hitch: the main thread is held {_hitchMs} ms every {_hitchEvery} frame(s) of the live Move & Sweep");
+                else
+                    Debug.Log($"ffx selftest sphere-grid: --grid-hitch '{hitch}' is not MS:EVERY; no frame is held");
+            }
             GameHost.PlantNoAutoInput = GameSettings.Flag("grid-plant-hold");
             if (GameHost.PlantNoAutoInput) Debug.Log("ffx selftest sphere-grid: --grid-plant-hold: the host's auto-input hold is refused (the fault this check must find)");
             _started = Time.realtimeSinceStartupAsDouble;
@@ -120,6 +149,7 @@ namespace FFXU.Runtime
         {
             if (_finish || GameHost.Instance is not { } host || Ui.Instance is not { } ui) return;
             if (host.Error.Length != 0) { Finish(false, host.Error); return; }
+            HoldFrameForHitch();
             var s = host.View.Current;
             double now = Time.realtimeSinceStartupAsDouble;
             if (now - _started > GameSettings.Int("selftest-timeout", 240)) { Finish(false, "timeout in phase " + _phase); return; }
@@ -623,11 +653,13 @@ namespace FFXU.Runtime
             {
                 grid.ShowRegions = false;
                 // Find a reachable target for the current character that has basic gains to sweep.
-                int bestNode = FindBestSweepTarget(board, _upgradeChr, out var bestSweep);
+                SweepPlan? bestSweep = null;
+                int bestNode = _longPick ? FindLongSweepTarget(board, _upgradeChr, out bestSweep) : FindBestSweepTarget(board, _upgradeChr, out bestSweep);
                 _upgradeTarget = bestNode;
                 if (bestNode >= 0 && bestSweep != null)
                 {
                     _upgradePlannedLights = bestSweep.AllLights.Count;
+                    _confirmCards.Begin(bestSweep);
                     _upgradeLitBefore = CountActivated(board, _upgradeChr);
                     var n = board.Nodes[bestNode];
                     grid.SetCameraForTest(new Vector2(n.X, n.Y), 1.45f);
@@ -660,6 +692,7 @@ namespace FFXU.Runtime
                 if (_upgradeTarget >= 0 && grid.StartSweepForTest())
                 {
                     _upgradeSweepStarted = true;
+                    _sweepAt = (float)now; _sweepFrame = Time.frameCount;
                     Debug.Log($"ffx selftest sphere-grid: upgrade started live Move & Sweep to #{_upgradeTarget}");
                     // --grid-unfocused looks one tick later (step 31): this check runs after the UI's tick of its own frame, so
                     // the view has not yet ticked with the running driver. It takes the hold on that tick, before the next
@@ -691,6 +724,17 @@ namespace FFXU.Runtime
             {
                 if (grid.DriverActive)
                 {
+                    // Lane B417: the sweep's own load. A Unity frame interval of six game updates or more keeps a tapped
+                    // direction key down long enough for the game's own key repeat, so the worst interval is what the log must show.
+                    if (Time.unscaledDeltaTime > _sweepWorstFrame) _sweepWorstFrame = Time.unscaledDeltaTime;
+                    // Lane B417 (review): every confirm-move card the game opens is counted and placed. A sweep has one
+                    // per move op, each on that op's target: a card on any other node is a confirm asked partway.
+                    SphereGridPanel livePanel = grid.Panel;
+                    if (_confirmCards.Observe(livePanel.Open && livePanel.Shown && livePanel.Panel == SphereGridPanel.ConfirmPanel,
+                        board.CursorNode, out int cardIndex, out bool stray))
+                    {
+                        Debug.Log($"ffx selftest sphere-grid: confirm-move card {cardIndex} opened on #{board.CursorNode} while the sweep ran{(stray ? " (NOT one of the move targets)" : "")}");
+                    }
                     if (_unfocused && GameHost.Instance is { } runHost)
                     {
                         if (runHost.Focused) { Finish(false, "--grid-unfocused: the window was focused again while the sweep still ran (the desktop gave it the focus back)"); return; }
@@ -698,8 +742,18 @@ namespace FFXU.Runtime
                     }
                     if (_upgradeStepAt > 0 && now >= _upgradeStepAt)
                     {
-                        Shot("04-sweep-running");
-                        _upgradeStepAt = -1; // capture once mid-sweep
+                        // Lane B417 (review): taken while the game is on a cursor walk, not on whatever screen 1.2 s
+                        // lands on. A short walk at x3 reaches its target by then, and the still showed the game's own
+                        // yes/no card for that target under a banner still reading "Step 1/2", which reads as a confirm
+                        // asked partway. Past the wait the still is named for the screen it shows.
+                        SphereGridPanel shotPanel = grid.Panel;
+                        string? still = MidSweepStillName(board.ClassifyMode(shotPanel), shotPanel.Open && shotPanel.Shown,
+                            now - _upgradeStepAt);
+                        if (still != null)
+                        {
+                            Shot(still);
+                            _upgradeStepAt = -1; // capture once mid-sweep
+                        }
                     }
                     if (now - _phaseAt > 120) Finish(false, "upgrade check: Move & Sweep timed out");
                     return;
@@ -712,7 +766,12 @@ namespace FFXU.Runtime
                 int litAfter = CountActivated(board, _upgradeChr);
                 int locksAfter = CountLocks(board);
                 int standAfter = board.Characters[_upgradeChr].Node;
-                Debug.Log($"ffx selftest sphere-grid: upgrade sweep finished stand=#{standAfter} (target=#{_upgradeTarget}) litBefore={_upgradeLitBefore} litAfter={litAfter} (+{litAfter - _upgradeLitBefore}) planned={_upgradePlannedLights} locksBefore={_upgradeLocksTotal} locksAfter={locksAfter} notice='{grid.Driver.LastNotice}'");
+                Debug.Log($"ffx selftest sphere-grid: upgrade sweep finished stand=#{standAfter} (target=#{_upgradeTarget}) litBefore={_upgradeLitBefore} litAfter={litAfter} (+{litAfter - _upgradeLitBefore}) planned={_upgradePlannedLights} locksBefore={_upgradeLocksTotal} locksAfter={locksAfter} notice='{grid.Driver.LastNotice}' longPick={_longPick} hitchMs={_hitchMs} hitchedFrames={_hitchedFrames} ran={now - _sweepAt:F2} s frames={Time.frameCount - _sweepFrame} worstFrameMs={_sweepWorstFrame * 1000f:F0} confirmCards={_confirmCards.Cards}/{_confirmCards.Moves} strayCards={_confirmCards.Stray}");
+                if (_confirmCards.Stray > 0)
+                {
+                    Finish(false, $"upgrade check: the game's confirm-move card opened on #{_confirmCards.FirstStray}, which is not a move target ({_confirmCards.Stray} of {_confirmCards.Cards} cards): a confirm was asked partway through a move");
+                    return;
+                }
                 if (locksAfter != _upgradeLocksTotal)
                 {
                     Finish(false, $"upgrade check: Move & Sweep modified locks ({_upgradeLocksTotal} -> {locksAfter})");
@@ -2011,6 +2070,42 @@ namespace FFXU.Runtime
             return bestNode;
         }
 
+        /// <summary>
+        /// Lane B417 (<c>--grid-long</c>): the affordable sweep with the longest walk, so the live check has many cursor
+        /// steps; ties go to the plan that lights more nodes.
+        /// </summary>
+        private static int FindLongSweepTarget(SphereGridBoard board, int chr, out SweepPlan? bestPlan)
+        {
+            bestPlan = null;
+            if (chr < 0 || chr >= SphereGridBoard.MaxCharacters) return -1;
+            int slv = board.Characters[chr].SlvAvail;
+            if (slv <= 0) return -1;
+            int home = board.Characters[chr].Node;
+            int[] cost = SphereGridPlanner.Walk(board, chr, slv);
+            int bestNode = -1, bestScore = 0;
+            for (int n = 0; n < board.NodeCount; n++)
+            {
+                if (n == home || cost[n] == int.MaxValue || !board.Nodes[n].Valid) continue;
+                var plan = SphereGridPlanner.PlanSweep(board, chr, n, standOnTarget: true, leaveDark: true);
+                if (!plan.Reachable || !plan.CanAfford || plan.AllLights.Count == 0) continue;
+                int steps = 0;
+                for (int i = 0; i < plan.Stops.Count; i++)
+                    if (plan.Stops[i].MovePath != null) steps += plan.Stops[i].MovePath.Length;
+                int score = steps * 64 + Math.Min(plan.AllLights.Count, 63);
+                if (score > bestScore) { bestScore = score; bestNode = n; bestPlan = plan; }
+            }
+            return bestNode;
+        }
+
+        /// <summary>Lane B417: <c>--grid-hitch=MS:EVERY</c> holds this frame while the live Move &amp; Sweep runs.</summary>
+        private void HoldFrameForHitch()
+        {
+            if (_hitchMs <= 0 || _upgradeStep != 4 || !_upgradeSweepStarted) return;
+            if (_hitchEvery > 1 && Time.frameCount % _hitchEvery != 0) return;
+            _hitchedFrames++;
+            System.Threading.Thread.Sleep(_hitchMs);
+        }
+
         private static int CountActivated(SphereGridBoard board, int chr)
         {
             int count = 0;
@@ -2293,6 +2388,22 @@ namespace FFXU.Runtime
             return Ui.Instance != null ? Ui.Instance.GameText.Raw(copy) : "";
         }
 
+        /// <summary>Lane B417 (review): how long the mid-sweep still waits for a cursor walk before it names the screen it sees.</summary>
+        internal const double WalkShotWaitSeconds = 4.0;
+
+        /// <summary>
+        /// Lane B417 (review): the name of the mid-sweep still, or null while it waits. <paramref name="onWalkScreen"/>: the
+        /// game is on a cursor walk (a move target or a node to use a sphere on) with no panel up. Only then is it
+        /// "04-sweep-running"; after <see cref="WalkShotWaitSeconds"/> since it fell due it is named for the screen
+        /// instead, so a picture of the game's yes/no card is never titled a running sweep.
+        /// </summary>
+        internal static string? MidSweepStillName(SphereGridMode mode, bool panelShown, double sinceDue)
+        {
+            bool walk = (mode == SphereGridMode.ChooseMoveTarget || mode == SphereGridMode.ItemTarget) && !panelShown;
+            if (walk) return "04-sweep-running";
+            return sinceDue >= WalkShotWaitSeconds ? "04-sweep-" + mode : null;
+        }
+
         private void Shot(string name)
         {
             if (_shots == null) return;
@@ -2338,6 +2449,76 @@ namespace FFXU.Runtime
             yield return new WaitForEndOfFrame();
             yield return null;
             SelfTestExit.Quit(pass ? 0 : 1);
+        }
+    }
+
+    /// <summary>
+    /// Lane B417 (review): the confirm-move cards the game opens while a Move &amp; Sweep runs, as the self-test sees them
+    /// each frame. A sweep asks for one confirm per move op, on that op's own target node. A card on any other node, or
+    /// a second on a target, is the fault the lane fixed (the game asked again partway through a route) and fails the check.
+    /// </summary>
+    internal struct SphereGridConfirmCards
+    {
+        private int[] _targets;
+        private bool[] _confirmed;
+        private int _cards, _stray, _firstStray;
+        private bool _wasShown;
+
+        /// <summary>Move ops of the sweep this counts for.</summary>
+        internal int Moves => _targets.Length;
+        /// <summary>Confirm-move cards the game opened.</summary>
+        internal int Cards => _cards;
+        /// <summary>Cards that opened on a node no move op goes to, or again on a target already confirmed.</summary>
+        internal int Stray => _stray;
+        /// <summary>The node the first stray card opened on; -1 when there was none.</summary>
+        internal int FirstStray => _firstStray;
+
+        /// <summary>Starts counting for the move ops of <paramref name="plan"/> (nothing before the first call).</summary>
+        internal void Begin(SweepPlan? plan)
+        {
+            int moves = 0;
+            if (plan != null)
+                for (int i = 0; i < plan.Stops.Count; i++)
+                    if (plan.Stops[i].MovePath != null && plan.Stops[i].MovePath.Length > 1) moves++;
+            _targets = new int[moves];
+            _confirmed = new bool[moves];
+            if (plan != null)
+            {
+                int k = 0;
+                for (int i = 0; i < plan.Stops.Count; i++)
+                    if (plan.Stops[i].MovePath != null && plan.Stops[i].MovePath.Length > 1) _targets[k++] = plan.Stops[i].Node;
+            }
+            _cards = 0;
+            _stray = 0;
+            _firstStray = -1;
+            _wasShown = false;
+        }
+
+        /// <summary>
+        /// One frame: whether the game's confirm-move card is <paramref name="shown"/> and where the cursor is. True on
+        /// the frame a card opened; <paramref name="cardIndex"/> is then its number (1 first) and <paramref name="stray"/>
+        /// says whether it is one the sweep had no reason to ask for.
+        /// </summary>
+        internal bool Observe(bool shown, int cursorNode, out int cardIndex, out bool stray)
+        {
+            cardIndex = 0;
+            stray = false;
+            bool opened = shown && !_wasShown;
+            _wasShown = shown;
+            if (!opened) return false;
+            _cards++;
+            cardIndex = _cards;
+            int target = -1;
+            for (int i = 0; i < _targets.Length; i++)
+                if (_targets[i] == cursorNode) { target = i; break; }
+            if (target >= 0 && !_confirmed[target]) _confirmed[target] = true;
+            else
+            {
+                if (_stray == 0) _firstStray = cursorNode;
+                _stray++;
+                stray = true;
+            }
+            return true;
         }
     }
 }
