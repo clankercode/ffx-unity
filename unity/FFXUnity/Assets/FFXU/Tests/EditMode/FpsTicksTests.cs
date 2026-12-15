@@ -33,7 +33,7 @@ namespace FFXU.Tests
                     ticks += whole;
                     carry -= whole;
                 }
-                meter.Sample(ticks, time);
+                meter.Sample(ticks, time, ticksPerSecond);
             }
             return meter;
         }
@@ -60,7 +60,7 @@ namespace FFXU.Tests
             var meter = RunOneSecond(30f);
             long stuck = 30;
             for (int frame = 1; frame <= 120; frame++) // two more seconds, no ticks
-                meter.Sample(stuck, 1.0 + frame / 60.0);
+                meter.Sample(stuck, 1.0 + frame / 60.0, 30f);
             Assert.That(meter.RateOver(.5f), Is.LessThan(5f), "the frozen counter rates ~0");
             Assert.That(TickMath.BarColor(meter.RateOver(.5f), 30f).r,
                 Is.GreaterThan(TickMath.BarColor(meter.RateOver(.5f), 30f).g), "a stall reads red");
@@ -71,12 +71,12 @@ namespace FFXU.Tests
         {
             var meter = RunOneSecond(30f);
             int before = meter.Count;
-            meter.Sample(5, 1.1); // a load restarted the ticks below the last reading
+            meter.Sample(5, 1.1, 30f); // a load restarted the ticks below the last reading
             Assert.That(meter.Count, Is.EqualTo(0), "the old run's history is gone");
             // And it accumulates the new run cleanly.
             long ticks = 5;
             for (int frame = 1; frame <= 60; frame++)
-                meter.Sample(ticks + frame / 2, 1.1 + frame / 60.0);
+                meter.Sample(ticks + frame / 2, 1.1 + frame / 60.0, 30f);
             Assert.That(meter.Count, Is.GreaterThanOrEqualTo(2));
             Assert.That(meter.RateOver(.5f), Is.EqualTo(30f).Within(4f));
             Assert.That(before, Is.GreaterThanOrEqualTo(2));
