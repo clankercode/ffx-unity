@@ -218,6 +218,10 @@ namespace FFXU.Modding
         /// <summary>True while the compilation sphere's own screens are up (the game's save machine in its merge states, 0x15..0x1b).</summary>
         public bool CompilationSphere;
 
+        // ---- API 26 (lane B421) ----
+        /// <summary>True while Rikku's Mix item-pick battle list (window kind 0x14) is open.</summary>
+        public bool MixMenu;
+
         /// <summary>
         /// Lane B291: an area's Area Conquest progress, the game's own rule (<c>CheckCaptMonster(area, 1)</c>): the area's
         /// arena fiends captured at least once, and how many the area has.

@@ -1,0 +1,14 @@
+# FFXU's own Lua mod (docs/modding.md, API 26): learns Rikku's Mixes as you make them in battle, shows known and
+# available recipes in a draggable battle window on the Mix menu, and adds a cheat-gated full catalog grouped into
+# S/A/B/C/D/E tiers. On by default for the tracker; the full catalog requires Settings › Mods › "Allow cheat mods".
+id = "mix-tracker"
+name = "Mix Tracker"
+version = "1.0.0"
+api = 26
+description = "Tracks Rikku's Mix recipes as you discover them, with a tiered cheat catalog of all 64 Mixes."
+enabled = true
+keep_store = true
+cheats = true
+
+[settings]
+open_on_cheat_tab = false
