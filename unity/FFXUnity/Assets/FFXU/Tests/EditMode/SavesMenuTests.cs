@@ -607,18 +607,19 @@ namespace FFXU.Tests.EditMode
             _view.SelectHome(PauseView.HomeRow.Quit);
             _view.TickOpen(snapshot, false);
             Assert.That(_view.Screen, Is.EqualTo("Quit"));
-            Assert.That(_view.RowCountForTest, Is.EqualTo(3));
+            Assert.That(_view.RowCountForTest, Is.EqualTo(4));
 
             _view.HandleOpenInput(new PauseView.MenuKeys { Down = true });
             _view.HandleOpenInput(new PauseView.MenuKeys { Down = true });
-            Assert.That(_view.Cursor, Is.EqualTo(2));
+            _view.HandleOpenInput(new PauseView.MenuKeys { Down = true });
+            Assert.That(_view.Cursor, Is.EqualTo(PauseView.QuitAfterSaveRow));
             _view.HandleOpenInput(new PauseView.MenuKeys { Confirm = true });
             Assert.That(asked, Is.EqualTo(1));
             Assert.That(_view.Screen, Is.EqualTo("Quit"), "the menu stays up until the save is written");
 
             can = false; // a battle started behind the menu, or the title
             _view.TickOpen(snapshot, false);
-            Assert.That(_view.RowCountForTest, Is.EqualTo(2));
+            Assert.That(_view.RowCountForTest, Is.EqualTo(3));
             Assert.That(_view.Cursor, Is.EqualTo(0), "the cursor goes to Keep playing, never to Quit to desktop");
         }
 
@@ -633,7 +634,7 @@ namespace FFXU.Tests.EditMode
             _view.LeftQuit = () => left++;
             _view.SelectHome(PauseView.HomeRow.Quit);
             _view.TickOpen(snapshot, false);
-            _view.SelectRow(2);
+            _view.SelectRow(PauseView.QuitAfterSaveRow);
             _view.HandleOpenInput(new PauseView.MenuKeys { Confirm = true });
             _view.HandleOpenInput(new PauseView.MenuKeys { Back = true });
             Assert.That(left, Is.EqualTo(1), "Back from the Quit page cancels the quit that was to follow the save");
