@@ -48,6 +48,9 @@ int32_t ffxu_timing(ffxu_game *g, char *buf, uint32_t cap);
 int32_t ffxu_snapshots(ffxu_game *g, ffxu_buf *prev, ffxu_buf *curr, char *buf, uint32_t cap);
 int32_t ffxu_snapshots_held(ffxu_game *g, ffxu_buf *prev, ffxu_buf *curr, char *buf, uint32_t cap);
 int64_t ffxu_snapshot_update(ffxu_game *g);
+/* The game's ticks (`Sg_MainLoop` calls, 30 a second at 1×) so far, or -1 without a game. The FPS
+ * HUD's ticks/s card samples this every display frame; a cheap counter read, no state parse. */
+int64_t ffxu_snapshot_tick(ffxu_game *g);
 
 /* ABI 3 FXDR: bit 0 of the little-endian word at offset 6 means glow
  * follows Main VFX (always before DTT). This bit describes the returned

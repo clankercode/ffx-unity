@@ -86,7 +86,10 @@ headers are the reference for each function and its JSON fields.
   unload the plugin with outstanding game threads or audio callbacks.
 - `ffxu_snapshots` and `ffxu_snapshots_held` return the newest pair of encoded
   FFXS state API packets and JSON timing metadata. `ffxu_snapshot_update` is a
-  cheap poll for a changed update. The effect/cloth functions expose the wire
+  cheap poll for a changed update. `ffxu_snapshot_tick` (`ffx_unity_core.h`,
+  `abi/core.rs`) is the game's tick counter alone: one atomic read, no lock and
+  no allocation, so a HUD can sample it every display frame; a null game reads
+  -1. The effect/cloth functions expose the wire
   packets in upstream `docs/state-api.md`; effects may fall back to the latest
   frame, cloth never does. `*_address` returns the last encoded packet again.
 - `ffxu_texture_animations` (`ffx_unity_texanim.h`, `src/texanim.rs`) returns
