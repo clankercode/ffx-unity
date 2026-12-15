@@ -2711,6 +2711,14 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      "Game thread" section.
      Result:
 
+387. **KO'd bodies lie on the floor and stay in view** (B425 ko-body, d238e01f6). Remastered, Calm Lands
+     (Catoblepas) or any fight: let a party member be KO'd. Rikku (and everyone) lies flat on the ground with knees
+     that bend, never frozen in the air or propped up by ribbons, sashes or coat tails. If the body falls outside the
+     battle's idle shot or under the menus, the camera eases back a little (within limits) to keep it in view, and
+     eases back again after a revive. Options › Battle "Keep KO'd bodies in view" (or `--ko-framing=off`) turns
+     it off.
+     Result:
+
 ## Done
 
 291. **Zanarkand cloister skip lands you at Spectral Keeper** (B321 zanarkand-cloister, 0c1f5f322). Enter the Zanarkand
