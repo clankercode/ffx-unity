@@ -172,6 +172,9 @@ pub trait CuratorBackend {
     /// The learned-command words character `chr` starts a new game with (kernel `ply_save.bin` `+0x3e`), or `None`
     /// when the game's data cannot be read.
     fn starting_learned(&mut self, chr: u8) -> Option<[u16; 6]>;
+    /// Whether a Sphere Grid node kind teaches `cmd` (kernel `panel.bin` `+0x12`), or `None` when the game's data
+    /// cannot be read.
+    fn grid_teaches(&mut self, cmd: u16) -> Option<bool>;
     /// `MsSetSaveCommand(chr, id, on)`.
     fn set_save_command(&mut self, chr: u8, cmd: u16, on: bool) -> Result<(), String>;
     /// `MenuAbility_RefreshList(chr)`.
@@ -283,10 +286,10 @@ pub fn learned_in(b: &mut impl CuratorBackend, entries: &[StatusEntry], owner: u
     list_commands(entries, list).into_iter().filter(|&c| learned(b, owner, c)).count()
 }
 
-/// Whether the Sphere Grid teaches `cmd` (the grid's own command census).
+/// Whether a Sphere Grid node kind teaches `cmd` (`panel.bin` record `+0x12`), or `None` without the game's data.
 #[must_use]
-pub fn grid_taught(cmd: u16) -> bool {
-    ffx_sg::savecmd::bridge::SAVE_COMMANDS.iter().any(|&(_, c)| c == u32::from(cmd))
+pub fn grid_taught(b: &mut impl CuratorBackend, cmd: u16) -> Option<bool> {
+    b.grid_teaches(cmd)
 }
 
 /// Why the learned ability `cmd` of `chr` cannot be unlearned, or `None` when it can. Assumes `cmd` is learned.
@@ -518,7 +521,7 @@ fn command_json(b: &mut impl CuratorBackend, entries: &[StatusEntry], kept: &Kep
         "can_learn": is_kept,
         "refuse": refuse,
         "starting": starting(b, chr, cmd),
-        "grid_taught": grid_taught(cmd),
+        "grid_taught": grid_taught(b, cmd),
         "grid_has": grid_has(b, chr, cmd),
     })
 }
@@ -778,7 +781,7 @@ pub fn apply_edit(
         "learned_before": before,
         "learned_after": after,
         "changed": before != after,
-        "grid_taught": grid_taught(cmd),
+        "grid_taught": grid_taught(b, cmd),
         "grid_has": grid_has(b, chr, cmd),
         "tab": json!({ "kind": tab.kind, "label": list_label(tab) }),
         "tab_learned_before": tab_before,
@@ -809,6 +812,17 @@ fn cached_start(chr: u8) -> Option<[u16; 6]> {
     let loaded = crate::classic::classic().ply_save_learned(chr)?;
     start_cache().lock().unwrap_or_else(PoisonError::into_inner)[idx] = Some(loaded);
     Some(loaded)
+}
+
+/// The commands the Sphere Grid teaches, from the game's `panel.bin`, read once.
+fn cached_grid_teaches(cmd: u16) -> Option<bool> {
+    static TAUGHT: OnceLock<Mutex<Option<Vec<u16>>>> = OnceLock::new();
+    let cell = TAUGHT.get_or_init(|| Mutex::new(None));
+    let mut taught = cell.lock().unwrap_or_else(PoisonError::into_inner);
+    if taught.is_none() {
+        *taught = crate::classic::classic().grid_taught_commands();
+    }
+    taught.as_ref().map(|t| t.binary_search(&cmd).is_ok())
 }
 
 /// The live backend: guest memory and the game's own functions on the game thread.
@@ -844,6 +858,9 @@ impl CuratorBackend for ExecCurator<'_> {
     }
     fn starting_learned(&mut self, chr: u8) -> Option<[u16; 6]> {
         cached_start(chr)
+    }
+    fn grid_teaches(&mut self, cmd: u16) -> Option<bool> {
+        cached_grid_teaches(cmd)
     }
     fn set_save_command(&mut self, chr: u8, cmd: u16, on: bool) -> Result<(), String> {
         self.0
@@ -892,6 +909,9 @@ impl CuratorBackend for ArenaCurator<'_> {
     }
     fn starting_learned(&mut self, chr: u8) -> Option<[u16; 6]> {
         cached_start(chr)
+    }
+    fn grid_teaches(&mut self, cmd: u16) -> Option<bool> {
+        cached_grid_teaches(cmd)
     }
     fn set_save_command(&mut self, _chr: u8, _cmd: u16, _on: bool) -> Result<(), String> {
         Err("read-only".into())
@@ -1126,6 +1146,10 @@ mod tests {
         }
         fn starting_learned(&mut self, chr: u8) -> Option<[u16; 6]> {
             self.start.and_then(|s| s.get(usize::from(chr)).copied())
+        }
+        fn grid_teaches(&mut self, cmd: u16) -> Option<bool> {
+            // the grid teaches every page command here but the first skill (as panel.bin teaches no starting-only one)
+            Some(cmd != 0x3006 && cmd < SHARED_FIRST)
         }
         fn set_save_command(&mut self, chr: u8, cmd: u16, on: bool) -> Result<(), String> {
             ffx_battle::ability::bridge::ms_set_save_command(&mut self.mem, u32::from(chr), u32::from(cmd), u32::from(on));
@@ -1737,5 +1761,35 @@ mod tests {
                 .collect();
             eprintln!("ability_curator: member {chr} starts with {} page abilities", start.len());
         }
+    }
+
+    #[test]
+    fn grid_taught_is_what_a_sphere_grid_node_kind_teaches() {
+        let Some(dir) = crate::test_support::game_dir("ability_curator::grid_taught_is_what_a_sphere_grid_node_kind_teaches")
+        else {
+            return;
+        };
+        let importer = ffx_import::Importer::open(&dir).expect("open game archive");
+        // panel.bin: each node kind's record `+0x12` is the command its node teaches (`abmap_show_node_message`)
+        let panel = ffx_kernel::Table::parse(
+            &importer.read("ffx_ps2/ffx/master/new_uspc/battle/kernel/panel.bin").expect("read panel.bin"),
+        )
+        .expect("parse panel.bin");
+        let taught: Vec<u16> = panel
+            .ids()
+            .filter_map(|k| panel.record(k))
+            .filter(|r| r.len() >= 0x14)
+            .map(|r| u16::from_le_bytes([r[0x12], r[0x13]]))
+            .filter(|&c| c != 0)
+            .collect();
+        assert!(taught.len() > 40, "the grid teaches many commands: {}", taught.len());
+        let curator = importer.grid_taught_commands().expect("panel.bin node kinds");
+        let mut wrong = Vec::new();
+        for cmd in COMMAND_FIRST..SHARED_FIRST {
+            if curator.binary_search(&cmd).is_ok() != taught.contains(&cmd) {
+                wrong.push(format!("{cmd:#x}"));
+            }
+        }
+        assert!(wrong.is_empty(), "grid_taught disagrees with panel.bin for {wrong:?}");
     }
 }
