@@ -1095,6 +1095,14 @@ end)
 
 ## Checks
 
+- EditMode `OverheadBadgeTests` & `ModdingTests` (API 19, `OverheadBadgeTests.cs`): 104-byte FXBV parsing (`doom_counter`,
+  `doom_counter_init`, `status_counters[13]`) and 88-byte fallback, Doom badge value matching the game counter across
+  ticks in Remastered and Classic (bare pulsing digits only), finite turn-counted statuses in Remastered only (skipping
+  `0xff` permanent and hit-absorbed Nul-elementals), zero-overlap badge row layout across 10 badges / narrow 4:3–21:9
+  screens / UI scales, HUD and multi-fiend `TopReserve` clearance, smoothed head anchor jitter elimination & camera-cut
+  snap, API 18 isolation & API 19 Lua validation, bundled `capture-helper` + `ronso-hint` + built-in ordering, and 0 B/frame
+  steady-state allocation; `--selftest-overhead-badges` on `--devsave=82 --battle=57,0,1` verifies live Calm Lands
+  Capture + Ronso + Doom tick, Remastered & Classic looks, jitter before/after, and 3-enemy battle cost.
 - EditMode `PrimerScanTests` & `ModdingTests` (API 18, `ModdingApi18Tests.cs`): the primer bits decoded from a save
   file (none, some, all, only the 26 letter bits), the scan's union over both books, the autosaves and the quick saves
   at slots 200, 250, 472 and 1000 (newest first, the save holding the most, which saves hold each primer, one read a
