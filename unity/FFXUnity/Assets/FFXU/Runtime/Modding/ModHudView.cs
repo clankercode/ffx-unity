@@ -2973,6 +2973,36 @@ namespace FFXU.Modding
             CollectBadgeRowKeepOuts(dstLayer, into);
         }
 
+        public struct DrawnGroupInfo
+        {
+            public string ModId;
+            public string GroupId;
+            public int Battler;
+            public Rect Rect;
+            public float Alpha;
+        }
+
+        internal void CopyDrawnGroups(List<DrawnGroupInfo> into)
+        {
+            if (into == null) return;
+            into.Clear();
+            var groups = _host.HudGroups;
+            for (int i = 0; i < groups.Count; i++)
+            {
+                var g = groups[i];
+                if (!_groups.TryGetValue(g, out var gs) || !gs.Shown || gs.Alpha <= 0.01f) continue;
+                if (gs.DrawnRect.width <= 1f || gs.DrawnRect.height <= 1f) continue;
+                into.Add(new DrawnGroupInfo
+                {
+                    ModId = g.ModId,
+                    GroupId = g.Id,
+                    Battler = g.Follow,
+                    Rect = gs.DrawnRect,
+                    Alpha = gs.Alpha,
+                });
+            }
+        }
+
         public bool TryGetGroupShown(string modId, string groupId, out Rect drawn, out float alpha)
         {
             drawn = default;

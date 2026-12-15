@@ -1834,15 +1834,16 @@ fn give_ability_for_self_check(
     Ok(format!("{name} for the self-check: character {chr} weapon {slot} word {k} {:#06x} -> {ability:#06x}", words[k]))
 }
 
-/// Whether lane B291's capture-helper self-check runs: one of the process's
-/// arguments is `--selftest-capture-helper` (whole, or with `=`). Only it may
-/// give a weapon Capture.
+/// Whether lane B291's capture-helper or lane B375's overhead-badges self-check runs:
+/// one of the process's arguments is `--selftest-capture-helper` or `--selftest-overhead-badges`
+/// (whole, or with `=`). Only they may give a weapon Capture.
 #[must_use]
 pub fn capture_check_running<A: AsRef<std::ffi::OsStr>>(args: impl IntoIterator<Item = A>) -> bool {
     args.into_iter().any(|a| {
         a.as_ref().to_str().is_some_and(|a| {
-            let f = "--selftest-capture-helper";
-            a == f || a.strip_prefix(f).is_some_and(|r| r.starts_with('='))
+            ["--selftest-capture-helper", "--selftest-overhead-badges"]
+                .iter()
+                .any(|f| a == *f || a.strip_prefix(f).is_some_and(|r| r.starts_with('=')))
         })
     })
 }
@@ -2358,6 +2359,7 @@ mod tests {
     fn capture_goes_on_the_weapon_only_in_the_capture_check() {
         assert!(capture_check_running(["ffxu", "--selftest-capture-helper=capture"]));
         assert!(capture_check_running(["ffxu", "--selftest-capture-helper"]));
+        assert!(capture_check_running(["ffxu", "--selftest-overhead-badges"]));
         assert!(!capture_check_running(["ffxu", "--selftest-capture-helperx"]));
         assert!(!capture_check_running(["ffxu", "--selftest-torch-bob"]));
         let m = Fake::default();
