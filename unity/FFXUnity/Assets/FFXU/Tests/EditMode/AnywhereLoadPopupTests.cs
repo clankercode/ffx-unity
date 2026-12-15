@@ -4,6 +4,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Reflection;
 using FFXU.Runtime.Saves;
 using FFXU.Runtime.UI;
@@ -640,7 +641,7 @@ namespace FFXU.Tests
                 Is.True, "title screen double-click still loads at once");
         }
 
-        private static SavedPartyMember MakePartyMember(int id, uint hp, uint maxHp, uint mp, uint maxMp, byte slv)
+        private static SavedPartyMember MakePartyMember(int id, uint hp, uint maxHp, uint mp, uint maxMp, byte slv, bool frontLine = true)
         {
             var bytes = new byte[SaveLibrary.SaveSize];
             int rec = 0x40 + 0x55cc + id * 0x94;
@@ -650,7 +651,191 @@ namespace FFXU.Tests
             BitConverter.GetBytes(maxMp).CopyTo(bytes, rec + 0x28);
             bytes[rec + 0x3b] = slv;
             using var reader = new BinaryReader(new MemoryStream(bytes, writable: false));
-            return new SavedPartyMember(id, 0, reader);
+            return new SavedPartyMember(id, 0, reader, frontLine);
+        }
+
+        /// <summary>Lane B420: the whole party of a late save, front line (Tidus, Wakka, Rikku), then the reserve.</summary>
+        private static List<SavedPartyMember> SevenMembers() => new()
+        {
+            MakePartyMember(0, 4210, 5200, 30, 60, 42),
+            MakePartyMember(4, 3800, 4500, 20, 40, 40),
+            MakePartyMember(6, 3200, 4000, 50, 80, 38),
+            MakePartyMember(3, 3900, 4600, 25, 50, 41, frontLine: false),
+            MakePartyMember(1, 3000, 3600, 80, 120, 39, frontLine: false),
+            MakePartyMember(5, 3100, 3700, 90, 140, 40, frontLine: false),
+            MakePartyMember(2, 5000, 6000, 35, 70, 45, frontLine: false),
+        };
+
+        [Test]
+        public void PartyTableSeparatesTheFrontLineFromTheReserve()
+        {
+            using var host = new LayoutHost();
+            var page = new AnywhereLoadView();
+            host.Root.Add(page);
+            page.Present(new[] { QuickEntry("q1", "Gagazet - Mountain Cave", 638) }, menu: true);
+            page.SetPlace("", "", true, "");
+            host.LayoutAt(1920, 1080, 1.0f);
+            var populate = typeof(AnywhereLoadView).GetMethod("PopulatePartyTable", Any)!;
+            populate.Invoke(page, new object[] { SevenMembers() });
+            host.StepLayout(4);
+
+            var table = page.Q<VisualElement>("save-party-table")!;
+            Assert.That(table.style.display.value, Is.EqualTo(DisplayStyle.Flex));
+            var rows = ShownRows(table);
+            Assert.That(rows.Count, Is.EqualTo(8), "header + 7 party rows");
+            Assert.That(page.PartyNamesForTest, Is.EqualTo(new[]
+            {
+                "Party member 1", "Party member 5", "Party member 7", "Party member 4", "Party member 2", "Party member 6", "Party member 3",
+            }), "front line, then the reserve, as the reader lists them");
+
+            // the divider: a thin rule between the third row and the fourth, not a row of its own
+            var divider = table.Q<VisualElement>(className: "save-party-divider");
+            Assert.That(divider, Is.Not.Null, "the table has a divider under the front line");
+            Assert.That(divider!.ClassListContains("save-party-row"), Is.False, "the divider is not a party row");
+            Assert.That(divider.style.display.value, Is.EqualTo(DisplayStyle.Flex));
+            Assert.That(divider.worldBound.yMin, Is.GreaterThanOrEqualTo(rows[3].worldBound.yMax - 0.5f), "after the last front-line row");
+            Assert.That(divider.worldBound.yMax, Is.LessThanOrEqualTo(rows[4].worldBound.yMin + 0.5f), "before the first reserve row");
+            Assert.That(divider.worldBound.height, Is.InRange(3f, 12f), "thin");
+            Assert.That(divider.worldBound.xMin, Is.GreaterThanOrEqualTo(rows[3].worldBound.xMin - 0.5f));
+            Assert.That(divider.worldBound.xMax, Is.LessThanOrEqualTo(rows[3].worldBound.xMax + 0.5f));
+            // every reserve row keeps the columns of the head
+            var head = rows[0];
+            foreach (var r in rows.Skip(4))
+            {
+                Assert.That(r.Q<Label>(className: "save-party-name")!.worldBound.x, Is.EqualTo(head.Q<Label>(className: "save-party-name")!.worldBound.x).Within(1f));
+                Assert.That(r.Q<Label>(className: "save-party-slv")!.worldBound.xMax, Is.EqualTo(head.Q<Label>(className: "save-party-slv")!.worldBound.xMax).Within(1f));
+                Assert.That(r.Q<Label>(className: "save-party-hp")!.worldBound.xMax, Is.EqualTo(head.Q<Label>(className: "save-party-hp")!.worldBound.xMax).Within(1f));
+                Assert.That(r.Q<Label>(className: "save-party-mp")!.worldBound.xMax, Is.EqualTo(head.Q<Label>(className: "save-party-mp")!.worldBound.xMax).Within(1f));
+            }
+
+            // one in the front line, one in the reserve: the rule moves under the first row
+            populate.Invoke(page, new object[] { new List<SavedPartyMember>
+            {
+                SevenMembers()[1], SevenMembers()[5],
+            } });
+            host.StepLayout(4);
+            rows = ShownRows(table);
+            Assert.That(rows.Count, Is.EqualTo(3), "header + 2 rows");
+            Assert.That(divider.style.display.value, Is.EqualTo(DisplayStyle.Flex));
+            Assert.That(divider.worldBound.yMin, Is.GreaterThanOrEqualTo(rows[1].worldBound.yMax - 0.5f));
+            Assert.That(divider.worldBound.yMax, Is.LessThanOrEqualTo(rows[2].worldBound.yMin + 0.5f));
+
+            // a front line of three only, or a party of one: nothing to separate
+            foreach (var whole in new[] { new[] { 0, 1, 2 }, new[] { 0 } })
+            {
+                populate.Invoke(page, new object[] { whole.Select(id => SevenMembers()[id]).ToList() });
+                host.StepLayout(4);
+                rows = ShownRows(table);
+                Assert.That(rows.Count, Is.EqualTo(whole.Length + 1));
+                Assert.That(divider.style.display.value, Is.EqualTo(DisplayStyle.None), $"{whole.Length} front-line members: no divider");
+            }
+
+            // an empty table hides everything, and the next party shows its rule again
+            populate.Invoke(page, new object[] { new List<SavedPartyMember>() });
+            host.StepLayout(2);
+            Assert.That(table.style.display.value, Is.EqualTo(DisplayStyle.None));
+            populate.Invoke(page, new object[] { SevenMembers() });
+            host.StepLayout(4);
+            rows = ShownRows(table);
+            Assert.That(rows.Count, Is.EqualTo(8));
+            Assert.That(divider.style.display.value, Is.EqualTo(DisplayStyle.Flex));
+            Assert.That(divider.worldBound.yMin, Is.GreaterThanOrEqualTo(rows[3].worldBound.yMax - 0.5f));
+            Assert.That(divider.worldBound.yMax, Is.LessThanOrEqualTo(rows[4].worldBound.yMin + 0.5f));
+        }
+
+        /// <summary>Lane B420 diagnostics: the details pane's layout chain from the scroll view down to the table, each
+        /// element's size and the flex properties that hand height down to the picture.</summary>
+        private static IEnumerable<string> Chain(ScrollView details, VisualElement intro, VisualElement text)
+        {
+            var elements = new List<VisualElement> { details, details.contentViewport };
+            if (details.contentContainer.parent is { } above) elements.Add(above);
+            elements.Add(details.contentContainer);
+            foreach (var element in elements.Concat(details.contentContainer.Children()).Concat(new[] { intro, text }))
+            {
+                if (element.resolvedStyle.display == DisplayStyle.None) continue;
+                var r = element.resolvedStyle;
+                string tag = string.IsNullOrEmpty(element.name) ? element.GetClasses().FirstOrDefault() ?? "?" : element.name;
+                yield return $"{tag} {element.layout.width:F0}x{element.layout.height:F0}"
+                    + $" dir {r.flexDirection} grow {r.flexGrow} shrink {r.flexShrink} basis {r.flexBasis}"
+                    + $" alignSelf {r.alignSelf} alignItems {r.alignItems} h {r.height} minH {r.minHeight} maxH {r.maxHeight}"
+                    + $" marginB {r.marginBottom} padT {r.paddingTop} padB {r.paddingBottom}";
+            }
+        }
+
+        /// <summary>The party rows on screen (the header first): the rest of the recycled rows are hidden.</summary>
+        private static List<VisualElement> ShownRows(VisualElement table) => table.Query<VisualElement>(className: "save-party-row")
+            .ToList().FindAll(row => row.style.display.value != DisplayStyle.None);
+
+        [TestCase(1920, 1080, 0.85f)]
+        [TestCase(1920, 1080, 1.5f)]
+        public void SevenPartyRowsFitAtWidescreenScales(int width, int height, float uiScale)
+        {
+            var picture = new Texture2D(320, 180);
+            try
+            {
+                using var host = new LayoutHost();
+                var page = new AnywhereLoadView();
+                host.Root.Add(page);
+                // the Esc menu's Saves page (the tallest: its bar above the list) with a 16:9 picture on the save
+                page.Present(new[] { QuickEntry("q1", "Gagazet - Mountain Cave", 638) }, _ => picture, menu: true);
+                page.SetPlace("", "", true, "Last saved 3 min ago (quick save)");
+                host.LayoutAt(width, height, uiScale);
+                var populate = typeof(AnywhereLoadView).GetMethod("PopulatePartyTable", Any)!;
+
+                var details = page.Q<ScrollView>(className: "save-details")!;
+                var frame = page.Q<VisualElement>("save-picture-frame")!;
+                var table = page.Q<VisualElement>("save-party-table")!;
+                var intro = page.Q<VisualElement>("save-detail-intro")!;
+                var textBlock = page.Q<VisualElement>("save-detail-text")!;
+
+                populate.Invoke(page, new object[] { SevenMembers() });
+                host.StepLayout(4);
+                var viewport = details.contentViewport.worldBound;
+                float pane = details.contentViewport.layout.height;
+                bool compact = details.ClassListContains("save-details-compact");
+                string Sizes() => $"picture {frame.layout.width:F0}x{frame.layout.height:F0}px, intro {intro.layout.width:F0}x{intro.layout.height:F0}px, "
+                    + $"table {table.layout.height:F0}px, details pane {pane:F0}px, compact {compact}, at {width}x{height} {uiScale:P0}; page rows "
+                    + string.Join(", ", page.Q("save-screen")!.Children().Select(e => $"{e.name} {e.layout.height:F0}")) + "; chain " + string.Join(" | ", Chain(details, intro, textBlock));
+                void Whole()
+                {
+                    string sizes = Sizes();
+                    Assert.That(frame.style.display.value, Is.EqualTo(DisplayStyle.Flex), "the save's picture is shown: " + sizes);
+                    Assert.That(frame.layout.width / frame.layout.height, Is.EqualTo(16f / 9f).Within(0.02f), "the picture keeps its aspect: " + sizes);
+                    Assert.That(table.worldBound.yMax, Is.LessThanOrEqualTo(viewport.yMax + 0.5f), "the seventh row ends inside the details pane: " + sizes);
+                    Assert.That(details.contentContainer.layout.height, Is.LessThanOrEqualTo(pane + 0.5f), "nothing to scroll: " + sizes);
+                    Assert.That(page.PanelBounds.height, Is.GreaterThan(300f), sizes);
+                }
+                Assert.That(ShownRows(table), Has.Count.EqualTo(8));
+                if (compact)
+                {
+                    // a short pane: the picture beside the head, at its floor height; the whole table under them
+                    Assert.That(frame.layout.height, Is.EqualTo(84f).Within(0.5f), Sizes());
+                    Assert.That(frame.worldBound.yMin, Is.EqualTo(intro.worldBound.yMin).Within(1f), "beside the head, from the top: " + Sizes());
+                    Assert.That(frame.worldBound.xMax, Is.EqualTo(intro.worldBound.xMax).Within(1f), "at the pane's right edge: " + Sizes());
+                    Assert.That(textBlock.worldBound.xMax, Is.LessThanOrEqualTo(frame.worldBound.xMin), "the head keeps clear of the picture: " + Sizes());
+                }
+                else
+                {
+                    // a roomy pane: the picture over the details, as tall as the seven rows leave it
+                    Assert.That(frame.layout.height, Is.GreaterThanOrEqualTo(120f), "the picture stays worth looking at: " + Sizes());
+                    Assert.That(frame.layout.height, Is.LessThanOrEqualTo(200.5f), Sizes());
+                    Assert.That(frame.worldBound.yMax, Is.LessThanOrEqualTo(textBlock.worldBound.yMin + 0.5f), "over the head: " + Sizes());
+                }
+                Whole();
+
+                // fewer members: the picture grows into the room the table leaves, to its cap (at its floor beside the head)
+                foreach (int count in new[] { 5, 3 })
+                {
+                    populate.Invoke(page, new object[] { SevenMembers().GetRange(0, count) });
+                    host.StepLayout(4);
+                    Assert.That(ShownRows(table), Has.Count.EqualTo(count + 1));
+                    float room = pane - table.layout.height - textBlock.layout.height - 8f;   // the frame's margin
+                    float full = compact ? 84f : Mathf.Min(200f, room);
+                    Assert.That(frame.layout.height, Is.EqualTo(full).Within(0.5f), $"{count} members: the picture takes the room the table leaves: " + Sizes());
+                    Whole();
+                }
+            }
+            finally { UnityEngine.Object.DestroyImmediate(picture); }
         }
 
         [TestCase(1920, 1080, 1.0f)]
