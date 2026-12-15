@@ -515,5 +515,24 @@ namespace FFXU.Runtime.RoomMap
             _activeMax = newMax;
             return changed;
         }
+
+        /// <summary>
+        /// Normalized reveal progress (0..1) for a marker at fog mask UV (<paramref name="u"/>, <paramref name="v"/>)
+        /// at real time <paramref name="now"/>. Returns 1 for any texel that is already settled or was already visible
+        /// before the current fade (so already-revealed edge markers never dip when neighbouring cells reveal), and
+        /// eases 0..1 for brand-new revealed cells. Zero allocations.
+        /// </summary>
+        public float SampleRevealProgress(float u, float v, double now)
+        {
+            if (!IsAnimating) return 1f;
+            if (u < 0f || u > 1f || v < 0f || v > 1f) return 1f;
+            int x = Mathf.Clamp((int)(u * MapFog.SmoothSize), 0, MapFog.SmoothSize - 1);
+            int y = Mathf.Clamp((int)(v * MapFog.SmoothSize), 0, MapFog.SmoothSize - 1);
+            int idx = y * MapFog.SmoothSize + x;
+            float s = _start[idx];
+            if (s < 0f || _from[idx] > 0.05f) return 1f;
+            float relNow = (float)Math.Max(0.0, now - _timeOrigin);
+            return Ease((relNow - s) / _duration);
+        }
     }
 }
