@@ -97,12 +97,30 @@ typedef struct ffxu_game ffxu_game;
  */
 int32_t ffxu_blitz_state(ffxu_game *g, uint8_t *out, uint32_t cap);
 
-/* ffxu_blitz_name (lane B180): entry `entry` of the game's macro dictionary
- * `dict` (26 the blitzball players, 27 the techniques), read once at an update
- * boundary of a match or the team menus (again when the game loads another
- * dictionary), as the game's encoded text: copied with a closing 0 into buf
- * when cap exceeds its length. Returns the length; 0 when not read or out of
- * range; -1 without a game. */
+/* ffxu_blitz_scorers (lane B384): copies the newest update's competition top-scorers
+ * record ("FXBS", version 1, 96 bytes, little-endian) into out (cap >= 96) while a
+ * Spira League or Yevon Cup tournament match or team setup runs, returning 96;
+ * returns 0 outside a league/tournament (exhibition, tutorial, Luca story match, main
+ * stadium menu, or outside blitz), without a game, or without enough room.
+ *
+ * Layout (96 bytes, little-endian):
+ *    0 u32 magic "FXBS"        4 u16 version (1)        6 u16 bytes (96)
+ *    8 u32 update             12 u8  competition (0 none, 1 league, 2 tournament)
+ *   13 u8  round (1..10 league, 1..3 tournament)
+ *   14 u8  flags (0x01 in_match, 0x02 in_setup, 0x04 half_time, 0x08 live_goals)
+ *   15 u8  count (0..10 ranked rows with goals > 0)
+ *   16 {u8 player, u8 team, u8 rank, u8 flags, u16 goals, u16 match_goals}[10]
+ *      player: 0..59 (macro dict 26); team: 0..5 (macro dict 27 entry 70+team,
+ *      5 = Besaid Aurochs) or 0xff (free agent, dict 27 entry 76); flags: 0x01 ours.
+ */
+int32_t ffxu_blitz_scorers(ffxu_game *g, uint8_t *out, uint32_t cap);
+
+/* ffxu_blitz_name (lane B180; team names 70..76 lane B384): entry `entry` of the
+ * game's macro dictionary `dict` (26 the blitzball players, 27 the techniques 0..60
+ * and team names 70..75 plus "Free" 76), read once at an update boundary of a match
+ * or the team menus (again when the game loads another dictionary), as the game's
+ * encoded text: copied with a closing 0 into buf when cap exceeds its length.
+ * Returns the length; 0 when not read or out of range; -1 without a game. */
 int32_t ffxu_blitz_name(ffxu_game *g, uint32_t dict, uint32_t entry, uint8_t *buf, uint32_t cap);
 
 /* ffxu_set_blitz_auto_techcopy (lane B283): 1 on, 0 off (the default). With it

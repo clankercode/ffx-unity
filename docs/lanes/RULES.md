@@ -287,7 +287,11 @@ Read `docs/superpowers/specs/2026-12-03-ffx-unity-design.md` for the design and
 ## Definition of done (a lane's deliverable)
 
 1. It builds and the tests for the code it touched pass (`tools/unity.sh check`, `tools/unity.sh test EditMode
-   <filter>`; the whole suite only as the rule above says).
+   <filter>`; the whole suite only as the rule above says). Add the source-scan guards to every filter:
+   `QuitCodes|SelfTestRetapGuard|FloatSortGuard|AllocationWindowsRuleTests|UiOrderTests` (self-tests quit through
+   `SelfTestExit.Quit`, never `Application.Quit`; timed re-taps go through `SelfTestInput.TapIfIdle`; zero-allocation
+   windows go through `Allocations.LeastBytes`; layers move with `UiOrder.Forward`/`Settle`, never a bare
+   `BringToFront`). Four lands in a row (B386, B382, B384, 2026-12-15) broke these after their own filters passed.
 2. The privacy check passes: `python3 -I tools/check-privacy.py` (no home paths, user names or
    e-mail addresses in tracked files).
 3. Its files are committed (path-scoped), with third-party code listed in `THIRD-PARTY-NOTICES.md`.

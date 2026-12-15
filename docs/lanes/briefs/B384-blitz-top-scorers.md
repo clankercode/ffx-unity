@@ -51,3 +51,7 @@ plugin (on by default)."
 ## Not this lane
 
 - Changing any blitz rules, stats or results; anything that writes to the game.
+
+## Owner decisions
+
+- 2026-12-15: the "intermission card" is the half-time card (as the lane built).

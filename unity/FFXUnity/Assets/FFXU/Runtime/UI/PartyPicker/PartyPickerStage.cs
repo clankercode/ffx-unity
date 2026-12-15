@@ -39,7 +39,6 @@ namespace FFXU.Runtime.UI.PartyPicker
         private const float CellEdgeMargin = 0.03f;
         private const float BodySideMargin = 0.02f;
         private const float GearSideMargin = 0.015f;
-        private const float MaxInwardYaw = 72f;
         private const int IdleEnvelopeSamples = 4;
         /// <summary>The most character models kept (the party, a guest and room to spare); unused ones past it are destroyed.</summary>
         internal const int MaxKept = 12;
@@ -100,13 +99,18 @@ namespace FFXU.Runtime.UI.PartyPicker
 
         private sealed class Member
         {
+            public string Key = "";
+            public string GameModel = "";
             public string Model = "";
             public Task<ClassicLibrary.Asset?>? Load;
+            public Task<ClassicLibrary.Asset?>? GameLoad;
             public Task<ClassicLibrary.Instance?>? Make;
             public ClassicLibrary.Instance? Instance;
             public StateView3D.BoneDriver? Bones;
+            public Animation.RetargetClipPose? Retarget;
             public ReserveIdle.Clip? Clip;
-            public bool ClipKnown, Failed, Framed, Warm, WarmDrawn, SkinRecalcActive, ArmHidden;
+            public bool ClipKnown, RetargetTried, Failed, Framed, Warm, WarmDrawn, SkinRecalcActive, ArmHidden;
+            public bool IsSwapped => !string.Equals(GameModel, Model, StringComparison.OrdinalIgnoreCase);
             public readonly List<DrawCall> Draws = new();
             public readonly List<SkinnedMeshRenderer> Skins = new();
             public readonly SkinMirrorCull MirrorCull = new();
@@ -120,6 +124,8 @@ namespace FFXU.Runtime.UI.PartyPicker
             /// <summary>Lane B252: the weapon whose joints <see cref="Follow"/> was matched for, and the pairs (gear joint, own element).</summary>
             public GearPiece? FollowOf;
             public readonly List<(Transform Gear, Transform Holder)> Follow = new();
+            /// <summary>Lane B382: skinned weapon joints paired with game elements for retargeted FFX-2 holders (Rikku's claws).</summary>
+            public readonly List<(Transform Gear, int GameElement)> RetargetFollow = new();
             /// <summary>Lane B252: bone chains only cloth is skinned to (ribbons, braids), root first; hung under gravity after each pose.</summary>
             public Transform[][] Hang = Array.Empty<Transform[]>();
             /// <summary>Review B252: the body's capsules (bind space, per bone) the hung chains drape around, and their posed copies.</summary>
@@ -423,14 +429,18 @@ namespace FFXU.Runtime.UI.PartyPicker
                 string model = models[i];
                 string wep = weapons != null && i < weapons.Count ? weapons[i] : "";
                 string arm = armours != null && i < armours.Count ? armours[i] : "";
-                _prefetchModels[i] = model;
                 _prefetchWeapons[i] = wep;
                 _prefetchArmours[i] = arm;
                 if (model.Length > 0)
                 {
                     string visual = Looks.ModelDetail.ModelDetailSettings.ResolveModel(model, inBattle: true);
-                    var m = Keep(visual);
+                    var m = Keep(model, visual);
+                    _prefetchModels[i] = m.Key;
                     AssignGear(m, wep, arm);
+                }
+                else
+                {
+                    _prefetchModels[i] = "";
                 }
             }
             for (int i = count; i < MaxCells; i++)
@@ -615,10 +625,11 @@ namespace FFXU.Runtime.UI.PartyPicker
             bool allAlreadyInAtlas = _atlas != null && !_atlasNeedsClear && _atlasBackdrop == _backdrop && n > 0;
             for (int i = 0; i < MaxCells; i++)
             {
-                string resolved = i < n && rows[i].Model.Length > 0
-                    ? Looks.ModelDetail.ModelDetailSettings.ResolveModel(rows[i].Model, inBattle: true)
+                string gameModel = i < n ? rows[i].Model : "";
+                string resolved = gameModel.Length > 0
+                    ? Looks.ModelDetail.ModelDetailSettings.ResolveModel(gameModel, inBattle: true)
                     : "";
-                Member? want = resolved.Length > 0 ? Keep(resolved) : null;
+                Member? want = resolved.Length > 0 ? Keep(gameModel, resolved) : null;
                 bool gearChanged = false;
                 if (want != null)
                 {
@@ -984,21 +995,22 @@ namespace FFXU.Runtime.UI.PartyPicker
                 m.Armour.Instance.Root.SetActive(active);
         }
 
-        private Member Keep(string model)
+        private Member Keep(string gameModel, string visualModel)
         {
-            if (!_kept.TryGetValue(model, out var m))
+            string key = Looks.ModelDetail.ModelDetailSettings.PoolKey(gameModel, visualModel);
+            if (!_kept.TryGetValue(key, out var m))
             {
-                m = new Member { Model = model, LastUsed = _use };
-                _kept.Add(model, m);
+                m = new Member { Key = key, GameModel = gameModel, Model = visualModel, LastUsed = _use };
+                _kept.Add(key, m);
                 _allLoaded = false;
             }
             return m;
         }
 
-        private GearPiece? KeepGear(string holderModel, string gearModel)
+        private GearPiece? KeepGear(string holderKey, string gearModel)
         {
             if (string.IsNullOrEmpty(gearModel)) return null;
-            string key = holderModel + ":" + gearModel;
+            string key = holderKey + ":" + gearModel;
             if (!_keptGear.TryGetValue(key, out var g))
             {
                 g = new GearPiece { Key = key, Model = gearModel, LastUsed = _use };
@@ -1011,15 +1023,13 @@ namespace FFXU.Runtime.UI.PartyPicker
 
         private bool AssignGear(Member m, string weaponModel, string armourModel)
         {
-            // Lane B302: hide held FFX weapons on FFX-2 models in PartyPicker (empty-hand Gunner idle / sleeved
-            // Thief forearm) so no weapon ever lies on the floor or overlaps the arm; keep armlet/targe.
-            if (Looks.ModelDetail.ModelDetailSettings.IsX2Model(m.Model))
-                weaponModel = "";
+            bool allowRetargetWeapon = !m.RetargetTried || m.Retarget != null;
+            weaponModel = ResolveWeaponModel(m.GameModel, m.Model, weaponModel, allowRetargetWeapon);
             bool changed = false;
             if (!string.Equals(m.WantWeapon, weaponModel, StringComparison.Ordinal))
             {
                 m.WantWeapon = weaponModel;
-                m.Weapon = KeepGear(m.Model, weaponModel);
+                m.Weapon = KeepGear(m.Key, weaponModel);
                 changed = true;
             }
             else if (m.Weapon != null)
@@ -1029,7 +1039,7 @@ namespace FFXU.Runtime.UI.PartyPicker
             if (!string.Equals(m.WantArmour, armourModel, StringComparison.Ordinal))
             {
                 m.WantArmour = armourModel;
-                m.Armour = KeepGear(m.Model, armourModel);
+                m.Armour = KeepGear(m.Key, armourModel);
                 changed = true;
             }
             else if (m.Armour != null)
@@ -1049,7 +1059,7 @@ namespace FFXU.Runtime.UI.PartyPicker
                     if (!InCells(m) && (oldest == null || m.LastUsed < oldest.LastUsed)) oldest = m;
                 if (oldest == null) break;
                 Destroy(oldest);
-                _kept.Remove(oldest.Model);
+                _kept.Remove(oldest.Key);
             }
             while (_keptGear.Count > MaxKeptGear)
             {
@@ -1138,18 +1148,22 @@ namespace FFXU.Runtime.UI.PartyPicker
                 {
                     if (!m.ClipKnown)
                     {
-                        if (ReserveIdle.TryFor(m.Model, 0, out var clip)) { m.Clip = clip; m.ClipKnown = true; }
+                        string idleModel = ResolveIdleModel(m.GameModel, m.Model, m.Retarget != null);
+                        if (ReserveIdle.TryFor(idleModel, 0, out var clip)) { m.Clip = clip; m.ClipKnown = true; }
                         else pending = true;
                     }
                     continue;
                 }
                 pending = true;
+                if (m.IsSwapped && m.GameLoad == null && library.Path("chr", m.GameModel, quiet: true) == null && !library.Failed("chr", m.GameModel))
+                    m.GameLoad = library.Load("chr", m.GameModel, quiet: true);
+                bool gameReady = !m.IsSwapped || library.Path("chr", m.GameModel, quiet: true) != null || library.Failed("chr", m.GameModel);
                 if (m.Make != null)
                 {
-                    if (!m.Make.IsCompleted) continue;
+                    if (!m.Make.IsCompleted || !gameReady) continue;
                     var done = m.Make;
                     m.Make = null;
-                    if (done.IsCompletedSuccessfully && done.Result is { } inst) Stage(m, inst);
+                    if (done.IsCompletedSuccessfully && done.Result is { } inst) Stage(m, inst, library);
                     else m.Failed = true;
                     continue;
                 }
@@ -1163,7 +1177,7 @@ namespace FFXU.Runtime.UI.PartyPicker
                     m.Make = asset.Instantiate(_stage!.transform, _cancel.Token, drapeCloth: drape);
                 }
                 else m.Failed = true;
-                if (!m.ClipKnown && ReserveIdle.TryFor(m.Model, 0, out var early)) { m.Clip = early; m.ClipKnown = true; }
+                if (!m.IsSwapped && !m.ClipKnown && ReserveIdle.TryFor(m.GameModel, 0, out var early)) { m.Clip = early; m.ClipKnown = true; }
             }
             foreach (var g in _keptGear.Values)
             {
@@ -1219,14 +1233,14 @@ namespace FFXU.Runtime.UI.PartyPicker
             HideFromWorld();
         }
 
-        private void Stage(Member m, ClassicLibrary.Instance model)
+        private void Stage(Member m, ClassicLibrary.Instance model, ClassicLibrary? library = null)
         {
             long began = System.Diagnostics.Stopwatch.GetTimestamp();
-            try { StageCore(m, model); }
+            try { StageCore(m, model, library); }
             finally { StageTicks += System.Diagnostics.Stopwatch.GetTimestamp() - began; }
         }
 
-        private void StageCore(Member m, ClassicLibrary.Instance model)
+        private void StageCore(Member m, ClassicLibrary.Instance model, ClassicLibrary? library = null)
         {
             EnsureStage();
             m.Instance = model;
@@ -1238,11 +1252,29 @@ namespace FFXU.Runtime.UI.PartyPicker
             root.localScale = Vector3.one;
             m.Bones = new StateView3D.BoneDriver(model);
             IndexAllBones(m, root);
-            m.Hang = ClothOnlyChains(model, m.AllBones);
+            Animation.RigMap? shownMap = null;
+            if (m.IsSwapped && library != null)
+            {
+                m.Retarget = Animation.RetargetClipPose.TryCreate(m.GameModel, m.Model, m.Bones, library, out shownMap);
+                m.RetargetTried = true;
+                if (m.Retarget == null && Looks.ModelDetail.ModelDetailSettings.IsX2Model(m.Model))
+                    AssignGear(m, "", m.WantArmour);
+            }
+            var clothChains = ClothOnlyChains(model, m.AllBones);
+            if (m.Retarget != null && shownMap != null)
+            {
+                var rigChains = Animation.RetargetClipPose.UnmappedRigChains(shownMap, m.AllBones, m.Bones, m.Retarget.Rig);
+                m.Hang = MergeChains(clothChains, rigChains);
+            }
+            else
+            {
+                m.Hang = clothChains;
+            }
             m.Body = m.Hang.Length > 0 ? ClearOfChains(BodyCapsules(model), m.Hang) : Array.Empty<BodyCapsule>();
             m.BodyPosed = m.Body.Length > 0 ? new PosedCapsule[m.Body.Length] : Array.Empty<PosedCapsule>();
             m.FollowOf = null;
             m.Follow.Clear();
+            m.RetargetFollow.Clear();
             m.ArmHidden = false;
             m.MirrorCull.Sync(model, maybeBoneMirrored: m.Bones == null || m.Bones.HasMirroredBone);
             m.MirrorRevision = m.MirrorCull.LocalRevision;
@@ -1251,6 +1283,23 @@ namespace FFXU.Runtime.UI.PartyPicker
             if (m.Draws.Count == 0) m.Failed = true;
             model.Root.SetActive(_open && InCells(m));
             HideFromWorld();
+        }
+
+        private static Transform[][] MergeChains(Transform[][] a, Transform[][] b)
+        {
+            if (a.Length == 0) return b;
+            if (b.Length == 0) return a;
+            var seen = new HashSet<Transform>();
+            var list = new List<Transform[]>(a.Length + b.Length);
+            for (int i = 0; i < a.Length; i++)
+            {
+                if (a[i].Length > 0 && seen.Add(a[i][0])) list.Add(a[i]);
+            }
+            for (int i = 0; i < b.Length; i++)
+            {
+                if (b[i].Length > 0 && seen.Add(b[i][0])) list.Add(b[i]);
+            }
+            return list.ToArray();
         }
 
         private void StageGear(GearPiece g, ClassicLibrary.Instance model)
@@ -1326,7 +1375,7 @@ namespace FFXU.Runtime.UI.PartyPicker
         /// <summary>Tests (lane B258): stages a pre-instantiated member into cell 0 so Tick exercises detail sync.</summary>
         internal void StageMemberForTest(string modelName, ClassicLibrary.Instance instance)
         {
-            var m = Keep(modelName);
+            var m = Keep(modelName, modelName);
             StageCore(m, instance);
             m.ClipKnown = true;
             m.Framed = true;
@@ -1458,15 +1507,22 @@ namespace FFXU.Runtime.UI.PartyPicker
         {
             if (m.Bones != null && m.Clip != null)
             {
-                m.Bones.Play(m.Clip, seconds);
-                for (int i = 0; i < m.ExtraBones.Count; i++)
+                if (m.Retarget != null)
                 {
-                    var (target, elem) = m.ExtraBones[i];
-                    if (target == null || elem < 0 || elem >= m.Clip.Bones) continue;
-                    m.Clip.Sample(elem, seconds, out var p, out var r, out _);
-                    target.SetLocalPositionAndRotation(p, r);
-                    // Unskinned weapon sockets often store (0,0,0) rest scale; keep unit scale so children never collapse.
-                    target.localScale = Vector3.one;
+                    m.Retarget.Evaluate(m.Clip, seconds, m.Bones);
+                }
+                else
+                {
+                    m.Bones.Play(m.Clip, seconds);
+                    for (int i = 0; i < m.ExtraBones.Count; i++)
+                    {
+                        var (target, elem) = m.ExtraBones[i];
+                        if (target == null || elem < 0 || elem >= m.Clip.Bones) continue;
+                        m.Clip.Sample(elem, seconds, out var p, out var r, out _);
+                        target.SetLocalPositionAndRotation(p, r);
+                        // Unskinned weapon sockets often store (0,0,0) rest scale; keep unit scale so children never collapse.
+                        target.localScale = Vector3.one;
+                    }
                 }
             }
             PoseGear(m);
@@ -1512,12 +1568,46 @@ namespace FFXU.Runtime.UI.PartyPicker
                 PoseBody(m.Body, m.BodyPosed);
                 HangChains(m.Hang, m.BodyPosed);
             }
-            var pts = PointsOf(m.Model);
-            bool hasWeapon = PositionGearPiece(m, m.Weapon, pts.Weapon);
-            PositionGearPiece(m, m.Armour, pts.Armour);
-            if (hasWeapon) FollowHolder(m, m.Weapon!, pts.Weapon.Element);
+            if (m.Retarget != null)
+            {
+                var pts = PointsOf(m.GameModel);
+                bool hasWeapon = PositionRetargetedGearPiece(m, m.Weapon, pts.Weapon);
+                PositionRetargetedGearPiece(m, m.Armour, pts.Armour);
+                if (hasWeapon) FollowRetargetedHolder(m, m.Weapon!, pts.Weapon.Element);
+                return;
+            }
+            var nativePts = PointsOf(m.Model);
+            bool hasNativeWeapon = PositionGearPiece(m, m.Weapon, nativePts.Weapon);
+            PositionGearPiece(m, m.Armour, nativePts.Armour);
+            if (hasNativeWeapon) FollowHolder(m, m.Weapon!, nativePts.Weapon.Element);
             if (string.Equals(m.Model, "c007", StringComparison.OrdinalIgnoreCase))
-                ApplyRikkuArmHide(m, hasWeapon);
+                ApplyRikkuArmHide(m, hasNativeWeapon);
+        }
+
+        private static bool PositionRetargetedGearPiece(Member m, GearPiece? g, AttachSpec spec)
+        {
+            if (g == null || g.Instance == null || g.Draws.Count == 0 || spec.Element < 0 || m.Bones == null || m.Retarget == null)
+                return false;
+            if (!m.Retarget.TryElementFrame(spec.Element, m.Bones, out var pos, out var rot))
+                return false;
+            GearRoot(pos, rot, spec.LocalOffset, out var at, out var turn);
+            var t = g.Instance.Root.transform;
+            t.SetPositionAndRotation(at, turn);
+            t.localScale = Vector3.one;
+            return true;
+        }
+
+        private static void FollowRetargetedHolder(Member m, GearPiece g, int element)
+        {
+            if (m.Retarget == null || m.Bones == null) return;
+            if (!ReferenceEquals(m.FollowOf, g))
+            {
+                m.FollowOf = g;
+                m.Follow.Clear();
+                m.Retarget.MatchFollowElements(g.Nodes, element, m.RetargetFollow);
+            }
+            if (m.RetargetFollow.Count > 0)
+                m.Retarget.PoseFollowJoints(m.RetargetFollow, m.Bones);
         }
 
         /// <summary>Lane B252: every <c>SkeletonNode_N</c> under <paramref name="root"/> by element.</summary>
@@ -1827,7 +1917,7 @@ namespace FFXU.Runtime.UI.PartyPicker
         /// Review B252: capsules fitted to every skinned part's body (its non-cloth submeshes; the cloth world view's
         /// <see cref="Effects.ClothFallback.FitBody"/>), each on the bone that carries it. Stage time only.
         /// </summary>
-        private static BodyCapsule[] BodyCapsules(ClassicLibrary.Instance model)
+        internal static BodyCapsule[] BodyCapsules(ClassicLibrary.Instance model)
         {
             var result = new List<BodyCapsule>();
             var verts = new List<Vector3>();
@@ -1976,7 +2066,11 @@ namespace FFXU.Runtime.UI.PartyPicker
                 m.Framed = true; m.HalfHeight = 1f; m.Centre = StageAt; m.FloorV = 0.08f;
                 return;
             }
-            var across = Vector3.Cross(Vector3.up, FrameViewDir).normalized;
+            float yawOffset = PickerFraming.CharacterYawOffset(m.GameModel);
+            var viewDir = Mathf.Abs(yawOffset) > 1e-3f
+                ? (Quaternion.AngleAxis(14f + yawOffset, Vector3.up) * new Vector3(0f, 0.06f, -1f)).normalized
+                : FrameViewDir;
+            var across = Vector3.Cross(Vector3.up, viewDir).normalized;
             float lo = float.MaxValue, hi = float.MinValue, left = float.MaxValue, right = float.MinValue;
             Vector3 sum = Vector3.zero;
             int n = 0;
@@ -2108,11 +2202,18 @@ namespace FFXU.Runtime.UI.PartyPicker
             {
                 // Search inward toward the centre of the party first (left-edge overflow -> +yaw, right-edge -> -yaw)
                 // so the companion faces heroically toward the lineup rather than away toward the screen border.
+                // Soft-cap Tidus (c001) at 48 deg whenever that already keeps his body over his own plinth (e.g. wide
+                // 21:9), and only relax past 48 deg up to 72 deg when narrower aspects (16:9) would otherwise shove him
+                // onto Wakka's card.
                 float overLeft = float.IsFinite(safeMin) ? Math.Max(0f, (safeMin - maxShift) - bestMin) : 0f;
                 float overRight = float.IsFinite(safeMax) ? Math.Max(0f, bestMax - (safeMax + maxShift)) : 0f;
                 int preferDir = overLeft >= overRight ? 1 : -1;
-                for (int step = 6; step <= (int)MaxInwardYaw; step += 6)
+                int softMax = Mathf.RoundToInt(PickerFraming.MaxInwardYawFor(m.GameModel));
+                int hardMax = Mathf.RoundToInt(PickerFraming.HardMaxInwardYaw);
+                float plinthRelaxThreshold = 0.70f * Math.Max(0f, maxShift);
+                for (int step = 6; step <= hardMax; step += 6)
                 {
+                    if (step > softMax && bestOverflow <= plinthRelaxThreshold + 1e-4f) break;
                     float target = preferDir * step;
                     MeasureCachedExtent(cell, m, count, strip: false, hasYawOverride: true, yawTarget: target, out float cMin, out float cMax);
                     float ov = PickerFraming.ScreenOverflow(cMin, cMax, safeMin, safeMax, maxShift);
@@ -2176,14 +2277,26 @@ namespace FFXU.Runtime.UI.PartyPicker
         private static void CollectGearPoints(Member m, GearPiece? g, bool isWeapon, List<Vector3> into)
         {
             if (g == null || g.Instance == null || g.Draws.Count == 0) return;
-            if (isWeapon && ReferenceEquals(m.FollowOf, g) && m.Follow.Count > 0)
+            if (isWeapon && ReferenceEquals(m.FollowOf, g))
             {
-                for (int i = 0; i < m.Follow.Count; i++)
+                if (m.Follow.Count > 0)
                 {
-                    var joint = m.Follow[i].Gear;
-                    if (joint != null) into.Add(joint.position);
+                    for (int i = 0; i < m.Follow.Count; i++)
+                    {
+                        var joint = m.Follow[i].Gear;
+                        if (joint != null) into.Add(joint.position);
+                    }
+                    return;
                 }
-                return;
+                if (m.RetargetFollow.Count > 0)
+                {
+                    for (int i = 0; i < m.RetargetFollow.Count; i++)
+                    {
+                        var joint = m.RetargetFollow[i].Gear;
+                        if (joint != null) into.Add(joint.position);
+                    }
+                    return;
+                }
             }
             var hull = g.Hull;
             if (hull.Length == 0) return;
@@ -2216,7 +2329,7 @@ namespace FFXU.Runtime.UI.PartyPicker
         private void AccumulateCachedExtent(int cell, Member m, int count, float focus, bool strip, bool hasYawOverride,
             float yawTarget, ref float pMin, ref float pMax)
         {
-            var viewDir = CellViewDir(cell, count, focus, strip, hasYawOverride, yawTarget);
+            var viewDir = CellViewDir(cell, count, focus, strip, hasYawOverride, yawTarget, m.GameModel, m.Model);
             float dolly = strip ? 1f : Mathf.Lerp(1.04f, 0.92f, focus);
             float tanHalf = Mathf.Tan(Fov * 0.5f * Mathf.Deg2Rad);
             float distance = m.HalfHeight * dolly / tanHalf;
@@ -2506,31 +2619,59 @@ namespace FFXU.Runtime.UI.PartyPicker
             if (_roomColours.Count > 0) cmd.SetGlobalVectorArray(LightColours, _roomColours);
         }
 
-        /// <summary>Ensemble arc yaw &amp; heroic pitch for cell <paramref name="cell"/> of <paramref name="count"/>.</summary>
-        private Vector3 CellViewDir(int cell, int count, float focus, bool hasYawOverride = false, float yawTarget = 0f) =>
-            CellViewDir(cell, count, focus, _animateOnlyMarked, hasYawOverride, yawTarget);
+        /// <summary>
+        /// Lane B382: idle clip model chosen for a staged member. When a replacement model (e.g. FFX-2 Yuna/Rikku) has
+        /// canonical retargeting ready, it plays the FFX <paramref name="gameModel"/> battle idle retargeted onto its
+        /// skeleton; otherwise it falls back to its own clip.
+        /// </summary>
+        internal static string ResolveIdleModel(string gameModel, string visualModel, bool hasRetarget)
+        {
+            if (hasRetarget && !string.IsNullOrEmpty(gameModel)) return gameModel;
+            return Looks.ModelDetail.ModelDetailSettings.IsX2Model(visualModel) ? visualModel : gameModel;
+        }
 
-        private static Vector3 CellViewDir(int cell, int count, float focus, bool strip, bool hasYawOverride = false, float yawTarget = 0f)
+        /// <summary>
+        /// Lane B382: weapon model chosen for a staged member. Replacement FFX-2 models keep their FFX weapon when
+        /// retargeted onto the FFX battle idle, and only suppress unmapped weapons when falling back without retargeting.
+        /// </summary>
+        internal static string ResolveWeaponModel(string gameModel, string visualModel, string weaponModel, bool hasRetarget)
+        {
+            if (!Looks.ModelDetail.ModelDetailSettings.IsX2Model(visualModel)) return weaponModel;
+            return hasRetarget && !string.IsNullOrEmpty(gameModel) ? weaponModel : "";
+        }
+
+        /// <summary>Lane B382: test seam exposing <see cref="CellViewDir"/> with per-character yaw/pitch.</summary>
+        internal static Vector3 CellViewDirForTest(int cell, int count, float focus, bool strip, string? gameModel = null, string? visualModel = null,
+            bool hasYawOverride = false, float yawTarget = 0f) =>
+            CellViewDir(cell, count, focus, strip, hasYawOverride, yawTarget, gameModel, visualModel);
+
+        /// <summary>Ensemble arc yaw &amp; heroic pitch for cell <paramref name="cell"/> of <paramref name="count"/>.</summary>
+        private Vector3 CellViewDir(int cell, int count, float focus, bool hasYawOverride = false, float yawTarget = 0f,
+            string? gameModel = null, string? visualModel = null) =>
+            CellViewDir(cell, count, focus, _animateOnlyMarked, hasYawOverride, yawTarget, gameModel, visualModel);
+
+        private static Vector3 CellViewDir(int cell, int count, float focus, bool strip, bool hasYawOverride = false, float yawTarget = 0f,
+            string? gameModel = null, string? visualModel = null)
         {
             float yaw;
             if (strip || count <= 1)
             {
-                yaw = Mathf.Lerp(14f, 6f, focus);
+                yaw = Mathf.Lerp(14f, 6f, focus) + PickerFraming.CharacterYawOffset(gameModel);
             }
             else if (hasYawOverride)
             {
-                // Keep overridden edge cards near their foreshortened 3/4 angle with a subtle 4 deg turn-in on focus.
-                float restYaw = yawTarget + (yawTarget >= 0f ? -4f : 4f);
-                yaw = Mathf.Lerp(restYaw, yawTarget, focus);
+                // Keep overridden edge cards near their foreshortened 3/4 angle, turning 4 deg closer to the camera on focus.
+                float focusYaw = yawTarget + (yawTarget >= 0f ? -4f : 4f);
+                yaw = Mathf.Lerp(yawTarget, focusYaw, focus);
             }
             else
             {
                 // Left-of-center companions angle slightly right; right-of-center angle slightly left (E33 semicircle).
                 float u = 2f * cell / (count - 1) - 1f;
                 float baseYaw = 12f - u * 13f;
-                yaw = Mathf.Lerp(baseYaw, 6f, focus);
+                yaw = Mathf.Lerp(baseYaw, 6f, focus) + PickerFraming.CharacterYawOffset(gameModel);
             }
-            float pitch = strip ? 0.06f : Mathf.Lerp(0.08f, 0.025f, focus);
+            float pitch = (strip ? 0.06f : Mathf.Lerp(0.08f, 0.025f, focus)) + PickerFraming.CharacterPitchOffset(gameModel, visualModel);
             return (Quaternion.AngleAxis(yaw, Vector3.up) * new Vector3(0f, pitch, -1f)).normalized;
         }
 
@@ -2560,7 +2701,7 @@ namespace FFXU.Runtime.UI.PartyPicker
             cmd.EnableScissorRect(rect);
 
             bool close = CloseUpForTest != null && string.Equals(CloseUpForTest, m.Model, StringComparison.OrdinalIgnoreCase);
-            var viewDir = CellViewDir(cell, count, focus, !close && _cellHasYawOverride[cell], _cellYawTarget[cell]);
+            var viewDir = CellViewDir(cell, count, focus, !close && _cellHasYawOverride[cell], _cellYawTarget[cell], m.GameModel, m.Model);
             ApplyCellLighting(cmd, viewDir, focus);
 
             float dolly = _animateOnlyMarked ? 1f : Mathf.Lerp(1.04f, 0.92f, focus);
@@ -2714,6 +2855,9 @@ namespace FFXU.Runtime.UI.PartyPicker
                 }, TaskScheduler.FromCurrentSynchronizationContext());
             }
             m.Make = null;
+            m.GameLoad = null;
+            m.Retarget = null;
+            m.RetargetTried = false;
             m.MirrorCull.Dispose();
             m.MirrorRevision = -1;
             if (m.Instance != null) { m.Instance.DisposeCloth(); DestroyObject(m.Instance.Root); m.Instance = null; }
@@ -2724,6 +2868,8 @@ namespace FFXU.Runtime.UI.PartyPicker
             m.Skins.Clear();
             m.AllBones.Clear();
             m.ExtraBones.Clear();
+            m.Follow.Clear();
+            m.RetargetFollow.Clear();
             m.Hang = Array.Empty<Transform[]>();
             m.Body = Array.Empty<BodyCapsule>();
             m.BodyPosed = Array.Empty<PosedCapsule>();
@@ -2881,6 +3027,38 @@ namespace FFXU.Runtime.UI.PartyPicker
             float top = near * Mathf.Tan(fovDeg * 0.5f * Mathf.Deg2Rad);
             return Matrix4x4.Frustum(top * (camShift - aspect), top * (camShift + aspect), -top, top, near, far);
         }
+
+        /// <summary>
+        /// Lane B382: per-character camera yaw offset (degrees around +Y) in the party picker stage for un-overridden
+        /// views. Tidus's FFX battle idle turns his head slightly viewer-right; -8 deg faces him cleanly toward the lens
+        /// without swinging his torso sideways or altering any model. Other party members already face the camera well.
+        /// </summary>
+        public static float CharacterYawOffset(string? gameModel) =>
+            string.Equals(gameModel, "c001", StringComparison.OrdinalIgnoreCase) ? -8f : 0f;
+
+        /// <summary>
+        /// Lane B382 / review: hard ceiling for inward edge-foreshortening yaw (degrees) when a narrower aspect (e.g.
+        /// 16:9) still leaves overflow past the card's plinth budget at <see cref="MaxInwardYawFor"/>.
+        /// </summary>
+        public const float HardMaxInwardYaw = 72f;
+
+        /// <summary>
+        /// Lane B382 / review: preferred soft cap for inward edge-foreshortening yaw (degrees) in
+        /// <see cref="PartyPickerStage"/>. Tidus (<c>c001</c>) stops at 48 deg (44 deg focused) whenever that keeps his
+        /// body over his own plinth, and relaxes up to <see cref="HardMaxInwardYaw"/> only when a narrower aspect would
+        /// otherwise shove him onto his neighbour's card.
+        /// </summary>
+        public static float MaxInwardYawFor(string? gameModel) =>
+            string.Equals(gameModel, "c001", StringComparison.OrdinalIgnoreCase) ? 48f : HardMaxInwardYaw;
+
+        /// <summary>
+        /// Lane B382: per-character camera pitch offset in the party picker stage. Elevates the camera slightly (+0.10,
+        /// gentle downward angle) for FFX-2 Rikku (x2_c026 / x2_c202) so her Thief outfit reads modest with no low angle.
+        /// </summary>
+        public static float CharacterPitchOffset(string? gameModel, string? visualModel) =>
+            (string.Equals(visualModel, "x2_c026", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(visualModel, "x2_c202", StringComparison.OrdinalIgnoreCase))
+                ? 0.10f : 0f;
 
         /// <summary>
         /// Lane B260: places an overflow model quad so the member's body stays centred on its card whenever its

@@ -144,7 +144,9 @@ namespace FFXU.Runtime.UI.Blitz
         private readonly VisualElement _parent, _box, _plot;
         private readonly Label _score, _clock, _mode;
         private readonly byte[] _buffer = new byte[BlitzState.WireBytes];
+        private readonly byte[] _scorersBuffer = new byte[BlitzScorers.WireBytes];
         internal readonly BlitzState State = new BlitzState();
+        internal readonly BlitzScorers Scorers = new BlitzScorers();
         private bool _shown;
         private uint _lastUpdate = uint.MaxValue;
         private int _scoreKey = -1, _clockKey = -1, _modeKey = -1;
@@ -431,9 +433,9 @@ namespace FFXU.Runtime.UI.Blitz
             if (!match)
             {
                 if (_shown) { _shown = false; Ui.Show(_box, false); }
-                if (State.Active || State.SetUp)
+                if (State.Active || State.SetUp || Scorers.Active)
                 {
-                    State.Clear(); Bounds = default; Attack = DefaultAttack; Headings.Reset(); Facings.Reset();
+                    State.Clear(); Scorers.Clear(); Bounds = default; Attack = DefaultAttack; Headings.Reset(); Facings.Reset();
                 }
                 return;
             }
@@ -451,6 +453,8 @@ namespace FFXU.Runtime.UI.Blitz
                         }
                 bool was = State.Active;
                 if (n < BlitzState.WireBytes || !State.Decode(_buffer, n)) State.Clear();
+                int sn = game.BlitzScorers(_scorersBuffer);
+                if (sn < BlitzScorers.WireBytes || !Scorers.Decode(_scorersBuffer, sn)) Scorers.Clear();
                 if (!was && State.Active) { Bounds = PoolBounds.WholePool(); Attack = DefaultAttack; Headings.Reset(); Facings.Reset(); }
                 if (State.Active)
                 {

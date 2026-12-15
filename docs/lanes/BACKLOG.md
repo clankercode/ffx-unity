@@ -3735,3 +3735,53 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   Owner check 347. Follow-ups: (a) `spoil_gear.rs` tests: drop unused `save_bag0`, add `read_held` edge asserts
   (BATTLE_END_BIT 0, END_GEAR_LIST 0, count outside 0..=200); (b) 9 translucent Yuna/Lulu rings/bangles (w073-w075,
   w090-w094, w103) fall below `CardCoreCut` 0.9 on `TwoPassCard` (shader/material lane).
+- B388 sphere-grid-mouse LANDED 9f33a6579 (lane c2308e25d; agy Neon review: land, 4 fix commits: Key Sphere fallback
+  IDs + empty-node glyph, CLI override + focus steal + halted route preview, panel wheel/Command/row clicks, inspector
+  width under the toast; 0 B over 64 steady frames). Owner check 348. Follow-up: at the largest UI scale a toast can
+  sit behind an open inspector card. underwater-default-off LANDED 31a375433: owner check 349.
+- B390 load-popup LANDED f655f66a2 (lane 6bd22bd83; agy Neon review: land, 5 findings fixed, no follow-ups): popup
+  confirm under the pointer for every saves-page confirm, title double-click loads at once, [×] close, bigger
+  Anywhere pictures, party table. Owner check 350.
+- B382 party-chooser-poses LANDED 000997405 (lane 5444b55b6; agy Neon review: land, 5 fixes: shared retarget math in
+  RetargetClipPose, stale hover/holder cache, BoneDriver.ElementTransform 0 B (was 64 B/call), +580 GOs per live FFX-2
+  toggle (hidden actors reuse the pool), 16:9 Tidus offset). Merge conflict with B386 in ReserveGearStage.Piece (both
+  fields kept). Post-land: SelfTestRetapGuard caught two raw re-taps in PartyPickerSelfTest (now TapIfIdle). Owner
+  check 351. Follow-up: x-left lacks FFX2_Data.vbf for FFX-2 GPU benchmarks there.
+- B385 blitz-skip-button LANDED b0b6987e3 (lane 6990bf524; glm54 review: land with follow-ups): one named set
+  `CutsceneSkip.NoCutsceneRooms` (bltz rooms 62-359 + airship NavMap 382, each with its reason) read by the button,
+  the chord and the stop reason, plus the native mini-game marker (Bevelle conveyor). Owner check 352. Follow-ups:
+  (a) native pacer `NEVER_PRESS_MAPS` (cutscene_skip.rs:82) has no mini-game guard: refuse on a `bltz` event and on
+  the marker (defence in depth); (b) ride destination lists (374, 375) need a list-window signal, not a room rule;
+  (c) `CutsceneSkipSelfTest` l.469/588 calls the rule without the marker; (d) reason 6 BLITZ is reserved, never set.
+- B384 blitz-top-scorers LANDED fbb218ba1 (lane b04ae6054; agy Neon review: land with follow-ups, 3 fix commits: setup
+  card clamped in the viewport, mod window look synced after a hidden F7, API 21 card sections capped + scorers_version
+  cached): native FXBS reader of the save's league/tournament goal tallies, Mod API 21, bundled `blitz-scorers` Lua mod
+  (half-time card section + bottom-right in-match window, League/Tournament only). Post-land: QuitCodes caught a raw
+  `Application.Quit` in `BlitzScorersSelfTest` (fixed a494257b0; RULES now asks lanes to run the guards). Owner check
+  353. Follow-ups: (a) `ModRuntime._blitzPlayerNames[0]` keeps Tidus's name per language across save loads (clear it on
+  save load or a name epoch); (b) tournament, overtime goals and live goal counting checked by tests and script
+  reading only, no live tournament save.
+- B387 close-buttons-doom-chip LANDED 459071612 (lane b64d58428; glm54 review: land with follow-ups, fix fb8662b2f: the
+  Scan X sends one Confirm per showing, only in the game's state 4, nothing carried over): Scan window X, Doom (N)
+  chips, bug report Save/Cancel. Owner check 354. Follow-ups: (a) pressed (`:active`) colours of the new buttons not
+  seen in a player, Classic X has no pressed rule; (b) `--selftest-sensor=scan` could assert the Doom count; (c) a USS
+  comment cites report 1204 for the X (it is 1444).
+- B383 summon-fx LANDED 5bd86a2be (lane 407e1b446; agy Neon review: land, 3 fixes: TopLeft screenUv conversion,
+  _Form 11 single-pass alpha, --bench-full-summons needs --bench; 572/0/4, sweep 3/3). Owner check 355. Note:
+  EffectBlend withholds ~4% of Shiva's compacted crystal-stream updates (stepped, not blended, on those ticks).
+- B398 sphere-stop-default LANDED 4ed0877b3 (lane 50a20d90a; glm54 medium review: land with follow-ups, +2 tests).
+  Owner check 356; check 348's label updated. Follow-ups: an Off picked in build 195 moves to On once; no player run.
+- B397 fog-reveal LANDED 2239fdce0 (lane 1e27bbd46; agy Neon lane + agy Neon review: land, 3 fixes: per-cell reveal
+  timing before the blur, room-load fog snap held until ready, blank row descriptions take no space; 411/0, sweep
+  3/3, live omeg00 PASS). Batch 25 POSTLAND OK. Owner check 357. Added the settings-row description slot
+  (`.pc-setting-desc`) that #362 fills. Follow-up: Map README still says "per-texel" start times (now per cell).
+- B392 aeons-page-ux LANDED 23285a30e (lane d8f1e818c; agy Neon lane + agy Neon review: land with follow-ups, fixes:
+  preload yields on character loads, framing sliced across frames 63 -> 32 ms tick, closing-frame presses kept, nav
+  taps cleared on Back; 211/211, sweep 3/3, 10/10 aeons in 1.66 s, +16.6 MB resident). Batch 26 POSTLAND OK. Owner
+  check 358. Follow-up: boot preload's FinishIdleFrames still runs FitView twice on one frame (32 ms tick, setup
+  19 ms) -> slice under 16 ms.
+- B391 equip-marks LANDED ac19f1522 (lane d7a64142f; agy Neon review: land with follow-ups; merged ffxu-dev, Lua API
+  renumbered 21 -> 22; fixes: sell batch capped and row-checked, exact-slot mark removal, max-gil sale detection,
+  interrupts/focus loss stop a batch, reordered walks anchored, nav conflicts, 200% UI slot cards). Batch 27 POSTLAND
+  OK (464/0/3). Owner check 359. Follow-ups: reconcile marks before the battle gear menu after an Items › Sort;
+  battle command panel keeps the Remastered look after F7 while the gear card switches (pre-existing).

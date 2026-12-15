@@ -128,6 +128,7 @@ namespace FFXU.Modding
         private static readonly string[] AnchorNames = { "top_left", "top", "top_right", "left", "center", "right", "bottom_left", "bottom", "bottom_right", "under_minimap" };
         private static readonly string[] KindNames = { "text", "row", "bar", "image", "button", "list", "space" };
         private static readonly string[] AlignNames = { "left", "center", "right" };
+        private static readonly string[] WindowStyleNames = { "default", "blitz" };
 
         private readonly struct Where
         {
@@ -185,6 +186,9 @@ namespace FFXU.Modding
             var avoidVal = spec.Get("avoid_hud");
             bool avoidHud = avoidVal.IsNil() ? follow >= 0 : avoidVal.CastToBool();
             bool bare = m.Manifest.Api >= 10 && spec.Get("bare").CastToBool();
+            var style = m.Manifest.Api >= 21
+                ? (ModWindowStyle)Choice(spec, "style", WindowStyleNames, (int)ModWindowStyle.Default, new Where("ffxu.ui.window"))
+                : ModWindowStyle.Default;
             string title = Clip(Text(spec, "title", ""), TitleLength);
             // Lane B395: collapsible is additive. Older mods never pass it, so they stay as they were.
             bool collapsible = !bare && title.Length > 0 && spec.Get("collapsible").CastToBool();
@@ -193,18 +197,18 @@ namespace FFXU.Modding
             if (!onKey.IsNil() && onKey.Type != DataType.Function && onKey.Type != DataType.ClrFunction)
                 throw new ScriptRuntimeException("ffxu.ui.window: on_key must be a function");
             if (w.Anchor != anchor || w.Full != (area == "full") || w.X != x || w.Y != y || w.Width != width || w.Height != height
-                || w.Show != show || w.Follow != follow || w.AvoidHud != avoidHud || w.Bare != bare || w.Title != title
-                || w.Collapsible != collapsible)
+                || w.Show != show || w.Follow != follow || w.AvoidHud != avoidHud || w.Bare != bare || w.Style != style
+                || w.Title != title || w.Collapsible != collapsible)
             {
-                bool bareChanged = w.Bare != bare;
+                bool bareChanged = w.Bare != bare || w.Style != style;
                 w.Anchor = anchor; w.Full = area == "full"; w.X = x; w.Y = y; w.Width = width; w.Height = height;
-                w.Show = show; w.Follow = follow; w.AvoidHud = avoidHud; w.Bare = bare; w.Title = title;
+                w.Show = show; w.Follow = follow; w.AvoidHud = avoidHud; w.Bare = bare; w.Style = style; w.Title = title;
                 w.Collapsible = collapsible;
                 w.LayoutDirty = true;
                 if (bareChanged)
                 {
                     for (int i = 0; i < w.Count; i++)
-                        if (w.Items[i].Kind == ModItemKind.Image) { w.Items[i].Dirty = true; w.Dirty = true; }
+                        if (w.Items[i].Kind == ModItemKind.Image || w.Items[i].Kind == ModItemKind.Row) { w.Items[i].Dirty = true; w.Dirty = true; }
                 }
             }
             w.OnKey = onKey.IsNil() ? null : onKey;
@@ -260,6 +264,7 @@ namespace FFXU.Modding
             int size = (int)Clamp(Number(t, kind == ModItemKind.Image || kind == ModItemKind.Bar ? "height" : "size", 0), 0, 512);
             int width = (int)Clamp(Number(t, "width", 0), 0, 1024);
             bool bold = t.Get("bold").CastToBool();
+            bool highlight = m.Manifest.Api >= 21 && t.Get("highlight").CastToBool();
             int align = Choice(t, "align", AlignNames, 0, where);
             string text = "", value = "", image = "";
             double number = 0;
@@ -290,10 +295,10 @@ namespace FFXU.Modding
                 case ModItemKind.Space: number = Clamp(Number(t, 2, 8), 0, 400); break;
             }
             if (item.Text != text || item.Value != value || item.Number != number || item.Color != color || item.Size != size
-                || item.Width != width || item.Bold != bold || item.Align != align)
+                || item.Width != width || item.Bold != bold || item.Highlight != highlight || item.Align != align)
             {
                 item.Text = text; item.Value = value; item.Number = number; item.Color = color; item.Size = size;
-                item.Width = width; item.Bold = bold; item.Align = align;
+                item.Width = width; item.Bold = bold; item.Highlight = highlight; item.Align = align;
                 changed = true;
             }
             item.Handler = handler;

@@ -249,4 +249,333 @@ public sealed class ReserveIdleTests
         Assert.That(done, Is.True);
         Assert.That(clip, Is.Null);
     }
+
+    [Test]
+    public void RetargetClipPoseDrivesRenumberedSkeletonAndResolvesWeaponSockets()
+    {
+        // Lane B382: build a synthetic FFX game skeleton (elements 0..4, where 4 is an unskinned weapon socket on 3)
+        // and a renumbered FFX-2 replacement skeleton (elements 10, 20, 30, 40) with different rest rotations.
+        // RetargetClipPose must drive the replacement skeleton from the FFX clip and resolve both mapped (3) and
+        // unskinned child socket (4) frames accurately in world space.
+        var node = new GameObject("x2-retarget-test");
+        try
+        {
+            var rootGo = new GameObject("model");
+            rootGo.transform.SetParent(node.transform, false);
+            rootGo.transform.localRotation = Quaternion.Euler(0f, 0f, 180f);
+
+            var bHips = new GameObject("SkeletonNode_10").transform;
+            bHips.SetParent(rootGo.transform, false);
+            bHips.localPosition = new Vector3(0f, -8f, 0f);
+            bHips.localRotation = Quaternion.Euler(0f, 15f, 0f);
+
+            var bUpper = new GameObject("SkeletonNode_20").transform;
+            bUpper.SetParent(bHips, false);
+            bUpper.localPosition = new Vector3(1.5f, -3f, 0f);
+            bUpper.localRotation = Quaternion.Euler(10f, 0f, -20f);
+
+            var bLower = new GameObject("SkeletonNode_30").transform;
+            bLower.SetParent(bUpper, false);
+            bLower.localPosition = new Vector3(2.0f, 0f, 0f);
+            bLower.localRotation = Quaternion.Euler(0f, 25f, 0f);
+
+            var bHand = new GameObject("SkeletonNode_40").transform;
+            bHand.SetParent(bLower, false);
+            bHand.localPosition = new Vector3(2.0f, 0f, 0f);
+            bHand.localRotation = Quaternion.Euler(-12f, 8f, 5f);
+
+            var bones = new[] { bHips, bUpper, bLower, bHand };
+            var skin = rootGo.AddComponent<SkinnedMeshRenderer>();
+            skin.bones = bones;
+            var inst = new ClassicLibrary.Instance(rootGo);
+            inst.Parts.Add(new ClassicLibrary.Part(skin, new Mesh(), default, 0, 0));
+            var driver = new StateView3D.BoneDriver(inst);
+
+            // Minimal valid Person RigMap for game skeleton (elements 0=Hips, 1=RightUpperArm, 2=RightLowerArm, 3=RightHand)
+            var gameBones = new[]
+            {
+                new FFXU.Runtime.Animation.RigMap.Bone(FFXU.Runtime.Animation.CanonicalRig.Hips, 0, new Vector3(0f, -8f, 0f), Quaternion.identity),
+                new FFXU.Runtime.Animation.RigMap.Bone(FFXU.Runtime.Animation.CanonicalRig.Spine, 0, new Vector3(0f, -9f, 0f), Quaternion.identity),
+                new FFXU.Runtime.Animation.RigMap.Bone(FFXU.Runtime.Animation.CanonicalRig.Chest, 0, new Vector3(0f, -10f, 0f), Quaternion.identity),
+                new FFXU.Runtime.Animation.RigMap.Bone(FFXU.Runtime.Animation.CanonicalRig.Neck, 0, new Vector3(0f, -12f, 0f), Quaternion.identity),
+                new FFXU.Runtime.Animation.RigMap.Bone(FFXU.Runtime.Animation.CanonicalRig.Head, 0, new Vector3(0f, -13f, 0f), Quaternion.identity),
+                new FFXU.Runtime.Animation.RigMap.Bone(FFXU.Runtime.Animation.CanonicalRig.LeftUpperArm, 0, new Vector3(1.5f, -11f, 0f), Quaternion.identity),
+                new FFXU.Runtime.Animation.RigMap.Bone(FFXU.Runtime.Animation.CanonicalRig.LeftLowerArm, 0, new Vector3(3.5f, -11f, 0f), Quaternion.identity),
+                new FFXU.Runtime.Animation.RigMap.Bone(FFXU.Runtime.Animation.CanonicalRig.LeftHand, 0, new Vector3(5.5f, -11f, 0f), Quaternion.identity),
+                new FFXU.Runtime.Animation.RigMap.Bone(FFXU.Runtime.Animation.CanonicalRig.RightUpperArm, 1, new Vector3(-1.5f, -11f, 0f), Quaternion.identity),
+                new FFXU.Runtime.Animation.RigMap.Bone(FFXU.Runtime.Animation.CanonicalRig.RightLowerArm, 2, new Vector3(-3.5f, -11f, 0f), Quaternion.identity),
+                new FFXU.Runtime.Animation.RigMap.Bone(FFXU.Runtime.Animation.CanonicalRig.RightHand, 3, new Vector3(-5.5f, -11f, 0f), Quaternion.identity),
+                new FFXU.Runtime.Animation.RigMap.Bone(FFXU.Runtime.Animation.CanonicalRig.LeftUpperLeg, 0, new Vector3(1f, -7f, 0f), Quaternion.identity),
+                new FFXU.Runtime.Animation.RigMap.Bone(FFXU.Runtime.Animation.CanonicalRig.LeftLowerLeg, 0, new Vector3(1f, -3.5f, 0f), Quaternion.identity),
+                new FFXU.Runtime.Animation.RigMap.Bone(FFXU.Runtime.Animation.CanonicalRig.LeftFoot, 0, new Vector3(1f, 0f, 0f), Quaternion.identity),
+                new FFXU.Runtime.Animation.RigMap.Bone(FFXU.Runtime.Animation.CanonicalRig.RightUpperLeg, 0, new Vector3(-1f, -7f, 0f), Quaternion.identity),
+                new FFXU.Runtime.Animation.RigMap.Bone(FFXU.Runtime.Animation.CanonicalRig.RightLowerLeg, 0, new Vector3(-1f, -3.5f, 0f), Quaternion.identity),
+                new FFXU.Runtime.Animation.RigMap.Bone(FFXU.Runtime.Animation.CanonicalRig.RightFoot, 0, new Vector3(-1f, 0f, 0f), Quaternion.identity),
+            };
+            var gameMap = FFXU.Runtime.Animation.RigMap.Create(
+                "c002", FFXU.Runtime.Animation.RigKind.Person, "test", 5, 14f, 0f, 8f,
+                gameBones, Array.Empty<FFXU.Runtime.Animation.RigMap.Chain>(), Array.Empty<FFXU.Runtime.Animation.RigMap.Socket>(), out string err);
+            Assert.That(gameMap, Is.Not.Null, err);
+
+            var shownNames = new[]
+            {
+                FFXU.Runtime.Animation.CanonicalRig.Hips,
+                FFXU.Runtime.Animation.CanonicalRig.RightUpperArm,
+                FFXU.Runtime.Animation.CanonicalRig.RightLowerArm,
+                FFXU.Runtime.Animation.CanonicalRig.RightHand,
+            };
+            var rig = FFXU.Runtime.Animation.RetargetRig.Build(
+                gameMap!, shownNames, driver.Descs, rootGo.transform.localRotation, 1f, Vector3.zero,
+                FFXU.Runtime.Animation.HipsScaling.LegLength);
+            Assert.That(rig.Mapped, Is.EqualTo(4));
+
+            // Game skeleton topology: 0 -> 1 -> 2 -> 3 -> 4 (4 = unskinned weapon socket offset along +X from hand 3)
+            var topo = FFXU.Runtime.Animation.GameSkeletonTopology.FromParents(
+                new[] { -1, 0, 1, 2, 3 },
+                new[] { 0f, 2f, 2f, 2f, 0.5f });
+            var retarget = new FFXU.Runtime.Animation.RetargetClipPose(rig, topo);
+
+            // 2-frame clip: frame 0 at rest, frame 1 swings arm (bone 1 rotated +45 deg around Z, weapon socket 4 offset (0.5, 0, 0) with 0 scale)
+            var vals = new float[2 * 5 * ReserveIdle.Clip.Stride];
+            void WriteBone(int frame, int bone, Vector3 p, Quaternion r, Vector3 s)
+            {
+                int o = (frame * 5 + bone) * ReserveIdle.Clip.Stride;
+                vals[o] = p.x; vals[o + 1] = p.y; vals[o + 2] = p.z;
+                vals[o + 3] = r.x; vals[o + 4] = r.y; vals[o + 5] = r.z; vals[o + 6] = r.w;
+                vals[o + 7] = s.x; vals[o + 8] = s.y; vals[o + 9] = s.z;
+            }
+            for (int f = 0; f < 2; f++)
+            {
+                WriteBone(f, 0, new Vector3(0f, -8f, 0f), Quaternion.identity, Vector3.one);
+                WriteBone(f, 1, new Vector3(1.5f, -3f, 0f), f == 0 ? Quaternion.identity : Quaternion.AngleAxis(45f, Vector3.forward), Vector3.one);
+                WriteBone(f, 2, new Vector3(2.0f, 0f, 0f), Quaternion.identity, Vector3.one);
+                WriteBone(f, 3, new Vector3(2.0f, 0f, 0f), f == 0 ? Quaternion.identity : Quaternion.AngleAxis(30f, Vector3.up), Vector3.one);
+                WriteBone(f, 4, new Vector3(0.5f, 0f, 0f), Quaternion.AngleAxis(15f, Vector3.right), Vector3.zero); // 0 scale like FFX sockets
+            }
+            var clip = new ReserveIdle.Clip(2, 5, 30f, vals);
+
+            int posed0 = retarget.Evaluate(clip, 0f, driver);
+            Assert.That(posed0, Is.EqualTo(4));
+            Assert.That(retarget.TryElementFrame(3, driver, out var handPos0, out var handRot0), Is.True);
+            Assert.That(retarget.TryElementFrame(4, driver, out var sockPos0, out var sockRot0), Is.True);
+            // Weapon socket sits 0.5 units from the shown hand!
+            Assert.That(Vector3.Distance(sockPos0, handPos0), Is.EqualTo(0.5f).Within(1e-3f));
+
+            // Frame 1: arm swings, hand and weapon socket both move and rotate smoothly with it.
+            retarget.Evaluate(clip, 1f / 30f, driver);
+            Assert.That(retarget.TryElementFrame(3, driver, out var handPos1, out var handRot1), Is.True);
+            Assert.That(retarget.TryElementFrame(4, driver, out var sockPos1, out var sockRot1), Is.True);
+            Assert.That(Vector3.Distance(handPos1, handPos0), Is.GreaterThan(0.5f), "arm swing moves shown hand");
+            Assert.That(Vector3.Distance(sockPos1, handPos1), Is.EqualTo(0.5f).Within(1e-3f), "weapon socket stays 0.5 from hand");
+            Assert.That(Quaternion.Angle(handRot0, handRot1), Is.GreaterThan(20f), "hand rotation follows FFX clip");
+            Assert.That(Quaternion.Angle(sockRot0, sockRot1), Is.GreaterThan(20f), "weapon socket rotation follows FFX clip");
+        }
+        finally
+        {
+            UnityEngine.Object.DestroyImmediate(node);
+        }
+    }
+
+    [Test]
+    public void RetargetClipPoseHandlesMissingBonesFewerTracksNaNStaleViaAndZeroGc()
+    {
+        // Review B382: RetargetClipPose must survive NaN/zero-quat/zero-axis-scale clip samples without writing NaN
+        // to transforms, must not treat a child of a missing parent track as a root pose when a clip has fewer tracks,
+        // must not return NaN from TryElementFrame when a cached via-bone becomes invalid, must handle missing shown
+        // transforms, and must allocate 0 B per steady-state evaluation.
+        var node = new GameObject("x2-retarget-edge-test");
+        try
+        {
+            var rootGo = new GameObject("model");
+            rootGo.transform.SetParent(node.transform, false);
+            rootGo.transform.localRotation = Quaternion.Euler(0f, 0f, 180f);
+
+            var bHips = new GameObject("SkeletonNode_10").transform;
+            bHips.SetParent(rootGo.transform, false);
+            bHips.localPosition = new Vector3(0f, -8f, 0f);
+
+            var bUpper = new GameObject("SkeletonNode_20").transform;
+            bUpper.SetParent(bHips, false);
+            bUpper.localPosition = new Vector3(1.5f, -3f, 0f);
+
+            var bLower = new GameObject("SkeletonNode_30").transform;
+            bLower.SetParent(bUpper, false);
+            bLower.localPosition = new Vector3(2.0f, 0f, 0f);
+
+            var bHand = new GameObject("SkeletonNode_40").transform;
+            bHand.SetParent(bLower, false);
+            bHand.localPosition = new Vector3(2.0f, 0f, 0f);
+
+            var bHelper = new GameObject("SkeletonNode_50").transform;
+            bHelper.SetParent(rootGo.transform, false);
+            bHelper.localPosition = new Vector3(1.8f, -11f, 0f);
+
+            var bones = new[] { bHips, bUpper, bLower, bHand, bHelper };
+            var skin = rootGo.AddComponent<SkinnedMeshRenderer>();
+            skin.bones = bones;
+            var inst = new ClassicLibrary.Instance(rootGo);
+            inst.Parts.Add(new ClassicLibrary.Part(skin, new Mesh(), default, 0, 0));
+            var driver = new StateView3D.BoneDriver(inst);
+
+            // Game skeleton has non-monotonic parent indices: 0 (Hips) -> 5 (missing in a 5-track clip) -> 1 (RightUpperArm) -> 2 (RightLowerArm) -> 3 (RightHand) -> 4 (weapon socket).
+            var gameBones = new[]
+            {
+                new FFXU.Runtime.Animation.RigMap.Bone(FFXU.Runtime.Animation.CanonicalRig.Hips, 0, new Vector3(0f, -8f, 0f), Quaternion.identity),
+                new FFXU.Runtime.Animation.RigMap.Bone(FFXU.Runtime.Animation.CanonicalRig.Spine, 0, new Vector3(0f, -9f, 0f), Quaternion.identity),
+                new FFXU.Runtime.Animation.RigMap.Bone(FFXU.Runtime.Animation.CanonicalRig.Chest, 0, new Vector3(0f, -10f, 0f), Quaternion.identity),
+                new FFXU.Runtime.Animation.RigMap.Bone(FFXU.Runtime.Animation.CanonicalRig.Neck, 0, new Vector3(0f, -12f, 0f), Quaternion.identity),
+                new FFXU.Runtime.Animation.RigMap.Bone(FFXU.Runtime.Animation.CanonicalRig.Head, 0, new Vector3(0f, -13f, 0f), Quaternion.identity),
+                new FFXU.Runtime.Animation.RigMap.Bone(FFXU.Runtime.Animation.CanonicalRig.LeftUpperArm, 0, new Vector3(1.5f, -11f, 0f), Quaternion.identity),
+                new FFXU.Runtime.Animation.RigMap.Bone(FFXU.Runtime.Animation.CanonicalRig.LeftLowerArm, 0, new Vector3(3.5f, -11f, 0f), Quaternion.identity),
+                new FFXU.Runtime.Animation.RigMap.Bone(FFXU.Runtime.Animation.CanonicalRig.LeftHand, 0, new Vector3(5.5f, -11f, 0f), Quaternion.identity),
+                new FFXU.Runtime.Animation.RigMap.Bone(FFXU.Runtime.Animation.CanonicalRig.RightUpperArm, 1, new Vector3(-1.5f, -11f, 0f), Quaternion.identity),
+                new FFXU.Runtime.Animation.RigMap.Bone(FFXU.Runtime.Animation.CanonicalRig.RightLowerArm, 2, new Vector3(-3.5f, -11f, 0f), Quaternion.identity),
+                new FFXU.Runtime.Animation.RigMap.Bone(FFXU.Runtime.Animation.CanonicalRig.RightHand, 3, new Vector3(-5.5f, -11f, 0f), Quaternion.identity),
+                new FFXU.Runtime.Animation.RigMap.Bone(FFXU.Runtime.Animation.CanonicalRig.LeftUpperLeg, 0, new Vector3(1f, -7f, 0f), Quaternion.identity),
+                new FFXU.Runtime.Animation.RigMap.Bone(FFXU.Runtime.Animation.CanonicalRig.LeftLowerLeg, 0, new Vector3(1f, -3.5f, 0f), Quaternion.identity),
+                new FFXU.Runtime.Animation.RigMap.Bone(FFXU.Runtime.Animation.CanonicalRig.LeftFoot, 0, new Vector3(1f, 0f, 0f), Quaternion.identity),
+                new FFXU.Runtime.Animation.RigMap.Bone(FFXU.Runtime.Animation.CanonicalRig.RightUpperLeg, 0, new Vector3(-1f, -7f, 0f), Quaternion.identity),
+                new FFXU.Runtime.Animation.RigMap.Bone(FFXU.Runtime.Animation.CanonicalRig.RightLowerLeg, 0, new Vector3(-1f, -3.5f, 0f), Quaternion.identity),
+                new FFXU.Runtime.Animation.RigMap.Bone(FFXU.Runtime.Animation.CanonicalRig.RightFoot, 0, new Vector3(-1f, 0f, 0f), Quaternion.identity),
+            };
+            var gameMap = FFXU.Runtime.Animation.RigMap.Create(
+                "c002", FFXU.Runtime.Animation.RigKind.Person, "test", 6, 14f, 0f, 8f,
+                gameBones, Array.Empty<FFXU.Runtime.Animation.RigMap.Chain>(), Array.Empty<FFXU.Runtime.Animation.RigMap.Socket>(), out string err);
+            Assert.That(gameMap, Is.Not.Null, err);
+
+            var shownNames = new[]
+            {
+                FFXU.Runtime.Animation.CanonicalRig.Hips,
+                FFXU.Runtime.Animation.CanonicalRig.RightUpperArm,
+                FFXU.Runtime.Animation.CanonicalRig.RightLowerArm,
+                FFXU.Runtime.Animation.CanonicalRig.RightHand,
+                null, // detached helper bound via FollowBone
+            };
+            var rig = FFXU.Runtime.Animation.RetargetRig.Build(
+                gameMap!, shownNames, driver.Descs, rootGo.transform.localRotation, 1f, Vector3.zero,
+                FFXU.Runtime.Animation.HipsScaling.LegLength);
+            Assert.That(rig.HasFollowers, Is.True);
+
+            var topo = FFXU.Runtime.Animation.GameSkeletonTopology.FromParents(
+                new[] { -1, 5, 1, 2, 3, 0 },
+                new[] { 0f, 2f, 2f, 2f, 0.5f, 1f });
+            var retarget = new FFXU.Runtime.Animation.RetargetClipPose(rig, topo);
+
+            static void WriteBone(float[] vals, int bonesCount, int frame, int bone, Vector3 p, Quaternion r, Vector3 s)
+            {
+                int o = (frame * bonesCount + bone) * ReserveIdle.Clip.Stride;
+                vals[o] = p.x; vals[o + 1] = p.y; vals[o + 2] = p.z;
+                vals[o + 3] = r.x; vals[o + 4] = r.y; vals[o + 5] = r.z; vals[o + 6] = r.w;
+                vals[o + 7] = s.x; vals[o + 8] = s.y; vals[o + 9] = s.z;
+            }
+
+            // 1. Valid 6-track clip: warm up _viaCache for unskinned socket 4 -> hand 3.
+            var fullVals = new float[1 * 6 * ReserveIdle.Clip.Stride];
+            WriteBone(fullVals, 6, 0, 0, new Vector3(0f, -8f, 0f), Quaternion.identity, Vector3.one);
+            WriteBone(fullVals, 6, 0, 5, new Vector3(0f, -2f, 0f), Quaternion.AngleAxis(35f, Vector3.up), Vector3.one);
+            WriteBone(fullVals, 6, 0, 1, new Vector3(1.5f, -1f, 0f), Quaternion.AngleAxis(40f, Vector3.forward), Vector3.one);
+            WriteBone(fullVals, 6, 0, 2, new Vector3(2.0f, 0f, 0f), Quaternion.identity, Vector3.one);
+            WriteBone(fullVals, 6, 0, 3, new Vector3(2.0f, 0f, 0f), Quaternion.AngleAxis(25f, Vector3.up), Vector3.one);
+            WriteBone(fullVals, 6, 0, 4, new Vector3(0.5f, 0f, 0f), Quaternion.identity, Vector3.zero);
+            var fullClip = new ReserveIdle.Clip(1, 6, 30f, fullVals);
+            retarget.Evaluate(fullClip, 0f, driver);
+            Assert.That(retarget.TryElementFrame(4, driver, out var sockOkPos, out var sockOkRot), Is.True);
+            Assert.That(float.IsFinite(sockOkPos.x + sockOkPos.y + sockOkPos.z), Is.True);
+            Assert.That(float.IsFinite(sockOkRot.x + sockOkRot.y + sockOkRot.z + sockOkRot.w), Is.True);
+
+            // 2. Zero-GC check on steady-state Evaluate + TryElementFrame (after warmup).
+            retarget.Evaluate(fullClip, 0f, driver);
+            retarget.TryElementFrame(4, driver, out _, out _);
+            if (FFXU.Runtime.Allocation.AllocCounter.Available)
+            {
+                long allocated = FFXU.Tests.Allocations.LeastBytes(() =>
+                {
+                    long allocBefore = FFXU.Runtime.Allocation.AllocCounter.TotalBytes();
+                    for (int iter = 0; iter < 32; iter++)
+                    {
+                        retarget.Evaluate(fullClip, iter * 0.01f, driver);
+                        retarget.TryElementFrame(4, driver, out _, out _);
+                    }
+                    return FFXU.Runtime.Allocation.AllocCounter.Since(allocBefore);
+                });
+                Assert.That(allocated, Is.EqualTo(0L), "RetargetClipPose steady-state evaluation must allocate 0 B");
+            }
+
+            // 3. Clip with fewer tracks (only 5 tracks: parent bone 5 is missing!):
+            // Child bone 1 (and descendants 2, 3, 4) must NOT treat local pose as root world pose; shown bones must fall back to rest.
+            var shortVals = new float[1 * 5 * ReserveIdle.Clip.Stride];
+            WriteBone(shortVals, 5, 0, 0, new Vector3(0f, -8f, 0f), Quaternion.identity, Vector3.one);
+            WriteBone(shortVals, 5, 0, 1, new Vector3(1.5f, -1f, 0f), Quaternion.AngleAxis(80f, Vector3.forward), Vector3.one);
+            WriteBone(shortVals, 5, 0, 2, new Vector3(2.0f, 0f, 0f), Quaternion.identity, Vector3.one);
+            WriteBone(shortVals, 5, 0, 3, new Vector3(2.0f, 0f, 0f), Quaternion.identity, Vector3.one);
+            WriteBone(shortVals, 5, 0, 4, new Vector3(0.5f, 0f, 0f), Quaternion.identity, Vector3.one);
+            var shortClip = new ReserveIdle.Clip(1, 5, 30f, shortVals);
+            retarget.Evaluate(shortClip, 0f, driver);
+            Assert.That(Quaternion.Angle(bUpper.localRotation, driver.Descs[1].RestPose.Rotation), Is.LessThan(1e-2f),
+                "child of missing parent track must fall back to rest rotation rather than using local pose as world root");
+            Assert.That(retarget.TryElementFrame(4, driver, out _, out _), Is.False,
+                "unskinned socket under missing parent must report false rather than reading stale cached via bone");
+
+            // 4. NaN / zero-quaternion / zero-axis-scale tracks must never write NaN to transforms or TryElementFrame.
+            var nanVals = new float[1 * 6 * ReserveIdle.Clip.Stride];
+            WriteBone(nanVals, 6, 0, 0, new Vector3(0f, -8f, 0f), Quaternion.identity, new Vector3(0f, 1f, 1f)); // zero X scale!
+            WriteBone(nanVals, 6, 0, 5, new Vector3(float.NaN, -2f, 0f), Quaternion.identity, Vector3.one);
+            WriteBone(nanVals, 6, 0, 1, new Vector3(1.5f, -1f, 0f), new Quaternion(0f, 0f, 0f, 0f), Vector3.one); // zero quat!
+            WriteBone(nanVals, 6, 0, 2, new Vector3(2.0f, 0f, 0f), Quaternion.identity, Vector3.one);
+            WriteBone(nanVals, 6, 0, 3, new Vector3(2.0f, 0f, 0f), Quaternion.identity, Vector3.one);
+            WriteBone(nanVals, 6, 0, 4, new Vector3(0.5f, 0f, 0f), Quaternion.identity, Vector3.one);
+            var nanClip = new ReserveIdle.Clip(1, 6, 30f, nanVals);
+            retarget.Evaluate(nanClip, 0f, driver);
+            for (int i = 0; i < bones.Length; i++)
+            {
+                var lp = bones[i].localPosition;
+                var lr = bones[i].localRotation;
+                var ls = bones[i].localScale;
+                Assert.That(float.IsFinite(lp.x + lp.y + lp.z), Is.True, $"bone {i} localPosition finite after NaN clip");
+                Assert.That(float.IsFinite(lr.x + lr.y + lr.z + lr.w), Is.True, $"bone {i} localRotation finite after NaN clip");
+                Assert.That(float.IsFinite(ls.x + ls.y + ls.z), Is.True, $"bone {i} localScale finite after NaN clip");
+            }
+            if (retarget.TryElementFrame(4, driver, out var fPos, out var fRot))
+            {
+                Assert.That(float.IsFinite(fPos.x + fPos.y + fPos.z), Is.True);
+                Assert.That(float.IsFinite(fRot.x + fRot.y + fRot.z + fRot.w), Is.True);
+            }
+
+            // 5. Missing shown transform (destroyed bone) must not throw.
+            UnityEngine.Object.DestroyImmediate(bLower.gameObject);
+            Assert.DoesNotThrow(() => retarget.Evaluate(fullClip, 0f, driver));
+        }
+        finally
+        {
+            UnityEngine.Object.DestroyImmediate(node);
+        }
+    }
+
+    [Test]
+    public void HiddenReserveActorReusesActorPoolAfterRevealWithoutStealingReady()
+    {
+        // Review B382: toggling FFX-2 models live while the picker or battle swap-party menu is open swaps hidden/reserve
+        // actors (shown=false). Before reveal, hidden actors must not steal spares counted for shown actors; once revealed,
+        // hidden/reserve actors must reuse pooled instances from _actorPool (never _ready) so toggling leaks 0 GameObjects.
+        var pooled = new object();
+        var ready = new object();
+        var readyList = new List<(string Name, object Node)> { ("c002->x2_c001", ready) };
+        var poolList = new List<(string Name, object Node)> { ("c002->x2_c001", pooled) };
+
+        // 1. Before room reveal: hidden actor takes nothing from _ready or _actorPool.
+        Assert.That(StateView3D.TakeFromLists(readyList, poolList, "c002->x2_c001", shown: false, revealed: false), Is.Null);
+        Assert.That(readyList.Count, Is.EqualTo(1));
+        Assert.That(poolList.Count, Is.EqualTo(1));
+
+        // 2. After room reveal: hidden/reserve actor reuses _actorPool, still never stealing _ready.
+        Assert.That(StateView3D.TakeFromLists(readyList, poolList, "c002->x2_c001", shown: false, revealed: true), Is.SameAs(pooled));
+        Assert.That(poolList.Count, Is.EqualTo(0));
+        Assert.That(readyList.Count, Is.EqualTo(1), "hidden/reserve actor must never steal reveal spares from _ready");
+
+        // 3. With _actorPool empty, hidden actor still leaves _ready alone; shown actor claims _ready.
+        Assert.That(StateView3D.TakeFromLists(readyList, poolList, "c002->x2_c001", shown: false, revealed: true), Is.Null);
+        Assert.That(readyList.Count, Is.EqualTo(1));
+        Assert.That(StateView3D.TakeFromLists(readyList, poolList, "c002->x2_c001", shown: true, revealed: true), Is.SameAs(ready));
+        Assert.That(readyList.Count, Is.EqualTo(0));
+    }
 }

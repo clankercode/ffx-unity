@@ -12,6 +12,9 @@ namespace FFXU.Modding
     /// <summary>The kinds of element a window lays out, top to bottom.</summary>
     public enum ModItemKind { Text, Row, Bar, Image, Button, List, Space }
 
+    /// <summary>API 21 (lane B384): window chrome style (<c>style</c> on <c>ffxu.ui.window</c>).</summary>
+    public enum ModWindowStyle { Default = 0, Blitz = 1 }
+
     /// <summary>
     /// When a window shows (<c>show</c>): in the field, in a battle, while one of the game's own menus is open, or
     /// (API 17) beside the airship password screen (<see cref="Password"/>), or (API 18) on the compilation sphere's own
@@ -40,6 +43,8 @@ namespace FFXU.Modding
         /// <summary>Image: the width (0 for the picture's own, scaled to <see cref="Size"/>).</summary>
         public int Width;
         public bool Bold;
+        /// <summary>API 21 (lane B384): Row accent highlight (left stripe and tinted row, e.g. player's team).</summary>
+        public bool Highlight;
         /// <summary>Text: 0 left, 1 centre, 2 right.</summary>
         public int Align;
         /// <summary>Image: the file's full path, checked to be inside the mod's folder ("" none or refused).</summary>
@@ -54,7 +59,7 @@ namespace FFXU.Modding
 
         internal void Reset(ModItemKind kind)
         {
-            Kind = kind; Id = ""; Text = ""; Value = ""; Number = 0; Color = 0; Size = 0; Width = 0; Bold = false; Align = 0;
+            Kind = kind; Id = ""; Text = ""; Value = ""; Number = 0; Color = 0; Size = 0; Width = 0; Bold = false; Highlight = false; Align = 0;
             ImagePath = ""; Rows.Clear(); Selected = 0; Handler = null; Dirty = true;
         }
     }
@@ -80,6 +85,8 @@ namespace FFXU.Modding
         public bool AvoidHud;
         /// <summary>API 10 (lane B270): draw without panel chrome (transparent background, no border/padding), for floating icons.</summary>
         public bool Bare;
+        /// <summary>API 21 (lane B384): visual style (<see cref="ModWindowStyle.Blitz"/> matches blitz cards in Remastered and game windows in Classic).</summary>
+        public ModWindowStyle Style;
         public string Title = "";
         /// <summary>Lane B395: the title bar folds the body. A click overrides <see cref="Collapsed"/> until the mod
         /// passes a different value. Ignored when the window is bare or has no title.</summary>

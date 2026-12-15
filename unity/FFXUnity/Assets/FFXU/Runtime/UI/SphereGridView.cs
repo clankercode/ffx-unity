@@ -128,11 +128,25 @@ namespace FFXU.Runtime.UI
         private readonly UnlockedChipRow _inspChipRow;
         private readonly Label _inspCost;
         private readonly Label _inspSweepDetail;
-        private readonly Label _inspSpheres;
+        private const int MaxInspSphereItems = 8;
+        private readonly VisualElement _inspSpheresRow;
+        private readonly Label _inspSpheresPrefix;
+        private readonly Label[] _inspSphereSeps = new Label[MaxInspSphereItems];
+        private readonly Label[] _inspSphereItems = new Label[MaxInspSphereItems];
+        private readonly Label _inspSpheresSuffix;
         private readonly Button _btnMove;
         private readonly Button _btnSweep;
         private readonly Button _btnActivate;
         private readonly UnlockedChipRow _inspActionsRow;
+        private readonly Toggle _stopBeforeSkipToggle;
+        private const int MaxEmptyFillButtons = 12;
+        private readonly VisualElement _emptyFillSection;
+        private readonly Button _emptyFillToggle;
+        private readonly VisualElement _emptyFillBody;
+        private readonly FillSphereButton[] _emptyFillButtons = new FillSphereButton[MaxEmptyFillButtons];
+        private readonly SphereStockEntry[] _emptyFillEntries = new SphereStockEntry[MaxEmptyFillButtons];
+        private int _emptyFillCount;
+        private bool _emptyFillExpanded;
 
         // Right dock: Game list panel (Command / Items / Confirm / Help)
         private readonly VisualElement _panelBox;
@@ -165,11 +179,14 @@ namespace FFXU.Runtime.UI
         private readonly VisualElement _toolbar;
         private readonly Button _btnZoomReadout;
         private readonly Button _btnRegions;
+        private readonly Button _btnCommand;
         private readonly Button _btnBack;
         private bool _backRequested;
         private double _backHoldUntil;
         private const double BackHoldSeconds = 0.35;
+        internal Button CommandButton => _btnCommand;
         internal Button BackButton => _btnBack;
+        internal Toggle StopBeforeSkipToggle => _stopBeforeSkipToggle;
         /// <summary>EditMode test seam: intercepts Back button Cancel taps (scan, updates) when no GameHost is running.</summary>
         internal Action<int, int>? BackTapForTest;
         internal bool ClickBackForTest(double now = -1.0) =>
@@ -214,6 +231,7 @@ namespace FFXU.Runtime.UI
         private SweepPlan? _previewSweep;
         private bool _previewCanActivateNow;
         private int _previewActivateItem;
+        private LockActivationPlan _previewLock;
         private int[]? _previewRouteLinks;
         private bool _previewAffordable;
 
@@ -245,6 +263,7 @@ namespace FFXU.Runtime.UI
         private ulong _topBarKey;
         private bool _hasTopBarKey;
         private int _lastZoomPct = -1;
+        private int _lastToolbarFlags = -1;
         private string _panelHelp = "";
         private string _lastStatusTitle = "";
         private string _lastStatusDetail = "";
@@ -524,9 +543,33 @@ namespace FFXU.Runtime.UI
             _inspSweepDetail.AddToClassList("sg-insp-sweep-detail");
             _inspectorBox.Add(_inspSweepDetail);
 
-            _inspSpheres = new Label { pickingMode = PickingMode.Ignore };
-            _inspSpheres.AddToClassList("sg-insp-spheres");
-            _inspectorBox.Add(_inspSpheres);
+            _inspSpheresRow = new VisualElement { name = "sphere-insp-spheres", pickingMode = PickingMode.Ignore };
+            _inspSpheresRow.AddToClassList("sg-insp-spheres-row");
+            _inspSpheresPrefix = new Label("Spheres:") { pickingMode = PickingMode.Ignore };
+            _inspSpheresPrefix.AddToClassList("sg-insp-spheres");
+            _inspSpheresPrefix.AddToClassList("sg-insp-spheres-prefix");
+            _inspSpheresRow.Add(_inspSpheresPrefix);
+            for (int i = 0; i < MaxInspSphereItems; i++)
+            {
+                var sep = new Label("·") { pickingMode = PickingMode.Ignore };
+                sep.AddToClassList("sg-insp-spheres");
+                sep.AddToClassList("sg-insp-spheres-sep");
+                Ui.Show(sep, false);
+                _inspSpheresRow.Add(sep);
+                _inspSphereSeps[i] = sep;
+
+                var item = new Label { name = $"sphere-insp-sphere-{i}", pickingMode = PickingMode.Ignore };
+                item.AddToClassList("sg-insp-spheres");
+                Ui.Show(item, false);
+                _inspSpheresRow.Add(item);
+                _inspSphereItems[i] = item;
+            }
+            _inspSpheresSuffix = new Label("· Locks skipped") { pickingMode = PickingMode.Ignore };
+            _inspSpheresSuffix.AddToClassList("sg-insp-spheres");
+            _inspSpheresSuffix.AddToClassList("sg-insp-spheres-suffix");
+            _inspSpheresRow.Add(_inspSpheresSuffix);
+            Ui.Show(_inspSpheresRow, false);
+            _inspectorBox.Add(_inspSpheresRow);
 
             var actions = new VisualElement { pickingMode = PickingMode.Ignore };
             actions.AddToClassList("sg-insp-actions");
@@ -548,11 +591,53 @@ namespace FFXU.Runtime.UI
 
             _inspActionsRow = new UnlockedChipRow(_inspectorBox, actions, new VisualElement[] { _btnMove, _btnSweep, _btnActivate });
 
+            _stopBeforeSkipToggle = new Toggle
+            {
+                name = "sphere-stop-before-skip",
+                text = "Stop before a skipped node (missing sphere)",
+                value = StopBeforeSkipSetting(),
+                focusable = false,
+                delegatesFocus = false,
+            };
+            var toggleInput = _stopBeforeSkipToggle.Q(className: Toggle.inputUssClassName);
+            if (toggleInput != null) toggleInput.focusable = false;
+            _stopBeforeSkipToggle.AddToClassList("sg-insp-checkbox");
+            _stopBeforeSkipToggle.RegisterCallback<PointerDownEvent>(e => e.StopPropagation());
+            _stopBeforeSkipToggle.RegisterValueChangedCallback(OnStopBeforeSkipChanged);
+            Ui.Show(_stopBeforeSkipToggle, false);
+            _inspectorBox.Add(_stopBeforeSkipToggle);
+
+            _emptyFillSection = new VisualElement { name = "sphere-empty-fill", pickingMode = PickingMode.Ignore };
+            _emptyFillSection.AddToClassList("sg-empty-fill");
+            _emptyFillToggle = new Button(OnEmptyFillToggleClicked)
+            {
+                name = "sphere-empty-fill-toggle",
+                text = "▸ Fill Empty Node",
+                focusable = false,
+            };
+            _emptyFillToggle.AddToClassList("sg-empty-fill-toggle");
+            _emptyFillToggle.RegisterCallback<PointerDownEvent>(e => e.StopPropagation());
+            _emptyFillSection.Add(_emptyFillToggle);
+
+            _emptyFillBody = new VisualElement { name = "sphere-empty-fill-body", pickingMode = PickingMode.Ignore };
+            _emptyFillBody.AddToClassList("sg-empty-fill-body");
+            for (int i = 0; i < MaxEmptyFillButtons; i++)
+            {
+                int slot = i;
+                _emptyFillButtons[i] = new FillSphereButton(_emptyFillBody, $"sphere-empty-fill-btn-{i}",
+                    () => OnEmptyFillSphereClicked(slot));
+            }
+            Ui.Show(_emptyFillBody, false);
+            _emptyFillSection.Add(_emptyFillBody);
+            Ui.Show(_emptyFillSection, false);
+            _inspectorBox.Add(_emptyFillSection);
+
             Ui.Show(_inspectorBox, false);
 
             // 7. Right dock: Clickable game list panel
             _panelBox = new VisualElement { name = "sphere-panel", pickingMode = PickingMode.Position };
             _panelBox.AddToClassList("sg-panel");
+            _panelBox.RegisterCallback<WheelEvent>(OnPanelWheel);
             _panelHeader = new Label { pickingMode = PickingMode.Ignore };
             _panelHeader.AddToClassList("sg-panel-header");
             _panelBox.Add(_panelHeader);
@@ -676,6 +761,11 @@ namespace FFXU.Runtime.UI
             sep3.AddToClassList("sg-tool-sep");
             _toolbar.Add(sep3);
 
+            _btnCommand = new Button(OnCommandButtonClicked) { name = "sphere-command-btn", text = "Command", focusable = false };
+            _btnCommand.AddToClassList("sg-tool-btn");
+            _btnCommand.RegisterCallback<PointerDownEvent>(e => e.StopPropagation());
+            _toolbar.Add(_btnCommand);
+
             _btnBack = new Button(OnBackClicked) { name = "sphere-back-btn", text = "Back", focusable = false };
             _btnBack.AddToClassList("sg-tool-btn");
             _btnBack.RegisterCallback<PointerDownEvent>(e => e.StopPropagation());
@@ -710,6 +800,7 @@ namespace FFXU.Runtime.UI
         internal bool Open => _open;
         internal bool HoverVisible => _hoverVisible;
         internal bool DriverActive => _driver.Active;
+        private bool DriverBusyForUi => _driver.Active && !_driver.IsPanelWheelScroll;
         internal Vector2 ViewCenter => _center;
         internal float ViewScale => _scale;
         internal bool CostMeasuring => _cost;
@@ -850,6 +941,43 @@ namespace FFXU.Runtime.UI
 
         internal SweepPlan? PreviewSweep => _previewSweep;
         internal MovePlan? PreviewMove => _previewMove;
+        internal LockActivationPlan PreviewLock => _previewLock;
+        internal int EmptyFillCount => _emptyFillCount;
+        internal bool EmptyFillExpanded
+        {
+            get => _emptyFillExpanded;
+            set
+            {
+                if (_emptyFillExpanded == value) return;
+                _emptyFillExpanded = value;
+                _previewStateKey = 0;
+                if (_open && _lastText != null && _previewNode >= 0)
+                {
+                    int chr = _board.CurrentChr < SphereGridBoard.MaxCharacters ? _board.CurrentChr : 0;
+                    UpdateRoutePreview(chr, _board.CursorNode, _lastText);
+                }
+            }
+        }
+
+        internal bool HandlePanelWheelForTest(float deltaY) => StepPanelWheel(deltaY);
+        internal bool ClickCommandForTest() => RequestOpenCommandMenu();
+        internal void SetStopBeforeSkipForTest(bool value)
+        {
+            _stopBeforeSkipToggle.SetValueWithoutNotify(value);
+            ApplyStopBeforeSkip(value);
+        }
+        internal bool ClickActivateForTest()
+        {
+            if (!_open || _driver.Active || _previewNode < 0) return false;
+            OnActivateButtonClicked();
+            return _driver.Active;
+        }
+        internal bool ClickEmptyFillForTest(int slot)
+        {
+            if (!_open || _driver.Active || _previewNode < 0 || (uint)slot >= (uint)_emptyFillCount) return false;
+            OnEmptyFillSphereClicked(slot);
+            return _driver.Active;
+        }
         internal bool ShowRegions
         {
             get => _showRegions;
@@ -1173,7 +1301,10 @@ namespace FFXU.Runtime.UI
                     _previewNode = -1;
                     _previewMove = null;
                     _previewSweep = null;
+                    _previewLock = default;
                     _previewRouteLinks = null;
+                    _emptyFillCount = 0;
+                    _emptyFillExpanded = false;
                     _hasPanelKey = false;
                     _hasTopBarKey = false;
                     _chrNamesLoaded = false;
@@ -1203,6 +1334,7 @@ namespace FFXU.Runtime.UI
                     _lastGameCursor = -1;
                     _lastGameMember = -1;
                     _lastZoomPct = -1;
+                    _lastToolbarFlags = -1;
                     _lastMaxHeightArea = -1f;
                     _lastFooterMaxAreaW = -1f;
                     _lastInspMaxW = -1f;
@@ -1377,6 +1509,8 @@ namespace FFXU.Runtime.UI
             return tw + 18f + 18f + 8f;
         }
 
+        private const float InspectorMaxWidthCap = 620f;
+
         private void SyncInspectorMaxWidth(float areaWidth = -1f)
         {
             if (areaWidth <= 100f)
@@ -1389,7 +1523,7 @@ namespace FFXU.Runtime.UI
                 ? Mathf.Min(460f, dockW * 0.52f) + 16f
                 : 356f;
             float avail = Mathf.Max(220f, dockW - rightReserve);
-            float inspMaxW = Mathf.Clamp(avail, Mathf.Min(300f, avail), dockW);
+            float inspMaxW = Mathf.Min(InspectorMaxWidthCap, Mathf.Clamp(avail, Mathf.Min(300f, avail), dockW));
             if (Mathf.Abs(inspMaxW - _lastInspMaxW) <= 0.5f) return;
             _lastInspMaxW = inspMaxW;
             _inspectorBox.style.maxWidth = inspMaxW;
@@ -1488,8 +1622,8 @@ namespace FFXU.Runtime.UI
                 fromMoveMode = true;
             }
 
-            // Hide inspector cleanly during Quit confirmation or active Move/Sweep banner so nothing overlaps.
-            if (_mode == SphereGridMode.QuitConfirm || _driver.Active)
+            // Hide inspector cleanly during Quit confirmation, ItemTarget selection, or active Move/Sweep banner so nothing overlaps.
+            if (_mode == SphereGridMode.QuitConfirm || _mode == SphereGridMode.ItemTarget || DriverBusyForUi)
             {
                 _previewStateKey = 0;
                 Ui.Show(_inspectorBox, false);
@@ -1502,15 +1636,23 @@ namespace FFXU.Runtime.UI
                     _previewNode = -1;
                     _previewMove = null;
                     _previewSweep = null;
+                    _previewLock = default;
                     _previewRouteLinks = null;
                     _previewCanActivateNow = false;
+                    _emptyFillCount = 0;
+                    _emptyFillExpanded = false;
                     Ui.Show(_inspectorBox, false);
                 }
                 return;
             }
 
+            // Collapse the empty-node fill section whenever selecting a different node.
+            if (target != _previewNode)
+                _emptyFillExpanded = false;
+
             // Recompute preview only when target, character, position, S.Lv, node kind/act, or sphere counts change.
-            ulong key = ComputePreviewKey(activeChr, target, fromMoveMode);
+            bool stopBeforeSkip = StopBeforeSkipSetting();
+            ulong key = ComputePreviewKey(activeChr, target, fromMoveMode, stopBeforeSkip);
             if (target == _previewNode && activeChr == _previewChr && key == _previewStateKey)
                 return;
 
@@ -1519,12 +1661,20 @@ namespace FFXU.Runtime.UI
             _previewStateKey = key;
 
             _previewMove = SphereGridPlanner.PlanMove(_board, activeChr, target);
-            _previewSweep = SphereGridPlanner.PlanSweep(_board, activeChr, target, standOnTarget: true, leaveDark: true);
+            _previewSweep = SphereGridPlanner.PlanSweep(_board, activeChr, target,
+                standOnTarget: true, leaveDark: true, stopBeforeSkipped: stopBeforeSkip);
             _previewCanActivateNow = SphereGridPlanner.TryPlanActivateNow(_board, activeChr, target, out _previewActivateItem);
+            _previewLock = SphereGridPlanner.EvaluateLockActivation(_board, activeChr, target);
 
             // Choose best route links to visualize on canvas:
-            // If reachable now, show exact Move route; if unaffordable for S.Lv only, compute unbounded route to show path!
-            if (_previewMove.Reachable && _previewMove.PathLinks.Length > 0)
+            // When halted before a skipped node with lights before the halt, draw the halted route and its affordability;
+            // otherwise show exact Move route, or unbounded route when unaffordable for S.Lv only.
+            if (_previewSweep.HaltedBeforeSkip && _previewSweep.AllLights.Count > 0)
+            {
+                _previewRouteLinks = _previewSweep.RouteLinks.Length > 0 ? _previewSweep.RouteLinks : null;
+                _previewAffordable = _previewSweep.CanAfford;
+            }
+            else if (_previewMove.Reachable && _previewMove.PathLinks.Length > 0)
             {
                 _previewRouteLinks = _previewMove.PathLinks;
                 _previewAffordable = true;
@@ -1544,14 +1694,52 @@ namespace FFXU.Runtime.UI
             PopulateInspectorCard(activeChr, target, fromMoveMode, text);
         }
 
-        private ulong ComputePreviewKey(int chr, int target, bool fromMoveMode)
+        private static bool _stopBeforeSkipCliParsed;
+        private static bool? _stopBeforeSkipCliOverride;
+        private static bool? _stopBeforeSkipTestCliOverride;
+        private static bool _stopBeforeSkipUserToggled;
+
+        internal static void SetStopBeforeSkipCliForTest(bool? value)
+        {
+            _stopBeforeSkipTestCliOverride = value;
+            _stopBeforeSkipUserToggled = false;
+        }
+
+        internal static void ResetStopBeforeSkipForTest()
+        {
+            _stopBeforeSkipTestCliOverride = null;
+            _stopBeforeSkipUserToggled = false;
+        }
+
+        private static bool? StopBeforeSkipCliOverride()
+        {
+            if (_stopBeforeSkipTestCliOverride.HasValue)
+                return _stopBeforeSkipTestCliOverride;
+            if (!_stopBeforeSkipCliParsed)
+            {
+                _stopBeforeSkipCliOverride = SphereGridBackgroundRules.Parse(GameSettings.Arg("sphere-grid-stop-before-skip"));
+                _stopBeforeSkipCliParsed = true;
+            }
+            return _stopBeforeSkipCliOverride;
+        }
+
+        private static bool StopBeforeSkipSetting()
+        {
+            if (!_stopBeforeSkipUserToggled && StopBeforeSkipCliOverride() is bool cli)
+                return cli;
+            return UserSettings.Current.SphereGridStopBeforeSkip;
+        }
+
+        private ulong ComputePreviewKey(int chr, int target, bool fromMoveMode, bool stopBeforeSkip)
         {
             ulong h = 14695981039346656037UL;
             h = Mix(h, (ulong)chr);
             h = Mix(h, (ulong)target);
             h = Mix(h, fromMoveMode ? 1UL : 0UL);
+            h = Mix(h, stopBeforeSkip ? 1UL : 0UL);
+            h = Mix(h, _emptyFillExpanded ? 1UL : 0UL);
             h = Mix(h, (ulong)_mode);
-            h = Mix(h, _driver.Active ? 1UL : 0UL);
+            h = Mix(h, DriverBusyForUi ? 1UL : 0UL);
             h = Mix(h, _board.GeometryVersion);
             if ((uint)chr < SphereGridBoard.MaxCharacters)
             {
@@ -1566,7 +1754,6 @@ namespace FFXU.Runtime.UI
             }
             for (int i = 0; i < _board.SphereCount; i++)
                 h = Mix(h, ((ulong)_board.Spheres[i].ItemId << 8) | _board.Spheres[i].Count);
-            h = Mix(h, _driver.Active ? 1UL : 0UL);
             h = Mix(h, (ulong)ButtonGlyphs.Version);
             return h;
         }
@@ -1628,9 +1815,10 @@ namespace FFXU.Runtime.UI
             }
             _inspCost.EnableInClassList("sg-insp-cost-warn", costWarn);
 
-            // Sweep preview breakdown
+            // Sweep preview breakdown (grouped by stat type with summed values — never "+N more")
             int sweepLights = _previewSweep != null ? _previewSweep.AllLights.Count : 0;
             int sweepSkipped = _previewSweep != null ? _previewSweep.SkippedDark.Count : 0;
+            bool haltedBeforeSkip = _previewSweep != null && _previewSweep.HaltedBeforeSkip;
             bool canSweep = _previewSweep != null && _previewSweep.Reachable && _previewSweep.CanAfford && sweepLights > 0;
             bool canMove = _previewMove != null && _previewMove.Reachable && !standingHere;
 
@@ -1638,46 +1826,37 @@ namespace FFXU.Runtime.UI
             {
                 _sb.Clear();
                 if (_previewSweep.CanAfford)
-                    _sb.Append("Sweep unlocks ").Append(sweepLights).Append(sweepLights == 1 ? " basic node" : " basic nodes")
-                        .Append(" (").Append(_previewSweep.TotalSlv).Append(" S.Lv): ");
-                else
-                    _sb.Append("Sweep needs ").Append(_previewSweep.TotalSlv).Append(" S.Lv (have ").Append(slvHave)
-                        .Append(") for ").Append(sweepLights).Append(sweepLights == 1 ? " node: " : " nodes: ");
-
-                int listed = Math.Min(sweepLights, 6);
-                for (int i = 0; i < listed; i++)
                 {
-                    if (i > 0) _sb.Append(", ");
-                    var lt = _previewSweep.AllLights[i];
-                    var ln = _board.Nodes[lt.Node];
-                    bool lk = _board.TryGetKind(ln.Kind, out var lkind);
-                    _sb.Append(NodeDisplayName(text, ln.Kind, lk, lkind));
+                    _sb.Append("Sweep unlocks ").Append(sweepLights).Append(sweepLights == 1 ? " basic node" : " basic nodes")
+                        .Append(" (").Append(_previewSweep.TotalSlv).Append(" S.Lv");
+                    if (haltedBeforeSkip) _sb.Append(" · stops before skipped node");
+                    _sb.Append("): ");
                 }
-                if (sweepLights > listed) _sb.Append(" +").Append(sweepLights - listed).Append(" more");
-                if (sweepSkipped > 0) _sb.Append("  (").Append(sweepSkipped).Append(" skipped: short spheres)");
+                else
+                {
+                    _sb.Append("Sweep needs ").Append(_previewSweep.TotalSlv).Append(" S.Lv (have ").Append(slvHave)
+                        .Append(") for ").Append(sweepLights).Append(sweepLights == 1 ? " node" : " nodes");
+                    if (haltedBeforeSkip) _sb.Append(" (stops before skipped node)");
+                    _sb.Append(": ");
+                }
+
+                string grouped = SphereGridPlanner.FormatSweepSummary(_board, _previewSweep.AllLights,
+                    (k, bk) => NodeDisplayName(text, k, true, bk));
+                _sb.Append(grouped);
+                if (sweepSkipped > 0 && !haltedBeforeSkip)
+                    _sb.Append("  (").Append(sweepSkipped).Append(" skipped: short spheres)");
                 Ui.Text(_inspSweepDetail, _sb.ToString());
                 Ui.Show(_inspSweepDetail, true);
-
-                // Sphere breakdown line
-                _sb.Clear();
-                _sb.Append("Spheres: ");
-                for (int i = 0; i < _previewSweep.SphereNeeds.Count; i++)
-                {
-                    var need = _previewSweep.SphereNeeds[i];
-                    if (i > 0) _sb.Append("  ·  ");
-                    string spName = SphereShortName(text, need.ItemId);
-                    _sb.Append(need.Need).Append('×').Append(' ').Append(spName)
-                        .Append(" (").Append(need.Held).Append(" held)");
-                }
-                _sb.Append("  ·  Locks skipped");
-                Ui.Text(_inspSpheres, _sb.ToString());
-                Ui.Show(_inspSpheres, true);
+            }
+            else if (haltedBeforeSkip && _previewSweep != null)
+            {
+                Ui.Text(_inspSweepDetail, "Sweep stops before a skipped node (short of spheres).");
+                Ui.Show(_inspSweepDetail, true);
             }
             else if (sweepSkipped > 0 && _previewSweep != null)
             {
                 Ui.Text(_inspSweepDetail, $"{sweepSkipped} basic {(sweepSkipped == 1 ? "node" : "nodes")} on path skipped (missing required spheres).");
                 Ui.Show(_inspSweepDetail, true);
-                Ui.Show(_inspSpheres, false);
             }
             else
             {
@@ -1685,7 +1864,29 @@ namespace FFXU.Runtime.UI
                     ? "No unactivated basic nodes adjacent to redeem."
                     : "No unactivated basic nodes along or beside this route.");
                 Ui.Show(_inspSweepDetail, _previewMove != null && _previewMove.Reachable);
-                Ui.Show(_inspSpheres, false);
+            }
+
+            // Needed-spheres row: highlight any short-stock sphere in red (even when halted or 0 lights).
+            bool showSpheres = _previewSweep != null && _previewSweep.SphereNeeds.Count > 0
+                && (sweepLights > 0 || sweepSkipped > 0 || haltedBeforeSkip);
+            Ui.Show(_inspSpheresRow, showSpheres);
+            if (showSpheres && _previewSweep != null)
+            {
+                int needCount = Math.Min(_previewSweep.SphereNeeds.Count, MaxInspSphereItems);
+                for (int i = 0; i < MaxInspSphereItems; i++)
+                {
+                    bool vis = i < needCount;
+                    Ui.Show(_inspSphereSeps[i], vis && i > 0);
+                    Ui.Show(_inspSphereItems[i], vis);
+                    if (!vis) continue;
+                    var need = _previewSweep.SphereNeeds[i];
+                    string spName = SphereShortName(text, need.ItemId);
+                    _sb.Clear();
+                    _sb.Append(need.Need).Append('×').Append(' ').Append(spName)
+                        .Append(" (").Append(need.Held).Append(" held)");
+                    Ui.Text(_inspSphereItems[i], _sb.ToString());
+                    _inspSphereItems[i].EnableInClassList("sg-insp-sphere-short", need.IsShort);
+                }
             }
 
             bool confirmBlocking = _mode == SphereGridMode.ConfirmMove || _mode == SphereGridMode.QuitConfirm;
@@ -1702,18 +1903,22 @@ namespace FFXU.Runtime.UI
                 _btnMove.EnableInClassList("sg-btn-disabled", !enabled);
             }
 
-            Ui.Show(_btnSweep, sweepLights > 0 && _previewSweep != null && _previewSweep.Reachable);
-            if (sweepLights > 0 && _previewSweep != null && _previewSweep.Reachable)
+            bool showSweepBtn = _previewSweep != null && _previewSweep.Reachable && (sweepLights > 0 || haltedBeforeSkip);
+            Ui.Show(_btnSweep, showSweepBtn);
+            if (showSweepBtn && _previewSweep != null)
             {
                 string keyHint = fromMoveMode ? "[" + ButtonGlyphs.Label(GameButton.Square) + "] " : "";
                 string verb = standingHere ? "Sweep Here" : "Move & Sweep";
-                _btnSweep.text = $"{keyHint}{verb} (+{sweepLights}, {_previewSweep.TotalSlv} S.Lv)";
+                _btnSweep.text = sweepLights > 0
+                    ? $"{keyHint}{verb} (+{sweepLights}, {_previewSweep.TotalSlv} S.Lv)"
+                    : $"{verb} (Halted: short spheres)";
                 bool enabled = canSweep && !_driver.Active && !confirmBlocking;
                 _btnSweep.SetEnabled(enabled);
                 _btnSweep.EnableInClassList("sg-btn-disabled", !enabled);
             }
 
-            Ui.Show(_btnActivate, _previewCanActivateNow);
+            bool showActivate = _previewCanActivateNow || _previewLock.IsLock;
+            Ui.Show(_btnActivate, showActivate);
             if (_previewCanActivateNow)
             {
                 string spName = SphereShortName(text, _previewActivateItem);
@@ -1722,8 +1927,61 @@ namespace FFXU.Runtime.UI
                 _btnActivate.SetEnabled(enabled);
                 _btnActivate.EnableInClassList("sg-btn-disabled", !enabled);
             }
+            else if (_previewLock.IsLock)
+            {
+                if (_previewLock.CanActivate)
+                {
+                    string spName = SphereShortName(text, _previewLock.KeyItemId);
+                    _btnActivate.text = $"Activate ({spName})";
+                    bool enabled = !_driver.Active && !confirmBlocking;
+                    _btnActivate.SetEnabled(enabled);
+                    _btnActivate.EnableInClassList("sg-btn-disabled", !enabled);
+                }
+                else
+                {
+                    string reason = _previewLock.Adjacent && _previewLock.KeyItemId > 0
+                        ? $"Need {SphereShortName(text, _previewLock.KeyItemId)}"
+                        : _previewLock.Reason;
+                    _btnActivate.text = $"Activate ({reason})";
+                    _btnActivate.SetEnabled(false);
+                    _btnActivate.EnableInClassList("sg-btn-disabled", true);
+                }
+            }
 
             _inspActionsRow.ResetForContentChange();
+
+            // Checkbox under Move & Sweep: "Stop before a skipped node (missing sphere)" (persisted in UserSettings).
+            bool showStopToggle = _previewSweep != null && _previewSweep.Reachable
+                && (sweepLights > 0 || sweepSkipped > 0 || haltedBeforeSkip);
+            Ui.Show(_stopBeforeSkipToggle, showStopToggle);
+            if (showStopToggle)
+                _stopBeforeSkipToggle.SetValueWithoutNotify(StopBeforeSkipSetting());
+
+            // Collapsible empty-node fill-sphere section (collapsed by default).
+            _emptyFillCount = SphereGridPlanner.CollectEmptyNodeFillSpheres(_board, chr, target, _emptyFillEntries);
+            bool showEmptyFill = _emptyFillCount > 0;
+            Ui.Show(_emptyFillSection, showEmptyFill);
+            if (showEmptyFill)
+            {
+                _emptyFillToggle.text = (_emptyFillExpanded ? "▾ " : "▸ ") + $"Fill Empty Node ({_emptyFillCount})";
+                Ui.Show(_emptyFillBody, _emptyFillExpanded);
+                bool fillEnabled = !_driver.Active && !confirmBlocking;
+                for (int i = 0; i < MaxEmptyFillButtons; i++)
+                {
+                    bool vis = i < _emptyFillCount;
+                    var btn = _emptyFillButtons[i];
+                    Ui.Show(btn.Root, vis);
+                    if (!vis) continue;
+                    var entry = _emptyFillEntries[i];
+                    string spName = SphereShortName(text, entry.Sphere.ItemId);
+                    btn.Set(entry.Color, $"{spName} ×{entry.Sphere.Count}", fillEnabled);
+                }
+            }
+            else
+            {
+                Ui.Show(_emptyFillBody, false);
+            }
+
             Ui.Show(_inspectorBox, true);
         }
 
@@ -2049,12 +2307,22 @@ namespace FFXU.Runtime.UI
                 _lastZoomPct = pct;
                 _btnZoomReadout.text = $"{pct}%";
             }
-            _btnRegions.EnableInClassList("sg-tool-btn-on", _showRegions);
+            bool cmdOpen = _mode == SphereGridMode.CommandPanel;
+            bool cmdEnabled = !DriverBusyForUi && _mode != SphereGridMode.ConfirmMove && _mode != SphereGridMode.QuitConfirm;
+            int flags = (_showRegions ? 1 : 0) | (cmdOpen ? 2 : 0) | (cmdEnabled ? 4 : 0);
+            if (flags != _lastToolbarFlags)
+            {
+                _lastToolbarFlags = flags;
+                _btnRegions.EnableInClassList("sg-tool-btn-on", _showRegions);
+                _btnCommand.EnableInClassList("sg-tool-btn-on", cmdOpen);
+                _btnCommand.SetEnabled(cmdEnabled);
+                _btnCommand.EnableInClassList("sg-btn-disabled", !cmdEnabled);
+            }
         }
 
         private void RenderSweepBannerAndToast(double now)
         {
-            if (_driver.Active)
+            if (DriverBusyForUi)
             {
                 string title = _driver.StatusTitle;
                 string detail = _driver.StatusDetail;
@@ -2082,7 +2350,7 @@ namespace FFXU.Runtime.UI
             _lastToastShown = msg;
             _toastUntil = now + 3.2;
             Ui.Text(_toastText, msg);
-            Ui.Show(_toastHost, !_driver.Active);
+            Ui.Show(_toastHost, !DriverBusyForUi);
         }
 
         private void UpdateWorldLabels(UiText text, int activeChr)
@@ -2444,6 +2712,24 @@ namespace FFXU.Runtime.UI
                 int hit = HitTestNode(evt.localPosition);
                 if (hit >= 0)
                 {
+                    // In ItemTarget mode (e.g. after choosing a sphere from Command -> Use), clicking a valid
+                    // target node confirms it with the mouse instead of opening the Move/Sweep card.
+                    if (_mode == SphereGridMode.ItemTarget && !_driver.Active && _board.SelectedSphereItem > 0)
+                    {
+                        if (_board.Nodes[hit].Selectable)
+                        {
+                            int chr = _board.CurrentChr < SphereGridBoard.MaxCharacters ? _board.CurrentChr : 0;
+                            if (_driver.StartUseSphere(chr, _board.SelectedSphereItem, hit))
+                                ShowToast("Using sphere...", Time.realtimeSinceStartupAsDouble);
+                        }
+                        else
+                        {
+                            ShowToast("Node is not a valid target", Time.realtimeSinceStartupAsDouble);
+                        }
+                        evt.StopPropagation();
+                        return;
+                    }
+
                     _inspectedNode = hit;
                     _previewStateKey = 0; // force fresh inspector update
                     if (_lastText != null)
@@ -2593,12 +2879,15 @@ namespace FFXU.Runtime.UI
         {
             _inspectedNode = -1;
             _previewStateKey = 0;
+            _emptyFillExpanded = false;
             if (_mode != SphereGridMode.ChooseMoveTarget)
             {
                 _previewNode = -1;
                 _previewMove = null;
                 _previewSweep = null;
+                _previewLock = default;
                 _previewRouteLinks = null;
+                _emptyFillCount = 0;
                 Ui.Show(_inspectorBox, false);
             }
             _canvasEl.MarkDirtyRepaint();
@@ -2645,12 +2934,91 @@ namespace FFXU.Runtime.UI
 
         private void OnActivateButtonClicked()
         {
-            if (!_open || _driver.Active || !_previewCanActivateNow || _previewNode < 0) return;
+            if (!_open || _driver.Active || _previewNode < 0) return;
             int chr = _board.CurrentChr;
-            if (_driver.StartUseSphere(chr, _previewActivateItem, _previewNode))
+            if (_previewCanActivateNow)
             {
-                ShowToast("Activating node...", Time.realtimeSinceStartupAsDouble);
+                if (_driver.StartUseSphere(chr, _previewActivateItem, _previewNode))
+                    ShowToast("Activating node...", Time.realtimeSinceStartupAsDouble);
             }
+            else if (_previewLock.IsLock && _previewLock.CanActivate && _previewLock.KeyItemId > 0)
+            {
+                if (_driver.StartUseSphere(chr, _previewLock.KeyItemId, _previewNode))
+                    ShowToast($"Unlocking Lv.{_previewLock.LockLevel} Lock...", Time.realtimeSinceStartupAsDouble);
+            }
+        }
+
+        private void OnEmptyFillToggleClicked()
+        {
+            if (!_open || _emptyFillCount <= 0) return;
+            _emptyFillExpanded = !_emptyFillExpanded;
+            _previewStateKey = 0;
+            if (_lastText != null && _previewNode >= 0)
+            {
+                int chr = _board.CurrentChr < SphereGridBoard.MaxCharacters ? _board.CurrentChr : 0;
+                UpdateRoutePreview(chr, _board.CursorNode, _lastText);
+            }
+        }
+
+        private void OnEmptyFillSphereClicked(int slot)
+        {
+            if (!_open || _driver.Active || _previewNode < 0 || (uint)slot >= (uint)_emptyFillCount) return;
+            int chr = _board.CurrentChr;
+            int itemId = _emptyFillEntries[slot].Sphere.ItemId;
+            if (itemId <= 0) return;
+            if (_driver.StartUseSphere(chr, itemId, _previewNode))
+            {
+                string spName = _lastText != null ? SphereShortName(_lastText, itemId) : "Sphere";
+                ShowToast($"Placing {spName} node...", Time.realtimeSinceStartupAsDouble);
+            }
+        }
+
+        private void OnStopBeforeSkipChanged(ChangeEvent<bool> evt) => ApplyStopBeforeSkip(evt.newValue);
+
+        private void ApplyStopBeforeSkip(bool value)
+        {
+            _stopBeforeSkipUserToggled = true;
+            var settings = UserSettings.Current;
+            if (settings.SphereGridStopBeforeSkip != value)
+            {
+                settings.SphereGridStopBeforeSkip = value;
+                try { settings.Save(Paths.Data); }
+                catch (Exception e) { Debug.LogWarning($"ffx sphere grid: could not save settings ({e.GetType().Name})"); }
+            }
+            _previewStateKey = 0;
+            if (_open && _lastText != null && _previewNode >= 0)
+            {
+                int chr = _board.CurrentChr < SphereGridBoard.MaxCharacters ? _board.CurrentChr : 0;
+                UpdateRoutePreview(chr, _board.CursorNode, _lastText);
+            }
+            _canvasEl.MarkDirtyRepaint();
+        }
+
+        private void OnCommandButtonClicked() => RequestOpenCommandMenu();
+
+        private bool RequestOpenCommandMenu()
+        {
+            if (!_open || DriverBusyForUi) return false;
+            if (_mode == SphereGridMode.ConfirmMove || _mode == SphereGridMode.QuitConfirm) return false;
+            if (_mode == SphereGridMode.CommandPanel) return true;
+            DismissInspector();
+            _freePan = false;
+            return _driver.StartOpenCommandMenu();
+        }
+
+        private void OnPanelWheel(WheelEvent evt)
+        {
+            if (!_open) return;
+            if (!_panel.Open || !_panel.Shown || _panel.Handler == 0) return;
+            evt.StopPropagation();
+            StepPanelWheel(evt.delta.y);
+        }
+
+        private bool StepPanelWheel(float deltaY)
+        {
+            if (!_open || Mathf.Abs(deltaY) < 1e-4f) return false;
+            if (!_panel.Open || !_panel.Shown || _panel.Handler == 0 || _panel.EntryCount <= 1) return false;
+            return _driver.StepPanelWheel(_panel, deltaY > 0f ? 1 : -1);
         }
 
         private void OnStopDriverClicked()
@@ -2662,7 +3030,7 @@ namespace FFXU.Runtime.UI
 
         private void OnPanelRowClicked(int shownSlot)
         {
-            if (!_open || _driver.Active || !_panel.Open || !_panel.Shown || _panel.Handler == 0) return;
+            if (!_open || DriverBusyForUi || !_panel.Open || !_panel.Shown || _panel.Handler == 0) return;
             int rowIndex = _firstRow + shownSlot;
             if (rowIndex < 0 || rowIndex >= _panel.EntryCount) return;
             if (_panel.Entries[rowIndex].Locked) return;
@@ -2791,7 +3159,10 @@ namespace FFXU.Runtime.UI
                 _rowNames.Clear();
                 _rowIcons.Clear();
                 _rowQtys.Clear();
-                Ui.Text(_panelHeader, compactHint ? "" : PanelHeaderText(_panel));
+                string headerText = compactHint ? "" : PanelHeaderText(_panel);
+                if (!compactHint && headerText.Length > 0 && _panel.EntryCount > page && _shownRows > 0)
+                    headerText = $"{headerText}  ({_firstRow + 1}–{_firstRow + _shownRows} / {_panel.EntryCount})";
+                Ui.Text(_panelHeader, headerText);
                 Ui.Show(_panelHeader, !compactHint && _panelHeader.text.Length > 0);
                 for (int i = 0; i < _shownRows; i++)
                 {
@@ -2887,7 +3258,7 @@ namespace FFXU.Runtime.UI
 
         private static string SphereShortName(UiText text, int itemId)
         {
-            string s = text.Kernel(itemId);
+            string s = SphereGridStock.SafeKernelName(text, itemId);
             if (!string.IsNullOrEmpty(s))
             {
                 if (s.EndsWith(" Sphere", StringComparison.OrdinalIgnoreCase) && s.Length > 7)
@@ -2901,6 +3272,20 @@ namespace FFXU.Runtime.UI
                 case 0x2048: return "Speed";
                 case 0x2049: return "Ability";
                 case 0x204a: return "Fortune";
+                case 0x2051: return "Lv. 1 Key";
+                case 0x2052: return "Lv. 2 Key";
+                case 0x2053: return "Lv. 3 Key";
+                case 0x2054: return "Lv. 4 Key";
+                case 0x2055: return "HP";
+                case 0x2056: return "MP";
+                case 0x2057: return "Strength";
+                case 0x2058: return "Defense";
+                case 0x2059: return "Magic";
+                case 0x205a: return "Magic Def";
+                case 0x205b: return "Agility";
+                case 0x205c: return "Evasion";
+                case 0x205d: return "Accuracy";
+                case 0x205e: return "Luck";
                 default: return $"#{itemId}";
             }
         }
@@ -3352,6 +3737,51 @@ namespace FFXU.Runtime.UI
             internal void SetPosition(float x, float y)
             {
                 Root.style.translate = new Translate(x, y);
+            }
+        }
+
+        private sealed class FillSphereButton
+        {
+            internal readonly Button Root;
+            private readonly VisualElement _dot;
+            private readonly Label _label;
+            private Color _lastColor;
+            private bool _hasColor;
+            private string _lastText = "";
+
+            internal FillSphereButton(VisualElement parent, string name, Action onClick)
+            {
+                Root = new Button(onClick) { name = name, focusable = false };
+                Root.AddToClassList("sg-empty-fill-btn");
+                Root.RegisterCallback<PointerDownEvent>(e => e.StopPropagation());
+
+                _dot = new VisualElement { pickingMode = PickingMode.Ignore };
+                _dot.AddToClassList("sg-empty-fill-dot");
+                Root.Add(_dot);
+
+                _label = new Label { pickingMode = PickingMode.Ignore };
+                _label.AddToClassList("sg-empty-fill-label");
+                Root.Add(_label);
+
+                Ui.Show(Root, false);
+                parent.Add(Root);
+            }
+
+            internal void Set(Color color, string text, bool enabled)
+            {
+                if (!_hasColor || color != _lastColor)
+                {
+                    _hasColor = true;
+                    _lastColor = color;
+                    _dot.style.backgroundColor = color;
+                }
+                if (!string.Equals(text, _lastText, StringComparison.Ordinal))
+                {
+                    _lastText = text;
+                    _label.text = text;
+                }
+                Root.SetEnabled(enabled);
+                Root.EnableInClassList("sg-btn-disabled", !enabled);
             }
         }
     }

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using FFXU.Api;
+using FFXU.Runtime.EquipmentMarks;
 using FFXU.Runtime.UI.Battle;
 using FFXU.Runtime.UI.FieldMenu;
 using UnityEngine;
@@ -90,6 +91,7 @@ namespace FFXU.Runtime.UI
         private int _heldRecordCount;
         private readonly GearRowParts _heldParts;
         private readonly List<string> _heldDots = new(), _heldValues = new(), _heldDotsShown = new(), _heldValuesShown = new();
+        private readonly List<EquipmentMark> _heldMarks = new();
         private readonly List<bool> _heldPartsValid = new();
         private readonly List<WonGearCard.Record> _heldPartsRecord = new();
         private readonly string[] _wornOwnerKey = new string[7], _wornOwnerTag = new string[7];
@@ -1485,10 +1487,29 @@ namespace FFXU.Runtime.UI
             SyncRowParts(_gearNames.Count, _gearIds, _gearRecords, _gearRecordCount,
                 _gearDots, _gearValues, _dotsShown, _valuesShown, _partsValid, _partsRecord, _gearParts);
 
-        /// <summary>Lane B386: same slot dots and sell value for the held equipment rows.</summary>
-        private void ShowHeldParts() =>
+        /// <summary>Lane B386 / B391: slot dots, sell value, and equipment mark for the held equipment rows.</summary>
+        private void ShowHeldParts()
+        {
+            var marks = EquipmentMarksStore.Current;
+            marks.ReconcileHeldGear(_heldRecords, _heldRecordCount);
+            _heldMarks.Clear();
+            for (int row = 0; row < _heldNames.Count; row++)
+            {
+                ushort id = row < _heldIds.Count ? _heldIds[row] : (ushort)0;
+                int index = id != 0 ? WonGearCard.Find(_heldRecords, _heldRecordCount, id) : -1;
+                if (index >= 0)
+                {
+                    var r = WonGearCard.Read(_heldRecords, index);
+                    _heldMarks.Add(marks.GetMark(GearIdentity.FromWonGear(in r)));
+                }
+                else
+                {
+                    _heldMarks.Add(EquipmentMark.None);
+                }
+            }
             SyncRowParts(_heldNames.Count, _heldIds, _heldRecords, _heldRecordCount,
-                _heldDots, _heldValues, _heldDotsShown, _heldValuesShown, _heldPartsValid, _heldPartsRecord, _heldParts);
+                _heldDots, _heldValues, _heldDotsShown, _heldValuesShown, _heldPartsValid, _heldPartsRecord, _heldParts, _heldMarks);
+        }
 
         private static void SyncRowParts(
             int rows,
@@ -1501,7 +1522,8 @@ namespace FFXU.Runtime.UI
             List<string> valuesShown,
             List<bool> valid,
             List<WonGearCard.Record> cached,
-            GearRowParts parts)
+            GearRowParts parts,
+            IReadOnlyList<EquipmentMark> marks = null)
         {
             while (dotsShown.Count < rows)
             {
@@ -1529,7 +1551,7 @@ namespace FFXU.Runtime.UI
                 dotsOut.Add(dotsShown[row]);
                 valuesOut.Add(valuesShown[row]);
             }
-            parts.Sync(dotsOut, valuesOut);
+            parts.Sync(dotsOut, valuesOut, marks);
         }
 
         /// <summary>A gear row's height for the mode: its one-line height, or the two-line height while any row runs on two.</summary>
@@ -3204,7 +3226,7 @@ namespace FFXU.Runtime.UI
     internal sealed class GearRowParts
     {
         internal const string DotsClass = "equip-row-dots", ValueClass = "br-gear-value", FactsClass = "br-gear-facts",
-            ProbeClass = "br-gear-probe", TwoLineClass = "br-gear-two-line";
+            ProbeClass = "br-gear-probe", TwoLineClass = "br-gear-two-line", MarkClass = "br-gear-mark";
         /// <summary>A row on two lines: a line of 18 px text (22), one of the 13-15 px parts (19), 3 around each, and its border.</summary>
         internal const float TwoLineRowH = 48f;
         /// <summary>
@@ -3220,10 +3242,11 @@ namespace FFXU.Runtime.UI
         private sealed class Part
         {
             internal readonly VisualElement Row;
-            internal readonly Label Name, Probe, Dots, Value;
-            /// <summary>The dots and the value together: one item after the name, or the second line's box.</summary>
+            internal readonly Label Name, Probe, Mark, Dots, Value;
+            /// <summary>The mark, dots and the value together: one item after the name, or the second line's box.</summary>
             internal readonly VisualElement Facts;
             internal string DotsText = "", ValueText = "";
+            internal EquipmentMark MarkState = EquipmentMark.None;
             internal bool TwoLine;
 
             internal Part(VisualElement row, VisualElement name)
@@ -3234,17 +3257,22 @@ namespace FFXU.Runtime.UI
                 Probe = new Label(Name.text) { name = "gear-name-probe", enableRichText = false, pickingMode = PickingMode.Ignore };
                 foreach (string c in Name.GetClasses()) Probe.AddToClassList(c);
                 Probe.AddToClassList(ProbeClass);
+                Mark = new Label { enableRichText = false, pickingMode = PickingMode.Ignore };
+                Mark.AddToClassList("ui-gear-mark");
+                Mark.AddToClassList(MarkClass);
                 Dots = new Label { enableRichText = false, pickingMode = PickingMode.Ignore };
                 Dots.AddToClassList(DotsClass);
                 Value = new Label { enableRichText = false, pickingMode = PickingMode.Ignore };
                 Value.AddToClassList(ValueClass);
                 Facts = new VisualElement { pickingMode = PickingMode.Ignore };
                 Facts.AddToClassList(FactsClass);
+                Facts.Add(Mark);
                 Facts.Add(Dots);
                 Facts.Add(Value);
                 int at = row.IndexOf(name) + 1;
                 row.Insert(at, Probe);
                 row.Insert(at + 1, Facts);
+                Ui.Show(Mark, false);
                 Ui.Show(Dots, false);
                 Ui.Show(Value, false);
             }
@@ -3283,8 +3311,8 @@ namespace FFXU.Runtime.UI
         /// <summary>A gear row's height: <paramref name="oneLine"/> on one line, <see cref="TwoLineRowH"/> while a row runs on two.</summary>
         internal float RowHeight(float oneLine) => AnyTwoLine && oneLine < TwoLineRowH ? TwoLineRowH : oneLine;
 
-        /// <summary>Writes each row's dots and value ("" shows nothing) and makes the parts of new rows.</summary>
-        internal void Sync(IReadOnlyList<string> dots, IReadOnlyList<string> values)
+        /// <summary>Writes each row's dots, value ("" shows nothing), and optional equipment mark; makes the parts of new rows.</summary>
+        internal void Sync(IReadOnlyList<string> dots, IReadOnlyList<string> values, IReadOnlyList<EquipmentMark> marks = null)
         {
             int count = Math.Min(dots.Count, values.Count);
             while (_parts.Count < count && _list.RowElement(_parts.Count) is { } row && _list.RowTextElement(_parts.Count) is { } name)
@@ -3294,19 +3322,33 @@ namespace FFXU.Runtime.UI
                 var p = _parts[i];
                 string name = _list.RowText(i);
                 if (p.Probe.text != name) p.Probe.text = name;
+                var mark = marks != null && i < marks.Count ? marks[i] : EquipmentMark.None;
+                if (p.MarkState != mark)
+                {
+                    p.MarkState = mark;
+                    bool hasMark = mark != EquipmentMark.None;
+                    Ui.Show(p.Mark, hasMark);
+                    if (hasMark)
+                    {
+                        Ui.Text(p.Mark, EquipmentMarkText.Glyph(mark));
+                        p.Mark.EnableInClassList("ui-gear-mark-sale", mark == EquipmentMark.ForSale);
+                        p.Mark.EnableInClassList("ui-gear-mark-fav", mark == EquipmentMark.Favourite);
+                    }
+                    Ui.Show(p.Facts, p.MarkState != EquipmentMark.None || p.DotsText.Length > 0 || p.ValueText.Length > 0);
+                }
                 if (p.DotsText != dots[i])
                 {
                     p.DotsText = dots[i];
                     Ui.Text(p.Dots, dots[i]);
                     Ui.Show(p.Dots, dots[i].Length > 0);
-                    Ui.Show(p.Facts, p.DotsText.Length > 0 || p.ValueText.Length > 0);
+                    Ui.Show(p.Facts, p.MarkState != EquipmentMark.None || p.DotsText.Length > 0 || p.ValueText.Length > 0);
                 }
                 if (p.ValueText != values[i])
                 {
                     p.ValueText = values[i];
                     Ui.Text(p.Value, values[i]);
                     Ui.Show(p.Value, values[i].Length > 0);
-                    Ui.Show(p.Facts, p.DotsText.Length > 0 || p.ValueText.Length > 0);
+                    Ui.Show(p.Facts, p.MarkState != EquipmentMark.None || p.DotsText.Length > 0 || p.ValueText.Length > 0);
                 }
             }
         }
@@ -3327,7 +3369,8 @@ namespace FFXU.Runtime.UI
                 read = true;
                 var owner = _list.RowCountElement(i);
                 var mark = _list.RowMarkElement(i);
-                float facts = (Width(p.Dots) > 0f ? Width(p.Dots) + p.Dots.resolvedStyle.marginRight : 0f) + Width(p.Value);
+                float facts = (Width(p.Mark) > 0f ? Width(p.Mark) + p.Mark.resolvedStyle.marginRight : 0f)
+                    + (Width(p.Dots) > 0f ? Width(p.Dots) + p.Dots.resolvedStyle.marginRight : 0f) + Width(p.Value);
                 float need = (Shown(mark) ? mark.layout.width + mark.resolvedStyle.marginLeft + mark.resolvedStyle.marginRight : 0f)
                     + name + NameMargins(p.Name) + (facts > 0f ? facts + DotsGap : 0f)
                     + (Shown(owner) ? owner.layout.width + OwnerGap : 0f);

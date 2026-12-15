@@ -2460,6 +2460,86 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      pieces with mouse, keys and pad: do the rows fit, and does anything flicker or jump?
      Result:
 
+348. **Sphere Grid with the mouse** (B388 sphere-grid-mouse, 9f33a6579).
+     On the Sphere Grid, a locked node's inspector has an Activate button for the right Key Sphere; an empty node
+     lists the spheres that can fill it; a Command button and the mouse wheel over the command panel work like the
+     pad; a grouped sweep shows its stat sums and, with "Stop before a skipped node (missing sphere)" on (the
+     default since B398, check 356), stops before the first node it can't pay for. Try each with the mouse only: does anything fire twice or move the canvas by itself?
+     Result:
+
+349. **Underwater look: "Off (the game's)" is the default** (underwater-default-off, 31a375433).
+     Graphics › Underwater now starts at "Off (the game's)"; if your settings had the old default "On", it switches
+     to Off once, and any later pick stays. Open Graphics › Underwater: does it read "Off (the game's)", and does a
+     pick of yours survive a restart?
+     Result:
+
+350. **Load a save: a popup under the cursor, double-click loads** (B390 load-popup, f655f66a2).
+     Title › Load, Esc › Saves and the save screen now ask in a small popup over the page (the page no longer
+     grows), opened so the pointer sits on its default button. On the title screen a double-click on a save loads
+     it at once; elsewhere a double-click opens the popup with Load under the pointer, so one more click loads.
+     "Back" is now an [×] at the top right; Esc cancels the popup first. Quick and save-anywhere saves show bigger
+     pictures, and the details show the party as a table. Does anything move under the pointer, and does the
+     double-click feel right?
+     Result:
+
+351. **Party chooser: draw order, Tidus facing, FFX-2 Yuna and Rikku** (B382 party-chooser-poses, 000997405).
+     In the Triangle menu's party chooser (Gagazet mtgz06 was the report) the models no longer draw over each
+     other's cards, Tidus faces forward, and with FFX-2 models on, Yuna and Rikku stand in FFX idles holding their
+     FFX weapons, Rikku framed like the others. Toggle FFX-2 models with the chooser open: do the poses follow?
+     Result:
+
+352. **No "Skip cutscene" button on Blitzball screens or the airship map** (B385 blitz-skip-button, b0b6987e3).
+     Blitzball's half-time card, team menus and other blitz screens, the airship's destination map (NavMap) and the
+     Bevelle conveyor no longer show the Skip cutscene button or take the skip chord; the story scenes around the
+     Luca match still can be skipped. Play to half-time and open the airship map: is the button gone there, and still
+     there in a normal cutscene?
+     Result:
+
+353. **Blitzball top scorers: half-time card and an in-match window** (B384 blitz-top-scorers, fbb218ba1).
+     A bundled Lua mod (on by default, Esc › Mods) reads the game's own league / tournament goal tallies. In a Spira
+     League or Yevon Cup match, a small "Top scorers" window sits at the bottom right (hidden in exhibition, the Luca
+     story match and the tutorial), and the half-time card lists the current top scorers. Score a goal: does the count
+     go up at once? Does the window keep clear of the radar and the score? Try both looks (F7).
+     Result:
+
+354. **Battle: Scan window X, Doom (N) chips, bug report Save/Cancel** (B387 close-buttons-doom-chip).
+     The Scan window has an X that closes it with one click (also while it is still sliding in; a double-click closes
+     it once and picks no command). A unit under Doom shows a "Doom (N)" chip with the count. The bug report (Insert)
+     has Save and Cancel buttons. Do all three work with the mouse, and does nothing carry over to the next window?
+     Result:
+
+355. **Summon effects: Shiva's face, Anima and Yojimbo shards** (B383 summon-fx, 5bd86a2be).
+     Screen-copy effects now read the frame the right way up on Vulkan and OpenGL: Shiva's face in her ice shards is
+     upright, Anima's shockwave has no holes, and Yojimbo's and Anima's shards show the field cleanly. Summon Shiva,
+     Anima and Yojimbo in both looks (F7): is every face upright and every shard clean, with no flicker at ×2?
+     Result:
+
+356. **Sphere Grid: "Stop before a skipped node (missing sphere)" is on by default** (B398 sphere-stop-default,
+     4ed0877b3). The checkbox now starts checked; a sweep stops before the first node you can't pay for. If you
+     picked Off in build 195, it moves to On once; later picks stay. Open the Sphere Grid: is the box checked, does
+     the label fit, and does an Off pick survive a restart?
+     Result:
+
+357. **Minimap fog of war reveals smoothly** (B397 fog-reveal, 2239fdce0).
+     In the rooms that keep fog (inside Sin: sins02, sins04; Omega Ruins: omeg00, omeg01) newly explored cells now
+     fade in on the minimap and the Esc map instead of popping; a room or save load shows the fog at once. Classic
+     stays instant like the game. Settings › Interface rows now read "Minimap: fog of war" and "Minimap: room
+     number". Walk into fog in the Omega Ruins: does it clear smoothly, at ×1 and ×4?
+     Result:
+
+358. **Aeons page: models ready at once, one Back, every device** (B392 aeons-page-ux, 23285a30e).
+     All 10 aeon models load in the background from start-up, so scrolling never shows a placeholder letter; one
+     Back leaves the Aeons page from the roster or status; Yojimbo and the Magus Sisters' Abilities tab says they
+     can't learn abilities; Left/Right switch tabs and L1/R1 switch aeon from every view, with pad, keyboard or mouse
+     alone. Open Triangle › Aeons right after loading a save and scroll fast: any letter? Does one Back leave?
+     Result:
+
+359. **Equipment marks: sell and favourite marks, Sell Marked** (B391 equip-marks, ac19f1522). In Equip and the
+     weapon shop, mark gear as "sell" ($) or "favourite" (★); marks stay with each save, favourites sort first, and
+     the shop's Sell Marked sells only $-marked pieces after one confirm (never a favourite or its duplicate). Mods
+     read marks through Lua API 22 (`ffxu.equip_marks`). Mark two pieces, Sell Marked, then reload: right ones gone?
+     Result:
+
 ## Done
 
 291. **Zanarkand cloister skip lands you at Spectral Keeper** (B321 zanarkand-cloister, 0c1f5f322). Enter the Zanarkand

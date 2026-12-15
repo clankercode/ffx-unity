@@ -319,6 +319,16 @@ namespace FFXU.Runtime
         // Command line: --vanilla-sphere-grid-bg=on|off.
         public bool VanillaSphereGridBackground;
 
+        // lane B388 (sphere-grid-mouse): Sphere Grid Move & Sweep checkbox "Stop before a skipped node
+        // (missing sphere)". True (the default since lane B398, the owner 2026-12-15): sweep halts before the
+        // first node short of its spheres; false: sweep skips such nodes and continues. Command line:
+        // --sphere-grid-stop-before-skip=on|off.
+        public bool SphereGridStopBeforeSkip = true;
+        // 1 once Stop before a skipped node defaulted to On (lane B398). A settings.json saved before it has no
+        // such field, so those files all hold the old default Off, which gets On once on load, like
+        // UnderwaterVersion; an Off picked after the change stays (the file then says version 1).
+        public int SphereGridStopBeforeSkipVersion = 1;
+
         // lane B184 (subtitle-look): Settings › Interface › "Subtitle background". False (the default): subtitles and the
         // game's other plateless lines are bold text with the stroke outside the glyph (lane B200), nothing behind them
         // (the owner, 2026-12-09). True: B154's soft dark band is drawn behind them again. The same in both looks
@@ -363,6 +373,7 @@ namespace FFXU.Runtime
                 {
                     settings.AntiAliasingVersion = 0;
                     settings.MovieFrameGenVersion = 0;
+                    settings.SphereGridStopBeforeSkipVersion = 0;
                     settings.SubtitleScaleVersion = 0;
                     settings.UnderwaterVersion = 0;
                     JsonUtility.FromJsonOverwrite(File.ReadAllText(path), settings);
@@ -393,6 +404,13 @@ namespace FFXU.Runtime
                         if (settings.Underwater == Looks.Underwater.UnderwaterLook.On)
                             settings.Underwater = Looks.Underwater.UnderwaterLook.Off;
                         settings.UnderwaterVersion = 1;
+                    }
+                    if (settings.SphereGridStopBeforeSkipVersion < 1)
+                    {
+                        // A file from before the default changed (lane B398): Off was the old default, so a file that
+                        // still holds it gets the new one once. An Off picked after the change stays (the file says 1).
+                        settings.SphereGridStopBeforeSkip = true;
+                        settings.SphereGridStopBeforeSkipVersion = 1;
                     }
                 }
                 else if (File.Exists(legacyPath))
@@ -499,6 +517,7 @@ namespace FFXU.Runtime
             if (MenuRepeat.Parse(arg("menu-repeat")) is { } repeatSpeed) run.MenuRepeatSpeed = (int)repeatSpeed;
             run.Spoils3D = Switch(arg("spoils-3d"), Spoils3D);
             run.VanillaSphereGridBackground = Switch(arg("vanilla-sphere-grid-bg"), VanillaSphereGridBackground);
+            run.SphereGridStopBeforeSkip = Switch(arg("sphere-grid-stop-before-skip"), SphereGridStopBeforeSkip);
             if (Looks.FrameGen.MovieFrameGenSettings.ParseOverride(arg("movie-fg")) is { } movieFg)
                 run.MovieFrameGen = movieFg != Looks.FrameGen.MovieFrameGenMode.Off;
             run.MenuBackground = MenuBackground.WithOverrides(arg);

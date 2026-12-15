@@ -779,5 +779,569 @@ namespace FFXU.Tests
                     $"footer max-width ({maxW:F0}px) must leave room for toolbar at width {width:F0}px");
             }
         }
+
+        private static UiText MakeTestUiText()
+        {
+            const System.Reflection.BindingFlags Flags = System.Reflection.BindingFlags.Instance
+                | System.Reflection.BindingFlags.NonPublic;
+            var text = new UiText();
+            var grid = (System.Collections.Generic.Dictionary<int, string>)typeof(UiText)
+                .GetField("_grid", Flags).GetValue(text);
+            grid[0] = "Empty node";
+            grid[1] = "Lv. 3 Lock";
+            grid[2] = "HP +300";
+            grid[3] = "Defense +2";
+            grid[4] = "Defense +3";
+            grid[5] = "Agility +2";
+
+            var kernel = (System.Collections.Generic.Dictionary<int, string>)typeof(UiText)
+                .GetField("_kernel", Flags).GetValue(text);
+            kernel[0x2046] = "Power Sphere";
+            kernel[0x2047] = "Mana Sphere";
+            kernel[0x2048] = "Speed Sphere";
+            kernel[0x2049] = "Ability Sphere";
+            kernel[0x204a] = "Fortune Sphere";
+            kernel[0x2053] = "Lv. 1 Key Sphere";
+            kernel[0x2054] = "Lv. 2 Key Sphere";
+            kernel[0x2055] = "Lv. 3 Key Sphere";
+            kernel[0x2056] = "Lv. 4 Key Sphere";
+            kernel[0x2057] = "HP Sphere";
+            kernel[0x2058] = "MP Sphere";
+            kernel[0x2059] = "Strength Sphere";
+            kernel[0x2060] = "Clear Sphere";
+            return text;
+        }
+
+        [Test]
+        public void LockNodeShowsActivateWhenAdjacentAndKeyHeldAndGreyedWithReasonOtherwise()
+        {
+            const System.Reflection.BindingFlags Flags = System.Reflection.BindingFlags.Instance
+                | System.Reflection.BindingFlags.NonPublic;
+            var root = new UnityEngine.UIElements.VisualElement();
+            using var view = new SphereGridView(root);
+            var type = typeof(SphereGridView);
+            var board = (FFXU.Runtime.UI.SphereGrid.SphereGridBoard)type.GetField("_board", Flags).GetValue(view);
+            board.ResetSynthetic(gridKind: 1, joinedMask: 0x01);
+            board.SetKind(0, bits: 0x0000, amount: 0, command: 0, glyph: 0x01); // Empty
+            board.SetKind(1, bits: 0x8000, amount: 0, command: 0, glyph: 0x00); // Lv.3 Lock
+            board.AddNode(0, 0, kind: 0);   // 0: standing
+            board.AddNode(40, 0, kind: 1);  // 1: adjacent Lv.3 Lock
+            board.AddNode(80, 0, kind: 1);  // 2: distant Lv.3 Lock
+            board.AddLink(0, 1);
+            board.AddLink(1, 2);
+            board.SetCharacter(0, node: 0, slvAvail: 5);
+            board.AddSphere(0x2055, sphereId: 15, count: 2, behaviour: 2, activates: 0x8000, range: 1, special: 3);
+            board.RebuildAdjacencyIfNeeded();
+
+            var text = MakeTestUiText();
+            var btnActivate = (UnityEngine.UIElements.Button)type.GetField("_btnActivate", Flags).GetValue(view);
+            type.GetField("_open", Flags).SetValue(view, true);
+            type.GetField("_lastText", Flags).SetValue(view, text);
+
+            // Adjacent Lv.3 Lock with Lv.3 Key held -> Activate button shown and enabled.
+            view.InspectNodeForTest(1);
+            Assert.That(btnActivate.style.display.value, Is.Not.EqualTo(UnityEngine.UIElements.DisplayStyle.None),
+                "Adjacent lock with key sphere held must show Activate button");
+            Assert.That(btnActivate.enabledSelf, Is.True,
+                "Adjacent lock with key sphere held must enable Activate button");
+
+            // Adjacent Lv.3 Lock with 0 Lv.3 Keys held -> Activate button shown, greyed out with reason.
+            board.Spheres[0].Count = 0;
+            view.InspectNodeForTest(1);
+            Assert.That(btnActivate.style.display.value, Is.Not.EqualTo(UnityEngine.UIElements.DisplayStyle.None),
+                "Adjacent lock without key sphere must still show greyed Activate button with reason");
+            Assert.That(btnActivate.enabledSelf, Is.False);
+            Assert.That(btnActivate.ClassListContains("sg-btn-disabled"), Is.True);
+            Assert.That(btnActivate.text, Does.Contain("Lv. 3").Or.Contain("Lv.3").Or.Contain("Key"));
+
+            // Distant Lv.3 Lock even with key held -> greyed out with "Not adjacent" reason.
+            board.Spheres[0].Count = 2;
+            view.InspectNodeForTest(2);
+            Assert.That(btnActivate.style.display.value, Is.Not.EqualTo(UnityEngine.UIElements.DisplayStyle.None),
+                "Distant lock must show greyed Activate button with reason");
+            Assert.That(btnActivate.enabledSelf, Is.False);
+            Assert.That(btnActivate.text, Does.Contain("adjacent").IgnoreCase);
+        }
+
+        [Test]
+        public void EmptyAdjacentNodeShowsCollapsedFillSectionListingHeldFillSpheres()
+        {
+            const System.Reflection.BindingFlags Flags = System.Reflection.BindingFlags.Instance
+                | System.Reflection.BindingFlags.NonPublic;
+            var root = new UnityEngine.UIElements.VisualElement();
+            using var view = new SphereGridView(root);
+            var type = typeof(SphereGridView);
+            var board = (FFXU.Runtime.UI.SphereGrid.SphereGridBoard)type.GetField("_board", Flags).GetValue(view);
+            board.ResetSynthetic(gridKind: 1, joinedMask: 0x01);
+            board.SetKind(0, bits: 0x0000, amount: 0, command: 0, glyph: 0x01); // Empty
+            board.AddNode(0, 0, kind: 0);   // 0: standing
+            board.AddNode(40, 0, kind: 0);  // 1: adjacent empty
+            board.AddLink(0, 1);
+            board.SetCharacter(0, node: 0, slvAvail: 5);
+            // Held HP Sphere (special 6), Strength Sphere (special 16), Clear Sphere (special 23 - NOT usable on empty!)
+            board.AddSphere(0x2057, sphereId: 17, count: 4, behaviour: 2, activates: 0, range: 1, special: 6);
+            board.AddSphere(0x2059, sphereId: 19, count: 2, behaviour: 2, activates: 0, range: 1, special: 16);
+            board.AddSphere(0x2060, sphereId: 26, count: 5, behaviour: 2, activates: 0, range: 1, special: 23);
+            board.RebuildAdjacencyIfNeeded();
+
+            var text = MakeTestUiText();
+            type.GetField("_open", Flags).SetValue(view, true);
+            type.GetField("_lastText", Flags).SetValue(view, text);
+
+            view.InspectNodeForTest(1);
+
+            var section = UnityEngine.UIElements.UQueryExtensions.Q<UnityEngine.UIElements.VisualElement>(root, "sphere-empty-fill");
+            var body = UnityEngine.UIElements.UQueryExtensions.Q<UnityEngine.UIElements.VisualElement>(root, "sphere-empty-fill-body");
+            Assert.That(section, Is.Not.Null, "Empty adjacent node must have a fill-sphere section");
+            Assert.That(section.style.display.value, Is.Not.EqualTo(UnityEngine.UIElements.DisplayStyle.None));
+            Assert.That(body, Is.Not.Null);
+            Assert.That(body.style.display.value, Is.EqualTo(UnityEngine.UIElements.DisplayStyle.None),
+                "Empty-node fill section must be collapsed by default");
+        }
+
+        [Test]
+        public void MouseCommandButtonExistsInToolbar()
+        {
+            var root = new UnityEngine.UIElements.VisualElement();
+            using var view = new SphereGridView(root);
+            var cmdBtn = UnityEngine.UIElements.UQueryExtensions.Q<UnityEngine.UIElements.Button>(root, "sphere-command-btn");
+            Assert.That(cmdBtn, Is.Not.Null, "Toolbar must expose a mouse-only Command menu button");
+            Assert.That(cmdBtn.text, Is.Not.Empty);
+        }
+
+        [Test]
+        public void LongSweepPreviewGroupsByStatTypeWithSumsAndFlagsShortSpheresInRed()
+        {
+            const System.Reflection.BindingFlags Flags = System.Reflection.BindingFlags.Instance
+                | System.Reflection.BindingFlags.NonPublic;
+            var root = new UnityEngine.UIElements.VisualElement();
+            using var view = new SphereGridView(root);
+            var type = typeof(SphereGridView);
+            var board = (FFXU.Runtime.UI.SphereGrid.SphereGridBoard)type.GetField("_board", Flags).GetValue(view);
+            board.ResetSynthetic(gridKind: 1, joinedMask: 0x01);
+            board.SetKind(0, bits: 0x0000, amount: 0, command: 0, glyph: 0x01); // Empty
+            board.SetKind(1, bits: 0x0100, amount: 4, command: 0, glyph: 0x0a); // HP +200
+            board.SetKind(2, bits: 0x0100, amount: 6, command: 0, glyph: 0x0a); // HP +300
+            board.SetKind(3, bits: 0x0002, amount: 2, command: 0, glyph: 0x04); // Defense +2
+            board.SetKind(4, bits: 0x0002, amount: 3, command: 0, glyph: 0x04); // Defense +3
+            board.SetKind(5, bits: 0x0010, amount: 2, command: 0, glyph: 0x09); // Agility +2
+
+            // Chain: 0(empty) -> 1..3(HP+200) -> 4(HP+300) -> 5..7(Def+2) -> 8..10(Def+3) -> 11(Agi+2)
+            // Total Power nodes: 4 HP (+900) + 6 Defense (+15) = 10 Power needed; 1 Speed needed.
+            board.AddNode(0, 0, kind: 0);
+            board.AddNode(30, 0, kind: 1);
+            board.AddNode(60, 0, kind: 1);
+            board.AddNode(90, 0, kind: 1);
+            board.AddNode(120, 0, kind: 2);
+            board.AddNode(150, 0, kind: 3);
+            board.AddNode(180, 0, kind: 3);
+            board.AddNode(210, 0, kind: 3);
+            board.AddNode(240, 0, kind: 4);
+            board.AddNode(270, 0, kind: 4);
+            board.AddNode(300, 0, kind: 4);
+            board.AddNode(330, 0, kind: 5);
+            for (int i = 0; i < 11; i++) board.AddLink((ushort)i, (ushort)(i + 1));
+            board.SetCharacter(0, node: 0, slvAvail: 20);
+            // Hold plenty of Power and Speed first to check full grouped sums.
+            board.AddSphere(0x2046, sphereId: 0, count: 20, behaviour: 1, activates: 0x0103, range: 1, special: 0);
+            board.AddSphere(0x2048, sphereId: 2, count: 5, behaviour: 1, activates: 0x00d0, range: 1, special: 0);
+            board.RebuildAdjacencyIfNeeded();
+
+            var text = MakeTestUiText();
+            var grid = (System.Collections.Generic.Dictionary<int, string>)typeof(UiText)
+                .GetField("_grid", Flags).GetValue(text);
+            grid[1] = "HP +200";
+            var detail = (UnityEngine.UIElements.Label)type.GetField("_inspSweepDetail", Flags).GetValue(view);
+            type.GetField("_open", Flags).SetValue(view, true);
+            type.GetField("_lastText", Flags).SetValue(view, text);
+
+            view.InspectNodeForTest(11);
+            Assert.That(detail.text, Does.Contain("4× HP (+900)"));
+            Assert.That(detail.text, Does.Contain("6× Defense (+15)"));
+            Assert.That(detail.text, Does.Not.Contain("more"), "Grouped preview must replace '+N more'");
+
+            // Now make Power short (hold 5 < 10 needed): short Power sphere must be flagged red.
+            board.Spheres[0].Count = 5;
+            view.InspectNodeForTest(11);
+            var shortLabels = UnityEngine.UIElements.UQueryExtensions.Query<UnityEngine.UIElements.Label>(
+                root, className: "sg-insp-sphere-short").ToList();
+            Assert.That(shortLabels.Count, Is.EqualTo(1), "Exactly the short Power sphere must carry the red short-stock class");
+            Assert.That(shortLabels[0].text, Does.Contain("Power"));
+        }
+
+        [Test]
+        public void StopBeforeSkippedNodeCheckboxExistsAndHaltsSweepBeforeFirstSkippedNode()
+        {
+            const System.Reflection.BindingFlags Flags = System.Reflection.BindingFlags.Instance
+                | System.Reflection.BindingFlags.NonPublic;
+            var root = new UnityEngine.UIElements.VisualElement();
+            using var view = new SphereGridView(root);
+            var type = typeof(SphereGridView);
+            var board = (FFXU.Runtime.UI.SphereGrid.SphereGridBoard)type.GetField("_board", Flags).GetValue(view);
+            board.ResetSynthetic(gridKind: 1, joinedMask: 0x01);
+            board.SetKind(0, bits: 0x0000, amount: 0, command: 0, glyph: 0x01); // Empty
+            board.SetKind(1, bits: 0x0001, amount: 4, command: 0, glyph: 0x02); // Strength +4 (Power)
+            board.SetKind(2, bits: 0x0004, amount: 3, command: 0, glyph: 0x03); // Magic +3 (Mana)
+            board.AddNode(0, 0, kind: 0);
+            board.AddNode(30, 0, kind: 1); // Power #1 -> OK
+            board.AddNode(60, 0, kind: 1); // Power #2 -> SHORT
+            board.AddNode(90, 0, kind: 2); // Mana #1 -> after skipped node
+            board.AddLink(0, 1);
+            board.AddLink(1, 2);
+            board.AddLink(2, 3);
+            board.SetCharacter(0, node: 0, slvAvail: 10);
+            board.AddSphere(0x2046, sphereId: 0, count: 1, behaviour: 1, activates: 0x0103, range: 1, special: 0);
+            board.AddSphere(0x2047, sphereId: 1, count: 5, behaviour: 1, activates: 0x020c, range: 1, special: 0);
+            board.RebuildAdjacencyIfNeeded();
+
+            var text = MakeTestUiText();
+            var grid = (System.Collections.Generic.Dictionary<int, string>)typeof(UiText)
+                .GetField("_grid", Flags).GetValue(text);
+            grid[1] = "Strength +4";
+            grid[2] = "Magic +3";
+            type.GetField("_open", Flags).SetValue(view, true);
+            type.GetField("_lastText", Flags).SetValue(view, text);
+
+            view.InspectNodeForTest(3);
+            var toggle = UnityEngine.UIElements.UQueryExtensions.Q<UnityEngine.UIElements.Toggle>(root, "sphere-stop-before-skip");
+            Assert.That(toggle, Is.Not.Null, "Inspector must expose 'Stop before a skipped node (missing sphere)' checkbox under Move & Sweep");
+            Assert.That(toggle.text, Is.EqualTo("Stop before a skipped node (missing sphere)"));
+
+            // Default ON (lane B398): halts before skipped node 2 -> only activates node 1, never walks past node 2 to node 3.
+            Assert.That(toggle.value, Is.True, "Stop before a skipped node must default to on");
+            Assert.That(view.PreviewSweep, Is.Not.Null);
+            Assert.That(view.PreviewSweep!.AllLights.Count, Is.EqualTo(1));
+            Assert.That(view.PreviewSweep.AllLights[0].Node, Is.EqualTo(1));
+
+            // Turn OFF: sweeps past skipped node 2 and activates node 1 and node 3 (2 lights).
+            view.SetStopBeforeSkipForTest(false);
+            Assert.That(toggle.value, Is.False);
+            Assert.That(view.PreviewSweep!.AllLights.Count, Is.EqualTo(2));
+
+            // Turn ON again: halts before skipped node 2 -> only activates node 1.
+            view.SetStopBeforeSkipForTest(true);
+            Assert.That(toggle.value, Is.True);
+            Assert.That(view.PreviewSweep!.AllLights.Count, Is.EqualTo(1));
+            Assert.That(view.PreviewSweep.AllLights[0].Node, Is.EqualTo(1));
+            Assert.That(FFXU.Runtime.UserSettings.Current.SphereGridStopBeforeSkip, Is.True,
+                "Checkbox must persist to UserSettings");
+            Assert.That(view.PreviewSweep.HaltedBeforeSkip, Is.True);
+        }
+
+        [Test]
+        public void EmptyFillSectionExpandsToListOnlyUsableFillSpheresAndPanelWheelStepsByOne()
+        {
+            const System.Reflection.BindingFlags Flags = System.Reflection.BindingFlags.Instance
+                | System.Reflection.BindingFlags.NonPublic;
+            var root = new UnityEngine.UIElements.VisualElement();
+            using var view = new SphereGridView(root);
+            var type = typeof(SphereGridView);
+            var board = (FFXU.Runtime.UI.SphereGrid.SphereGridBoard)type.GetField("_board", Flags).GetValue(view);
+            board.ResetSynthetic(gridKind: 1, joinedMask: 0x01);
+            board.SetKind(0, bits: 0x0000, amount: 0, command: 0, glyph: 0x01);
+            board.AddNode(0, 0, kind: 0);
+            board.AddNode(40, 0, kind: 0);
+            board.AddLink(0, 1);
+            board.SetCharacter(0, node: 0, slvAvail: 5);
+            board.AddSphere(0x2057, sphereId: 17, count: 4, behaviour: 2, activates: 0, range: 1, special: 6);  // HP
+            board.AddSphere(0x2059, sphereId: 19, count: 2, behaviour: 2, activates: 0, range: 1, special: 16); // Strength
+            board.AddSphere(0x2060, sphereId: 26, count: 5, behaviour: 2, activates: 0, range: 1, special: 23); // Clear (excluded)
+            board.RebuildAdjacencyIfNeeded();
+
+            var text = MakeTestUiText();
+            type.GetField("_open", Flags).SetValue(view, true);
+            type.GetField("_lastText", Flags).SetValue(view, text);
+
+            view.InspectNodeForTest(1);
+            Assert.That(view.EmptyFillCount, Is.EqualTo(2));
+            Assert.That(view.EmptyFillExpanded, Is.False);
+            view.EmptyFillExpanded = true;
+            var body = UnityEngine.UIElements.UQueryExtensions.Q<UnityEngine.UIElements.VisualElement>(root, "sphere-empty-fill-body");
+            Assert.That(body.style.display.value, Is.Not.EqualTo(UnityEngine.UIElements.DisplayStyle.None));
+            var btn0 = UnityEngine.UIElements.UQueryExtensions.Q<UnityEngine.UIElements.Button>(root, "sphere-empty-fill-btn-0");
+            var btn1 = UnityEngine.UIElements.UQueryExtensions.Q<UnityEngine.UIElements.Button>(root, "sphere-empty-fill-btn-1");
+            var btn2 = UnityEngine.UIElements.UQueryExtensions.Q<UnityEngine.UIElements.Button>(root, "sphere-empty-fill-btn-2");
+            Assert.That(btn0.style.display.value, Is.Not.EqualTo(UnityEngine.UIElements.DisplayStyle.None));
+            Assert.That(btn1.style.display.value, Is.Not.EqualTo(UnityEngine.UIElements.DisplayStyle.None));
+            Assert.That(btn2.style.display.value, Is.EqualTo(UnityEngine.UIElements.DisplayStyle.None),
+                "Clear Sphere must not appear in empty-node fill buttons");
+
+            // Wheel over open Use Sphere panel steps cursor down/up by 1 row.
+            var panel = view.Panel;
+            panel.Open = true;
+            panel.Shown = true;
+            panel.Panel = FFXU.Runtime.UI.SphereGrid.SphereGridPanel.ItemsPanel;
+            panel.Handler = FFXU.Runtime.UI.SphereGrid.SphereGridBoard.HandlerItems;
+            panel.Rows = 6;
+            panel.Columns = 1;
+            panel.Count = 10;
+            panel.EntryCount = 10;
+            panel.Cursor = 2;
+
+            Assert.That(view.HandlePanelWheelForTest(+3f), Is.True);
+            Assert.That(view.Driver.PanelTargetRow, Is.EqualTo(3));
+            Assert.That(view.HandlePanelWheelForTest(+3f), Is.True);
+            Assert.That(view.Driver.PanelTargetRow, Is.EqualTo(4));
+            Assert.That(view.HandlePanelWheelForTest(-3f), Is.True);
+            Assert.That(view.Driver.PanelTargetRow, Is.EqualTo(3));
+        }
+
+        [Test]
+        public void KeySphereFallbackNamesMatchGameItemIdsAndEmptyFillRequiresEmptyGlyph()
+        {
+            const System.Reflection.BindingFlags StaticNonPublic = System.Reflection.BindingFlags.Static
+                | System.Reflection.BindingFlags.NonPublic;
+            var emptyText = (UiText)System.Runtime.Serialization.FormatterServices.GetUninitializedObject(typeof(UiText));
+            typeof(UiText).GetField("_kernel", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
+                .SetValue(emptyText, new System.Collections.Generic.Dictionary<int, string>());
+            var shortName = typeof(SphereGridView).GetMethod("SphereShortName", StaticNonPublic);
+            Assert.That(shortName, Is.Not.Null);
+
+            Assert.That(shortName.Invoke(null, new object[] { emptyText, 0x2051 }), Is.EqualTo("Lv. 1 Key"));
+            Assert.That(shortName.Invoke(null, new object[] { emptyText, 0x2052 }), Is.EqualTo("Lv. 2 Key"));
+            Assert.That(shortName.Invoke(null, new object[] { emptyText, 0x2053 }), Is.EqualTo("Lv. 3 Key"));
+            Assert.That(shortName.Invoke(null, new object[] { emptyText, 0x2054 }), Is.EqualTo("Lv. 4 Key"));
+            Assert.That(shortName.Invoke(null, new object[] { emptyText, 0x2055 }), Is.EqualTo("HP"));
+            Assert.That(shortName.Invoke(null, new object[] { emptyText, 0x2056 }), Is.EqualTo("MP"));
+
+            // Game truth (abmap_special_effect): empty-node fill spheres apply strictly to panel type 0x01 (Empty),
+            // never to a blank/sentinel kind with Bits == 0 and Glyph != 0x01.
+            var board = new FFXU.Runtime.UI.SphereGrid.SphereGridBoard();
+            board.ResetSynthetic(gridKind: 1, joinedMask: 0x01);
+            board.SetKind(0, bits: 0x0000, amount: 0, command: 0, glyph: 0x00); // Non-empty sentinel glyph
+            board.SetKind(1, bits: 0x0000, amount: 0, command: 0, glyph: 0x01); // True Empty node (ty == 1)
+            board.AddNode(0, 0, kind: 1);
+            board.AddNode(40, 0, kind: 0);
+            board.AddLink(0, 1);
+            board.SetCharacter(0, node: 0, slvAvail: 1);
+            board.RebuildAdjacencyIfNeeded();
+
+            Assert.That(FFXU.Runtime.UI.SphereGrid.SphereGridPlanner.IsEmptyNodeInRange(board, 0, 0), Is.True);
+            Assert.That(FFXU.Runtime.UI.SphereGrid.SphereGridPlanner.IsEmptyNodeInRange(board, 0, 1), Is.False,
+                "Blank kind with Glyph != 0x01 must not be treated as a fillable Empty node");
+        }
+
+        [Test]
+        public void StopBeforeSkipToggleNeverStealsFocusAndPreviewShowsHaltedRoute()
+        {
+            const System.Reflection.BindingFlags Flags = System.Reflection.BindingFlags.Instance
+                | System.Reflection.BindingFlags.NonPublic;
+            var root = new UnityEngine.UIElements.VisualElement();
+            using var view = new SphereGridView(root);
+            var type = typeof(SphereGridView);
+
+            // Toggle and its internal visual input must never take keyboard focus (avoiding Space/Enter double-toggle).
+            var toggle = view.StopBeforeSkipToggle;
+            Assert.That(toggle.focusable, Is.False);
+            Assert.That(toggle.delegatesFocus, Is.False);
+            var toggleInput = UnityEngine.UIElements.UQueryExtensions.Q<UnityEngine.UIElements.VisualElement>(
+                toggle, className: UnityEngine.UIElements.Toggle.inputUssClassName);
+            Assert.That(toggleInput, Is.Not.Null);
+            Assert.That(toggleInput.focusable, Is.False, "Toggle visualInput must not be focusable");
+
+            // Halted sweep route preview: 0(Empty) -> 1(Str+4, 1 Power) -> 2(Str+4, SHORT) -> 3(Mag+3, 5 Mana), slvHave=1.
+            // Full route to #3 needs 3 S.Lv (unaffordable), but halted sweep stops at #1 (1 S.Lv, affordable!).
+            var board = (FFXU.Runtime.UI.SphereGrid.SphereGridBoard)type.GetField("_board", Flags).GetValue(view);
+            board.ResetSynthetic(gridKind: 1, joinedMask: 0x01);
+            board.SetKind(0, bits: 0x0000, amount: 0, command: 0, glyph: 0x01); // Empty
+            board.SetKind(1, bits: 0x0001, amount: 4, command: 0, glyph: 0x02); // Strength +4 (Power)
+            board.SetKind(2, bits: 0x0004, amount: 3, command: 0, glyph: 0x03); // Magic +3 (Mana)
+            board.AddNode(0, 0, kind: 0);
+            board.AddNode(30, 0, kind: 1);
+            board.AddNode(60, 0, kind: 1);
+            board.AddNode(90, 0, kind: 2);
+            board.AddLink(0, 1);
+            board.AddLink(1, 2);
+            board.AddLink(2, 3);
+            board.SetCharacter(0, node: 0, slvAvail: 1);
+            board.AddSphere(0x2046, sphereId: 0, count: 1, behaviour: 1, activates: 0x0103, range: 1, special: 0);
+            board.AddSphere(0x2047, sphereId: 1, count: 5, behaviour: 1, activates: 0x020c, range: 1, special: 0);
+            board.RebuildAdjacencyIfNeeded();
+
+            var text = MakeTestUiText();
+            type.GetField("_open", Flags).SetValue(view, true);
+            type.GetField("_lastText", Flags).SetValue(view, text);
+
+            view.SetStopBeforeSkipForTest(true);
+            view.InspectNodeForTest(3);
+
+            Assert.That(view.PreviewSweep, Is.Not.Null);
+            Assert.That(view.PreviewSweep!.HaltedBeforeSkip, Is.True);
+            Assert.That(view.PreviewSweep.CanAfford, Is.True);
+            var routeLinks = (int[])type.GetField("_previewRouteLinks", Flags).GetValue(view);
+            var affordable = (bool)type.GetField("_previewAffordable", Flags).GetValue(view);
+            Assert.That(routeLinks, Is.Not.Null);
+            Assert.That(routeLinks.Length, Is.EqualTo(1), "Canvas route preview must stop at HaltNode when halted");
+            Assert.That(affordable, Is.True, "Halted sweep within S.Lv budget must preview as affordable");
+
+            // CLI override --sphere-grid-stop-before-skip=off overrides saved true without mutating UserSettings.Current.
+            Assert.That(FFXU.Runtime.UserSettings.Current.SphereGridStopBeforeSkip, Is.True);
+            SphereGridView.SetStopBeforeSkipCliForTest(false);
+            view.InspectNodeForTest(3);
+            Assert.That(toggle.value, Is.False, "CLI override=off must take effect in SphereGridView");
+            Assert.That(view.PreviewSweep!.HaltedBeforeSkip, Is.False);
+            Assert.That(FFXU.Runtime.UserSettings.Current.SphereGridStopBeforeSkip, Is.True,
+                "CLI override must not mutate saved settings");
+
+            // CLI override=on overrides saved false without mutating UserSettings.Current.
+            FFXU.Runtime.UserSettings.Current.SphereGridStopBeforeSkip = false;
+            SphereGridView.SetStopBeforeSkipCliForTest(true);
+            view.InspectNodeForTest(3);
+            Assert.That(toggle.value, Is.True, "CLI override=on must take effect in SphereGridView");
+            Assert.That(view.PreviewSweep!.HaltedBeforeSkip, Is.True);
+            Assert.That(FFXU.Runtime.UserSettings.Current.SphereGridStopBeforeSkip, Is.False);
+
+            // Interactive checkbox toggle supersedes the session CLI override and persists to UserSettings.
+            view.SetStopBeforeSkipForTest(false);
+            Assert.That(toggle.value, Is.False);
+            Assert.That(view.PreviewSweep!.HaltedBeforeSkip, Is.False);
+            Assert.That(FFXU.Runtime.UserSettings.Current.SphereGridStopBeforeSkip, Is.False);
+            SphereGridView.ResetStopBeforeSkipForTest();
+        }
+
+        [Test]
+        public void PanelWheelScrollStaysSilentAndAllowsImmediateRowClickAndKeyCancel()
+        {
+            const System.Reflection.BindingFlags Flags = System.Reflection.BindingFlags.Instance
+                | System.Reflection.BindingFlags.NonPublic;
+            var root = new UnityEngine.UIElements.VisualElement();
+            using var view = new SphereGridView(root);
+            var type = typeof(SphereGridView);
+            var board = (FFXU.Runtime.UI.SphereGrid.SphereGridBoard)type.GetField("_board", Flags).GetValue(view);
+            board.ResetSynthetic(gridKind: 1, joinedMask: 0x01);
+            board.Open = true;
+            board.FadeFrame = 30;
+            board.AddNode(0, 0, kind: 0);
+            board.SetCharacter(0, node: 0, slvAvail: 5);
+
+            var panel = view.Panel;
+            panel.Open = true;
+            panel.Shown = true;
+            panel.Panel = FFXU.Runtime.UI.SphereGrid.SphereGridPanel.ItemsPanel;
+            panel.Handler = FFXU.Runtime.UI.SphereGrid.SphereGridBoard.HandlerItems;
+            panel.Rows = 6;
+            panel.Columns = 1;
+            panel.Count = 10;
+            panel.EntryCount = 10;
+            panel.Cursor = 2;
+
+            type.GetField("_open", Flags).SetValue(view, true);
+            type.GetField("_mode", Flags).SetValue(view, FFXU.Runtime.UI.SphereGrid.SphereGridMode.ItemsPanel);
+
+            // Wheel notch down -> driver steps to row 3 without flashing sweep banner or disabling Command button.
+            Assert.That(view.HandlePanelWheelForTest(+3f), Is.True);
+            Assert.That(view.Driver.Active, Is.True);
+            Assert.That(view.Driver.PanelTargetRow, Is.EqualTo(3));
+
+            type.GetMethod("RenderSweepBannerAndToast", Flags).Invoke(view, new object[] { 10.0 });
+            type.GetMethod("RenderToolbar", Flags).Invoke(view, null);
+            var sweepBanner = (UnityEngine.UIElements.VisualElement)type.GetField("_sweepBanner", Flags).GetValue(view);
+            Assert.That(sweepBanner.style.display.value, Is.EqualTo(UnityEngine.UIElements.DisplayStyle.None),
+                "Mouse wheel panel scroll must not flash the top-center sweep banner");
+            Assert.That(view.CommandButton.enabledSelf, Is.True,
+                "Mouse wheel panel scroll must not disable the Command toolbar button");
+
+            // Clicking a panel row while wheel scroll is active must supersede it immediately rather than dropping the click.
+            type.GetMethod("OnPanelRowClicked", Flags).Invoke(view, new object[] { 5 });
+            Assert.That(view.Driver.PanelTargetRow, Is.EqualTo(5),
+                "Clicking a panel row while wheel scroll settles must immediately select that row");
+
+            // Same-frame real keyboard input cancels any pending driver goal before emitting a tap (no double input).
+            var taps = new System.Collections.Generic.List<int>();
+            view.Driver.Tick(board, panel, blocked: false, playerActed: true, now: 10.0, (scan, _) => taps.Add(scan));
+            Assert.That(taps, Is.Empty, "Same-frame key press must cancel pending click/wheel goal with zero taps");
+            Assert.That(view.Driver.Active, Is.False);
+        }
+
+        [Test]
+        public void SteadyFrameInspectorFillSectionAndLongSweepAllocateZeroBytes()
+        {
+            const System.Reflection.BindingFlags Flags = System.Reflection.BindingFlags.Instance
+                | System.Reflection.BindingFlags.NonPublic;
+            var root = new UnityEngine.UIElements.VisualElement();
+            using var view = new SphereGridView(root);
+            var type = typeof(SphereGridView);
+            var board = (FFXU.Runtime.UI.SphereGrid.SphereGridBoard)type.GetField("_board", Flags).GetValue(view);
+            board.ResetSynthetic(gridKind: 1, joinedMask: 0x01);
+            board.Open = true;
+            board.FadeFrame = 30;
+            board.SetKind(0, bits: 0x0000, amount: 0, command: 0, glyph: 0x01); // Empty
+            board.SetKind(1, bits: 0x0100, amount: 4, command: 0, glyph: 0x0a); // HP +200
+            board.SetKind(2, bits: 0x0002, amount: 3, command: 0, glyph: 0x04); // Defense +3
+            board.SetKind(3, bits: 0x8000, amount: 0, command: 0, glyph: 0x12); // Lv.1 Lock
+            board.AddNode(0, 0, kind: 0);
+            board.AddNode(30, 0, kind: 0); // adjacent empty
+            board.AddNode(60, 0, kind: 1);
+            board.AddNode(90, 0, kind: 2);
+            board.AddNode(120, 0, kind: 1);
+            board.AddNode(0, 30, kind: 3); // adjacent lock
+            board.AddLink(0, 1);
+            board.AddLink(1, 2);
+            board.AddLink(2, 3);
+            board.AddLink(3, 4);
+            board.AddLink(0, 5);
+            board.SetCharacter(0, node: 0, slvAvail: 10);
+            board.AddSphere(0x2046, sphereId: 0, count: 2, behaviour: 1, activates: 0x0103, range: 1, special: 0);
+            board.AddSphere(0x2051, sphereId: 10, count: 2, behaviour: 2, activates: 0, range: 1, special: 1);
+            board.AddSphere(0x2055, sphereId: 15, count: 3, behaviour: 2, activates: 0, range: 1, special: 6);
+            board.AddSphere(0x2057, sphereId: 21, count: 2, behaviour: 2, activates: 0, range: 1, special: 16);
+            board.RebuildAdjacencyIfNeeded();
+
+            var text = MakeTestUiText();
+            type.GetField("_open", Flags).SetValue(view, true);
+            type.GetField("_lastText", Flags).SetValue(view, text);
+
+            var updatePreview = (System.Action<int, int, UiText>)System.Delegate.CreateDelegate(
+                typeof(System.Action<int, int, UiText>), view, type.GetMethod("UpdateRoutePreview", Flags));
+            var renderToolbar = (System.Action)System.Delegate.CreateDelegate(
+                typeof(System.Action), view, type.GetMethod("RenderToolbar", Flags));
+            var renderBanner = (System.Action<double>)System.Delegate.CreateDelegate(
+                typeof(System.Action<double>), view, type.GetMethod("RenderSweepBannerAndToast", Flags));
+            var fillScratch = new FFXU.Runtime.UI.SphereGrid.SphereStockEntry[12];
+
+            // 1. Long grouped sweep with short spheres open.
+            view.InspectNodeForTest(4);
+            updatePreview(0, 0, text);
+            renderToolbar();
+            renderBanner(1.0);
+            int allocSweep = Allocations.Least(() =>
+            {
+                for (int i = 0; i < 64; i++)
+                {
+                    updatePreview(0, 0, text);
+                    renderToolbar();
+                    renderBanner(1.0);
+                }
+            });
+            Assert.That(allocSweep, Is.EqualTo(0), "Steady frame with long sweep inspector open must allocate 0 GC blocks");
+
+            // 2. Empty node with Fill Empty Node section expanded.
+            view.InspectNodeForTest(1);
+            view.EmptyFillExpanded = true;
+            updatePreview(0, 0, text);
+            int allocFill = Allocations.Least(() =>
+            {
+                for (int i = 0; i < 64; i++)
+                {
+                    updatePreview(0, 0, text);
+                    FFXU.Runtime.UI.SphereGrid.SphereGridPlanner.CollectEmptyNodeFillSpheres(board, 0, 1, fillScratch);
+                    renderToolbar();
+                }
+            });
+            Assert.That(allocFill, Is.EqualTo(0), "Steady frame with expanded empty-node fill section must allocate 0 GC blocks");
+
+            // 3. Adjacent lock node inspector open.
+            view.InspectNodeForTest(5);
+            updatePreview(0, 0, text);
+            int allocLock = Allocations.Least(() =>
+            {
+                for (int i = 0; i < 64; i++)
+                {
+                    updatePreview(0, 0, text);
+                    renderToolbar();
+                }
+            });
+            Assert.That(allocLock, Is.EqualTo(0), "Steady frame with lock inspector open must allocate 0 GC blocks");
+        }
     }
 }

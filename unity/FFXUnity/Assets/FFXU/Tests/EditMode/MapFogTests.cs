@@ -140,6 +140,365 @@ namespace FFXU.Tests.EditMode
             return tex.GetPixelData<byte>(0)[cz * MapFog.GridSize + cx];
         }
 
+        private static byte SmoothMaskCell(MapRenderer renderer, int cx, int cz)
+        {
+            var field = typeof(MapRenderer).GetField("_fogSmoothTex", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+            var tex = (Texture2D)field!.GetValue(renderer);
+            Assert.That(tex, Is.Not.Null, "smooth fog mask texture");
+            return tex.GetPixelData<byte>(0)[(cz * 2) * MapFog.SmoothSize + (cx * 2)];
+        }
+
+        [Test]
+        public void RemasteredRevealDoesNotPopInstantlyWhileOldCellsStayShownAndRoomLoadSnaps()
+        {
+            // B397: initial room load shows existing cells at once, then newly revealed cells start hidden and fade
+            // smoothly over ~0.5 s of real time; old cells stay shown; consecutive reveals blend without restarting;
+            // save loads (bit losses), toggle-on, and room changes snap immediately; Classic stays instant.
+            var before = new byte[MapFog.BitmapBytes];
+            RevealDiamond(before, 10, 10);
+            using var renderer = new MapRenderer();
+            Assert.That(renderer.SetFog(true, false, -500f, 500f, 40f, before, true, now: 10.0), Is.True);
+            Assert.That(renderer.FogAnimating, Is.False, "room load must snap without animating");
+            Assert.That(SmoothMaskCell(renderer, 10, 10), Is.GreaterThanOrEqualTo(229), "room load shows revealed cells at once");
+            Assert.That(SmoothMaskCell(renderer, 35, 35), Is.EqualTo(0));
+
+            // Walk into a new cell at t = 10.0: newly revealed cell starts hidden, old cell stays shown.
+            var step1 = (byte[])before.Clone();
+            RevealDiamond(step1, 35, 35);
+            renderer.SetFog(true, false, -500f, 500f, 40f, step1, true, now: 10.0);
+            Assert.That(renderer.FogAnimating, Is.True);
+            Assert.That(SmoothMaskCell(renderer, 10, 10), Is.GreaterThanOrEqualTo(229), "old revealed cells stay shown");
+            Assert.That(SmoothMaskCell(renderer, 35, 35), Is.LessThan(20), "newly revealed cell must fade in instead of popping to full visibility");
+
+            // Halfway through the 0.5 s reveal (t = 10.25): cell (35,35) is mid-fade, old cell stays full.
+            Assert.That(renderer.TickFog(10.25), Is.True);
+            byte mid1 = SmoothMaskCell(renderer, 35, 35);
+            Assert.That(mid1, Is.GreaterThan(40).And.LessThan(215), $"mid-fade cell should be intermediate, got {mid1}");
+            Assert.That(SmoothMaskCell(renderer, 10, 10), Is.GreaterThanOrEqualTo(229));
+
+            // Consecutive reveal mid-fade (t = 10.25): add (50,50). Cell (35,35) must NOT restart!
+            var step2 = (byte[])step1.Clone();
+            RevealDiamond(step2, 50, 50);
+            renderer.SetFog(true, false, -500f, 500f, 40f, step2, true, now: 10.25);
+            Assert.That(SmoothMaskCell(renderer, 35, 35), Is.GreaterThanOrEqualTo(mid1 - 1), "earlier reveal must not restart");
+            Assert.That(SmoothMaskCell(renderer, 50, 50), Is.LessThan(20), "second reveal starts hidden");
+
+            // At t = 10.55 (0.55 s after step1, 0.30 s after step2): step1 is fully shown, step2 is mid-fade.
+            Assert.That(renderer.TickFog(10.55), Is.True);
+            Assert.That(SmoothMaskCell(renderer, 35, 35), Is.GreaterThanOrEqualTo(229), "first reveal finished on its original schedule");
+            byte mid2 = SmoothMaskCell(renderer, 50, 50);
+            Assert.That(mid2, Is.GreaterThan(40).And.LessThan(225), $"second reveal should still be fading at +0.30 s, got {mid2}");
+            Assert.That(renderer.FogAnimating, Is.True);
+
+            // At t = 10.80 (0.55 s after step2): second reveal finishes and animation settles to a no-op.
+            Assert.That(renderer.TickFog(10.80), Is.True);
+            Assert.That(SmoothMaskCell(renderer, 50, 50), Is.GreaterThanOrEqualTo(229));
+            Assert.That(renderer.FogAnimating, Is.False);
+            Assert.That(renderer.TickFog(11.00), Is.False, "settled TickFog must do no work");
+
+            // Save load in the same room (loses bits revealed after save): must snap immediately without fading.
+            Assert.That(renderer.SetFog(true, false, -500f, 500f, 40f, before, true, now: 12.0), Is.True);
+            Assert.That(renderer.FogAnimating, Is.False, "save load losing bits must snap");
+            Assert.That(SmoothMaskCell(renderer, 35, 35), Is.EqualTo(0));
+            Assert.That(SmoothMaskCell(renderer, 10, 10), Is.GreaterThanOrEqualTo(229));
+
+            // Toggling fog off and back on shows current state at once (no fade from black).
+            renderer.SetFog(false, false, -500f, 500f, 40f, step2, false, now: 13.0);
+            Assert.That(renderer.SetFog(true, false, -500f, 500f, 40f, step2, false, now: 13.1), Is.True);
+            Assert.That(renderer.FogAnimating, Is.False, "switching fog setting on must snap");
+            Assert.That(SmoothMaskCell(renderer, 50, 50), Is.GreaterThanOrEqualTo(229));
+
+            // Classic stays instant (matches the game's rcbgGuideUpdateWalk).
+            Assert.That(renderer.SetFog(true, true, -500f, 500f, 40f, before, true, now: 14.0), Is.True);
+            Assert.That(renderer.FogAnimating, Is.False);
+            Assert.That(renderer.SetFog(true, true, -500f, 500f, 40f, step1, true, now: 14.1), Is.True);
+            Assert.That(renderer.FogAnimating, Is.False);
+            Assert.That(ClassicMaskCell(renderer, 35, 35), Is.EqualTo(255), "Classic reveal must stay instant");
+        }
+
+        [Test]
+        public void FogRevealAnimatorAllocatesZeroBytesPerFrameAndWhenSettled()
+        {
+            var before = new byte[MapFog.BitmapBytes];
+            RevealDiamond(before, 10, 10);
+            var after = (byte[])before.Clone();
+            RevealDiamond(after, 25, 25);
+            var bytes = new byte[MapFog.SmoothSize * MapFog.SmoothSize];
+            var state = new MapFogRevealState();
+
+            // Warm once
+            state.ApplyBitmap(before, 0.0, bytes, snap: true);
+            state.ApplyBitmap(after, 1.0, bytes, snap: false);
+            state.Tick(1.1, bytes);
+
+            Assert.That(Allocations.Least(() =>
+            {
+                state.ApplyBitmap(before, 2.0, bytes, snap: true);
+                state.ApplyBitmap(after, 3.0, bytes, snap: false);
+                state.Tick(3.15, bytes);
+                state.Tick(3.30, bytes);
+                state.Tick(3.60, bytes);
+                state.Tick(4.00, bytes); // settled no-op
+            }), Is.Zero, "MapFogRevealState must allocate 0 bytes across apply, active ticks, and settled ticks");
+        }
+
+        [Test]
+        public void AlreadyRevealedEdgeMarkerStaysAtFullAlphaWhileNewCellFadesIn()
+        {
+            // Regression caught on live sins02 60 fps clip: an already-revealed exit diamond on the blurred boundary
+            // of the initial revealed diamond must stay at alpha 1.0 when a new cell starts revealing elsewhere.
+            var before = new byte[MapFog.BitmapBytes];
+            RevealDiamond(before, 10, 10);
+            var after = (byte[])before.Clone();
+            RevealDiamond(after, 35, 35);
+
+            using var renderer = new MapRenderer();
+            float ox = -500f, oz = 500f, cell = 40f;
+            renderer.SetFog(true, false, ox, oz, cell, before, true, now: 10.0);
+            renderer.SetFog(true, false, ox, oz, cell, after, true, now: 11.0);
+            Assert.That(renderer.FogAnimating, Is.True);
+
+            // Outer edge of the already-revealed diamond (cell 10, 8): must stay at 1.0 throughout the new reveal.
+            var edgeOld = new Vector3(ox + 10.5f * cell, 0f, oz - 8.5f * cell);
+            // Newly revealed cell (35, 35): fades 0 -> mid -> 1 over 0.5 s.
+            var newPos = new Vector3(ox + 35.5f * cell, 0f, oz - 35.5f * cell);
+
+            Assert.That(renderer.SampleFogMarkerAlpha(edgeOld, 11.0), Is.EqualTo(1f), "already-revealed edge marker must not dip at t=0");
+            Assert.That(renderer.SampleFogMarkerAlpha(newPos, 11.0), Is.LessThan(0.05f), "brand-new marker starts hidden");
+            Assert.That(renderer.SampleFogMarkerAlpha(edgeOld, 11.25), Is.EqualTo(1f), "already-revealed edge marker must not dip mid-fade");
+            Assert.That(renderer.SampleFogMarkerAlpha(newPos, 11.25), Is.InRange(0.35f, 0.65f), "brand-new marker is mid-fade at +0.25 s");
+            renderer.TickFog(11.6);
+            Assert.That(renderer.FogAnimating, Is.False);
+            Assert.That(renderer.SampleFogMarkerAlpha(newPos, 11.6), Is.EqualTo(1f));
+        }
+
+        [Test]
+        public void AdjacentWalkingRevealDoesNotRestartOrStallEarlierCells()
+        {
+            // Review B397: revealing an adjacent cell (within the 3-cell Gaussian blur radius, as happens on every
+            // walking step at x1 and x4) must NOT restart or stretch the reveal schedule of cells already fading,
+            // and settled bytes must match MapFog.BuildSmoothMask bit-for-bit.
+            var start = new byte[MapFog.BitmapBytes];
+            RevealDiamond(start, 10, 10);
+
+            var step1 = (byte[])start.Clone();
+            int bitA = 20 * MapFog.GridSize + 20;
+            step1[bitA >> 3] |= (byte)(1 << (bitA & 7));
+
+            var step2 = (byte[])step1.Clone();
+            int bitB = 20 * MapFog.GridSize + 21; // immediately east of (20, 20)
+            step2[bitB >> 3] |= (byte)(1 << (bitB & 7));
+
+            var refStep1 = new byte[MapFog.SmoothSize * MapFog.SmoothSize];
+            var refStep2 = new byte[MapFog.SmoothSize * MapFog.SmoothSize];
+            var scratchA = new float[refStep1.Length];
+            var scratchB = new float[refStep1.Length];
+            MapFog.BuildSmoothMask(step1, refStep1, scratchA, scratchB);
+            MapFog.BuildSmoothMask(step2, refStep2, scratchA, scratchB);
+
+            int idxA = (20 * 2) * MapFog.SmoothSize + (20 * 2);
+            byte refA = refStep1[idxA];
+
+            var state = new MapFogRevealState(0.5f);
+            var outBytes = new byte[MapFog.SmoothSize * MapFog.SmoothSize];
+            state.ApplyBitmap(start, 10.0, outBytes, snap: true);
+
+            // Reveal cell (20, 20) at t = 10.0.
+            state.ApplyBitmap(step1, 10.0, outBytes, snap: false);
+            Assert.That(state.IsAnimating, Is.True);
+            Assert.That(outBytes[idxA], Is.EqualTo(0));
+
+            // Halfway through (20, 20)'s fade (t = 10.25), walk east and reveal adjacent cell (21, 20).
+            state.Tick(10.25, outBytes);
+            state.ApplyBitmap(step2, 10.25, outBytes, snap: false);
+
+            // At t = 10.30 (0.30 s after A revealed, 0.05 s after B): A must keep advancing on its original t=10.0
+            // smoothstep curve (>= Ease(0.6) * refA), not stall at Ease(0.1) from a restarted timer.
+            state.Tick(10.30, outBytes);
+            int minAt030 = Mathf.RoundToInt(refA * MapFogRevealState.Ease(0.6f)) - 2;
+            Assert.That((int)outBytes[idxA], Is.GreaterThanOrEqualTo(minAt030),
+                $"cell (20,20) stalled when adjacent cell (21,20) revealed (got {outBytes[idxA]}, expected >= {minAt030})");
+
+            // At t = 10.50 (exact 0.50 s after A revealed): A's own contribution is complete (>= refA).
+            state.Tick(10.50, outBytes);
+            Assert.That(outBytes[idxA], Is.GreaterThanOrEqualTo(refA),
+                $"cell (20,20) did not finish on its original 0.5 s schedule (got {outBytes[idxA]}, refAlone={refA})");
+            Assert.That(state.IsAnimating, Is.True, "cell (21,20) is still halfway through its fade");
+
+            // At t = 10.75 (0.50 s after B revealed): animation settles and matches BuildSmoothMask bit-for-bit.
+            state.Tick(10.75, outBytes);
+            Assert.That(state.IsAnimating, Is.False);
+            Assert.That(state.Tick(11.00, outBytes), Is.False, "settled Tick must do no work");
+            for (int i = 0; i < outBytes.Length; i++)
+                Assert.That(outBytes[i], Is.EqualTo(refStep2[i]), $"settled byte mismatch at texel {i}");
+        }
+
+        [Test]
+        public void BrandNewMarkerAdjacentToRevealedCellFadesInFromZero()
+        {
+            // Review B397: when walking into an adjacent cell, the previous cell's Gaussian blur already bleeds >0.05
+            // into the unrevealed neighbour; a marker newly discovered in that adjacent cell must still fade 0 -> 1
+            // instead of popping immediately at alpha 1.0, while the already-revealed edge marker stays at 1.0.
+            var before = new byte[MapFog.BitmapBytes];
+            RevealDiamond(before, 10, 10); // reveals up to (12, 10); (13, 10) is unrevealed but receives blur bleed
+            var after = (byte[])before.Clone();
+            RevealDiamond(after, 11, 10);  // reveals (13, 10) right next to (12, 10)
+
+            using var renderer = new MapRenderer();
+            float ox = -500f, oz = 500f, cell = 40f;
+            renderer.SetFog(true, false, ox, oz, cell, before, true, now: 10.0);
+            renderer.SetFog(true, false, ox, oz, cell, after, true, now: 11.0);
+            Assert.That(renderer.FogAnimating, Is.True);
+
+            var edgeOld = new Vector3(ox + 12.5f * cell, 0f, oz - 10.5f * cell);
+            var adjacentNew = new Vector3(ox + 13.5f * cell, 0f, oz - 10.5f * cell);
+
+            Assert.That(renderer.SampleFogMarkerAlpha(edgeOld, 11.0), Is.EqualTo(1f), "already-revealed edge marker stays opaque");
+            Assert.That(renderer.SampleFogMarkerAlpha(adjacentNew, 11.0), Is.LessThan(0.05f), "newly revealed adjacent marker must start hidden");
+            Assert.That(renderer.SampleFogMarkerAlpha(edgeOld, 11.25), Is.EqualTo(1f), "already-revealed edge marker stays opaque mid-fade");
+            Assert.That(renderer.SampleFogMarkerAlpha(adjacentNew, 11.25), Is.InRange(0.35f, 0.65f), "newly revealed adjacent marker is mid-fade at +0.25 s");
+            renderer.TickFog(11.6);
+            Assert.That(renderer.FogAnimating, Is.False);
+            Assert.That(renderer.SampleFogMarkerAlpha(adjacentNew, 11.6), Is.EqualTo(1f));
+        }
+
+        [Test]
+        public void TickFogBumpsFogUiRevisionWhenAnimationSettlesWithoutByteChange()
+        {
+            // Review B397: near the top of cubic smoothstep (e.g. u = 0.98 -> Ease = 0.9988 -> R8 255), all mask bytes
+            // can already equal their final quantized values before the animation timer expires. When the next tick
+            // finishes the animation without changing a byte, FogUiRevision must still increment so Esc-menu stills
+            // redraw any marker whose alpha was still slightly below 1.0.
+            var go = new GameObject("MapFog TickFog settle test");
+            MapRenderer? renderer = null;
+            try
+            {
+                var view = go.AddComponent<MapView>();
+                const System.Reflection.BindingFlags any = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+                renderer = new MapRenderer();
+                typeof(MapView).GetField("_renderer", any)!.SetValue(view, renderer);
+                var tickFog = typeof(MapView).GetMethod("TickFog", any)!;
+
+                var before = new byte[MapFog.BitmapBytes];
+                RevealDiamond(before, 10, 10);
+                var after = (byte[])before.Clone();
+                RevealDiamond(after, 35, 35);
+
+                renderer.SetFog(true, false, -500f, 500f, 40f, before, true, now: 10.0);
+                renderer.SetFog(true, false, -500f, 500f, 40f, after, true, now: 11.0);
+                // Advance to u = 0.999 (Ease(0.999) = 0.999997 -> every texel already quantizes to its final byte).
+                tickFog.Invoke(view, new object[] { 11.4995 });
+                Assert.That(view.FogAnimating, Is.True, "animation should still be active just before 0.5 s");
+                int revBeforeSettle = view.FogUiRevision;
+
+                // Advance past 0.5 s: animation settles to false even though no R8 byte changed.
+                tickFog.Invoke(view, new object[] { 11.55 });
+                Assert.That(view.FogAnimating, Is.False);
+                Assert.That(view.FogUiRevision, Is.GreaterThan(revBeforeSettle),
+                    "settling from FogAnimating=true to false must bump FogUiRevision even when no mask byte changed");
+            }
+            finally
+            {
+                renderer?.Dispose();
+                UnityEngine.Object.DestroyImmediate(go);
+            }
+        }
+
+        [Test]
+        public void NotifyFogSettingChangedKeepsSnapPendingWhileRoomNotReadyOrEmpty()
+        {
+            // Review B397: toggling or polling fog while the room is still loading (_roomReady == false) or before
+            // Guide_RevealFog reveals any cells (_fogRevealedBits == 0) must keep _fogSnapNext true so the room's
+            // initial reveal snaps immediately instead of fading in from black.
+            var go = new GameObject("MapFog snap guard test");
+            MapRenderer? renderer = null;
+            try
+            {
+                var view = go.AddComponent<MapView>();
+                const System.Reflection.BindingFlags any = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+                renderer = new MapRenderer();
+                typeof(MapView).GetField("_renderer", any)!.SetValue(view, renderer);
+                typeof(MapView).GetField("_fogRoomActive", any)!.SetValue(view, true);
+                typeof(MapView).GetField("_roomReady", any)!.SetValue(view, false);
+                typeof(MapView).GetField("_fogRevealedBits", any)!.SetValue(view, 0);
+
+                view.NotifyFogSettingChanged();
+                bool snapNext = (bool)typeof(MapView).GetField("_fogSnapNext", any)!.GetValue(view);
+                Assert.That(snapNext, Is.True, "_fogSnapNext must stay true until room is ready and initial bits are revealed");
+            }
+            finally
+            {
+                renderer?.Dispose();
+                UnityEngine.Object.DestroyImmediate(go);
+            }
+        }
+
+        [Test]
+        public void RoomLoadWithZeroInitialBitsAndMidLoadPollsSnapsFirstReveal()
+        {
+            // Review B397: on room entry, native guide+0x70 can report active=1 with 0 bits while the room is loading
+            // (or before the first Guide_RevealFog tick), and Lua ffxu.map.fog() may poll before MapView.Tick runs.
+            // The player's initial reveal must snap at once (no fade from black) while subsequent walking animates,
+            // and a same-room save load that gains bits during loading must also snap immediately.
+            var go = new GameObject("MapFog room load snap test");
+            MapRenderer? renderer = null;
+            try
+            {
+                var view = go.AddComponent<MapView>();
+                const System.Reflection.BindingFlags any = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+                renderer = new MapRenderer();
+                typeof(MapView).GetField("_renderer", any)!.SetValue(view, renderer);
+                var bitmap = (byte[])typeof(MapView).GetField("_fogBitmap", any)!.GetValue(view);
+                var roomReadyField = typeof(MapView).GetField("_roomReady", any)!;
+
+                FFXU.Interop.FfxGame.MapFogInfo MakeInfo(uint gen, uint bits) => new()
+                {
+                    Generation = gen,
+                    Active = 1,
+                    Changed = 1,
+                    RevealedBits = bits,
+                    OriginX = -500f,
+                    OriginZ = 500f,
+                    CellSize = 40f,
+                    GridSize = 64,
+                };
+
+                // Frame 1: room still loading, guide attached with 0 revealed bits.
+                Array.Clear(bitmap, 0, bitmap.Length);
+                roomReadyField.SetValue(view, false);
+                var info0 = MakeInfo(1, 0);
+                view.ApplyPolledFog(in info0, loading: true, now: 10.0);
+                Assert.That(view.FogAnimating, Is.False);
+
+                // Frame 2: room ready, first Guide_RevealFog tick reveals initial diamond around (10,10). Must SNAP.
+                RevealDiamond(bitmap, 10, 10);
+                roomReadyField.SetValue(view, true);
+                var info1 = MakeInfo(2, 13);
+                view.ApplyPolledFog(in info1, loading: false, now: 10.05);
+                Assert.That(view.FogAnimating, Is.False, "initial reveal on room load must snap, not fade from black");
+                Assert.That(SmoothMaskCell(renderer, 10, 10), Is.GreaterThanOrEqualTo(229));
+
+                // Frame 3: player walks into (25,25). Must ANIMATE smoothly.
+                RevealDiamond(bitmap, 25, 25);
+                var info2 = MakeInfo(3, 26);
+                view.ApplyPolledFog(in info2, loading: false, now: 10.50);
+                Assert.That(view.FogAnimating, Is.True, "first walking reveal after room load must animate");
+                Assert.That(SmoothMaskCell(renderer, 25, 25), Is.LessThan(20));
+
+                // Frame 4: same-room save load gaining bits while loading=true. Must SNAP immediately.
+                RevealDiamond(bitmap, 45, 45);
+                var info3 = MakeInfo(4, 39);
+                view.ApplyPolledFog(in info3, loading: true, now: 10.60);
+                Assert.That(view.FogAnimating, Is.False, "same-room save load gaining bits must snap immediately");
+                Assert.That(SmoothMaskCell(renderer, 45, 45), Is.GreaterThanOrEqualTo(229));
+            }
+            finally
+            {
+                renderer?.Dispose();
+                UnityEngine.Object.DestroyImmediate(go);
+            }
+        }
+
         [Test]
         public void MaskRebuildsWhenBitsChangedWhileFogWasOff()
         {
@@ -318,21 +677,27 @@ namespace FFXU.Tests.EditMode
                 UserSettings.Current.Minimap.FogOfWar = true;
                 host = new GameObject("MapFog OptionsPanel test");
                 var ui = host.AddComponent<Ui>();
-                view = new PauseView(new VisualElement(), ui);
+                var root = new VisualElement();
+                view = new PauseView(root, ui);
                 view.OpenForTest();
                 var options = view.Options;
                 options.Show(null, null);
                 options.SetCategory(OptionsPanel.InterfacePage);
 
-                Assert.That(options.TryRowTextForTest(OptionsPanel.InterfacePage, "Fog of war", out string before), Is.True);
+                Assert.That(options.TryRowTextForTest(OptionsPanel.InterfacePage, "Minimap: fog of war", out string before), Is.True);
                 Assert.That(before, Does.Contain("On"));
                 Assert.That(before, Does.Not.Contain("(command line)"));
-                Assert.That(options.TryRowEnabledForTest(OptionsPanel.InterfacePage, "Fog of war", out _, out bool greyBefore), Is.True);
+                Assert.That(options.TryRowEnabledForTest(OptionsPanel.InterfacePage, "Minimap: fog of war", out _, out bool greyBefore), Is.True);
                 Assert.That(greyBefore, Is.False);
+                Assert.That(options.TryRowTextForTest(OptionsPanel.InterfacePage, "Minimap: room number", out _), Is.True);
 
-                Assert.That(options.FocusAndStepRowForTest(OptionsPanel.InterfacePage, "Fog of war", -1), Is.True);
+                var desc = root.Q<Label>(className: "pc-setting-desc");
+                Assert.That(desc, Is.Not.Null, "Minimap: fog of war must render a .pc-setting-desc description label");
+                Assert.That(desc!.text, Is.EqualTo("Only inside Sin and the Omega Ruins: hides the parts of the map you haven't walked yet."));
+
+                Assert.That(options.FocusAndStepRowForTest(OptionsPanel.InterfacePage, "Minimap: fog of war", -1), Is.True);
                 Assert.That(UserSettings.Current.Minimap.FogOfWar, Is.False);
-                Assert.That(options.TryRowTextForTest(OptionsPanel.InterfacePage, "Fog of war", out string afterOff), Is.True);
+                Assert.That(options.TryRowTextForTest(OptionsPanel.InterfacePage, "Minimap: fog of war", out string afterOff), Is.True);
                 Assert.That(afterOff, Does.Contain("Off"));
 
                 // CLI pin greys out the row and refuses toggling.
@@ -343,11 +708,11 @@ namespace FFXU.Tests.EditMode
                 var pinned = pinnedView.Options;
                 pinned.Show(null, null);
                 pinned.SetCategory(OptionsPanel.InterfacePage);
-                Assert.That(pinned.TryRowEnabledForTest(OptionsPanel.InterfacePage, "Fog of war", out _, out bool greyPinned), Is.True);
+                Assert.That(pinned.TryRowEnabledForTest(OptionsPanel.InterfacePage, "Minimap: fog of war", out _, out bool greyPinned), Is.True);
                 Assert.That(greyPinned, Is.True);
-                Assert.That(pinned.TryRowTextForTest(OptionsPanel.InterfacePage, "Fog of war", out string pinnedText), Is.True);
+                Assert.That(pinned.TryRowTextForTest(OptionsPanel.InterfacePage, "Minimap: fog of war", out string pinnedText), Is.True);
                 Assert.That(pinnedText, Does.Contain("Off"));
-                Assert.That(pinned.FocusAndStepRowForTest(OptionsPanel.InterfacePage, "Fog of war", 1), Is.True);
+                Assert.That(pinned.FocusAndStepRowForTest(OptionsPanel.InterfacePage, "Minimap: fog of war", 1), Is.True);
                 Assert.That(UserSettings.Current.Minimap.FogOfWar, Is.True, "CLI-pinned row must not mutate saved preference");
             }
             finally

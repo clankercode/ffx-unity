@@ -39,7 +39,9 @@ namespace FFXU.Runtime.Saves
     {
         public int Id { get; }
         public uint Hp { get; }
+        public uint Mp { get; }
         public uint MaxHp { get; }
+        public uint MaxMp { get; }
         public byte SphereLevels { get; }
         public byte[] Name { get; }
         public byte Language { get; }
@@ -52,8 +54,9 @@ namespace FFXU.Runtime.Saves
             long record = 0x40 + 0x55cc + id * 0x94;
             reader.BaseStream.Position = record + 0x1c;
             Hp = reader.ReadUInt32();
-            reader.ReadUInt32(); // MP
+            Mp = reader.ReadUInt32();
             MaxHp = reader.ReadUInt32();
+            MaxMp = reader.ReadUInt32();
             reader.BaseStream.Position = record + 0x3b;
             SphereLevels = reader.ReadByte();
             reader.BaseStream.Position = 0x40 + 0x634c + id * 20;
@@ -854,6 +857,10 @@ namespace FFXU.Runtime.Saves
         }
 
         public void WriteNumbered(bool classic, SaveEntry? overwrite, byte[] bytes,
+            string? metadata = null, byte[]? thumbnail = null) =>
+            WriteNumberedSlot(classic, overwrite, bytes, metadata, thumbnail);
+
+        internal int WriteNumberedSlot(bool classic, SaveEntry? overwrite, byte[] bytes,
             string? metadata = null, byte[]? thumbnail = null)
         {
             if (bytes.Length != SaveSize) throw new InvalidDataException("Not an FFX PC save.");
@@ -952,6 +959,7 @@ namespace FFXU.Runtime.Saves
                         if (committed) System.IO.File.Delete(staged + suffix + ".old");
                     }
                 }
+                return slot;
             }
         }
 

@@ -32,8 +32,8 @@ namespace FFXU.Runtime
         private readonly SphereGridPanel _panel = new();
         private string? _shots;
         private string _mode = "explore";
-        private bool _tutorialTrace, _normalRun, _upgradeRun, _gridLinesRun, _labelsRun, _stockRun, _clipMode, _costMode, _panelOnly;
-        private bool _gridLinesStarted, _labelsStarted, _stockStarted;
+        private bool _tutorialTrace, _normalRun, _upgradeRun, _gridLinesRun, _labelsRun, _stockRun, _mouseRun, _clipMode, _costMode, _panelOnly;
+        private bool _gridLinesStarted, _labelsStarted, _stockStarted, _mouseStarted;
         private int _upgradeStep;
         private int _upgradeTarget = -1;
         private int _upgradeChr = -1;
@@ -89,7 +89,8 @@ namespace FFXU.Runtime
             _gridLinesRun = _mode == "grid-lines";
             _labelsRun = _mode == "labels";
             _stockRun = _mode == "stock";
-            _normalRun = _mode is "normal" or "panel-navigation" or "clip" or "cost" or "upgrade" or "grid-lines" or "labels" or "stock";
+            _mouseRun = _mode == "mouse";
+            _normalRun = _mode is "normal" or "panel-navigation" or "clip" or "cost" or "upgrade" or "grid-lines" or "labels" or "stock" or "mouse";
             _panelOnly = _mode == "panel-navigation";
             _clipMode = _mode == "clip";
             _costMode = _mode == "cost";
@@ -484,6 +485,7 @@ namespace FFXU.Runtime
                 if (now < _nextAction) return;
                 if (_labelsRun) { LabelsLateUpdate(host, ui, now); return; }
                 if (_stockRun) { StockLateUpdate(host, ui, now); return; }
+                if (_mouseRun) { MouseLateUpdate(host, ui, now); return; }
                 if (_gridLinesRun) { GridLinesLateUpdate(ui, now); return; }
                 if (_upgradeRun) { UpgradeLateUpdate(host, ui, game, s, now); return; }
                 if (_clipMode) { StartClip(now); return; }
@@ -803,6 +805,383 @@ namespace FFXU.Runtime
             if (board.Fading || board.Busy) return;
             _stockStarted = true;
             StartCoroutine(RunStockCheck(host, ui, grid, board));
+        }
+
+        private void MouseLateUpdate(GameHost host, Ui ui, double now)
+        {
+            if (_mouseStarted) return;
+            var grid = ui.Field.Grid;
+            var board = grid.Board;
+            if (!board.Open || board.NodeCount == 0)
+            {
+                if (now - _phaseAt > 15) Finish(false, "mouse check: FXSB board never populated");
+                return;
+            }
+            if (board.Fading || board.Busy) return;
+            _mouseStarted = true;
+            StartCoroutine(RunMouseCheck(host, ui, grid, board));
+        }
+
+        private IEnumerator WaitForDriver(SphereGridView grid, double timeoutSec = 25.0)
+        {
+            double t0 = Time.realtimeSinceStartupAsDouble;
+            while (grid.DriverActive && Time.realtimeSinceStartupAsDouble - t0 < timeoutSec)
+                yield return null;
+            if (grid.DriverActive) grid.Driver.Cancel();
+            yield return WaitFrames(10);
+        }
+
+        private IEnumerator SwitchToChar(SphereGridView grid, SphereGridBoard board, int targetChr)
+        {
+            if (targetChr < 0 || targetChr >= SphereGridBoard.MaxCharacters || board.CurrentChr == targetChr)
+                yield break;
+            if (grid.Driver.StartSwitchCharacter(targetChr))
+                yield return WaitForDriver(grid, 15.0);
+        }
+
+        private IEnumerator RunMouseCheck(GameHost host, Ui ui, SphereGridView grid, SphereGridBoard board)
+        {
+            yield return WaitFrames(10);
+
+            // Log held spheres & joined characters so the evidence log is self-contained.
+            var spLog = new StringBuilder();
+            for (int i = 0; i < board.SphereCount; i++)
+            {
+                var sp = board.Spheres[i];
+                if (sp.Count == 0) continue;
+                if (spLog.Length > 0) spLog.Append(", ");
+                spLog.AppendFormat(CultureInfo.InvariantCulture, "0x{0:x4}(sp={1})={2}", sp.ItemId, sp.Special, sp.Count);
+            }
+            Debug.Log($"ffx selftest sphere-grid: mouse board nodes={board.NodeCount} joined=0x{board.JoinedMask:x} spheres=[{spLog}]");
+
+            // 1. Lock sphere Activate: find a joined character adjacent to a lock (preferring one whose Key Sphere is held,
+            //    or walking one character next to a lock if none starts adjacent).
+            int lockChr = -1, lockNode = -1;
+            bool lockCanActivate = false;
+            int lockMoveTarget = -1;
+            for (int c = 0; c < SphereGridBoard.MaxCharacters; c++)
+            {
+                if (!board.IsJoined(c)) continue;
+                int home = board.Characters[c].Node;
+                int deg = board.NeighborLinkCount(home);
+                for (int k = 0; k < deg; k++)
+                {
+                    int nb = board.OtherEnd(board.NeighborLinkAt(home, k), home);
+                    var lp = SphereGridPlanner.EvaluateLockActivation(board, c, nb);
+                    if (!lp.IsLock) continue;
+                    if (lp.CanActivate) { lockChr = c; lockNode = nb; lockCanActivate = true; break; }
+                    if (lockNode < 0) { lockChr = c; lockNode = nb; }
+                }
+                if (lockCanActivate) break;
+            }
+            if (!lockCanActivate)
+            {
+                // Look for an affordable Move to a node adjacent to a lock whose Key Sphere we hold.
+                int bestSlv = int.MaxValue;
+                for (int c = 0; c < SphereGridBoard.MaxCharacters; c++)
+                {
+                    if (!board.IsJoined(c) || board.Characters[c].SlvAvail == 0) continue;
+                    for (int i = 0; i < board.NodeCount; i++)
+                    {
+                        if (!board.Nodes[i].Valid || !board.TryGetKind(board.Nodes[i].Kind, out var bk) || !bk.IsLock) continue;
+                        int lvl = bk.LockLevel;
+                        if (lvl < 1 || lvl > 4) continue;
+                        bool hasKey = false;
+                        for (int s = 0; s < board.SphereCount; s++)
+                            if (board.Spheres[s].IsKeySphere && board.Spheres[s].Special == lvl && board.Spheres[s].Count > 0)
+                            { hasKey = true; break; }
+                        if (!hasKey) continue;
+                        int deg = board.NeighborLinkCount(i);
+                        for (int k = 0; k < deg; k++)
+                        {
+                            int stand = board.OtherEnd(board.NeighborLinkAt(i, k), i);
+                            var mp = SphereGridPlanner.PlanMove(board, c, stand);
+                            if (mp.Reachable && mp.SlvCost < bestSlv)
+                            {
+                                bestSlv = mp.SlvCost;
+                                lockChr = c;
+                                lockNode = i;
+                                lockMoveTarget = stand;
+                                lockCanActivate = true;
+                            }
+                        }
+                    }
+                }
+            }
+            if (lockNode < 0)
+            {
+                // Fallback: any lock node on the board (will show greyed Activate with "Not adjacent").
+                lockChr = board.CurrentChr < SphereGridBoard.MaxCharacters ? board.CurrentChr : 0;
+                for (int i = 0; i < board.NodeCount; i++)
+                {
+                    if (board.Nodes[i].Valid && board.TryGetKind(board.Nodes[i].Kind, out var bk) && bk.IsLock)
+                    { lockNode = i; break; }
+                }
+            }
+
+            if (lockChr >= 0 && lockNode >= 0)
+            {
+                yield return SwitchToChar(grid, board, lockChr);
+                if (lockMoveTarget >= 0 && board.Characters[lockChr].Node != lockMoveTarget)
+                {
+                    Debug.Log($"ffx selftest sphere-grid: mouse moving chr={lockChr} to #{lockMoveTarget} beside lock #{lockNode}");
+                    if (grid.Driver.StartMove(lockChr, lockMoveTarget, confirm: true))
+                        yield return WaitForDriver(grid, 25.0);
+                }
+
+                var ln = board.Nodes[lockNode];
+                FFXU.Runtime.Looks.LiveLook.Set(false, "selftest");
+                ui.Field.SyncLook();
+                grid.SetCameraForTest(new Vector2(ln.X, ln.Y), 1.65f);
+                grid.InspectNodeForTest(lockNode);
+                yield return WaitFrames(10);
+                var lpLive = grid.PreviewLock;
+                Debug.Log($"ffx selftest sphere-grid: mouse lock preview chr={board.CurrentChr} node=#{lockNode} isLock={lpLive.IsLock} canActivate={lpLive.CanActivate} adj={lpLive.Adjacent} lvl={lpLive.LockLevel} held={lpLive.HeldCount} reason='{lpLive.Reason}'");
+                yield return CaptureShot("01-lock-activate-remastered");
+
+                FFXU.Runtime.Looks.LiveLook.Set(true, "selftest");
+                ui.Field.SyncLook();
+                yield return WaitFrames(8);
+                yield return CaptureShot("02-lock-activate-classic");
+
+                FFXU.Runtime.Looks.LiveLook.Set(false, "selftest");
+                ui.Field.SyncLook();
+                yield return WaitFrames(6);
+
+                if (lpLive.CanActivate)
+                {
+                    int keyBefore = board.SphereHeldCount(lpLive.KeyItemId);
+                    bool started = grid.ClickActivateForTest();
+                    yield return WaitForDriver(grid, 25.0);
+                    int keyAfter = board.SphereHeldCount(lpLive.KeyItemId);
+                    bool nowEmpty = board.TryGetKind(board.Nodes[lockNode].Kind, out var afterKind) && afterKind.IsEmpty;
+                    Debug.Log($"ffx selftest sphere-grid: mouse lock activated started={started} key=0x{lpLive.KeyItemId:x4} {keyBefore}->{keyAfter} nowEmpty={nowEmpty} notice='{grid.Driver.LastNotice}'");
+                    if (!started || keyAfter >= keyBefore || !nowEmpty)
+                    {
+                        Finish(false, $"mouse check: lock Activate did not unlock #{lockNode} (key {keyBefore}->{keyAfter}, empty={nowEmpty})");
+                        yield break;
+                    }
+                }
+            }
+
+            // 2. Empty-node fill section (collapsed by default, then expanded in both looks).
+            int emptyChr = -1, emptyNode = -1;
+            var fillScratch = new SphereStockEntry[12];
+            for (int c = 0; c < SphereGridBoard.MaxCharacters; c++)
+            {
+                if (!board.IsJoined(c)) continue;
+                int home = board.Characters[c].Node;
+                if (SphereGridPlanner.CollectEmptyNodeFillSpheres(board, c, home, fillScratch) > 0)
+                { emptyChr = c; emptyNode = home; break; }
+                int deg = board.NeighborLinkCount(home);
+                for (int k = 0; k < deg; k++)
+                {
+                    int nb = board.OtherEnd(board.NeighborLinkAt(home, k), home);
+                    if (SphereGridPlanner.CollectEmptyNodeFillSpheres(board, c, nb, fillScratch) > 0)
+                    { emptyChr = c; emptyNode = nb; break; }
+                }
+                if (emptyNode >= 0) break;
+            }
+            if (emptyNode >= 0 && emptyChr >= 0)
+            {
+                yield return SwitchToChar(grid, board, emptyChr);
+                var en = board.Nodes[emptyNode];
+                grid.SetCameraForTest(new Vector2(en.X, en.Y), 1.65f);
+                grid.InspectNodeForTest(emptyNode);
+                yield return WaitFrames(8);
+                if (grid.EmptyFillExpanded)
+                {
+                    Finish(false, "mouse check: empty-node fill section was not collapsed by default");
+                    yield break;
+                }
+                Debug.Log($"ffx selftest sphere-grid: mouse empty node chr={emptyChr} node=#{emptyNode} fillCount={grid.EmptyFillCount} collapsedByDefault=True");
+                grid.EmptyFillExpanded = true;
+                yield return WaitFrames(8);
+                yield return CaptureShot("03-empty-node-remastered");
+
+                FFXU.Runtime.Looks.LiveLook.Set(true, "selftest");
+                ui.Field.SyncLook();
+                yield return WaitFrames(8);
+                yield return CaptureShot("04-empty-node-classic");
+
+                FFXU.Runtime.Looks.LiveLook.Set(false, "selftest");
+                ui.Field.SyncLook();
+                yield return WaitFrames(6);
+
+                // Actually use the first fill sphere live to prove end-to-end node placement.
+                int fillItem = fillScratch[0].Sphere.ItemId;
+                int fillBefore = board.SphereHeldCount(fillItem);
+                bool fillStarted = grid.ClickEmptyFillForTest(0);
+                yield return WaitForDriver(grid, 25.0);
+                int fillAfter = board.SphereHeldCount(fillItem);
+                bool nowFilled = board.TryGetKind(board.Nodes[emptyNode].Kind, out var filledKind) && !filledKind.IsEmpty;
+                Debug.Log($"ffx selftest sphere-grid: mouse empty fill used started={fillStarted} item=0x{fillItem:x4} {fillBefore}->{fillAfter} nowFilled={nowFilled} kind='{filledKind.EffectLabel()}'");
+                if (!fillStarted || fillAfter >= fillBefore || !nowFilled)
+                {
+                    Finish(false, $"mouse check: empty-node fill button did not place sphere at #{emptyNode}");
+                    yield break;
+                }
+            }
+            else
+            {
+                Debug.Log("ffx selftest sphere-grid: mouse empty node: no held fill spheres on this save");
+            }
+
+            // 3. Mouse-only Command menu + clickable Use row + mouse wheel stepping by 1.
+            grid.InspectNodeForTest(-1);
+            yield return WaitFrames(6);
+            bool cmdClicked = grid.ClickCommandForTest();
+            yield return WaitForDriver(grid, 15.0);
+            if (!cmdClicked || !grid.Panel.Open || grid.Panel.Panel != SphereGridPanel.CommandPanel)
+            {
+                Finish(false, $"mouse check: Command button did not open CommandPanel (clicked={cmdClicked}, panel={grid.Panel.Panel})");
+                yield break;
+            }
+            yield return WaitFrames(8);
+            yield return CaptureShot("05-command-menu-remastered");
+
+            FFXU.Runtime.Looks.LiveLook.Set(true, "selftest");
+            ui.Field.SyncLook();
+            yield return WaitFrames(8);
+            yield return CaptureShot("06-command-menu-classic");
+
+            FFXU.Runtime.Looks.LiveLook.Set(false, "selftest");
+            ui.Field.SyncLook();
+            yield return WaitFrames(6);
+
+            // Click "Use" (row 1) -> ItemsPanel -> step down 1 row with mouse wheel.
+            if (grid.Panel.EntryCount > 1 && !grid.Panel.Entries[1].Locked)
+            {
+                grid.Driver.StartPanelRow(SphereGridPanel.CommandPanel, 1, confirm: true);
+                yield return WaitForDriver(grid, 15.0);
+                yield return WaitFrames(10);
+                if (grid.Panel.Open && grid.Panel.Panel == SphereGridPanel.ItemsPanel && grid.Panel.EntryCount > 1)
+                {
+                    int entries = grid.Panel.EntryCount;
+                    int cursorBefore = grid.Panel.Cursor;
+                    // Step away from the boundary first (e.g. if the game remembered the last row, scroll up then back down).
+                    int firstDir = cursorBefore >= entries - 1 ? -1 : +1;
+                    bool wheel1 = grid.HandlePanelWheelForTest(firstDir * 3f);
+                    yield return WaitForDriver(grid, 10.0);
+                    int cursorMid = grid.Panel.Cursor;
+                    bool wheel2 = grid.HandlePanelWheelForTest(-firstDir * 3f);
+                    yield return WaitForDriver(grid, 10.0);
+                    int cursorAfter = grid.Panel.Cursor;
+                    Debug.Log($"ffx selftest sphere-grid: mouse Use panel wheel ok=({wheel1},{wheel2}) dir={firstDir} cursor={cursorBefore}->{cursorMid}->{cursorAfter} entries={entries}");
+                    if (!wheel1 || cursorMid != cursorBefore + firstDir || !wheel2 || cursorAfter != cursorBefore)
+                    {
+                        Finish(false, $"mouse check: wheel did not step Use list by 1 ({cursorBefore}->{cursorMid}->{cursorAfter}, dir={firstDir})");
+                        yield break;
+                    }
+                    // Leave cursor stepped by 1 for the screenshot.
+                    grid.HandlePanelWheelForTest(firstDir * 3f);
+                    yield return WaitForDriver(grid, 10.0);
+                    yield return CaptureShot("07-use-list-wheel-remastered");
+                }
+            }
+
+            // Close interactive panels cleanly via Back.
+            for (int closeStep = 0; closeStep < 3; closeStep++)
+            {
+                if (!grid.Panel.Open || grid.Panel.Handler == 0) break;
+                grid.ClickBackForTest();
+                yield return WaitFrames(24);
+            }
+
+            // 4. Long grouped sweep with a short sphere in red + "Stop before a skipped node (missing sphere)" checkbox.
+            grid.SetStopBeforeSkipForTest(false);
+            int bestSweepChr = -1, bestSweepNode = -1;
+            int bestScore = -1;
+            SweepPlan? bestPlan = null;
+            var candidateNodes = new List<(int Node, int Cost)>(96);
+            var seenCandidates = new HashSet<int>();
+            for (int c = 0; c < SphereGridBoard.MaxCharacters; c++)
+            {
+                if (!board.IsJoined(c)) continue;
+                int home = board.Characters[c].Node;
+                int[] dist = SphereGridPlanner.Walk(board, c, int.MaxValue, null, home);
+                candidateNodes.Clear();
+                seenCandidates.Clear();
+                // Prioritize unactivated nodes that consume a scarce sphere (held < 20, e.g. Fortune Sphere) so we
+                // reliably find a long grouped sweep with a short sphere in red when one exists on the save.
+                for (int i = 0; i < board.NodeCount; i++)
+                {
+                    if (i == home || dist[i] == int.MaxValue || dist[i] < 6) continue;
+                    if (!board.Nodes[i].Valid || board.Nodes[i].IsActivatedBy(c)) continue;
+                    if (!board.TryGetKind(board.Nodes[i].Kind, out var bk) || !bk.HasBasicGain) continue;
+                    bool scarce = false;
+                    for (int s = 0; s < board.SphereCount; s++)
+                    {
+                        var sp = board.Spheres[s];
+                        if (sp.IsOrdinaryActivator && (sp.Activates & bk.Bits) != 0 && sp.Count < 20)
+                        { scarce = true; break; }
+                    }
+                    if (scarce && seenCandidates.Add(i))
+                        candidateNodes.Add((i, dist[i] + 10000));
+                }
+                for (int i = 0; i < board.NodeCount; i++)
+                {
+                    if (i == home || dist[i] == int.MaxValue || dist[i] < 16) continue;
+                    if (seenCandidates.Add(i))
+                        candidateNodes.Add((i, dist[i]));
+                }
+                candidateNodes.Sort((a, b) => b.Cost.CompareTo(a.Cost));
+                int checkedForChr = 0;
+                int scarceChecked = 0;
+                for (int k = 0; k < candidateNodes.Count && checkedForChr < 40; k++)
+                {
+                    bool isScarce = candidateNodes[k].Cost >= 10000;
+                    if (!isScarce && k > scarceChecked && ((k - scarceChecked) % Math.Max(1, (candidateNodes.Count - scarceChecked) / 24)) != 0)
+                        continue;
+                    if (isScarce) scarceChecked++;
+                    int target = candidateNodes[k].Node;
+                    var sp = SphereGridPlanner.PlanSweep(board, c, target, standOnTarget: true, leaveDark: true, stopBeforeSkipped: false);
+                    checkedForChr++;
+                    if (sp.Reachable && sp.AllLights.Count >= 6)
+                    {
+                        int score = (sp.HasShortSpheres ? 100000 : 0) + sp.AllLights.Count * 10 + sp.SphereNeeds.Count;
+                        if (score > bestScore)
+                        {
+                            bestScore = score;
+                            bestSweepChr = c;
+                            bestSweepNode = target;
+                            bestPlan = sp;
+                        }
+                    }
+                    if ((checkedForChr & 7) == 0) yield return null;
+                }
+            }
+            if (bestSweepChr >= 0 && bestSweepNode >= 0 && bestPlan != null)
+            {
+                yield return SwitchToChar(grid, board, bestSweepChr);
+                var sn = board.Nodes[bestSweepNode];
+                grid.SetCameraForTest(new Vector2(sn.X, sn.Y), 0.72f);
+                grid.InspectNodeForTest(bestSweepNode);
+                yield return WaitFrames(10);
+                Debug.Log($"ffx selftest sphere-grid: mouse long sweep chr={bestSweepChr} target=#{bestSweepNode} lights={bestPlan.AllLights.Count} short={bestPlan.HasShortSpheres} skipped={bestPlan.SkippedDark.Count}");
+                yield return CaptureShot("08-long-sweep-remastered");
+
+                FFXU.Runtime.Looks.LiveLook.Set(true, "selftest");
+                ui.Field.SyncLook();
+                yield return WaitFrames(8);
+                yield return CaptureShot("09-long-sweep-classic");
+
+                FFXU.Runtime.Looks.LiveLook.Set(false, "selftest");
+                ui.Field.SyncLook();
+                if (bestPlan.HasShortSpheres)
+                {
+                    grid.SetStopBeforeSkipForTest(true);
+                    yield return WaitFrames(8);
+                    var halted = grid.PreviewSweep;
+                    Debug.Log($"ffx selftest sphere-grid: mouse stop-before-skip halted={halted?.HaltedBeforeSkip} lights={bestPlan.AllLights.Count}->{halted?.AllLights.Count} haltNode=#{halted?.HaltNode}");
+                    yield return CaptureShot("10-long-sweep-halted-remastered");
+                    grid.SetStopBeforeSkipForTest(false);
+                }
+            }
+
+            FFXU.Runtime.Looks.LiveLook.Set(false, "selftest");
+            ui.Field.SyncLook();
+            Finish(true, $"mouse pass: lock=#{lockNode} empty=#{emptyNode} sweep=#{bestSweepNode} (lights={bestPlan?.AllLights.Count ?? 0}, short={bestPlan?.HasShortSpheres ?? false}) shots={_shotsTaken}");
         }
 
         private IEnumerator RunStockCheck(GameHost host, Ui ui, SphereGridView grid, SphereGridBoard board)
