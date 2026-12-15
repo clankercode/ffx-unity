@@ -80,9 +80,18 @@ namespace FFXU.Runtime.DebugTools
         private static bool _clipKnown;
         private static ReserveIdle.Clip? _clip;
 
+        // Incremental per-frame framing state (1 BakeMesh sample per frame so boot never stalls a frame).
+        private static StagedEntry? _framingEntry;
+        private static EnemyModelPreview.CameraFrame _framingFallback;
+        private static int _framingSample, _framingTotal;
+        private static readonly List<Vector3> FramingPoints = new(1024);
+        private static readonly List<Vector3> FramingVerts = new(512);
+        private static Mesh? _framingBakeMesh;
+
         // Boot & memory cost metrics (measured once across the startup preload pass)
         private static double _startTime;
         private static long _startAllocatedBytes, _startGfxBytes, _startManagedBytes;
+        private static double _maxInstMs, _maxSetupMs, _maxSampleMs, _maxFinishMs;
 
         internal static bool PreloadStarted => _initialized;
         internal static bool PreloadDone => _preloadDone;
@@ -228,6 +237,11 @@ namespace FFXU.Runtime.DebugTools
 
         private static void AdvanceActive(ClassicLibrary library)
         {
+            if (_framingEntry != null)
+            {
+                AdvanceFraming();
+                return;
+            }
             string model = _activeModel;
             if (library.Failed("chr", model))
             {
@@ -254,7 +268,10 @@ namespace FFXU.Runtime.DebugTools
                 }
                 EnsureStage();
                 _cancel ??= new CancellationTokenSource();
-                _instantiateTask = asset.Instantiate(_stage!.transform, _cancel.Token);
+                long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+                _instantiateTask = asset.Instantiate(_stage!.transform, _cancel.Token, waitHair: false, prewarm: true);
+                double ms = ElapsedMs(t0);
+                if (ms > _maxInstMs) _maxInstMs = ms;
                 return;
             }
 
@@ -273,25 +290,80 @@ namespace FFXU.Runtime.DebugTools
                 return;
             }
 
+            BeginFraming(model, inst, _clip, bases);
+        }
+
+        private static bool BeginFraming(string modelName, ClassicLibrary.Instance inst, ReserveIdle.Clip? clip, ushort[]? bases)
+        {
+            long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
             EnsureStage();
-            var entry = BuildEntry(model, inst, _clip, bases);
+            var entry = CreateEntryBase(modelName, inst, clip, bases, out var defaultFrame);
+            double ms = ElapsedMs(t0);
+            if (ms > _maxSetupMs) _maxSetupMs = ms;
             if (entry == null)
             {
                 inst.DisposeCloth();
                 DestroyObject(inst.Root);
                 FailActive();
-                return;
+                return false;
+            }
+            _framingEntry = entry;
+            _framingFallback = defaultFrame;
+            _framingSample = 0;
+            _framingTotal = clip != null ? EnemyModelPreview.IdleSamples : 1;
+            FramingPoints.Clear();
+            FramingVerts.Clear();
+            return true;
+        }
+
+        private static bool AdvanceFraming()
+        {
+            var entry = _framingEntry;
+            if (entry == null) return true;
+            if (_framingSample < _framingTotal)
+            {
+                long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+                EnemyModelPreview.SampleIdleFrame(
+                    entry.Instance, entry.Bones, entry.Clip, _framingSample, _framingTotal,
+                    FramingPoints, FramingVerts, ref _framingBakeMesh);
+                double ms = ElapsedMs(t0);
+                if (ms > _maxSampleMs) _maxSampleMs = ms;
+                _framingSample++;
+                return false;
+            }
+            long tf = System.Diagnostics.Stopwatch.GetTimestamp();
+            EnemyModelPreview.FinishIdleFrames(FramingPoints, _framingFallback, out entry.SquareFrame, out entry.RoundFrame);
+            if (entry.Clip != null) entry.Bones.Play(entry.Clip, 0f);
+            entry.MirrorCull.Sync(entry.Instance, maybeBoneMirrored: entry.Bones.HasMirroredBone);
+            if (entry.MirrorRevision != entry.MirrorCull.LocalRevision)
+            {
+                entry.MirrorRevision = entry.MirrorCull.LocalRevision;
+                EnemyModelPreview.CollectDrawsInto(entry.Instance, entry.Draws);
             }
             entry.Pivot.SetActive(false);
-            Entries[model] = entry;
+            Entries[entry.ModelName] = entry;
+            _framingEntry = null;
+            FramingPoints.Clear();
+            FramingVerts.Clear();
             _activeModel = "";
             _clipKnown = false;
             _clip = null;
+            double fms = ElapsedMs(tf);
+            if (fms > _maxFinishMs) _maxFinishMs = fms;
+            return true;
         }
 
-        private static StagedEntry? BuildEntry(string modelName, ClassicLibrary.Instance inst, ReserveIdle.Clip? clip, ushort[]? bases)
+        private static double ElapsedMs(long t0) =>
+            (System.Diagnostics.Stopwatch.GetTimestamp() - t0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+
+        private static StagedEntry? CreateEntryBase(
+            string modelName,
+            ClassicLibrary.Instance inst,
+            ReserveIdle.Clip? clip,
+            ushort[]? bases,
+            out EnemyModelPreview.CameraFrame defaultFrame)
         {
-            var pivot = EnemyModelPreview.StagePivot(_stage!, inst, modelName, out var defaultFrame);
+            var pivot = EnemyModelPreview.StagePivot(_stage!, inst, modelName, out defaultFrame);
             var entry = new StagedEntry(modelName, pivot, inst, new StateView3D.BoneDriver(inst), clip);
             if (entry.Bones.RigidCount > 0 && bases != null && bases.Length > 0)
                 entry.Bones.AttachClipBases(bases);
@@ -311,6 +383,13 @@ namespace FFXU.Runtime.DebugTools
                 DestroyObject(pivot);
                 return null;
             }
+            return entry;
+        }
+
+        private static StagedEntry? BuildEntry(string modelName, ClassicLibrary.Instance inst, ReserveIdle.Clip? clip, ushort[]? bases)
+        {
+            var entry = CreateEntryBase(modelName, inst, clip, bases, out var defaultFrame);
+            if (entry == null) return null;
 
             EnemyModelPreview.ComputeIdleFrames(inst, entry.Bones, clip, defaultFrame, out entry.SquareFrame, out entry.RoundFrame);
             if (clip != null) entry.Bones.Play(clip, 0f);
@@ -323,8 +402,30 @@ namespace FFXU.Runtime.DebugTools
             return entry;
         }
 
+        private static void DiscardFraming()
+        {
+            if (_framingEntry != null)
+            {
+                _framingEntry.MirrorCull.Dispose();
+                _framingEntry.Instance.DisposeCloth();
+                if (_framingEntry.Pivot != null) DestroyObject(_framingEntry.Pivot);
+                else if (_framingEntry.Instance.Root != null) DestroyObject(_framingEntry.Instance.Root);
+                _framingEntry = null;
+            }
+            FramingPoints.Clear();
+            FramingVerts.Clear();
+            _framingSample = 0;
+            _framingTotal = 0;
+            if (_framingBakeMesh != null)
+            {
+                DestroyObject(_framingBakeMesh);
+                _framingBakeMesh = null;
+            }
+        }
+
         private static void FailActive()
         {
+            DiscardFraming();
             if (_activeModel.Length > 0) FailedModels.Add(_activeModel);
             _activeModel = "";
             _loadTask = null;
@@ -336,18 +437,19 @@ namespace FFXU.Runtime.DebugTools
 
         private static void FinishPreload()
         {
+            DiscardFraming();
             _preloadDone = true;
             PreloadSeconds = Math.Max(0.0, Time.realtimeSinceStartupAsDouble - _startTime);
             PreloadAllocatedBytes = Math.Max(0L, Profiler.GetTotalAllocatedMemoryLong() - _startAllocatedBytes);
             PreloadGfxBytes = Math.Max(0L, Profiler.GetAllocatedMemoryForGraphicsDriver() - _startGfxBytes);
             PreloadManagedBytes = Math.Max(0L, GC.GetTotalMemory(false) - _startManagedBytes);
             Debug.Log(string.Format(CultureInfo.InvariantCulture,
-                "ffx aeon-preload: ready {0}/{1} failed={2} in {3:F2}s (alloc +{4:F1} MB, gfx +{5:F1} MB, managed +{6:F1} MB, max-tick {7:F2}ms, total-main {8:F1}ms, yielded {9})",
+                "ffx aeon-preload: ready {0}/{1} failed={2} in {3:F2}s (alloc +{4:F1} MB, gfx +{5:F1} MB, managed +{6:F1} MB, max-tick {7:F2}ms [inst {8:F2} setup {9:F2} sample {10:F2} finish {11:F2}], total-main {12:F1}ms, yielded {13})",
                 Entries.Count, AllModels.Length, FailedModels.Count, PreloadSeconds,
                 PreloadAllocatedBytes / (1024.0 * 1024.0),
                 PreloadGfxBytes / (1024.0 * 1024.0),
                 PreloadManagedBytes / (1024.0 * 1024.0),
-                MaxTickMs, TotalMainMs, YieldedTicks));
+                MaxTickMs, _maxInstMs, _maxSetupMs, _maxSampleMs, _maxFinishMs, TotalMainMs, YieldedTicks));
         }
 
         private static void EnsureStage()
@@ -371,9 +473,34 @@ namespace FFXU.Runtime.DebugTools
             return true;
         }
 
+        /// <summary>EditMode test seam: runs the preload's post-instantiate build pipeline one tick at a time.</summary>
+        internal static void BeginBuildForTest(string modelName, ClassicLibrary.Instance instance, ReserveIdle.Clip? clip)
+        {
+            _activeModel = modelName.Trim().ToLowerInvariant();
+            _clip = clip;
+            _clipKnown = true;
+            _instantiateTask = Task.FromResult<ClassicLibrary.Instance?>(instance);
+            _basesLoad = null;
+        }
+
+        internal static bool StepBuildForTest()
+        {
+            if (_activeModel.Length == 0) return true;
+            if (_framingEntry != null) return AdvanceFraming();
+            if (_instantiateTask != null && _instantiateTask.IsCompleted)
+            {
+                var inst = _instantiateTask.Result;
+                _instantiateTask = null;
+                if (inst == null) { FailActive(); return true; }
+                return !BeginFraming(_activeModel, inst, _clip, null);
+            }
+            return false;
+        }
+
         /// <summary>Releases all cached instances and stage objects (called on world teardown and test reset).</summary>
         internal static void Dispose()
         {
+            DiscardFraming();
             if (_cancel != null)
             {
                 _cancel.Cancel();
@@ -418,6 +545,10 @@ namespace FFXU.Runtime.DebugTools
             MaxTickMs = 0.0;
             TotalMainMs = 0.0;
             YieldedTicks = 0;
+            _maxInstMs = 0.0;
+            _maxSetupMs = 0.0;
+            _maxSampleMs = 0.0;
+            _maxFinishMs = 0.0;
             PreloadAllocatedBytes = 0;
             PreloadGfxBytes = 0;
             PreloadManagedBytes = 0;
