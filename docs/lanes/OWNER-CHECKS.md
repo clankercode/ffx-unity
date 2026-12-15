@@ -2520,6 +2520,13 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      the label fit, and does an Off pick survive a restart?
      Result:
 
+357. **Minimap fog of war reveals smoothly** (B397 fog-reveal, 2239fdce0).
+     In the rooms that keep fog (inside Sin: sins02, sins04; Omega Ruins: omeg00, omeg01) newly explored cells now
+     fade in on the minimap and the Esc map instead of popping; a room or save load shows the fog at once. Classic
+     stays instant like the game. Settings › Interface rows now read "Minimap: fog of war" and "Minimap: room
+     number". Walk into fog in the Omega Ruins: does it clear smoothly, at ×1 and ×4?
+     Result:
+
 ## Done
 
 291. **Zanarkand cloister skip lands you at Spectral Keeper** (B321 zanarkand-cloister, 0c1f5f322). Enter the Zanarkand

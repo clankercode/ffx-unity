@@ -3771,3 +3771,7 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   EffectBlend withholds ~4% of Shiva's compacted crystal-stream updates (stepped, not blended, on those ticks).
 - B398 sphere-stop-default LANDED 4ed0877b3 (lane 50a20d90a; glm54 medium review: land with follow-ups, +2 tests).
   Owner check 356; check 348's label updated. Follow-ups: an Off picked in build 195 moves to On once; no player run.
+- B397 fog-reveal LANDED 2239fdce0 (lane 1e27bbd46; agy Neon lane + agy Neon review: land, 3 fixes: per-cell reveal
+  timing before the blur, room-load fog snap held until ready, blank row descriptions take no space; 411/0, sweep
+  3/3, live omeg00 PASS). Batch 25 POSTLAND OK. Owner check 357. Added the settings-row description slot
+  (`.pc-setting-desc`) that #362 fills. Follow-up: Map README still says "per-texel" start times (now per cell).
