@@ -1042,6 +1042,13 @@ game's cursor with scan codes and confirm (B29).
 Player check: `--selftest-equipment-page --devsave=N [--party=HEX]
 [--equipment-shots=DIR] [--equipment-cost=S]`.
 
+The slot cards' ability cells (lane B435, the owner's "Victorious" report) are two fixed rows (`equip-slot-row`) of two
+19 px cells (`equip-slot-ab`: one line of 13 px text each, cut with an ellipsis; empty ones hidden) inside the card's
+fixed height, for weapons and armour alike. Before, one wrapping row laid each line 36 px tall and, in the player, one
+cell a line, so a third name fell off the card.
+`EquipmentMarksSteadySizeTests.GearSlotCardsKeepTheirAbilitiesInTwoColumnsInsideTheCard` lays the cards out from
+1280×720 to 3840×1080 at 80-150 %, both looks.
+
 ### Triangle › Status and Overdrive (lane B162)
 
 `StatusPage` (`MainMask` bit 6, `TkMenuCtrlStatus`) and `OverdrivePage`
