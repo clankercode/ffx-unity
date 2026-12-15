@@ -153,7 +153,10 @@ namespace FFXU.Runtime.Effects.Remaster
         internal void Released(in FxEvent e, RemasterRuntime.FallbackRelease release, bool bodyDrawn, bool gameDissolves)
         {
             if (!Mine(e)) return;
-            _fallbackReleased++;
+            // review (B428): a death the game took back is not one: it counts neither taken nor released, so a run
+            // whose every death was undone has none and fails (it never fired)
+            if (release == RemasterRuntime.FallbackRelease.Undone) _fallbackTaken--;
+            else _fallbackReleased++;
             Debug.Log($"ffx selftest {Name}: fallback death slot {e.Slot} (update {e.Update}) went off as {release} "
                 + $"(body drawn {bodyDrawn}, the game dissolves it {gameDissolves})");
             if (ReleaseOk(release, bodyDrawn, gameDissolves)) return;
@@ -165,12 +168,14 @@ namespace FFXU.Runtime.Effects.Remaster
         /// Lane B428: a fallback death goes off right when the game ends the body: <see cref="RemasterRuntime.FallbackRelease.Fire"/>
         /// only at the game's own dissolve, <see cref="RemasterRuntime.FallbackRelease.FireAndFade"/> only for a body the game
         /// no longer draws (so our fade never hides one the game still shows: no early fade, no forced end of a kept
-        /// body). A dropped death made no pyreflies.
+        /// body). A dropped death made no pyreflies; an undone one (the game revived the monster) rightly made none.
         /// </summary>
         internal static bool ReleaseOk(RemasterRuntime.FallbackRelease release, bool bodyDrawn, bool gameDissolves) => release switch
         {
             RemasterRuntime.FallbackRelease.Fire => gameDissolves,
             RemasterRuntime.FallbackRelease.FireAndFade => !bodyDrawn && !gameDissolves,
+            // review (B428): the game revived the monster; no pyreflies is right
+            RemasterRuntime.FallbackRelease.Undone => true,
             _ => false,
         };
 

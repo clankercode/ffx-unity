@@ -67,6 +67,36 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void AHeldDeathWhoseMonsterTheGameRevivesIsForgotten()
+        {
+            // Review (B428): with no wait cap, a held death lives as long as the body is drawn. The game takes a KO back
+            // only in MsRelife (+0xdcc cleared, ffx-battle chr_damage.rs); the native side then sends a second death
+            // when the monster falls again (fxevents.rs, the reuse test). The first one must go, or the second death
+            // fires two bursts, and a monster revived for good would get pyreflies and our fade over a living body.
+            uint at = 5000;
+            Assert.That(RemasterRuntime.Release(true, false, at + 400, at, revived: true), Is.EqualTo(Release.Undone));
+            Assert.That(RemasterRuntime.Release(false, false, at + 400, at, revived: true), Is.EqualTo(Release.Undone),
+                "revived and out of the draw: still no pyreflies");
+            Assert.That(RemasterRuntime.Release(true, true, at + 400, at, revived: true), Is.EqualTo(Release.Undone),
+                "a dissolve after a revive belongs to the next death's event");
+            Assert.That(RemasterRuntime.Release(true, false, at + 400, at, revived: false), Is.EqualTo(Release.Hold));
+            Assert.That(FxSelfTest.ReleaseOk(Release.Undone, bodyDrawn: true, gameDissolves: false), Is.True,
+                "a death the game took back made no pyreflies, rightly");
+        }
+
+        [Test]
+        public void TheSnapshotSaysWhenAHeldDeathsMonsterLivesAgain()
+        {
+            var s = new FFXU.Api.Snapshot();
+            Assert.That(RemasterRuntime.Revived(s, 0x15), Is.False, "not listed (a monster that left the battle): not revived");
+            s.Battlers.Add(new FFXU.Api.Battler { Index = 0x15, Dead = true });
+            Assert.That(RemasterRuntime.Revived(s, 0x15), Is.False, "KO'd, in its death pose");
+            s.Battlers[0].Dead = false;
+            Assert.That(RemasterRuntime.Revived(s, 0x15), Is.True, "listed and no longer KO'd");
+            Assert.That(RemasterRuntime.Revived(s, 0x16), Is.False, "another battler");
+        }
+
+        [Test]
         public void AGroupWhoseMembersDieApartFiresEachOneAtTheGamesDissolve()
         {
             // Lane B428: three members, KO'd at 1181, 1243 and 1700 (the last one's death is the group's end); the
