@@ -160,11 +160,16 @@ namespace FFXU.Runtime
         // forces URP's SSAO feature off whatever this says). Command line: --ao=on|off (alias --ssao=on|off).
         public bool AmbientOcclusion = Looks.AmbientOcclusion.AmbientOcclusionSettings.DefaultEnabled;
 
-        // Lanes R8 and B93 (underwater): "Underwater: Clear / Atmospheric / Off" on the Graphics page. Clear (On, the
-        // default): under water the Remastered look leaves out the game's underwater overlay and draws FFXU's own, clear
-        // in battle (Looks.Underwater); Atmospheric: a moodier one; Off keeps the game's overlay. --look=classic keeps the
-        // game's overlay whatever this says. Command line: --underwater=off|clear|atmospheric (on = clear).
-        public Looks.Underwater.UnderwaterLook Underwater = Looks.Underwater.UnderwaterLook.On;
+        // Lanes R8 and B93 (underwater): "Underwater: Clear / Atmospheric / Off" on the Graphics page. Off (the game's,
+        // the default — the owner, 2026-12-15): under water the game's own overlay stays; Clear (On): the Remastered
+        // look leaves it out and draws FFXU's own, clear in battle (Looks.Underwater) — opt-in; Atmospheric: a moodier
+        // one, opt-in too. --look=classic keeps the game's overlay whatever this says. Command line:
+        // --underwater=off|clear|atmospheric (on = clear).
+        public Looks.Underwater.UnderwaterLook Underwater = Looks.Underwater.UnderwaterLook.Off;
+        // 1 once Underwater defaulted to Off (the owner, 2026-12-15). A settings.json saved before it has no such field
+        // (JsonUtility writes every field, so those files all hold the old default On) and gets Off once on load, like
+        // MovieFrameGenVersion; Atmospheric was a real pick and stays.
+        public int UnderwaterVersion = 1;
 
         // Lane R10 (falling-water): "Falling water: Classic / Remastered" on the Graphics page. Remastered (the default):
         // the Remastered look draws the game's falls smoothed (Looks.FallingWater); Classic keeps the game's own.
@@ -359,6 +364,7 @@ namespace FFXU.Runtime
                     settings.AntiAliasingVersion = 0;
                     settings.MovieFrameGenVersion = 0;
                     settings.SubtitleScaleVersion = 0;
+                    settings.UnderwaterVersion = 0;
                     JsonUtility.FromJsonOverwrite(File.ReadAllText(path), settings);
                     if (settings.AntiAliasingVersion < 1)
                     {
@@ -379,6 +385,14 @@ namespace FFXU.Runtime
                         if (Math.Abs(settings.SubtitleScale - UI.SubtitleScale.Unscaled) <= 1e-4f)
                             settings.SubtitleScale = UI.SubtitleScale.Default;
                         settings.SubtitleScaleVersion = 1;
+                    }
+                    if (settings.UnderwaterVersion < 1)
+                    {
+                        // A file from before the default changed (the owner, 2026-12-15): On (Clear) was the old default,
+                        // so a file that still holds it gets the new one once. Atmospheric was a real pick and stays.
+                        if (settings.Underwater == Looks.Underwater.UnderwaterLook.On)
+                            settings.Underwater = Looks.Underwater.UnderwaterLook.Off;
+                        settings.UnderwaterVersion = 1;
                     }
                 }
                 else if (File.Exists(legacyPath))
@@ -547,7 +561,7 @@ namespace FFXU.Runtime
             QuickSlots = Mathf.Clamp(QuickSlots, 1, 99);
             Shadows = Mathf.Clamp(Shadows, 0, 2);
             if (Underwater < Looks.Underwater.UnderwaterLook.Off || Underwater > Looks.Underwater.UnderwaterLook.Atmospheric)
-                Underwater = Looks.Underwater.UnderwaterLook.On;
+                Underwater = Looks.Underwater.UnderwaterLook.Off;
             if (Water < Looks.Water.WaterLook.Classic || Water > Looks.Water.WaterLook.ClearReflections)
                 Water = Looks.Water.WaterLook.ClearReflections;
             CutsceneWidth = Mathf.Clamp(CutsceneWidth, 0, 2);
