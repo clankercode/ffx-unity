@@ -91,12 +91,27 @@ namespace FFXU.Runtime.Saves
         /// <summary>A battle still opening (its start message, its reads) takes no leave yet: asked again this often
         /// while it stays a battle; one already ending just reports so.</summary>
         internal const double SettleSeconds = 0.3, LimitSeconds = 30, LeaveAgainSeconds = 0.5;
-        internal enum Act { None, Leave, SkipMovie, CloseMenu, CloseSaveScreen, Fire, Fail }
-        private double _since = -1, _allowedSince = -1, _leftAt = -1;
+        /// <summary>Lane B434: a battle that stays busy this long after its first leave (a command that never ends:
+        /// the owner's Evrae summon) is ended at once, the game's own soft-reset end back to the field
+        /// (<see cref="Act.ForceEnd"/>, asked again at <see cref="LeaveAgainSeconds"/>); a working leave ends a battle
+        /// within a second or two. <see cref="NoteSeconds"/>: how long a load waits before the loading screen says on
+        /// what (and that Cancel stays).</summary>
+        internal const double ForceEndSeconds = 3, NoteSeconds = 1;
+        internal enum Act { None, Leave, SkipMovie, CloseMenu, CloseSaveScreen, Fire, Fail, ForceEnd }
+        /// <summary>Lane B434: what the load waits on, for the loading screen ("" while it has not waited
+        /// <see cref="NoteSeconds"/>).</summary>
+        internal string Note { get; private set; } = "";
+        /// <summary>The loading screen's title line for <paramref name="note"/>.</summary>
+        internal static string ScreenTitle(string note) => note.Length == 0 ? "Preparing the next area…" : note + "  Cancel: stay here";
+        /// <summary>Lane B434: the battle stayed busy past <see cref="ForceEndSeconds"/> and its end was forced.</summary>
+        internal bool Forced { get; private set; }
+        private double _since = -1, _allowedSince = -1, _leftAt = -1, _firstLeftAt = -1, _forcedAt = -1;
         private int _lastCode = -1;
         internal bool Left { get; private set; }
         /// <summary>The caller logged its first leave (later asks are quiet).</summary>
         internal bool LeaveLogged { get; set; }
+        /// <summary>Lane B434: the caller logged its first forced end.</summary>
+        internal bool ForceLogged { get; set; }
         /// <summary>A movie was playing when the load was allowed: it is skipped before the load.</summary>
         internal bool SkippedMovie { get; private set; }
         /// <summary>The game's main menu was open when the load was allowed: it is closed before the load.</summary>
@@ -113,6 +128,7 @@ namespace FFXU.Runtime.Saves
             if (code != _lastCode) { _lastCode = code; CodeChanged = true; }
             var act = Step(code, now, moviePlaying, menuOpen);
             if (act != LastAct) { LastAct = act; CodeChanged = true; }
+            Note = now - _since < NoteSeconds ? "" : NoteFor(code, moviePlaying, menuOpen);
             return act;
         }
 
@@ -169,7 +185,16 @@ namespace FFXU.Runtime.Saves
                     return now - _allowedSince >= SettleSeconds ? Act.Fire : Act.None;
                 case LoadStep.LeaveBattle:
                     _allowedSince = -1;
+                    if (Left && now - _firstLeftAt >= ForceEndSeconds)
+                    {
+                        // lane B434: still a battle past the bound (a command that never ends): its end is forced
+                        if (_forcedAt >= 0 && now - _forcedAt < LeaveAgainSeconds) return Act.None;
+                        Forced = true;
+                        _forcedAt = now;
+                        return Act.ForceEnd;
+                    }
                     if (Left && now - _leftAt < LeaveAgainSeconds) return Act.None;
+                    if (!Left) _firstLeftAt = now;
                     Left = true;
                     _leftAt = now;
                     return Act.Leave;
@@ -180,6 +205,21 @@ namespace FFXU.Runtime.Saves
                     Reason = SaveRules.Refusal("Loading", LoadRoute.Refusal(code));
                     return Act.Fail;
             }
+        }
+
+        private string NoteFor(int code, bool moviePlaying, bool menuOpen)
+        {
+            if (code == 3) return Forced ? "The battle is stuck: ending it…" : "Waiting for the battle to end…";
+            if (moviePlaying) return "Waiting for the movie to close…";
+            if (menuOpen) return "Waiting for the game's menu to close…";
+            return code switch
+            {
+                5 => "Waiting for the map change…",
+                6 => "Waiting for the start screen…",
+                8 => "Waiting for the game's save screen to close…",
+                0 or 2 when Left => "Waiting for the battle to end…",
+                _ => "",
+            };
         }
     }
 }
