@@ -96,7 +96,7 @@ namespace FFXU.Runtime.Looks.Foliage
             public SkinnedMeshRenderer? Skin;
             /// <summary>The submeshes drawn as foliage.</summary>
             public readonly List<int> Submeshes = new();
-            public bool HasPlants, HasMoss, HasPath, IsSky;
+            public bool HasPlants, HasMoss, HasPath, IsSky, HasBones;
         }
 
         // ---- the plants' shadows (lane B401) ---------------------------------------------------------------------------
@@ -115,9 +115,13 @@ namespace FFXU.Runtime.Looks.Foliage
         internal static bool ShouldDrawPlantShadows(bool foliageOn, bool shadowsOn, bool classic, bool fallbackActive, bool legacyPlants) =>
             foliageOn && shadowsOn && !classic && !fallbackActive && !legacyPlants;
 
-        /// <summary>Lane B401 review: per-part gate for <see cref="DrawPlantShadows"/> (never sky domes, never skinned parts).</summary>
-        internal static bool PartDrawsPlantShadowAlone(bool hasPlants, bool isSky, bool isSkinned, ShadowCastingMode mode, bool rendererActive) =>
-            hasPlants && !isSky && !isSkinned && mode == ShadowCastingMode.Off && rendererActive;
+        /// <summary>Lane B401 review: true only when a SkinnedMeshRenderer actually carries bone skinning (not morph-target-only map parts).</summary>
+        internal static bool HasBoneSkinning(SkinnedMeshRenderer? skin, Mesh? mesh) =>
+            skin != null && ((skin.bones != null && skin.bones.Length > 0) || (mesh != null && mesh.bindposeCount > 0));
+
+        /// <summary>Lane B401 review: per-part gate for <see cref="DrawPlantShadows"/> (never sky domes, never bone-skinned parts).</summary>
+        internal static bool PartDrawsPlantShadowAlone(bool hasPlants, bool isSky, bool hasBones, ShadowCastingMode mode, bool rendererActive) =>
+            hasPlants && !isSky && !hasBones && mode == ShadowCastingMode.Off && rendererActive;
 
         /// <summary>
         /// Lane B401: a plant whose part is not a prop (the tufts across the Calm Lands are one 260-unit mesh with the
@@ -140,7 +144,7 @@ namespace FFXU.Runtime.Looks.Foliage
                 var r = s.Renderer;
                 if (s.Foliage == null || s.FoliageMesh == null || r == null) continue;
                 bool active = r.enabled && !r.forceRenderingOff && r.gameObject.activeInHierarchy;
-                if (!PartDrawsPlantShadowAlone(s.HasPlants, s.IsSky, s.Skin != null, r.shadowCastingMode, active)) continue;
+                if (!PartDrawsPlantShadowAlone(s.HasPlants, s.IsSky, s.HasBones, r.shadowCastingMode, active)) continue;
                 _shadowParams.layer = r.gameObject.layer;
                 _shadowParams.renderingLayerMask = r.renderingLayerMask;
                 _shadowParams.worldBounds = r.bounds;
@@ -178,7 +182,7 @@ namespace FFXU.Runtime.Looks.Foliage
                     if (sub >= s.Foliage.Length || s.Foliage[sub] == null || !s.Foliage[sub]!.GetShaderPassEnabled("ShadowCaster")) continue;
                     if (s.Renderer.shadowCastingMode == ShadowCastingMode.Off)
                     {
-                        if (allowAlone && s.Skin == null) PlantShadowDraws++;
+                        if (allowAlone && !s.HasBones) PlantShadowDraws++;
                     }
                     else PlantShadowParts++;
                 }
@@ -2710,7 +2714,11 @@ namespace FFXU.Runtime.Looks.Foliage
                     HasPath = plan.HasPath && pathMats != null,
                     IsSky = p.IsSky,
                 };
-                if (p.Renderer is SkinnedMeshRenderer skin) swap.Skin = skin;
+                if (p.Renderer is SkinnedMeshRenderer skin)
+                {
+                    swap.Skin = skin;
+                    swap.HasBones = HasBoneSkinning(skin, p.Mesh);
+                }
                 else swap.Filter = p.Renderer.GetComponent<MeshFilter>();
                 for (int i = 0; i < plan.PlantSubmeshes.Count; i++) swap.Submeshes.Add(plan.PlantSubmeshes[i]);
                 setup.StagedSwaps.Add(swap);

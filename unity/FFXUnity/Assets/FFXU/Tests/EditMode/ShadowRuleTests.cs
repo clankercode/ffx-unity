@@ -774,7 +774,8 @@ namespace FFXU.Tests.EditMode
             Assert.IsTrue(draw.Success, "DrawPlantShadows method found");
             StringAssert.Contains("LegacyPlants", draw.Value, "--shadows-legacy-plants must stop DrawPlantShadows for solid plants too");
             StringAssert.Contains("IsSky", draw.Value, "sky domes must never cast plant shadows");
-            StringAssert.Contains("Skin", draw.Value, "SkinnedMeshRenderers must not draw unskinned bind-pose shadows via RenderMesh");
+            StringAssert.Contains("HasBones", draw.Value, "bone-skinned renderers must not draw unskinned bind-pose shadows via RenderMesh");
+            StringAssert.DoesNotContain("s.Skin != null", draw.Value, "morph-target-only SkinnedMeshRenderers (zero bones) must still cast");
             StringAssert.Contains("GetPropertyBlock", draw.Value, "per-renderer property blocks must be forwarded to RenderParams");
 
             Assert.IsTrue(FoliageRuntime.ShouldDrawPlantShadows(foliageOn: true, shadowsOn: true, classic: false, fallbackActive: false, legacyPlants: false));
@@ -783,11 +784,48 @@ namespace FFXU.Tests.EditMode
             Assert.IsFalse(FoliageRuntime.ShouldDrawPlantShadows(foliageOn: true, shadowsOn: true, classic: false, fallbackActive: true, legacyPlants: false), "B149 fallback suppresses standalone plant casters");
             Assert.IsFalse(FoliageRuntime.ShouldDrawPlantShadows(foliageOn: false, shadowsOn: true, classic: false, fallbackActive: false, legacyPlants: false), "Foliage Off suppresses standalone plant casters");
 
-            Assert.IsTrue(FoliageRuntime.PartDrawsPlantShadowAlone(hasPlants: true, isSky: false, isSkinned: false, ShadowCastingMode.Off, rendererActive: true));
-            Assert.IsFalse(FoliageRuntime.PartDrawsPlantShadowAlone(hasPlants: true, isSky: true, isSkinned: false, ShadowCastingMode.Off, rendererActive: true), "sky domes never cast");
-            Assert.IsFalse(FoliageRuntime.PartDrawsPlantShadowAlone(hasPlants: true, isSky: false, isSkinned: true, ShadowCastingMode.Off, rendererActive: true), "skinned renderers never draw unskinned RenderMesh");
-            Assert.IsFalse(FoliageRuntime.PartDrawsPlantShadowAlone(hasPlants: true, isSky: false, isSkinned: false, ShadowCastingMode.On, rendererActive: true), "prop-sized parts already casting are not doubled");
-            Assert.IsFalse(FoliageRuntime.PartDrawsPlantShadowAlone(hasPlants: true, isSky: false, isSkinned: false, ShadowCastingMode.Off, rendererActive: false), "hidden parts never cast");
+            Assert.IsTrue(FoliageRuntime.PartDrawsPlantShadowAlone(hasPlants: true, isSky: false, hasBones: false, ShadowCastingMode.Off, rendererActive: true));
+            Assert.IsFalse(FoliageRuntime.PartDrawsPlantShadowAlone(hasPlants: true, isSky: true, hasBones: false, ShadowCastingMode.Off, rendererActive: true), "sky domes never cast");
+            Assert.IsFalse(FoliageRuntime.PartDrawsPlantShadowAlone(hasPlants: true, isSky: false, hasBones: true, ShadowCastingMode.Off, rendererActive: true), "bone-skinned renderers never draw unskinned RenderMesh");
+            Assert.IsFalse(FoliageRuntime.PartDrawsPlantShadowAlone(hasPlants: true, isSky: false, hasBones: false, ShadowCastingMode.On, rendererActive: true), "prop-sized parts already casting are not doubled");
+            Assert.IsFalse(FoliageRuntime.PartDrawsPlantShadowAlone(hasPlants: true, isSky: false, hasBones: false, ShadowCastingMode.Off, rendererActive: false), "hidden parts never cast");
+        }
+
+        [Test]
+        public void MorphTargetOnlySkinnedPlantStillCastsAlone()
+        {
+            // lane B401 review: glTFast creates a SkinnedMeshRenderer with zero bones for any map mesh with morph
+            // targets (4/6 tuft parts in nagi00, 99/111 plant submeshes in mihn04). Only genuinely bone-skinned
+            // renderers must be skipped; morph-only plants must still cast through DrawPlantShadows.
+            string runtime = File.ReadAllText(Path.Combine(Application.dataPath, "FFXU", "Runtime", "Look", "Foliage", "FoliageRuntime.cs"));
+            var draw = Regex.Match(runtime, @"private void DrawPlantShadows\(\)[\s\S]*?private void CountPlantShadows\(\)");
+            Assert.IsTrue(draw.Success);
+            StringAssert.DoesNotContain("s.Skin != null", draw.Value, "morph-only SkinnedMeshRenderers (zero bones) must still cast");
+            var count = Regex.Match(runtime, @"private void CountPlantShadows\(\)[\s\S]*?private readonly Dictionary");
+            Assert.IsTrue(count.Success);
+            StringAssert.DoesNotContain("s.Skin == null", count.Value, "CountPlantShadows must match DrawPlantShadows on morph-only SkinnedMeshRenderers");
+
+            var go = new GameObject("MorphPlant");
+            var bone = new GameObject("Bone");
+            var mesh = new Mesh();
+            mesh.vertices = new[] { Vector3.zero, Vector3.up, Vector3.right };
+            mesh.triangles = new[] { 0, 1, 2 };
+            mesh.AddBlendShapeFrame("sway", 100f, new[] { Vector3.zero, new Vector3(0.1f, 0f, 0f), Vector3.zero }, null, null);
+            try
+            {
+                var smr = go.AddComponent<SkinnedMeshRenderer>();
+                smr.sharedMesh = mesh;
+                Assert.IsFalse(FoliageRuntime.HasBoneSkinning(smr, mesh), "morph-only SkinnedMeshRenderer has no bones");
+
+                smr.bones = new[] { bone.transform };
+                Assert.IsTrue(FoliageRuntime.HasBoneSkinning(smr, mesh), "bone-skinned SkinnedMeshRenderer is detected");
+            }
+            finally
+            {
+                Object.DestroyImmediate(mesh);
+                Object.DestroyImmediate(bone);
+                Object.DestroyImmediate(go);
+            }
         }
     }
 }
