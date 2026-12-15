@@ -48,7 +48,11 @@ namespace FFXU.Runtime.Cameras
         /// <summary>The battle's own idle shot showed on the last frame (the framing may move it).</summary>
         internal static bool OwnShotNow { get; private set; }
 
-        private static readonly Vector3[] Points = new Vector3[64];
+        /// <summary>
+        /// Two capsule ends a part: room for a whole party of three lying with <see cref="RagdollPlan.Options.MaxBodies"/>
+        /// parts each; grown (once, not each frame) if more ever lie, so no body's parts are left out of the framing.
+        /// </summary>
+        private static Vector3[] Points = new Vector3[96];
         /// <summary>
         /// The frame's covered corners: the battle HUD's panels anchored to the bottom (command menu, its tabs and help
         /// line, the party's HP panel), each as (side -1 left / +1 right, its inner edge's x, its top's y) in the
@@ -194,18 +198,19 @@ namespace FFXU.Runtime.Cameras
             return size;
         }
 
-        /// <summary>Every part of every lying body, and its reach (a capsule's ends), into <see cref="Points"/>.</summary>
-        private static int Gather()
+        private static int Gather() => RagdollDirector.Instance is { } director ? Gather(director.Bodies) : 0;
+
+        /// <summary>Every part of every lying body in <paramref name="bodies"/>, and its reach (a capsule's ends), into <see cref="Points"/>.</summary>
+        internal static int Gather(IReadOnlyList<RagdollBody> bodies)
         {
-            if (RagdollDirector.Instance is not { } director) return 0;
             int n = 0;
-            var bodies = director.Bodies;
             for (int i = 0; i < bodies.Count; i++)
             {
                 if (!bodies[i].Limp || bodies[i].Rig is not { } rig || rig.Broken != null) continue;
                 foreach (var part in rig.Parts)
                 {
-                    if (part.Body == null || n + 2 > Points.Length) continue;
+                    if (part.Body == null) continue;
+                    if (n + 2 > Points.Length) System.Array.Resize(ref Points, Points.Length * 2);
                     var c = part.Capsule;
                     var along = part.Body.rotation * Vector3.up * Mathf.Max(0, c.height * .5f);
                     var at = part.Body.position;
