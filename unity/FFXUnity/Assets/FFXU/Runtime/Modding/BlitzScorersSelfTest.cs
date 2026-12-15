@@ -59,7 +59,7 @@ namespace FFXU.Modding
                 Directory.CreateDirectory(st._shotsDir);
             }
             st._costSeconds = Math.Clamp(GameSettings.Int("scorers-cost", 0), 0, 30);
-            st._fastSpeed = Math.Clamp(GameSettings.Int("scorers-speed", 8), 1, 8);
+            st._fastSpeed = Math.Clamp(GameSettings.Int("scorers-speed", 16), 1, 16);
             st._timeoutSec = Math.Clamp(GameSettings.Int("scorers-timeout", 240), 30, 600);
         }
 
@@ -199,7 +199,7 @@ namespace FFXU.Modding
             int matchesEntered = 0;
             bool inMatchNow = false;
             bool sawResults = false;
-            bool matchCaptured = false;
+            bool matchCaptured = _mode == "halftime";
             bool halftimeCaptured = false;
             uint lastTap = 0;
             double lastWarpBack = 0;
@@ -301,8 +301,9 @@ namespace FFXU.Modding
                     continue;
                 }
 
-                // After match check: capture half-time card in room 347 with HalfTime == true!
-                if (matchCaptured && !halftimeCaptured && s.World.Map == StadiumRoom && st.SetUp && sc.Active && sc.HalfTime)
+                // After match check (or in halftime mode once Round 2 has scorers): capture half-time card in room 347 with HalfTime == true!
+                if (matchCaptured && !halftimeCaptured && s.World.Map == StadiumRoom && st.SetUp && sc.Active && sc.HalfTime
+                    && sc.Round >= 2 && sc.Count > 0)
                 {
                     // Wait until Set Mark (msg 37) so BlitzCards._setup shows BOTH the player card AND Top Scorers section!
                     int msg0 = st.MessageIn(0);
@@ -312,6 +313,8 @@ namespace FFXU.Modding
                     {
                         halftimeCaptured = true;
                         host.Game.SetSpeed(1.0);
+                        Application.targetFrameRate = origCap;
+                        QualitySettings.vSyncCount = origVsync;
                         for (int f = 0; f < 10; f++) yield return null;
                         string setupText = ui.BlitzCards.SetupText;
                         Log($"half-time card text:\n{setupText}");
@@ -333,7 +336,7 @@ namespace FFXU.Modding
                     host.Game.SetSpeed(_fastSpeed);
                 if (unchecked(s.Update - lastTap) >= 6)
                 {
-                    int scan = PickLeagueKey(s, ui, sc, wantSetMark: matchCaptured && !halftimeCaptured);
+                    int scan = PickLeagueKey(s, ui, sc, wantSetMark: matchCaptured && !halftimeCaptured && sc.Round >= 2 && sc.Count > 0);
                     if (scan != 0)
                     {
                         lastTap = s.Update;
