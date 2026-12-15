@@ -634,15 +634,36 @@ namespace FFXU.Runtime.Effects.Remaster
             // the game's own boosters end the fight quickly and the same way every run; each press lasts three of
             // the game's updates (a frame here may span several updates, so a press timed by the clock can be missed)
             if (!s.Boosters.Powerup) { host.TapUpdates(F2, 3); Why(s, world, "F2"); }
-            else if (!s.Boosters.AutoBattle) { host.TapUpdates(F4, 3); Why(s, world, "F4"); }
-            else { host.TapUpdates(Enter, 3); Why(s, world, "Enter"); }
+            else if (!s.Boosters.AutoBattle && _autoRefused < AutoRefusedLimit) { _autoRefused++; host.TapUpdates(F4, 3); Why(s, world, "F4"); }
+            else
+            {
+                // Lane B428: the game turns auto battle off for a summoned aeon (Belgemine's Magus Sisters fight) and
+                // F4 does not bring it back. Enter takes the command menu's first command on its first target, so
+                // the aeon still fights.
+                if (s.Boosters.AutoBattle) _autoRefused = 0;
+                // A row Enter cannot take (a fallen aeon at the top of Summon) leaves the menu as it was: after a few
+                // such presses the cursor moves down a row.
+                var m = s.Menus;
+                var menu = (m.BattleWindow, m.BattleDepth, m.BattleCursor, m.BattleTarget.Open);
+                _sameMenu = menu == _lastMenu && m.BattleWindow != 0 ? _sameMenu + 1 : 0;
+                _lastMenu = menu;
+                bool down = _sameMenu >= SameMenuLimit;
+                if (down) _sameMenu = 0;
+                host.TapUpdates(down ? Down : Enter, 3);
+                Why(s, world, down ? "Down" : "Enter");
+            }
         }
+
+        private const int AutoRefusedLimit = 4, SameMenuLimit = 4, Down = 0xd0;
+        private int _autoRefused, _sameMenu;
+        private (uint, short, short, bool) _lastMenu;
 
         // what the fight is waiting for, each time it changes
         private string _why;
         private void Why(Snapshot s, StateView3D world, string what)
         {
-            string line = $"{what}: battle {s.World.Battle}, level {world.MapLevel}, {world.Posed.Models} model(s), power-up {s.Boosters.Powerup}, auto-battle {s.Boosters.AutoBattle}, cursor {s.Menus.BattleCursor}, control {s.World.PlayerControl}";
+            string line = $"{what}: battle {s.World.Battle}, level {world.MapLevel}, {world.Posed.Models} model(s), power-up {s.Boosters.Powerup}, auto-battle {s.Boosters.AutoBattle}, cursor {s.Menus.BattleCursor}, control {s.World.PlayerControl}"
+                + $", window 0x{s.Menus.BattleWindow:x} depth {s.Menus.BattleDepth} target {s.Menus.BattleTarget.Open}";
             if (line == _why) return;
             _why = line;
             Debug.Log($"ffx selftest {Name}: {line} (update {s.Update})");
