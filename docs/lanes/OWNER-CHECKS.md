@@ -2601,6 +2601,34 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      that differs from the shop?
      Result:
 
+369. **Calm Lands grass tufts take and cast shadows** (B401 calm-lands-grass-shadows, c8ef1932a). Remastered, Calm
+     Lands (nagi00) on a sunny slope: each tuft now sits in its own soft shadow, tufts inside the party's or the
+     chocobo's shadow darken, and posts' shadows cross blended ground. In Mi'ihen (mihn00) the swaying plants cast
+     too. Classic looks the same as before. Tufts still look pasted on, shadow acne, or a cost you can feel?
+     Result:
+
+370. **Battle UI polish** (B402 battle-ui-polish, a8d93bca7). (a) Dark Element (Cavern of the Stolen Fayth) at ×3:
+     the HP plate and badges stay steady while its parts float, and still follow it when it moves. (b) Flee a
+     battle with nothing gained: the empty results screen is skipped; with a level-up, items or gil it shows as
+     before. (c) A boss bar (e.g. Anima at Remiem) uses the same soft glass blur as the menu background. (d) The
+     CTB bar: small or dark fiends (Mimic in Omega Ruins) fill their portrait and are lit up. Note: after a steal
+     the results still show and read "No items" (stolen items go straight to the bag); say if you want those
+     skipped too or listed.
+     Result:
+
+371. **Omega Ruins Mimics draw whole** (B419 mimic-look, ff0271832). In Omega Ruins, fight a Mimic (the four
+     treasure-chest swarms): every floating chest, metal and stone piece (43-93 of them) now draws and moves around
+     the glowing core, in both looks, instead of the old dark lump. Their CTB portrait shows the swarm, not "M".
+     Try ×2 and ×4 too: the pieces stay with the body.
+     Result:
+
+372. **Drag the bug report box** (B409 report-drag, 0c785541f). Open the bug report (its key), then drag the box
+     by its title row, its note or an empty part of the panel: it follows the mouse 1:1 and stays on screen. A click
+     in the text field or on a button never starts a drag, and typing still works after a drag. The dim behind it
+     fades while dragging and stays light after a move; the box opens in the same place next time. Try a window
+     resize or another UI scale with it moved.
+     Result:
+
 ## Done
 
 291. **Zanarkand cloister skip lands you at Spectral Keeper** (B321 zanarkand-cloister, 0c1f5f322). Enter the Zanarkand

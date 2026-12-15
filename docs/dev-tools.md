@@ -387,7 +387,14 @@ to `34,0,7` hold Melusine, Kusariqqu, Aerouge, Buer and Qactuars. For comparing:
 - `--no-party-outline` outlines the fiends only, and `--no-portrait-outline` nobody;
 - `--portrait-frames=N [--portrait-actor=NAME]` captures N consecutive idle frames of one avatar (post-outline PNG and
   linear pre-outline canvas dump) to check temporal stability;
-- `--portrait-cost=SECONDS` measures per-frame work (main, render thread, GPU) with avatars off, no-outline, and on.
+- `--portrait-cost=SECONDS` measures per-frame work (main, render thread, GPU) with avatars off, no-outline, and on;
+- `--portrait-until=NAME` (lane B402) waits until a battler whose name contains NAME is in the turn bar with its
+  picture ready (one who joins later, the Mimic); the party attacks its first target meanwhile. The run times out
+  (`--selftest-timeout`, 150 s) in phase 1 if NAME never joins;
+- `--no-portrait-crop` (lane B402) leaves out the crop to the drawn pixels and the dark fiend's extra light, for
+  before pictures. Without it each fiend's read-back logs `battler N's drawn pixels ... crop ..., light xL`: the
+  drawn share and box (in disc radii), `at the edge` when the box touches the slot's edge (no crop then), and the
+  crop and light chosen.
 
 ## Ragdoll check
 
@@ -422,6 +429,12 @@ Real-time shadows in the Remastered look (lane R7, `unity/FFXUnity/Assets/FFXU/R
 `--shadows-classic-map-only` (dev builds) counts only `FFXU/Classic/Map` materials as map casters, as before lane
 B65, so a planted room's props drop out after Shadows Off then On (`bsvr00`: 6 casters instead of 21). It exists
 for before-and-after pictures.
+
+`--shadows-legacy-plants` (dev builds) keeps the pre-B401 plant rule: cut grass and leaf cards drawn blended don't
+receive the room's shadow, the foliage copies of them don't cast, and plants inside room-sized parts aren't drawn
+into the shadow map. It exists for before-and-after pictures (Calm Lands `nagi00`).
+`--shadows-sun=DEG` (dev builds) holds the shadow light at that elevation (5-85°, the room's bearing kept), for
+pictures with the sun low and high.
 
 ## Opening campfire check
 
@@ -943,6 +956,18 @@ through loading screens and transitions, as in the base game. Only owner-initiat
 minimized") hold `AudioPause`. `--selftest-results-load-flash --rlf-music-gaps` counts the mix's pauses and underruns
 across battle start, battle end/results (`startPauses`, `endPauses`, `startUnderruns`) and cold room changes
 (`--rlf-mode=room`), and fails on any.
+
+Empty results after a flee are skipped (lane B402, `Runtime/UI/Battle/EmptyResultsSkip.cs`): when the game's results
+have nothing on them (no AP, gil, items, gear or level-up) and nothing was gained in the battle (a steal), FFXU hides
+its results view and taps Confirm only where the game's own results states wait for it (`0x13`, `0x1a`), never
+writing game memory. `--selftest-results-load-flash --rlf-mode=flee` checks it: each battle's line adds `view=` (FFXU's
+results view opened) and `skipped=` (the empty results were skipped); a flee gains nothing, so `view=0,skipped=1`.
+`--selftest-battle-ui` with `--battle-ui-command=NAME` and `--battle-ui-then-flee` (e.g. `--devsave=82
+--battle=6,0,0 --party=00060301020405ff --battle-ui-command=Steal`, Rikku in the party) uses that top command on its
+first target (characters without it Attack), then flees,
+and passes only when the battle was fled, not won, and the results were shown exactly when the battle gained
+something (`results shown True, skipped 0` after a steal; `results shown False, skipped 1` when nothing was gained).
+It saves `flee-results.png` while the results show.
 `--rlf-census=DIR` (lane B248 review, the colour-bar flashes after battles) adds a texture census: from the battle's
 end until 3 s after the field is back it logs, each frame, every texture created since the end began and every render
 texture whose surface was re-made, reads each new 2D colour render texture back at the end of that frame and saves it
@@ -1253,6 +1278,8 @@ that is sand) and `sea allowed/refused` (the seabed flora gate). `--flora-legacy
 desert, sea-flora and camera-view-fade rules off, so one player gives the before and after pictures.
 `--foliage-any-state` lets the self-test settle without player control, for rooms the game enters in a cutscene
 (Via Purifico); the pictures then come from the game's own camera or `--foliage-cam` views.
+A `--foliage-cam` view whose tag starts with `@` (lane B401, `@near:0,6,-30,0,0,0,40`) takes its eye and target as
+offsets from the party leader, so a picture can frame the leader's shadow on the plants.
 The census measures each texture's `sand_share` and `mean_lum` and each material's level `floor_area` for the same rules.
 
 ## Build speed and the build locks
@@ -1673,6 +1700,17 @@ Triangle-menu Equipment (`MainMask` bit 4 / `0x10`, slot 4, `TkMenuCtrlEquip`) r
 
 **Insert** in the game (Settings › Controls › FFXU › Bug report; rebindable) opens a small box over whatever is up: the field, a battle, a game menu, a cutscene or the Esc menu (not while the game changes rooms or shows its title screens: a notice says so). The game is held while the box is open. Type what is wrong; **Ctrl+Enter** or the box's **Save** button files the report, **Esc** or **Cancel** leaves nothing behind (lane B387: the two buttons beside the help line are for the mouse and run exactly what the keys run; neither takes the focus, so the field keeps the keyboard). It is in dev and release builds alike: it only writes files under the data folder and sends nothing.
 
+**Drag the box** (lane B409): press on its title row (the move cursor over the whole row and the two-bar grip beside the
+title say so), on its note or on its empty area, and drag: the box follows the pointer 1:1 in panel units (the UI scale and
+the safe area respected) and never leaves the window (clamped on every move, and when the window is resized). The field,
+Save and Cancel are not handles. The box takes the pointer; letting go anywhere, the panel taking the pointer from it
+or a cancelled pointer (the system took a touch) ends the drag. A click without movement does nothing: the field keeps the focus and its caret. While the box is dragged
+the dim fades to clear in 150 ms, so the game shows as the screenshot in the report keeps it; once the box has been moved
+it stays at a light dim (0.2) until the box closes. The field keeps its text and the focus through a drag, and typing works
+right after it. Where the box was left is where the next Insert of the same run finds it (clamped to the window); a new run
+starts with it centred. A move allocates nothing, except the first of a drag, which allocates 112 B once in the player (probably
+the dim's fade starting; EditMode, where nothing fades, sees 0 B over 40 moves). A closed box costs nothing.
+
 Each report is one folder under the data folder (`--data-dir`, else `FFXU_DATA_DIR`, else Unity's `persistentDataPath`: `~/.config/unity3d/ffx-unity/FFX Unity/` on Linux), named by its time and its room, `reports/2026-12-06_1912_klyt01/` (a second report of the same minute gets `_2`):
 
 - `report.md`: the text; the time; the build (number and commit, from the `ffxu-build.txt` the player build writes beside its executable; "unknown" without one); the look; the place (area, room, map number, room code, level); the mode (the field, a battle, a game menu, a cutscene, a movie); the leader's position and facing; the camera (mode asked and drawn, the camera drawn, the game's camera channel); the battle (every battler, whose command window is open); the game speed; a short `## Frame times` block over the last ~10 s (main-thread work minus waits/sleeps, render thread, GPU (labelled `unavailable (Unity provides no GPU timer on Linux OpenGLCore)` there, the one case Unity's manual lists without GPU time; `unavailable (no GPU timing samples on <API>)` anywhere else it has no sample), and time between frames as mean, p95, p99 and worst with age); the settings that matter.
@@ -1718,7 +1756,19 @@ The lead's listing: `tools/bug-reports.py --data DIR` prints the reports not lis
   keep the profiler's figures too: `box_hold_ms` (the largest hold), `still_raw_ms` (the rail's still as the clock saw
   it: `still_ms` is without the hold during its draw) and `raw_longest_ms` (the longest frame with it in). With `--pc-menu-alloc-trace` a bug report logs each frame from its key to its toast, `ffx report frame +N:
   work … span … main-thread CPU … the box's hold …`, with the player loop's systems over 0.5 ms for a heavy frame.
-- `--selftest-bug-report [--bug-report-when=field|battle|menu|cutscene] [--battle=F,G,N] [--bug-report-text=…]`: with a save (`--devsave=N` or `--loadpack=SAVE`; without one the run stands at the title and fails after 120 s with `the field never came`), opens the box where asked, four seconds after the player first has control (a room's first seconds are the look's set-up; `battle` asks for the battle itself: `--battle=F,G,N`, default 3,0,0, Besaid's ordinary one, because 8,0,4 is Yuna's scripted battle, whose command window waits on its intro; `menu` opens the game's field menu and presses half a second later, when it is drawn; `cutscene` wants a save that plays one, `--devsave=22` (Luca's movie and the scene after it): two seconds after its room's map is in, since a cutscene room's first second can be black), types the text, files the report as the player would, and ends the run with PASS or FAIL (FAIL too when the screenshot is dark outside a cutscene, or the report names another room than the key's frame) and a line (`ffx: selftest: bug report: …`) naming the folder's files, the place, the quick save and the cost: the key's frame, the box's first frame and the submit frame, and over the frames from the key to the toast the longest, mean and p95 of the main thread's work, the render thread and the GPU. It keeps a picture of the box, `bug-report-box-<when>.png`, in the data folder. With `--pc-menu-metrics --pc-menu-alloc-trace` it also logs `ffx pc-menu slow: report key|box|map ...`: the player loop's systems over 0.5 ms in the key's frame, the box's first and the map's, for finding where a heavy frame's work went.
+- `--selftest-bug-report [--bug-report-when=field|battle|menu|cutscene] [--battle=F,G,N] [--bug-report-text=…] [--bug-report-drag=DX,DY]`: with a save (`--devsave=N` or `--loadpack=SAVE`; without one the run stands at the title and fails after 120 s with `the field never came`), opens the box where asked, four seconds after the player first has control (a room's first seconds are the look's set-up; `battle` asks for the battle itself: `--battle=F,G,N`, default 3,0,0, Besaid's ordinary one, because 8,0,4 is Yuna's scripted battle, whose command window waits on its intro; `menu` opens the game's field menu and presses half a second later, when it is drawn; `cutscene` wants a save that plays one, `--devsave=22` (Luca's movie and the scene after it): two seconds after its room's map is in, since a cutscene room's first second can be black), types the text, drags the box (lane B409, below), files the report as the player would, and ends the run with PASS or FAIL (FAIL too when the screenshot is dark outside a cutscene, or the report names another room than the key's frame) and a line (`ffx: selftest: bug report: …`) naming the folder's files, the place, the quick save and the cost: the key's frame, the box's first frame and the submit frame, and over the frames from the key to the toast the longest, mean and p95 of the main thread's work, the render thread and the GPU. It keeps pictures of the box in the data folder: `bug-report-box-<when>.png` as it comes up, and (lane B409)
+  `bug-report-dragging-<when>.png` while it is dragged and `bug-report-dragged-<when>.png` once it has been moved. The drag:
+  the self-check puts its own text in the field and types into it once before anything is touched (its own keys: they say
+  whether its typing can reach the field at all), puts the text back, clicks the title row (nothing may move, and the field
+  keeps its focus and text), presses on it, moves the held pointer by DX,DY panel units (default 120,60; stopped at the
+  window's edge) in twenty moves, lets go, and checks that the box moved exactly as far as the window allows, is wholly on
+  screen, that the drag ended, that the field kept its focus and text, that typing right after it reaches the field (the
+  typed text is in the field and nothing else changed, wherever the field's caret was: the check does not place it), and
+  that the moves allocated nothing. `ffx: selftest: bug report: drag: …` logs the window, the panel and the UI scale, the
+  box's rectangles before and after (panel units and pixels), the dim's alpha while dragging and after, whether the typing
+  reached the field before and after the drag and what the field read when it did not, the moves' bytes (how many moves
+  allocated, the first and the most), and what whole frames allocated with the box up, idle and dragging (whole frames,
+  with the check's own text and stills in them: not the box's cost). With `--pc-menu-metrics --pc-menu-alloc-trace` it also logs `ffx pc-menu slow: report key|box|map ...`: the player loop's systems over 0.5 ms in the key's frame, the box's first and the map's, for finding where a heavy frame's work went.
 - The player build writes `ffxu-build.txt` (number, commit, whether the tree was clean) and the game logs it once at start: `ffx: build 069 (`a1b2c3d4`, release)` (a dev build's: `dev (`c6fb1356`, dev, with uncommitted changes)`).
 
 ## Game speed folds ticks in every room (lane B351)
