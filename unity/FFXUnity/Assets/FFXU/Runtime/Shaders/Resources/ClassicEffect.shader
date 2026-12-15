@@ -43,9 +43,9 @@ Shader "FFXU/Classic/Effect"
             #include "../RoomSceneryClip.hlsl"
             TEXTURE2D(_Tex);
             TEXTURE2D_X(_ffx_effect_copy);
-            // Lane B186: FrameBuffer (DTT) viewport/camera mapping bound by EffectRenderPasses.FrameBufferSample.
+            // Lane B186 / B383: FrameBuffer viewport/camera/origin mapping bound by EffectRenderPasses.FrameBufferSample.
             float4x4 _ffx_game_vp;
-            float4 _ffx_fb_params; // x: LayerScaleX, y: LayerScaleY, z: mode (0 direct, 1 game camera, 2 own camera)
+            float4 _ffx_fb_params; // x: LayerScaleX, y: LayerScaleY, z: mode (0 direct, 1 game camera, 2 own camera), w: copyBottomLeft (+1 BottomLeft, -1 TopLeft)
             float4 _ffx_fb_texel;  // xy: half-texel min UV, zw: 1 - half-texel max UV
             CBUFFER_START(UnityPerMaterial)
             float _Form,_AddressU,_AddressV,_TexSrgb,_TexRenderTarget,_AlphaClip;
@@ -107,44 +107,52 @@ Shader "FFXU/Classic/Effect"
                 if (_Form==6 || _Form==7) return 0;
                 float4 t=1;
                 #if FFX_FRAME_BUFFER
-                    // Lane B186: FXDR's FrameBuffer (DTT) UVs from KeDttSpr/KeDttMdl are y-up (v = 0 is the
-                    // bottom of the game's 16:9 frame, v = 1 is the top — opposite to the distortion grid's
-                    // y-down UVs). Vulkan/D3D11/Metal's copy has v = 0 at visual top (UNITY_UV_STARTS_AT_TOP),
-                    // while OpenGL's copy has v = 0 at visual bottom. Recover the game's distortion offset
-                    // against the projected 16:9 vertex and apply it around GetNormalizedScreenSpaceUV so every
-                    // aspect ratio (16:9, 21:9, 4:3, portrait), render scale, upscaler, MSAA mode, EffectBlend
-                    // frame, and camera mode samples the true point behind the effect.
+                    // Lane B186 / B383: FFX FrameBuffer draws use two distinct UV conventions:
+                    //  - VSP_DTT_SPECIAL (_Form == 11, KeDttSpr/KeDttMdl, PassMain or PassDtt): y-up screen-space
+                    //    distortion around the vertex's 16:9 projected position (v = 0 bottom, v = 1 top).
+                    //  - VSP_NOISE_BLUR* (_Form == 9): y-up 1:1 clip-space UVs.
+                    //  - VSP_SCREEN_FILTER (_Form == 10): y-down 1:1 clip-space UVs.
+                    //  - Model-segment FrameBuffer reflections (h4_m8 0xd00/0x1a00, e.g. Shiva's ice shards _Form == 0,
+                    //    flags 0x208): direct authored y-down 16:9 framebuffer UVs (v = 0 visual top, v = 1 visual bottom).
+                    // _ffx_fb_params.w carries RenderGraph GetTextureUVOrigin(copy) == BottomLeft (+1 on OpenGL and on
+                    // Vulkan/D3D11/Metal intermediate RTs where projection Y-flip puts visual top at v = 1; -1 on TopLeft).
                     float2 scale=_ffx_fb_params.x>1e-4 && _ffx_fb_params.y>1e-4 ? _ffx_fb_params.xy : float2(1,1);
-                    float mode=(_Form==9 || _Form==10) ? 0 : _ffx_fb_params.z;
-                    float2 screenUv=GetNormalizedScreenSpaceUV(i.p);
+                    bool copyBottomLeft=_ffx_fb_params.w>=-0.5;
                     float2 uv;
-                    if (mode>0.5) {
-                        if (i.gameClip.w>1e-2) {
-                            float2 expectedUp=(i.gameClip.xy/i.gameClip.w)*0.5+0.5;
-                            float2 deltaUp=i.uv-expectedUp;
-                            if (!(abs(deltaUp.x)<=1.5 && abs(deltaUp.y)<=1.5)) {
-                                deltaUp=0;
-                            } else if (mode>1.5) {
-                                if (abs(deltaUp.x)>0.5 || abs(deltaUp.y)>0.5) deltaUp=0;
-                                else deltaUp=clamp(deltaUp,-0.25,0.25);
+                    if (_Form==11) {
+                        float mode=_ffx_fb_params.z;
+                        float2 screenUv=GetNormalizedScreenSpaceUV(i.p);
+                        if (mode>0.5) {
+                            if (i.gameClip.w>1e-2) {
+                                float2 expectedUp=(i.gameClip.xy/i.gameClip.w)*0.5+0.5;
+                                float2 deltaUp=i.uv-expectedUp;
+                                if (!(abs(deltaUp.x)<=1.5 && abs(deltaUp.y)<=1.5)) {
+                                    deltaUp=0;
+                                } else if (mode>1.5) {
+                                    if (abs(deltaUp.x)>0.5 || abs(deltaUp.y)>0.5) deltaUp=0;
+                                    else deltaUp=clamp(deltaUp,-0.25,0.25);
+                                }
+                                float vSign=copyBottomLeft ? 1.0 : -1.0;
+                                float2 deltaScreen=float2(deltaUp.x*scale.x,deltaUp.y*scale.y*vSign);
+                                uv=screenUv+deltaScreen;
+                            } else {
+                                // Behind or at the game camera's plane: local passthrough instead of sampling an invalid point.
+                                uv=screenUv;
                             }
-                            #if UNITY_UV_STARTS_AT_TOP
-                                float2 deltaScreen=float2(deltaUp.x*scale.x,-deltaUp.y*scale.y);
-                            #else
-                                float2 deltaScreen=float2(deltaUp.x*scale.x,deltaUp.y*scale.y);
-                            #endif
-                            uv=screenUv+deltaScreen;
                         } else {
-                            // Behind or at the game camera's plane: local passthrough instead of sampling an invalid point.
-                            uv=screenUv;
+                            uv=0.5+(i.uv-0.5)*scale;
+                            if (!copyBottomLeft) uv.y=1-uv.y;
                         }
+                    } else if (_Form==9) {
+                        uv=i.uv;
+                        if (!copyBottomLeft) uv.y=1-uv.y;
+                    } else if (_Form==10) {
+                        uv=i.uv;
+                        if (copyBottomLeft) uv.y=1-uv.y;
                     } else {
-                        uv=(_Form==9 || _Form==10) ? i.uv : (0.5+(i.uv-0.5)*scale);
-                        #if UNITY_UV_STARTS_AT_TOP
-                            if (_Form!=10) uv.y=1-uv.y;
-                        #else
-                            if (_Form==10) uv.y=1-uv.y;
-                        #endif
+                        // Model-segment FrameBuffer reflections (0xd00/0x1a00): direct y-down 16:9 coordinates.
+                        uv=0.5+(i.uv-0.5)*scale;
+                        if (copyBottomLeft) uv.y=1-uv.y;
                     }
                     if (_ffx_fb_texel.z>_ffx_fb_texel.x && _ffx_fb_texel.w>_ffx_fb_texel.y)
                         uv=clamp(uv,_ffx_fb_texel.xy,_ffx_fb_texel.zw);
@@ -195,9 +203,10 @@ Shader "FFXU/Classic/Effect"
                 }
                 else if (_Form==10) c=t*i.c;
                 else if (_Form==11) {
-                    // Lane B354: VfxDttSpecialShader (0x1000): premultiplied (2*t.rgb*i.c.rgb)*(2*i.c.a), a=2*i.c.a, discard if 2*i.c.a>1.
-                    float a=i.c.a*2.0;
-                    if (1.0-a<0.0) discard;
+                    // Lane B354 / B383: VfxDttSpecialShader (0x1000): premultiplied (2*t.rgb*i.c.rgb)*a with a=saturate(2*i.c.a).
+                    // D3D11 splits 2*a<=1 and 2*a>1 across two complementary passes; in a single pass, discarding 2*a>1
+                    // punches holes through full-opacity PS2 0x80 vertices (128/255 = 0.50196 -> 2*a = 1.0039).
+                    float a=saturate(i.c.a*2.0);
                     c=float4(t.rgb*i.c.rgb*(a*2.0),a);
                 }
                 else if (_Form==1) c.rgb=c.a*min(c.rgb,1);

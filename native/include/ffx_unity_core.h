@@ -78,6 +78,10 @@ int32_t ffxu_selfcheck_full_gauge(ffxu_game *g, uint32_t actor);
  * Refused (0) unless the process runs --selftest-overdrive. The result appears
  * in ffxu_request_results. */
 int32_t ffxu_selfcheck_unlock_wakka_reels(ffxu_game *g);
+/* Lane B383 (self-checks only): sets SAVE_MENU bit 0x800 (Aeons: Normal) so
+ * developer saves play full summon intros. Refused (0) unless --bench-full-summons
+ * is passed. The result appears in ffxu_request_results. */
+int32_t ffxu_selfcheck_full_summons(ffxu_game *g);
 /* Development only (lane B310): call right before ffxu_start in dev builds so
  * that game accepts ffxu_request_battle_win. ffxu_start takes the permission
  * (one-shot); without it every ffxu_request_battle_win is refused (0). */

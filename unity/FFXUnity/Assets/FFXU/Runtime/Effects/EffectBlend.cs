@@ -164,12 +164,92 @@ namespace FFXU.Runtime.Effects
         private float _warp2 = float.PositiveInfinity;
 
         /// <summary>
-        /// Lane B36: the vertices that blend or not together under the warp limit. A draw made of quads (a vertex count
-        /// that is a multiple of four: the game's particle batches) is checked a quad at a time, so one particle respawned
-        /// in a batch is drawn where the game has it while the others still move, and a quad never tears. Any other draw
-        /// (a mesh: Baaj's rocks have 63 vertices) is one group, so its triangles never tear apart either.
+        /// Lane B36 / B383: the vertices that blend or not together under the warp limit. A draw made of quads (4
+        /// vertices and 6 indices per quad, or a synthetic unindexed test draw whose count is a multiple of 4) is
+        /// checked a quad at a time so one respawned particle does not smear while the others still move. Any other
+        /// draw (a triangle mesh such as Shiva's 384-vert crystals or Anima's 768-vert DTT rings, or Baaj's 63-vert
+        /// rocks) is one whole group so 3-vertex triangles are never split across 4-vertex boundaries.
         /// </summary>
         internal static int Group(int vertices) => vertices % 4 == 0 ? 4 : Math.Max(vertices, 1);
+
+        internal static int Group(in EffectDrawView.Draw d) =>
+            !d.LineList && d.Vertices > 0 && d.Vertices % 4 == 0
+            && (d.IndexCount == 0 || d.Vertices * 3 == d.IndexCount * 2)
+                ? 4
+                : Math.Max(d.Vertices, 1);
+
+        /// <summary>
+        /// Lane B383: detects compacted / re-sorted triangle streams (Shiva's backface-culled ice crystals, Anima's
+        /// floor/DTT meshes, Yojimbo's portal waves) where vertex slot <c>k</c> holds different triangles on consecutive
+        /// updates. Because vertex jumps stay within the mesh's diameter (10-40 units &lt; WarpDistance), naive per-vertex
+        /// lerping tears every triangle apart. Checks triangle coherence in-place with zero allocations.
+        /// </summary>
+        internal static bool TrianglesScrambled(EffectDrawView.Frame now, in EffectDrawView.Draw d,
+            Vector3[] fromPositions, Color[] fromColours, int from, byte[] fromFlags, int need, bool useFlags)
+        {
+            if (d.LineList || d.IndexCount < 3) return false;
+            int visible = d.VisibleVertices;
+            if (visible < 3) return false;
+            var indices = now.Indices;
+            var positions = now.Positions;
+            int first = d.First;
+            int end = Math.Min(d.IndexFirst + d.IndexCount, indices.Length) - 3;
+            int fromLimit = Math.Min(fromPositions.Length, useFlags ? fromFlags.Length : fromColours.Length);
+            int bad = 0;
+            for (int k = d.IndexFirst; k <= end; k += 3)
+            {
+                int ia = indices[k], ib = indices[k + 1], ic = indices[k + 2];
+                if ((uint)ia >= (uint)visible || (uint)ib >= (uint)visible || (uint)ic >= (uint)visible) continue;
+                if (ia == ib || ib == ic || ia == ic) continue;
+                int fa = from + ia, fb = from + ib, fc = from + ic;
+                if (fa >= fromLimit || fb >= fromLimit || fc >= fromLimit) continue;
+                if (useFlags)
+                {
+                    if ((fromFlags[fa] & need) != need || (fromFlags[fb] & need) != need || (fromFlags[fc] & need) != need)
+                        continue;
+                }
+                else if (!EffectDrawView.Blendable(fromPositions[fa], fromColours[fa])
+                    || !EffectDrawView.Blendable(fromPositions[fb], fromColours[fb])
+                    || !EffectDrawView.Blendable(fromPositions[fc], fromColours[fc]))
+                {
+                    continue;
+                }
+                ref readonly var pa = ref positions[first + ia];
+                ref readonly var pb = ref positions[first + ib];
+                ref readonly var pc = ref positions[first + ic];
+                ref readonly var qa = ref fromPositions[fa];
+                ref readonly var qb = ref fromPositions[fb];
+                ref readonly var qc = ref fromPositions[fc];
+                float eNow2 = MaxEdgeSq(pa, pb, pc);
+                float eFrom2 = MaxEdgeSq(qa, qb, qc);
+                if (eNow2 < 1e-6f && eFrom2 < 1e-6f) continue;
+                // A visible triangle (> 1 unit wide) emerging from a collapsed zero-area tail slot: repacked stream.
+                if (eFrom2 < 1e-6f && eNow2 > 1f) return true;
+                float dax = pa.x - qa.x, day = pa.y - qa.y, daz = pa.z - qa.z;
+                float dbx = pb.x - qb.x, dby = pb.y - qb.y, dbz = pb.z - qb.z;
+                float dcx = pc.x - qc.x, dcy = pc.y - qc.y, dcz = pc.z - qc.z;
+                float d01x = dax - dbx, d01y = day - dby, d01z = daz - dbz;
+                float d12x = dbx - dcx, d12y = dby - dcy, d12z = dbz - dcz;
+                float d20x = dcx - dax, d20y = dcy - day, d20z = dcz - daz;
+                float dd2 = Math.Max(d01x * d01x + d01y * d01y + d01z * d01z,
+                    Math.Max(d12x * d12x + d12y * d12y + d12z * d12z, d20x * d20x + d20y * d20y + d20z * d20z));
+                float refEdge2 = Math.Max(eNow2, eFrom2);
+                // Severe single-triangle tear (> 1.5x edge length and > 4 units): immediate reject.
+                if (dd2 > Math.Max(16f, 2.25f * refEdge2)) return true;
+                // Moderate incoherent deformation (> 0.75x edge length and > 2 units) on 2+ triangles: repacked stream.
+                if (dd2 > Math.Max(4f, 0.5625f * refEdge2) && ++bad >= 2) return true;
+            }
+            return false;
+        }
+
+        private static float MaxEdgeSq(in Vector3 a, in Vector3 b, in Vector3 c)
+        {
+            float abx = b.x - a.x, aby = b.y - a.y, abz = b.z - a.z;
+            float bcx = c.x - b.x, bcy = c.y - b.y, bcz = c.z - b.z;
+            float cax = a.x - c.x, cay = a.y - c.y, caz = a.z - c.z;
+            return Math.Max(abx * abx + aby * aby + abz * abz,
+                Math.Max(bcx * bcx + bcy * bcy + bcz * bcz, cax * cax + cay * cay + caz * caz));
+        }
 
         /// <summary>
         /// Lane B36: whether any vertex of the group at <paramref name="at"/> (in the shown capture; <paramref name="from"/>
@@ -214,7 +294,10 @@ namespace FFXU.Runtime.Effects
                 int from = _match[i];
                 if (from < 0) continue;
                 var d = now.Draws[i];
-                int group = Group(d.Vertices);
+                int group = Group(in d);
+                if (!float.IsPositiveInfinity(_warp2) && group > 4
+                    && TrianglesScrambled(now, in d, fromPositions, fromColours, from, flags, need, useFlags: true))
+                    continue;
                 for (int g = 0; g + group <= d.Vertices; g += group)
                 {
                     if (Jumped(now, from + g, d.First + g, group, flags, need)) continue;
@@ -246,7 +329,10 @@ namespace FFXU.Runtime.Effects
                 int from = _match[i];
                 if (from < 0) continue;
                 var d = now.Draws[i];
-                int group = Group(d.Vertices);
+                int group = Group(in d);
+                if (!float.IsPositiveInfinity(_warp2) && group > 4
+                    && TrianglesScrambled(now, in d, _fromPositions, _fromColours, from, _fromFlags, 0, useFlags: false))
+                    continue;
                 for (int g = 0; g + group <= d.Vertices; g += group)
                 {
                     if (Jumped(now, from + g, d.First + g, group)) continue;
@@ -299,7 +385,10 @@ namespace FFXU.Runtime.Effects
                 int from = _match[i];
                 if (from < 0) continue;
                 var d = now.Draws[i];
-                int group = Group(d.Vertices);
+                int group = Group(in d);
+                if (!float.IsPositiveInfinity(_warp2) && group > 4
+                    && TrianglesScrambled(now, in d, _fromPositions, _fromColours, from, _fromFlags, 0, useFlags: false))
+                    continue;
                 for (int g = 0; g + group <= d.Vertices; g += group)
                 {
                     // lane B36: a particle that jumped is drawn as the game has it (the same rule as Starts)

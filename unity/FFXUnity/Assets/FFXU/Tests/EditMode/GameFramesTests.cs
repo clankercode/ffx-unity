@@ -598,4 +598,84 @@ public sealed class GameFramesTests
         blend.Starts(first);
         for (int i = 0; i < first.VertexCount; i++) Assert.AreEqual((Vector4)first.Colours[i], blend.StartColours[i], $"colour {i}");
     }
+
+    /// <summary>Lane B383: an indexed non-quad triangle mesh draw (3 vertices per triangle, IndexCount == Vertices).</summary>
+    private static EffectDrawView.Frame TriMesh(uint update, Vector3[] positions)
+    {
+        var f = new EffectDrawView.Frame();
+        SetUpdate(f, update);
+        int n = positions.Length;
+        EffectDrawView.Grow(ref f.Positions, n); EffectDrawView.Grow(ref f.Colours, n);
+        EffectDrawView.Grow(ref f.Uvs, n); EffectDrawView.Grow(ref f.Indices, n);
+        for (int i = 0; i < n; i++)
+        {
+            f.Positions[i] = positions[i];
+            f.Colours[i] = Color.white;
+            f.Uvs[i] = new Vector2(0.5f, 0.5f);
+            f.Indices[i] = i;
+        }
+        f.Draws.Add(new EffectDrawView.Draw { Key = 0x46650900000000Aul, First = 0, Vertices = n, IndexFirst = 0, IndexCount = n, Texture = "ice" });
+        f.VertexCount = n;
+        f.IndexCount = n;
+        return f;
+    }
+
+    [Test]
+    public void ScrambledTriangleMeshStreamDoesNotBlendWhileCoherentMeshStillBlends()
+    {
+        // Lane B383 (owner reports 1604 & 1606): FFX's model-VFX / KeDttMdl fills compact backface-culled triangles
+        // into fixed buffers (e.g. 357/384 verts on Shiva's ice crystals, 768 verts on Anima's shockwaves). When a
+        // triangle is culled, every later triangle shifts left by 3 vertices; vertex k jumps 10-35 units (under
+        // WarpDistance = 50), so EffectBlend tore every crystal into exploding spikes.
+        // Build 4 triangles (12 vertices: divisible by 4, NOT quads because IndexCount == Vertices == 12).
+        Vector3[] frameA =
+        {
+            new(0, 0, 0), new(4, 0, 0), new(2, 4, 0),       // tri 0
+            new(10, 0, 0), new(14, 0, 0), new(12, 4, 0),    // tri 1
+            new(0, 18, 0), new(4, 18, 0), new(2, 22, 0),    // tri 2
+            new(15, 18, 0), new(19, 18, 0), new(17, 22, 0), // tri 3
+        };
+        // Frame B: tri 0 culled, tri 1..3 shift left by one triangle, tail collapsed — every vertex jump is 10..26 (< 50!).
+        Vector3[] frameBScrambled =
+        {
+            new(10, 0, 0), new(14, 0, 0), new(12, 4, 0),    // was tri 1 (jump 10)
+            new(0, 18, 0), new(4, 18, 0), new(2, 22, 0),    // was tri 2 (jump 20.6)
+            new(15, 18, 0), new(19, 18, 0), new(17, 22, 0), // was tri 3 (jump 15)
+            new(5, 5, 0), new(5, 5, 0), new(5, 5, 0),       // collapsed tail (jump ~18)
+        };
+        // Twist vertices differently inside the shifted slots (as different crystal facets have different shapes/orientations)
+        frameBScrambled[1] = new(16, 1, 3);
+        frameBScrambled[4] = new(3, 25, -4);
+        frameBScrambled[7] = new(21, 14, 5);
+
+        var blend = new EffectBlend();
+        blend.Begin(TriMesh(10, frameA), true, 50f);
+        var scrambled = TriMesh(11, frameBScrambled);
+        blend.Begin(scrambled, true, 50f);
+        blend.Starts(scrambled);
+        for (int i = 0; i < scrambled.VertexCount; i++)
+            Assert.AreEqual(scrambled.Positions[i], blend.StartPositions[i], $"scrambled mesh vertex {i} must not blend");
+
+        // A coherently moving 12-vertex triangle mesh (every triangle translates by (2, 1, 0)) MUST still blend smoothly!
+        var frameBCoherent = new Vector3[frameA.Length];
+        for (int i = 0; i < frameA.Length; i++) frameBCoherent[i] = frameA[i] + new Vector3(2, 1, 0);
+        var blend2 = new EffectBlend();
+        blend2.Begin(TriMesh(20, frameA), true, 50f);
+        var coherent = TriMesh(21, frameBCoherent);
+        blend2.Begin(coherent, true, 50f);
+        blend2.Starts(coherent);
+        for (int i = 0; i < coherent.VertexCount; i++)
+            Assert.AreEqual(frameA[i], blend2.StartPositions[i], $"coherent mesh vertex {i} must still blend");
+
+        // A 12-vertex triangle mesh (IndexCount == 12, NOT quads!) with one vertex jumping > warp must reject the
+        // WHOLE draw rather than splitting triangles across 4-vertex groups.
+        var frameBOneWarp = (Vector3[])frameBCoherent.Clone();
+        frameBOneWarp[5] += new Vector3(60, 0, 0); // vertex 5 is in tri 1 (indices 3,4,5) -> crosses 4-vertex boundary (0..3 / 4..7)!
+        var blend3 = new EffectBlend();
+        blend3.Begin(TriMesh(30, frameA), true, 50f);
+        var warped = TriMesh(31, frameBOneWarp);
+        blend3.Begin(warped, true, 50f);
+        blend3.Starts(warped);
+        Assert.AreEqual(warped.Positions[3], blend3.StartPositions[3], "vertex 3 of triangle (3,4,5) must not tear from warped vertex 5");
+    }
 }

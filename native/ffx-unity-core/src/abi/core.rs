@@ -242,6 +242,12 @@ pub unsafe extern "C" fn ffxu_selfcheck_full_gauge(g: *mut Game, actor: u32) -> 
 pub unsafe extern "C" fn ffxu_selfcheck_unlock_wakka_reels(g: *mut Game) -> i32 {
     unsafe { with_game(g, |g| i32::from(g.unlock_wakka_reels_for_self_check())) }
 }
+/// Lane B383 (self-check only): sets `SAVE_MENU` bit `0x800` (Aeons: Normal) so
+/// developer saves play full summon intros; refused outside `--bench-full-summons`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_selfcheck_full_summons(g: *mut Game) -> i32 {
+    unsafe { with_game(g, |g| i32::from(g.enable_full_summons_for_self_check())) }
+}
 /// Development only (lane B310): enables `ffxu_request_battle_win` for the game
 /// the next `ffxu_start` creates (one-shot: that start takes it). Without it
 /// every request is refused, so release builds cannot force battle wins.
