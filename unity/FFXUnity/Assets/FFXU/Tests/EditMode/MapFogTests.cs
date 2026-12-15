@@ -363,6 +363,143 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void TickFogBumpsFogUiRevisionWhenAnimationSettlesWithoutByteChange()
+        {
+            // Review B397: near the top of cubic smoothstep (e.g. u = 0.98 -> Ease = 0.9988 -> R8 255), all mask bytes
+            // can already equal their final quantized values before the animation timer expires. When the next tick
+            // finishes the animation without changing a byte, FogUiRevision must still increment so Esc-menu stills
+            // redraw any marker whose alpha was still slightly below 1.0.
+            var go = new GameObject("MapFog TickFog settle test");
+            MapRenderer? renderer = null;
+            try
+            {
+                var view = go.AddComponent<MapView>();
+                const System.Reflection.BindingFlags any = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+                renderer = new MapRenderer();
+                typeof(MapView).GetField("_renderer", any)!.SetValue(view, renderer);
+                var tickFog = typeof(MapView).GetMethod("TickFog", any)!;
+
+                var before = new byte[MapFog.BitmapBytes];
+                RevealDiamond(before, 10, 10);
+                var after = (byte[])before.Clone();
+                RevealDiamond(after, 35, 35);
+
+                renderer.SetFog(true, false, -500f, 500f, 40f, before, true, now: 10.0);
+                renderer.SetFog(true, false, -500f, 500f, 40f, after, true, now: 11.0);
+                // Advance to u = 0.999 (Ease(0.999) = 0.999997 -> every texel already quantizes to its final byte).
+                tickFog.Invoke(view, new object[] { 11.4995 });
+                Assert.That(view.FogAnimating, Is.True, "animation should still be active just before 0.5 s");
+                int revBeforeSettle = view.FogUiRevision;
+
+                // Advance past 0.5 s: animation settles to false even though no R8 byte changed.
+                tickFog.Invoke(view, new object[] { 11.55 });
+                Assert.That(view.FogAnimating, Is.False);
+                Assert.That(view.FogUiRevision, Is.GreaterThan(revBeforeSettle),
+                    "settling from FogAnimating=true to false must bump FogUiRevision even when no mask byte changed");
+            }
+            finally
+            {
+                renderer?.Dispose();
+                UnityEngine.Object.DestroyImmediate(go);
+            }
+        }
+
+        [Test]
+        public void NotifyFogSettingChangedKeepsSnapPendingWhileRoomNotReadyOrEmpty()
+        {
+            // Review B397: toggling or polling fog while the room is still loading (_roomReady == false) or before
+            // Guide_RevealFog reveals any cells (_fogRevealedBits == 0) must keep _fogSnapNext true so the room's
+            // initial reveal snaps immediately instead of fading in from black.
+            var go = new GameObject("MapFog snap guard test");
+            MapRenderer? renderer = null;
+            try
+            {
+                var view = go.AddComponent<MapView>();
+                const System.Reflection.BindingFlags any = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+                renderer = new MapRenderer();
+                typeof(MapView).GetField("_renderer", any)!.SetValue(view, renderer);
+                typeof(MapView).GetField("_fogRoomActive", any)!.SetValue(view, true);
+                typeof(MapView).GetField("_roomReady", any)!.SetValue(view, false);
+                typeof(MapView).GetField("_fogRevealedBits", any)!.SetValue(view, 0);
+
+                view.NotifyFogSettingChanged();
+                bool snapNext = (bool)typeof(MapView).GetField("_fogSnapNext", any)!.GetValue(view);
+                Assert.That(snapNext, Is.True, "_fogSnapNext must stay true until room is ready and initial bits are revealed");
+            }
+            finally
+            {
+                renderer?.Dispose();
+                UnityEngine.Object.DestroyImmediate(go);
+            }
+        }
+
+        [Test]
+        public void RoomLoadWithZeroInitialBitsAndMidLoadPollsSnapsFirstReveal()
+        {
+            // Review B397: on room entry, native guide+0x70 can report active=1 with 0 bits while the room is loading
+            // (or before the first Guide_RevealFog tick), and Lua ffxu.map.fog() may poll before MapView.Tick runs.
+            // The player's initial reveal must snap at once (no fade from black) while subsequent walking animates,
+            // and a same-room save load that gains bits during loading must also snap immediately.
+            var go = new GameObject("MapFog room load snap test");
+            MapRenderer? renderer = null;
+            try
+            {
+                var view = go.AddComponent<MapView>();
+                const System.Reflection.BindingFlags any = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+                renderer = new MapRenderer();
+                typeof(MapView).GetField("_renderer", any)!.SetValue(view, renderer);
+                var bitmap = (byte[])typeof(MapView).GetField("_fogBitmap", any)!.GetValue(view);
+                var roomReadyField = typeof(MapView).GetField("_roomReady", any)!;
+
+                FFXU.Interop.FfxGame.MapFogInfo MakeInfo(uint gen, uint bits) => new()
+                {
+                    Generation = gen,
+                    Active = 1,
+                    Changed = 1,
+                    RevealedBits = bits,
+                    OriginX = -500f,
+                    OriginZ = 500f,
+                    CellSize = 40f,
+                    GridSize = 64,
+                };
+
+                // Frame 1: room still loading, guide attached with 0 revealed bits.
+                Array.Clear(bitmap, 0, bitmap.Length);
+                roomReadyField.SetValue(view, false);
+                var info0 = MakeInfo(1, 0);
+                view.ApplyPolledFog(in info0, loading: true, now: 10.0);
+                Assert.That(view.FogAnimating, Is.False);
+
+                // Frame 2: room ready, first Guide_RevealFog tick reveals initial diamond around (10,10). Must SNAP.
+                RevealDiamond(bitmap, 10, 10);
+                roomReadyField.SetValue(view, true);
+                var info1 = MakeInfo(2, 13);
+                view.ApplyPolledFog(in info1, loading: false, now: 10.05);
+                Assert.That(view.FogAnimating, Is.False, "initial reveal on room load must snap, not fade from black");
+                Assert.That(SmoothMaskCell(renderer, 10, 10), Is.GreaterThanOrEqualTo(229));
+
+                // Frame 3: player walks into (25,25). Must ANIMATE smoothly.
+                RevealDiamond(bitmap, 25, 25);
+                var info2 = MakeInfo(3, 26);
+                view.ApplyPolledFog(in info2, loading: false, now: 10.50);
+                Assert.That(view.FogAnimating, Is.True, "first walking reveal after room load must animate");
+                Assert.That(SmoothMaskCell(renderer, 25, 25), Is.LessThan(20));
+
+                // Frame 4: same-room save load gaining bits while loading=true. Must SNAP immediately.
+                RevealDiamond(bitmap, 45, 45);
+                var info3 = MakeInfo(4, 39);
+                view.ApplyPolledFog(in info3, loading: true, now: 10.60);
+                Assert.That(view.FogAnimating, Is.False, "same-room save load gaining bits must snap immediately");
+                Assert.That(SmoothMaskCell(renderer, 45, 45), Is.GreaterThanOrEqualTo(229));
+            }
+            finally
+            {
+                renderer?.Dispose();
+                UnityEngine.Object.DestroyImmediate(go);
+            }
+        }
+
+        [Test]
         public void MaskRebuildsWhenBitsChangedWhileFogWasOff()
         {
             // Review B371: bits the game revealed (or another fog room's bitmap) while Fog of war was off must show
