@@ -1094,7 +1094,8 @@ namespace FFXU.Tests
             _view.HandleOpenInput(Pad(button: 4096));
             Assert.That(_view.Screen, Is.Empty, "A on Resume closes the menu");
 
-            // B is the menu's Back on the bar too
+            // B is the menu's Back on the bar too (Resume closed the menu: open it again, as Esc would)
+            _view.OpenForTest();
             _view.SelectHome(PauseView.HomeRow.Mods);
             PadDownToTheBar(page);
             _view.HandleOpenInput(Pad(button: 8192));
