@@ -29,6 +29,12 @@ namespace FFXU.Modding
     {
         public string Id = "", Label = "", Description = "";
         public bool Collapsed;
+        /// <summary>
+        /// Lane B415: the mod marked the section <c>cheats = true</c> (its rows run cheats only). While Settings ›
+        /// Mods › "Allow cheat mods" is off, the loader hands the page this section locked: collapsed, greyed, and
+        /// not to expand. Sections a mod leaves unmarked never lock, whatever the mod's manifest says.
+        /// </summary>
+        public bool RequiresCheats;
     }
 
     /// <summary>One inline button inside a <see cref="ModMenuAction"/> added with <c>ffxu.menu.row</c> (API 16).</summary>
@@ -90,7 +96,7 @@ namespace FFXU.Modding
                 throw new ScriptRuntimeException($"ffxu.menu.section: the id must be 1 to {ActionIdLength} characters");
             if (label.Trim().Length == 0)
                 throw new ScriptRuntimeException("ffxu.menu.section: the label is empty");
-            bool collapsed = false;
+            bool collapsed = false, requiresCheats = false;
             string description = "";
             if (a.Count > 2 && !a[2].IsNil())
             {
@@ -115,6 +121,15 @@ namespace FFXU.Modding
                             throw new ScriptRuntimeException("ffxu.menu.section: opts.description must be a string");
                         description = desc.String;
                     }
+                    // lane B415: cheats = true marks a section whose rows are cheats; Esc › Mods keeps it collapsed and
+                    // greyed while "Allow cheat mods" is off. An older build ignores the key (nothing locks there)
+                    var ch = opts.Get("cheats");
+                    if (!ch.IsNil())
+                    {
+                        if (ch.Type != DataType.Boolean)
+                            throw new ScriptRuntimeException("ffxu.menu.section: opts.cheats must be a boolean");
+                        requiresCheats = ch.Boolean;
+                    }
                 }
                 else
                 {
@@ -127,12 +142,16 @@ namespace FFXU.Modding
                 if (old.Id == id)
                 {
                     old.Label = label; old.Description = description; old.Collapsed = collapsed;
+                    old.RequiresCheats = requiresCheats;
                     ActionsVersion++;
                     return DynValue.True;
                 }
             if (m.MenuSections.Count >= MaxSections)
                 throw new ScriptRuntimeException($"ffxu.menu.section: a mod may add {MaxSections} sections at most");
-            m.MenuSections.Add(new ModMenuSection { Id = id, Label = label, Description = description, Collapsed = collapsed });
+            m.MenuSections.Add(new ModMenuSection
+            {
+                Id = id, Label = label, Description = description, Collapsed = collapsed, RequiresCheats = requiresCheats,
+            });
             ActionsVersion++;
             return DynValue.True;
         }

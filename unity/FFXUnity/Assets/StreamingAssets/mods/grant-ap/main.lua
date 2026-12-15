@@ -139,6 +139,7 @@ local function register_sphere_groups()
   for _, g in ipairs(GROUPS) do
     ffxu.menu.section("sph-" .. g.id, g.label, {
       collapsed = true,
+      cheats = true,
       description = "Grant x1 or x99 of each " .. g.label:lower():gsub("spheres$", "sphere")
         .. " to the inventory (names from the game's kernel).",
     })
@@ -180,10 +181,12 @@ end
 -- 1. Collapsible sections
 ffxu.menu.section("party-ap", "Party AP", {
   collapsed = false,
+  cheats = true,
   description = "Grant AP or a sphere level to every party member who has joined.",
 })
 ffxu.menu.section("members", "Party Members", {
   collapsed = true,
+  cheats = true,
   description = "Expand to grant AP or a sphere level to an individual party member.",
 })
 

@@ -245,13 +245,12 @@ namespace FFXU.Runtime.UI
             return false;
         }
 
-        /// <summary>Tests: expands or collapses <paramref name="sectionId"/> of the open mod through the same rule a
-        /// press takes (lane B415's live run: expanding a cheats-locked section is refused here too).</summary>
-        internal bool SetSectionCollapsedForTest(string sectionId, bool collapsed)
+        /// <summary>Tests: whether <paramref name="sectionId"/> of the open mod is locked (cheats off).</summary>
+        internal bool IsSectionLocked(string sectionId)
         {
             if (_group == null || string.IsNullOrEmpty(sectionId)) return false;
             foreach (var s in _group.Sections)
-                if (s.Id == sectionId) { SetCollapsed(_group.ModId, s, collapsed); return true; }
+                if (s.Id == sectionId) return s.Locked;
             return false;
         }
 
@@ -337,18 +336,17 @@ namespace FFXU.Runtime.UI
 
         private bool IsCollapsed(string modId, ModActionSection section)
         {
-            // lane B415: a cheat mod whose "Allow cheat mods" is off stays collapsed (expanding is refused)
-            if (_group != null && _group.CheatsLocked) return true;
+            if (section.Locked) return true;
             string key = SectionKey(modId, section.Id);
             return _collapsed.TryGetValue(key, out bool val) ? val : section.Collapsed;
         }
 
         private void SetCollapsed(string modId, ModActionSection section, bool collapsed)
         {
-            // lane B415: expanding a locked mod's section is refused (the rows' clicks still reach the mod,
-            // whose cheat gate refuses with the existing toast). No note here: the page's description already
-            // is the cheats-off note for every locked row (SelectedDescription), so a SetNote would print it twice.
-            if (_group != null && _group.CheatsLocked && !collapsed) return;
+            // lane B415: a locked section (cheats = true, "Allow cheat mods" off) stays collapsed: Right and Enter on
+            // its header do nothing, and set no status note, because the description line already is the cheats-off
+            // note for that header (SelectedDescription); a SetNote here would print it twice (lead, still 05b)
+            if (section.Locked) return;
             _collapsed[SectionKey(modId, section.Id)] = collapsed;
             Rebuild(false);
         }
@@ -507,8 +505,7 @@ namespace FFXU.Runtime.UI
             var header = new VisualElement { name = "mod-section-" + section.Id };
             header.AddToClassList("pc-mod-section");
             if (collapsed) header.AddToClassList("pc-mod-section-collapsed");
-            // lane B415: locked (cheats off) sections grey out
-            if (_group != null && _group.CheatsLocked) header.AddToClassList("pc-mod-locked");
+            if (section.Locked) header.AddToClassList("pc-mod-section-locked");
 
             string glyph = collapsed ? "▸ " : "▾ ";
             var title = new Label(glyph + section.Label) { enableRichText = false, pickingMode = PickingMode.Ignore };
@@ -548,7 +545,6 @@ namespace FFXU.Runtime.UI
                 var row = new VisualElement { name = "mod-row-" + action.Id };
                 row.AddToClassList("pc-mod-btn-row");
                 if (inSection) row.AddToClassList("pc-mod-in-section");
-                if (_group != null && _group.CheatsLocked) row.AddToClassList("pc-mod-locked");
 
                 var name = new Label(action.Label) { enableRichText = false, pickingMode = PickingMode.Ignore };
                 name.AddToClassList("pc-mod-btn-name");
@@ -604,7 +600,6 @@ namespace FFXU.Runtime.UI
                 var row = new VisualElement { name = "mod-action-" + action.Id };
                 row.AddToClassList("pc-mod-action-row");
                 if (inSection) row.AddToClassList("pc-mod-in-section");
-                if (_group != null && _group.CheatsLocked) row.AddToClassList("pc-mod-locked");
 
                 var label = new Label(action.Label) { enableRichText = false, pickingMode = PickingMode.Ignore };
                 label.AddToClassList("pc-mod-action-label");
@@ -686,9 +681,9 @@ namespace FFXU.Runtime.UI
             if ((uint)_cursor >= (uint)count) return "";
             if (_richMode)
             {
-                // lane B415: a locked (cheats-off) mod's sections and rows all show the cheats-off note
-                if (_group != null && _group.CheatsLocked) return ModActions.CheatsOffNote;
                 var r = _visible[_cursor];
+                // lane B415: a locked (cheats-off) section's header shows the cheats-off note in place of its own
+                if (r.Kind == RowKind.SectionHeader && r.Section != null && r.Section.Locked) return ModActions.CheatsOffNote;
                 switch (r.Kind)
                 {
                     case RowKind.SectionHeader:
@@ -709,7 +704,7 @@ namespace FFXU.Runtime.UI
                 case Level.Mods: return _cursor == ModActions.Groups.Count
                     ? "The mods' last lines: what they wrote, their errors and why one was stopped (Copy, Clear, by mod)." : "";
                 case Level.Actions: return _group != null && _cursor < _group.Actions.Count
-                    ? (_group.CheatsLocked ? ModActions.CheatsOffNote : _group.Actions[_cursor].Description) : "";
+                    ? _group.Actions[_cursor].Description : "";
                 case Level.Filter: return _cursor < _found.Count ? _found[_cursor].Description : "";
                 default: return "";
             }
@@ -736,6 +731,16 @@ namespace FFXU.Runtime.UI
         internal VisualElement RowElementForTest(int row) => _richMode
             ? ((uint)row < (uint)_visible.Count ? _visible[row].Element : null)
             : _list.RowElement(row);
+
+        /// <summary>Tests: expands or collapses <paramref name="sectionId"/> of the open mod through the same rule a
+        /// press takes (a locked section refuses here as it does for the player).</summary>
+        internal bool SetSectionCollapsedForTest(string sectionId, bool collapsed)
+        {
+            if (_group == null || string.IsNullOrEmpty(sectionId)) return false;
+            foreach (var s in _group.Sections)
+                if (s.Id == sectionId) { SetCollapsed(_group.ModId, s, collapsed); return true; }
+            return false;
+        }
 
         private void BlurFilter()
         {

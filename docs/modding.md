@@ -671,12 +671,14 @@ A mod's actions go when it stops or reloads (its script adds them again).
 Cheats change the game through FFXU's own native code, never by a mod writing memory. A mod may use them only if its
 `mod.toml` says `cheats = true` **and** the player has turned on Settings › Mods › **Allow cheat mods** (off by default;
 `--allow-cheat-mods` turns it on for one run). Otherwise a call returns `false, reason` at once. Every use (granted or
-refused) writes one log line and shows one toast. While **Allow cheat mods** is off, every Esc › Mods section and row
-of a `cheats = true` mod also draws collapsed and greyed, its description replaced by the cheats-off note ("Cheats are
-off — turn them on in Settings › Mods › Allow cheat mods"), and expanding it is refused (lane B415: the loader marks
-the mod's group locked and the page locks it; flipping the switch rebuilds the page at once, with no mod reload). A
-click that still gets through — the page's filter, for example — is refused by the mod's own gate as below. When a
-call is refused, here or by the game thread, the log line
+refused) writes one log line and shows one toast. A section a mod declares with `cheats = true` (`ffxu.menu.section`,
+API 16) is a cheats-only section: while **Allow cheat mods** is off, Esc › Mods draws it collapsed and greyed, its
+description replaced by the cheats-off note ("Cheats are off — turn them on in Settings › Mods › Allow cheat mods"),
+and expanding it is refused (lane B415; flipping the switch rebuilds the page at once, with no mod reload). The lock is
+per section, not per mod: a mod that asks for cheats and also has rows that are none (the bundled airship-helper and
+primer-helper) declares only its cheat sections, and its other rows stay usable. A click that still gets through — the
+page's filter, for example — is refused by the gate as below. When a call is refused, here or by the game thread, the
+log line
 says what was asked and the whole reason, and the toast is the mod's name and the reason said short (`Primer Helper:
 cheats are off` while cheat mods are off, `Grant AP & Spheres: a menu is open` while a game menu is up), so the
 reason shows whole on the toast's one line; a name too wide beside its reason is cut with an ellipsis. A cheat asked
@@ -918,7 +920,7 @@ sections) and flattens matching buttons into directly runnable filter rows.
 
 | Call | What it does |
 | --- | --- |
-| `ffxu.menu.section(id, label[, opts])` | Adds or updates a collapsible section (up to 16 per mod). `opts` is an optional description string or `{ collapsed = bool, description = string }`. Collapsed state set by the player persists while the session runs. |
+| `ffxu.menu.section(id, label[, opts])` | Adds or updates a collapsible section (up to 16 per mod). `opts` is an optional description string or `{ collapsed = bool, description = string, cheats = bool }`. Collapsed state set by the player persists while the session runs. `cheats = true` marks a section whose rows are cheats: while Allow cheat mods is off, Esc › Mods keeps it locked (collapsed, greyed; see `ffxu.cheats` under API 12). The key came within API 16 without a version bump (lane B415): an older build ignores it and locks nothing. An update takes the new call's options whole, the mark included. |
 | `ffxu.menu.row(id, label, buttons[, opts])` | Adds or updates an inline button row (counts toward the 32-entry cap per mod; 1 to 8 buttons per row). Each button is `{ [id = string], label = string (32 chars max), fn = function, [description = string] }`. `opts` is an optional description string or `{ description = string, section = section_id }`. |
 | `ffxu.menu.action(id, label, fn[, desc_or_opts])` | In API 16, the fourth argument may also be a table `{ description = string, section = section_id }` to place a single-action row inside a collapsible section. |
 | `ffxu.menu.remove(id)` | Removes an action, button row, or section by `id`; returns `true` when found. |
@@ -939,7 +941,7 @@ safety gate as `grant_ap` (no save, battle, open game menu, sphere grid, save sc
 
 ```lua
 -- mod.toml: api = 16, cheats = true
-ffxu.menu.section("spheres", "Spheres (+99)", { collapsed = false })
+ffxu.menu.section("spheres", "Spheres (+99)", { collapsed = false, cheats = true })
 ffxu.menu.row("basic-spheres", "Add 99", {
   { id = "power", label = "Power ×99", fn = function() ffxu.cheats.grant_item("power_sphere", 99) end },
   { id = "all",   label = "All 4 ×99", fn = function()

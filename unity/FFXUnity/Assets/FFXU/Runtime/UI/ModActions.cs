@@ -9,6 +9,12 @@ namespace FFXU.Runtime.UI
     {
         public string Id = "", Label = "", Description = "";
         public bool Collapsed;
+        /// <summary>
+        /// Lane B415: the mod marked this section <c>cheats = true</c> and Settings › Mods › "Allow cheat mods" is
+        /// off (the loader sets it). The page keeps it collapsed and greyed and shows
+        /// <see cref="ModActions.CheatsOffNote"/> in place of its description.
+        /// </summary>
+        public bool Locked;
     }
 
     /// <summary>One inline button inside a button row (<c>ffxu.menu.row</c>, mod API 16).</summary>
@@ -59,14 +65,6 @@ namespace FFXU.Runtime.UI
         public string ModId = "", Name = "";
         public readonly List<ModActionSection> Sections = new List<ModActionSection>();
         public readonly List<ModAction> Actions = new List<ModAction>();
-        /// <summary>
-        /// True while this mod asked for cheats (<c>cheats = true</c> in mod.toml) and Settings › Mods ›
-        /// "Allow cheat mods" is off (lane B415): the loader sets it, and the page then draws the mod's
-        /// sections collapsed and greyed with the cheats-off note as their description. A click that still
-        /// gets through is refused by the mod's own cheat gate (the existing toast), so the lock stays one
-        /// host rule with no new Lua API.
-        /// </summary>
-        public bool CheatsLocked;
 
         /// <summary>Total runnable actions across plain rows and button rows.</summary>
         public int ActionCount
@@ -95,8 +93,8 @@ namespace FFXU.Runtime.UI
     /// </summary>
     public static class ModActions
     {
-        /// <summary>Lane B415: the description a locked (cheats-off) section or row shows instead of the
-        /// mod's own, and the note an expand attempt sets.</summary>
+        /// <summary>Lane B415: the description a locked (<see cref="ModActionSection.Locked"/>) section header shows
+        /// instead of the mod's own: once, on the description line.</summary>
         public const string CheatsOffNote = "Cheats are off — turn them on in Settings › Mods › Allow cheat mods.";
 
         private static readonly List<ModActionGroup> List = new List<ModActionGroup>();
