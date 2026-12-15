@@ -113,8 +113,46 @@ namespace FFXU.Runtime
         {
             var args = Environment.GetCommandLineArgs();
             _automated = Application.isBatchMode || IsAutomated(args);
-            _requested = !_automated && InitialVisibility(BuildFlavor.IsDev, args);
+            _requested = !_automated && WantsCard(BuildFlavor.IsDev, args);
             IsShowing = false;
+        }
+
+        /// <summary>
+        /// Whether the card starts shown: the session's wish (<see cref="InitialVisibility"/>: the dev default or
+        /// <c>--fps</c>/<c>--no-fps</c>), or a <c>--fps-card=</c> preset, which <c>--no-fps</c> still overrides.
+        /// </summary>
+        internal static bool WantsCard(bool dev, string[] args) => InitialVisibility(dev || ApplyPreset(args), args);
+
+        /// <summary>
+        /// <c>--fps-card=[fps|ticks][,rate|time]</c> names the tab and view the card opens on (the tab first, then
+        /// its view), for screenshots and checks that cannot click. The last one on the command line wins.
+        /// </summary>
+        internal static bool ApplyPreset(string[] args)
+        {
+            const string prefix = "--fps-card=";
+            for (int i = args.Length - 1; i > 0; i--)
+            {
+                if (!args[i].StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) continue;
+                ApplyPreset(args[i].Substring(prefix.Length));
+                return true;
+            }
+            return false;
+        }
+
+        /// <summary>Sets what a <c>--fps-card=</c> value names; a word it does not know changes nothing.</summary>
+        internal static void ApplyPreset(string value)
+        {
+            foreach (string word in value.Split(','))
+            {
+                switch (word.Trim().ToLowerInvariant())
+                {
+                    case "fps": _tab = HudTab.Fps; break;
+                    case "ticks": _tab = HudTab.Ticks; break;
+                    case "rate": _views[(int)_tab] = HudView.Rate; break;
+                    case "time": _views[(int)_tab] = HudView.Time; break;
+                }
+            }
+            _choiceVersion++;
         }
 
         /// <summary>The controls check (lane B54): in an automated run the HUD isn't installed, and with it nothing

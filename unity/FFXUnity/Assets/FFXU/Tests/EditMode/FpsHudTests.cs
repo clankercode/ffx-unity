@@ -27,6 +27,45 @@ namespace FFXU.Tests
             Assert.That(FpsHud.InitialVisibility(true, new[] { "player", "--fps", "--no-fps" }), Is.False);
         }
 
+        // The tab and view are the enums' values (0 Fps/Rate, 1 Ticks/Time): the enums are internal.
+        [TestCase("ticks,time", 1, 1)]
+        [TestCase("ticks", 1, 0)]
+        [TestCase("time", 0, 1)]
+        [TestCase(" TICKS , TIME ", 1, 1)]
+        public void APresetNamesTheTabAndThenItsView(string value, int tab, int view)
+        {
+            FpsHud.ResetChoices();
+            FpsHud.ApplyPreset(value);
+            Assert.That((int)FpsHud.Tab, Is.EqualTo(tab));
+            Assert.That((int)FpsHud.ViewOf(FpsHud.Tab), Is.EqualTo(view));
+        }
+
+        [Test]
+        public void TheLastPresetWinsAndTheOtherTabKeepsItsView()
+        {
+            FpsHud.ResetChoices();
+            Assert.That(FpsHud.ApplyPreset(new[] { "player", "--fps-card=ticks,time", "--fps-card=time" }), Is.True);
+            Assert.That(FpsHud.Tab, Is.EqualTo(FpsHud.HudTab.Fps), "the last preset names no tab");
+            Assert.That(FpsHud.ViewOf(FpsHud.HudTab.Fps), Is.EqualTo(FpsHud.HudView.Time));
+            Assert.That(FpsHud.ViewOf(FpsHud.HudTab.Ticks), Is.EqualTo(FpsHud.HudView.Rate), "only the named tab's view");
+            FpsHud.ResetChoices();
+            Assert.That(FpsHud.ApplyPreset(new[] { "player", "--fps-card=bogus", "--fps" }), Is.True);
+            Assert.That(FpsHud.Tab, Is.EqualTo(FpsHud.HudTab.Fps));
+            Assert.That(FpsHud.ViewOf(FpsHud.HudTab.Fps), Is.EqualTo(FpsHud.HudView.Rate));
+            Assert.That(FpsHud.ApplyPreset(new[] { "player", "--fps", "--devsave=7" }), Is.False);
+        }
+
+        [Test]
+        public void APresetShowsTheCardUnlessNoFps()
+        {
+            // The flag is for screenshots, so it shows the card like a dev build does; --no-fps still wins.
+            FpsHud.ResetChoices();
+            Assert.That(FpsHud.WantsCard(false, new[] { "player", "--fps-card=ticks" }), Is.True);
+            Assert.That(FpsHud.WantsCard(false, new[] { "player", "--no-fps", "--fps-card=ticks" }), Is.False);
+            Assert.That(FpsHud.WantsCard(false, new[] { "player" }), Is.False, "a release build without a preset");
+            Assert.That(FpsHud.IsAutomated(new[] { "player", "--fps-card=ticks" }), Is.False, "not an automation run");
+        }
+
         [TestCase("--shot")]
         [TestCase("--shot=file.png")]
         [TestCase("--shot-dir=dir")]
