@@ -403,6 +403,13 @@ to `34,0,7` hold Melusine, Kusariqqu, Aerouge, Buer and Qactuars. For comparing:
   drawn share and box (in disc radii), `at the edge` when the box touches the slot's edge (no crop then), and the
   crop and light chosen.
 
+## Character outfits
+
+Settings › Graphics › Character models (lanes B302, B439, `Runtime/Look/ModelDetail/README.md`): Yuna is
+FFX / FFX-2 / Wedding dress, Rikku FFX / FFX-2. `--yuna-outfit=ffx|x2|wedding` (alias `--x2-yuna=...`; a bare
+`--x2-yuna` means FFX-2) and `--x2-rikku[=on|off]` pick them for a run and lock the row; `--no-x2-data` acts as if
+`FFX2_Data.vbf` were missing (the FFX-2 buttons grey out; the wedding dress is FFX data and stays).
+
 ## Ragdoll check
 
 KO'd fighters fall as ragdolls in the Remastered look (lane R5, `Runtime/Battle/Ragdolls/README.md`). The setting is "KO'd fighters: Ragdoll / Classic" on the Game page; `--ragdolls=on|off` overrides it for a run, and `--look=classic` always keeps the game's own behaviour.
