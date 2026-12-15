@@ -734,15 +734,20 @@ namespace FFXU.Runtime.SelfTests
                 // Return cursor to slot 0 (Tidus) and test mouse hover over slot 1 (Wakka)
                 if (count >= 2)
                 {
-                    while (picker.State.Cursor != 0)
+                    int guard = 0;
+                    while (picker.State.Cursor != 0 && guard++ < count + 2)
                     {
-                        int step = PartyPickerDriver.Step(picker.State.Cursor, 0, picker.State.Rows);
+                        int before = picker.State.Cursor;
+                        int step = PartyPickerDriver.Step(before, 0, picker.State.Rows);
                         if (step != 0) host.TapUpdates(step);
-                        yield return WaitUpdates(host, 4);
+                        yield return WaitUntil(() => picker.State.InputReady && picker.State.Cursor != before, "walk cursor toward 0");
+                        if (_done) yield break;
                     }
-                    yield return WaitSeconds(0.25);
+                    yield return WaitUntil(() => picker.State.InputReady && picker.State.Cursor == 0, "cursor at 0 for hover check");
+                    if (_done) yield break;
+                    yield return WaitSeconds(0.28);
                     picker.HoverForTest(1, true);
-                    yield return WaitSeconds(0.25);
+                    yield return WaitSeconds(0.28);
                     yield return Capture($"{++_shot:00}-hover-1-over-0-{look}.png");
                     picker.HoverForTest(1, false);
                     yield return WaitSeconds(0.2);

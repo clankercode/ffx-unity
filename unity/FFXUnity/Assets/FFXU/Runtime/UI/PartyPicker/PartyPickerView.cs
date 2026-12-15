@@ -388,7 +388,8 @@ namespace FFXU.Runtime.UI.PartyPicker
                 return PickerMode.None;
             }
             if (!_warmDone) { _warmDone = true; _layer.style.opacity = 1f; }
-            ulong key = PartyPickerModel.ChangeKey(_state, s, mode, look, text.Language);
+            ulong key = PartyPickerModel.ChangeKey(_state, s, mode, look, text.Language)
+                ^ ((ulong)Looks.ModelDetail.ModelDetailSettings.Revision * 0x9e3779b97f4a7c15ul);
             if (_hasChangeKey && key == _lastChangeKey && mode == _shown
                 && (mode != PickerMode.Page || ReferenceEquals(_lastStripHost, stripHost)))
                 return mode;
@@ -486,7 +487,7 @@ namespace FFXU.Runtime.UI.PartyPicker
             _hover = -1;
             _lastCursor = -1;
             _hoverOverCursor = false;
-            _modelsLayer.Clear();
+            _modelsLayer.Reset();
             _hasChangeKey = false;
             _lastStripHost = null;
             _driver.Reset();
@@ -1112,7 +1113,7 @@ namespace FFXU.Runtime.UI.PartyPicker
             generateVisualContent += Generate;
         }
 
-        internal void Clear()
+        internal void Reset()
         {
             if (_count == 0 && _lastAtlas == null) return;
             _count = 0;

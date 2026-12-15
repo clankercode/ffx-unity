@@ -39,7 +39,6 @@ namespace FFXU.Runtime.UI.PartyPicker
         private const float CellEdgeMargin = 0.03f;
         private const float BodySideMargin = 0.02f;
         private const float GearSideMargin = 0.015f;
-        private const float MaxInwardYaw = 72f;
         private const int IdleEnvelopeSamples = 4;
         /// <summary>The most character models kept (the party, a guest and room to spare); unused ones past it are destroyed.</summary>
         internal const int MaxKept = 12;
@@ -2206,7 +2205,8 @@ namespace FFXU.Runtime.UI.PartyPicker
                 float overLeft = float.IsFinite(safeMin) ? Math.Max(0f, (safeMin - maxShift) - bestMin) : 0f;
                 float overRight = float.IsFinite(safeMax) ? Math.Max(0f, bestMax - (safeMax + maxShift)) : 0f;
                 int preferDir = overLeft >= overRight ? 1 : -1;
-                for (int step = 6; step <= (int)MaxInwardYaw; step += 6)
+                int maxInward = Mathf.RoundToInt(PickerFraming.MaxInwardYawFor(m.GameModel));
+                for (int step = 6; step <= maxInward; step += 6)
                 {
                     float target = preferDir * step;
                     MeasureCachedExtent(cell, m, count, strip: false, hasYawOverride: true, yawTarget: target, out float cMin, out float cMax);
@@ -2635,8 +2635,9 @@ namespace FFXU.Runtime.UI.PartyPicker
         }
 
         /// <summary>Lane B382: test seam exposing <see cref="CellViewDir"/> with per-character yaw/pitch.</summary>
-        internal static Vector3 CellViewDirForTest(int cell, int count, float focus, bool strip, string? gameModel = null, string? visualModel = null) =>
-            CellViewDir(cell, count, focus, strip, false, 0f, gameModel, visualModel);
+        internal static Vector3 CellViewDirForTest(int cell, int count, float focus, bool strip, string? gameModel = null, string? visualModel = null,
+            bool hasYawOverride = false, float yawTarget = 0f) =>
+            CellViewDir(cell, count, focus, strip, hasYawOverride, yawTarget, gameModel, visualModel);
 
         /// <summary>Ensemble arc yaw &amp; heroic pitch for cell <paramref name="cell"/> of <paramref name="count"/>.</summary>
         private Vector3 CellViewDir(int cell, int count, float focus, bool hasYawOverride = false, float yawTarget = 0f,
@@ -2649,22 +2650,21 @@ namespace FFXU.Runtime.UI.PartyPicker
             float yaw;
             if (strip || count <= 1)
             {
-                yaw = Mathf.Lerp(14f, 6f, focus);
+                yaw = Mathf.Lerp(14f, 6f, focus) + PickerFraming.CharacterYawOffset(gameModel);
             }
             else if (hasYawOverride)
             {
-                // Keep overridden edge cards near their foreshortened 3/4 angle with a subtle 4 deg turn-in on focus.
-                float restYaw = yawTarget + (yawTarget >= 0f ? -4f : 4f);
-                yaw = Mathf.Lerp(restYaw, yawTarget, focus);
+                // Keep overridden edge cards near their foreshortened 3/4 angle, turning 4 deg closer to the camera on focus.
+                float focusYaw = yawTarget + (yawTarget >= 0f ? -4f : 4f);
+                yaw = Mathf.Lerp(yawTarget, focusYaw, focus);
             }
             else
             {
                 // Left-of-center companions angle slightly right; right-of-center angle slightly left (E33 semicircle).
                 float u = 2f * cell / (count - 1) - 1f;
                 float baseYaw = 12f - u * 13f;
-                yaw = Mathf.Lerp(baseYaw, 6f, focus);
+                yaw = Mathf.Lerp(baseYaw, 6f, focus) + PickerFraming.CharacterYawOffset(gameModel);
             }
-            yaw += PickerFraming.CharacterYawOffset(gameModel);
             float pitch = (strip ? 0.06f : Mathf.Lerp(0.08f, 0.025f, focus)) + PickerFraming.CharacterPitchOffset(gameModel, visualModel);
             return (Quaternion.AngleAxis(yaw, Vector3.up) * new Vector3(0f, pitch, -1f)).normalized;
         }
@@ -3023,12 +3023,20 @@ namespace FFXU.Runtime.UI.PartyPicker
         }
 
         /// <summary>
-        /// Lane B382: per-character camera yaw offset (degrees around +Y) in the party picker stage. Tidus's FFX battle
-        /// idle turns his torso strongly to viewer-right; orbiting the camera viewer-right (-26 deg) faces him cleanly
-        /// toward the lens without altering any model. Other party members already face the camera well.
+        /// Lane B382: per-character camera yaw offset (degrees around +Y) in the party picker stage for un-overridden
+        /// views. Tidus's FFX battle idle turns his head slightly viewer-right; -8 deg faces him cleanly toward the lens
+        /// without swinging his torso sideways or altering any model. Other party members already face the camera well.
         /// </summary>
         public static float CharacterYawOffset(string? gameModel) =>
-            string.Equals(gameModel, "c001", StringComparison.OrdinalIgnoreCase) ? -26f : 0f;
+            string.Equals(gameModel, "c001", StringComparison.OrdinalIgnoreCase) ? -8f : 0f;
+
+        /// <summary>
+        /// Lane B382: maximum inward edge-foreshortening yaw (degrees) in <see cref="PartyPickerStage"/>. Tidus's long
+        /// sword previously pushed B260's edge search up to 60-72 deg (nearly profile); capping him at 48 deg (44 deg
+        /// when focused) keeps his chest and face clearly toward the camera while keeping him cleanly on his plinth.
+        /// </summary>
+        public static float MaxInwardYawFor(string? gameModel) =>
+            string.Equals(gameModel, "c001", StringComparison.OrdinalIgnoreCase) ? 48f : 72f;
 
         /// <summary>
         /// Lane B382: per-character camera pitch offset in the party picker stage. Elevates the camera slightly (+0.10,
