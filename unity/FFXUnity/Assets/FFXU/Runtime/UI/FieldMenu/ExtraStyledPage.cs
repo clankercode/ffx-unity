@@ -7,6 +7,7 @@ using System.Collections.Generic;
 using FFXU.Api;
 using FFXU.Interop;
 using FFXU.Runtime.Allocation;
+using FFXU.Runtime.EquipmentMarks;
 using UnityEngine;
 using UnityEngine.UIElements;
 
@@ -600,7 +601,7 @@ namespace FFXU.Runtime.UI.FieldMenu
             internal int GameIndex = -1;
             private int _touch = -1;
             private bool _enabled;
-            private readonly Label _mark, _name, _detail, _badge;
+            private readonly Label _mark, _gearMark, _name, _detail, _price, _equipped, _badge;
 
             internal Slot(VisualElement parent, string name, ExtraRowList list)
             {
@@ -608,9 +609,17 @@ namespace FFXU.Runtime.UI.FieldMenu
                 Root.AddToClassList("equip-row");
                 parent.Add(Root);
                 _mark = Ui.Label(Root, "equip-row-mark", "");
+                _gearMark = Ui.Label(Root, "ui-gear-mark", "");
+                Ui.Show(_gearMark, false);
                 _name = Ui.Label(Root, "equip-row-name", "");
                 _detail = Ui.Label(Root, "equip-row-dots", "");
                 _detail.AddToClassList("xm-row-detail");
+                _price = Ui.Label(Root, "xm-row-price", "");
+                Ui.Show(_price, false);
+                _equipped = Ui.Label(Root, "equip-row-badge", "Equipped");
+                _equipped.AddToClassList("equip-badge-equipped");
+                _equipped.AddToClassList("xm-row-equipped");
+                Ui.Show(_equipped, false);
                 _badge = Ui.Label(Root, "equip-row-badge", "");
                 Ui.Show(Root, false);
                 Root.RegisterCallback<PointerEnterEvent>(_ => { if (GameIndex >= 0) list._hover(GameIndex); });
@@ -645,13 +654,28 @@ namespace FFXU.Runtime.UI.FieldMenu
                 _enabled = r.Enabled;
                 Ui.Show(Root, true);
                 Ui.Text(_mark, r.Cursor ? "▸" : "");
+                bool hasGearMark = r.Mark != EquipmentMark.None;
+                Ui.Show(_gearMark, hasGearMark);
+                if (hasGearMark)
+                {
+                    Ui.Text(_gearMark, EquipmentMarkText.Glyph(r.Mark));
+                    _gearMark.EnableInClassList("ui-gear-mark-sale", r.Mark == EquipmentMark.ForSale);
+                    _gearMark.EnableInClassList("ui-gear-mark-fav", r.Mark == EquipmentMark.Favourite);
+                }
                 Ui.Text(_name, r.Name);
-                Ui.Text(_detail, r.Detail);
-                Ui.Show(_detail, r.Detail.Length > 0);
-                Ui.Text(_badge, r.Badge);
-                Ui.Show(_badge, r.Badge.Length > 0);
+                string detail = r.Detail ?? "";
+                Ui.Text(_detail, detail);
+                Ui.Show(_detail, detail.Length > 0);
+                string price = r.Price ?? "";
+                Ui.Text(_price, price);
+                Ui.Show(_price, price.Length > 0);
+                Ui.Show(_equipped, r.Equipped);
+                string badge = r.Badge ?? "";
+                Ui.Text(_badge, badge);
+                Ui.Show(_badge, badge.Length > 0);
                 Root.EnableInClassList("equip-row-selected", r.Cursor);
                 Root.EnableInClassList("equip-row-hovered", r.Hovered && !r.Cursor);
+                Root.EnableInClassList("equip-row-worn", r.Equipped);
                 Root.EnableInClassList("xm-row-disabled", r.Greyed);
                 Root.EnableInClassList("xm-row-short", r.Short);
             }
