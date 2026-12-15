@@ -282,6 +282,30 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void FogOfWarSurvivesSaveAndLoad()
+        {
+            // Lane B377 (the B371 review's follow-up c): the player's choice is in settings.json and comes back on load
+            string dir = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "ffxu-fog-of-war-" + Guid.NewGuid().ToString("N"))).FullName;
+            try
+            {
+                Assert.That(UserSettings.Load(dir).Minimap.FogOfWar, Is.True, "no settings file yet: on");
+                File.WriteAllText(Path.Combine(dir, "settings.json"), "{\"Master\":0.8}");
+                Assert.That(UserSettings.Load(dir).Minimap.FogOfWar, Is.True, "a settings file from before the setting: on");
+                var settings = new UserSettings();
+                settings.Minimap.FogOfWar = false;
+                settings.Save(dir);
+                Assert.That(UserSettings.Load(dir).Minimap.FogOfWar, Is.False, "off, after a save and a load");
+                settings.Minimap.FogOfWar = true;
+                settings.Save(dir);
+                Assert.That(UserSettings.Load(dir).Minimap.FogOfWar, Is.True, "on again, after a save and a load");
+            }
+            finally
+            {
+                if (Directory.Exists(dir)) Directory.Delete(dir, true);
+            }
+        }
+
+        [Test]
         public void OptionsPanelInterfacePageHasFogOfWarToggleAndHonoursCliPin()
         {
             bool savedBefore = UserSettings.Current.Minimap.FogOfWar;

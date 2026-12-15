@@ -21,7 +21,7 @@ namespace FFXU.Tests.EditMode
     public sealed class MapViewLoadRoomTests
     {
         // public and non-public, instance and static: MapView.Instance is a public static property with a private setter
-        private const System.Reflection.BindingFlags Private = System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic
+        private const System.Reflection.BindingFlags Any = System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic
             | System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Static;
         /// <summary>The frames one window holds: a small object a frame is many for the collector to count at once.</summary>
         private const int Frames = 4096;
@@ -44,7 +44,7 @@ namespace FFXU.Tests.EditMode
         public void DropView()
         {
             // Awake may have made this the instance, and OnDestroy does not run on every edit-mode teardown
-            typeof(MapView).GetProperty("Instance", Private)!.SetValue(null, _previous);
+            typeof(MapView).GetProperty("Instance", Any)!.SetValue(null, _previous);
             if (_go != null) UnityEngine.Object.DestroyImmediate(_go);
         }
 
@@ -57,7 +57,7 @@ namespace FFXU.Tests.EditMode
             return s;
         }
 
-        private void Set(string field, object? value) => typeof(MapView).GetField(field, Private)!.SetValue(_view, value);
+        private void Set(string field, object? value) => typeof(MapView).GetField(field, Any)!.SetValue(_view, value);
 
         /// <summary>
         /// The least bytes of the counter's windows, each of <see cref="Frames"/> frames of <see cref="MapView.LoadRoom"/>
