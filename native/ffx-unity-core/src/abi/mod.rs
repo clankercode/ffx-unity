@@ -33,7 +33,7 @@ mod items; // lane B151 (items-page)
 mod status_overdrive; // lane B162 (status-page)
 mod fx;
 mod import_recent; // lane B8 (loading screens)
-mod map; // lane B12 (map)
+pub(crate) mod map; // lane B12 (map)
 mod media;
 mod minigame; // lane B163 (small-fixes)
 mod lightning; // lane B248 (thunder-plains)

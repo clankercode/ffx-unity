@@ -22,6 +22,7 @@ namespace FFXU.Runtime
         private ClassicLibrary? _library;
         private Camera? _camera;
         private ClassicLibrary.Instance? _map, _parked;
+        private readonly SkinMirrorCull _mapMirrorCull = new();
         private string _parkedLevel = "", _loadingLevel = "";
         private string _mapAssetLevel = "", _parkedAssetLevel = "", _loadingAssetLevel = "";
         private Task<ClassicLibrary.Instance?>? _loadingMap;
@@ -667,6 +668,7 @@ namespace FFXU.Runtime
             if (_parkedAssetLevel.Length > 0 && _parkedAssetLevel != assetLevel && _parkedAssetLevel != _mapAssetLevel)
                 _library!.Unload("map", _parkedAssetLevel);
             if (_map != null) FarScenerySkirt.ApplyVisibility(_map.Skirts, false);
+            _mapMirrorCull.Dispose();
             _parked = _map; _parkedLevel = MapLevel; _parkedAssetLevel = _mapAssetLevel;
             _parked?.Root.SetActive(false);
             _map = model; MapLevel = level; _mapAssetLevel = assetLevel;
@@ -691,6 +693,7 @@ namespace FFXU.Runtime
             _mapAnimations = model != null ? TextureAnimations.Load(_library!, "map", assetLevel) : null;
             _layers.Show(assetLevel, level);
             IndexObjects();
+            if (model != null) _mapMirrorCull.Sync(model, maybeBoneMirrored: false);
             string assetTag = assetLevel != level ? $" [assets {assetLevel}]" : "";
             Debug.Log($"ffx: map {level}{assetTag} shown{(model == null ? " (2D layers only)" : "")} (characters held {RevealHoldMs:F0} ms)");
             ClassicLibrary.MapTrace?.Invoke("shown", level, $"characters held {RevealHoldMs:F0} ms");
@@ -1715,6 +1718,10 @@ namespace FFXU.Runtime
             }
         }
 
+        internal static bool HasNegativeMapObjectPose(MapObjectEntry entry) =>
+            (entry.CurPose.Solid && entry.CurPose.Scale.x < 0f)
+            || (entry.Interpolates && entry.PrevPose.Solid && entry.PrevPose.Scale.x < 0f);
+
         private void UpdateObjects(GameStateView view, Snapshot s)
         {
             int placed = 0, unmatched = 0, moved = 0;
@@ -1726,6 +1733,7 @@ namespace FFXU.Runtime
                 bool cut = view.Cut;
                 float alpha = view.Alpha;
                 float span = view.Span;
+                bool anyNegativeScale = false;
                 foreach (var obj in s.Objects)
                 {
                     _previousObjects.TryGetValue(obj.Id, out var prev);
@@ -1734,9 +1742,11 @@ namespace FFXU.Runtime
                         if (!_objectNodes.TryGetValue((obj.Id, k), out var entry)) { unmatched++; continue; }
                         ApplyObjectMesh(entry, obj, prev, k, decoded, cut, alpha, span, _noMorph, _morphs, _morphBlock,
                             ref moved, probe, ref tMatrix, ref tTransform, ref tMorph);
+                        if (HasNegativeMapObjectPose(entry)) anyNegativeScale = true;
                         placed++;
                     }
                 }
+                _mapMirrorCull.Sync(_map, maybeBoneMirrored: anyNegativeScale);
             }
             if (probe)
             {
@@ -1745,6 +1755,23 @@ namespace FFXU.Runtime
                 BenchProbe.AddTicks("objects/morph", tMorph);
             }
             ObjectsPlaced = placed; ObjectsUnmatched = unmatched; Morphed = (_morphs.Count, moved);
+        }
+
+        /// <summary>Lane B369: live drawn transform and interpolation state of a map object mesh (for self-tests).</summary>
+        internal bool TryGetObjectTransform(uint objId, int meshIndex, out Transform? transform, out bool enabled, out bool interpolates)
+        {
+            if (_objectNodes.TryGetValue((objId, meshIndex), out var entry) && entry.Parts.Length > 0 && entry.Parts[0].Renderer != null)
+            {
+                var r = entry.Parts[0].Renderer;
+                transform = r.transform;
+                enabled = r.enabled && r.gameObject.activeInHierarchy;
+                interpolates = entry.Interpolates;
+                return true;
+            }
+            transform = null;
+            enabled = false;
+            interpolates = false;
+            return false;
         }
 
         // This layout is shared by the camera and map objects, but an object has no -Z camera convention.
@@ -2242,7 +2269,7 @@ namespace FFXU.Runtime
         internal static void DisposeActorFade(ref ActorFader? fader, SkinMirrorCull mirrorCull)
         {
             if (fader == null) return;
-            mirrorCull.Restore();
+            mirrorCull.Restore(fader);
             fader.Dispose();
             fader = null;
         }
@@ -3678,6 +3705,7 @@ namespace FFXU.Runtime
                 foreach (var task in list)
                     if (task.IsCompletedSuccessfully) task.Result?.DisposeCloth();
             _horizonFill?.Dispose(); _horizonFill = null;
+            _mapMirrorCull.Dispose();
             _map?.DisposeSkirts(); _parked?.DisposeSkirts();
             _mapAnimations?.Dispose(); _layers.Dispose(); // lane B19: the frames' textures
             _charTexAnim.Dispose(); // lane B324: character texture animation patches

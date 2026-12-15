@@ -1,5 +1,6 @@
 // Lane B295 (flora-wrong-places): no Remastered greenery on desert sand or in roofed stone tunnels, and generated
 // flora never fills the camera's view. One test per rule; each fails without its change.
+using System.Collections.Generic;
 using System.IO;
 using FFXU.Runtime.Looks.Flora;
 using FFXU.Runtime.Looks.Foliage;
@@ -101,6 +102,144 @@ namespace FFXU.Tests.EditMode
             };
             foreach (string s in shaders)
                 StringAssert.Contains("FloraViewFade(", File.ReadAllText(Path.Combine(root, s)), s);
+        }
+
+        [Test]
+        public void DryFloorBeneathUpperPoolGetsNoUnderwaterFlora()
+        {
+            // Lane B369 (owner report 1034, mtgz07): upper cave pool water at y = +51.1 with its own seabed rock
+            // at y = +10, and a dry lower cave walkway directly below at y = -117.
+            var waterSurface = new FloraUnderwater.WaterSurface();
+            waterSurface.AddMesh(
+                new[]
+                {
+                    new Vector3(0, 51.1f, 0), new Vector3(0, 51.1f, 120),
+                    new Vector3(120, 51.1f, 120), new Vector3(120, 51.1f, 0),
+                },
+                new[] { 0, 1, 2, 0, 2, 3 },
+                Matrix4x4.identity);
+
+            var upperSeabed = new FloraUnderwater.ExtractedSeabedPart
+            {
+                Verts = new[]
+                {
+                    new Vector3(0, 10f, 0), new Vector3(0, 10f, 120),
+                    new Vector3(120, 10f, 120), new Vector3(120, 10f, 0),
+                },
+                Norms = new[] { Vector3.up, Vector3.up, Vector3.up, Vector3.up },
+                Cols = new[] { Color.white, Color.white, Color.white, Color.white },
+                OpaqueSubmeshes = new List<(int[], Vector4)> { (new[] { 0, 1, 2, 0, 2, 3 }, Vector4.one) },
+                ToWorld = Matrix4x4.identity,
+                MinY = 10f,
+                MaxY = 10f,
+            };
+
+            var dryLowerTunnel = new FloraUnderwater.ExtractedSeabedPart
+            {
+                Verts = new[]
+                {
+                    new Vector3(10, -117f, 10), new Vector3(10, -117f, 110),
+                    new Vector3(110, -117f, 110), new Vector3(110, -117f, 10),
+                },
+                Norms = new[] { Vector3.up, Vector3.up, Vector3.up, Vector3.up },
+                Cols = new[] { Color.white, Color.white, Color.white, Color.white },
+                OpaqueSubmeshes = new List<(int[], Vector4)> { (new[] { 0, 1, 2, 0, 2, 3 }, Vector4.one) },
+                ToWorld = Matrix4x4.identity,
+                MinY = -117f,
+                MaxY = -117f,
+            };
+
+            var data = FloraUnderwater.ComputeData(
+                new[] { upperSeabed, dryLowerTunnel },
+                51.1f, Rect.MinMaxRect(0, 0, 120, 120), true, waterSurface);
+
+            int upperCount = 0, lowerCount = 0;
+            foreach (var item in data.AllItems)
+            {
+                if (item.Position.y > 0f) upperCount++;
+                else if (item.Position.y < -50f) lowerCount++;
+            }
+            Assert.That(upperCount, Is.GreaterThan(50), "the real upper-pool seabed keeps its underwater flora");
+            Assert.That(lowerCount, Is.EqualTo(0), "a dry floor separated from upper water by solid rock gets zero underwater flora");
+        }
+
+        [Test]
+        public void GagazetCavesAreIndoorsWithNoSeaFlora()
+        {
+            var cave6 = FoliageWindTable.ForRoom("/map/mtgz/mtgz06/");
+            var cave7 = FoliageWindTable.ForRoom("/map/mtgz/mtgz07/");
+            var trail = FoliageWindTable.ForRoom("/map/mtgz/mtgz00/");
+            Assert.That(cave6.Strength, Is.LessThanOrEqualTo(FloraBiomeRules.IndoorWindMax), "mtgz06 Mountain Cave is indoors");
+            Assert.That(cave7.Strength, Is.LessThanOrEqualTo(FloraBiomeRules.IndoorWindMax), "mtgz07 Submerged Passage is indoors");
+            Assert.That(trail.Strength, Is.GreaterThan(0.5f), "mtgz00 open mountain trail keeps ExposedWind");
+            Assert.IsFalse(FloraBiomeRules.AllowsSeaFlora(cave6.Strength, 0f, false), "mtgz06 refuses sea flora even if ceiling probe is absent");
+            Assert.IsFalse(FloraBiomeRules.AllowsSeaFlora(cave7.Strength, 0f, false), "mtgz07 refuses sea flora even if ceiling probe is absent");
+        }
+
+        [Test]
+        public void SolidOccluderOpenSeabedQueriesStayFastAtScale()
+        {
+            // Lane B369 review: dense seabed rooms (bjyt02, cdsp08, bsil03) carry 8k-25k opaque triangles inside the
+            // water footprint. Open seabed queries (all cell geometry at y <= yLo) must short-circuit without scanning
+            // every seabed triangle on every query.
+            const int grid = 70; // 70*70*2 = 9,800 triangles packed inside 200x200 u
+            const float size = 200f;
+            var verts = new Vector3[(grid + 1) * (grid + 1)];
+            for (int iz = 0; iz <= grid; iz++)
+                for (int ix = 0; ix <= grid; ix++)
+                    verts[iz * (grid + 1) + ix] = new Vector3(ix * (size / grid), 10f, iz * (size / grid));
+            var tris = new int[grid * grid * 6];
+            int p = 0;
+            for (int iz = 0; iz < grid; iz++)
+                for (int ix = 0; ix < grid; ix++)
+                {
+                    int v0 = iz * (grid + 1) + ix;
+                    int v1 = v0 + 1;
+                    int v2 = v0 + (grid + 1);
+                    int v3 = v2 + 1;
+                    tris[p++] = v0; tris[p++] = v2; tris[p++] = v1;
+                    tris[p++] = v1; tris[p++] = v2; tris[p++] = v3;
+                }
+
+            var occ = new FloraUnderwater.SolidOccluder();
+            occ.AddMesh(verts, tris, Matrix4x4.identity, 0f, size, 0f, size, 120f - FloraUnderwater.OcclusionClearance);
+            // Add an upper solid shelf in one corner so global MaxY > yLo and per-cell MaxY must short-circuit open cells.
+            occ.AddMesh(
+                new[] { new Vector3(180f, 60f, 180f), new Vector3(180f, 60f, 200f), new Vector3(200f, 60f, 200f), new Vector3(200f, 60f, 180f) },
+                new[] { 0, 1, 2, 0, 2, 3 },
+                Matrix4x4.identity, 0f, size, 0f, size, 120f - FloraUnderwater.OcclusionClearance);
+            Assert.IsTrue(occ.HasTriangles);
+            Assert.IsTrue(occ.HasSolidBetween(190f, 11.5f, 118.5f, 190f), "corner shelf above y=11.5 occludes");
+
+            // Warm up JIT once, then time 60,000 open-seabed queries (typical ComputeData budget on dense rooms)
+            Assert.IsFalse(occ.HasSolidBetween(50f, 11.5f, 118.5f, 50f));
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            int hits = 0;
+            for (int i = 0; i < 60000; i++)
+            {
+                float x = ((i * 73) % 1700) * 0.1f + 0.5f;
+                float z = ((i * 137) % 1700) * 0.1f + 0.5f;
+                if (occ.HasSolidBetween(x, 11.5f, 118.5f, z)) hits++;
+            }
+            sw.Stop();
+            Assert.That(hits, Is.EqualTo(0), "open seabed has no solid occluder above y=11.5");
+            Assert.That(sw.ElapsedMilliseconds, Is.LessThan(50),
+                $"60k open-seabed HasSolidBetween queries took {sw.ElapsedMilliseconds} ms (must short-circuit cells below yLo)");
+        }
+
+        [Test]
+        public void HiddenDynamicObjectsDoNotCountTowardCeiling()
+        {
+            // Lane B369 review: ceiling coverage counts visible parts (including tall multi-level cave shells like
+            // mtgz06 obj 3) and zone-culled static map sections (obj 0 / null, like mtgz07 cave0Shape1..5), but skips
+            // sky domes and hidden dynamic/script-toggled objects (obj > 0) that may be off-screen debris or props
+            // hidden until a later cutscene.
+            Assert.IsFalse(FoliageRuntime.CountsTowardCeiling(isSky: true, visible: true, objId: 0), "sky dome never counts");
+            Assert.IsTrue(FoliageRuntime.CountsTowardCeiling(isSky: false, visible: true, objId: 3), "visible ceiling part (mtgz06) counts");
+            Assert.IsTrue(FoliageRuntime.CountsTowardCeiling(isSky: false, visible: false, objId: 0), "zone-culled static cave shell (mtgz07) counts");
+            Assert.IsTrue(FoliageRuntime.CountsTowardCeiling(isSky: false, visible: false, objId: -1), "static part without positive ObjId counts");
+            Assert.IsTrue(FoliageRuntime.CountsTowardCeiling(isSky: false, visible: false, objId: null), "static part without ObjId counts");
+            Assert.IsFalse(FoliageRuntime.CountsTowardCeiling(isSky: false, visible: false, objId: 12), "hidden dynamic/script object (obj > 0) must not count");
         }
     }
 }

@@ -1,0 +1,416 @@
+#nullable enable
+using System;
+using System.Collections.Generic;
+using System.IO;
+using FFXU.Modding;
+using FFXU.Runtime;
+using FFXU.Runtime.RoomMap;
+using FFXU.Runtime.UI;
+using NUnit.Framework;
+using UnityEngine;
+using UnityEngine.UIElements;
+
+namespace FFXU.Tests.EditMode
+{
+    public sealed class MapFogTests
+    {
+        private static readonly int[] DiamondDx = { 0, -1, 0, 1, -2, -1, 0, 1, 2, -1, 0, 1, 0 };
+        private static readonly int[] DiamondDz = { -2, -1, -1, -1, 0, 0, 0, 0, 0, 1, 1, 1, 2 };
+
+        private static void RevealDiamond(byte[] bitmap, int ix, int iz)
+        {
+            for (int i = 0; i < DiamondDx.Length; i++)
+            {
+                int cx = Mathf.Clamp(ix + DiamondDx[i], 0, MapFog.GridSize - 1);
+                int cz = Mathf.Clamp(iz + DiamondDz[i], 0, MapFog.GridSize - 1);
+                int bit = cz * MapFog.GridSize + cx;
+                bitmap[bit >> 3] |= (byte)(1 << (bit & 7));
+            }
+        }
+
+        [Test]
+        public void CellTransformMatchesNativeGuideRevealFormula()
+        {
+            // Guide_RevealFog (0x0091f420):
+            //   ox = mesh[+0x90] * 10.0, oz = mesh[+0xa8] * 10.0
+            //   ix = clamp(trunc((x - ox) / 40.0), 0, 63)
+            //   iz = clamp(trunc((oz - z) / 40.0), 0, 63)
+            float ox = -112.5f * 10f; // -1125
+            float oz = 135.25f * 10f; // 1352.5
+
+            // Exact origin -> (0, 0)
+            Assert.That(MapFog.WorldToCell(ox, oz, ox, oz), Is.EqualTo((0, 0)));
+            // Inside cell (10, 20)
+            Assert.That(MapFog.WorldToCell(ox + 10f * 40f + 19.9f, oz - 20f * 40f - 39.9f, ox, oz), Is.EqualTo((10, 20)));
+            // Cell boundary (11, 21)
+            Assert.That(MapFog.WorldToCell(ox + 11f * 40f, oz - 21f * 40f, ox, oz), Is.EqualTo((11, 21)));
+            // Far corner clamped to 63
+            Assert.That(MapFog.WorldToCell(ox + 9999f, oz - 9999f, ox, oz), Is.EqualTo((63, 63)));
+            // Before origin clamped to 0
+            Assert.That(MapFog.WorldToCell(ox - 500f, oz + 500f, ox, oz), Is.EqualTo((0, 0)));
+            // Degenerate inputs are safe
+            Assert.That(MapFog.WorldToCell(float.NaN, 0f, ox, oz), Is.EqualTo((0, 0)));
+            Assert.That(MapFog.WorldToCell(0f, 0f, ox, oz, 0f), Is.EqualTo((0, 0)));
+        }
+
+        [Test]
+        public void ClassicMaskUnpacksKnownBitmapBitForBit()
+        {
+            var bmp = new byte[MapFog.BitmapBytes];
+            RevealDiamond(bmp, 10, 20);
+            var mask = new byte[MapFog.TotalCells];
+            MapFog.BuildClassicMask(bmp, mask);
+
+            int lit = 0;
+            for (int cz = 0; cz < MapFog.GridSize; cz++)
+                for (int cx = 0; cx < MapFog.GridSize; cx++)
+                {
+                    bool expected = Math.Abs(cx - 10) + Math.Abs(cz - 20) <= 2;
+                    byte v = mask[cz * MapFog.GridSize + cx];
+                    Assert.That(v, Is.EqualTo(expected ? (byte)255 : (byte)0), $"cell ({cx},{cz})");
+                    if (v != 0) lit++;
+                }
+            Assert.That(lit, Is.EqualTo(13));
+        }
+
+        [Test]
+        public void RemasteredSmoothMaskIsClearAtCentreZeroFarAwayAndSoftAtEdge()
+        {
+            var bmp = new byte[MapFog.BitmapBytes];
+            RevealDiamond(bmp, 32, 32);
+            var smooth = new byte[MapFog.SmoothSize * MapFog.SmoothSize];
+            var scratchA = new float[smooth.Length];
+            var scratchB = new float[smooth.Length];
+            MapFog.BuildSmoothMask(bmp, smooth, scratchA, scratchB);
+
+            // Centre of the revealed diamond (cell 32,32 -> texels 64..65,64..65) must reach full visibility (>= 0.90 smoothstep top).
+            byte centre = smooth[64 * MapFog.SmoothSize + 64];
+            Assert.That(centre, Is.GreaterThanOrEqualTo(229), "centre of revealed diamond should reach full visibility");
+
+            // Far unrevealed corner must stay 0.
+            Assert.That(smooth[0], Is.EqualTo(0));
+            Assert.That(smooth[smooth.Length - 1], Is.EqualTo(0));
+
+            // Boundary around the diamond must have smooth intermediate values (not binary 0/255 squares).
+            int intermediate = 0;
+            for (int i = 0; i < smooth.Length; i++)
+                if (smooth[i] > 10 && smooth[i] < 245) intermediate++;
+            Assert.That(intermediate, Is.GreaterThan(24), "smooth mask must have a feathered transition band");
+        }
+
+        [Test]
+        public void NoFogRoomsSkipPassAndToggleOffShowsAll()
+        {
+            Assert.That(MapFog.ShouldMask(roomHasFog: false, settingEnabled: true), Is.False);
+            Assert.That(MapFog.ShouldMask(roomHasFog: false, settingEnabled: false), Is.False);
+            Assert.That(MapFog.ShouldMask(roomHasFog: true, settingEnabled: false), Is.False);
+            Assert.That(MapFog.ShouldMask(roomHasFog: true, settingEnabled: true), Is.True);
+
+            var bmp = new byte[MapFog.BitmapBytes];
+            RevealDiamond(bmp, 5, 5);
+            using var renderer = new MapRenderer();
+            Assert.That(renderer.FogPassActive, Is.False);
+            Assert.That(renderer.FogPassDraws, Is.EqualTo(0));
+
+            // No-fog room: SetFog(false) is a no-op and never activates the fog pass.
+            Assert.That(renderer.SetFog(false, false, 0f, 0f, 40f, null, false), Is.False);
+            Assert.That(renderer.FogPassActive, Is.False);
+
+            // Fogged room with setting ON activates the fog pass.
+            Assert.That(renderer.SetFog(true, false, -500f, 500f, 40f, bmp, true), Is.True);
+            Assert.That(renderer.FogPassActive, Is.True);
+
+            // Unchanged call is a no-op.
+            Assert.That(renderer.SetFog(true, false, -500f, 500f, 40f, bmp, false), Is.False);
+
+            // Look switch to Classic rebuilds Classic mask and stays active.
+            Assert.That(renderer.SetFog(true, true, -500f, 500f, 40f, bmp, false), Is.True);
+            Assert.That(renderer.FogPassActive, Is.True);
+
+            // Toggle OFF disables the fog pass immediately.
+            Assert.That(renderer.SetFog(false, true, -500f, 500f, 40f, bmp, false), Is.True);
+            Assert.That(renderer.FogPassActive, Is.False);
+        }
+
+        private static byte ClassicMaskCell(MapRenderer renderer, int cx, int cz)
+        {
+            var field = typeof(MapRenderer).GetField("_fogClassicTex", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+            var tex = (Texture2D)field!.GetValue(renderer);
+            Assert.That(tex, Is.Not.Null, "classic fog mask texture");
+            return tex.GetPixelData<byte>(0)[cz * MapFog.GridSize + cx];
+        }
+
+        [Test]
+        public void MaskRebuildsWhenBitsChangedWhileFogWasOff()
+        {
+            // Review B371: bits the game revealed (or another fog room's bitmap) while Fog of war was off must show
+            // when it is turned back on; the mask must not be the one built before it was turned off.
+            var before = new byte[MapFog.BitmapBytes];
+            RevealDiamond(before, 5, 5);
+            using var renderer = new MapRenderer();
+            Assert.That(renderer.SetFog(true, true, -500f, 500f, 40f, before, true), Is.True);
+            Assert.That(ClassicMaskCell(renderer, 30, 30), Is.EqualTo(0));
+
+            // Off: PollFog still hands the renderer each changed bitmap (maskOn false, bitmapChanged true).
+            var walked = (byte[])before.Clone();
+            RevealDiamond(walked, 30, 30);
+            renderer.SetFog(false, true, -500f, 500f, 40f, walked, true);
+            Assert.That(renderer.FogPassActive, Is.False);
+
+            // On again with nothing new from the game this frame (NotifyFogSettingChanged passes bitmapChanged false).
+            Assert.That(renderer.SetFog(true, true, -500f, 500f, 40f, walked, false), Is.True);
+            Assert.That(ClassicMaskCell(renderer, 30, 30), Is.EqualTo(255), "cell walked while fog was off must be revealed");
+
+            // A room change clears the fog (SetFog(false, ..., null)); the next fog room's first bitmap must replace the mask.
+            renderer.SetFog(false, true, 0f, 0f, 40f, null, false);
+            var other = new byte[MapFog.BitmapBytes];
+            RevealDiamond(other, 50, 50);
+            Assert.That(renderer.SetFog(true, true, -500f, 500f, 40f, other, false), Is.True);
+            Assert.That(ClassicMaskCell(renderer, 30, 30), Is.EqualTo(0), "previous room's reveal must not leak into the next room");
+            Assert.That(ClassicMaskCell(renderer, 50, 50), Is.EqualTo(255));
+        }
+
+        [Test]
+        public void MapViewIsFogRevealedUsesWorldThenOrigin()
+        {
+            // Review B371: MapView.IsFogRevealed passed (origin, cell, world) into IsWorldRevealed(world, origin, cell).
+            var go = new GameObject("MapFog IsFogRevealed test");
+            try
+            {
+                var view = go.AddComponent<MapView>();
+                const System.Reflection.BindingFlags any = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+                var bitmap = (byte[])typeof(MapView).GetField("_fogBitmap", any)!.GetValue(view);
+                Array.Clear(bitmap, 0, bitmap.Length);
+                RevealDiamond(bitmap, 10, 20);
+                typeof(MapView).GetField("_fogRoomActive", any)!.SetValue(view, true);
+                typeof(MapView).GetField("_fogOriginX", any)!.SetValue(view, -1125f);
+                typeof(MapView).GetField("_fogOriginZ", any)!.SetValue(view, 1352.5f);
+                typeof(MapView).GetField("_fogCellSize", any)!.SetValue(view, 40f);
+
+                var inside = new Vector3(-1125f + 10.5f * 40f, 0f, 1352.5f - 20.5f * 40f);
+                var outside = new Vector3(-1125f + 40.5f * 40f, 0f, 1352.5f - 50.5f * 40f);
+                Assert.That(view.IsFogRevealed(inside), Is.True);
+                Assert.That(view.IsFogRevealed(outside), Is.False);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(go);
+            }
+        }
+
+        [Test]
+        public void FogInfoLayoutMatchesNativeHeader()
+        {
+            // ffxu_map_fog_info in ffx_unity_map.h: 8 four-byte fields, 32 bytes.
+            Assert.That(System.Runtime.InteropServices.Marshal.SizeOf<FFXU.Interop.FfxGame.MapFogInfo>(), Is.EqualTo(32));
+            string[] order = { "Generation", "Active", "Changed", "RevealedBits", "OriginX", "OriginZ", "CellSize", "GridSize" };
+            for (int i = 0; i < order.Length; i++)
+                Assert.That((int)System.Runtime.InteropServices.Marshal.OffsetOf<FFXU.Interop.FfxGame.MapFogInfo>(order[i]), Is.EqualTo(i * 4), order[i]);
+        }
+
+        [Test]
+        public void MarkersFollowFogRulesAndAlwaysShowPlayerAndDestination()
+        {
+            var bmp = new byte[MapFog.BitmapBytes];
+            float ox = -200f, oz = 200f;
+            RevealDiamond(bmp, 5, 5); // reveals around (0, 0)
+            var revealedPos = new Vector3(ox + 5.5f * 40f, 0f, oz - 5.5f * 40f);
+            var hiddenPos = new Vector3(ox + 30.5f * 40f, 0f, oz - 30.5f * 40f);
+
+            // Player, Destination, Party and Ping always show even in completely unrevealed cells.
+            var empty = new byte[MapFog.BitmapBytes];
+            Assert.That(MapFog.ShowsMarker(true, empty, ox, oz, 40f, MarkerKind.Player, hiddenPos), Is.True);
+            Assert.That(MapFog.ShowsMarker(true, empty, ox, oz, 40f, MarkerKind.Destination, hiddenPos), Is.True);
+            Assert.That(MapFog.ShowsMarker(true, empty, ox, oz, 40f, MarkerKind.Party, hiddenPos), Is.True);
+            Assert.That(MapFog.ShowsMarker(true, empty, ox, oz, 40f, MarkerKind.Ping, hiddenPos), Is.True);
+
+            // Discovery markers hide in unrevealed cells and show in revealed cells.
+            foreach (var kind in new[] { MarkerKind.Chest, MarkerKind.OpenedChest, MarkerKind.Primer, MarkerKind.Exit, MarkerKind.SaveSphere, MarkerKind.Person, MarkerKind.Creature })
+            {
+                Assert.That(MapFog.ShowsMarker(true, bmp, ox, oz, 40f, kind, hiddenPos), Is.False, $"{kind} should hide in unrevealed cell");
+                Assert.That(MapFog.ShowsMarker(true, bmp, ox, oz, 40f, kind, revealedPos), Is.True, $"{kind} should show in revealed cell");
+                // Toggle off / no-fog shows all markers.
+                Assert.That(MapFog.ShowsMarker(false, empty, ox, oz, 40f, kind, hiddenPos), Is.True, $"{kind} should show when fog is off");
+            }
+        }
+
+        [Test]
+        public void WalkableRevealedShareComputesRatioOverWalkableFloorOnly()
+        {
+            // Two walkable triangles covering a 2x2 block of 40-unit cells at (0..80, 0..-80) -> cells (0..1, 0..1) = 4 cells.
+            // Plus one non-walkable triangle (colour.r = 255) far away that must be ignored.
+            var verts = new[]
+            {
+                new Vector3(0f, 0f, 0f), new Vector3(80f, 0f, 0f), new Vector3(80f, 0f, -80f), new Vector3(0f, 0f, -80f),
+                new Vector3(400f, 0f, -400f), new Vector3(440f, 0f, -400f), new Vector3(440f, 0f, -440f),
+            };
+            var cols = new[]
+            {
+                new Color32(0, 255, 0, 255), new Color32(0, 255, 0, 255), new Color32(0, 255, 0, 255), new Color32(0, 255, 0, 255),
+                new Color32(255, 0, 0, 255), new Color32(255, 0, 0, 255), new Color32(255, 0, 0, 255),
+            };
+            var indices = new[] { 0, 1, 2, 0, 2, 3, 4, 5, 6 };
+            var walk = new WalkGeometry
+            {
+                FloorVertices = verts,
+                FloorColours = cols,
+                FloorIndices = indices,
+            };
+
+            var mask = new ulong[MapFog.GridSize];
+            int total = MapFog.BuildWalkableCellMask(walk, 0f, 0f, 40f, mask);
+            Assert.That(total, Is.EqualTo(4));
+
+            var bmp = new byte[MapFog.BitmapBytes];
+            // Reveal 2 of the 4 walkable cells plus 1 non-walkable cell far away.
+            bmp[0] = 0b0000_0011; // (0,0) and (1,0)
+            bmp[10 * 8] = 1;      // (0,10) outside walkable floor
+            int walkableRev = MapFog.CountWalkableRevealed(bmp, mask);
+            Assert.That(walkableRev, Is.EqualTo(2));
+            Assert.That(MapFog.RevealedShare(true, 3, walkableRev, total), Is.EqualTo(0.5f).Within(1e-4f));
+            Assert.That(MapFog.RevealedShare(false, 0, 0, total), Is.EqualTo(1f));
+        }
+
+        [Test]
+        public void MapSettingsDefaultsFogOnAndHonoursCliOverrides()
+        {
+            var s = new MapSettings();
+            Assert.That(s.FogOfWar, Is.True);
+            Assert.That(s.WithOverrides(k => k == "minimap-fog" ? "off" : null).FogOfWar, Is.False);
+            Assert.That(s.WithOverrides(k => k == "minimap-fog" ? "on" : null).FogOfWar, Is.True);
+            Assert.That(s.WithOverrides(_ => null).FogOfWar, Is.True);
+        }
+
+        [Test]
+        public void OptionsPanelInterfacePageHasFogOfWarToggleAndHonoursCliPin()
+        {
+            bool savedBefore = UserSettings.Current.Minimap.FogOfWar;
+            GameObject? host = null;
+            PauseView? view = null;
+            PauseView? pinnedView = null;
+            try
+            {
+                OptionsPanel.MapFogArgForTest = null;
+                UserSettings.Current.Minimap.FogOfWar = true;
+                host = new GameObject("MapFog OptionsPanel test");
+                var ui = host.AddComponent<Ui>();
+                view = new PauseView(new VisualElement(), ui);
+                view.OpenForTest();
+                var options = view.Options;
+                options.Show(null, null);
+                options.SetCategory(OptionsPanel.InterfacePage);
+
+                Assert.That(options.TryRowTextForTest(OptionsPanel.InterfacePage, "Fog of war", out string before), Is.True);
+                Assert.That(before, Does.Contain("On"));
+                Assert.That(before, Does.Not.Contain("(command line)"));
+                Assert.That(options.TryRowEnabledForTest(OptionsPanel.InterfacePage, "Fog of war", out _, out bool greyBefore), Is.True);
+                Assert.That(greyBefore, Is.False);
+
+                Assert.That(options.FocusAndStepRowForTest(OptionsPanel.InterfacePage, "Fog of war", -1), Is.True);
+                Assert.That(UserSettings.Current.Minimap.FogOfWar, Is.False);
+                Assert.That(options.TryRowTextForTest(OptionsPanel.InterfacePage, "Fog of war", out string afterOff), Is.True);
+                Assert.That(afterOff, Does.Contain("Off"));
+
+                // CLI pin greys out the row and refuses toggling.
+                OptionsPanel.MapFogArgForTest = "off";
+                UserSettings.Current.Minimap.FogOfWar = true;
+                pinnedView = new PauseView(new VisualElement(), ui);
+                pinnedView.OpenForTest();
+                var pinned = pinnedView.Options;
+                pinned.Show(null, null);
+                pinned.SetCategory(OptionsPanel.InterfacePage);
+                Assert.That(pinned.TryRowEnabledForTest(OptionsPanel.InterfacePage, "Fog of war", out _, out bool greyPinned), Is.True);
+                Assert.That(greyPinned, Is.True);
+                Assert.That(pinned.TryRowTextForTest(OptionsPanel.InterfacePage, "Fog of war", out string pinnedText), Is.True);
+                Assert.That(pinnedText, Does.Contain("Off"));
+                Assert.That(pinned.FocusAndStepRowForTest(OptionsPanel.InterfacePage, "Fog of war", 1), Is.True);
+                Assert.That(UserSettings.Current.Minimap.FogOfWar, Is.True, "CLI-pinned row must not mutate saved preference");
+            }
+            finally
+            {
+                OptionsPanel.MapFogArgForTest = null;
+                UserSettings.Current.Minimap.FogOfWar = savedBefore;
+                pinnedView?.Dispose();
+                view?.Dispose();
+                if (host != null) UnityEngine.Object.DestroyImmediate(host);
+            }
+        }
+
+        private sealed class FakeMapServices : IModServices, IModMap
+        {
+            public readonly List<string> Logs = new();
+            public ModMapFogState Fog;
+            public ModMapFogState ReadMapFog() => Fog;
+            public void Log(string modId, string text, bool error) => Logs.Add(text);
+            public void Toast(string modId, string text, bool error) { }
+            public void SetPanel(string modId, string title, IReadOnlyList<string> lines) { }
+            public string? RequestSpeed(double speed) => null;
+            public string? RequestPause(object owner, bool on) => null;
+            public string? RequestQuickSave() => null;
+            public string? BindKey(string modId, string modName, string name, string key, string label) => null;
+            public void ReleaseKeys(string modId) { }
+            public string? ReadMonsterJson(int id) => null;
+            public string? RegisterFileOverride(string modId, string archivePath, string hostPath) => null;
+            public bool ClearFileOverride(string modId, string archivePath) => false;
+            public void ClearFileOverrides(string modId) { }
+            public string? ReadKernelJson(string table, int id, out string error) { error = ""; return null; }
+            public string? ReadMessage(string document, string key, out string error) { error = ""; return null; }
+            public ModFireState ReadFireState() => default;
+            public FFXU.Runtime.UI.Blitz.BlitzState? ReadBlitzState() => null;
+            public FFXU.Runtime.UI.FieldMenu.ExtraMenusState? ReadExtraMenusState() => null;
+            public string? SetFireTuning(string modId, float? brightness, float? warmth, bool? weaponFire, bool? bladeFire = null, bool? gearFire = null, string? bladeStyle = null) => null;
+            public void ClearFireTuning(string modId) { }
+            public int RegisterClipOverride(string modId, ModClipRequest request, out string error) { error = ""; return 0; }
+            public bool ClearClipOverride(string modId, int id) => false;
+            public void ClearClipOverrides(string modId) { }
+            public bool ReadRig(string model, out IReadOnlyList<string> bones, out IReadOnlyList<string> sockets, out string kind, out string error) { bones = Array.Empty<string>(); sockets = Array.Empty<string>(); kind = ""; error = ""; return false; }
+            public bool ReadSocket(int slot, string name, out ModSocket frame, out string error) { frame = default; error = ""; return false; }
+        }
+
+        [Test]
+        public void LuaApi19ExposesReadOnlyMapFogAndRevealedShare()
+        {
+            string dir = Path.Combine(Path.GetTempPath(), "ffxu-map-fog-api19-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(dir);
+            try
+            {
+                void WriteMod(string id, int api, string lua)
+                {
+                    string mdir = Path.Combine(dir, id);
+                    Directory.CreateDirectory(mdir);
+                    File.WriteAllText(Path.Combine(mdir, "mod.toml"), $"id = \"{id}\"\nname = \"{id}\"\nversion = \"1.0\"\napi = {api}\n");
+                    File.WriteAllText(Path.Combine(mdir, "main.lua"), lua);
+                }
+
+                WriteMod("old18", 18, "ffxu.log('old18:' .. tostring(ffxu.map))");
+                WriteMod("fog19", 19, @"
+local f1 = ffxu.map.fog()
+local s1 = ffxu.map.revealed_share()
+local ok, err = pcall(function() f1.active = false end)
+ffxu.log(string.format('active=%s enabled=%s share=%.2f cells=%d/%d walk=%d/%d s1=%.2f ro=%s',
+    tostring(f1.active), tostring(f1.enabled), f1.revealed_share, f1.revealed_cells, f1.total_cells,
+    f1.walkable_revealed, f1.walkable_total, s1, tostring(not ok)))
+local f2 = ffxu.map.fog()
+ffxu.log('cached=' .. tostring(f1 == f2))
+");
+
+                var svc = new FakeMapServices
+                {
+                    Fog = new ModMapFogState(true, true, true, 130, 4096, 80, 200, 0.4f, 7u),
+                };
+                var host = new ModHost(svc, new ModState());
+                host.LoadAll(dir);
+
+                Assert.That(host.Find("old18").Running, Is.True, host.Find("old18").Error);
+                Assert.That(host.Find("fog19").Running, Is.True, host.Find("fog19").Error);
+                Assert.That(svc.Logs, Has.Some.EqualTo("old18:nil"));
+                Assert.That(svc.Logs, Has.Some.EqualTo("active=true enabled=true share=0.40 cells=130/4096 walk=80/200 s1=0.40 ro=true"));
+                Assert.That(svc.Logs, Has.Some.EqualTo("cached=true"));
+            }
+            finally
+            {
+                if (Directory.Exists(dir)) Directory.Delete(dir, true);
+            }
+        }
+    }
+}

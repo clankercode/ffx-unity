@@ -11,22 +11,6 @@ namespace FFXU.Tests.EditMode
 {
     public sealed class EffectAllocTests
     {
-        // AllocCounter reads Boehm's process-wide total in the Linux editor, so background editor threads can
-        // occasionally land inside a single sample. Taking the minimum across a few fresh attempts ignores stray
-        // background noise while still failing deterministically when the body itself allocates.
-        private static long MinAllocatedBytes(Func<long> measureOnce, int attempts = 5)
-        {
-            Assert.That(AllocCounter.Available, Is.True, "EditMode requires a working AllocCounter source");
-            long best = long.MaxValue;
-            for (int i = 0; i < attempts && best > 0; i++)
-            {
-                long bytes = measureOnce();
-                Assert.That(bytes, Is.GreaterThanOrEqualTo(0), "AllocCounter.Since must succeed");
-                if (bytes < best) best = bytes;
-            }
-            return best;
-        }
-
         private static byte[] MakeWireCapture(uint update, int drawCount, int vertsPerDraw, string texture = "")
         {
             int quads = vertsPerDraw / 4;
@@ -104,7 +88,7 @@ namespace FFXU.Tests.EditMode
             warm.Starts(f2);
 
             EffectBlend last = null;
-            long allocated = MinAllocatedBytes(() =>
+            long allocated = Allocations.LeastBytes(() =>
             {
                 var blend = new EffectBlend();
                 last = blend;
@@ -157,7 +141,7 @@ namespace FFXU.Tests.EditMode
             warm.Begin(f1, true, EffectDrawView.WarpDistance);
             warm.Begin(f2, true, EffectDrawView.WarpDistance);
 
-            long allocated = MinAllocatedBytes(() =>
+            long allocated = Allocations.LeastBytes(() =>
             {
                 var blend = new EffectBlend();
                 long before = AllocCounter.TotalBytes();
@@ -177,7 +161,7 @@ namespace FFXU.Tests.EditMode
             var warm = new EffectDrawView.Frame();
             Assert.That(warm.Decode(wire, wire.Length), Is.True);
 
-            long allocated = MinAllocatedBytes(() =>
+            long allocated = Allocations.LeastBytes(() =>
             {
                 var frame = new EffectDrawView.Frame();
                 long before = AllocCounter.TotalBytes();
@@ -207,7 +191,7 @@ namespace FFXU.Tests.EditMode
                     Assert.That(arr.Length & (arr.Length - 1), Is.EqualTo(0), $"{start}->{need}: a power of two");
             }
 
-            long allocated = MinAllocatedBytes(() =>
+            long allocated = Allocations.LeastBytes(() =>
             {
                 var arr = new int[1024];
                 EffectDrawView.Grow(ref arr, 2604);
@@ -346,7 +330,7 @@ namespace FFXU.Tests.EditMode
             StepCycle(FallingWaterShapes.SettledAfter + 4);
             Assert.That(shapes.Count, Is.EqualTo(0));
 
-            long allocated = MinAllocatedBytes(() =>
+            long allocated = Allocations.LeastBytes(() =>
             {
                 long before = AllocCounter.TotalBytes();
                 StepCycle(FallingWaterShapes.SettledAfter + 4);
@@ -375,7 +359,7 @@ namespace FFXU.Tests.EditMode
             Assert.That(warm.Value.x, Is.EqualTo(0.03f).Within(1e-4f));
             Assert.That(warm.Value.y, Is.EqualTo(-0.05f).Within(1e-4f));
 
-            long allocated = MinAllocatedBytes(() =>
+            long allocated = Allocations.LeastBytes(() =>
             {
                 long before = AllocCounter.TotalBytes();
                 for (int i = 0; i < 30; i++)
@@ -401,7 +385,7 @@ namespace FFXU.Tests.EditMode
                 view.BuildForTest("/btlmap/kami/kami00_a/", owners, tex, bumpRevision: true);
                 view.BuildForTest("/btlmap/kami/kami00_a/", owners, tex, bumpRevision: true);
 
-                long allocated = MinAllocatedBytes(() =>
+                long allocated = Allocations.LeastBytes(() =>
                 {
                     long before = AllocCounter.TotalBytes();
                     for (int i = 0; i < 60; i++)
