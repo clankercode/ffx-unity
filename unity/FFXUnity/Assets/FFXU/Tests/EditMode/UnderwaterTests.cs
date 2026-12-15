@@ -28,7 +28,48 @@ namespace FFXU.Tests.EditMode
         public void AnUnknownFlagLeavesTheSetting(string arg) => Assert.IsNull(UnderwaterRuntime.Parse(arg));
 
         [Test]
-        public void TheLookIsOnByDefault() => Assert.AreEqual(UnderwaterLook.On, new UserSettings().Underwater);
+        public void TheLookIsOffByDefault() => Assert.AreEqual(UnderwaterLook.Off, new UserSettings().Underwater);
+
+        [Test]
+        public void OldSettingsFileDefaultsToOffOnceAndPicksStay()
+        {
+            string dir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "ffxu-underwater-test-" + System.Guid.NewGuid().ToString("N"));
+            System.IO.Directory.CreateDirectory(dir);
+            try
+            {
+                string path = System.IO.Path.Combine(dir, "settings.json");
+
+                // An older settings.json written before UnderwaterVersion existed holds the old default On (Clear):
+                // JsonUtility writes every field. It gets the new default Off once on load (the owner, 2026-12-15).
+                System.IO.File.WriteAllText(path, "{\"FrameLimit\":60,\"Underwater\":1}");
+                var loaded = UserSettings.Load(dir);
+                Assert.That(loaded.Underwater, Is.EqualTo(UnderwaterLook.Off), "old settings file gets the new default Off");
+                Assert.That(loaded.UnderwaterVersion, Is.EqualTo(1));
+
+                // Atmospheric was a real pick and stays across the migration.
+                System.IO.File.WriteAllText(path, "{\"FrameLimit\":60,\"Underwater\":2}");
+                var atmospheric = UserSettings.Load(dir);
+                Assert.That(atmospheric.Underwater, Is.EqualTo(UnderwaterLook.Atmospheric), "a player's Atmospheric stays");
+                Assert.That(atmospheric.UnderwaterVersion, Is.EqualTo(1));
+
+                // A file saved after the change (version 1) keeps On: it was the player's own pick.
+                System.IO.File.WriteAllText(path, "{\"FrameLimit\":60,\"Underwater\":1,\"UnderwaterVersion\":1}");
+                var pickedOn = UserSettings.Load(dir);
+                Assert.That(pickedOn.Underwater, Is.EqualTo(UnderwaterLook.On), "On picked after the change stays");
+                Assert.That(pickedOn.UnderwaterVersion, Is.EqualTo(1));
+
+                // A player's own Off survives a save and reload.
+                loaded.Underwater = UnderwaterLook.Off;
+                loaded.Save(dir);
+                var keptOff = UserSettings.Load(dir);
+                Assert.That(keptOff.Underwater, Is.EqualTo(UnderwaterLook.Off));
+                Assert.That(keptOff.UnderwaterVersion, Is.EqualTo(1));
+            }
+            finally
+            {
+                System.IO.Directory.Delete(dir, true);
+            }
+        }
 
         [Test]
         public void TheSettingSurvivesASave()
@@ -107,17 +148,18 @@ namespace FFXU.Tests.EditMode
             var atmos = JsonUtility.FromJson<UserSettings>(JsonUtility.ToJson(new UserSettings { Underwater = UnderwaterLook.Atmospheric }));
             Assert.AreEqual(UnderwaterLook.Atmospheric, atmos.Underwater);
 
-            // Pre-R8 file (no Underwater key) gets the default (Clear / On), and out-of-range values clamp to Clear
+            // Pre-R8 file (no Underwater key) gets the migrated default (Off, the game's — the owner, 2026-12-15), and
+            // out-of-range values clamp to Off
             string dir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "ffxu-uw-test-" + System.Guid.NewGuid().ToString("N"));
             System.IO.Directory.CreateDirectory(dir);
             try
             {
                 string path = System.IO.Path.Combine(dir, "settings.json");
                 System.IO.File.WriteAllText(path, "{}");
-                Assert.AreEqual(UnderwaterLook.On, UserSettings.Load(dir).Underwater, "pre-R8 file defaults to Clear");
+                Assert.AreEqual(UnderwaterLook.Off, UserSettings.Load(dir).Underwater, "pre-R8 file defaults to Off");
 
                 System.IO.File.WriteAllText(path, "{\"Underwater\":99}");
-                Assert.AreEqual(UnderwaterLook.On, UserSettings.Load(dir).Underwater, "out-of-range value clamps to Clear");
+                Assert.AreEqual(UnderwaterLook.Off, UserSettings.Load(dir).Underwater, "out-of-range value clamps to Off");
 
                 var saved = new UserSettings { Underwater = UnderwaterLook.Atmospheric };
                 saved.Save(dir);
