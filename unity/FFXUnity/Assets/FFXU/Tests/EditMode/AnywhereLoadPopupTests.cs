@@ -151,6 +151,20 @@ namespace FFXU.Tests
                 StepLayout();
             }
 
+            internal void SendWheel(VisualElement target, Vector2 panelPos, Vector2 delta)
+            {
+                using var evt = WheelEvent.GetPooled(new Event
+                {
+                    type = EventType.ScrollWheel,
+                    mousePosition = panelPos,
+                    delta = delta,
+                });
+                evt.target = target;
+                target.SendEvent(evt);
+                _processEvents?.Invoke(_dispatcher, null);
+                StepLayout();
+            }
+
             public void Dispose()
             {
                 Root.Clear();
@@ -466,6 +480,85 @@ namespace FFXU.Tests
                 Assert.That(party[0].SphereLevels, Is.EqualTo(4));
             }
             finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+        }
+
+        [Test]
+        public void RapidClicksScrollAndWrongRowNeverDoubleLoadOrLeavePopupOverBusyLoad()
+        {
+            using var host = new LayoutHost();
+            var page = new AnywhereLoadView();
+            host.Root.Add(page);
+
+            var save0 = QuickEntry("q0", "Besaid", 20);
+            var save1 = QuickEntry("q1", "Kilika", 19);
+            var loaded = new List<SaveEntry>();
+            page.Load += e => { loaded.Add(e); page.Operation(true, "Loading save…"); };
+            page.Present(new[] { save0, save1 }, menu: true);
+            page.SetPlace("", "", true, "");
+            page.LoadPrompt = e => SaveRules.LoadPrompt(SaveRules.PromptName(e), false, true);
+            host.LayoutAt(1920, 1080, 1.0f);
+
+            var rows = page.Query<VisualElement>(className: "save-row").ToList();
+            Assert.That(rows.Count, Is.GreaterThanOrEqualTo(2));
+
+            // 1. Clicking Row 0 then Row 1 within double-click window (clickCount == 2 on Row 1) must NOT open popup for Row 1.
+            host.SendPointerDown(rows[0], rows[0].worldBound.center, clickCount: 1);
+            host.SendPointerUp(rows[0], rows[0].worldBound.center, clickCount: 1);
+            host.SendPointerDown(rows[1], rows[1].worldBound.center, clickCount: 2);
+            host.SendPointerUp(rows[1], rows[1].worldBound.center, clickCount: 2);
+            Assert.That(page.Confirming, Is.False, "cross-row clickCount 2 must not treat single click on row 1 as double-click");
+            Assert.That(loaded, Is.Empty);
+
+            // 2. Operation(true) while popup is open closes the popup and Accept() cannot fire while busy.
+            page.Submit();
+            host.StepLayout();
+            Assert.That(page.Confirming, Is.True);
+            page.Operation(true, "Loading save…");
+            Assert.That(page.Confirming, Is.False, "popup must close when an operation starts (never stay over a load in progress)");
+            page.Accept();
+            Assert.That(loaded, Is.Empty, "Accept while busy must never invoke Load");
+            page.Operation(false, "");
+
+            // 3. Double-clicking Row 0 -> clicking Cancel -> fast 3rd click on Row 0 must NOT re-open popup.
+            var p0 = rows[0].worldBound.center;
+            host.SendPointerDown(rows[0], p0, clickCount: 1);
+            host.SendPointerUp(rows[0], p0, clickCount: 1);
+            host.SendPointerDown(rows[0], p0, clickCount: 2);
+            host.SendPointerUp(rows[0], p0, clickCount: 2);
+            Assert.That(page.Confirming, Is.True);
+            var cancel = page.Q<Button>("save-confirm-cancel")!;
+            host.SendPointerDown(cancel, cancel.worldBound.center, clickCount: 1);
+            host.SendPointerUp(cancel, cancel.worldBound.center, clickCount: 1);
+            Assert.That(page.Confirming, Is.False);
+            host.SendPointerDown(rows[0], p0, clickCount: 3);
+            host.SendPointerUp(rows[0], p0, clickCount: 3);
+            Assert.That(page.Confirming, Is.False, "single click after Cancel (clickCount 3) must not re-open popup");
+
+            // 4. Two double-clicks in the same spot (4 fast clicks): opens popup on click 2, loads ONCE on click 3, ignores click 4.
+            host.SendPointerDown(rows[0], p0, clickCount: 1);
+            host.SendPointerUp(rows[0], p0, clickCount: 1);
+            host.SendPointerDown(rows[0], p0, clickCount: 2);
+            host.SendPointerUp(rows[0], p0, clickCount: 2);
+            Assert.That(page.Confirming, Is.True);
+            var accept = page.Q<Button>("save-confirm-accept")!;
+            host.SendPointerDown(accept, p0, clickCount: 3);
+            host.SendPointerUp(accept, p0, clickCount: 3);
+            host.SendPointerDown(rows[0], p0, clickCount: 4);
+            host.SendPointerUp(rows[0], p0, clickCount: 4);
+            Assert.That(loaded, Has.Count.EqualTo(1), "two double-clicks must load exactly once");
+            Assert.That(loaded[0], Is.SameAs(save0));
+            Assert.That(page.Confirming, Is.False);
+
+            // 5. Clicking Row 0, scrolling the list with the wheel, then clicking again must NOT open popup or confirm.
+            page.Operation(false, "");
+            var list = page.Q<ListView>()!;
+            host.SendPointerDown(rows[0], p0, clickCount: 1);
+            host.SendPointerUp(rows[0], p0, clickCount: 1);
+            host.SendWheel(list, list.worldBound.center, new Vector2(0f, 3f));
+            host.SendPointerDown(rows[0], p0, clickCount: 2);
+            host.SendPointerUp(rows[0], p0, clickCount: 2);
+            Assert.That(page.Confirming, Is.False, "click landing while list is scrolling must not confirm or open popup");
+            Assert.That(loaded, Has.Count.EqualTo(1));
         }
     }
 }
