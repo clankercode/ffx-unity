@@ -38,7 +38,7 @@ tables, multi-line strings or `[[arrays of tables]]`.
 id = "hello-ffxu"        # required: lowercase letters, digits, - and _ (64 at most), and the folder's name
 name = "Hello FFXU"      # required: shown on the Mods page
 version = "1.0.0"        # required: any text
-api = 1                  # required: the mod API it needs (this FFXU runs 17; a higher number is refused)
+api = 1                  # required: the mod API it needs (this FFXU runs 21; a higher number is refused)
 description = "..."      # optional: one-line description shown on the mod's card in Settings › Mods
 entry = "main.lua"       # optional, main.lua by default: a .lua file inside the folder
 enabled = true           # optional, true by default: on until the player switches it
@@ -108,7 +108,7 @@ Everything is in the global table `ffxu`, which is read-only, as are its tables.
 
 | Name | Since | What it does |
 | --- | --- | --- |
-| `ffxu.api` | 1 | the API version this FFXU runs (20) |
+| `ffxu.api` | 1 | the API version this FFXU runs (21) |
 | `ffxu.id`, `ffxu.name`, `ffxu.version` | 1 | the mod's own, from `mod.toml` |
 | `ffxu.log(...)` | 1 | a line in the player log, `[mod <id>] text` (arguments joined by tabs) |
 | `ffxu.on(event, fn)` | 1 | calls `fn` on each `event` (below); several handlers run in the order added |
@@ -1102,6 +1102,22 @@ start of the next frame, that mod alone is reloaded:
 
 A reload never happens inside a call: changes are noted on the watcher's thread and applied on the main thread
 between frames.
+
+## API version 21
+
+`api = 21` in `mod.toml` (lane B391, equip-marks). Everything in API 1 to 20 stays; older mods see none of the API 21
+additions.
+
+### Read-only equipment marks (`ffxu.equip_marks`)
+
+Exposes the current save's player-assigned equipment marks (stored by FFXU beside the save, never written into the
+game's save) read-only to mods, cached per store version with zero steady-state allocations.
+
+| Name | What it does |
+| --- | --- |
+| `ffxu.equip_marks.get(slot)` | Returns `"sale"`, `"favourite"`, or `nil` for `g_Equipment` slot `0..199` (or gear ID `0x5000..0x50c7`). |
+| `ffxu.equip_marks.all()` | Read-only array of marked gear entries `{ slot, mark, name_id, owner, is_armor, slots, abilities }` (`abilities` is a read-only array of non-empty `0x8000+` ability IDs). |
+| `ffxu.equip_marks.counts()` | Read-only table `{ sale, favourite, total }`. |
 
 ## Examples
 
