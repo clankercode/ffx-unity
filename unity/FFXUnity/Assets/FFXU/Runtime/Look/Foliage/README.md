@@ -101,6 +101,10 @@ Built on R6/R9 for dense woods and paved paths (Remastered look only; Classic st
 - `--foliage=off|low|high|on` for a run (before and after pictures).
 - `--foliage-grass=off`, `--flora-cover=off`, `--flora-moss=off`, `--flora-bushes=off`, `--flora-underwater=off`, `--flora-detail=off`, `--flora-r6-only`: isolate individual layers for visual checks and per-kind cost benchmarks.
 - `--look=classic` forces Off.
+- Lane B401 (`calm-lands-grass-shadows`): the game's plant cards receive the room's shadow with an up normal (the
+  ground's), their backlit glow goes out in shadow, and their copies cast from both faces with the sway
+  (`FoliageVert` in the ShadowCaster pass). Plants in parts too big to cast are drawn shadow-only each frame
+  (`DrawPlantShadows`). See `../Shadows/README.md`; `--shadows-legacy-plants` (dev) shows the old look.
 - Lane B141 (`foliage-distance`): every layer fades at twice its pre-B141 distance (`FoliageDistances`, `Scale` 2:
   grass 800/440, ground cover 600/360, bushes 840/480, underwater 920/560, detail 350, vines 760/480, joint plants
   480/300, High/Low), still shrinking over the last 25-30% in each shader. Underwater motes keep their 220 cap.

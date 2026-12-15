@@ -176,11 +176,20 @@ namespace FFXU.Runtime.UI.Battle
         /// A gear row's value: the abbreviated price and the unit; nothing for a piece that cannot be sold or whose
         /// price the game has not loaded yet.
         /// </summary>
-        public static string RowText(in WonGearCard.Record r) =>
-            r.SellKnown && r.Sell > 0 ? Abbreviate(r.Sell) + Unit : "";
+        public static string RowText(uint sell, bool known) =>
+            known && sell > 0 ? Abbreviate(sell) + Unit : "";
+
+        /// <summary>
+        /// A gear row's value: the abbreviated price and the unit; nothing for a piece that cannot be sold or whose
+        /// price the game has not loaded yet.
+        /// </summary>
+        public static string RowText(in WonGearCard.Record r) => RowText(r.Sell, r.SellKnown);
 
         /// <summary>The card's line: the exact price ("Sells for 12,500 G"); nothing while the price is not known.</summary>
-        public static string CardText(in WonGearCard.Record r) =>
-            !r.SellKnown ? "" : r.Sell == 0 ? "Cannot be sold" : "Sells for " + r.Sell.ToString("N0", CultureInfo.InvariantCulture) + Unit;
+        public static string CardText(uint sell, bool known) =>
+            !known ? "" : sell == 0 ? "Cannot be sold" : "Sells for " + sell.ToString("N0", CultureInfo.InvariantCulture) + Unit;
+
+        /// <summary>The card's line: the exact price ("Sells for 12,500 G"); nothing while the price is not known.</summary>
+        public static string CardText(in WonGearCard.Record r) => CardText(r.Sell, r.SellKnown);
     }
 }

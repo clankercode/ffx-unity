@@ -29,6 +29,7 @@ namespace FFXU.Tests
             _view?.Dispose(); _view = null;
             if (_host != null) Object.DestroyImmediate(_host);
             ModActions.ResetForTest();
+            ModLogBook.ResetForTest();
             _ran.Clear();
         }
 
@@ -96,12 +97,15 @@ namespace FFXU.Tests
             _view.SelectHome(PauseView.HomeRow.Mods);
             var page = _view.ModsViewForTest;
             Assert.That(page.Current, Is.EqualTo(ModActionsView.Level.Mods));
-            Assert.That(page.RowCount, Is.EqualTo(30), "one row per mod, not 300");
+            Assert.That(page.RowCount, Is.EqualTo(30 + 1), "one row per mod, not 300, then Logs (B396)");
             Assert.That(page.FilterShown, Is.True, "a long list has a filter box");
             for (int i = 0; i < 29; i++) _view.HandleOpenInput(Keys(down: true));
             Assert.That(page.RowText(page.Cursor), Is.EqualTo("Mod 29"));
             _view.HandleOpenInput(Keys(down: true));
+            Assert.That(page.RowText(page.Cursor), Is.EqualTo(ModActionsView.LogsRow), "the mods' log is the last row");
+            _view.HandleOpenInput(Keys(down: true));
             Assert.That(page.Cursor, Is.EqualTo(0), "down from the last wraps");
+            _view.HandleOpenInput(Keys(up: true));
             _view.HandleOpenInput(Keys(up: true));
             _view.HandleOpenInput(Keys(confirm: true));
             Assert.That(page.Current, Is.EqualTo(ModActionsView.Level.Actions));
@@ -135,7 +139,7 @@ namespace FFXU.Tests
             Assert.That(page.RowCount, Is.EqualTo(0));
             _view.HandleOpenInput(Keys(back: true));
             Assert.That(page.Current, Is.EqualTo(ModActionsView.Level.Mods), "back clears the filter");
-            Assert.That(page.RowCount, Is.EqualTo(30));
+            Assert.That(page.RowCount, Is.EqualTo(30 + 1));
         }
 
         [Test]
@@ -447,6 +451,126 @@ namespace FFXU.Tests
             Assert.That(page.FilterShown, Is.False);
             Assert.That(page.FilterHasKeys, Is.False);
             Assert.That(page.FilterFocusable, Is.False, "hiding the filter must clear its focusable state");
+        }
+
+        // lane B396 (primer-scan-budget): Esc › Mods › Logs
+        private static void LogLines()
+        {
+            long t = new System.DateTime(2026, 12, 15, 21, 4, 5).Ticks;
+            ModLogBook.Add("a", "Mod A", "hello", false, t);
+            ModLogBook.Add("b", "Mod B", "took too long and was stopped; see Mods › Logs", true, t);
+            ModLogBook.Add("a", "Mod A", "again", false, t);
+        }
+
+        [Test]
+        public void TheModsLogIsTheLastRowAndOpensEvenWithoutActions()
+        {
+            LogLines();
+            Build();
+            _view.TickOpen(null, false);
+            _view.SelectHome(PauseView.HomeRow.Mods);
+            Assert.That(_view.Screen, Is.EqualTo("Mods"), "a stopped mod's lines are reachable though no mod has an action");
+            var page = _view.ModsViewForTest;
+            Assert.That(page.RowCount, Is.EqualTo(1));
+            Assert.That(page.RowText(0), Is.EqualTo(ModActionsView.LogsRow));
+            _view.HandleOpenInput(Keys(confirm: true));
+            Assert.That(page.Current, Is.EqualTo(ModActionsView.Level.Logs));
+            Assert.That(page.Title, Is.EqualTo("Mods › Logs"));
+            var logs = page.LogsForTest;
+            Assert.That(logs.LineCount, Is.EqualTo(3));
+            Assert.That(logs.LineText(0), Is.EqualTo("21:04:05 · Mod A · hello"), "time · mod · text, oldest first");
+            Assert.That(logs.LineText(2), Is.EqualTo("21:04:05 · Mod A · again"), "newest last");
+            Assert.That(logs.LineIsError(1), Is.True, "errors in the error colour");
+            Assert.That(logs.LineIsError(0), Is.False);
+
+            // a line written while the page is shown comes on the next frame
+            ModLogBook.Add("c", "Mod C", "late", false, 0);
+            _view.TickOpen(null, false);
+            Assert.That(logs.LineCount, Is.EqualTo(4));
+
+            _view.HandleOpenInput(Keys(back: true));
+            Assert.That(page.Current, Is.EqualTo(ModActionsView.Level.Mods));
+            Assert.That(page.RowText(page.Cursor), Is.EqualTo(ModActionsView.LogsRow), "back on the Logs row");
+            _view.HandleOpenInput(Keys(back: true));
+            Assert.That(_view.Screen, Is.EqualTo("Home"));
+        }
+
+        [Test]
+        public void TheLogsBarFiltersCopiesClearsAndOpensTheFolderByKeys()
+        {
+            Publish(2, 1);
+            LogLines();
+            Build();
+            _view.TickOpen(null, false);
+            _view.SelectHome(PauseView.HomeRow.Mods);
+            var page = _view.ModsViewForTest;
+            Assert.That(page.RowCount, Is.EqualTo(3), "two mods, then Logs");
+            _view.HandleOpenInput(Keys(up: true));
+            _view.HandleOpenInput(Keys(confirm: true));
+            var logs = page.LogsForTest;
+            string copied = null, opened = null;
+            string folder = "/tmp/ffxu-logs-test";
+            logs.CopyText = t => copied = t;
+            logs.OpenFolder = f => opened = f;
+            logs.LogFolder = () => folder;
+
+            Assert.That(logs.BarCursor, Is.EqualTo(ModLogsView.Bar.Filter));
+            Assert.That(logs.FilterLabel, Is.EqualTo("All mods"));
+            _view.HandleOpenInput(Keys(confirm: true));
+            Assert.That(logs.FilterLabel, Is.EqualTo("Mod: Mod A"));
+            Assert.That(logs.LineCount, Is.EqualTo(2));
+            _view.HandleOpenInput(Keys(confirm: true));
+            Assert.That(logs.FilterLabel, Is.EqualTo("Mod: Mod B"));
+            Assert.That(logs.LineCount, Is.EqualTo(1));
+            Assert.That(logs.LineIsError(0), Is.True);
+            _view.HandleOpenInput(Keys(confirm: true));
+            Assert.That(logs.FilterLabel, Is.EqualTo("All mods"), "after the last mod, All again");
+
+            // Down walks the lines, Up from the first goes back to the bar
+            _view.HandleOpenInput(Keys(down: true));
+            Assert.That(logs.LineCursor, Is.EqualTo(0));
+            Assert.That(page.Description, Does.Contain("Up/Down"));
+            _view.HandleOpenInput(Keys(up: true));
+            Assert.That(logs.LineCursor, Is.EqualTo(-1));
+
+            _view.HandleOpenInput(Keys(right: true));
+            Assert.That(logs.BarCursor, Is.EqualTo(ModLogsView.Bar.Copy));
+            _view.HandleOpenInput(Keys(confirm: true));
+            Assert.That(copied, Is.EqualTo(ModLogBook.Text(null)));
+            Assert.That(copied, Does.Contain("[error] 21:04:05 · Mod B · took too long"));
+            Assert.That(ModActions.Note, Is.EqualTo("Copied 3 lines."));
+
+            _view.HandleOpenInput(Keys(left: true));
+            _view.HandleOpenInput(Keys(left: true));
+            Assert.That(logs.BarCursor, Is.EqualTo(ModLogsView.Bar.Folder), "Left wraps along the bar");
+            _view.HandleOpenInput(Keys(confirm: true));
+            Assert.That(opened, Is.EqualTo(folder));
+            folder = null; // not a desktop: nothing to open, said so
+            opened = null;
+            _view.HandleOpenInput(Keys(confirm: true));
+            Assert.That(opened, Is.Null);
+            Assert.That(ModActions.Note, Is.EqualTo("There is no log folder to open here."));
+
+            logs.SelectBar(ModLogsView.Bar.Clear);
+            _view.HandleOpenInput(Keys(confirm: true));
+            Assert.That(ModLogBook.Count, Is.Zero);
+            Assert.That(logs.LineCount, Is.Zero);
+            Assert.That(page.Current, Is.EqualTo(ModActionsView.Level.Logs), "the page stays");
+        }
+
+        [Test]
+        public void AShownLogsPageSpendsNothingWhileNoLineComes()
+        {
+            for (int i = 0; i < ModLogBook.Capacity; i++) ModLogBook.Add(i % 3 == 0 ? "a" : "b", "Mod", "line " + i, i % 5 == 0, i);
+            Build();
+            _view.TickOpen(null, false);
+            _view.SelectHome(PauseView.HomeRow.Mods);
+            var page = _view.ModsViewForTest;
+            page.OpenLogs();
+            Assert.That(page.LogsForTest.LineCount, Is.EqualTo(ModLogBook.Capacity));
+            page.Tick();
+            int blocks = Allocations.Least(() => { for (int i = 0; i < 100; i++) page.Tick(); });
+            Assert.That(blocks, Is.Zero, "a shown page with no new line allocates nothing a frame");
         }
     }
 }

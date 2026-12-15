@@ -82,11 +82,18 @@ Button.pc-setting:hover, Button.pc-setting:focus, .pc-setting.ui-row-selected { 
 .pc-info-picture { width: 100%; height: 100%; }
 .pc-info-line { flex-shrink: 0; font-size: 15px; color: #cfe3dd; white-space: normal; margin: 0 0 5px 0; }
 .pc-info-place { font-size: 16px; color: #f1e9cd; margin-bottom: 4px; }
-/* Lane B111: the bug report's box (BugReports), over everything. */
-.pc-report-layer { position: absolute; top: 0; left: 0; right: 0; bottom: 0; background-color: rgba(6, 21, 28, 0.55); align-items: center; }
+/* Lane B111: the bug report's box (BugReports), over everything. Lane B409: the box is dragged by its title row; while it
+   is, the layer's dim fades to clear (150 ms), so the game shows as the report's screenshot keeps it, and once the box has
+   been moved it stays light until the box closes. */
+.pc-report-layer { position: absolute; top: 0; left: 0; right: 0; bottom: 0; background-color: rgba(6, 21, 28, 0.55); align-items: center; transition-property: background-color; transition-duration: 150ms; }
+.pc-report-layer.pc-report-dragging { background-color: rgba(6, 21, 28, 0); }
+.pc-report-layer.pc-report-moved { background-color: rgba(6, 21, 28, 0.2); }
 .pc-report { margin-top: 16%; max-width: 86%; padding: 20px 24px; }
-.pc-report-title { font-size: 24px; color: #f1e9cd; -unity-font-style: bold; margin-bottom: 6px; }
-.pc-report-note { font-size: 15px; color: #cfe3dd; white-space: normal; margin-bottom: 10px; }
+/* the title row is the box's handle: its cursor says so over its whole width, and a two-bar grip lies beside the title */
+.pc-report-title-row { flex-direction: row; align-items: center; margin-bottom: 6px; -unity-cursor: move; }
+.pc-report-title { font-size: 24px; color: #f1e9cd; -unity-font-style: bold; }
+.pc-report-grip { flex-shrink: 0; width: 12px; height: 12px; margin-left: 8px; border-left-width: 4px; border-right-width: 4px; border-color: #7fa8a0; border-radius: 2px; }
+.pc-report-note { font-size: 15px; color: #cfe3dd; white-space: normal; margin-bottom: 10px; -unity-cursor: move; }
 .pc-report-help { font-size: 14px; color: #ace0d4; margin: 8px 0 0 0; }
 .pc-report-input .unity-base-text-field__input { margin: 0; color: #f4f5ec; background-color: #091f29; border-width: 1px; border-color: #84c8ba; border-radius: 4px; padding: 8px 10px; font-size: 16px; white-space: normal; -unity-text-align: upper-left; --unity-cursor-color: #f4f5ec; --unity-selection-color: rgba(132, 200, 186, 0.35); }
 .pc-report-input:focus .unity-base-text-field__input { border-color: #f3c787; }
@@ -109,6 +116,16 @@ Button.pc-report-btn:active { background-color: #346a72; }
 .pc-mods-scroll { flex-basis: 0; }
 .pc-mods-description { min-height: 22px; margin-top: 8px; color: #ace0d4; white-space: normal; flex-shrink: 0; }
 .pc-mods-note { margin-top: 4px; color: #f1e9cd; white-space: normal; flex-shrink: 0; }
+/* Lane B396 (primer-scan-budget): Esc › Mods › Logs (ModLogsView): a bar of buttons, then the lines, newest last. */
+.pc-mod-logs { flex-grow: 1; flex-basis: 0; min-height: 0; flex-direction: column; }
+.pc-mod-logs-bar { flex-direction: row; flex-wrap: wrap; align-items: center; margin: 0 12px 8px -3px; flex-shrink: 0; }
+.pc-mod-log-line {
+    margin: 0; padding: 3px 10px; font-size: 15px; color: #f4f5ec; white-space: normal; flex-shrink: 0;
+    border-left-width: 3px; border-left-color: rgba(0, 0, 0, 0);
+}
+.pc-mod-log-line:hover { background-color: #1c414b; }
+.pc-mod-log-line.ui-row-selected { background-color: #27535b; border-left-color: #f3c787; }
+.pc-mod-log-error { color: #ffb4a8; }
 /* API 16: collapsible sections and inline button rows on the Mods page (ModActionsView). */
 .pc-mod-rich { flex-direction: column; padding-right: 12px; }
 .pc-mod-section {

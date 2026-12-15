@@ -26,7 +26,7 @@ namespace FFXU.Modding
     /// </summary>
     [DefaultExecutionOrder(150)] // after the game UI (100) has read the snapshot
     public sealed class ModRuntime : MonoBehaviour, IModServices, IModCheats, IModItemCheats, IModAirship, IModAirshipCheats,
-        IModPrimers, IModPrimerCheats, IModMap, IModBlitzScorers
+        IModPrimers, IModPrimerCheats, IModMap, IModBlitzScorers, IModBlitzScorersCheats
     {
         public static ModRuntime Instance { get; private set; }
         /// <summary>Seconds a changed file waits for more changes before its mod reloads (editors save in steps).</summary>
@@ -324,6 +324,7 @@ namespace FFXU.Modding
             Look();
             Pickups();
             if (_host.Handles(ModEvent.Frame)) _host.Fire(ModEvent.Frame, Time.unscaledDeltaTime);
+            _host.ResumeTasks(); // lane B396: each ffxu.task resumed once a frame, on its own budget
             _windows ??= _host.Windows.Count > 0 ? new ModWindows(_host) : null;
             bool baseHidden = BaseWindowsHidden(s);
             if (_windows != null)
@@ -932,8 +933,13 @@ namespace FFXU.Modding
             var cam = Ui.Camera;
             bool ownCamera = GameStateView.OwnCamera;
             int magic = s.Effects.Magic;
-            bool cut = GameHost.Instance?.View.Cut ?? false;
-            float dt = Time.unscaledDeltaTime;
+            var hostView = GameHost.Instance?.View;
+            bool cut = hostView?.Cut ?? false;
+            // Lane B402: the anchor runs on the drawn moment's game time, so ×4 is no jumpier than ×1 and a paused
+            // game holds still (the head swing of a floating-part monster is a game-time motion).
+            double drawnTime = hostView?.Previous is { } prevSnap && !cut
+                ? prevSnap.GameTime + (s.GameTime - prevSnap.GameTime) * hostView.Alpha
+                : s.GameTime;
             var battleView = BattleData.Shared.View;
             float pxW = cam != null ? Mathf.Max(1f, cam.pixelWidth) : 1920f;
             float pxH = cam != null ? Mathf.Max(1f, cam.pixelHeight) : 1080f;
@@ -953,9 +959,10 @@ namespace FFXU.Modding
                         depth = headVp.z;
                         bool hasBody = actor != null;
                         Vector3 bodyVp = default;
+                        Vector3 bodyAt = default;
                         if (hasBody)
                         {
-                            var bodyAt = BattlerPoints.Legacy ? GameStateView.FieldPoint(actor.Position) : StateView3D.BodyPoint(actor);
+                            bodyAt = BattlerPoints.Legacy ? GameStateView.FieldPoint(actor.Position) : StateView3D.BodyPoint(actor);
                             if (BattlerPoints.Finite(bodyAt)) bodyVp = cam.WorldToViewportPoint(bodyAt);
                             else hasBody = false;
                         }
@@ -967,7 +974,11 @@ namespace FFXU.Modding
                             var bInfo = battleView.Find(mb.Index);
                             float h = (bInfo != null && bInfo.HasHead) ? Mathf.Abs(bInfo.Feet - bInfo.HeadY) : 16f;
                             int idHash = (actor != null ? (actor.Slot << 16) ^ actor.Id : mb.Index) ^ (mb.MonsterId << 8);
-                            var smoothWorld = _anchorSmoother.StepWorld(mb.Index, idHash, headAt, h, dt, snap: false);
+                            // Lane B402: the body carries the anchor; the head's swing over it is held to a steady
+                            // game-time envelope (floating parts, elements, bobbing fliers).
+                            var smoothWorld = hasBody
+                                ? _anchorSmoother.StepWorld(mb.Index, idHash, headAt, bodyAt, h, drawnTime, snap: false)
+                                : _anchorSmoother.StepWorld(mb.Index, idHash, headAt, h, Time.unscaledDeltaTime, snap: false);
                             var smoothVp = cam.WorldToViewportPoint(smoothWorld);
                             if (smoothVp.z > 0f && float.IsFinite(smoothVp.x) && float.IsFinite(smoothVp.y))
                             {
@@ -1282,6 +1293,8 @@ namespace FFXU.Modding
             else Debug.Log($"[mod {modId}] {text}");
             Logs.Add(modId + ": " + text);
             if (Logs.Count > 128) Logs.RemoveAt(0);
+            // lane B396: Esc › Mods › Logs shows the last lines of every mod (its name, not its folder)
+            ModLogBook.Add(modId, _host?.Find(modId)?.Name, text, error, DateTime.Now.Ticks);
         }
 
         public void Toast(string modId, string text, bool error)
@@ -1490,6 +1503,8 @@ namespace FFXU.Modding
         private string _blitzNameLang;
         private readonly string[] _blitzPlayerNames = new string[64];
         private readonly string[] _blitzTeamNames = new string[8];
+        private readonly byte[] _compScorersBuffer = new byte[FFXU.Runtime.UI.Blitz.BlitzScorers.WireBytes];
+        private readonly FFXU.Runtime.UI.Blitz.BlitzScorers _compScorers = new FFXU.Runtime.UI.Blitz.BlitzScorers();
 
         public FFXU.Runtime.UI.Blitz.BlitzScorers ReadBlitzScorers()
         {
@@ -1497,6 +1512,20 @@ namespace FFXU.Modding
             if (s != null && s.Active && Ui.Instance?.GameText is { } text)
                 SyncBlitzNameCache(text.Language, s);
             return s;
+        }
+
+        public FFXU.Runtime.UI.Blitz.BlitzScorers ReadBlitzCompetitionScorers(byte competition)
+        {
+            if (GameHost.Instance is not { Started: true, Game: { } game }) return null;
+            int n = game.BlitzCompetitionScorers(competition, _compScorersBuffer);
+            if (n < FFXU.Runtime.UI.Blitz.BlitzScorers.WireBytes || !_compScorers.Decode(_compScorersBuffer, n) || !_compScorers.Active)
+            {
+                _compScorers.Clear();
+                return null;
+            }
+            if (Ui.Instance?.GameText is { } text)
+                SyncBlitzNameCache(text.Language, Ui.Instance?.Blitz?.Scorers);
+            return _compScorers;
         }
 
         public string ResolveBlitzPlayerName(int playerId)
@@ -1507,8 +1536,12 @@ namespace FFXU.Modding
             SyncBlitzNameCache(text.Language, Ui.Instance?.Blitz?.Scorers);
             if (_blitzPlayerNames[playerId] is { Length: > 0 } cached) return cached;
             var bytes = text.Game.BlitzName(Interop.FfxGame.BlitzPlayers, playerId);
-            if (bytes == null) return "#" + playerId;
-            string name = MessageView.Clean(text.Raw(bytes));
+            string name = bytes != null ? MessageView.Clean(text.Raw(bytes)) : "";
+            if (name.Length == 0)
+            {
+                string msg = ReadMessage("macro:macrodic", (Interop.FfxGame.BlitzPlayers - 19) + "." + playerId, out _);
+                if (!string.IsNullOrEmpty(msg)) name = AirshipDestinationText.StripTags(msg).Trim();
+            }
             if (name.Length > 0) _blitzPlayerNames[playerId] = name;
             return name.Length > 0 ? name : "#" + playerId;
         }
@@ -1523,8 +1556,12 @@ namespace FFXU.Modding
             if (_blitzTeamNames[slot] is { Length: > 0 } cached) return cached;
             int entry = slot == 6 ? Interop.FfxGame.BlitzTeamFree : Interop.FfxGame.BlitzTeamBase + slot;
             var bytes = text.Game.BlitzName(Interop.FfxGame.BlitzTechs, entry);
-            if (bytes == null) return "";
-            string name = MessageView.Clean(text.Raw(bytes));
+            string name = bytes != null ? MessageView.Clean(text.Raw(bytes)) : "";
+            if (name.Length == 0)
+            {
+                string msg = ReadMessage("macro:macrodic", (Interop.FfxGame.BlitzTechs - 19) + "." + entry, out _);
+                if (!string.IsNullOrEmpty(msg)) name = AirshipDestinationText.StripTags(msg).Trim();
+            }
             if (name.Length > 0) _blitzTeamNames[slot] = name;
             return name;
         }
@@ -2018,6 +2055,35 @@ namespace FFXU.Modding
             {
                 case FfxGame.GrantState.Pending: return 0;
                 case FfxGame.GrantState.Done: return 1;
+                default: return -1;
+            }
+        }
+
+        public long SetBlitzGoals(uint competition, uint player, uint goals, out string error)
+        {
+            error = "";
+            if (GameHost.Instance is not { Started: true, Game: { } game }) { error = "the game is not running"; return 0; }
+            long ticket = game.SetBlitzGoals(competition, player, goals);
+            if (ticket <= 0) error = game.LastError;
+            return ticket;
+        }
+
+        public int SetBlitzGoalsResult(long ticket, out string json)
+        {
+            json = "";
+            if (GameHost.Instance?.Game is not { } game) return -1;
+            switch (game.SetBlitzGoalsResult(ticket, out json))
+            {
+                case FfxGame.GrantState.Pending: return 0;
+                case FfxGame.GrantState.Done:
+                    // Refresh BlitzRadar's live Scorers snapshot immediately so HUD & cards reflect the write even while paused.
+                    if (Ui.Instance?.Blitz?.Scorers is { } live)
+                    {
+                        int n = game.BlitzScorers(_compScorersBuffer);
+                        if (n >= FFXU.Runtime.UI.Blitz.BlitzScorers.WireBytes)
+                            live.Decode(_compScorersBuffer, n);
+                    }
+                    return 1;
                 default: return -1;
             }
         }

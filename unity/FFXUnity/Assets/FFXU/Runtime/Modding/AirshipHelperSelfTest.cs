@@ -259,7 +259,15 @@ namespace FFXU.Modding
                 yield break;
             }
             yield return new WaitForSecondsRealtime(0.45f);
-            Debug.Log($"ffx selftest airship-helper: unlocked all: mask=0x{game.AirshipDestinations():x3} toast='{rt.Toasts[rt.Toasts.Count - 1]}'");
+            waitUntil = Time.realtimeSinceStartupAsDouble + 3.0;
+            while (Time.realtimeSinceStartupAsDouble < waitUntil && !win.Collapsed) yield return null;
+            string folded = rt.DrawnTitle(ModId, ModId) ?? "";
+            Debug.Log($"ffx selftest airship-helper: unlocked all: mask=0x{game.AirshipDestinations():x3} collapsed={win.Collapsed} title='{folded}' toast='{rt.Toasts[rt.Toasts.Count - 1]}'");
+            if (!win.Collapsed || !folded.StartsWith("> ", StringComparison.Ordinal) || !folded.Contains("(9/9)", StringComparison.Ordinal))
+            {
+                Finish(false, $"helper did not fold at 9/9 (collapsed={win.Collapsed} title='{folded}')");
+                yield break;
+            }
             yield return CaptureShot(Path.Combine(_shotsDir, $"{_prefix}-04-unlocked-all.png"));
 
             // 4. Open airship Password screen -> verify helper window stays shown beside it & toggle Show passwords

@@ -28,6 +28,9 @@ namespace FFXU.Runtime.SelfTests
     /// the present and frame-cap waits, the render thread and the GPU, mean/p95/p99 (<c>ffx aspects: cost</c> lines; run
     /// it on an <c>--exclusive</c> test-box GPU run). The time between frames is logged beside it. With <c>esc</c>, a
 /// <c>--battle</c> opens the menu in that battle (lane B111).
+    /// Lane B406 review: with <c>settings</c>, <c>--settings-pages=A,B,...</c> shoots every listed page at every size
+    /// (<c>settings-PAGE-WxH.png</c>) and logs an <c>ffx aspects: settings layout</c> line per page and size (rows,
+    /// described, the most lines one wraps to, and any description that overlaps or is clipped).
     /// </summary>
     internal sealed class AspectShotsTest : MonoBehaviour
     {
@@ -38,6 +41,7 @@ namespace FFXU.Runtime.SelfTests
         private string _scene = "field", _dir = "aspect-shots";
         private float _costSeconds;
         private readonly List<Vector2Int> _sizes = new();
+        private readonly List<int> _pages = new(); // lane B406 review: --settings-pages=A,B,...
         private Mouse? _mouse;
         private readonly SelfTestProgress _stall = new("AspectShots");
         private string _stage = "aspect start", _stageWait = "the scene";
@@ -65,6 +69,10 @@ namespace FFXU.Runtime.SelfTests
                     if (p.Length == 2 && int.TryParse(p[0], out int w) && int.TryParse(p[1], out int h)) _sizes.Add(new Vector2Int(w, h));
                 }
             if (_sizes.Count == 0) _sizes.AddRange(DefaultSizes);
+            // lane B406 review: with the settings scene, every listed page is shot at every size (settings-PAGE-WxH.png)
+            if (GameSettings.Arg("settings-pages") is { } pages)
+                foreach (var item in pages.Split(','))
+                    if (int.TryParse(item, out int page) && page >= 0) _pages.Add(page);
             _costSeconds = GameSettings.Int("aspect-cost", 0);
         }
 
@@ -247,11 +255,25 @@ namespace FFXU.Runtime.SelfTests
                 yield return new WaitForSeconds(0.5f);
             }
             if (hold) host.HoldPause(this, true);
-            int black = 0, missed = 0, devErrors = 0;
+            int black = 0, missed = 0, devErrors = 0, layoutErrors = 0;
+            // lane B406 review: --settings-pages=A,B,... shoots every listed Settings page at every size
+            var shots = new List<(int Page, Vector2Int Size)>();
+            if (_pages.Count > 0)
+            {
+                foreach (int listed in _pages) foreach (var size in _sizes) shots.Add((listed, size));
+            }
+            else foreach (var size in _sizes) shots.Add((-1, size));
             try
             {
-                foreach (var size in _sizes)
+                foreach (var (page, size) in shots)
                 {
+                    // The menu's own way onto a page, so its title and rail mark follow the body (as the up and down
+                    // keys do). Options.SetCategory alone switches the body and leaves both on the old page.
+                    if (page >= 0 && Ui.Instance is { Pause: { } pause })
+                    {
+                        pause.SetCategoryForTest(page);
+                        yield return new WaitForSeconds(0.3f);
+                    }
                     Stage($"aspect size {size.x}x{size.y}", Math.Max(15, _costSeconds + 15), "the size to settle and its picture");
                     Screen.SetResolution(size.x, size.y, FullScreenMode.Windowed);
                     double since = Time.realtimeSinceStartupAsDouble;
@@ -277,7 +299,7 @@ namespace FFXU.Runtime.SelfTests
                     yield return new WaitForEndOfFrame();
                     var picture = ScreenCapture.CaptureScreenshotAsTexture();
                     float mean = Mean(picture);
-                    string file = Path.Combine(_dir, $"{_scene}-{Screen.width}x{Screen.height}.png");
+                    string file = Path.Combine(_dir, $"{(page >= 0 ? _scene + "-p" + page : _scene)}-{Screen.width}x{Screen.height}.png");
                     File.WriteAllBytes(file, picture.EncodeToPNG());
                     Destroy(picture);
                     if (mean < 6) black++;
@@ -287,6 +309,7 @@ namespace FFXU.Runtime.SelfTests
                         "ffx aspects: {0} {1}x{2}{3} aspect {4:F3} scaleY {5:F3} cap {6:F3} capShown {7:F2} uiLayout {8} safe ({9:F0},{10:F0} {11:F0}x{12:F0}) mean {13:F1} -> {14}",
                         _scene, Screen.width, Screen.height, reached ? "" : $" (asked {size.x}x{size.y})", frame.WindowAspect, frame.ScaleY,
                         frame.CapWidth, CutsceneCap.Shown, SafeArea.CurrentLayout, safe.x, safe.y, safe.width, safe.height, mean, file));
+                    if (page >= 0) layoutErrors += LogSettingsLayout(page);
                     if (_scene is "devpanel" or "devpanel-compact" or "overlays")
                         yield return CheckDevPanel(e => { devErrors++; Debug.LogError($"ffx aspects: devpanel check failed at {Screen.width}x{Screen.height}: {e}"); });
                     if (_costSeconds > 0) yield return Cost();
@@ -297,8 +320,8 @@ namespace FFXU.Runtime.SelfTests
                 if (_mouse != null) { InputSystem.RemoveDevice(_mouse); _mouse = null; }
                 if (hold) host.HoldPause(this, false);
             }
-            Finish(black == 0 && missed == 0 && devErrors == 0,
-                $"{_sizes.Count} pictures of {_scene} in {_dir}; {missed} size(s) not reached, {black} black, {devErrors} devpanel error(s)");
+            Finish(black == 0 && missed == 0 && devErrors == 0 && layoutErrors == 0,
+                $"{shots.Count} pictures of {_scene} in {_dir}; {missed} size(s) not reached, {black} black, {devErrors} devpanel error(s), {layoutErrors} settings layout error(s)");
         }
 
         /// <summary>Lane B101: logs the developer panel's scale and physical card size, checks B11 safe-area containment,
@@ -403,6 +426,58 @@ namespace FFXU.Runtime.SelfTests
             double sum = 0; foreach (var x in v) sum += x;
             double P(double q) => v[Math.Min(v.Count - 1, (int)(q * v.Count))];
             return string.Format(CultureInfo.InvariantCulture, "{0:F3}/{1:F3}/{2:F3}", sum / v.Count, P(0.95), P(0.99));
+        }
+
+        /// <summary>
+        /// Lane B406 review: one <c>ffx aspects: settings layout</c> line for a Settings page, and one more per
+        /// description label that overlaps its row or the element after it, or whose text is taller than the label
+        /// (clipped). Returns the number of bad labels. A label sits under its row in the page's scroll content, so
+        /// in panel coordinates (y grows down: yMin is the top edge) its top is at or under its row's bottom, and
+        /// what follows starts at or under the label's bottom.
+        /// </summary>
+        private static int LogSettingsLayout(int page)
+        {
+            var options = Ui.Instance?.Pause?.Options;
+            if (options == null) { Debug.LogError($"ffx aspects: settings layout page {page}: Settings is not open"); return 1; }
+            // the menu's title and its rail mark, to see that both follow the page without a picture
+            var pause = Ui.Instance.Pause;
+            string title = pause.BoxForTest.Query<Label>(className: "pc-heading").First()?.text ?? "?";
+            int rows = 0, described = 0, mostLines = 0, bad = 0;
+            foreach (var row in options.RowsForTest(page))
+            {
+                rows++;
+                var label = row.Label;
+                var element = row.Element;
+                if (label == null || element == null || label.parent == null) continue;
+                if (label.resolvedStyle.display == DisplayStyle.None || label.layout.width <= 0) continue;
+                described++;
+                var bounds = label.worldBound;
+                float inner = label.layout.width - label.resolvedStyle.paddingLeft - label.resolvedStyle.paddingRight;
+                var needed = label.MeasureTextSize(label.text, inner, VisualElement.MeasureMode.Exactly, 0, VisualElement.MeasureMode.Undefined);
+                if (float.IsNaN(needed.x) || float.IsInfinity(needed.y)) continue;
+                // IResolvedStyle has no line height: one line of this label is measured the same way
+                float oneLine = label.MeasureTextSize("Ag", inner, VisualElement.MeasureMode.Exactly, 0, VisualElement.MeasureMode.Undefined).y;
+                int lines = oneLine > 0.5f ? Mathf.Max(1, Mathf.RoundToInt(needed.y / oneLine)) : 1;
+                mostLines = Mathf.Max(mostLines, lines);
+                var problems = new List<string>();
+                if (bounds.yMin < element.worldBound.yMax - 0.5f) problems.Add("overlaps its row");
+                int next = label.parent.IndexOf(label) + 1;
+                var follows = label.parent.childCount > next ? label.parent[next] : null;
+                if (follows != null && follows.resolvedStyle.display != DisplayStyle.None && follows.worldBound.yMin < bounds.yMax - 0.5f)
+                    problems.Add("overlaps what follows");
+                if (needed.y > label.layout.height + 1f) problems.Add($"clipped: text {needed.y:F0} px, label {label.layout.height:F0} px");
+                if (needed.x > inner + 1f) problems.Add($"too wide: text {needed.x:F0} px, label {inner:F0} px");
+                if (problems.Count > 0)
+                {
+                    bad++;
+                    Debug.LogError($"ffx aspects: settings layout page {page}: \"{row.Name}\": {string.Join("; ", problems)} ({lines} lines)");
+                }
+            }
+            Debug.Log(string.Format(CultureInfo.InvariantCulture,
+                "ffx aspects: settings layout page {0} {1}x{2} scale {3:F3}: rows {4} described {5} mostLines {6} bad {7} title \"{8}\" rail {9}",
+                page, Screen.width, Screen.height, InterfaceScale.Current, rows, described, mostLines, bad, title,
+                pause == null ? -1 : pause.RailCursorForTest));
+            return bad;
         }
 
         /// <summary>The scene the pictures are of is still showing (a cutscene can end or give way to a movie).</summary>
