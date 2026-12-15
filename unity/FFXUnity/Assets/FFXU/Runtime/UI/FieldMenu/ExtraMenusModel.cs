@@ -77,6 +77,8 @@ namespace FFXU.Runtime.UI.FieldMenu
         public string OverdriveGauge = "";
         /// <summary>The open list (Abilities or Attributes) and its game window.</summary>
         public string ListTitle = "";
+        public string EmptyMessage = "";
+        public bool RefusedAbilitiesView;
         public readonly List<ExtraRow> Rows = new();
         public int ListCursor = -1;
         public int ListFirst, ListCount;
@@ -86,7 +88,7 @@ namespace FFXU.Runtime.UI.FieldMenu
         public string Help = "", Hint = "";
         public int Focus;
 
-        public void Build(ExtraMenusState st, Snapshot s, IExtraMenusText t, int hover, string help, bool tutorial)
+        public void Build(ExtraMenusState st, Snapshot s, IExtraMenusText t, int hover, string help, bool tutorial, bool refusedAbilitiesView = false)
         {
             Clear();
             Visible = st.Open && st.Slot == ExtraMenusState.SlotAeons;
@@ -96,7 +98,10 @@ namespace FFXU.Runtime.UI.FieldMenu
             Aeon = st.Aeon;
             AeonModel = st.AeonModel;
             AeonName = st.Aeon == 0xff ? "" : t.Member(st.Aeon);
-            BuildTabs(st, t);
+            RefusedAbilitiesView = refusedAbilitiesView && !tutorial
+                && ExtraMenusState.CommandRefused(ExtraMenusState.CommandGrowth, st.Aeon)
+                && st.Focus is not (ExtraMenusState.FocusAeonGrowth or ExtraMenusState.FocusAeonStats);
+            BuildTabs(st, t, tutorial, RefusedAbilitiesView);
             BuildRoster(st, s, t, hover);
             BuildStats(st, s, t);
             BuildCommands(st, t);
@@ -105,29 +110,40 @@ namespace FFXU.Runtime.UI.FieldMenu
                 var m = s.Save.Members[st.Aeon];
                 OverdriveGauge = m.LimitChargeMax > 0 ? $"{m.LimitCharge}/{m.LimitChargeMax}" : "";
             }
-            if (st.Focus == ExtraMenusState.FocusAeonGrowth) BuildGrowth(st, t, hover);
+            if (RefusedAbilitiesView)
+            {
+                ListTitle = TabLabelOfKind(ExtraMenusState.CommandGrowth);
+                EmptyMessage = AeonName.Length > 0 ? $"{AeonName} can't learn abilities." : "This aeon can't learn abilities.";
+                Help = WithTutorial(EmptyMessage, tutorial);
+            }
+            else if (st.Focus == ExtraMenusState.FocusAeonGrowth) BuildGrowth(st, t, hover);
             else if (st.Focus == ExtraMenusState.FocusAeonStats) BuildAttributes(st, t, hover);
             string aeonKeys = Text.ButtonGlyphs.Label(Text.GameButton.L1) + "/"
                 + Text.ButtonGlyphs.Label(Text.GameButton.R1);
-            Hint = st.Focus switch
+            if (RefusedAbilitiesView)
             {
-                ExtraMenusState.FocusAeonCommands =>
-                    "◀ ▶ choose a view · Confirm opens it · " + aeonKeys + " aeon · Back leaves",
-                ExtraMenusState.FocusAeonList =>
-                    "▲ ▼ or " + aeonKeys + " aeon · Confirm opens the view · Back to the views",
-                ExtraMenusState.FocusAeonGrowth or ExtraMenusState.FocusAeonStats =>
-                    "Click a row or ▲ ▼ then Confirm · wheel scrolls · Back",
-                _ => "Back",
-            };
+                Hint = "◀ ▶ tab · " + aeonKeys + " aeon · Back to roster";
+            }
+            else
+            {
+                Hint = st.Focus switch
+                {
+                    ExtraMenusState.FocusAeonGrowth or ExtraMenusState.FocusAeonStats =>
+                        "▲ ▼ or click row · Confirm · ◀ ▶ tab · " + aeonKeys + " aeon · Back",
+                    _ => TabCount > 1
+                        ? "▲ ▼ or " + aeonKeys + " aeon · ◀ ▶ tab · Back leaves"
+                        : "▲ ▼ or " + aeonKeys + " aeon · Back leaves",
+                };
+            }
         }
 
         public void Clear()
         {
             Visible = false; AeonName = ""; AeonModel = 0; Aeon = 0xff;
-            TabCount = 0; TabCursor = -1; TabFocused = false;
+            TabCount = 0; TabCursor = -1; TabFocused = false; RefusedAbilitiesView = false;
             Roster.Clear(); Commands.Clear(); Overdrives.Clear(); Rows.Clear();
             for (int i = 0; i < ExtraMenusState.Stats; i++) { StatNames[i] = ""; StatValues[i] = ""; }
-            CommandsTitle = OverdrivesTitle = OverdriveGauge = ListTitle = "";
+            CommandsTitle = OverdrivesTitle = OverdriveGauge = ListTitle = EmptyMessage = "";
             ListCursor = -1; ListFirst = ListCount = 0;
             CostTitle = CostLine = CostHave = ""; CostShort = false;
             Help = Hint = ""; Focus = 0;
@@ -145,7 +161,7 @@ namespace FFXU.Runtime.UI.FieldMenu
             return s.Length > 0 ? s : fallback;
         }
 
-        private void BuildTabs(ExtraMenusState st, IExtraMenusText t)
+        private void BuildTabs(ExtraMenusState st, IExtraMenusText t, bool tutorial, bool refusedAbilitiesView)
         {
             TabCount = Math.Min((int)st.CommandCount, Tabs);
             for (int k = 0; k < Tabs; k++)
@@ -161,8 +177,26 @@ namespace FFXU.Runtime.UI.FieldMenu
                 TabCount = 1; TabKinds[0] = ExtraMenusState.CommandStatus; TabRefused[0] = false;
                 TabLabels[0] = LabelOf(st, t, ExtraMenusState.LabelCommands, TabFallback[0]);
             }
-            TabCursor = st.Window[0].Present ? st.Window[0].Cursor : 0;
-            TabFocused = st.Focus == ExtraMenusState.FocusAeonCommands;
+            if (tutorial)
+            {
+                TabCursor = st.Window[0].Present ? st.Window[0].Cursor : 0;
+                TabFocused = st.Focus == ExtraMenusState.FocusAeonCommands;
+                return;
+            }
+            // Match the active tab strictly to the view drawn on screen (never a stale game cursor on the roster).
+            byte activeKind = refusedAbilitiesView || st.Focus == ExtraMenusState.FocusAeonGrowth
+                ? ExtraMenusState.CommandGrowth
+                : st.Focus == ExtraMenusState.FocusAeonStats
+                    ? ExtraMenusState.CommandStats
+                    : ExtraMenusState.CommandStatus;
+            TabCursor = TabIndexOfKind(activeKind);
+            TabFocused = false;
+        }
+
+        internal int TabIndexOfKind(byte kind)
+        {
+            for (int k = 0; k < TabCount; k++) if (TabKinds[k] == kind) return k;
+            return 0;
         }
 
         private void BuildRoster(ExtraMenusState st, Snapshot s, IExtraMenusText t, int hover)
