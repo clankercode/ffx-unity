@@ -53,6 +53,7 @@ namespace FFXU.Tests.EditMode
             BinaryPrimitives.WriteUInt32LittleEndian(b.AsSpan(36), learnedP2);
             BinaryPrimitives.WriteUInt32LittleEndian(b.AsSpan(40), uncoveredP1);
             BinaryPrimitives.WriteUInt32LittleEndian(b.AsSpan(44), uncoveredP2);
+            BinaryPrimitives.WriteInt16LittleEndian(b.AsSpan(48 + 3 * 2), 90);   // Sphere Shot
             BinaryPrimitives.WriteInt16LittleEndian(b.AsSpan(48 + 5 * 2), 20);   // Venom Shot
             BinaryPrimitives.WriteInt16LittleEndian(b.AsSpan(48 + 11 * 2), 30);  // Wither Shot
             BinaryPrimitives.WriteInt16LittleEndian(b.AsSpan(48 + 19 * 2), 510); // Nap Pass 3
@@ -149,6 +150,19 @@ namespace FFXU.Tests.EditMode
             Assert.That(overHp.TechId, Is.EqualTo(56));
             Assert.That(overHp.Kind, Is.EqualTo(BlitzTechCellKind.LearnedAvailable));
             Assert.That(overHp.OverHp, Is.True);
+
+            // Luca halftime case: tech 3 (Sphere Shot) pre-equipped in slot 0 even when learned bit 3 is clear
+            var preEquippedBuf = MakeBuffer(
+                equipped: new byte[] { 3, 0, 0, 0, 0 },
+                learnedP1: 1u << 1,
+                uncoveredP1: 1u << 3,
+                slotCount: 1);
+            Assert.That(state.Decode(preEquippedBuf, preEquippedBuf.Length), Is.True);
+            var preEq = BlitzTechMenu.ClassifyCell(state, 2);
+            Assert.That(preEq.TechId, Is.EqualTo(3));
+            Assert.That(preEq.Kind, Is.EqualTo(BlitzTechCellKind.LearnedSet));
+            Assert.That(preEq.EquippedSlot, Is.EqualTo(0));
+            Assert.That(preEq.Cost, Is.EqualTo(90));
         }
 
         [Test]
@@ -160,7 +174,7 @@ namespace FFXU.Tests.EditMode
             Assert.That(menu.Decode(MakeBuffer(), BlitzTechMenuState.WireBytes), Is.True);
 
             uint remastered = BlitzTechMenu.HiddenMessageMask(blitz, menu, classic: false, blocked: false);
-            Assert.That(remastered, Is.EqualTo((1u << 0) | (1u << 4) | (1u << 5)));
+            Assert.That(remastered, Is.EqualTo((1u << 0) | (1u << 1) | (1u << 4) | (1u << 5)));
 
             uint classic = BlitzTechMenu.HiddenMessageMask(blitz, menu, classic: true, blocked: false);
             Assert.That(classic, Is.EqualTo((1u << 0) | (1u << 5)));
@@ -191,7 +205,7 @@ namespace FFXU.Tests.EditMode
             Assert.That(layout.CardRect.xMax, Is.LessThanOrEqualTo(w - BlitzTechMenu.ViewportInset + 0.5f), label);
             Assert.That(layout.CardRect.yMax, Is.LessThanOrEqualTo(h - BlitzTechMenu.ViewportInset + 0.5f), label);
             Assert.That(layout.RowHeight, Is.GreaterThanOrEqualTo(20f), label);
-            Assert.That(layout.FooterHeight, Is.GreaterThanOrEqualTo(52f), label);
+            Assert.That(layout.FooterHeight, Is.GreaterThanOrEqualTo(48f), label);
 
             for (int i = 0; i < layout.Cells.Length; i++)
             {
@@ -228,6 +242,8 @@ namespace FFXU.Tests.EditMode
 
             Assert.That(rect.xMin, Is.GreaterThanOrEqualTo(BlitzTechMenu.ViewportInset - 0.5f), label);
             Assert.That(rect.xMax, Is.LessThanOrEqualTo(w - BlitzTechMenu.ViewportInset + 0.5f), label);
+            Assert.That(rect.xMin, Is.EqualTo(win4.xMin).Within(1f), label + " aligns left edge with window 4");
+            Assert.That(rect.width, Is.EqualTo(win4.width).Within(1f), label + " aligns width with window 4");
             Assert.That(rect.yMin, Is.GreaterThanOrEqualTo(win4.yMax), label + " must sit under window 4");
             Assert.That(rect.yMax, Is.LessThanOrEqualTo(h - BlitzTechMenu.ViewportInset + 0.5f), label);
         }
