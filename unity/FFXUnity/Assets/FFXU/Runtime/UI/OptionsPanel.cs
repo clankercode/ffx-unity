@@ -470,7 +470,7 @@ namespace FFXU.Runtime.UI
                 _prefs.Speed = UserSettings.Speeds[index];
                 _game?.SetSpeed(Run().Speed);
             }, UserSettings.Speeds.Length / 2, "speed", wheelSteps: true,
-                description: "How fast the game runs, from ¼× to 16×. Timed mini-games drop to 1× while they run.");
+                description: "How fast the game runs, from ¼× to 16×. Most timed mini-games drop to 1× while they run.");
             // lane B43 (always-1x): read every frame by the effects, so it takes effect at once
             ChoiceRow(3, "Flickering lights at normal speed", OffOnLabels, () => AlwaysAtOne.On ? 1 : 0,
                 i => _prefs.AlwaysAtOne = i != 0, overrideArg: "always-1x",
