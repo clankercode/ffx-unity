@@ -220,6 +220,27 @@ namespace FFXU.Runtime.UI.Battle
         public static string ChipText(in BattleStatusDef def, string label, int doomCount) =>
             def.Bit == BitDoom && doomCount > 0 ? FormatDoomChip(doomCount) : label;
 
+        /// <summary>
+        /// Lane B424: full status name for hover tooltips (unabbreviated Breaks/Distills, and <c>"Doom (N)"</c>
+        /// when Doom has a live countdown). Zero-allocation.
+        /// </summary>
+        public static string TooltipName(in BattleStatusDef def, int doomCount)
+        {
+            if (def.Bit == BitDoom && doomCount > 0) return FormatDoomChip(doomCount);
+            return def.Bit switch
+            {
+                BitDistillPower => "Distill Power",
+                BitDistillMana => "Distill Mana",
+                BitDistillSpeed => "Distill Speed",
+                BitDistillAbility => "Distill Ability",
+                BitPowerBreak => "Power Break",
+                BitMagicBreak => "Magic Break",
+                BitArmorBreak => "Armor Break",
+                BitMentalBreak => "Mental Break",
+                _ => def.Label,
+            };
+        }
+
         /// <summary>Zero-allocation badge text for Doom (<c>"DOOM N"</c>, or bare <c>"N"</c> in Classic).</summary>
         public static string FormatDoomBadge(int count, bool classic)
         {
