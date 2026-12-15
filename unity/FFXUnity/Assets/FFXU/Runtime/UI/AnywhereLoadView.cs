@@ -207,7 +207,8 @@ namespace FFXU.Runtime.UI
 
             _panel.RegisterCallback<GeometryChangedEvent>(e =>
                 _body.EnableInClassList("save-body-narrow", e.newRect.width < 600));
-            _body.RegisterCallback<GeometryChangedEvent>(e => UpdatePictureHeight(e.newRect.height));
+            _body.RegisterCallback<GeometryChangedEvent>(_ => UpdatePictureSize());
+            _detailsScroll.RegisterCallback<GeometryChangedEvent>(_ => UpdatePictureSize());
 
             _list.style.flexShrink = 1;
             _list.focusable = true;
@@ -287,9 +288,11 @@ namespace FFXU.Runtime.UI
             _cancel = ActionButton(_confirmButtons, "Cancel", Cancel);
             _cancel.name = "save-confirm-cancel";
             _cancel.AddToClassList("save-confirm-btn");
+            _cancel.RegisterCallback<PointerDownEvent>(_ => _guardOpeningRelease = false, TrickleDown.TrickleDown);
             _accept = ActionButton(_confirmButtons, "Confirm", Accept);
             _accept.name = "save-confirm-accept";
             _accept.AddToClassList("save-confirm-btn");
+            _accept.RegisterCallback<PointerDownEvent>(_ => _guardOpeningRelease = false, TrickleDown.TrickleDown);
 
             _confirmCard.RegisterCallback<GeometryChangedEvent>(_ => LayoutPopup());
             _confirmHeading.RegisterCallback<GeometryChangedEvent>(_ => LayoutPopup());
@@ -365,11 +368,25 @@ namespace FFXU.Runtime.UI
             return val;
         }
 
-        private void UpdatePictureHeight(float bodyHeight)
+        private void UpdatePictureSize()
         {
-            if (bodyHeight <= 10f) return;
-            float h = bodyHeight < 360f ? Mathf.Clamp(bodyHeight * 0.36f, 88f, 150f) : DetailsPictureFullHeight;
-            if (Mathf.Abs(_pictureFrame.style.height.value.value - h) > 0.5f)
+            float bodyHeight = _body.layout.height;
+            bool compact = bodyHeight > 10f && bodyHeight < 340f;
+            _detailsScroll.EnableInClassList("save-details-compact", compact);
+            float maxH = bodyHeight > 10f
+                ? (compact ? Mathf.Clamp(bodyHeight * 0.34f, 84f, 118f) : 200f)
+                : DetailsPictureFullHeight;
+            float availW = _detailsScroll.contentRect.width;
+            if (availW <= 10f) availW = _detailsScroll.layout.width - 20f;
+            if (availW <= 10f) availW = 400f;
+            float aspect = _picture.image is { width: > 0, height: > 0 } img
+                ? (float)img.width / img.height
+                : 16f / 9f;
+            float h = Mathf.Min(maxH, availW / aspect);
+            float w = h * aspect;
+            if (_pictureFrame.style.width.keyword == StyleKeyword.Null || Mathf.Abs(_pictureFrame.style.width.value.value - w) > 0.5f)
+                _pictureFrame.style.width = w;
+            if (_pictureFrame.style.height.keyword == StyleKeyword.Null || Mathf.Abs(_pictureFrame.style.height.value.value - h) > 0.5f)
                 _pictureFrame.style.height = h;
         }
 
@@ -436,6 +453,7 @@ namespace FFXU.Runtime.UI
             Show(_menuBar, _menu); Show(_hint, _menu);
             Show(_copy, !_saving && !_menu);
             Show(_keepAs, _menu); Show(_rename, _menu);
+            Show(_keep, !_saving); Show(_delete, !_saving);
             SyncFocusable();
             _status.text = "";
         }
@@ -678,6 +696,7 @@ namespace FFXU.Runtime.UI
             if (_picture.image != null) UnityEngine.Object.Destroy(_picture.image);
             _picture.image = image;
             _pictureFrame.style.display = DisplayStyle.Flex;
+            UpdatePictureSize();
         }
 
         private async void FetchPage(int page)
@@ -1036,6 +1055,7 @@ namespace FFXU.Runtime.UI
             {
                 _picture.image = image;
                 _pictureFrame.style.display = DisplayStyle.Flex;
+                UpdatePictureSize();
             }
 
             _detailPlace.text = Location(entry);

@@ -110,7 +110,7 @@ Button.field-back-btn.field-back-classic:active { background-color: rgba(56, 68,
 .save-close:active { background-color: #346a72; }
 .save-close:disabled { opacity: 0.45; }
 .save-tabs { border-bottom-width: 1px; border-bottom-color: #345960; margin-bottom: 2px; }
-.save-body { flex-direction: row; flex-shrink: 1; min-height: 0; height: 430px; margin-top: 8px; margin-bottom: 10px; }
+.save-body { flex-direction: row; flex-shrink: 1; min-height: 0; height: 430px; margin-top: 6px; margin-bottom: 8px; }
 .save-body-dimmed { opacity: 0.58; }
 .save-list { flex-grow: 1; flex-basis: 52%; min-width: 0; min-height: 0; padding-right: 8px; }
 .save-list .unity-collection-view__item { background-color: rgba(0,0,0,0); }
@@ -131,10 +131,15 @@ Button.field-back-btn.field-back-classic:active { background-color: rgba(56, 68,
 .save-body-narrow .save-list { padding-right: 0; }
 .save-body-narrow .save-details { padding-left: 0; border-left-width: 0; padding-top: 8px; border-top-width: 1px; border-top-color: #426a70; }
 .save-picture-frame {
-    height: 176px; flex-shrink: 0; margin-bottom: 8px; padding: 2px;
-    background-color: #091f29; border-width: 1px; border-color: #3a646b; border-radius: 4px;
+    align-self: center; height: 200px; flex-shrink: 0; margin-bottom: 8px; padding: 0;
+    background-color: #091f29; border-width: 1px; border-color: #46747a; border-radius: 4px;
     align-items: center; justify-content: center; overflow: hidden;
 }
+.save-details-compact .save-picture-frame { margin-bottom: 5px; }
+.save-details-compact .save-detail-head { margin-bottom: 4px; }
+.save-details-compact .save-detail-place { font-size: 16px; }
+.save-details-compact .save-meta-row { padding: 3px 8px; margin-bottom: 5px; }
+.save-details-compact .save-party-row { min-height: 19px; padding: 0 4px; }
 .save-picture { width: 100%; height: 100%; flex-shrink: 0; }
 .save-detail-content { flex-direction: column; flex-shrink: 0; }
 .save-detail-head { flex-direction: column; margin-bottom: 6px; }
@@ -213,24 +218,24 @@ Button.field-back-btn.field-back-classic:active { background-color: rgba(56, 68,
 .save-hint { color: #ace0d4; font-size: 14px; margin: 4px 0 0 0; white-space: normal; }
 .save-status { color: #f1e9cd; font-size: 16px; min-height: 24px; margin: 2px 0 0 0; padding: 2px 0 0 2px; white-space: normal; }
 /* Lane B390: popup confirmation overlay — drawn over the page so nothing behind it resizes or shifts. */
-.save-confirm-scrim { position: absolute; left: 0; top: 0; right: 0; bottom: 0; background-color: rgba(4, 14, 20, 0.50); }
+.save-confirm-scrim { position: absolute; left: 0; top: 0; right: 0; bottom: 0; background-color: rgba(4, 14, 20, 0.56); }
 .save-confirm-card {
-    position: absolute; max-width: 92%; padding: 14px 18px 14px 18px;
+    position: absolute; max-width: 92%; padding: 15px 19px 15px 19px;
     flex-direction: column; align-items: flex-start;
     background-color: rgba(13, 36, 45, 0.98);
-    border-width: 1px; border-color: #5b8d92; border-top-width: 3px; border-top-color: #84c8ba;
+    border-width: 1px; border-color: #6aa4a8; border-top-width: 3px; border-top-color: #84c8ba;
     border-radius: 5px 5px 10px 5px;
 }
 .save-confirm-heading {
-    align-self: flex-start; max-width: 380px; margin: 0 0 5px 0; padding: 0;
+    align-self: flex-start; max-width: 380px; margin: 0 0 4px 0; padding: 0;
     font-size: 19px; color: #f1e9cd; -unity-font-style: bold; white-space: nowrap;
 }
 .save-confirm-heading-wrap { white-space: normal; }
 .save-confirm-note {
-    align-self: flex-start; margin: 0 0 10px 0; padding: 0;
+    align-self: flex-start; margin: 2px 0 4px 0; padding: 0;
     font-size: 13px; color: #b9d7cf; white-space: normal;
 }
-.save-confirm-buttons { flex-direction: row; flex-wrap: nowrap; align-self: flex-start; margin-top: 2px; }
+.save-confirm-buttons { flex-direction: row; flex-wrap: nowrap; align-self: flex-start; margin-top: 8px; }
 .save-confirm-btn { min-width: 96px; min-height: 38px; margin-bottom: 0; }
 .save-confirm-buttons > #save-confirm-accept { margin-right: 0; }
 /* Only the list and the details give way when the page is short of room; nothing else is squeezed onto its neighbour. */

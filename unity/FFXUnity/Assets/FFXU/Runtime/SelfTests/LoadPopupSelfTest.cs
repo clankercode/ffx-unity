@@ -172,6 +172,7 @@ namespace FFXU.Runtime
             Shot($"esc-saves-anywhere-popup-{_tag}");
             yield return Wait(0.2);
             Keys(ui, back: true); // cancel popup
+            Keys(ui, back: true); // leave Actions back to List
             yield return Wait(0.3);
 
             // Switch to Classic book in Esc -> Saves.
