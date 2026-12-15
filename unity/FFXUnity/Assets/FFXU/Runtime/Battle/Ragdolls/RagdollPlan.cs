@@ -49,7 +49,9 @@ namespace FFXU.Runtime.Battle.Ragdolls
     /// grouped into bodies by how much of the skin each carries: bones at their parent's place join it, the first
     /// body grows until it carries real weight, and then the lightest group joins its parent until every body
     /// carries at least <see cref="Options.MinShare"/> of the skin and there are at most
-    /// <see cref="Options.MaxBodies"/>. Each body gets a capsule fitted to its part of the skin, and a joint to its
+    /// <see cref="Options.MaxBodies"/> (lane B425: a light group with an end below it takes the end in instead, and an
+    /// end beside a heavier sibling joins its parent, so a knee or elbow helper never turns a thigh or upper arm into
+    /// a stiff trunk; cloth carries no weight, <see cref="AccumulateSkin"/>). Each body gets a capsule fitted to its part of the skin, and a joint to its
     /// parent whose limits follow from where it sits in the tree.
     /// </summary>
     internal sealed class RagdollPlan
@@ -60,6 +62,8 @@ namespace FFXU.Runtime.Battle.Ragdolls
             public float MinShare = .02f;
             /// <summary>Bones nearer their parent than this share of the model's size are one joint.</summary>
             public float SamePlace = .01f;
+            /// <summary>Lane B425: an end within this share of the model's size of a heavier sibling is a helper bone.</summary>
+            public float Beside = .05f;
         }
 
         internal struct Body
@@ -131,7 +135,25 @@ namespace FFXU.Runtime.Battle.Ragdolls
                     Merge(best);
                 }
             }
-            // the lightest group joins its parent while it is too light, or there are too many
+            // a group's child groups that carry none of their own (the ends of the tree)
+            bool IsGroup(int k) => head[k] == k && parent[k] >= 0;
+            bool HasChildGroup(int g)
+            {
+                for (int k = 0; k < n; k++)
+                    if (k != g && IsGroup(k) && Find(parent[k]) == g) return true;
+                return false;
+            }
+            int HeaviestEnd(int g)
+            {
+                int best = -1;
+                for (int k = 0; k < n; k++)
+                    if (k != g && IsGroup(k) && Find(parent[k]) == g && !HasChildGroup(k) && (best < 0 || mass[k] > mass[best])) best = k;
+                return best;
+            }
+            // the lightest group joins its parent while it is too light, or there are too many. Lane B425: a light
+            // group that carries some skin and has an end below it (a knee bone and the shin's skin bone hung off it)
+            // takes that end in instead, so a limb's middle stays its own body and its parent keeps one child (a
+            // joint that bends) rather than gaining the end as a second child (the stiff trunk joint).
             while (true)
             {
                 int count = 0, lightest = -1;
@@ -142,7 +164,27 @@ namespace FFXU.Runtime.Battle.Ragdolls
                     if (parent[i] >= 0 && (lightest < 0 || mass[i] < mass[lightest])) lightest = i;
                 }
                 if (lightest < 0 || mass[lightest] >= options.MinShare * total && count <= options.MaxBodies) break;
-                Merge(lightest);
+                int end = mass[lightest] > 0 ? HeaviestEnd(lightest) : -1;
+                Merge(end >= 0 ? end : lightest);
+            }
+            // Lane B425: an end lighter than a sibling it sits beside (a kneecap or elbow helper bone next to the
+            // shin's own) is a helper, not a limb: it joins its parent, so the parent bends at that one joint
+            float beside = options.Beside * size;
+            for (bool changed = true; changed;)
+            {
+                changed = false;
+                for (int g = 0; g < n && !changed; g++)
+                {
+                    if (!IsGroup(g) || HasChildGroup(g)) continue;
+                    int over = Find(parent[g]);
+                    for (int o = 0; o < n; o++)
+                    {
+                        if (o == g || !IsGroup(o) || Find(parent[o]) != over || mass[o] <= mass[g]) continue;
+                        if ((Place(rest[g]) - Place(rest[o])).magnitude >= beside) continue;
+                        Merge(g); changed = true;
+                        break;
+                    }
+                }
             }
 
             var index = new int[n];
@@ -236,6 +278,7 @@ namespace FFXU.Runtime.Battle.Ragdolls
         private static readonly List<int> Indices = new(32768);
         private static readonly List<SkinnedMeshRenderer> Skins = new(8);
         private static float[] _area = new float[8192];
+        private static bool[] _drawn = new bool[8192];
 
         /// <summary>
         /// Lane B173: measures a character's skin through <see cref="Animation.IRigView"/> (its shown skinned renderers
@@ -287,7 +330,7 @@ namespace FFXU.Runtime.Battle.Ragdolls
             foreach (var part in model.Parts)
             {
                 if (part.Renderer is not SkinnedMeshRenderer skin || part.Mesh == null || !part.Mesh.isReadable) continue;
-                any |= AccumulateSkin(root, skin, part.Mesh, number, known, bind, into, ref min, ref max);
+                any |= AccumulateSkin(root, skin, part.Mesh, number, known, bind, into, ref min, ref max, part.ClothSubmeshes);
             }
             return FinalizeMeasure(bones, parents, rests, known, bind, any, min, max, out size);
         }
@@ -311,24 +354,39 @@ namespace FFXU.Runtime.Battle.Ragdolls
             return FinalizeMeasure(bones, parents, rests, known, bind, any, min, max, out size);
         }
 
-        private static bool AccumulateSkin(Transform root, SkinnedMeshRenderer skin, Mesh mesh, Dictionary<Transform, int> number,
-            bool[] known, Matrix4x4[] bind, SkinMoment[] into, ref Vector3 min, ref Vector3 max)
+        /// <summary>
+        /// Lane B425: <paramref name="cloth"/> marks the mesh's cloth submeshes (ribbons, coat tails, skirts:
+        /// <see cref="ClassicLibrary.Part.ClothSubmeshes"/>). They carry no weight, so no body is made for a cloth bone
+        /// and no capsule grows round cloth (a stiff ribbon under a lying body held it off the floor), but they still
+        /// count in the model's size, so every other measure stays as it was.
+        /// </summary>
+        internal static bool AccumulateSkin(Transform root, SkinnedMeshRenderer skin, Mesh mesh, Dictionary<Transform, int> number,
+            bool[] known, Matrix4x4[] bind, SkinMoment[] into, ref Vector3 min, ref Vector3 max, bool[]? cloth = null)
         {
             // the skin's space carried to the model root's (each mesh may hang elsewhere under it)
             var toRoot = root.worldToLocalMatrix * skin.transform.localToWorldMatrix;
             mesh.GetVertices(Vertices); mesh.GetBoneWeights(Weights); mesh.GetBindposes(Binds);
             var joints = skin.bones;
             if (Weights.Count != Vertices.Count || Binds.Count == 0 || joints.Length < Binds.Count) return false;
-            if (_area.Length < Vertices.Count) _area = new float[Mathf.NextPowerOfTwo(Vertices.Count)];
+            if (_area.Length < Vertices.Count)
+            {
+                _area = new float[Mathf.NextPowerOfTwo(Vertices.Count)];
+                _drawn = new bool[_area.Length];
+            }
             Array.Clear(_area, 0, Vertices.Count);
+            Array.Clear(_drawn, 0, Vertices.Count);
             for (int sub = 0; sub < mesh.subMeshCount; sub++)
             {
                 if (mesh.GetTopology(sub) != MeshTopology.Triangles) continue;
+                bool isCloth = cloth != null && sub < cloth.Length && cloth[sub];
                 mesh.GetIndices(Indices, sub);
                 for (int t = 0; t + 2 < Indices.Count; t += 3)
                 {
                     int a = Indices[t], b = Indices[t + 1], c = Indices[t + 2];
                     float third = Vector3.Cross(Vertices[b] - Vertices[a], Vertices[c] - Vertices[a]).magnitude / 6;
+                    if (third <= 0) continue;
+                    _drawn[a] = _drawn[b] = _drawn[c] = true;
+                    if (isCloth) continue;
                     _area[a] += third; _area[b] += third; _area[c] += third;
                 }
             }
@@ -340,12 +398,13 @@ namespace FFXU.Runtime.Battle.Ragdolls
             }
             for (int v = 0; v < Vertices.Count; v++)
             {
+                if (!_drawn[v]) continue;
                 float area = _area[v];
-                if (area <= 0) continue;
                 var w = Weights[v];
                 var p = toRoot.MultiplyPoint3x4(Vertices[v]);
                 if (float.IsNaN(p.x + p.y + p.z) || float.IsInfinity(p.x + p.y + p.z)) continue;
                 min = Vector3.Min(min, p); max = Vector3.Max(max, p);
+                if (area <= 0) continue;
                 Carry(into, bone, w.boneIndex0, w.weight0 * area, p);
                 Carry(into, bone, w.boneIndex1, w.weight1 * area, p);
                 Carry(into, bone, w.boneIndex2, w.weight2 * area, p);

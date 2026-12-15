@@ -487,6 +487,10 @@ namespace FFXU.Runtime.UI
                 () => (FFXU.Runtime.UI.Battle.BattleCameraBar.Forced ?? _prefs.BattleCameras) ? 1 : 0,
                 i => _prefs.BattleCameras = i != 0, overrideArg: "battle-cameras",
                 description: "In battle, a small bar and a key step through the battle's cameras and back to Auto.");
+            // lane B425 (ko-body): read every frame by the battle view, so it takes effect at once
+            ChoiceRow(GamePage, "Keep KO'd fighters in view", OffOnLabels, () => FFXU.Runtime.Cameras.KoFraming.Enabled ? 1 : 0,
+                i => _prefs.KoFraming = i != 0, overrideArg: "ko-framing",
+                description: "While a KO'd fighter lies out of the picture, the battle's resting camera steps back or widens a little to show it.");
             // Optional full-party AP share (default Off): gives all party members AP at end of battle as if they had participated.
             ChoiceRow(GamePage, "AP share", OffOnLabels, () => ApShareEffective() ? 1 : 0,
                 i => { if (ApShareOverridden) return; _prefs.ApShare = i != 0; },

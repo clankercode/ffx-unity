@@ -27,6 +27,59 @@ namespace FFXU.Runtime.Looks.Fire
         /// <summary>How much trail a fly keeps, seconds (the opening's middle program's).</summary>
         internal const float History = 0.70f;
 
+        /// <summary>
+        /// Lane B428 (owner report 0218, Belgemine's farewell in lmyt01): a room whose pyreflies are one person's being
+        /// sent gets companion flies, so the scene is denser and gathered low around her. Each tracked fly keeps its
+        /// card 1:1 (its place, light and life); <see cref="Boost.Extra"/> companions follow it, lowered toward the floor
+        /// (<see cref="Boost.Drop"/>: the share of the card's height kept) and drawn in toward the swarm's middle
+        /// (<see cref="Boost.Pull"/>). Companions use the same placed pass (B210's cost per fly) and only the room's
+        /// spare places: the tracked flies and the companions together never pass <see cref="Capacity"/>.
+        /// </summary>
+        internal readonly struct Boost
+        {
+            public readonly string Map;
+            public readonly int Extra;
+            public readonly float Drop, Pull, Spread;
+            public Boost(string map, int extra, float drop, float pull, float spread) { Map = map; Extra = extra; Drop = drop; Pull = pull; Spread = spread; }
+        }
+
+        /// <summary>Remiem Temple's great hall: Belgemine's pyreflies (field programs fp5/fp8 seen live) are its only ones.</summary>
+        internal static readonly Boost[] Boosts = { new("lmyt01", 3, 0.45f, 0.45f, 1.6f) };
+
+        internal static int BoostIndex(string? map)
+        {
+            if (map == null) return -1;
+            for (int i = 0; i < Boosts.Length; i++) if (string.Equals(Boosts[i].Map, map, StringComparison.Ordinal)) return i;
+            return -1;
+        }
+
+        /// <summary>
+        /// Where companion <paramref name="k"/> of a fly at <paramref name="fly"/> flies: lower (its height above
+        /// <paramref name="floor"/> times <see cref="Boost.Drop"/>), drawn toward the swarm's <paramref name="centre"/>,
+        /// on its own slow circle of <see cref="Boost.Spread"/> (seeded, so each companion keeps its own path).
+        /// </summary>
+        internal static Vector3 CompanionPlace(in Boost b, Vector3 fly, Vector3 centre, float floor, uint seed, int k, float age)
+        {
+            uint h = (seed + 0x9E3779B9u * (uint)(k + 1)) * 0x85EBCA6Bu;
+            h ^= h >> 13;
+            float phase = (h & 0xFFFF) / 65536f * Mathf.PI * 2f;
+            float speed = 0.35f + ((h >> 16) & 0xFF) / 255f * 0.45f;
+            float radius = b.Spread * (0.45f + ((h >> 24) & 0xFF) / 255f * 0.55f);
+            float a = phase + age * speed;
+            var p = Vector3.Lerp(fly, new Vector3(centre.x, fly.y, centre.z), b.Pull);
+            p.y = floor + Mathf.Max(fly.y - floor, 0f) * b.Drop + Mathf.Sin(a * 1.3f) * radius * 0.35f;
+            p.x += Mathf.Cos(a) * radius;
+            p.z += Mathf.Sin(a) * radius;
+            return p;
+        }
+
+        private int _boost = -1;
+        private PyreSmoke.PlacedFlyHandle[] _companions = Array.Empty<PyreSmoke.PlacedFlyHandle>();
+        // by tracker slot: the fly the slot's companions follow (a slot taken by a new card starts its own)
+        private uint[] _companionOwner = Array.Empty<uint>();
+        private int _companionCount;
+        internal int CompanionCount => _companionCount;
+
         private readonly PyreSmoke? _explicitSmoke;
         private readonly Func<bool>? _cutProvider;
         private readonly PyreflyCardTracker _tracker;
@@ -178,6 +231,8 @@ namespace FFXU.Runtime.Looks.Fire
             _lastIdx = -1;
             _level = level;
             _map = FieldPyreflyArt.MapCodeOf(level);
+            _boost = BoostIndex(_map);
+            if (_boost >= 0 && _companions.Length == 0) _companions = new PyreSmoke.PlacedFlyHandle[Capacity * Boosts[_boost].Extra];
         }
 
         /// <summary>Reads a capture's cards (once per update; a re-read of the same update re-maps draw indices without advancing motion).</summary>
@@ -237,6 +292,7 @@ namespace FFXU.Runtime.Looks.Fire
             if (smoke == null || !PyreSmoke.Available) return;
             if (_tracker.ActiveCount == 0)
             {
+                if (_companionCount > 0) ReleaseCompanions(smoke);
                 if (_any && IsCutNow()) { smoke.ClearPlaced(FieldGroup); _any = false; }
                 return;
             }
@@ -294,7 +350,66 @@ namespace FFXU.Runtime.Looks.Fire
                 t.JustSpawned = false;
                 t.SpawnObservedIdx = -1;
             }
+            if (_boost >= 0) PlaceCompanions(smoke, in Boosts[_boost], dt);
             smoke.NotePlacedContext(c.Camera, c.Gamma);
+        }
+
+        /// <summary>The last card gone: its companions go with it (they fade out as a released fly does).</summary>
+        private void ReleaseCompanions(PyreSmoke smoke)
+        {
+            for (int i = 0; i < _companions.Length; i++)
+                if (_companions[i].IsValid) { smoke.ReleasePlaced(_companions[i]); _companions[i] = default; }
+            _companionCount = 0;
+        }
+
+        /// <summary>Lane B428: the boosted room's companions, after the tracked flies (their places this frame).</summary>
+        private void PlaceCompanions(PyreSmoke smoke, in Boost b, float dt)
+        {
+            int extra = b.Extra;
+            if (_companions.Length < _tracker.Capacity * extra) Array.Resize(ref _companions, _tracker.Capacity * extra);
+            if (_companionOwner.Length < _tracker.Capacity) Array.Resize(ref _companionOwner, _tracker.Capacity);
+            // the swarm's middle and floor: the live flies' mean, the lowest of them
+            Vector3 sum = Vector3.zero;
+            float floor = float.MaxValue;
+            int live = 0;
+            for (int i = 0; i < _tracker.Capacity; i++)
+            {
+                ref var t = ref _tracker.Slot(i);
+                if (!t.Active || !t.Handle.IsValid) continue;
+                sum += t.LastRenderPos;
+                floor = Mathf.Min(floor, t.LastRenderPos.y);
+                live++;
+            }
+            Vector3 centre = live > 0 ? sum / live : Vector3.zero;
+            // the tracked flies first: companions only in the places left over
+            int room = Math.Max(Capacity - _tracker.ActiveCount, 0);
+            _companionCount = 0;
+            for (int i = 0; i < _tracker.Capacity; i++)
+            {
+                ref var t = ref _tracker.Slot(i);
+                bool on = t.Active && t.Handle.IsValid;
+                bool newOwner = on && _companionOwner[i] != t.StableId;
+                if (on) _companionOwner[i] = t.StableId;
+                for (int k = 0; k < extra; k++)
+                {
+                    ref var h = ref _companions[i * extra + k];
+                    if (newOwner && h.IsValid) { smoke.ReleasePlaced(h); h = default; }
+                    if (!on || _companionCount >= room)
+                    {
+                        if (h.IsValid) { smoke.ReleasePlaced(h); h = default; }
+                        continue;
+                    }
+                    if (h.IsValid && !smoke.IsPlacedLive(h)) h = default;
+                    var pos = CompanionPlace(in b, t.LastRenderPos, centre, floor, t.Seed, k, t.Age);
+                    float light = t.LastRenderAlpha * 0.85f;
+                    float width = t.HeadWidth * 0.8f;
+                    if (!h.IsValid)
+                        h = smoke.SpawnPlaced(pos, light, width, t.Seed * 31u + (uint)k + 1u, trailScale: Mathf.Clamp(width * 1.9f, 1f, 5.5f),
+                            driftScale: Mathf.Clamp(width * 0.30f, 0.15f, 1.4f), history: History, group: FieldGroup, hueOverride: t.Hue);
+                    else smoke.UpdatePlaced(h, pos, light, width, dt, resetTrail: false);
+                    if (h.IsValid) _companionCount++;
+                }
+            }
         }
 
         private void ClearAll(PyreSmoke? smoke)
@@ -307,6 +422,10 @@ namespace FFXU.Runtime.Looks.Fire
             _lastDrawRevision = -1;
             _captureAlpha = 0f;
             _valid = false;
+            // the companions are in the field group too: cleared with it
+            Array.Clear(_companions, 0, _companions.Length);
+            Array.Clear(_companionOwner, 0, _companionOwner.Length);
+            _companionCount = 0;
             if (_any) smoke?.ClearPlaced(FieldGroup);
             _any = false;
         }

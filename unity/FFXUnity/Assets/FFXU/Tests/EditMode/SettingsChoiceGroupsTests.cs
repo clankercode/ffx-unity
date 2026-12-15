@@ -213,6 +213,7 @@ namespace FFXU.Tests
             new object[] { OptionsPanel.GamePage, "Flickering lights at normal speed", 2 },
             new object[] { OptionsPanel.GamePage, "KO'd fighters", 2 },
             new object[] { OptionsPanel.GamePage, "Battle camera controls", 2 },
+            new object[] { OptionsPanel.GamePage, "Keep KO'd fighters in view", 2 },
             new object[] { OptionsPanel.GamePage, "AP share", 2 },
             new object[] { OptionsPanel.GamePage, "Sensor", 2 },
             new object[] { OptionsPanel.GamePage, "Item pickups", 2 },

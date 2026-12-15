@@ -224,6 +224,19 @@ namespace FFXU.Modding
             catch (Exception e) { Debug.LogException(e); }
             LastFrameTicks = Stopwatch.GetTimestamp() - began;
             LastFrameBytes = AllocCounter.Since(bytes);
+            if (TelemetryProbe.Active)
+            {
+                TelemetryProbe.AddTicks(TelemetryPart.Mods, LastFrameTicks);
+                if (_host != null)
+                {
+                    var mods = _host.Mods;
+                    for (int i = 0; i < mods.Count; i++)
+                    {
+                        var m = mods[i];
+                        if (m.Running) TelemetryProbe.ReportMod(m.Id, m.Name, m.FrameTicks);
+                    }
+                }
+            }
             if (AllocLog) LogAllocs();
         }
 
