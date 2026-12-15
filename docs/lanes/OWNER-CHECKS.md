@@ -2377,6 +2377,16 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      wedge on the radar's rim shows which way Up steers right now (the camera's forward). Switch modes with Triangle
      (`V`) › Movement: is the label easy to read over the bright pool, and does the wedge match where Up swims?
      Result:
+334. **Gagazet cave floor: no sea grass above the water** (bug 1034, B369 gagazet-trial, 00b1d5499). In the Mt. Gagazet
+     caves (`mtgz06`/`mtgz07`, Wakka's ring trial room) the dry cave floor and tunnel no longer grow kelp, seagrass,
+     coral or motes, in both looks (F7). Real underwater seabeds elsewhere keep their flora (Baaj `bjyt02`, Besaid
+     waterfall pool `bsil03`): do they still look lush, and is the Gagazet cave floor clean?
+     Result:
+335. **Wakka's ring trial: the rings drawn are the game's rings** (bug 1035, B369). Measured: the drawn rings match the
+     game's own ring angles to within 0.011° at ×1 and ×2. A throw that looks clear but bounces is the original
+     game's rule: it checks the gap 44 frames after the throw starts (wind-up + flight), when the rings have turned
+     on, and only counts the inner ring's two 60° windows. Try a few throws: does it now feel like the game?
+     Result:
 ## Done
 
 291. **Zanarkand cloister skip lands you at Spectral Keeper** (B321 zanarkand-cloister, 0c1f5f322). Enter the Zanarkand
