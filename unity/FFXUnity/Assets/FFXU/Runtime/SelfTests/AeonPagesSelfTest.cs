@@ -267,8 +267,11 @@ namespace FFXU.Runtime.SelfTests
             }
             else _notes.Add("no Abilities tab");
 
-            // lane B373 (owner report 2251): fast Abilities <-> Attributes clicks send nothing the game is not waiting for
-            if (growth >= 0 && stats >= 0 && !page.Model.TabRefused[growth])
+            // lane B373 (owner report 2251): fast Abilities <-> Attributes clicks send nothing the game is not waiting for.
+            // The story tutorial drives the Aeons steps itself, so there the storm would say nothing about the driver.
+            if (page.State.Tutorial && growth >= 0 && stats >= 0 && !page.Model.TabRefused[growth])
+                _notes.Add("the tutorial drives the Aeons steps: no tab storm");
+            else if (growth >= 0 && stats >= 0 && !page.Model.TabRefused[growth])
             {
                 yield return TabStorm(host, page, growth, stats, 20, 12);
                 if (_done) yield break;
@@ -282,7 +285,8 @@ namespace FFXU.Runtime.SelfTests
         /// Lane B373: <paramref name="clicks"/> tab clicks, alternating two views, one every <paramref name="every"/>
         /// frames (faster than the game's window moves). Logs every tap the driver sends with the control state it
         /// read, and every change of the game's place. Fails on a tap at a state the game does not wait at, a pick in a
-        /// list (the "not enough" notice of 0x1c, a growth pick 0x13/0x14), or Aeons closing under the clicks.
+        /// list (any state after one, or the game's yes/no or notice window up: <see cref="PickFault"/>), or Aeons
+        /// closing under the clicks.
         /// </summary>
         private IEnumerator TabStorm(GameHost host, AeonsPage page, int tabA, int tabB, int clicks, int every)
         {
@@ -314,12 +318,12 @@ namespace FFXU.Runtime.SelfTests
                     var st = page.State;
                     if (!page.Open || !st.Open || ((host.View.Current?.Menus.MainMask ?? 0) & (1u << AeonsBit)) == 0)
                     { bad = "Aeons closed under the clicks (back to the main menu)"; break; }
+                    bad = PickFault(st.Ctrl, st.DialogPresent, st.DialogChoices) ?? "";
+                    if (bad.Length > 0) break;
                     if (st.Ctrl != lastCtrl)
                     {
                         lastCtrl = st.Ctrl;
                         places.Append($"0x{st.Ctrl:x}/{page.Situation.Where} ");
-                        if (st.Ctrl is 0x13 or 0x14 or 0x1b or 0x1c)
-                        { bad = $"a pick in a list reached the game (ctrl 0x{st.Ctrl:x}{(st.Ctrl == 0x1c ? ", the 'not enough' notice" : "")})"; break; }
                     }
                     if (sent >= clicks && !page.Driver.Busy && GameWaits(st.Ctrl) && frame > clicks * every + 30) break;
                 }
@@ -339,6 +343,25 @@ namespace FFXU.Runtime.SelfTests
         /// yes/no or notice windows. Kept here, apart from the driver's own list, so the check can judge the driver.</summary>
         private static bool GameWaits(uint ctrl) => ctrl is 6 or 0xd or 0xf or 0x12 or 0x1a
             or 0x14 or 0x15 or 0x17 or 0x1c or 0x1d or 0x1f;
+
+        /// <summary>
+        /// The control states TkMenuCtrlSummon is in after a Confirm on a list row (tk.rs): 0x13-0x17 an ability's
+        /// yes/no, notice and result, 0x1b-0x1f a stat's. 0x13 and 0x1b last one game update, so at ×2/×3 the read
+        /// once a frame sees only what follows them: the yes/no 0x15/0x1d or the notice 0x14/0x1c.
+        /// </summary>
+        internal static bool AfterPick(uint ctrl) => ctrl is >= 0x13 and <= 0x17 or >= 0x1b and <= 0x1f;
+
+        /// <summary>
+        /// The storm's fault in the frame it reads <paramref name="ctrl"/> (null: none). A tab click never answers a
+        /// list row, so a state after a pick, or the game's yes/no or notice window up, means a Confirm got through.
+        /// </summary>
+        internal static string? PickFault(uint ctrl, bool dialog, bool choices)
+        {
+            if (AfterPick(ctrl))
+                return $"a pick in a list reached the game (ctrl 0x{ctrl:x}{(ctrl == 0x1c ? ", the 'not enough' notice" : "")})";
+            if (dialog) return $"the game's {(choices ? "yes/no" : "notice")} is up with the game at 0x{ctrl:x}: a pick in a list reached the game";
+            return null;
+        }
 
         private void RecordAeon(AeonsPage page, int pos)
         {
