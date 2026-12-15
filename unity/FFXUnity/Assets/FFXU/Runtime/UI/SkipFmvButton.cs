@@ -19,6 +19,26 @@ namespace FFXU.Runtime.UI
     public sealed class SkipFmvButton : MonoBehaviour
     {
         internal const string LabelText = "Skip FMV";
+
+        /// <summary>
+        /// Lane B435: what the lower left offers for the film that is on. The Luca Theater's films the game ends itself
+        /// (the owner: "B will cancel the playback"), and the engine refuses to skip, so they get the line
+        /// "<see cref="CancelHintText"/>" and never the button; any other film keeps the button until the engine refuses
+        /// a skip, then nothing for the rest of it (a button that cannot work is not offered twice).
+        /// </summary>
+        internal enum Offer { None, Button, CancelHint }
+
+        /// <summary>The pad's B and the keyboard's X, the game's own cancel (<see cref="PcMenuRouting.CancelScan"/>).</summary>
+        internal const string CancelHintText = "X / B cancels";
+
+        /// <summary>A theater film's line stands from its first frame (a pad never moves the pointer), then as the button does.</summary>
+        internal const float CancelHintSeconds = 8f;
+
+        internal static Offer OfferFor(bool movieActive, bool settingEnabled, bool uiBlocked, bool theater, bool refused) =>
+            !movieActive || !settingEnabled || uiBlocked ? Offer.None
+            : theater ? Offer.CancelHint
+            : refused ? Offer.None
+            : Offer.Button;
         private const float PointerMoveEpsilonSqr = 0.25f;
 
         internal static readonly Color NormalBg = new Color(0.051f, 0.141f, 0.176f, 0.86f);
@@ -101,6 +121,12 @@ namespace FFXU.Runtime.UI
         private bool _hovered;
         private bool _pressed;
         private bool _hasLastPointer;
+        private Label? _cancelHint;
+        private bool _hintShown;
+        private bool _hadMovie;
+        private double _movieSince;
+        /// <summary>For tests: the "cancels" line is on screen.</summary>
+        internal bool HintVisible => _hintShown;
         private Vector2 _lastPointer;
 
         internal bool IsVisible => _visible;
@@ -124,11 +150,20 @@ namespace FFXU.Runtime.UI
         private void LateUpdate()
         {
             bool movieActive = IsMovieActive();
+            var movie = MovieView.Instance;
+            bool theater = movieActive && movie != null && movie.TheaterMovie;
+            bool refused = movieActive && movie != null && movie.SkipRefused;
             bool enabled = Enabled;
             bool blocked = UiBlocked();
             bool moved = PollPointerMoved(movieActive && enabled && !blocked);
-            bool show = _controller.Tick(movieActive, enabled, blocked, moved, Time.realtimeSinceStartupAsDouble);
-            if (show && _button == null) CreatePanel();
+            double now = Time.realtimeSinceStartupAsDouble;
+            var offer = OfferFor(movieActive, enabled, blocked, theater, refused);
+            if (movieActive && !_hadMovie) _movieSince = now;
+            _hadMovie = movieActive;
+            bool byPointer = _controller.Tick(offer != Offer.None, enabled, blocked, moved, now);
+            bool show = offer == Offer.Button && byPointer;
+            _hintShown = offer == Offer.CancelHint && (now - _movieSince < CancelHintSeconds || byPointer);
+            if ((show || _hintShown) && _button == null) CreatePanel();
             if (_settings != null)
             {
                 SafeArea.SyncReference(_settings);
@@ -136,6 +171,7 @@ namespace FFXU.Runtime.UI
                 if (Mathf.Abs(_settings.scale - scale) > 0.001f) _settings.scale = scale;
             }
             SetVisible(show);
+            if (_cancelHint != null) _cancelHint.style.display = _hintShown ? DisplayStyle.Flex : DisplayStyle.None;
         }
 
         private static bool IsMovieActive()
@@ -248,7 +284,32 @@ namespace FFXU.Runtime.UI
 
             _button = button;
             ApplyStyle();
-            SafeArea.Create(root).Add(button); // lane B11
+            // lane B435: the Luca Theater's films end on the game's cancel (B on a pad, X on the keyboard); the line takes
+            // the button's place there
+            var hint = new Label
+            {
+                name = "skip-fmv-cancel-hint",
+                text = CancelHintText,
+                pickingMode = PickingMode.Ignore,
+                usageHints = UsageHints.DynamicColor,
+            };
+            hint.style.position = Position.Absolute;
+            hint.style.left = 148;
+            hint.style.bottom = 31;
+            hint.style.marginLeft = hint.style.marginRight = hint.style.marginTop = hint.style.marginBottom = 0;
+            hint.style.paddingLeft = hint.style.paddingRight = 14;
+            hint.style.paddingTop = hint.style.paddingBottom = 8;
+            hint.style.fontSize = 16;
+            hint.style.color = NormalText;
+            hint.style.backgroundColor = NormalBg;
+            hint.style.borderTopWidth = hint.style.borderBottomWidth = hint.style.borderLeftWidth = hint.style.borderRightWidth = 1;
+            hint.style.borderTopColor = hint.style.borderBottomColor = hint.style.borderLeftColor = hint.style.borderRightColor = NormalBorder;
+            hint.style.borderTopLeftRadius = hint.style.borderTopRightRadius = hint.style.borderBottomLeftRadius = hint.style.borderBottomRightRadius = 4;
+            hint.style.display = DisplayStyle.None;
+            _cancelHint = hint;
+            var safeArea = SafeArea.Create(root);
+            safeArea.Add(button); // lane B11
+            safeArea.Add(hint);
         }
 
         private void OnButtonClick()

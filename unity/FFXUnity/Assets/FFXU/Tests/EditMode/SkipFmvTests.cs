@@ -1,5 +1,6 @@
 using System.IO;
 using FFXU.Runtime;
+using FFXU.Runtime.Media;
 using FFXU.Runtime.UI;
 using NUnit.Framework;
 using UnityEngine;
@@ -247,6 +248,27 @@ namespace FFXU.Tests
                 view?.Dispose();
                 if (host != null) Object.DestroyImmediate(host);
             }
+        }
+        // ---- lane B435 (the owner's reports of 2026-12-16 03:2 and 03:3: "skip FMV doesn't work when watching an FMV via
+        // movie sphere viewer in luca", "B will cancel the playback, so maybe we say that instead") ----
+
+        [Test]
+        public void ATheaterFilmOffersTheCancelLineAndNeverTheButton()
+        {
+            Assert.That(SkipFmvButton.OfferFor(movieActive: true, settingEnabled: true, uiBlocked: false, theater: true, refused: false),
+                Is.EqualTo(SkipFmvButton.Offer.CancelHint), "the Luca Theater: the line, not a button the engine refuses");
+            Assert.That(SkipFmvButton.OfferFor(true, true, false, theater: false, refused: false), Is.EqualTo(SkipFmvButton.Offer.Button),
+                "any other film keeps its button");
+            Assert.That(SkipFmvButton.OfferFor(true, true, false, theater: false, refused: true), Is.EqualTo(SkipFmvButton.Offer.None),
+                "once the engine refused a skip, the button is not offered again in that film");
+            Assert.That(SkipFmvButton.OfferFor(true, settingEnabled: false, uiBlocked: false, theater: true, refused: false),
+                Is.EqualTo(SkipFmvButton.Offer.None), "the setting off: no line either");
+            Assert.That(SkipFmvButton.OfferFor(true, true, uiBlocked: true, theater: true, refused: false), Is.EqualTo(SkipFmvButton.Offer.None),
+                "under a menu: nothing");
+            Assert.That(SkipFmvButton.OfferFor(movieActive: false, true, false, theater: true, refused: false), Is.EqualTo(SkipFmvButton.Offer.None));
+            Assert.That(SkipFmvButton.CancelHintText, Does.Contain("B cancels"), "the line names the pad's B, as the owner does");
+            Assert.That(SkipFmvButton.CancelHintText, Does.Contain("X"), "and the keyboard's cancel key");
+            Assert.That(MovieView.TheaterMap, Is.EqualTo(184), "the Luca Theater's movie-sphere room (lchb12)");
         }
     }
 }
