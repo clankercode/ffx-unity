@@ -20,8 +20,10 @@ namespace FFXU.Runtime
         private static readonly int CullId = Shader.PropertyToID("_Cull");
         private static readonly int ActorAlphaId = Shader.PropertyToID("_ActorAlpha");
 
-        /// <summary>Bumped whenever <see cref="SkinMirrorCull"/> swaps a renderer's <c>sharedMaterials</c>.</summary>
+        /// <summary>Bumped whenever any <see cref="SkinMirrorCull"/> swaps a renderer's <c>sharedMaterials</c>.</summary>
         internal static int MaterialRevision { get; private set; }
+        /// <summary>Bumped whenever this instance swaps a renderer's <c>sharedMaterials</c>.</summary>
+        internal int LocalRevision { get; private set; }
 
         private sealed class Entry
         {
@@ -48,6 +50,7 @@ namespace FFXU.Runtime
         private readonly List<Matrix4x4> _bindBuf = new();
         private ClassicLibrary.Instance? _checkedInstance;
         private int _checkedMeshSwaps = -1;
+        private bool _hasSkinnedRenderer;
         private bool _hasStaticMirror;
         private bool _anyFlipped;
 
@@ -92,12 +95,14 @@ namespace FFXU.Runtime
             if (model == null) return;
             if (!ReferenceEquals(_checkedInstance, model) || _checkedMeshSwaps != ClassicLibrary.MeshSwaps)
                 InspectInstance(model);
-            // Lane B372: actor root scale lives on the parent above model.Root (e.g. StateView3D's ActorNode.Root) and
-            // can change dynamically per frame. Walking model.Root -> scene root is 2-3 Transform.localScale reads (O(1), 0 alloc).
-            bool ancestorMirrored = model.Root != null && HasNegativeAncestorScale(model.Root.transform);
-            // O(1) early-out: when no ancestor, bone, bindpose, or static hierarchy node is mirrored and nothing is
+            if (!_hasSkinnedRenderer && !_anyFlipped) return;
+            // Lane B372: actor root scale lives above model.Root (e.g. StateView3D's ActorNode.Root) and can change
+            // per frame. Reading model.Root.localToWorldMatrix once avoids any per-frame parent-chain hierarchy walk,
+            // allocates 0 B, and handles double-mirrored ancestors with exact combined parity.
+            bool rootMirrored = model.Root != null && MatrixDet3x3(model.Root.transform.localToWorldMatrix) < 0f;
+            // O(1) early-out: when no root/ancestor, bone, bindpose, or static hierarchy node is mirrored and nothing is
             // currently flipped, skip all renderer/material/matrix work completely.
-            if (!maybeBoneMirrored && !ancestorMirrored && !_hasStaticMirror && !_anyFlipped) return;
+            if (!maybeBoneMirrored && !rootMirrored && !_hasStaticMirror && !_anyFlipped) return;
 
             FullSyncCount++;
             bool fadeDepthOn = fader != null && fader.DepthOn;
@@ -123,12 +128,14 @@ namespace FFXU.Runtime
         {
             _checkedInstance = model;
             _checkedMeshSwaps = ClassicLibrary.MeshSwaps;
+            _hasSkinnedRenderer = false;
             _hasStaticMirror = false;
             Transform? modelRoot = model.Root != null ? model.Root.transform : null;
             var parts = model.Parts;
             for (int i = 0; i < parts.Count; i++)
             {
                 if (parts[i].Renderer is not SkinnedMeshRenderer skin || skin == null) continue;
+                _hasSkinnedRenderer = true;
                 var mesh = skin.sharedMesh;
                 if (mesh != null)
                 {
@@ -161,17 +168,6 @@ namespace FFXU.Runtime
             }
         }
 
-        private static bool HasNegativeAncestorScale(Transform? t)
-        {
-            while (t != null)
-            {
-                Vector3 s = t.localScale;
-                if (s.x * s.y * s.z < 0f) return true;
-                t = t.parent;
-            }
-            return false;
-        }
-
         private static bool HasNegativeLocalScaleToRoot(Transform? t, Transform? stopAt)
         {
             while (t != null && t != stopAt)
@@ -201,7 +197,7 @@ namespace FFXU.Runtime
             }
 
             if (!ReferenceEquals(entry.LastMesh, mesh))
-                RebuildMeshCache(entry, skin, mesh);
+                RebuildMeshCache(entry, skin, mesh, fader);
 
             int subCount = entry.SubmeshBone.Length;
             if (subCount == 0 || entry.Bones.Length == 0) return;
@@ -326,6 +322,7 @@ namespace FFXU.Runtime
             }
 
             skin.sharedMaterials = entry.AppliedMats;
+            LocalRevision++;
             MaterialRevision++;
         }
 
@@ -353,9 +350,9 @@ namespace FFXU.Runtime
             }
         }
 
-        private void RebuildMeshCache(Entry entry, SkinnedMeshRenderer skin, Mesh mesh)
+        private void RebuildMeshCache(Entry entry, SkinnedMeshRenderer skin, Mesh mesh, ActorFader? fader = null)
         {
-            RestoreAndDestroy(entry);
+            RestoreAndDestroy(entry, fader);
             entry.LastMesh = mesh;
             entry.Bones = skin.bones ?? Array.Empty<Transform?>();
 
@@ -431,6 +428,7 @@ namespace FFXU.Runtime
                     if (anyOurs)
                     {
                         entry.Renderer.sharedMaterials = entry.AppliedMats;
+                        LocalRevision++;
                         MaterialRevision++;
                     }
                 }
@@ -485,6 +483,7 @@ namespace FFXU.Runtime
             _bindBuf.Clear();
             _checkedInstance = null;
             _checkedMeshSwaps = -1;
+            _hasSkinnedRenderer = false;
             _hasStaticMirror = false;
             _anyFlipped = false;
         }
