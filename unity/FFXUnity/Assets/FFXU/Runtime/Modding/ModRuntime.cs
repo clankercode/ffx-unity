@@ -26,7 +26,7 @@ namespace FFXU.Modding
     /// </summary>
     [DefaultExecutionOrder(150)] // after the game UI (100) has read the snapshot
     public sealed class ModRuntime : MonoBehaviour, IModServices, IModCheats, IModItemCheats, IModAirship, IModAirshipCheats,
-        IModPrimers, IModPrimerCheats
+        IModPrimers, IModPrimerCheats, IModMap
     {
         public static ModRuntime Instance { get; private set; }
         /// <summary>Seconds a changed file waits for more changes before its mod reloads (editors save in steps).</summary>
@@ -1693,6 +1693,46 @@ namespace FFXU.Modding
         {
             if (GameHost.Instance is not { Started: true, Game: { } game }) return -1;
             return game.PrimersKnown();
+        }
+
+        // ---- API 19 (lane B371): map fog-of-war state ----------------------------------------------------------------
+
+        public ModMapFogState ReadMapFog()
+        {
+            if (GameHost.Instance is not { Started: true, Game: { } game })
+                return default;
+            var view = FFXU.Runtime.RoomMap.MapView.Instance;
+            if (view != null)
+            {
+                view.PollFog(game);
+                return new ModMapFogState(
+                    available: true,
+                    active: view.FogRoomActive,
+                    enabled: view.FogOfWarEnabled,
+                    revealedCells: view.FogRevealedBits,
+                    totalCells: FFXU.Runtime.RoomMap.MapFog.TotalCells,
+                    walkableRevealed: view.FogWalkableRevealed,
+                    walkableTotal: view.FogWalkableTotal,
+                    revealedShare: view.FogRevealedShare,
+                    generation: view.FogGeneration);
+            }
+            if (!game.ReadMapFog(0, out var info, null))
+                return default;
+            bool active = info.IsActive;
+            int bits = active ? (int)info.RevealedBits : 0;
+            bool enabled = FFXU.Runtime.RoomMap.MapSettings.ParseSwitch(GameSettings.Arg("minimap-fog"))
+                ?? UserSettings.Current.Minimap.FogOfWar;
+            float share = FFXU.Runtime.RoomMap.MapFog.RevealedShare(active, bits, 0, 0);
+            return new ModMapFogState(
+                available: true,
+                active: active,
+                enabled: enabled,
+                revealedCells: bits,
+                totalCells: FFXU.Runtime.RoomMap.MapFog.TotalCells,
+                walkableRevealed: 0,
+                walkableTotal: 0,
+                revealedShare: share,
+                generation: info.Generation);
         }
 
         public bool StartPrimerScan(out string error)

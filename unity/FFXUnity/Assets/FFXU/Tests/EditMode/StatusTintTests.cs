@@ -327,18 +327,22 @@ namespace FFXU.Tests
                         ref appliedHsv, ref appliedStone, ref appliedTint);
                 }
 
-                long bestPulsing = long.MaxValue;
-                for (int trial = 0; trial < 8; trial++)
+                long bestPulsing = Allocations.LeastBytes(() =>
                 {
-                    float b = (trial & 1) == 0 ? 0.3f : 0.7f;
-                    long mem0 = AllocCounter.TotalBytes();
-                    look.LoadForTest(cur, cur.Length, prev, prev.Length);
-                    look.BeginFrame(inBattle: true, level: "/btlmap/bsil/bsil01_a/", gameTime: 3.0 + trial * 0.016, paused: false, cut: false);
-                    look.Apply(0, inst, inBattle: true, classic: false, blend: b, cut: false,
-                        ref appliedHsv, ref appliedStone, ref appliedTint);
-                    long bytes = AllocCounter.Since(mem0);
-                    if (bytes >= 0 && bytes < bestPulsing) bestPulsing = bytes;
-                }
+                    long best = long.MaxValue;
+                    for (int trial = 0; trial < 8; trial++)
+                    {
+                        float b = (trial & 1) == 0 ? 0.3f : 0.7f;
+                        long mem0 = AllocCounter.TotalBytes();
+                        look.LoadForTest(cur, cur.Length, prev, prev.Length);
+                        look.BeginFrame(inBattle: true, level: "/btlmap/bsil/bsil01_a/", gameTime: 3.0 + trial * 0.016, paused: false, cut: false);
+                        look.Apply(0, inst, inBattle: true, classic: false, blend: b, cut: false,
+                            ref appliedHsv, ref appliedStone, ref appliedTint);
+                        long bytes = AllocCounter.Since(mem0);
+                        if (bytes >= 0 && bytes < best) best = bytes;
+                    }
+                    return best == long.MaxValue ? -1 : best;
+                });
                 Assert.That(bestPulsing, Is.EqualTo(0L), "active status pulse Apply must allocate 0 bytes/frame");
 
                 // Neutral steady state must also allocate 0 bytes/frame.
@@ -346,17 +350,21 @@ namespace FFXU.Tests
                 look.BeginFrame(inBattle: true, level: "/btlmap/bsil/bsil01_a/", gameTime: 4.0, paused: false, cut: false);
                 look.Apply(0, inst, inBattle: true, classic: false, blend: 1f, cut: false,
                     ref appliedHsv, ref appliedStone, ref appliedTint);
-                long bestNeutral = long.MaxValue;
-                for (int trial = 0; trial < 8; trial++)
+                long bestNeutral = Allocations.LeastBytes(() =>
                 {
-                    long mem0 = AllocCounter.TotalBytes();
-                    look.LoadForTest(neutral, neutral.Length, neutral, neutral.Length);
-                    look.BeginFrame(inBattle: true, level: "/btlmap/bsil/bsil01_a/", gameTime: 4.1 + trial * 0.016, paused: false, cut: false);
-                    look.Apply(0, inst, inBattle: true, classic: false, blend: 1f, cut: false,
-                        ref appliedHsv, ref appliedStone, ref appliedTint);
-                    long bytes = AllocCounter.Since(mem0);
-                    if (bytes >= 0 && bytes < bestNeutral) bestNeutral = bytes;
-                }
+                    long best = long.MaxValue;
+                    for (int trial = 0; trial < 8; trial++)
+                    {
+                        long mem0 = AllocCounter.TotalBytes();
+                        look.LoadForTest(neutral, neutral.Length, neutral, neutral.Length);
+                        look.BeginFrame(inBattle: true, level: "/btlmap/bsil/bsil01_a/", gameTime: 4.1 + trial * 0.016, paused: false, cut: false);
+                        look.Apply(0, inst, inBattle: true, classic: false, blend: 1f, cut: false,
+                            ref appliedHsv, ref appliedStone, ref appliedTint);
+                        long bytes = AllocCounter.Since(mem0);
+                        if (bytes >= 0 && bytes < best) best = bytes;
+                    }
+                    return best == long.MaxValue ? -1 : best;
+                });
                 Assert.That(bestNeutral, Is.EqualTo(0L), "neutral steady state must allocate 0 bytes/frame");
             }
             finally

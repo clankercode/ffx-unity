@@ -73,8 +73,40 @@ namespace FFXU.Runtime.RoomMap
         private MapRenderer? _renderer;
         private MapBackdrop? _backdrop;
         private MapSettings? _run;
-        private bool? _roomNumberOverride;
+        private bool? _roomNumberOverride, _fogOfWarOverride;
         private bool _automated, _holding, _captured, _pauseRefused, _wasActive, _available;
+
+        // Lane B371 (map-fog): native guide fog bitmap and cached walkable share (zero alloc per frame).
+        private readonly byte[] _fogBitmap = new byte[MapFog.BitmapBytes];
+        private readonly ulong[] _fogWalkableMask = new ulong[MapFog.GridSize];
+        private uint _fogGeneration;
+        private bool _fogRoomActive, _fogWalkableBuilt, _fogLastEnabled = true, _fogLastClassic;
+        private int _fogRevealedBits, _fogWalkableRevealed, _fogWalkableTotal;
+        private float _fogOriginX, _fogOriginZ, _fogCellSize = MapFog.DefaultCellSize;
+        internal int FogUiRevision { get; private set; }
+        internal bool FogOfWarEnabled => _fogOfWarOverride ?? UserSettings.Current.Minimap.FogOfWar;
+        internal bool FogRoomActive => _fogRoomActive;
+        internal bool FogMaskingNow => MapFog.ShouldMask(_fogRoomActive, FogOfWarEnabled);
+        internal int FogRevealedBits => _fogRevealedBits;
+        internal int FogWalkableRevealed => _fogWalkableRevealed;
+        internal int FogWalkableTotal => _fogWalkableTotal;
+        internal float FogRevealedShare => MapFog.RevealedShare(_fogRoomActive, _fogRevealedBits, _fogWalkableRevealed, _fogWalkableTotal);
+        internal uint FogGeneration => _fogGeneration;
+        internal bool FogPassActive => _renderer?.FogPassActive ?? false;
+        internal bool IsFogRevealed(Vector3 world) => !_fogRoomActive || MapFog.IsWorldRevealed(_fogBitmap, world.x, world.z, _fogOriginX, _fogOriginZ, _fogCellSize);
+        internal string FogSummary =>
+            $"active={_fogRoomActive} enabled={FogOfWarEnabled} masking={FogMaskingNow} bits={_fogRevealedBits} walkable={_fogWalkableRevealed}/{_fogWalkableTotal} share={FogRevealedShare:F3} gen={_fogGeneration} origin=({_fogOriginX:F1},{_fogOriginZ:F1}) cell={_fogCellSize:F1}";
+        internal void NotifyFogSettingChanged()
+        {
+            FogUiRevision++;
+            if (_renderer != null)
+            {
+                bool active = MapFog.ShouldMask(_fogRoomActive, FogOfWarEnabled);
+                _renderer.SetFog(active, Looks.LiveLook.Classic, _fogOriginX, _fogOriginZ, _fogCellSize, _fogBitmap, false);
+                _fogLastEnabled = FogOfWarEnabled;
+                _fogLastClassic = Looks.LiveLook.Classic;
+            }
+        }
 
         // the room
         private string _level = "", _loadingLevel = "", _placesLanguage = "";
@@ -203,13 +235,14 @@ namespace FFXU.Runtime.RoomMap
             Instance = this;
             var args = Environment.GetCommandLineArgs();
             bool mapSelfTest = GameSettings.Arg("map-shots") != null || GameSettings.Arg("map-bench") != null || GameSettings.Arg("map-chest-check") != null
-                || GameSettings.Arg("map-primer-check") != null;
+                || GameSettings.Arg("map-primer-check") != null || GameSettings.Arg("map-fog-check") != null;
             bool own = mapSelfTest || GameSettings.Flag("selftest-hotkey-capture") || GameSettings.Flag("selftest-bug-report-overlays");
             // the checks' and the sweep's pictures stay as they are: no map unless a run asks for it
             _automated = FpsHud.IsAutomated(args) && !own && !GameSettings.Flag("selftest-cloister-manual") && GameSettings.Arg("minimap") != "on";
             foreach (var arg in args)
                 if (arg.StartsWith("--minimap", StringComparison.Ordinal)) { _run = UserSettings.Current.Minimap.WithOverrides(GameSettings.Arg); break; }
             _roomNumberOverride = MapSettings.ParseSwitch(GameSettings.Arg("minimap-room-number"));
+            _fogOfWarOverride = MapSettings.ParseSwitch(GameSettings.Arg("minimap-fog"));
             if (mapSelfTest) gameObject.AddComponent<MapSelfTest>();
             // lane B44: the room map in the debug launcher (~); it opens where its own key would
             DebugTools.LauncherEntries.Add("room-map", "Room map (" + OpenKeyName + ")", "The room from above: you, people, exits and treasure.",
@@ -244,6 +277,7 @@ namespace FFXU.Runtime.RoomMap
                 // room read: from the menu's first open on it is, and nothing else of the map runs
                 if (_roomWanted) LoadRoom(game, s);
                 SyncRoomMaterials();
+                PollFog(game);
                 _renderer?.TickFilmProbes();
                 KeepStill();
                 return;
@@ -260,6 +294,7 @@ namespace FFXU.Runtime.RoomMap
 
             LoadRoom(game, s);
             SyncRoomMaterials();
+            PollFog(game);
             _renderer.TickFilmProbes();
             KeepStill(); // lane B111
             Place(game, s);
@@ -532,6 +567,8 @@ namespace FFXU.Runtime.RoomMap
             _place = int.MinValue; _fallbackName = ""; _outline = Array.Empty<Vector3>();
             _level = ""; _map = -1; _data = null; _walk = null; _roomReady = false; _labelCount = 0; _exitNames = Array.Empty<string?>();
             _stillFits = false; _stillLevel = ""; _stillMap = -1; _stillChecks = 0;
+            _fogRoomActive = false; _fogWalkableBuilt = false; _fogWalkableTotal = 0; _fogWalkableRevealed = 0; _fogRevealedBits = 0; _fogGeneration = 0;
+            _renderer?.SetFog(false, Looks.LiveLook.Classic, 0, 0, MapFog.DefaultCellSize, null, false);
             _renderer?.SetRoom(null);
             _renderer?.SetWalk(null);
             _backdrop?.Off();
@@ -650,10 +687,69 @@ namespace FFXU.Runtime.RoomMap
             _renderer.RebindMaterials();
         }
 
+        /// <summary>
+        /// Lane B371 (map-fog): polls the native guide fog state and updates the renderer mask only when the native
+        /// generation, fog toggle, or Classic/Remastered look changed. Zero allocations; no-fog rooms return in 3 reads.
+        /// </summary>
+        internal bool PollFog(FfxGame game)
+        {
+            if (!game.ReadMapFog(_fogGeneration, out var info, _fogBitmap))
+                return false;
+
+            bool active = info.IsActive;
+            bool enabled = FogOfWarEnabled;
+            bool classic = Looks.LiveLook.Classic;
+            bool bitmapChanged = active && info.IsChanged;
+            bool stateChanged = active != _fogRoomActive || bitmapChanged;
+            bool originChanged = active && (Mathf.Abs(info.OriginX - _fogOriginX) > 1e-3f
+                || Mathf.Abs(info.OriginZ - _fogOriginZ) > 1e-3f
+                || Mathf.Abs(info.CellSize - _fogCellSize) > 1e-3f);
+
+            if (!stateChanged && !originChanged && enabled == _fogLastEnabled && classic == _fogLastClassic
+                && (!active || _fogWalkableBuilt || _walk == null))
+            {
+                return false;
+            }
+
+            _fogGeneration = info.Generation;
+            _fogRoomActive = active;
+            _fogRevealedBits = active ? (int)info.RevealedBits : 0;
+            if (active)
+            {
+                _fogOriginX = info.OriginX;
+                _fogOriginZ = info.OriginZ;
+                _fogCellSize = info.CellSize > 0f ? info.CellSize : MapFog.DefaultCellSize;
+                if (originChanged) _fogWalkableBuilt = false;
+                if (!_fogWalkableBuilt && _walk != null)
+                {
+                    _fogWalkableTotal = MapFog.BuildWalkableCellMask(_walk, _fogOriginX, _fogOriginZ, _fogCellSize, _fogWalkableMask);
+                    _fogWalkableBuilt = true;
+                }
+                _fogWalkableRevealed = _fogWalkableBuilt && _fogWalkableTotal > 0
+                    ? MapFog.CountWalkableRevealed(_fogBitmap, _fogWalkableMask)
+                    : 0;
+            }
+            else
+            {
+                _fogWalkableBuilt = false;
+                _fogWalkableTotal = 0;
+                _fogWalkableRevealed = 0;
+            }
+
+            _fogLastEnabled = enabled;
+            _fogLastClassic = classic;
+            bool maskOn = MapFog.ShouldMask(active, enabled);
+            bool rendererChanged = _renderer != null
+                && _renderer.SetFog(maskOn, classic, _fogOriginX, _fogOriginZ, _fogCellSize, active ? _fogBitmap : null, bitmapChanged);
+            if (stateChanged || rendererChanged) FogUiRevision++;
+            return stateChanged || rendererChanged;
+        }
+
         internal RenderTexture? DrawStill(int width, int height, float scale)
         {
             if (!_roomReady || _renderer == null || !_renderer.Ready || width < 8 || height < 8) return null;
             SyncRoomMaterials();
+            if (GameHost.Instance?.Game is { } fogGame) PollFog(fogGame);
             float aspect = (float)width / height;
             float yaw = _walk is { Hull: { Length: >= 3 } floor } ? MapPose.YawToFill(floor, RoomPitch, aspect, _yaw) : _yaw;
             MapPose fit;
@@ -965,11 +1061,14 @@ namespace FFXU.Runtime.RoomMap
             var panel = new Vector2(frame.Width, frame.Height) / scale;
             var head = legend > 0 ? HeadSize() : default;
             // where each one goes on the screen
+            bool fogMask = FogMaskingNow;
             _playerMarker = -1;
             for (int i = 0; i < _list.Count; i++)
             {
                 ref readonly var m = ref _list[i];
                 _how[i] = 0;
+                if (fogMask && !MapFog.ShowsMarker(true, _fogBitmap, _fogOriginX, _fogOriginZ, _fogCellSize, m.Icon, m.Position))
+                    continue;
                 if (!projector.Project(m.Position, out var at)) continue;
                 float r = MapMarkers.Radius(m.Icon) * size * (m.Size > 0 ? m.Size : 1), alpha = m.Colour.a / 255f;
                 byte how = MapMarkers.Drawn;

@@ -172,7 +172,10 @@ namespace FFXU.Runtime.RoomMap
             Back = Shader.PropertyToID("_MapBack"), Water = Shader.PropertyToID("_MapWater"), SceneTex = Shader.PropertyToID("_MapSceneTex"),
             AuxTex = Shader.PropertyToID("_MapAuxTex"), ProbeTex = Shader.PropertyToID("_MapProbeTex"), ProbeLod = Shader.PropertyToID("_MapProbeLod"), BaseTex = Shader.PropertyToID("_MapBaseTex"), Homography = Shader.PropertyToID("_MapHomography"),
             BaseUv = Shader.PropertyToID("_MapBaseUv"), Shape = Shader.PropertyToID("_MapShape"), Ink = Shader.PropertyToID("_MapInk"),
-            InkColour = Shader.PropertyToID("_MapInkColour"), RingColour = Shader.PropertyToID("_MapRingColour");
+            InkColour = Shader.PropertyToID("_MapInkColour"), RingColour = Shader.PropertyToID("_MapRingColour"),
+            FogTex = Shader.PropertyToID("_MapFogTex"), FogRect = Shader.PropertyToID("_MapFogRect"),
+            FogStyle = Shader.PropertyToID("_MapFogStyle"), FogClipToPlane = Shader.PropertyToID("_MapFogClipToPlane");
+        private static readonly GlobalKeyword FogKeyword = GlobalKeyword.Create("FFXU_MAP_FOG");
 
         // the look (sRGB values; the shaders convert): the game UI's sea-glass palette
         internal static readonly Color BackColour = new(.030f, .078f, .102f), DarkColour = new(.060f, .150f, .180f),
@@ -235,6 +238,15 @@ namespace FFXU.Runtime.RoomMap
         private Texture2D? _field;
         private Vector4 _fieldRect, _fade = new(1e6f, 1e6f, 2e6f, 1e6f);
         private bool _hasField, _slab;
+        // Lane B371 (map-fog): lazy-allocated fog mask textures and scratch buffers (zero allocations on no-fog rooms).
+        private Texture2D? _fogClassicTex, _fogSmoothTex;
+        private byte[]? _fogClassicBytes, _fogSmoothBytes;
+        private float[]? _fogScratchA, _fogScratchB;
+        private bool _fogActive, _fogClassicLook, _fogClassicReady, _fogSmoothReady;
+        private Vector4 _fogRect;
+        private int _fogVersion;
+        internal bool FogPassActive => _fogActive;
+        internal int FogPassDraws { get; private set; }
         public readonly MarkerMesh Markers = new();
         public RenderTexture? Picture => _live.Final;
         public bool HasBase => _live.HasBase;
@@ -252,7 +264,7 @@ namespace FFXU.Runtime.RoomMap
             public int BaseWidth, BaseHeight;
             /// <summary>Lane B129 (the still's cache): <see cref="TextureChanges"/> and <see cref="SceneSignature"/> when the
             /// base was drawn (the minimap may have taken a texture change first; a room part may have moved or been hidden).</summary>
-            public int BaseTextures = -1, BaseScene;
+            public int BaseTextures = -1, BaseScene, BaseFogVersion = -1;
             public void Dispose()
             {
                 Release(ref Scene); Release(ref Aux); Release(ref Base); Release(ref Final);
@@ -667,6 +679,74 @@ namespace FFXU.Runtime.RoomMap
             return mesh;
         }
 
+        /// <summary>
+        /// Lane B371 (map-fog): updates the active fog-of-war mask state. No-fog rooms (and toggle-off) skip texture
+        /// allocation and mask passes completely; when active, only the current look's mask texture is rebuilt and
+        /// uploaded when the native bitmap changes or the look switches.
+        /// </summary>
+        internal bool SetFog(bool active, bool classicLook, float originX, float originZ, float cellSize, byte[]? bitmap, bool bitmapChanged)
+        {
+            if (!active || bitmap == null || bitmap.Length < MapFog.BitmapBytes || cellSize <= 0f)
+            {
+                // review B371: masks built before the fog went off (toggle, room change) are stale once it comes back:
+                // the game keeps revealing while the toggle is off, and the next fog room has another bitmap
+                _fogClassicReady = _fogSmoothReady = false;
+                if (!_fogActive) return false;
+                _fogActive = false;
+                _fogVersion++;
+                _live.HasBase = _still.HasBase = false;
+                return true;
+            }
+            if (bitmapChanged) { _fogClassicReady = false; _fogSmoothReady = false; }
+            var rect = new Vector4(originX, originZ, 1f / (MapFog.GridSize * cellSize), 1f);
+            bool needBuild = classicLook ? !_fogClassicReady : !_fogSmoothReady;
+            bool changed = !_fogActive || _fogClassicLook != classicLook || _fogRect != rect || needBuild;
+            if (!changed) return false;
+
+            if (classicLook)
+            {
+                if (!_fogClassicReady)
+                {
+                    _fogClassicBytes ??= new byte[MapFog.TotalCells];
+                    MapFog.BuildClassicMask(bitmap, _fogClassicBytes);
+                    if (_fogClassicTex == null)
+                    {
+                        _fogClassicTex = new Texture2D(MapFog.GridSize, MapFog.GridSize, TextureFormat.R8, false, true)
+                        { name = "Map fog classic", hideFlags = HideFlags.HideAndDontSave, wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Point };
+                    }
+                    _fogClassicTex.SetPixelData(_fogClassicBytes, 0);
+                    _fogClassicTex.Apply(false, false);
+                    _fogClassicReady = true;
+                }
+            }
+            else
+            {
+                if (!_fogSmoothReady)
+                {
+                    const int n = MapFog.SmoothSize;
+                    _fogSmoothBytes ??= new byte[n * n];
+                    _fogScratchA ??= new float[n * n];
+                    _fogScratchB ??= new float[n * n];
+                    MapFog.BuildSmoothMask(bitmap, _fogSmoothBytes, _fogScratchA, _fogScratchB);
+                    if (_fogSmoothTex == null)
+                    {
+                        _fogSmoothTex = new Texture2D(n, n, TextureFormat.R8, false, true)
+                        { name = "Map fog smooth", hideFlags = HideFlags.HideAndDontSave, wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear };
+                    }
+                    _fogSmoothTex.SetPixelData(_fogSmoothBytes, 0);
+                    _fogSmoothTex.Apply(false, false);
+                    _fogSmoothReady = true;
+                }
+            }
+
+            _fogActive = true;
+            _fogClassicLook = classicLook;
+            _fogRect = rect;
+            _fogVersion++;
+            _live.HasBase = _still.HasBase = false;
+            return true;
+        }
+
         // ---- targets -----------------------------------------------------------------------------------------------
 
         /// <summary>Allocates the targets at exactly these sizes (the room's picture and the final one).</summary>
@@ -714,12 +794,13 @@ namespace FFXU.Runtime.RoomMap
             // base was drawn; and a room part that moved, opened or was shown or hidden since makes it stale too)
             RefreshTextures();
             int scene = SceneSignature();
-            if (TextureChanges != _still.BaseTextures || scene != _still.BaseScene
+            if (TextureChanges != _still.BaseTextures || scene != _still.BaseScene || _fogVersion != _still.BaseFogVersion
                 || !SameStillBase(_still.HasBase, _still.BaseWidth, _still.BaseHeight, _still.BasePose, _still.BaseExtent, f))
             {
                 DrawRoom(_still, f);
                 _still.BaseTextures = TextureChanges;
                 _still.BaseScene = scene;
+                _still.BaseFogVersion = _fogVersion;
             }
             Markers.Upload();
             DrawPicture(_still, f);
@@ -819,6 +900,23 @@ namespace FFXU.Runtime.RoomMap
             OffscreenCameraGlobals.Apply(cmd, in globals, SystemInfo.graphicsUVStartsAtTop);
             // lane B207: the room's see-through circle and 2D scenery clip are not the map's
             var roomClip = OffscreenRoomClip.Begin(cmd);
+            // lane B371: fog of war active only on fogged rooms with setting on (no keyword, no texture sample otherwise)
+            var fogTex = _fogActive ? (_fogClassicLook ? _fogClassicTex : _fogSmoothTex) : null;
+            bool fogDraw = _fogActive && fogTex != null;
+            if (fogDraw)
+            {
+                cmd.EnableKeyword(FogKeyword);
+                cmd.SetGlobalTexture(FogTex, fogTex);
+                cmd.SetGlobalVector(FogRect, _fogRect);
+                cmd.SetGlobalVector(FogStyle, new Vector4(_fogClassicLook ? 0f : 1f, 0f, 0f, 0f));
+                var gpuVp = GL.GetGPUProjectionMatrix(projection, true) * view;
+                cmd.SetGlobalMatrix(FogClipToPlane, PlaneToClip(gpuVp, f.Pose.Target.y).inverse);
+                FogPassDraws++;
+            }
+            else
+            {
+                cmd.DisableKeyword(FogKeyword);
+            }
             _slab = RoomParts == 0;
             if (_slab)
             {
@@ -853,6 +951,7 @@ namespace FFXU.Runtime.RoomMap
             if (!_slab && _floorMesh != null) cmd.DrawMesh(_floorMesh, Matrix4x4.identity, _floor, 0, 0);
             if (_rimMesh != null) cmd.DrawMesh(_rimMesh, Matrix4x4.identity, _rim, 0, 0);
             if (_gateMesh != null) cmd.DrawMesh(_gateMesh, Matrix4x4.identity, _gate, 0, 0);
+            if (fogDraw) cmd.DisableKeyword(FogKeyword);
             OffscreenRoomClip.End(cmd, in roomClip);
             Graphics.ExecuteCommandBuffer(cmd);
 
@@ -974,6 +1073,8 @@ namespace FFXU.Runtime.RoomMap
             _live.Dispose(); _still.Dispose();
             Markers.Dispose();
             if (_probe != null) DestroyObject(_probe);
+            if (_fogClassicTex != null) { DestroyObject(_fogClassicTex); _fogClassicTex = null; }
+            if (_fogSmoothTex != null) { DestroyObject(_fogSmoothTex); _fogSmoothTex = null; }
             _cmd.Release();
             foreach (var m in new[] { _composite, _markers, _floor, _rim, _gate, _slabTop, _slabSide }) DestroyObject(m);
             DestroyObject(_quad);

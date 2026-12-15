@@ -45,26 +45,48 @@ any nonzero state hid the map in every room after it (`SaveLoadView.MachineShows
 ## Settings
 
 `UserSettings.Minimap` (`MapSettings`) holds: `Enabled`, `Size` (120 to 260 UI units), `Opacity`, `HeadingUp`,
-`Markers`, and `RoomNumber` (`-1` default / `0` off / `1` on). "Show room number" is on Settings › Interface; each
-can also be set for one run:
+`Markers`, `FogOfWar` (default on), and `RoomNumber` (`-1` default / `0` off / `1` on). "Fog of war" and
+"Show room number" are under Settings › Interface › Map; each can also be set for one run:
 
 ```
---minimap=on|off  --minimap-size=N  --minimap-opacity=0.35..1  --minimap-rotation=heading|fixed  --minimap-markers=on|off  --minimap-room-number=on|off
+--minimap=on|off  --minimap-size=N  --minimap-opacity=0.35..1  --minimap-rotation=heading|fixed  --minimap-markers=on|off  --minimap-fog=on|off  --minimap-room-number=on|off
 ```
+
+## Fog of war (lane B371)
+
+The game keeps a 64 x 64 bit (512-byte) walk-fog bitmap (`guide + 0x70`) on exactly four field maps
+(`rcbgGuideSetWalkFog` `0x0091ce50`): `sins02` (map 203, `0x246`, Sin - Sea of Sorrow), `sins04` (map 204, `0x248`,
+Sin - City of Dying Dreams), `omeg00` (map 258, `0x24e`, Omega Ruins) and `omeg01` (map 271, `0x24f`, Omega Ruins),
+backed by the four 0x200-byte slots of `g_SaveWalkMap` (`0x0112ff9c`, save `+0x350c`..`+0x3d0c`). Each field frame
+`Guide_RevealFog` (`0x0091f420`) marks a radius-2 diamond around `((x - ox*10)/40, (oz*10 - z)/40)` (clamped 0..63),
+even when FFXU's minimap is hidden.
+
+- **Native (`ffxu_map_fog`, `abi/map.rs`):** read-only, bounds-checked read of `g_YnMapSystem -> guide (+0x4) -> fog (+0x70)`
+  and `Guide_MeshObject(guide)`'s `+0x90`, `+0xa8`. Tracks a generation counter and skips copying the 512-byte bitmap
+  when unchanged.
+- **Mask (`MapFog.cs`, `MapRenderer.cs`, `MapCommon.hlsl`):** applied to the minimap, the `M` room map and the Esc-menu
+  map still via the `FFXU_MAP_FOG` shader keyword (disabled with zero extra shader cost on rooms without fog or when
+  toggled off). **Remastered** uses a 2x-upsampled, 3-pass Gaussian-blurred 128 x 128 mask with a subtle world-anchored
+  sea-glass mist veil; **Classic** uses a crisp point-filtered 64 x 64 mask matching the game's 40-unit cells.
+- **Markers:** the player's own spot, the red story objective arrow (`Destination`, drawn unmasked by `rcbgGuideDrawPlayer`),
+  party members and pings always show; discovery markers (chests, primers, exits and their room-map labels, save spheres,
+  people and creatures) stay hidden in unrevealed cells until walked near.
+- **Lua (`ffxu.map`, API 19):** `ffxu.map.fog()` and `ffxu.map.revealed_share()` expose the fog state and walkable revealed share.
 
 ## How it is drawn
 
 | File | What it does |
 | --- | --- |
 | `MapData.cs` | Parses `ffxu_classic_map_game_data`: the walk mesh, entrances and exits of the current map's event. |
+| `MapFog.cs` | Lane B371: native fog cell transform, Classic 64x64 / Remastered 128x128 smooth mask builders, marker rule, walkable revealed share. |
 | `WalkGeometry.cs` | Builds the floor mesh, its rim, the exits' gates and the floor field, off the main thread. |
 | `MapCamera.cs` | The camera pose and projection, the open and close state, and who owns the pause. |
 | `MapMarkers.cs` | Which actors are marked and how; the markers' mesh. |
 | `MapRenderer.cs` | The command buffers that draw the picture. |
 | `MapBackdrop.cs` | Full-screen backdrop blur behind the room map (`CausticGlass` / `MaskedBlurPass` via `LookPasses`). |
 | `MapView.cs` | The component: loads the room, reads input, holds the pause, places the UI. |
-| `native/ffx-unity-core/src/abi/map.rs` | `ffxu_save_place`: the place the game's save screen names this spot (header `ffx_unity_map.h`, binding `Interop/FfxGame.Map.cs`). `ffxu_walk_kind_map` (B167): what the walk mesh's switch kinds 0x30..0x3f stand for now, for click-to-move. `ffxu_map_destinations` (B183): active field minimap destination markers (`AtelGetGuideMapActorInfo`, flag `0x2000`). |
-| `MapSelfTest.cs` | The player checks (`--map-shots`, `--map-bench`, `--map-chest-check`, `--map-primer-check`), and the walk to another room (`MapRoute` in `MapData.cs`). |
+| `native/ffx-unity-core/src/abi/map.rs` | `ffxu_save_place`: the place the game's save screen names this spot (header `ffx_unity_map.h`, binding `Interop/FfxGame.Map.cs`). `ffxu_walk_kind_map` (B167): what the walk mesh's switch kinds 0x30..0x3f stand for now, for click-to-move. `ffxu_map_destinations` (B183): active field minimap destination markers (`AtelGetGuideMapActorInfo`, flag `0x2000`). `ffxu_map_fog` (B371): read-only guide fog bitmap (64x64 bits) and cell transform, generation-gated. |
+| `MapSelfTest.cs` | The player checks (`--map-shots`, `--map-bench`, `--map-chest-check`, `--map-primer-check`, `--map-fog-check`), and the walk to another room (`MapRoute` in `MapData.cs`). |
 
 The picture is made in two steps, so the costly one need not run every frame:
 
@@ -250,6 +272,9 @@ FFXUnity.x86_64 --devsave=6 --language=en --assume-focus --mute --data-dir=<scra
 # primer check (lane B297): on Bikanel (devsave 64, bika02) walks to the untaken primer, takes it, saves and reloads;
 # the primer is marked before and left out after and after the reload; before/after/reload pictures of both maps
 FFXUnity.x86_64 --devsave=64 --language=en --assume-focus --mute --data-dir=<scratch> --map-primer-check=<dir>
+# fog-of-war check (lane B371): in Sin (devsave 109, sins02) or Omega Ruins (--map-jump=0x102,0): captures minimap,
+# room map and Esc map before/after walking in both looks, verifies hidden-minimap reveal, toggle off, and save/reload
+FFXUnity.x86_64 --devsave=109 --language=en --assume-focus --mute --data-dir=<scratch> --map-fog-check=<dir>
 # the cost on the GPU and the main thread, as JSON (run on a real GPU, not Xvfb): the minimap standing and
 # walking, the room map, each beside a baseline without the map
 FFXUnity.x86_64 --devsave=7 --language=en --assume-focus --mute --data-dir=<scratch> --map-bench=<file.json>

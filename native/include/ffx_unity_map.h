@@ -34,4 +34,33 @@ typedef struct {
  * before the game runs, without an active field event, or with none visible. */
 int32_t ffxu_map_destinations(ffxu_game *g, ffxu_map_destination *out, uint32_t cap);
 
+/* Lane B371 (map-fog): the field guide map's fog of war (64x64 bits = 512 bytes,
+ * g_YnMapSystem -> guide (+0x4) -> fog (+0x70), non-null only on maps 0x246,
+ * 0x248, 0x24e, 0x24f) and its cell transform (Guide_RevealFog:
+ * cell = ((x - origin_x) / cell_size, (origin_z - z) / cell_size), clamped 0..63,
+ * with origin_x = mesh[+0x90] * 10, origin_z = mesh[+0xa8] * 10, cell_size = 40).
+ * Callers pass their last seen generation: when active and unchanged, bitmap_out
+ * is untouched (no 512-byte copy) and changed is 0. */
+typedef struct {
+    uint32_t generation;    /* increments whenever active state, origin/cell or any bit changes */
+    uint32_t active;        /* 1 when the current room's guide keeps fog, else 0 */
+    uint32_t changed;       /* 1 when generation != last_generation (bitmap_out filled if active) */
+    uint32_t revealed_bits; /* popcount of the 4096 bits (0..4096), 0 when inactive */
+    float origin_x;         /* mesh[+0x90] * 10.0 */
+    float origin_z;         /* mesh[+0xa8] * 10.0 */
+    float cell_size;        /* 40.0 */
+    uint32_t grid_size;     /* 64 */
+} ffxu_map_fog_info;
+
+/* Lane B371 (map-fog): reads the current guide's fog state into *info.
+ * Copies the 512-byte bitmap into bitmap_out (cap >= 512) ONLY when active != 0
+ * and generation != last_generation. Returns 1 on success (active or inactive),
+ * 0 on invalid arguments or before the game runs. */
+int32_t ffxu_map_fog(
+    ffxu_game *g,
+    uint32_t last_generation,
+    ffxu_map_fog_info *info,
+    uint8_t *bitmap_out,
+    uint32_t bitmap_cap);
+
 #endif

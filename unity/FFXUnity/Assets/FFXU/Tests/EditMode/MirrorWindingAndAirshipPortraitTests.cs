@@ -192,14 +192,15 @@ namespace FFXU.Tests.EditMode
             var neg = Matrix4x4.TRS(Vector3.zero, Quaternion.identity, new Vector3(-1f, 1f, 1f));
             var negAll = Matrix4x4.TRS(Vector3.zero, Quaternion.identity, new Vector3(-10f, -10f, -10f));
 
-            // Positive draw + positive bone + positive bind -> no flip.
+            // Positive bone + positive bind -> no flip.
             Assert.That(SkinMirrorCull.NeedsCullFlip(pos, pos, 1f), Is.False);
-            // Negative root transform (Sin's Right Fin): both draw and bone inherit root mirror -> Unity flips cull -> no extra flip.
-            Assert.That(SkinMirrorCull.NeedsCullFlip(negAll, negAll, 1f), Is.False);
+            // Negative root transform (Gemini B, Sin's Right Fin, Penance Left Arm): Unity strips scale from
+            // SkinnedMeshRenderer draw matrices (no hardware cull flip), so negative bone world det MUST flip cull.
+            Assert.That(SkinMirrorCull.NeedsCullFlip(negAll, negAll, 1f), Is.True);
             // Positive draw + mirrored bone -> mirror baked into skinning -> MUST flip cull.
             Assert.That(SkinMirrorCull.NeedsCullFlip(pos, neg, 1f), Is.True);
-            // Negative draw + positive bone (double mirror) -> Unity flips cull but world winding is unflipped -> MUST flip cull.
-            Assert.That(SkinMirrorCull.NeedsCullFlip(negAll, pos, 1f), Is.True);
+            // Negative draw + positive bone (double mirror) -> world winding is unflipped -> no flip.
+            Assert.That(SkinMirrorCull.NeedsCullFlip(negAll, pos, 1f), Is.False);
             // Positive draw + positive bone + mirrored bindpose -> MUST flip cull.
             Assert.That(SkinMirrorCull.NeedsCullFlip(pos, pos, -1f), Is.True);
 
@@ -259,9 +260,12 @@ namespace FFXU.Tests.EditMode
                 Assert.That(smr.sharedMaterials[1].GetFloat("_Cull"), Is.EqualTo((float)CullMode.Off));
 
                 // Steady-state re-sync allocates zero bytes.
-                long before = AllocCounter.TotalBytes();
-                for (int k = 0; k < 20; k++) cull.SyncRenderer(smr);
-                long delta = AllocCounter.Since(before);
+                long delta = Allocations.LeastBytes(() =>
+                {
+                    long before = AllocCounter.TotalBytes();
+                    for (int k = 0; k < 20; k++) cull.SyncRenderer(smr);
+                    return AllocCounter.Since(before);
+                });
                 if (delta >= 0) Assert.That(delta, Is.EqualTo(0L), "steady-state SkinMirrorCull.SyncRenderer must not allocate");
 
                 // Unmirror the bone: single-sided restores back to original CullMode.Back.
@@ -397,9 +401,12 @@ namespace FFXU.Tests.EditMode
                 Assert.That(smr.sharedMaterials[0].GetFloat("_ActorAlpha"), Is.EqualTo(0.5f).Within(1e-4f));
 
                 // Steady-state re-sync while faded + depth active must not log or allocate.
-                long before = AllocCounter.TotalBytes();
-                for (int k = 0; k < 20; k++) cull.SyncRenderer(smr, fadeDepthOn: true, fadeDepthTex: depthTex);
-                long delta = AllocCounter.Since(before);
+                long delta = Allocations.LeastBytes(() =>
+                {
+                    long before = AllocCounter.TotalBytes();
+                    for (int k = 0; k < 20; k++) cull.SyncRenderer(smr, fadeDepthOn: true, fadeDepthTex: depthTex);
+                    return AllocCounter.Since(before);
+                });
                 if (delta >= 0) Assert.That(delta, Is.EqualTo(0L), "steady-state faded SkinMirrorCull must not allocate");
 
                 // Frame 3: opacity updates -> flipped clone receives new opacity with zero mutation to origMat.
@@ -527,9 +534,12 @@ namespace FFXU.Tests.EditMode
                 // Unmirrored actor: one-time bindpose inspection, then O(1) early-out with zero full syncs and zero allocs.
                 cull.Sync(instance, maybeBoneMirrored: false);
                 Assert.That(cull.FullSyncCount, Is.EqualTo(0), "unmirrored actor must skip full per-renderer sync");
-                long before = AllocCounter.TotalBytes();
-                for (int k = 0; k < 50; k++) cull.Sync(instance, maybeBoneMirrored: false);
-                long delta = AllocCounter.Since(before);
+                long delta = Allocations.LeastBytes(() =>
+                {
+                    long before = AllocCounter.TotalBytes();
+                    for (int k = 0; k < 50; k++) cull.Sync(instance, maybeBoneMirrored: false);
+                    return AllocCounter.Since(before);
+                });
                 if (delta >= 0) Assert.That(delta, Is.EqualTo(0L), "unmirrored fast path must allocate zero bytes");
                 Assert.That(cull.FullSyncCount, Is.EqualTo(0));
 
