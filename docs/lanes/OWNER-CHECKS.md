@@ -2547,7 +2547,7 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      floating faceted sphere, any sand cloud blinking?
      Result:
 
-361. **Baaj seagrass: no diagonal stripes** (B394 seagrass-pattern). Underwater in Baaj Temple (bjyt02) the seagrass
+361. **Baaj seagrass: no diagonal stripes** (B394 seagrass-pattern, f80b0e014). Underwater in Baaj Temple (bjyt02) the seagrass
      beds and kelp no longer show the ~30° dark/bright zebra stripes; blades vary in angle, height and green, and
      the current still sways them as one field. Land grass (Besaid, Kilika, Mi'ihen) and Classic are unchanged.
      Swim through bjyt02 in Remastered: any stripes or rows?

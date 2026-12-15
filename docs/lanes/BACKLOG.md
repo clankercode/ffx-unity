@@ -3790,3 +3790,7 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   Causes: GrowthHold held a ring-buffer quad shifted into the tail (sand flash, class-wide), and own cameras left
   g_pppCameraMatrix on the game camera (camera-attached effects hung in mid-air, half culled). Batch 28. Owner check
   360. B405 (sins02 clouds) confirmed a separate class: constant-count flashes, not growths.
+- B394 seagrass-pattern LANDED f80b0e014 (lane 2f53cd12c; agy Neon lane + agy Neon review: land, 2 fixes: coherent
+  underwater current surge field, behavioural FloraPatternTests + empty-fern NaN; 204/204, sweep 3/3, cost flat,
+  0 B/frame). Batch 29 POSTLAND OK. Owner check 361. Note: the reviewer left REVIEW.md uncommitted; the lead
+  committed it (2f53cd12c) before landing.
