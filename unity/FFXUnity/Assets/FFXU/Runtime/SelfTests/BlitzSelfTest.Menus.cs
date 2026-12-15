@@ -5,6 +5,7 @@
 // measures how far each radar arrow trails the game's facing.
 #nullable enable
 using System;
+using System.Buffers.Binary;
 using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
@@ -12,6 +13,9 @@ using FFXU.Api;
 using FFXU.Runtime.UI;
 using FFXU.Runtime.UI.Blitz;
 using UnityEngine;
+using UnityEngine.InputSystem;
+using UnityEngine.InputSystem.LowLevel;
+using UnityEngine.UIElements;
 
 namespace FFXU.Runtime.SelfTests
 {
@@ -55,133 +59,315 @@ namespace FFXU.Runtime.SelfTests
             return 0;
         }
 
+        private static int Window4Choice(Snapshot? s)
+        {
+            if (s == null) return -1;
+            for (int i = 0; i < s.Messages.Count; i++)
+            {
+                var m = s.Messages[i];
+                if (m.Window == BlitzTechMenu.WindowTechGrid && m.State == 2) return m.Choice;
+            }
+            return -1;
+        }
+
+        private static IEnumerator WaitTechUpdates(GameHost host, int minUpdates, Func<bool>? until = null, double maxSeconds = 4.0)
+        {
+            uint u0 = host.View.Current != null ? host.View.Current.Update : 0;
+            double since = Time.realtimeSinceStartupAsDouble;
+            while (Time.realtimeSinceStartupAsDouble - since < maxSeconds)
+            {
+                var cur = host.View.Current;
+                bool enough = cur != null && unchecked(cur.Update - u0) >= (uint)Math.Max(0, minUpdates);
+                if (enough && (until == null || until())) yield break;
+                yield return null;
+            }
+        }
+
+        private bool CheckTechCursorSynced(GameHost host, Ui ui, string step, out int cursor)
+        {
+            int w4 = Window4Choice(host.View.Current);
+            int native = ui.Blitz.TechMenu.Cursor;
+            int grid = ui.BlitzTechMenu.GridCursor;
+            cursor = grid;
+            if (w4 != native || native != grid)
+            {
+                Finish(false, $"tech-menu cursor desync at {step}: win4={w4} native={native} grid={grid}");
+                return false;
+            }
+            return true;
+        }
+
+        private IEnumerator CaptureTechMenuSizes(GameHost host, Ui ui, Vector2Int[] specs, string prefix, bool assertClassicAligned)
+        {
+            var view = ui.BlitzTechMenu;
+            int w0 = Screen.width, h0 = Screen.height;
+            bool classic0 = FFXU.Runtime.Looks.LiveLook.Classic;
+            host.HoldPause(this, true);
+            try
+            {
+                foreach (var sz in specs)
+                {
+                    if (Screen.width != sz.x || Screen.height != sz.y)
+                    {
+                        Screen.SetResolution(sz.x, sz.y, FullScreenMode.Windowed);
+                        double since = Time.realtimeSinceStartupAsDouble;
+                        bool asked = false;
+                        while (Screen.width != sz.x || Screen.height != sz.y)
+                        {
+                            double t = Time.realtimeSinceStartupAsDouble - since;
+                            if (!asked && t > 0.8)
+                            {
+                                asked = true;
+                                using var x = WindowX11.Open();
+                                x?.ManagerResize(sz.x, sz.y);
+                            }
+                            if (t > 3.0) break;
+                            yield return null;
+                        }
+                    }
+                    foreach (bool classic in new[] { false, true })
+                    {
+                        if (FFXU.Runtime.Looks.LiveLook.Switchable)
+                            FFXU.Runtime.Looks.LiveLook.Set(classic, "blitz-tech-menu self-test");
+                        for (int f = 0; f < 16; f++) yield return null;
+                        string look = FFXU.Runtime.Looks.LiveLook.Classic ? "classic" : "remastered";
+                        string tag = $"techmenu-{prefix}-{Screen.width}x{Screen.height}-{look}";
+                        if (!classic)
+                        {
+                            var cb = view.CardBox;
+                            bool hasW3 = ui.Messages.TryWindowRect(3, out var w3);
+                            Log($"tech-menu bounds {tag}: remastered={view.RemasteredShown} classic={view.ClassicFooterShown} card=({cb.x:F0},{cb.y:F0},{cb.width:F0}x{cb.height:F0}) w3={(hasW3 ? $"({w3.x:F0},{w3.y:F0},{w3.width:F0}x{w3.height:F0})" : "none")}");
+                            if (!view.RemasteredShown || view.ClassicFooterShown)
+                            {
+                                Finish(false, $"expected Remastered menu shown at {tag} (rem={view.RemasteredShown}, cls={view.ClassicFooterShown})");
+                                yield break;
+                            }
+                        }
+                        else
+                        {
+                            var fb = view.ClassicFooterBox;
+                            bool hasW4 = ui.Messages.TryWindowRect(BlitzTechMenu.WindowTechGrid, out var w4);
+                            Log($"tech-menu bounds {tag}: remastered={view.RemasteredShown} classic={view.ClassicFooterShown} footer=({fb.x:F0},{fb.y:F0},{fb.width:F0}x{fb.height:F0}) w4={(hasW4 ? $"({w4.x:F0},{w4.y:F0},{w4.width:F0}x{w4.height:F0})" : "none")}");
+                            if (view.RemasteredShown || !view.ClassicFooterShown)
+                            {
+                                Finish(false, $"expected Classic footer shown at {tag} (rem={view.RemasteredShown}, cls={view.ClassicFooterShown})");
+                                yield break;
+                            }
+                            if (assertClassicAligned && hasW4)
+                            {
+                                if (Mathf.Abs(fb.x - w4.x) > 3f || Mathf.Abs(fb.width - w4.width) > 3f || fb.y < w4.yMax - 1f)
+                                {
+                                    Finish(false, $"Classic footer misaligned at {tag}: footer=({fb.x:F1},{fb.y:F1},{fb.width:F1}x{fb.height:F1}) vs w4=({w4.x:F1},{w4.y:F1},{w4.width:F1}x{w4.height:F1})");
+                                    yield break;
+                                }
+                            }
+                        }
+                        yield return Capture(tag);
+                    }
+                }
+            }
+            finally
+            {
+                if (FFXU.Runtime.Looks.LiveLook.Switchable)
+                    FFXU.Runtime.Looks.LiveLook.Set(classic0, "blitz-tech-menu self-test");
+                if (Screen.width != w0 || Screen.height != h0)
+                {
+                    Screen.SetResolution(w0, h0, FullScreenMode.Windowed);
+                    using var x = WindowX11.Open();
+                    x?.ManagerResize(w0, h0);
+                }
+                host.HoldPause(this, false);
+            }
+            for (int f = 0; f < 8; f++) yield return null;
+        }
+
+        private static void ApplyFiveSlotDrillRecord(byte[] b)
+        {
+            b[15] = 3; // edit_slot = 3 (Slot 4/5)
+            b[17] = 5; // slot_count = 5
+            BinaryPrimitives.WriteInt16LittleEndian(b.AsSpan(20), 934); // base_hp
+            BinaryPrimitives.WriteInt16LittleEndian(b.AsSpan(22), 864); // current_hp (after Tackle Slip -70)
+            b[24] = 29; b[25] = 32; b[26] = 41; // Key techs: Nap Tackle, Wither Tackle, Anti-Venom 2
+            b[27] = 5; b[28] = 11; b[29] = 27; b[30] = 46; b[31] = 53; // 5 equipped techs
+            uint lp1 = (1u << 1) | (1u << 3) | (1u << 5) | (1u << 11) | (1u << 19) | (1u << 27) | (1u << 29);
+            uint lp2 = (1u << 2) | (1u << 11) | (1u << 16) | (1u << 23) | (1u << 26); // 32, 41, 46, 53, 56
+            BinaryPrimitives.WriteUInt32LittleEndian(b.AsSpan(32), lp1);
+            BinaryPrimitives.WriteUInt32LittleEndian(b.AsSpan(36), lp2);
+            BinaryPrimitives.WriteUInt32LittleEndian(b.AsSpan(40), lp1 | (1u << 6) | (1u << 14));
+            BinaryPrimitives.WriteUInt32LittleEndian(b.AsSpan(44), lp2 | (1u << 5) | (1u << 20));
+        }
+
+        private IEnumerator ReopenTechGridFromSlots(GameHost host, Ui ui, BlitzTechMenuState tm, BlitzTechMenu view, string why)
+        {
+            var retry = new SelfTestInput.ScanTapRetry();
+            double deadline = Time.realtimeSinceStartupAsDouble + 6.0;
+            while (Time.realtimeSinceStartupAsDouble < deadline)
+            {
+                if (tm.GridOpen && view.RemasteredShown && Window4Choice(host.View.Current) >= 0)
+                {
+                    yield return WaitTechUpdates(host, 6);
+                    yield break;
+                }
+                if (host.View.Current is { } s && MenuMessage(s, ui) == TechSlots)
+                    retry.TryTap(host, 1, ConfirmScan, s.Update, Time.realtimeSinceStartupAsDouble, holdUpdates: 2);
+                yield return null;
+            }
+            int lastMsg = host.View.Current != null ? MenuMessage(host.View.Current, ui) : -1;
+            Finish(false, $"tech-menu did not re-open window 4 from slot list ({why}; menuMsg={lastMsg} open={tm.GridOpen})");
+        }
+
         /// <summary>
-        /// Lane B389: verifies BlitzTechMenu on the live Set Techs grid (msg 33), checks keyboard cursor navigation,
-        /// captures Remastered &amp; Classic pictures at 16:9 and 21:9 (or --blitz-sizes), checks non-overlap bounds,
-        /// and optionally measures steady-state frame cost (--blitz-cost=S) in both looks.
+        /// Lane B389: verifies BlitzTechMenu on the live Set Techs grid (msg 33/34): keyboard (1x, 4x, fast double-press),
+        /// gamepad D-pad, mouse hover &amp; ring-wrap click (Next Page / Previous Page / Drop Tech / exact tech pick),
+        /// Confirm on unlearned tech, Remastered &amp; Classic pictures (16:9 &amp; 21:9, Page 1 &amp; Page 2, 1-slot &amp; 5-slot),
+        /// hidden-window cleanup on leaving, and optional 1x steady-state cost (--blitz-cost=S).
         /// </summary>
         private IEnumerator TechMenuDrill(GameHost host, Ui ui)
         {
             var tm = ui.Blitz.TechMenu;
             var view = ui.BlitzTechMenu;
+            var specs = _sizes.Count > 0
+                ? _sizes.ToArray()
+                : new[] { new Vector2Int(1280, 720), new Vector2Int(1680, 720) };
+            bool classic0 = FFXU.Runtime.Looks.LiveLook.Classic;
+
             Log($"tech-menu open: slot {tm.Slot} player {tm.Player} hp {tm.CurrentHp}/{tm.BaseHp} slots {tm.SlotCount} edit {tm.EditSlot} page {tm.Page} cursor {tm.Cursor} learned {tm.LearnedCount()}");
             Log($"tech-menu header: {view.HeaderText}");
             Log($"tech-menu footer: {view.FooterText}");
 
-            // 1. Verify keyboard cursor moves cleanly Down then Up while Remastered menu is open
             double speed0 = host.Game != null ? host.Game.Speed : 1.0;
             if (host.Game != null && Math.Abs(speed0 - 1.0) > 0.01) host.Game.SetSpeed(1.0);
             try
             {
-                int beforeCursor = view.GridCursor;
-                var s0 = host.View.Current;
-                uint u0 = s0 != null ? s0.Update : 0;
-                host.TapUpdates(DownScan, 2);
-                double waitSince = Time.realtimeSinceStartupAsDouble;
-                while (Time.realtimeSinceStartupAsDouble - waitSince < 2.0)
+                if (!CheckTechCursorSynced(host, ui, "initial", out int beforeCursor)) yield break;
+
+                // 1. 1x keyboard Down then Up + fast double-press Down then back Up
+                SelfTestInput.TapIfIdle(host, DownScan, 2);
+                yield return WaitTechUpdates(host, 6, () => view.GridCursor != beforeCursor, 2.5);
+                if (!CheckTechCursorSynced(host, ui, "kbd-1x-down", out int afterDown)) yield break;
+                if (afterDown == beforeCursor) { Finish(false, $"tech-menu 1x Down stayed at {beforeCursor}"); yield break; }
+
+                SelfTestInput.TapIfIdle(host, UpScan, 2);
+                yield return WaitTechUpdates(host, 6, () => view.GridCursor == beforeCursor, 2.5);
+                if (!CheckTechCursorSynced(host, ui, "kbd-1x-up", out int afterUp)) yield break;
+                if (afterUp != beforeCursor) { Finish(false, $"tech-menu 1x Up landed at {afterUp}, expected {beforeCursor}"); yield break; }
+
+                // Fast double-press at 1x
+                SelfTestInput.TapIfIdle(host, DownScan, 2);
+                yield return WaitTechUpdates(host, 4);
+                SelfTestInput.TapIfIdle(host, DownScan, 2);
+                yield return WaitTechUpdates(host, 8, () => view.GridCursor == (beforeCursor + 2) % 32, 3.0);
+                if (!CheckTechCursorSynced(host, ui, "kbd-1x-double", out int afterDouble1x)) yield break;
+                Log($"tech-menu kbd-1x: {beforeCursor}->{afterDown}->{afterUp}, double->{afterDouble1x}");
+                if (afterDouble1x != (beforeCursor + 2) % 32)
                 {
-                    var cur = host.View.Current;
-                    if (cur != null && unchecked(cur.Update - u0) >= 8 && view.GridCursor != beforeCursor) break;
-                    yield return null;
-                }
-                int afterCursor = view.GridCursor;
-                Log($"tech-menu cursor-move: before {beforeCursor} after {afterCursor}");
-                if (afterCursor == beforeCursor)
-                {
-                    Finish(false, $"tech-menu keyboard Down did not move cursor (stayed at {beforeCursor})");
+                    Finish(false, $"tech-menu 1x double-press landed at {afterDouble1x}, expected {(beforeCursor + 2) % 32}");
                     yield break;
                 }
+                SelfTestInput.TapIfIdle(host, UpScan, 2);
+                yield return WaitTechUpdates(host, 5);
+                SelfTestInput.TapIfIdle(host, UpScan, 2);
+                yield return WaitTechUpdates(host, 8, () => view.GridCursor == beforeCursor, 3.0);
+                if (!CheckTechCursorSynced(host, ui, "kbd-1x-return", out _)) yield break;
 
-                // Move back Up onto the learned tech so Window 3 description is also visible above the card in pictures
-                uint u1 = host.View.Current != null ? host.View.Current.Update : 0;
-                host.TapUpdates(UpScan, 2);
-                waitSince = Time.realtimeSinceStartupAsDouble;
-                while (Time.realtimeSinceStartupAsDouble - waitSince < 2.0)
+                // 2. 4x speed keyboard fast double-press and return
+                if (host.Game != null) host.Game.SetSpeed(4.0);
+                yield return WaitTechUpdates(host, 4);
+                SelfTestInput.TapIfIdle(host, DownScan, 2);
+                yield return WaitTechUpdates(host, 4);
+                SelfTestInput.TapIfIdle(host, DownScan, 2);
+                yield return WaitTechUpdates(host, 8, () => view.GridCursor == (beforeCursor + 2) % 32, 3.0);
+                if (!CheckTechCursorSynced(host, ui, "kbd-4x-double", out int afterDouble4x)) yield break;
+                Log($"tech-menu kbd-4x-double: {afterDouble4x}");
+                if (afterDouble4x != (beforeCursor + 2) % 32)
                 {
-                    var cur = host.View.Current;
-                    if (cur != null && unchecked(cur.Update - u1) >= 8 && view.GridCursor == beforeCursor) break;
-                    yield return null;
+                    Finish(false, $"tech-menu 4x double-press landed at {afterDouble4x}, expected {(beforeCursor + 2) % 32}");
+                    yield break;
                 }
-                Log($"tech-menu cursor-return: {view.GridCursor}");
-                for (int f = 0; f < 10; f++) yield return null;
+                SelfTestInput.TapIfIdle(host, UpScan, 2);
+                yield return WaitTechUpdates(host, 5);
+                SelfTestInput.TapIfIdle(host, UpScan, 2);
+                yield return WaitTechUpdates(host, 8, () => view.GridCursor == beforeCursor, 3.0);
+                if (!CheckTechCursorSynced(host, ui, "kbd-4x-return", out _)) yield break;
+                if (host.Game != null) host.Game.SetSpeed(1.0);
+                yield return WaitTechUpdates(host, 4);
 
-                // 2. Capture pictures at 16:9 and 21:9 (or --blitz-sizes) in both Remastered and Classic looks
-                var specs = _sizes.Count > 0
-                    ? _sizes.ToArray()
-                    : new[] { new Vector2Int(1280, 720), new Vector2Int(1680, 720) };
-                int w0 = Screen.width, h0 = Screen.height;
-                bool classic0 = FFXU.Runtime.Looks.LiveLook.Classic;
-                host.HoldPause(this, true);
+                // 3. Virtual Gamepad D-pad Down then Up
+                using (var pad = new SelfTestInput())
+                {
+                    pad.SendPad(new GamepadState { buttons = 1u << (int)GamepadButton.DpadDown });
+                    yield return WaitTechUpdates(host, 3);
+                    pad.ReleasePad();
+                    yield return WaitTechUpdates(host, 6, () => view.GridCursor == (beforeCursor + 1) % 32, 3.0);
+                    if (!CheckTechCursorSynced(host, ui, "pad-down", out int padDown)) yield break;
+                    if (padDown != (beforeCursor + 1) % 32)
+                    {
+                        Finish(false, $"tech-menu pad Down landed at {padDown}, expected {(beforeCursor + 1) % 32}");
+                        yield break;
+                    }
+                    pad.SendPad(new GamepadState { buttons = 1u << (int)GamepadButton.DpadUp });
+                    yield return WaitTechUpdates(host, 3);
+                    pad.ReleasePad();
+                    yield return WaitTechUpdates(host, 6, () => view.GridCursor == beforeCursor, 3.0);
+                    if (!CheckTechCursorSynced(host, ui, "pad-up", out int padUp)) yield break;
+                    Log($"tech-menu pad: down->{padDown} up->{padUp}");
+                }
+
+                // 4. Page 1 pictures (1-slot player, Remastered & Classic, 16:9 & 21:9) + Classic alignment assertion
+                yield return CaptureTechMenuSizes(host, ui, specs, "p1-1slot", assertClassicAligned: true);
+                if (_done) yield break;
+
+                // 5. Mouse hover cell 2 (Sphere Shot), then ring-wrap mouse click Next Page (31) -> Page 2 pictures -> Previous Page (31)
+                var cell2 = view.GridRowElement(2);
+                if (cell2 == null) { Finish(false, "tech-menu grid row 2 missing"); yield break; }
+                SelfTestInput.SendPointer(cell2, click: false, UnityEngine.UIElements.PointerType.mouse);
+                yield return WaitTechUpdates(host, 6, () => view.GridCursor == 2, 4.0);
+                if (!CheckTechCursorSynced(host, ui, "mouse-hover-2", out int hoverCur)) yield break;
+                Log($"tech-menu mouse-hover-2: cursor {hoverCur}");
+                if (hoverCur != 2) { Finish(false, $"tech-menu mouse hover row 2 landed at {hoverCur}"); yield break; }
+                // Clear synthetic pointer hover from cell 2 so subsequent Page 2 / 5-slot screenshots have no stale :hover band
+                using (var leave = UnityEngine.UIElements.PointerLeaveEvent.GetPooled())
+                {
+                    leave.target = cell2;
+                    cell2.SendEvent(leave);
+                }
+
+                var cell31 = view.GridRowElement(BlitzTechMenuState.PageToggleRow);
+                if (cell31 == null) { Finish(false, "tech-menu grid row 31 missing"); yield break; }
+                SelfTestInput.SendPointer(cell31, click: true, UnityEngine.UIElements.PointerType.mouse);
+                yield return WaitTechUpdates(host, 8, () => tm.IsPage2 && Window4Choice(host.View.Current) >= 0, 5.0);
+                if (!tm.IsPage2) { Finish(false, "tech-menu mouse click Next Page (31) did not open Page 2"); yield break; }
+                yield return WaitTechUpdates(host, 4);
+                if (!CheckTechCursorSynced(host, ui, "mouse-page2", out int p2Cur)) yield break;
+                Log($"tech-menu page2 opened: page={tm.Page} cursor={p2Cur} header={view.HeaderText}");
+
+                yield return CaptureTechMenuSizes(host, ui, specs, "p2-1slot", assertClassicAligned: true);
+                if (_done) yield break;
+
+                // Click Previous Page (31) back to Page 1
+                SelfTestInput.SendPointer(cell31, click: true, UnityEngine.UIElements.PointerType.mouse);
+                yield return WaitTechUpdates(host, 8, () => !tm.IsPage2 && Window4Choice(host.View.Current) >= 0, 5.0);
+                if (tm.IsPage2) { Finish(false, "tech-menu mouse click Previous Page (31) did not return to Page 1"); yield break; }
+                yield return WaitTechUpdates(host, 4);
+                if (!CheckTechCursorSynced(host, ui, "mouse-page1-return", out int p1Cur)) yield break;
+                Log($"tech-menu page1 returned: page={tm.Page} cursor={p1Cur}");
+
+                // 6. 5-slot player visual drill (read-only FFXU copy override, never touches guest memory)
+                ui.Blitz.TechMenuOverrideForTest = ApplyFiveSlotDrillRecord;
                 try
                 {
-                    foreach (var sz in specs)
-                    {
-                        if (Screen.width != sz.x || Screen.height != sz.y)
-                        {
-                            Screen.SetResolution(sz.x, sz.y, FullScreenMode.Windowed);
-                            double since = Time.realtimeSinceStartupAsDouble;
-                            bool asked = false;
-                            while (Screen.width != sz.x || Screen.height != sz.y)
-                            {
-                                double t = Time.realtimeSinceStartupAsDouble - since;
-                                if (!asked && t > 0.8)
-                                {
-                                    asked = true;
-                                    using var x = WindowX11.Open();
-                                    x?.ManagerResize(sz.x, sz.y);
-                                }
-                                if (t > 3.0) break;
-                                yield return null;
-                            }
-                        }
-                        foreach (bool classic in new[] { false, true })
-                        {
-                            if (FFXU.Runtime.Looks.LiveLook.Switchable)
-                                FFXU.Runtime.Looks.LiveLook.Set(classic, "blitz-tech-menu self-test");
-                            for (int f = 0; f < 16; f++) yield return null;
-                            string look = FFXU.Runtime.Looks.LiveLook.Classic ? "classic" : "remastered";
-                            string tag = $"techmenu-{Screen.width}x{Screen.height}-{look}";
-                            if (!classic)
-                            {
-                                var cb = view.CardBox;
-                                bool hasW3 = ui.Messages.TryWindowRect(3, out var w3);
-                                Log($"tech-menu bounds {tag}: remastered={view.RemasteredShown} classic={view.ClassicFooterShown} card=({cb.x:F0},{cb.y:F0},{cb.width:F0}x{cb.height:F0}) w3={(hasW3 ? $"({w3.x:F0},{w3.y:F0},{w3.width:F0}x{w3.height:F0})" : "none")}");
-                                if (!view.RemasteredShown || view.ClassicFooterShown)
-                                {
-                                    Finish(false, $"expected Remastered menu shown at {tag} (rem={view.RemasteredShown}, cls={view.ClassicFooterShown})");
-                                    yield break;
-                                }
-                            }
-                            else
-                            {
-                                var fb = view.ClassicFooterBox;
-                                bool hasW4 = ui.Messages.TryWindowRect(BlitzTechMenu.WindowTechGrid, out var w4);
-                                Log($"tech-menu bounds {tag}: remastered={view.RemasteredShown} classic={view.ClassicFooterShown} footer=({fb.x:F0},{fb.y:F0},{fb.width:F0}x{fb.height:F0}) w4={(hasW4 ? $"({w4.x:F0},{w4.y:F0},{w4.width:F0}x{w4.height:F0})" : "none")}");
-                                if (view.RemasteredShown || !view.ClassicFooterShown)
-                                {
-                                    Finish(false, $"expected Classic footer shown at {tag} (rem={view.RemasteredShown}, cls={view.ClassicFooterShown})");
-                                    yield break;
-                                }
-                            }
-                            yield return Capture(tag);
-                        }
-                    }
+                    yield return WaitTechUpdates(host, 6);
+                    Log($"tech-menu 5slot header: {view.HeaderText} | footer: {view.FooterText}");
+                    yield return CaptureTechMenuSizes(host, ui, specs, "p1-5slot", assertClassicAligned: true);
+                    if (_done) yield break;
                 }
                 finally
                 {
-                    if (FFXU.Runtime.Looks.LiveLook.Switchable)
-                        FFXU.Runtime.Looks.LiveLook.Set(classic0, "blitz-tech-menu self-test");
-                    if (Screen.width != w0 || Screen.height != h0)
-                    {
-                        Screen.SetResolution(w0, h0, FullScreenMode.Windowed);
-                        using var x = WindowX11.Open();
-                        x?.ManagerResize(w0, h0);
-                    }
-                    host.HoldPause(this, false);
+                    ui.Blitz.TechMenuOverrideForTest = null;
                 }
-                for (int f = 0; f < 8; f++) yield return null;
+                yield return WaitTechUpdates(host, 6);
 
-                // 3. Optional steady-state cost measurement at 1x speed in Remastered and Classic (--blitz-cost=S)
+                // 7. Optional steady-state cost measurement at 1x speed in Remastered and Classic (--blitz-cost=S)
                 if (_costSeconds > 0f)
                 {
                     foreach (bool classic in new[] { false, true })
@@ -193,12 +379,65 @@ namespace FFXU.Runtime.SelfTests
                     }
                     if (FFXU.Runtime.Looks.LiveLook.Switchable)
                         FFXU.Runtime.Looks.LiveLook.Set(classic0, "blitz-tech-menu cost");
+                    for (int f = 0; f < 8; f++) yield return null;
                 }
 
-                Finish(true, $"tech-menu verified: cursor {beforeCursor}->{afterCursor}->{view.GridCursor}, hp {tm.CurrentHp}, footer={view.FooterText}");
+                // 8. Confirm on an unlearned tech (cell 4, Venom Shot): in bltz0200.ebp (0x1b110), confirming an
+                //    unlearned cell clears v15[player*5 + edit_slot] = 0 and exits the grid back to Window 0.
+                var cell4 = view.GridRowElement(4);
+                if (cell4 == null) { Finish(false, "tech-menu grid row 4 missing"); yield break; }
+                SelfTestInput.SendPointer(cell4, click: true, UnityEngine.UIElements.PointerType.mouse);
+                yield return WaitTechUpdates(host, 8, () => !tm.GridOpen, 5.0);
+                if (tm.GridOpen) { Finish(false, "confirm on unlearned cell 4 did not exit grid per bltz0200"); yield break; }
+                yield return WaitTechUpdates(host, 8, () => MenuMessage(host.View.Current, ui) == TechSlots, 4.0);
+                uint maskAfterUnlearned = BlitzTechMenu.HiddenMessageMask(ui.Blitz.State, tm, host.View.Current, false, false);
+                string w0AfterUnlearned = ui.Messages.DrawnForTest(0);
+                Log($"tech-menu unlearned-confirm: eq0={tm.Equipped[0]} gridOpen={tm.GridOpen} mask=0x{maskAfterUnlearned:x} w0={w0AfterUnlearned} menuMsg={MenuMessage(host.View.Current, ui)}");
+                if (tm.Equipped[0] != 0 || maskAfterUnlearned != 0u || view.RemasteredShown || w0AfterUnlearned == "no")
+                {
+                    Finish(false, $"after unlearned cell 4 expected eq0=0 mask=0 rem=false w0!=no, got eq0={tm.Equipped[0]} mask=0x{maskAfterUnlearned:x} rem={view.RemasteredShown} w0={w0AfterUnlearned}");
+                    yield break;
+                }
+
+                // 9. Re-open window 4 from slot list (msg 22) and click cell 0 (Jecht Shot) -> equips tech 1
+                yield return ReopenTechGridFromSlots(host, ui, tm, view, "for cell 0 pick");
+                if (_done) yield break;
+                var pick0 = view.GridRowElement(0);
+                if (pick0 == null) { Finish(false, "tech-menu grid row 0 missing on re-open"); yield break; }
+                SelfTestInput.SendPointer(pick0, click: true, UnityEngine.UIElements.PointerType.mouse);
+                yield return WaitTechUpdates(host, 8, () => !tm.GridOpen, 5.0);
+                yield return WaitTechUpdates(host, 8, () => MenuMessage(host.View.Current, ui) == TechSlots, 4.0);
+                uint maskAfterPick = BlitzTechMenu.HiddenMessageMask(ui.Blitz.State, tm, host.View.Current, false, false);
+                Log($"tech-menu click-pick-0: eq0={tm.Equipped[0]} mask=0x{maskAfterPick:x} w0={ui.Messages.DrawnForTest(0)}");
+                if (tm.Equipped[0] != 1 || maskAfterPick != 0u)
+                {
+                    Finish(false, $"mouse click cell 0 (Jecht Shot) expected eq0=1 mask=0, got eq0={tm.Equipped[0]} mask=0x{maskAfterPick:x}");
+                    yield break;
+                }
+
+                // 10. Re-open window 4 and ring-wrap click Drop Tech (row 30) -> clears slot, clears mask, restores Window 0
+                yield return ReopenTechGridFromSlots(host, ui, tm, view, "for Drop Tech");
+                if (_done) yield break;
+                var cell30 = view.GridRowElement(BlitzTechMenuState.DropTechRow);
+                if (cell30 == null) { Finish(false, "tech-menu grid row 30 missing"); yield break; }
+                SelfTestInput.SendPointer(cell30, click: true, UnityEngine.UIElements.PointerType.mouse);
+                yield return WaitTechUpdates(host, 8, () => !tm.GridOpen, 5.0);
+                if (tm.GridOpen) { Finish(false, "tech-menu mouse click Drop Tech (30) did not leave grid"); yield break; }
+                yield return WaitTechUpdates(host, 8, () => MenuMessage(host.View.Current, ui) == TechSlots, 4.0);
+                uint maskAfterLeave = BlitzTechMenu.HiddenMessageMask(ui.Blitz.State, tm, host.View.Current, false, false);
+                string w0AfterLeave = ui.Messages.DrawnForTest(0);
+                Log($"tech-menu drop-tech: eq0={tm.Equipped[0]} gridOpen={tm.GridOpen} remShown={view.RemasteredShown} mask=0x{maskAfterLeave:x} w0={w0AfterLeave}");
+                if (maskAfterLeave != 0u || view.RemasteredShown || tm.Equipped[0] != 0 || w0AfterLeave == "no")
+                {
+                    Finish(false, $"after Drop Tech expected mask=0 remShown=false eq0=0 w0!=no, got mask=0x{maskAfterLeave:x} rem={view.RemasteredShown} eq0={tm.Equipped[0]} w0={w0AfterLeave}");
+                    yield break;
+                }
+
+                Finish(true, $"tech-menu verified: kbd 1x/4x/double, pad, mouse hover/wrap/p2/unlearned/pick(Jecht Shot)/drop, 1-slot & 5-slot, Classic aligned, mask cleared");
             }
             finally
             {
+                ui.Blitz.TechMenuOverrideForTest = null;
                 if (host.Game != null && Math.Abs(speed0 - 1.0) > 0.01) host.Game.SetSpeed(speed0);
             }
         }
@@ -373,8 +612,9 @@ namespace FFXU.Runtime.SelfTests
             && _choiceText != _menuShotText;
 
         /// <summary>The message the open choice window shows (its number in the blitz record), -1 none.</summary>
-        private static int MenuMessage(Snapshot s, Ui ui)
+        private static int MenuMessage(Snapshot? s, Ui ui)
         {
+            if (s == null) return -1;
             foreach (var m in s.Messages)
                 if (m.State == 2 && m.Choice >= 0 && (m.Flags >> 8) > 0) return ui.Blitz.State.MessageIn(m.Window);
             return -1;

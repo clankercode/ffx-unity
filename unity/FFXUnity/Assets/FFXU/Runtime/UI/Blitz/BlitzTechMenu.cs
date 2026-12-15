@@ -247,6 +247,7 @@ namespace FFXU.Runtime.UI.Blitz
         }
         internal int GridCursor => _grid.Cursor;
         internal int GridShownRows => _grid.ShownRows;
+        internal VisualElement? GridRowElement(int index) => _grid.RowElement(index);
         internal bool GridWraps => _grid.RingWrap;
         internal int GridTotal => _grid.Total;
         internal Rect? Window4RectForTest { get; set; }
