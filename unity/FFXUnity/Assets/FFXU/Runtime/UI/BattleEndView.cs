@@ -128,6 +128,12 @@ namespace FFXU.Runtime.UI
         private bool _sentWalkTap;
         /// <summary>Test seams for verifying click/walk/key conflict rules in EditMode without a native GameHost.</summary>
         internal Func<int, bool> TapOverride;
+        /// <summary>
+        /// Lane B402: skips the results when they are fully empty (<see cref="EmptyResultsSkip"/>); the checks give the
+        /// view its own.
+        /// </summary>
+        internal EmptyResultsSkip SkipEmpty = BattleData.Shared.EmptySkip;
+        private readonly Func<int, bool> _skipTap;
         internal Action<int> ClearTapOverride;
         internal Func<bool> PlayerActedOverride;
         private float _appliedHeldBoxH = -1f, _lastFitRootH = -1f, _lastFitHeldRowH = -1f, _lastFitFullH = -1f;
@@ -450,6 +456,8 @@ namespace FFXU.Runtime.UI
 
         internal BattleEndView(VisualElement root, Ui ui)
         {
+            // Lane B402: the skip's Confirm goes the way a click's does, and never under the Esc/Settings menu
+            _skipTap = scan => Ui.Instance is not { Pause: { Blocking: true } } && SendTap(scan);
             CountFollow.Legacy = GameSettings.Flag("results-legacy");
             var safe = BattleLayout.Container(root);
             // Lane B50: full-screen dimmer layer placed under battle-safe so the panel, rows, gear exchange and text
@@ -673,7 +681,10 @@ namespace FFXU.Runtime.UI
         {
             var e = Staged ?? s.Menus.BattleEnd;
             var view = StagedView ?? BattleData.Shared.View;
-            bool open = Staged != null || e.Open && (s.Menus.MainMask & BattleEndMask) != 0;
+            bool gameOpen = e.Open && (s.Menus.MainMask & BattleEndMask) != 0;
+            bool open = Staged != null || gameOpen;
+            // Lane B402: fully empty results (most flees) stay hidden; the skip taps Confirm through the game's own waits
+            if (Staged == null && SkipEmpty.Step(e, gameOpen, s.Update, _skipTap)) open = false;
             long openingStart = 0;
             if (open != _open)
             {
