@@ -1246,5 +1246,96 @@ namespace FFXU.Tests
             Assert.That(taps, Is.Empty, "Same-frame key press must cancel pending click/wheel goal with zero taps");
             Assert.That(view.Driver.Active, Is.False);
         }
+
+        [Test]
+        public void SteadyFrameInspectorFillSectionAndLongSweepAllocateZeroBytes()
+        {
+            const System.Reflection.BindingFlags Flags = System.Reflection.BindingFlags.Instance
+                | System.Reflection.BindingFlags.NonPublic;
+            var root = new UnityEngine.UIElements.VisualElement();
+            using var view = new SphereGridView(root);
+            var type = typeof(SphereGridView);
+            var board = (FFXU.Runtime.UI.SphereGrid.SphereGridBoard)type.GetField("_board", Flags).GetValue(view);
+            board.ResetSynthetic(gridKind: 1, joinedMask: 0x01);
+            board.Open = true;
+            board.FadeFrame = 30;
+            board.SetKind(0, bits: 0x0000, amount: 0, command: 0, glyph: 0x01); // Empty
+            board.SetKind(1, bits: 0x0100, amount: 4, command: 0, glyph: 0x0a); // HP +200
+            board.SetKind(2, bits: 0x0002, amount: 3, command: 0, glyph: 0x04); // Defense +3
+            board.SetKind(3, bits: 0x8000, amount: 0, command: 0, glyph: 0x12); // Lv.1 Lock
+            board.AddNode(0, 0, kind: 0);
+            board.AddNode(30, 0, kind: 0); // adjacent empty
+            board.AddNode(60, 0, kind: 1);
+            board.AddNode(90, 0, kind: 2);
+            board.AddNode(120, 0, kind: 1);
+            board.AddNode(0, 30, kind: 3); // adjacent lock
+            board.AddLink(0, 1);
+            board.AddLink(1, 2);
+            board.AddLink(2, 3);
+            board.AddLink(3, 4);
+            board.AddLink(0, 5);
+            board.SetCharacter(0, node: 0, slvAvail: 10);
+            board.AddSphere(0x2046, sphereId: 0, count: 2, behaviour: 1, activates: 0x0103, range: 1, special: 0);
+            board.AddSphere(0x2051, sphereId: 10, count: 2, behaviour: 2, activates: 0, range: 1, special: 1);
+            board.AddSphere(0x2055, sphereId: 15, count: 3, behaviour: 2, activates: 0, range: 1, special: 6);
+            board.AddSphere(0x2057, sphereId: 21, count: 2, behaviour: 2, activates: 0, range: 1, special: 16);
+            board.RebuildAdjacencyIfNeeded();
+
+            var text = MakeTestUiText();
+            type.GetField("_open", Flags).SetValue(view, true);
+            type.GetField("_lastText", Flags).SetValue(view, text);
+
+            var updatePreview = (System.Action<int, int, UiText>)System.Delegate.CreateDelegate(
+                typeof(System.Action<int, int, UiText>), view, type.GetMethod("UpdateRoutePreview", Flags));
+            var renderToolbar = (System.Action)System.Delegate.CreateDelegate(
+                typeof(System.Action), view, type.GetMethod("RenderToolbar", Flags));
+            var renderBanner = (System.Action<double>)System.Delegate.CreateDelegate(
+                typeof(System.Action<double>), view, type.GetMethod("RenderSweepBannerAndToast", Flags));
+            var fillScratch = new FFXU.Runtime.UI.SphereGrid.SphereStockEntry[12];
+
+            // 1. Long grouped sweep with short spheres open.
+            view.InspectNodeForTest(4);
+            updatePreview(0, 0, text);
+            renderToolbar();
+            renderBanner(1.0);
+            int allocSweep = Allocations.Least(() =>
+            {
+                for (int i = 0; i < 64; i++)
+                {
+                    updatePreview(0, 0, text);
+                    renderToolbar();
+                    renderBanner(1.0);
+                }
+            });
+            Assert.That(allocSweep, Is.EqualTo(0), "Steady frame with long sweep inspector open must allocate 0 GC blocks");
+
+            // 2. Empty node with Fill Empty Node section expanded.
+            view.InspectNodeForTest(1);
+            view.EmptyFillExpanded = true;
+            updatePreview(0, 0, text);
+            int allocFill = Allocations.Least(() =>
+            {
+                for (int i = 0; i < 64; i++)
+                {
+                    updatePreview(0, 0, text);
+                    FFXU.Runtime.UI.SphereGrid.SphereGridPlanner.CollectEmptyNodeFillSpheres(board, 0, 1, fillScratch);
+                    renderToolbar();
+                }
+            });
+            Assert.That(allocFill, Is.EqualTo(0), "Steady frame with expanded empty-node fill section must allocate 0 GC blocks");
+
+            // 3. Adjacent lock node inspector open.
+            view.InspectNodeForTest(5);
+            updatePreview(0, 0, text);
+            int allocLock = Allocations.Least(() =>
+            {
+                for (int i = 0; i < 64; i++)
+                {
+                    updatePreview(0, 0, text);
+                    renderToolbar();
+                }
+            });
+            Assert.That(allocLock, Is.EqualTo(0), "Steady frame with lock inspector open must allocate 0 GC blocks");
+        }
     }
 }
