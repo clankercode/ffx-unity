@@ -203,14 +203,16 @@ ffxu.log('none:' .. tostring(n4) .. ':' .. why4)
             Write("names28", "ffxu.log('item_name:' .. tostring(ffxu.data.item_name))", Toml("names28", 28));
             var host = Load();
             Assert.That(host.Find("names").Running, Is.True, host.Find("names").Error);
-            var logs = cheats.Logs("names"); // one entry per ffxu.log line
+            var logs = cheats.Logs("names"); // the host's "loaded" line, then one entry per ffxu.log line
             Assert.That(logs, Does.Contain("n:Nom 8262:Nom 8262:Nom 8262"), "by id and by the names grant_item takes");
             Assert.That(logs, Does.Contain("missing:nil:no name for item 0x2047: no game is loaded, or it has no such item"));
             string range = "item must be 0x2000..0x206f or a known sphere name";
             Assert.That(logs, Does.Contain("range:nil:" + range));
             Assert.That(logs, Does.Contain("kind:nil:" + range));
             Assert.That(logs, Does.Contain("none:nil:" + range));
-            Assert.That(logs, Has.Count.EqualTo(5), "nothing else was logged: no error, no refusal");
+            // beside its "loaded" line the host logged nothing of its own: one entry per ffxu.log line
+            Assert.That(logs.Where(l => !l.StartsWith("loaded ", StringComparison.Ordinal)), Has.Count.EqualTo(5),
+                "one entry per ffxu.log line: no error, no refusal");
             Assert.That(_services.Logs("names28"), Does.Contain("item_name:nil"), "an API 28 mod does not see the read");
         }
 
@@ -674,7 +676,7 @@ ffxu.cheats.grant_item('power_sphere', 1, function() ffxu.log('cb:' .. tostring(
             Healthy();
 
             // the rule's ends: a name of 64 fills a row of its own, uncut; a longer one is alone, so the host cuts
-            // that one label and nothing beside it
+            // that one label and nothing beside it (the rows after them pair up again, the last one is alone by count)
             cheats.Names[0x2055] = Name(64);
             cheats.Names[0x2056] = Name(70);
             host.Fire(ModEvent.MenuOpened, "pc");
@@ -684,7 +686,7 @@ ffxu.cheats.grant_item('power_sphere', 1, function() ffxu.log('cb:' .. tostring(
             Assert.That(stat[1].Items, Is.EqualTo(new uint[] { 0x2056 }), "a 70-character name has no neighbour");
             Assert.That(stat[1].Label.Length, Is.EqualTo(ModHost.ActionLabelLength));
             Assert.That(stat[1].Label, Does.EndWith("…"), "the host's cut");
-            Assert.That(stat.Select(r => r.Items.Length), Is.EqualTo(new[] { 1, 1, 1, 2, 2, 2, 2 }));
+            Assert.That(stat.Select(r => r.Items.Length), Is.EqualTo(new[] { 1, 1, 2, 2, 2, 2, 1 }));
             Assert.That(stat.Skip(2).All(r => !r.Label.EndsWith("…", StringComparison.Ordinal)), Is.True, "no other row is cut");
             Healthy();
             Assert.That(m.Actions.Count, Is.EqualTo(26), "18 rows when names fit four to a row, plus the eight the width split adds here");
