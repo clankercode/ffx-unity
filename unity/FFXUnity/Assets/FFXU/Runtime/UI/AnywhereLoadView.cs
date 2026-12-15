@@ -21,6 +21,7 @@ namespace FFXU.Runtime.UI
     {
         private const int PageSize = 24, RowHeight = 80;
         private const double DoubleClickSeconds = 0.45;
+        private const double ScrollSuppressSeconds = 0.25;
         private const float DoubleClickRadius = 10f;
         private const float PopupMargin = 8f;
         private const float DetailsPictureFullHeight = 176f;
@@ -42,6 +43,7 @@ namespace FFXU.Runtime.UI
         private Func<SavedPartyMember, string>? _decode;
         private SaveEntry? _shown;
         private readonly ListView _list = new() { fixedItemHeight = RowHeight, virtualizationMethod = CollectionVirtualizationMethod.FixedHeight };
+        private readonly ScrollView? _listScroll;
         private readonly Label _status = new();
         private readonly Button _classic, _anywhere, _primary, _copy, _keep, _delete, _close;
 
@@ -57,6 +59,10 @@ namespace FFXU.Runtime.UI
         private int _lastRowClickIndex = -1;
         private double _lastRowClickTime = -10;
         private Vector2 _lastRowClickPos;
+        private float _lastRowClickScrollY;
+        private double _lastListScrollTime = -10;
+        private double _lastNonRowClickTime = -10;
+        private bool _programmaticScroll;
         private double _suppressItemsChosenUntil = -10;
 
         private readonly Dictionary<int, SaveEntry> _entries = new();
@@ -225,9 +231,13 @@ namespace FFXU.Runtime.UI
             };
             _list.itemsChosen += _ =>
             {
-                if (Time.realtimeSinceStartupAsDouble < _suppressItemsChosenUntil) return;
+                double now = Time.realtimeSinceStartupAsDouble;
+                if (now < _suppressItemsChosenUntil || now - _lastListScrollTime < ScrollSuppressSeconds) return;
                 Submit();
             };
+            _listScroll = _list.Q<ScrollView>();
+            _list.RegisterCallback<WheelEvent>(_ => MarkListScrolled(), TrickleDown.TrickleDown);
+            if (_listScroll != null) _listScroll.verticalScroller.valueChanged += _ => { if (!_programmaticScroll) MarkListScrolled(); };
 
             var actions = _actionBar = Bar(); _actionBar.AddToClassList("save-action-bar"); _panel.Add(actions);
             Action load = () => { if (_menu) TryLoad(Entry(_list.selectedIndex)); else Submit(); };
@@ -257,7 +267,10 @@ namespace FFXU.Runtime.UI
             _confirmScrim.RegisterCallback<WheelEvent>(e => e.StopPropagation());
             _confirmScrim.RegisterCallback<PointerDownEvent>(e =>
             {
-                if (e.target == _confirmScrim && e.button == 0 && !_guardOpeningRelease)
+                _guardOpeningRelease = false;
+                _lastRowClickIndex = -1;
+                _lastNonRowClickTime = Time.realtimeSinceStartupAsDouble;
+                if (e.target == _confirmScrim && e.button == 0)
                 {
                     if (_close.enabledSelf && _close.worldBound.Contains(e.position)) ClosePage();
                     else Cancel();
@@ -288,11 +301,11 @@ namespace FFXU.Runtime.UI
             _cancel = ActionButton(_confirmButtons, "Cancel", Cancel);
             _cancel.name = "save-confirm-cancel";
             _cancel.AddToClassList("save-confirm-btn");
-            _cancel.RegisterCallback<PointerDownEvent>(_ => _guardOpeningRelease = false, TrickleDown.TrickleDown);
+            _cancel.RegisterCallback<PointerDownEvent>(_ => { _guardOpeningRelease = false; _lastRowClickIndex = -1; _lastNonRowClickTime = Time.realtimeSinceStartupAsDouble; }, TrickleDown.TrickleDown);
             _accept = ActionButton(_confirmButtons, "Confirm", Accept);
             _accept.name = "save-confirm-accept";
             _accept.AddToClassList("save-confirm-btn");
-            _accept.RegisterCallback<PointerDownEvent>(_ => _guardOpeningRelease = false, TrickleDown.TrickleDown);
+            _accept.RegisterCallback<PointerDownEvent>(_ => { _guardOpeningRelease = false; _lastRowClickIndex = -1; _lastNonRowClickTime = Time.realtimeSinceStartupAsDouble; }, TrickleDown.TrickleDown);
 
             _confirmCard.RegisterCallback<GeometryChangedEvent>(_ => LayoutPopup());
             _confirmHeading.RegisterCallback<GeometryChangedEvent>(_ => LayoutPopup());
@@ -558,10 +571,26 @@ namespace FFXU.Runtime.UI
             int quick = selectQuick != null ? QuickRow(_quick.FindIndex(entry => entry.Id == selectQuick)) : -1;
             _list.selectedIndex = quick >= 0 ? quick : index >= 0 ? index
                 : _list.itemsSource.Count > 0 ? 0 : -1;
-            if (_list.selectedIndex >= 0) _list.ScrollToItem(_list.selectedIndex);
+            if (_list.selectedIndex >= 0) ScrollListTo(_list.selectedIndex);
             if (!_menu) _list.Focus();
             SetZone(Zone.List, 0);
             UpdateActions();
+        }
+
+        private void ScrollListTo(int index)
+        {
+            _programmaticScroll = true;
+            try { _list.ScrollToItem(index); }
+            finally { _programmaticScroll = false; }
+        }
+
+        private void MarkListScrolled()
+        {
+            double now = Time.realtimeSinceStartupAsDouble;
+            _lastRowClickIndex = -1;
+            _lastListScrollTime = now;
+            if (_suppressItemsChosenUntil < now + ScrollSuppressSeconds)
+                _suppressItemsChosenUntil = now + ScrollSuppressSeconds;
         }
 
         private void ResetRows()
@@ -570,6 +599,8 @@ namespace FFXU.Runtime.UI
             _slots.Clear(); _quick.Clear(); _order.Clear(); _entries.Clear(); _pages.Clear(); _loadedPages.Clear();
             _latest = null;
             _lastRowClickIndex = -1;
+            _lastListScrollTime = -10;
+            _lastNonRowClickTime = -10;
             _list.itemsSource = null;
             Cancel();
         }
@@ -592,14 +623,24 @@ namespace FFXU.Runtime.UI
         {
             if (e.button != 0 || !Idle || row.Index < 0) return;
             double now = Time.realtimeSinceStartupAsDouble;
-            bool isDouble = e.clickCount >= 2 || (row.Index == _lastRowClickIndex
+            if (now - _lastListScrollTime < ScrollSuppressSeconds)
+            {
+                _lastRowClickIndex = -1;
+                return;
+            }
+            float scrollY = _listScroll?.scrollOffset.y ?? 0f;
+            bool matchedPair = row.Index == _lastRowClickIndex
                 && now - _lastRowClickTime <= DoubleClickSeconds
-                && Vector2.Distance(e.position, _lastRowClickPos) <= DoubleClickRadius);
-            if (!isDouble)
+                && Vector2.Distance(e.position, _lastRowClickPos) <= DoubleClickRadius
+                && Mathf.Abs(scrollY - _lastRowClickScrollY) <= 1f;
+            bool directDouble = e.clickCount == 2 && _lastRowClickIndex < 0
+                && now - _lastNonRowClickTime > DoubleClickSeconds;
+            if (!matchedPair && !directDouble)
             {
                 _lastRowClickIndex = row.Index;
                 _lastRowClickTime = now;
                 _lastRowClickPos = e.position;
+                _lastRowClickScrollY = scrollY;
                 return;
             }
             _lastRowClickIndex = -1;
@@ -612,6 +653,7 @@ namespace FFXU.Runtime.UI
         private void ActivateRowByMouse(int index, Vector2 pointer)
         {
             if (!Idle) return;
+            if (_menu && _zone != Zone.List) SetZone(Zone.List, 0);
             var entry = Entry(index);
             if (_saving)
             {
@@ -928,7 +970,7 @@ namespace FFXU.Runtime.UI
             }
             if (index < 0) return false;
             _list.selectedIndex = index;
-            _list.ScrollToItem(index);
+            ScrollListTo(index);
             return Entry(index) != null;
         }
 
@@ -1271,7 +1313,13 @@ namespace FFXU.Runtime.UI
             Highlight();
         }
 
-        internal void Accept() { var action = _confirm; Cancel(); action?.Invoke(); }
+        internal void Accept()
+        {
+            if (!_active || _externalBusy || _busy) { Cancel(); return; }
+            var action = _confirm;
+            Cancel();
+            action?.Invoke();
+        }
         internal void Cancel()
         {
             bool wasConfirming = Confirming;
@@ -1294,6 +1342,7 @@ namespace FFXU.Runtime.UI
         {
             _externalBusy = busy;
             if (status != null) _status.text = status;
+            if (busy && Confirming) Cancel();
             // Lane B140: a view that is down has no actions to refresh (1.6-1.7 ms on every quick save's toast, the
             // frame's largest cost after the picture); it refreshes them when it comes up (Open, OpenMenu)
             if (_active) UpdateActions();
@@ -1330,7 +1379,7 @@ namespace FFXU.Runtime.UI
             else if ((up || down) && count > 0)
             {
                 int index = _list.selectedIndex < 0 ? 0 : Math.Clamp(_list.selectedIndex + (down ? 1 : -1), 0, count - 1);
-                if (index != _list.selectedIndex) { _list.selectedIndex = index; _list.ScrollToItem(index); }
+                if (index != _list.selectedIndex) { _list.selectedIndex = index; ScrollListTo(index); }
                 if (!_menu) _list.Focus();
             }
             // lane B187: the save screen switches books too, so a sphere can save to either book after any load
