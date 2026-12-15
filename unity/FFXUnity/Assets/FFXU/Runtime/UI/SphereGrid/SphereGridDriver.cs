@@ -205,6 +205,8 @@ namespace FFXU.Runtime.UI.SphereGrid
         internal double LastNoticeAt { get; private set; }
         internal bool LastNoticeIsError { get; private set; }
         internal int PanelTargetRow => _goal == GoalKind.PanelRow ? _panelTargetRow : -1;
+        /// <summary>True while stepping an open list panel via mouse wheel (non-confirming; silent UI, click-through).</summary>
+        internal bool IsPanelWheelScroll => _goal == GoalKind.PanelRow && !_panelConfirm;
 
         /// <summary>Starts switching the active character on the Sphere Grid to <paramref name="targetChr"/> (0..6).</summary>
         internal bool StartSwitchCharacter(int targetChr)
