@@ -262,5 +262,20 @@ namespace FFXU.Tests
                 Directory.Delete(dir, true);
             }
         }
+
+        // Lane B395, named rule "2D screens at native resolution". A room with no 3D map is not upscaled, whatever the
+        // render scale and the upscaler. A 3D map room, including the airship NavMap, keeps the setting.
+        [Test]
+        public void ARoomWithNo3dMapIsNotUpscaled()
+        {
+            Assert.That(UpscaleSettings.SkipGameUpscale(has3dMap: false), Is.True);
+            Assert.That(UpscaleSettings.SkipGameUpscale(has3dMap: true), Is.False);
+            Assert.That(UpscaleSettings.EffectiveRenderScale(0.5f, has3dMap: false), Is.EqualTo(1f));
+            Assert.That(UpscaleSettings.EffectiveRenderScale(0.67f, has3dMap: true), Is.EqualTo(0.67f).Within(1e-6f));
+            Assert.That(UpscaleSettings.EffectiveRenderScale(1f, has3dMap: false), Is.EqualTo(1f));
+            // at native resolution the pass already does nothing, on every room
+            Assert.That(UpscaleSettings.ShouldUpscale(1920, 1080, 1920, 1080), Is.False);
+            Assert.That(UpscaleSettings.ShouldUpscale(960, 540, 1920, 1080), Is.True);
+        }
     }
 }

@@ -109,6 +109,16 @@ Button.pc-report-btn:active { background-color: #346a72; }
 .pc-mods-scroll { flex-basis: 0; }
 .pc-mods-description { min-height: 22px; margin-top: 8px; color: #ace0d4; white-space: normal; flex-shrink: 0; }
 .pc-mods-note { margin-top: 4px; color: #f1e9cd; white-space: normal; flex-shrink: 0; }
+/* Lane B396 (primer-scan-budget): Esc › Mods › Logs (ModLogsView): a bar of buttons, then the lines, newest last. */
+.pc-mod-logs { flex-grow: 1; flex-basis: 0; min-height: 0; flex-direction: column; }
+.pc-mod-logs-bar { flex-direction: row; flex-wrap: wrap; align-items: center; margin: 0 12px 8px -3px; flex-shrink: 0; }
+.pc-mod-log-line {
+    margin: 0; padding: 3px 10px; font-size: 15px; color: #f4f5ec; white-space: normal; flex-shrink: 0;
+    border-left-width: 3px; border-left-color: rgba(0, 0, 0, 0);
+}
+.pc-mod-log-line:hover { background-color: #1c414b; }
+.pc-mod-log-line.ui-row-selected { background-color: #27535b; border-left-color: #f3c787; }
+.pc-mod-log-error { color: #ffb4a8; }
 /* API 16: collapsible sections and inline button rows on the Mods page (ModActionsView). */
 .pc-mod-rich { flex-direction: column; padding-right: 12px; }
 .pc-mod-section {

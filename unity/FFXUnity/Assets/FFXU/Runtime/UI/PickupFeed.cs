@@ -119,7 +119,10 @@ namespace FFXU.Runtime.UI
             for (int i = _count - 1; i >= 0; i--)
             {
                 ref var e = ref _entries[i];
-                if (e.Kind != kind || e.Id != id || now - e.Merged > MergeWindow || kind == 5) continue;
+                // lane B396: the same words too; mod toasts all come as id 0 of their kind, and two different
+                // messages close together (a mod stopped, another mod's refusal) are two rows, not the first one's
+                if (e.Kind != kind || e.Id != id || now - e.Merged > MergeWindow || kind == 5
+                    || !string.Equals(e.Name, name, StringComparison.Ordinal)) continue;
                 e.Count += count;
                 e.Merged = now;
                 e.Until = now + Duration(kind);
