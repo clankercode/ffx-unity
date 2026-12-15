@@ -1419,13 +1419,21 @@ namespace FFXU.Runtime.UI
         /// Lane B154: bare windows (<see cref="IsBare"/>) shown together are kept from overlapping: the blitzball names
         /// sit one per stat row and the text is taller than the game's. Sorted by top, each that overlaps the one above
         /// moves down below it (or above it, when that would leave the view). Returns the new tops in the input order.
+        /// Asked on every frame that shows two of them together, so the order by top is put in place here, box by
+        /// box: a sort by comparison takes the boxes into a closure, which C# makes on every call (lane B378).
         /// </summary>
         internal static float[] Separate(IReadOnlyList<Rect> boxes, float viewHeight, float gap = 2f)
         {
             var tops = new float[boxes.Count];
             var order = new int[boxes.Count];
             for (int i = 0; i < boxes.Count; i++) { tops[i] = boxes[i].y; order[i] = i; }
-            Array.Sort(order, (a, b) => boxes[a].y.CompareTo(boxes[b].y));
+            // each box goes among the ones before it, by top; boxes of one top keep the order they came in
+            for (int i = 1; i < order.Length; i++)
+            {
+                int at = order[i], k = i - 1;
+                while (k >= 0 && boxes[order[k]].y.CompareTo(boxes[at].y) > 0) { order[k + 1] = order[k]; k--; }
+                order[k + 1] = at;
+            }
             for (int k = 1; k < order.Length; k++)
             {
                 var b = boxes[order[k]];

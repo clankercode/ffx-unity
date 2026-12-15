@@ -212,9 +212,9 @@ namespace FFXU.Tests.EditMode
     }
 
     /// <summary>
-    /// <c>CtbBar.Get</c> runs on every battle frame for every row of the turn order bar. The pointer and click callbacks
-    /// of a row it makes close over that row, and C# makes what a method's lambdas close over on entering the method:
-    /// every lookup of a row already made paid for a row being made.
+    /// <c>CtbBar.Get</c> runs on every battle frame for every row of the turn order bar. The pointer and click
+    /// callbacks of a row it makes close over that row, and C# makes what a method's lambdas close over on entering
+    /// the method: every lookup of a row already made paid for a row being made.
     /// </summary>
     public sealed class CtbBarGetTests
     {
@@ -227,18 +227,21 @@ namespace FFXU.Tests.EditMode
             var bar = FormatterServices.GetUninitializedObject(typeof(CtbBar));
             // the bar's private row type: a row as it is between two frames, nothing on it set (not leaving)
             var rowType = typeof(CtbBar).GetNestedType("Entry", BindingFlags.NonPublic)!;
-            var rows = (IDictionary)Activator.CreateInstance(typeof(Dictionary<,>).MakeGenericType(typeof(int), rowType))!;
+            var rowsType = typeof(Dictionary<,>).MakeGenericType(typeof(int), rowType);
+            var rows = (IDictionary)Activator.CreateInstance(rowsType)!;
             rows[7] = FormatterServices.GetUninitializedObject(rowType);
             typeof(CtbBar).GetField("_byKey", Private)!.SetValue(bar, rows);
-            var get = (Func<int, object>)Delegate.CreateDelegate(typeof(Func<int, object>), bar, typeof(CtbBar).GetMethod("Get", Private)!);
+            var getMethod = typeof(CtbBar).GetMethod("Get", Private)!;
+            var get = (Func<int, object>)Delegate.CreateDelegate(typeof(Func<int, object>), bar, getMethod);
             Assert.That(FrameCall.BytesOf(() => get(7)), Is.EqualTo(0L), "Get for a row the bar already holds");
         }
     }
 
     /// <summary>
-    /// <c>MessageView.Separate</c> runs on every frame that shows two or more bare windows together (a blitzball match's
-    /// name rows). Its lambda for the sort by top took the boxes with it. A call still makes its two small arrays, which
-    /// are no closures (lane B378 is closures only): they are measured beside it, and a call may make nothing more.
+    /// <c>MessageView.Separate</c> runs on every frame that shows two or more bare windows together (a blitzball
+    /// match's name rows). Its lambda for the sort by top took the boxes with it. A call still makes its two small
+    /// arrays, which are no closures (lane B378 is closures only): they are measured beside it, and a call may make
+    /// nothing more.
     /// </summary>
     public sealed class MessageViewSeparateTests
     {
