@@ -80,6 +80,17 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void ARepeatQuitSaysTheFirstIsOnItsWayNotThatASaveIsWriting()
+        {
+            // a pending quit counts as busy in SaveController (Busy includes it): name it, not a save or load
+            Assert.That(PauseView.TitleRefusalFor(true, 1, false, titleWaiting: true), Is.EqualTo(PauseView.TitleOnItsWay));
+            Assert.That(PauseView.TitleRefusalFor(true, 3, false, gamePaused: true, titleWaiting: true),
+                Is.EqualTo(PauseView.TitleOnItsWay), "before the pause and the place");
+            Assert.That(PauseView.TitleRefusalFor(true, 1, false), Is.EqualTo(PauseView.TitleBusy), "a real save or load");
+            Assert.That(PauseView.TitleBusy, Does.Not.Contain("written"), "a load waiting its moment is not written");
+        }
+
+        [Test]
         public void ARefusedTitleRowIsGreyedWithItsReasonAndTheCursorSkipsIt()
         {
             Build();
