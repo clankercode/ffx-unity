@@ -1,5 +1,6 @@
 #nullable enable
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using FFXU.Api;
@@ -22,18 +23,26 @@ namespace FFXU.Runtime
     /// inside the details pane, and takes a picture. With <c>--save-party-classic</c> a byte-identical copy of the
     /// quick save is put in the Classic book (slot 1) and the Classic tab is pictured the same way. Developer saves
     /// only. The interface scale is set in memory. Pictures go to <c>selftest-shots/</c> in the data folder.
+    /// With <c>--save-party-screens</c> (it implies the Classic book) the check goes on after the menu: Back, Back to
+    /// leave the menu, then the save sphere's Save screen on its own (the owner's picture: "Save game · Classic book",
+    /// slot 1) and the title's Load screen (the quick save), each checked the same way and pictured.
     /// </summary>
     [DefaultExecutionOrder(1100)]
     internal sealed class SavePartyTest : MonoBehaviour
     {
-        private enum Phase { Field, Saving, Home, Page, Copy, ClassicTab, Classic }
+        private enum Phase
+        {
+            Field, Saving, Home, Page, Copy, ClassicTab, Classic,
+            LeaveSaves, LeaveMenu, SaveOpen, SavePick, SaveScreen, LoadOpen, LoadPick, LoadScreen,
+        }
         private const int Limit = 240;
         private Phase _phase;
         private bool _done, _scaled;
         private float _scale;
         private int _expect, _devsave;
         private string _tag = "", _classic = "";
-        private bool _wantClassic;
+        private bool _wantClassic, _wantScreens;
+        private readonly List<string> _checked = new();
         private double _started, _at, _controlSince;
         private GameHost? _host;
         private readonly SelfTestProgress _stall = new("SaveParty");
@@ -58,6 +67,8 @@ namespace FFXU.Runtime
             if (InterfaceScale.Parse(GameSettings.Arg("party-ui-scale")) is { } scale) _scale = scale;
             _expect = GameSettings.Int("save-party-expect", 0);
             _wantClassic = GameSettings.Flag("save-party-classic");
+            _wantScreens = GameSettings.Flag("save-party-screens");
+            if (_wantScreens) _wantClassic = true;   // the Save screen shows the Classic book's slot 1
             _devsave = GameSettings.Int("devsave", 0);
             _tag = $"devsave{_devsave}-{Math.Round(_scale * 100).ToString(CultureInfo.InvariantCulture)}";
             _classic = Path.Combine(Paths.Documents, "Square Enix", "FINAL FANTASY X&X-2 HD Remaster", "FINAL FANTASY X");
@@ -147,6 +158,48 @@ namespace FFXU.Runtime
                 case Phase.Classic when page.Listed && page.ClassicBook && page.Selected is { Stock: true, Classic: true }
                     && page.PartyNamesForTest.Count > 0 && elapsed > .7:
                     if (!ShowTable(page, "Classic tab")) return;
+                    if (!_wantScreens) { Finish(true, Summary(page)); return; }
+                    Next(Phase.LeaveSaves, now);
+                    break;
+                case Phase.LeaveSaves when elapsed > .3:
+                    ui.Pause.BackForTest();   // Back: the Saves page gives way to the menu's home rows
+                    Next(Phase.LeaveMenu, now);
+                    break;
+                case Phase.LeaveMenu when elapsed > .3:
+                    ui.Pause.BackForTest();   // Back again: the menu closes and the field is back
+                    Next(Phase.SaveOpen, now);
+                    break;
+                case Phase.SaveOpen when !ui.Pause.Blocking && elapsed > .5:
+                    // The save sphere's Save screen on its own, opened the way Ui opens it when the game raises its save
+                    // screen (the Classic book; the same bytes as slot 1). Ui's two name readers are private, so these
+                    // do the same: the game's place name and the member's name, read from the save.
+                    page.Open(ui.SaveLibrary, true, true, place => MessageView.Clean(game.PlaceName(place, "en")),
+                        member => MessageView.Clean(game.DecodeText(member.Name, MessageView.LanguageCode(member.Language))));
+                    UiOrder.Forward(page);
+                    Next(Phase.SavePick, now);
+                    break;
+                case Phase.SavePick when page.Listed && elapsed > .5:
+                    if (!page.SelectForTest(true, true, "1")) break;   // slot 1, once its header is read
+                    Next(Phase.SaveScreen, now);
+                    break;
+                case Phase.SaveScreen when elapsed > .7:
+                    if (page.Selected is not { Stock: true, Classic: true } || page.PartyNamesForTest.Count == 0) break;
+                    if (!ShowTable(page, "Save screen", "save-screen")) return;
+                    Next(Phase.LoadOpen, now);
+                    break;
+                case Phase.LoadOpen when elapsed > .3:
+                    page.Open(ui.SaveLibrary, false, false, place => MessageView.Clean(game.PlaceName(place, "en")),
+                        member => MessageView.Clean(game.DecodeText(member.Name, MessageView.LanguageCode(member.Language))));
+                    UiOrder.Forward(page);
+                    Next(Phase.LoadPick, now);
+                    break;
+                case Phase.LoadPick when page.Listed && elapsed > .5:
+                    if (!page.SelectForTest(false, false, "")) break;   // the newest quick save
+                    Next(Phase.LoadScreen, now);
+                    break;
+                case Phase.LoadScreen when elapsed > .7:
+                    if (page.Selected is not { Stock: false } || page.PartyNamesForTest.Count == 0) break;
+                    if (!ShowTable(page, "Load screen", "load-screen")) return;
                     Finish(true, Summary(page));
                     break;
             }
@@ -189,7 +242,7 @@ namespace FFXU.Runtime
         };
 
         /// <summary>The table as it lies on screen; false when it is not what the lane promised.</summary>
-        private bool ShowTable(AnywhereLoadView page, string tab)
+        private bool ShowTable(AnywhereLoadView page, string tab, string? file = null)
         {
             var names = page.PartyNamesForTest;
             int front = page.PartyFrontLineForTest;
@@ -201,9 +254,10 @@ namespace FFXU.Runtime
             bool dividerShown = divider.resolvedStyle.display != DisplayStyle.None;
             bool fits = table.worldBound.yMax <= paneBottom + 0.5f;
             string N(float value) => value.ToString("F0", CultureInfo.InvariantCulture);
+            string where = page.MenuMode ? "the Esc menu's page" : page.ClassicBook ? "a page of its own, Classic book" : "a page of its own, Anywhere book";
             Debug.Log($"ffx selftest: save-party: {_tag} {tab}: {page.Selected?.Label}  ·  {Screen.width}x{Screen.height}, UI scale "
-                + $"{InterfaceScale.Percent(UserSettings.Current.UiScale)} (panel {InterfaceScale.Panel(UserSettings.Current.UiScale).ToString("0.00", CultureInfo.InvariantCulture)}): "
-                + $"{names.Count} rows [{string.Join(", ", names)}], {front} of them the front line, the rule under the front line "
+                + $"{InterfaceScale.Percent(UserSettings.Current.UiScale)} (panel {InterfaceScale.Panel(UserSettings.Current.UiScale).ToString("0.00", CultureInfo.InvariantCulture)}), "
+                + $"{where}: {names.Count} rows [{string.Join(", ", names)}], {front} of them the front line, the rule under the front line "
                 + $"{(dividerShown ? $"{N(divider.worldBound.height)} px tall" : "not shown")}; picture {N(picture.layout.width)}x{N(picture.layout.height)}, "
                 + $"table {N(table.layout.height)} px tall, its bottom edge {N(table.worldBound.yMax)} against the details pane's {N(paneBottom)} "
                 + $"(pane {N(paneHeight)} px): {(fits ? "the whole table is in view" : "IT DOES NOT FIT")}; panel {N(page.PanelBounds.width)}x{N(page.PanelBounds.height)}");
@@ -212,7 +266,8 @@ namespace FFXU.Runtime
             if (!fits) { Finish(false, $"{tab}: the table's bottom edge {N(table.worldBound.yMax)} is below the details pane's {N(paneBottom)}"); return false; }
             if (dividerShown != (front > 0 && front < names.Count))
             { Finish(false, $"{tab}: the rule between the front line and the rest is {(dividerShown ? "shown" : "not shown")} for {front} of {names.Count}"); return false; }
-            Shot($"save-party-{_tag}-{tab.Split(' ')[0].ToLowerInvariant()}");
+            Shot($"save-party-{_tag}-{file ?? tab.Split(' ')[0].ToLowerInvariant()}");
+            _checked.Add(tab);
             return true;
         }
 
@@ -230,7 +285,8 @@ namespace FFXU.Runtime
 
         private string Summary(AnywhereLoadView page) =>
             $"developer save {_devsave}, {Screen.width}x{Screen.height}, UI scale {InterfaceScale.Percent(UserSettings.Current.UiScale)}: "
-            + $"{page.Selected?.Label} lists {page.PartyNamesForTest.Count} [{string.Join(", ", page.PartyNamesForTest)}], the whole table in view";
+            + $"{page.Selected?.Label} lists {page.PartyNamesForTest.Count} [{string.Join(", ", page.PartyNamesForTest)}], the whole table in view"
+            + (_checked.Count > 1 ? $" on {string.Join(", ", _checked)}" : "");
 
         private void Next(Phase phase, double now)
         {
