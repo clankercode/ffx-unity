@@ -102,7 +102,9 @@ it (self-tests, benches, the sweep, any `--devsave` run and the other checks' pi
   text when a party member holds it), the aeons `AeonModelCache` has staged that no preview is
   borrowing (borrowed for the screen, returned the moment it hides; a busy aeon is skipped, never
   stolen), and the party members `PartyModelCache` has staged, the same way (the borrow/return rules
-  are the aeons'; a busy party member is skipped, never stolen). It never starts an import or an
+  are the aeons'; a busy party member is skipped, never stolen). Only aeons and party members the
+  save has met (`PartyMember.Joined`) are drawn, so the screen never spoils one; when the only
+  model held is the one just shown, it is shown again rather than nothing. It never starts an import or an
   archive read: an aeon or a party member plays its cache's battle idle; otherwise the model rests
   in its bind pose. The pose starts at a random frame of the loop and blends between frames by real
   time as it plays, so there are no 30 Hz pose steps. Aeons are framed with their cache's square

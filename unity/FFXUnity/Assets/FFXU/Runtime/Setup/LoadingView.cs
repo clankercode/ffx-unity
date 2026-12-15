@@ -305,7 +305,7 @@ namespace FFXU.Runtime.Setup
             if (NoShowcase) return; // --no-showcase: the list alone (Tick also gates this; the seam keeps it true)
             // Only what is already resident: the showcase never adds to the load it waits for. Lane B414: staged
             // aeons (borrowed, never stolen from a busy preview) and held party members joined the gear.
-            if (_picker.Peek(library, memory) is not { } pick) return;
+            if (_picker.Peek(library, memory, JoinedNow()) is not { } pick) return;
             PickPool = pick.Pool switch
             {
                 ShowcasePicker.Pool.Gear => "gear",
@@ -392,6 +392,15 @@ namespace FFXU.Runtime.Setup
             }
         }
 
+        /// <summary>
+        /// The save's joined party members and aeons (review of lane B414: the caches stage all of them, the screen shows
+        /// only those met). No game (tests): all; a save not readable: none, never a spoiler.
+        /// </summary>
+        private static uint JoinedNow() =>
+            GameHost.Instance is { } host
+                ? host.View.Current is { } s ? ShowcasePicker.JoinedMask(s.Save) : 0u
+                : ShowcasePicker.AllJoined;
+
         /// <summary>A random start inside the clip's loop: the pose differs between screens even when only one clip is resident.</summary>
         internal float PoseAge(ReserveIdle.Clip clip) => PoseAge(clip, _poseRandom);
 
@@ -447,7 +456,7 @@ namespace FFXU.Runtime.Setup
         {
             label = "";
             if (library == null) return null;
-            if (_picker.Peek(library, memory) is not { } pick || pick.Pool != ShowcasePicker.Pool.Gear) return null;
+            if (_picker.Peek(library, memory, JoinedNow()) is not { } pick || pick.Pool != ShowcasePicker.Pool.Gear) return null;
             if (pick.Model == _spareName || pick.Model == _modelName && ShowcaseShown.Length == 0) return null;
             label = pick.Label;
             return pick.Model;
