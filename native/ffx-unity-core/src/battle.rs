@@ -1810,14 +1810,20 @@ pub fn fill_gauge_for_self_check(
     Ok(format!("full Overdrive gauge for the self-check: actor {actor} gauge {gauge} -> {full} (full mark {full})"))
 }
 
-/// Lane B383: whether a summon benchmark/self-check requests full summon intros (`--bench-full-summons`).
+/// Lane B383: whether a summon benchmark/self-check requests full summon intros (`--bench` / `--bench=...` with `--bench-full-summons`).
 #[must_use]
 pub fn full_summons_check_running<A: AsRef<std::ffi::OsStr>>(args: impl IntoIterator<Item = A>) -> bool {
-    args.into_iter().any(|a| {
-        a.as_ref()
-            .to_str()
-            .is_some_and(|a| a == "--bench-full-summons")
-    })
+    let (mut bench, mut full) = (false, false);
+    for a in args {
+        if let Some(s) = a.as_ref().to_str() {
+            if s == "--bench" || s.starts_with("--bench=") {
+                bench = true;
+            } else if s == "--bench-full-summons" {
+                full = true;
+            }
+        }
+    }
+    bench && full
 }
 
 /// Lane B383 (self-checks only): sets `SAVE_MENU` bit `0x800` (Config -> Aeons -> Normal)
@@ -3275,7 +3281,12 @@ mod tests {
     #[test]
     fn full_summons_flag_sets_save_menu_bit_without_clobbering_other_bits() {
         assert!(!full_summons_check_running(["ffxu", "--bench=summon"]));
-        assert!(full_summons_check_running(["ffxu", "--bench-full-summons"]));
+        assert!(
+            !full_summons_check_running(["ffxu", "--bench-full-summons"]),
+            "--bench-full-summons alone without an active --bench self-check run must be refused"
+        );
+        assert!(full_summons_check_running(["ffxu", "--bench=summon", "--bench-full-summons"]));
+        assert!(full_summons_check_running(["ffxu", "--bench", "summon", "--bench-full-summons"]));
 
         let m = battle();
         m.put(SAVE_MENU, &0x0000_0008u32.to_le_bytes()); // hiragana bit set, aeons short (0x800 clear)
