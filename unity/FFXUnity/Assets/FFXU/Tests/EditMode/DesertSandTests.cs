@@ -177,6 +177,64 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void CarriedQuadsRejectsManyToOneMatchForIdenticalParticles()
+        {
+            // Review B393: two tail quads of the same size/colour cannot both claim one prior quad.
+            bool was = GrowthHold.LastOnly;
+            try
+            {
+                GrowthHold.LastOnly = false;
+                var col = new Color(0.42f, 0.40f, 0.27f, 0.50f);
+                var prevPos = new Vector3[4];
+                var prevCol = new Color[4];
+                WriteQuad(prevPos, prevCol, 0, new Vector3(100f, 0f, 100f), 40f, col);
+
+                // 1 quad -> 3 quads: two new tail quads near the single prior quad with identical size/colour.
+                var curPos = new Vector3[12];
+                var curCol = new Color[12];
+                WriteQuad(curPos, curCol, 0, new Vector3(100f, 0f, 100f), 40f, col);
+                WriteQuad(curPos, curCol, 1, new Vector3(102f, 0f, 100f), 40f, col);
+                WriteQuad(curPos, curCol, 2, new Vector3(98f, 0f, 100f), 40f, col);
+
+                var g = new GrowthHold();
+                g.Begin(510);
+                Assert.AreEqual(4, g.Visible(0xD28BB800000004UL, "same_sand", 4, prevPos, 0, prevCol));
+                g.End();
+
+                g.Begin(511);
+                int vis = g.Visible(0xD28BB800000004UL, "same_sand", 12, curPos, 0, curCol);
+                Assert.IsFalse(g.LastCarried, "one prior quad cannot justify two tail quads");
+                Assert.AreEqual(4, vis, "many-to-one growth stays held");
+                g.End();
+
+                // 2 distinct identical-looking quads -> 4 quads with 2 shifted into the tail: both match 1-to-1.
+                var p2Pos = new Vector3[8];
+                var p2Col = new Color[8];
+                WriteQuad(p2Pos, p2Col, 0, new Vector3(100f, 0f, 100f), 40f, col);
+                WriteQuad(p2Pos, p2Col, 1, new Vector3(120f, 0f, 100f), 40f, col);
+
+                var c2Pos = new Vector3[16];
+                var c2Col = new Color[16];
+                WriteQuad(c2Pos, c2Col, 0, new Vector3(10f, 0f, 10f), 30f, new Color(col.r, col.g, col.b, 0.02f));
+                WriteQuad(c2Pos, c2Col, 1, new Vector3(20f, 0f, 20f), 30f, new Color(col.r, col.g, col.b, 0.02f));
+                WriteQuad(c2Pos, c2Col, 2, new Vector3(100.5f, 0f, 100f), 40f, col);
+                WriteQuad(c2Pos, c2Col, 3, new Vector3(120.5f, 0f, 100f), 40f, col);
+
+                g.Reset();
+                g.Begin(520);
+                Assert.AreEqual(8, g.Visible(0xD28BB800000004UL, "same_sand", 8, p2Pos, 0, p2Col));
+                g.End();
+
+                g.Begin(521);
+                int vis2 = g.Visible(0xD28BB800000004UL, "same_sand", 16, c2Pos, 0, c2Col);
+                Assert.IsTrue(g.LastCarried, "two distinct prior quads shifted into tail match 1-to-1");
+                Assert.AreEqual(16, vis2);
+                g.End();
+            }
+            finally { GrowthHold.LastOnly = was; }
+        }
+
+        [Test]
         public void BuildFieldViewMatrixMatchesFfxCameraMatrixConvention()
         {
             var m = new float[16];
