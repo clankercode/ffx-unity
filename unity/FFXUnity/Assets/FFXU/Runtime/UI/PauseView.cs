@@ -19,7 +19,8 @@ namespace FFXU.Runtime.UI
         /// <summary>The Home page's rows, in order. Add a row here and to <see cref="HomeLabels"/>; nothing else is
         /// indexed by number.</summary>
         internal enum HomeRow { Resume, Saves, Settings, Features, Parameters, Rename, Mods, Quit }
-        private static readonly string[] HomeLabels = { "Resume", "Saves", "Settings", "Special features", "Change parameters", "Rename characters", "Mods", "Quit to desktop" };
+        // the last row opens the Quit page (Keep playing, Quit to Start Screen, Quit to desktop): "Quit…", not one of them
+        internal static readonly string[] HomeLabels = { "Resume", "Saves", "Settings", "Special features", "Change parameters", "Rename characters", "Mods", "Quit…" };
         // ---- Character & aeon rename page (shown over this menu's backdrop while the game stays paused) ----
         /// <summary>Shows (true) or hides the Rename characters page; false when unavailable.</summary>
         internal Func<bool, bool> RenamePage;
@@ -49,9 +50,39 @@ namespace FFXU.Runtime.UI
         internal Func<bool> CanQuickSave;
         /// <summary>Makes a quick save, then quits; false when the save could not start.</summary>
         internal Func<bool> QuickSaveAndQuit;
-        private const int QuitAfterSaveRow = 2;
-        private static readonly string[] QuitRows = { "Keep playing", "Quit to desktop" };
-        private static readonly string[] QuitRowsWithSave = { "Keep playing", "Quit to desktop", "Quick save and quit" };
+        /// <summary>Lane B418: "Quit to Start Screen" between "Keep playing" and "Quit to desktop" (the owner, 2026-12-15).
+        /// </summary>
+        internal const int QuitKeepRow = 0, QuitTitleRow = 1, QuitDesktopRow = 2, QuitAfterSaveRow = 3;
+        internal static readonly string[] QuitRows = { "Keep playing", "Quit to Start Screen", "Quit to desktop" };
+        internal static readonly string[] QuitRowsWithSave = { "Keep playing", "Quit to Start Screen", "Quit to desktop", "Quick save and quit" };
+        /// <summary>Lane B418: why "Quit to Start Screen" cannot go now ("" when it can). Ui sets it.</summary>
+        internal Func<string> TitleRefusal;
+        /// <summary>Lane B418: back to the start screen the game's own way (its game-over jump to the title), through the
+        /// same route a load takes (a battle left first, a movie skipped, a menu closed); false when it could not start.</summary>
+        internal Func<bool> QuitToTitle;
+        internal const string TitleBusy = "Not while a save or load is under way",
+            TitleOnItsWay = "Already going to the start screen",
+            TitleHere = "Already at the start screen",
+            TitleGamePaused = "Resume the game first";
+        /// <summary>
+        /// Lane B418: whether "Quit to Start Screen" goes now, and why not: never during a save or load write (or one
+        /// waiting for its moment), not at the title itself, and not where the game refuses a load (its save screen,
+        /// name entry, blitzball, game over, booting: <see cref="Saves.LoadRoute.Refusal"/>). A battle, a cutscene or a
+        /// map change is fine: the route leaves the battle or waits, as a load does. Not under the game's own pause (Start)
+        /// either: its jump to the title keeps that pause and the timers and sounds it stopped. A quit already on its way
+        /// says so rather than blaming a save or load. "" when it can go.
+        /// </summary>
+        internal static string TitleRefusalFor(bool saveBusy, int loadAvailability, bool atTitle, bool gamePaused = false,
+            bool titleWaiting = false) =>
+            titleWaiting ? TitleOnItsWay
+            : saveBusy ? TitleBusy
+            : atTitle ? TitleHere
+            : gamePaused ? TitleGamePaused
+            : FFXU.Runtime.Saves.LoadRoute.Refusal(loadAvailability);
+        private readonly bool[] _quitEnabled = { true, true, true, true };
+        private string _titleRefusal = "";
+        internal bool QuitRowEnabledForTest(int row) => _quitEnabled[row];
+        internal string NoteForTest => _noteLabel.text;
         /// <summary>The Quit page's note (lane B14: "Saving…", or why the save did not happen).</summary>
         internal void QuitNote(string note) { if (_open && _page == Page.Quit) { _note = note; _dirty = true; } }
         internal int RowCountForTest => _rows[(int)_page].Length;
@@ -79,7 +110,7 @@ namespace FFXU.Runtime.UI
         private readonly VisualElement _dim, _box, _rail, _pause;
         /// <summary>The Esc menu's layer (glass, pages, prompts). Later siblings paint on top of game messages.</summary>
         internal VisualElement Layer => _dim;
-        private readonly Label _title, _help, _noteLabel;
+        private readonly Label _title, _help, _noteLabel, _pauseTitle;
         // Review of B250: drawn only while warming, so the fallback font's atlas holds FallbackGlyphs before any menu.
         private readonly Label _warmGlyphs = new Label(FallbackGlyphs)
         {
@@ -233,8 +264,8 @@ namespace FFXU.Runtime.UI
             _noteLabel = Ui.Label(content, "ui-copy");
             _help = Ui.Label(_box, "pc-help", KeyboardHelp[0]);
             _pause = Ui.Panel(area, "pause", 320); Ui.Center(_pause); _pause.style.top = Length.Percent(38);
-            Ui.Label(_pause, "pc-heading", "Cutscene paused");
-            ui.Menu(_pause, "resume").Present(ResumeLabel, 0, local: (_, click) => { if (click) _host?.Tap(0x30, 0.22); });
+            _pauseTitle = Ui.Label(_pause, "pc-heading", PauseTitle(true, false));
+            ui.Menu(_pause, "resume").Present(ResumeLabel, 0, local: (_, click) => { if (click) ResumeFromCard(); });
             // DynamicColor too: the warm-up's opacity 0.01 -> 1 is then a colour-table update, not a render-chain rebuild.
             _dim.usageHints = _box.usageHints = _pause.usageHints = UsageHints.DynamicTransform | UsageHints.DynamicColor;
             // The speed hotkeys' notice: one label, its text one of the prebuilt UserSettings.SpeedNotices, shown for
@@ -263,6 +294,110 @@ namespace FFXU.Runtime.UI
         }
         private static readonly Translate OnScreen = new Translate(0, 0), OffScreen = new Translate(-100000, 0);
         private static bool IsShown(VisualElement e) => e.style.translate.value.x.value == 0;
+
+        // ---- lane B418 (pause-menu-polish): the game's own pause, its card and its glass ----
+
+        /// <summary>The pause card's title: "Paused" while the player has control or in a battle, "Cutscene paused" only
+        /// in an event (a cutscene, a dialogue), from the game's own mode (the owner, 2026-12-15: it said "Cutscene
+        /// paused" with no cutscene).</summary>
+        internal static string PauseTitle(bool playerControl, bool battle) =>
+            playerControl || battle ? "Paused" : "Cutscene paused";
+
+        private readonly PauseCardFade _cardFade = new PauseCardFade();
+        private FFXU.Runtime.RoomMap.MapBackdrop _pauseGlass;
+        private float _layerOpacity = 1;
+        private bool _cardSettled;
+        /// <summary>The game's pause glass is wanted (Remastered glass, under the card); off for tests.</summary>
+        internal static bool PauseGlassEnabled = true;
+        /// <summary>The glass under the pause card at full depth: a subtle blur, lighter than the Esc menu's.</summary>
+        internal const float PauseGlassStrength = 0.6f;
+        internal float CardAlpha => _cardFade.Alpha;
+        internal bool CardShown => IsShown(_dim) && IsShown(_pause);
+        internal string CardTitle => _pauseTitle.text;
+        internal float LayerOpacity => _layerOpacity;
+        internal int CardResumes { get; private set; }
+
+        private void SetLayerOpacity(float opacity)
+        {
+            if (opacity == _layerOpacity) return;
+            _layerOpacity = opacity;
+            _dim.style.opacity = opacity;
+        }
+
+        /// <summary>The closed menu's frame: the pause card and its glass follow the game's own pause transition.</summary>
+        private void TickPauseCard(FfxGame game, Snapshot s, bool worldPaused, bool escMenu, double now)
+        {
+            double dt = _cardAt < 0 ? 0 : Math.Max(0, now - _cardAt);
+            _cardAt = now;
+            int depth = game != null && game.IsRunning ? game.PauseFade() : 0;
+            double speed = game != null && game.IsRunning ? game.Speed : 1;
+            ApplyPauseCard(worldPaused, escMenu, depth, speed, dt,
+                s != null && s.World.PlayerControl, s != null && s.World.Battle);
+        }
+        private double _cardAt = -1;
+
+        /// <summary>
+        /// One closed frame of the pause card (no game access: testable). <paramref name="depth"/> is the game's pause
+        /// depth (0..64, <see cref="FfxGame.PauseFade"/>), -1 when the library cannot say (the card then times the
+        /// game's 16 updates itself). The card, its dim and its glass fade together over the game's transition.
+        /// </summary>
+        internal void ApplyPauseCard(bool worldPaused, bool escMenu, int depth, double speed, double dt, bool playerControl, bool battle)
+        {
+            if (escMenu)
+            {
+                // the game's own PC menu (closed by Tick as unexpected): the plain dim, at once
+                _cardFade.Reset(); _cardSettled = false;
+                SetLayerOpacity(1); Shown(_dim, true); Shown(_pause, false);
+                _pauseGlass?.Off();
+                return;
+            }
+            float alpha = _cardFade.Tick(depth, worldPaused, speed, dt);
+            _cardSettled = worldPaused && _cardFade.Settled;
+            bool show = alpha > 0;
+            if (show) Ui.Text(_pauseTitle, PauseTitle(playerControl, battle));
+            SetLayerOpacity(show ? alpha : 1);
+            Shown(_dim, show); Shown(_pause, show);
+            if (!PauseGlassEnabled || !show) { _pauseGlass?.Off(); return; }
+            _pauseGlass ??= new FFXU.Runtime.RoomMap.MapBackdrop();
+            _pauseGlass.Sync(alpha * PauseGlassStrength, false);
+        }
+
+        /// <summary>Confirm (C / Enter / pad South) on the shown card resumes, as a click on its Resume does, once the
+        /// game is fully paused (its own Start press is only read then).</summary>
+        internal bool CardTakesConfirm => !_open && _cardSettled && IsShown(_pause);
+
+        /// <summary>Resumes the game's own pause with its Start key (the card's Resume, clicked or confirmed).</summary>
+        private void ResumeFromCard()
+        {
+            if (!_cardSettled) return;
+            CardResumes++;
+            _host?.Tap(IntroSkipRules.StartScan, 0.22);
+        }
+        /// <summary>Tests: one frame's Confirm on the closed menu (true when the card took it).</summary>
+        internal bool ConfirmOnCardForTest()
+        {
+            if (!CardTakesConfirm) return false;
+            ResumeFromCard();
+            return true;
+        }
+
+        /// <summary>Whether the row under the cursor can be chosen (Home's and the Quit page's greyed rows are skipped).</summary>
+        private bool RowEnabled(int row) => _page switch
+        {
+            Page.Home => _homeEnabled[row],
+            Page.Quit => _quitEnabled[row],
+            _ => true,
+        };
+
+        /// <summary>Lane B418: greys "Quit to Start Screen" with its reason (shown as the page's note) or lets it go.</summary>
+        internal void SyncTitleRow(string refusal)
+        {
+            bool enabled = refusal.Length == 0;
+            if (_quitEnabled[QuitTitleRow] == enabled && _titleRefusal == refusal) return;
+            _quitEnabled[QuitTitleRow] = enabled;
+            _titleRefusal = refusal;
+            _dirty = true;
+        }
 
         private static void StopNavigation(EventBase e) => e.StopPropagation();
 
@@ -520,7 +655,7 @@ namespace FFXU.Runtime.UI
                 _background.WarmResting(false);
                 Shown(_box, false); Shown(_dim, false);
                 _warmGlyphs.RemoveFromHierarchy();
-                _dim.style.opacity = 1;
+                _dim.style.opacity = 1; _layerOpacity = 1;
                 _box.pickingMode = PickingMode.Position;
                 _warm = true;
                 Debug.Log(string.Format(System.Globalization.CultureInfo.InvariantCulture,
@@ -621,6 +756,13 @@ namespace FFXU.Runtime.UI
                 if (escape && !FfxuKeys.IsKeyBlocked(k, Key.Escape) && Ui.Instance?.Field?.Grid?.HandleEscape() == true) return;
                 if (k != null && !SelfEnding && !host.GameStopped) SpeedHotkeys(host, game, k);
                 if (escape && FfxuKeys.IsKeyBlocked(k, Key.Escape)) escape = false;
+                // lane B418: Confirm (C / Enter / pad South) on the card's highlighted Resume resumes, as clicking it does
+                if (!screenBlocked && CardTakesConfirm && GameInput.ConfirmPressedThisFrame())
+                {
+                    GameInput.WithholdConfirmPress(); // the press is the card's: the game never sees it after the pause
+                    ResumeFromCard();
+                    return;
+                }
                 if (!(escape || view || settings)) return;
                 if (!_warm)
                 {
@@ -839,18 +981,23 @@ namespace FFXU.Runtime.UI
         }
         /// <summary>Lane B163: the game's speed drops to ×1 while a timed mini-game runs and comes back afterwards
         /// (<see cref="MinigameSpeed"/>). A cutscene skip owns the speed while it runs; the saved setting is never written.</summary>
-        private void TickMinigame(FfxGame game, double now)
+        /// <para>Lane B418: the game's menus where speed is useless (<see cref="MinigameSpeed.MenuReasonOf"/>) take the
+        /// same hold, quietly; a mini-game's own reason wins when both apply.</para>
+        private void TickMinigame(FfxGame game, Snapshot s, double now)
         {
             if (game == null || !game.IsRunning) { _minigame.Reset(); return; }
             if (_skip.Active) return;
             uint state = game.MinigameState();
             int reason = MinigameSpeed.Effective((int)(state & 0xff), MinigameSpeed.LightningAtOne);
+            if (reason == 0 && s != null) reason = MinigameSpeed.MenuReasonOf(s.Menus.MainMask, s.World.Battle);
+            int was = _minigame.Reason;
             var action = _minigame.Tick(reason, game.Speed, now, out double target);
             if (action == MinigameSpeed.Action.None) return;
             game.SetSpeed(target);
             Debug.Log(action == MinigameSpeed.Action.Drop
                 ? $"ffx minigame: x1 for {MinigameSpeed.ReasonName(reason)} (state 0x{state:x8}), player speed x{_minigame.Saved:0.##} kept"
-                : $"ffx minigame: over, speed back to x{target:0.##}");
+                : $"ffx minigame: {MinigameSpeed.ReasonName(was)} over, speed back to x{target:0.##}");
+            if (!MinigameSpeed.Announced(action == MinigameSpeed.Action.Drop ? reason : was)) return;
             if (action == MinigameSpeed.Action.Drop) Ui.Text(_speedNotice, MinigameNotice);
             else Ui.Text(_speedNotice, UserSettings.SpeedNotices[UserSettings.SpeedIndex(target)]);
             Shown(_speedNotice, true);
@@ -888,7 +1035,7 @@ namespace FFXU.Runtime.UI
                 for (int step = 0; step < n; step++)
                 {
                     _cursor = (_cursor + (i.Up ? n - 1 : 1)) % n;
-                    if (_page != Page.Home || _homeEnabled[_cursor]) break;
+                    if (RowEnabled(_cursor)) break;
                 }
                 _dirty = true;
             }
@@ -935,6 +1082,7 @@ namespace FFXU.Runtime.UI
             }
             if (settings) { _page = Page.Options; _options.Show(game, _resume); }
             else _page = Page.Home;
+            if (!dry) { SetLayerOpacity(1); _pauseGlass?.Off(); } // lane B418: the pause card's fade is not the menu's
             _dim.pickingMode = PickingMode.Position;
             Shown(_dim, true); Shown(_box, true); Shown(_pause, false);
             if (_dim.focusController?.focusedElement is Focusable focused) focused.Blur();
@@ -995,7 +1143,7 @@ namespace FFXU.Runtime.UI
             }
             else if (s == null || !s.Menus.EscMenu) _warnedIggy = false;
             _options.Tick(_open, now);
-            TickMinigame(game, now);
+            TickMinigame(game, s, now);
             if (_speedNoticeUntil > 0 && (now >= _speedNoticeUntil || _open)) { _speedNoticeUntil = 0; Shown(_speedNotice, false); }
             if (!_warm) { WarmTick(); _background.Tick(false, false); return; }
             if (HasPendingGlyphWarm) WarmGlyphSlice(isBoot: false);
@@ -1006,8 +1154,7 @@ namespace FFXU.Runtime.UI
                 _info.SyncClosedLayout(ReadClosedInfo); // lane B129: keep rail & still frame laid out on window/UI-scale changes while shut
                 bool worldPaused = s != null && s.World.Paused;
                 bool escMenu = s != null && s.Menus.EscMenu;
-                Shown(_dim, worldPaused || escMenu);
-                Shown(_pause, worldPaused && !escMenu);
+                TickPauseCard(game, s, worldPaused, escMenu, now);
                 return;
             }
             long tickBegan = Measurements != null && Time.frameCount == _openedAt ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
@@ -1079,6 +1226,7 @@ namespace FFXU.Runtime.UI
                     _rows[(int)Page.Quit] = quit; _dirty = true;
                     if (_cursor >= quit.Length) _cursor = 0; // never left on "Quit to desktop" by a row that went away
                 }
+                SyncTitleRow(TitleRefusal?.Invoke() ?? "");
             }
             if (!_dirty) return;
             Present(s);
@@ -1101,7 +1249,8 @@ namespace FFXU.Runtime.UI
             _info.OnPage(options); // lane B111: the rail's map and place stand aside for the categories
             var help = _pad ? _playStation ? PlayStationHelp : PadHelp : KeyboardHelp;
             Ui.Text(_help, help[_page == Page.Home ? 0 : 1]);
-            Ui.Text(_noteLabel, _note); Ui.Show(_noteLabel, _note.Length != 0);
+            string note = _note.Length == 0 && _page == Page.Quit ? _titleRefusal : _note; // lane B418: why the row is grey
+            Ui.Text(_noteLabel, note); Ui.Show(_noteLabel, note.Length != 0);
             if (options)
             {
                 Ui.Text(_title, OptionsPanel.Categories[_options.Category]);
@@ -1136,7 +1285,7 @@ namespace FFXU.Runtime.UI
                 case Page.Quit: title = "Unsaved progress will be lost."; break;
             }
             Ui.Text(_title, title);
-            _menu.Present(rows, _cursor, (int)_page, _page == Page.Home ? _homeEnabled : null, _select);
+            _menu.Present(rows, _cursor, (int)_page, _page == Page.Home ? _homeEnabled : _page == Page.Quit ? _quitEnabled : null, _select);
         }
 
         private void SetCategory(int row, bool confirm) { if (confirm) { _options.SetCategory(row); _dirty = true; } }
@@ -1195,7 +1344,15 @@ namespace FFXU.Runtime.UI
                     }
                     break;
                 case Page.Quit:
-                    if (row == 1) FFXU.Runtime.Media.MovieView.Quit(); // over a movie its decoder is stopped first (lane B226)
+                    if (row == QuitDesktopRow) FFXU.Runtime.Media.MovieView.Quit(); // over a movie its decoder is stopped first (lane B226)
+                    else if (row == QuitTitleRow)
+                    {
+                        // lane B418: the same confirm rules as Quit to desktop (this page is the confirmation)
+                        if (!_quitEnabled[row]) break; // greyed: Present already shows why
+                        if (QuitToTitle == null || !QuitToTitle()) { _note = NotNow; break; }
+                        Debug.Log("ffx pc-menu: quit to the start screen");
+                        Resume(); // the game runs again: a battle is left, a scene waited out, under the load's cover
+                    }
                     else if (row == QuitAfterSaveRow)
                     {
                         if (QuickSaveAndQuit == null || !QuickSaveAndQuit()) _note = NotNow;
@@ -1285,6 +1442,7 @@ namespace FFXU.Runtime.UI
             _skipInput.Release();
             if (_open) Resume();
             _background.Dispose();
+            _pauseGlass?.Dispose(); _pauseGlass = null;
             Measurements?.Dispose();
         }
     }
