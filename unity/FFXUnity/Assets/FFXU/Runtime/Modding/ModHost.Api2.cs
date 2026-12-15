@@ -194,10 +194,10 @@ namespace FFXU.Modding
             // (API 21). A mod on an older API that passes it gets the window it always had.
             bool collapsible = m.Manifest.Api >= 24 && !bare && title.Length > 0 && spec.Get("collapsible").CastToBool();
             bool collapsed = collapsible && spec.Get("collapsed").CastToBool();
-            // Lane B421 (API 26): draggable title bar, remembered drag_x/drag_y, max_height, and on_move callback.
-            bool draggable = m.Manifest.Api >= 26 && !bare && follow < 0 && title.Length > 0 && spec.Get("draggable").CastToBool();
-            float maxHeight = m.Manifest.Api >= 26 ? (float)Clamp(Number(spec, "max_height", 0), 0, 1200) : 0f;
-            var onMove = m.Manifest.Api >= 26 ? spec.Get("on_move") : DynValue.Nil;
+            // Lane B421 (API 28): draggable title bar, remembered drag_x/drag_y, max_height, and on_move callback.
+            bool draggable = m.Manifest.Api >= 28 && !bare && follow < 0 && title.Length > 0 && spec.Get("draggable").CastToBool();
+            float maxHeight = m.Manifest.Api >= 28 ? (float)Clamp(Number(spec, "max_height", 0), 0, 1200) : 0f;
+            var onMove = m.Manifest.Api >= 28 ? spec.Get("on_move") : DynValue.Nil;
             if (!onMove.IsNil() && onMove.Type != DataType.Function && onMove.Type != DataType.ClrFunction)
                 throw new ScriptRuntimeException("ffxu.ui.window: on_move must be a function");
             bool hasDragAsked = false;
@@ -293,8 +293,8 @@ namespace FFXU.Modding
             int k = Array.IndexOf(KindNames, kindValue.String);
             if (k < 0) throw new ScriptRuntimeException($"{where.Format()}: no kind '{kindValue.String}' ({string.Join(", ", KindNames)})");
             var kind = (ModItemKind)k;
-            if (kind >= ModItemKind.Tabs && m.Manifest.Api < 26)
-                throw new ScriptRuntimeException($"{where.Format()}: '{kindValue.String}' is mod API 26 (mod.toml says api = {m.Manifest.Api})");
+            if (kind >= ModItemKind.Tabs && m.Manifest.Api < 28)
+                throw new ScriptRuntimeException($"{where.Format()}: '{kindValue.String}' is mod API 28 (mod.toml says api = {m.Manifest.Api})");
             if (kind != item.Kind) { item.Reset(kind); w.LayoutDirty = true; }
             bool changed = false;
             string id = Text(t, "id", "");

@@ -24,13 +24,13 @@ namespace FFXU.Modding
         string ItemName(uint itemId);
     }
 
-    /// <summary>One collapsible section a mod added with <c>ffxu.menu.section</c> (API 16).</summary>
+    /// <summary>One collapsible section a mod added with <c>ffxu.menu.section</c> (API 16; <see cref="RequiresCheats"/> API 26).</summary>
     public sealed class ModMenuSection
     {
         public string Id = "", Label = "", Description = "";
         public bool Collapsed;
-        /// <summary>Per-section cheat gate (B415/B421): folds and greys only this section while cheats are off.</summary>
-        public bool Cheats;
+        /// <summary>API 26: collapsed and greyed in Esc › Mods while Settings › Mods › "Allow cheat mods" is off.</summary>
+        public bool RequiresCheats;
     }
 
     /// <summary>One inline button inside a <see cref="ModMenuAction"/> added with <c>ffxu.menu.row</c> (API 16).</summary>
@@ -93,7 +93,7 @@ namespace FFXU.Modding
             if (label.Trim().Length == 0)
                 throw new ScriptRuntimeException("ffxu.menu.section: the label is empty");
             bool collapsed = false;
-            bool cheats = false;
+            bool requiresCheats = false;
             string description = "";
             if (a.Count > 2 && !a[2].IsNil())
             {
@@ -111,19 +111,22 @@ namespace FFXU.Modding
                             throw new ScriptRuntimeException("ffxu.menu.section: opts.collapsed must be a boolean");
                         collapsed = col.Boolean;
                     }
-                    var cht = opts.Get("cheats");
-                    if (!cht.IsNil())
-                    {
-                        if (cht.Type != DataType.Boolean)
-                            throw new ScriptRuntimeException("ffxu.menu.section: opts.cheats must be a boolean");
-                        cheats = cht.Boolean;
-                    }
                     var desc = opts.Get("description");
                     if (!desc.IsNil())
                     {
                         if (desc.Type != DataType.String)
                             throw new ScriptRuntimeException("ffxu.menu.section: opts.description must be a string");
                         description = desc.String;
+                    }
+                    if (m.Manifest.Api >= 26)
+                    {
+                        var ch = opts.Get("cheats");
+                        if (!ch.IsNil())
+                        {
+                            if (ch.Type != DataType.Boolean)
+                                throw new ScriptRuntimeException("ffxu.menu.section: opts.cheats must be a boolean");
+                            requiresCheats = ch.Boolean;
+                        }
                     }
                 }
                 else
@@ -136,13 +139,13 @@ namespace FFXU.Modding
             foreach (var old in m.MenuSections)
                 if (old.Id == id)
                 {
-                    old.Label = label; old.Description = description; old.Collapsed = collapsed; old.Cheats = cheats;
+                    old.Label = label; old.Description = description; old.Collapsed = collapsed; old.RequiresCheats = requiresCheats;
                     ActionsVersion++;
                     return DynValue.True;
                 }
             if (m.MenuSections.Count >= MaxSections)
                 throw new ScriptRuntimeException($"ffxu.menu.section: a mod may add {MaxSections} sections at most");
-            m.MenuSections.Add(new ModMenuSection { Id = id, Label = label, Description = description, Collapsed = collapsed, Cheats = cheats });
+            m.MenuSections.Add(new ModMenuSection { Id = id, Label = label, Description = description, Collapsed = collapsed, RequiresCheats = requiresCheats });
             ActionsVersion++;
             return DynValue.True;
         }

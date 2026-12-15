@@ -1,4 +1,4 @@
-// FFXU (lane B421, mix-tracker): EditMode tests for Rikku's Mix Tracker bundled mod, API 26, MixCatalog,
+// FFXU (lane B421, mix-tracker): EditMode tests for Rikku's Mix Tracker bundled mod, API 28, MixCatalog,
 // WindowDrag clamping & pointer interaction, cheats-off fold/grey, store round-trip, and 0-B steady-state draw.
 // Synthetic names only (zero game text).
 using System;
@@ -425,15 +425,15 @@ namespace FFXU.Tests
             }
         }
 
-        // ---- 5. Mod API 26 gate (API 25 mod sees none of API 26) ---------------------------------------------------
+        // ---- 5. Mod API 28 gate (API 27 mod sees none of API 28) ---------------------------------------------------
 
         [Test]
-        public void Api25ModDoesNotSeeApi26MixApiOrWindowFeatures()
+        public void Api27ModDoesNotSeeApi28MixApiOrWindowFeatures()
         {
-            string modDir = Path.Combine(_tempDir, "old-api25");
+            string modDir = Path.Combine(_tempDir, "old-api27");
             Directory.CreateDirectory(modDir);
             File.WriteAllText(Path.Combine(modDir, "mod.toml"),
-                "id = \"old-api25\"\nname = \"Old25\"\nversion = \"1.0\"\napi = 25\nenabled = true\ncheats = true\n");
+                "id = \"old-api27\"\nname = \"Old27\"\nversion = \"1.0\"\napi = 27\nenabled = true\ncheats = true\n");
             File.WriteAllText(Path.Combine(modDir, "main.lua"),
                 "ffxu.log('mix=' .. tostring(ffxu.mix))\n" +
                 "ffxu.log('scroll=' .. tostring(ffxu.ui.scroll))\n" +
@@ -444,15 +444,15 @@ namespace FFXU.Tests
 
             var host = new ModHost(_services, _state);
             host.LoadAll(_tempDir);
-            var m = host.Find("old-api25");
+            var m = host.Find("old-api27");
             Assert.That(m.Running, Is.True, m.Error);
-            Assert.That(_services.Logs, Does.Contain("old-api25:mix=nil"));
-            Assert.That(_services.Logs, Does.Contain("old-api25:scroll=nil"));
-            Assert.That(_services.Logs, Does.Contain("old-api25:mix_menu=nil"));
-            Assert.That(_services.Logs, Does.Contain("old-api25:on_mix=false"));
-            Assert.That(_services.Logs, Does.Contain("old-api25:tabs=false"));
-            Assert.That(m.OpenWindows[0].Draggable, Is.False, "API 25 window ignores draggable");
-            Assert.That(m.OpenWindows[0].MaxHeight, Is.EqualTo(0f), "API 25 window ignores max_height");
+            Assert.That(_services.Logs, Does.Contain("old-api27:mix=nil"));
+            Assert.That(_services.Logs, Does.Contain("old-api27:scroll=nil"));
+            Assert.That(_services.Logs, Does.Contain("old-api27:mix_menu=nil"));
+            Assert.That(_services.Logs, Does.Contain("old-api27:on_mix=false"));
+            Assert.That(_services.Logs, Does.Contain("old-api27:tabs=false"));
+            Assert.That(m.OpenWindows[0].Draggable, Is.False, "API 27 window ignores draggable");
+            Assert.That(m.OpenWindows[0].MaxHeight, Is.EqualTo(0f), "API 27 window ignores max_height");
         }
 
         // ---- 6. Tiers cover all 64 Mix command IDs (0x308b..0x30ca) with zero game text ----------------------------
@@ -529,28 +529,30 @@ namespace FFXU.Tests
             }
             Assert.That(trackerSec, Is.Not.Null);
             Assert.That(cheatSec, Is.Not.Null);
-            Assert.That(trackerSec.Cheats, Is.False, "tracker section stays usable when cheats are off");
-            Assert.That(cheatSec.Cheats, Is.True, "cheat tier section carries cheats = true");
+            Assert.That(trackerSec.RequiresCheats, Is.False, "tracker section stays usable when cheats are off");
+            Assert.That(cheatSec.RequiresCheats, Is.True, "cheat tier section carries cheats = true");
 
-            // Verify ModActionsView folds and greys ONLY the cheat section while AllowCheatMods is false.
-            var group = new ModActionGroup { ModId = mod.Id, Name = mod.Name };
-            foreach (var s in mod.Sections)
-                group.Sections.Add(new ModActionSection { Id = s.Id, Label = s.Label, Description = s.Description, Collapsed = s.Collapsed, Cheats = s.Cheats });
-            foreach (var a in mod.Actions)
+            // Verify ModActionsView folds and greys ONLY the cheat section while Locked (AllowCheatMods off).
+            ModActionGroup BuildGroup(bool cheatsAllowed)
             {
-                var item = new ModAction { Id = a.Id, Label = a.Label, Description = a.Description, SectionId = a.SectionId };
-                foreach (var b in a.Buttons) item.Buttons.Add(new ModActionButton { Id = b.Id, Label = b.Label, Description = b.Description });
-                group.Actions.Add(item);
+                var g = new ModActionGroup { ModId = mod.Id, Name = mod.Name };
+                foreach (var s in mod.Sections)
+                    g.Sections.Add(new ModActionSection { Id = s.Id, Label = s.Label, Description = s.Description, Collapsed = s.Collapsed, Locked = s.RequiresCheats && !cheatsAllowed });
+                foreach (var a in mod.Actions)
+                {
+                    var item = new ModAction { Id = a.Id, Label = a.Label, Description = a.Description, SectionId = a.SectionId };
+                    foreach (var b in a.Buttons) item.Buttons.Add(new ModActionButton { Id = b.Id, Label = b.Label, Description = b.Description });
+                    g.Actions.Add(item);
+                }
+                return g;
             }
-            ModActions.Set(new[] { group });
 
-            bool saved = FFXU.Runtime.UserSettings.Current.AllowCheatMods;
             var go = new GameObject("MixTrackerCheatsSectionTest");
             try
             {
                 var ui = go.AddComponent<Ui>();
                 var parent = new VisualElement();
-                FFXU.Runtime.UserSettings.Current.AllowCheatMods = false;
+                ModActions.Set(new[] { BuildGroup(cheatsAllowed: false) });
                 var view = new ModActionsView(parent, ui);
                 view.Open();
                 // Tracker section is expanded (header + 2 actions = 3 rows), cheat section is folded (1 header row, 0 child rows) = 4 rows total.
@@ -561,20 +563,19 @@ namespace FFXU.Tests
                 var trackerHeader = parent.Q("mod-section-mix-tracker");
                 Assert.That(trackerHeader, Is.Not.Null);
                 Assert.That(cheatHeader, Is.Not.Null);
-                Assert.That(trackerHeader.ClassListContains("pc-mod-section-cheats-off"), Is.False);
-                Assert.That(cheatHeader.ClassListContains("pc-mod-section-cheats-off"), Is.True, "cheat section is greyed");
+                Assert.That(trackerHeader.ClassListContains("pc-mod-section-locked"), Is.False);
+                Assert.That(cheatHeader.ClassListContains("pc-mod-section-locked"), Is.True, "cheat section is greyed");
 
-                FFXU.Runtime.UserSettings.Current.AllowCheatMods = true;
+                ModActions.Set(new[] { BuildGroup(cheatsAllowed: true) });
                 view.Open();
                 // Now cheat section expands too (+1 button row = 5 rows) and is no longer greyed.
                 Assert.That(view.RowCount, Is.EqualTo(5), "cheat section unfolds when Allow cheat mods is on");
                 Assert.That(view.IsSectionCollapsed("mix-tracker-cheat"), Is.False);
                 var cheatHeaderOn = parent.Q("mod-section-mix-tracker-cheat");
-                Assert.That(cheatHeaderOn.ClassListContains("pc-mod-section-cheats-off"), Is.False);
+                Assert.That(cheatHeaderOn.ClassListContains("pc-mod-section-locked"), Is.False);
             }
             finally
             {
-                FFXU.Runtime.UserSettings.Current.AllowCheatMods = saved;
                 ModActions.ResetForTest();
                 UnityEngine.Object.DestroyImmediate(go);
             }

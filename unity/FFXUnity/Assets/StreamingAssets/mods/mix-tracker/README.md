@@ -1,6 +1,6 @@
 # Mix Tracker
 
-A bundled FFXU Lua mod (API 26) that observes Rikku's Mix Overdrive in battle, remembers every distinct pair -> result
+A bundled FFXU Lua mod (API 28) that observes Rikku's Mix Overdrive in battle, remembers every distinct pair -> result
 you have discovered, and shows a compact, draggable battle window when the Mix item menu is open (or when toggled in
 battle). All item and Mix result names are read from the game's localized text at run time.
 

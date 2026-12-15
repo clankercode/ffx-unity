@@ -4,13 +4,13 @@ using System.Collections.Generic;
 
 namespace FFXU.Runtime.UI
 {
-    /// <summary>One collapsible section a mod declared (<c>ffxu.menu.section</c>, mod API 16).</summary>
+    /// <summary>One collapsible section a mod declared (<c>ffxu.menu.section</c>, mod API 16; <see cref="Locked"/> API 26).</summary>
     public sealed class ModActionSection
     {
         public string Id = "", Label = "", Description = "";
         public bool Collapsed;
-        /// <summary>Per-section cheat gate (B415/B421): folds and greys only this section while Allow cheat mods is off.</summary>
-        public bool Cheats;
+        /// <summary>API 26 (B415/B416 rule): true while a cheat-only section is locked because "Allow cheat mods" is off.</summary>
+        public bool Locked;
     }
 
     /// <summary>One inline button inside a button row (<c>ffxu.menu.row</c>, mod API 16).</summary>
@@ -80,6 +80,14 @@ namespace FFXU.Runtime.UI
                 if (Sections[i].Id == sectionId) return Sections[i].Label;
             return "";
         }
+
+        internal bool IsSectionLocked(string sectionId)
+        {
+            if (string.IsNullOrEmpty(sectionId)) return false;
+            for (int i = 0; i < Sections.Count; i++)
+                if (Sections[i].Id == sectionId) return Sections[i].Locked;
+            return false;
+        }
     }
 
     /// <summary>
@@ -139,6 +147,7 @@ namespace FFXU.Runtime.UI
             foreach (var g in groups)
                 foreach (var a in g.Actions)
                 {
+                    if (g.IsSectionLocked(a.SectionId)) continue;
                     string sec = g.SectionLabel(a.SectionId);
                     bool all = true;
                     foreach (var w in words)
@@ -159,6 +168,7 @@ namespace FFXU.Runtime.UI
             foreach (var g in groups)
                 foreach (var a in g.Actions)
                 {
+                    if (g.IsSectionLocked(a.SectionId)) continue;
                     string sec = g.SectionLabel(a.SectionId);
                     if (a.Buttons.Count == 0)
                     {
@@ -184,6 +194,24 @@ namespace FFXU.Runtime.UI
                         }
                     }
                 }
+        }
+
+        /// <summary>True when <paramref name="filter"/> matches at least one action hidden inside a locked (cheats-off) section.</summary>
+        internal static bool HasLockedMatch(IReadOnlyList<ModActionGroup> groups, string filter)
+        {
+            if (groups == null || string.IsNullOrWhiteSpace(filter)) return false;
+            var words = filter.Split((char[])null, StringSplitOptions.RemoveEmptyEntries);
+            foreach (var g in groups)
+                foreach (var a in g.Actions)
+                {
+                    if (!g.IsSectionLocked(a.SectionId)) continue;
+                    string sec = g.SectionLabel(a.SectionId);
+                    bool all = true;
+                    foreach (var w in words)
+                        if (!MatchesAction(g, a, sec, w)) { all = false; break; }
+                    if (all) return true;
+                }
+            return false;
         }
 
         private static bool MatchesAction(ModActionGroup g, ModAction a, string sec, string w)
