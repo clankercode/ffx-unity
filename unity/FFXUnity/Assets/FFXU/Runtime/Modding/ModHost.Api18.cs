@@ -370,7 +370,7 @@ namespace FFXU.Modding
             }
 
             _services.Log(m.Id, "cheat learn primers: " + summary, !ok);
-            _services.Toast(m.Id, ok ? Clip($"{m.Name}: {summary}", ToastLength) : CheatRefusalToast(m.Name, error), !ok);
+            AnswerToast(m, ok, summary, error);
 
             if (g.Done == null || !m.Running) return;
             var t = new Table(m.Script);

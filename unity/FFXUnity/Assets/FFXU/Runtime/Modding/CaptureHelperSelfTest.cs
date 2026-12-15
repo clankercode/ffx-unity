@@ -230,7 +230,6 @@ namespace FFXU.Modding
             bool wantReady = _mode == "capture";
             if (mods.State.CaptureReady != wantReady)
             { Finish(false, $"expected ready={wantReady}: " + Describe(mods)); yield break; }
-            var capWin = mods.Window(ModId, "capture");
             int enemies = 0, labels = 0, arena = 0;
             foreach (var b in mods.State.Battlers)
             {
@@ -238,13 +237,13 @@ namespace FFXU.Modding
                 enemies++;
                 if (b.ArenaId >= 0) arena++;
                 bool want = wantReady && !b.Dead && b.ArenaId >= 0 && b.Captures < FFXU.Interop.FfxGame.CaptureMax;
-                bool has = HasCaptureRow(capWin, b.ArenaId, b.Index);
-                if (want != has) { Finish(false, $"enemy #{b.Index}: capture row {(has ? "shown" : "missing")}: " + Describe(mods)); yield break; }
+                bool has = mods.Host.Badges.Find(ModId, b.Index, "capture") != null;
+                if (want != has) { Finish(false, $"enemy #{b.Index}: capture badge {(has ? "shown" : "missing")}: " + Describe(mods)); yield break; }
                 if (has) labels++;
             }
             if (enemies == 0) { Finish(false, "no enemies in the battle"); yield break; }
-            if (wantReady && (capWin == null || labels == 0)) { Finish(false, "no capture panel shown (no arena fiend under 10 in this battle?): " + Describe(mods)); yield break; }
-            if (!wantReady && capWin != null) { Finish(false, "capture panel shown without a capture weapon: " + Describe(mods)); yield break; }
+            if (wantReady && labels == 0) { Finish(false, "no capture badge shown (no arena fiend under 10 in this battle?): " + Describe(mods)); yield break; }
+            if (!wantReady && mods.Host.Badges.CountForMod(ModId) != 0) { Finish(false, "capture badge shown without a capture weapon: " + Describe(mods)); yield break; }
             yield return Shot(string.IsNullOrEmpty(_shotTag) ? _mode : _shotTag);
 
             var costLines = new List<string>();
@@ -286,7 +285,7 @@ namespace FFXU.Modding
                     while (Time.realtimeSinceStartupAsDouble < warm) yield return null;
                     bool running = mods.Host.Find(ModId) is { Running: true };
                     if (on != running) { Finish(false, $"cost {name}: capture-helper running={running}"); yield break; }
-                    if (on && labels && mods.WindowsShown == 0) { Finish(false, $"cost {name}: no label shown: {Describe(mods)}"); yield break; }
+                    if (on && labels && mods.Host.Badges.CountForMod(ModId) == 0) { Finish(false, $"cost {name}: no badge shown: {Describe(mods)}"); yield break; }
                     var gap = new List<double>(8192); var work = new List<double>(8192); var renderMs = new List<double>(8192);
                     var gpuMs = new List<double>(8192); var modMs = new List<double>(8192); var modBytes = new List<double>(8192);
                     var gcBytes = new List<double>(8192);

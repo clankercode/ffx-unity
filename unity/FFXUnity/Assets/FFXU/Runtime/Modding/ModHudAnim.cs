@@ -1333,6 +1333,10 @@ namespace FFXU.Modding
             public bool WasPlaced;
             public ModHudAvoidHud AvoidHud;
             public bool HasAvoidHud;
+            /// <summary>Lane B375: vertical space reserved directly above the bar for this battler's badge row (0 = none).</summary>
+            public float TopReserve;
+            /// <summary>Lane B375: minimum combined horizontal width to reserve (e.g. when the badge row is wider than the bar).</summary>
+            public float MinSpanWidth;
         }
 
         public struct Output
@@ -1364,13 +1368,13 @@ namespace FFXU.Modding
             float motion, Output[] outputs)
         {
             if (count <= 0 || layerW <= 0f || layerH <= 0f) return 0;
-            // Sort front-to-back (smaller camera depth first; ties by slot ascending)
+            // Sort front-to-back (smaller camera depth first; small 0.5-unit depth band ties by slot ascending
+            // to prevent idle Z-bobbing from flipping adjacent plates' stacking order).
             for (int k = 1; k < count; k++)
             {
                 var cur = inputs[k];
                 int i = k;
-                while (i > 0 && (cur.Depth < inputs[i - 1].Depth
-                    || (Mathf.Approximately(cur.Depth, inputs[i - 1].Depth) && cur.Slot < inputs[i - 1].Slot)))
+                while (i > 0 && IsFrontOf(cur, inputs[i - 1]))
                 {
                     inputs[i] = inputs[i - 1];
                     i--;
@@ -1395,39 +1399,47 @@ namespace FFXU.Modding
                 keepOuts[staticCount++] = new HudKeepOut(bossBand, HudAvoidDir.Vertical, screenEdge: false);
 
             int n = 0;
+            // Track each placed combined rect (bar + TopReserve) so later fiends never intrude on earlier badge rows
+            Span<Rect> reservedRects = stackalloc Rect[Math.Min(count, MaxKeepOuts)];
             for (int k = 0; k < count && n < outputs.Length; k++)
             {
                 var b = inputs[k];
-                float half = Mathf.Min(b.Width * 0.5f, layerW * 0.5f - inset);
-                if (half <= 0f || layerH < 2f * inset + b.Height) continue;
-                float cx = Mathf.Clamp(b.HeadX, inset + half, layerW - inset - half);
-                float baseTop = Mathf.Clamp(b.HeadY - gap - b.Height, inset, layerH - inset - b.Height);
-                var baseRect = new Rect(cx - half, baseTop, half * 2f, b.Height);
+                float topRes = Mathf.Max(0f, b.TopReserve);
+                float totalH = b.Height + topRes;
+                float barHalf = Mathf.Min(b.Width * 0.5f, layerW * 0.5f - inset);
+                float spanW = Mathf.Max(b.Width, b.MinSpanWidth);
+                float spanHalf = Mathf.Min(spanW * 0.5f, layerW * 0.5f - inset);
+                if (barHalf <= 0f || layerH < 2f * inset + totalH) continue;
+                float cx = Mathf.Clamp(b.HeadX, inset + spanHalf, layerW - inset - spanHalf);
+                float baseTop = Mathf.Clamp(b.HeadY - gap - totalH, inset, layerH - inset - totalH);
+                var baseCombined = new Rect(cx - spanHalf, baseTop, spanHalf * 2f, totalH);
 
                 var mode = b.HasAvoidHud ? b.AvoidHud : hudMode;
                 int totalKeepOuts = staticCount;
                 if (overlap == ModHudOverlap.Stack)
                 {
                     for (int p = 0; p < n && totalKeepOuts < MaxKeepOuts; p++)
-                        keepOuts[totalKeepOuts++] = new HudKeepOut(outputs[p].Rect, HudAvoidDir.Vertical, screenEdge: false);
+                        keepOuts[totalKeepOuts++] = new HudKeepOut(reservedRects[p], HudAvoidDir.Vertical, screenEdge: false);
                 }
 
-                // Stateless target offset from baseRect -> temporally eased over dt (zero feedback oscillation).
+                // Stateless target offset from baseCombined -> temporally eased over dt (zero feedback oscillation).
                 var activeKeepOuts = mode == ModHudAvoidHud.MoveUp
                     ? keepOuts.Slice(0, totalKeepOuts)
                     : keepOuts.Slice(hudValidCount, totalKeepOuts - hudValidCount);
-                Vector2 targetOff = HudAvoidance.Resolve(baseRect, activeKeepOuts, viewport,
+                Vector2 targetOff = HudAvoidance.Resolve(baseCombined, activeKeepOuts, viewport,
                     gap, margin, b.PrevOffset, b.WasPlaced);
                 Vector2 curOff = HudAvoidance.StepOffset(new Vector2(b.PrevOffsetX, b.PrevOffset), targetOff, b.WasPlaced, motion);
-                var finalRect = HudAvoidance.ClampToViewport(
-                    new Rect(baseRect.x + curOff.x, baseRect.y + curOff.y, baseRect.width, baseRect.height), viewport);
+                var finalCombined = HudAvoidance.ClampToViewport(
+                    new Rect(baseCombined.x + curOff.x, baseCombined.y + curOff.y, baseCombined.width, baseCombined.height), viewport);
+                // The bar itself sits at the bottom of the reserved box, centred horizontally within the reserved span.
+                var finalRect = new Rect(finalCombined.center.x - barHalf, finalCombined.yMax - b.Height, barHalf * 2f, b.Height);
 
                 float alpha = 1f;
                 if (mode == ModHudAvoidHud.Fade || mode == ModHudAvoidHud.Hide)
                 {
                     for (int h = 0; h < hudCount; h++)
                     {
-                        if (!hudKeepOuts[h].IsValid || !Intersects(finalRect, hudKeepOuts[h].Bounds)) continue;
+                        if (!hudKeepOuts[h].IsValid || !Intersects(finalCombined, hudKeepOuts[h].Bounds)) continue;
                         alpha = mode == ModHudAvoidHud.Hide ? 0f : hudFade;
                         break;
                     }
@@ -1436,19 +1448,27 @@ namespace FFXU.Modding
                 if (overlap == ModHudOverlap.Fade)
                 {
                     for (int p = 0; p < n; p++)
-                        if (Intersects(finalRect, outputs[p].Rect)) { alpha *= 0.4f; break; }
+                        if (Intersects(finalCombined, reservedRects[p])) { alpha *= 0.4f; break; }
                 }
+                if (n < reservedRects.Length) reservedRects[n] = finalCombined;
                 outputs[n++] = new Output
                 {
                     Slot = b.Slot,
                     Rect = finalRect,
                     Alpha = alpha,
-                    Offset = finalRect.y - baseRect.y,
-                    OffsetX = finalRect.x - baseRect.x,
+                    Offset = finalCombined.y - baseCombined.y,
+                    OffsetX = finalCombined.x - baseCombined.x,
                     Placed = true,
                 };
             }
             return n;
+        }
+
+        private static bool IsFrontOf(in Input a, in Input b)
+        {
+            float dd = a.Depth - b.Depth;
+            if (Mathf.Abs(dd) < 0.5f) return a.Slot < b.Slot;
+            return dd < 0f;
         }
 
         public static bool Intersects(Rect a, Rect b) => HudAvoidance.Intersects(a, b);
