@@ -335,6 +335,23 @@ namespace FFXU.Runtime.UI.PartyPicker
             framingVersion = _cellFramingVersion[cell];
         }
 
+        /// <summary>
+        /// Review B426: cell <paramref name="cell"/>'s measured body+gear span before any pull-back (half-height units
+        /// of the member's own framing, so independent of the drawn size); false until the cell has been measured.
+        /// </summary>
+        internal bool RawExtent(int cell, out float pMin, out float pMax)
+        {
+            pMin = pMax = 0f;
+            if ((uint)cell >= MaxCells || _cellFramedMember[cell] == null || _cellFramedStrip[cell]) return false;
+            float s = _cellGearScale[cell] > 0f ? _cellGearScale[cell] : 1f;
+            pMin = _cellPMin[cell] * s;
+            pMax = _cellPMax[cell] * s;
+            return pMax > pMin;
+        }
+
+        /// <summary>Review B426: bumped whenever any cell's measured span changes (the lineup height follows it).</summary>
+        internal int ExtentRevision { get; private set; }
+
         /// <summary>Lane B260: framing version for <paramref name="cell"/> (bumped when gear extent or frustum shift changes).</summary>
         internal int CellFramingVersion(int cell) => (uint)cell < MaxCells ? _cellFramingVersion[cell] : 0;
 
@@ -2243,6 +2260,7 @@ namespace FFXU.Runtime.UI.PartyPicker
             {
                 _cellFramingVersion[cell]++;
                 Version++;
+                ExtentRevision++;
             }
             return cameraChanged;
         }
