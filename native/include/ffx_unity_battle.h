@@ -146,6 +146,11 @@ int32_t ffxu_battle_aeons(ffxu_game *g, ffxu_buf *out);
 int32_t ffxu_battle_end_gear(ffxu_game *g, uint8_t *out, uint32_t cap);
 /* ffxu_battle_scene (lane B320): MsGetBattleScene (field << 16 | formation), 0 outside battle or without a game. */
 uint32_t ffxu_battle_scene(ffxu_game *g);
+/* ffxu_battle_gil_input (lane B374): the open battle gil window (kinds 0x15/0x16: Spare Change, Bribe,
+ * Yojimbo's Pay; TOInitGilInput's block at 0x01340454) as 8 int32: window kind, command (0x3121/0x3122),
+ * places, cursor place (0 = ones), gil held, most it takes, amount entered, gil left. Returns 1 with the
+ * words written, 0 with no gil window open or without a game, -1 when out is null or cap is below 8. */
+int32_t ffxu_battle_gil_input(ffxu_game *g, int32_t *out, uint32_t cap);
 /* A battler's name in the game's encoding, NUL-terminated (not UTF-8: decode
  * with ffxu_decode_text). Returns its byte length, 0 for none. */
 int32_t ffxu_battler_name(ffxu_game *g, int32_t index, char *buf, uint32_t cap);
