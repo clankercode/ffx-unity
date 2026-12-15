@@ -383,5 +383,51 @@ end)
             Assert.That(root.ClassListContains("blitz-card-classic"), Is.True);
             Assert.That(root.ClassListContains("ui-panel"), Is.False);
         }
+
+        [Test]
+        public void BlitzWindowUpdatesLookWhenToggledWhileHiddenInEscMenu()
+        {
+            WriteMod("look-mod", 21, @"
+ffxu.ui.window('w', {
+  title = 'Top Scorers', anchor = 'bottom_right', show = 'field', style = 'blitz',
+  items = { { 'row', '1. Tidus (Aurochs)', '3', highlight = true } },
+})
+");
+            var host = new ModHost(_services, new ModState());
+            host.LoadAll(_tempDir);
+            var m = host.Find("look-mod");
+            Assert.That(m.Running, Is.True, m.Error);
+            var win = m.OpenWindows[0];
+
+            var layer = new VisualElement();
+            var views = new ModWindows(host);
+            views.AttachForTest(layer);
+            var snap = new FFXU.Api.Snapshot();
+
+            FFXU.Runtime.Looks.LiveLook.ResetForTest(classic: false, pinned: false);
+            try
+            {
+                // Visible in Remastered look
+                views.TickAnchored(snap, hidden: false, battle: false, gameMenu: false, now: 1.0, paused: false);
+                var root = views.RootOfForTest(win);
+                Assert.That(root, Is.Not.Null);
+                Assert.That(root.ClassListContains("blitz-card"), Is.True);
+                Assert.That(root.ClassListContains("blitz-card-classic"), Is.False);
+
+                // Esc menu opens (hidden = true) and player switches look to Classic (F7 / Settings › Graphics)
+                views.TickAnchored(snap, hidden: true, battle: false, gameMenu: false, now: 1.1, paused: true);
+                FFXU.Runtime.Looks.LiveLook.Set(true, "test");
+                views.TickAnchored(snap, hidden: true, battle: false, gameMenu: false, now: 1.2, paused: true);
+
+                // Esc menu closes (hidden = false): window must show Classic look, not stale Remastered
+                views.TickAnchored(snap, hidden: false, battle: false, gameMenu: false, now: 1.3, paused: false);
+                Assert.That(root.ClassListContains("blitz-card-classic"), Is.True,
+                    "blitz window must adopt Classic look when look changed while hidden under Esc menu");
+            }
+            finally
+            {
+                FFXU.Runtime.Looks.LiveLook.ForgetForTest();
+            }
+        }
     }
 }
