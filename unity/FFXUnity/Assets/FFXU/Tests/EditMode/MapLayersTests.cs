@@ -642,5 +642,29 @@ namespace FFXU.Tests
             finally { MapLayers.UiOverlayForTest(false); }
         }
 
+
+        [Test]
+        public void MapLayersLineOverAWholeScreenOverlayKeepsTheGamesOwnBox()
+        {
+            // the six one-layer overlays (bjyt05, bsil00, znkd03..07) are uniform screens stretched over a 3D scene: nothing
+            // in them to line up with, so a label there stays where the PC game puts it (lane B250's box)
+            var size = new Vector2(320, 32);
+            try
+            {
+                foreach (var view in new[] { new Vector2(1920, 1080), new Vector2(3440, 1440) })
+                {
+                    float aspect = view.x / view.y, box = view.y / 416f, old = (view.x - 512f * box) * 0.5f + 57f * box;
+                    MapLayers.UiOverlayForTest(true, 1f, wholeScreen: true);
+                    Assert.That(MessageView.AnchorBorderless(view, size, 25, 50, 0, aspect).x, Is.EqualTo(old).Within(0.5f),
+                        $"{view.x}x{view.y}: B250's box");
+                }
+                // a one-layer picture (a map with marks) still follows its art
+                MapLayers.UiOverlayForTest(true, 1f);
+                Assert.That(MessageView.AnchorBorderless(new Vector2(1920, 1080), size, 25, 50, 0, 16f / 9f).x,
+                    Is.EqualTo(57f * 1920f / 512f).Within(0.5f));
+            }
+            finally { MapLayers.UiOverlayForTest(false); }
+        }
+
     }
 }
