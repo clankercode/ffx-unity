@@ -51,6 +51,8 @@ namespace FFXU.Runtime
         private byte[]? _startupPack;
         private bool _startupPackClassic;
         private byte[]? _startupPackResult;
+        private string _startupPackKey = "";
+        private bool _wasOnTitleMap;
         private const double StartupPackTimeout = 15;
         private double _startupPackDeadline, _startupPackNextStart;
         private bool _startupPackSawTitle, _startupPackTrace;
@@ -167,6 +169,7 @@ namespace FFXU.Runtime
                         if (_startupPack.Length != Saves.SaveLibrary.SaveSize)
                             return Fail("--loadpack input was truncated.");
                         _startupPackClassic = book == "classic";
+                        _startupPackKey = EquipmentMarks.EquipmentMarksStore.SaveKeyForLoadPack(packPath);
                         _startupPackTrace = Debug.isDebugBuild || GameSettings.Flag("loadpack-trace");
                         _startupPackDeadline = Time.realtimeSinceStartupAsDouble + 60;
                     }
@@ -354,10 +357,16 @@ namespace FFXU.Runtime
                 View.Refresh(game);
                 if (!game.IsRunning) { OnGameStopped(game); return; }
                 if (View.Error.Length != 0) { Fail(View.Error); return; }
+                bool onTitleMap = View.Current is { World: { Map: UI.PcMenuRouting.TitleMap, MapChange: false } };
+                if (onTitleMap && !_wasOnTitleMap && !StartupPackPending)
+                    EquipmentMarks.EquipmentMarksStore.Current.ClearMemory();
+                _wasOnTitleMap = onTitleMap;
                 if (StartupPackPending && !TickStartupPack(game)) return;
                 if (_devsave > 0 && View.Current is { Update: > 30 } s && s.World.Event.Length > 0)
                 {
                     if (!game.RequestDevSave(_devsave)) { Fail($"developer save {_devsave}: {game.LastError}"); return; }
+                    EquipmentMarks.EquipmentMarksStore.Current.SetSaveIdentity(
+                        EquipmentMarks.EquipmentMarksStore.SaveKeyForDevSave(_devsave), forceReload: true);
                     _requestOpen = true;
                     Debug.Log($"ffx: developer save {_devsave} asked");
                     _devsave = 0;
@@ -378,6 +387,10 @@ namespace FFXU.Runtime
                     || (UI.Ui.Instance?.Pause?.Blocking ?? false)
                     || RoomMap.MapView.Active || StateOverlay.FullOpen;
                 UI.Ui.Instance?.Field?.SyncHorizontalNav(View.Current, game, inputBlocked);
+                // lane B391: Shop Sell-Marked / Favourite guard + favourites-first directional nav in Shop & Battle.
+                bool shopSuppressDir = UI.Ui.Instance?.Shop?.SyncPrePoll(this, View.Current, inputBlocked) ?? false;
+                bool battleGearSuppressDir = UI.Ui.Instance?.Battle?.SyncGearNav(View.Current, inputBlocked) ?? false;
+                if (shopSuppressDir || battleGearSuppressDir) GameInput.SuppressDirectionalInput = true;
                 // lane B374: the battle gil entry's mouse and a Confirm at 0 gil stay FFXU's (live native read, zero frame lag)
                 UI.BattleMenuView.GuardGilInput(game, View.Current, inputBlocked, _input.IsScanTapBusy);
                 // Lane B322: FFXU's own taps go on while the window is unfocused (a cutscene skip); the player's keys wait.
@@ -437,6 +450,8 @@ namespace FFXU.Runtime
                         string message = FfxGame.SaveResponseText(result);
                         if (code != 1) return FailStartupPack(message);
                         _startupPackResult = null;
+                        if (_startupPackKey.Length > 0)
+                            EquipmentMarks.EquipmentMarksStore.Current.SetSaveIdentity(_startupPackKey, forceReload: true);
                         TellGameFocus();
                         Debug.Log($"ffx: --loadpack: {message}");
                         return true;
