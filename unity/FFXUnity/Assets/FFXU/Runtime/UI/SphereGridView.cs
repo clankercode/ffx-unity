@@ -1509,6 +1509,8 @@ namespace FFXU.Runtime.UI
             return tw + 18f + 18f + 8f;
         }
 
+        private const float InspectorMaxWidthCap = 620f;
+
         private void SyncInspectorMaxWidth(float areaWidth = -1f)
         {
             if (areaWidth <= 100f)
@@ -1521,7 +1523,7 @@ namespace FFXU.Runtime.UI
                 ? Mathf.Min(460f, dockW * 0.52f) + 16f
                 : 356f;
             float avail = Mathf.Max(220f, dockW - rightReserve);
-            float inspMaxW = Mathf.Clamp(avail, Mathf.Min(300f, avail), dockW);
+            float inspMaxW = Mathf.Min(InspectorMaxWidthCap, Mathf.Clamp(avail, Mathf.Min(300f, avail), dockW));
             if (Mathf.Abs(inspMaxW - _lastInspMaxW) <= 0.5f) return;
             _lastInspMaxW = inspMaxW;
             _inspectorBox.style.maxWidth = inspMaxW;
