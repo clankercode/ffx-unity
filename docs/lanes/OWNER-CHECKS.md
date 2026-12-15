@@ -2736,6 +2736,20 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      names and the HELP line sit on the art, not 1.44× off.
      Result:
 
+390. **Party picker models sharp, Tidus facing you** (B426 menu-models-sharp, 7763d7782). Triangle › Party: the seven
+     models are drawn at their on-screen size (no longer soft), Tidus faces the camera in the first and last slot, and
+     long weapons stay inside the screen. With a long weapon on the first member at 16:9 that member is drawn about 80%
+     of the others' size. Is that size trade-off fine, or should the blade cross the edge instead? Also check the
+     focus turn toward the camera (now slower).
+     Result:
+
+391. **Ability Curator: unlearn abilities** (B431 ability-unlearn, cheat mod, off by default). Enable it in
+     Esc › Mods (cheats on). Triangle › Abilities: Z (or Square, or the button) twice unlearns the selected ability;
+     moving between presses cancels. Starting abilities, Kimahri's starting Rages, fixed commands and the last one in
+     a tab are greyed with the reason. Esc › Mods › Ability Curator lists unlearned ones with Learn again (refused in
+     battle). The Sphere Grid node stays activated. Unlearn one, save, load: does it stay unlearned?
+     Result:
+
 ## Done
 
 291. **Zanarkand cloister skip lands you at Spectral Keeper** (B321 zanarkand-cloister, 0c1f5f322). Enter the Zanarkand
