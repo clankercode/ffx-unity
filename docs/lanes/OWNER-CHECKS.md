@@ -2418,6 +2418,11 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      (were blue), selected Pass/Shoot cyan, the red team red (was green). Al Bhed known letters stay pink. Do the
      colours look like the game's, in both looks? If the cyan on the teal water is too faint, say so (one-line change).
      Result:
+341. **Status Next Page and Aeons tab switching without glitches** (B373 menu-page-glitches, e4ee87353).
+     Triangle menu › Status: Next Page on a character's pages no longer flashes a bigger box for a frame. Aeons:
+     switching Abilities ↔ Attributes over and over no longer closes the page or tries to raise a stat ("not enough
+     items"); taps you make are sent at the game's next wait. Try both, also at ×2/×3, and L1/R1 between characters.
+     Result:
 ## Done
 
 291. **Zanarkand cloister skip lands you at Spectral Keeper** (B321 zanarkand-cloister, 0c1f5f322). Enter the Zanarkand

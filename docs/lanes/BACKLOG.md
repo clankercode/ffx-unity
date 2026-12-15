@@ -3667,3 +3667,14 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   German `{0a:71}` (2 lines) draws plain white; the game has a red echo there; (b) `#9cf6fb` is faint alone on the
   teal water (one constant); (c) `BlitzSelfTest.Menus.cs` logs `card -1no` (missing space); (d) flaky
   `--selftest-tutorial-machines=help` double-click race on fast hosts.
+- **B373 menu-page-glitches landed e4ee87353** (28505c0e6; glm54 lane + glm54 medium review: land with follow-ups,
+  fixes 74045fe4e (the tab-storm self-test now fails on any state after a pick or the yes/no/notice window, every
+  frame) and 992781846 (dev-tools docs)). Status keeps the outgoing sub-page through the game's in-between states
+  7/9/11/13; Aeons taps go out only at the game's waits (`AeonWaits`), the commit hold ends only on a settled wait,
+  styled pages hold their last frame at most 0.25 s. Red on old code: 6 of 12. Live x-left devsave 109 ×1 and ×3:
+  20 clicks, 21 taps, 0 stray. POSTLAND OK (compile, filter 259/259). Owner check 341. Follow-ups: (a)
+  `ExtraStyledPage.RenderCore` doesn't reset `_holdSince` when the frame key equals the last drawn key (one line;
+  no game sequence found that reaches it); (b) nobody has looked at the Next Page / tab-storm pictures (the run
+  folder held them and is gone; take them with the next `--selftest-status-page` run); (c) `AeonWaits` is not applied
+  under the story tutorial (B196); (d) hold path "no allocation" read, not measured (`--aeon-cost`/`--status-cost`);
+  (e) `TabStorm` waits up to 60 s where other steps fail after 5 s without progress.
