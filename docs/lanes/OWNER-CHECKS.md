@@ -2394,6 +2394,13 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      survive a save and reload? FFXU also hides chests, primers, exits, save spheres and NPC markers in unwalked
      cells; the game draws them through fog. Keep that, or match the game?
      Result:
+337. **Airship Helper is on from the start, passwords hidden** (owner request 2026-12-15, lane airship-helper-default).
+     With a data folder that never saved a choice for it (or after switching the helper off and on again on Settings ›
+     Mods), board the airship and open the NavMap (`hiku21`): the **Airship Destinations** window is there without
+     switching anything on, and its password rows read `Pw #1` to `Pw #3`. Click **Show passwords** on it: the passwords
+     appear and the button reads **Hide passwords**. Unlock still needs **Allow cheat mods**. A data folder that already
+     saved "Show passwords" On keeps showing them: a saved choice beats the default.
+     Result:
 ## Done
 
 291. **Zanarkand cloister skip lands you at Spectral Keeper** (B321 zanarkand-cloister, 0c1f5f322). Enter the Zanarkand
