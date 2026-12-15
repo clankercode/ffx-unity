@@ -808,12 +808,20 @@ pub fn read_status<S: Source>(source: &S, update: u32, _language: u8) -> StatusP
         }
     }
 
-    // Learned abilities counts (matching TkMenuGetDispCommand).
+    // Learned abilities counts (matching TkMenuGetDispCommand / TkMenuCtrlStatus / eiAbmStart:
+    // 0x40 Skill, 0x41 Special, 0x45 White Magic, 0x44 Black Magic).
+    const CMD_GROUP_SKILL: u8 = 0x40;
+    const CMD_GROUP_SPECIAL: u8 = 0x41;
+    const CMD_GROUP_WHITE_MAGIC: u8 = 0x45;
+    const CMD_GROUP_BLACK_MAGIC: u8 = 0x44;
     let chr_i32 = i32::from(chr_id);
-    (s.skill_learned, s.skill_total) = count_group_learned(&mut mem, chr_i32, 0x40, 0);
-    (s.special_learned, s.special_total) = count_group_learned(&mut mem, chr_i32, 0x41, 0);
-    (s.white_learned, s.white_total) = count_group_learned(&mut mem, chr_i32, 0x44, 0);
-    (s.black_learned, s.black_total) = count_group_learned(&mut mem, chr_i32, 0x45, 0);
+    (s.skill_learned, s.skill_total) = count_group_learned(&mut mem, chr_i32, CMD_GROUP_SKILL, 0);
+    (s.special_learned, s.special_total) =
+        count_group_learned(&mut mem, chr_i32, CMD_GROUP_SPECIAL, 0);
+    (s.white_learned, s.white_total) =
+        count_group_learned(&mut mem, chr_i32, CMD_GROUP_WHITE_MAGIC, 0);
+    (s.black_learned, s.black_total) =
+        count_group_learned(&mut mem, chr_i32, CMD_GROUP_BLACK_MAGIC, 0);
     if chr_id == 1 {
         let mut aeon_count = 0u16;
         for c in 8..16u32 {
@@ -836,7 +844,12 @@ pub fn read_status<S: Source>(source: &S, update: u32, _language: u8) -> StatusP
                 }
             }
             1..=4 => {
-                let group = [0x40u8, 0x41, 0x45, 0x44][(s.sub_page - 1) as usize];
+                let group = [
+                    CMD_GROUP_SKILL,
+                    CMD_GROUP_SPECIAL,
+                    CMD_GROUP_WHITE_MAGIC,
+                    CMD_GROUP_BLACK_MAGIC,
+                ][(s.sub_page - 1) as usize];
                 if let Some(&hdr_id) = scan_status_rom_commands(&mem, group, 0x48).first() {
                     s.sub_page_title = command_name_text(&mem, hdr_id, kana);
                 }
@@ -1759,5 +1772,78 @@ mod tests {
         assert_eq!(std::mem::offset_of!(PartyApEntry, next_slv_total_ap), 4);
         assert_eq!(std::mem::offset_of!(PartyApEntry, slv_available), 8);
         assert_eq!(std::mem::offset_of!(PartyApEntry, slv_spent), 9);
+    }
+
+    #[test]
+    fn status_white_and_black_learned_match_status_rom_groups() {
+        // Per TkMenuCtrlStatus (0x008d1e00) and eiAbmStart (0x00a54b40):
+        //   0x40 = Skill, 0x41 = Special, 0x45 = White Magic, 0x44 = Black Magic.
+        // Build a synthetic STATUS_ROM with distinct totals and learned counts for 0x45 vs 0x44
+        // so swapping white_learned/black_learned fails immediately.
+        let mut m = FakeMem::default();
+        m.w32(MENU_MAIN_MASK, STATUS_MENU_BIT | 2);
+        m.w32(MENU_SLOT_STATUS, 0x0300_0000);
+        m.w32(0x0300_001c, 4); // status overview ready
+        m.w32(MENU_PLAYER_LIST_MAX, 1);
+        m.w32(MENU_CURRENT_PLAYER_POS, 0);
+        m.w8(MENU_PLAYERS, 0);
+
+        // Minimal STATUS_ROM Excel table (1 segment, record 0 = array of 4-byte [group, kind, id_lo, id_hi], 0xff terminator).
+        let rom = 0x0420_0000;
+        m.w32(STATUS_ROM.sym, rom);
+        m.w16(rom, 1);
+        m.w16(rom + 0x08, 0);
+        m.w16(rom + 0x0a, 0);
+        m.w16(rom + 0x0c, 64);
+        m.w32(rom + 0x10, 0x14);
+        let list = rom + 0x14;
+        // White Magic (group 0x45): 2 commands (0x3030, 0x3031)
+        // Black Magic (group 0x44): 3 commands (0x3040, 0x3041, 0x3042)
+        let entries: &[(u8, u8, u16)] = &[
+            (0x45, 0, 0x3030),
+            (0x45, 0, 0x3031),
+            (0x44, 0, 0x3040),
+            (0x44, 0, 0x3041),
+            (0x44, 0, 0x3042),
+        ];
+        for (i, &(grp, kind, id)) in entries.iter().enumerate() {
+            let at = list + (i as u32) * 4;
+            m.w8(at, grp);
+            m.w8(at + 1, kind);
+            m.w16(at + 2, id);
+        }
+        m.w8(list + (entries.len() as u32) * 4, 0xff);
+
+        // Mark learned bits in ply_save[0] ability bitfield (+0x3e, bit = command_id & 0xfff):
+        //   White (0x45): 1 of 2 learned (0x3030)
+        //   Black (0x44): 2 of 3 learned (0x3040, 0x3041)
+        let set_cmd = |mem: &mut FakeMem, id: u16| {
+            let bit = u32::from(id & 0x0fff);
+            let addr = PLY_SAVE + 0x3e + (bit >> 3);
+            let cur = mem.0.get(&addr).copied().unwrap_or(0);
+            mem.w8(addr, cur | (1u8 << (bit & 7)));
+        };
+        set_cmd(&mut m, 0x3030);
+        set_cmd(&mut m, 0x3040);
+        set_cmd(&mut m, 0x3041);
+
+        let st = read_status(&m, 10, 1);
+        assert_eq!(st.white_total, 2, "white_total must count group 0x45");
+        assert_eq!(st.white_learned, 1, "white_learned must count group 0x45");
+        assert_eq!(st.black_total, 3, "black_total must count group 0x44");
+        assert_eq!(st.black_learned, 2, "black_learned must count group 0x44");
+
+        // Verify sub_page 3 (White Magic) and sub_page 4 (Black Magic) agree with the counts.
+        m.w32(0x0300_001c, 12); // ctrl_state 12 => sub_page 3 = White Magic (0x45)
+        let st_white = read_status(&m, 11, 1);
+        assert_eq!(st_white.sub_page, 3);
+        assert_eq!(st_white.sub_commands, vec![0x3030]);
+        assert_eq!(st_white.white_learned as usize, st_white.sub_commands.len());
+
+        m.w32(0x0300_001c, 14); // ctrl_state 14 => sub_page 4 = Black Magic (0x44)
+        let st_black = read_status(&m, 12, 1);
+        assert_eq!(st_black.sub_page, 4);
+        assert_eq!(st_black.sub_commands, vec![0x3040, 0x3041]);
+        assert_eq!(st_black.black_learned as usize, st_black.sub_commands.len());
     }
 }
