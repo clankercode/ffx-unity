@@ -96,7 +96,7 @@ namespace FFXU.Runtime.Looks.Foliage
             public SkinnedMeshRenderer? Skin;
             /// <summary>The submeshes drawn as foliage.</summary>
             public readonly List<int> Submeshes = new();
-            public bool HasPlants, HasMoss, HasPath;
+            public bool HasPlants, HasMoss, HasPath, IsSky;
         }
 
         // ---- the plants' shadows (lane B401) ---------------------------------------------------------------------------
@@ -108,7 +108,16 @@ namespace FFXU.Runtime.Looks.Foliage
         internal int PlantShadowParts { get; private set; }
 
         private RenderParams _shadowParams;
+        private MaterialPropertyBlock? _shadowProps;
         private bool _shadowParamsReady;
+
+        /// <summary>Lane B401 review: room-level gate for <see cref="DrawPlantShadows"/>.</summary>
+        internal static bool ShouldDrawPlantShadows(bool foliageOn, bool shadowsOn, bool classic, bool fallbackActive, bool legacyPlants) =>
+            foliageOn && shadowsOn && !classic && !fallbackActive && !legacyPlants;
+
+        /// <summary>Lane B401 review: per-part gate for <see cref="DrawPlantShadows"/> (never sky domes, never skinned parts).</summary>
+        internal static bool PartDrawsPlantShadowAlone(bool hasPlants, bool isSky, bool isSkinned, ShadowCastingMode mode, bool rendererActive) =>
+            hasPlants && !isSky && !isSkinned && mode == ShadowCastingMode.Off && rendererActive;
 
         /// <summary>
         /// Lane B401: a plant whose part is not a prop (the tufts across the Calm Lands are one 260-unit mesh with the
@@ -118,21 +127,29 @@ namespace FFXU.Runtime.Looks.Foliage
         /// </summary>
         private void DrawPlantShadows()
         {
-            if (!_on || !Looks.ShadowSettings.On || LiveLook.Classic || Looks.ShadowView.FallbackActive) return;
+            if (!ShouldDrawPlantShadows(_on, Looks.ShadowSettings.On, LiveLook.Classic, Looks.ShadowView.FallbackActive, Looks.ShadowSettings.LegacyPlants)) return;
             if (!_shadowParamsReady)
             {
                 _shadowParams = new RenderParams { shadowCastingMode = ShadowCastingMode.ShadowsOnly, receiveShadows = false };
+                _shadowProps = new MaterialPropertyBlock();
                 _shadowParamsReady = true;
             }
             for (int i = 0; i < _swaps.Count; i++)
             {
                 var s = _swaps[i];
                 var r = s.Renderer;
-                if (!s.HasPlants || s.Foliage == null || s.FoliageMesh == null || r == null) continue;
-                if (r.shadowCastingMode != ShadowCastingMode.Off || !r.enabled || r.forceRenderingOff || !r.gameObject.activeInHierarchy) continue;
+                if (s.Foliage == null || s.FoliageMesh == null || r == null) continue;
+                bool active = r.enabled && !r.forceRenderingOff && r.gameObject.activeInHierarchy;
+                if (!PartDrawsPlantShadowAlone(s.HasPlants, s.IsSky, s.Skin != null, r.shadowCastingMode, active)) continue;
                 _shadowParams.layer = r.gameObject.layer;
                 _shadowParams.renderingLayerMask = r.renderingLayerMask;
                 _shadowParams.worldBounds = r.bounds;
+                if (r.HasPropertyBlock())
+                {
+                    r.GetPropertyBlock(_shadowProps!);
+                    _shadowParams.matProps = _shadowProps;
+                }
+                else _shadowParams.matProps = null;
                 var l2w = r.transform.localToWorldMatrix;
                 for (int k = 0; k < s.Submeshes.Count; k++)
                 {
@@ -150,15 +167,19 @@ namespace FFXU.Runtime.Looks.Foliage
         {
             PlantShadowDraws = 0;
             PlantShadowParts = 0;
+            bool allowAlone = !Looks.ShadowSettings.LegacyPlants;
             for (int i = 0; i < _swaps.Count; i++)
             {
                 var s = _swaps[i];
-                if (!s.HasPlants || s.Foliage == null || s.Renderer == null) continue;
+                if (!s.HasPlants || s.IsSky || s.Foliage == null || s.Renderer == null) continue;
                 for (int k = 0; k < s.Submeshes.Count; k++)
                 {
                     int sub = s.Submeshes[k];
                     if (sub >= s.Foliage.Length || s.Foliage[sub] == null || !s.Foliage[sub]!.GetShaderPassEnabled("ShadowCaster")) continue;
-                    if (s.Renderer.shadowCastingMode == ShadowCastingMode.Off) PlantShadowDraws++;
+                    if (s.Renderer.shadowCastingMode == ShadowCastingMode.Off)
+                    {
+                        if (allowAlone && s.Skin == null) PlantShadowDraws++;
+                    }
                     else PlantShadowParts++;
                 }
             }
@@ -2687,6 +2708,7 @@ namespace FFXU.Runtime.Looks.Foliage
                     HasPlants = plan.HasPlants && look != null,
                     HasMoss = plan.HasMoss && withMoss != null,
                     HasPath = plan.HasPath && pathMats != null,
+                    IsSky = p.IsSky,
                 };
                 if (p.Renderer is SkinnedMeshRenderer skin) swap.Skin = skin;
                 else swap.Filter = p.Renderer.GetComponent<MeshFilter>();
