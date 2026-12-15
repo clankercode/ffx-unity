@@ -897,23 +897,9 @@ namespace FFXU.Runtime
             var driver = new BoneDriver(n.Instance!);
             var gameMap = _library != null ? Animation.RigMaps.For(n.GameModel, _library.Path("chr", n.GameModel, quiet: true)) : null;
             var shownMap = _library != null ? Animation.RigMaps.For(n.Model, _library.Path("chr", n.Model, quiet: true)) : null;
-            Animation.RetargetRig? rig = null;
-            if (gameMap != null && shownMap != null && gameMap.Kind == Animation.RigKind.Person && shownMap.Kind == Animation.RigKind.Person)
+            var rig = Animation.RetargetRig.TryBuildCanonical(gameMap, shownMap, driver.Descs, n.Instance!.Root.transform.localRotation);
+            if (rig != null)
             {
-                var shownNames = new string?[driver.BoneCount];
-                for (int i = 0; i < driver.BoneCount; i++)
-                {
-                    int elem = driver.Descs[i].Element;
-                    if (elem >= 0)
-                    {
-                        string name = shownMap.BoneOn(elem);
-                        if (name.Length > 0) shownNames[i] = name;
-                    }
-                }
-                rig = Animation.RetargetRig.Build(
-                    gameMap, shownNames, driver.Descs,
-                    n.Instance!.Root.transform.localRotation,
-                    1f, Vector3.zero, Animation.HipsScaling.LegLength);
                 driver.Retarget = new Animation.RetargetState(rig) { GameMap = gameMap };
                 driver.RetargetAlways = true;
             }

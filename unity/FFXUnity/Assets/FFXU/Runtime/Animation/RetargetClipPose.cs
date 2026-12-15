@@ -168,23 +168,8 @@ namespace FFXU.Runtime.Animation
             if (gamePath == null || visualPath == null) return null;
             var gameMap = RigMaps.For(gameModel, gamePath);
             shownMap = RigMaps.For(visualModel, visualPath);
-            if (gameMap == null || shownMap == null || gameMap.Kind != RigKind.Person || shownMap.Kind != RigKind.Person)
-                return null;
-            var shownNames = new string?[driver.BoneCount];
-            for (int i = 0; i < driver.BoneCount; i++)
-            {
-                int elem = driver.Descs[i].Element;
-                if (elem >= 0)
-                {
-                    string name = shownMap.BoneOn(elem);
-                    if (name.Length > 0) shownNames[i] = name;
-                }
-            }
-            var rig = RetargetRig.Build(
-                gameMap, shownNames, driver.Descs,
-                driver.InstanceRoot.localRotation,
-                1f, Vector3.zero, HipsScaling.LegLength);
-            if (rig.Mapped <= 0) return null;
+            var rig = RetargetRig.TryBuildCanonical(gameMap, shownMap, driver.Descs, driver.InstanceRoot.localRotation);
+            if (rig == null) return null;
             var topo = GameSkeletonTopology.Load(gameModel, gamePath);
             if (topo == null) return null;
             return new RetargetClipPose(rig, topo);
@@ -252,33 +237,55 @@ namespace FFXU.Runtime.Animation
             var parents = Topology.Parents;
             var order = Topology.Order;
             int gCount = parents.Length;
-            int clipBones = clip.Bones;
             Array.Clear(_gameValid, 0, gCount);
 
             // 1. Forward kinematics on the FFX clip in glTFast skel space (parents first).
-            for (int k = 0; k < order.Length; k++)
+            bool clipOk = clip != null && clip.Frames > 0 && clip.Bones > 0 && clip.Values != null
+                && clip.Values.Length >= (long)clip.Frames * clip.Bones * ReserveIdle.Clip.Stride;
+            int clipBones = clipOk ? clip!.Bones : 0;
+            if (clipOk)
             {
-                int e = order[k];
-                if ((uint)e >= (uint)clipBones) continue;
-                clip.Sample(e, seconds, out var lp, out var lr, out var ls);
-                // Unskinned weapon sockets often store (0,0,0) rest scale; preserve unit scale so children never collapse.
-                if (ls.sqrMagnitude < 1e-6f) ls = Vector3.one;
-                int p = parents[e];
-                if (p >= 0 && p < gCount && _gameValid[p])
+                for (int k = 0; k < order.Length; k++)
                 {
-                    var pr = _gameRot[p];
-                    var ps = _gameScale[p];
-                    _gamePos[e] = _gamePos[p] + pr * Vector3.Scale(ps, lp);
-                    _gameRot[e] = pr * lr;
-                    _gameScale[e] = Vector3.Scale(ps, ls);
+                    int e = order[k];
+                    if ((uint)e >= (uint)clipBones) continue;
+                    int p = parents[e];
+                    // If a non-root bone's parent track is missing or invalid (NaN), leave this bone invalid so the
+                    // shown skeleton falls back to its clean rest pose instead of treating a local offset as world root.
+                    if (p >= 0 && ((uint)p >= (uint)gCount || !_gameValid[p])) continue;
+
+                    clip!.Sample(e, seconds, out var lp, out var lr, out var ls);
+                    if (!IsFinite(lp) || !IsFinite(lr) || !IsFinite(ls)) continue;
+                    float qLenSq = lr.x * lr.x + lr.y * lr.y + lr.z * lr.z + lr.w * lr.w;
+                    if (!(qLenSq > 1e-12f)) continue;
+                    float invQLen = 1f / Mathf.Sqrt(qLenSq);
+                    lr = new Quaternion(lr.x * invQLen, lr.y * invQLen, lr.z * invQLen, lr.w * invQLen);
+
+                    // Unskinned weapon sockets often store (0,0,0) rest scale; preserve non-zero scale per axis.
+                    if (Mathf.Abs(ls.x) < 1e-4f) ls.x = 1f;
+                    if (Mathf.Abs(ls.y) < 1e-4f) ls.y = 1f;
+                    if (Mathf.Abs(ls.z) < 1e-4f) ls.z = 1f;
+
+                    if (p >= 0)
+                    {
+                        var pr = _gameRot[p];
+                        var ps = _gameScale[p];
+                        var gp = _gamePos[p] + pr * Vector3.Scale(ps, lp);
+                        var gr = pr * lr;
+                        var gs = Vector3.Scale(ps, ls);
+                        if (!IsFinite(gp) || !IsFinite(gr) || !IsFinite(gs)) continue;
+                        _gamePos[e] = gp;
+                        _gameRot[e] = gr;
+                        _gameScale[e] = gs;
+                    }
+                    else
+                    {
+                        _gamePos[e] = lp;
+                        _gameRot[e] = lr;
+                        _gameScale[e] = ls;
+                    }
+                    _gameValid[e] = true;
                 }
-                else
-                {
-                    _gamePos[e] = lp;
-                    _gameRot[e] = lr;
-                    _gameScale[e] = ls;
-                }
-                _gameValid[e] = true;
             }
 
             // 2. Lift the elements Rig reads into character space C (K = HalfTurnZ).
@@ -288,23 +295,27 @@ namespace FFXU.Runtime.Animation
                 int e = rigElements[s];
                 if ((uint)e < (uint)gCount && _gameValid[e])
                 {
-                    _elements[s] = new RetargetElement
+                    quaternion rotC = math.normalize(math.mul(HalfTurnZ, (quaternion)_gameRot[e]));
+                    float3 posC = math.rotate(HalfTurnZ, (float3)_gamePos[e]);
+                    float3 scaleC = (float3)_gameScale[e];
+                    if (math.all(math.isfinite(rotC.value)) && math.all(math.isfinite(posC)) && math.all(math.isfinite(scaleC)))
                     {
-                        Rotation = math.normalize(math.mul(HalfTurnZ, (quaternion)_gameRot[e])),
-                        Position = math.rotate(HalfTurnZ, (float3)_gamePos[e]),
-                        Scale = (float3)_gameScale[e],
-                        Has = 1,
-                        Hidden = 0,
-                        Snap = 0,
-                    };
+                        _elements[s] = new RetargetElement
+                        {
+                            Rotation = rotC,
+                            Position = posC,
+                            Scale = scaleC,
+                            Has = 1,
+                            Hidden = 0,
+                            Snap = 0,
+                        };
+                        continue;
+                    }
                 }
-                else
-                {
-                    _elements[s] = default;
-                }
+                _elements[s] = default;
             }
 
-            // 3. Retarget every shown bone (identical math to RetargetJob.Execute).
+            // 3. Retarget every shown bone using the shared RetargetJob math.
             var bones = Rig.Bones;
             int bCount = Math.Min(bones.Length, driver.BoneCount);
             quaternion kInv = math.inverse(Rig.AlignRotation);
@@ -328,47 +339,38 @@ namespace FFXU.Runtime.Animation
                 if (b.Slot >= 0 && b.Slot < _elements.Length && _elements[b.Slot].Has != 0 && _elements[b.Slot].Hidden == 0)
                 {
                     var e = _elements[b.Slot];
-                    rot = math.mul(math.mul(kInv, e.Rotation), b.Offset);
-                    if (b.AimSlot >= 0 && b.AimSlot < _elements.Length
-                        && _elements[b.AimSlot].Has != 0 && _elements[b.AimSlot].Hidden == 0)
-                    {
-                        float3 wantC = _elements[b.AimSlot].Position - e.Position;
-                        float3 want = math.rotate(kInv, wantC);
-                        float3 have = math.rotate(rot, b.AimLocal);
-                        if (math.lengthsq(want) > 1e-12f && math.lengthsq(have) > 1e-12f)
-                            rot = math.mul(RetargetJob.Arc(math.normalize(have), math.normalize(want)), rot);
-                    }
-                    rot = math.normalize(rot);
-                    pos = b.PositionFromGame != 0
-                        ? math.rotate(kInv, e.Position - alignOff) * b.PositionScale
-                        : pp + math.rotate(pr, b.RestPosition * ps);
-                    scale = b.ScaleFromGame != 0 ? e.Scale : new float3(1f);
+                    bool hasAim = b.AimSlot >= 0 && b.AimSlot < _elements.Length
+                        && _elements[b.AimSlot].Has != 0 && _elements[b.AimSlot].Hidden == 0;
+                    float3 aimWantC = hasAim ? _elements[b.AimSlot].Position - e.Position : float3.zero;
+                    RetargetJob.SolveMappedBone(in b, in e, kInv, alignOff, pr, pp, ps, hasAim, aimWantC,
+                        out rot, out pos, out scale);
                 }
                 else
                 {
-                    rot = math.normalize(math.mul(pr, b.RestRotation));
-                    pos = pp + math.rotate(pr, b.RestPosition * ps);
-                    scale = ps * b.RestScale;
+                    RetargetJob.SolveUnmappedBone(in b, pr, pp, ps, out rot, out pos, out scale);
                 }
+
+                if (!math.all(math.isfinite(rot.value)) || !math.all(math.isfinite(pos)) || !math.all(math.isfinite(scale)))
+                    RetargetJob.SolveUnmappedBone(in b, pr, pp, ps, out rot, out pos, out scale);
 
                 _shownRot[i] = rot;
                 _shownPos[i] = pos;
                 _shownScale[i] = scale;
 
-                quaternion prInv = math.inverse(pr);
                 var target = driver.BoneTransform(i);
                 if (target != null)
                 {
-                    float3 lp = math.rotate(prInv, pos - pp) / ps;
-                    quaternion lr = math.normalize(math.mul(prInv, rot));
-                    float3 ls = scale / ps;
-                    target.SetLocalPositionAndRotation(lp, lr);
-                    target.localScale = ls;
-                    posed++;
+                    RetargetJob.ToLocalPose(pr, pp, ps, rot, pos, scale, out float3 lp, out quaternion lr, out float3 ls);
+                    if (math.all(math.isfinite(lp)) && math.all(math.isfinite(lr.value)) && math.all(math.isfinite(ls)))
+                    {
+                        target.SetLocalPositionAndRotation(lp, lr);
+                        target.localScale = ls;
+                        posed++;
+                    }
                 }
             }
 
-            // 4. Detached unmapped helper followers (identical to RetargetJob.Execute).
+            // 4. Detached unmapped helper followers using the shared RetargetJob math.
             if (Rig.HasFollowers)
             {
                 for (int i = 0; i < bCount; i++)
@@ -377,12 +379,10 @@ namespace FFXU.Runtime.Animation
                     if (b.FollowBone >= 0 && b.FollowBone < bCount)
                     {
                         int fi = b.FollowBone;
-                        quaternion fr = _shownRot[fi];
-                        float3 fp = _shownPos[fi];
-                        float3 fs = _shownScale[fi];
-                        quaternion rot = math.normalize(math.mul(fr, b.FollowRotOffset));
-                        float3 pos = fp + math.rotate(fr, b.FollowPosOffset * fs);
-                        float3 scale = fs * b.RestScale;
+                        RetargetJob.SolveFollowerBone(in b, _shownRot[fi], _shownPos[fi], _shownScale[fi],
+                            out quaternion rot, out float3 pos, out float3 scale);
+                        if (!math.all(math.isfinite(rot.value)) || !math.all(math.isfinite(pos)) || !math.all(math.isfinite(scale)))
+                            continue;
                         _shownRot[i] = rot;
                         _shownPos[i] = pos;
                         _shownScale[i] = scale;
@@ -395,23 +395,27 @@ namespace FFXU.Runtime.Animation
                             pp = _shownPos[b.Parent];
                             ps = _shownScale[b.Parent];
                         }
-                        quaternion prInv = math.inverse(pr);
                         var target = driver.BoneTransform(i);
                         if (target != null)
                         {
-                            target.SetLocalPositionAndRotation(
-                                math.rotate(prInv, pos - pp) / ps,
-                                math.normalize(math.mul(prInv, rot)));
-                            target.localScale = scale / ps;
+                            RetargetJob.ToLocalPose(pr, pp, ps, rot, pos, scale, out float3 lp, out quaternion lr, out float3 ls);
+                            if (math.all(math.isfinite(lp)) && math.all(math.isfinite(lr.value)) && math.all(math.isfinite(ls)))
+                            {
+                                target.SetLocalPositionAndRotation(lp, lr);
+                                target.localScale = ls;
+                            }
                         }
                     }
                     else if (b.Slot < 0 && b.Parent >= 0 && b.Parent < bCount)
                     {
-                        quaternion pr = _shownRot[b.Parent];
-                        float3 pp = _shownPos[b.Parent], ps = _shownScale[b.Parent];
-                        _shownRot[i] = math.normalize(math.mul(pr, b.RestRotation));
-                        _shownPos[i] = pp + math.rotate(pr, b.RestPosition * ps);
-                        _shownScale[i] = ps * b.RestScale;
+                        RetargetJob.SolveUnmappedBone(in b, _shownRot[b.Parent], _shownPos[b.Parent], _shownScale[b.Parent],
+                            out quaternion rot, out float3 pos, out float3 scale);
+                        if (math.all(math.isfinite(rot.value)) && math.all(math.isfinite(pos)) && math.all(math.isfinite(scale)))
+                        {
+                            _shownRot[i] = rot;
+                            _shownPos[i] = pos;
+                            _shownScale[i] = scale;
+                        }
                     }
                 }
             }
@@ -434,19 +438,25 @@ namespace FFXU.Runtime.Animation
             if ((uint)gameElement >= (uint)_gameValid.Length || !_gameValid[gameElement]) return false;
 
             int via = ResolveVia(gameElement);
-            if (via < 0 || !TryMappedFrame(via, driver, out var viaPos, out var viaRot)) return false;
+            if (via < 0 || (uint)via >= (uint)_gameValid.Length || !_gameValid[via]
+                || !TryMappedFrame(via, driver, out var viaPos, out var viaRot))
+                return false;
 
-            float3 viaPosC = math.rotate(HalfTurnZ, (float3)_gamePos[via]);
-            quaternion viaRotC = math.normalize(math.mul(HalfTurnZ, (quaternion)_gameRot[via]));
-            float3 elemPosC = math.rotate(HalfTurnZ, (float3)_gamePos[gameElement]);
-            quaternion elemRotC = math.normalize(math.mul(HalfTurnZ, (quaternion)_gameRot[gameElement]));
-            quaternion invVia = math.inverse(viaRotC);
-            Vector3 relPos = math.rotate(invVia, elemPosC - viaPosC);
-            Quaternion relRot = math.normalize(math.mul(invVia, elemRotC));
+            var viaElem = new RetargetElement
+            {
+                Position = math.rotate(HalfTurnZ, (float3)_gamePos[via]),
+                Rotation = math.normalize(math.mul(HalfTurnZ, (quaternion)_gameRot[via])),
+            };
+            var targetElem = new RetargetElement
+            {
+                Position = math.rotate(HalfTurnZ, (float3)_gamePos[gameElement]),
+                Rotation = math.normalize(math.mul(HalfTurnZ, (quaternion)_gameRot[gameElement])),
+            };
+            RetargetState.RelativePose(in viaElem, in targetElem, out var relPos, out var relRot);
 
             position = viaPos + viaRot * relPos;
             rotation = viaRot * relRot;
-            return float.IsFinite(position.x + position.y + position.z);
+            return IsFinite(position) && IsFinite(rotation);
         }
 
         /// <summary>
@@ -506,21 +516,28 @@ namespace FFXU.Runtime.Animation
             var invOffset = Quaternion.Inverse((Quaternion)Rig.Bones[b].Offset);
             position = root.TransformPoint(_shownPos[b]);
             rotation = root.rotation * ((Quaternion)_shownRot[b] * invOffset);
-            return float.IsFinite(position.x + position.y + position.z);
+            return IsFinite(position) && IsFinite(rotation);
         }
 
         private int ResolveVia(int gameElement)
         {
-            if (_viaCache.TryGetValue(gameElement, out int cached)) return cached;
+            if (_viaCache.TryGetValue(gameElement, out int cached)
+                && (uint)cached < (uint)_gameValid.Length && _gameValid[cached])
+                return cached;
             // Walk up game parents first so a weapon/armour socket rides its own limb bone.
             int cur = Topology.Parents[gameElement];
             int guard = Topology.Parents.Length;
+            bool missingMappedAncestor = false;
             while (cur >= 0 && cur < Topology.Parents.Length && guard-- > 0)
             {
-                if (_boneOfElement.ContainsKey(cur) && _gameValid[cur])
+                if (_boneOfElement.ContainsKey(cur))
                 {
-                    _viaCache[gameElement] = cur;
-                    return cur;
+                    if (_gameValid[cur])
+                    {
+                        _viaCache[gameElement] = cur;
+                        return cur;
+                    }
+                    missingMappedAncestor = true;
                 }
                 cur = Topology.Parents[cur];
             }
@@ -536,8 +553,11 @@ namespace FFXU.Runtime.Animation
                 float d = (_gamePos[e] - at).sqrMagnitude;
                 if (d < least) { least = d; best = e; }
             }
-            if (best >= 0) _viaCache[gameElement] = best;
+            if (best >= 0 && !missingMappedAncestor) _viaCache[gameElement] = best;
             return best;
         }
+
+        private static bool IsFinite(Vector3 v) => float.IsFinite(v.x) && float.IsFinite(v.y) && float.IsFinite(v.z);
+        private static bool IsFinite(Quaternion q) => float.IsFinite(q.x) && float.IsFinite(q.y) && float.IsFinite(q.z) && float.IsFinite(q.w);
     }
 }
