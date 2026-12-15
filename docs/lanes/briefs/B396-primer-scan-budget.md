@@ -54,3 +54,9 @@ Mods > Logs or something."
 ## Not this lane
 
 - The scan's own reading speed (B365); the primer cheats' rules.
+
+## Added 2026-12-15 (owner asked about background work)
+
+7. `ffxu.task(fn)`: run long mod work as a coroutine, resumed once per frame, each resume on its own budget
+   (main thread only, stopped with the mod; a task that never yields is still stopped). Document it in
+   `docs/modding.md` with an example; test 10x-budget work in yielded chunks finishes.
