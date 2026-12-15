@@ -3667,7 +3667,7 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   German `{0a:71}` (2 lines) draws plain white; the game has a red echo there; (b) `#9cf6fb` is faint alone on the
   teal water (one constant); (c) `BlitzSelfTest.Menus.cs` logs `card -1no` (missing space); (d) flaky
   `--selftest-tutorial-machines=help` double-click race on fast hosts.
-- **B373 menu-page-glitches landed e4ee87353** (28505c0e6; glm54 lane + glm54 medium review: land with follow-ups,
+- **B373 menu-page-glitches landed e4ee87353** (28505c0e6; Opus-high lane + glm54 medium review: land with follow-ups,
   fixes 74045fe4e (the tab-storm self-test now fails on any state after a pick or the yes/no/notice window, every
   frame) and 992781846 (dev-tools docs)). Status keeps the outgoing sub-page through the game's in-between states
   7/9/11/13; Aeons taps go out only at the game's waits (`AeonWaits`), the commit hold ends only on a settled wait,
