@@ -3651,3 +3651,10 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
 - **Flaky: `EffectAllocTests.EffectBlendMatchDoesNotResizeDictionariesForOpeningDrawCount`** saw 288 B in release
   189's first full EditMode run (all `LeastBytes` tries) and passed 3/3 alone on the same commit. An earlier test
   likely leaves state that makes `EffectBlend` grow its dictionaries; find it (B367 class).
+- **airship-helper-default landed 3e0f11233** (b9e83e646; owner request 2026-12-15 via the @airship-helper-defaults
+  session; glm-5.4 review: land with follow-ups, 1 fix c986f63ad: owner check 324 follows the new default).
+  Airship Helper is on from the start, `show_passwords` stays off; a saved choice still wins. POSTLAND OK
+  (compile, `Modding|BattleInfo|HudAnimAvoidance|UiWarmGlyphs` 218/218). Owner check 339. Follow-ups for the owner:
+  (a) with passwords hidden, search coordinates and destination names still show (the request named only the
+  password setting); (b) the Airship Helper card has no description line and is now the first card on
+  Settings › Mods.
