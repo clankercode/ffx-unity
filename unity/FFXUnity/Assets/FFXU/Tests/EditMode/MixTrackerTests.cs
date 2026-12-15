@@ -946,5 +946,28 @@ namespace FFXU.Tests
                 Assert.That(views.PointerOver, Is.False, "PointerOver clears when hidden mid-drag");
             }
         }
+
+        // ---- 13. Review Fix 4: Default Mix Tracker placement clears CTB active-turn name callout and Mix menu ------
+
+        [Test]
+        public void DefaultPlacementClearsCtbBarNameCalloutAndMixCommandMenuAt1280()
+        {
+            _state.Battle = true;
+            _state.MixMenu = true;
+            var host = LoadBundled();
+            host.Fire(ModEvent.MixChanged);
+            var win = host.Find("mix-tracker").OpenWindows[0];
+
+            Assert.That(win.Anchor, Is.EqualTo(ModAnchor.TopRight));
+            Assert.That(win.HasDragPos, Is.False);
+            // ModWindows top_right uses 16px margin: right edge in 1280px safe area is (1280 - 16 + win.X).
+            // CTB bar RowWidth (174) + name gap (8) + active-turn name callout (~110) + right inset (16) = 308px.
+            float rightEdge = 1280f - 16f + win.X;
+            float leftEdge = rightEdge - win.Width;
+            Assert.That(rightEdge, Is.LessThanOrEqualTo(1280f - 308f),
+                $"default right edge {rightEdge:F0} overlaps CTB active-turn name callout (must be <= 972 at 1280w)");
+            Assert.That(leftEdge, Is.GreaterThanOrEqualTo(520f),
+                $"default left edge {leftEdge:F0} overlaps Mix command list (must be >= 520 at 1280w)");
+        }
     }
 }
