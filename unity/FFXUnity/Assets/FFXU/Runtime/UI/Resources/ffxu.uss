@@ -344,7 +344,8 @@ Button.field-back-btn.field-back-classic:active { background-color: rgba(56, 68,
 /* lane B384 (blitz-top-scorers): divider and sub-header for mod sections inside BlitzCards */
 .blitz-card-sep { height: 1px; margin: 6px 0 5px 0; background-color: rgba(150, 210, 255, 0.32); }
 .blitz-card-subhead { color: rgb(177, 220, 204); font-size: 15px; -unity-font-style: bold; margin-bottom: 3px; }
-.blitz-card-empty { color: rgb(163, 173, 174); font-size: 15px; padding: 1px 6px; }
+.blitz-card-empty { color: rgb(163, 173, 174); font-size: 14px; padding: 1px 6px; }
+.blitz-card-mod-row > Label { font-size: 14px; }
 /* Classic: square look matching .blitz-radar-classic */
 .blitz-card-classic {
     border-radius: 0;
