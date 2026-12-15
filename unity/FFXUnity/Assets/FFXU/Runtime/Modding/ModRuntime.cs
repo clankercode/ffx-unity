@@ -2349,7 +2349,7 @@ namespace FFXU.Modding
         private string _mixNameLang = "";
         private int _mixTextVersion;
 
-        internal static uint NormalizeMixSeq(uint currentSeq, uint lastSeq) => currentSeq < lastSeq ? 0u : lastSeq;
+        public static uint NormalizeMixSeq(uint currentSeq, uint lastSeq) => currentSeq < lastSeq ? 0u : lastSeq;
 
         public int MixTextVersion
         {

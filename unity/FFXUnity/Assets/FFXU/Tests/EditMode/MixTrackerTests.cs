@@ -937,13 +937,13 @@ namespace FFXU.Tests
                 using (var move = PointerMoveEvent.GetPooled(MousePtr(new Vector2(680, 90), pressedButtons: 1)))
                 { move.target = title; title.SendEvent(move); }
                 Assert.That(title.HasPointerCapture(PointerId.mousePointerId), Is.True, "capture held mid-drag");
-                Assert.That(views.PointerOver, Is.True, "PointerOver stays true while dragging");
+                Assert.That(views.PointerOverForTest, Is.True, "PointerOver stays true while dragging");
 
                 // Hide the window while the user is mid-drag (e.g. Esc menu or battle end).
                 views.TickAnchored(snap, hidden: true, battle: true, gameMenu: false, now: 1.016, paused: false);
                 Assert.That(title.HasPointerCapture(PointerId.mousePointerId), Is.False,
                     "hiding a draggable window mid-drag must release pointer capture");
-                Assert.That(views.PointerOver, Is.False, "PointerOver clears when hidden mid-drag");
+                Assert.That(views.PointerOverForTest, Is.False, "PointerOver clears when hidden mid-drag");
             }
         }
 
