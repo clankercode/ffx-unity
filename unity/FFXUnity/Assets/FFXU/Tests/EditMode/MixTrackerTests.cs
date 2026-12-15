@@ -850,5 +850,101 @@ namespace FFXU.Tests
             Assert.That(ModRuntime.NormalizeMixSeq(1, 3), Is.EqualTo(0u), "native seq smaller than lastMixSeq resets");
             Assert.That(ModRuntime.NormalizeMixSeq(5, 3), Is.EqualTo(3u), "monotonic native seq preserves lastMixSeq");
         }
+
+        // ---- 12. Review Fix 3: WindowDrag percent-to-pixel, post-layout reclamp, hide-mid-drag capture release -----
+
+        [Test]
+        public void ApplyTopLeftReplacesPercentUnitsEvenWhenNumericValueMatches()
+        {
+            var e = new VisualElement();
+            e.style.left = Length.Percent(50f);
+            e.style.top = Length.Percent(50f);
+            WindowDrag.ApplyTopLeft(e, new Vector2(50f, 50f));
+            Assert.That(e.style.left.value.unit, Is.EqualTo(LengthUnit.Pixel), "percent left must switch to pixels");
+            Assert.That(e.style.left.value.value, Is.EqualTo(50f));
+            Assert.That(e.style.top.value.unit, Is.EqualTo(LengthUnit.Pixel), "percent top must switch to pixels");
+            Assert.That(e.style.top.value.value, Is.EqualTo(50f));
+        }
+
+        [Test]
+        public void RestoredDragPosReclampsAfterFirstLayoutAndWindowGrowth()
+        {
+            _services.InvCounts[0x2000] = 4;
+            _services.InvCounts[0x2002] = 4;
+            _state.Battle = true;
+            _state.MixMenu = true;
+
+            // Record a Mix and save a near-bottom position via WindowMoved + store round-trip.
+            var host0 = LoadBundled();
+            host0.FireMixUsed(0x2002, 0x2002, 0x3090, 6, "P6", 10, 5.0);
+            host0.Fire(ModEvent.MixChanged);
+            host0.WindowMoved(host0.Find("mix-tracker").OpenWindows[0], 700f, 680f);
+            host0.UnloadAll();
+
+            var host = LoadBundled();
+            host.Fire(ModEvent.MixChanged);
+            var win = host.Find("mix-tracker").OpenWindows[0];
+            Assert.That(win.HasDragPos, Is.True, "saved near-bottom drag position loaded from store");
+
+            using (var panel = new ModdingTests.ToastPanel())
+            {
+                panel.Root.style.width = 1280;
+                panel.Root.style.height = 720;
+                panel.Layout();
+                var views = new ModWindows(host);
+                views.AttachForTest(panel.Root);
+                var snap = new Snapshot();
+
+                // Frame 1: window created & laid out (root.layout.height was 0 during Layout()).
+                views.TickAnchored(snap, hidden: false, battle: true, gameMenu: false, now: 1.0, paused: false);
+                panel.Layout();
+                // Frame 2: Yoga has now computed root.layout.height; ClampDraggedOrHeight must re-clamp!
+                views.TickAnchored(snap, hidden: false, battle: true, gameMenu: false, now: 1.016, paused: false);
+
+                var root = views.RootOfForTest(win);
+                Assert.That(root.layout.height, Is.GreaterThan(40f), "window must have laid-out height");
+                Assert.That(win.DragY + root.layout.height, Is.LessThanOrEqualTo(720f - WindowDrag.DefaultMargin + 1f),
+                    $"restored drag position ({win.DragY:F1} + {root.layout.height:F1}) must re-clamp inside 720px viewport after layout");
+            }
+        }
+
+        [Test]
+        public void HidingDraggableWindowMidDragReleasesPointerCapture()
+        {
+            _state.Battle = true;
+            _state.MixMenu = true;
+            var host = LoadBundled();
+            host.Fire(ModEvent.MixChanged);
+            var win = host.Find("mix-tracker").OpenWindows[0];
+
+            using (var panel = new ModdingTests.ToastPanel())
+            {
+                panel.Root.style.width = 1280;
+                panel.Root.style.height = 720;
+                panel.Layout();
+                var views = new ModWindows(host);
+                views.AttachForTest(panel.Root);
+                var snap = new Snapshot();
+                views.TickAnchored(snap, hidden: false, battle: true, gameMenu: false, now: 1.0, paused: false);
+                panel.Layout();
+
+                var root = views.RootOfForTest(win);
+                var title = root[0] as Label;
+                Assert.That(title, Is.Not.Null);
+
+                using (var down = PointerDownEvent.GetPooled(MousePtr(new Vector2(600, 30), pressedButtons: 1)))
+                { down.target = title; title.SendEvent(down); }
+                using (var move = PointerMoveEvent.GetPooled(MousePtr(new Vector2(680, 90), pressedButtons: 1)))
+                { move.target = title; title.SendEvent(move); }
+                Assert.That(title.HasPointerCapture(PointerId.mousePointerId), Is.True, "capture held mid-drag");
+                Assert.That(views.PointerOver, Is.True, "PointerOver stays true while dragging");
+
+                // Hide the window while the user is mid-drag (e.g. Esc menu or battle end).
+                views.TickAnchored(snap, hidden: true, battle: true, gameMenu: false, now: 1.016, paused: false);
+                Assert.That(title.HasPointerCapture(PointerId.mousePointerId), Is.False,
+                    "hiding a draggable window mid-drag must release pointer capture");
+                Assert.That(views.PointerOver, Is.False, "PointerOver clears when hidden mid-drag");
+            }
+        }
     }
 }
