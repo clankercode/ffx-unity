@@ -10,13 +10,14 @@ namespace FFXU.Runtime.UI
     /// One line: the name, a slider over <see cref="InterfaceScale.ToPosition(float)"/> (log scale from the window's
     /// floor to its top), the value and a "100%" reset button. Left/Right, the pad and the wheel step one stop of
     /// <see cref="InterfaceScale.Step(float, int)"/>, applied at once. A drag snaps to the stops (lane B280, B273
-    /// follow-up 2): the knob and the value follow each stop as it is reached, and the size itself applies when the
-    /// drag rests on a stop (<see cref="RestSeconds"/>) and when it ends.
+    /// follow-up 2, lane B395): the knob and the value follow each stop as it is reached, and the size itself applies
+    /// only when the drag ends.
     /// A new size is a relayout of the whole panel (about 34 ms of UI Toolkit work at 1080p even with every view
     /// hidden, 50 ms with the Esc menu up), so applying each stop as the pointer passes it was a hitch per stop.
-    /// The new size moves and resizes the track under the pointer, so the row reads the pointer itself against the
-    /// track's place on the screen when the press started (in screen pixels, which the new size does not change): the
-    /// same pointer spot is the same stop for the whole drag, and the size never swings between two stops.
+    /// Applying on a rest did the same harm another way (owner report 2026-12-15_1801): the relayout moved and resized
+    /// the track under the pointer, the next move took another stop, and the next rest applied that. A slider whose
+    /// change rescales the layout applies on release. The row still reads the pointer against the track's place on the
+    /// screen when the press started (in screen pixels), so the same pointer spot is the same stop for the whole drag.
     /// </summary>
     internal sealed class PcMenuScaleRow
     {
@@ -28,12 +29,8 @@ namespace FFXU.Runtime.UI
         private readonly Action<float> _write;
         private int _w = -1, _h = -1;
         private bool _pressed;
-        /// <summary>How long a held drag stays on one stop before the UI takes it (lane B280).</summary>
-        internal const double RestSeconds = 0.2;
-        // the stop a held drag shows (knob, value, preview), NaN when none; it moved this frame; when it last moved
+        // the stop a held drag shows (knob, value), NaN when none. Lane B395: it is applied only on release.
         private float _stop = float.NaN;
-        private bool _moved;
-        private double _movedAt;
         internal string Name { get; }
         internal string ValueText => _value.text;
         internal float Position => _slider.value;
@@ -91,7 +88,6 @@ namespace FFXU.Runtime.UI
         // ---- the pointer: the track's place on the screen is taken when the press starts and kept for the drag ----
         private float _trackLeft, _trackWidth, _pixelsPerUnit = 1f;
         private int _pointer = -1;
-        private bool _retake;
 
         private void OnDown(PointerDownEvent e)
         {
@@ -120,9 +116,6 @@ namespace FFXU.Runtime.UI
         {
             if (e.pointerId != _pointer) return;
             e.StopImmediatePropagation();
-            // a stop applied while held moved the track: the next move reads it where it is now, so the knob stays
-            // under the pointer (the track holds still between applies, so the stop under the pointer never swings)
-            if (_retake) { _retake = false; TakeTrack(); }
             var pointer = UnityEngine.InputSystem.Pointer.current;
             float deviceX = pointer?.position.ReadValue().x ?? 0f;
             float x = ScreenX(e.position.x, ScreenPixelsPerUnit(_slider), pointer != null, deviceX);
@@ -158,15 +151,15 @@ namespace FFXU.Runtime.UI
         }
 
         /// <summary>A slider move to <paramref name="position"/> (0..1), as a drag does: snapped to a stop. A held drag
-        /// shows the stop (knob, value) and applies it when it rests or ends; a move without a press applies
-        /// it at once. A move within the stop shown costs nothing.</summary>
+        /// shows the stop (knob, value) and applies it only when it ends; a move without a press applies it at once.
+        /// A move within the stop shown costs nothing.</summary>
         internal void Dragged(float position)
         {
             float setting = InterfaceScale.SnapPosition(position);
             _slider.SetValueWithoutNotify(InterfaceScale.ToPosition(setting)); // the knob sits on the stop
             if (!_pressed) { if (!Same(setting, InterfaceScale.Shown(_read()))) Apply(setting); return; }
             if (Same(setting, ShownStop)) return; // the same stop: nothing to do
-            _stop = setting; _moved = true;
+            _stop = setting;
             Ui.Text(_value, Label(setting));
             SetResetEnabled(setting);
         }
@@ -187,24 +180,18 @@ namespace FFXU.Runtime.UI
         {
             if (!_pressed) return;
             if (_pointer >= 0 && _slider.HasPointerCapture(_pointer)) _slider.ReleasePointer(_pointer);
-            _pressed = false; _pointer = -1; HoldForTest = false; _retake = false;
+            _pressed = false; _pointer = -1; HoldForTest = false;
             if (Pending) _write(_stop);
-            _stop = float.NaN; _moved = false;
+            _stop = float.NaN;
             Refresh();
         }
 
-        /// <summary>Per open frame: a held drag that rested <see cref="RestSeconds"/> on a stop applies it; a release
-        /// the slider never saw (the pointer left the window) still ends the drag; a window resize (a new floor and
-        /// top) moves the knob.</summary>
+        /// <summary>Per open frame: a release the slider never saw (the pointer left the window) still ends the drag;
+        /// a window resize (a new floor and top) moves the knob. A held drag never applies here (lane B395): the size
+        /// waits for the release, so the track never moves from under the pointer.</summary>
         internal void Tick(bool buttonHeld, double now)
         {
             if (_pressed && !buttonHeld && !HoldForTest) Release();
-            else if (_pressed)
-            {
-                if (_moved) { _moved = false; _movedAt = now; }
-                // rested: one relayout
-                else if (Pending && now - _movedAt >= RestSeconds) { _write(_stop); _retake = true; }
-            }
             if (InterfaceScale.Width != _w || InterfaceScale.Height != _h) Refresh();
         }
 
