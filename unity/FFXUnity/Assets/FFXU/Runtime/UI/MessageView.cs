@@ -1084,7 +1084,8 @@ namespace FFXU.Runtime.UI
         /// Review of lane B435: the same holds for the Airship NavMap's corner label (hiku2100 Window 1, its HELP line),
         /// which stood 150 px right of its bar's caption at 1280x720: there x follows the bar, a layer lane B380 docks
         /// flush left above 16:9 (a label under TO x 150 is on a docked layer, as B380's census has them). The NavMap's
-        /// framed windows (the list, the popups) are not borderless labels and keep lane B380's layout.
+        /// framed windows (the list, the popups) are not borderless labels and keep lane B380's layout. Over the six
+        /// whole-screen single layers (bjyt05, bsil00, znkd03..07) a label keeps the box too: they are uniform screens.
         /// </summary>
         internal static Vector2 AnchorBorderless(
             Vector2 view, Vector2 size, int x, int y, ushort anchor, float windowAspect, bool leftDocked = false)
@@ -1096,7 +1097,8 @@ namespace FFXU.Runtime.UI
             bool right = anchor == 2 || anchor == 3, bottom = anchor == 1 || anchor == 3, centre = anchor == 4;
             float insetX = centre ? 0f : right ? -LabelInsetX : LabelInsetX;
             float insetY = centre ? 0f : bottom ? -LabelInsetY : LabelInsetY;
-            float px = MapLayers.UiOverlayActive
+            // a whole-screen single layer is a uniform screen (lane B380 stretches it over ultrawide): nothing to line up to
+            float px = MapLayers.UiOverlayActive && !MapLayers.UiOverlayWholeScreen
                 ? MapLayers.UiOverlayViewX(x + insetX, view.x, windowAspect, MapLayers.UiOverlayScaleX,
                     leftDocked && MapLayers.IsLeftDockedGroupLayer(x + insetX))
                 : boxLeft + (x + insetX) * hs;
