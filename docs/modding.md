@@ -95,7 +95,9 @@ A call over its time that has done little work (under 20,000 steps) is not stopp
 garbage collection, a loaded CPU), not the mod. A loop passes that much work in well under a millisecond.
 
 **Limits.** A panel shows 16 lines of up to 120 characters under a 64-character title, and a toast up to 120
-characters. The log takes 50 lines a second per mod; the rest are dropped, with one line saying so.
+characters. A toast is one line of the pickup toasts' feed: about 37 characters in bold (40 in regular) show and a longer
+text ends in an ellipsis, so say what matters first. The log takes 50 lines a second per mod; the rest are dropped, with one line
+saying so.
 
 ## API version 1
 
@@ -103,7 +105,7 @@ Everything is in the global table `ffxu`, which is read-only, as are its tables.
 
 | Name | Since | What it does |
 | --- | --- | --- |
-| `ffxu.api` | 1 | the API version this FFXU runs (18) |
+| `ffxu.api` | 1 | the API version this FFXU runs (19) |
 | `ffxu.id`, `ffxu.name`, `ffxu.version` | 1 | the mod's own, from `mod.toml` |
 | `ffxu.log(...)` | 1 | a line in the player log, `[mod <id>] text` (arguments joined by tabs) |
 | `ffxu.on(event, fn)` | 1 | calls `fn` on each `event` (below); several handlers run in the order added |
@@ -656,7 +658,12 @@ A mod's actions go when it stops or reloads (its script adds them again).
 Cheats change the game through FFXU's own native code, never by a mod writing memory. A mod may use them only if its
 `mod.toml` says `cheats = true` **and** the player has turned on Settings › Mods › **Allow cheat mods** (off by default;
 `--allow-cheat-mods` turns it on for one run). Otherwise a call returns `false, reason` at once. Every use (granted or
-refused) writes one log line and shows one toast.
+refused) writes one log line and shows one toast. When a call is refused, here or by the game thread, the log line
+says what was asked and the whole reason, and the toast is the mod's name and the reason said short (`Primer Helper:
+cheats are off` while cheat mods are off, `Grant AP & Spheres: a menu is open` while a game menu is up), so the
+reason shows whole on the toast's one line; a name too wide beside its reason is cut with an ellipsis. A cheat asked
+for from the Esc menu's Mods page also puts the whole reason in the note under the page's list, which wraps. Every
+reason FFXU and the game can give has its short form; the test `ModdingCheatToastTests` asks about a new one.
 
 | Call | What it does |
 | --- | --- |
@@ -1017,7 +1024,25 @@ compilation sphere's own screen are allowed.
 own screen and when toggled from Esc › Mods: the primers known, the missing ones by number (Primer I..XXVI) or
 **All 26 primers known.**, and after **Scan all my saves** one row a save that holds a missing primer (the save holding
 the most first) with the primers it holds. Its cheat-gated buttons are **Learn all primers from my saves** and
-**Learn all 26**.
+**Learn all 26**. Its toasts lead with what happened or why not (`Primer Helper: cheats are off`,
+`Primer Helper: no saves scanned yet`, `Primer Helper: not in battle`, `Primer Helper: learned 23 primers (III, IV, …)`), and a count in one is the number
+the button shows: the primers not known yet, not all the saves hold.
+
+## API version 19
+
+`api = 19` in `mod.toml` (lane B371, map-fog). Everything in API 1 to 18 stays; older mods see none of the API 19
+additions.
+
+### Read-only map fog of war (`ffxu.map`)
+
+On the four rooms whose guide keeps fog of war (`sins02` Sin - Sea of Sorrow, `sins04` Sin - City of Dying Dreams,
+`omeg00` / `omeg01` Omega Ruins; `rcbgGuideSetWalkFog` `0x0091ce50`), `ffxu.map` exposes the current room's fog state
+and revealed share (read-only, no cheat gate, cached per mod until the fog generation or setting changes):
+
+| Name | What it does |
+| --- | --- |
+| `ffxu.map.fog()` | Read-only table `{ active, enabled, revealed_share, revealed_cells, total_cells, walkable_revealed, walkable_total }`, or `nil, reason` when no game is loaded. `active` is `true` when the room's guide keeps fog (`guide + 0x70 != 0`); `enabled` is FFXU's Settings › Interface › Map › Fog of war toggle; `revealed_share` is in `0..1` (`walkable_revealed / walkable_total` when the walk mesh is loaded, else `revealed_cells / total_cells`; `1` on rooms without fog). |
+| `ffxu.map.revealed_share()` | Shortcut returning just `revealed_share` (`0..1`), or `nil, reason` when no game is loaded. |
 
 ## Live reload
 
@@ -1068,6 +1093,14 @@ end)
   `ffxu.state.compilation_sphere` (API 17 isolation, only sphere windows on that screen, the layer's place), and the
   bundled `primer-helper` (window, scan, rows, refusals, both learn buttons, nothing allocated between events);
   `FFXU_PRIMER_SCAN_DIR=<folder of developer saves>` adds the scan's time on them.
+- EditMode `ModdingTests` (`ModdingCheatToastTests.cs`): a pickup feed in a laid-out panel measures every Primer
+  Helper toast and every cheat's refusal (before the grant is queued and when the game thread says no): the toast is
+  the mod's name and the reason first, every reason the host and the game can give is said short and shows whole
+  after a bundled mod's name, the host's width estimate is never under what the row draws, and a long name or
+  reason is cut with an ellipsis and never runs past the row; a count is its button's own. `PickupFeedTests` pins
+  the row's one line (380 px, overflow hidden, an ellipsis).
+- Native `cheats` tests: the maps with no game are one list (`NO_GAME_MAPS`: before the game starts, the title, the
+  opening and the attract movie, by `map_jump`'s names) that every gate and reader asks.
 - EditMode `ModdingTests` (API 17, `ModdingApi17Tests.cs`): `ffxu.airship.destinations()` (read-only, no cheat gate,
   live found state, Search coordinates and Password entries, nil when no game loaded), `ffxu.cheats.unlock_airship`
   (single id/bit, batch, `"all"`, story/superboss bit rejection, cheat gates, one log/toast per grant, callback,

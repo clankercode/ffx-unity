@@ -166,6 +166,8 @@ trait SafeRead {
     fn r8(&self, at: u32) -> Option<u8>;
     fn r16(&self, at: u32) -> Option<u16>;
     fn r32(&self, at: u32) -> Option<u32>;
+    fn r64(&self, at: u32) -> Option<u64>;
+    fn mapped(&self, at: u32, len: usize) -> bool;
 }
 
 impl SafeRead for Arc<Arena> {
@@ -177,6 +179,12 @@ impl SafeRead for Arc<Arena> {
     }
     fn r32(&self, at: u32) -> Option<u32> {
         read::<u32>(self, at)
+    }
+    fn r64(&self, at: u32) -> Option<u64> {
+        read::<u64>(self, at)
+    }
+    fn mapped(&self, at: u32, len: usize) -> bool {
+        self.is_mapped(at, len)
     }
 }
 
@@ -360,14 +368,215 @@ pub unsafe extern "C" fn ffxu_map_destinations(
     }
 }
 
+/// `g_YnMapSystem` (`0x0193bf80`): `+0x4` points to the guide object (`ffx-field/src/guide.rs`).
+const YN_MAP_SYSTEM: u32 = 0x0193_bf80;
+/// Guide object offsets (`ffx-field/src/guide.rs`, `object`).
+const YN_SYSTEM_GUIDE: u32 = 0x4;
+const GUIDE_MODEL: u32 = 0x0;
+const GUIDE_WALK_MODEL: u32 = 0x8;
+const GUIDE_FOG: u32 = 0x70;
+/// Minimap model bounding-box origin offsets (`Guide_RevealFog`: `ox = [+0x90] * 10`, `oz = [+0xa8] * 10`).
+const MODEL_BBOX_MIN_X: u32 = 0x90;
+const MODEL_BBOX_MAX_Z: u32 = 0xa8;
+/// Fog bitmap dimensions (`Guide_RevealFog`: 64x64 bits = 512 bytes, 40 world units per cell).
+pub(crate) const FOG_GRID_SIZE: u32 = 64;
+pub(crate) const FOG_BITMAP_BYTES: usize = 0x200;
+const FOG_SCALE: f64 = 10.0;
+const FOG_CELL_SIZE: f32 = 40.0;
+
+/// Lane B371 (map-fog): cached guide fog bitmap and generation counter inside [`Game`].
+pub(crate) struct MapFogCache {
+    generation: u32,
+    active: bool,
+    origin_x_bits: u32,
+    origin_z_bits: u32,
+    revealed_bits: u32,
+    words: [u64; 64],
+}
+
+impl Default for MapFogCache {
+    fn default() -> Self {
+        Self {
+            generation: 0,
+            active: false,
+            origin_x_bits: 0,
+            origin_z_bits: 0,
+            revealed_bits: 0,
+            words: [0u64; 64],
+        }
+    }
+}
+
+/// Lane B371 (map-fog): fog state and cell transform returned by [`ffxu_map_fog`].
+/// Matches `ffxu_map_fog_info` in `native/include/ffx_unity_map.h`.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct FfxuMapFogInfo {
+    pub generation: u32,
+    pub active: u32,
+    pub changed: u32,
+    pub revealed_bits: u32,
+    pub origin_x: f32,
+    pub origin_z: f32,
+    pub cell_size: f32,
+    pub grid_size: u32,
+}
+
+#[inline]
+fn next_fog_gen(g: u32) -> u32 {
+    let n = g.wrapping_add(1);
+    if n == 0 { 1 } else { n }
+}
+
+/// Lane B371 (map-fog): read-only, bounds-checked read of the guide's fog bitmap and cell transform.
+/// Copies the 512-byte bitmap into `out_bitmap` only when active and `generation != last_generation`.
+fn map_fog_in(
+    mem: &impl SafeRead,
+    cache: &mut MapFogCache,
+    last_generation: u32,
+    out_bitmap: Option<&mut [u8]>,
+) -> FfxuMapFogInfo {
+    let inactive = |cache: &mut MapFogCache| -> FfxuMapFogInfo {
+        if cache.active || cache.generation == 0 {
+            cache.active = false;
+            cache.origin_x_bits = 0;
+            cache.origin_z_bits = 0;
+            cache.revealed_bits = 0;
+            cache.words = [0u64; 64];
+            cache.generation = next_fog_gen(cache.generation);
+        }
+        FfxuMapFogInfo {
+            generation: cache.generation,
+            active: 0,
+            changed: u32::from(cache.generation != last_generation),
+            revealed_bits: 0,
+            origin_x: 0.0,
+            origin_z: 0.0,
+            cell_size: FOG_CELL_SIZE,
+            grid_size: FOG_GRID_SIZE,
+        }
+    };
+
+    let Some(sys) = mem.r32(YN_MAP_SYSTEM).filter(|&p| p != 0) else {
+        return inactive(cache);
+    };
+    let Some(guide) = mem.r32(sys.wrapping_add(YN_SYSTEM_GUIDE)).filter(|&p| p != 0) else {
+        return inactive(cache);
+    };
+    let Some(fog_ptr) = mem.r32(guide.wrapping_add(GUIDE_FOG)).filter(|&p| p != 0) else {
+        return inactive(cache);
+    };
+    let own_mesh = mem.r32(guide.wrapping_add(GUIDE_MODEL)).unwrap_or(0);
+    let mesh = if own_mesh != 0 {
+        own_mesh
+    } else {
+        match mem.r32(guide.wrapping_add(GUIDE_WALK_MODEL)).filter(|&p| p != 0) {
+            Some(p) => p,
+            None => return inactive(cache),
+        }
+    };
+    let (Some(ox_model), Some(oz_model)) = (
+        rf32(mem, mesh.wrapping_add(MODEL_BBOX_MIN_X)),
+        rf32(mem, mesh.wrapping_add(MODEL_BBOX_MAX_Z)),
+    ) else {
+        return inactive(cache);
+    };
+    #[allow(clippy::cast_possible_truncation)] // matches Guide_RevealFog: (f64::from(f32) * 10.0) as f32
+    let origin_x = (f64::from(ox_model) * FOG_SCALE) as f32;
+    #[allow(clippy::cast_possible_truncation)] // matches Guide_RevealFog: (f64::from(f32) * 10.0) as f32
+    let origin_z = (f64::from(oz_model) * FOG_SCALE) as f32;
+    if !origin_x.is_finite() || !origin_z.is_finite() || !mem.mapped(fog_ptr, FOG_BITMAP_BYTES) {
+        return inactive(cache);
+    }
+
+    let mut same = cache.active
+        && cache.origin_x_bits == origin_x.to_bits()
+        && cache.origin_z_bits == origin_z.to_bits();
+    let mut words = [0u64; 64];
+    let mut revealed_bits = 0u32;
+    for (i, slot) in words.iter_mut().enumerate() {
+        let off = u32::try_from(i).unwrap_or(0).wrapping_mul(8);
+        let Some(w) = mem.r64(fog_ptr.wrapping_add(off)) else {
+            return inactive(cache);
+        };
+        *slot = w;
+        if w != cache.words[i] {
+            same = false;
+        }
+        revealed_bits += w.count_ones();
+    }
+
+    if !same || cache.generation == 0 {
+        cache.active = true;
+        cache.origin_x_bits = origin_x.to_bits();
+        cache.origin_z_bits = origin_z.to_bits();
+        cache.revealed_bits = revealed_bits;
+        cache.words = words;
+        cache.generation = next_fog_gen(cache.generation);
+    }
+
+    let changed = cache.generation != last_generation;
+    if changed && let Some(dst) = out_bitmap && dst.len() >= FOG_BITMAP_BYTES {
+        for (i, &w) in cache.words.iter().enumerate() {
+            dst[i * 8..(i + 1) * 8].copy_from_slice(&w.to_le_bytes());
+        }
+    }
+
+    FfxuMapFogInfo {
+        generation: cache.generation,
+        active: 1,
+        changed: u32::from(changed),
+        revealed_bits: cache.revealed_bits,
+        origin_x,
+        origin_z,
+        cell_size: FOG_CELL_SIZE,
+        grid_size: FOG_GRID_SIZE,
+    }
+}
+
+/// Lane B371 (map-fog): reads the current guide's fog state into `info` and copies the 512-byte
+/// bitmap into `bitmap_out` (`bitmap_cap >= 512`) only when active and changed since `last_generation`.
+/// Returns 1 on success (active or inactive), 0 on invalid arguments or before the game runs.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_map_fog(
+    g: *mut Game,
+    last_generation: u32,
+    info: *mut FfxuMapFogInfo,
+    bitmap_out: *mut u8,
+    bitmap_cap: u32,
+) -> i32 {
+    if g.is_null() || info.is_null() {
+        return 0;
+    }
+    unsafe {
+        with_game(g, |g| {
+            let Some(shared) = g.shared().filter(|_| g.running()) else {
+                return 0;
+            };
+            let out_slice = if !bitmap_out.is_null() && (bitmap_cap as usize) >= FOG_BITMAP_BYTES {
+                // SAFETY: caller passes `bitmap_out` writable for at least `bitmap_cap` (>= 512) bytes.
+                Some(std::slice::from_raw_parts_mut(bitmap_out, FOG_BITMAP_BYTES))
+            } else {
+                None
+            };
+            let res = map_fog_in(shared.arena(), &mut g.map_fog, last_generation, out_slice);
+            // SAFETY: caller passes a valid writable `info` pointer.
+            *info = res;
+            1
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
 
     use super::{
-        CHR_ID_MAP_TABLE, CTRL_WORKS, CURRENT_MAP_NO, FLAG_DESTINATION, FfxuMapDestination,
-        SAVE_STORY_PROGRESS, SWITCH_FIRST, SWITCH_KINDS, SafeRead, ffxu_map_destinations,
-        ffxu_walk_kind_map, map_destinations_in,
+        CHR_ID_MAP_TABLE, CTRL_WORKS, CURRENT_MAP_NO, FLAG_DESTINATION, FOG_BITMAP_BYTES,
+        FOG_CELL_SIZE, FOG_GRID_SIZE, FfxuMapDestination, FfxuMapFogInfo, GUIDE_FOG, GUIDE_MODEL,
+        GUIDE_WALK_MODEL, MODEL_BBOX_MAX_Z, MODEL_BBOX_MIN_X, MapFogCache, SAVE_STORY_PROGRESS,
+        SWITCH_FIRST, SWITCH_KINDS, SafeRead, YN_MAP_SYSTEM, YN_SYSTEM_GUIDE,
+        ffxu_map_destinations, ffxu_map_fog, ffxu_walk_kind_map, map_destinations_in, map_fog_in,
     };
     use ffx_script::vm::{block, ctrl};
 
@@ -407,6 +616,16 @@ mod tests {
                 self.r8(at + 2)?,
                 self.r8(at + 3)?,
             ]))
+        }
+        fn r64(&self, at: u32) -> Option<u64> {
+            let mut b = [0u8; 8];
+            for (i, slot) in b.iter_mut().enumerate() {
+                *slot = self.r8(at.wrapping_add(i as u32))?;
+            }
+            Some(u64::from_le_bytes(b))
+        }
+        fn mapped(&self, at: u32, len: usize) -> bool {
+            (0..len).all(|i| self.0.contains_key(&at.wrapping_add(i as u32)))
         }
     }
 
@@ -575,5 +794,145 @@ mod tests {
         mem.w16(SAVE_STORY_PROGRESS, 0x619);
         assert_eq!(map_destinations_in(&mem, &mut out), 1);
         assert_eq!(out[0].worker, 6);
+    }
+
+    fn setup_guide_fog(
+        mem: &mut FakeMem,
+        fog_ptr: u32,
+        use_walk_model: bool,
+        ox_model: f32,
+        oz_model: f32,
+        bitmap: Option<&[u8; FOG_BITMAP_BYTES]>,
+    ) {
+        let sys = 0x5000_0000u32;
+        let guide = 0x5000_1000u32;
+        let mesh = 0x5000_2000u32;
+        mem.w32(YN_MAP_SYSTEM, sys);
+        mem.w32(sys + YN_SYSTEM_GUIDE, guide);
+        if use_walk_model {
+            mem.w32(guide + GUIDE_MODEL, 0);
+            mem.w32(guide + GUIDE_WALK_MODEL, mesh);
+        } else {
+            mem.w32(guide + GUIDE_MODEL, mesh);
+            mem.w32(guide + GUIDE_WALK_MODEL, 0);
+        }
+        mem.w32(guide + GUIDE_FOG, fog_ptr);
+        mem.wf32(mesh + MODEL_BBOX_MIN_X, ox_model);
+        mem.wf32(mesh + MODEL_BBOX_MAX_Z, oz_model);
+        if let Some(bytes) = bitmap {
+            for (i, &b) in bytes.iter().enumerate() {
+                mem.w8(fog_ptr + i as u32, b);
+            }
+        }
+    }
+
+    #[test]
+    fn fog_info_layout_matches_header() {
+        // `ffxu_map_fog_info` in `ffx_unity_map.h` and `FfxGame.MapFogInfo`: eight 4-byte fields, 32 bytes.
+        assert_eq!(std::mem::size_of::<FfxuMapFogInfo>(), 32);
+        assert_eq!(std::mem::offset_of!(FfxuMapFogInfo, generation), 0);
+        assert_eq!(std::mem::offset_of!(FfxuMapFogInfo, active), 4);
+        assert_eq!(std::mem::offset_of!(FfxuMapFogInfo, changed), 8);
+        assert_eq!(std::mem::offset_of!(FfxuMapFogInfo, revealed_bits), 12);
+        assert_eq!(std::mem::offset_of!(FfxuMapFogInfo, origin_x), 16);
+        assert_eq!(std::mem::offset_of!(FfxuMapFogInfo, origin_z), 20);
+        assert_eq!(std::mem::offset_of!(FfxuMapFogInfo, cell_size), 24);
+        assert_eq!(std::mem::offset_of!(FfxuMapFogInfo, grid_size), 28);
+    }
+
+    #[test]
+    fn fog_read_null_game_or_info_refused() {
+        let mut info = FfxuMapFogInfo::default();
+        let mut buf = [0xAAu8; FOG_BITMAP_BYTES];
+        // SAFETY: null game pointer is rejected before dereferencing.
+        assert_eq!(
+            unsafe { ffxu_map_fog(std::ptr::null_mut(), 0, &mut info, buf.as_mut_ptr(), 512) },
+            0
+        );
+        assert!(buf.iter().all(|&b| b == 0xAA));
+    }
+
+    #[test]
+    fn fog_read_inactive_when_fog_pointer_zero_and_skips_copy() {
+        let mut mem = FakeMem::default();
+        setup_guide_fog(&mut mem, 0, false, -120.0, 140.0, None);
+        let mut cache = MapFogCache::default();
+        let mut buf = [0x5Au8; FOG_BITMAP_BYTES];
+
+        let info = map_fog_in(&mem, &mut cache, 0, Some(&mut buf));
+        assert_eq!(info.active, 0);
+        assert_eq!(info.revealed_bits, 0);
+        assert!(info.generation > 0);
+        assert_eq!(info.changed, 1);
+        assert!(buf.iter().all(|&b| b == 0x5A), "inactive room must not write bitmap");
+
+        let again = map_fog_in(&mem, &mut cache, info.generation, Some(&mut buf));
+        assert_eq!(again.active, 0);
+        assert_eq!(again.changed, 0);
+        assert_eq!(again.generation, info.generation);
+    }
+
+    #[test]
+    fn fog_read_matches_guide_reveal_formula_and_skips_copy_when_unchanged() {
+        let mut mem = FakeMem::default();
+        let fog_ptr = 0x5000_4000u32;
+        let ox_model = -112.5f32;
+        let oz_model = 135.25f32;
+        let mut bmp = [0u8; FOG_BITMAP_BYTES];
+        // Simulate Guide_RevealFog at world (x, z) = (-1125 + 10*40 + 15, 1352.5 - 20*40 - 10)
+        // -> cell (10, 20) and its radius-2 diamond (13 bits).
+        let world_x = ox_model * 10.0 + 10.0 * 40.0 + 15.0;
+        let world_z = oz_model * 10.0 - 20.0 * 40.0 - 10.0;
+        let ix = ((world_x - ox_model * 10.0) / 40.0) as i32;
+        let iz = ((oz_model * 10.0 - world_z) / 40.0) as i32;
+        assert_eq!((ix, iz), (10, 20));
+        const DX: [i32; 13] = [0, -1, 0, 1, -2, -1, 0, 1, 2, -1, 0, 1, 0];
+        const DZ: [i32; 13] = [-2, -1, -1, -1, 0, 0, 0, 0, 0, 1, 1, 1, 2];
+        for (&dx, &dz) in DX.iter().zip(DZ.iter()) {
+            let cx = (ix + dx).clamp(0, 63) as usize;
+            let cz = (iz + dz).clamp(0, 63) as usize;
+            let bit = cz * 64 + cx;
+            bmp[bit >> 3] |= 1u8 << (bit & 7);
+        }
+        setup_guide_fog(&mut mem, fog_ptr, true, ox_model, oz_model, Some(&bmp));
+
+        let mut cache = MapFogCache::default();
+        let mut out = [0u8; FOG_BITMAP_BYTES];
+        let info = map_fog_in(&mem, &mut cache, 0, Some(&mut out));
+        assert_eq!(info.active, 1);
+        assert_eq!(info.changed, 1);
+        assert_eq!(info.revealed_bits, 13);
+        assert_eq!(info.origin_x, -1125.0);
+        assert_eq!(info.origin_z, 1352.5);
+        assert_eq!(info.cell_size, FOG_CELL_SIZE);
+        assert_eq!(info.grid_size, FOG_GRID_SIZE);
+        assert_eq!(out, bmp);
+
+        // Unchanged frame: sentinel stays intact (no 512-byte copy).
+        let mut sentinel = [0xCCu8; FOG_BITMAP_BYTES];
+        let same = map_fog_in(&mem, &mut cache, info.generation, Some(&mut sentinel));
+        assert_eq!(same.active, 1);
+        assert_eq!(same.changed, 0);
+        assert_eq!(same.generation, info.generation);
+        assert_eq!(same.revealed_bits, 13);
+        assert!(
+            sentinel.iter().all(|&b| b == 0xCC),
+            "unchanged generation must not copy 512 bytes"
+        );
+
+        // Flip one new bit in memory: generation increments and new bitmap is copied.
+        mem.w8(fog_ptr, mem.r8(fog_ptr).unwrap() | 1);
+        let updated = map_fog_in(&mem, &mut cache, info.generation, Some(&mut sentinel));
+        assert_eq!(updated.active, 1);
+        assert_eq!(updated.changed, 1);
+        assert_ne!(updated.generation, info.generation);
+        assert_eq!(updated.revealed_bits, 14);
+        assert_eq!(sentinel[0] & 1, 1);
+
+        // Unmapped bitmap range is refused safely (active = 0).
+        mem.w32(0x5000_1000 + GUIDE_FOG, 0x6000_0000);
+        let unmapped = map_fog_in(&mem, &mut cache, updated.generation, Some(&mut sentinel));
+        assert_eq!(unmapped.active, 0);
+        assert_eq!(unmapped.changed, 1);
     }
 }

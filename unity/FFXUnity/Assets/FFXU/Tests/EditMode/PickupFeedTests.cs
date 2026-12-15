@@ -144,5 +144,25 @@ namespace FFXU.Tests
             feed.Render(PickupFeed.SlideIn);
             Assert.That(row.style.translate.value, Is.EqualTo(new Translate(0, 0)));
         }
+
+        /// <summary>
+        /// A row's words are one line, at most <see cref="PickupFeed.TextMaxWidth"/> wide, and a longer text ends in
+        /// an ellipsis on screen. The host cuts a mod's refusal toast to that (lane B370), and it is the last guard
+        /// for a toast a mod writes itself.
+        /// </summary>
+        [Test]
+        public void ARowsWordsAreOneLineAndEndInAnEllipsis()
+        {
+            var root = new VisualElement();
+            var feed = new PickupFeed(root);
+            feed.Add(1, 0x2000, 1, "Potion", 0);
+            feed.Render(0);
+            var words = root.Q<VisualElement>("pickup-feed")[0][1];
+            Assert.That(words, Is.InstanceOf<Label>());
+            Assert.That(words.style.whiteSpace.value, Is.EqualTo(WhiteSpace.NoWrap));
+            Assert.That(words.style.maxWidth.value, Is.EqualTo(new Length(PickupFeed.TextMaxWidth, LengthUnit.Pixel)));
+            Assert.That(words.style.overflow.value, Is.EqualTo(Overflow.Hidden));
+            Assert.That(words.style.textOverflow.value, Is.EqualTo(TextOverflow.Ellipsis));
+        }
     }
 }

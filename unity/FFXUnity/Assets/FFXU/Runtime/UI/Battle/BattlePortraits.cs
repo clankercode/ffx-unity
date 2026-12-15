@@ -931,6 +931,7 @@ namespace FFXU.Runtime.UI.Battle
         private const float AirshipMaxPartExtent = 3000f;
         private ClassicLibrary.Instance? _airshipMap;
         private double _airshipBuilt = -100;
+        private int _airshipMirrorRevision = -1;
         private readonly List<Draw> _airshipDraws = new(64);
         internal bool HasAirshipCache => _airshipMap != null || _airshipDraws.Count > 0;
 
@@ -995,11 +996,13 @@ namespace FFXU.Runtime.UI.Battle
         private List<Draw> AirshipDrawsOf(ClassicLibrary.Instance map, double now)
         {
             if (ReferenceEquals(_airshipMap, map) && now - _airshipBuilt < 2
+                && _airshipMirrorRevision == SkinMirrorCull.MaterialRevision
                 && !CachedDraws.Stale(_airshipDraws, DrawRendererOf, DrawMaterialOf))
                 return _airshipDraws;
 
             _airshipMap = map;
             _airshipBuilt = now;
+            _airshipMirrorRevision = SkinMirrorCull.MaterialRevision;
             _airshipDraws.Clear();
             var parts = map.Parts;
             for (int p = 0; p < parts.Count; p++)
