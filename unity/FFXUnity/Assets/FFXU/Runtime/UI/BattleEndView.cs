@@ -137,10 +137,23 @@ namespace FFXU.Runtime.UI
         internal EmptyResultsSkip SkipEmpty = BattleData.Shared.EmptySkip;
         private readonly Func<int, bool> _skipTap;
         /// <summary>
-        /// Lane B411: with auto battle on and the row on, the game's own results go on by themselves (Confirm is tapped
-        /// where the game waits for it). Results staged by the checks are left alone.
+        /// Lane B411 review: the tap the results' seam is given while a script page (a dialogue, a yes/no) is up: none.
+        /// The game's message windows read Confirm themselves (a page turned, a choice taken), so neither skip's Confirm,
+        /// B402's empty results' nor B411's auto battle's, may reach one. The page waits for the player; the skips go on
+        /// once it is closing or gone.
         /// </summary>
-        internal static bool AutoSkipFor(Snapshot s, bool staged) => !staged && AutoBattleResultsSkip.ActiveFor(s.Boosters.AutoBattle);
+        private static readonly Func<int, bool> NoTap = _ => false;
+        /// <summary>
+        /// Lane B411: with auto battle on and the row on, the game's own results go on by themselves (Confirm is tapped
+        /// where the game waits for it). Results staged by the checks are left alone, and so is everything while a script
+        /// page is up (<see cref="AutoBattleResultsSkip.PageOpen"/>, lane B411 review).
+        /// </summary>
+        internal static bool AutoSkipFor(Snapshot s, bool staged) =>
+            AutoSkipFor(s, staged, AutoBattleResultsSkip.PageOpen(s.Messages));
+
+        /// <summary>The rule above with the page looked up already: the seam asks for it once a frame, for both skips.</summary>
+        private static bool AutoSkipFor(Snapshot s, bool staged, bool page) =>
+            !staged && !page && AutoBattleResultsSkip.ActiveFor(s.Boosters.AutoBattle);
         /// <summary>
         /// True while the skip must hold FFXU's own input (<see cref="AutoInputHold"/>, as every other run of FFXU's own
         /// input does), so its taps reach the game in an unfocused window: while the game's results are open and the skip
@@ -709,12 +722,15 @@ namespace FFXU.Runtime.UI
             var view = StagedView ?? BattleData.Shared.View;
             bool gameOpen = e.Open && (s.Menus.MainMask & BattleEndMask) != 0;
             bool open = Staged != null || gameOpen;
+            // Lane B411 review: a script page up (a dialogue, a yes/no) reads Confirm itself, so while one shows the results'
+            // seam is given no tap at all (<see cref="NoTap"/>): neither skip's Confirm can turn that page or take its choice.
+            bool page = AutoBattleResultsSkip.PageOpen(s.Messages);
             // Lane B411: with auto battle on and the row on, the game's own results go on by themselves. Their taps need
             // FFXU's own input held while the results are open, unless the PC menu has the game paused.
-            bool autoSkip = AutoSkipFor(s, Staged != null);
+            bool autoSkip = AutoSkipFor(s, Staged != null, page);
             _autoSkipInput.Sync(GameHost.Instance, AutoSkipHolds(autoSkip, gameOpen, Ui.Instance is { Pause: { Blocking: true } }));
             // Lane B402: fully empty results (most flees) stay hidden; the skip taps Confirm through the game's own waits
-            if (Staged == null && SkipEmpty.Step(e, gameOpen, s.Update, _skipTap, autoSkip)) open = false;
+            if (Staged == null && SkipEmpty.Step(e, gameOpen, s.Update, page ? NoTap : _skipTap, autoSkip)) open = false;
             long openingStart = 0;
             if (open != _open)
             {

@@ -391,6 +391,42 @@ namespace FFXU.Tests.EditMode
 
         private const BindingFlags Any = BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
 
+        [Test]
+        public void AScriptPageOverTheResultsStopsTheSkip()
+        {
+            // The results' controller has no yes/no and no page of the story's. The game's message windows do read Confirm
+            // (a page turned, a choice taken), so while one is up the skip sends nothing.
+            Assert.That(AutoBattleResultsSkip.PageOpen(new List<Message>()), Is.False, "no page: nothing to wait for");
+            Assert.That(AutoBattleResultsSkip.PageOpen(new List<Message> { new Message { State = 3 } }), Is.False,
+                "a page that is closing is on its way out");
+            foreach (ushort state in new ushort[] { 1, 2, 4 })
+                Assert.That(AutoBattleResultsSkip.PageOpen(new List<Message> { new Message { State = state } }), Is.True,
+                    $"a page in state {state} is up");
+            Assert.That(AutoBattleResultsSkip.PageOpen(new List<Message> { new Message { State = 3 }, new Message { State = 2 } }), Is.True);
+
+            bool saved = UserSettings.Current.SkipResultsInAutoBattle;
+            try
+            {
+                UserSettings.Current.SkipResultsInAutoBattle = true;
+                var s = new Snapshot();
+                s.Boosters.AutoBattle = true;
+                Assert.That(BattleEndView.AutoSkipFor(s, staged: false), Is.True, "no page up: the skip goes on");
+                foreach (ushort state in new ushort[] { 1, 2, 4 })
+                {
+                    s.Messages.Clear();
+                    s.Messages.Add(new Message { State = state, Mode = 0x02 });
+                    Assert.That(BattleEndView.AutoSkipFor(s, staged: false), Is.False,
+                        $"a yes/no page in state {state} over the results: the skip waits for the player");
+                }
+                s.Messages.Clear();
+                s.Messages.Add(new Message { State = 3 });
+                Assert.That(BattleEndView.AutoSkipFor(s, staged: false), Is.True, "once the page is closing the skip goes on again");
+                s.Messages.Clear();
+                Assert.That(BattleEndView.AutoSkipFor(s, staged: false), Is.True, "and with no page left");
+            }
+            finally { UserSettings.Current.SkipResultsInAutoBattle = saved; }
+        }
+
         /// <summary>The game in battle with its results open (closed when <paramref name="end"/> is null), as the view gets it.</summary>
         private static Snapshot Game(BattleEnd? end, uint update, bool autoBattle = true)
         {
@@ -598,6 +634,70 @@ namespace FFXU.Tests.EditMode
                 Assert.That(taps, Is.EqualTo(new[] { 0xcu, 0x18u }));
             }
             finally { UserSettings.Current.SkipResultsInAutoBattle = saved; Show(false); }
+        }
+
+        [Test]
+        public void AScriptPageOverTheResultsStopsTheTaps()
+        {
+            Assert.That(AutoBattleResultsSkip.Forced, Is.Null, "an EditMode run is not automated: the saved row decides");
+            using var panel = new ResultsPanel();
+            Show(true);
+            using var view = new BattleEndView(panel.Root, panel.Ui) { SkipEmpty = new EmptyResultsSkip() };
+            try
+            {
+                var taps = new List<uint>();
+                uint state = 0;
+                view.TapOverride = scan => { taps.Add(state); return true; };
+                var text = ViewText();
+                uint update = 10;
+                state = 0xc; view.Render(Game(Won(state), update++), text);
+                state = 0xe;
+                var page = Game(Won(state), update++);
+                page.Messages.Add(new Message { State = 2, Mode = 0x02, Choice = 0 });
+                for (int frame = 0; frame < 12; frame++) { page.Update = update++; view.Render(page, text); }
+                Assert.That(taps, Is.EqualTo(new[] { 0xcu }), "a yes/no page up over the AP page: no Confirm reaches it");
+                Assert.That(HoldOf(view).Held, Is.False, "nothing to send: nothing held");
+                page.Messages[0].State = 3;
+                page.Update = update++;
+                view.Render(page, text);
+                Assert.That(taps, Is.EqualTo(new[] { 0xcu, 0xeu }), "the page closing: the wait is tapped again");
+                state = 0x18; view.Render(Game(Won(state), update++), text);
+                Assert.That(taps, Is.EqualTo(new[] { 0xcu, 0xeu, 0x18u }));
+            }
+            finally { Show(false); }
+        }
+
+        [Test]
+        public void AScriptPageOverEmptyResultsStopsTheEmptySkipsTapsToo()
+        {
+            // The same seam taps an empty screen through (lane B402), whatever auto battle is: with a script page up that
+            // Confirm would reach the page as well, so it waits for the player like the rest
+            Assert.That(AutoBattleResultsSkip.Forced, Is.Null, "an EditMode run is not automated: the saved row decides");
+            using var panel = new ResultsPanel();
+            Show(true);
+            using var view = new BattleEndView(panel.Root, panel.Ui) { SkipEmpty = new EmptyResultsSkip() };
+            var taps = new List<uint>();
+            uint state = 0;
+            view.TapOverride = scan => { taps.Add(state); return true; };
+            var text = ViewText();
+            uint update = 10;
+            try
+            {
+                state = 0x13; view.Render(Game(Empty(state), update++, autoBattle: false), text);
+                Assert.That(taps, Is.EqualTo(new[] { 0x13u }), "the gil panel's wait is tapped through: nothing is on the screen");
+                state = 0x1a;
+                var page = Game(Empty(state), update++, autoBattle: false);
+                page.Messages.Add(new Message { State = 4, Mode = 0x10 });
+                for (int frame = 0; frame < 12; frame++) { page.Update = update++; view.Render(page, text); }
+                Assert.That(taps, Is.EqualTo(new[] { 0x13u }), "a page waiting for Confirm over the closing wait: no Confirm reaches it");
+                page.Messages[0].State = 3;
+                page.Update = update++;
+                for (int frame = 0; frame < 2; frame++) { page.Update = update++; view.Render(page, text); }
+                Assert.That(taps, Is.EqualTo(new[] { 0x13u, 0x1au }), "the page closing: the closing wait is tapped through");
+                Assert.That(view.SkipEmpty.SkippedCount, Is.EqualTo(1), "and the empty screen was still skipped as one");
+                Assert.That(view.SkipEmpty.AutoTaps, Is.Zero, "none of it was auto battle's");
+            }
+            finally { Show(false); }
         }
 
         [Test]
