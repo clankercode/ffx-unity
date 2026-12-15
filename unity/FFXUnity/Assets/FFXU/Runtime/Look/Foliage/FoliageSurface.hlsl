@@ -34,8 +34,11 @@ FoliageVaryings FoliageVert(FoliageAttributes i)
     float3 world = c.world + FoliageMotionScaled(c.world, i.foliage.x, i.foliage.y, i.foliage.z, stiffness, _FoliageLook.x, _FoliageLook.w);
     o.world = world;
 #if FFXU_SHADOW_CASTER
-    // lane B401: the plant's shadow sways with it (the light's clip space, URP's biases)
-    o.clip = FfxuShadowCasterClip(world, c.normal);
+    // lane B401: the plant's shadow sways with it (the light's clip space, URP's biases);
+    // Cull Off cards whose normal faces away from _LightDirection flip it toward the light so URP's negative normal
+    // bias always insets away from the sun rather than cancelling depth bias and causing back-face self-shadow acne.
+    float3 casterNormal = dot(c.normal, _LightDirection) < 0 ? -c.normal : c.normal;
+    o.clip = FfxuShadowCasterClip(world, casterNormal);
 #else
     o.clip = TransformWorldToHClip(world);
 #endif
