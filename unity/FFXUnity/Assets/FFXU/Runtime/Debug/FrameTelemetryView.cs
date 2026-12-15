@@ -1141,7 +1141,10 @@ namespace FFXU.Runtime
             var s = UserSettings.Current;
             s.TelemetryPanelX = pos.x;
             s.TelemetryPanelY = pos.y;
-            if (!UserSettings.RealDataGuard && !UserSettings.Automated)
+#if UNITY_EDITOR
+            if (UserSettings.RealDataGuard) return;
+#endif
+            if (!UserSettings.Automated)
                 s.Save(Paths.Data);
         }
 
