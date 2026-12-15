@@ -124,6 +124,27 @@ public sealed class EffectsWireTests
     }
 
     [Test]
+    public void FrameBufferTopLeftCopyFlipsNormalizedScreenSpaceUv()
+    {
+        // Lane B383 review: URP's GetNormalizedScreenSpaceUV(i.p) always outputs BottomLeft coordinates
+        // (v = 1 visual top, v = 0 visual bottom) via TransformNormalizedScreenUV/_ScaleBiasRt, even when
+        // rendering to a TopLeft target. When _ffx_fb_params.w indicates a TopLeft copy (!copyBottomLeft),
+        // Form 11's screenUv base and Form 5's flat-ground scene copy UV must flip V to match the copy's origin.
+        string effect = File.ReadAllText(Path.Combine(Application.dataPath, "FFXU/Runtime/Shaders/Resources/ClassicEffect.shader"));
+        int fbStart = effect.IndexOf("#if FFX_FRAME_BUFFER", System.StringComparison.Ordinal);
+        int fbEnd = effect.IndexOf("#elif FFX_TEXTURE", System.StringComparison.Ordinal);
+        string fbBlock = StripComments(effect.Substring(fbStart, fbEnd - fbStart));
+        Assert.That(fbBlock, Does.Contain("if (!copyBottomLeft) screenUv.y=1-screenUv.y;"),
+            "Form 11 must convert BottomLeft GetNormalizedScreenSpaceUV to TopLeft when !copyBottomLeft");
+
+        int form5Start = effect.IndexOf("if (_Form==5)", System.StringComparison.Ordinal);
+        int form5End = effect.IndexOf("float4 c=t*i.c*2;", form5Start, System.StringComparison.Ordinal);
+        string form5Block = StripComments(effect.Substring(form5Start, form5End - form5Start));
+        Assert.That(form5Block, Does.Contain("_ffx_fb_params.w<-0.5"),
+            "Form 5 scene copy must flip GetNormalizedScreenSpaceUV.y when the bound copy is TopLeft");
+    }
+
+    [Test]
     public void FrameBufferParamsAndTexelBoundsAndWorldToCameraMatchContracts()
     {
         var f21 = FFXU.Runtime.Viewport.For(21f / 9f);
