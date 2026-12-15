@@ -378,8 +378,8 @@ namespace FFXU.Runtime
                     || (UI.Ui.Instance?.Pause?.Blocking ?? false)
                     || RoomMap.MapView.Active || StateOverlay.FullOpen;
                 UI.Ui.Instance?.Field?.SyncHorizontalNav(View.Current, game, inputBlocked);
-                // lane B374: the battle gil entry's mouse and a Confirm at 0 gil stay FFXU's
-                if (!inputBlocked) UI.BattleMenuView.GuardGilInput();
+                // lane B374: the battle gil entry's mouse and a Confirm at 0 gil stay FFXU's (live native read, zero frame lag)
+                UI.BattleMenuView.GuardGilInput(game, View.Current, inputBlocked, _input.IsScanTapBusy);
                 // Lane B322: FFXU's own taps go on while the window is unfocused (a cutscene skip); the player's keys wait.
                 _input.Poll(game, _focused || StartupPackPending, StartupPackPending || _captors.Count != 0, View.Current?.Update ?? -1L, paused,
                     ffxuInput: _autoInput.Held);

@@ -869,23 +869,53 @@ namespace FFXU.Runtime.UI
             GameHost.Instance?.TapUpdates(CancelKey, 2);
         }
 
+        private static readonly int[] GilGuardWords = new int[Interop.FfxGame.GilInputLength];
+        private static bool _gilSuppressedMouse;
+
         /// <summary>
-        /// Lane B374, called just before the frame's input reaches the game (<see cref="GameInput.Poll"/>): while the
-        /// game's gil entry is open, the mouse is FFXU's (a click on its panel is never the game's), and a Confirm the
-        /// player presses (key, pad) is held back while the entry holds 0, which the game would take as a dismissal.
+        /// Lane B374, called just before the frame's input reaches the game (<see cref="GameInput.Poll"/>): queries
+        /// native <c>ffxu_battle_gil_input</c> directly (zero 1-frame lag behind <see cref="BattleData.Shared"/>).
+        /// While the game's gil entry is open, the mouse is FFXU's, and a player Confirm (key or pad) is held back at
+        /// 0 gil or while a walk/Confirm tap is in flight. Clears its own mouse suppression immediately on close,
+        /// battle end, flee, or blocked input.
         /// </summary>
-        internal static bool GuardGilInput()
+        internal static bool GuardGilInput(Interop.FfxGame? game, Snapshot? s, bool inputBlocked, Func<int, bool>? isTapBusy = null)
         {
-            var data = BattleData.Shared;
-            bool open = data.Available && data.View.InBattle && data.View.List.Open
-                && Battle.GilEntry.IsGilWindow(data.View.List.Window);
-            if (!open) return false;
-            GameInput.SuppressGameMouse = true;
-            if (Battle.GilEntry.WithholdConfirm(true, data.GilOpen ? data.Gil : default) && GameInput.ConfirmPressedThisFrame())
+            bool liveOpen = false;
+            Battle.GilEntry live = default;
+            if (!inputBlocked && game != null && s != null && s.World.Battle && !s.Menus.EscMenu
+                && !s.Menus.BattleEnd.Open && !s.Menus.BattleTarget.Open)
             {
-                GameInput.WithholdConfirmPress();
-                GilConfirmsHeld++;
-                Debug.Log($"ffx gil: confirm held back at {(data.GilOpen ? data.Gil.Amount : -1)} gil");
+                liveOpen = game.BattleGilInput(GilGuardWords);
+                if (liveOpen && !Battle.GilEntry.TryRead(GilGuardWords, out live)) live = default;
+            }
+            return ApplyGilInputGuard(liveOpen, live, isTapBusy, Battle.GilPanel.AnyConfirmLocked);
+        }
+
+        internal static bool ApplyGilInputGuard(bool open, in Battle.GilEntry live, Func<int, bool>? isTapBusy, bool confirmLocked)
+        {
+            if (!open)
+            {
+                if (_gilSuppressedMouse)
+                {
+                    _gilSuppressedMouse = false;
+                    GameInput.SuppressGameMouse = false;
+                }
+                return false;
+            }
+            GameInput.SuppressGameMouse = true;
+            _gilSuppressedMouse = true;
+            bool busy = confirmLocked || (isTapBusy != null && Battle.GilPanel.AnyWalkTapBusy(isTapBusy));
+            bool withhold = Battle.GilEntry.WithholdConfirm(true, live) || busy;
+            if (withhold)
+            {
+                if (GameInput.ConfirmPressedThisFrame())
+                {
+                    GameInput.WithholdConfirmPress();
+                    GilConfirmsHeld++;
+                    Debug.Log($"ffx gil: confirm held back at {(live.Valid ? live.Amount : -1)} gil" + (busy ? " (tap in flight)" : ""));
+                }
+                GameInput.WithholdHeldConfirm();
             }
             return true;
         }
