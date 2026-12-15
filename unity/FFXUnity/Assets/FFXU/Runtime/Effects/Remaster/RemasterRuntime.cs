@@ -128,12 +128,16 @@ namespace FFXU.Runtime.Effects.Remaster
                     ushort slot = (ushort)p.Event.Slot;
                     bodyDrawn = BodyDrawn(s, slot);
                     gameDissolves = world.GameDissolves(slot);
-                    release = Release(bodyDrawn, gameDissolves, s.Update, p.Event.Update);
+                    release = Release(bodyDrawn, gameDissolves, s.Update, p.Event.Update, Revived(s, (int)p.Event.BattleActor));
                     // dev check (--fx-plant-hold-cap=N): the old wait cap back, so the self-test's rule is seen to fail
                     if (release == FallbackRelease.Hold && PlantHoldCap > 0 && s.Update - p.Event.Update >= PlantHoldCap)
                         release = FallbackRelease.FireAndFade;
                     if (release == FallbackRelease.Hold) { _pending[kept++] = p; continue; }
-                    if (release == FallbackRelease.Drop) { _test?.Released(p.Event, release, bodyDrawn, gameDissolves); continue; }
+                    if (release == FallbackRelease.Drop || release == FallbackRelease.Undone)
+                    {
+                        _test?.Released(p.Event, release, bodyDrawn, gameDissolves);
+                        continue;
+                    }
                 }
                 else if (_clock.Shown - due > 90) continue;
                 var actor = p.Event.Slot >= 0 ? world.ActorRoot((ushort)p.Event.Slot) : null;
@@ -185,6 +189,11 @@ namespace FFXU.Runtime.Effects.Remaster
             FireAndFade,
             /// <summary>A death from before a load (the updates went back): forgotten.</summary>
             Drop,
+            /// <summary>
+            /// Review (B428): the game took the KO back (a revive, MsRelife clears <c>+0xdcc</c>) while the death was
+            /// held: forgotten, no pyreflies and no fade. A later KO sends its own death.
+            /// </summary>
+            Undone,
         }
 
         /// <summary>
@@ -207,12 +216,26 @@ namespace FFXU.Runtime.Effects.Remaster
         /// cap faded them early and the game showed them again for its own dissolve. The hold ends with the level
         /// (<see cref="Tick"/> clears it on a level change, so a battle's end takes what is left).
         /// </summary>
-        public static FallbackRelease Release(bool bodyDrawn, bool gameDissolves, uint update, uint eventUpdate)
+        public static FallbackRelease Release(bool bodyDrawn, bool gameDissolves, uint update, uint eventUpdate, bool revived = false)
         {
             if (update < eventUpdate) return FallbackRelease.Drop;
+            // Review (B428): with no cap a held death outlives a revive; it must not fire with the next KO's own death
+            if (revived) return FallbackRelease.Undone;
             if (gameDissolves) return FallbackRelease.Fire;
             if (!bodyDrawn) return FallbackRelease.FireAndFade;
             return FallbackRelease.Hold;
+        }
+
+        /// <summary>
+        /// Review (B428): whether the monster of a held death lives again: still in the battle (listed) and no longer
+        /// KO'd (<c>+0xdcc</c> 0, which only MsRelife does once it is set). One that left the battle is not revived.
+        /// </summary>
+        internal static bool Revived(Snapshot s, int battler)
+        {
+            var battlers = s.Battlers;
+            for (int i = 0; i < battlers.Count; i++)
+                if (battlers[i].Index == battler) return !battlers[i].Dead;
+            return false;
         }
 
         /// <summary>
