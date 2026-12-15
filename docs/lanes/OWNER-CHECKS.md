@@ -2460,6 +2460,19 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      pieces with mouse, keys and pad: do the rows fit, and does anything flicker or jump?
      Result:
 
+348. **Sphere Grid with the mouse** (B388 sphere-grid-mouse, 9f33a6579).
+     On the Sphere Grid, a locked node's inspector has an Activate button for the right Key Sphere; an empty node
+     lists the spheres that can fill it; a Command button and the mouse wheel over the command panel work like the
+     pad; a grouped sweep shows its stat sums and, with "Stop before a skipped node" on, stops before the first node
+     it can't pay for. Try each with the mouse only: does anything fire twice or move the canvas by itself?
+     Result:
+
+349. **Underwater look: "Off (the game's)" is the default** (underwater-default-off, 31a375433).
+     Graphics › Underwater now starts at "Off (the game's)"; if your settings had the old default "On", it switches
+     to Off once, and any later pick stays. Open Graphics › Underwater: does it read "Off (the game's)", and does a
+     pick of yours survive a restart?
+     Result:
+
 ## Done
 
 291. **Zanarkand cloister skip lands you at Spectral Keeper** (B321 zanarkand-cloister, 0c1f5f322). Enter the Zanarkand
