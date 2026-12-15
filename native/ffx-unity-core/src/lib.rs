@@ -87,6 +87,7 @@ mod texanim; // lane B19 (room-animations)
 mod char_texanim; // lane B324 (cid-tears): per-character texture animation overlay layers
 mod tex_audit; // lane B112 (texture-high): opt-in cluster texture size logger
 mod vfx_actors; // lane B181 (battle-visuals-2): VFX-drawn / mesh-alpha characters (aeon KO/dismiss/summon)
+mod mesh_matrices; // lane B419 (mimic-look): off-world character slots and graphicAddMeshMatrix draws
 mod actor_hsv; // lane B193 (petrify-look): per-character HSV pass state and Petrify (stone) status
 mod vfx_cull; // lane B110 (kilika-road): bypass field-effect camera cull in own cameras
 mod world_skip; // lane N3 (host-cost): the game's unseen world draw skipped

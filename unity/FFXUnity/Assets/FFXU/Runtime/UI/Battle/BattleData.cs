@@ -17,6 +17,8 @@ namespace FFXU.Runtime.UI.Battle
         internal readonly BattleView View = new();
         internal readonly SensorState Sensor = new();
         internal readonly ResultsModel Results = new();
+        /// <summary>Lane B402: skips fully empty results; watches the inventory and gil while a battle runs.</summary>
+        internal readonly EmptyResultsSkip EmptySkip = new();
         internal readonly FiendLetters Letters = new();
         /// <summary>Lane B189: the open Summon list's aeons for the preview card (empty outside one).</summary>
         internal readonly AeonPreviewModel Aeons = new();
@@ -100,6 +102,7 @@ namespace FFXU.Runtime.UI.Battle
             }
             Results.Battle(View);
             Results.Update(s.Menus.BattleEnd, View);
+            EmptySkip.Observe(s);
         }
 
         /// <summary>
