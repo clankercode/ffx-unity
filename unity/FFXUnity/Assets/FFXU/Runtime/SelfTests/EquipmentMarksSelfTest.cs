@@ -368,7 +368,7 @@ namespace FFXU.Runtime.SelfTests
 
             // Sell all marked: open popup, verify count + gil, capture, confirm Yes, verify exact gil & count deltas!
             uint gilBeforeBatch = shop.State.Gil;
-            int sellCountBefore = shop.State.Sell.Count;
+            int equipUsedBefore = shop.State.EquipUsed;
             int expectedBatchCount = shop.Model.SellMarkedCount;
             long expectedBatchGil = shop.Model.SellMarkedGil;
 
@@ -391,10 +391,10 @@ namespace FFXU.Runtime.SelfTests
             yield return WaitSeconds(0.35);
 
             uint gilAfterBatch = shop.State.Gil;
-            int sellCountAfter = shop.State.Sell.Count;
+            int equipUsedAfter = shop.State.EquipUsed;
             long gilGain = (long)gilAfterBatch - gilBeforeBatch;
-            int countDrop = sellCountBefore - sellCountAfter;
-            Debug.Log($"ffx selftest equip-marks: sell-all complete sold={countDrop} (expected {expectedBatchCount}) gil=+{gilGain} (expected +{expectedBatchGil}) remainingMarked={shop.Model.SellMarkedCount}");
+            int countDrop = equipUsedBefore - equipUsedAfter;
+            Debug.Log($"ffx selftest equip-marks: sell-all complete sold={countDrop} (equipUsed {equipUsedBefore}->{equipUsedAfter}, expected {expectedBatchCount}) gil=+{gilGain} (expected +{expectedBatchGil}) remainingMarked={shop.Model.SellMarkedCount}");
             if (countDrop != expectedBatchCount || gilGain != expectedBatchGil || shop.Model.SellMarkedCount != 0)
             {
                 Finish(false, $"sell-all mismatch: sold={countDrop} (want {expectedBatchCount}), gilGain={gilGain} (want {expectedBatchGil}), remainingMarked={shop.Model.SellMarkedCount}");
