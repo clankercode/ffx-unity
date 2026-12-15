@@ -35,6 +35,7 @@ namespace FFXU.Runtime.UI.Battle
         private int _shownCount;
         private string _moreTooltip = "";
         private bool _moreTooltipDirty = true;
+        private Rect _lastValidWorldBound;
 
         internal VisualElement Root => _root;
         internal ulong ShownMask => _shown ? _mask : 0UL;
@@ -76,6 +77,8 @@ namespace FFXU.Runtime.UI.Battle
             {
                 VerifyPackedGeometry();
             }
+            if (_tooltip != null && _tooltip.IsOwnedByContainer(_root))
+                _tooltip.Reposition();
         }
 
         internal void Hide()
@@ -252,6 +255,8 @@ namespace FFXU.Runtime.UI.Battle
         private void OnChipGeometryChanged(GeometryChangedEvent e)
         {
             if (_shown && _active.Count > 0) VerifyPackedGeometry();
+            if (_tooltip != null && _tooltip.IsOwnedByContainer(_root))
+                _tooltip.Reposition();
         }
 
         private Rect VisibleChipsWorldBound(Label fallback)
@@ -272,14 +277,25 @@ namespace FFXU.Runtime.UI.Battle
                     if (r.yMax > yMax) yMax = r.yMax;
                 }
             }
-            return any ? Rect.MinMaxRect(xMin, yMin, xMax, yMax) : fallback.worldBound;
+            if (any)
+            {
+                _lastValidWorldBound = Rect.MinMaxRect(xMin, yMin, xMax, yMax);
+                return _lastValidWorldBound;
+            }
+            Rect rr = _root.worldBound;
+            if (float.IsFinite(rr.xMin) && float.IsFinite(rr.yMin) && rr.width > 0.5f && rr.height > 0.5f)
+                return rr;
+            Rect fr = fallback.worldBound;
+            if (float.IsFinite(fr.xMin) && float.IsFinite(fr.yMin) && fr.width > 0.5f && fr.height > 0.5f)
+                return fr;
+            return _lastValidWorldBound;
         }
 
         private void OnChipEnter(PointerEnterEvent e)
         {
             if (_tooltip == null || e.currentTarget is not Label chip || chip.userData is not int idx) return;
             string tip = TooltipTextForChipIndex(idx);
-            if (tip.Length > 0) _tooltip.Show(chip, tip, e.position, VisibleChipsWorldBound(chip));
+            if (tip.Length > 0) _tooltip.Show(chip, tip, e.position, VisibleChipsWorldBound(chip), _root);
         }
 
         private void OnChipMove(PointerMoveEvent e)
@@ -288,12 +304,12 @@ namespace FFXU.Runtime.UI.Battle
             Rect avoid = VisibleChipsWorldBound(chip);
             if (_tooltip.IsOwnedBy(chip))
             {
-                _tooltip.Move(chip, e.position, avoid);
+                _tooltip.Move(chip, e.position, avoid, _root);
             }
             else
             {
                 string tip = TooltipTextForChipIndex(idx);
-                if (tip.Length > 0) _tooltip.Show(chip, tip, e.position, avoid);
+                if (tip.Length > 0) _tooltip.Show(chip, tip, e.position, avoid, _root);
             }
         }
 
@@ -322,7 +338,7 @@ namespace FFXU.Runtime.UI.Battle
             string tip = TooltipTextForChipIndex(index);
             if (tip.Length == 0) return false;
             Rect avoidLocal = _tooltip.ToHostLocalRect(VisibleChipsWorldBound(_chips[index]));
-            _tooltip.ShowAtLocal(_chips[index], tip, pointerLocal, avoidLocal);
+            _tooltip.ShowAtLocal(_chips[index], tip, pointerLocal, avoidLocal, _root);
             return true;
         }
 

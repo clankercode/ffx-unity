@@ -603,6 +603,54 @@ namespace FFXU.Tests
                         Assert.That(tipBound.Overlaps(chip.worldBound), Is.False,
                             $"tooltip must not cover chip {i} ('{((Label)chip).text}') at {w}x{h} {scale}: tip={tipBound}, chip={chip.worldBound}");
                     }
+
+                    // Also exercise hide -> reshow -> hover in the same frame before layout runs (as when
+                    // a live status mask flips or a self-test stages masks in LateUpdate after BattleMenuView.Render).
+                    strip1.Render(0, 0, false);
+                    strip1.Render(fifteenStatuses, 0, false);
+                    Assert.That(strip1.HoverChipForTest(moreIdx, ptrLocal), Is.True);
+                    LayoutAt(w, h, scale);
+                    tipBound = menu.StatusTooltip.Root.worldBound;
+                    for (int i = 0; i < strip1.Root.childCount; i++)
+                    {
+                        var chip = strip1.Root[i];
+                        if (chip.style.display.value == DisplayStyle.None) continue;
+                        Assert.That(tipBound.Overlaps(chip.worldBound), Is.False,
+                            $"tooltip after hide+reshow must not cover chip {i} ('{((Label)chip).text}') at {w}x{h} {scale}: tip={tipBound}, chip={chip.worldBound}");
+                    }
+                    menu.StatusTooltip.Hide();
+                }
+
+                // Red->green regression for live 4:3 100% overlap: hovering a strip whose chips have 0x0 worldBound
+                // at Show time (e.g. right after display:none -> flex before Yoga lays them out) must still lift the
+                // tooltip above every chip once Yoga layout finishes.
+                {
+                    LayoutAt(1440, 1080, 1.00f);
+                    var strip1 = menu.TargetStatusStripAt(1)!;
+                    int origMoreIdx = strip1.ShownChipCount;
+                    Rect origMoreRect = strip1.Root[origMoreIdx].worldBound;
+                    Rect hostRect = menu.StatusTooltip.Root.parent.worldBound;
+                    Vector2 ptrLocal = new Vector2(origMoreRect.center.x - hostRect.xMin, origMoreRect.center.y - hostRect.yMin);
+
+                    // Hide strip and lay out so every chip has 0x0 worldBound.
+                    strip1.Render(0, 0, false);
+                    LayoutAt(1440, 1080, 1.00f);
+
+                    // Re-show and hover immediately before Yoga has laid out the chips.
+                    strip1.Render(fifteenStatuses, 0, false);
+                    int moreIdx = strip1.HiddenCount > 0 ? strip1.ShownChipCount : Math.Max(0, strip1.ShownChipCount - 1);
+                    Assert.That(strip1.HoverChipForTest(moreIdx, ptrLocal), Is.True);
+                    LayoutAt(1440, 1080, 1.00f);
+
+                    Rect tipBound = menu.StatusTooltip.Root.worldBound;
+                    Assert.That(tipBound.width, Is.GreaterThan(10f));
+                    for (int i = 0; i < strip1.Root.childCount; i++)
+                    {
+                        var chip = strip1.Root[i];
+                        if (chip.style.display.value == DisplayStyle.None) continue;
+                        Assert.That(tipBound.Overlaps(chip.worldBound), Is.False,
+                            $"tooltip shown before strip layout must clear chip {i} ('{((Label)chip).text}') after layout: tip={tipBound}, chip={chip.worldBound}");
+                    }
                     menu.StatusTooltip.Hide();
                 }
             }
