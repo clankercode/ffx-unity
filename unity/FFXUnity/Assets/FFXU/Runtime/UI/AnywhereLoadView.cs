@@ -115,6 +115,8 @@ namespace FFXU.Runtime.UI
         internal IReadOnlyList<string> PartyNamesForTest => _partyNames;
         /// <summary>Self-checks: how many of the rows shown are the front line (0 with no table).</summary>
         internal int PartyFrontLineForTest { get; private set; }
+        /// <summary>Tests: how many times the details panel started reading a save's party.</summary>
+        internal int PartyReadCountForTest { get; private set; }
         internal string ConfirmHeading => _confirmHeading.text;
         internal string ConfirmNote => _confirmNote.text;
 
@@ -431,8 +433,8 @@ namespace FFXU.Runtime.UI
 
         private void UpdatePictureSize()
         {
-            float bodyHeight = _body.layout.height;
-            bool compact = bodyHeight > 10f && bodyHeight < DetailsCompactBelow;
+            float paneHeight = _detailsScroll.layout.height > 10f ? _detailsScroll.layout.height : _body.layout.height;
+            bool compact = paneHeight > 10f && paneHeight < DetailsCompactBelow;
             _detailsScroll.EnableInClassList("save-details-compact", compact);
             float availW = _detailsScroll.layout.width - 24f;
             if (availW <= 10f) availW = 400f;
@@ -441,13 +443,15 @@ namespace FFXU.Runtime.UI
                 : 16f / 9f;
             // The frame takes the height the details under it leave (its USS flex rule), up to this cap (the width a
             // picture of this shape can have); its width follows from the aspect ratio. So a table of seven is whole
-            // in the pane (lane B420). In a compact pane the picture sits beside the head, 84 px tall and as wide as
-            // its shape makes it (both set here: in that row Yoga sizes the frame from its content, not its ratio).
-            var maxHeight = new StyleLength(compact ? DetailsPictureMinHeight : Mathf.Min(DetailsPictureHeight, availW / aspect));
+            // in the pane (lane B420). In a compact pane the picture sits beside the head, up to 84 px tall and capped
+            // at 36% of the pane's width so wide (21:9) thumbnails never crush the head and Play time / Gil row.
+            float compactW = Mathf.Min(DetailsPictureMinHeight * aspect, Mathf.Max(80f, availW * 0.36f));
+            float compactH = Mathf.Min(DetailsPictureMinHeight, compactW / aspect);
+            var maxHeight = new StyleLength(compact ? compactH : Mathf.Min(DetailsPictureHeight, availW / aspect));
             if (_pictureFrame.style.maxHeight != maxHeight) _pictureFrame.style.maxHeight = maxHeight;
             var ratio = new StyleRatio(aspect);
             if (_pictureFrame.style.aspectRatio != ratio) _pictureFrame.style.aspectRatio = ratio;
-            var width = compact ? new StyleLength(DetailsPictureMinHeight * aspect) : new StyleLength(StyleKeyword.Auto);
+            var width = compact ? new StyleLength(compactW) : new StyleLength(StyleKeyword.Auto);
             if (_pictureFrame.style.width != width) _pictureFrame.style.width = width;
         }
 
@@ -879,6 +883,7 @@ namespace FFXU.Runtime.UI
             if (_library is not { } library) return;
             _busy = true; UpdateActions();
             int generation = _generation;
+            PartyReadCountForTest++;
             try
             {
                 var copy = await Task.Run(() => library.KeepAsSave(entry));
@@ -1120,6 +1125,7 @@ namespace FFXU.Runtime.UI
             _partyTable.style.display = DisplayStyle.None;
             _partyError.style.display = DisplayStyle.None;
             _partyNames.Clear();
+            PartyFrontLineForTest = 0;
 
             if (entry == null)
             {
@@ -1166,6 +1172,7 @@ namespace FFXU.Runtime.UI
             if (_library is not { } library) return;
             FillSelectedPicture(entry);
             int generation = _generation;
+            PartyReadCountForTest++;
             try
             {
                 var party = await Task.Run(() => library.ReadParty(entry));
