@@ -128,6 +128,25 @@ pub unsafe extern "C" fn ffxu_battle_end_gear(g: *mut Game, out: *mut u8, cap: u
     i32::try_from(count).unwrap_or(0)
 }
 
+/// Lane B386: the battle results screen's held gear in the exchange as `spoil_gear::RECORD`-byte records
+/// (same 24-byte layout as `ffxu_battle_end_gear`, up to `MAX_HELD_GEAR` = 200 records). Returns how many
+/// records were written, 0 while the screen is closed or equipment is not full, -1 for a bad buffer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_battle_end_held_gear(g: *mut Game, out: *mut u8, cap: u32) -> i32 {
+    if out.is_null() || (cap as usize) < crate::spoil_gear::RECORD {
+        return -1;
+    }
+    let cap_bytes = (cap as usize).min(crate::spoil_gear::RECORD * crate::spoil_gear::MAX_HELD_GEAR);
+    let count = unsafe {
+        with_game(g, |_| {
+            // SAFETY: caller supplies at least `cap` writable bytes and `cap_bytes <= cap`.
+            let dst = std::slice::from_raw_parts_mut(out, cap_bytes);
+            crate::spoil_gear::encode_newest_held(dst)
+        })
+    };
+    i32::try_from(count).unwrap_or(0)
+}
+
 /// Lane B320: `MsGetBattleScene` (`field << 16 | formation`, 0 outside battle
 /// or without a game), kept apart from `ffxu_battle_view`'s bytes.
 #[unsafe(no_mangle)]
@@ -229,8 +248,16 @@ mod tests {
         // Verify reset clears newest_gear
         list.clear();
         crate::spoil_gear::set_newest_for_test(list);
+        crate::spoil_gear::set_newest_held_for_test(vec![g]);
         crate::spoil_gear::reset();
         assert!(crate::spoil_gear::newest_gear().as_slice().is_empty());
+        assert_eq!(crate::spoil_gear::encode_newest_held(&mut encoded), 0);
+
+        // Verify ffxu_battle_end_held_gear rejects bad buffers and writes nothing without a game.
+        assert_eq!(unsafe { ffxu_battle_end_held_gear(ptr::null_mut(), ptr::null_mut(), 120) }, -1);
+        assert_eq!(unsafe { ffxu_battle_end_held_gear(ptr::null_mut(), buf.as_mut_ptr(), 23) }, -1);
+        assert_eq!(unsafe { ffxu_battle_end_held_gear(ptr::null_mut(), buf.as_mut_ptr(), 24) }, 0);
+        assert!(buf.iter().all(|&b| b == 0xaa), "null game writes nothing");
     }
 
     #[test]
