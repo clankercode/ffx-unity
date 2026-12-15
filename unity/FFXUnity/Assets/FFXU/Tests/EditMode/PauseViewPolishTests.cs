@@ -68,6 +68,18 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void QuitToStartScreenWaitsForTheGamesOwnPauseToEnd()
+        {
+            // the game's jump to the title keeps g_PauseOn and the timers and sounds its pause stopped
+            foreach (int code in new[] { 1, 3, 7 })
+                Assert.That(PauseView.TitleRefusalFor(false, code, false, gamePaused: true),
+                    Is.EqualTo(PauseView.TitleGamePaused), $"code {code}, the game paused");
+            Assert.That(PauseView.TitleRefusalFor(true, 1, false, gamePaused: true), Is.EqualTo(PauseView.TitleBusy),
+                "a write in progress is named first");
+            Assert.That(PauseView.TitleRefusalFor(false, 1, true, gamePaused: true), Is.EqualTo(PauseView.TitleHere));
+        }
+
+        [Test]
         public void ARefusedTitleRowIsGreyedWithItsReasonAndTheCursorSkipsIt()
         {
             Build();
