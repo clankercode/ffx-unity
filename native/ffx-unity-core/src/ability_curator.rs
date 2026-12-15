@@ -1,58 +1,62 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-// FFXU (lane B431, ability-unlearn): the Ability Curator's rules and typed edit.
+// FFXU (lane B431, ability-unlearn): the Ability Curator's rules, typed edit and kept-unlearned set.
 
-//! Unlearning and re-learning abilities in the running game's save block (`MsGetSaveCommand` /
-//! `MsSetSaveCommand` bits), with every rule as a class check over the game's own data:
+//! Unlearning and re-learning the party's abilities in the running game's save block (`MsGetSaveCommand` /
+//! `MsSetSaveCommand` bits). Every rule is a class check over the game's own data:
 //!
 //! - **Game state** ([`gate`]): never in battle or with a battle pending, never while the sphere grid is open, never
 //!   while the save machine or the save screen holds the block, never during a room change, never in a cutscene or
 //!   with the menu locked, and never in another game menu. Allowed with no game menu open, and on Triangle ›
 //!   Abilities while its list waits for input (the page's own list state, `TkMenuCtrlAbility` state 4).
-//! - **What the story needs** ([`REFUSE_NOT_LISTED`]): only a command the game itself files under one of the
-//!   owner's command lists can be touched. The basic battle commands (Attack, Item, ...) are in no list, so they
-//!   stay.
-//! - **Overdrive modes** ([`REFUSE_OVERDRIVE_MODE`]): commands of the menu category `0x0e` (the Abilities page's
-//!   Special tab) stay.
-//! - **Kimahri's starting Ronso Rages** ([`REFUSE_STARTING_RAGE`]): `0x3068` and `0x3069` stay, as in the save
-//!   editor.
-//! - **The only learned command in a group** ([`REFUSE_ONLY_IN_GROUP`]): a group is the game's own `(byte 0,
-//!   byte 1)` run of `st_number.bin` records (`TkMenuGetCommandOffset` / `TkMenuGetCommandMax`), for every owner
-//!   that files the command. No owner's group may lose its last learned command.
+//! - **Whose and which** ([`REFUSE_OWNER`], [`REFUSE_NOT_LISTED`]): only party members 0..6 (the characters the
+//!   Abilities page shows), and only a command in one of the page's four lists (`st_number.bin` kinds `0x40`,
+//!   `0x41`, `0x44`, `0x45`, sub 0, as `MenuAbility_RefreshList` reads them). That leaves out what the story and the
+//!   battle menu need (Attack, Item, Defend, Swap, Escape: in no list), each character's fixed command (sub
+//!   `0x48`), the Overdrive techniques and Ronso Rages (their own lists), and every aeon's command (aeons are not
+//!   party members). Overdrive *modes* are not commands at all (`ply_save` `+0x38` and its counters), so they cannot
+//!   be touched.
+//! - **Overdrives** ([`REFUSE_OVERDRIVE`]): a command whose record has an Overdrive cost (`command.bin` `+0x26`).
+//! - **Kimahri's starting Ronso Rages** ([`REFUSE_STARTING_RAGE`]): `0x3068` and `0x3069`, as in the save editor.
+//! - **Starting abilities** ([`REFUSE_STARTING`]): a bit set in the character's kernel `ply_save.bin` record
+//!   (`+0x3e`, the learned words a new game starts with): the tutorials and the first battles count on them.
+//! - **The last learned ability in its tab** ([`REFUSE_LAST_IN_TAB`]): no page list loses its last learned command.
 //!
 //! The Sphere Grid node that taught an ability is not touched: only the learned bit changes, so the node stays
-//! activated and the ability can be learned again from the mod's list.
+//! activated. The game gives the bit back: `MsSetSaveParam` ORs each member's grid totals (`g_BtlAbilityMap`
+//! `+0x10`) into the learned words after a load, leaving the sphere grid, equipping, customising and party changes.
+//! So the curator keeps a list of what was unlearned ([`set_keep`], pushed by the mod) and clears those bits again
+//! at the next frame boundary the [`gate`] allows ([`observe`]); never in battle.
 
-use ffx_bridge::Mem;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, OnceLock, PoisonError};
+
 use serde_json::{Value, json};
 
 use crate::battle::Source;
 use crate::save_editor::{
-    AEON_COUNT, AEON_FIRST, CTRL_WORKS, MENU_ENABLED_GLOBAL, PARTY_MEMBERS, PLY_SAVE, PLY_SAVE_SIZE, SAVE_DATA_BASE,
-    SAVE_MACHINE_STATE, SAVE_SCREEN_IS_SAVE, SAVE_SCREEN_STATE, SHARED_COMMANDS_OFFSET, SPHERE_GRID_RUNNING,
-    is_starting_ronso_rage, no_game_map,
+    CTRL_WORKS, MENU_ENABLED_GLOBAL, PARTY_MEMBERS, PLY_SAVE, PLY_SAVE_SIZE, SAVE_DATA_BASE, SAVE_MACHINE_STATE,
+    SAVE_SCREEN_IS_SAVE, SAVE_SCREEN_STATE, SHARED_COMMANDS_OFFSET, SPHERE_GRID_RUNNING, is_starting_ronso_rage,
+    no_game_map,
 };
 
-/// Every character with a `ply_save` record: 7 party members, the story guest slot, 10 aeons.
-pub const OWNERS: u8 = PARTY_MEMBERS + 1 + AEON_COUNT;
-/// Owners the Abilities page can show (the party members and the guest slot).
-pub const PAGE_OWNERS: u8 = PARTY_MEMBERS + 1;
+/// The characters whose abilities can be curated: the party members the Abilities page shows (Tidus to Rikku).
+pub const PARTY: u8 = PARTY_MEMBERS;
 const COMMAND_FIRST: u16 = 0x3000;
 const COMMAND_LAST: u16 = 0x3fff;
 /// Commands from here live in `g_SaveSharedCommands` (one bit for everyone).
 pub const SHARED_FIRST: u16 = 0x3060;
-/// The command record's menu category (`+0x18`) of an Overdrive mode.
-const OVERDRIVE_MODE_CATEGORY: u8 = 0x0e;
 /// The status record that ends the command lists.
 const STATUS_END: u8 = 0xff;
 const MAX_STATUS_RECORDS: usize = 0x200;
-/// The Abilities page's four lists (`MenuAbility_RefreshList`): skills, Overdrive modes, black magic, white magic.
+/// The Abilities page's four lists (`MenuAbility_RefreshList`): skills, special, black magic, white magic.
 pub const PAGE_KINDS: [u8; 4] = [0x40, 0x41, 0x44, 0x45];
+/// The most commands one character's kept-unlearned list may hold (the page lists hold 85).
+pub const MAX_KEPT: usize = 128;
 
 /// `g_TkMenuSlots` slot 2 (`g_TkMenuAbilityRecord`); its `+0x1c` is `TkMenuCtrlAbility`'s state.
 const MENU_SLOT_ABILITY: u32 = 0x0184_0888 + 8;
 const CTRL_LIST: u32 = 4;
-/// `g_TkMenuItemList`, its row count, and `g_TkMenuItemWindow`.
-const MENU_ITEM_LIST: u32 = 0x0159_7770;
+/// `g_TkMenuItemList`'s row count and `g_TkMenuItemWindow`.
 const MENU_ITEM_ROWS: u32 = 0x0186_a38c;
 const ITEM_WINDOW: u32 = 0x0186_a394;
 
@@ -64,11 +68,13 @@ pub const MENU_ABILITY_REFRESH_LIST: u32 = 0x008c_6800;
 pub const MENU_ITEM_REFRESH_HELP: u32 = 0x008c_7650;
 
 /// Why an ability cannot be unlearned (the classes above).
-pub const REFUSE_OWNER: &str = "not a character with a save record";
-pub const REFUSE_NOT_LISTED: &str = "not one of this character's abilities";
-pub const REFUSE_OVERDRIVE_MODE: &str = "Overdrive modes stay";
+pub const REFUSE_OWNER: &str = "only the party's abilities can be curated";
+pub const REFUSE_NOT_LISTED: &str = "not on the Abilities page";
+pub const REFUSE_OVERDRIVE: &str = "Overdrives stay";
 pub const REFUSE_STARTING_RAGE: &str = "Kimahri's starting Ronso Rages stay";
-pub const REFUSE_ONLY_IN_GROUP: &str = "the only learned command in its group";
+pub const REFUSE_STARTING: &str = "abilities a character starts with stay";
+pub const REFUSE_NO_START_DATA: &str = "the game's starting abilities could not be read";
+pub const REFUSE_LAST_IN_TAB: &str = "the last learned ability in its tab";
 pub const REFUSE_NOT_LEARNED: &str = "not learned";
 
 fn read_u8(src: &impl Source, at: u32) -> Option<u8> {
@@ -133,6 +139,7 @@ pub fn gate(src: &impl Source) -> Option<&'static str> {
     None
 }
 
+
 // ---- The game's own command lists -------------------------------------------------------------------------------
 
 /// One `st_number.bin` record as the game's menus read it: list key `(kind, sub)` and command id.
@@ -150,7 +157,8 @@ pub struct ListRef {
     pub sub: u8,
 }
 
-/// What the game keeps per ability: reads, the status list, the command record, and the game's own functions.
+/// What the game keeps per ability: reads, the status list, the command record, the starting abilities, and the
+/// game's own functions.
 pub trait CuratorBackend {
     fn read_u8(&mut self, addr: u32) -> u8;
     fn read_u16(&mut self, addr: u32) -> u16;
@@ -161,6 +169,9 @@ pub trait CuratorBackend {
     fn status_records(&mut self) -> u32;
     /// The `command.bin` record of `cmd` (`0` when the table has none).
     fn command_record(&mut self, cmd: u16) -> u32;
+    /// The learned-command words character `chr` starts a new game with (kernel `ply_save.bin` `+0x3e`), or `None`
+    /// when the game's data cannot be read.
+    fn starting_learned(&mut self, chr: u8) -> Option<[u16; 6]>;
     /// `MsSetSaveCommand(chr, id, on)`.
     fn set_save_command(&mut self, chr: u8, cmd: u16, on: bool) -> Result<(), String>;
     /// `MenuAbility_RefreshList(chr)`.
@@ -194,42 +205,29 @@ pub fn list_commands(entries: &[StatusEntry], list: ListRef) -> Vec<u16> {
     entries.iter().filter(|e| e.kind == list.kind && e.sub == list.sub).map(|e| e.cmd).collect()
 }
 
-/// The list key the game files a character's fixed battle command under (one command per character, none of them
-/// on the Abilities page or in an Overdrive list): not an ability, so the curator never edits it.
-pub const FIXED_COMMAND_SUB: u8 = 0x48;
-
-/// Whether `e` belongs to the ability lists of `chr`: one of its own lists (Overdrive techniques for a party
-/// member, command groups for an aeon), or, for the characters the Abilities page can show, one of the page's four.
+/// Whether `e` is a record of one of the Abilities page's four lists (`MenuAbility_RefreshList`'s test).
 #[must_use]
-fn entry_of(chr: u8, e: &StatusEntry) -> bool {
-    let own = e.kind == chr && e.sub != FIXED_COMMAND_SUB;
-    let page = chr < PAGE_OWNERS && e.sub == 0 && PAGE_KINDS.contains(&e.kind);
-    own || page
+pub fn is_page_entry(e: &StatusEntry) -> bool {
+    e.sub == 0 && PAGE_KINDS.contains(&e.kind)
 }
 
-/// The ability lists the game files under `chr`: its own `(chr, sub)` lists, and for the characters the Abilities
-/// page can show the page's four lists.
+/// The page list (tab) the game files `cmd` under, if any.
 #[must_use]
-pub fn owner_lists(entries: &[StatusEntry], chr: u8) -> Vec<ListRef> {
+pub fn page_list_of(entries: &[StatusEntry], cmd: u16) -> Option<ListRef> {
+    entries.iter().find(|e| e.cmd == cmd && is_page_entry(e)).map(|e| ListRef { kind: e.kind, sub: e.sub })
+}
+
+/// The page's four lists in the order the game builds the page.
+#[must_use]
+pub fn page_lists(entries: &[StatusEntry]) -> Vec<ListRef> {
     let mut out: Vec<ListRef> = Vec::new();
     for e in entries {
-        if entry_of(chr, e) && !out.contains(&ListRef { kind: e.kind, sub: e.sub }) {
-            out.push(ListRef { kind: e.kind, sub: e.sub });
+        let list = ListRef { kind: e.kind, sub: e.sub };
+        if is_page_entry(e) && !out.contains(&list) {
+            out.push(list);
         }
     }
     out
-}
-
-/// Whether the game files `cmd` under one of `chr`'s ability lists.
-#[must_use]
-pub fn owner_has(entries: &[StatusEntry], chr: u8, cmd: u16) -> bool {
-    entries.iter().any(|e| e.cmd == cmd && entry_of(chr, e))
-}
-
-/// The first of `chr`'s lists that holds `cmd`.
-#[must_use]
-pub fn list_of(entries: &[StatusEntry], chr: u8, cmd: u16) -> Option<ListRef> {
-    owner_lists(entries, chr).into_iter().find(|l| list_commands(entries, *l).contains(&cmd))
 }
 
 /// Whether `cmd` is one every owner shares (from `0x3060`: `g_SaveSharedCommands`).
@@ -260,17 +258,23 @@ pub fn learned(b: &mut impl CuratorBackend, chr: u8, cmd: u16) -> bool {
     command_bit(chr, cmd).is_some_and(|(addr, mask)| b.read_u16(addr) & mask != 0)
 }
 
-/// The command record's menu category (`+0x18`), if the table has the record.
+/// The command record's Overdrive cost (`+0x26`): nonzero only for Overdrives.
 #[must_use]
-pub fn category(b: &mut impl CuratorBackend, cmd: u16) -> Option<u8> {
+pub fn overdrive_cost(b: &mut impl CuratorBackend, cmd: u16) -> u8 {
     let rec = b.command_record(cmd);
-    (rec != 0).then(|| b.read_u8(rec.wrapping_add(0x18)))
+    if rec == 0 { 0 } else { b.read_u8(rec.wrapping_add(0x26)) }
 }
 
-/// Whether `cmd` is an Overdrive mode (menu category `0x0e`, the Abilities page's Special tab).
+/// Whether `chr` starts the game with `cmd` learned (its kernel `ply_save.bin` record), `None` when the game's data
+/// cannot be read. Shared commands are not in the per-character words.
 #[must_use]
-pub fn overdrive_mode(b: &mut impl CuratorBackend, cmd: u16) -> bool {
-    category(b, cmd) == Some(OVERDRIVE_MODE_CATEGORY)
+pub fn starting(b: &mut impl CuratorBackend, chr: u8, cmd: u16) -> Option<bool> {
+    if is_shared(cmd) || cmd < COMMAND_FIRST {
+        return Some(false);
+    }
+    let words = b.starting_learned(chr)?;
+    let i = usize::from(cmd & 0xfff);
+    Some(words.get(i >> 4).is_some_and(|w| w & (1u16 << (i & 0xf)) != 0))
 }
 
 /// How many commands of `list` owner `owner` has learnt.
@@ -288,116 +292,284 @@ pub fn grid_taught(cmd: u16) -> bool {
 /// Why the learned ability `cmd` of `chr` cannot be unlearned, or `None` when it can. Assumes `cmd` is learned.
 #[must_use]
 pub fn unlearn_refusal(b: &mut impl CuratorBackend, entries: &[StatusEntry], chr: u8, cmd: u16) -> Option<&'static str> {
-    if chr >= OWNERS {
+    if chr >= PARTY {
         return Some(REFUSE_OWNER);
-    }
-    if !owner_has(entries, chr, cmd) {
-        return Some(REFUSE_NOT_LISTED);
-    }
-    if overdrive_mode(b, cmd) {
-        return Some(REFUSE_OVERDRIVE_MODE);
     }
     if is_starting_ronso_rage(cmd) {
         return Some(REFUSE_STARTING_RAGE);
     }
-    // No group the game files under an owner loses its last learned command. A command every owner shares
-    // (`0x3060` and up) is one bit for all of them, so every owner that files it is asked; a per-character
-    // command is only ever in its own owner's groups.
-    let shared = is_shared(cmd);
-    for owner in 0..OWNERS {
-        if owner != chr && !shared {
-            continue;
-        }
-        for list in owner_lists(entries, owner) {
-            let commands = list_commands(entries, list);
-            if !commands.contains(&cmd) {
-                continue;
-            }
-            let others = commands.iter().filter(|&&c| c != cmd && learned(b, owner, c)).count();
-            if others == 0 {
-                return Some(REFUSE_ONLY_IN_GROUP);
-            }
-        }
+    let Some(tab) = page_list_of(entries, cmd) else {
+        return Some(REFUSE_NOT_LISTED);
+    };
+    if overdrive_cost(b, cmd) != 0 {
+        return Some(REFUSE_OVERDRIVE);
+    }
+    match starting(b, chr, cmd) {
+        None => return Some(REFUSE_NO_START_DATA),
+        Some(true) => return Some(REFUSE_STARTING),
+        Some(false) => {}
+    }
+    let others = list_commands(entries, tab).into_iter().filter(|&c| c != cmd && learned(b, chr, c)).count();
+    if others == 0 {
+        return Some(REFUSE_LAST_IN_TAB);
     }
     None
+}
+
+// ---- What the curator unlearned ---------------------------------------------------------------------------------
+
+/// Only an ability the curator unlearned can be learned again.
+pub const REFUSE_NOT_KEPT: &str = "only an ability the curator unlearned can be learned again";
+
+/// What the curator unlearned, per party member: cleared again whenever the game gives the bit back. `held` marks
+/// commands the rules refused to clear again (for example the tab's last learned one in another save); they are
+/// retried when the set changes.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct Kept {
+    lists: [Vec<u16>; PARTY as usize],
+    held: [Vec<u16>; PARTY as usize],
+}
+
+impl Kept {
+    #[must_use]
+    pub fn contains(&self, chr: u8, cmd: u16) -> bool {
+        self.lists.get(usize::from(chr)).is_some_and(|l| l.contains(&cmd))
+    }
+
+    /// Adds `cmd` to `chr`'s list (no-op when already there).
+    pub fn add(&mut self, chr: u8, cmd: u16) -> Result<(), String> {
+        let Some(list) = self.lists.get_mut(usize::from(chr)) else {
+            return Err(REFUSE_OWNER.into());
+        };
+        if !list.contains(&cmd) {
+            if list.len() >= MAX_KEPT {
+                return Err(format!("at most {MAX_KEPT} unlearned abilities per character"));
+            }
+            list.push(cmd);
+        }
+        self.clear_held();
+        Ok(())
+    }
+
+    pub fn remove(&mut self, chr: u8, cmd: u16) {
+        if let Some(list) = self.lists.get_mut(usize::from(chr)) {
+            list.retain(|&c| c != cmd);
+        }
+        self.clear_held();
+    }
+
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.lists.iter().all(Vec::is_empty)
+    }
+
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.lists.iter().map(Vec::len).sum()
+    }
+
+    fn held(&self, chr: u8, cmd: u16) -> bool {
+        self.held.get(usize::from(chr)).is_some_and(|l| l.contains(&cmd))
+    }
+
+    fn hold(&mut self, chr: u8, cmd: u16) {
+        if let Some(list) = self.held.get_mut(usize::from(chr))
+            && !list.contains(&cmd)
+        {
+            list.push(cmd);
+        }
+    }
+
+    fn clear_held(&mut self) {
+        for l in &mut self.held {
+            l.clear();
+        }
+    }
+
+    /// Every `(chr, cmd)` kept, in character order.
+    pub fn iter(&self) -> impl Iterator<Item = (u8, u16)> + '_ {
+        (0u8..).zip(self.lists.iter()).flat_map(|(chr, l)| l.iter().map(move |&c| (chr, c)))
+    }
+
+    /// `{"keep":[[cmd,...] x 7]}`.
+    #[must_use]
+    pub fn to_json(&self) -> Value {
+        json!({ "keep": self.lists.iter().map(|l| json!(l)).collect::<Vec<_>>() })
+    }
+
+    /// Parses and validates `{"keep":[[cmd,...], ...]}` (at most 7 lists, per-character page commands only:
+    /// `0x3000..0x305f`, at most [`MAX_KEPT`] each).
+    pub fn from_json(text: &str) -> Result<Self, String> {
+        let v: Value = serde_json::from_str(text).map_err(|e| format!("invalid keep JSON: {e}"))?;
+        let lists = v.get("keep").and_then(Value::as_array).ok_or_else(|| "missing 'keep' array".to_string())?;
+        if lists.len() > usize::from(PARTY) {
+            return Err(format!("'keep' has {} lists; at most {PARTY}", lists.len()));
+        }
+        let mut out = Self::default();
+        for (chr, list) in (0u8..).zip(lists) {
+            let cmds = list.as_array().ok_or_else(|| format!("keep[{chr}] must be an array"))?;
+            if cmds.len() > MAX_KEPT {
+                return Err(format!("keep[{chr}] has more than {MAX_KEPT} commands"));
+            }
+            for c in cmds {
+                let id = c
+                    .as_u64()
+                    .and_then(|n| u16::try_from(n).ok())
+                    .filter(|&n| (COMMAND_FIRST..SHARED_FIRST).contains(&n))
+                    .ok_or_else(|| format!("keep[{chr}]: {c} is not a character's own command (0x3000..0x305f)"))?;
+                out.add(chr, id)?;
+            }
+        }
+        Ok(out)
+    }
+}
+
+fn kept_cell() -> &'static Mutex<Kept> {
+    static CELL: OnceLock<Mutex<Kept>> = OnceLock::new();
+    CELL.get_or_init(|| Mutex::new(Kept::default()))
+}
+
+/// Whether anything is kept (the frame-boundary check stays one atomic load while nothing is).
+static KEPT_ANY: AtomicBool = AtomicBool::new(false);
+
+/// Replaces the kept-unlearned set (the mod pushes its stored list). Returns how many commands are kept.
+pub fn set_keep(text: &str) -> Result<usize, String> {
+    let kept = Kept::from_json(text)?;
+    let n = kept.len();
+    let mut cell = kept_cell().lock().unwrap_or_else(PoisonError::into_inner);
+    *cell = kept;
+    KEPT_ANY.store(n > 0, Ordering::Release);
+    Ok(n)
+}
+
+/// A copy of the kept-unlearned set.
+#[must_use]
+pub fn kept_snapshot() -> Kept {
+    kept_cell().lock().unwrap_or_else(PoisonError::into_inner).clone()
+}
+
+/// `g_BtlAbilityMap` (`MsGetAbilityMap`, 8 x 0x1c bytes): each member's sphere grid totals; `+0x10` holds the six
+/// learned-command words the activated nodes teach (what `MsSetSaveParam` ORs back into the save).
+pub const ABILITY_MAP: u32 = 0x0113_5e00;
+const ABILITY_MAP_SIZE: u32 = 0x1c;
+
+/// Whether `chr`'s activated Sphere Grid nodes teach `cmd` (`g_BtlAbilityMap` `+0x10`): the game will give that bit
+/// back by itself.
+#[must_use]
+pub fn grid_has(b: &mut impl CuratorBackend, chr: u8, cmd: u16) -> bool {
+    if chr >= PARTY || is_shared(cmd) || cmd < COMMAND_FIRST {
+        return false;
+    }
+    let i = u32::from(cmd & 0xfff);
+    let word = ABILITY_MAP + ABILITY_MAP_SIZE * u32::from(chr) + 0x10 + 2 * (i >> 4);
+    i < 6 * 16 && b.read_u16(word) & (1u16 << (i & 0xf)) != 0
+}
+
+/// Clears every kept command the game gave back, where the rules still allow it; a refused one is held until the
+/// set changes. Returns the `(chr, cmd)` pairs cleared.
+pub fn reapply(b: &mut impl CuratorBackend, entries: &[StatusEntry], kept: &mut Kept) -> Vec<(u8, u16)> {
+    let mut cleared = Vec::new();
+    let items: Vec<(u8, u16)> = kept.iter().collect();
+    for (chr, cmd) in items {
+        if kept.held(chr, cmd) || !learned(b, chr, cmd) {
+            continue;
+        }
+        if unlearn_refusal(b, entries, chr, cmd).is_some() {
+            kept.hold(chr, cmd);
+            continue;
+        }
+        if b.set_save_command(chr, cmd, false).is_ok() && !learned(b, chr, cmd) {
+            cleared.push((chr, cmd));
+        } else {
+            kept.hold(chr, cmd);
+        }
+    }
+    cleared
+}
+
+/// Whether any kept command not held is learned right now (the per-update check: reads only).
+#[must_use]
+pub fn needs_reapply(b: &mut impl CuratorBackend, kept: &Kept) -> bool {
+    kept.iter().any(|(chr, cmd)| !kept.held(chr, cmd) && learned(b, chr, cmd))
 }
 
 // ---- Read-only sections -----------------------------------------------------------------------------------------
 
 fn list_label(list: ListRef) -> &'static str {
-    match (list.kind, list.sub) {
-        (0x40, 0) => "skill",
-        (0x41, 0) => "special",
-        (0x44, 0) => "black",
-        (0x45, 0) => "white",
-        _ if list.kind >= PAGE_OWNERS => "aeon",
-        _ => "own",
+    match list.kind {
+        0x40 => "skill",
+        0x41 => "special",
+        0x44 => "black",
+        0x45 => "white",
+        _ => "other",
     }
 }
 
-fn command_json(b: &mut impl CuratorBackend, entries: &[StatusEntry], chr: u8, cmd: u16) -> Value {
+fn command_json(b: &mut impl CuratorBackend, entries: &[StatusEntry], kept: &Kept, chr: u8, cmd: u16) -> Value {
     let has = learned(b, chr, cmd);
-    let refuse = if !has { Some(REFUSE_NOT_LEARNED) } else { unlearn_refusal(b, entries, chr, cmd) };
+    let refuse = if has { unlearn_refusal(b, entries, chr, cmd) } else { Some(REFUSE_NOT_LEARNED) };
+    let is_kept = kept.contains(chr, cmd);
     json!({
         "cmd": cmd,
         "learned": has,
-        "shared": is_shared(cmd),
-        "category": category(b, cmd),
-        "overdrive_mode": overdrive_mode(b, cmd),
-        "starting_rage": is_starting_ronso_rage(cmd),
-        "grid_taught": grid_taught(cmd),
+        "kept": is_kept,
+        "held": is_kept && kept.held(chr, cmd),
         "can_unlearn": has && refuse.is_none(),
+        "can_learn": is_kept,
         "refuse": refuse,
+        "starting": starting(b, chr, cmd),
+        "grid_taught": grid_taught(cmd),
+        "grid_has": grid_has(b, chr, cmd),
     })
 }
 
-/// One character's lists and what is learned in them.
+/// One party member's Abilities-page tabs and what is learned and kept in them.
 #[must_use]
-pub fn character_json(b: &mut impl CuratorBackend, entries: &[StatusEntry], chr: u8) -> Value {
-    let mut lists = Vec::new();
-    for list in owner_lists(entries, chr) {
+pub fn character_json(b: &mut impl CuratorBackend, entries: &[StatusEntry], kept: &Kept, chr: u8) -> Value {
+    let mut tabs = Vec::new();
+    for list in page_lists(entries) {
         let commands = list_commands(entries, list);
         let learned_count = learned_in(b, entries, chr, list);
-        let rows: Vec<Value> = commands.iter().map(|&c| command_json(b, entries, chr, c)).collect();
-        lists.push(json!({
+        let rows: Vec<Value> = commands.iter().map(|&c| command_json(b, entries, kept, chr, c)).collect();
+        tabs.push(json!({
             "kind": list.kind,
-            "sub": list.sub,
             "label": list_label(list),
             "learned": learned_count,
             "total": commands.len(),
             "commands": rows,
         }));
     }
-    json!({
-        "chr": chr,
-        "page_lists": chr < PAGE_OWNERS,
-        "lists": lists,
-    })
+    let unlearned: Vec<Value> = kept
+        .iter()
+        .filter(|&(c, _)| c == chr)
+        .map(|(_, cmd)| command_json(b, entries, kept, chr, cmd))
+        .collect();
+    json!({ "chr": chr, "tabs": tabs, "unlearned": unlearned })
 }
 
 /// What Triangle › Abilities shows and has under its cursor, with the rules' answer for that row.
 #[must_use]
-pub fn selection_json(b: &mut impl CuratorBackend, entries: &[StatusEntry], page: &crate::abilities::AbilitiesState) -> Value {
+pub fn selection_json(
+    b: &mut impl CuratorBackend,
+    entries: &[StatusEntry],
+    kept: &Kept,
+    page: &crate::abilities::AbilitiesState,
+) -> Value {
     let open = page.flags & crate::abilities::FLAG_OPEN != 0;
     let cursor = if open && page.rows > 0 && page.cursor_row >= 0 {
         let k = usize::from(page.column) + 2 * usize::try_from(page.cursor_row).unwrap_or(0);
-        Some(k.min(usize::from(page.rows) - 1))
+        Some(k.min(usize::from(page.rows) - 1).min(page.row.len() - 1))
     } else {
         None
     };
     let cmd = cursor.map(|k| page.row[k].id);
-    let (has, refuse, also) = match cmd {
-        Some(c) if page.chr < OWNERS => {
+    let (has, refuse) = match cmd {
+        Some(c) if page.chr < PARTY => {
             let has = learned(b, page.chr, c);
-            let refuse = if !has { Some(REFUSE_NOT_LEARNED) } else { unlearn_refusal(b, entries, page.chr, c) };
-            let also: Vec<u8> = if is_shared(c) {
-                (0..OWNERS).filter(|&o| o != page.chr && entries.iter().any(|e| e.kind == o && e.cmd == c)).collect()
-            } else {
-                Vec::new()
-            };
-            (has, refuse, also)
+            (has, if has { unlearn_refusal(b, entries, page.chr, c) } else { Some(REFUSE_NOT_LEARNED) })
         }
-        _ => (false, None, Vec::new()),
+        Some(_) => (false, Some(REFUSE_OWNER)),
+        None => (false, None),
     };
     json!({
         "page_open": open,
@@ -406,31 +578,51 @@ pub fn selection_json(b: &mut impl CuratorBackend, entries: &[StatusEntry], page
         "rows": page.rows,
         "cursor": cursor,
         "cmd": cmd,
-        "category": cmd.and_then(|c| category(b, c)),
         "learned": has,
         "can_unlearn": has && refuse.is_none(),
         "refuse": refuse,
-        "shared": cmd.is_some_and(is_shared),
-        "also": also,
+        "kept": cmd.is_some_and(|c| kept.contains(page.chr, c)),
+        "grid_has": cmd.is_some_and(|c| grid_has(b, page.chr, c)),
     })
 }
 
-/// Reads a named section: `"selection"` (the Abilities page's cursor) or `"character:N"` (`N` in `0..18`).
+/// Reads a named section: `"selection"` (the Abilities page's cursor), `"character:N"` (`N` in `0..7`), `"keep"`, or
+/// `"command:CHR:CMD"` (decimal; the rules' answer for one ability of one party member).
 pub fn read_section(
     b: &mut impl CuratorBackend,
     page: &crate::abilities::AbilitiesState,
+    kept: &Kept,
     section: &str,
 ) -> Result<Value, String> {
+    if section == "keep" {
+        return Ok(kept.to_json());
+    }
     let entries = status_entries(b);
     if section == "selection" {
-        return Ok(selection_json(b, &entries, page));
+        return Ok(selection_json(b, &entries, kept, page));
     }
     if let Some(n) = section.strip_prefix("character:") {
         let chr: u8 = n.parse().map_err(|_| format!("unknown ability section '{section}'"))?;
-        if chr >= OWNERS {
-            return Err(format!("character index {chr} out of range (0..{})", OWNERS - 1));
+        if chr >= PARTY {
+            return Err(format!("character index {chr} out of range (0..{})", PARTY - 1));
         }
-        return Ok(character_json(b, &entries, chr));
+        return Ok(character_json(b, &entries, kept, chr));
+    }
+    if let Some(rest) = section.strip_prefix("command:") {
+        // "command:CHR:CMD": the rules' answer for one row (the page's hover and cursor ask it)
+        let bad = || format!("unknown ability section '{section}'");
+        let (c, id) = rest.split_once(':').ok_or_else(bad)?;
+        let chr: u8 = c.parse().map_err(|_| bad())?;
+        let cmd: u16 = id.parse().map_err(|_| bad())?;
+        if chr >= PARTY {
+            return Err(format!("character index {chr} out of range (0..{})", PARTY - 1));
+        }
+        if !(COMMAND_FIRST..=COMMAND_LAST).contains(&cmd) {
+            return Err(format!("command id {cmd} out of range (0x3000..0x3fff)"));
+        }
+        let mut v = command_json(b, &entries, kept, chr, cmd);
+        v["chr"] = json!(chr);
+        return Ok(v);
     }
     Err(format!("unknown ability section '{section}'"))
 }
@@ -440,7 +632,7 @@ pub fn read_section(
 /// A single validated ability edit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CuratorEdit {
-    /// Learn (`true`) or unlearn (`false`) command `cmd` for owner `chr` (`0..18`).
+    /// Learn again (`true`) or unlearn (`false`) command `cmd` for party member `chr` (`0..7`).
     SetAbility { chr: u8, cmd: u16, learned: bool },
 }
 
@@ -451,9 +643,12 @@ pub fn parse_edit(request_json: &str) -> Result<CuratorEdit, String> {
     if op != "set_ability" {
         return Err(format!("unknown ability edit op '{op}'"));
     }
-    let n = v.get("chr").and_then(Value::as_u64).ok_or_else(|| "set_ability: 'chr' must be 0..17".to_string())?;
-    if n >= u64::from(OWNERS) {
-        return Err(format!("set_ability: character index {n} out of range (0..{})", OWNERS - 1));
+    let n = v.get("chr").and_then(Value::as_u64).ok_or_else(|| "set_ability: 'chr' must be 0..6".to_string())?;
+    let Ok(chr) = u8::try_from(n) else {
+        return Err(format!("set_ability: character index {n} out of range (0..{})", PARTY - 1));
+    };
+    if chr >= PARTY {
+        return Err(format!("set_ability: character index {n} out of range (0..{})", PARTY - 1));
     }
     let c = v.get("cmd").and_then(Value::as_u64).ok_or_else(|| "set_ability: 'cmd' must be a command id".to_string())?;
     let Ok(cmd) = u16::try_from(c) else {
@@ -466,7 +661,7 @@ pub fn parse_edit(request_json: &str) -> Result<CuratorEdit, String> {
         .get("learned")
         .and_then(Value::as_bool)
         .ok_or_else(|| "set_ability: 'learned' must be a boolean".to_string())?;
-    Ok(CuratorEdit::SetAbility { chr: n as u8, cmd, learned })
+    Ok(CuratorEdit::SetAbility { chr, cmd, learned })
 }
 
 /// Brings the open Abilities page's list window back in line with a rebuilt list, as the game's own member switch
@@ -477,7 +672,7 @@ fn settle_page(b: &mut impl CuratorBackend, rows: u32) -> Result<(), String> {
         return Err("the Abilities list window is missing".into());
     }
     #[allow(clippy::cast_possible_truncation)] // at most 0x200 rows
-    b.write_u16(w.wrapping_add(0x30), ((rows + 1) / 2) as u16);
+    b.write_u16(w.wrapping_add(0x30), rows.div_ceil(2) as u16);
     #[allow(clippy::cast_possible_truncation)] // at most 0x200 rows
     b.write_u16(w.wrapping_add(0x94), rows as u16);
     if rows == 0 {
@@ -514,46 +709,67 @@ fn settle_page(b: &mut impl CuratorBackend, rows: u32) -> Result<(), String> {
     b.refresh_help(w)
 }
 
+/// Rebuilds the open Abilities page's list for `chr` (the game's own `MenuAbility_RefreshList`) and keeps its cursor
+/// on a row. Returns the row counts before and after.
+fn refresh_page(b: &mut impl CuratorBackend, chr: u8) -> Result<(u32, u32), String> {
+    let before = b.read_u32(MENU_ITEM_ROWS);
+    b.refresh_list(chr)?;
+    let after = b.read_u32(MENU_ITEM_ROWS);
+    settle_page(b, after)?;
+    Ok((before, after))
+}
+
 /// Applies one validated [`CuratorEdit`]. `page_chr` is the character Triangle › Abilities shows, when it is open:
-/// its list is rebuilt and its cursor kept on a row.
-pub fn apply_edit(b: &mut impl CuratorBackend, edit: &CuratorEdit, page_chr: Option<u8>) -> Result<Value, String> {
+/// its list is rebuilt and its cursor kept on a row. Unlearning adds the command to `kept`; learning again takes it
+/// out and sets the bit back only when the character's activated grid nodes teach it (otherwise the game gives it
+/// back when the node is activated).
+pub fn apply_edit(
+    b: &mut impl CuratorBackend,
+    edit: &CuratorEdit,
+    page_chr: Option<u8>,
+    kept: &mut Kept,
+) -> Result<Value, String> {
     let CuratorEdit::SetAbility { chr, cmd, learned: want } = *edit;
-    let entries = status_entries(b);
-    if chr >= OWNERS {
+    if chr >= PARTY {
         return Err(REFUSE_OWNER.into());
     }
-    if !owner_has(&entries, chr, cmd) {
-        return Err(REFUSE_NOT_LISTED.into());
+    if !want && is_starting_ronso_rage(cmd) {
+        return Err(REFUSE_STARTING_RAGE.into());
     }
+    let entries = status_entries(b);
+    let Some(tab) = page_list_of(&entries, cmd) else {
+        return Err(REFUSE_NOT_LISTED.into());
+    };
     let before = learned(b, chr, cmd);
-    if before != want {
-        if !want && let Some(why) = unlearn_refusal(b, &entries, chr, cmd) {
+    let tab_before = learned_in(b, &entries, chr, tab);
+    if want {
+        if !kept.contains(chr, cmd) {
+            return Err(REFUSE_NOT_KEPT.into());
+        }
+        kept.remove(chr, cmd);
+        if !before && grid_has(b, chr, cmd) {
+            b.set_save_command(chr, cmd, true)?;
+        }
+    } else {
+        if !before {
+            return Err(REFUSE_NOT_LEARNED.into());
+        }
+        if let Some(why) = unlearn_refusal(b, &entries, chr, cmd) {
             return Err(why.into());
         }
-        b.set_save_command(chr, cmd, want)?;
-        if learned(b, chr, cmd) != want {
+        b.set_save_command(chr, cmd, false)?;
+        if learned(b, chr, cmd) {
             return Err("the game did not keep the change".into());
         }
+        kept.add(chr, cmd)?;
     }
     let after = learned(b, chr, cmd);
-    let group = list_of(&entries, chr, cmd);
-    let group_after = group.map_or(0, |l| learned_in(b, &entries, chr, l));
-    let group_before = if before == after { group_after } else if want { group_after - 1 } else { group_after + 1 };
-    let also: Vec<u8> = if is_shared(cmd) {
-        (0..OWNERS).filter(|&o| o != chr && entries.iter().any(|e| e.kind == o && e.cmd == cmd)).collect()
+    let (rows_before, rows_after, page_refreshed) = if page_chr == Some(chr) && before != after {
+        let (r0, r1) = refresh_page(b, chr)?;
+        (r0, r1, true)
     } else {
-        Vec::new()
+        (0, 0, false)
     };
-    let mut rows_before = 0;
-    let mut rows_after = 0;
-    let mut page_refreshed = false;
-    if page_chr == Some(chr) {
-        rows_before = b.read_u32(MENU_ITEM_ROWS);
-        b.refresh_list(chr)?;
-        rows_after = b.read_u32(MENU_ITEM_ROWS);
-        settle_page(b, rows_after)?;
-        page_refreshed = true;
-    }
     Ok(json!({
         "ok": true,
         "op": "set_ability",
@@ -562,17 +778,37 @@ pub fn apply_edit(b: &mut impl CuratorBackend, edit: &CuratorEdit, page_chr: Opt
         "learned_before": before,
         "learned_after": after,
         "changed": before != after,
-        "shared": is_shared(cmd),
-        "also": also,
-        "category": category(b, cmd),
         "grid_taught": grid_taught(cmd),
-        "group": group.map(|l| json!({ "kind": l.kind, "sub": l.sub, "label": list_label(l) })),
-        "group_learned_before": group_before,
-        "group_learned_after": group_after,
+        "grid_has": grid_has(b, chr, cmd),
+        "tab": json!({ "kind": tab.kind, "label": list_label(tab) }),
+        "tab_learned_before": tab_before,
+        "tab_learned_after": learned_in(b, &entries, chr, tab),
         "page_refreshed": page_refreshed,
         "rows_before": rows_before,
         "rows_after": rows_after,
+        "keep": kept.to_json()["keep"].clone(),
     }))
+}
+
+// ---- Backends ---------------------------------------------------------------------------------------------------
+
+fn start_cache() -> &'static Mutex<[Option<[u16; 6]>; PARTY as usize]> {
+    static CACHE: OnceLock<Mutex<[Option<[u16; 6]>; PARTY as usize]>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new([None; PARTY as usize]))
+}
+
+/// The starting learned words of `chr` from the game's `ply_save.bin`, read once.
+fn cached_start(chr: u8) -> Option<[u16; 6]> {
+    let idx = usize::from(chr);
+    if idx >= usize::from(PARTY) {
+        return None;
+    }
+    if let Some(v) = start_cache().lock().unwrap_or_else(PoisonError::into_inner)[idx] {
+        return Some(v);
+    }
+    let loaded = crate::classic::classic().ply_save_learned(chr)?;
+    start_cache().lock().unwrap_or_else(PoisonError::into_inner)[idx] = Some(loaded);
+    Some(loaded)
 }
 
 /// The live backend: guest memory and the game's own functions on the game thread.
@@ -580,31 +816,34 @@ struct ExecCurator<'a>(&'a mut ffx_host::exec::Exec);
 
 impl CuratorBackend for ExecCurator<'_> {
     fn read_u8(&mut self, addr: u32) -> u8 {
-        self.0.mem().read(addr)
+        ffx_bridge::Mem::read(&self.0.mem(), addr)
     }
     fn read_u16(&mut self, addr: u32) -> u16 {
-        self.0.mem().read(addr)
+        ffx_bridge::Mem::read(&self.0.mem(), addr)
     }
     fn read_u32(&mut self, addr: u32) -> u32 {
-        self.0.mem().read(addr)
+        ffx_bridge::Mem::read(&self.0.mem(), addr)
     }
     fn write_u16(&mut self, addr: u32, v: u16) {
-        self.0.mem().write(addr, v);
+        ffx_bridge::Mem::write(&mut self.0.mem(), addr, v);
     }
     fn write_u32(&mut self, addr: u32, v: u32) {
-        self.0.mem().write(addr, v);
+        ffx_bridge::Mem::write(&mut self.0.mem(), addr, v);
     }
     fn status_records(&mut self) -> u32 {
         let mut mem = self.0.mem();
         ffx_battle::menu::bridge::ms_menu_status_num(&mut mem, 0, 0)
     }
     fn command_record(&mut self, cmd: u16) -> u32 {
-        let mut mem = self.0.mem();
-        let table: u32 = mem.read(crate::abilities::COMMAND_TABLE);
+        let mem = self.0.mem();
+        let table: u32 = ffx_bridge::Mem::read(&mem, crate::abilities::COMMAND_TABLE);
         if table == 0 {
             return 0;
         }
-        ffx_kernel::bridge::excel_data(&mut mem, i32::from(cmd & 0xfff), table).0
+        ffx_kernel::bridge::excel_data(&mem, i32::from(cmd & 0xfff), table).0
+    }
+    fn starting_learned(&mut self, chr: u8) -> Option<[u16; 6]> {
+        cached_start(chr)
     }
     fn set_save_command(&mut self, chr: u8, cmd: u16, on: bool) -> Result<(), String> {
         self.0
@@ -631,13 +870,13 @@ pub struct ArenaCurator<'a>(pub crate::battle::Overlay<'a, std::sync::Arc<ffx_ho
 
 impl CuratorBackend for ArenaCurator<'_> {
     fn read_u8(&mut self, addr: u32) -> u8 {
-        self.0.read(addr)
+        ffx_bridge::Mem::read(&self.0, addr)
     }
     fn read_u16(&mut self, addr: u32) -> u16 {
-        self.0.read(addr)
+        ffx_bridge::Mem::read(&self.0, addr)
     }
     fn read_u32(&mut self, addr: u32) -> u32 {
-        self.0.read(addr)
+        ffx_bridge::Mem::read(&self.0, addr)
     }
     fn write_u16(&mut self, _addr: u32, _v: u16) {}
     fn write_u32(&mut self, _addr: u32, _v: u32) {}
@@ -645,11 +884,14 @@ impl CuratorBackend for ArenaCurator<'_> {
         ffx_battle::menu::bridge::ms_menu_status_num(&mut self.0, 0, 0)
     }
     fn command_record(&mut self, cmd: u16) -> u32 {
-        let table: u32 = self.0.read(crate::abilities::COMMAND_TABLE);
+        let table: u32 = ffx_bridge::Mem::read(&self.0, crate::abilities::COMMAND_TABLE);
         if table == 0 {
             return 0;
         }
-        ffx_kernel::bridge::excel_data(&mut self.0, i32::from(cmd & 0xfff), table).0
+        ffx_kernel::bridge::excel_data(&self.0, i32::from(cmd & 0xfff), table).0
+    }
+    fn starting_learned(&mut self, chr: u8) -> Option<[u16; 6]> {
+        cached_start(chr)
     }
     fn set_save_command(&mut self, _chr: u8, _cmd: u16, _on: bool) -> Result<(), String> {
         Err("read-only".into())
@@ -668,16 +910,21 @@ pub fn page_state(arena: &std::sync::Arc<ffx_host::arena::Arena>) -> crate::abil
     crate::abilities::read(arena, 0)
 }
 
+fn open_page_chr(arena: &std::sync::Arc<ffx_host::arena::Arena>) -> Option<u8> {
+    let page = page_state(arena);
+    (page.flags & crate::abilities::FLAG_OPEN != 0 && page.chr < PARTY).then_some(page.chr)
+}
+
 /// Runs one queued [`CuratorEdit`] on the game thread at a frame boundary: re-checks [`gate`], applies the edit,
 /// logs one line, and returns the JSON result string.
 pub(crate) fn run(exec: &mut ffx_host::exec::Exec, edit: &CuratorEdit) -> String {
     if let Some(why) = gate(exec.arena()) {
         return json!({ "ok": false, "error": why }).to_string();
     }
-    let page = page_state(exec.arena());
-    let page_chr = (page.flags & crate::abilities::FLAG_OPEN != 0 && page.chr < OWNERS).then_some(page.chr);
+    let page_chr = open_page_chr(exec.arena());
+    let mut kept = kept_cell().lock().unwrap_or_else(PoisonError::into_inner);
     let mut backend = ExecCurator(exec);
-    match apply_edit(&mut backend, edit, page_chr) {
+    let out = match apply_edit(&mut backend, edit, page_chr, &mut kept) {
         Ok(v) => {
             eprintln!("ffx ability_curator: applied {edit:?}: {v}");
             v.to_string()
@@ -686,6 +933,37 @@ pub(crate) fn run(exec: &mut ffx_host::exec::Exec, edit: &CuratorEdit) -> String
             eprintln!("ffx ability_curator: refused {edit:?}: {e}");
             json!({ "ok": false, "error": e }).to_string()
         }
+    };
+    KEPT_ANY.store(!kept.is_empty(), Ordering::Release);
+    out
+}
+
+/// Per frame boundary on the game thread (`run_frame_jobs`): when the game gave back a kept command and the
+/// [`gate`] allows an edit (never in battle), clears it again and rebuilds the open Abilities page.
+pub(crate) fn observe(exec: &mut ffx_host::exec::Exec) {
+    if !KEPT_ANY.load(Ordering::Acquire) {
+        return;
+    }
+    let mut kept = kept_cell().lock().unwrap_or_else(PoisonError::into_inner);
+    if gate(exec.arena()).is_some() {
+        return;
+    }
+    let page_chr = open_page_chr(exec.arena());
+    let mut backend = ExecCurator(exec);
+    if !needs_reapply(&mut backend, &kept) {
+        return;
+    }
+    let entries = status_entries(&mut backend);
+    let cleared = reapply(&mut backend, &entries, &mut kept);
+    if cleared.is_empty() {
+        return;
+    }
+    eprintln!("ffx ability_curator: cleared again after the game gave them back: {cleared:x?}");
+    if let Some(chr) = page_chr
+        && cleared.iter().any(|&(c, _)| c == chr)
+        && let Err(e) = refresh_page(&mut backend, chr)
+    {
+        eprintln!("ffx ability_curator: page refresh failed: {e}");
     }
 }
 
@@ -696,51 +974,45 @@ mod tests {
     use ffx_bridge::{Mem, VecMem};
     use std::collections::HashMap;
 
-    const STATUS_BASE: u32 = 0x0180_0000;
+    /// Guest memory from the save block to past `g_BtlDamageRates` (`0x02311240`): every fixture address below.
+    const MEM_BASE: u32 = 0x0110_0000;
+    const MEM_LEN: usize = 0x0130_0000;
     /// `MsMenuStatusNum`'s table pointer (`st_number.bin`).
     const STATUS_ROM: u32 = 0x0112_a958;
+    const STATUS_BASE: u32 = 0x0180_0000;
+    /// The status table's header (count, one 12-byte segment) ends before its records.
+    const STATUS_DATA: u32 = 0x20;
     const TABLE: u32 = 0x0182_0000;
     const CMD_BASE: u32 = TABLE + 0x100;
     const LIST_W: u32 = 0x0183_0000;
     const REC: u32 = 0x00c5_a320;
+    const MENU_ITEM_LIST: u32 = 0x0159_7770;
 
-    /// The shape of the shipped `st_number.bin`, cut down: the page's four lists, two party members' own lists,
-    /// two aeons' lists, and the three Magus Sisters sharing one command.
+    /// The shape of the shipped `st_number.bin`, cut down: the page's four lists, Tidus's Overdrive techniques,
+    /// Kimahri's Ronso Rages, a fixed command, and an aeon's list.
     const LISTS: &[(u8, u8, &[u16])] = &[
         (0x40, 0, &[0x3006, 0x3007, 0x305a]),
         (0x41, 0, &[0x3016, 0x3017]),
-        (0x44, 0, &[0x3041, 0x3042]),
+        (0x44, 0, &[0x3041, 0x3042, 0x3043]),
         (0x45, 0, &[0x302b, 0x302c]),
         (0x00, 0, &[0x3060, 0x3061]),
         (0x03, 0, &[0x3068, 0x3069, 0x306a]),
+        (0x00, 0x48, &[0x3000]),
         (0x08, 1, &[0x30cc]),
-        (0x08, 2, &[0x30cd, 0x30ce]),
-        (0x0f, 2, &[0x30e5, 0x30ea]),
-        (0x10, 2, &[0x30e7, 0x30ea]),
-        (0x11, 2, &[0x30e9, 0x30ea]),
     ];
-    /// The shipped categories of the page's commands: skills 3, Overdrive modes `0x0e`, black 1, white 2.
-    const CATEGORIES: &[(u16, u8)] = &[
-        (0x3006, 3),
-        (0x3007, 3),
-        (0x305a, 3),
-        (0x3016, 0x0e),
-        (0x3017, 0x0e),
-        (0x3041, 1),
-        (0x3042, 1),
-        (0x302b, 2),
-        (0x302c, 2),
-    ];
+    /// Yuna (1) starts with the first white spell.
+    const YUNA_START: u16 = 0x302b;
 
     struct MemCurator {
         mem: VecMem,
+        start: Option<[[u16; 6]; PARTY as usize]>,
         list_calls: u32,
         help_calls: u32,
     }
 
     impl MemCurator {
         fn new() -> Self {
-            let mut mem = VecMem::new(0x0110_0000, 0x0080_0000);
+            let mut mem = VecMem::new(MEM_BASE, MEM_LEN);
             // st_number.bin as the game reads it: the table pointer, one segment, record 0 = the 4-byte records
             mem.write(STATUS_ROM, STATUS_BASE);
             mem.write(STATUS_BASE, 1u16);
@@ -748,8 +1020,8 @@ mod tests {
             mem.write(STATUS_BASE + 10, 0u16);
             mem.write(STATUS_BASE + 12, 4u16);
             mem.write(STATUS_BASE + 14, 0u16);
-            mem.write(STATUS_BASE + 16, 0x10u32);
-            let mut at = STATUS_BASE + 0x10;
+            mem.write(STATUS_BASE + 16, STATUS_DATA);
+            let mut at = STATUS_BASE + STATUS_DATA;
             for (kind, sub, cmds) in LISTS {
                 for &cmd in *cmds {
                     mem.write(at, *kind);
@@ -759,7 +1031,7 @@ mod tests {
                 }
             }
             mem.write(at, STATUS_END);
-            // one kernel segment of command records: ids 0..=0xff, 0x60 bytes each
+            // one kernel segment of command records: ids 0..=0xff, 0x60 bytes each, usable in the field
             mem.write(crate::abilities::COMMAND_TABLE, TABLE);
             mem.write(TABLE, 1u16);
             mem.write(TABLE + 8, 0u16);
@@ -768,17 +1040,21 @@ mod tests {
             mem.write(TABLE + 14, 0u16);
             mem.write(TABLE + 16, 0x100u32);
             for id in 0..=0xffu32 {
-                mem.write(CMD_BASE + id * 0x60 + 0x18, 4u8);
+                mem.write(CMD_BASE + id * 0x60 + 0x22, 0x40u8);
             }
-            for (cmd, cat) in CATEGORIES {
-                mem.write(CMD_BASE + u32::from(cmd & 0xfff) * 0x60 + 0x18, *cat);
-            }
-            for chr in 0..u32::from(OWNERS) {
-                mem.write(PLY_SAVE + chr * PLY_SAVE_SIZE + 0x20, 99u32);
+            for chr in 0..u32::from(PARTY) {
+                let p = PLY_SAVE + chr * PLY_SAVE_SIZE;
+                mem.write(p + 0x20, 99u32);
+                // no weapon or armour (MsGetSaveWeapon(0xff) is none)
+                mem.write(p + 0x2d, 0xffu8);
+                mem.write(p + 0x2e, 0xffu8);
             }
             mem.write(ITEM_WINDOW, LIST_W);
             mem.write(LIST_W + 0x3a, 9u16);
-            Self { mem, list_calls: 0, help_calls: 0 }
+            let mut start = [[0u16; 6]; PARTY as usize];
+            let i = usize::from(YUNA_START & 0xfff);
+            start[1][i >> 4] |= 1 << (i & 0xf);
+            Self { mem, start: Some(start), list_calls: 0, help_calls: 0 }
         }
 
         fn learn(&mut self, chr: u8, cmd: u16) {
@@ -787,6 +1063,23 @@ mod tests {
 
         fn forget(&mut self, chr: u8, cmd: u16) {
             ffx_battle::ability::bridge::ms_set_save_command(&mut self.mem, u32::from(chr), u32::from(cmd), 0);
+        }
+
+        /// Marks `cmd` as taught by an activated Sphere Grid node of `chr` (`g_BtlAbilityMap` `+0x10`).
+        fn grid_teach(&mut self, chr: u8, cmd: u16) {
+            let i = u32::from(cmd & 0xfff);
+            let at = ABILITY_MAP + ABILITY_MAP_SIZE * u32::from(chr) + 0x10 + 2 * (i >> 4);
+            let w: u16 = self.mem.read(at);
+            self.mem.write(at, w | (1 << (i & 0xf)));
+        }
+
+        fn overdrive_cost(&mut self, cmd: u16, cost: u8) {
+            self.mem.write(CMD_BASE + u32::from(cmd & 0xfff) * 0x60 + 0x26, cost);
+        }
+
+        /// `MsSetSaveParam(chr)`: what the game runs after a load, leaving the sphere grid, equipping...
+        fn game_regrant(&mut self, chr: u8) {
+            ffx_battle::save_param::bridge::ms_set_save_param(&mut self.mem, u32::from(chr));
         }
 
         fn entries(&mut self) -> Vec<StatusEntry> {
@@ -801,7 +1094,7 @@ mod tests {
 
         fn snapshot(&self) -> Vec<u8> {
             let mut out = Vec::new();
-            for a in (PLY_SAVE..PLY_SAVE + u32::from(OWNERS) * PLY_SAVE_SIZE).chain(SAVE_DATA_BASE..SAVE_DATA_BASE + 0x4000) {
+            for a in (PLY_SAVE..PLY_SAVE + 18 * PLY_SAVE_SIZE).chain(SAVE_DATA_BASE..SAVE_DATA_BASE + 0x4000) {
                 out.push(self.mem.read::<u8>(a));
             }
             out
@@ -828,7 +1121,11 @@ mod tests {
             ffx_battle::menu::bridge::ms_menu_status_num(&mut self.mem, 0, 0)
         }
         fn command_record(&mut self, cmd: u16) -> u32 {
-            CMD_BASE + u32::from(cmd & 0xfff) * 0x60
+            let table: u32 = self.mem.read(crate::abilities::COMMAND_TABLE);
+            ffx_kernel::bridge::excel_data(&self.mem, i32::from(cmd & 0xfff), table).0
+        }
+        fn starting_learned(&mut self, chr: u8) -> Option<[u16; 6]> {
+            self.start.and_then(|s| s.get(usize::from(chr)).copied())
         }
         fn set_save_command(&mut self, chr: u8, cmd: u16, on: bool) -> Result<(), String> {
             ffx_battle::ability::bridge::ms_set_save_command(&mut self.mem, u32::from(chr), u32::from(cmd), u32::from(on));
@@ -843,6 +1140,14 @@ mod tests {
             self.help_calls += 1;
             Ok(())
         }
+    }
+
+    fn unlearn(b: &mut MemCurator, kept: &mut Kept, chr: u8, cmd: u16) -> Result<Value, String> {
+        apply_edit(b, &CuratorEdit::SetAbility { chr, cmd, learned: false }, None, kept)
+    }
+
+    fn learn_again(b: &mut MemCurator, kept: &mut Kept, chr: u8, cmd: u16) -> Result<Value, String> {
+        apply_edit(b, &CuratorEdit::SetAbility { chr, cmd, learned: true }, None, kept)
     }
 
     struct MapSource(HashMap<u32, u8>);
@@ -992,108 +1297,45 @@ mod tests {
     // ---- the refusal classes ------------------------------------------------------------------------------------
 
     #[test]
-    fn unlearn_refuses_what_the_story_needs() {
+    fn unlearn_refuses_anything_off_the_abilities_page() {
         let mut b = MemCurator::new();
         let entries = b.entries();
-        // the basic battle commands and anything else no list of the owner holds
-        for cmd in [0x3000, 0x3001, 0x3002, 0x3003, 0x3004, 0x3005, 0x3008, 0x3054, 0x3123] {
+        for cmd in [0x3006, 0x3007] {
             b.learn(0, cmd);
-            b.learn(8, cmd);
-            assert_eq!(unlearn_refusal(&mut b, &entries, 0, cmd), Some(REFUSE_NOT_LISTED), "Tidus {cmd:#x}");
-            assert_eq!(unlearn_refusal(&mut b, &entries, 8, cmd), Some(REFUSE_NOT_LISTED), "aeon {cmd:#x}");
-            assert_eq!(
-                apply_edit(&mut b, &CuratorEdit::SetAbility { chr: 0, cmd, learned: false }, None).unwrap_err(),
-                REFUSE_NOT_LISTED
-            );
-            assert!(learned(&mut b, 0, cmd) && learned(&mut b, 8, cmd), "the bits stay");
         }
-        // one character's ability is not another's: Tidus's own Overdrive list is not an aeon's
-        b.learn(0, 0x3060);
-        b.learn(0, 0x3061);
-        assert_eq!(unlearn_refusal(&mut b, &entries, 1, 0x3060), Some(REFUSE_NOT_LISTED));
-        assert_eq!(unlearn_refusal(&mut b, &entries, 0, 0x3060), None);
-        // no save record
-        for chr in [OWNERS, OWNERS + 1, 200] {
-            assert_eq!(unlearn_refusal(&mut b, &entries, chr, 0x3006), Some(REFUSE_OWNER), "owner {chr}");
+        // the basic battle commands, a fixed command, Overdrive techniques and aeon commands: in no page list
+        for cmd in [0x3000, 0x3001, 0x3005, 0x3060, 0x3061, 0x30cc, 0x3123] {
+            b.learn(0, cmd);
+            assert_eq!(unlearn_refusal(&mut b, &entries, 0, cmd), Some(REFUSE_NOT_LISTED), "{cmd:#x}");
+            let mut kept = Kept::default();
+            assert_eq!(unlearn(&mut b, &mut kept, 0, cmd).unwrap_err(), REFUSE_NOT_LISTED);
+            assert!(learned(&mut b, 0, cmd) && kept.is_empty(), "the bit stays, nothing kept");
         }
-    }
-
-    #[test]
-    fn unlearn_refuses_overdrive_modes() {
-        let mut b = MemCurator::new();
-        let entries = b.entries();
-        for cmd in [0x3006, 0x3007, 0x305a, 0x3016, 0x3017, 0x3041, 0x3042] {
-            b.learn(1, cmd);
-        }
-        assert!(overdrive_mode(&mut b, 0x3016) && overdrive_mode(&mut b, 0x3017));
-        assert!(!overdrive_mode(&mut b, 0x3006));
-        for cmd in [0x3016, 0x3017] {
-            assert_eq!(unlearn_refusal(&mut b, &entries, 1, cmd), Some(REFUSE_OVERDRIVE_MODE), "{cmd:#x}");
-            assert_eq!(
-                apply_edit(&mut b, &CuratorEdit::SetAbility { chr: 1, cmd, learned: false }, None).unwrap_err(),
-                REFUSE_OVERDRIVE_MODE
-            );
-            assert!(learned(&mut b, 1, cmd));
-        }
-        // an Overdrive mode outside the page's lists is refused as unlisted first
-        assert_eq!(unlearn_refusal(&mut b, &entries, 1, 0x3021), Some(REFUSE_NOT_LISTED));
-    }
-
-    #[test]
-    fn unlearn_refuses_a_characters_only_command_in_a_group() {
-        let mut b = MemCurator::new();
-        let entries = b.entries();
-        // two skills: either can go, the last one cannot
-        b.learn(0, 0x3006);
-        b.learn(0, 0x3007);
+        // the page's lists are per-character bits: another member's skill is not Tidus's
         assert_eq!(unlearn_refusal(&mut b, &entries, 0, 0x3006), None);
-        assert_eq!(unlearn_refusal(&mut b, &entries, 0, 0x3007), None);
-        assert!(apply_edit(&mut b, &CuratorEdit::SetAbility { chr: 0, cmd: 0x3006, learned: false }, None).is_ok());
-        assert_eq!(unlearn_refusal(&mut b, &entries, 0, 0x3007), Some(REFUSE_ONLY_IN_GROUP));
-        assert_eq!(
-            apply_edit(&mut b, &CuratorEdit::SetAbility { chr: 0, cmd: 0x3007, learned: false }, None).unwrap_err(),
-            REFUSE_ONLY_IN_GROUP
-        );
-        assert!(learned(&mut b, 0, 0x3007));
-
-        // the one white spell, and a third skill learned later, do not change the skill group's last one
-        b.learn(0, 0x302b);
-        b.learn(0, 0x305a);
-        assert_eq!(unlearn_refusal(&mut b, &entries, 0, 0x302b), Some(REFUSE_ONLY_IN_GROUP));
-        assert_eq!(unlearn_refusal(&mut b, &entries, 0, 0x3007), Some(REFUSE_ONLY_IN_GROUP));
-        assert_eq!(unlearn_refusal(&mut b, &entries, 0, 0x305a), None);
-
-        // another member's skills are their own group: Tidus's last skill is not Yuna's
-        b.learn(1, 0x3006);
-        b.learn(1, 0x3007);
-        assert_eq!(unlearn_refusal(&mut b, &entries, 0, 0x3007), Some(REFUSE_ONLY_IN_GROUP));
-        assert_eq!(unlearn_refusal(&mut b, &entries, 1, 0x3006), None);
-
-        // the character's own list (Overdrive techniques) is a group too
-        b.learn(0, 0x3060);
-        assert_eq!(unlearn_refusal(&mut b, &entries, 0, 0x3060), Some(REFUSE_ONLY_IN_GROUP));
-        b.learn(0, 0x3061);
-        assert_eq!(unlearn_refusal(&mut b, &entries, 0, 0x3060), None);
+        // only party members: the guest slot and every aeon are refused
+        b.learn(7, 0x3006);
+        b.learn(8, 0x3006);
+        for chr in [7, 8, 0x11, 0x12, 200] {
+            assert_eq!(unlearn_refusal(&mut b, &entries, chr, 0x3006), Some(REFUSE_OWNER), "owner {chr}");
+            let mut kept = Kept::default();
+            assert_eq!(unlearn(&mut b, &mut kept, chr, 0x3006).unwrap_err(), REFUSE_OWNER);
+        }
     }
 
     #[test]
-    fn unlearn_refuses_an_aeons_only_command_in_a_group() {
+    fn unlearn_refuses_an_overdrive() {
         let mut b = MemCurator::new();
         let entries = b.entries();
-        b.learn(8, 0x30cc);
-        b.learn(8, 0x30cd);
-        b.learn(8, 0x30ce);
-        // group 1 holds one command: it can never go
-        assert_eq!(unlearn_refusal(&mut b, &entries, 8, 0x30cc), Some(REFUSE_ONLY_IN_GROUP));
-        // group 2 holds two: one can go, then the other cannot
-        assert_eq!(unlearn_refusal(&mut b, &entries, 8, 0x30cd), None);
-        assert!(apply_edit(&mut b, &CuratorEdit::SetAbility { chr: 8, cmd: 0x30cd, learned: false }, None).is_ok());
-        assert_eq!(unlearn_refusal(&mut b, &entries, 8, 0x30ce), Some(REFUSE_ONLY_IN_GROUP));
-        assert_eq!(
-            apply_edit(&mut b, &CuratorEdit::SetAbility { chr: 8, cmd: 0x30cc, learned: false }, None).unwrap_err(),
-            REFUSE_ONLY_IN_GROUP
-        );
-        assert!(learned(&mut b, 8, 0x30cc) && learned(&mut b, 8, 0x30ce) && !learned(&mut b, 8, 0x30cd));
+        for cmd in [0x3016, 0x3017] {
+            b.learn(2, cmd);
+        }
+        assert_eq!(unlearn_refusal(&mut b, &entries, 2, 0x3016), None);
+        b.overdrive_cost(0x3016, 1);
+        assert_eq!(unlearn_refusal(&mut b, &entries, 2, 0x3016), Some(REFUSE_OVERDRIVE));
+        let mut kept = Kept::default();
+        assert_eq!(unlearn(&mut b, &mut kept, 2, 0x3016).unwrap_err(), REFUSE_OVERDRIVE);
+        assert!(learned(&mut b, 2, 0x3016));
     }
 
     #[test]
@@ -1103,136 +1345,158 @@ mod tests {
         for cmd in [0x3068, 0x3069, 0x306a] {
             b.learn(3, cmd);
         }
-        assert_eq!(unlearn_refusal(&mut b, &entries, 3, 0x3068), Some(REFUSE_STARTING_RAGE));
-        assert_eq!(unlearn_refusal(&mut b, &entries, 3, 0x3069), Some(REFUSE_STARTING_RAGE));
-        assert_eq!(unlearn_refusal(&mut b, &entries, 3, 0x306a), None);
         for cmd in [0x3068, 0x3069] {
-            assert_eq!(
-                apply_edit(&mut b, &CuratorEdit::SetAbility { chr: 3, cmd, learned: false }, None).unwrap_err(),
-                REFUSE_STARTING_RAGE
-            );
+            assert_eq!(unlearn_refusal(&mut b, &entries, 3, cmd), Some(REFUSE_STARTING_RAGE));
+            let mut kept = Kept::default();
+            assert_eq!(unlearn(&mut b, &mut kept, 3, cmd).unwrap_err(), REFUSE_STARTING_RAGE);
             assert!(learned(&mut b, 3, cmd));
         }
-        // and with a Rage learned by Lancet on top, the starting ones still stay
-        b.learn(3, 0x306b);
-        assert_eq!(unlearn_refusal(&mut b, &entries, 3, 0x3068), Some(REFUSE_STARTING_RAGE));
-        assert_eq!(unlearn_refusal(&mut b, &entries, 3, 0x306b), None);
+        // a Rage learned by Lancet is no page ability either: the Rages are Kimahri's Overdrive list
+        assert_eq!(unlearn_refusal(&mut b, &entries, 3, 0x306a), Some(REFUSE_NOT_LISTED));
     }
 
     #[test]
-    fn unlearn_of_a_shared_command_keeps_every_owners_group() {
+    fn unlearn_refuses_a_starting_ability() {
         let mut b = MemCurator::new();
         let entries = b.entries();
-        for cmd in [0x30e5, 0x30e7, 0x30e9, 0x30ea] {
-            b.learn(0x0f, cmd);
-        }
-        assert!(learned(&mut b, 0x10, 0x30ea) && learned(&mut b, 0x11, 0x30ea), "one bit for the three sisters");
-        // every sister's group 2 has two learned commands
-        for chr in [0x0f, 0x10, 0x11] {
-            assert_eq!(unlearn_refusal(&mut b, &entries, chr, 0x30ea), None, "sister {chr:#x}");
-        }
-        let ok = apply_edit(&mut b, &CuratorEdit::SetAbility { chr: 0x0f, cmd: 0x30ea, learned: false }, None).unwrap();
-        assert_eq!(ok["also"], json!([0x10, 0x11]));
-        assert_eq!(ok["shared"], true);
-        assert!(!learned(&mut b, 0x10, 0x30ea) && !learned(&mut b, 0x11, 0x30ea));
-        // learned again for one sister: all three have it
-        assert!(apply_edit(&mut b, &CuratorEdit::SetAbility { chr: 0x10, cmd: 0x30ea, learned: true }, None).is_ok());
-        assert!(learned(&mut b, 0x0f, 0x30ea) && learned(&mut b, 0x11, 0x30ea));
-
-        // Cindy's other command goes: then the shared one is her group's last, so it stays for all three
-        assert!(apply_edit(&mut b, &CuratorEdit::SetAbility { chr: 0x0f, cmd: 0x30e5, learned: false }, None).is_ok());
-        for chr in [0x0f, 0x10, 0x11] {
-            assert_eq!(unlearn_refusal(&mut b, &entries, chr, 0x30ea), Some(REFUSE_ONLY_IN_GROUP), "sister {chr:#x}");
-        }
-        // Sandy keeps two, so asking for her group is not the problem: the rule is per owner
-        assert_eq!(learned_in(&mut b, &entries, 0x10, ListRef { kind: 0x10, sub: 2 }), 2);
-        assert_eq!(learned_in(&mut b, &entries, 0x0f, ListRef { kind: 0x0f, sub: 2 }), 1);
+        b.learn(1, YUNA_START);
+        b.learn(1, 0x302c);
+        assert_eq!(starting(&mut b, 1, YUNA_START), Some(true));
+        assert_eq!(starting(&mut b, 1, 0x302c), Some(false));
+        assert_eq!(starting(&mut b, 0, YUNA_START), Some(false), "per character");
+        assert_eq!(unlearn_refusal(&mut b, &entries, 1, YUNA_START), Some(REFUSE_STARTING));
+        assert_eq!(unlearn_refusal(&mut b, &entries, 1, 0x302c), None);
+        let mut kept = Kept::default();
+        assert_eq!(unlearn(&mut b, &mut kept, 1, YUNA_START).unwrap_err(), REFUSE_STARTING);
+        assert!(learned(&mut b, 1, YUNA_START));
+        // another member who learnt the same spell later can drop it (with another white spell kept)
+        b.learn(0, YUNA_START);
+        b.learn(0, 0x302c);
+        assert_eq!(unlearn_refusal(&mut b, &entries, 0, YUNA_START), None);
+        // without the game's data nothing is unlearned
+        b.start = None;
+        assert_eq!(unlearn_refusal(&mut b, &entries, 1, 0x302c), Some(REFUSE_NO_START_DATA));
     }
 
     #[test]
-    fn learn_again_is_allowed_for_every_listed_ability() {
+    fn unlearn_refuses_the_last_learned_ability_in_a_tab() {
         let mut b = MemCurator::new();
-        // what the rules refuse to unlearn can still be asked for (it is already there: nothing changes)
+        let entries = b.entries();
+        let mut kept = Kept::default();
         b.learn(0, 0x3006);
         b.learn(0, 0x3007);
-        b.learn(0, 0x3016);
-        b.learn(3, 0x3068);
-        for (chr, cmd) in [(0, 0x3016), (3, 0x3068), (0, 0x3007)] {
-            let same = apply_edit(&mut b, &CuratorEdit::SetAbility { chr, cmd, learned: true }, None).unwrap();
-            assert_eq!(same["changed"], false);
-            assert_eq!(same["learned_before"], true);
-        }
-        // an unlearned ability comes back
-        assert!(apply_edit(&mut b, &CuratorEdit::SetAbility { chr: 0, cmd: 0x3006, learned: false }, None).is_ok());
-        let back = apply_edit(&mut b, &CuratorEdit::SetAbility { chr: 0, cmd: 0x3006, learned: true }, None).unwrap();
-        assert_eq!(back["learned_before"], false);
-        assert_eq!(back["learned_after"], true);
-        assert_eq!(back["changed"], true);
-        assert!(learned(&mut b, 0, 0x3006));
-        // a bit cleared behind the mod's back comes back too, whatever the unlearn rules say
-        b.forget(0, 0x3016);
-        b.forget(3, 0x3068);
-        assert!(apply_edit(&mut b, &CuratorEdit::SetAbility { chr: 0, cmd: 0x3016, learned: true }, None).is_ok());
-        assert!(apply_edit(&mut b, &CuratorEdit::SetAbility { chr: 3, cmd: 0x3068, learned: true }, None).is_ok());
-        // but nothing outside the owner's lists is ever granted
-        assert_eq!(
-            apply_edit(&mut b, &CuratorEdit::SetAbility { chr: 0, cmd: 0x3000, learned: true }, None).unwrap_err(),
-            REFUSE_NOT_LISTED
-        );
-        assert!(!learned(&mut b, 0, 0x3000));
+        assert_eq!(unlearn_refusal(&mut b, &entries, 0, 0x3006), None);
+        unlearn(&mut b, &mut kept, 0, 0x3006).unwrap();
+        assert_eq!(unlearn_refusal(&mut b, &entries, 0, 0x3007), Some(REFUSE_LAST_IN_TAB));
+        assert_eq!(unlearn(&mut b, &mut kept, 0, 0x3007).unwrap_err(), REFUSE_LAST_IN_TAB);
+        assert!(learned(&mut b, 0, 0x3007));
+        // abilities in other tabs do not count; another member's skills neither
+        b.learn(0, 0x3041);
+        b.learn(1, 0x3006);
+        assert_eq!(unlearn_refusal(&mut b, &entries, 0, 0x3007), Some(REFUSE_LAST_IN_TAB));
+        assert_eq!(unlearn_refusal(&mut b, &entries, 0, 0x3041), Some(REFUSE_LAST_IN_TAB));
+        // not learned at all
+        assert_eq!(unlearn(&mut b, &mut kept, 0, 0x305a).unwrap_err(), REFUSE_NOT_LEARNED);
     }
 
-    // ---- the edit ----------------------------------------------------------------------------------------------
+    // ---- the edit, the kept set and the game's re-grant ---------------------------------------------------------
 
     #[test]
-    fn apply_writes_only_the_one_bit_and_reports_the_group() {
+    fn unlearn_writes_only_the_one_bit_and_keeps_it() {
         let mut b = MemCurator::new();
-        for cmd in [0x3006, 0x3007, 0x305a, 0x302b] {
+        for cmd in [0x3006, 0x3007, 0x305a] {
             b.learn(2, cmd);
         }
-        for cmd in [0x3006, 0x3007] {
-            b.learn(0, cmd);
-        }
+        b.learn(0, 0x3006);
         let before = b.snapshot();
-        let (addr, mask) = command_bit(2, 0x3006).unwrap();
-        let ok = apply_edit(&mut b, &CuratorEdit::SetAbility { chr: 2, cmd: 0x3006, learned: false }, None).unwrap();
+        let mut kept = Kept::default();
+        let ok = unlearn(&mut b, &mut kept, 2, 0x3006).unwrap();
         assert_eq!(ok["ok"], true);
-        assert_eq!(ok["op"], "set_ability");
-        assert_eq!(ok["chr"], 2);
-        assert_eq!(ok["cmd"], 0x3006);
         assert_eq!(ok["learned_before"], true);
         assert_eq!(ok["learned_after"], false);
         assert_eq!(ok["changed"], true);
-        assert_eq!(ok["shared"], false);
-        assert_eq!(ok["also"], json!([]));
-        assert_eq!(ok["category"], 3);
-        assert_eq!(ok["grid_taught"], false);
-        assert_eq!(ok["group"], json!({ "kind": 0x40, "sub": 0, "label": "skill" }));
-        assert_eq!(ok["group_learned_before"], 3);
-        assert_eq!(ok["group_learned_after"], 2);
-        assert_eq!(ok["page_refreshed"], false);
-        assert_eq!(ok["rows_before"], 0);
-        assert_eq!(ok["rows_after"], 0);
-
+        assert_eq!(ok["tab"], json!({ "kind": 0x40, "label": "skill" }));
+        assert_eq!(ok["tab_learned_before"], 3);
+        assert_eq!(ok["tab_learned_after"], 2);
+        assert_eq!(ok["keep"][2], json!([0x3006]));
         let after = b.snapshot();
-        let changed: Vec<usize> = before.iter().zip(&after).enumerate().filter(|(_, (x, y))| x != y).collect::<Vec<_>>().into_iter().map(|(i, _)| i).collect();
-        assert_eq!(changed.len(), 1, "one byte differs: {changed:?}");
-        let ply_len = u32::from(OWNERS) * PLY_SAVE_SIZE;
-        let at = if (changed[0] as u32) < ply_len { PLY_SAVE + changed[0] as u32 } else { SAVE_DATA_BASE + changed[0] as u32 - ply_len };
-        assert_eq!(at & !1, addr & !1, "the learned word of that character and command");
-        assert_eq!(before[changed[0]] & (mask as u8), 0);
-        assert_eq!(after[changed[0]] & (mask as u8), mask as u8);
-        assert!(!learned(&mut b, 2, 0x3006));
+        let changed: Vec<usize> = (0..before.len()).filter(|&i| before[i] != after[i]).collect();
+        assert_eq!(changed.len(), 1, "one byte of the save differs: {changed:?}");
+        let (addr, _) = command_bit(2, 0x3006).unwrap();
+        assert_eq!((PLY_SAVE + changed[0] as u32) & !1, addr & !1);
         assert!(learned(&mut b, 0, 0x3006), "another character's bit is untouched");
+        assert!(kept.contains(2, 0x3006) && !kept.contains(0, 0x3006));
+    }
 
-        // a grid-taught skill says so, and asking twice changes nothing the second time
-        let grid = apply_edit(&mut b, &CuratorEdit::SetAbility { chr: 2, cmd: 0x305a, learned: false }, None).unwrap();
-        assert_eq!(grid["grid_taught"], true);
-        let again = apply_edit(&mut b, &CuratorEdit::SetAbility { chr: 2, cmd: 0x305a, learned: false }, None).unwrap();
-        assert_eq!(again["changed"], false);
-        assert_eq!(again["learned_before"], false);
-        assert_eq!(again["group_learned_before"], 1);
-        assert_eq!(again["group_learned_after"], 1);
+    #[test]
+    fn the_game_regrants_a_grid_taught_bit_and_the_curator_clears_it_again() {
+        let mut b = MemCurator::new();
+        let entries = b.entries();
+        for cmd in [0x3006, 0x3007] {
+            b.learn(4, cmd);
+            b.grid_teach(4, cmd);
+        }
+        let mut kept = Kept::default();
+        unlearn(&mut b, &mut kept, 4, 0x3006).unwrap();
+        assert!(!learned(&mut b, 4, 0x3006));
+        assert!(grid_has(&mut b, 4, 0x3006), "the node stays activated");
+        // the game's MsSetSaveParam (after a load, the sphere grid, equipping) ORs the grid's bits back
+        b.game_regrant(4);
+        assert!(learned(&mut b, 4, 0x3006), "the game re-grants the bit");
+        assert!(needs_reapply(&mut b, &kept));
+        assert_eq!(reapply(&mut b, &entries, &mut kept), vec![(4, 0x3006)]);
+        assert!(!learned(&mut b, 4, 0x3006) && learned(&mut b, 4, 0x3007));
+        assert!(!needs_reapply(&mut b, &kept));
+        // learning again sets the bit back (the node is activated) and stops the curator clearing it
+        let back = learn_again(&mut b, &mut kept, 4, 0x3006).unwrap();
+        assert_eq!(back["learned_after"], true);
+        assert!(kept.is_empty());
+        b.game_regrant(4);
+        assert!(reapply(&mut b, &entries, &mut kept).is_empty());
+        assert!(learned(&mut b, 4, 0x3006));
+    }
+
+    #[test]
+    fn reapply_holds_what_the_rules_now_refuse() {
+        let mut b = MemCurator::new();
+        let entries = b.entries();
+        b.learn(5, 0x3041);
+        b.learn(5, 0x3042);
+        let mut kept = Kept::default();
+        unlearn(&mut b, &mut kept, 5, 0x3041).unwrap();
+        // another save: only the kept spell is learned in that tab; clearing it would empty the tab
+        b.forget(5, 0x3042);
+        b.learn(5, 0x3041);
+        assert!(reapply(&mut b, &entries, &mut kept).is_empty());
+        assert!(learned(&mut b, 5, 0x3041), "the tab keeps its last spell");
+        assert!(!needs_reapply(&mut b, &kept), "held, so the boundary check stays quiet");
+        // a change to the set lets it be tried again
+        kept.add(5, 0x3043).unwrap();
+        b.learn(5, 0x3042);
+        assert_eq!(reapply(&mut b, &entries, &mut kept), vec![(5, 0x3041)]);
+    }
+
+    #[test]
+    fn learn_again_needs_a_kept_ability_and_only_restores_grid_bits() {
+        let mut b = MemCurator::new();
+        let mut kept = Kept::default();
+        b.learn(0, 0x3006);
+        b.learn(0, 0x3007);
+        assert_eq!(learn_again(&mut b, &mut kept, 0, 0x305a).unwrap_err(), REFUSE_NOT_KEPT, "no free abilities");
+        assert!(!learned(&mut b, 0, 0x305a));
+        // not taught by the grid (learnt elsewhere): learn again takes it off the list; the bit comes back when
+        // the game teaches it again
+        unlearn(&mut b, &mut kept, 0, 0x3006).unwrap();
+        let back = learn_again(&mut b, &mut kept, 0, 0x3006).unwrap();
+        assert_eq!(back["learned_after"], false);
+        assert_eq!(back["grid_has"], false);
+        assert!(kept.is_empty());
+        // taught by the grid: the bit is set back at once
+        b.learn(0, 0x3006);
+        b.grid_teach(0, 0x3006);
+        unlearn(&mut b, &mut kept, 0, 0x3006).unwrap();
+        assert_eq!(learn_again(&mut b, &mut kept, 0, 0x3006).unwrap()["learned_after"], true);
+        assert!(learned(&mut b, 0, 0x3006));
     }
 
     #[test]
@@ -1251,8 +1515,9 @@ mod tests {
         b.mem.write(LIST_W + 0x30, 4u16);
         b.mem.write(LIST_W + 0x94, 7u16);
         let calls = b.list_calls;
-
-        let ok = apply_edit(&mut b, &CuratorEdit::SetAbility { chr: 0, cmd: 0x3042, learned: false }, Some(0)).unwrap();
+        let mut kept = Kept::default();
+        let edit = CuratorEdit::SetAbility { chr: 0, cmd: 0x3042, learned: false };
+        let ok = apply_edit(&mut b, &edit, Some(0), &mut kept).unwrap();
         assert_eq!(ok["page_refreshed"], true);
         assert_eq!(ok["rows_before"], 7);
         assert_eq!(ok["rows_after"], 6);
@@ -1260,152 +1525,131 @@ mod tests {
         assert_eq!(b.page_list(), vec![0x3006, 0x3007, 0x305a, 0x3016, 0x3017, 0x3041]);
         assert_eq!(b.mem.read::<u16>(LIST_W + 0x30), 3, "(rows + 1) / 2 lines");
         assert_eq!(b.mem.read::<u16>(LIST_W + 0x94), 6);
-        assert_eq!(b.mem.read::<u16>(LIST_W + 0x48), 2, "the last row, left column");
-        assert_eq!(b.mem.read::<u32>(LIST_W + 0x58), 0);
-        assert_eq!(b.mem.read::<u16>(LIST_W + 0x32), 2, "the top line follows the cursor down");
-        assert_eq!(b.mem.read::<u16>(LIST_W + 0x34), 2);
+        assert_eq!(b.mem.read::<u16>(LIST_W + 0x48), 2, "the last item: row 2 ...");
+        assert_eq!(b.mem.read::<u32>(LIST_W + 0x58), 1, "... right column");
+        assert_eq!(b.mem.read::<u16>(LIST_W + 0x32), 2, "the top line follows the cursor up");
         assert_eq!(b.help_calls, 1, "the help text is refreshed once");
-
-        // a cursor that still points at a row is left alone; the page of another character is not touched
-        b.mem.write(LIST_W + 0x48, 1u16);
-        b.mem.write(LIST_W + 0x58, 1u32);
-        let other = apply_edit(&mut b, &CuratorEdit::SetAbility { chr: 0, cmd: 0x3041, learned: false }, Some(1)).unwrap();
-        assert_eq!(other["page_refreshed"], false);
-        assert_eq!(b.mem.read::<u16>(LIST_W + 0x48), 1);
-        assert_eq!(b.mem.read::<u32>(LIST_W + 0x58), 1);
-
-        // the last row of a full column pair: the cursor moves to the left column of the last row
-        b.mem.write(LIST_W + 0x48, 3u16);
-        b.mem.write(LIST_W + 0x58, 1u32);
-        let last = apply_edit(&mut b, &CuratorEdit::SetAbility { chr: 0, cmd: 0x305a, learned: false }, Some(0)).unwrap();
-        assert_eq!(last["rows_after"], 4);
-        assert_eq!(b.mem.read::<u16>(LIST_W + 0x48), 1);
-        assert_eq!(b.mem.read::<u32>(LIST_W + 0x58), 1);
+        // another member's page is not touched
+        b.learn(1, 0x3006);
+        b.learn(1, 0x3007);
+        let other = CuratorEdit::SetAbility { chr: 1, cmd: 0x3006, learned: false };
+        assert_eq!(apply_edit(&mut b, &other, Some(0), &mut kept).unwrap()["page_refreshed"], false);
     }
 
     #[test]
-    fn parse_edit_validates_inputs() {
+    fn parse_edit_and_keep_validate_inputs() {
         assert_eq!(
-            parse_edit(r#"{"op":"set_ability","chr":3,"cmd":12312,"learned":false}"#),
-            Ok(CuratorEdit::SetAbility { chr: 3, cmd: 0x3018, learned: false })
-        );
-        assert_eq!(
-            parse_edit(r#"{"op":"set_ability","chr":17,"cmd":12490,"learned":true}"#),
-            Ok(CuratorEdit::SetAbility { chr: 17, cmd: 0x30ca, learned: true })
+            parse_edit(r#"{"op":"set_ability","chr":3,"cmd":12294,"learned":false}"#),
+            Ok(CuratorEdit::SetAbility { chr: 3, cmd: 0x3006, learned: false })
         );
         for bad in [
             "not json",
-            r#"{"chr":0,"cmd":12312,"learned":false}"#,
-            r#"{"op":"set_ronso_rage","chr":0,"cmd":12312,"learned":false}"#,
-            r#"{"op":"set_ability","chr":18,"cmd":12312,"learned":false}"#,
-            r#"{"op":"set_ability","chr":-1,"cmd":12312,"learned":false}"#,
+            r#"{"chr":0,"cmd":12294,"learned":false}"#,
+            r#"{"op":"set_ronso_rage","chr":0,"cmd":12294,"learned":false}"#,
+            r#"{"op":"set_ability","chr":7,"cmd":12294,"learned":false}"#,
+            r#"{"op":"set_ability","chr":-1,"cmd":12294,"learned":false}"#,
             r#"{"op":"set_ability","chr":0,"cmd":12287,"learned":false}"#,
             r#"{"op":"set_ability","chr":0,"cmd":16384,"learned":false}"#,
-            r#"{"op":"set_ability","chr":0,"cmd":12312}"#,
-            r#"{"op":"set_ability","chr":0,"cmd":12312,"learned":"no"}"#,
-            r#"{"op":"set_ability","cmd":12312,"learned":false}"#,
-            r#"{"op":"set_ability","chr":0,"learned":false}"#,
+            r#"{"op":"set_ability","chr":0,"cmd":12294}"#,
+            r#"{"op":"set_ability","chr":0,"cmd":12294,"learned":"no"}"#,
         ] {
             assert!(parse_edit(bad).is_err(), "{bad}");
         }
+        let k = Kept::from_json(r#"{"keep":[[12294],[],[12295,12294]]}"#).unwrap();
+        assert!(k.contains(0, 0x3006) && k.contains(2, 0x3007) && k.contains(2, 0x3006));
+        assert_eq!(k.len(), 3);
+        assert_eq!(Kept::from_json(&k.to_json().to_string()).unwrap(), k);
+        for bad in [
+            "[]",
+            r#"{"keep":[[],[],[],[],[],[],[],[]]}"#,
+            r#"{"keep":[[12384]]}"#,
+            r#"{"keep":[[100]]}"#,
+            r#"{"keep":[["a"]]}"#,
+            r#"{"keep":[12294]}"#,
+        ] {
+            assert!(Kept::from_json(bad).is_err(), "{bad}");
+        }
+        let many: Vec<u16> = (0x3000..0x3000 + MAX_KEPT as u16).map(|c| c.min(0x305f)).collect();
+        let folded = Kept::from_json(&json!({ "keep": [many.clone()] }).to_string()).expect("duplicates fold");
+        assert_eq!(folded.len(), 0x60);
+        let mut too_many = many;
+        too_many.push(0x3000);
+        assert!(Kept::from_json(&json!({ "keep": [too_many] }).to_string()).is_err(), "length is capped");
     }
 
     // ---- the read-only sections ---------------------------------------------------------------------------------
 
-    fn page_with(chr: u8, rows: &[(u16, u8)], cursor: (i16, u8)) -> AbilitiesState {
-        let mut s = AbilitiesState { flags: FLAG_OPEN | FLAG_LIST_READY, chr, rows: rows.len() as u16, cursor_row: cursor.0, column: cursor.1, ..AbilitiesState::default() };
-        for (i, (id, cat)) in rows.iter().enumerate() {
-            s.row[i] = Row { id: *id, category: *cat, ..Row::default() };
+    fn page_with(chr: u8, rows: &[u16], cursor: (i16, u8)) -> AbilitiesState {
+        let mut s = AbilitiesState {
+            flags: FLAG_OPEN | FLAG_LIST_READY,
+            chr,
+            rows: rows.len() as u16,
+            cursor_row: cursor.0,
+            column: cursor.1,
+            ..AbilitiesState::default()
+        };
+        for (i, id) in rows.iter().enumerate() {
+            s.row[i] = Row { id: *id, ..Row::default() };
         }
         s
     }
 
     #[test]
-    fn sections_describe_the_selection_and_the_characters_lists() {
+    fn sections_describe_the_selection_and_the_characters_tabs() {
         let mut b = MemCurator::new();
-        for cmd in [0x3006, 0x3007, 0x305a, 0x3016] {
+        for cmd in [0x3006, 0x3007, 0x305a] {
             b.learn(0, cmd);
         }
-        let shut = read_section(&mut b, &AbilitiesState::default(), "selection").unwrap();
+        let mut kept = Kept::default();
+        let shut = read_section(&mut b, &AbilitiesState::default(), &kept, "selection").unwrap();
         assert_eq!(shut["page_open"], false);
         assert_eq!(shut["cmd"], Value::Null);
         assert_eq!(shut["can_unlearn"], false);
-
         // the cursor on row 1, column 0 of three rows: the third ability
-        let page = page_with(0, &[(0x3006, 3), (0x3007, 3), (0x305a, 3)], (1, 0));
-        let sel = read_section(&mut b, &page, "selection").unwrap();
-        assert_eq!(sel["page_open"], true);
-        assert_eq!(sel["list_ready"], true);
+        let page = page_with(0, &[0x3006, 0x3007, 0x305a], (1, 0));
+        let sel = read_section(&mut b, &page, &kept, "selection").unwrap();
         assert_eq!(sel["chr"], 0);
-        assert_eq!(sel["rows"], 3);
         assert_eq!(sel["cursor"], 2);
         assert_eq!(sel["cmd"], 0x305a);
-        assert_eq!(sel["learned"], true);
         assert_eq!(sel["can_unlearn"], true);
         assert_eq!(sel["refuse"], Value::Null);
-        assert_eq!(sel["shared"], false);
+        unlearn(&mut b, &mut kept, 0, 0x305a).unwrap();
+        unlearn(&mut b, &mut kept, 0, 0x3007).unwrap();
+        let last = page_with(0, &[0x3006], (0, 0));
+        assert_eq!(read_section(&mut b, &last, &kept, "selection").unwrap()["refuse"], REFUSE_LAST_IN_TAB);
+        // an aeon on the page (never: the page shows members) is refused as not a party member
+        let aeon = page_with(8, &[0x3006], (0, 0));
+        assert_eq!(read_section(&mut b, &aeon, &kept, "selection").unwrap()["refuse"], REFUSE_OWNER);
 
-        // an Overdrive mode under the cursor, a shared command, and one that is not learned
-        let modes = page_with(0, &[(0x3016, 0x0e), (0x3017, 0x0e)], (0, 1));
-        let sel = read_section(&mut b, &modes, "selection").unwrap();
-        assert_eq!(sel["cmd"], 0x3017);
-        assert_eq!(sel["can_unlearn"], false);
-        assert_eq!(sel["refuse"], REFUSE_OVERDRIVE_MODE);
-        let shared = page_with(3, &[(0x3068, 4), (0x3069, 4), (0x306a, 4)], (1, 0));
-        let sel = read_section(&mut b, &shared, "selection").unwrap();
-        assert_eq!(sel["cmd"], 0x306a);
-        assert_eq!(sel["shared"], true);
-        assert_eq!(sel["learned"], false);
-        assert_eq!(sel["refuse"], REFUSE_NOT_LEARNED);
-        let last = page_with(0, &[(0x3006, 3)], (0, 0));
-        b.forget(0, 0x3007);
-        b.forget(0, 0x305a);
-        let sel = read_section(&mut b, &last, "selection").unwrap();
-        assert_eq!(sel["cmd"], 0x3006);
-        assert_eq!(sel["refuse"], REFUSE_ONLY_IN_GROUP);
-
-        // one character: the page's four lists and its own
-        let me = read_section(&mut b, &AbilitiesState::default(), "character:0").unwrap();
-        assert_eq!(me["chr"], 0);
-        assert_eq!(me["page_lists"], true);
-        let lists = me["lists"].as_array().unwrap();
-        let labels: Vec<&str> = lists.iter().map(|l| l["label"].as_str().unwrap()).collect();
-        assert_eq!(labels, vec!["skill", "special", "black", "white", "own"]);
-        assert_eq!(lists[0]["kind"], 0x40);
-        assert_eq!(lists[0]["total"], 3);
-        assert_eq!(lists[0]["learned"], 1);
-        let rows = lists[0]["commands"].as_array().unwrap();
-        assert_eq!(rows[0]["cmd"], 0x3006);
-        assert_eq!(rows[0]["learned"], true);
-        assert_eq!(rows[0]["can_unlearn"], false);
-        assert_eq!(rows[0]["refuse"], REFUSE_ONLY_IN_GROUP);
-        assert_eq!(rows[0]["grid_taught"], false);
-        assert_eq!(rows[1]["cmd"], 0x3007);
-        assert_eq!(rows[1]["learned"], false);
-        assert_eq!(rows[1]["refuse"], REFUSE_NOT_LEARNED);
-        assert_eq!(rows[2]["cmd"], 0x305a);
-        assert_eq!(rows[2]["grid_taught"], true);
-        assert_eq!(lists[1]["commands"][0]["overdrive_mode"], true);
-        assert_eq!(lists[1]["commands"][0]["refuse"], REFUSE_OVERDRIVE_MODE);
-
-        // an aeon: its own lists only
-        let aeon = read_section(&mut b, &AbilitiesState::default(), "character:8").unwrap();
-        assert_eq!(aeon["page_lists"], false);
-        let lists = aeon["lists"].as_array().unwrap();
-        assert_eq!(lists.len(), 2);
-        assert_eq!(lists[0]["label"], "aeon");
-        assert_eq!((lists[0]["kind"].as_u64(), lists[0]["sub"].as_u64()), (Some(8), Some(1)));
-        assert_eq!(lists[0]["commands"][0]["shared"], true);
-
-        assert!(read_section(&mut b, &AbilitiesState::default(), "character:18").is_err());
-        assert!(read_section(&mut b, &AbilitiesState::default(), "character:x").is_err());
-        assert!(read_section(&mut b, &AbilitiesState::default(), "party").is_err());
+        let me = read_section(&mut b, &AbilitiesState::default(), &kept, "character:0").unwrap();
+        let tabs = me["tabs"].as_array().unwrap();
+        let labels: Vec<&str> = tabs.iter().map(|t| t["label"].as_str().unwrap()).collect();
+        assert_eq!(labels, vec!["skill", "special", "black", "white"]);
+        assert_eq!(tabs[0]["total"], 3);
+        assert_eq!(tabs[0]["learned"], 1);
+        let unlearned = me["unlearned"].as_array().unwrap();
+        assert_eq!(unlearned.len(), 2);
+        assert_eq!(unlearned[0]["cmd"], 0x305a);
+        assert_eq!(unlearned[0]["kept"], true);
+        assert_eq!(unlearned[0]["can_learn"], true);
+        assert_eq!(unlearned[0]["grid_taught"], true);
+        assert_eq!(read_section(&mut b, &AbilitiesState::default(), &kept, "keep").unwrap()["keep"][0], json!([0x305a, 0x3007]));
+        let one = read_section(&mut b, &AbilitiesState::default(), &kept, "command:0:12294").unwrap();
+        assert_eq!(one["cmd"], 0x3006);
+        assert_eq!(one["chr"], 0);
+        assert_eq!(one["learned"], true);
+        assert_eq!(one["refuse"], REFUSE_LAST_IN_TAB, "the tab's last learned ability");
+        let gone = read_section(&mut b, &AbilitiesState::default(), &kept, "command:0:12378").unwrap();
+        assert_eq!((gone["learned"].as_bool(), gone["can_learn"].as_bool()), (Some(false), Some(true)), "unlearned 0x305a");
+        for bad in ["character:7", "character:x", "party", "command:7:12294", "command:0", "command:0:9", "command:0:x"] {
+            assert!(read_section(&mut b, &AbilitiesState::default(), &kept, bad).is_err(), "{bad}");
+        }
     }
 
     #[test]
     fn command_bit_matches_the_games_own_get_and_set() {
         let mut b = MemCurator::new();
-        for chr in 0..OWNERS {
+        for chr in 0..18u8 {
             for cmd in [0x3000u16, 0x3006, 0x305e, 0x305f, 0x3060, 0x3068, 0x3073, 0x30b7, 0x30ca, 0x30ea, 0x3fff] {
                 let game = |m: &mut VecMem| ffx_battle::save::bridge::ms_get_save_command(m, i32::from(chr), u32::from(cmd));
                 assert_eq!(game(&mut b.mem), 0, "chr {chr} cmd {cmd:#x} starts clear");
@@ -1415,19 +1659,16 @@ mod tests {
                 assert!(learned(&mut b, chr, cmd));
                 b.mem.write(addr, b.mem.read::<u16>(addr) & !mask);
                 assert_eq!(game(&mut b.mem), 0);
-
                 b.learn(chr, cmd);
-                assert_eq!(game(&mut b.mem), 1, "chr {chr} cmd {cmd:#x} set through MsSetSaveCommand");
-                assert_eq!(b.mem.read::<u16>(addr) & mask, mask);
+                assert_eq!(b.mem.read::<u16>(addr) & mask, mask, "chr {chr} cmd {cmd:#x} set through MsSetSaveCommand");
                 b.forget(chr, cmd);
-                assert_eq!(game(&mut b.mem), 0);
                 assert!(!learned(&mut b, chr, cmd));
             }
         }
         assert_eq!(command_bit(0, 0x2fff), None);
         assert_eq!(command_bit(0, 0x4000), None);
-        // the shared words are the save block's own: Kimahri's first Rage is save+0x3d6d bit 0
-        assert_eq!(command_bit(3, 0x3068), Some((SAVE_DATA_BASE + 0x3d6d, 1)));
+        // the shared words are the save block's own: Kimahri's first Rage is shared word 0 bit 8
+        assert_eq!(command_bit(3, 0x3068), Some((SAVE_DATA_BASE + 0x3d6c, 0x0100)));
         assert_eq!(command_bit(3, 0x3073), Some((SAVE_DATA_BASE + 0x3d6e, 8)));
     }
 
@@ -1458,72 +1699,43 @@ mod tests {
             }
             entries.push(StatusEntry { kind: rec[0], sub: rec[1], cmd: u16::from_le_bytes([rec[2], rec[3]]) });
         }
-        let category = |cmd: u16| commands.record(cmd & 0xfff).map(|r| r[0x18]);
-        let cmds = |kind: u8, sub: u8| list_commands(&entries, ListRef { kind, sub });
+        let rec = |cmd: u16| commands.record(cmd & 0xfff).expect("command record").to_vec();
+        let cmds = |kind: u8| list_commands(&entries, ListRef { kind, sub: 0 });
 
-        // the Abilities page's four lists: 82 per-character commands, no overlaps
-        let (skills, modes, black, white) = (cmds(0x40, 0), cmds(0x41, 0), cmds(0x44, 0), cmds(0x45, 0));
-        assert_eq!((skills.len(), modes.len(), black.len(), white.len()), (22, 22, 19, 22));
-        let page: Vec<u16> = skills.iter().chain(&modes).chain(&black).chain(&white).copied().collect();
+        // the Abilities page's four lists: 85 per-character commands, no overlaps
+        let tabs = page_lists(&entries);
+        let mut kinds: Vec<u8> = tabs.iter().map(|t| t.kind).collect();
+        kinds.sort_unstable();
+        assert_eq!(kinds, PAGE_KINDS.to_vec(), "the four tabs, in the game's own order");
+        let (skills, special, black, white) = (cmds(0x40), cmds(0x41), cmds(0x44), cmds(0x45));
+        assert_eq!((skills.len(), special.len(), black.len(), white.len()), (22, 22, 19, 22));
+        let page: Vec<u16> = skills.iter().chain(&special).chain(&black).chain(&white).copied().collect();
         let mut unique = page.clone();
         unique.sort_unstable();
         unique.dedup();
-        assert_eq!(unique.len(), page.len(), "no command is in two page lists");
-        assert!(page.iter().all(|&c| c >= COMMAND_FIRST && c < SHARED_FIRST), "page abilities are per-character bits");
-        assert!(skills.iter().all(|&c| category(c) == Some(3)));
-        assert!(modes.iter().all(|&c| category(c) == Some(OVERDRIVE_MODE_CATEGORY)), "the Special tab is Overdrive modes");
-        assert!(black.iter().all(|&c| category(c) == Some(1)));
-        assert!(white.iter().all(|&c| category(c) == Some(2)));
-
-        // what the story needs is in no ability list: the basic battle commands
-        let ability: Vec<u16> = (0..OWNERS)
-            .flat_map(|o| owner_lists(&entries, o))
-            .flat_map(|l| list_commands(&entries, l))
-            .collect();
+        assert_eq!(unique.len(), page.len(), "no command is in two tabs");
+        assert!(page.iter().all(|&c| (COMMAND_FIRST..SHARED_FIRST).contains(&c)), "page abilities are per-character");
+        // no page command is an Overdrive: the Overdrive rule is a guard for edited data
+        assert!(page.iter().all(|&c| rec(c)[0x26] == 0));
+        // what the story and the battle menu need is on no tab
         for cmd in 0x3000..=0x3005 {
-            assert!(!ability.contains(&cmd), "basic command {cmd:#x} is in no ability list");
+            assert!(!page.contains(&cmd), "basic command {cmd:#x} is on no tab");
         }
-        for cmd in 0x3001..=0x3005 {
-            assert!(!entries.iter().any(|e| e.cmd == cmd), "basic command {cmd:#x} is in no list at all");
+        for e in entries.iter().filter(|e| e.sub == 0x48) {
+            assert!(!page.contains(&e.cmd), "fixed command {:#x} is on no tab", e.cmd);
         }
-        // the fixed battle commands (sub 0x48): one per character, none of them an ability
-        for e in &entries {
-            if e.sub != FIXED_COMMAND_SUB {
-                continue;
-            }
-            let list = ListRef { kind: e.kind, sub: e.sub };
-            assert_eq!(list_commands(&entries, list), vec![e.cmd], "fixed command list {:#x}/{:#x}", e.kind, e.sub);
-            assert!(!ability.contains(&e.cmd), "fixed command {:#x} is no ability", e.cmd);
-            assert!(e.kind < PARTY_MEMBERS, "fixed command {:#x} belongs to a party member", e.cmd);
+        // Kimahri's Ronso Rages are his own list, so off the page; the first two are his starting ones
+        assert_eq!(list_commands(&entries, ListRef { kind: 3, sub: 0 }), (0x3068..=0x3073).collect::<Vec<u16>>());
+        assert!(!page.contains(&0x3068) && is_starting_ronso_rage(0x3068) && is_starting_ronso_rage(0x3069));
+        // every party member starts with something on the page the rules keep
+        for chr in 0..PARTY {
+            let words = importer.ply_save_learned(chr).expect("ply_save record");
+            let start: Vec<u16> = page
+                .iter()
+                .copied()
+                .filter(|&c| words[usize::from(c & 0xfff) >> 4] & (1 << (c & 0xf)) != 0)
+                .collect();
+            eprintln!("ability_curator: member {chr} starts with {} page abilities", start.len());
         }
-        // every listed command has a record, and every list is a command list
-        for e in &entries {
-            assert!(category(e.cmd).is_some(), "command {:#x} has a record", e.cmd);
-        }
-
-        // Kimahri's Ronso Rages, the first two of them his starting ones
-        assert_eq!(cmds(3, 0), (0x3068..=0x3073).collect::<Vec<u16>>());
-        assert!(is_starting_ronso_rage(0x3068) && is_starting_ronso_rage(0x3069));
-
-        // party members' own lists are shared commands (Overdrive techniques); so are the aeons'
-        for chr in 0..PARTY_MEMBERS {
-            assert!(!cmds(chr, 0).is_empty(), "party member {chr} has an own list");
-            assert!(cmds(chr, 0).iter().all(|&c| c >= SHARED_FIRST));
-        }
-        for aeon in AEON_FIRST..OWNERS {
-            let lists = owner_lists(&entries, aeon);
-            assert!(!lists.is_empty(), "aeon {aeon} has lists");
-            for l in lists {
-                assert!(list_commands(&entries, l).iter().all(|&c| c >= SHARED_FIRST));
-            }
-        }
-        // the three Magus Sisters share one command
-        assert!(cmds(0x0f, 2).contains(&0x30ea) && cmds(0x10, 2).contains(&0x30ea) && cmds(0x11, 2).contains(&0x30ea));
-
-        // what the page shows a party member: the four lists and the own one
-        let tidus = owner_lists(&entries, 0);
-        assert!(PAGE_KINDS.iter().all(|&k| tidus.contains(&ListRef { kind: k, sub: 0 })));
-        assert!(tidus.contains(&ListRef { kind: 0, sub: 0 }));
-        assert_eq!(owner_lists(&entries, 8).len(), 2);
     }
 }

@@ -7,7 +7,7 @@ use super::{string, with_game, write_text};
 use crate::game::Game;
 use crate::{ability_curator, cheats, save_editor};
 
-/// Read-only JSON query of an ability section (`"selection"`, `"character:N"`).
+/// Read-only JSON query of an ability section (`"selection"`, `"character:N"`, `"keep"`).
 /// Returns `-1` when `g` is NULL or no game is loaded, `-2` for an unknown section or invalid UTF-8, else the JSON
 /// byte length (written into `buf` when it fits `cap` with its NUL terminator).
 #[unsafe(no_mangle)]
@@ -34,7 +34,8 @@ pub unsafe extern "C" fn ffxu_ability_curator_state(
             }
             let page = ability_curator::page_state(arena);
             let mut backend = ability_curator::ArenaCurator(crate::battle::Overlay::new(arena));
-            match ability_curator::read_section(&mut backend, &page, sec) {
+            let kept = ability_curator::kept_snapshot();
+            match ability_curator::read_section(&mut backend, &page, &kept, sec) {
                 Ok(json) => write_text(buf, cap, &json.to_string()),
                 Err(_) => -2,
             }
@@ -104,6 +105,34 @@ pub unsafe extern "C" fn ffxu_ability_curator_result(
             None => -1,
             Some(None) => -2,
             Some(Some(json)) => write_text(buf, cap, &json),
+        })
+    }
+}
+
+/// Replaces the kept-unlearned set (`{"keep":[[cmd,...] x up to 7]}`): what the curator clears again whenever the
+/// game gives a bit back. Works with no game loaded (the mod pushes its stored list at start). Returns the number of
+/// commands kept, or -1 with `ffxu_last_error` set for invalid JSON or a NULL game.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_ability_curator_keep(g: *mut Game, keep_json: *const c_char) -> i32 {
+    unsafe {
+        if g.is_null() {
+            return -1;
+        }
+        with_game(g, |g| {
+            let text = match string(keep_json) {
+                Ok(s) => s,
+                Err(e) => {
+                    g.fail(e);
+                    return -1;
+                }
+            };
+            match ability_curator::set_keep(text) {
+                Ok(n) => i32::try_from(n).unwrap_or(i32::MAX),
+                Err(e) => {
+                    g.fail(&e);
+                    -1
+                }
+            }
         })
     }
 }
