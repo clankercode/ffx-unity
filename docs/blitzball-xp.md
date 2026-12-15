@@ -73,9 +73,10 @@ Notes on the table:
 
 - A technique pays when its animation plays, whether or not it succeeds. The award sits after the
   animation call, before the success roll.
-- A technique shot that scores pays three times: use (1-5), attempt (1), goal (2). Aurochs Spirit and
-  Jecht Shot 2 therefore pay 8 for a goal, 6 for a miss.
-- A tier-3 technique pass that is completed pays 3 + 1 = 4.
+- A technique shot that scores should pay three times: use (1-5), attempt (1), goal (2), so Aurochs
+  Spirit and Jecht Shot 2 pay 8 for a goal and 6 for a miss. One play was not followed through all
+  three awards (unverified 13).
+- A tier-3 technique pass that is completed should pay 3 + 1 = 4, on the same basis.
 - Tackle tiers: Venom, Nap, Wither and Drain Tackle, each in three tiers.
 - Anti-X and Super Goalie need a random roll and enough HP; each trigger then costs HP.
 - Technique names are not in the scripts. Jecht Shot, Sphere Shot, Venom Shot, Wither Shot, Nap Pass 3,
@@ -185,7 +186,8 @@ level 30 needs 733, level 50 needs 1925, level 70 needs 3677, level 99 needs 721
   and prizes, which these scripts do not cover. Unverified.
 - Stats are computed at kick-off from per-player tables (bltz0000 storage 4, 240 floats, four per player:
   three constants and a type). By type: `c1*L + c0 - c2*L²`, `c1*L + c2*L² + c0`, or `c1*level + c0`.
-  Results are clamped to 1..99; HP to 1..9999. The constants differ per player and per stat.
+  Results are capped at 99, and at 9999 for one stat, which is HP (bltz0000 418-425 and 946-953). No
+  floor of 1 was found in that code. The constants differ per player and per stat.
 
 ## Edge cases
 
@@ -275,6 +277,15 @@ A League match against a weak team, at 60 EXP for each of five field players and
 9. **The 250 cap on simulated matches** for other teams' players.
 10. **Tutorial and story matches** (bltz0005, bltz0006): whether they pay EXP.
 11. **Which technique is learned when.** Search the team menu and prize scripts for the learn tables.
+12. **What triggers the ball holder's 1 / 1 / 3 awards** (1346597, 1440028, 1715851). Trace `v258`,
+    `v164` and the code above 1715851 back to what sets them.
+13. **That one play stacks the awards as the notes say**: a technique shot that scores getting use,
+    attempt and goal, a technique pass that is completed also getting the +1. Each award exists; one
+    play was not followed through all of them. Play one and read the match EXP block.
+14. **Technique names** for the numbers FFXU's code does not list (2, 4, 6-10, 12-18, 20-22, 26-28,
+    30-31, 33-37, 56). Open the technique screen on a developer save and read each number.
+15. **What the keeper's 8 needs**: `v273 == 2` (1552468). Trace `v273` back to what sets it.
+16. **Which six arrays Hi-Risk halves** (`v57` to `v67`). Trace their reads to the action code.
 
 A cheap check of the whole table: play one League match with a developer save, read the match EXP block
 at save 0x140a (16 bytes) on the results screen, and add up the awards above for what you did.
