@@ -21,6 +21,58 @@ namespace FFXU.Runtime.Saves
     {
         [Serializable]
         private sealed class GameSaveEvents { public GameSaveEvent[] items = Array.Empty<GameSaveEvent>(); }
+
+        /// <summary>
+        /// One save's write on a worker, with everything it needs. It is made when the game hands the packed save over.
+        /// The write used to be a lambda in <see cref="SaveController.Tick"/>: it took the call's locals with it, and C#
+        /// makes a method's closure on every call, so every frame that waited for the game paid for the write of one
+        /// frame (96 B a frame; lane B378).
+        /// </summary>
+        private sealed class SaveWrite
+        {
+            private readonly SaveController _owner;
+            private readonly byte[] _packed;
+            private readonly Task<byte[]?>? _thumbnail;
+            private readonly string _metadata, _label;
+            private readonly string? _protect;
+            private readonly Task<byte[]>? _thenRead;
+            private readonly SaveEntry? _overwrite;
+            private readonly bool _numbered, _classic, _undo;
+
+            internal SaveWrite(SaveController owner, byte[] packed, Task<byte[]?>? thumbnail, string metadata, string label,
+                string? protect, bool undo, Task<byte[]>? thenRead, bool numbered, bool classic, SaveEntry? overwrite)
+            {
+                _owner = owner;
+                _packed = packed;
+                _thumbnail = thumbnail;
+                _metadata = metadata;
+                _label = label;
+                _protect = protect;
+                _undo = undo;
+                _thenRead = thenRead;
+                _numbered = numbered;
+                _classic = classic;
+                _overwrite = overwrite;
+            }
+
+            /// <summary>
+            /// The write on the thread pool. It starts through <see cref="Task.Run"/>, as it always did: called here, an
+            /// async method would begin its first part on the main thread and come back to it between the awaits.
+            /// </summary>
+            internal Task<SaveEntry> Start() => Task.Run(Write);
+
+            private async Task<SaveEntry> Write()
+            {
+                // Disk work never depends indefinitely on a GPU callback.
+                byte[]? png = _thumbnail != null && await Task.WhenAny(_thumbnail, Task.Delay(2000)) == _thumbnail
+                    ? await _thumbnail : null;
+                _owner._png = png;
+                if (_thenRead != null) { try { await _thenRead; } catch (Exception) { } } // its failure is the load's to report
+                if (!_numbered) return _owner._library.Save(_packed, _metadata, png, _label, false, _protect, _undo);
+                _owner._library.WriteNumbered(_classic, _overwrite, _packed, _metadata, png);
+                return _overwrite ?? new SaveEntry();
+            }
+        }
         private byte[] _guardText = new byte[4096];
         private Task<List<SaveRepair>>? _repair;
         /// <summary>Slots found empty or short at start-up, restored from their backups or left damaged.</summary>
@@ -299,17 +351,9 @@ namespace FFXU.Runtime.Saves
                     if (code == 1)
                     {
                         _numberedWrite = numbered;
-                        _write = Task.Run(async () =>
-                        {
-                            // Disk work never depends indefinitely on a GPU callback.
-                            byte[]? png = thumbnail != null && await Task.WhenAny(thumbnail, Task.Delay(2000)) == thumbnail
-                                ? await thumbnail : null;
-                            _png = png;
-                            if (thenRead != null) { try { await thenRead; } catch (Exception) { } } // its failure is the load's to report
-                            if (!numbered) return _library.Save(packed, metadata, png, label, false, protect, undo);
-                            _library.WriteNumbered(classic, overwrite, packed, metadata, png);
-                            return overwrite ?? new SaveEntry();
-                        });
+                        _write = new SaveWrite(owner: this, packed: packed, thumbnail: thumbnail, metadata: metadata,
+                            label: label, protect: protect, undo: undo, thenRead: thenRead, numbered: numbered, classic: classic,
+                            overwrite: overwrite).Start();
                     }
                     else
                     {

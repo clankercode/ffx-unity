@@ -1228,12 +1228,20 @@ namespace FFXU.Runtime.Field.ClickToMove
             _navLoadingLevel = level;
             _navLoadingMap = map;
             _navAskedAt = System.Diagnostics.Stopwatch.GetTimestamp();
-            _navLoading = Task.Run(() =>
-            {
-                var data = MapData.Parse(game.ClassicMapGameData(level), map);
-                return data?.Walk != null ? new WalkMeshNav(data.Walk) : null;
-            });
+            _navLoading = ReadNav(game, level, map);
         }
+
+        /// <summary>
+        /// The room's walk mesh, parsed on a worker. A method of its own, called only when a room's read starts: the
+        /// lambda takes the room with it, and C# makes a method's closure on entering the method that holds the lambda.
+        /// In <see cref="EnsureNav"/>, on every frame the pointer is over a field room whose mesh is not in yet (a
+        /// room's first frames, and every frame of one that has none), that was every call (48 B; lane B378).
+        /// </summary>
+        private Task<WalkMeshNav?> ReadNav(FfxGame game, string level, int map) => Task.Run(() =>
+        {
+            var data = MapData.Parse(game.ClassicMapGameData(level), map);
+            return data?.Walk != null ? new WalkMeshNav(data.Walk) : null;
+        });
 
         private void PollNavTask(Snapshot s)
         {
