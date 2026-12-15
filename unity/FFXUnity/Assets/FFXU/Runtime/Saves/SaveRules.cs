@@ -150,6 +150,8 @@ namespace FFXU.Runtime.Saves
 
         internal static string LoadPrompt(string name, bool keepsProgress, bool unsaved) => LoadPrompt(name, keepsProgress, unsaved, "");
 
+        internal const string NoChangesNote = "Nothing has changed since your last save.";
+
         /// <summary>
         /// The load's question. <paramref name="leaves"/> (lane B148, <see cref="LoadRoute.Leaves"/>): what the load ends
         /// ("this cutscene", "this battle"); there no quick save can be made, so none is promised, and the progress since
@@ -159,7 +161,28 @@ namespace FFXU.Runtime.Saves
             leaves.Length != 0 ? $"Load {name}? Leaves {leaves}; progress since your last save is lost."
             : keepsProgress ? $"Load {name}? Your current progress is kept as a quick save first."
             : unsaved ? $"Load {name}? Unsaved progress will be lost."
-            : $"Load {name}? Nothing has changed since your last save.";
+            : $"Load {name}? {NoChangesNote}";
+
+        /// <summary>Splits a confirmation prompt into its heading question and smaller note line (lane B390).</summary>
+        internal static (string Heading, string Note) SplitPrompt(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return ("", "");
+            int sep = text.LastIndexOf("? ", StringComparison.Ordinal);
+            if (sep < 0) return (text, "");
+            return (text.Substring(0, sep + 1), text.Substring(sep + 2).Trim());
+        }
+
+        /// <summary>Whether double-clicking a save row loads at once with no popup (lane B390): title screen Load, or
+        /// a Saves-page load whose prompt note says there is no unsaved progress. Never true on the Save screen.</summary>
+        internal static bool InstantDoubleClickLoad(bool menuMode, bool saving, string prompt)
+        {
+            if (saving) return false;
+            if (!menuMode) return true;
+            if (string.IsNullOrEmpty(prompt)) return false;
+            var (_, note) = SplitPrompt(prompt);
+            return string.Equals(note, NoChangesNote, StringComparison.OrdinalIgnoreCase)
+                || note.IndexOf("no unsaved progress", StringComparison.OrdinalIgnoreCase) >= 0;
+        }
 
         /// <summary>The "kind" of a load: the game then stands where a save does, but nothing was saved.</summary>
         internal const string LoadedKind = "loaded";

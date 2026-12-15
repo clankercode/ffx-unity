@@ -18,7 +18,7 @@ namespace FFXU.Modding
     /// place or its elements' kinds changed; an element's content when the mod changed it). Buttons and lists take the
     /// mouse; a window with <c>on_key</c> gets the keys pressed while the pointer is over it.
     /// </summary>
-    internal sealed class ModWindows
+    public sealed class ModWindows
     {
         internal static readonly Color Back = new Color32(13, 36, 45, 235), Edge = new Color32(66, 106, 112, 255),
             Top = new Color32(132, 200, 186, 255), TitleColor = new Color32(177, 220, 204, 255),
@@ -35,6 +35,7 @@ namespace FFXU.Modding
             internal readonly List<VisualElement> Items = new List<VisualElement>();
             internal readonly List<ModItemKind> Kinds = new List<ModItemKind>();
             internal bool Shown;
+            internal bool FrameClassic;
             /// <summary>Lane B248: the mark beside a window that follows a battler which is off the screen.</summary>
             internal TextElement Pin;
             /// <summary>The window's size when it was last laid out (0 before the first layout).</summary>
@@ -42,6 +43,7 @@ namespace FFXU.Modding
             /// <summary>Lane B349: temporally eased avoidance offset in the parent layer's local coordinates.</summary>
             internal Vector2 AvoidOffset;
             internal Vector2 AppliedAvoidOffset;
+            internal Vector2 AvoidLayerSize;
             internal bool AvoidPlaced;
             internal bool HasAppliedAvoid;
             internal Rect PlacedLocal;
@@ -57,7 +59,7 @@ namespace FFXU.Modding
         private readonly List<Rect> _placedFollow = new List<Rect>(16);
         private VisualElement _safe, _full, _overPassword, _overSphere;
         private int _version = -1;
-        private bool _hidden, _nameEntryOpen, _passwordOpen, _passwordActive, _sphereOpen, _sphereActive;
+        private bool _hidden, _nameEntryOpen, _passwordOpen, _passwordActive, _sphereOpen, _sphereActive, _classic, _testAttached;
         private View _hover;
         private double _lastNow = double.NaN;
         private float _frameMotion = 1f;
@@ -66,11 +68,17 @@ namespace FFXU.Modding
         /// <summary>The windows shown now (for the self-test).</summary>
         internal int Shown { get; private set; }
 
-        internal ModWindows(ModHost host) => _host = host;
+        public ModWindows(ModHost host) => _host = host;
+
+        /// <summary>EditMode tests: attaches directly to a test layer without a live UIDocument.</summary>
+        public void AttachForTest(VisualElement layer) { _safe = _full = layer; _testAttached = layer != null; }
+
+        /// <summary>EditMode tests: the root VisualElement of <paramref name="w"/>, if built.</summary>
+        public VisualElement RootOfForTest(ModWindow w) => _views.TryGetValue(w, out var v) ? v.Root : null;
 
         private bool Attach()
         {
-            if (_safe != null && _safe.panel != null) return true;
+            if (_safe != null && (_safe.panel != null || _testAttached)) return true;
             if (Ui.Instance is not { } ui || ui.GetComponent<UIDocument>() is not { } doc || doc.rootVisualElement is not { } root) return false;
             if (ui.SafeArea is not { } safeArea || root.IndexOf(safeArea) < 0) return false;
             // Under the game's UI tier (safe area, Scan, battle/field menus, results, messages) and under every front
@@ -123,7 +131,7 @@ namespace FFXU.Modding
         /// encounter counter and capture helper panel), avoiding standing HUD chrome (minimap, FPS HUD, booster badges,
         /// battle HUD) and earlier anchored windows with the shared smooth <see cref="HudAvoidance"/> rule.
         /// </summary>
-        internal void TickAnchored(Snapshot s, bool hidden, bool battle, bool gameMenu, double now, bool paused)
+        public void TickAnchored(Snapshot s, bool hidden, bool battle, bool gameMenu, double now, bool paused)
         {
             if (!Attach()) return;
             _hidden = hidden || (_nameEntryOpen && !_passwordOpen);
@@ -138,6 +146,7 @@ namespace FFXU.Modding
             _frameMotion = HudAvoidance.EaseAlpha(dt);
 
             if (_version != _host.WindowsVersion) Relist();
+            _classic = FFXU.Runtime.Looks.LiveLook.Classic;
             int shown = 0;
             _placedAnchored.Clear();
             var windows = _host.Windows;
@@ -150,6 +159,11 @@ namespace FFXU.Modding
                 {
                     var targetLayer = LayerFor(w);
                     if (v.Root.parent != targetLayer) targetLayer.Add(v.Root);
+                    if (w.Style == ModWindowStyle.Blitz && v.FrameClassic != _classic && !w.LayoutDirty)
+                    {
+                        ModWindowFrame.Apply(v.Root, w.Bare, w.Width, w.Style, _classic);
+                        v.FrameClassic = _classic;
+                    }
                 }
                 if (want && w.LayoutDirty) Layout(v);
                 if (want && w.Dirty) Content(v);
@@ -199,6 +213,11 @@ namespace FFXU.Modding
                 {
                     var targetLayer = LayerFor(w);
                     if (v.Root.parent != targetLayer) targetLayer.Add(v.Root);
+                    if (w.Style == ModWindowStyle.Blitz && v.FrameClassic != _classic && !w.LayoutDirty)
+                    {
+                        ModWindowFrame.Apply(v.Root, w.Bare, w.Width, w.Style, _classic);
+                        v.FrameClassic = _classic;
+                    }
                 }
                 if (want && w.LayoutDirty) Layout(v);
                 if (want && w.Dirty) Content(v);
@@ -272,6 +291,10 @@ namespace FFXU.Modding
             var w = v.Window;
             var layer = LayerFor(w);
             if (layer == null || layer.layout.width <= 1f || layer.layout.height <= 1f) return;
+            var layerSize = layer.layout.size;
+            if (v.AvoidPlaced && (Mathf.Abs(layerSize.x - v.AvoidLayerSize.x) > 0.5f || Mathf.Abs(layerSize.y - v.AvoidLayerSize.y) > 0.5f))
+                v.AvoidPlaced = false;
+            v.AvoidLayerSize = layerSize;
             // v.Root.layout is the un-translated Yoga rect in layer-local coordinates (never mutates when style.translate changes).
             var ly = v.Root.layout;
             if (float.IsNaN(ly.width) || float.IsNaN(ly.height) || ly.width <= 1f || ly.height <= 1f) return;
@@ -443,11 +466,26 @@ namespace FFXU.Modding
             }
             var hints = w.Follow >= 0 || w.AvoidHud ? UsageHints.DynamicTransform : UsageHints.None;
             if (v.Root.usageHints != hints) v.Root.usageHints = hints;
-            ModWindowFrame.Apply(v.Root, w.Bare, w.Width);
+            ModWindowFrame.Apply(v.Root, w.Bare, w.Width, w.Style, _classic);
+            v.FrameClassic = _classic;
             st.height = w.Height > 0 ? new StyleLength(w.Height) : auto;
             st.overflow = Overflow.Hidden;
             v.Title.text = w.Title;
             v.Title.style.display = w.Title.Length > 0 ? DisplayStyle.Flex : DisplayStyle.None;
+            if (w.Style == ModWindowStyle.Blitz)
+            {
+                v.Title.RemoveFromClassList("ui-title");
+                v.Title.AddToClassList("blitz-card-subhead");
+                v.Title.style.fontSize = 14;
+                v.Title.style.marginBottom = 3;
+            }
+            else
+            {
+                v.Title.RemoveFromClassList("blitz-card-subhead");
+                v.Title.AddToClassList("ui-title");
+                v.Title.style.fontSize = 16;
+                v.Title.style.marginBottom = 4;
+            }
             v.Root.pickingMode = w.Interactive ? PickingMode.Position : PickingMode.Ignore;
             if (_hover == v) SyncHover();
             // the elements: rebuilt where their kind changed, kept where it didn't
@@ -596,8 +634,27 @@ namespace FFXU.Modding
                         var value = (Label)e[1];
                         label.text = item.Text;
                         value.text = item.Value;
-                        value.style.color = item.Color != 0 ? Rgba(item.Color) : TextColor;
-                        value.style.unityFontStyleAndWeight = item.Bold ? FontStyle.Bold : FontStyle.Normal;
+                        bool blitz = w.Style == ModWindowStyle.Blitz;
+                        int fs = item.Size > 0 ? item.Size : (blitz ? 13 : 15);
+                        label.style.fontSize = fs;
+                        value.style.fontSize = fs;
+                        label.style.whiteSpace = blitz ? WhiteSpace.NoWrap : WhiteSpace.Normal;
+                        value.style.whiteSpace = blitz ? WhiteSpace.NoWrap : WhiteSpace.Normal;
+                        value.style.marginLeft = blitz ? 10 : 16;
+                        e.EnableInClassList("blitz-card-row", blitz || item.Highlight);
+                        e.EnableInClassList("blitz-card-on", item.Highlight);
+                        if (blitz)
+                        {
+                            label.style.color = item.Highlight ? SelectedText : new StyleColor(new Color32(230, 238, 245, 255));
+                            value.style.color = item.Color != 0 ? Rgba(item.Color) : new StyleColor(new Color32(255, 224, 133, 255));
+                        }
+                        else
+                        {
+                            label.style.color = item.Highlight ? SelectedText : Muted;
+                            value.style.color = item.Color != 0 ? Rgba(item.Color) : TextColor;
+                        }
+                        label.style.unityFontStyleAndWeight = item.Highlight ? FontStyle.Bold : FontStyle.Normal;
+                        value.style.unityFontStyleAndWeight = (item.Bold || item.Highlight) ? FontStyle.Bold : FontStyle.Normal;
                         break;
                     }
                     case ModItemKind.Bar:
@@ -856,6 +913,9 @@ namespace FFXU.Modding
         /// <summary>True when <paramref name="w"/> is currently visible on screen.</summary>
         internal bool IsShown(ModWindow w) => _views.TryGetValue(w, out var v) && v.Shown;
 
+        /// <summary>Live panel-space worldBound of a shown window, or null when hidden (for self-tests).</summary>
+        internal Rect? WorldBoundOf(ModWindow w) => _views.TryGetValue(w, out var v) && v.Shown ? v.Root.worldBound : (Rect?)null;
+
         /// <summary>The pointer is over a window that takes it (click-to-move and the game leave the click alone).</summary>
         internal bool PointerOver => _hover != null && _hover.Shown && _hover.Window.Interactive;
 
@@ -900,8 +960,8 @@ namespace FFXU.Modding
     /// <summary>The frame of a mod window (lane B291: public so EditMode can check it without a panel).</summary>
     public static class ModWindowFrame
     {
-        /// <summary>A window's frame: bare (no panel, its contents centred) or padded (the <c>ui-panel</c> look).</summary>
-        public static void Apply(VisualElement root, bool bare, float width)
+        /// <summary>A window's frame: bare (no panel), blitz-card look (API 21, Remastered + Classic), or padded <c>ui-panel</c>.</summary>
+        public static void Apply(VisualElement root, bool bare, float width, ModWindowStyle style = ModWindowStyle.Default, bool classic = false)
         {
             var st = root.style;
             var auto = new StyleLength(StyleKeyword.Auto);
@@ -909,6 +969,8 @@ namespace FFXU.Modding
             if (bare)
             {
                 root.RemoveFromClassList("ui-panel");
+                root.RemoveFromClassList("blitz-card");
+                root.RemoveFromClassList("blitz-card-classic");
                 st.backgroundColor = Color.clear;
                 st.paddingLeft = 0; st.paddingRight = 0; st.paddingTop = 0; st.paddingBottom = 0;
                 st.minWidth = auto;
@@ -916,8 +978,21 @@ namespace FFXU.Modding
                 st.maxWidth = Length.Percent(92);
                 st.alignItems = Align.Center;
             }
+            else if (style == ModWindowStyle.Blitz)
+            {
+                root.RemoveFromClassList("ui-panel");
+                root.AddToClassList("blitz-card");
+                root.EnableInClassList("blitz-card-classic", classic);
+                st.backgroundColor = new StyleColor(StyleKeyword.Null);
+                st.paddingLeft = 10; st.paddingRight = 10; st.paddingTop = 6; st.paddingBottom = 8;
+                st.minWidth = width > 0 ? auto : new StyleLength(170);
+                st.maxWidth = new StyleLength(StyleKeyword.Null);
+                st.alignItems = new StyleEnum<Align>(StyleKeyword.Null);
+            }
             else
             {
+                root.RemoveFromClassList("blitz-card");
+                root.RemoveFromClassList("blitz-card-classic");
                 root.AddToClassList("ui-panel");
                 st.backgroundColor = ModWindows.Back;
                 st.paddingLeft = 14; st.paddingRight = 14; st.paddingTop = 8; st.paddingBottom = 10;
