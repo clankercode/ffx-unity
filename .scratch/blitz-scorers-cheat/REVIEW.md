@@ -1,10 +1,11 @@
 land with follow-ups
-reviewed head ff6be6316
+reviewed head f52e53aa1
 
 # Review: lane/blitz-scorers-cheat (Opus, high)
 
-Scope: `git diff ffxu-dev...HEAD`, which covers the outside commit 49154373d and the lead merge cfd90627d. The API is
-still 23 at this head. The move to mod API 25 and the ffxu-dev merge come after B395 lands (see "Pending").
+Scope: `git diff ffxu-dev...HEAD`, which covers the outside commit 49154373d and the lead merge cfd90627d. The review
+fixes and the live run were done at ff6be6316 (API 23). After B396 (API 23) and B395 (API 24) landed, the lane moved to
+mod API 25 and merged ffxu-dev (see "API 25 and the ffxu-dev merge").
 
 ## Findings
 
@@ -28,7 +29,7 @@ still 23 at this head. The move to mod API 25 and the ffxu-dev merge come after 
      (`.scratch/blitz-scorers-cheat/names-red.log`) and passes after it (`names-green.log`).
 3. **smoke.c did not cover the new exports (FIXED, 59b9245e0).**
    - smoke.c now includes `ffx_unity_blitz.h` and checks null and short buffers for `ffxu_blitz_competition_scorers`,
-     `ffxu_set_blitz_goals` and `_result` (return codes 37-40).
+     `ffxu_set_blitz_goals` and `_result` (return codes 41-44 after the merge; see the merge section).
    - Without the include, smoke.c fails to build (implicit declaration), because the umbrella `ffx_unity.h` lacks
      the blitz header (see follow-up 2).
    - NativeExportsTests already reflects over every DllImport, so it needed no change.
@@ -47,7 +48,7 @@ still 23 at this head. The move to mod API 25 and the ffxu-dev merge come after 
    - The header, `abi/blitz.rs`, `abi/cheats.rs` and the C# DllImports agree.
    - Null and short buffers return 0.
    - The API 21 `ffxu_blitz_scorers` HUD is unchanged, and B384's tests pass.
-   - docs/modding.md, the manifest pin and the Mods page agree on 23.
+   - docs/modding.md, the manifest pin and the Mods page agree on the lane's API (25 after the move).
 8. **Mod and Lua API (OK).**
    - Tables are read-only and arguments are checked.
    - `competition_scorers` returns nil, not an error, when no competition is active.
@@ -103,13 +104,45 @@ Stills:
 
 Player log: `.scratch/blitz-scorers-cheat/live-player.log`.
 
-## Pending (lead-ordered)
+## API 25 and the ffxu-dev merge
 
-- **Move to mod API 25 after B395 lands** (B396 = 23, B395 = 24):
-  - `.scratch/blitz-scorers-cheat/api-rename.py` renames to ModHost.Api25.cs (fresh GUID), CurrentApi 25, mod.toml
-    api 25, and updates the tests and docs.
-  - Then merge ffxu-dev, place the docs section after B395's API 24 section, and rerun compile + the EditMode filter.
-  - This file will be updated with the new head and counts.
+The order was lead-set: B396 = 23 and B395 = 24, so this lane is 25.
+
+- **bde22a324, move to mod API 25** (renamed before the merge so the two ModHost.Api23.cs files don't collide):
+  - ModHost.Api23.cs → ModHost.Api25.cs and BlitzScorersApi23Tests.cs → BlitzScorersApi25Tests.cs, each with a fresh
+    .meta GUID.
+  - `>= 25` gates in ModHost.Api7/Api12; CurrentApi 25 and its ModdingTests pin.
+  - The bundled mod's `api = 25` and its header comments; the self-test's API check.
+  - API-number strings only in the tests (`old24` is the isolation mod; goal values untouched).
+  - The docs heading and paragraph, dev-tools.md, and the native/interop comments.
+- **aaa31dd78, merge ffxu-dev at eddabc757.** All six conflicts were two additions in the same place; both sides kept:
+  - `abi/blitz.rs`, `ffx_unity_blitz.h` and `FfxGame.Blitz.cs`: B389's `ffxu_blitz_tech_menu` and this lane's
+    `ffxu_blitz_competition_scorers`. Each function keeps its own copy-out tail, and the C# missing-entry flags keep
+    both `_noBlitzCompScorers` and `_noBlitzTechMenu`. Neither function body changed.
+  - ModManifest.cs and the ModdingTests pin take 25.
+  - docs/modding.md: B396's API 23 and B395's API 24 sections stay, and API 25 follows them.
+- **50d56b0a2, smoke.c codes.** The merge showed that my 59b9245e0 reused 37-40, and 37 already meant
+  `ffxu_fx_own_camera_applied`. A failing smoke run must name one check, so the new checks are now 41-44.
+  The older duplicates on ffxu-dev (7, 10, 33, 36) are not this lane's and are left alone (follow-up 6).
+- **f52e53aa1, B395's API 24 test.** After the merge, `AnOlderModPassingCollapsibleGetsTheWindowItAlwaysHad` failed
+  (402/403) because it pinned `CurrentApi == 24`. Collapsible windows stay API 24, and the exact newest pin lives in
+  ModdingTests (25), so the test now asserts `>= 24`. The rest of it (API 2/17/22/23 mods get no fold, API 24 folds) is
+  unchanged. Failed before the fix, passes after it.
+
+### Checks after the merge (at f52e53aa1)
+
+| Check | Result |
+|---|---|
+| `tools/native.sh build linux` + `install-unity linux` | OK |
+| `tools/native.sh clippy` | clean |
+| `tools/native.sh test linux` | 873 passed, 0 failed, 4 ignored |
+| `tools/unity.sh check` | OK |
+| EditMode filter + `BattleInfo` | 403/403 passed |
+
+- The EditMode suite reports `Failed(Child)` with 0 failed tests. That is the RealDataIsolation teardown coming back
+  inconclusive because the owner's live FFXUnity player was using the real data folder at the time.
+- No second live run: the merge changed no function body in native or blitz code, only placed B389's export beside
+  this lane's.
 
 ## Follow-ups
 
@@ -122,3 +155,4 @@ Player log: `.scratch/blitz-scorers-cheat/live-player.log`.
    both.
 4. Like the other cheats, `SetBlitzGoals` charges no mod Budget. Change that across all the cheats if wanted.
 5. Auto-mode labelling (finding 9): check at the Luca stadium menu with a save in an active league.
+6. smoke.c on ffxu-dev already reuses return codes 7, 10, 33 and 36, so a failure there names two checks.
