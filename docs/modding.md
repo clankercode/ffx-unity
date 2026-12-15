@@ -1288,15 +1288,15 @@ writes.
 ### Cheats-off section locking (`ffxu.menu.section`)
 
 `ffxu.menu.section(id, label, { collapsed = bool, description = str, cheats = bool })`: setting `cheats = true` locks
-the section collapsed and greyed in **Esc › Mods** (badge `Cheats off`) whenever **Allow cheat mods** is off. Toggling
-**Allow cheat mods** updates the Mods page automatically.
+the section collapsed and greyed in **Esc › Mods** (badge `Cheats off`, and hidden from Filter) whenever **Allow cheat
+mods** is off. Toggling **Allow cheat mods** updates the Mods page automatically.
 
 ### The bundled mod: Save Editor
 
 `StreamingAssets/mods/save-editor` (`api = 26`, `enabled = false`, `cheats = true`) adds **Save Editor** under **Esc ›
-Mods** with sections for **Party Members**, **Kimahri: Ronso Rages**, **Omega Ruins: 12-Chest Minigame**, **Omega
-Ruins: Fixed Chests**, and **Omega Ruins: Progress (Read-Only)**. Its edit sections stay collapsed and greyed while
-**Allow cheat mods** is off.
+Mods** with sections for **Save Block**, **Party Members**, **Kimahri: Ronso Rages**, **Omega Ruins: 12-Chest
+Minigame**, **Omega Ruins: Fixed Chests**, and **Omega Ruins: Progress (Read-Only)**. Its edit sections stay collapsed
+and greyed while **Allow cheat mods** is off.
 
 ## Live reload
 
