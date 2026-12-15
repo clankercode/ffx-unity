@@ -745,6 +745,7 @@ namespace FFXU.Runtime.UI
             if (now - _backClicked < 0.35) return;
             _backClicked = now;
             _aim.Cancel();
+            _gil.Cancel();
             BackClicks++;
             GameHost.Instance?.TapUpdates(CancelKey, 2);
         }
@@ -1589,8 +1590,10 @@ namespace FFXU.Runtime.UI
             if (PanelOpen) PlaceHelp();
             if (_gil.Open && GameHost.Instance is { } gilHost && gilHost.View.Current is { } gilState)
             {
+                var gilPad = UnityEngine.InputSystem.Gamepad.current;
                 bool pressed = UnityEngine.InputSystem.Keyboard.current?.anyKey.wasPressedThisFrame == true
-                    || UnityEngine.InputSystem.Gamepad.current is { } gilPad && GameInput.PressedPad(gilPad) != 0;
+                    || gilPad != null && (GameInput.PressedPad(gilPad) != 0 || GameInput.FreshPadDirMask(gilPad) != 0)
+                    || UnityEngine.InputSystem.Mouse.current?.backButton.wasPressedThisFrame == true;
                 _gil.Walk(gilHost, gilState.Update, pressed);
             }
             if (ReserveOpen)

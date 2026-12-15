@@ -1,16 +1,37 @@
 // FFXU (lane B374, yojimbo-pay): the battle gil entry (Pay, Bribe, Spare Change) is walked to the amount the player
 // set and never confirmed at 0 (the game takes 0 as a dismissal).
+using System;
 using System.Collections.Generic;
+using System.Reflection;
+using FFXU.Runtime;
 using FFXU.Runtime.UI.Battle;
 using NUnit.Framework;
+using UnityEngine;
+using UnityEngine.UIElements;
 
 public sealed class GilEntryTests
 {
+    private static readonly PropertyInfo GilOpenProp =
+        typeof(BattleData).GetProperty("GilOpen", BindingFlags.Instance | BindingFlags.NonPublic)!;
+
+    private static void SetSharedGil(bool open, in GilEntry entry)
+    {
+        BattleData.Shared.Gil = open ? entry : default;
+        GilOpenProp.SetValue(BattleData.Shared, open);
+    }
+
     /// <summary>A Pay window as the game opens it: amount 0, cursor on the ones, <paramref name="places"/> digits.</summary>
     private static GilEntry Pay(int most, int places, int amount = 0, int digit = 0) => new GilEntry
     {
         Window = GilEntry.WindowPay, Command = 0x3122, Places = places, Digit = digit,
         Owned = most, Most = most, Amount = amount, Remaining = most - amount,
+    };
+
+    /// <summary>A Bribe or Spare Change window (0x15, command 0x3121): Spare Change caps most at 100,000.</summary>
+    private static GilEntry Bribe(int owned, int most, int places, int amount = 0, int digit = 0) => new GilEntry
+    {
+        Window = GilEntry.WindowBribe, Command = 0x3121, Places = places, Digit = digit,
+        Owned = owned, Most = most, Amount = amount, Remaining = owned - amount,
     };
 
     /// <summary>Taps the planner's keys into the game's own rules until it confirms (or 200 taps pass).</summary>
@@ -128,5 +149,139 @@ public sealed class GilEntryTests
         System.Span<int> d = stackalloc int[5];
         e.Digits(d);
         CollectionAssert.AreEqual(new[] { 0, 4, 0, 2, 1 }, d.ToArray());
+    }
+
+    [Test]
+    public void BribeAndSpareChangeWalkAndConfirmOnlyAboveZero()
+    {
+        var bribe = Bribe(owned: 464275, most: 464275, places: 6);
+        Assert.IsTrue(bribe.Valid);
+        Assert.IsFalse(bribe.Confirmable);
+        Assert.IsTrue(GilEntry.WithholdConfirm(true, bribe));
+        Assert.AreEqual("Bribe", GilPanel.ConfirmName(bribe.Command));
+
+        var (afterBribe, _, bribeConfirmed) = Walk(bribe, 12500);
+        Assert.IsTrue(bribeConfirmed);
+        Assert.AreEqual(12500, afterBribe.Amount);
+
+        // Spare Change (0x3024) shares window 0x15 / command 0x3121 with Most capped at 100,000.
+        var spareChange = Bribe(owned: 464275, most: 100000, places: 6);
+        var (afterSpare, _, spareConfirmed) = Walk(spareChange, 999999);
+        Assert.IsTrue(spareConfirmed);
+        Assert.AreEqual(100000, afterSpare.Amount);
+    }
+
+    [Test]
+    public void SecondConfirmWhileFirstIsInFlightIsIgnoredUntilReopen()
+    {
+        var go = new GameObject("GilPanel confirm lock test");
+        var root = new VisualElement();
+        var panel = new GilPanel(root, () => { });
+        try
+        {
+            var host = go.AddComponent<GameHost>();
+            var open = Pay(10000, 5, amount: 250, digit: 0);
+            SetSharedGil(true, open);
+            panel.Render(open, "Gil");
+
+            int confirmsBefore = GilPanel.Confirms;
+            panel.Request(250, confirm: true);
+            panel.Walk(host, update: 100, playerPressed: false);
+            Assert.AreEqual(confirmsBefore + 1, GilPanel.Confirms, "first Confirm sends once");
+            Assert.AreEqual(250, GilPanel.LastConfirmedAmount);
+
+            // Second click on Pay before the game closes the gil window must NOT queue a second Confirm.
+            panel.Request(250, confirm: true);
+            panel.Walk(host, update: 101, playerPressed: false);
+            Assert.AreEqual(confirmsBefore + 1, GilPanel.Confirms,
+                "a second Confirm while the first is in flight must be ignored");
+
+            // Closing the window (Back/Confirm completed) and reopening clears the lock for the next turn.
+            panel.Hide();
+            SetSharedGil(false, default);
+            var next = Pay(9750, 4, amount: 100, digit: 0);
+            SetSharedGil(true, next);
+            panel.Render(next, "Gil");
+            // Drain the prior Confirm tap in GameInput so the next turn starts idle.
+            host.Input.ClearTap(GilEntry.Confirm);
+            panel.Request(100, confirm: true);
+            panel.Walk(host, update: 120, playerPressed: false);
+            Assert.AreEqual(confirmsBefore + 2, GilPanel.Confirms, "next turn's Confirm works after reopen");
+        }
+        finally
+        {
+            panel.Hide();
+            SetSharedGil(false, default);
+            UnityEngine.Object.DestroyImmediate(go);
+        }
+    }
+
+    [Test]
+    public void WalkDoesNotDoubleQueueArrowsWhenUpdatesJumpAtHighSpeed()
+    {
+        var go = new GameObject("GilPanel speed jump test");
+        var root = new VisualElement();
+        var panel = new GilPanel(root, () => { });
+        try
+        {
+            var host = go.AddComponent<GameHost>();
+            var open = Pay(10000, 5, amount: 0, digit: 0);
+            SetSharedGil(true, open);
+            panel.Render(open, "Gil");
+
+            int tapsBefore = GilPanel.WalkTaps;
+            panel.Request(5, confirm: false);
+            panel.Walk(host, update: 100, playerPressed: false);
+            Assert.AreEqual(tapsBefore + 1, GilPanel.WalkTaps, "first Up tap queued");
+            Assert.IsTrue(host.IsScanTapBusy(GilEntry.Up), "Up tap is still queued/busy in GameInput");
+
+            // Simulate x3/x4 speed or a hitch: update jumps by 4+ before GameInput has drained the Up tap.
+            panel.Walk(host, update: 105, playerPressed: false);
+            Assert.AreEqual(tapsBefore + 1, GilPanel.WalkTaps,
+                "Walk must not queue another Up while the prior Up tap is still busy in GameInput");
+        }
+        finally
+        {
+            panel.Hide();
+            SetSharedGil(false, default);
+            UnityEngine.Object.DestroyImmediate(go);
+        }
+    }
+
+    [Test]
+    public void WalkDoesNotConfirmWhileAnArrowTapIsStillBusyInGameInput()
+    {
+        var go = new GameObject("GilPanel arrow-confirm race test");
+        var root = new VisualElement();
+        var panel = new GilPanel(root, () => { });
+        try
+        {
+            var host = go.AddComponent<GameHost>();
+            // An arrow tap is still busy in GameInput (e.g. a second queued Up or release gap).
+            host.TapUpdates(GilEntry.Up, 2);
+            Assert.IsTrue(host.IsScanTapBusy(GilEntry.Up));
+
+            var open = Pay(10000, 5, amount: 1, digit: 0);
+            SetSharedGil(true, open);
+            panel.Render(open, "Gil");
+
+            int confirmsBefore = GilPanel.Confirms;
+            panel.Request(1, confirm: true);
+            panel.Walk(host, update: 100, playerPressed: false);
+            Assert.AreEqual(confirmsBefore, GilPanel.Confirms,
+                "Confirm must not be sent while an arrow tap is still busy in GameInput");
+
+            // Once the arrow tap finishes, Confirm is sent cleanly for the exact shown amount.
+            host.Input.ClearTap(GilEntry.Up);
+            panel.Walk(host, update: 101, playerPressed: false);
+            Assert.AreEqual(confirmsBefore + 1, GilPanel.Confirms);
+            Assert.AreEqual(1, GilPanel.LastConfirmedAmount);
+        }
+        finally
+        {
+            panel.Hide();
+            SetSharedGil(false, default);
+            UnityEngine.Object.DestroyImmediate(go);
+        }
     }
 }

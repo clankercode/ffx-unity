@@ -32,6 +32,12 @@ namespace FFXU.Runtime.UI.Battle
         internal int Target { get; private set; } = -1;
         /// <summary>Set by a Confirm click: confirm once the game holds <see cref="Target"/> (or now, with no walk).</summary>
         internal bool ConfirmPending { get; private set; }
+        /// <summary>Set once a Confirm tap has been sent, until the gil window closes or the lock times out.</summary>
+        internal bool ConfirmLocked { get; private set; }
+        /// <summary>True while any open <see cref="GilPanel"/> has a Confirm tap in flight (for <c>GuardGilInput</c>).</summary>
+        internal static bool AnyConfirmLocked { get; private set; }
+        private double _confirmLockedAt;
+        private const double ConfirmLockSeconds = 1.5;
         private int _attempts;
         /// <summary>When the walk last saw the game's amount or cursor change (or was asked): it gives up 2 s after.</summary>
         private double _requested;
@@ -43,6 +49,11 @@ namespace FFXU.Runtime.UI.Battle
         internal static int RefusedConfirms;
         /// <summary>The most taps one walk sends (9 places × 9 steps + cursor moves fit well within it).</summary>
         private const int MaxTaps = 200;
+
+        /// <summary>True while any key the gil walk or its Confirm taps is still queued, held, or in its release gap.</summary>
+        internal static bool AnyWalkTapBusy(Func<int, bool> isTapBusy) =>
+            isTapBusy(GilEntry.Up) || isTapBusy(GilEntry.Down) || isTapBusy(GilEntry.Left)
+            || isTapBusy(GilEntry.Right) || isTapBusy(GilEntry.Confirm);
         internal bool Open { get; private set; }
         internal Label ConfirmButton => _confirm;
         internal Label MaxButton => _max;
@@ -124,6 +135,7 @@ namespace FFXU.Runtime.UI.Battle
                 _shownCommand = e.Command;
                 Ui.Text(_confirm, ConfirmName(e.Command));
                 Cancel();
+                UnlockConfirm();
             }
             Ui.Text(_title, title);
             if (e.Amount != _shownAmount || e.Digit != _shownDigit || e.Places != _shownPlaces)
@@ -162,6 +174,7 @@ namespace FFXU.Runtime.UI.Battle
             if (!Open) return;
             Open = false;
             Cancel();
+            UnlockConfirm();
             _shownCommand = -1;
             Ui.Show(Root, false);
         }
@@ -170,13 +183,29 @@ namespace FFXU.Runtime.UI.Battle
         {
             Target = -1;
             ConfirmPending = false;
+            _aimPlace = -1;
             _waiting = false;
             _attempts = 0;
+            _seenAmount = -1;
+            _seenDigit = -1;
+        }
+
+        private void LockConfirm(double now)
+        {
+            ConfirmLocked = true;
+            AnyConfirmLocked = true;
+            _confirmLockedAt = now;
+        }
+
+        private void UnlockConfirm()
+        {
+            ConfirmLocked = false;
+            AnyConfirmLocked = false;
         }
 
         private void Step(int column, int dir)
         {
-            if (!_shown.Valid || column >= _shown.Places) return;
+            if (ConfirmLocked || !_shown.Valid || column >= _shown.Places) return;
             int place = _shown.Places - 1 - column;
             int from = Target >= 0 ? Target : _shown.Amount;
             Request(_shown.StepTarget(from, place, dir), false);
@@ -185,13 +214,14 @@ namespace FFXU.Runtime.UI.Battle
         /// <summary>A click on a digit: walks the game's cursor there (the amount stays).</summary>
         private void Aim(int column)
         {
-            if (!_shown.Valid || column >= _shown.Places) return;
+            if (ConfirmLocked || !_shown.Valid || column >= _shown.Places) return;
             Request(Target >= 0 ? Target : _shown.Amount, false, _shown.Places - 1 - column);
         }
         private int _aimPlace = -1;
 
         private void ClickConfirm()
         {
+            if (ConfirmLocked) return;
             int target = Target >= 0 ? Target : _shown.Amount;
             if (target <= 0) { RefusedConfirms++; return; }
             Request(target, true);
@@ -201,7 +231,7 @@ namespace FFXU.Runtime.UI.Battle
 
         private void Request(int target, bool confirm, int aim)
         {
-            if (!_shown.Valid) return;
+            if (ConfirmLocked || !_shown.Valid) return;
             _aimPlace = aim;
             Target = _shown.Clamp(target);
             ConfirmPending = confirm && Target > 0;
@@ -215,9 +245,15 @@ namespace FFXU.Runtime.UI.Battle
         /// </summary>
         internal void Walk(FFXU.Runtime.GameHost? host, uint update, bool playerPressed)
         {
-            if (!Open || Target < 0) return;
-            if (host == null || playerPressed) { Cancel(); _aimPlace = -1; return; }
+            if (!Open) return;
             double now = Time.realtimeSinceStartupAsDouble;
+            if (ConfirmLocked)
+            {
+                if (!BattleData.Shared.GilOpen || now - _confirmLockedAt > ConfirmLockSeconds) UnlockConfirm();
+                else return;
+            }
+            if (Target < 0) return;
+            if (host == null || playerPressed) { Cancel(); return; }
             var e = BattleData.Shared.Gil;
             if (e.Amount != _seenAmount || e.Digit != _seenDigit)
             {
@@ -225,8 +261,9 @@ namespace FFXU.Runtime.UI.Battle
                 _seenAmount = e.Amount; _seenDigit = e.Digit;
                 _requested = now;
             }
-            if (now - _requested > 2.0 || _attempts > MaxTaps) { Cancel(); _aimPlace = -1; return; }
-            if (_waiting && unchecked(update - _sentAt) < 4) return;
+            if (now - _requested > 2.0 || _attempts > MaxTaps) { Cancel(); return; }
+            if (AnyWalkTapBusy(host.IsScanTapBusy)) return;
+            if (_waiting && update == _sentAt) return;
             _waiting = false;
             if (!BattleData.Shared.GilOpen || !e.Valid) return;
             int scan;
@@ -239,19 +276,19 @@ namespace FFXU.Runtime.UI.Battle
             }
             if (scan == 0)
             {
-                if (e.Amount == Target) { Cancel(); _aimPlace = -1; }
+                if (e.Amount == Target) Cancel();
                 return;
             }
             if (scan == GilEntry.Confirm)
             {
-                // the guard of the class: Confirm only for the amount shown, never 0
-                if (!e.Confirmable || e.Amount != Target) { RefusedConfirms++; Cancel(); return; }
+                // the guard of the class: Confirm only for the exact amount shown, never 0, and never twice in flight
+                if (!e.Confirmable || e.Amount != Target || e.Amount != _shown.Amount) { RefusedConfirms++; Cancel(); return; }
                 Confirms++;
                 LastConfirmedAmount = e.Amount;
                 Debug.Log($"ffx gil: confirm {e.Amount} gil (window 0x{e.Window:x}, command 0x{e.Command:x}, held {e.Owned})");
                 host.TapUpdates(scan, 2);
                 Cancel();
-                _aimPlace = -1;
+                LockConfirm(now);
                 return;
             }
             _attempts++;
