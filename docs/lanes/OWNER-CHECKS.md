@@ -2580,6 +2580,14 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      without a 3D model (a painted 2D room) stays sharp. Anything resizing mid-drag, not folding, or blurry?
      Result:
 
+366. **Blitzball scorers mod: league/tournament top scorers and a goal editor** (blitz-scorers-cheat, 8e718cb0a,
+     mod API 25). Esc › Mods › Blitz Scorers (enable it): (a) with a league or tournament under way, the table lists
+     that competition's top scorers by name and team (Auto picks the active competition; League/Tournament switch
+     it); (b) with cheats on, the +/− buttons change a player's goals and the table follows; with cheats off they
+     refuse with a toast. Check Auto at the Luca stadium menu with a league running. Wrong names, wrong
+     competition, or goals that don't stick after a save and reload?
+     Result:
+
 ## Done
 
 291. **Zanarkand cloister skip lands you at Spectral Keeper** (B321 zanarkand-cloister, 0c1f5f322). Enter the Zanarkand
