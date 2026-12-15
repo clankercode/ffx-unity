@@ -450,9 +450,9 @@ namespace FFXU.Runtime.SelfTests
                 float inner = label.layout.width - label.resolvedStyle.paddingLeft - label.resolvedStyle.paddingRight;
                 var needed = label.MeasureTextSize(label.text, inner, VisualElement.MeasureMode.Exactly, 0, VisualElement.MeasureMode.Undefined);
                 if (float.IsNaN(needed.x) || float.IsInfinity(needed.y)) continue;
-                float line = label.resolvedStyle.lineHeight;
-                if (float.IsNaN(line) || line <= 0) line = label.resolvedStyle.fontSize * 1.2f;
-                int lines = Mathf.Max(1, Mathf.CeilToInt((needed.y - 0.5f) / line));
+                // IResolvedStyle has no line height: one line of this label is measured the same way
+                float oneLine = label.MeasureTextSize("Ag", inner, VisualElement.MeasureMode.Exactly, 0, VisualElement.MeasureMode.Undefined).y;
+                int lines = oneLine > 0.5f ? Mathf.Max(1, Mathf.RoundToInt(needed.y / oneLine)) : 1;
                 mostLines = Mathf.Max(mostLines, lines);
                 var problems = new List<string>();
                 if (bounds.yMax > element.worldBound.yMin + 0.5f) problems.Add("overlaps its row");
