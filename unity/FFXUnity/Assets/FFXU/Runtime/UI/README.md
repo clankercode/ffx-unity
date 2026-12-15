@@ -456,6 +456,17 @@ button-icon packets. The field Configuration music row uses `UiText.TkLoc`
 (GameCode); Flash and its former menu strings use UTF-8. These are distinct
 source encodings even when a GameCode line happens to be valid UTF-8.
 
+The colours are the game's (lane B376). A colour code's low nibble, less one,
+is the pen's face; its high nibble, less four, the echo behind it. The game
+tints each face nibble from its own table (FFX.exe `0x00b5f890`: white, grey,
+yellow, red, white, dark, pink, cyan) and FFXU's flat text takes the same
+colour: grey for a dimmed name or a choice not open, yellow for every heading,
+red for the opposing team's side, pink for a known Al Bhed letter. `{0a:b1}`
+is a white face over the cyan echo, the game's "highlighted in blue" (a
+blitzball technique the player can still learn): such a line is drawn
+`#9cf6fb`, between white and that echo. Another echo behind a white face
+leaves the text plain (`MessageView.Palette`, `Tint`).
+
 From the repository root, build with `tools/unity.sh build linux64`. Run the
 player on a private display and under `timeout`, with `FFX_NO_STEAM=1` and an
 isolated `--data-dir` under `.scratch/`. Player checks:

@@ -777,14 +777,29 @@ namespace FFXU.Runtime.UI
         private static bool HexByte(ReadOnlySpan<char> s, out byte value) =>
             byte.TryParse(s, NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out value);
 
-        // Low nibble of the TO pen (1 is default); use the corresponding FFXU theme colors.
+        // The game's text colours: the tint FFX.exe gives each face nibble of the TO pen (lane B376: its table of glyph
+        // tints at 0x00b5f890, one entry per nibble, each a lo and a hi tint that shade a glyph; FFXU's flat text takes
+        // the hi one). A colour code's low nibble less one is the face, its high nibble less four the echo behind it.
+        // The shipped texts, in all eight languages, use six faces: 0 white (the text's own colour), 1 grey (dimmed
+        // names, a choice not open), 2 yellow (every heading), 3 red (the opposing team's side), 6 pink, 7 cyan (the
+        // selected action command). No shipped text uses 4, 5 or 8-15: 4 is the game's white again, 8-15 tint its
+        // shadow shape (a silhouette there, so dark).
         // Index 6 (code low nibble 7, pen 0x56): the game's own text uses it only around each Al Bhed Primer letter
-        // ("{0a:97}X{0a:41}" in the event texts), and its Al Bhed windows draw known letters and names in it, so FFXU
-        // draws it pink (lane B47; cyan before, which no game text needed).
+        // ("{0a:97}X{0a:41}" in the event texts), and its Al Bhed windows draw known letters and names in it (B47).
         private static readonly string[] Palette = {
-            null, "#8bb8ff", "#ff7777", "#85e7a6", "#ffe085", "#bd9aff", "#ff8be0", "#b6bdc9",
-            "#95a5ff", "#ffc081", "#fba4d9", "#d9e8ff", "#ff9e83", "#c2eba4", "#ffffff"
+            null, "#8c8c8c", "#ffd800", "#ff4324", null, "#333333", "#ff8be0", "#39ecf7",
+            "#1a1a1a", "#1a1a1a", "#cccccc", "#f20000", "#162b79", "#390808", "#21087d", "#007188"
         };
+
+        // The game's "highlighted in blue" (its blitzball help): {0a:b1} keeps the white face and puts the cyan echo
+        // (nibble 7) behind it. FFXU draws its text flat, so such a line takes the colour between white and that echo.
+        // Any other echo behind a white face is the game's plain text, as lane B47 left untranslated Al Bhed ({0a:a1}).
+        private const string Highlight = "#9cf6fb";
+
+        /// <summary>
+        /// The flat colour of a pen: its face's, else the highlight over a white face, else the default.
+        /// </summary>
+        private static string Tint(int face, int echo) => Palette[face] ?? (echo == 7 ? Highlight : null);
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
         private static readonly HashSet<string> UnknownCodes = new();
         // Pen (07) arguments are logged once each, one flag per argument byte: no allocation once seen.
@@ -830,7 +845,9 @@ namespace FFXU.Runtime.UI
         {
             private readonly bool _rich;
             private readonly float _pen;
-            private int _color;
+            // lane B376: the TO pen's two colour nibbles, as TOSetDrawInfo keeps them: the face and the echo behind it
+            private int _face;
+            private int _echo;
             internal Markup(bool rich, float penScale = ReferencePenScale)
             {
                 _rich = rich;
@@ -850,9 +867,11 @@ namespace FFXU.Runtime.UI
                 text = text.Trim('\r', '\n', ' ');
                 void Span()
                 {
-                    if (!_rich || digitCursor || color == Palette[_color]) return;
+                    if (!_rich || digitCursor) return;
+                    string tint = Tint(_face, _echo);
+                    if (color == tint) return;
                     if (color != null) output.Append("</color>");
-                    color = Palette[_color];
+                    color = tint;
                     if (color != null) output.Append("<color=").Append(color).Append('>');
                 }
                 void BeginDigitCursor()
@@ -940,8 +959,14 @@ namespace FFXU.Runtime.UI
                             else UnknownPenArgument(arg);
                             break;
                         case 0x0a:
-                            if ((arg & 0xf) != 0) _color = (arg & 0xf) - 1;
+                        {
+                            // TOSetDrawInfo: a low nibble l != 0 puts l - 1 in the face nibble, a high nibble from 4
+                            // puts (n & 0xf0) - 0x40 in the echo nibble; the other nibble stays as it was (lane B376)
+                            int low = arg & 0xf;
+                            if (low != 0) _face = low - 1;
+                            if ((arg & 0xf0) >= 0x40) _echo = ((arg & 0xf0) - 0x40) >> 4;
                             break;
+                        }
                         case 0x0b:
                             // lane B29: a button icon, as the key or pad button the player has for it
                             if (FFXU.Runtime.UI.Text.ButtonCodes.Label(arg) is { } label) Button(label);
@@ -1733,6 +1758,8 @@ namespace FFXU.Runtime.UI
                 Ui.Show(w.BodyWrap, parts.Body.Length != 0 && !keyHint);
                 Ui.Show(w.Rows.Root, layout.Options.Length > 0);
                 w.Options = layout.Options;
+                w.LaidBody = layout.Body;
+                w.ShownLines = layout.Lines;
                 // Lane B154: in a blitzball match a hover never moves the game's cursor (the play menu runs on a
                 // timer and a pointer resting over it would pick); a click still walks the cursor and confirms.
                 w.State = m.State;
@@ -1868,6 +1895,59 @@ namespace FFXU.Runtime.UI
                 + $" lines {(r.GameRows != null ? "yes" : "no")}";
         }
 
+        /// <summary>
+        /// Lane B376 (the blitz menu tour and checks): the lines FFXU draws for window <paramref name="id"/> in a
+        /// colour of their own, each "[row|colour|text]" in their drawn order (the row is the game's, "-" a line only
+        /// shown; the colour is the line's colour tag): "no" when the window is not drawn, "none" when every line takes
+        /// the default colour. With <paramref name="all"/>, every line that has text, its colour "-" in the default.
+        /// </summary>
+        internal string ColoursForTest(int id, bool all = false)
+        {
+            if (!_windows.TryGetValue(id, out var w) || !w.Shown) return "no";
+            var text = new StringBuilder();
+            void Line(string rich, int row)
+            {
+                if (string.IsNullOrEmpty(rich)) return;
+                string plain = Words(rich);
+                if (IsBlank(plain)) return;
+                string colours = null;
+                for (int at = rich.IndexOf("<color=", StringComparison.Ordinal); at >= 0;
+                     at = rich.IndexOf("<color=", at + 7, StringComparison.Ordinal))
+                {
+                    int end = rich.IndexOf('>', at + 7);
+                    string tag = end > at ? rich.Substring(at + 7, end - at - 7) : "";
+                    if (tag.Length == 0 || colours != null && ("," + colours + ",").Contains("," + tag + ",")) continue;
+                    colours = colours == null ? tag : colours + "," + tag;
+                }
+                if (colours == null && !all) return;
+                text.Append(" [").Append(row < 0 ? "-" : row.ToString()).Append('|').Append(colours ?? "-")
+                    .Append('|').Append(plain).Append(']');
+            }
+            foreach (var line in (w.LaidBody ?? "").Split('\n')) Line(line, -1);
+            if (w.ShownLines != null)
+                for (int i = 0; i < w.ShownLines.Text.Length; i++) Line(w.ShownLines.Text[i], w.ShownLines.Row[i]);
+            else
+                for (int i = 0; i < w.Options.Length; i++) Line(w.Options[i], i);
+            return text.Length == 0 ? "none" : text.ToString();
+        }
+
+        /// <summary>
+        /// A rich-text line without its tags (the markup escapes a literal "&lt;", so a tag is always a tag).
+        /// </summary>
+        private static string Words(string rich)
+        {
+            if (rich.IndexOf('<') < 0) return rich;
+            var text = new StringBuilder(rich.Length);
+            for (int i = 0; i < rich.Length; i++)
+            {
+                if (rich[i] != '<') { text.Append(rich[i]); continue; }
+                int end = rich.IndexOf('>', i + 1);
+                if (end < 0) { text.Append(rich, i, rich.Length - i); break; }
+                i = end;
+            }
+            return text.ToString();
+        }
+
         /// <param name="bare">Lane B154: drawn as the game's plateless subtitle style (with the band when Settings ›
         /// Interface › "Subtitle background" is on), for the contrast check on scenes where no line is spoken
         /// (developer
@@ -1916,6 +1996,9 @@ namespace FFXU.Runtime.UI
                 line = line.Replace("{party0}", text.Raw(snap.Save.Members[0].Name));
             var layout = Layout(line, 0, -1, viewKnown ? PenScale(view) : ReferencePenScale);
             w.PenReach = PenReach(line);
+            w.LaidBody = layout.Body;
+            w.ShownLines = null;
+            w.Options = Array.Empty<string>();
             int nameStyle = SubtitleNameStyleArg >= 0 ? SubtitleNameStyleArg
                 : SubtitleNameStyle(UserSettings.Current.SubtitleNameStyle);
             var parts = snap != null && text != null
@@ -1982,6 +2065,9 @@ namespace FFXU.Runtime.UI
             private readonly Func<Rect> _partyRect;
             private readonly Func<Rect> _skipFmvRect;
             internal string[] Options = Array.Empty<string>();
+            /// <summary>Lane B376 (checks): the body and the shown-only lines of the window's last layout.</summary>
+            internal string LaidBody = "";
+            internal RowLines ShownLines;
             internal int X, Y;
             internal bool UseFrameRect, Borderless;
             internal float FrameX0, FrameY0, FrameX1, FrameY1;

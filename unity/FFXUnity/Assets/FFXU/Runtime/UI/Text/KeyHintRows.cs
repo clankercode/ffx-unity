@@ -112,13 +112,14 @@ namespace FFXU.Runtime.UI.Text
         /// <summary>
         /// A code that says nothing for the words and leaves them as they are: one the text draws nothing for
         /// (<c>09</c>; Baaj's swim hint opens with <c>{09:30}</c>) and a colour code back to the default
-        /// (<c>0a:x0</c>, <c>0a:x1</c>; it ends its lines with <c>{0a:41}</c>).
+        /// (<c>0a:x0</c>, <c>0a:x1</c> except high nibble <c>b</c> which sets the cyan highlight echo; it ends its
+        /// lines with <c>{0a:41}</c>).
         /// </summary>
         private static bool Ignorable(string raw, int from, int close)
         {
             if (close - from != 5 || raw[from] != '0' || raw[from + 2] != ':') return false;
-            int code = Hex(raw[from + 1]), low = Hex(raw[close - 1]);
-            return code == 9 || code == 10 && (low == 0 || low == 1);
+            int code = Hex(raw[from + 1]), high = Hex(raw[close - 2]), low = Hex(raw[close - 1]);
+            return code == 9 || code == 10 && high >= 0 && high != 11 && (low == 0 || low == 1);
         }
 
         private static int Hex(char c) => c >= '0' && c <= '9' ? c - '0'

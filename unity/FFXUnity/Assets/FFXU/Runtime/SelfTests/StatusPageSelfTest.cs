@@ -190,6 +190,10 @@ namespace FFXU.Runtime.SelfTests
             }
             yield return Capture("03-status-subpage.png");
 
+            // lane B373 (owner report 2249): Next Page, three times, with the panel's size on every frame between
+            yield return WalkNextPages(host, statusPage, 3);
+            if (_done) yield break;
+
             yield return TapUntil(host, CancelScan, "status sub-page back", () => statusPage.Open && !statusPage.State.InSubPage && statusPage.State.InputReady);
             if (_done) yield break;
 
@@ -462,6 +466,61 @@ namespace FFXU.Runtime.SelfTests
             }
             if (_done) yield break;
             yield return WaitSeconds(0.35);
+        }
+
+        /// <summary>
+        /// Lane B373: presses Next Page (Confirm on a sub-page) <paramref name="presses"/> times and records the
+        /// panel's laid-out height on every frame. A frame between two settled pages may show either page's height,
+        /// never a third one (the bigger box the owner saw for a frame). The first frames after each press are
+        /// pictured (<c>04-next-P-fF.png</c>).
+        /// </summary>
+        private IEnumerator WalkNextPages(GameHost host, StatusPage page, int presses)
+        {
+            var log = new System.Text.StringBuilder();
+            var frames = new List<(uint Ctrl, sbyte Sub, float H, bool Settled)>();
+            for (int p = 0; p < presses && !_done; p++)
+            {
+                yield return WaitUntil(host, $"next page {p} ready", () => page.State.Settled && page.State.InputReady);
+                if (_done) yield break;
+                yield return null;
+                float before = page.PanelBounds.height;
+                uint ctrlBefore = page.State.CtrlState;
+                frames.Clear();
+                frames.Add((ctrlBefore, page.State.SubPage, before, true));
+                SelfTestInput.TapIfIdle(host, ConfirmScan);
+                double deadline = Time.realtimeSinceStartupAsDouble + 6.0;
+                int shots = 0, settledRun = 0;
+                bool left = false;
+                while (Time.realtimeSinceStartupAsDouble < deadline)
+                {
+                    yield return new WaitForEndOfFrame();
+                    var st = page.State;
+                    float h = page.PanelBounds.height;
+                    frames.Add((st.CtrlState, st.SubPage, h, st.Settled));
+                    if (st.CtrlState != ctrlBefore) left = true;
+                    if (left && shots < 3 && !string.IsNullOrEmpty(_shotsDir))
+                    {
+                        Directory.CreateDirectory(_shotsDir!);
+                        ScreenCapture.CaptureScreenshot(Path.Combine(_shotsDir!, $"04-next-{p}-f{shots}.png"));
+                        shots++;
+                    }
+                    settledRun = left && st.Settled ? settledRun + 1 : 0;
+                    if (settledRun >= 12) break;
+                }
+                if (!left) { Finish(false, $"Next Page {p}: the game stayed at ctrl {ctrlBefore}"); yield break; }
+                float after = frames[frames.Count - 1].H;
+                log.Clear();
+                int odd = 0;
+                foreach (var f in frames)
+                {
+                    log.Append(f.Ctrl).Append('/').Append(f.Sub).Append(':')
+                        .Append(f.H.ToString("0.0", CultureInfo.InvariantCulture)).Append(' ');
+                    if (Math.Abs(f.H - before) > 1f && Math.Abs(f.H - after) > 1f) odd++;
+                }
+                Debug.Log($"ffx selftest status-page: next page {p} ctrl {ctrlBefore} -> {frames[frames.Count - 1].Ctrl} "
+                    + $"height {before:0.0} -> {after:0.0}, odd frames {odd}, per frame (ctrl/sub:height): {log}");
+                if (odd > 0) { Finish(false, $"Next Page {p}: {odd} frame(s) drew a panel size neither page has ({log})"); yield break; }
+            }
         }
 
         private IEnumerator TapUntil(GameHost host, int scan, string label, Func<bool> done)

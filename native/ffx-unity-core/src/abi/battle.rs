@@ -135,6 +135,37 @@ pub unsafe extern "C" fn ffxu_battle_scene(g: *mut Game) -> u32 {
     unsafe { with_game(g, |_| crate::battle::view().scene) }
 }
 
+/// The `i32` words `ffxu_battle_gil_input` writes.
+pub const GIL_WORDS: usize = 8;
+
+/// Lane B374: the open battle gil window (Bribe, Spare Change, Yojimbo's Pay)
+/// as [`GIL_WORDS`] `i32`s: window kind, command, places, cursor place, gil
+/// held, most, amount, gil left. Kept apart from `ffxu_battle_view`'s bytes.
+/// Returns 1 with the words written, 0 with no gil window open (or no game),
+/// -1 when `out` is null or `cap` is below [`GIL_WORDS`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_battle_gil_input(g: *mut Game, out: *mut i32, cap: u32) -> i32 {
+    if out.is_null() || (cap as usize) < GIL_WORDS {
+        return -1;
+    }
+    let Some(s) = (unsafe { with_game(g, |_| crate::battle::view().gil) }) else {
+        return 0;
+    };
+    let words: [i32; GIL_WORDS] = [
+        i32::from(s.window),
+        i32::from(s.command),
+        i32::from(s.places),
+        i32::from(s.digit),
+        s.owned,
+        s.most,
+        s.amount,
+        s.left,
+    ];
+    // SAFETY: the caller passes at least `cap` >= GIL_WORDS writable i32s.
+    unsafe { ptr::copy_nonoverlapping(words.as_ptr(), out, GIL_WORDS) };
+    1
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ffxu_battler_name(
     g: *mut Game,
@@ -205,5 +236,14 @@ mod tests {
     #[test]
     fn battle_scene_returns_zero_without_a_game() {
         assert_eq!(unsafe { ffxu_battle_scene(ptr::null_mut()) }, 0);
+    }
+
+    #[test]
+    fn battle_gil_input_refuses_bad_buffers_and_writes_nothing_without_a_game() {
+        let mut words = [7i32; GIL_WORDS];
+        assert_eq!(unsafe { ffxu_battle_gil_input(ptr::null_mut(), ptr::null_mut(), 8) }, -1);
+        assert_eq!(unsafe { ffxu_battle_gil_input(ptr::null_mut(), words.as_mut_ptr(), 7) }, -1);
+        assert_eq!(unsafe { ffxu_battle_gil_input(ptr::null_mut(), words.as_mut_ptr(), 8) }, 0);
+        assert!(words.iter().all(|&w| w == 7), "no game writes nothing");
     }
 }
