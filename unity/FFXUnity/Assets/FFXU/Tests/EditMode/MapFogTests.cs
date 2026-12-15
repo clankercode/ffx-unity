@@ -132,6 +132,44 @@ namespace FFXU.Tests.EditMode
             Assert.That(renderer.FogPassActive, Is.False);
         }
 
+        private static byte ClassicMaskCell(MapRenderer renderer, int cx, int cz)
+        {
+            var field = typeof(MapRenderer).GetField("_fogClassicTex", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+            var tex = (Texture2D)field!.GetValue(renderer);
+            Assert.That(tex, Is.Not.Null, "classic fog mask texture");
+            return tex.GetPixelData<byte>(0)[cz * MapFog.GridSize + cx];
+        }
+
+        [Test]
+        public void MaskRebuildsWhenBitsChangedWhileFogWasOff()
+        {
+            // Review B371: bits the game revealed (or another fog room's bitmap) while Fog of war was off must show
+            // when it is turned back on; the mask must not be the one built before it was turned off.
+            var before = new byte[MapFog.BitmapBytes];
+            RevealDiamond(before, 5, 5);
+            using var renderer = new MapRenderer();
+            Assert.That(renderer.SetFog(true, true, -500f, 500f, 40f, before, true), Is.True);
+            Assert.That(ClassicMaskCell(renderer, 30, 30), Is.EqualTo(0));
+
+            // Off: PollFog still hands the renderer each changed bitmap (maskOn false, bitmapChanged true).
+            var walked = (byte[])before.Clone();
+            RevealDiamond(walked, 30, 30);
+            renderer.SetFog(false, true, -500f, 500f, 40f, walked, true);
+            Assert.That(renderer.FogPassActive, Is.False);
+
+            // On again with nothing new from the game this frame (NotifyFogSettingChanged passes bitmapChanged false).
+            Assert.That(renderer.SetFog(true, true, -500f, 500f, 40f, walked, false), Is.True);
+            Assert.That(ClassicMaskCell(renderer, 30, 30), Is.EqualTo(255), "cell walked while fog was off must be revealed");
+
+            // A room change clears the fog (SetFog(false, ..., null)); the next fog room's first bitmap must replace the mask.
+            renderer.SetFog(false, true, 0f, 0f, 40f, null, false);
+            var other = new byte[MapFog.BitmapBytes];
+            RevealDiamond(other, 50, 50);
+            Assert.That(renderer.SetFog(true, true, -500f, 500f, 40f, other, false), Is.True);
+            Assert.That(ClassicMaskCell(renderer, 30, 30), Is.EqualTo(0), "previous room's reveal must not leak into the next room");
+            Assert.That(ClassicMaskCell(renderer, 50, 50), Is.EqualTo(255));
+        }
+
         [Test]
         public void MarkersFollowFogRulesAndAlwaysShowPlayerAndDestination()
         {

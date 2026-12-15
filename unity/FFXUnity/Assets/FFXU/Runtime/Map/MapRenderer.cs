@@ -688,6 +688,9 @@ namespace FFXU.Runtime.RoomMap
         {
             if (!active || bitmap == null || bitmap.Length < MapFog.BitmapBytes || cellSize <= 0f)
             {
+                // review B371: masks built before the fog went off (toggle, room change) are stale once it comes back:
+                // the game keeps revealing while the toggle is off, and the next fog room has another bitmap
+                _fogClassicReady = _fogSmoothReady = false;
                 if (!_fogActive) return false;
                 _fogActive = false;
                 _fogVersion++;
