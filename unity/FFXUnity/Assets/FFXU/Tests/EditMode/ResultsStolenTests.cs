@@ -1,0 +1,582 @@
+// FFXU (lane B430, results-stolen): EditMode tests for the STOLEN section of the battle results. The game pays a
+// Steal or Mug into the bag at once, so its own results never list them (lane B402 then skipped such a results as
+// empty): the steals are read from the game's own hit records and listed apart from the drops, each with its thief.
+// Made-up names, ids and counts only.
+#nullable enable
+using System;
+using System.Collections.Generic;
+using System.Reflection;
+using System.Text;
+using FFXU.Api;
+using FFXU.Interop;
+using FFXU.Runtime;
+using FFXU.Runtime.Allocation;
+using FFXU.Runtime.Setup;
+using FFXU.Runtime.UI;
+using FFXU.Runtime.UI.Battle;
+using NUnit.Framework;
+using UnityEngine;
+using UnityEngine.UIElements;
+using FontAsset = UnityEngine.TextCore.Text.FontAsset;
+
+namespace FFXU.Tests.EditMode
+{
+    public sealed class ResultsStolenTests
+    {
+        private const BindingFlags Any = BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
+        /// <summary>`main_mask` bit of the results screen (they run with it set).</summary>
+        private const uint ResultsMask = 0x20000;
+        private const int Potion = 0x2000, Tonic = 0x2001;
+
+        private sealed class EditorPanelHost : IDisposable
+        {
+            private readonly ScriptableObject _owner;
+            private readonly object _panel;
+            private readonly object _updater;
+            private readonly MethodInfo _updatePhase;
+            private readonly object _phaseStyles, _phaseLayout, _phaseTransform;
+            private readonly FontAsset? _font;
+            private readonly GameObject _uiGo;
+
+            internal readonly VisualElement Root;
+            internal readonly Ui Ui;
+
+            internal EditorPanelHost(int width, int height)
+            {
+                _owner = ScriptableObject.CreateInstance<PanelSettings>();
+                var uiAsm = typeof(VisualElement).Assembly;
+                var panelType = uiAsm.GetType("UnityEngine.UIElements.Panel")!;
+                var create = panelType.GetMethod("CreateEditorPanel", Any, null, new[] { typeof(ScriptableObject) }, null)!;
+                _panel = create.Invoke(null, new object[] { _owner })!;
+                var panelAsm = _panel.GetType();
+                var phaseType = uiAsm.GetType("UnityEngine.UIElements.VisualTreeUpdatePhase")!;
+                _updater = panelAsm.GetField("m_VisualTreeUpdater", Any)!.GetValue(_panel)!;
+                _updatePhase = _updater.GetType().GetMethod("UpdateVisualTreePhase", Any, null, new[] { phaseType }, null)!;
+                _phaseStyles = Enum.Parse(phaseType, "Styles");
+                _phaseLayout = Enum.Parse(phaseType, "Layout");
+                _phaseTransform = Enum.Parse(phaseType, "TransformClip");
+
+                Root = (VisualElement)panelAsm.GetProperty("visualTree", Any)!.GetValue(_panel)!;
+                Root.AddToClassList("ui-game");
+                Root.style.width = width;
+                Root.style.height = height;
+                var theme = Resources.Load<ThemeStyleSheet>("GameUiTheme");
+                if (theme != null) Root.styleSheets.Add(theme);
+                var baseSheet = Resources.Load<StyleSheet>("ffxu");
+                if (baseSheet != null) Root.styleSheets.Add(baseSheet);
+                var font = Resources.Load<Font>("Lato-Regular");
+                if (font != null)
+                {
+                    _font = FontAsset.CreateFontAsset(font);
+                    if (_font != null)
+                        Root.style.unityFontDefinition = new StyleFontDefinition(FontDefinition.FromSDFFont(_font));
+                }
+                _uiGo = new GameObject("results-stolen-test-ui");
+                Ui = _uiGo.AddComponent<Ui>();
+            }
+
+            internal void Layout()
+            {
+                for (int pass = 0; pass < 3; pass++)
+                {
+                    _updatePhase.Invoke(_updater, new[] { _phaseStyles });
+                    _updatePhase.Invoke(_updater, new[] { _phaseLayout });
+                    _updatePhase.Invoke(_updater, new[] { _phaseTransform });
+                }
+            }
+
+            public void Dispose()
+            {
+                if (_uiGo != null) UnityEngine.Object.DestroyImmediate(_uiGo);
+                if (_panel is IDisposable d) d.Dispose();
+                if (_font != null) UnityEngine.Object.DestroyImmediate(_font);
+                UnityEngine.Object.DestroyImmediate(_owner);
+            }
+        }
+
+        /// <summary>Open results with three party rows: gil won, and the drops by (id, count). No AP, no level-up.</summary>
+        private static BattleEnd Results(uint gilWon = 0, uint state = 0x13, params (ushort id, byte count)[] drops)
+        {
+            var e = new BattleEnd { Open = true, State = state, GilWon = gilWon, GilStep = 1, Ap = new byte[72] };
+            for (short c = 0; c < 3; c++) e.Rows.Add(new BattleEndRow { Character = c, Kind = 2, InParty = true });
+            byte slot = 0;
+            foreach (var (id, count) in drops) e.Items.Add(new ItemStack { Slot = slot++, Id = id, Count = count });
+            return e;
+        }
+
+        /// <summary>A battle view carrying the steals the native side recorded (thief actor, item, count, gil).</summary>
+        private static BattleView StealsView(params (int actor, int item, int count, int gil)[] steals)
+        {
+            var bv = new BattleView { CharacterCount = 7 };
+            for (int c = 0; c < 7; c++) bv.Growth[c] = new GrowthInfo { Ap = 1000, NextAp = 5000, Levels = 20, Spent = 0 };
+            for (int i = 0; i < steals.Length; i++)
+                bv.Stolen[i] = new BattleView.StolenInfo { Actor = steals[i].actor, Item = steals[i].item, Count = steals[i].count, Gil = steals[i].gil };
+            bv.StolenCount = steals.Length;
+            return bv;
+        }
+
+        /// <summary>A snapshot with the results on and the party's names (member 0 first), as a save holds them.</summary>
+        private static Snapshot Snap(BattleEnd end, params string[] names)
+        {
+            var s = new Snapshot { Save = new Save { Valid = true, Gil = 123456 } };
+            s.Menus.MainMask = ResultsMask;
+            s.Menus.BattleEnd = end;
+            foreach (var name in names) s.Save.Members.Add(new PartyMember { Name = Encoding.ASCII.GetBytes(name) });
+            return s;
+        }
+
+        /// <summary>A snapshot while a battle runs (no results): the gil and the bag's items by (id, count).</summary>
+        private static Snapshot Battle(uint gil, uint update, params (ushort id, byte count)[] items)
+        {
+            var s = new Snapshot { Save = new Save { Valid = true, Gil = gil } };
+            s.Update = update;
+            s.World.Battle = true;
+            byte slot = 0;
+            foreach (var (id, count) in items) s.Save.Items.Add(new ItemStack { Slot = slot++, Id = id, Count = count });
+            return s;
+        }
+
+        /// <summary>Text source with two item names and plain-ASCII party names (no native library in a test).</summary>
+        private static UiText Text()
+        {
+            var text = new UiText { DecodeOverrideForTest = (bytes, _) => Encoding.ASCII.GetString(bytes) };
+            var kernel = (Dictionary<int, string>)typeof(UiText).GetField("_kernel", Any)!.GetValue(text)!;
+            kernel[Potion] = "Potion";
+            kernel[Tonic] = "Hi-Potion";
+            // the many-steals test's kinds (an id without a name here would ask the game, which a test has none of)
+            for (int i = 10; i < 22; i++) kernel[Potion + i] = "Potion " + (i - 9);
+            return text;
+        }
+
+        /// <summary>Renders and ticks until the counts and the animators have settled, laying the panel out each frame.</summary>
+        private static void Settle(EditorPanelHost host, BattleEndView view, Snapshot s, UiText text, int frames = 30)
+        {
+            for (int f = 0; f < frames; f++) { view.Render(s, text); view.Tick(1f / 30f); host.Layout(); }
+        }
+
+        private static List<VisualElement> StolenRows(BattleEndView view)
+        {
+            var rows = view.StolenElement.Query(className: "br-stolen-row").ToList();
+            rows.RemoveAll(r => r.resolvedStyle.display == DisplayStyle.None);
+            return rows;
+        }
+
+        private static string TextOf(VisualElement e, string style) => e.Q<Label>(className: style)?.text ?? "<no label>";
+
+        private static (string thief, string name, string count) RowText(VisualElement row) =>
+            (TextOf(row, "br-stolen-thief"), TextOf(row, "br-stolen-name"), TextOf(row, "br-stolen-count"));
+
+        private static bool Shown(VisualElement e) => e.resolvedStyle.display != DisplayStyle.None;
+
+        private static Color Rgb(int r, int g, int b) => new Color(r / 255f, g / 255f, b / 255f);
+
+        [Test]
+        public void AStealAloneShowsTheResultsAndNothingAtAllStillSkips()
+        {
+            // the rule: the owner's flee shape (lane B402) with a steal the bag's own count could not show
+            var skip = new EmptyResultsSkip();
+            int taps = 0;
+            Func<int, bool> tap = _ => { taps++; return true; };
+            var full = ((ushort)Potion, (byte)99);
+            skip.Observe(Battle(100, 1, full));
+            skip.Observe(Battle(100, 2, full));
+            Assert.That(skip.Gained, Is.False, "a steal into a stack already at 99 moves nothing the inventory watch sees");
+            Assert.That(skip.Step(Results(), 10, 0, tap), Is.True, "without the steal count such a results reads as empty");
+            Assert.That(skip.Step(Results(), 10, 1, tap), Is.False, "the recorded steal shows it");
+            Assert.That(skip.Step(Results(), 11, 1, tap), Is.False, "and for the rest of the open");
+            Assert.That(taps, Is.EqualTo(1), "only the skipped one tapped Confirm");
+            Assert.That(EmptyResultsSkip.IsEmpty(Results(), false, 3), Is.False);
+            Assert.That(EmptyResultsSkip.IsEmpty(Results(), false, 0), Is.True, "nothing at all is still skipped");
+
+            // through the view, on the game's path (no staged data): the view's steal count reaches the skip
+            using var host = new EditorPanelHost(1600, 900);
+            BattleEndView.SuppressBackdrop = true;
+            SpoilsModelStage.SuppressRender = true;
+            using var view = new BattleEndView(host.Root, host.Ui);
+            try
+            {
+                view.SkipEmpty = new EmptyResultsSkip();
+                var live = BattleData.Shared.View;
+                int hadCount = live.StolenCount;
+                var hadFirst = live.Stolen[0];
+                var s = Snap(Results());
+                var text = Text();
+                try
+                {
+                    live.StolenCount = 0;
+                    view.Render(s, text);
+                    Assert.That(view.Open, Is.False, "nothing at all stays hidden");
+
+                    live.Stolen[0] = new BattleView.StolenInfo { Actor = 0, Item = Potion, Count = 1 };
+                    live.StolenCount = 1;
+                    view.Render(s, text);
+                    Assert.That(view.Open, Is.True, "a steal alone shows the results");
+                    Assert.That(view.SkipEmpty.Skipping, Is.False);
+                    Settle(host, view, s, text);
+                    Assert.That(view.StolenRowsShown, Is.EqualTo(1), "with only the STOLEN band filled");
+                    Assert.That(StolenRows(view).Count, Is.EqualTo(1));
+                    Assert.That(view.StolenText, Is.EqualTo("0:0x2000 x1"));
+                }
+                finally
+                {
+                    live.StolenCount = hadCount;
+                    live.Stolen[0] = hadFirst;
+                    var shut = Results();
+                    shut.Open = false;
+                    view.Render(Snap(shut), text);
+                }
+            }
+            finally
+            {
+                BattleEndView.SuppressBackdrop = false;
+                SpoilsModelStage.SuppressRender = false;
+            }
+        }
+
+        [Test]
+        public void AStealIntoAFullBagIsKeptWithItsCountAndAMugWithItsGil()
+        {
+            // what ffxu_battle_stolen writes: u8 thief actor, u8 count, u16 item, u32 gil, little-endian
+            byte[] bytes =
+            {
+                1, 99, 0x01, 0x20, 0, 0, 0, 0,    // actor 1 stole a 99th Hi-Potion
+                1, 0, 0, 0, 0xe2, 0x04, 0, 0,     // actor 1 mugged 1,250 gil
+                4, 3, 0x00, 0x20, 0, 0, 0, 0,     // actor 4 stole 3 Potions
+            };
+            var view = new BattleView();
+            Assert.That(FfxGame.StolenRecord, Is.EqualTo(8), "the record size the native side writes");
+            Assert.That(BattleData.ReadStolen(3, bytes, view), Is.EqualTo(3));
+            Assert.That((view.Stolen[0].Actor, view.Stolen[0].Item, view.Stolen[0].Count, view.Stolen[0].Gil), Is.EqualTo((1, Tonic, 99, 0)));
+            Assert.That(view.Stolen[0].IsGil, Is.False);
+            Assert.That((view.Stolen[1].Actor, view.Stolen[1].Item, view.Stolen[1].Count, view.Stolen[1].Gil), Is.EqualTo((1, 0, 0, 1250)));
+            Assert.That(view.Stolen[1].IsGil, Is.True);
+            Assert.That((view.Stolen[2].Actor, view.Stolen[2].Item, view.Stolen[2].Count, view.Stolen[2].Gil), Is.EqualTo((4, Potion, 3, 0)));
+            // no more than the band keeps are copied, and a library without the steals answers 0
+            Assert.That(BattleData.ReadStolen(999, new byte[8 * 40], view), Is.EqualTo(BattleView.MaxStolen));
+            Assert.That(BattleData.ReadStolen(0, bytes, view), Is.EqualTo(0));
+            Assert.That(BattleData.ReadStolen(-1, bytes, view), Is.EqualTo(0));
+            Assert.That(FfxGame.StolenMost, Is.EqualTo(BattleView.MaxStolen), "both sides keep the same most");
+
+            // and the results list the 99th one: what the old inventory watch could not see
+            using var host = new EditorPanelHost(1600, 900);
+            BattleEndView.SuppressBackdrop = true;
+            SpoilsModelStage.SuppressRender = true;
+            using var results = new BattleEndView(host.Root, host.Ui);
+            try
+            {
+                var bv = StealsView((1, Tonic, 99, 0));
+                bv.StolenCount = BattleData.ReadStolen(1, bytes, bv);
+                var s = Snap(Results(), "Tidus", "Yuna", "Auron");
+                results.Staged = Results();
+                results.StagedView = bv;
+                Settle(host, results, s, Text());
+                var rows = StolenRows(results);
+                Assert.That(rows.Count, Is.EqualTo(1));
+                Assert.That(RowText(rows[0]), Is.EqualTo(("Yuna", "Hi-Potion", "×99")));
+            }
+            finally
+            {
+                BattleEndView.SuppressBackdrop = false;
+                SpoilsModelStage.SuppressRender = false;
+            }
+        }
+
+        [Test]
+        public void StolenRowsSitApartFromTheDrops()
+        {
+            using var host = new EditorPanelHost(1600, 900);
+            BattleEndView.SuppressBackdrop = true;
+            SpoilsModelStage.SuppressRender = true;
+            using var view = new BattleEndView(host.Root, host.Ui);
+            try
+            {
+                // no battler names from another test: the party's own names stand in
+                typeof(BattleData).GetMethod("Forget", Any)!.Invoke(BattleData.Shared, null);
+                // a won battle: a drop, gil won, and two steals of one item by two thieves
+                var end = Results(gilWon: 500, state: 0x1c, drops: (Potion, 2));
+                var s = Snap(end, "Tidus", "Yuna", "Auron");
+                var text = Text();
+                view.Staged = end;
+                view.StagedView = StealsView((0, Tonic, 3, 0), (2, Tonic, 1, 0));
+                Settle(host, view, s, text);
+
+                var band = view.StolenElement;
+                Assert.That(Shown(band), Is.True, "the STOLEN band shows");
+                Assert.That(band.worldBound.height, Is.GreaterThan(40f), "and is laid out");
+                Assert.That(TextOf(band, "br-stolen-head"), Is.EqualTo("Stolen"), "under its own heading");
+
+                var rows = StolenRows(view);
+                Assert.That(rows.Count, Is.EqualTo(2), "one row per thief and item");
+                Assert.That(RowText(rows[0]), Is.EqualTo(("Tidus", "Hi-Potion", "×3")), "the thief, the item, the count");
+                Assert.That(RowText(rows[1]), Is.EqualTo(("Auron", "Hi-Potion", "×1")), "the row names the actor that stole");
+                Assert.That(rows.TrueForAll(r => r.Q<VisualElement>(className: "br-stolen-mark") != null), Is.True, "every row carries the stolen mark");
+                Assert.That(TextOf(band, "br-stolen-more"), Is.EqualTo(""), "nothing left out");
+
+                // apart from the drops: its own box below the spoils, never in the items column or the gear column
+                Assert.That(view.ItemsColumn.Contains(band), Is.False);
+                Assert.That(view.GearColumn.Contains(band), Is.False);
+                Assert.That(view.ItemsColumn.Contains(rows[0]), Is.False);
+                Assert.That(view.SpoilsElement.worldBound.yMax, Is.LessThanOrEqualTo(band.worldBound.yMin + 0.5f), "below the spoils");
+                Assert.That(band.worldBound.yMax, Is.LessThanOrEqualTo(view.HintElement.worldBound.yMin + 0.5f), "above the hint row");
+                Assert.That(band.worldBound.yMax, Is.LessThanOrEqualTo(view.PanelElement.worldBound.yMax + 0.5f), "inside the panel");
+
+                // the drop stays a drop: the items column lists it alone, with its own name and count
+                var drop = view.ItemRowElement(0);
+                Assert.That(drop, Is.Not.Null);
+                Assert.That((TextOf(drop!, "br-item-name"), TextOf(drop!, "br-item-count")), Is.EqualTo(("Potion", "×2")));
+                Assert.That(view.ItemRowElement(1) is { } second && Shown(second), Is.False, "the steals are not listed as drops");
+                Assert.That(view.SpoilModelCount, Is.EqualTo(0), "a steal feeds nothing to the 3D spoil tray");
+                Assert.That(view.StolenText, Is.EqualTo("0:0x2001 x3 | 2:0x2001 x1"));
+            }
+            finally
+            {
+                BattleEndView.SuppressBackdrop = false;
+                SpoilsModelStage.SuppressRender = false;
+            }
+        }
+
+        [Test]
+        public void MugGilStaysApartFromTheGilWon()
+        {
+            using var host = new EditorPanelHost(1600, 900);
+            BattleEndView.SuppressBackdrop = true;
+            SpoilsModelStage.SuppressRender = true;
+            using var view = new BattleEndView(host.Root, host.Ui);
+            try
+            {
+                typeof(BattleData).GetMethod("Forget", Any)!.Invoke(BattleData.Shared, null);
+                // 500 gil won by the battle, 1,250 mugged in it by the third actor
+                var end = Results(gilWon: 500, state: 0x1c);
+                var s = Snap(end, "Tidus", "Yuna", "Auron");
+                var text = Text();
+                view.Staged = end;
+                view.StagedView = StealsView((2, 0, 0, 1250));
+                Settle(host, view, s, text);
+
+                var rows = StolenRows(view);
+                Assert.That(rows.Count, Is.EqualTo(1));
+                Assert.That(RowText(rows[0]), Is.EqualTo(("Auron", "1,250 gil", "")), "the mug: the thief and the gil, no count");
+                Assert.That(rows[0].Q<VisualElement>(className: "br-stolen-mark"), Is.Not.Null, "marked as stolen, not won");
+
+                // the gil won is still the battle's own: the mugged gil was never added to it
+                var won = view.GilSectionElement.Q<Label>(className: "br-amount-dim");
+                Assert.That(won, Is.Not.Null);
+                Assert.That(won!.text, Is.EqualTo("+500 gil"), "the gil section counts the battle's gil only");
+                Assert.That(end.GilWon, Is.EqualTo(500u));
+            }
+            finally
+            {
+                BattleEndView.SuppressBackdrop = false;
+                SpoilsModelStage.SuppressRender = false;
+            }
+        }
+
+        [Test]
+        public void StealsAddUpPerThiefAndItemAndTheGilComesLast()
+        {
+            using var host = new EditorPanelHost(1600, 900);
+            BattleEndView.SuppressBackdrop = true;
+            SpoilsModelStage.SuppressRender = true;
+            using var view = new BattleEndView(host.Root, host.Ui);
+            try
+            {
+                typeof(BattleData).GetMethod("Forget", Any)!.Invoke(BattleData.Shared, null);
+                // taken in this order: a mug, two steals of one item, another item, a second mug
+                var end = Results();
+                var s = Snap(end, "Tidus", "Yuna", "Auron", "Wakka");
+                var text = Text();
+                view.Staged = end;
+                view.StagedView = StealsView((0, 0, 0, 200), (0, Tonic, 1, 0), (3, Potion, 2, 0), (0, Tonic, 2, 0), (0, 0, 0, 50));
+                Settle(host, view, s, text);
+
+                var rows = StolenRows(view);
+                Assert.That(rows.Count, Is.EqualTo(3), "one row per thief and item, one per thief's gil");
+                Assert.That(RowText(rows[0]), Is.EqualTo(("Tidus", "Hi-Potion", "×3")), "the same thief's steals of one item add up");
+                Assert.That(RowText(rows[1]), Is.EqualTo(("Wakka", "Potion", "×2")));
+                Assert.That(RowText(rows[2]), Is.EqualTo(("Tidus", "250 gil", "")), "the mugs add up, and come after the items");
+                Assert.That(view.StolenText, Is.EqualTo("0:0x2001 x3 | 3:0x2000 x2 | 0:250 gil"));
+            }
+            finally
+            {
+                BattleEndView.SuppressBackdrop = false;
+                SpoilsModelStage.SuppressRender = false;
+            }
+        }
+
+        [TestCase(1882, 1059, TestName = "16:9 UI scale 85%")]
+        [TestCase(1067, 600, TestName = "16:9 UI scale 150%")]
+        public void ManyStealsKeepTheHintRowAndCountTheRestUp(int width, int height)
+        {
+            using var host = new EditorPanelHost(width, height);
+            BattleEndView.SuppressBackdrop = true;
+            SpoilsModelStage.SuppressRender = true;
+            using var view = new BattleEndView(host.Root, host.Ui);
+            try
+            {
+                typeof(BattleData).GetMethod("Forget", Any)!.Invoke(BattleData.Shared, null);
+                // twelve different steals with a drop of each kind: more lines than the band lists
+                var end = Results(900, 0x1c, (Potion, 1));
+                var s = Snap(end, "Tidus", "Yuna", "Auron");
+                var text = Text();
+                view.Staged = end;
+                var steals = new (int, int, int, int)[12];
+                for (int i = 0; i < steals.Length; i++) steals[i] = (i % 3, Potion + 10 + i, 1, 0);
+                view.StagedView = StealsView(steals);
+                Settle(host, view, s, text);
+
+                var band = view.StolenElement;
+                Assert.That(Shown(band), Is.True);
+                int shown = view.StolenRowsShown;
+                Assert.That(shown, Is.GreaterThanOrEqualTo(1), "at least one steal is listed");
+                Assert.That(shown, Is.LessThanOrEqualTo(BattleEndView.MaxStolenRows));
+                Assert.That(StolenRows(view).Count, Is.EqualTo(shown));
+                Assert.That(TextOf(band, "br-stolen-more"), Is.EqualTo("+" + (steals.Length - shown) + " more"), "the rest are counted up in the heading");
+                // the band takes its room from the spoils: the hint row and the panel's end stay put
+                Assert.That(view.SpoilsElement.worldBound.yMax, Is.LessThanOrEqualTo(band.worldBound.yMin + 0.5f), "below the spoils");
+                Assert.That(band.worldBound.yMax, Is.LessThanOrEqualTo(view.HintElement.worldBound.yMin + 0.5f), $"{width}x{height}: above the hint row");
+                Assert.That(view.HintElement.worldBound.yMax, Is.LessThanOrEqualTo(view.PanelElement.worldBound.yMax + 0.5f), $"{width}x{height}: the hint row is inside the panel");
+                Assert.That(view.HintElement.worldBound.height, Is.GreaterThan(20f), "and not crushed");
+                Assert.That(view.SpoilsElement.worldBound.height, Is.GreaterThanOrEqualTo(100f), "the spoils keep their room");
+            }
+            finally
+            {
+                BattleEndView.SuppressBackdrop = false;
+                SpoilsModelStage.SuppressRender = false;
+            }
+        }
+
+        [Test]
+        public void WithoutStealsTheBandStaysClosed()
+        {
+            using var host = new EditorPanelHost(1600, 900);
+            BattleEndView.SuppressBackdrop = true;
+            SpoilsModelStage.SuppressRender = true;
+            using var view = new BattleEndView(host.Root, host.Ui);
+            try
+            {
+                // drops and gil only: nothing was stolen
+                var end = Results(gilWon: 300, state: 0x1c, (Potion, 1));
+                var s = Snap(end, "Tidus");
+                var text = Text();
+                view.Staged = end;
+                view.StagedView = StealsView();
+                Settle(host, view, s, text);
+                Assert.That(view.StolenRowsShown, Is.EqualTo(0));
+                Assert.That(Shown(view.StolenElement), Is.False, "no steals, no band");
+                Assert.That(view.StolenText, Is.EqualTo(""));
+                Assert.That(StolenRows(view), Is.Empty);
+                int drops = 0;
+                for (int i = 0; i < view.ItemRowCount; i++) if (Shown(view.ItemRowElement(i))) drops++;
+                Assert.That(drops, Is.EqualTo(1), "the drop is where it was");
+            }
+            finally
+            {
+                BattleEndView.SuppressBackdrop = false;
+                SpoilsModelStage.SuppressRender = false;
+            }
+        }
+
+        [Test]
+        public void BothLooksDrawTheBandInTheirOwnAccent()
+        {
+            using var host = new EditorPanelHost(1600, 900);
+            BattleEndView.SuppressBackdrop = true;
+            SpoilsModelStage.SuppressRender = true;
+            using var view = new BattleEndView(host.Root, host.Ui);
+            bool wasClassic = FFXU.Runtime.Looks.LiveLook.Classic;
+            try
+            {
+                typeof(BattleData).GetMethod("Forget", Any)!.Invoke(BattleData.Shared, null);
+                var end = Results(gilWon: 200, state: 0x1c, (Potion, 1));
+                var s = Snap(end, "Tidus", "Yuna");
+                var text = Text();
+                view.Staged = end;
+                view.StagedView = StealsView((0, Tonic, 2, 0), (1, 0, 0, 40));
+                var sand = Rgb(0xf3, 0xc7, 0x87);   // the warm note of a warning or a drop
+                var teal = Rgb(0x84, 0xc8, 0xba);   // a section's own colour
+
+                FFXU.Runtime.Looks.LiveLook.Set(false, "ResultsStolenTests");
+                Settle(host, view, s, text);
+                Assert.That(view.ClassicLookActive, Is.False);
+                var remHead = view.StolenElement.Q<Label>(className: "br-stolen-head")!.resolvedStyle.color;
+                var remBox = view.StolenElement.Q<VisualElement>(className: "br-stolen")!.resolvedStyle.backgroundColor;
+                Assert.That(StolenRows(view).Count, Is.EqualTo(2));
+                Assert.That(RowText(StolenRows(view)[0]), Is.EqualTo(("Tidus", "Hi-Potion", "×2")));
+                Assert.That(view.StolenElement.worldBound.height, Is.GreaterThan(40f));
+
+                FFXU.Runtime.Looks.LiveLook.Set(true, "ResultsStolenTests");
+                Settle(host, view, s, text);
+                Assert.That(view.ClassicLookActive, Is.True);
+                var claHead = view.StolenElement.Q<Label>(className: "br-stolen-head")!.resolvedStyle.color;
+                var claBox = view.StolenElement.Q<VisualElement>(className: "br-stolen")!.resolvedStyle.backgroundColor;
+                Assert.That(StolenRows(view).Count, Is.EqualTo(2), "Classic lists the steals too");
+                Assert.That(RowText(StolenRows(view)[1]), Is.EqualTo(("Yuna", "40 gil", "")));
+                Assert.That(view.StolenElement.worldBound.height, Is.GreaterThan(40f));
+
+                static bool Near(Color a, Color b) => Math.Abs(a.r - b.r) < 0.01f && Math.Abs(a.g - b.g) < 0.01f && Math.Abs(a.b - b.b) < 0.01f;
+                Assert.That(Near(remHead, Rgb(0xc6, 0x92, 0xff)), "Remastered: the violet stolen accent");
+                Assert.That(Near(claHead, Rgb(0xcd, 0xb9, 0xff)), "Classic: its lavender accent");
+                Assert.That(remBox.a, Is.GreaterThan(0.02f).And.LessThan(0.3f), "Remastered: a light tint");
+                Assert.That(claBox.a, Is.GreaterThan(0.5f), "Classic: navy glass");
+                foreach (var c in new[] { remHead, claHead })
+                {
+                    Assert.That(Near(c, sand), Is.False, "never the sand of a drop or a warning");
+                    Assert.That(Near(c, teal), Is.False, "never a section's teal");
+                }
+            }
+            finally
+            {
+                FFXU.Runtime.Looks.LiveLook.Set(wasClassic, "ResultsStolenTests");
+                BattleEndView.SuppressBackdrop = false;
+                SpoilsModelStage.SuppressRender = false;
+            }
+        }
+
+        [Test]
+        public void ASettledBandAllocatesNothing()
+        {
+            using var host = new EditorPanelHost(1600, 900);
+            BattleEndView.SuppressBackdrop = true;
+            SpoilsModelStage.SuppressRender = true;
+            using var view = new BattleEndView(host.Root, host.Ui);
+            try
+            {
+                typeof(BattleData).GetMethod("Forget", Any)!.Invoke(BattleData.Shared, null);
+                var end = Results(gilWon: 500, state: 0x1c, (Potion, 2));
+                var s = Snap(end, "Tidus", "Yuna", "Auron");
+                var text = Text();
+                view.Staged = end;
+                view.StagedView = StealsView((0, Tonic, 3, 0), (2, Tonic, 1, 0), (1, 0, 0, 75));
+                Settle(host, view, s, text, frames: 45);
+
+                long bytes = Allocations.LeastBytes(() =>
+                {
+                    long before = AllocCounter.TotalBytes();
+                    for (int f = 0; f < 60; f++) { view.Render(s, text); view.Tick(1f / 60f); }
+                    return AllocCounter.Since(before);
+                });
+                Assert.That(bytes, Is.EqualTo(0L), "steady-state Render+Tick with the STOLEN band shown must allocate 0 bytes/frame");
+            }
+            finally
+            {
+                BattleEndView.SuppressBackdrop = false;
+                SpoilsModelStage.SuppressRender = false;
+            }
+        }
+
+        [Test]
+        public void TheStealsAreReadThroughTheResultsAndEndOnTheField()
+        {
+            // in a battle they are read; without one seen there is nothing to keep
+            Assert.That(BattleData.StealsShown(true, false, false, false), Is.True);
+            Assert.That(BattleData.StealsShown(false, false, false, false), Is.False, "no battle was seen");
+            Assert.That(BattleData.StealsShown(false, false, true, true), Is.False, "the results without a battle first");
+            // the game shows the results of a fled or won battle once its battle state is gone (lane B430 live)
+            Assert.That(BattleData.StealsShown(false, true, false, true), Is.True, "results open, battle state gone");
+            Assert.That(BattleData.StealsShown(false, true, true, false), Is.True, "still in the game's battle");
+            Assert.That(BattleData.StealsShown(false, true, true, true), Is.True);
+            // back on the field with the results closed the next battle starts clean
+            Assert.That(BattleData.StealsShown(false, true, false, false), Is.False, "back on the field");
+        }
+    }
+}
