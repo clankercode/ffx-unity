@@ -1,0 +1,14 @@
+# Smarter Autobattle profile: boss-safe
+# Keeps allies healed below 45% HP, protects treasure chests, and exploits elemental weaknesses.
+on chest_steal    | any   | chest_stealable                     | steal_chest | chest
+on chest_swap     | any   | chest_needs_thief                   | swap:thief  | default
+on chest_protect  | any   | chest_last_fiend                    | defend      | default
+on heal_cure      | yuna  | ally_hp_below:45 + cmd_available:Cure | cmd:Cure  | ally_lowest_hp
+on heal_potion    | any   | ally_hp_below:35 + cmd_available:Potion | cmd:Potion | ally_lowest_hp
+on lulu_fire      | lulu  | enemy_weak:fire + cmd_available:Fire | cmd:Fire   | weak:fire
+on lulu_blizz     | lulu  | enemy_weak:ice + cmd_available:Blizzard | cmd:Blizzard | weak:ice
+on lulu_thund     | lulu  | enemy_weak:lightning + cmd_available:Thunder | cmd:Thunder | weak:lightning
+on lulu_water     | lulu  | enemy_weak:water + cmd_available:Water | cmd:Water | weak:water
+on rikku_mug      | rikku | cmd_available:Mug                   | cmd:Mug     | stealable
+on wakka_flyer    | wakka | enemy_flying                        | cmd:Attack  | flyer
+on auron_armored  | auron | enemy_armored                       | cmd:Attack  | armored

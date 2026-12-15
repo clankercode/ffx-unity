@@ -38,7 +38,7 @@ tables, multi-line strings or `[[arrays of tables]]`.
 id = "hello-ffxu"        # required: lowercase letters, digits, - and _ (64 at most), and the folder's name
 name = "Hello FFXU"      # required: shown on the Mods page
 version = "1.0.0"        # required: any text
-api = 1                  # required: the mod API it needs (this FFXU runs 29; a higher number is refused)
+api = 1                  # required: the mod API it needs (this FFXU runs 31; a higher number is refused)
 description = "..."      # optional: one-line description shown on the mod's card in Settings › Mods
 entry = "main.lua"       # optional, main.lua by default: a .lua file inside the folder
 enabled = true           # optional, true by default: on until the player switches it
@@ -114,7 +114,7 @@ Everything is in the global table `ffxu`, which is read-only, as are its tables.
 
 | Name | Since | What it does |
 | --- | --- | --- |
-| `ffxu.api` | 1 | the API version this FFXU runs (29) |
+| `ffxu.api` | 1 | the API version this FFXU runs (31) |
 | `ffxu.id`, `ffxu.name`, `ffxu.version` | 1 | the mod's own, from `mod.toml` |
 | `ffxu.log(...)` | 1 | a line in the player log, `[mod <id>] text` (arguments joined by tabs) |
 | `ffxu.on(event, fn)` | 1 | calls `fn` on each `event` (below); several handlers run in the order added |
@@ -659,6 +659,12 @@ open the same page. The page lists the mods that have actions, by name, with the
 Enter (a click, the pad's A) runs one. With more than 12 actions in all, a filter box shows (Tab or the pad's Y puts the
 keys in it): it lists every action whose mod name, label, description or id holds every word typed. Each list scrolls.
 A mod without actions is not listed, and the Mods row is greyed while no mod has one.
+
+Every Esc › Mods page (the mods list, a mod's actions, the filter's results, Logs) ends in a **‹ Back · Resume** bar
+(lane B435). The pointer clicks it; Down past the last row (on Logs, Up off its bar) moves onto it and Left/Right
+choose; Confirm, the pad's A and clicks press it. Esc, the pad's B and the mouse's back button stay Back everywhere on
+the page. Back returns to the PC menu's Home from the mods list and to the mods list from further in; Resume closes
+the menu from any of these pages.
 
 | Call | What it does |
 | --- | --- |
@@ -1418,6 +1424,91 @@ local name, why = ffxu.data.item_name(0x2046)     -- "Power Sphere" in an Englis
 if not name then ffxu.log("no name yet: " .. why) end
 ```
 
+## API version 31
+
+`api = 31` in `mod.toml` (lane B432, smart-autobattle; 28 is mix-tracker's, 29 is grant-spheres's, 30 belongs to
+sibling lane B431). Everything before stays (including API 28's draggable windows via shared `WindowDrag`, now also
+styled cleanly across live Remastered/Classic look switches); older mods (`api <= 30`) see none of the API 31 additions
+below: no `ffxu.autobattle`, no `ffxu.files`, no `ffxu.state.auto_battle`, no enemy trait fields on battlers, and no
+`autobattle_turn` / `autobattle_changed` events.
+
+### Auto-battle state & takeover (`ffxu.autobattle`)
+
+FFXU lets one API 31 mod at a time take over the game's F4 auto-battle picker (`0x0133_d6e0 == 1`). When no mod owns
+auto-battle — or while F4 is off — the game runs its unmodified vanilla auto-battle or manual menu. Turning F4 off
+mid-battle hands control straight back to the player's manual battle menu on the same update.
+
+| Name | What it does |
+| --- | --- |
+| `ffxu.state.auto_battle` | Read-only boolean: `true` while F4 auto-battle is active. |
+| `ffxu.autobattle.take_over(on)` | Claims (`true`) or releases (`false`) the single auto-battle owner slot. Returns `true` on success, or `false, why` when another mod already owns it. Releasing (or unloading/reloading/stopping the owning mod) restores vanilla auto-battle at once. |
+| `ffxu.autobattle.owner()` | The `id` of the mod currently owning auto-battle, or `nil` when vanilla owns it. |
+| `ffxu.autobattle.state()` | Read-only snapshot of the current battle turn (`nil` outside battle): `update`, `turn_seq`, `in_battle`, `auto_battle`, `override_active`, `turn_ready`, `command_missed`, `in_flight`, `swap_allowed`, `actor`, `actor_str`, `actor_mag`, `depth`, `window_kind`, `enemies` (each with `index`, `monster_id`, `flying`, `armored`, `stealable`, `chest`, `evasion`, `steal_count`, `steal_chance`, `steal_common`, `weak`, `absorb`, `immune`, `half`), `ctb` (array of `{actor, ticks}`), `commands` (available actions for `actor`: `{id, parent_id, window_kind, name, usable, is_item, is_overdrive, is_defend, is_steal, is_multi, is_damaging, is_heal, mp, count, power, formula}`), and `reserve` (bench party members: `{index, dead, stone, can_act, can_steal, can_mug, hp_pct}`). `party_thief` (an active member who can act now has Steal or Mug) and `party_thief_knows` (any active member has one) are set only under a takeover. |
+| `ffxu.autobattle.hold(on)` / `ffxu.autobattle.held()` | Only the owner: it holds the open turn itself (its Pause). A hold suspends the native decision watchdog; `hold` returns `true`, or `false, why`. Released with the takeover. |
+| `ffxu.autobattle.choose(turn_seq, choice)` | Submits one decision for `turn_seq` (owning mod only; returns `true` or `false, why`). `choice` is a table with `mode`: `"fallback"` (exact vanilla auto-battle pick), `"defend"` (Triangle/skip turn), `"command"` (`command` id or name, optional `parent` id, optional `target` battler index `0..27`), or `"swap"` (`member` reserve character index `0..7` to swap in via the Change window). |
+| `ffxu.autobattle.register_condition(name, fn)` | Registers a named cross-mod condition (`custom:<name>`) callable by any API 31 mod via `eval_condition`. One handler per `name`; cleared when the registering mod stops or reloads. |
+| `ffxu.autobattle.unregister_condition(name)` | Removes a condition registered by this mod. |
+| `ffxu.autobattle.conditions()` | Read-only array of currently registered cross-mod condition names. |
+| `ffxu.autobattle.eval_condition(name, ctx)` | Invokes the registered condition `name` with `ctx` under the event budget, returning its boolean result (`nil, why` if missing or errored). |
+
+Events (API 31+):
+
+- `autobattle_changed(on)` — fires when F4 auto-battle toggles on or off.
+- `autobattle_turn(turn_seq, actor)` — fires once per active party turn while F4 is on and a turn is awaiting a pick.
+- Nobody has to answer. A window left open with no decision for 300 game updates (and no `hold`) is given to
+  the game's own auto-battle until it changes: `choose` then refuses that turn, so a mod that stops answering
+  never hangs the battle. A turn still open when the takeover changes hands is announced again.
+- The record costs nothing when it is not read. Native refreshes it only while a mod that can read it runs and
+  (for `commands`, `reserve` and the thief flags) only under a takeover with F4 on; with F4 off and no takeover
+  `state()` fetches it itself, once a frame at most.
+
+### Enemy traits on battlers
+
+In battle, API 31+ mods see read-only enemy trait fields on each monster entry in `ffxu.state.battlers` and
+`ffxu.state.enemies`: `flying`, `armored`, `stealable`, `chest` (true for the Omega Ruins Treasure Chest fiend `m211`),
+`evasion`, `steal_count`, `steal_chance`, `weak`, `absorb`, `immune`, `half`. Non-monster battlers carry `false` / `0`
+and steady frames allocate zero extra GC blocks compared to API 30.
+
+### Sandboxed mod data files (`ffxu.files`)
+
+Each API 31+ mod gets a private folder `<data>/mod-data/<mod_id>/` for human-editable text files and logs (rules
+profiles, JSONL battle logs) without exposing the rest of the filesystem. Paths are relative, forward-slash separated,
+checked against `..`, leading slashes, drive letters, NULs, symlinks, and an extension allowlist (`.txt`, `.toml`,
+`.json`, `.jsonl`). Up to 64 files per mod; regular files are capped at 256 KiB and `.jsonl` logs at 2 MiB (16 KiB per
+append).
+
+| Name | What it does |
+| --- | --- |
+| `ffxu.files.list([dir])` | Read-only array of relative file paths inside the mod's data folder (or subdirectory `dir`). |
+| `ffxu.files.read(path)` | Reads a UTF-8 file from the mod's data folder (`nil, why` if missing or refused). |
+| `ffxu.files.write(path, text)` | Writes (creating parent folders) a UTF-8 file inside the mod's data folder. |
+| `ffxu.files.append(path, text)` | Appends UTF-8 text (e.g. a JSONL line) to a file inside the mod's data folder. |
+| `ffxu.files.delete(path)` | Deletes a file inside the mod's data folder. |
+| `ffxu.files.read_bundled(path)` | Read-only read of a bundled data file shipped inside the mod's own folder (e.g. `profiles/default.txt`). |
+
+  Paths may not use Windows' reserved device names (`NUL.jsonl`, `CON.txt`, ...) whatever the extension.
+  `write` replaces the file in one rename (a unique temporary beside it): never half written, never missing.
+  `read` never reads past the cap, whatever the file does meanwhile; UTF-8 and UTF-16 marks are handled.
+
+### Bundled mod: Smarter Autobattle (`smart-autobattle`)
+
+FFXU ships **Smarter Autobattle** (`unity/FFXUnity/Assets/StreamingAssets/mods/smart-autobattle/`, `api = 31`, enabled
+by default, not a cheat mod). When F4 is on, it claims `ffxu.autobattle` and evaluates its active profile's ordered
+rules (editable `.txt` files under `<data>/mod-data/smart-autobattle/profiles/`):
+
+- **Treasure Chest fiend protection** (default rules): while an Omega Ruins Treasure Chest (`m211`) is still stealable,
+  only Steal or Mug may target it (never Attack or AoE); if the active actor cannot steal, a healthy reserve thief
+  (Rikku or another party member with Steal/Mug who can act) is swapped in via `swap:thief`; if the chest is alongside
+  a single remaining non-chest fiend, non-thieves Defend whenever the fiend's HP is unrevealed or within the actor's
+  estimated max damage so the battle does not end before the chest is stolen. Once the chest is stolen, opened, or
+  revealed as a Mimic, normal rules resume.
+- **Role defaults**: Rikku prefers Mug (once learned) then Attack; Wakka prioritizes flying fiends; Auron prioritizes
+  armored fiends. Every rule can be toggled or removed, and turning all rules off (or choosing the `plain` profile)
+  submits `mode = "fallback"` — producing identical picks to vanilla F4 auto-battle.
+- **In-battle control panel**: draggable, collapsible top-right window (position persisted via `ffxu.store`) with
+  Pause/Resume (`P`), Step 1 Turn (`O`), profile switcher, and quick rule toggles, plus per-session JSONL battle logs
+  (`logs/session-*.jsonl`), Battle Stats (last 20 battles), and non-auto-applied rule Suggestions on Esc › Mods.
+
 ## Live reload
 
 A file watcher notes a change to any file in a mod's folder (the player's and the bundled one); a poll of each mod folder every 2 s stands behind it,
@@ -1458,6 +1549,14 @@ end)
 
 ## Checks
 
+- Native `autobattle` tests & EditMode `SmartAutobattleTests` (API 31, lane B432): native hook attachment to ported
+  battle pad table entries, `"FXAB"` header/enemies/CTB/commands/reserve round-trip, fallback equivalence to ported
+  vanilla auto-battle (`TOBtlGetMainPad` + `TOBtlGetTargetPad`), custom command submenu/target picking, party swap via
+  Change window, single-choice-per-turn guard and instant F4-off handover; API 30 isolation, `ffxu.autobattle` takeover
+  exclusivity, `ffxu.files` traversal/extension/size sandboxing, draggable windows in Remastered & Classic looks,
+  bundled `smart-autobattle` default rules (Rikku Mug, Wakka flyers, Auron armored, all-off vanilla fallback, all four
+  Treasure Chest `m211` rules, `turn == N` scripts and `custom:<name>` hooks, JSONL logging, 0 B/frame idle); and
+  `--selftest-smart-autobattle=defaults|fallback-vanilla|fallback-mod|f4off|chest|modoff|loadmid` live developer-save verification.
 - EditMode `ModdingTests` (API 29, `ModdingApi16Tests.cs`, lane B415): `ffxu.data.item_name` (the host's item-name
   lookup's text, `nil` with a reason for an id out of range, an item with no name or a host without names, absent
   from an API 28 mod), and the bundled grant-ap: its labels come from that lookup (no names: `item 0x2046 ×1`; names

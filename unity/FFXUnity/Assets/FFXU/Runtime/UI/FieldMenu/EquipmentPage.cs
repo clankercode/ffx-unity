@@ -91,6 +91,10 @@ namespace FFXU.Runtime.UI.FieldMenu
         private GameHost? _lastHost;
         private byte _ownedTapMask;
         internal const float CompactHeaderWidth = 960f;
+        /// <summary>Review of lane B435: from this many letters an ability cell's name is set smaller
+        /// (<c>equip-slot-ab-long</c>): the game's longest, the French "Déf physique/magique +10/20 %", needs 195 px where
+        /// half a card has 180 at UI 150 %; every other name of the five languages has 19 letters or fewer.</summary>
+        internal const int LongAbilityName = 20;
 
         /// <summary>Main-thread cost hooks for self-checks (stopwatch ticks per Render / Pump call).</summary>
         internal static Action<long>? RenderCost;
@@ -966,8 +970,18 @@ namespace FFXU.Runtime.UI.FieldMenu
                 var abGrid = new VisualElement { pickingMode = PickingMode.Ignore };
                 abGrid.AddToClassList("equip-slot-abilities");
                 Root.Add(abGrid);
+                // Lane B435: two fixed rows of two cells. The old wrap row with 50 % cells laid each row 36 px tall (the
+                // grid's own min-height) and in the player put one cell on a line, so three abilities ran past the card.
                 for (int i = 0; i < EquipmentGear.MaxAbilities; i++)
-                    _abilities[i] = Ui.Label(abGrid, "equip-slot-ab", "");
+                {
+                    if (i % 2 == 0)
+                    {
+                        var abRow = new VisualElement { pickingMode = PickingMode.Ignore };
+                        abRow.AddToClassList("equip-slot-row");
+                        abGrid.Add(abRow);
+                    }
+                    _abilities[i] = Ui.Label(abGrid[i / 2], "equip-slot-ab", "");
+                }
 
                 _meta = Ui.Label(Root, "equip-slot-meta", "");
                 Ui.Show(_meta, false);
@@ -992,6 +1006,7 @@ namespace FFXU.Runtime.UI.FieldMenu
                     {
                         Ui.Text(lbl, s.CellTexts[i]);
                         lbl.EnableInClassList("equip-slot-ab-empty", kind == EquipmentSlotCellKind.EmptySlot);
+                        lbl.EnableInClassList("equip-slot-ab-long", s.CellTexts[i].Length >= LongAbilityName);
                     }
                 }
 
