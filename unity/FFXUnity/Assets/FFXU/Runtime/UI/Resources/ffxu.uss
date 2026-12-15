@@ -94,6 +94,55 @@ Button.field-back-btn.field-back-classic:active { background-color: rgba(56, 68,
 .ui-cursor { min-width: 22px; }
 /* lane B121: 2D game item icon (15:18 cell aspect from icon.dds.phyre) beside item names */
 .ui-item-icon { width: 17px; height: 20px; margin-right: 7px; flex-shrink: 0; }
+/* lane B391 (equip-marks): compact equipment mark glyph ($ for sale, ★ favourite) on gear rows */
+.ui-gear-mark {
+    min-width: 19px;
+    height: 19px;
+    margin: 0 6px 0 0;
+    padding: 0 4px;
+    font-size: 12px;
+    -unity-font-style: bold;
+    -unity-text-align: middle-center;
+    border-radius: 3px;
+    border-width: 1px;
+    flex-shrink: 0;
+}
+.ui-gear-mark-sale,
+.ui-row-selected > Label.ui-gear-mark-sale,
+.ui-row-disabled.ui-row-selected > Label.ui-gear-mark-sale {
+    color: #201204;
+    background-color: #f3a86b;
+    border-color: #ffd3a8;
+}
+.ui-gear-mark-fav,
+.ui-row-selected > Label.ui-gear-mark-fav,
+.ui-row-disabled.ui-row-selected > Label.ui-gear-mark-fav {
+    color: #1c1404;
+    background-color: #ffd875;
+    border-color: #fff2b8;
+}
+.ui-classic .ui-gear-mark,
+.shop-classic .ui-gear-mark,
+.battle-classic .ui-gear-mark,
+.br-classic .ui-gear-mark {
+    border-radius: 0;
+}
+.ui-classic .ui-gear-mark-fav,
+.shop-classic .ui-gear-mark-fav,
+.battle-classic .ui-gear-mark-fav,
+.br-classic .ui-gear-mark-fav {
+    color: #0a0e28;
+    background-color: #fff27a;
+    border-color: #ffffff;
+}
+.ui-classic .ui-gear-mark-sale,
+.shop-classic .ui-gear-mark-sale,
+.battle-classic .ui-gear-mark-sale,
+.br-classic .ui-gear-mark-sale {
+    color: #0a0e28;
+    background-color: #ffab66;
+    border-color: #ffe0b5;
+}
 .ui-dimmer { position: absolute; top: 0; left: 0; right: 0; bottom: 0; background-color: rgba(6,21,28,0.68); }
 .ui-pop { position: absolute; color: #f8e2ac; font-size: 30px; -unity-font-style: bold; -unity-text-outline-width: 1.5px; -unity-text-outline-color: #14272a; }
 /* Lane B154: blitzball player name tags (a3, kind 1/2) draw as free text over the pool, no box or border. */
