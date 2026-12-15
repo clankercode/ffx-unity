@@ -1,5 +1,6 @@
 // FFXU (lane B385, blitz-skip-button): where the cutscene skip must not start: the blitzball rooms (owner report
-// 2026-12-15: "skip cutscene button comes up in blitzball intermission screen").
+// 2026-12-15: "skip cutscene button comes up in blitzball intermission screen"), the Bevelle conveyor's loop and
+// the airship's menu (owner report: "skip cutscene can show up in the airship menu too").
 using System;
 using System.Linq;
 using FFXU.Api;
@@ -63,12 +64,16 @@ namespace FFXU.Tests
         }
 
         [Test]
-        public void TheBlitzRoomsAreExactlyTheRoomsABltzEventRunsIn()
+        public void TheSetHoldsTheBlitzRoomsAndTheAirshipMenuAndNothingElse()
         {
-            Assert.That(CutsceneSkip.BlitzRooms, Is.EquivalentTo(BlitzRooms.Select(r => r.Map)));
-            Assert.That(CutsceneSkip.BlitzRooms, Is.Ordered, "one place, in map order");
-            foreach (ushort map in CutsceneSkip.BlitzRooms)
-                Assert.That(CutsceneSkip.IsBlitzRoom(map), Is.True, $"room {map}");
+            var set = CutsceneSkip.NoCutsceneRooms;
+            Assert.That(set.Select(r => r.Map), Is.Unique.And.Ordered, "one place, in map order");
+            Assert.That(set.Where(r => r.Reason == CutsceneSkip.StopReason.Blitzball).Select(r => r.Map),
+                Is.EquivalentTo(BlitzRooms.Select(r => r.Map)), "a room is a blitzball room exactly when its event is bltz*");
+            Assert.That(set.Where(r => r.Reason == CutsceneSkip.StopReason.Menu).Select(r => r.Map),
+                Is.EqualTo(new[] { AirshipMenuMap }), "the airship's menu room alone ends a skip as a menu");
+            foreach (var (map, reason) in set)
+                Assert.That(CutsceneSkip.NotCutsceneReason(map), Is.EqualTo(reason), $"room {map}");
         }
 
         /// <summary>
@@ -85,7 +90,7 @@ namespace FFXU.Tests
         {
             var s = Room(map, ev);
             s.Messages.Add(new Message { Window = 0, State = 2, Mode = CutsceneSkip.WaitingModeBit, Choice = -1, Text = new byte[] { 0x50, 0x51 } });
-            Assert.That(CutsceneSkip.IsBlitzRoom(map), Is.False, ev);
+            Assert.That(CutsceneSkip.NotCutsceneReason(map), Is.EqualTo(CutsceneSkip.StopReason.None), ev);
             Assert.That(SkipCutsceneButton.InEngineCutscene(s, false, false), Is.True, ev);
 
             var button = new SkipCutsceneButton.Controller();
@@ -139,6 +144,71 @@ namespace FFXU.Tests
             Assert.That(loops, Is.EqualTo(new[] { 1, 5, 6, 7, 8, 9, 10 }), "raw pad, clock, blitz, challenge, patrol, conveyor, lightning");
             foreach (int reason in new[] { 0, 2, 3, 4, 11, 12 })
                 Assert.That(SkipCutsceneButton.InEngineCutscene(Room(17, "ba/besaid00"), false, false, reason), Is.True, $"reason {reason} is no loop");
+        }
+
+        /// <summary>The airship's menu room: <c>hiku21</c>, the NavMap.</summary>
+        private const ushort AirshipMenuMap = 382;
+
+        /// <summary>
+        /// Lane B385, owner report 2026-12-15: "skip cutscene can show up in the airship menu too (which it also
+        /// shouldn't)". The NavMap is one room, <c>hi/hiku2100</c> (382), the game's own Flash menu, and every page of
+        /// it is in that room: the main page with its three options (List, Input, Search), the destination list, the
+        /// airship helper's windows over it (B355) and the password and search entry. The script holds control off from
+        /// the menu's first update and reads the pad itself. Live before the fix (developer save 108, the helper's own
+        /// check): the button was up for 10 logged seconds on the main page with the helper's window and on the
+        /// destination list (no menu slot, one open window); it never came up on the password screen (the name entry
+        /// slot 0x4000). With the mouse moving for 5 s the button never shows on a page, the chord does not start
+        /// there, and a skip begun in a story scene ends as a menu when the game comes into the room.
+        /// </summary>
+        [TestCase("the main page, the destination list and the helper's window", 0)]
+        [TestCase("the password screen (the name entry slot)", (int)CutsceneSkip.NameEntryMask)]
+        public void NoSkipButtonAndNoChordSkipOnTheAirshipMenu(string screen, int mainMask)
+        {
+            var s = Room(AirshipMenuMap, "hi/hiku2100");
+            s.Menus.MainMask |= (uint)mainMask;
+            s.Messages.Add(new Message { Window = 0, State = 2, Mode = CutsceneSkip.WaitingModeBit, Choice = -1, Text = new byte[] { 0x50, 0x51 } });
+            var button = new SkipCutsceneButton.Controller();
+            for (double t = 0; t < SkipCutsceneButton.Controller.MinSceneSeconds + 1; t += 0.1)
+                Assert.That(button.Tick(SkipCutsceneButton.InEngineCutscene(s, false, false), true, false, false, true, t), Is.False, $"{screen}, t={t:F1}");
+
+            var skip = new CutsceneSkip();
+            double speed = 2;
+            Assert.That(skip.OnChord(s, false, null, false, speed, v => speed = v), Is.EqualTo(CutsceneSkip.TriggerResult.Ignored), $"{screen}: the chord must not start");
+            Assert.That(speed, Is.EqualTo(2), screen);
+
+            // A skip begun in a story scene ends when the game comes into the room, with the player's speed back.
+            speed = 2;
+            Assert.That(skip.OnChord(Room(72, "lchb1300"), false, null, false, speed, v => speed = v), Is.EqualTo(CutsceneSkip.TriggerResult.Started));
+            s.Update = 101;
+            Assert.That(skip.Tick(s, false, false, 0, v => speed = v, null, currentSpeed: speed), Is.EqualTo(CutsceneSkip.StopReason.Menu), screen);
+            Assert.That(skip.Active, Is.False, screen);
+            Assert.That(speed, Is.EqualTo(2), screen);
+        }
+
+        /// <summary>
+        /// The airship's other rooms keep their scenes: the bridge (<c>hiku0800</c>, 194: Cid's talk has control off, a
+        /// voice line and a window per line) and <c>hiku0000</c> (211) are not in the set. The button comes up on
+        /// their lines and the chord skips there.
+        /// </summary>
+        [TestCase((ushort)194, "hi/hiku0800")]
+        [TestCase((ushort)211, "hi/hiku0000")]
+        public void TheAirshipsOtherRoomsStillShowTheButtonAndSkip(ushort map, string ev)
+        {
+            var s = Room(map, ev);
+            s.Messages.Add(new Message { Window = 0, State = 2, Mode = CutsceneSkip.WaitingModeBit, Choice = -1, Text = new byte[] { 0x50, 0x51 } });
+            Assert.That(CutsceneSkip.NotCutsceneReason(map), Is.EqualTo(CutsceneSkip.StopReason.None), ev);
+            Assert.That(SkipCutsceneButton.InEngineCutscene(s, false, false), Is.True, ev);
+
+            var button = new SkipCutsceneButton.Controller();
+            for (double t = 0; t < 5; t += 0.1) button.Tick(true, true, false, false, true, t);
+            Assert.That(button.Visible, Is.True, $"{ev}: the button comes up after 4 s");
+
+            var skip = new CutsceneSkip();
+            double speed = 2;
+            Assert.That(skip.OnChord(s, false, null, false, speed, v => speed = v), Is.EqualTo(CutsceneSkip.TriggerResult.Started), ev);
+            s.Update = 101;
+            Assert.That(skip.Tick(s, false, false, 0, v => speed = v, null, currentSpeed: speed), Is.EqualTo(CutsceneSkip.StopReason.None), ev);
+            Assert.That(skip.Active, Is.True, ev);
         }
     }
 }
