@@ -901,7 +901,7 @@ namespace FFXU.Runtime.Looks.ModelDetail
             return minDot;
         }
 
-        private static Dictionary<int, GltfBone> ReadGltfSkeleton(string glbPath) =>
+        internal static Dictionary<int, GltfBone> ReadGltfSkeleton(string glbPath) =>
             ReadGltfSkeletonJson(ReadGlbJson(glbPath));
 
         internal static Dictionary<int, GltfBone> ReadGltfSkeletonJson(string json) =>

@@ -52,7 +52,7 @@ namespace FFXU.Runtime.SelfTests
         private readonly List<string> _passed = new();
         private string? _garmentModels;
         private string? _closeUp;
-        private bool _hurtViaBattle;
+        private bool _hurtViaBattle, _allCards;
         private int _battleField = 3, _battleGroup = 0, _battleFormation = 0;
         private readonly List<Effects.GarmentAudit.Surface> _surfaces = new();
 
@@ -74,6 +74,7 @@ namespace FFXU.Runtime.SelfTests
             _garmentModels = GameSettings.Flag("picker-garments") ? "all" : GameSettings.Arg("picker-garments");
             _closeUp = GameSettings.Arg("picker-closeup");
             _hurtViaBattle = GameSettings.Flag("picker-hurt");
+            _allCards = GameSettings.Flag("picker-all-cards");
             string? btl = GameSettings.Arg("picker-battle");
             if (!string.IsNullOrEmpty(btl))
             {
@@ -153,6 +154,19 @@ namespace FFXU.Runtime.SelfTests
             if (_done) yield break;
             yield return CheckCards(picker, "Status");
             if (_done) yield break;
+            if (_allCards)
+            {
+                yield return CaptureAllHighlights(host!, picker);
+                if (_done) yield break;
+                picker.BackForTest();
+                yield return WaitUntil(() => picker.State.Mode == PickerMode.None, "Back closes all-cards picker");
+                if (_done) yield break;
+                host!.TapUpdates(CancelScan);
+                yield return WaitUntil(() => host.View.Current is { } cs && cs.Menus.MainMask == 0, "Triangle menu closes");
+                if (_done) yield break;
+                Finish(true, $"all-cards highlights captured ({_rows} rows, both looks)");
+                yield break;
+            }
             yield return Pictures(picker, "status-select");
             if (_done) yield break;
             if (_hurtViaBattle)
@@ -691,6 +705,51 @@ namespace FFXU.Runtime.SelfTests
             if (stage.KeptCount > kept0 || stage.LiveInstances > live0 || rts1 > rts0 || gos1 > gos0)
             { Finish(false, "grew over the cycles: " + line); yield break; }
             _passed.Add($"{_cycles} cycles");
+        }
+
+        private IEnumerator CaptureAllHighlights(GameHost host, PartyPickerView picker)
+        {
+            if (string.IsNullOrEmpty(_shotsDir)) yield break;
+            picker.Stage.CloseUpForTest = _closeUp;
+            int count = picker.Model.Rows.Count;
+            bool saved = LiveLook.Classic;
+            foreach (bool classic in new[] { false, true })
+            {
+                LiveLook.Set(classic, "party picker all-cards");
+                string look = classic ? "classic" : "remastered";
+                yield return WaitSeconds(0.35);
+                for (int r = 0; r < count; r++)
+                {
+                    if (picker.State.Cursor != r)
+                    {
+                        int step = PartyPickerDriver.Step(picker.State.Cursor, r, picker.State.Rows);
+                        if (step != 0) host.TapUpdates(step);
+                        yield return WaitUntil(() => picker.State.InputReady && picker.State.Cursor == r, $"walk cursor to {r}");
+                        if (_done) yield break;
+                        yield return WaitSeconds(0.28);
+                    }
+                    string who = picker.Model.Rows[r].Name.ToLowerInvariant();
+                    yield return Capture($"{++_shot:00}-hi-{r}-{who}-{look}.png");
+                }
+                // Return cursor to slot 0 (Tidus) and test mouse hover over slot 1 (Wakka)
+                if (count >= 2)
+                {
+                    while (picker.State.Cursor != 0)
+                    {
+                        int step = PartyPickerDriver.Step(picker.State.Cursor, 0, picker.State.Rows);
+                        if (step != 0) host.TapUpdates(step);
+                        yield return WaitUpdates(host, 4);
+                    }
+                    yield return WaitSeconds(0.25);
+                    picker.HoverForTest(1, true);
+                    yield return WaitSeconds(0.25);
+                    yield return Capture($"{++_shot:00}-hover-1-over-0-{look}.png");
+                    picker.HoverForTest(1, false);
+                    yield return WaitSeconds(0.2);
+                }
+            }
+            LiveLook.Set(saved, "party picker all-cards");
+            yield return WaitSeconds(0.2);
         }
 
         private IEnumerator Pictures(PartyPickerView picker, string name)
