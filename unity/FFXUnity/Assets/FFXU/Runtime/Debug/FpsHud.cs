@@ -8,12 +8,15 @@ using FFXU.Runtime.Allocation;
 
 namespace FFXU.Runtime
 {
-    /// <summary>Compact, non-interactive FPS and display-frame history.</summary>
+    /// <summary>Compact FPS card with a ticks/s tab: the header tabs and the plot take clicks (B408), everything
+    /// else stays non-interactive.</summary>
     [DefaultExecutionOrder(10)] // After FpsOverlay records the frame and handles F9.
     public sealed class FpsHud : MonoBehaviour
     {
         private const int Quads = FrameHistory.Capacity + 2;
         private const float FastMs = 6.25f, GoodMs = 10f, PlotMaxMs = 20f;
+        /// <summary>Plot tops: frame rates to 160 fps (the Fast guide), ticks/s to ×4's expected 120.</summary>
+        private const float PlotMaxFps = 160f, PlotMaxTicks = 120f;
         // The card, in the 1280×720 reference units every UI panel here shares.
         private const float Left = 8, Top = 8, Width = 107, Height = 32, RowHeight = 17, PlotHeight = 12;
         /// <summary>Where the card ends; BoosterView moves its badges below it.</summary>
@@ -22,12 +25,52 @@ namespace FFXU.Runtime
         private static readonly Color32 Good = new Color32(255, 208, 103, 255);
         private static readonly Color32 Slow = new Color32(255, 113, 108, 255);
         private static readonly Color32 Guide = new Color32(154, 163, 174, 95);
+        private static readonly Color32 TabActive = new Color32(241, 245, 250, 255);
+        private static readonly Color32 TabIdle = new Color32(122, 130, 141, 255);
+
+        internal const string UnitFps = "FPS", UnitMs = "MS", UnitTicks = "TK/S", UnitMsPerTick = "MS/TK";
+
+        /// <summary>Which measure the card shows (B408): the FPS rates or the game's ticks per second.</summary>
+        internal enum HudTab { Fps, Ticks }
+        /// <summary>A tab's two views: the rate (FPS, ticks/s) or its time (ms per frame, ms per tick).</summary>
+        internal enum HudView { Rate, Time }
+
+        // The player's two choices live for the session: not reset with the HUD's visibility (a domain reload
+        // starts fresh, which is what "for the session" means here; no saved setting, per the brief).
+        private static HudTab _tab = HudTab.Fps;
+        private static readonly HudView[] _views = { HudView.Rate, HudView.Rate };
+        private static int _choiceVersion;
+        internal static HudTab Tab => _tab;
+        internal static HudView ViewOf(HudTab tab) => _views[(int)tab];
+        /// <summary>Switches what the card measures; the header picks it up on its next text refresh.</summary>
+        internal static void SelectTab(HudTab tab)
+        {
+            if (_tab == tab) return;
+            _tab = tab;
+            _choiceVersion++;
+        }
+        /// <summary>Clicking the plot swaps the active tab's view: FPS ↔ frame time, ticks/s ↔ ms per tick.</summary>
+        internal static void SwapView()
+        {
+            _views[(int)_tab] = _views[(int)_tab] == HudView.Rate ? HudView.Time : HudView.Rate;
+            _choiceVersion++;
+        }
+
+        /// <summary>A test seam (FpsTicksTests): both choices back to their defaults, like a fresh session.</summary>
+        internal static void ResetChoices()
+        {
+            _tab = HudTab.Fps;
+            _views[0] = _views[1] = HudView.Rate;
+            _choiceVersion++;
+        }
 
         private static bool _automated, _requested;
         internal static bool IsShowing { get; private set; }
         /// <summary>Lane B349: the live FPS card element for shared HUD keep-out avoidance (null when hidden).</summary>
         internal static VisualElement? CardElement => IsShowing ? _cardInstance : null;
         private static VisualElement? _cardInstance;
+        // The pickable parts, for ClaimsPress (the poll and click-to-move check it before the UI's events run).
+        private static VisualElement? _plotInstance, _tabFpsInstance, _tabTicksInstance;
 
         // This is the player's preference; F9 and the welcome screen only suppress the display.
         /// <summary>What the player asked for (- and Settings), even in an automated run, which never shows it
@@ -42,9 +85,13 @@ namespace FFXU.Runtime
         private FpsOverlay _overlay = null!;
         private PanelSettings? _settings;
         private VisualElement? _card, _plot;
-        private Label? _readout;
+        private Label? _readout, _unit, _tabFps, _tabTicks;
+        private readonly TickMeter _tickMeter = new();
+        private float _expectedTicks; // the running speed's expected ticks/s, for the plot's guide and colours
         private double _nextPlot, _nextText;
-        private int _lastFps = -1;
+        private int _lastChoiceVersion = -1;
+        private int _lastKey = -1;
+        private string? _lastUnit;
         private Vertex[] _vertices = null!;
         private ushort[] _indices = null!;
 #if !FFXU_RELEASE || UNITY_EDITOR
@@ -113,7 +160,25 @@ namespace FFXU.Runtime
             }
         }
 
+        private static class MsTextCache
+        {
+            internal static readonly string[] Values = Create();
+            private static string[] Create()
+            {
+                var values = new string[1000];
+                for (int i = 0; i < values.Length; i++)
+                    values[i] = (i / 10f).ToString("F1", CultureInfo.InvariantCulture);
+                return values;
+            }
+        }
+
         public static string FpsText(int fps) => TextCache.Values[Mathf.Clamp(fps, 0, 999)];
+
+        /// <summary>A time in whole tenths of a ms ("6.9"), from the same kind of cached table (B408).</summary>
+        public static string MsText(int tenths) => MsTextCache.Values[Mathf.Clamp(tenths, 0, 999)];
+
+        private static int MsKey(float ms) =>
+            Mathf.RoundToInt(Mathf.Clamp(ms, 0f, 99.9f) * 10f);
 
         public static Color32 BarColor(float ms) => ms <= FastMs ? Fast : ms <= GoodMs ? Good : Slow;
 
@@ -135,6 +200,14 @@ namespace FFXU.Runtime
                 }
                 IsShowing = show;
                 _nextPlot = _nextText = 0;
+                if (show)
+                {
+                    // Fresh showing: the tick history across the hidden gap would plot a false rate.
+                    _tickMeter.Reset();
+                    _lastChoiceVersion = -1;
+                    _lastKey = -1;
+                    _lastUnit = null;
+                }
             }
             if (!show) return;
             UI.SafeArea.SyncReference(_settings);
@@ -168,6 +241,8 @@ namespace FFXU.Runtime
         private void Refresh()
         {
             double now = Time.realtimeSinceStartupAsDouble;
+            var game = GameHost.Instance?.Game;
+            if (game != null) _tickMeter.Sample(game.SnapshotTick, now); // a cheap counter read, no parse
             // The plot is only ~145 px wide at 1080p. Keep all 240 samples,
             // but don't rebuild the mesh on every high-refresh display frame.
             if (now >= _nextPlot)
@@ -177,10 +252,48 @@ namespace FFXU.Runtime
             }
             if (now < _nextText) return;
             _nextText = now + .25;
-            int fps = Mathf.RoundToInt(Mathf.Min(999f, _overlay.History.FpsOver(.5f)));
-            if (_lastFps == fps) return;
-            _lastFps = fps;
-            _readout!.text = FpsText(fps);
+            _expectedTicks = game != null ? TickMath.ExpectedRate((float)game.RunningSpeed) : 0f;
+            UpdateHeader(_overlay.History.FpsOver(.5f));
+        }
+
+        private void UpdateHeader(float fps)
+        {
+            if (_lastChoiceVersion != _choiceVersion)
+            {
+                _lastChoiceVersion = _choiceVersion;
+                SyncTabColors();
+                _lastKey = -1;
+            }
+            bool tickTab = _tab == HudTab.Ticks, rate = ViewOf(_tab) == HudView.Rate;
+            int key;
+            string unit;
+            if (tickTab)
+            {
+                float rateOver = _tickMeter.RateOver(.5f);
+                if (rate) { key = Mathf.RoundToInt(Mathf.Min(999f, rateOver)); unit = UnitTicks; }
+                else
+                {
+                    key = MsKey(rateOver > 0.01f ? 1000f / rateOver : 999.9f);
+                    unit = UnitMsPerTick;
+                }
+            }
+            else
+            {
+                if (rate) { key = Mathf.RoundToInt(Mathf.Min(999f, fps)); unit = UnitFps; }
+                else { key = MsKey(fps > 0.01f ? 1000f / fps : 999.9f); unit = UnitMs; }
+            }
+            if (key == _lastKey && unit == _lastUnit) return;
+            _lastKey = key;
+            _lastUnit = unit;
+            _readout!.text = rate ? FpsText(key) : MsText(key);
+            _unit!.text = unit;
+        }
+
+        private void SyncTabColors()
+        {
+            if (_tabFps == null || _tabTicks == null) return;
+            _tabFps.style.color = (Color)(_tab == HudTab.Fps ? TabActive : TabIdle);
+            _tabTicks.style.color = (Color)(_tab == HudTab.Ticks ? TabActive : TabIdle);
         }
 
         private void CreatePanel()
@@ -222,9 +335,20 @@ namespace FFXU.Runtime
             row.style.alignItems = Align.FlexEnd;
             _readout = HeaderLabel(row, string.Empty, 14);
             _readout.style.unityFontStyleAndWeight = FontStyle.Bold;
-            var unit = HeaderLabel(row, "FPS", 8);
-            unit.style.marginLeft = 3;
-            unit.style.color = (Color)new Color32(177, 187, 199, 255);
+            _unit = HeaderLabel(row, "FPS", 8);
+            _unit.style.marginLeft = 3;
+            _unit.style.color = (Color)new Color32(177, 187, 199, 255);
+            var spacer = new VisualElement { pickingMode = PickingMode.Ignore };
+            spacer.style.flexGrow = 1f;
+            row.Add(spacer);
+            // The tabs (B408): minimal text, the active one bright; a click switches what the card measures.
+            _tabFps = HeaderLabel(row, "FPS", 8);
+            _tabFps.style.marginLeft = 4;
+            MakeClickable(_tabFps, () => SelectTab(HudTab.Fps));
+            _tabTicks = HeaderLabel(row, "TK/S", 8);
+            _tabTicks.style.marginLeft = 4;
+            MakeClickable(_tabTicks, () => SelectTab(HudTab.Ticks));
+            SyncTabColors();
             card.Add(row);
 
             _vertices = new Vertex[Quads * 4];
@@ -242,7 +366,26 @@ namespace FFXU.Runtime
             _plot = new VisualElement { pickingMode = PickingMode.Ignore };
             _plot.style.height = PlotHeight;
             _plot.generateVisualContent += Draw;
+            // B408: the plot takes a left click to swap the active tab's view (rate ↔ time).
+            MakeClickable(_plot, SwapView);
+            _plotInstance = _plot;
+            _tabFpsInstance = _tabFps;
+            _tabTicksInstance = _tabTicks;
             card.Add(_plot);
+        }
+
+        /// <summary>
+        /// For the game's mouse poll and click-to-move (both run before the UI's events): a left press at this
+        /// screen point (Input System coordinates, y up) is on the card's tabs or plot, so it is the card's click
+        /// and never reaches them.
+        /// </summary>
+        internal static bool ClaimsPress(Vector2 screenPos)
+        {
+            if (!IsShowing || _plotInstance == null || _plotInstance.panel is not { } panel) return false;
+            var at = RuntimePanelUtils.ScreenToPanel(panel, new Vector2(screenPos.x, Screen.height - screenPos.y));
+            return _plotInstance.worldBound.Contains(at)
+                || (_tabFpsInstance?.worldBound.Contains(at) ?? false)
+                || (_tabTicksInstance?.worldBound.Contains(at) ?? false);
         }
 
         private static Label HeaderLabel(VisualElement row, string text, float size)
@@ -253,6 +396,20 @@ namespace FFXU.Runtime
             label.style.paddingTop = label.style.paddingRight = label.style.paddingBottom = label.style.paddingLeft = 0;
             row.Add(label);
             return label;
+        }
+
+        /// <summary>The card's one interactive element kind: a left press is ours (withheld from the game and
+        /// click-to-move) and runs <paramref name="clicked"/>; only the tabs and the plot get this.</summary>
+        private static void MakeClickable(VisualElement element, Action clicked)
+        {
+            element.pickingMode = PickingMode.Position;
+            element.RegisterCallback<PointerDownEvent>(e =>
+            {
+                if (e.button != 0) return;
+                GameInput.WithholdMouseButton(0);
+                clicked();
+                e.StopPropagation();
+            });
         }
 
         private void Draw(MeshGenerationContext context)
@@ -287,27 +444,56 @@ namespace FFXU.Runtime
         {
             var rect = _plot!.contentRect;
             if (rect.width <= 0 || rect.height <= 0) return;
+            bool tickTab = _tab == HudTab.Ticks, rate = ViewOf(_tab) == HudView.Rate;
             var history = _overlay.History;
-            int count = history.Stats.Count;
+            int count = tickTab ? _tickMeter.Count : history.Stats.Count;
             var mesh = context.Allocate(_vertices.Length, _indices.Length);
             float dx = rect.width / FrameHistory.Capacity;
-            float yPerMs = rect.height / PlotMaxMs;
             for (int i = 0; i < count; i++)
             {
-                float ms = history[i];
                 int slot = FrameHistory.Capacity - count + i;
-                float height = Mathf.Clamp(ms * yPerMs, 0.5f, rect.height);
-                Quad(slot, slot * dx, rect.height - height, (slot + 1) * dx, rect.height, BarColor(ms));
+                float height; Color32 color;
+                if (tickTab)
+                {
+                    float r = _tickMeter[i];
+                    color = TickMath.BarColor(r, _expectedTicks);
+                    height = rate
+                        ? Mathf.Clamp(r / PlotMaxTicks * rect.height, 0.5f, rect.height)
+                        : Mathf.Clamp(r > 0.01f ? 1000f / r / (2f * ExpectedTickMs()) * rect.height : rect.height,
+                            0.5f, rect.height);
+                }
+                else
+                {
+                    float ms = history[i];
+                    color = BarColor(ms);
+                    height = rate
+                        ? Mathf.Clamp(1000f / ms / PlotMaxFps * rect.height, 0.5f, rect.height)
+                        : Mathf.Clamp(ms / PlotMaxMs * rect.height, 0.5f, rect.height);
+                }
+                Quad(slot, slot * dx, rect.height - height, (slot + 1) * dx, rect.height, color);
             }
-            float y = rect.height - FastMs * yPerMs;
+            float g1, g2; // guide lines, as fractions of the plot height from its bottom
+            if (!tickTab)
+            {
+                if (rate) { g1 = 1f; g2 = 1000f / GoodMs / PlotMaxFps; } // FastMs is the plot top (160 fps)
+                else { g1 = FastMs / PlotMaxMs; g2 = GoodMs / PlotMaxMs; }
+            }
+            else
+            {
+                g1 = rate ? Mathf.Clamp01(_expectedTicks / PlotMaxTicks) : .5f; // the time view's top is 2× expected
+                g2 = g1;
+            }
+            float y = rect.height - g1 * rect.height;
             Quad(FrameHistory.Capacity, 0, y, rect.width, y + .5f, Guide);
-            y = rect.height - GoodMs * yPerMs;
+            y = rect.height - g2 * rect.height;
             Quad(FrameHistory.Capacity + 1, 0, y, rect.width, y + .5f, Guide);
             // Slots before the first sample are zeroed, degenerate quads. Keeping the mesh
             // size fixed lets UI Toolkit copy both buffers in bulk, without per-index calls.
             mesh.SetAllVertices(_vertices);
             mesh.SetAllIndices(_indices);
         }
+
+        private float ExpectedTickMs() => _expectedTicks > .5f ? 1000f / _expectedTicks : 1000f / 30f;
 
         private void Quad(int index, float l, float t, float r, float b, Color32 tint)
         {
@@ -329,6 +515,7 @@ namespace FFXU.Runtime
         private void OnDestroy()
         {
             if (ReferenceEquals(_cardInstance, _card)) _cardInstance = null;
+            _plotInstance = _tabFpsInstance = _tabTicksInstance = null;
             if (_settings != null) Destroy(_settings);
         }
     }
