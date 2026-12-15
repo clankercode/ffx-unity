@@ -1,6 +1,7 @@
 // FFXU (lane grant-ap-spheres): mod API 16 tests — collapsible sections (ffxu.menu.section), inline button rows
 // (ffxu.menu.row), sectioned ffxu.menu.action, inventory item grants (ffxu.cheats.grant_item), API 15 isolation,
-// and the bundled grant-ap mod.
+// and the bundled grant-ap mod. Lane B415 (review): mod API 26, the section's cheats option (Api26... tests here),
+// ffxu.data.item_name, and the bundled mod's labels coming from that lookup.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -65,6 +66,7 @@ namespace FFXU.Tests
         }
 
         private static string Api16Toml(string id, bool cheats) => Toml(id, 16, cheats ? "cheats = true\n" : "");
+        private static string Api26Toml(string id, bool cheats) => Toml(id, 26, cheats ? "cheats = true\n" : "");
 
         // ---- API 15 isolation --------------------------------------------------------------------------------------
 
@@ -146,10 +148,10 @@ ffxu.log('rm:' .. tostring(ffxu.menu.remove('s1')) .. ':' .. tostring(ffxu.menu.
         }
 
         // lane B415 (review): cheats = true on a section asks the host to keep it collapsed and greyed on Esc › Mods
-        // while "Allow cheat mods" is off. The key came within API 16 without a version bump: an older build ignores it
-        // (and locks nothing there)
+        // while "Allow cheat mods" is off. The option is mod API 26 (the lead's decision): below it the key is not
+        // read at all, so a mod written before it keeps its sections as they were
         [Test]
-        public void Api16SectionCheatsOptionMarksReplacesAndValidates()
+        public void Api26SectionCheatsOptionMarksReplacesAndValidates()
         {
             Write("marks", @"
 ffxu.menu.section('cheats', 'Cheats', { collapsed = true, cheats = true, description = 'grants things' })
@@ -158,8 +160,10 @@ ffxu.menu.section('off', 'Off', { cheats = false })
 ffxu.menu.section('off', 'Off marked', { cheats = true })
 ffxu.menu.section('cheats', 'Cheats replaced', { description = 'no key this time' })
 ffxu.menu.section('text', 'Text', 'a description string')
-", Api16Toml("marks", false));
-            Write("bad-cheats", "ffxu.menu.section('s', 'Sec', { cheats = 'yes' })", Api16Toml("bad-cheats", true));
+", Api26Toml("marks", false));
+            Write("bad-cheats", "ffxu.menu.section('s', 'Sec', { cheats = 'yes' })", Api26Toml("bad-cheats", true));
+            Write("old16", "ffxu.menu.section('c', 'C', { cheats = true })\nffxu.menu.section('s', 'S', { cheats = 'yes' })", Api16Toml("old16", true));
+            Write("old25", "ffxu.menu.section('c', 'C', { cheats = true })", Toml("old25", 25, "cheats = true\n"));
             var host = Load();
             var m = host.Find("marks");
             Assert.That(m.Running, Is.True, m.Error);
@@ -170,6 +174,56 @@ ffxu.menu.section('text', 'Text', 'a description string')
             Assert.That(m.Sections[2].RequiresCheats, Is.True, "a replace can add the mark");
             Assert.That(m.Sections[3].RequiresCheats, Is.False, "a description string carries no mark");
             Assert.That(host.Find("bad-cheats").Error, Does.Contain("opts.cheats must be a boolean"));
+            Assert.That(host.Find("old16").Running, Is.True, host.Find("old16").Error);
+            Assert.That(host.Find("old16").Sections[0].RequiresCheats, Is.False, "an API 16 mod's key is not read, nor refused");
+            Assert.That(host.Find("old25").Running, Is.True, host.Find("old25").Error);
+            Assert.That(host.Find("old25").Sections[0].RequiresCheats, Is.False, "the option is mod API 26");
+        }
+
+        // lane B415 (review; the lead's decision): ffxu.data.item_name gives a mod the game's name of an item in the
+        // player's language, the lookup the toast of a grant uses. A read, so no cheat gate; nil with a reason when
+        // the game gives no name, and nothing at all for a mod below API 26
+        [Test]
+        public void Api26DataItemNameGivesTheGamesNameOrNilWithAReason()
+        {
+            var cheats = new ItemCheatServices { Allowed = false };
+            _services = cheats;
+            cheats.Names[0x2046] = "Nom 8262";
+            Write("names", @"
+ffxu.log('n:' .. ffxu.data.item_name(0x2046) .. ':' .. ffxu.data.item_name('power_sphere') .. ':' .. ffxu.data.item_name(' Power Sphere '))
+local n, why = ffxu.data.item_name(0x2047)
+ffxu.log('missing:' .. tostring(n) .. ':' .. why)
+local n2, why2 = ffxu.data.item_name(0x2070)
+ffxu.log('range:' .. tostring(n2) .. ':' .. why2)
+local n3, why3 = ffxu.data.item_name('nope')
+ffxu.log('kind:' .. tostring(n3) .. ':' .. why3)
+local n4, why4 = ffxu.data.item_name()
+ffxu.log('none:' .. tostring(n4) .. ':' .. why4)
+", Toml("names", 26)); // no cheats = true: the read needs none
+            Write("names25", "ffxu.log('item_name:' .. tostring(ffxu.data.item_name))", Toml("names25", 25));
+            var host = Load();
+            Assert.That(host.Find("names").Running, Is.True, host.Find("names").Error);
+            var logs = cheats.Logs("names"); // one entry per ffxu.log line
+            Assert.That(logs, Does.Contain("n:Nom 8262:Nom 8262:Nom 8262"), "by id and by the names grant_item takes");
+            Assert.That(logs, Does.Contain("missing:nil:no name for item 0x2047: no game is loaded, or it has no such item"));
+            string range = "item must be 0x2000..0x206f or a known sphere name";
+            Assert.That(logs, Does.Contain("range:nil:" + range));
+            Assert.That(logs, Does.Contain("kind:nil:" + range));
+            Assert.That(logs, Does.Contain("none:nil:" + range));
+            Assert.That(logs, Has.Count.EqualTo(5), "nothing else was logged: no error, no refusal");
+            Assert.That(_services.Logs("names25"), Does.Contain("item_name:nil"), "an API 25 mod does not see the read");
+        }
+
+        [Test]
+        public void Api26DataItemNameIsNilWhenTheHostHasNoItemNames()
+        {
+            Write("bare", @"
+local n, why = ffxu.data.item_name(0x2046)
+ffxu.log('bare:' .. tostring(n) .. ':' .. why)
+", Api26Toml("bare", false));
+            var host = Load(); // the plain test services implement no item names
+            Assert.That(host.Find("bare").Running, Is.True, host.Find("bare").Error);
+            Assert.That(_services.Logs("bare"), Does.Contain("bare:nil:no name for item 0x2046: no game is loaded, or it has no such item"));
         }
 
         [Test]
@@ -270,7 +324,7 @@ ffxu.log('q3:' .. tostring(ffxu.cheats.grant_item({ { 0x2046, 10 }, { item = 'Ma
             var m = host.Find("grant-ap");
             Assert.That(m, Is.Not.Null);
             Assert.That(m.Running, Is.True, m.Error);
-            Assert.That(m.Manifest.Api, Is.EqualTo(16));
+            Assert.That(m.Manifest.Api, Is.EqualTo(26), "the per-section cheats option and ffxu.data.item_name are mod API 26");
             Assert.That(m.Manifest.Enabled, Is.False, "bundled grant-ap stays off by default");
             // Lane B415 layout: Party AP (open), Party Members (collapsed), and the five sphere groups
             Assert.That(m.Sections.Count, Is.EqualTo(7));
@@ -293,8 +347,8 @@ ffxu.log('q3:' .. tostring(ffxu.cheats.grant_item({ { 0x2046, 10 }, { item = 'Ma
             Assert.That(host.RunActionButton("grant-ap", "party-ap-row", "next"), Is.Null);
             Assert.That(cheats.ApGrants, Is.EqualTo(new[] { (0x7fu, 0u) }));
 
-            // Sphere groups: ×1 and ×99 pairs with the kernel's names on the labels (button ids carry the
-            // grant ID in decimal, 0x2000 + the kernel item table index)
+            // Sphere groups: ×1 and ×99 pairs (button ids carry the grant ID in decimal, 0x2000 + the kernel item
+            // table index); the labels come from the item-name lookup (BundledGrantApLabelsComeFromTheItemNameLookup)
             Assert.That(host.RunActionButton("grant-ap", "sph-basic-row1", "x1-8262"), Is.Null);
             Assert.That(host.RunActionButton("grant-ap", "sph-basic-row1", "x99-8263"), Is.Null);
             Assert.That(host.RunActionButton("grant-ap", "sph-basic-row1", "x1-8264"), Is.Null);
@@ -468,6 +522,64 @@ ffxu.cheats.grant_item('power_sphere', 1, function() ffxu.log('cb:' .. tostring(
             }
             Assert.That(grants, Is.EqualTo(60));
             Assert.That(seen.SetEquals(expected), Is.True, "every sphere of the item table at ×1 and ×99");
+        }
+
+        // lane B415 (review; the lead's decision): the mod carries IDs only. Its sphere names come from the game
+        // through ffxu.data.item_name, the lookup the toast of a grant uses, in the player's language: with names from
+        // the host they are on the buttons, the rows and the descriptions; with none (before a game is loaded) every
+        // button says the item's ID and the section says so. The rows follow the game: registered again when a map
+        // loads or a menu opens and a name differs, left alone while they are the same
+        [Test]
+        public void BundledGrantApLabelsComeFromTheItemNameLookup()
+        {
+            string bundledDir = Path.Combine(Application.streamingAssetsPath, "mods");
+            var cheats = new ItemCheatServices { Allowed = true };
+            _services = cheats;
+            var host = new ModHost(_services, _state, id => id == "grant-ap" ? true : (bool?)false);
+            host.LoadAll(_dir, bundledDir);
+            var m = host.Find("grant-ap");
+            Assert.That(m.Running, Is.True, m.Error);
+            ModMenuAction Row(string id) => m.Actions.Single(a => a.Id == id);
+            ModMenuButton Button(string row, string button) => Row(row).Buttons.Single(b => b.Id == button);
+            ModMenuSection Section(string id) => m.Sections.Single(s => s.Id == id);
+
+            // no game names yet: a neutral fallback says the item's ID, and the section says so
+            Assert.That(Button("sph-basic-row1", "x1-8262").Label, Is.EqualTo("item 0x2046 ×1"));
+            Assert.That(Button("sph-basic-row1", "x99-8263").Label, Is.EqualTo("item 0x2047 ×99"));
+            Assert.That(Row("sph-basic-row1").Label, Is.EqualTo("item 0x2046 · item 0x2047 · item 0x2048 · item 0x2049"));
+            Assert.That(Button("sph-travel-row2", "x99-8291").Label, Is.EqualTo("item 0x2063 ×99"));
+            Assert.That(Button("sph-basic-all4", "all4").Description,
+                Is.EqualTo("Add 99 item 0x2046, item 0x2047, item 0x2048 and item 0x2049 to the inventory."));
+            Assert.That(Section("sph-basic").Description, Does.Contain("names are not available yet"));
+
+            // the game's names arrive (a map loads): the buttons, the rows and the descriptions follow
+            cheats.Names[0x2046] = "Nom 8262 Sphere";
+            cheats.Names[0x2047] = "Sphere de mana";
+            cheats.Names[0x2063] = "Sfera warp";
+            host.Fire(ModEvent.MapLoaded, 5, "Besaid");
+            Assert.That(Button("sph-basic-row1", "x1-8262").Label, Is.EqualTo("Nom 8262 ×1"), "an English name drops its suffix");
+            Assert.That(Button("sph-basic-row1", "x99-8263").Label, Is.EqualTo("Sphere de mana ×99"), "any other language keeps the whole name");
+            Assert.That(Button("sph-basic-row1", "x1-8262").Description, Is.EqualTo("Add 1 Nom 8262 Sphere to the inventory."));
+            Assert.That(Row("sph-basic-row1").Label, Is.EqualTo("Nom 8262 · Sphere de mana · item 0x2048 · item 0x2049"));
+            Assert.That(Row("sph-travel-row2").Label, Is.EqualTo("Sfera warp"));
+            Assert.That(Button("sph-travel-row2", "x99-8291").Label, Is.EqualTo("Sfera warp ×99"));
+
+            // a menu opens, or a map loads, and no name differs: nothing is registered again
+            long version = host.ActionsVersion;
+            host.Fire(ModEvent.MenuOpened, "esc");
+            host.Fire(ModEvent.MapLoaded, 6, "Besaid Beach");
+            Assert.That(host.ActionsVersion, Is.EqualTo(version), "the same names register nothing again");
+
+            // the game's language changes: the next menu open registers the rows with the new names
+            cheats.Names[0x2046] = "Sphère de force";
+            host.Fire(ModEvent.MenuOpened, "pc");
+            Assert.That(host.ActionsVersion, Is.GreaterThan(version));
+            Assert.That(Button("sph-basic-row1", "x99-8262").Label, Is.EqualTo("Sphère de force ×99"));
+
+            // whatever a label says, a button grants the item its id names
+            cheats.Answers[1] = "{\"ok\":true,\"items\":[{\"item\":8262,\"asked\":1,\"added\":1,\"dropped\":0,\"count_before\":0,\"count_after\":1}]}";
+            Assert.That(host.RunActionButton("grant-ap", "sph-basic-row1", "x1-8262"), Is.Null);
+            Assert.That(cheats.ItemGrants.Single().Items, Is.EqualTo(new uint[] { 0x2046 }));
         }
 
         // lane B415 (review): the cheats-off lock is per section. airship-helper and primer-helper ask for cheats and

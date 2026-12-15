@@ -38,7 +38,7 @@ tables, multi-line strings or `[[arrays of tables]]`.
 id = "hello-ffxu"        # required: lowercase letters, digits, - and _ (64 at most), and the folder's name
 name = "Hello FFXU"      # required: shown on the Mods page
 version = "1.0.0"        # required: any text
-api = 1                  # required: the mod API it needs (this FFXU runs 24; a higher number is refused)
+api = 1                  # required: the mod API it needs (this FFXU runs 26; a higher number is refused)
 description = "..."      # optional: one-line description shown on the mod's card in Settings › Mods
 entry = "main.lua"       # optional, main.lua by default: a .lua file inside the folder
 enabled = true           # optional, true by default: on until the player switches it
@@ -114,7 +114,7 @@ Everything is in the global table `ffxu`, which is read-only, as are its tables.
 
 | Name | Since | What it does |
 | --- | --- | --- |
-| `ffxu.api` | 1 | the API version this FFXU runs (24) |
+| `ffxu.api` | 1 | the API version this FFXU runs (26) |
 | `ffxu.id`, `ffxu.name`, `ffxu.version` | 1 | the mod's own, from `mod.toml` |
 | `ffxu.log(...)` | 1 | a line in the player log, `[mod <id>] text` (arguments joined by tabs) |
 | `ffxu.on(event, fn)` | 1 | calls `fn` on each `event` (below); several handlers run in the order added |
@@ -672,13 +672,14 @@ Cheats change the game through FFXU's own native code, never by a mod writing me
 `mod.toml` says `cheats = true` **and** the player has turned on Settings › Mods › **Allow cheat mods** (off by default;
 `--allow-cheat-mods` turns it on for one run). Otherwise a call returns `false, reason` at once. Every use (granted or
 refused) writes one log line and shows one toast. A section a mod declares with `cheats = true` (`ffxu.menu.section`,
-API 16) is a cheats-only section: while **Allow cheat mods** is off, Esc › Mods draws it collapsed and greyed, its
-description replaced by the cheats-off note ("Cheats are off — turn them on in Settings › Mods › Allow cheat mods"),
-and expanding it is refused (lane B415; flipping the switch rebuilds the page at once, with no mod reload). The lock is
-per section, not per mod: a mod that asks for cheats and also has rows that are none (the bundled airship-helper and
-primer-helper) declares only its cheat sections, and its other rows stay usable. A click that still gets through — the
-page's filter, for example — is refused by the gate as below. When a call is refused, here or by the game thread, the
-log line
+[API 26](#api-version-26)) is a cheats-only section: while **Allow cheat mods** is off, Esc › Mods draws it collapsed
+and greyed, its description replaced by the cheats-off note ("Cheats are off — turn them on in Settings › Mods › Allow
+cheat mods"), and expanding it is refused (lane B415; flipping the switch rebuilds the page at once, with no mod
+reload). The lock is per section, not per mod: a mod that asks for cheats and also has rows that are none declares only
+its cheat sections, and its other rows stay usable with cheats off. The bundled airship-helper, primer-helper and
+blitz-scorers-editor are below API 26 and declare no cheats section, so none of their rows is locked: as before, their
+cheats refuse here when used. A click that still gets through — the page's filter, for example — is refused by the
+gate as below. When a call is refused, here or by the game thread, the log line
 says what was asked and the whole reason, and the toast is the mod's name and the reason said short (`Primer Helper:
 cheats are off` while cheat mods are off, `Grant AP & Spheres: a menu is open` while a game menu is up), so the
 reason shows whole on the toast's one line; a name too wide beside its reason is cut with an ellipsis. A cheat asked
@@ -711,15 +712,18 @@ end, "Gives Yuna 1,000 AP, paid as battle AP")
 
 ### The bundled mod: Grant AP & Spheres
 
-`StreamingAssets/mods/grant-ap` (`api = 16`, `cheats = true`, off by default) organizes its Esc › Mods actions into
+`StreamingAssets/mods/grant-ap` (`api = 26`, `cheats = true`, off by default) organizes its Esc › Mods actions into
 collapsible sections with inline button rows: **Party AP** (`+100 AP`, `+1,000 AP`, `+1 S.Lv` for the party); **Party
 Members** (collapsed by default, with one inline button row per character); and five sphere sections, each sphere with a
 `×1` and a `×99` button — **Basic Spheres** (with **All 4 ×99** too), **Magic & Skill Spheres**, **Key & Level
 Spheres**, **Stat Spheres** and **Travel Spheres** (lane B415). The 30 spheres are the kernel item table's
-`0x2046..0x2063`, granted by numeric ID. Every section is declared `cheats = true`, so the mod's whole page is locked
-while Allow cheat mods is off. Its button labels carry the kernel's English names (the mod does not read the game's text
-at run time); each grant's toast and log line name the sphere in the game's own text. It refuses in battle before
-asking; FFXU refuses the rest. Turn it on in Settings › Mods, and turn on Allow cheat mods too.
+`0x2046..0x2063`, granted by numeric ID. Every section is declared `cheats = true` ([API 26](#api-version-26)), so the
+mod's whole page is locked while Allow cheat mods is off. The mod carries IDs, never names: each button's label is the
+game's own name of the sphere in the player's language (`ffxu.data.item_name`, [API 26](#api-version-26); in English
+without its " Sphere" suffix, so `Power ×99`), and each grant's toast and log line name the sphere the same way. The
+names come with a game: before one is loaded the buttons read `item 0x2046 ×1` and the section's description says so,
+and the mod asks again when a map loads or a menu opens. It refuses in battle before asking; FFXU refuses the rest.
+Turn it on in Settings › Mods, and turn on Allow cheat mods too.
 
 ## API version 13
 
@@ -924,7 +928,7 @@ sections) and flattens matching buttons into directly runnable filter rows.
 
 | Call | What it does |
 | --- | --- |
-| `ffxu.menu.section(id, label[, opts])` | Adds or updates a collapsible section (up to 16 per mod). `opts` is an optional description string or `{ collapsed = bool, description = string, cheats = bool }`. Collapsed state set by the player persists while the session runs. `cheats = true` marks a section whose rows are cheats: while Allow cheat mods is off, Esc › Mods keeps it locked (collapsed, greyed; see `ffxu.cheats` under API 12). The key came within API 16 without a version bump (lane B415): an older build ignores it and locks nothing. An update takes the new call's options whole, the mark included. |
+| `ffxu.menu.section(id, label[, opts])` | Adds or updates a collapsible section (up to 16 per mod). `opts` is an optional description string or `{ collapsed = bool, description = string, cheats = bool }`. Collapsed state set by the player persists while the session runs. `cheats = true` marks a section whose rows are cheats: while Allow cheat mods is off, Esc › Mods keeps it locked (collapsed, greyed; see `ffxu.cheats` under API 12). That key is [API 26](#api-version-26)'s (lane B415): it is read for `api = 26` mods only, and below that it is ignored, as an older build ignores it. An update takes the new call's options whole, the mark included. |
 | `ffxu.menu.row(id, label, buttons[, opts])` | Adds or updates an inline button row (counts toward the 32-entry cap per mod; 1 to 8 buttons per row). Each button is `{ [id = string], label = string (32 chars max), fn = function, [description = string] }`. `opts` is an optional description string or `{ description = string, section = section_id }`. |
 | `ffxu.menu.action(id, label, fn[, desc_or_opts])` | In API 16, the fourth argument may also be a table `{ description = string, section = section_id }` to place a single-action row inside a collapsible section. |
 | `ffxu.menu.remove(id)` | Removes an action, button row, or section by `id`; returns `true` when found. |
@@ -945,10 +949,16 @@ safety gate as `grant_ap` (no save, battle, open game menu, sphere grid, save sc
 
 ```lua
 -- mod.toml: api = 16, cheats = true
-ffxu.menu.section("spheres", "Spheres (+99)", { collapsed = false, cheats = true })
+-- a button's label is the game's own name of the item (ffxu.data.item_name is API 26's; see there)
+local function button(id, item)     -- item: 0x2000 + the kernel item table index
+  local name = ffxu.data.item_name(item) or string.format("item 0x%04x", item)
+  return { id = id, label = (name:gsub("%s*Sphere$", "")) .. " ×99",
+           fn = function() ffxu.cheats.grant_item(item, 99) end }
+end
+ffxu.menu.section("spheres", "Spheres (+99)", { collapsed = false })
 ffxu.menu.row("basic-spheres", "Add 99", {
-  { id = "power", label = "Power ×99", fn = function() ffxu.cheats.grant_item("power_sphere", 99) end },
-  { id = "all",   label = "All 4 ×99", fn = function()
+  button("power", 0x2046), button("mana", 0x2047), button("speed", 0x2048), button("ability", 0x2049),
+  { id = "all", label = "All 4 ×99", fn = function()
       ffxu.cheats.grant_item({ "power_sphere", "mana_sphere", "speed_sphere", "ability_sphere" }, 99)
     end },
 }, { section = "spheres" })
@@ -1262,6 +1272,49 @@ Requires `cheats = true` in `mod.toml` and Settings › Mods › "Allow cheat mo
 scorers table under Esc › Mods with an Auto / League / Cup switcher and inline `-1`, `+1`, `-5`, `+5`, `0` buttons to
 adjust any scorer's saved competition goals.
 
+## API version 26
+
+`api = 26` in `mod.toml` (lane B415, grant-spheres). Everything in API 1 to 25 stays; older mods (`api <= 25`) see none
+of the API 26 additions.
+
+### Cheats-only sections: the `cheats` option of `ffxu.menu.section`
+
+```lua
+-- mod.toml: api = 26
+ffxu.menu.section("unlocks", "Unlock destinations", { collapsed = true, cheats = true,
+                                                   description = "Discover an airship destination." })
+```
+
+`{ cheats = true }` marks a section whose rows are all cheats. While Settings › Mods › **Allow cheat mods** is off,
+Esc › Mods keeps that section collapsed and greyed, with the cheats-off note for its description, and refuses to expand
+it (under `ffxu.cheats` in [API 12](#api-version-12)); flipping the switch rebuilds the page at once, with no mod
+reload.
+
+The rule is any mod's, not one mod's, and it is per section, not per mod. It is for a mod that is on by default and
+mixes rows that change the game with rows that only read it: such a mod declares `cheats = true` on its cheat sections
+alone, and its other rows stay usable with cheats off. A mod whose every row is a cheat declares it on every section,
+as the bundled grant-ap does. The option is read for `api = 26` mods only: below that the key is ignored (an older
+build ignores it too), so a mod that uses it sets `api = 26`, and a section without the mark is never locked, its rows
+refusing at the gate when used. `opts.cheats` must be `true` or `false`.
+
+### `ffxu.data.item_name`: the game's name of an item
+
+| Call | What it does |
+| --- | --- |
+| `ffxu.data.item_name(item)` | The game's name of `item` in the game's language, as the toast of a grant shows it: the same lookup. `item` is what `ffxu.cheats.grant_item` takes: a numeric ID `0x2000..0x206f` (`0x2000` plus the kernel item table index) or a sphere slug (`"power_sphere"` …). `nil, reason` for anything else, while no game is loaded (the names are the game's, so there are none before), and for an item the game has no name for. 64 steps of the budget. A read: no permission and no `cheats = true` needed. |
+
+A mod writes no item name itself: it carries IDs and asks for the names, so a player in another language reads their
+own. The names come with a game, so before one is loaded the call returns `nil, reason`; a mod then shows a neutral
+fallback until it asks again on `map_loaded` or `menu_opened`. The bundled grant-ap does this: its buttons read
+`item 0x2046 ×1` before a game is loaded, its section's description says so, and the rows are built again with the
+names once the game gives them.
+
+```lua
+-- mod.toml: api = 26
+local name, why = ffxu.data.item_name(0x2046)     -- "Power Sphere" in an English game
+if not name then ffxu.log("no name yet: " .. why) end
+```
+
 ## Live reload
 
 A file watcher notes a change to any file in a mod's folder (the player's and the bundled one); a poll of each mod folder every 2 s stands behind it,
@@ -1349,12 +1402,21 @@ end)
   sectioned `ffxu.menu.action`, `ffxu.menu.remove` on sections/rows, `ffxu.cheats.grant_item` (single item, sphere aliases,
   batch list, `{item, amount}` pairs, gates, refusal, callback, summary, API 15 isolation), collapsible section folding
   (click, Enter, Left/Right, persisted across republish), inline button navigation (Left/Right, Enter, click, hover
-  description), button-aware filter flattening (including collapsed sections), the `cheats = true` section option and
-  the per-section cheats-off lock (through the loader), and bundled `grant-ap` load, action and coverage checks (every
-  sphere of the item table at ×1 and ×99).
+  description), button-aware filter flattening (including collapsed sections), the per-section cheats-off lock
+  (through the loader), and bundled `grant-ap` load, action and coverage checks (every sphere of the item table at ×1
+  and ×99).
+- EditMode `ModdingTests` (API 26, `ModdingApi16Tests.cs`): the `cheats` option of `ffxu.menu.section` (read for
+  `api = 26` only: an API 16 or an API 25 mod that passes it gets no lock; a value that is not a boolean is refused),
+  `ffxu.data.item_name` (the host's item-name lookup's text, `nil` with a reason for an id out of range, an item with
+  no name or a host without names, absent from an API 25 mod), and the bundled grant-ap's labels coming from that
+  lookup (no names: `item 0x2046 ×1` and a section description that says so; names given: on the buttons, the rows
+  and the descriptions; the rows are built again only when a name differs). `ModActionsViewTests` also holds the
+  stylesheet rule that a long button label wraps inside its row.
 - Native `cheats` tests (`tools/native.sh test cheats`): AP and item-grant rules (`MsSaveItemUse`, cap at 99, partial
   stack, full inventory refusal, request bounds, gate), and `grant_ap_sphere_list_matches_the_kernel` (the bundled
-  grant-ap's 30 sphere IDs and English names against the game's kernel item table).
+  grant-ap's 30 sphere IDs, read from its `main.lua`, against the game's kernel item table; that the mod writes none of
+  the game's names; and that in every language the game folder has, each sphere's name fits on its button, on its row's
+  label and in the descriptions the mod writes).
 - EditMode `ModHostApi15OverkillTests` (API 15, `ModHostApi15OverkillTests.cs`): 88-byte FXBV parsing (overkill
   threshold/left, `SensorHidden` bit, `BitScan`, and 80-byte backward compatibility), a Lua test mod reading all API 15
   fields across unrevealed / Sensor / Scan / overkill / `NO_OVERKILL` transitions, API 14 isolation and read-only
