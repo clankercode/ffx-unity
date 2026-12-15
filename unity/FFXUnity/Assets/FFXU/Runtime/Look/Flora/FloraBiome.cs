@@ -132,12 +132,27 @@ namespace FFXU.Runtime.Looks.Flora
         /// <summary>Safety cap (seconds) waiting for a room's first visible non-sky 3D part before building anyway.</summary>
         public const double WaitVisibleTimeoutSeconds = 1.5;
 
+        /// <summary>Lane B427: short settle cap (seconds) while a covered room exposes its remaining non-sky parts on a non-parked rebuild.</summary>
+        public const double PartialVisibleSettleSeconds = 0.12;
+
         /// <summary>
         /// Whether foliage setup should defer starting because every non-sky 3D part in the room is currently
         /// disabled/hidden (e.g. first frame back from battle while <c>m.Drawn</c> is still false).
         /// </summary>
         public static bool ShouldWaitForVisibleParts(int totalNonSkyParts, int visibleNonSkyParts, double waitedSeconds) =>
             totalNonSkyParts > 0 && visibleNonSkyParts == 0 && waitedSeconds < WaitVisibleTimeoutSeconds;
+
+        /// <summary>
+        /// Lane B427: on a non-parked room build while the screen is covered, if fewer than half of the room's non-sky
+        /// parts are visible yet (e.g. partial <c>m.Drawn</c> activation on frame 0), wait briefly without pausing the
+        /// game so the remaining ground/cliff parts turn on before foliage extraction locks in the reveal hold.
+        /// </summary>
+        public static bool ShouldSettlePartialVisibility(int totalNonSkyParts, int visibleNonSkyParts, bool screenCovered, double waitedSeconds) =>
+            screenCovered
+            && totalNonSkyParts >= 4
+            && visibleNonSkyParts > 0
+            && visibleNonSkyParts * 2 < totalNonSkyParts
+            && waitedSeconds < PartialVisibleSettleSeconds;
 
         /// <summary>
         /// Monotonically merges <paramref name="currentVisible"/> into <paramref name="seenVisible"/> and returns how
