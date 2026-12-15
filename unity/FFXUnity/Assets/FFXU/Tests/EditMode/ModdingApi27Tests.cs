@@ -369,6 +369,60 @@ namespace FFXU.Tests
             Assert.That(Texts(win), Does.Not.Contain("Area"), "every game name follows the language switch");
         }
 
+        // Review B399: the worst redraws a player can cause (no primer known, 5,000 saves scanned, a language switch that
+        // reads every name again and re-sends every Esc › Mods row, the last region opened from Esc › Mods, the NavMap
+        // window) each stay under ModBudget.FreeSteps. A call under FreeSteps is never stopped, whatever the clock says, and
+        // the host's own time (a cold place name) is credited back, so no player can trip the 4 ms budget stop.
+        [Test]
+        public void B399PrimerHelperWorstRedrawsStayUnderFreeSteps()
+        {
+            var svc = new PlacesPrimerServices { Allowed = false, Known = 0 };
+            _state.Map = 265;
+            _state.CompilationSphere = true;
+            var host = LoadPrimerHelper(svc);
+            var mod = host.Find("primer-helper");
+            for (int i = 0; i < ModHost.WarmUpCalls; i++) host.Fire(ModEvent.PrimersChanged);
+            svc.Result = ManySavesScan(ManySaves);
+            svc.Fresh = 1;
+            Assert.That(host.FinishPrimerScan(), Is.True);
+
+            long most = 0;
+            string worst = "";
+            var each = new List<string>();
+            void Step(string what, Action act)
+            {
+                WithTinyEventBudget(act);
+                Assert.That(mod.Running, Is.True, what + ": " + mod.Error);
+                each.Add(what + " " + mod.BudgetSteps);
+                if (mod.BudgetSteps > most) { most = mod.BudgetSteps; worst = what; }
+            }
+
+            Step("scan of 5000 drawn", () => host.Fire(ModEvent.PrimersScanned));
+            svc.Language = "de";
+            Step("language switch", () => host.Fire(ModEvent.PrimersChanged));
+            Step("last region opened from Esc", () => host.RunAction("primer-helper", "guide-omega"));
+            var win = mod.OpenWindows[0];
+            Step("first region clicked", () => host.Click(win, FindItemById(win, "guide-regions"), 1));
+            svc.Language = "us";
+            Step("language switch, region open", () => host.Fire(ModEvent.PrimersChanged));
+            svc.Known = 0x1;
+            Step("a primer learnt", () => host.Fire(ModEvent.PrimersChanged));
+            _state.Map = 382;
+            _state.CompilationSphere = false;
+            Step("NavMap opened", () => host.Fire(ModEvent.MapLoaded, 382, "Airship"));
+            Step("NavMap unfolded", () => host.ToggleFold(mod.OpenWindows[0]));
+            svc.Language = "fr";
+            Step("NavMap language switch", () => host.Fire(ModEvent.PrimersChanged));
+            Step("NavMap region from Esc", () => host.RunAction("primer-helper", "guide-omega"));
+
+            TestContext.WriteLine("primer-helper steps: " + string.Join("; ", each));
+            // the count is the same on every machine; a call under FreeSteps is never stopped, and 15% of it is kept
+            // for growth (review B399: 18,823 before the region names and the count were kept once a language)
+            Assert.That(most, Is.LessThan(ModBudget.FreeSteps * 17 / 20),
+                $"worst redraw ({worst}) took {most} steps; under {ModBudget.FreeSteps} a call is never stopped: "
+                + string.Join("; ", each));
+        }
+
         // A place the game has no name for still reads as something.
         [Test]
         public void B399GuideNamesAPlaceTheGameCannot()
