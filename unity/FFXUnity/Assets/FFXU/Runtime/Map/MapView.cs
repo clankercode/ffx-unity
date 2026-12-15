@@ -451,10 +451,22 @@ namespace FFXU.Runtime.RoomMap
 
         private void LoadRoom(FfxGame game, Snapshot s)
         {
+            var world = StateView3D.Instance;
+            // Lane B377: whether the 3D view has this level's map in is asked here and handed on as a fact, so the
+            // frame's own code below runs in a test without the 3D view (MapViewLoadRoomTests)
+            LoadRoom(game, s, world != null && world.MapLevel == s.World.Level);
+        }
+
+        /// <summary>
+        /// One frame of the room's load. <paramref name="mapIn"/>: the 3D view (<see cref="StateView3D.Instance"/>) has
+        /// this level's map in. The ways taken frame after frame (a room that is ready, no room with a map, a load in
+        /// flight) allocate nothing; a load that starts or ends allocates, on those frames only.
+        /// </summary>
+        internal void LoadRoom(FfxGame game, Snapshot s, bool mapIn)
+        {
             string level = s.World.Level;
             int map = s.World.Map;
-            var world = StateView3D.Instance;
-            if (world == null || world.MapLevel != level || !level.StartsWith("/map/", StringComparison.Ordinal))
+            if (!mapIn || !level.StartsWith("/map/", StringComparison.Ordinal))
             {
                 if (_level != "" && (level != _level || map != _map)) Forget();
                 return;
@@ -495,6 +507,9 @@ namespace FFXU.Runtime.RoomMap
             if (!done.IsCompletedSuccessfully)
                 Debug.LogWarning($"ffx: map: {level}: the room's data could not be read ({done.Exception?.GetBaseException().Message})");
             (_data, _walk) = done.IsCompletedSuccessfully ? done.Result : (null, null);
+            // the 3D view, read where its room is first needed: it had this level's map in at the top of this call
+            // (that is what mapIn says), and nothing in the call replaces it
+            if (StateView3D.Instance is not { } world) return;
             _renderer ??= new MapRenderer();
             _found.Clear();
             _foundKinds.Clear();
