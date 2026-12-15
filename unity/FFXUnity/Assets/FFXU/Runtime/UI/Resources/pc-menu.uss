@@ -213,6 +213,8 @@ Button.pc-report-btn:active { background-color: #346a72; }
     position: absolute; height: 3px; border-radius: 2px;
     background-color: #f3c787;
 }
+/* Lane B439: one choice that can't be picked now (FFX-2 without its data); the rest of the row stays live. */
+.pc-choice-unavailable, .pc-choice-unavailable:hover { color: #5d7676; background-color: #0f2a31; border-color: #2c4a4f; }
 .pc-binding-fixed .pc-choice { color: #789494; background-color: #132d35; border-color: #355459; }
 .pc-binding-fixed .pc-choice-on, .pc-binding-fixed .pc-choice-on:hover {
     background-color: #3a666a; border-color: #6b9698; color: #dceae6; -unity-font-style: bold;
