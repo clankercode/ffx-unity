@@ -394,7 +394,10 @@ time out of frame +1 and gates `still_ms` separately (≤ max(3, gate) ms) acros
 cold, warm and post-UI-scale opens.
 
 The **bug report** box (`Runtime/Debug/BugReports.cs` (`FFXU.Runtime.BugReports`, the Insert key) is the
-Esc menu's neighbour: `docs/dev-tools.md`, "In-game bug report".
+Esc menu's neighbour: `docs/dev-tools.md`, "In-game bug report". The box is dragged by its title row (the move cursor and
+a grip say so), its note or its own empty area (lane B409): the dim clears while it is dragged and stays light once it has
+been moved, and where it was left is where it comes up again in the same run (`pc-report-dragging`, `pc-report-moved` in
+`pc-menu.uss`; never by the field or the buttons, which keep the focus where it was).
 
 ### The Saves page (lane B14)
 
@@ -552,7 +555,8 @@ isolated `--data-dir` under `.scratch/`. Player checks:
   lines that end with control, 18 opens a choice at once, the rest do not talk), so there it only serves the
   planted-stall proof.
 - `--selftest-pc-menu-bench --devsave=7` (the real GPU only: see above; its open gate leaves out the rail's map still, which it logs as `still_ms`)
-- `--selftest-bug-report [--bug-report-when=field|battle|menu|cutscene] [--battle=F,G,N]`: the bug report's box and files (`docs/dev-tools.md`)
+- `--selftest-bug-report [--bug-report-when=field|battle|menu|cutscene] [--battle=F,G,N] [--bug-report-drag=DX,DY]`: the bug
+  report's box, its drag (lane B409) and its files (`docs/dev-tools.md`)
 - `--selftest-saves-menu --devsave=7 [--battle=3,0,0]` and
   `--selftest-saves-menu=quit --devsave=7`: the Saves page (see `docs/dev-tools.md`)
 - `--selftest-battle-cameras --devsave=7 --battle=6,0,0`: the battle camera toolbar (lane B52,
