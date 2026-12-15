@@ -2318,10 +2318,11 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      sky/airship patch. In rebuilt rooms (`kami01`, `luca04`) character shadows stay single and feet don't sink
      into the floor.
      Result:
-324. **Airship Helper mod: show passwords and unlock destinations** (B355 airship-unlocks, 458da50cf). Turn on
-     **Airship Helper** in Settings › Mods (and **Allow cheat mods** for unlocks). On the bridge, talk to Cid and open
-     Input (Enter Password): click **Show passwords** on the helper at the right while typing, then unlock one or all
-     destinations, fly to one, and quick-save and reload: the unlocks stay.
+324. **Airship Helper mod: show passwords and unlock destinations** (B355 airship-unlocks, 458da50cf). The helper is
+     on from the start (check 338): only if its card on Settings › Mods says Off, switch it on. Turn on **Allow cheat
+     mods** for unlocks. On the bridge, talk to Cid and open Input (Enter Password): click **Show passwords** on the
+     helper at the right while typing, then unlock one or all destinations, fly to one, and quick-save and reload:
+     the unlocks stay.
      Result:
 325. **Settings › Mods as cards; button groups across Settings** (B357 mods-ui, df8b04e1e). Open Esc › Settings ›
      Mods: each mod is a card with a checkbox; open a card's drawer, change a setting, turn the mod off and on again
