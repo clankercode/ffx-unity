@@ -333,4 +333,160 @@ namespace FFXU.Tests
             Assert.That(JudgeOf((-1, 0)), Is.EqualTo(-1), "not measurable");
         }
     }
+
+    /// <summary>
+    /// Lane B367 review: a window of an EditMode test that must allocate nothing reads the counter through
+    /// <see cref="Allocations.LeastBytes"/>. Read raw, the window is the whole editor's: a finalizer burst (1.3 KB or
+    /// more, each time a collection ends) fails it now and then. Every raw read that is allowed is listed here, with why.
+    /// </summary>
+    public sealed class AllocationWindowsRuleTests
+    {
+        // file name -> raw reads allowed outside a LeastBytes window, and why
+        private static readonly Dictionary<string, (int reads, string why)> Allowed =
+            new Dictionary<string, (int, string)>
+            {
+                ["AllocCounterTests.cs"] = (3, "the counter's own tests: forced sources and a planted allocation"),
+                ["BlitzTests.cs"] = (2, "an availability probe and a planted allocation"),
+                ["BattlePopLingerTests.cs"] = (1, "a planted allocation beside a zero-allocation check"),
+                ["WarpWaitTests.cs"] = (3, "two availability probes and one planted allocation"),
+                ["AutoInputRunTests.cs"] = (1, "an availability probe before the windows"),
+                ["CharacterPoseTests.cs"] = (1, "an availability probe before the windows"),
+                ["IntroSkipHintTests.cs"] = (1, "an availability probe before the windows"),
+                ["SubtitleScaleTests.cs"] = (1, "an availability probe before the windows"),
+                ["StatusTintTests.cs"] = (1, "an availability probe before the windows"),
+            };
+
+        [Test]
+        public void EveryZeroAllocationWindowGoesThroughLeastBytes()
+        {
+            string root = Path.Combine(Application.dataPath, "FFXU", "Tests", "EditMode");
+            string needle = "AllocCounter." + "TotalBytes()";
+            var raw = new SortedDictionary<string, List<int>>();
+            int files = 0, windows = 0, reads = 0;
+            foreach (string file in Directory.GetFiles(root, "*.cs"))
+            {
+                files++;
+                string code = Strip(File.ReadAllText(file));
+                // blocks on the way to the current position, innermost last; true for a LeastBytes window's lambda
+                var blocks = new List<bool>();
+                int inside = 0;
+                for (int i = 0; i < code.Length; i++)
+                {
+                    char c = code[i];
+                    if (c == '{')
+                    {
+                        int j = i - 1;
+                        while (j >= 0 && char.IsWhiteSpace(code[j])) j--;
+                        bool window = j >= 1 && code[j] == '>' && code[j - 1] == '=';
+                        if (window)
+                        {
+                            int at = code.LastIndexOf("LeastBytes(", j);
+                            window = at >= 0 && j - at < 200 && code.IndexOf(';', at, j - at) < 0;
+                        }
+                        blocks.Add(window);
+                        if (window) { inside++; windows++; }
+                    }
+                    else if (c == '}' && blocks.Count > 0)
+                    {
+                        if (blocks[blocks.Count - 1]) inside--;
+                        blocks.RemoveAt(blocks.Count - 1);
+                    }
+                    else if (c == 'A' && inside == 0 && string.CompareOrdinal(code, i, needle, 0, needle.Length) == 0)
+                    {
+                        reads++;
+                        string name = Path.GetFileName(file);
+                        if (!raw.TryGetValue(name, out List<int> lines)) raw[name] = lines = new List<int>();
+                        int line = 1;
+                        for (int k = 0; k < i; k++) if (code[k] == '\n') line++;
+                        lines.Add(line);
+                    }
+                }
+            }
+
+            Assert.That(files, Is.GreaterThan(150), "the EditMode test sources were read");
+            Assert.That(windows, Is.GreaterThan(30), "the LeastBytes windows were recognised");
+            var problems = new List<string>();
+            foreach (var pair in raw)
+            {
+                if (Allowed.TryGetValue(pair.Key, out var allowed) && allowed.reads == pair.Value.Count) continue;
+                string why = Allowed.TryGetValue(pair.Key, out var a) ? a.why : "none";
+                problems.Add(pair.Key + " reads the process-wide counter raw at line" + (pair.Value.Count == 1 ? " " : "s ")
+                    + string.Join(", ", pair.Value) + " (allowed: " + why + ")");
+            }
+            foreach (var pair in Allowed)
+                if (!raw.TryGetValue(pair.Key, out var lines) || lines.Count != pair.Value.reads)
+                    problems.Add(pair.Key + ": the allow-list says " + pair.Value.reads + " raw read(s), found "
+                        + (lines == null ? 0 : lines.Count) + "; update it");
+            Assert.That(problems, Is.Empty,
+                "a window that must allocate nothing goes through Allocations.LeastBytes: read raw, it is the whole editor's\n"
+                + string.Join("\n", problems));
+        }
+
+        /// <summary>Comments and the contents of strings and characters blanked; line breaks kept.</summary>
+        private static string Strip(string source)
+        {
+            var text = new StringBuilder(source.Length);
+            int i = 0;
+            while (i < source.Length)
+            {
+                char c = source[i];
+                char d = i + 1 < source.Length ? source[i + 1] : '\0';
+                if (c == '/' && d == '/')
+                {
+                    while (i < source.Length && source[i] != '\n') { text.Append(' '); i++; }
+                }
+                else if (c == '/' && d == '*')
+                {
+                    int end = source.IndexOf("*/", i + 2);
+                    end = end < 0 ? source.Length : end + 2;
+                    for (; i < end; i++) text.Append(source[i] == '\n' ? '\n' : ' ');
+                }
+                else if (c == '"')
+                {
+                    // the two characters before the quote say what kind of string opens here: @"..." or $"..."
+                    string kind = source.Substring(Math.Max(0, i - 2), Math.Min(2, i));
+                    bool verbatim = kind.IndexOf('@') >= 0;
+                    bool interpolated = kind.IndexOf('$') >= 0;
+                    int depth = 0; // holes of an interpolated string, where a quote may appear
+                    text.Append(c);
+                    for (i++; i < source.Length; i++)
+                    {
+                        char e = source[i];
+                        if (verbatim)
+                        {
+                            if (e == '"' && i + 1 < source.Length && source[i + 1] == '"') { text.Append("  "); i++; continue; }
+                            if (e == '"') { text.Append('"'); i++; break; }
+                        }
+                        else
+                        {
+                            if (e == '\\' && i + 1 < source.Length) { text.Append("  "); i++; continue; }
+                            bool doubled = i + 1 < source.Length && source[i + 1] == e; // {{ and }} outside a hole
+                            bool escaped = interpolated && depth == 0 && doubled && (e == '{' || e == '}');
+                            if (escaped) { text.Append("  "); i++; continue; }
+                            if (interpolated && e == '{') depth++;
+                            if (interpolated && e == '}' && depth > 0) depth--;
+                            if (e == '"' && depth == 0) { text.Append('"'); i++; break; }
+                        }
+                        text.Append(e == '\n' ? '\n' : ' ');
+                    }
+                    continue;
+                }
+                else if (c == '\'')
+                {
+                    text.Append(c);
+                    for (i++; i < source.Length; i++)
+                    {
+                        char e = source[i];
+                        text.Append(e == '\n' ? '\n' : (e == '\'' ? '\'' : ' '));
+                        if (e == '\\' && i + 1 < source.Length) { i++; text.Append(' '); continue; }
+                        i++;
+                        break;
+                    }
+                    continue;
+                }
+                else { text.Append(c); i++; }
+            }
+            return text.ToString();
+        }
+    }
 }
