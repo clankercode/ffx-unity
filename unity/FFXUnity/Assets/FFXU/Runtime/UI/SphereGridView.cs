@@ -1950,7 +1950,7 @@ namespace FFXU.Runtime.UI
 
             _inspActionsRow.ResetForContentChange();
 
-            // Checkbox under Move & Sweep: "Stop before a skipped node" (persisted in UserSettings).
+            // Checkbox under Move & Sweep: "Stop before a skipped node (missing sphere)" (persisted in UserSettings).
             bool showStopToggle = _previewSweep != null && _previewSweep.Reachable
                 && (sweepLights > 0 || sweepSkipped > 0 || haltedBeforeSkip);
             Ui.Show(_stopBeforeSkipToggle, showStopToggle);
