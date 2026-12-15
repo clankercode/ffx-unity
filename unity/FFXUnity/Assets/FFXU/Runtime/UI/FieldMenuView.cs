@@ -83,6 +83,7 @@ namespace FFXU.Runtime.UI
             {
                 _picker.ResetGridNav();
                 OverdrivePage.ResetLayoutNav();
+                _aeons.ResetNav();
                 GameInput.HorizontalListNav = false;
                 GameInput.SuppressDirectionalInput = false;
                 GameInput.SuppressGameMouse = false;
@@ -95,8 +96,13 @@ namespace FFXU.Runtime.UI
                 overdriveSuppress = OverdrivePage.SyncLayoutNav(s, game, blocked, now);
             else
                 OverdrivePage.ResetLayoutNav();
+            bool aeonsSuppress = false;
+            if (!pickerSuppress && !pickerHorizontal && !overdriveSuppress)
+                _aeons.SyncNav(s, game, blocked, now, out aeonsSuppress);
+            else
+                _aeons.ResetNav();
             GameInput.HorizontalListNav = pickerHorizontal;
-            GameInput.SuppressDirectionalInput = pickerSuppress || overdriveSuppress;
+            GameInput.SuppressDirectionalInput = pickerSuppress || overdriveSuppress || aeonsSuppress;
             GameInput.SuppressGameMouse = s.SphereGrid.Open && (s.Menus.MainMask & (1u << SphereGridBit)) != 0;
             _grid.ReadPrePollShortcuts(s, blocked);
         }
