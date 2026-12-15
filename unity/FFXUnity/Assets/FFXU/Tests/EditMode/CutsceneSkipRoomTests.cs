@@ -99,5 +99,46 @@ namespace FFXU.Tests
             Assert.That(skip.Tick(s, false, false, 0, v => speed = v, null, currentSpeed: speed), Is.EqualTo(CutsceneSkip.StopReason.None), ev);
             Assert.That(skip.Active, Is.True, ev);
         }
+        /// <summary>
+        /// Lane B385 census, live log 2026-12-15: the Bevelle conveyor (room 306) holds control off and reads the pad
+        /// itself for as long as its loop runs, with no window, choice or menu slot, so the scene rule took it for a
+        /// cutscene and the button was up there for half a minute. The native mini-game marker says it is a game.
+        /// </summary>
+        [TestCase(1)]
+        [TestCase(5)]
+        [TestCase(6)]
+        [TestCase(7)]
+        [TestCase(8)]
+        [TestCase(9)]
+        [TestCase(10)]
+        public void AMiniGameLoopIsNotACutsceneThoughNothingIsAsked(int reason)
+        {
+            var s = Room(306, "bv/bvyt1100");
+            s.Messages.Add(new Message { Window = 0, State = 2, Mode = CutsceneSkip.WaitingModeBit, Choice = -1, Text = new byte[] { 0x50, 0x51 } });
+            Assert.That(SkipCutsceneButton.InEngineCutscene(s, false, false), Is.True, "the snapshot alone looks like a cutscene");
+            Assert.That(SkipCutsceneButton.InEngineCutscene(s, false, false, reason), Is.False, $"reason {reason}: no button");
+            Assert.That(CutsceneSkip.CanStartInEngine(s, false, false, reason), Is.False, $"reason {reason}");
+
+            var skip = new CutsceneSkip();
+            double speed = 2;
+            Assert.That(skip.OnChord(s, false, null, false, speed, v => speed = v, minigame: reason), Is.EqualTo(CutsceneSkip.TriggerResult.Ignored), $"reason {reason}: the chord must not start");
+            Assert.That(speed, Is.EqualTo(2));
+
+            // A skip begun before the loop starts ends when the loop is entered, with the player's speed back.
+            Assert.That(skip.OnChord(s, false, null, false, speed, v => speed = v), Is.EqualTo(CutsceneSkip.TriggerResult.Started), $"reason {reason}");
+            s.Update = 101;
+            Assert.That(skip.Tick(s, false, false, 0, v => speed = v, null, currentSpeed: speed, minigame: reason), Is.EqualTo(CutsceneSkip.StopReason.Minigame), $"reason {reason}");
+            Assert.That(skip.Active, Is.False, $"reason {reason}");
+            Assert.That(speed, Is.EqualTo(2), $"reason {reason}");
+        }
+
+        [Test]
+        public void OnlyALoopCountsNotTheBoosterTables()
+        {
+            int[] loops = Enumerable.Range(0, 13).Where(CutsceneSkip.MinigameLoop).ToArray();
+            Assert.That(loops, Is.EqualTo(new[] { 1, 5, 6, 7, 8, 9, 10 }), "raw pad, clock, blitz, challenge, patrol, conveyor, lightning");
+            foreach (int reason in new[] { 0, 2, 3, 4, 11, 12 })
+                Assert.That(SkipCutsceneButton.InEngineCutscene(Room(17, "ba/besaid00"), false, false, reason), Is.True, $"reason {reason} is no loop");
+        }
     }
 }
