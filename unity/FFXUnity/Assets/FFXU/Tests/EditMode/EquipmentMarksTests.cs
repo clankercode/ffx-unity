@@ -2,7 +2,10 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Reflection;
 using System.Text;
+using FFXU.Api;
+using FFXU.Interop;
 using FFXU.Runtime;
 using FFXU.Runtime.EquipmentMarks;
 using FFXU.Runtime.UI;
@@ -10,6 +13,7 @@ using FFXU.Runtime.UI.Battle;
 using FFXU.Runtime.UI.FieldMenu;
 using FFXU.Runtime.UI.Shop;
 using NUnit.Framework;
+using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.UIElements;
 
@@ -637,6 +641,147 @@ namespace FFXU.Tests
             int scanInterrupt = view.Driver.NextScan(s, shopMaskUp: true, blocked: false, playerActed: true, now: 2.0);
             Assert.That(scanInterrupt, Is.EqualTo(0));
             Assert.That(view.Driver.SellingBatch, Is.False);
+        }
+
+        [Test]
+        public void BattleGearListWalkToPinnedFavouritePastMaxRowsDoesNotAbortOnScroll()
+        {
+            var store = EquipmentMarksStore.Current;
+            store.SetSaveIdentity("test-battle-walk-scroll");
+
+            var go = new GameObject("BattleGearWalkTest");
+            go.SetActive(false);
+            var ui = go.AddComponent<Ui>();
+            var root = new VisualElement();
+            var view = new BattleMenuView(root, ui);
+            var game = new FfxGame(false);
+            try
+            {
+                const int total = 12;
+                const int favIdx = 11;
+                var favId = Id((ushort)(10 + favIdx), (ushort)(300 + favIdx), 0, false, 4, 0x8001);
+                store.SetMark(in favId, EquipmentMark.Favourite);
+
+                var s = new Snapshot { Update = 100 };
+                s.World.Battle = true;
+                s.Menus.BattleWindow = 1;
+                s.Menus.BattleDepth = 2;
+                s.Menus.BattleCharacter = 0;
+                s.Menus.BattleIds = new byte[total * 2];
+
+                var bd = BattleData.Shared.View;
+                bd.BattleActive = true;
+                bd.ActingActor = BattleView.NoActor;
+                bd.Compare.Open = false;
+                bd.List.Open = true;
+                bd.List.Depth = 2;
+                bd.List.Window = 0x20;
+                bd.List.Columns = 1;
+                bd.List.Count = total;
+                bd.List.Cursor = 0;
+                for (int i = 0; i < total; i++)
+                    bd.List.Cells[i] = new ListCell { Id = 0x5000 + 10 + i, Gear = (long)(300 + i) | (0L << 16) };
+
+                var text = new UiText();
+                text.Bind(game, 1);
+                var helpField = typeof(UiText).GetField("_help", BindingFlags.Instance | BindingFlags.NonPublic)!;
+                object boxed = helpField.GetValue(text)!;
+                var perUpdate = boxed.GetType();
+                perUpdate.GetField("_read", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(boxed, true);
+                perUpdate.GetField("_update", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(boxed, 100u);
+                perUpdate.GetField("_glyphs", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(boxed, FFXU.Runtime.UI.Text.ButtonGlyphs.Version);
+                perUpdate.GetField("_language", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(boxed, text.Language);
+                perUpdate.GetField("_text", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(boxed, "");
+                helpField.SetValue(text, boxed);
+
+                view.Render(s, text);
+                Assert.That(view.GearListActive, Is.True);
+                Assert.That(view.GearRowMarks[0], Is.EqualTo(EquipmentMark.Favourite), "favourite pinned to display row 0");
+
+                // Click display row 0 (which maps to game index 11, past MaxRows=6) to select and confirm!
+                view.Commands.Select(0, true);
+                Assert.That(view.Commands.Pending, Is.EqualTo(favIdx), "click on display row 0 targets game index 11");
+
+                // Simulate game cursor stepping from 0 -> 11 across MaxRows=6 while Render runs each frame.
+                for (int step = 1; step <= favIdx; step++)
+                {
+                    bd.List.Cursor = step;
+                    s.Update++;
+                    perUpdate.GetField("_update", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(boxed, s.Update);
+                    helpField.SetValue(text, boxed);
+                    view.Render(s, text);
+                    Assert.That(view.Commands.Pending, Is.EqualTo(favIdx),
+                        $"walk to pinned favourite (game idx {favIdx}) must not abort when cursor reaches intermediate row {step}");
+                    Assert.That(view.GearRowMarks[0], Is.EqualTo(EquipmentMark.Favourite),
+                        "display window must remain anchored on pinned favourite during walk");
+                }
+            }
+            finally
+            {
+                BattleData.Shared.View.List.Open = false;
+                BattleData.Shared.View.List.Count = 0;
+                BattleData.Shared.View.BattleActive = false;
+                game.Dispose();
+                UnityEngine.Object.DestroyImmediate(go);
+            }
+        }
+
+        [Test]
+        public void MenuListLongWalkDoesNotTimeOutWhileMakingProgress()
+        {
+            var root = new VisualElement();
+            var list = new MenuList(root, "gear", false);
+            list.SetColumns(1);
+            list.Total = 40;
+            list.Base = 0;
+            list.AbsoluteCursor = 0;
+            list.SelectGameRow(39, confirm: true, now: 1.0);
+
+            uint update = 10;
+            double now = 1.0;
+            bool confirmed = false;
+            for (int tick = 0; tick < 100 && list.Pending >= 0; tick++)
+            {
+                update += 6;
+                now += 0.18; // > 7 s total wall time for 39 rows (exceeds 4 s stall timeout)
+                int scan = list.NextPumpScan(update, now, blocked: false);
+                if (scan == 0xd0) list.AbsoluteCursor++;
+                else if (scan == 0x1c) confirmed = true;
+            }
+            Assert.That(list.AbsoluteCursor, Is.EqualTo(39), "reached row 39 without timing out at 4 s");
+            Assert.That(confirmed, Is.True, "confirmed target row 39 upon arrival");
+        }
+
+        [Test]
+        public void ShopModelReorderedWalkKeepsHighlightAnchoredOnPendingTarget()
+        {
+            var store = EquipmentMarksStore.Current;
+            store.SetSaveIdentity("test-shop-walk-anchor");
+
+            var s = new ShopState
+            {
+                Flags = ShopState.FlagOpen | ShopState.FlagWeaponShop | ShopState.FlagReady | ShopState.FlagInputReady,
+                Page = ShopPage.SellList,
+                ActiveTab = 1,
+                ListCursor = 20, // intermediate game cursor mid-walk
+                ListVisible = 9,
+                ListColumns = 1,
+                Gil = 1000,
+                EquipUsed = 60,
+                EquipMax = 200,
+            };
+            for (int i = 0; i < 60; i++)
+                s.Sell.Add(MakeShopGear((ushort)i, (ushort)(100 + i), 0, false, 200, sellable: true, equipped: false, 2, 0x8001));
+            s.ListCount = 60;
+            store.SetMark(GearIdentity.FromShopEntry(s.Sell[50]), EquipmentMark.Favourite);
+
+            var model = new ShopModel();
+            model.Build(s, new FakeShopText(), hoveredIndex: -1, marks: store, pendingRowTarget: 50);
+
+            Assert.That(model.IsReordered, Is.True);
+            Assert.That(model.DisplayToGame[0], Is.EqualTo(50));
+            Assert.That(model.WindowBase, Is.EqualTo(0), "window stays anchored on display row 0 while walking to pinned favourite");
+            Assert.That(model.WindowCursor, Is.EqualTo(0), "highlight stays on display row 0 while walking to pinned favourite");
         }
     }
 }

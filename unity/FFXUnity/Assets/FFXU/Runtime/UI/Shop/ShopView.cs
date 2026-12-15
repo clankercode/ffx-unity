@@ -423,7 +423,7 @@ namespace FFXU.Runtime.UI.Shop
             }
             _textAdapter.Bind(text, s);
             _lastText = _textAdapter;
-            _model.Build(_state, _textAdapter, _hoveredGameIndex);
+            _model.Build(_state, _textAdapter, _hoveredGameIndex, pendingRowTarget: _driver.PendingRowTarget);
             if (!_model.Visible)
             {
                 Hide(_state.Gil);
@@ -544,7 +544,7 @@ namespace FFXU.Runtime.UI.Shop
         private void RefreshHover()
         {
             if (!_open || _lastText == null) return;
-            _model.Build(_state, _lastText, _hoveredGameIndex);
+            _model.Build(_state, _lastText, _hoveredGameIndex, pendingRowTarget: _driver.PendingRowTarget);
             if (_model.Visible) ApplyModel(_lastText, log: false);
         }
 
