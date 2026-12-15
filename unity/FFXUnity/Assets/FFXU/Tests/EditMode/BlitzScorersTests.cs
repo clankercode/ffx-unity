@@ -429,5 +429,37 @@ ffxu.ui.window('w', {
                 FFXU.Runtime.Looks.LiveLook.ForgetForTest();
             }
         }
+
+        [Test]
+        public void SetupCardWithModSectionNeverPushesOffScreenAcrossAspectsAndScales()
+        {
+            var basePanels = new[]
+            {
+                ("16:9", new Vector2(1280f, 720f)),
+                ("21:9", new Vector2(1707f, 720f)),
+                ("4:3",  new Vector2(1280f, 960f)),
+            };
+            float[] uiScales = { 1.0f, 1.25f, 1.5f, 1.75f, 2.0f };
+            // Realistic laid-out card sizes with 5-row Top Scorers attached:
+            // Set Mark (4 stat rows + 5 scorer rows ~245x340), Mark: (6 opponent rows + 5 scorer rows ~310x380)
+            var setMarkCard = new Vector2(245f, 340f);
+            var markCard = new Vector2(310f, 380f);
+
+            foreach (var (aspect, basePanel) in basePanels)
+            {
+                foreach (float scale in uiScales)
+                {
+                    var panel = new Vector2(basePanel.x / scale, basePanel.y / scale);
+                    foreach (var (markMode, card) in new[] { (false, setMarkCard), (true, markCard) })
+                    {
+                        var rect = BlitzCards.SetupRect(panel, markMode, card);
+                        Assert.That(rect.xMin, Is.GreaterThanOrEqualTo(0f), $"{aspect}@{scale}x mark={markMode}: xMin on screen ({rect})");
+                        Assert.That(rect.yMin, Is.GreaterThanOrEqualTo(0f), $"{aspect}@{scale}x mark={markMode}: yMin on screen ({rect})");
+                        Assert.That(rect.xMax, Is.LessThanOrEqualTo(panel.x + 0.5f), $"{aspect}@{scale}x mark={markMode}: xMax on screen ({rect})");
+                        Assert.That(rect.yMax, Is.LessThanOrEqualTo(panel.y + 0.5f), $"{aspect}@{scale}x mark={markMode}: yMax on screen ({rect})");
+                    }
+                }
+            }
+        }
     }
 }

@@ -94,6 +94,11 @@ namespace FFXU.Runtime.UI.Blitz
             Ui.Show(_modRoot, false);
             _setup.Add(_modRoot);
             _parent.RegisterCallback<GeometryChangedEvent>(e => Place(e.newRect.size));
+            _setup.RegisterCallback<GeometryChangedEvent>(e =>
+            {
+                if (Mathf.Abs(e.newRect.width - e.oldRect.width) > 0.5f || Mathf.Abs(e.newRect.height - e.oldRect.height) > 0.5f)
+                    PlaceSetup();
+            });
         }
 
         private VisualElement Card(string name, out Label head)
@@ -209,15 +214,26 @@ namespace FFXU.Runtime.UI.Blitz
 
         /// <summary>The "Mark:" card's inset from the frame's bottom-right corner, a share of the frame.</summary>
         internal const float MarkInset = 0.025f;
+        /// <summary>Minimum viewport padding (panel units) so mod sections never push the set-up card off screen.</summary>
+        internal const float ViewportInset = 8f;
 
         /// <summary>
         /// The set-up card's box for a card of <paramref name="cardSize"/> (panel units): Set Mark's top-left corner at
-        /// its point, "Mark:"'s bottom-right corner at its point (<see cref="SetupOrigin"/>).
+        /// its point, "Mark:"'s bottom-right corner at its point (<see cref="SetupOrigin"/>), clamped inside
+        /// <paramref name="panelSize"/> so mod sections never push the card off screen at any aspect ratio or UI scale.
         /// </summary>
         internal static Rect SetupRect(Vector2 panelSize, bool markMode, Vector2 cardSize)
         {
             var at = SetupOrigin(panelSize, markMode);
-            return markMode ? new Rect(at - cardSize, cardSize) : new Rect(at, cardSize);
+            float maxW = Mathf.Max(0f, panelSize.x - 2f * ViewportInset);
+            float maxH = Mathf.Max(0f, panelSize.y - 2f * ViewportInset);
+            float w = Mathf.Min(cardSize.x, maxW);
+            float h = Mathf.Min(cardSize.y, maxH);
+            float x = markMode ? at.x - w : at.x;
+            float y = markMode ? at.y - h : at.y;
+            float maxX = Mathf.Max(ViewportInset, panelSize.x - ViewportInset - w);
+            float maxY = Mathf.Max(ViewportInset, panelSize.y - ViewportInset - h);
+            return new Rect(Mathf.Clamp(x, ViewportInset, maxX), Mathf.Clamp(y, ViewportInset, maxY), w, h);
         }
 
         internal void Place(Vector2 size)
@@ -234,6 +250,24 @@ namespace FFXU.Runtime.UI.Blitz
         private void PlaceSetup()
         {
             if (!(_size.x > 0f) || !(_size.y > 0f)) return;
+            _setup.style.maxHeight = Mathf.Max(0f, _size.y - 2f * ViewportInset);
+            var cardSize = _setup.layout.size;
+            bool laidOut = !float.IsNaN(cardSize.x) && !float.IsNaN(cardSize.y) && cardSize.x > 1f && cardSize.y > 1f;
+            if (laidOut)
+            {
+                var r = SetupRect(_size, _setupMark, cardSize);
+                if (_setupMark)
+                {
+                    _setup.style.left = StyleKeyword.Auto; _setup.style.top = StyleKeyword.Auto;
+                    _setup.style.right = _size.x - r.xMax; _setup.style.bottom = _size.y - r.yMax;
+                }
+                else
+                {
+                    _setup.style.right = StyleKeyword.Auto; _setup.style.bottom = StyleKeyword.Auto;
+                    _setup.style.left = r.x; _setup.style.top = r.y;
+                }
+                return;
+            }
             var at = SetupOrigin(_size, _setupMark);
             if (_setupMark)
             {
@@ -388,6 +422,7 @@ namespace FFXU.Runtime.UI.Blitz
                         {
                             var r = sec.Rows[ri];
                             var line = new Line(_modRoot);
+                            line.Row.AddToClassList("blitz-card-mod-row");
                             line.Name.enableRichText = false;
                             line.Value.enableRichText = false;
                             Set(line, r.Label, r.Value, false, r.Highlight);
