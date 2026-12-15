@@ -297,6 +297,21 @@ namespace FFXU.Tests
             rig.Destroy(); held.Destroy();
         }
 
+        [Test]
+        public void TheFramingSeesEveryPartOfAWholePartyLyingKod()
+        {
+            using var scene = new Scene();
+            var bodies = new List<RagdollBody>();
+            for (int i = 0; i < 3; i++) bodies.Add(new RagdollBody { Rig = StandingRig(scene, 6 + i * 20) });
+            try
+            {
+                int parts = bodies.Sum(b => b.Rig!.Parts.Count(p => p.Body != null));
+                Assert.That(2 * parts, Is.GreaterThan(64), "three lying bodies have more capsule ends than the old buffer held");
+                Assert.That(KoFraming.Gather(bodies), Is.EqualTo(2 * parts), "every part of all three bodies is framed, the last body too");
+            }
+            finally { foreach (var b in bodies) b.Rig!.Destroy(); }
+        }
+
         // ---- 4. the battle's own idle camera keeps a KO'd body in frame ----------------------------------------------
 
         private static Camera TestCamera(out GameObject go, float shift)
