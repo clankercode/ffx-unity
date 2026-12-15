@@ -134,15 +134,19 @@ namespace FFXU.Runtime.UI
 
         /// <summary>
         /// Lane B385: whether the native mini-game marker's reason says a worker is inside a game's own loop this
-        /// update (<c>native/ffx-unity-core/src/minigame.rs</c>): 1 a raw-pad loop (the Jecht Shot, the lightning
-        /// dodge), 5 a game clock (the chocobo races, the butterfly hunt, the cactuar hunt), 6 a blitzball event, 7 a
-        /// challenge loop, 8 a patrol, 9 the Bevelle conveyor, 10 the lightning dodge. The booster's map and battle
-        /// tables (3, 4) are not loops and stay out. Such a moment is not a cutscene even where the player has no
-        /// control and nothing is asked: the Bevelle conveyor (room 306) holds control off and reads the pad itself,
-        /// so the scene rule took it for a cutscene and the button came up there for half a minute (live log,
-        /// 2026-12-15). A skip never starts in a loop and ends when one begins.
+        /// update (<c>native/ffx-unity-core/src/minigame.rs</c>): 1 a raw-pad loop (the Jecht Shot), 5 a game clock (the
+        /// chocobo races, the butterfly hunt, the cactuar hunt), 6 a blitzball event, 7 a challenge loop, 8 a patrol, 9
+        /// the Bevelle conveyor. The booster's map and battle tables (3, 4) are not loops and stay out. Such a moment is
+        /// not a cutscene even where the player has no control and nothing is asked: the Bevelle conveyor (room 306)
+        /// holds control off and reads the pad itself, so the scene rule took it for a cutscene and the button came up
+        /// there for half a minute (live log, 2026-12-15). A skip never starts in a loop and ends when one begins.
+        /// Review of lane B385: the lightning dodge (10) is left out. Its reason is not a moment but a worker that
+        /// reads the raw pad once a frame for the rest of the room (<c>ka/kami0000</c> worker 30; live on developer
+        /// save 51 the marker read 10 for every logged second, with control and without), so counting it made every
+        /// later scene of the Thunder Plains unskippable. The dodge itself is free roam, control on, where the skip
+        /// never starts.
         /// </summary>
-        internal static bool MinigameLoop(int reason) => reason == 1 || (reason >= 5 && reason <= 10);
+        internal static bool MinigameLoop(int reason) => reason == 1 || (reason >= 5 && reason <= 9);
 
         /// <summary>Game updates of sustained player control before ending fast-forward (~0.5 s game time, ~30 ms wall at ×16).</summary>
         internal const uint ControlHoldUpdates = 15;
