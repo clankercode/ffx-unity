@@ -170,9 +170,11 @@ pub fn read<S: Source>(src: &S, blitz: &BlitzState) -> BlitzScorers {
     let Some(match_half) = read_u8(src, SAVE_DATA + off::MATCH_HALF) else { return out };
     let half_time = match_half != 0;
 
-    // On the main stadium menu (`bltz0200`, match_half == 0, messages 0..=15 or 135), no competition
-    // match is in progress yet (`bltz0200` zeroes competition_mode before showing the main menu).
-    if in_setup_event && !half_time && !has_setup_window(blitz) {
+    // In `bltz0200`, only treat a competition as active while a team-setup window (`16..=134`) is
+    // actually open. This hides the main stadium menu (`match_half == 0`, messages `0..=15` / `135`),
+    // half-time fade-in/out frames, and Yevon Cup tournament-bye fadeouts (where `bltz0200` sets
+    // `match_half = 1` before `MapChange(212, 0)` with all windows closed).
+    if in_setup_event && !has_setup_window(blitz) {
         return out;
     }
 
@@ -522,6 +524,24 @@ mod tests {
         assert_eq!(pre.competition, COMP_LEAGUE);
         assert_eq!(pre.flags & FLAG_IN_SETUP, FLAG_IN_SETUP);
         assert_eq!(pre.flags & FLAG_HALF_TIME, 0);
+    }
+
+    #[test]
+    fn halftime_and_tourney_bye_without_setup_window_return_none() {
+        let m = known_save();
+        m.u8(SAVE_DATA + off::COMPETITION_MODE, 1); // Yevon Cup (Tournament)
+        m.u8(SAVE_DATA + off::TOURNEY_STATE, 20); // Round 1
+        m.u8(SAVE_DATA + off::MATCH_HALF, 1); // bltz0200 sets match_half = 1 on a tournament bye before MapChange(212)
+        m.u16(SAVE_DATA + off::TOURNEY_GOALS + 20 * 2, 2);
+
+        // No setup window open (all window_msg == 0xff): fade-in/out or tournament bye transition -> COMP_NONE
+        assert_eq!(read(&m, &setup_state(7, 0xff)).competition, COMP_NONE);
+        // Main menu / bracket / prizes message while match_half == 1 -> COMP_NONE
+        assert_eq!(read(&m, &setup_state(8, 6)).competition, COMP_NONE);
+        // Actual half-time Assign Positions (msg 16) -> active Tournament half-time
+        let ht = read(&m, &setup_state(9, 16));
+        assert_eq!(ht.competition, COMP_TOURNAMENT);
+        assert_eq!(ht.flags & (FLAG_IN_SETUP | FLAG_HALF_TIME), FLAG_IN_SETUP | FLAG_HALF_TIME);
     }
 
     #[test]
