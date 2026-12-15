@@ -64,6 +64,16 @@ namespace FFXU.Interop
             try { return ffxu_request_battle_leave(_game) == 1; }
             catch (EntryPointNotFoundException) { return false; }
         }
+        [DllImport(SaveLibraryName, CallingConvention = CallingConvention.Cdecl)]
+        private static extern int ffxu_request_battle_force_end(IntPtr game);
+        /// <summary>Lane B434: a load's way out of a battle that stays busy (a command that never ends): the game's own
+        /// soft-reset end with <c>END_KIND</c> 5 (back to the field) at the next frame boundary, when the game's
+        /// soft-reset gates allow it. The outcome arrives in <see cref="RequestResults"/> ("battle force end: ...").</summary>
+        public bool RequestBattleForceEnd()
+        {
+            try { return ffxu_request_battle_force_end(_game) == 1; }
+            catch (EntryPointNotFoundException) { return false; }
+        }
         /// <summary>The game's own save writes since the last call, as a JSON array of
         /// <c>{"book","slot","kind","playSeconds"}</c> (book 0 Classic, 1 Anywhere; kind <c>saved</c>, <c>kept</c>: the
         /// write left the slot empty and its last good copy was put back, or <c>failed</c>: the same with no copy).
