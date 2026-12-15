@@ -1087,7 +1087,20 @@ namespace FFXU.Runtime.RoomMap
             var me = Instance;
             if (me == null || !me._pickable || me._root?.panel is not { } panel) return false;
             var at = RuntimePanelUtils.ScreenToPanel(panel, new Vector2(screenPos.x, Screen.height - screenPos.y));
-            return me._corner!.worldBound.Contains(at) || me._caption!.resolvedStyle.display != DisplayStyle.None && me._pill!.worldBound.Contains(at);
+            return InCircle(me._corner!.worldBound, at)
+                || me._caption!.resolvedStyle.display != DisplayStyle.None && me._pill!.worldBound.Contains(at);
+        }
+
+        /// <summary>
+        /// Whether <paramref name="at"/> lies in the circle inscribed in <paramref name="square"/> (both in one space).
+        /// The minimap's picture is that circle, drawn in its square's bounds with its ring inside the edge. A square
+        /// never laid out, or hidden, takes nothing.
+        /// </summary>
+        internal static bool InCircle(Rect square, Vector2 at)
+        {
+            float radius = Mathf.Min(square.width, square.height) * .5f;
+            if (radius <= 0) return false;
+            return (at - square.center).sqrMagnitude <= radius * radius;
         }
 
         /// <summary>The minimap or its name was clicked: the room map opens on the next frame's input.</summary>
@@ -1359,7 +1372,10 @@ namespace FFXU.Runtime.RoomMap
             parent.Insert(0, _root); // behind every game screen: messages, menus and the pause dimmer cover the map
 
             _dim = Element(_root, "map-dim");
-            _corner = Element(_root, "map-corner");
+            // the minimap's square is its own kind of element: a click in a corner beside its circle goes on to the room
+            _corner = new MinimapTarget();
+            _corner.AddToClassList("map-corner");
+            _root.Add(_corner);
             _corner.style.position = Position.Absolute;
             _corner.style.right = Margin; _corner.style.top = Margin;
             _picture = new Picture();
@@ -1663,6 +1679,23 @@ namespace FFXU.Runtime.RoomMap
             if (current < 0 || current <= 0 != value <= 0) element.style.display = value <= 0 ? DisplayStyle.None : DisplayStyle.Flex;
             current = value;
             element.style.opacity = value;
+        }
+
+        /// <summary>
+        /// The minimap's square. The picture in it is the circle inscribed in the square, so a click in a corner beside
+        /// the circle is a click on the room: <see cref="ContainsPoint(Vector2)"/> answers for the circle only, for the
+        /// UI's pointer events and for click-to-move's pointer-over-UI test alike (<see cref="ClaimsPress"/> asks the
+        /// same circle for the game's mouse poll).
+        /// </summary>
+        private sealed class MinimapTarget : VisualElement
+        {
+            public MinimapTarget()
+            {
+                pickingMode = PickingMode.Ignore; // as every map element, until the minimap can be clicked (SyncPicking)
+            }
+
+            /// <summary>UI Toolkit asks with the point in this element's own space (its corner is 0, 0), not the panel's.</summary>
+            public override bool ContainsPoint(Vector2 localPoint) => InCircle(new Rect(Vector2.zero, layout.size), localPoint);
         }
 
         /// <summary>The compass: a ring and a needle whose bright end points up; the element is turned as a whole.</summary>
