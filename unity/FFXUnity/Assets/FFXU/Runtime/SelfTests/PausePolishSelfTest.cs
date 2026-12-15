@@ -22,6 +22,8 @@ namespace FFXU.Runtime
     /// <item>The game's own pause (Start) in the field at ×1 and ×4: the card's title ("Paused"), its alpha against the
     /// game's depth each frame (never ahead of it on the way in, never back up on the way out, no step of half or more),
     /// each fade's length against the game's 16 updates, and Enter on the settled card resuming the game.</item>
+    /// <item>Quit to Start Screen under the game's own pause (review of B418): greyed, "Resume the game first", the
+    /// cursor skips it; then the menu and the pause are resumed.</item>
     /// <item>Quit to Start Screen from the field, a battle (<c>--battle=F,G,M</c>, 8,0,4) and a cutscene (developer save
     /// 22, its movie skipped): the Esc menu's Quit page, its row, Confirm, and the title (map 0x17) with the load cover
     /// gone.</item>
@@ -70,6 +72,8 @@ namespace FFXU.Runtime
             if (_done) yield break;
             GameHost.Instance!.Game!.SetSpeed(1);
             yield return Wait(0.5);
+            yield return TitleRefusedWhilePaused();
+            if (_done) yield break;
 
             yield return TitleFrom("field");
             if (_done) yield break;
@@ -269,6 +273,63 @@ namespace FFXU.Runtime
         }
 
         // ---- 3. Quit to Start Screen ----
+
+        /// <summary>
+        /// Review of B418: under the game's own pause (Start) the Esc menu still opens, but Quit to Start Screen is greyed
+        /// with "Resume the game first" (the game's jump to the title keeps its pause and the sounds it stopped), the
+        /// cursor skips it and the map stays. Then the menu and the game's pause are resumed.
+        /// </summary>
+        private IEnumerator TitleRefusedWhilePaused()
+        {
+            _step = "Quit to Start Screen under the game's own pause";
+            var host = GameHost.Instance!;
+            var game = host.Game!;
+            var ui = Ui.Instance!;
+            double lastTap = -10;
+            yield return Until(() =>
+            {
+                bool paused = host.View.Current?.World.Paused == true;
+                if (!paused && Now - lastTap > 1.5 && SelfTestInput.TapIfIdle(host, StartScan)) lastTap = Now;
+                return paused && ui.Pause.CardTakesConfirm;
+            }, 15, "the game's own pause");
+            if (_done) yield break;
+            int from = Map();
+            ui.Pause.Open(host, game, false);
+            yield return Until(() => ui.Pause.Blocking, 5, "the Esc menu over the game's pause");
+            if (_done) yield break;
+            ui.Pause.SelectHome(PauseView.HomeRow.Quit);
+            yield return Wait(0.4);
+            if (ui.Pause.QuitRowEnabledForTest(PauseView.QuitTitleRow))
+            { Finish(false, $"paused: Quit to Start Screen is not greyed under the game's pause ({Describe()})"); yield break; }
+            if (ui.Pause.NoteForTest != PauseView.TitleGamePaused)
+            { Finish(false, $"paused: the note says \"{ui.Pause.NoteForTest}\", not \"{PauseView.TitleGamePaused}\""); yield break; }
+            // Down skips the greyed row (to Quit to desktop, never confirmed here): the cursor never rests on it
+            ui.Pause.HandleOpenInput(new PauseView.MenuKeys { Down = true, AnyKey = true });
+            if (ui.Pause.Cursor == PauseView.QuitTitleRow)
+            { Finish(false, "paused: the cursor rests on the greyed Quit to Start Screen"); yield break; }
+            ui.Pause.HandleOpenInput(new PauseView.MenuKeys { Up = true, AnyKey = true });
+            yield return Wait(0.3);
+            Shot("pause-polish-quit-page-paused");
+            yield return Wait(1);
+            if (Map() != from || ui.LoadWaiting) { Finish(false, $"paused: map {from} left under the game's pause ({Describe()})"); yield break; }
+            ui.Pause.Resume();
+            yield return Until(() => !ui.Pause.Blocking, 5, "the Esc menu closing");
+            if (_done) yield break;
+            // the game's own pause is still on: its card resumes it
+            lastTap = -10;
+            yield return Until(() =>
+            {
+                bool paused = host.View.Current?.World.Paused == true;
+                if (paused && Now - lastTap > 1.5 && SelfTestInput.TapIfIdle(host, StartScan)) lastTap = Now;
+                return !paused && game.PauseFade() == 0;
+            }, 15, "the game coming back from its pause");
+            if (_done) yield break;
+            yield return Field("the field after the refused quit", 30);
+            if (_done) yield break;
+            const string line = "title refused under the game's own pause (greyed, \"Resume the game first\", map kept)";
+            Debug.Log("ffx selftest: pause polish: " + line);
+            _results.Add(line);
+        }
 
         private IEnumerator TitleFrom(string place)
         {
