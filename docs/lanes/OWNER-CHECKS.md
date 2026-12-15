@@ -2547,6 +2547,12 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      floating faceted sphere, any sand cloud blinking?
      Result:
 
+361. **Baaj seagrass: no diagonal stripes** (B394 seagrass-pattern). Underwater in Baaj Temple (bjyt02) the seagrass
+     beds and kelp no longer show the ~30° dark/bright zebra stripes; blades vary in angle, height and green, and
+     the current still sways them as one field. Land grass (Besaid, Kilika, Mi'ihen) and Classic are unchanged.
+     Swim through bjyt02 in Remastered: any stripes or rows?
+     Result:
+
 ## Done
 
 291. **Zanarkand cloister skip lands you at Spectral Keeper** (B321 zanarkand-cloister, 0c1f5f322). Enter the Zanarkand
