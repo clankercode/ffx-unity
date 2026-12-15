@@ -1527,7 +1527,7 @@ shown in Cinzel, upper case. The optional `spec` table:
 | Field | Default | What it does |
 | --- | --- | --- |
 | `style` | `"ring"` | What plays around the battler: `"ring"` (a soft ring closes in, lands as a seal, and a ripple goes out), `"net"` (a diamond lattice draws in and snaps shut, its knots flying out) or `"plain"` (no ring: the glow and the word only). |
-| `color` | `"teal"` | The word's colour and its effect's: a `0xRRGGBB` number, `#rrggbb`, or a name: `teal`, `cyan`, `gold`, `amber`, `green`, `crimson`, `doom`, `muted`, `text` and the names of `ffxu.badges.set`. |
+| `color` | `"teal"` | The word's colour and its effect's: a `0xRRGGBB` number, `#rrggbb`, or a name: `teal`, `cyan`, `gold`, `amber` (`orange`), `green`, `crimson` (`red`), `doom` (`purple`), `muted`, `text` (`white`). |
 | `size` | `30` | The capitals' height at 1080p, in pixels (`12..64`). |
 | `spacing` | `0.18` | Tracking between letters, in em (`-0.1..1.0`). |
 | `duration` | `0.9` | How long the settled word holds before it rises away, in seconds (`0.2..6`). |
@@ -1543,6 +1543,9 @@ shown in Cinzel, upper case. The optional `spec` table:
   screen when it starts is dropped: there is nothing to float over.
 - A word lasts `duration` + about 1.2 s. It ends with the battle, when the mod stops, and with `ffxu.draw.clear()`.
 - It costs nothing while none plays: no `update` or `frame` handler is needed. While one plays it allocates nothing.
+- **OVERKILL** (the bundled `boss-bars`, B338) is not a float word: its number, its word behind it and each letter's own
+  burn keep their motion. Its letters go through the same layout and placement as float words, so both read as one
+  family.
 
 ### The bundled mod: Capture helper
 
@@ -1551,6 +1554,9 @@ the fiend dies (`MsDamageCheckDeath`), and the host reads the arena's counts bef
 knows by `enemies_changed` that a tracked fiend is gone and that its arena row's count rose. A mod can tell a capture
 the same way: remember each fiend's `arena_id` and `captures` while it lives; when it is dead or gone and
 `ffxu.state.arena.captures[arena_id + 1]` is higher, that is a capture.
+
+Its setting *Captured effect* (Settings › Mods) picks the word's style: *Soft ring* (`"ring"`, the default) or *Net*
+(`"net"`). The word itself is the default one: teal, 30 px, held for 0.9 s.
 
 ## Live reload
 
@@ -1596,8 +1602,10 @@ end)
   arguments (defaults, clamps, colours, 16 refusals that stop the mod), the queue's limits and what clears it, the
   bundled capture-helper's word (a capture, a plain kill, a full row, the last capture of a row, two of a kind,
   the battle's end, its setting); the word over the middle of its battler, following it, holding its place, its
-  rise, two words at once, its three ways of ending, what each style draws, the layout and the timing, and 0 B over
-  120 idle frames and 120 frames while a word plays. Live: `--selftest-capture-helper` (see `dev-tools.md`).
+  rise, two words at once, its three ways of ending, what each style draws, the layout and the timing, the word
+  counts and the HUD view's life (nothing drawn without a word; a group or a badge that arrives keeps the view), and
+  0 B over 120 idle frames and 120 frames while a word plays. Live: `--selftest-capture-helper ... --capture-kill`
+  (one capture kill against the arena's counts; see `dev-tools.md`).
 - Native `autobattle` tests & EditMode `SmartAutobattleTests` (API 31, lane B432): native hook attachment to ported
   battle pad table entries, `"FXAB"` header/enemies/CTB/commands/reserve round-trip, fallback equivalence to ported
   vanilla auto-battle (`TOBtlGetMainPad` + `TOBtlGetTargetPad`), custom command submenu/target picking, party swap via

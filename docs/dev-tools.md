@@ -1599,15 +1599,21 @@ tools/native.sh install-unity" (the player also logs that warning once per run).
 - `no-capture`: no grant; the first three must read not ready and no window is shown (`no-capture.png`);
 - `--capture-cost=S` (either mode): S seconds each of the mod off, on, off, on in the battle (only this mod is switched):
   the mods' own time and allocations, main-thread work minus waits, render thread and GPU (mean, p95, p99).
-- `--capture-kill` (lane B412, either mode): after the badge checks it switches Supercharge on and attacks once. In
-  `capture` the fiend that dies must get one `CAPTURED` float word (`ffxu.float_word`, Mod API 32) and its arena row's
-  count must rise by exactly one; in `no-capture` no word may float and the count must not move. It logs where the word
-  started against the fiend's head and the middle of its body (canvas pixels), and takes `TAG-captured-1.png` (the ring
-  closing in), `TAG-captured-2.png` (the seal as the word lands) and `TAG-captured-3.png` (the word held).
-- `--capture-effect=ring|net`: the mod's *Captured effect* setting is written before the battle (`ring` is the default).
-- `--capture-clip=S`: S seconds of consecutive frames from just before the confirm, as `TAG-kill-clip/0000.jpg...` with
-  `frames.csv` (its first line says whether the rows are stored bottom first: `-vf vflip` when encoding with
-  `ffmpeg -framerate 60`).
+- `--capture-kill` (lane B412, either mode): after the badge checks it switches Supercharge on (F2, so the hit is 9,999) and
+  presses Confirm at each command window (Attack, then its target) until a fiend dies; an attack that misses is tried
+  again. In `capture` exactly one `CAPTURED` float word (`ffxu.float_word`, mod API 32) must start over the fiend that
+  died (none dropped) and its arena row's count must go up by one; in `no-capture` no word may start and no count may
+  move. The log says where the word started against the fiend's head and the middle of its body (canvas pixels), which
+  arena rows moved, and, with `--capture-with-boss-bars`, when the OVERKILL float was seen. Stills: `TAG-captured-1.png`
+  (the ring or the net closing in, 0.15 s into the word), `-2` (the seal landed, 0.36 s), `-3` (the word held, 0.80 s),
+  `-4` (the word rising away, 1.70 s); with boss-bars `TAG-overkill-1.png` (its peak) and `TAG-overkill-2.png` (burning
+  away).
+- `--capture-effect=ring|net`: the mod's *Captured effect* setting is written before the battle, as Settings › Mods writes
+  it (`ring` is the default).
+- `--capture-clip=S`: S seconds of consecutive 60 fps frames from just before the first confirm, as
+  `TAG-kill-clip/0000.jpg...` for `ffmpeg -framerate 60`, with `frames.csv` (`frame,time,word_age,overkill_age`: when
+  each frame was taken and how old the word and the OVERKILL float were in it). While a clip runs the stills are taken
+  from its frames (at most 1280 px wide) and the log names the frame of each; without one they are full-size screenshots.
 
 `--selftest-overhead-badges --devsave=82 --battle=57,0,1 --party=00060301020405ff --mods --assume-focus
 [--overhead-shots=DIR] [--overhead-cost=S]` (lane B375) runs `boss-bars`, `capture-helper` and `ronso-hint` together in a
