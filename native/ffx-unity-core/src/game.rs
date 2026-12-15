@@ -215,6 +215,7 @@ fn run_frame_jobs(exec: &mut Exec, args: &Args, next: Next) -> Ret {
         crate::abi::pause::observe(exec);
         crate::abi::name_entry::observe(exec);
         crate::map_jump::observe(exec);
+        crate::ability_curator::observe(exec); // lane B431: clear again what the game gave back
         for job in jobs {
             let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job(exec)))
                 .unwrap_or_else(|_| Err("boundary job panicked".into()));

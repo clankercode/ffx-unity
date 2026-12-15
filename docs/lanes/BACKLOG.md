@@ -3932,3 +3932,25 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   `ffxu.autobattle.hold(true)` or the game takes the turn after 300 updates; (e) `ffxu.files` reads cap at 256 KiB
   while logs grow to 2 MiB; (f) B431 (API 30) must order its events before AutoBattleTurn/AutoBattleChanged and
   update ModdingTests' CurrentApi; (g) not run live: Step, Yojimbo gil prompt under takeover, chest with no thief.
+- B435 small-ui-fixes-3 LANDED c7353f496 (glm54-medium review: land with follow-ups, 10 fixes: doubled legend
+  arrow, pointer/Logs/empty-page reach to the bar, mouse 4 read twice, overlay label box, Sisters card alloc, NavMap
+  HELP 1.44x, French gear names 11 px; batch 57 POSTLAND OK 496/496). Owner check 389. Follow-ups: (a) Theater
+  "X / B cancels" is fixed text, not built from bindings (circle on PlayStation); (b) it hides when Skip FMV is off;
+  (c) no live still of the Theater hint or the 11 px names; (d) overlay name y still `y * hs`; sidebar-overlay labels
+  seen live at 16:9 only; (e) the Aeons page shows one model for the Magus Sisters; (f) an uncapped note could push
+  the Mods bar off screen.
+- B426 menu-models-sharp LANDED 7763d7782 (Opus-high review: land with follow-ups; party-picker models drawn at
+  their on-screen size, Tidus faces the camera, weapons kept on screen, render targets 164 -> 22 MB; batch 58 POSTLAND
+  OK). Owner check 390. Follow-ups: (a) the Status-page strip keeps the picker-sized atlas (up to 64 MB) for ~90 px
+  thumbnails; (b) the seven per-cell resolve passes could be batched (~0.1 ms GPU); (c) Tidus first at 16:9 is drawn
+  at ~80% and the lineup ~30% shorter: owner's choice (390); (d) `focus * 0.45` slows every member's focus turn.
+- B431 ability-unlearn LANDED 2b547323e (Opus-high review: land with follow-ups, fixes 7c604fa1e cheats-off/mod-off
+  still edited the game, 77a471530 grid_taught from panel.bin, 0e9d09aee 0 B/frame, self-test stills; API 30 beside
+  API 31). Owner check 391. Follow-ups: (a) a cheat refusal in battle shows only on the Esc › Mods note: mod toasts
+  need a battle-safe spot; (b) no live run moves the cursor between the two presses (EditMode covers it); (c) live
+  cost lines are process-wide: a per-system GC counter would give a real number.
+- B411 auto-battle-results LANDED 38534c4dc (glm54-medium review: land with follow-ups, fix d62dae5a2 no Confirm
+  while a script page is up, also for B402's empty-results skip, + 7 tests; batch 60 POSTLAND OK 225/225). Owner check
+  392. Follow-ups: (a) story battle, equipment-full stop and unfocused window are test-only; (b) help/tutorial windows
+  are not seen by the page wait; (c) a message window that stays open holds both skips.
+- B440 primer-navmap-complete (glm53-flash lane, glm53-flash review: land, no fixes; batch 61 POSTLAND OK 57/58, 1 skip) LANDED f9cac23fb. Owner check 393.

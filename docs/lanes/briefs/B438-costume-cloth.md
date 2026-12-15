@@ -35,3 +35,9 @@ copy a report's saves.
   FFX-2 Rikku walking (clip, 60 fps), FFX-2 Yuna walking and in battle; cost; sweep `7 15 27`.
 
 Runner: Opus high (pictures, cloth).
+
+## Added 2026-12-16 08:5x (owner report, build 202, Remastered)
+
+4. `.scratch/owner-2026-12-16c/reports/2026-12-16_0525_bvyt11/` (Bevelle Trials, the field): "there seems to be some weird interaction between the
+   bevelle sphere in the pedestal and tidus's shorts" (screenshot: Tidus behind the pedestal, the sphere's glow on
+   his shorts). Check for cloth pushed through the pedestal, or the sphere's light or effect drawn on the shorts.

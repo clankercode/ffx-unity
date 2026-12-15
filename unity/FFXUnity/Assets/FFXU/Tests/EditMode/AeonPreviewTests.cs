@@ -1,6 +1,10 @@
 using System.Collections.Generic;
+using System.Linq;
+using FFXU.Api;
+using FFXU.Runtime.UI;
 using FFXU.Runtime.UI.Battle;
 using NUnit.Framework;
+using UnityEngine.UIElements;
 
 namespace FFXU.Tests
 {
@@ -39,6 +43,52 @@ namespace FFXU.Tests
                 foreach (var id in a.Overdrives) U16(id);
             }
             return b.ToArray();
+        }
+
+        // ---- lane B435 (owner report 2026-12-16 04:3 hiku15: "Magus Sisters aeon avatar shows only 1 sister, not all 3") ----
+
+        private static Aeon Sister(byte index, ushort model) => new Aeon
+        {
+            Index = index, Flags = 1, Mode = 0, Gauge = 10, GaugeMax = 20, Hp = 1300, MaxHp = 1300, Mp = 20, MaxMp = 20, Model = model,
+        };
+
+        private static string Rule(string uss, string selector)
+        {
+            var m = System.Text.RegularExpressions.Regex.Match(uss, @"(?m)^" + System.Text.RegularExpressions.Regex.Escape(selector) + @"\s*\{([^}]*)\}");
+            return m.Success ? m.Groups[1].Value : "";
+        }
+
+        [Test]
+        public void MagusSistersPageShowsThreePicturesAndAsksForTheThreeModels()
+        {
+            var safe = new VisualElement(); // the card hangs here; the second tree only lends its style sheet
+            var pane = new AeonPreviewPane(safe, new VisualElement());
+            try
+            {
+                Assert.That(pane.SisterPicturesShown, Is.Zero, "no sisters before the page");
+                Assert.That(safe.Query(className: "ap-sister-avatar").ToList().Count, Is.EqualTo(3), "a picture for each sister in the head");
+                var aeons = new AeonPreviewModel();
+                byte[] buffer = Encode(1, Labels, Valefor(), Sister(15, 0x1010), Sister(16, 0x1011), Sister(17, 0x1012));
+                Assert.That(aeons.Parse(buffer, buffer.Length), Is.True);
+                Assert.That(aeons.Find(15), Is.Not.Null, "the buffer lists Cindy");
+                Assert.That(aeons.Find(17), Is.Not.Null, "and Mindy");
+                Assert.That(AeonPreviewPane.SisterModelsOf(aeons), Is.EqualTo(new[] { 0x1010, 0x1011, 0x1012 }),
+                    "each sister asks for her own model, Cindy, Sandy and Mindy in order");
+            }
+            finally { pane.Dispose(); }
+        }
+
+        [Test]
+        public void MagusSistersHeadIsARowOfThreeRoundPicturesInTheStyleSheet()
+        {
+            string uss = System.IO.File.ReadAllText("Assets/FFXU/Runtime/UI/Resources/ffxu-aeon-preview.uss");
+            string row = Rule(uss, ".ap-sisters"), avatar = Rule(uss, ".ap-sister-avatar");
+            Assert.That(row, Does.Contain("flex-direction: row"), "the three pictures sit beside each other");
+            Assert.That(row, Does.Contain("flex-shrink: 0"), "the head keeps them however long the title");
+            Assert.That(avatar, Does.Contain("width: 48px"), "a sister's picture is 48 wide");
+            Assert.That(avatar, Does.Contain("height: 48px"), "and 48 tall");
+            Assert.That(avatar, Does.Contain("border-radius: 24px"), "round");
+            Assert.That(Rule(uss, ".ap-sisters-on .ap-name"), Does.Contain("font-size: 17px"), "the title makes room");
         }
 
         private static Aeon Valefor() => new Aeon
@@ -278,5 +328,39 @@ namespace FFXU.Tests
             Assert.That(FFXU.Runtime.DebugTools.EnemyModelPreview.FitView(new List<UnityEngine.Vector3>(), dir, fov, 0f, fill, false, out _, out _, out _), Is.False);
             Assert.That(FFXU.Runtime.DebugTools.EnemyModelPreview.FitView(new List<UnityEngine.Vector3> { UnityEngine.Vector3.zero }, UnityEngine.Vector3.up, fov, 0f, fill, false, out _, out _, out _), Is.False, "straight down has no up");
         }
+
+        // ---- review of lane B435: the Sisters card's cost ----
+
+        [Test]
+        public void TheAeonPreviewSistersPicturesAllocateNothingAnUpdate()
+        {
+            var safe = new VisualElement();
+            var pane = new AeonPreviewPane(safe, new VisualElement());
+            try
+            {
+                var aeons = new AeonPreviewModel();
+                byte[] buffer = Encode(1, Labels, Valefor(), Sister(15, 0x1010), Sister(16, 0x1011), Sister(17, 0x1012));
+                Assert.That(aeons.Parse(buffer, buffer.Length), Is.True);
+                pane.DrawSistersForTest(aeons);
+                pane.DrawSistersForTest(aeons); // the pictures and their previews exist now
+                int blocks = Allocations.Least(() => { for (int i = 0; i < 20; i++) pane.DrawSistersForTest(aeons); });
+                Assert.That(blocks, Is.Zero, "the three pictures' update allocates nothing (it made an int[3] for their model ids)");
+            }
+            finally { pane.Dispose(); }
+        }
+
+        [Test]
+        public void TheAeonPreviewDoesNotTurnALiveSistersModel()
+        {
+            Assert.That(AeonPreviewPane.SistersModelTicks(live: true, shown: true, ready: false), Is.False,
+                "a sister on the field shows her portrait: her model is neither made nor shown under it");
+            Assert.That(AeonPreviewPane.SistersModelTicks(live: false, shown: true, ready: false), Is.True, "off the field: her model turns");
+            Assert.That(AeonPreviewPane.SistersModelTicks(live: false, shown: true, ready: true), Is.True);
+            Assert.That(AeonPreviewPane.SistersModelTicks(live: false, shown: false, ready: true), Is.False,
+                "a ready model is not rendered while the card is hidden");
+            Assert.That(AeonPreviewPane.SistersModelTicks(live: false, shown: false, ready: false), Is.True,
+                "one not ready yet still is (the card may open on it)");
+        }
+
     }
 }

@@ -130,6 +130,13 @@ rules and the speed, and taps a plain line itself only when one waits `NativeFal
 press; with an older plug-in (`-1` presses) it taps as before. `CutsceneSkip.IsChoice` now counts mode `0x40` (number
 entry) as well. `Taps` is the pacer's presses plus C#'s own.
 
+**The Luca Theater** (map 184, the movie-sphere room; lane B435): the Skip FMV button never shows over a film the
+player picked there. For its first 8 s, and again while the mouse moves, a line in its place reads "X / B cancels"
+(`SkipFmvButton.Offer.CancelHint`), as the intro's skip hint names its key: there the cancel key ends the film (the
+owner, 2026-12-16). A working button would have to send a blind cancel tap, which can answer a film's own question
+instead (B347), so it is hidden rather than made to work. Elsewhere a skip the engine refused once takes the button
+away for the rest of that film (`MovieView.SkipRefused`).
+
 "Skip cutscene" (`SkipCutsceneButton`, styled and placed like Skip FMV, lower left) shows over an in-engine cutscene
 that has run 4 s (`Controller.MinSceneSeconds`; a blink under 0.5 s, a choice closing or one frame of control, is
 the same scene) and only while the mouse moves, hiding after Skip FMV's idle delay (`CursorPolicy.HideAfter`). It
@@ -1042,6 +1049,15 @@ game's cursor with scan codes and confirm (B29).
 Player check: `--selftest-equipment-page --devsave=N [--party=HEX]
 [--equipment-shots=DIR] [--equipment-cost=S]`.
 
+The slot cards' ability cells (lane B435, the owner's "Victorious" report) are two fixed rows (`equip-slot-row`) of two
+19 px cells (`equip-slot-ab`: one line of 13 px text each, cut with an ellipsis; a name of 20 letters or more, which
+does not fit half a card at UI 150 %, takes 11 px instead, `equip-slot-ab-long` (the review of the lane); empty ones
+hidden) inside the card's
+fixed height, for weapons and armour alike. Before, one wrapping row laid each line 36 px tall and, in the player, one
+cell a line, so a third name fell off the card.
+`EquipmentMarksSteadySizeTests.GearSlotCardsKeepTheirAbilitiesInTwoColumnsInsideTheCard` lays the cards out from
+1280×720 to 3840×1080 at 80-150 %, both looks.
+
 ### Triangle › Status and Overdrive (lane B162)
 
 `StatusPage` (`MainMask` bit 6, `TkMenuCtrlStatus`) and `OverdrivePage`
@@ -1173,7 +1189,13 @@ Checks: `MenuHoldRepeatTests` (EditMode); native `input_timing::tests` and `plat
 ## Party chooser poses, draw order & FFX-2 retargeting (lane B382)
 
 - **Highlighted member drawn in front (`PartyPickerView.cs`)**: `PickerEnsembleLayer` draws all visible party-chooser 3D quads in one batched element behind the stat plinths in `PickerDrawOrder.Build` order (unhighlighted in lineup order, then secondary highlight, then the active highlight on top for mouse hover, keys, and pad) while preserving card flex layout and CSS transitions.
-- **Per-character camera yaw & pitch (`PartyPickerStage.cs`)**: `PickerFraming.CharacterYawOffset("c001")` (`-8°`) and `MaxInwardYawFor("c001")` (`48°`, turning 4° closer to the lens on focus) keep Tidus facing the camera without altering any model; `CharacterPitchOffset` elevates the camera `+0.10` for FFX-2 Rikku (`x2_c026`/`x2_c202`) so her pose reads modest alongside her draped scarf chains.
+- **Per-character camera yaw & pitch (`PartyPickerStage.cs`)**: `CharacterPitchOffset` elevates the camera `+0.10` for FFX-2 Rikku (`x2_c026`/`x2_c202`) so her pose reads modest alongside her draped scarf chains. (Lane B426 replaced B382's `CharacterYawOffset("c001") = -8°` and `MaxInwardYawFor` foreshortening turns with uniform camera-facing yaw across all members and framing-based weapon fitting below.)
 - **FFX-2 Yuna & Rikku FFX idles & weapons (`RetargetClipPose.cs`, `PartyPickerStage.cs`, `ReserveGearStage.cs`, `StateView3D.cs`)**: when FFX-2 replacements are active, both the party chooser / `MemberStrip` and battle swap-party reserve avatars retarget the FFX battle idles (`c002` `0x1047`, `c007` `0x1000`) onto the X-2 skeletons via `RetargetClipPose` and attach FFX weapons/armour via mapped sockets and joint-chain followers (`MatchFollowElements`/`PoseFollowJoints`). Live Settings toggles invalidate `PartyPickerView.RenderCore` via `ModelDetailSettings.Revision`.
 
-Checks: `PartyPickerTests` (`HighlightedCardDrawsInFrontOfNeighboursForCursorAndHover`, `TidusFacesCameraMoreAndRikkuUsesModestCameraAngle`, `X2ModelsUseFfxBattleIdleAndKeepFfxWeaponsWhenRetargeted`), `ReserveIdleTests` (`RetargetClipPoseDrivesRenumberedSkeletonAndResolvesWeaponSockets`); live `--selftest-party-picker --picker-all-cards` and `--selftest-battle-ux=part2-swap`.
+## Party chooser native-resolution rendering & uniform camera-facing framing (lane B426)
+
+- **Screen-pixel atlas sizing, single-cell MSAA canvas & 1:1 texel alignment (`PartyPickerStage.cs`, `PartyPickerView.cs`)**: `PartyPickerView` passes the largest drawn physical quad height (`modelHeight * CursorScale * scaledPixelsPerPoint`) to `PartyPickerStage.SetDesiredCellHeight`, and `PickerFraming.CellHeight` sizes atlas cells to meet or exceed it (removing the 520 px ceiling, bounded by `SystemInfo.maxTextureSize`). `_canvas` is a single-cell 4× MSAA linear HDR RT resolved cell-by-cell into an `R8G8B8A8_SRGB` atlas (cutting MSAA VRAM 8× and atlas bandwidth 2×), `PartyPickerStage.Uv` uses exact cell edges (no half-texel inset), and `PickerEnsembleLayer` snaps quads to physical pixels for 1:1 texel-to-pixel sharpness.
+- **No foreshortening turns (`PartyPickerStage.cs`)**: `EnsureCellExtent` drops inward edge-foreshortening yaw turns so every member (including Tidus in first or last slot) stays within the shared camera-facing semicircle arc (`CharacterYawOffset` = `0°`), fitting protruding weapons by `PickerFraming.FitScreenScale` pull-back (feet anchored via `floorAnchor`) and `FitCellHorizontal` off-axis frustum shift.
+- **Lineup height from measured gear (`PartyPickerView.cs`, `PartyPickerModel.cs`)**: a single-row lineup stands at its heroic height (78% of the cards area) unless a member's measured body+gear span (`PartyPickerStage.RawExtent`) would need more than `MaxLineupPullBack` (1.25×) pull-back at its slot; then the whole lineup shortens only to `PickerModelElement.GearFitModelHeight × 1.25`. No fixed card-aspect cap: a lineup without a long weapon at a screen edge is never shrunk. The fit is held at its lowest until the layout changes, so it cannot oscillate.
+
+Checks: `PartyPickerTests` (`AtlasCellHeightMeetsOrExceedsDrawnSizeAt2394By1347`, `TidusYawIsWithinOtherMembersRangeInEverySlot`, `CellHeightScalesAcrossResolutionsAndRespectsMaxTextureSizeAndScreenScaleFitsWeapons`, `TidusLeftEdgeStaysOnPlinthAt16By9WithoutShiftingOntoWakka`, `HighlightedCardDrawsInFrontOfNeighboursForCursorAndHover`, `TidusFacesCameraMoreAndRikkuUsesModestCameraAngle`, `X2ModelsUseFfxBattleIdleAndKeepFfxWeaponsWhenRetargeted`), `ReserveIdleTests` (`RetargetClipPoseDrivesRenumberedSkeletonAndResolvesWeaponSockets`); live `--selftest-party-picker --picker-all-cards` and `--selftest-battle-ux=part2-swap`.
