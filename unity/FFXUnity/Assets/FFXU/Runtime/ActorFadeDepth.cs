@@ -112,6 +112,35 @@ namespace FFXU.Runtime
             if (Active == 0 && _hooked) { _hooked = false; RenderPipelineManager.beginCameraRendering -= Enqueue; }
         }
 
+        /// <summary>
+        /// Lane B372: updates the pre-pass draw material for <paramref name="renderer"/>/<paramref name="submesh"/>
+        /// when <see cref="SkinMirrorCull"/> flips or restores culling on a fading mirrored actor. Publishes a new
+        /// immutable array only when the material reference actually changes (zero steady-state allocations).
+        /// </summary>
+        internal static void SetMaterial(int slot, Renderer renderer, int submesh, Material material)
+        {
+            if ((uint)slot >= _slots.Length || !_slots[slot].Taken) return;
+            var draws = _slots[slot].Draws;
+            if (draws == null) return;
+            int hit = -1;
+            for (int i = 0; i < draws.Length; i++)
+            {
+                if (ReferenceEquals(draws[i].Renderer, renderer) && draws[i].Submesh == submesh)
+                {
+                    if (ReferenceEquals(draws[i].Material, material)) return;
+                    hit = i;
+                    break;
+                }
+            }
+            if (hit < 0) return;
+            int pass = material.FindPass(PassName);
+            if (pass < 0) return;
+            var next = new Draw[draws.Length];
+            System.Array.Copy(draws, next, draws.Length);
+            next[hit] = new Draw(renderer, material, submesh, pass);
+            _slots[slot].Draws = next;
+        }
+
         internal static RenderTexture Texture(int slot) => _slots[slot].Texture!;
 
         private static bool EnsureClear()
@@ -196,6 +225,7 @@ namespace FFXU.Runtime
         }
 
         internal static int RetiredCountForTest => _retired.Count;
+        internal static Draw[]? DrawsForTest(int slot) => (uint)slot < _slots.Length && _slots[slot].Taken ? _slots[slot].Draws : null;
         internal static void NoteSizeForTest(int width, int height) => NoteSize(width, height);
         internal static void ResetForTest()
         {

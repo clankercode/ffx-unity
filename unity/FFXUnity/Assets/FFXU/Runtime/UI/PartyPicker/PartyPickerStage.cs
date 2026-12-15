@@ -89,6 +89,8 @@ namespace FFXU.Runtime.UI.PartyPicker
             public bool Failed, SkinRecalcActive;
             public readonly List<DrawCall> Draws = new();
             public readonly List<SkinnedMeshRenderer> Skins = new();
+            public readonly SkinMirrorCull MirrorCull = new();
+            public int MirrorRevision = -1;
             /// <summary>Lane B252: the model's <c>SkeletonNode_N</c> transforms by element (a skinned weapon's joints).</summary>
             public readonly Dictionary<int, Transform> Nodes = new();
             /// <summary>Lane B260: extreme vertices (26-DOP) of all gear parts in root-local space, computed once at stage time.</summary>
@@ -107,6 +109,8 @@ namespace FFXU.Runtime.UI.PartyPicker
             public bool ClipKnown, Failed, Framed, Warm, WarmDrawn, SkinRecalcActive, ArmHidden;
             public readonly List<DrawCall> Draws = new();
             public readonly List<SkinnedMeshRenderer> Skins = new();
+            public readonly SkinMirrorCull MirrorCull = new();
+            public int MirrorRevision = -1;
             /// <summary>Every <c>SkeletonNode_N</c> transform (skinned and unskinned leaf attach bones) by element id.</summary>
             public readonly Dictionary<int, Transform> AllBones = new();
             /// <summary>Unskinned <c>SkeletonNode_N</c> transforms (parent-before-child) not driven by <see cref="Bones"/>.</summary>
@@ -1240,6 +1244,8 @@ namespace FFXU.Runtime.UI.PartyPicker
             m.FollowOf = null;
             m.Follow.Clear();
             m.ArmHidden = false;
+            m.MirrorCull.Sync(model, maybeBoneMirrored: m.Bones == null || m.Bones.HasMirroredBone);
+            m.MirrorRevision = SkinMirrorCull.MaterialRevision;
             CollectDraws(model, m.Draws, m.Skins);
             m.SkinRecalcActive = false;
             if (m.Draws.Count == 0) m.Failed = true;
@@ -1263,6 +1269,8 @@ namespace FFXU.Runtime.UI.PartyPicker
                 IndexNodes(root, g.Nodes);
                 PlaceRigidParts(root, model.Parts, g.Bases ?? Array.Empty<ushort>(), g.Nodes);
                 g.Hull = BuildGearHull(root, model);
+                g.MirrorCull.Sync(model, maybeBoneMirrored: false);
+                g.MirrorRevision = SkinMirrorCull.MaterialRevision;
                 CollectDraws(model, g.Draws, g.Skins);
                 g.SkinRecalcActive = false;
                 if (g.Draws.Count == 0) g.Failed = true;
@@ -1281,6 +1289,8 @@ namespace FFXU.Runtime.UI.PartyPicker
                 StageDetailSync.Sync(m.Instance, out bool swapped);
                 if (swapped)
                 {
+                    m.MirrorCull.Sync(m.Instance, maybeBoneMirrored: m.Bones == null || m.Bones.HasMirroredBone);
+                    m.MirrorRevision = SkinMirrorCull.MaterialRevision;
                     CollectDraws(m.Instance, m.Draws, m.Skins);
                     m.SkinRecalcActive = false;
                     changed = true;
@@ -1291,6 +1301,8 @@ namespace FFXU.Runtime.UI.PartyPicker
                 StageDetailSync.Sync(m.Weapon.Instance, out bool swapped);
                 if (swapped)
                 {
+                    m.Weapon.MirrorCull.Sync(m.Weapon.Instance, maybeBoneMirrored: false);
+                    m.Weapon.MirrorRevision = SkinMirrorCull.MaterialRevision;
                     CollectDraws(m.Weapon.Instance, m.Weapon.Draws, m.Weapon.Skins);
                     m.Weapon.SkinRecalcActive = false;
                     changed = true;
@@ -1301,6 +1313,8 @@ namespace FFXU.Runtime.UI.PartyPicker
                 StageDetailSync.Sync(m.Armour.Instance, out bool swapped);
                 if (swapped)
                 {
+                    m.Armour.MirrorCull.Sync(m.Armour.Instance, maybeBoneMirrored: false);
+                    m.Armour.MirrorRevision = SkinMirrorCull.MaterialRevision;
                     CollectDraws(m.Armour.Instance, m.Armour.Draws, m.Armour.Skins);
                     m.Armour.SkinRecalcActive = false;
                     changed = true;
@@ -1456,6 +1470,33 @@ namespace FFXU.Runtime.UI.PartyPicker
                 }
             }
             PoseGear(m);
+            if (m.Instance != null)
+            {
+                m.MirrorCull.Sync(m.Instance, maybeBoneMirrored: m.Bones == null || m.Bones.HasMirroredBone);
+                if (m.MirrorRevision != SkinMirrorCull.MaterialRevision)
+                {
+                    m.MirrorRevision = SkinMirrorCull.MaterialRevision;
+                    CollectDraws(m.Instance, m.Draws, m.Skins);
+                }
+            }
+            if (m.Weapon?.Instance != null)
+            {
+                m.Weapon.MirrorCull.Sync(m.Weapon.Instance, maybeBoneMirrored: false);
+                if (m.Weapon.MirrorRevision != SkinMirrorCull.MaterialRevision)
+                {
+                    m.Weapon.MirrorRevision = SkinMirrorCull.MaterialRevision;
+                    CollectDraws(m.Weapon.Instance, m.Weapon.Draws, m.Weapon.Skins);
+                }
+            }
+            if (m.Armour?.Instance != null)
+            {
+                m.Armour.MirrorCull.Sync(m.Armour.Instance, maybeBoneMirrored: false);
+                if (m.Armour.MirrorRevision != SkinMirrorCull.MaterialRevision)
+                {
+                    m.Armour.MirrorRevision = SkinMirrorCull.MaterialRevision;
+                    CollectDraws(m.Armour.Instance, m.Armour.Draws, m.Armour.Skins);
+                }
+            }
         }
 
         /// <summary>
@@ -2673,6 +2714,8 @@ namespace FFXU.Runtime.UI.PartyPicker
                 }, TaskScheduler.FromCurrentSynchronizationContext());
             }
             m.Make = null;
+            m.MirrorCull.Dispose();
+            m.MirrorRevision = -1;
             if (m.Instance != null) { m.Instance.DisposeCloth(); DestroyObject(m.Instance.Root); m.Instance = null; }
             m.Bones = null;
             m.Weapon = null;
@@ -2698,6 +2741,8 @@ namespace FFXU.Runtime.UI.PartyPicker
             g.Make = null;
             g.BasesLoad = null;
             g.Bases = null;
+            g.MirrorCull.Dispose();
+            g.MirrorRevision = -1;
             if (g.Instance != null) { g.Instance.DisposeCloth(); DestroyObject(g.Instance.Root); g.Instance = null; }
             g.Draws.Clear();
             g.Skins.Clear();
