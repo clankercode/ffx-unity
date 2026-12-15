@@ -1,8 +1,8 @@
 # B377 maproom-alloc (glm54)
 
-You own lane B376 in `/data/projects/ffx-unity-wt/maproom-alloc` (branch `lane/maproom-alloc`). The brief is `docs/lanes/briefs/B377-maproom-alloc.md`: read it first,
+You own lane B377 in `/data/projects/ffx-unity-wt/maproom-alloc` (branch `lane/maproom-alloc`). The brief is `docs/lanes/briefs/B377-maproom-alloc.md`: read it first,
 then `docs/lanes/RULES.md` and `/data/projects/ffx-unity/.scratch/crash-continue.md`. Do everything the brief asks,
-including its checks, a census for the class, and pictures you look at yourself.
+including its checks and the census of the class it asks for.
 
 ## Finish
 
