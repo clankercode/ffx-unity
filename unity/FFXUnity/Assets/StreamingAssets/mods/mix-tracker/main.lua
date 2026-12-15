@@ -1,4 +1,4 @@
--- Mix Tracker (FFXU's own Lua mod, API 26):
+-- Mix Tracker (FFXU's own Lua mod, API 28):
 -- Observes Rikku's Mix Overdrive as you use it, records discovered pair -> result recipes in ffxu.store
 -- (keep_store = true), and displays a draggable, collapsible, scrollable battle tracker on Rikku's Mix menu
 -- (and on toggle in battle). With Settings › Mods › "Allow cheat mods" enabled, also exposes the full 64-Mix

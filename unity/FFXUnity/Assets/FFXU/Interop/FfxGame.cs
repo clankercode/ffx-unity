@@ -162,6 +162,9 @@ namespace FFXU.Interop
         /// the main thread's busy, wait and sleep ms per update. A diagnostic.</summary>
         public string Timing() => ReadText((b, n) => ffxu_timing(_game, b, n));
         public long SnapshotUpdate => _game == IntPtr.Zero ? -1 : ffxu_snapshot_update(_game);
+        /// <summary>The game's ticks (<c>Sg_MainLoop</c> calls, 30 a second at 1×) so far, or -1 without a game; a cheap
+        /// counter read, for the FPS HUD's ticks/s card (B408). The full history stays in <see cref="GameState.SnapshotTicks"/>.</summary>
+        public long SnapshotTick => _game == IntPtr.Zero ? -1 : ffxu_snapshot_tick(_game);
 
         private int ReadSnapshots(byte[] b, uint n) => ffxu_snapshots_held(_game, out _prev, out _curr, b, n);
 

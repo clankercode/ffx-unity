@@ -1,608 +1,543 @@
-// FFXU (API 26, lane B421 mix-tracker): Rikku's Mix data, inventory, cheat-gated full recipe catalog,
-// live Mix event dispatch, and draggable/scrollable rich mod window helpers.
+// FFXU (lane B416, save-editor-1): mod API 26 — read-only save-block inspection (ffxu.save.party, ffxu.save.omega,
+// ffxu.save.ronso), cheat-gated save-block edits (ffxu.cheats.save_set_party_join, save_set_party_slot,
+// save_set_chest, save_reset_omega_minigame, save_set_ronso_rage), and cheats-off section locking
+// (ffxu.menu.section opts.cheats).
 using System;
 using System.Collections.Generic;
-using FFXU.Interop;
+using System.Globalization;
 using MoonSharp.Interpreter;
+using Newtonsoft.Json.Linq;
 
 namespace FFXU.Modding
 {
     /// <summary>
-    /// API 26 (lane B421): Rikku's Mix recipe table, live item inventory counts, and localized item/command names.
-    /// Kept apart from <see cref="IModServices"/> so existing test fakes compile unchanged. Main thread only.
+    /// API 26: save-block reader and typed edit queue for <c>ffxu.save</c> and <c>ffxu.cheats.save_*</c>. Kept apart
+    /// from <see cref="IModServices"/> and <see cref="IModCheats"/> so older test fakes compile unchanged. Main thread only.
     /// </summary>
-    public interface IModMix
+    public interface IModSaveEditor
     {
-        /// <summary>The loaded Mix pair -&gt; result table (<c>battle/kernel/prepare.bin</c>), or null when unavailable.</summary>
-        MixTableData ReadMixTable();
-        /// <summary>Current party item inventory counts keyed by full item ID (<c>0x2000..0x206f</c>), with a change version.</summary>
-        bool ReadMixInventory(out ulong version, out IReadOnlyDictionary<int, int> counts);
-        /// <summary>Localized runtime item name for <paramref name="itemId"/> (<c>0x2000..0x206f</c>).</summary>
-        string ResolveMixItemName(int itemId);
-        /// <summary>Localized runtime command name for <paramref name="commandId"/> (e.g. <c>0x3084..0x30c3</c>).</summary>
-        string ResolveMixCommandName(int commandId);
-        /// <summary>Cache version for localized names (increments when language changes).</summary>
-        int MixTextVersion { get; }
-    }
-
-    /// <summary>
-    /// Pure C# Mix availability and catalog evaluator (shared by API 26 Lua calls and EditMode tests).
-    /// Zero game text is stored here; all names come from the caller's runtime resolver.
-    /// </summary>
-    public static class MixCatalog
-    {
-        public const int ItemIdBase = 0x2000;
-        public const int MaxTopPairs = 8;
-
-        public readonly struct Pair
-        {
-            public readonly int ItemA, ItemB, CountA, CountB, Stock;
-            public readonly bool Available;
-
-            public Pair(int itemA, int itemB, int countA, int countB, int stock, bool available)
-            {
-                ItemA = itemA; ItemB = itemB; CountA = countA; CountB = countB; Stock = stock; Available = available;
-            }
-        }
-
-        public sealed class Entry
-        {
-            public int ResultId;
-            public int TotalPairs;
-            public int AvailablePairs;
-            public bool Available => AvailablePairs > 0;
-            public bool HasBest;
-            public Pair BestPair;
-            public bool HasSample;
-            public Pair SamplePair;
-            public readonly List<Pair> TopAvailable = new List<Pair>(MaxTopPairs);
-        }
-
-        public static int CountOf(IReadOnlyDictionary<int, int> counts, int itemId)
-        {
-            if (counts == null) return 0;
-            return counts.TryGetValue(itemId, out int c) && c > 0 ? c : 0;
-        }
-
-        /// <summary>True when <paramref name="counts"/> has enough stock to mix <paramref name="itemA"/> and <paramref name="itemB"/>
-        /// (needs 2 when both are the same item, else 1 of each).</summary>
-        public static bool CanMake(int itemA, int itemB, IReadOnlyDictionary<int, int> counts) =>
-            PairStock(itemA, itemB, counts) > 0;
-
-        /// <summary>How many times <paramref name="itemA"/> + <paramref name="itemB"/> can be mixed from <paramref name="counts"/>.</summary>
-        public static int PairStock(int itemA, int itemB, IReadOnlyDictionary<int, int> counts)
-        {
-            int ca = CountOf(counts, itemA);
-            if (itemA == itemB) return ca / 2;
-            int cb = CountOf(counts, itemB);
-            return ca < cb ? ca : cb;
-        }
-
-        private static int CompareAvailablePairs(Pair x, Pair y)
-        {
-            // Highest usable stock first (keeps rare 1x items safe when an abundant pair exists),
-            // then highest combined count, then lowest item IDs (common consumables first).
-            int c = y.Stock.CompareTo(x.Stock);
-            if (c != 0) return c;
-            c = (y.CountA + y.CountB).CompareTo(x.CountA + x.CountB);
-            if (c != 0) return c;
-            c = x.ItemA.CompareTo(y.ItemA);
-            return c != 0 ? c : x.ItemB.CompareTo(y.ItemB);
-        }
-
-        /// <summary>Groups every valid pair in <paramref name="table"/> by Mix result command ID and evaluates live availability.</summary>
-        public static List<Entry> Build(MixTableData table, IReadOnlyDictionary<int, int> counts)
-        {
-            var result = new List<Entry>(64);
-            if (table == null || table.ItemCount <= 0) return result;
-            var byId = new Dictionary<int, Entry>(64);
-            var availScratch = new Dictionary<int, List<Pair>>(64);
-            int n = table.ItemCount;
-            for (int hi = 0; hi < n; hi++)
-            {
-                int rowBase = hi * (hi + 1) / 2;
-                int idHi = ItemIdBase | hi;
-                int cntHi = CountOf(counts, idHi);
-                for (int lo = 0; lo <= hi; lo++)
-                {
-                    int idx = rowBase + lo;
-                    if ((uint)idx >= (uint)table.Results.Length) break;
-                    ushort cmd = table.Results[idx];
-                    if (cmd == 0) continue;
-                    int idLo = ItemIdBase | lo;
-                    int cntLo = lo == hi ? cntHi : CountOf(counts, idLo);
-                    int stock = lo == hi ? cntLo / 2 : (cntLo < cntHi ? cntLo : cntHi);
-                    bool avail = stock > 0;
-                    var pair = new Pair(idLo, idHi, cntLo, cntHi, stock, avail);
-
-                    if (!byId.TryGetValue(cmd, out var entry))
-                    {
-                        entry = new Entry { ResultId = cmd };
-                        byId[cmd] = entry;
-                        result.Add(entry);
-                    }
-                    entry.TotalPairs++;
-                    if (!entry.HasSample) { entry.SamplePair = pair; entry.HasSample = true; }
-                    if (avail)
-                    {
-                        entry.AvailablePairs++;
-                        if (!availScratch.TryGetValue(cmd, out var list))
-                        {
-                            list = new List<Pair>(8);
-                            availScratch[cmd] = list;
-                        }
-                        list.Add(pair);
-                    }
-                }
-            }
-            result.Sort((a, b) => a.ResultId.CompareTo(b.ResultId));
-            for (int i = 0; i < result.Count; i++)
-            {
-                var entry = result[i];
-                if (availScratch.TryGetValue(entry.ResultId, out var list) && list.Count > 0)
-                {
-                    list.Sort(CompareAvailablePairs);
-                    entry.BestPair = list[0];
-                    entry.HasBest = true;
-                    int take = Math.Min(list.Count, MaxTopPairs);
-                    for (int k = 0; k < take; k++) entry.TopAvailable.Add(list[k]);
-                }
-            }
-            return result;
-        }
-
-        /// <summary>Lists all pairs producing <paramref name="resultId"/> (available pairs first, sorted by stock).</summary>
-        public static List<Pair> PairsFor(MixTableData table, int resultId, IReadOnlyDictionary<int, int> counts)
-        {
-            var avail = new List<Pair>();
-            var rest = new List<Pair>();
-            if (table == null || table.ItemCount <= 0 || resultId <= 0) return avail;
-            int n = table.ItemCount;
-            for (int hi = 0; hi < n; hi++)
-            {
-                int rowBase = hi * (hi + 1) / 2;
-                int idHi = ItemIdBase | hi;
-                int cntHi = CountOf(counts, idHi);
-                for (int lo = 0; lo <= hi; lo++)
-                {
-                    int idx = rowBase + lo;
-                    if ((uint)idx >= (uint)table.Results.Length) break;
-                    if (table.Results[idx] != resultId) continue;
-                    int idLo = ItemIdBase | lo;
-                    int cntLo = lo == hi ? cntHi : CountOf(counts, idLo);
-                    int stock = lo == hi ? cntLo / 2 : (cntLo < cntHi ? cntLo : cntHi);
-                    var p = new Pair(idLo, idHi, cntLo, cntHi, stock, stock > 0);
-                    if (p.Available) avail.Add(p); else rest.Add(p);
-                }
-            }
-            avail.Sort(CompareAvailablePairs);
-            avail.AddRange(rest);
-            return avail;
-        }
+        /// <summary>Reads a save-editor section (<c>"party"</c>, <c>"omega"</c>) as JSON. False with no game loaded.</summary>
+        bool SaveEditorState(string section, out string json);
+        /// <summary>Queues a typed JSON edit request. Returns a ticket (&gt; 0), or 0 with <paramref name="error"/>.</summary>
+        long SaveEditorApply(string requestJson, out string error);
+        /// <summary>Ticket answer: 0 pending, 1 done (<paramref name="json"/> is native JSON), -1 unknown.</summary>
+        int SaveEditorResult(long ticket, out string json);
     }
 
     public sealed partial class ModHost
     {
-        public const int MaxTabs = 12, MaxCards = 128, MaxCardChips = 6;
-
-        public sealed partial class Mod
+        private static readonly string[] SavePartyNames = { "Tidus", "Yuna", "Auron", "Kimahri", "Wakka", "Lulu", "Rikku" };
+        private static readonly Dictionary<string, int> SavePartyByName = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase)
         {
-            internal ulong MixInvCachedVersion;
-            internal int MixInvCachedTextVersion = -1;
-            internal DynValue MixInvCached;
-            internal ulong MixCatCachedVersion;
-            internal int MixCatCachedTextVersion = -1;
-            internal MixTableData MixCatCachedTable;
-            internal DynValue MixCatCached;
+            { "tidus", 0 },
+            { "yuna", 1 },
+            { "auron", 2 },
+            { "kimahri", 3 },
+            { "wakka", 4 },
+            { "lulu", 5 },
+            { "rikku", 6 },
+        };
+
+        private void Api26(Mod m, Table ffxu)
+        {
+            var save = new Table(m.Script);
+            save.Set("party", DynValue.NewCallback((c, a) => SaveReadParty(m), "party"));
+            save.Set("omega", DynValue.NewCallback((c, a) => SaveReadOmega(m), "omega"));
+            save.Set("ronso", DynValue.NewCallback((c, a) => SaveReadRonso(m), "ronso"));
+            ffxu.Set("save", ReadOnly(m, save, "ffxu.save"));
         }
 
-        private void Api26(Mod m, Table ffxu, Table ui)
+        private void Api26Cheats(Mod m, Table cheats)
         {
-            var mix = new Table(m.Script);
-            mix.Set("inventory", DynValue.NewCallback((c, a) => MixInventoryOf(m), "inventory"));
-            mix.Set("item_name", DynValue.NewCallback((c, a) => MixItemNameOf(m, a), "item_name"));
-            mix.Set("command_name", DynValue.NewCallback((c, a) => MixCommandNameOf(m, a), "command_name"));
-            mix.Set("catalog", DynValue.NewCallback((c, a) => MixCatalogOf(m), "catalog"));
-            mix.Set("pairs_for", DynValue.NewCallback((c, a) => MixPairsForOf(m, a), "pairs_for"));
-            ffxu.Set("mix", ReadOnly(m, mix, "ffxu.mix"));
-
-            ui.Set("scroll", DynValue.NewCallback((c, a) => ScrollItem(m, a), "scroll"));
+            cheats.Set("save_set_party_join", DynValue.NewCallback((c, a) => SaveSetPartyJoin(m, a), "save_set_party_join"));
+            cheats.Set("save_set_party_slot", DynValue.NewCallback((c, a) => SaveSetPartySlot(m, a), "save_set_party_slot"));
+            cheats.Set("save_set_chest", DynValue.NewCallback((c, a) => SaveSetChest(m, a), "save_set_chest"));
+            cheats.Set("save_reset_omega_minigame", DynValue.NewCallback((c, a) => SaveResetOmegaMinigame(m, a), "save_reset_omega_minigame"));
+            cheats.Set("save_set_ronso_rage", DynValue.NewCallback((c, a) => SaveSetRonsoRage(m, a), "save_set_ronso_rage"));
         }
 
-        private void StopApi26(Mod m)
-        {
-            m.MixInvCached = null;
-            m.MixCatCached = null;
-            m.MixCatCachedTable = null;
-            m.MixInvCachedVersion = 0;
-            m.MixCatCachedVersion = 0;
-            m.MixInvCachedTextVersion = -1;
-            m.MixCatCachedTextVersion = -1;
-        }
+        // ---- ffxu.save (API 26, read-only, nil when no game is loaded) ----------------------------------------------
 
-        /// <summary>Fires API 26 <c>mix_used(ev)</c> to every running API &gt;= 26 mod handling it.</summary>
-        public void FireMixUsed(int itemA, int itemB, int result, int actor, string actorName, uint update, double gameTime)
+        private DynValue SaveReadParty(Mod m)
         {
-            int index = (int)ModEvent.MixUsed;
-            var svc = _services as IModMix;
-            string nameA = svc?.ResolveMixItemName(itemA) ?? "";
-            string nameB = svc?.ResolveMixItemName(itemB) ?? "";
-            string nameRes = svc?.ResolveMixCommandName(result) ?? "";
-            string whoName = actorName ?? "";
-            for (int i = 0; i < _mods.Count; i++)
+            if (_services is not IModSaveEditor svc || !svc.SaveEditorState("party", out string json) || string.IsNullOrEmpty(json))
+                return DynValue.Nil;
+            JObject root;
+            try { root = JObject.Parse(json); }
+            catch (Newtonsoft.Json.JsonException) { return DynValue.Nil; }
+
+            var script = m.Script;
+            var tbl = new Table(script);
+
+            var membersTbl = new Table(script);
+            if (root["members"] is JArray members)
             {
-                var m = _mods[i];
-                var list = m.Handlers[index];
-                if (!m.Running || m.Manifest.Api < 26 || list == null || list.Count == 0) continue;
-                PushState(m);
-                var ev = new Table(m.Script);
-                ev.Set("item_a", DynValue.NewNumber(itemA));
-                ev.Set("item_a_name", DynValue.NewString(nameA));
-                ev.Set("item_b", DynValue.NewNumber(itemB));
-                ev.Set("item_b_name", DynValue.NewString(nameB));
-                ev.Set("result", DynValue.NewNumber(result));
-                ev.Set("result_name", DynValue.NewString(nameRes));
-                ev.Set("actor", DynValue.NewNumber(actor));
-                ev.Set("actor_name", DynValue.NewString(whoName));
-                ev.Set("update", DynValue.NewNumber(update));
-                ev.Set("game_time", DynValue.NewNumber(gameTime));
-                m.Args1[0] = ReadOnly(m, ev, "mix_used");
-                int n = list.Count;
-                for (int h = 0; h < n && m.Running; h++)
-                    if (list[h] is { } fn) Invoke(m, fn, m.Args1, EventBudgetMs, "mix_used");
-                if (m.HandlersDirty) { list.RemoveAll(x => x == null); m.HandlersDirty = false; }
-            }
-        }
-
-        /// <summary>The player dropped a draggable window at (<paramref name="x"/>, <paramref name="y"/>).</summary>
-        public void WindowMoved(ModWindow w, float x, float y)
-        {
-            var m = Find(w.ModId);
-            if (m == null || !m.Running || !m.Windows.Contains(w) || w.OnMove == null) return;
-            PushState(m);
-            m.Args2[0] = DynValue.NewNumber(Math.Round(x));
-            m.Args2[1] = DynValue.NewNumber(Math.Round(y));
-            Invoke(m, w.OnMove, m.Args2, EventBudgetMs, "on_move");
-        }
-
-        /// <summary>The player clicked tab <paramref name="tabId"/> on a <see cref="ModItemKind.Tabs"/> item.</summary>
-        public void ClickTab(ModWindow w, int index, string tabId)
-        {
-            var m = Find(w.ModId);
-            if (m == null || !m.Running || !m.Windows.Contains(w) || index < 0 || index >= w.Count) return;
-            var item = w.Items[index];
-            if (item.Kind != ModItemKind.Tabs || item.Handler == null) return;
-            PushState(m);
-            m.Args1[0] = DynValue.NewString(tabId ?? "");
-            Invoke(m, item.Handler, m.Args1, EventBudgetMs, "on_click");
-        }
-
-        /// <summary>The player clicked a <see cref="ModItemKind.Section"/> header.</summary>
-        public void ToggleSection(ModWindow w, int index)
-        {
-            var m = Find(w.ModId);
-            if (m == null || !m.Running || !m.Windows.Contains(w) || index < 0 || index >= w.Count) return;
-            var item = w.Items[index];
-            if (item.Kind != ModItemKind.Section) return;
-            if (!item.Disabled)
-            {
-                item.Collapsed = !item.Collapsed;
-                item.Dirty = true;
-                w.Dirty = true;
-            }
-            if (item.Handler == null) return;
-            PushState(m);
-            m.Args1[0] = DynValue.NewBoolean(item.Collapsed);
-            Invoke(m, item.Handler, m.Args1, EventBudgetMs, "on_toggle");
-        }
-
-        /// <summary>The player clicked row <paramref name="row"/> (1-based) on a <see cref="ModItemKind.Cards"/> item.</summary>
-        public void ClickCard(ModWindow w, int index, int row)
-        {
-            var m = Find(w.ModId);
-            if (m == null || !m.Running || !m.Windows.Contains(w) || index < 0 || index >= w.Count) return;
-            var item = w.Items[index];
-            if (item.Kind != ModItemKind.Cards || row < 1 || row > item.Cards.Count) return;
-            if (item.Selected != row) { item.Selected = row; item.Dirty = true; w.Dirty = true; }
-            if (item.Handler == null) return;
-            PushState(m);
-            m.Args1[0] = DynValue.NewNumber(row);
-            Invoke(m, item.Handler, m.Args1, EventBudgetMs, "on_select");
-        }
-
-        private DynValue ScrollItem(Mod m, CallbackArguments a)
-        {
-            UiCall(m, "scroll");
-            string windowId = a.AsType(0, "scroll", DataType.String).String;
-            string itemId = a.AsType(1, "scroll", DataType.String).String;
-            double delta = a.AsType(2, "scroll", DataType.Number).Number;
-            if (double.IsNaN(delta) || double.IsInfinity(delta)) delta = 0;
-            delta = Clamp(delta, -2000, 2000);
-            var w = Find(m, windowId);
-            if (w == null) return DynValue.False;
-            for (int i = 0; i < w.Count; i++)
-            {
-                var item = w.Items[i];
-                if (item.Id != itemId || item.Kind != ModItemKind.Cards) continue;
-                item.ScrollDelta += (float)delta;
-                item.ScrollVersion++;
-                item.Dirty = true;
-                w.Dirty = true;
-                return DynValue.True;
-            }
-            return DynValue.False;
-        }
-
-        private DynValue MixInventoryOf(Mod m)
-        {
-            m.Budget.Charge(32);
-            if (_services is not IModMix svc || !svc.ReadMixInventory(out ulong version, out var counts))
-                return DynValue.NewTuple(DynValue.Nil, DynValue.NewString("no game is loaded"));
-            int textVer = svc.MixTextVersion;
-            if (m.MixInvCached != null && m.MixInvCachedVersion == version && m.MixInvCachedTextVersion == textVer)
-                return m.MixInvCached;
-
-            m.Budget.BeginHost();
-            try
-            {
-                var root = new Table(m.Script);
-                var map = new Table(m.Script);
-                var items = new Table(m.Script);
-                var sorted = new List<KeyValuePair<int, int>>(counts.Count);
-                foreach (var kv in counts) if (kv.Value > 0) sorted.Add(kv);
-                sorted.Sort((a, b) => a.Key.CompareTo(b.Key));
-                for (int i = 0; i < sorted.Count; i++)
+                int n = 0;
+                foreach (var row in members)
                 {
-                    int id = sorted[i].Key, cnt = sorted[i].Value;
-                    map.Set(id, DynValue.NewNumber(cnt));
-                    var row = new Table(m.Script);
-                    row.Set("id", DynValue.NewNumber(id));
-                    row.Set("count", DynValue.NewNumber(cnt));
-                    row.Set("name", DynValue.NewString(svc.ResolveMixItemName(id) ?? ""));
-                    items.Set(i + 1, ReadOnly(m, row, "ffxu.mix.inventory().items"));
+                    int idx = (int?)row["index"] ?? -1;
+                    string name = LivePartyName(idx, (string)row["name"] ?? "");
+                    var r = new Table(script);
+                    r.Set("index", DynValue.NewNumber(idx));
+                    r.Set("name", DynValue.NewString(name));
+                    r.Set("flags", DynValue.NewNumber((int?)row["flags"] ?? 0));
+                    r.Set("can_join", DynValue.NewBoolean((bool?)row["can_join"] == true));
+                    r.Set("left", DynValue.NewBoolean((bool?)row["left"] == true));
+                    r.Set("fixed", DynValue.NewBoolean((bool?)row["fixed"] == true));
+                    r.Set("ever_joined", DynValue.NewBoolean((bool?)row["ever_joined"] == true));
+                    r.Set("location", DynValue.NewString((string)row["location"] ?? "none"));
+                    r.Set("slot", row["slot"] != null && row["slot"].Type != JTokenType.Null
+                        ? DynValue.NewNumber((int)row["slot"]) : DynValue.Nil);
+                    membersTbl.Set(++n, ReadOnly(m, r, "ffxu.save.party.members[" + n + "]"));
                 }
-                root.Set("version", DynValue.NewNumber(version));
-                root.Set("counts", ReadOnly(m, map, "ffxu.mix.inventory().counts"));
-                root.Set("items", ReadOnly(m, items, "ffxu.mix.inventory().items"));
-                m.MixInvCached = ReadOnly(m, root, "ffxu.mix.inventory()");
-                m.MixInvCachedVersion = version;
-                m.MixInvCachedTextVersion = textVer;
-                return m.MixInvCached;
             }
-            finally { m.Budget.EndHost(); }
+            tbl.Set("members", ReadOnly(m, membersTbl, "ffxu.save.party.members"));
+
+            var frontTbl = new Table(script);
+            if (root["front"] is JArray front)
+            {
+                for (int i = 0; i < front.Count; i++)
+                    frontTbl.Set(i + 1, front[i].Type == JTokenType.Integer ? DynValue.NewNumber((int)front[i]) : DynValue.Nil);
+            }
+            tbl.Set("front", ReadOnly(m, frontTbl, "ffxu.save.party.front"));
+
+            var reserveTbl = new Table(script);
+            if (root["reserve"] is JArray reserve)
+            {
+                for (int i = 0; i < reserve.Count; i++)
+                    reserveTbl.Set(i + 1, DynValue.NewNumber((int)reserve[i]));
+            }
+            tbl.Set("reserve", ReadOnly(m, reserveTbl, "ffxu.save.party.reserve"));
+
+            var aeonsTbl = new Table(script);
+            if (root["aeons"] is JArray aeons)
+            {
+                int n = 0;
+                foreach (var row in aeons)
+                {
+                    var r = new Table(script);
+                    r.Set("index", DynValue.NewNumber((int?)row["index"] ?? -1));
+                    r.Set("name", DynValue.NewString((string)row["name"] ?? ""));
+                    r.Set("can_join", DynValue.NewBoolean((bool?)row["can_join"] == true));
+                    r.Set("ever_joined", DynValue.NewBoolean((bool?)row["ever_joined"] == true));
+                    aeonsTbl.Set(++n, ReadOnly(m, r, "ffxu.save.party.aeons[" + n + "]"));
+                }
+            }
+            tbl.Set("aeons", ReadOnly(m, aeonsTbl, "ffxu.save.party.aeons"));
+            return ReadOnly(m, tbl, "ffxu.save.party");
         }
 
-        private DynValue MixItemNameOf(Mod m, CallbackArguments a)
+        private DynValue SaveReadOmega(Mod m)
         {
-            m.Budget.Charge(4);
-            int id = (int)a.AsType(0, "item_name", DataType.Number).Number;
-            if (_services is not IModMix svc) return DynValue.NewString("");
-            return DynValue.NewString(svc.ResolveMixItemName(id) ?? "");
+            if (_services is not IModSaveEditor svc || !svc.SaveEditorState("omega", out string json) || string.IsNullOrEmpty(json))
+                return DynValue.Nil;
+            JObject root;
+            try { root = JObject.Parse(json); }
+            catch (Newtonsoft.Json.JsonException) { return DynValue.Nil; }
+
+            var script = m.Script;
+            var tbl = new Table(script);
+            tbl.Set("current_map", DynValue.NewNumber((int?)root["current_map"] ?? 0));
+            tbl.Set("in_omeg00", DynValue.NewBoolean((bool?)root["in_omeg00"] == true));
+            tbl.Set("in_omeg01", DynValue.NewBoolean((bool?)root["in_omeg01"] == true));
+            tbl.Set("last_save_sphere_omega", DynValue.NewBoolean((bool?)root["last_save_sphere_omega"] == true));
+            tbl.Set("minigame_count", root["minigame_count"] != null && root["minigame_count"].Type == JTokenType.Integer
+                ? DynValue.NewNumber((int)root["minigame_count"]) : DynValue.Nil);
+            tbl.Set("minigame_next_reward", root["minigame_next_reward"] != null && root["minigame_next_reward"].Type == JTokenType.String
+                ? DynValue.NewString((string)root["minigame_next_reward"]) : DynValue.Nil);
+
+            var rewardsTbl = new Table(script);
+            if (root["minigame_rewards"] is JArray rewards)
+            {
+                for (int i = 0; i < rewards.Count; i++)
+                    rewardsTbl.Set(i + 1, DynValue.NewString((string)rewards[i] ?? ""));
+            }
+            tbl.Set("minigame_rewards", ReadOnly(m, rewardsTbl, "ffxu.save.omega.minigame_rewards"));
+
+            var chestsTbl = new Table(script);
+            if (root["chests"] is JArray chests)
+            {
+                int n = 0;
+                foreach (var row in chests)
+                {
+                    var r = new Table(script);
+                    r.Set("id", DynValue.NewString((string)row["id"] ?? ""));
+                    r.Set("area", DynValue.NewString((string)row["area"] ?? ""));
+                    r.Set("room", DynValue.NewString((string)row["room"] ?? ""));
+                    r.Set("map", DynValue.NewNumber((int?)row["map"] ?? 0));
+                    r.Set("label", DynValue.NewString((string)row["label"] ?? ""));
+                    r.Set("opened", DynValue.NewBoolean((bool?)row["opened"] == true));
+                    r.Set("gives", DynValue.NewString((string)row["gives"] ?? ""));
+                    r.Set("cluster_size", DynValue.NewNumber((int?)row["cluster_size"] ?? 1));
+                    r.Set("minigame", DynValue.NewBoolean((bool?)row["minigame"] == true));
+                    r.Set("save_offset", DynValue.NewNumber((int?)row["save_offset"] ?? 0));
+                    r.Set("bit_mask", DynValue.NewNumber((int?)row["bit_mask"] ?? 0));
+                    var workersTbl = new Table(script);
+                    if (row["workers"] is JArray workers)
+                    {
+                        for (int w = 0; w < workers.Count; w++)
+                            workersTbl.Set(w + 1, DynValue.NewNumber((int)workers[w]));
+                    }
+                    r.Set("workers", ReadOnly(m, workersTbl, "ffxu.save.omega.chests[" + (n + 1) + "].workers"));
+                    chestsTbl.Set(++n, ReadOnly(m, r, "ffxu.save.omega.chests[" + n + "]"));
+                }
+            }
+            tbl.Set("chests", ReadOnly(m, chestsTbl, "ffxu.save.omega.chests"));
+
+            var flagsTbl = new Table(script);
+            if (root["flags"] is JArray flags)
+            {
+                int n = 0;
+                foreach (var row in flags)
+                {
+                    var r = new Table(script);
+                    r.Set("id", DynValue.NewString((string)row["id"] ?? ""));
+                    r.Set("room", DynValue.NewString((string)row["room"] ?? ""));
+                    r.Set("map", DynValue.NewNumber((int?)row["map"] ?? 0));
+                    r.Set("label", DynValue.NewString((string)row["label"] ?? ""));
+                    r.Set("set", DynValue.NewBoolean((bool?)row["set"] == true));
+                    r.Set("writable", DynValue.NewBoolean((bool?)row["writable"] == true));
+                    r.Set("save_offset", DynValue.NewNumber((int?)row["save_offset"] ?? 0));
+                    r.Set("bit_mask", DynValue.NewNumber((int?)row["bit_mask"] ?? 0));
+                    r.Set("note", DynValue.NewString((string)row["note"] ?? ""));
+                    flagsTbl.Set(++n, ReadOnly(m, r, "ffxu.save.omega.flags[" + n + "]"));
+                }
+            }
+            tbl.Set("flags", ReadOnly(m, flagsTbl, "ffxu.save.omega.flags"));
+            return ReadOnly(m, tbl, "ffxu.save.omega");
         }
 
-        private DynValue MixCommandNameOf(Mod m, CallbackArguments a)
+        private DynValue SaveReadRonso(Mod m)
         {
-            m.Budget.Charge(4);
-            int id = (int)a.AsType(0, "command_name", DataType.Number).Number;
-            if (_services is not IModMix svc) return DynValue.NewString("");
-            return DynValue.NewString(svc.ResolveMixCommandName(id) ?? "");
+            if (_services is not IModSaveEditor svc || !svc.SaveEditorState("ronso", out string json) || string.IsNullOrEmpty(json))
+                return DynValue.Nil;
+            JObject root;
+            try { root = JObject.Parse(json); }
+            catch (Newtonsoft.Json.JsonException) { return DynValue.Nil; }
+
+            var script = m.Script;
+            var tbl = new Table(script);
+            tbl.Set("kimahri_joined", DynValue.NewBoolean((bool?)root["kimahri_joined"] == true));
+            tbl.Set("unlocked_count", DynValue.NewNumber((int?)root["unlocked_count"] ?? 0));
+            tbl.Set("total", DynValue.NewNumber((int?)root["total"] ?? 12));
+
+            var ragesTbl = new Table(script);
+            if (root["rages"] is JArray rages)
+            {
+                int n = 0;
+                foreach (var row in rages)
+                {
+                    int cmd = (int?)row["cmd"] ?? 0;
+                    string name = ResolveCommandName((uint)cmd);
+                    var r = new Table(script);
+                    r.Set("cmd", DynValue.NewNumber(cmd));
+                    r.Set("name", DynValue.NewString(name));
+                    r.Set("unlocked", DynValue.NewBoolean((bool?)row["unlocked"] == true));
+                    r.Set("starting", DynValue.NewBoolean((bool?)row["starting"] == true));
+                    r.Set("save_offset", DynValue.NewNumber((int?)row["save_offset"] ?? 0));
+                    r.Set("bit_mask", DynValue.NewNumber((int?)row["bit_mask"] ?? 0));
+                    ragesTbl.Set(++n, ReadOnly(m, r, "ffxu.save.ronso.rages[" + n + "]"));
+                }
+            }
+            tbl.Set("rages", ReadOnly(m, ragesTbl, "ffxu.save.ronso.rages"));
+            return ReadOnly(m, tbl, "ffxu.save.ronso");
         }
 
-        private DynValue PairToLua(Mod m, IModMix svc, in MixCatalog.Pair p, string what)
+        private string ResolveCommandName(uint cmdId)
         {
-            string aName = svc.ResolveMixItemName(p.ItemA) ?? "";
-            string bName = svc.ResolveMixItemName(p.ItemB) ?? "";
-            var t = new Table(m.Script);
-            t.Set("a", DynValue.NewNumber(p.ItemA));
-            t.Set("a_name", DynValue.NewString(aName));
-            t.Set("a_count", DynValue.NewNumber(p.CountA));
-            t.Set("a_label", DynValue.NewString($"{aName} ×{p.CountA}"));
-            t.Set("b", DynValue.NewNumber(p.ItemB));
-            t.Set("b_name", DynValue.NewString(bName));
-            t.Set("b_count", DynValue.NewNumber(p.CountB));
-            t.Set("b_label", DynValue.NewString($"{bName} ×{p.CountB}"));
-            t.Set("available", DynValue.NewBoolean(p.Available));
-            return ReadOnly(m, t, what);
+            if (_services is IModItemCheats items)
+            {
+                string live = items.ItemName(cmdId);
+                if (!string.IsNullOrEmpty(live)) return live;
+            }
+            return string.Format(CultureInfo.InvariantCulture, "0x{0:x4}", cmdId);
         }
 
-        private DynValue MixCatalogOf(Mod m)
+        private string LivePartyName(int index, string fallback)
         {
-            m.Budget.Charge(64);
+            if (_services is IModCheats cheats)
+                foreach (var member in cheats.Members())
+                    if (member.Index == index && !string.IsNullOrEmpty(member.Name)) return member.Name;
+            if (!string.IsNullOrEmpty(fallback)) return fallback;
+            return (uint)index < (uint)SavePartyNames.Length ? SavePartyNames[index] : "member " + index;
+        }
+
+        // ---- ffxu.cheats.save_* (API 26, cheat-gated, frame-boundary queued) ----------------------------------------
+
+        private DynValue SaveSetPartyJoin(Mod m, CallbackArguments a)
+        {
+            int chr = ParseSavePartyIndex(a.Count > 0 ? a[0] : DynValue.Nil, "ffxu.cheats.save_set_party_join");
+            if (a.Count < 2 || a[1].Type != DataType.Boolean)
+                throw new ScriptRuntimeException("ffxu.cheats.save_set_party_join: second argument must be a boolean (can_join)");
+            bool canJoin = a[1].Boolean;
+            var done = OptionalCallback(a, 2, "ffxu.cheats.save_set_party_join");
+            string name = LivePartyName(chr, SavePartyNames[chr]);
+            string what = $"set {name} can_join={(canJoin ? "on" : "off")}";
+            string req = new JObject
+            {
+                ["op"] = "set_party_join",
+                ["chr"] = chr,
+                ["can_join"] = canJoin,
+            }.ToString(Newtonsoft.Json.Formatting.None);
+            return QueueSaveEdit(m, req, what, done);
+        }
+
+        private DynValue SaveSetPartySlot(Mod m, CallbackArguments a)
+        {
+            int chr = ParseSavePartyIndex(a.Count > 0 ? a[0] : DynValue.Nil, "ffxu.cheats.save_set_party_slot");
+            int slot = ParseSavePartySlot(a.Count > 1 ? a[1] : DynValue.Nil);
+            var done = OptionalCallback(a, 2, "ffxu.cheats.save_set_party_slot");
+            string name = LivePartyName(chr, SavePartyNames[chr]);
+            string slotText = slot < 3 ? "front " + (slot + 1).ToString(CultureInfo.InvariantCulture) : "reserve";
+            string what = $"move {name} to {slotText}";
+            string req = new JObject
+            {
+                ["op"] = "set_party_slot",
+                ["chr"] = chr,
+                ["slot"] = slot,
+            }.ToString(Newtonsoft.Json.Formatting.None);
+            return QueueSaveEdit(m, req, what, done);
+        }
+
+        private DynValue SaveSetChest(Mod m, CallbackArguments a)
+        {
+            if (a.Count < 1 || a[0].Type != DataType.String || string.IsNullOrWhiteSpace(a[0].String))
+                throw new ScriptRuntimeException("ffxu.cheats.save_set_chest: first argument must be a chest id string");
+            if (a.Count < 2 || a[1].Type != DataType.Boolean)
+                throw new ScriptRuntimeException("ffxu.cheats.save_set_chest: second argument must be a boolean (opened)");
+            string id = a[0].String.Trim();
+            bool opened = a[1].Boolean;
+            var done = OptionalCallback(a, 2, "ffxu.cheats.save_set_chest");
+            string what = $"set chest {id} {(opened ? "opened" : "closed")}";
+            string req = new JObject
+            {
+                ["op"] = "set_chest_flag",
+                ["id"] = id,
+                ["opened"] = opened,
+            }.ToString(Newtonsoft.Json.Formatting.None);
+            return QueueSaveEdit(m, req, what, done);
+        }
+
+        private DynValue SaveResetOmegaMinigame(Mod m, CallbackArguments a)
+        {
+            var done = OptionalCallback(a, 0, "ffxu.cheats.save_reset_omega_minigame");
+            string req = new JObject { ["op"] = "reset_omega_minigame" }.ToString(Newtonsoft.Json.Formatting.None);
+            return QueueSaveEdit(m, req, "reset Omega Ruins minigame chests", done);
+        }
+
+        private DynValue SaveSetRonsoRage(Mod m, CallbackArguments a)
+        {
+            if (a.Count < 1 || a[0].Type != DataType.Number || Math.Floor(a[0].Number) != a[0].Number
+                || a[0].Number < 0x3068 || a[0].Number > 0x3073)
+                throw new ScriptRuntimeException("ffxu.cheats.save_set_ronso_rage: first argument must be a Ronso Rage command id (0x3068..0x3073)");
+            if (a.Count < 2 || a[1].Type != DataType.Boolean)
+                throw new ScriptRuntimeException("ffxu.cheats.save_set_ronso_rage: second argument must be a boolean (unlocked)");
+            int cmd = (int)a[0].Number;
+            bool unlocked = a[1].Boolean;
+            var done = OptionalCallback(a, 2, "ffxu.cheats.save_set_ronso_rage");
+            string name = ResolveCommandName((uint)cmd);
+            string what = $"{(unlocked ? "unlock" : "lock")} Ronso Rage {name}";
+            string req = new JObject
+            {
+                ["op"] = "set_ronso_rage",
+                ["cmd"] = cmd,
+                ["unlocked"] = unlocked,
+            }.ToString(Newtonsoft.Json.Formatting.None);
+            return QueueSaveEdit(m, req, what, done);
+        }
+
+        private DynValue QueueSaveEdit(Mod m, string requestJson, string what, DynValue done)
+        {
             string refused = CheatGate(m);
+            if (refused == null && _services is not IModSaveEditor) refused = CheatsMissing;
+            if (refused == null)
+            {
+                int waiting = 0;
+                foreach (var g in _grants) if (g.Mod == m) waiting++;
+                if (waiting >= MaxPendingGrants) refused = $"{MaxPendingGrants} grants are already waiting for the game";
+            }
+            long ticket = 0;
+            if (refused == null)
+            {
+                ticket = ((IModSaveEditor)_services).SaveEditorApply(requestJson, out string error);
+                if (ticket <= 0) refused = string.IsNullOrEmpty(error) ? "the game refused" : error;
+            }
             if (refused != null)
-                return DynValue.NewTuple(DynValue.Nil, DynValue.NewString(refused));
-            if (_services is not IModMix svc)
-                return DynValue.NewTuple(DynValue.Nil, DynValue.NewString("mix data is not available"));
-            var table = svc.ReadMixTable();
-            if (table == null)
-                return DynValue.NewTuple(DynValue.Nil, DynValue.NewString("mix table is not loaded"));
-            ulong version = 0;
-            IReadOnlyDictionary<int, int> counts = null;
-            svc.ReadMixInventory(out version, out counts);
-            int textVer = svc.MixTextVersion;
-            if (m.MixCatCached != null && m.MixCatCachedVersion == version
-                && m.MixCatCachedTextVersion == textVer && ReferenceEquals(m.MixCatCachedTable, table))
-                return m.MixCatCached;
-
-            m.Budget.BeginHost();
-            try
             {
-                var entries = MixCatalog.Build(table, counts);
-                var names = new string[entries.Count];
-                var order = new int[entries.Count];
-                for (int i = 0; i < entries.Count; i++)
-                {
-                    names[i] = svc.ResolveMixCommandName(entries[i].ResultId) ?? "";
-                    order[i] = i;
-                }
-                Array.Sort(order, (ia, ib) =>
-                {
-                    int c = string.CompareOrdinal(names[ia], names[ib]);
-                    return c != 0 ? c : entries[ia].ResultId.CompareTo(entries[ib].ResultId);
-                });
-                var arr = new Table(m.Script);
-                for (int i = 0; i < order.Length; i++)
-                {
-                    int idx = order[i];
-                    var e = entries[idx];
-                    var row = new Table(m.Script);
-                    row.Set("result", DynValue.NewNumber(e.ResultId));
-                    row.Set("name", DynValue.NewString(names[idx]));
-                    row.Set("available", DynValue.NewBoolean(e.Available));
-                    row.Set("pair_count", DynValue.NewNumber(e.TotalPairs));
-                    row.Set("available_count", DynValue.NewNumber(e.AvailablePairs));
-                    if (e.HasBest) row.Set("best_pair", PairToLua(m, svc, e.BestPair, "ffxu.mix.catalog().best_pair"));
-                    if (e.HasSample) row.Set("sample_pair", PairToLua(m, svc, e.SamplePair, "ffxu.mix.catalog().sample_pair"));
-                    arr.Set(i + 1, ReadOnly(m, row, "ffxu.mix.catalog()"));
-                }
-                m.MixCatCached = ReadOnly(m, arr, "ffxu.mix.catalog()");
-                m.MixCatCachedVersion = version;
-                m.MixCatCachedTextVersion = textVer;
-                m.MixCatCachedTable = table;
-                return m.MixCatCached;
+                RefuseCheat(m, what, refused);
+                return Answer(refused);
             }
-            finally { m.Budget.EndHost(); }
+            _grants.Add(new PendingGrant { Mod = m, Ticket = ticket, Done = done.IsNil() ? null : done, IsSaveEditor = true });
+            return DynValue.True;
         }
 
-        private DynValue MixPairsForOf(Mod m, CallbackArguments a)
+        private static int ParseSavePartyIndex(DynValue v, string fn)
         {
-            m.Budget.Charge(64);
-            string refused = CheatGate(m);
-            if (refused != null)
-                return DynValue.NewTuple(DynValue.Nil, DynValue.NewString(refused));
-            int resultId = (int)a.AsType(0, "pairs_for", DataType.Number).Number;
-            if (_services is not IModMix svc)
-                return DynValue.NewTuple(DynValue.Nil, DynValue.NewString("mix data is not available"));
-            var table = svc.ReadMixTable();
-            if (table == null)
-                return DynValue.NewTuple(DynValue.Nil, DynValue.NewString("mix table is not loaded"));
-            svc.ReadMixInventory(out _, out var counts);
-
-            m.Budget.BeginHost();
-            try
+            if (v.Type == DataType.Number)
             {
-                var pairs = MixCatalog.PairsFor(table, resultId, counts);
-                var arr = new Table(m.Script);
-                int limit = Math.Min(pairs.Count, 256);
-                for (int i = 0; i < limit; i++)
-                    arr.Set(i + 1, PairToLua(m, svc, pairs[i], "ffxu.mix.pairs_for()"));
-                return ReadOnly(m, arr, "ffxu.mix.pairs_for()");
+                double n = v.Number;
+                if (n >= 0 && n <= 6 && Math.Floor(n) == n) return (int)n;
             }
-            finally { m.Budget.EndHost(); }
+            if (v.Type == DataType.String && SavePartyByName.TryGetValue(v.String.Trim(), out int idx)) return idx;
+            throw new ScriptRuntimeException($"{fn}: character must be 0..6 or Tidus..Rikku");
         }
 
-        // ---- API 26 rich item parsers (called from ModHost.Api2.ReadItem) ----
-
-        private bool ReadTabsItem(Mod m, ModItem item, Table t, Where where)
+        private static int ParseSavePartySlot(DynValue v)
         {
-            var tabsVal = t.Get(2);
-            if (tabsVal.Type != DataType.Table)
-                throw new ScriptRuntimeException($"{where.Format()}: tabs requires a table of tab definitions");
-            int n = Math.Min(tabsVal.Table.Length, MaxTabs);
-            m.Budget.Charge(n * 8L);
-            m.Budget.BeginHost();
-            try
+            if (v.Type == DataType.Number)
             {
-                bool changed = n != item.Tabs.Count;
-                for (int i = 0; i < n; i++)
-                {
-                    var entryVal = tabsVal.Table.Get(i + 1);
-                    if (entryVal.Type != DataType.Table)
-                        throw new ScriptRuntimeException($"{where.Format()}: tab {i + 1} must be a table");
-                    var et = entryVal.Table;
-                    var tab = new ModTabEntry
-                    {
-                        Id = Clip(Text(et, "id", (i + 1).ToString()), 32),
-                        Label = Clip(Text(et, "label", ""), 40),
-                        Active = et.Get("active").CastToBool(),
-                        Disabled = et.Get("disabled").CastToBool(),
-                        Color = Color(et, "color", where),
-                    };
-                    if (i < item.Tabs.Count)
-                    {
-                        if (!item.Tabs[i].SameAs(tab)) { item.Tabs[i] = tab; changed = true; }
-                    }
-                    else { item.Tabs.Add(tab); changed = true; }
-                }
-                if (item.Tabs.Count > n) { item.Tabs.RemoveRange(n, item.Tabs.Count - n); changed = true; }
-                return changed;
+                double n = v.Number;
+                if (n >= 0 && n <= 3 && Math.Floor(n) == n) return (int)n;
             }
-            finally { m.Budget.EndHost(); }
+            if (v.Type == DataType.String)
+            {
+                switch (v.String.Trim().ToLowerInvariant())
+                {
+                    case "front1": return 0;
+                    case "front2": return 1;
+                    case "front3": return 2;
+                    case "reserve": return 3;
+                }
+            }
+            throw new ScriptRuntimeException("ffxu.cheats.save_set_party_slot: slot must be 0..3 or \"front1\"..\"front3\"/\"reserve\"");
         }
 
-        private bool ReadCardsItem(Mod m, ModItem item, Table t, Where where)
+        private static DynValue OptionalCallback(CallbackArguments a, int index, string fn)
         {
-            var rowsVal = t.Get(2);
-            if (rowsVal.Type != DataType.Table)
-                throw new ScriptRuntimeException($"{where.Format()}: cards requires a table of card rows");
-            int n = Math.Min(rowsVal.Table.Length, MaxCards);
-            m.Budget.Charge(n * 8L);
-            m.Budget.BeginHost();
-            try
+            var done = a.Count > index ? a[index] : DynValue.Nil;
+            if (!done.IsNil() && done.Type != DataType.Function && done.Type != DataType.ClrFunction)
+                throw new ScriptRuntimeException($"{fn}: callback must be a function");
+            return done;
+        }
+
+        private void AnsweredSaveEditor(PendingGrant g, string json)
+        {
+            var m = g.Mod;
+            JObject result = null;
+            try { if (json != null) result = JObject.Parse(json); }
+            catch (Newtonsoft.Json.JsonException) { result = null; }
+            bool ok = result != null && (bool?)result["ok"] == true;
+            string error = result == null ? DroppedRequest : (string)result["error"] ?? "";
+            string summary = ok ? SaveEditorSummary(result, compact: false) : "refused: " + error;
+            string toastSummary = ok ? SaveEditorSummary(result, compact: true) : null;
+            _services.Log(m.Id, "cheat save edit: " + summary, !ok);
+            AnswerToast(m, ok, toastSummary, error);
+            if (g.Done == null || !m.Running) return;
+
+            var script = m.Script;
+            var t = new Table(script);
+            t.Set("ok", DynValue.NewBoolean(ok));
+            if (!ok) t.Set("error", DynValue.NewString(error));
+            if (result != null)
             {
-                bool changed = n != item.Cards.Count;
-                for (int i = 0; i < n; i++)
+                CopyIfPresent(result, t, "op", DataType.String);
+                CopyIfPresent(result, t, "chr", DataType.Number);
+                CopyIfPresent(result, t, "name", DataType.String);
+                CopyIfPresent(result, t, "can_join_before", DataType.Boolean);
+                CopyIfPresent(result, t, "can_join_after", DataType.Boolean);
+                CopyIfPresent(result, t, "slot", DataType.Number);
+                CopyIfPresent(result, t, "id", DataType.String);
+                CopyIfPresent(result, t, "room", DataType.String);
+                CopyIfPresent(result, t, "label", DataType.String);
+                CopyIfPresent(result, t, "opened_before", DataType.Boolean);
+                CopyIfPresent(result, t, "opened_after", DataType.Boolean);
+                CopyIfPresent(result, t, "changed", DataType.Boolean);
+                CopyIfPresent(result, t, "reload_needed", DataType.Boolean);
+                CopyIfPresent(result, t, "bits_before", DataType.Number);
+                CopyIfPresent(result, t, "bits_after", DataType.Number);
+                CopyIfPresent(result, t, "cmd", DataType.Number);
+                CopyIfPresent(result, t, "starting", DataType.Boolean);
+                CopyIfPresent(result, t, "unlocked_before", DataType.Boolean);
+                CopyIfPresent(result, t, "unlocked_after", DataType.Boolean);
+                CopyIfPresent(result, t, "save_offset", DataType.Number);
+                CopyIfPresent(result, t, "bit_mask", DataType.Number);
+                if (result["chr"] != null && result["chr"].Type == JTokenType.Integer)
+                    t.Set("name", DynValue.NewString(LivePartyName((int)result["chr"], (string)result["name"] ?? "")));
+                if (result["cmd"] != null && result["cmd"].Type == JTokenType.Integer)
+                    t.Set("name", DynValue.NewString(ResolveCommandName((uint)(int)result["cmd"])));
+                if (result["front"] is JArray front)
                 {
-                    var rowVal = rowsVal.Table.Get(i + 1);
-                    if (rowVal.Type != DataType.Table)
-                        throw new ScriptRuntimeException($"{where.Format()}: card {i + 1} must be a table");
-                    var rt = rowVal.Table;
-                    while (item.Cards.Count <= i) item.Cards.Add(new ModCardRow());
-                    var row = item.Cards[i];
-                    string badge = Clip(Text(rt, "badge", ""), 8);
-                    uint badgeCol = Color(rt, "badge_color", where);
-                    uint badgeTxtCol = Color(rt, "badge_text_color", where);
-                    string title = Clip(Text(rt, "title", ""), ItemTextLength);
-                    string mark = Clip(Text(rt, "mark", ""), 24);
-                    uint markCol = Color(rt, "mark_color", where);
-                    string sub = Clip(Text(rt, "sub", ""), ItemTextLength);
-                    bool muted = rt.Get("muted").CastToBool();
-                    bool hl = rt.Get("highlight").CastToBool();
-                    if (row.Badge != badge || row.BadgeColor != badgeCol || row.BadgeTextColor != badgeTxtCol
-                        || row.Title != title || row.Mark != mark || row.MarkColor != markCol
-                        || row.Sub != sub || row.Muted != muted || row.Highlight != hl)
-                    {
-                        row.Badge = badge; row.BadgeColor = badgeCol; row.BadgeTextColor = badgeTxtCol;
-                        row.Title = title; row.Mark = mark; row.MarkColor = markCol;
-                        row.Sub = sub; row.Muted = muted; row.Highlight = hl;
-                        changed = true;
-                    }
-                    var chipsVal = rt.Get("chips");
-                    int cn = chipsVal.Type == DataType.Table ? Math.Min(chipsVal.Table.Length, MaxCardChips) : 0;
-                    if (cn != row.Chips.Count) changed = true;
-                    for (int c = 0; c < cn; c++)
-                    {
-                        var cv = chipsVal.Table.Get(c + 1);
-                        ModCardChip chip;
-                        if (cv.Type == DataType.Table)
-                        {
-                            chip = new ModCardChip
-                            {
-                                Text = Clip(Text(cv.Table, "text", ""), 48),
-                                Color = Color(cv.Table, "color", where),
-                                Muted = cv.Table.Get("muted").CastToBool(),
-                            };
-                        }
-                        else
-                        {
-                            chip = new ModCardChip { Text = Clip(cv.ToPrintString(), 48) };
-                        }
-                        if (c < row.Chips.Count)
-                        {
-                            if (!row.Chips[c].SameAs(chip)) { row.Chips[c] = chip; changed = true; }
-                        }
-                        else { row.Chips.Add(chip); changed = true; }
-                    }
-                    if (row.Chips.Count > cn) { row.Chips.RemoveRange(cn, row.Chips.Count - cn); changed = true; }
+                    var ft = new Table(script);
+                    for (int i = 0; i < front.Count; i++)
+                        ft.Set(i + 1, front[i].Type == JTokenType.Integer ? DynValue.NewNumber((int)front[i]) : DynValue.Nil);
+                    t.Set("front", DynValue.NewTable(ft));
                 }
-                if (item.Cards.Count > n) { item.Cards.RemoveRange(n, item.Cards.Count - n); changed = true; }
-                int mh = (int)Clamp(Number(t, "max_height", 0), 0, 900);
-                if (mh != item.MaxHeight) { item.MaxHeight = mh; changed = true; }
-                int sel = (int)Clamp(Number(t, "selected", 0), 0, MaxCards);
-                if (sel != item.Selected) { item.Selected = sel; changed = true; }
-                return changed;
+                if (result["reserve"] is JArray reserve)
+                {
+                    var rt = new Table(script);
+                    for (int i = 0; i < reserve.Count; i++)
+                        rt.Set(i + 1, DynValue.NewNumber((int)reserve[i]));
+                    t.Set("reserve", DynValue.NewTable(rt));
+                }
             }
-            finally { m.Budget.EndHost(); }
+            m.Args1[0] = DynValue.NewTable(t);
+            PushState(m);
+            Invoke(m, g.Done, m.Args1, EventBudgetMs, "save edit callback");
+        }
+
+        private static void CopyIfPresent(JObject src, Table dst, string key, DataType kind)
+        {
+            var tok = src[key];
+            if (tok == null || tok.Type == JTokenType.Null) return;
+            switch (kind)
+            {
+                case DataType.String: dst.Set(key, DynValue.NewString((string)tok ?? "")); break;
+                case DataType.Number: dst.Set(key, DynValue.NewNumber((double)tok)); break;
+                case DataType.Boolean: dst.Set(key, DynValue.NewBoolean((bool)tok)); break;
+            }
+        }
+
+        private string SaveEditorSummary(JObject result, bool compact)
+        {
+            string op = (string)result["op"] ?? "";
+            switch (op)
+            {
+                case "set_party_join":
+                {
+                    int chr = (int?)result["chr"] ?? -1;
+                    string name = LivePartyName(chr, (string)result["name"] ?? "");
+                    bool after = (bool?)result["can_join_after"] == true;
+                    return after ? $"{name} joined" : $"{name} removed";
+                }
+                case "set_party_slot":
+                {
+                    int chr = (int?)result["chr"] ?? -1;
+                    string name = LivePartyName(chr, (string)result["name"] ?? "");
+                    int slot = (int?)result["slot"] ?? 3;
+                    string where = slot < 3 ? $"front {slot + 1}" : "reserve";
+                    return $"{name} → {where}";
+                }
+                case "set_chest_flag":
+                {
+                    string label = (string)result["label"] ?? (string)result["id"] ?? "chest";
+                    bool opened = (bool?)result["opened_after"] == true;
+                    bool reload = (bool?)result["reload_needed"] == true;
+                    string state = opened ? "opened" : "closed";
+                    if (compact)
+                    {
+                        int paren = label.IndexOf(" (", StringComparison.Ordinal);
+                        string shortLabel = paren > 0 ? label.Substring(0, paren) : label;
+                        if (shortLabel.Length > 18) shortLabel = shortLabel.Substring(0, 18).TrimEnd();
+                        return $"{shortLabel} {state}";
+                    }
+                    return reload ? $"{label}: {state} (re-enter room to update)" : $"{label}: {state}";
+                }
+                case "reset_omega_minigame":
+                {
+                    bool reload = (bool?)result["reload_needed"] == true;
+                    if (compact) return reload ? "minigame reset (reload)" : "minigame reset";
+                    return reload ? "Omega minigame chests reset (re-enter room to update)" : "Omega minigame chests reset";
+                }
+                case "set_ronso_rage":
+                {
+                    int cmd = (int?)result["cmd"] ?? 0;
+                    string name = ResolveCommandName((uint)cmd);
+                    bool after = (bool?)result["unlocked_after"] == true;
+                    return after ? $"{name} unlocked" : $"{name} locked";
+                }
+                default:
+                    return "save updated";
+            }
         }
     }
 }

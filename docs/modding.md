@@ -1253,14 +1253,58 @@ adjust any scorer's saved competition goals.
 
 ## API version 26
 
-`api = 26` in `mod.toml` (lane B421, mix-tracker). Everything in API 1 to 25 stays; older mods (`api <= 25`) see none
+`api = 26` in `mod.toml` (lane B416, save-editor-1). Everything in API 1 to 25 stays; older mods (`api <= 25`) see none
 of the API 26 additions.
 
-### Draggable & rich windows (`ffxu.ui.window`, `ffxu.ui.scroll`) and per-section cheat gates
+### Read-only save-block inspection (`ffxu.save`)
 
-- `ffxu.menu.section(id, label, { cheats = true })` (matching B415's per-section shape): folds and greys only that
-  section in Esc › Mods while Settings › Mods › **Allow cheat mods** is off, leaving non-cheat sections of the same mod
-  open and usable.
+Exposes structured read-only snapshots of the running game's save block (`g_SaveData`) without requiring `cheats = true`.
+Every returned table is read-only and returns `nil` (never an error) when no game is loaded. Call on open / `map_loaded`
+/ refresh rather than every frame.
+
+| Name | What it does |
+| --- | --- |
+| `ffxu.save.party()` | Read-only table `{ members, front, reserve, aeons }` (or `nil` with no game). `members` (`1..7`, Tidus..Rikku) has `{ index, name, flags, can_join, left, fixed, ever_joined, location, slot }`; `front` (`1..3`) holds character indices (`0..6`) or `nil`; `reserve` holds joined reserve character indices; `aeons` (`1..10`, Valefor..Mindy) is a read-only summary `{ index, name, can_join, ever_joined }`. |
+| `ffxu.save.ronso()` | Read-only table `{ kimahri_joined, unlocked_count, total, rages }` (or `nil` with no game). `rages` (`1..12`, command IDs `0x3068..0x3073`) lists each Ronso Rage with `{ cmd, name, unlocked, starting, save_offset, bit_mask }`, reading `g_SaveSharedCommands` (`save+0x3d6d..0x3d6e`) and resolving `name` from the game's localized command text at run time. |
+| `ffxu.save.omega()` | Read-only table `{ current_map, in_omeg00, in_omeg01, chests, flags, last_save_sphere_omega, minigame_count, minigame_next_reward, minigame_rewards }` (or `nil` with no game). `chests` lists all 7 Omega Ruins chest save bits covering all 15 chest workers (`{ id, area, room, map, label, workers, opened, gives, cluster_size, minigame, save_offset, bit_mask }`). `flags` lists read-only Omega Ruins progress flags (`{ id, room, map, label, set, writable, save_offset, bit_mask, note }`). `minigame_count` reads `omeg0000.ebp`'s in-room counter `v31` (`storage 6 + 0x94`) while in `omeg00` (`nil` elsewhere). |
+
+### Cheat-gated save-block edits (`ffxu.cheats.save_*`)
+
+Requires `cheats = true` in `mod.toml` and **Settings › Mods › Allow cheat mods** turned on. Every edit is validated,
+queued through the shared cheat ticket cap (`MaxPendingGrants = 8`), and applied on the game thread at the next frame
+boundary. Refused (with toast, log, and `false, reason` / callback `{ ok = false, error = reason }`) when no game is
+loaded, in battle, with a game menu or the sphere grid open, while saving/loading, during a room change, or during a
+cutscene with the menu locked. Edits mutate the running game's save block (`g_SaveData`) that the next in-game save
+writes.
+
+| Name | What it does |
+| --- | --- |
+| `ffxu.cheats.save_set_party_join(chr, can_join[, done])` | Turns `can_join` (`ply_save +0x2c` bit 0) on or off for character `chr` (`0..6` or `"tidus"`..`"rikku"`) via `MsSetSavePlyJoin`, compacts `IN_PARTY`, and refreshes the Triangle menu party list (`TkMenuRefreshPartyList`). Refused if fixed (`bit 2`), locked by an event (`bit 1`), or removing the last front-line member. |
+| `ffxu.cheats.save_set_party_slot(chr, slot[, done])` | Moves joined character `chr` to front slot (`0..2` or `"front1"`..`"front3"`) or reserve (`3` or `"reserve"`) via `MsExchangeSaveParty`, compacts `IN_PARTY`, and refreshes `g_TkMenuPlayers`. Refused if not available to join, fixed, swapping onto a fixed character, or moving the last front-line member to reserve. |
+| `ffxu.cheats.save_set_chest(id, opened[, done])` | Sets or clears one Omega Ruins chest's opened bit (`id` from `ffxu.save.omega().chests`, e.g. `"omeg00_south"`, `"omeg00_center"`, `"omeg01_lower"`). Writes only that single bit in `g_SaveData`. Takes effect in the room on next room load / save. |
+| `ffxu.cheats.save_reset_omega_minigame([done])` | Clears all 4 Omega Ruins 12-chest minigame cluster bits (`save+0x03be` bits `0x08 \| 0x10 \| 0x20 \| 0x40`) without touching intro/boss/center-chest bits. |
+| `ffxu.cheats.save_set_ronso_rage(cmd, unlocked[, done])` | Unlocks or locks one of Kimahri's 12 Ronso Rages (`cmd` `0x3068..0x3073`) in `g_SaveSharedCommands` (`save+0x3d6d..0x3d6e`). Refuses locking the two starting Rages (`0x3068`, `0x3069`) so Kimahri's Overdrive menu never empties. Visible in Triangle › Overdrive and the next battle. |
+
+### Cheats-off section locking (`ffxu.menu.section`)
+
+`ffxu.menu.section(id, label, { collapsed = bool, description = str, cheats = bool })`: setting `cheats = true` locks
+the section collapsed and greyed in **Esc › Mods** (badge `Cheats off`, and hidden from Filter) whenever **Allow cheat
+mods** is off. Toggling **Allow cheat mods** updates the Mods page automatically.
+
+### The bundled mod: Save Editor
+
+`StreamingAssets/mods/save-editor` (`api = 26`, `enabled = false`, `cheats = true`) adds **Save Editor** under **Esc ›
+Mods** with sections for **Save Block**, **Party Members**, **Kimahri: Ronso Rages**, **Omega Ruins: 12-Chest
+Minigame**, **Omega Ruins: Fixed Chests**, and **Omega Ruins: Progress (Read-Only)**. Its edit sections stay collapsed
+and greyed while **Allow cheat mods** is off.
+
+## API version 28
+
+`api = 28` in `mod.toml` (lane B421, mix-tracker; API 27 is reserved for lane B399 primer-guide). Everything in API 1 to
+26 stays; older mods (`api <= 27`) see none of the API 28 additions.
+
+### Draggable & rich windows (`ffxu.ui.window`, `ffxu.ui.scroll`)
+
 - Window options: `draggable = true` (left-drag title bar moves and clamps inside the layer via shared `WindowDrag`,
   while a short click `< 4 px` still toggles `collapsible`), `drag_x` / `drag_y` (remembered top-left position in
   layer-local UI pixels), `on_move = function(x, y) end` (fired on drop), and `max_height` (capped to viewport).
@@ -1281,18 +1325,18 @@ of the API 26 additions.
 | Event `mix_changed()` | Fires when `mix_menu`, the party's item inventory hash, or cheat-mod allowance changes (so tracker mods need no `update`/`frame` handler). |
 | `ffxu.mix.inventory()` | Cached read-only `{ version, counts = { [item_id] = count }, items = { { id, count, name }, ... } }`, or `nil, reason` when no game is loaded. |
 | `ffxu.mix.item_name(id)` / `ffxu.mix.command_name(id)` | Localized runtime item or command name from the game's kernel text. |
-| `ffxu.mix.catalog()` | **Cheat-gated** (`cheats = true` + Settings › Mods › Allow cheat mods). Cached read-only array of all 64 Mix results from `battle/kernel/prepare.bin` evaluated against live inventory (`{ result, name, available, pair_count, available_count, best_pair, sample_pair, available_pairs }`). |
-| `ffxu.mix.pairs_for(result_id)` | **Cheat-gated**. Read-only array of all `{ a, a_name, a_count, b, b_name, b_count, available }` pairs producing `result_id` (available pairs first). |
+| `ffxu.mix.catalog()` | **Cheat-gated** (`cheats = true` + Settings › Mods › Allow cheat mods). Cached read-only array of all 64 Mix results from `battle/kernel/prepare.bin` pre-sorted by localized name and evaluated against live inventory (`{ result, name, available, pair_count, available_count, best_pair, sample_pair }`, each pair carrying `a`, `a_name`, `a_count`, `a_label`, `b`, `b_name`, `b_count`, `b_label`, `available`). |
+| `ffxu.mix.pairs_for(result_id)` | **Cheat-gated**. Read-only array of all `{ a, a_name, a_count, a_label, b, b_name, b_count, b_label, available }` pairs producing `result_id` (available pairs first). |
 
 ### The bundled mod: Mix Tracker
 
-`StreamingAssets/mods/mix-tracker` (`api = 26`, `enabled = true`, `keep_store = true`, `cheats = true`) observes every
+`StreamingAssets/mods/mix-tracker` (`api = 28`, `enabled = true`, `keep_store = true`, `cheats = true`) observes every
 Mix you make in battle, stores discovered pairs in `ffxu.store`, and opens a draggable, collapsible tracker window on
 Rikku's Mix menu (or on toggle with `K` in battle). Available mixes appear first with `READY` badges and live item-count
 chips; unavailable ones appear muted below, sorted by tier (`S`..`E` in `tiers.lua`, pure numeric IDs, no game text)
-then name. While Settings › Mods › **Allow cheat mods** is off, the cheat catalog section stays folded and greyed out;
-when on, it unlocks the **All Mixes (64)** tab with a **"You can make now"** callout singling out top craftable S/A
-Mixes and tier filter pills.
+then name. While Settings › Mods › **Allow cheat mods** is off, its Esc › Mods cheat section (`cheats = true`) and
+in-window cheat catalog section stay folded and greyed out; when on, it unlocks the **All Mixes (64)** tab with a
+**"You can make now"** callout singling out top craftable S/A Mixes and tier filter pills.
 
 ## Live reload
 
@@ -1334,6 +1378,17 @@ end)
 
 ## Checks
 
+- EditMode `SaveEditorTests` & native `save_editor` tests (API 26, lane B416): API 25 isolation for `ffxu.save`,
+  `ffxu.cheats.save_*`, and `ffxu.menu.section` `opts.cheats`; read-only party/Omega snapshots (nil with no game);
+  cheat gate, ticket queueing, callback, toast width, and `ModActionsView` cheats-off collapsed/greyed section locking
+  that unlocks on toggle; bundled `save-editor` manifest (`enabled = false`, `cheats = true`), 6 sections, and 0 B/frame
+  between events; native rule tests for party `can_join` (`MsSetSavePlyJoin`), front/reserve swaps
+  (`MsExchangeSaveParty`), `IN_PARTY` left-compaction, `TkMenuRefreshPartyList`, Kimahri's 12 Ronso Rages
+  (`g_SaveSharedCommands` `+0x3d6d..+0x3d6e`, starting-Rage lock refusal, `st_number.bin` census), Omega Ruins chest
+  bit writes & 4-cluster minigame reset, safety-gate refusals, and shipped VBF `omeg0000.ebp` / `omeg0100.ebp` chest
+  census; `--selftest-save-editor --devsave=108 --mods` verifies live cheats-off/on section locking, Triangle menu
+  party update, Kimahri Ronso Rage unlock -> save/reload -> battle Overdrive list -> lock, and Omega Ruins minigame +
+  fixed chest open/reset/reload and save+reload persistence.
 - EditMode `OverheadBadgeTests` & `ModdingTests` (API 20, `OverheadBadgeTests.cs`): 104-byte FXBV parsing (`doom_counter`,
   `doom_counter_init`, `status_counters[13]`) and 88-byte fallback, Doom badge value matching the game counter across
   ticks in Remastered and Classic (bare pulsing digits only), finite turn-counted statuses in Remastered only (skipping

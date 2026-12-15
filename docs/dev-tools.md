@@ -1,7 +1,7 @@
 # Developer tools
 
 - **Sound in automated runs.** A headless run makes no sound unless asked: batch mode (`-batchmode`), the null graphics device (`-nographics`), or a self-test, benchmark or shot flag (`--selftest*`, `--bench`, `--shot`, `--ux-shots`, `--world-frame-times`) mutes it. `--audio` (or `--unmute`) turns sound on for such a run; `--mute` mutes any run, and also leaves the game's mix unplayed (the core's feeder follows the wall clock, which the sweep and bench rely on). Other muted runs still run the game's mix at the normal pace, and only the output is silent: Unity's listener volume is 0, and the game mix, sound replacements, a movie's soundtrack and the self-test tone are muted. Under xvfb without those flags a run counts as a normal one. The log's `FFXU audio: muted (headless)`, `muted (--mute)`, `on (--audio)` or `on (default)` line says which rule applied (`AudioPolicy`). Unity's own engine audio starts before this rule exists, so automated runs still go through `tools/headless-env.sh` (docs/building.md, "Every automated player run goes through `tools/headless-env.sh`").
-- **-** toggles the compact FPS HUD (top left: FPS over the last 0.5 s and a 240-frame graph); on by default in dev builds, off in release; `--fps`/`--no-fps` override it for one run, and F9 hides it.
+- **-** toggles the compact FPS HUD (top left; 107×32 reference units) with two text tabs: **FPS** (frame rate and a 240-sample graph) and **TK/S** (game ticks a second at the current speed — 30 a second at 1× — with the same 0.5 s smoothing, red bars when ticks stall behind the expected rate). Clicking a tab switches to it; clicking the plot swaps the active tab between the rate and its time form (FPS ↔ MS, TK/S ↔ MS/TK; `144 FPS` becomes `6.9 MS`, `30 TK/S` becomes `33 MS/TK`). Both choices last the session. A click on the tabs or the plot never reaches the game or click-to-move, and nothing is pickable while the card is hidden. On by default in dev builds, off in release; `--fps`/`--no-fps` override it for one run, and F9 hides it. `--fps-card=[fps|ticks][,rate|time]` opens it on that tab and view (tab first), for screenshots that cannot click.
 - **F9** toggles display frame timings: the last 240 samples, FPS, mean, p50, p99, and worst. The line chart has guides at 6.25 ms (160 fps) and 10 ms (100 fps). The chart clips at 16.7 ms; the numbers do not.
 - **FFXU's own keys** (lane B54, `Runtime/FfxuKeys.cs`) are one table, listed on Settings › Controls in the **FFXU** column beside the game's **Gameplay** column, and rebindable there (saved as `FfxuKeyBindings` in `settings.json`; each column has its own Reset to defaults). Rebindable: Quick save F6, Settings F10, Game speed `[` `]`, FPS display `-`, Room map M (pad R3), Sound replacements F8, Skip a movie End, and the camera keys: Camera lock Tab, Confirm/Cancel/Field menu E/Q/R (Third and First person), Walk / fly W/A/S/D (Third, First and Free), Free camera down/up Q/E (the keys named are the defaults). Fixed: Esc (the way back from every screen, this page included), `\` (the operations menu, kept from the game), the Ctrl+Shift chords (speed and the scene skip) and the developer keys F9, F12 and `~` (the debug launcher). The conflict rule spans both columns: a key FFXU keeps from the game can't be a game action's or one of the game's extras (F1-F4, F5, A, Q, Home, End), and the reverse; camera keys share game keys (only their modes read them) but not each other's within the same mode. A refused key names the action holding it, and the capture goes on until another key or Esc. A rebound action's new key is kept from the game and its old key reaches the game again. `--bind=id:Key[,id:Key]` rebinds for one run, never saved and not checked for conflicts (ids: `quick-save`, `settings`, `speed-down`, `speed-up`, `fps`, `room-map`, `sound-replacements`, `skip-movie`, `camera-lock`, `own-confirm`, `own-cancel`, `own-menu`, `move-forward`, `move-left`, `move-back`, `move-right`, `free-down`, `free-up`; keys are the Input System's names: `K`, `PageUp`, `Minus`).
   - `--selftest-controls --devsave=7 --assume-focus [--controls-shot=DIR] [--bind=fps:KEY]` opens Settings › Controls with F10 (a picture of the page with `--controls-shot`), asks the FPS display's row for C (refused, naming Gameplay: Confirm), binds K and checks it was saved; with `--bind=fps:KEY` it leaves the page and uses the run's key. Back in play, through a virtual keyboard, `-` must no longer toggle the FPS display and the new key must, twice. Each step fails after 5 s without progress.
@@ -775,6 +775,27 @@ Classic Save 1 and save at the sphere on the Anywhere tab. Finally, enter a batt
 battle (load-anywhere), and save on the Classic tab at the sphere (verifying book isolation and no Classic `.png`).
 Pictures: `save-books-classic-tab-after-anywhere`, `save-books-anywhere-tab-after-anywhere`, `save-books-anywhere-tab`,
 `save-books-anywhere-tab-after-classic`, `save-books-classic-tab-after-battle-load`; 400 s limit (`--selftest-timeout=S`).
+
+### The party table lists everyone who joined (lane B420)
+
+The details table of every save screen (the title's Load, a save sphere's Save, the Esc menu's Saves page, both books)
+lists the whole party from the save body: the front line, a thin rule, then the reserve and any member who is away
+with the story; aeons never. The PC header's bytes +5..+0xc are not the party (the game menu's player list when the
+save was packed: sometimes the front line only), so they are not read for it. The details pane keeps the table's
+columns: in a roomy pane (the body 385 px or taller, as at 16:9 85%) the picture takes the height the table leaves
+(143 px with seven rows); in a shorter one (16:9 150%) the rows tighten and the picture sits beside the head, 84 px
+tall, so all seven rows are in view.
+
+`--selftest-save-party --devsave=N [--party-ui-scale=85] [--save-party-expect=7] [--save-party-classic]` (a fresh data
+folder under `.scratch`, `tools/xleft.sh run --headless --size 1920x1080 -- ...`): in the field of the developer save
+N the quick save key writes a save; the log says what its header holds beside the save body's front line and reserve.
+Esc → Saves must list `--save-party-expect` members with the whole table inside the details pane, and a picture is
+taken (`save-party-devsaveN-PERCENT-anywhere.png`). With `--save-party-classic` the same bytes go into the Classic
+book's slot 1 and its tab is checked and pictured the same way. With `--save-party-screens` (which includes the
+Classic book) the check goes on after the menu: Back, Back leaves it, then the save sphere's Save screen on its own
+(slot 1: `...-save-screen.png`) and the title's Load screen (the quick save: `...-load-screen.png`) are checked the
+same way. The interface scale is set in memory only.
+Good developer saves: 10 (early: four members), 31 (mid-game: six), 109, 110 or 82 (late: all seven).
 
 `--selftest-sphere-load --devsave=N --start-entrance=S` (lane B254; fresh data folder, `--language=en
 --assume-focus`) checks that a sphere save loads at the sphere. Developer save N must be made at a sphere: it
