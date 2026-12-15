@@ -260,6 +260,10 @@ pub(crate) struct Game {
     /// Lane B162: `ffxu_status_state` and `ffxu_overdrive_menu_state` held buffers.
     pub(crate) status_page: Vec<u8>,
     pub(crate) overdrive_menu: Vec<u8>,
+    /// Lane B421: `ffxu_mix_table`, `ffxu_mix_events` and `ffxu_mix_inventory` held buffers.
+    pub(crate) mix_table: Vec<u8>,
+    pub(crate) mix_events: Vec<u8>,
+    pub(crate) mix_inventory: Vec<u8>,
     pub(crate) fx: Vec<u8>,
     pub(crate) fx_topologies: Arc<[u8]>,
     pub(crate) cloth: Vec<u8>,
@@ -433,6 +437,9 @@ impl Game {
             items: Vec::new(),
             status_page: Vec::new(),
             overdrive_menu: Vec::new(),
+            mix_table: Vec::new(),
+            mix_events: Vec::new(),
+            mix_inventory: Vec::new(),
             fx: Vec::new(),
             fx_topologies: Arc::default(),
             cloth: Vec::new(),
@@ -515,6 +522,7 @@ impl Game {
         crate::abilities::reset();
         crate::extra_menus::reset();
         crate::status_overdrive::reset();
+        crate::mix::reset();
         true
     }
 
@@ -921,6 +929,7 @@ impl Game {
 fn self_check_with_gauge() -> bool {
     crate::battle::self_check_running(std::env::args_os())
         || crate::overdrive::self_check_running(std::env::args_os())
+        || crate::mix::self_check_running(std::env::args_os())
         || crate::save_editor::self_check_running(std::env::args_os())
 }
 
@@ -1171,6 +1180,8 @@ fn run_game(
     census.track("dream", &mut table, crate::dream::register); // lane B23: the flashback filter's quads
     census.track("shatter", &mut table, crate::shatter::register); // lane B23: the battle-entry transition's pieces
     census.track("abi/pickups", &mut table, crate::abi::pickups::register);
+    crate::mix::reset(); // lane B421: clear transient Mix pending/events before boot
+    census.track("mix", &mut table, crate::mix::register); // lane B421: observe Rikku's Mix execution
     crate::input_timing::reset(); // lane B333: fresh real-time input clock and TOGetPadStatus tracker
     census.track("input_timing", &mut table, crate::input_timing::register); // lane B333: real-time input repeat clock & edge continuity
     census.track("input_trace", &mut table, crate::input_trace::register); // lane B333: opt-in per-pad-tick trace (FFXU_INPUT_TRACE=1 only)
@@ -1202,6 +1213,7 @@ fn run_game(
     // equipment sell values immediately without needing a weapon shop visit first.
     if let Some(game_dir) = exe.parent() {
         crate::shop::load_gear_prices_from_game(game_dir, s.arena());
+        crate::mix::load_table_from_game(game_dir); // lane B421: load prepare.bin read-only from FFX_Data.vbf
     }
     // lane N3: the host's own sampler (CPU addresses and host entries of the main thread) for the cost measurement
     if crate::host_cost::enabled() && std::env::var_os("FFX_HOST_SAMPLE").is_some() {
@@ -1356,6 +1368,9 @@ mod tests {
             items: Vec::new(),
             status_page: Vec::new(),
             overdrive_menu: Vec::new(),
+            mix_table: Vec::new(),
+            mix_events: Vec::new(),
+            mix_inventory: Vec::new(),
             fx: Vec::new(),
             fx_topologies: Arc::default(),
             cloth: Vec::new(),
@@ -1426,6 +1441,9 @@ mod tests {
             items: Vec::new(),
             status_page: Vec::new(),
             overdrive_menu: Vec::new(),
+            mix_table: Vec::new(),
+            mix_events: Vec::new(),
+            mix_inventory: Vec::new(),
             fx: Vec::new(),
             fx_topologies: Arc::default(),
             cloth: Vec::new(),
@@ -1495,6 +1513,9 @@ mod tests {
             items: Vec::new(),
             status_page: Vec::new(),
             overdrive_menu: Vec::new(),
+            mix_table: Vec::new(),
+            mix_events: Vec::new(),
+            mix_inventory: Vec::new(),
             fx: Vec::new(),
             fx_topologies: Arc::default(),
             cloth: Vec::new(),
