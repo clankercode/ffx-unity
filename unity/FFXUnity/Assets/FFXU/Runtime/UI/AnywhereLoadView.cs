@@ -449,6 +449,8 @@ namespace FFXU.Runtime.UI
             float compactH = Mathf.Min(DetailsPictureMinHeight, compactW / aspect);
             var maxHeight = new StyleLength(compact ? compactH : Mathf.Min(DetailsPictureHeight, availW / aspect));
             if (_pictureFrame.style.maxHeight != maxHeight) _pictureFrame.style.maxHeight = maxHeight;
+            var height = compact ? new StyleLength(compactH) : new StyleLength(StyleKeyword.Null);
+            if (_pictureFrame.style.height != height) _pictureFrame.style.height = height;
             var ratio = new StyleRatio(aspect);
             if (_pictureFrame.style.aspectRatio != ratio) _pictureFrame.style.aspectRatio = ratio;
             var width = compact ? new StyleLength(compactW) : new StyleLength(StyleKeyword.Auto);
