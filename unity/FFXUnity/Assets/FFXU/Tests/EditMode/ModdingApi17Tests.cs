@@ -324,7 +324,7 @@ end)
             Assert.That(File.Exists(tomlPath), Is.True, "bundled airship-helper/mod.toml must exist");
             var manifest = ModManifest.Parse(File.ReadAllText(tomlPath), "airship-helper", out string parseErr);
             Assert.That(manifest, Is.Not.Null, parseErr);
-            Assert.That(manifest.Api, Is.EqualTo(23), "the helper folds its window, so it asks for mod API 23");
+            Assert.That(manifest.Api, Is.EqualTo(24), "the helper folds its window, so it asks for mod API 24");
             Assert.That(manifest.Enabled, Is.True, "the bundled helper is on from the start (mod.toml enabled = true); its readout needs no cheat");
             Assert.That(manifest.Cheats, Is.True);
 
@@ -608,13 +608,13 @@ end)
             "    items = { {'text', 'x'} } })\n" +
             "end)\n";
 
-        // Lane B395: ffxu.ui.window collapsible/collapsed is additive (mod API 23). A window that never asks is not
+        // Lane B395: ffxu.ui.window collapsible/collapsed is additive (mod API 24). A window that never asks is not
         // collapsible.
         // A repeated ask does not undo a player click. A different ask does. A bare window cannot fold.
         [Test]
         public void ACollapsibleWindowFoldsWhenAskedAndAClickHoldsUntilTheAskChanges()
         {
-            Write("fold", FoldScript, Toml("fold", 23));
+            Write("fold", FoldScript, Toml("fold", 24));
             var host = Load();
             host.Fire(ModEvent.Update);
             ModWindow Win(string id)

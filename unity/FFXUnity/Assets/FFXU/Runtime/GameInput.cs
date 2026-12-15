@@ -1372,6 +1372,9 @@ namespace FFXU.Runtime
             _mouseInside = inside;
             var physical = Mouse.current;
             if (mouse != null) BeforeMousePoll?.Invoke();
+            // owner 2026-12-15: a click on the minimap opens the room map; the game never gets that press
+            if (physical != null && physical.leftButton.wasPressedThisFrame && RoomMap.MapView.ClaimsPress(physical.position.ReadValue()))
+                _blockedMouse[0] = true;
             if (ModKeys.PointerOverWindow && physical != null)
             {
                 if (physical.leftButton.wasPressedThisFrame) _blockedMouse[0] = true;
