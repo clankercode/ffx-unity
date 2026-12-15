@@ -2690,6 +2690,13 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      appear in the inventory. With cheats off the section is folded and greyed.
      Result:
 
+384. **Battle UI small fixes** (B424 battle-ui-small, a4f0683e7). In battle at UI 85%, 100% and 150%, 16:9 and 4:3:
+     long item and ability names fit and every count stays whole; status chips fill at most two rows, then "+N";
+     hovering a chip or "+N" shows a tooltip that never covers the chips. Scan text opens quotes the right way
+     (“Yunie”). Sphere Grid White/Black Magic headers and the Status screen learned counts match their lists.
+     Esc › Mods shows each version on the name line.
+     Result:
+
 ## Done
 
 291. **Zanarkand cloister skip lands you at Spectral Keeper** (B321 zanarkand-cloister, 0c1f5f322). Enter the Zanarkand

@@ -3899,3 +3899,6 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   flake. Make it deterministic (force a full collect + finalizers before the count, or count live mods by weak ref
   after N collects). Owner 12-16: flaky tests never block releases; tools/release.sh should rerun only the failed
   tests once and pass on a clean rerun.
+- B424 battle-ui-small LANDED a4f0683e7 (agy Neon review: land, 8 fixes incl. the Status screen's swapped
+  White/Black learned counts, double quote conversion, tooltip over chips at 4:3; batch 52 POSTLAND OK 320/321, 1 skip).
+  Owner check 384. No follow-ups.
