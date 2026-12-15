@@ -4,6 +4,7 @@
 #nullable enable
 using System.Collections.Generic;
 using System.IO;
+using System.Reflection;
 using System.Text.RegularExpressions;
 using FFXU.Runtime;
 using FFXU.Runtime.DebugTools;
@@ -210,6 +211,130 @@ namespace FFXU.Tests
             }
             Assert.That(checkedFiles, Is.GreaterThanOrEqualTo(8), "the scan should find the capturing views (map, menus, editors, name entry)");
             Assert.That(missing, Is.Empty, "capturing views that read the keyboard without stepping aside for BugReports.Active");
+        }
+
+        // ---- lane B387: Save and Cancel buttons beside the help line ----
+
+        /// <summary>Awake does not run in EditMode, so this is the box's own code on a plain host (no game behind it).</summary>
+        private static BugReports NewReporter(out GameObject host)
+        {
+            host = new GameObject("bug report buttons test");
+            return host.AddComponent<BugReports>();
+        }
+
+        /// <summary>A key down in the box's field, as its own <c>BoxKeys</c> callback receives it.</summary>
+        private static void BoxKey(BugReports report, KeyCode key, bool ctrl)
+        {
+            var boxKeys = typeof(BugReports).GetMethod("BoxKeys", BindingFlags.Instance | BindingFlags.NonPublic);
+            Assert.That(boxKeys, Is.Not.Null, "BugReports.BoxKeys");
+            using (var e = KeyDownEvent.GetPooled((char)0, key, ctrl ? EventModifiers.Control : EventModifiers.None))
+            {
+                boxKeys.Invoke(report, new object[] { e });
+            }
+        }
+
+        /// <summary>A left click as the button's Clickable delivers it (no panel in EditMode to dispatch one).</summary>
+        private static void Click(Button button)
+        {
+            var invoke = typeof(Clickable).GetMethod("Invoke", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic,
+                null, new[] { typeof(EventBase) }, null);
+            Assert.That(invoke, Is.Not.Null, "Clickable.Invoke(EventBase)");
+            using (var click = ClickEvent.GetPooled())
+            {
+                click.target = button;
+                invoke.Invoke(button.clickable, new object[] { click });
+            }
+        }
+
+        [Test]
+        public void TheBoxHasSaveAndCancelButtonsBesideTheHelpLineAndTheyTakeNoFocus()
+        {
+            var report = NewReporter(out var host);
+            try
+            {
+                var box = report.BuildForTest(new VisualElement());
+                Assert.That(box, Is.Not.Null, "the box was built");
+
+                var row = box!.Q("pc-report-actions");
+                Assert.That(row, Is.Not.Null, "the help line's row");
+                var help = row!.Q<Label>(className: "pc-report-help");
+                Assert.That(help, Is.Not.Null, "the help line stays");
+                StringAssert.Contains("[Ctrl+Enter] Save report", help!.text);
+                StringAssert.Contains("[Esc] Cancel", help.text);
+
+                var save = row.Q<Button>("pc-report-save");
+                var cancel = row.Q<Button>("pc-report-cancel");
+                Assert.IsNotNull(save, "a Save button");
+                Assert.IsNotNull(cancel, "a Cancel button");
+                Assert.AreEqual("Save", save!.text);
+                Assert.AreEqual("Cancel", cancel!.text);
+                Assert.AreSame(row, save.parent, "beside the help line, in its row");
+                Assert.AreSame(row, cancel.parent);
+                Assert.Less(row.IndexOf(help), row.IndexOf(save), "the help line first, the buttons after it");
+                Assert.Less(row.IndexOf(save), row.IndexOf(cancel), "Save then Cancel: the help line's own order");
+                Assert.AreEqual(PickingMode.Position, save.pickingMode, "the buttons take their clicks themselves");
+                Assert.AreEqual(PickingMode.Position, cancel.pickingMode);
+
+                // B135's rule for the box: only the field takes the focus (a focused button would eat the field's keys)
+                Assert.IsFalse(save.focusable, "Save takes no focus");
+                Assert.IsFalse(cancel.focusable, "Cancel takes no focus");
+                foreach (var b in box.Query<Button>().ToList())
+                    Assert.IsFalse(b.focusable, "no button in the box takes the focus: " + b.name);
+
+                // EditMode has no panel to resolve a stylesheet, so the rules are read from the source
+                string uss = File.ReadAllText(Path.Combine(Application.dataPath, "FFXU/Runtime/UI/Resources/pc-menu.uss"));
+                StringAssert.Contains(".pc-report-actions {", uss, "the row puts the buttons beside the help line");
+                StringAssert.Contains(".pc-report-btn {", uss, "the buttons' look");
+                StringAssert.Contains(".pc-report-btn:hover", uss);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(host);
+            }
+        }
+
+        [Test]
+        public void SaveButtonDoesWhatCtrlEnterDoesAndCancelButtonWhatEscDoes()
+        {
+            var report = NewReporter(out var host);
+            try
+            {
+                var box = report.BuildForTest(new VisualElement());
+                Assert.That(box, Is.Not.Null, "the box was built");
+                var row = box!.Q("pc-report-actions");
+                Assert.That(row, Is.Not.Null, "the help line's row");
+                var save = row!.Q<Button>("pc-report-save");
+                var cancel = row.Q<Button>("pc-report-cancel");
+                Assert.IsNotNull(save, "a Save button");
+                Assert.IsNotNull(cancel, "a Cancel button");
+
+                // the keys, in the field: where the box's two actions start
+                BoxKey(report, KeyCode.Return, ctrl: true);
+                Assert.AreEqual(1, report.SaveAsked, "Ctrl+Enter asks to save");
+                Assert.AreEqual(0, report.CancelAsked);
+                BoxKey(report, KeyCode.Escape, ctrl: false);
+                Assert.AreEqual(1, report.CancelAsked, "Esc asks to cancel");
+                Assert.AreEqual(1, report.SaveAsked);
+
+                // the buttons: the same two actions, counted at the same place
+                Click(save!);
+                Assert.AreEqual(2, report.SaveAsked, "Save asks what Ctrl+Enter asks");
+                Assert.AreEqual(1, report.CancelAsked);
+                Click(cancel!);
+                Assert.AreEqual(2, report.CancelAsked, "Cancel asks what Esc asks");
+                Assert.AreEqual(2, report.SaveAsked);
+
+                // what was never a close still is not one
+                BoxKey(report, KeyCode.Return, ctrl: false);
+                Assert.AreEqual(2, report.SaveAsked, "Enter alone is a new line, not a save");
+                BoxKey(report, KeyCode.A, ctrl: false);
+                Assert.AreEqual(2, report.SaveAsked);
+                Assert.AreEqual(2, report.CancelAsked);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(host);
+            }
         }
     }
 }

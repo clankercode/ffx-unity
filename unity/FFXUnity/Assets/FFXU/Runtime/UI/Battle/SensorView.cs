@@ -95,6 +95,22 @@ namespace FFXU.Runtime.UI.Battle
         internal bool ScanShown => _scanShown;
         internal VisualElement ScanPanel => _scanPanel;
 
+        /// <summary>For checks (lane B387): close clicks answered, and the scan code each one tapped (-1 none).</summary>
+        internal static int ScanCloseClicks;
+        internal static int LastScanCloseTap = -1;
+
+        /// <summary>
+        /// Lane B387: the Scan window's X: the game's own Confirm, the key that closes the window (its footer says
+        /// "Confirm to close"), only while the window is up.
+        /// </summary>
+        internal void ClickScanClose()
+        {
+            if (!_scanShown) return;
+            ScanCloseClicks++;
+            LastScanCloseTap = GameInput.ConfirmAction;
+            GameHost.Instance?.TapUpdates(GameInput.ConfirmAction, 2);
+        }
+
         /// <summary>Lane B67: the look's colours (the game's plainer ones in Classic), switched live.</summary>
         internal void SetClassic(bool classic)
         {
