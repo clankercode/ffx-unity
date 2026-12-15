@@ -140,6 +140,108 @@ namespace FFXU.Tests.EditMode
             return tex.GetPixelData<byte>(0)[cz * MapFog.GridSize + cx];
         }
 
+        private static byte SmoothMaskCell(MapRenderer renderer, int cx, int cz)
+        {
+            var field = typeof(MapRenderer).GetField("_fogSmoothTex", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+            var tex = (Texture2D)field!.GetValue(renderer);
+            Assert.That(tex, Is.Not.Null, "smooth fog mask texture");
+            return tex.GetPixelData<byte>(0)[(cz * 2) * MapFog.SmoothSize + (cx * 2)];
+        }
+
+        [Test]
+        public void RemasteredRevealDoesNotPopInstantlyWhileOldCellsStayShownAndRoomLoadSnaps()
+        {
+            // B397: initial room load shows existing cells at once, then newly revealed cells start hidden and fade
+            // smoothly over ~0.5 s of real time; old cells stay shown; consecutive reveals blend without restarting;
+            // save loads (bit losses), toggle-on, and room changes snap immediately; Classic stays instant.
+            var before = new byte[MapFog.BitmapBytes];
+            RevealDiamond(before, 10, 10);
+            using var renderer = new MapRenderer();
+            Assert.That(renderer.SetFog(true, false, -500f, 500f, 40f, before, true, now: 10.0), Is.True);
+            Assert.That(renderer.FogAnimating, Is.False, "room load must snap without animating");
+            Assert.That(SmoothMaskCell(renderer, 10, 10), Is.GreaterThanOrEqualTo(229), "room load shows revealed cells at once");
+            Assert.That(SmoothMaskCell(renderer, 35, 35), Is.EqualTo(0));
+
+            // Walk into a new cell at t = 10.0: newly revealed cell starts hidden, old cell stays shown.
+            var step1 = (byte[])before.Clone();
+            RevealDiamond(step1, 35, 35);
+            renderer.SetFog(true, false, -500f, 500f, 40f, step1, true, now: 10.0);
+            Assert.That(renderer.FogAnimating, Is.True);
+            Assert.That(SmoothMaskCell(renderer, 10, 10), Is.GreaterThanOrEqualTo(229), "old revealed cells stay shown");
+            Assert.That(SmoothMaskCell(renderer, 35, 35), Is.LessThan(20), "newly revealed cell must fade in instead of popping to full visibility");
+
+            // Halfway through the 0.5 s reveal (t = 10.25): cell (35,35) is mid-fade, old cell stays full.
+            Assert.That(renderer.TickFog(10.25), Is.True);
+            byte mid1 = SmoothMaskCell(renderer, 35, 35);
+            Assert.That(mid1, Is.GreaterThan(40).And.LessThan(215), $"mid-fade cell should be intermediate, got {mid1}");
+            Assert.That(SmoothMaskCell(renderer, 10, 10), Is.GreaterThanOrEqualTo(229));
+
+            // Consecutive reveal mid-fade (t = 10.25): add (50,50). Cell (35,35) must NOT restart!
+            var step2 = (byte[])step1.Clone();
+            RevealDiamond(step2, 50, 50);
+            renderer.SetFog(true, false, -500f, 500f, 40f, step2, true, now: 10.25);
+            Assert.That(SmoothMaskCell(renderer, 35, 35), Is.GreaterThanOrEqualTo(mid1 - 1), "earlier reveal must not restart");
+            Assert.That(SmoothMaskCell(renderer, 50, 50), Is.LessThan(20), "second reveal starts hidden");
+
+            // At t = 10.55 (0.55 s after step1, 0.30 s after step2): step1 is fully shown, step2 is mid-fade.
+            Assert.That(renderer.TickFog(10.55), Is.True);
+            Assert.That(SmoothMaskCell(renderer, 35, 35), Is.GreaterThanOrEqualTo(229), "first reveal finished on its original schedule");
+            byte mid2 = SmoothMaskCell(renderer, 50, 50);
+            Assert.That(mid2, Is.GreaterThan(40).And.LessThan(225), $"second reveal should still be fading at +0.30 s, got {mid2}");
+            Assert.That(renderer.FogAnimating, Is.True);
+
+            // At t = 10.80 (0.55 s after step2): second reveal finishes and animation settles to a no-op.
+            Assert.That(renderer.TickFog(10.80), Is.True);
+            Assert.That(SmoothMaskCell(renderer, 50, 50), Is.GreaterThanOrEqualTo(229));
+            Assert.That(renderer.FogAnimating, Is.False);
+            Assert.That(renderer.TickFog(11.00), Is.False, "settled TickFog must do no work");
+
+            // Save load in the same room (loses bits revealed after save): must snap immediately without fading.
+            Assert.That(renderer.SetFog(true, false, -500f, 500f, 40f, before, true, now: 12.0), Is.True);
+            Assert.That(renderer.FogAnimating, Is.False, "save load losing bits must snap");
+            Assert.That(SmoothMaskCell(renderer, 35, 35), Is.EqualTo(0));
+            Assert.That(SmoothMaskCell(renderer, 10, 10), Is.GreaterThanOrEqualTo(229));
+
+            // Toggling fog off and back on shows current state at once (no fade from black).
+            renderer.SetFog(false, false, -500f, 500f, 40f, step2, false, now: 13.0);
+            Assert.That(renderer.SetFog(true, false, -500f, 500f, 40f, step2, false, now: 13.1), Is.True);
+            Assert.That(renderer.FogAnimating, Is.False, "switching fog setting on must snap");
+            Assert.That(SmoothMaskCell(renderer, 50, 50), Is.GreaterThanOrEqualTo(229));
+
+            // Classic stays instant (matches the game's rcbgGuideUpdateWalk).
+            Assert.That(renderer.SetFog(true, true, -500f, 500f, 40f, before, true, now: 14.0), Is.True);
+            Assert.That(renderer.FogAnimating, Is.False);
+            Assert.That(renderer.SetFog(true, true, -500f, 500f, 40f, step1, true, now: 14.1), Is.True);
+            Assert.That(renderer.FogAnimating, Is.False);
+            Assert.That(ClassicMaskCell(renderer, 35, 35), Is.EqualTo(255), "Classic reveal must stay instant");
+        }
+
+        [Test]
+        public void FogRevealAnimatorAllocatesZeroBytesPerFrameAndWhenSettled()
+        {
+            var before = new byte[MapFog.BitmapBytes];
+            RevealDiamond(before, 10, 10);
+            var after = (byte[])before.Clone();
+            RevealDiamond(after, 25, 25);
+            var bytes = new byte[MapFog.SmoothSize * MapFog.SmoothSize];
+            var state = new MapFogRevealState();
+
+            // Warm once
+            state.ApplyBitmap(before, 0.0, bytes, snap: true);
+            state.ApplyBitmap(after, 1.0, bytes, snap: false);
+            state.Tick(1.1, bytes);
+
+            Assert.That(Allocations.Least(() =>
+            {
+                state.ApplyBitmap(before, 2.0, bytes, snap: true);
+                state.ApplyBitmap(after, 3.0, bytes, snap: false);
+                state.Tick(3.15, bytes);
+                state.Tick(3.30, bytes);
+                state.Tick(3.60, bytes);
+                state.Tick(4.00, bytes); // settled no-op
+            }), Is.Zero, "MapFogRevealState must allocate 0 bytes across apply, active ticks, and settled ticks");
+        }
+
         [Test]
         public void MaskRebuildsWhenBitsChangedWhileFogWasOff()
         {
@@ -318,21 +420,27 @@ namespace FFXU.Tests.EditMode
                 UserSettings.Current.Minimap.FogOfWar = true;
                 host = new GameObject("MapFog OptionsPanel test");
                 var ui = host.AddComponent<Ui>();
-                view = new PauseView(new VisualElement(), ui);
+                var root = new VisualElement();
+                view = new PauseView(root, ui);
                 view.OpenForTest();
                 var options = view.Options;
                 options.Show(null, null);
                 options.SetCategory(OptionsPanel.InterfacePage);
 
-                Assert.That(options.TryRowTextForTest(OptionsPanel.InterfacePage, "Fog of war", out string before), Is.True);
+                Assert.That(options.TryRowTextForTest(OptionsPanel.InterfacePage, "Minimap: fog of war", out string before), Is.True);
                 Assert.That(before, Does.Contain("On"));
                 Assert.That(before, Does.Not.Contain("(command line)"));
-                Assert.That(options.TryRowEnabledForTest(OptionsPanel.InterfacePage, "Fog of war", out _, out bool greyBefore), Is.True);
+                Assert.That(options.TryRowEnabledForTest(OptionsPanel.InterfacePage, "Minimap: fog of war", out _, out bool greyBefore), Is.True);
                 Assert.That(greyBefore, Is.False);
+                Assert.That(options.TryRowTextForTest(OptionsPanel.InterfacePage, "Minimap: room number", out _), Is.True);
 
-                Assert.That(options.FocusAndStepRowForTest(OptionsPanel.InterfacePage, "Fog of war", -1), Is.True);
+                var desc = root.Q<Label>(className: "pc-setting-desc");
+                Assert.That(desc, Is.Not.Null, "Minimap: fog of war must render a .pc-setting-desc description label");
+                Assert.That(desc!.text, Is.EqualTo("Only inside Sin and the Omega Ruins: hides the parts of the map you haven't walked yet."));
+
+                Assert.That(options.FocusAndStepRowForTest(OptionsPanel.InterfacePage, "Minimap: fog of war", -1), Is.True);
                 Assert.That(UserSettings.Current.Minimap.FogOfWar, Is.False);
-                Assert.That(options.TryRowTextForTest(OptionsPanel.InterfacePage, "Fog of war", out string afterOff), Is.True);
+                Assert.That(options.TryRowTextForTest(OptionsPanel.InterfacePage, "Minimap: fog of war", out string afterOff), Is.True);
                 Assert.That(afterOff, Does.Contain("Off"));
 
                 // CLI pin greys out the row and refuses toggling.
@@ -343,11 +451,11 @@ namespace FFXU.Tests.EditMode
                 var pinned = pinnedView.Options;
                 pinned.Show(null, null);
                 pinned.SetCategory(OptionsPanel.InterfacePage);
-                Assert.That(pinned.TryRowEnabledForTest(OptionsPanel.InterfacePage, "Fog of war", out _, out bool greyPinned), Is.True);
+                Assert.That(pinned.TryRowEnabledForTest(OptionsPanel.InterfacePage, "Minimap: fog of war", out _, out bool greyPinned), Is.True);
                 Assert.That(greyPinned, Is.True);
-                Assert.That(pinned.TryRowTextForTest(OptionsPanel.InterfacePage, "Fog of war", out string pinnedText), Is.True);
+                Assert.That(pinned.TryRowTextForTest(OptionsPanel.InterfacePage, "Minimap: fog of war", out string pinnedText), Is.True);
                 Assert.That(pinnedText, Does.Contain("Off"));
-                Assert.That(pinned.FocusAndStepRowForTest(OptionsPanel.InterfacePage, "Fog of war", 1), Is.True);
+                Assert.That(pinned.FocusAndStepRowForTest(OptionsPanel.InterfacePage, "Minimap: fog of war", 1), Is.True);
                 Assert.That(UserSettings.Current.Minimap.FogOfWar, Is.True, "CLI-pinned row must not mutate saved preference");
             }
             finally
