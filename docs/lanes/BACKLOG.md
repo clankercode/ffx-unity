@@ -3902,3 +3902,8 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
 - B424 battle-ui-small LANDED a4f0683e7 (agy Neon review: land, 8 fixes incl. the Status screen's swapped
   White/Black learned counts, double quote conversion, tooltip over chips at 4:3; batch 52 POSTLAND OK 320/321, 1 skip).
   Owner check 384. No follow-ups.
+- B428 magus-sisters-deaths LANDED a1b990232 (Opus-high review: land with follow-ups, fix 7b50303cd: a held death the
+  game revives is dropped; batch 53 POSTLAND OK 132/132; sweep 3/3). Owner check 385. Follow-ups: (a) body sampling
+  for Tros/Echuilles and a root the game just made inactive (the "bodies" check sees 0 points, also before this lane);
+  (b) lmyt01 boost not seen live (no developer save reaches it); (c) Dark Magus Sisters and Sin's Magus not run live;
+  (d) magic 516 draws its own pyreflies beside ours at the last death.

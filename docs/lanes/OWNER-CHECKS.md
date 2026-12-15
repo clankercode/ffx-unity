@@ -2697,6 +2697,12 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      Esc › Mods shows each version on the name line.
      Result:
 
+385. **Magus Sisters deaths** (B428 magus-sisters-deaths, a1b990232). Remastered, Remiem temple: beat the Magus
+     Sisters (and any fight where enemies die together). Each body keeps showing until the game itself dissolves it,
+     and the pyreflies rise at that moment: once per death, never a burst twice when a monster is revived and falls
+     again. Belgemine's farewell (Remiem, lmyt01) has more pyreflies.
+     Result:
+
 ## Done
 
 291. **Zanarkand cloister skip lands you at Spectral Keeper** (B321 zanarkand-cloister, 0c1f5f322). Enter the Zanarkand
