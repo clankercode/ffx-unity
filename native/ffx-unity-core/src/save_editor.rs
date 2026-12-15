@@ -868,7 +868,11 @@ fn apply_party_slot(save: &mut impl SaveBackend, chr: u8, target_slot: u8) -> Re
         } else {
             desired
         };
-        if front[eff] != chr {
+        let already_last_in_front = front[eff] >= PARTY_MEMBERS
+            && front.iter().position(|&c| c == chr).is_some_and(|pos| {
+                front.iter().rposition(|&c| c < PARTY_MEMBERS) == Some(pos)
+            });
+        if front[eff] != chr && !already_last_in_front {
             let other = front[eff];
             if other < PARTY_MEMBERS {
                 let other_flags = save.read_byte(ply(other) + PLY_FLAGS);
@@ -881,8 +885,10 @@ fn apply_party_slot(save: &mut impl SaveBackend, chr: u8, target_slot: u8) -> Re
                 return Err("the game refused the party swap".into());
             }
             compact_front(save);
-            save.refresh_menu_party()?;
-            changed = true;
+            changed = read_front(save) != front || read_reserve(save) != reserve;
+            if changed {
+                save.refresh_menu_party()?;
+            }
         }
     } else if front.contains(&chr) {
         let front_count = front.iter().filter(|&&c| c < PARTY_MEMBERS).count();
@@ -908,13 +914,18 @@ fn apply_party_slot(save: &mut impl SaveBackend, chr: u8, target_slot: u8) -> Re
         changed = true;
     }
 
+    let final_front = read_front(save);
+    let actual_slot = final_front
+        .iter()
+        .position(|&c| c == chr)
+        .map_or(3u8, |pos| pos as u8);
     let (front_after, reserve_after) = front_and_reserve_json(save);
     Ok(json!({
         "ok": true,
         "op": "set_party_slot",
         "chr": chr,
         "name": name,
-        "slot": target_slot,
+        "slot": actual_slot,
         "changed": changed,
         "front": front_after,
         "reserve": reserve_after,
@@ -1268,6 +1279,43 @@ mod tests {
         apply_edit(&mut b, &SaveEdit::SetPartySlot { chr: 2, slot: 3 }).expect("Auron to reserve");
         assert_eq!(read_front(&mut b), [0, 4, 0xff]);
         assert!(read_reserve(&mut b).contains(&2));
+
+        // Moving the last occupied front member onto an empty front slot must be a no-op (not swap+recompact)
+        let refreshes = b.menu_refreshes;
+        let noop = apply_edit(&mut b, &SaveEdit::SetPartySlot { chr: 4, slot: 2 }).expect("Wakka to empty slot 2");
+        assert_eq!(noop["changed"], false);
+        assert_eq!(noop["slot"], 1);
+        assert_eq!(read_front(&mut b), [0, 4, 0xff]);
+        assert_eq!(b.menu_refreshes, refreshes);
+
+        // Moving an earlier front member onto an empty slot compacts to the end of the front line
+        let moved = apply_edit(&mut b, &SaveEdit::SetPartySlot { chr: 0, slot: 2 }).expect("Tidus to empty slot 2");
+        assert_eq!(moved["changed"], true);
+        assert_eq!(moved["slot"], 1);
+        assert_eq!(read_front(&mut b), [4, 0, 0xff]);
+
+        // Sole front member moved to slots 1 or 2 stays at slot 0 with changed=false
+        apply_edit(&mut b, &SaveEdit::SetPartySlot { chr: 0, slot: 3 }).expect("Tidus to reserve");
+        assert_eq!(read_front(&mut b), [4, 0xff, 0xff]);
+        let refreshes2 = b.menu_refreshes;
+        let sole = apply_edit(&mut b, &SaveEdit::SetPartySlot { chr: 4, slot: 2 }).expect("sole front to slot 2");
+        assert_eq!(sole["changed"], false);
+        assert_eq!(sole["slot"], 0);
+        assert_eq!(b.menu_refreshes, refreshes2);
+    }
+
+    #[test]
+    fn read_sections_return_none_without_game_and_reject_unknown() {
+        use crate::map_jump::{ATTRACT_MAP, CURRENT_MAP, OPENING_MAP, TITLE_MAP};
+        assert!(read_section(&MapSource(HashMap::new()), "party").unwrap().is_none());
+        for map in [0, TITLE_MAP, OPENING_MAP, ATTRACT_MAP] {
+            let mut s = MapSource::field_ready();
+            s.u32(CURRENT_MAP, map);
+            assert!(read_party_json(&s).is_none(), "party on map {map}");
+            assert!(read_omega_json(&s).is_none(), "omega on map {map}");
+            assert!(read_ronso_json(&s).is_none(), "ronso on map {map}");
+        }
+        assert!(read_section(&MapSource::field_ready(), "bogus").is_err());
     }
 
     #[test]
