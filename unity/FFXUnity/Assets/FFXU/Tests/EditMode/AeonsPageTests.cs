@@ -2,6 +2,7 @@
 using System.Text;
 using FFXU.Api;
 using FFXU.Runtime;
+using FFXU.Runtime.SelfTests;
 using FFXU.Runtime.UI.FieldMenu;
 using NUnit.Framework;
 using UnityEngine.UIElements;
@@ -560,6 +561,10 @@ namespace FFXU.Tests
             public uint Update = 1000;
             public readonly StringBuilder Log = new();
             public int StrayConfirms, StrayCancels, StrayMoves, MainMenuExits, NotEnough;
+            /// <summary>Confirm on a stat the aeon can grow and the party can afford: the game asks (0x1d); else "not enough".</summary>
+            public bool AsksOnStat;
+            /// <summary>Confirm on a usable ability: the game asks (0x15); else its notice (0x14).</summary>
+            public bool AsksOnGrowth;
 
             public SummonGame(int lag) { _lag = lag; }
 
@@ -595,14 +600,14 @@ namespace FFXU.Tests
                 Update++;
                 uint before = Ctrl;
                 bool confirm = scan == ExtraMenusDriver.ScanConfirm, cancel = scan == ExtraMenusDriver.ScanCancel;
-                bool waits = Ctrl is 6 or 0xd or 0xf or 0x12 or 0x1a or 0x14 or 0x1c;
+                bool waits = Ctrl is 6 or 0xd or 0xf or 0x12 or 0x1a or 0x14 or 0x15 or 0x1c or 0x1d;
                 if (scan != 0 && !waits) { if (confirm) StrayConfirms++; else if (cancel) StrayCancels++; else StrayMoves++; }
                 switch (Ctrl)
                 {
                     case 0xf: case 0x12: case 0x1a:
                         if (cancel) Ctrl = 9;
-                        else if (confirm && Ctrl == 0x1a) { Ctrl = 0x1b; NotEnough++; } // HP: "not enough"
-                        else if (confirm && Ctrl == 0x12) Ctrl = 0x13;
+                        else if (confirm && Ctrl == 0x1a) { Ctrl = 0x1b; NotEnough++; } // a pick: one update at 0x1b
+                        else if (confirm && Ctrl == 0x12) Ctrl = AsksOnGrowth ? 0x15u : 0x13u; // 0x13 passes in the same update
                         else if (scan == ExtraMenusDriver.ScanDown) ListCursor++;
                         else if (scan == ExtraMenusDriver.ScanUp) ListCursor--;
                         break;
@@ -625,13 +630,56 @@ namespace FFXU.Tests
                     case 0xe: Ctrl = 0xf; ListCursor = 0; break;
                     case 0x10: case 0x11: Ctrl = 0x12; ListCursor = 0; break;
                     case 0x18: case 0x19: Ctrl = 0x1a; ListCursor = 0; break;
-                    case 0x1b: Ctrl = 0x1c; break;
+                    case 0x1b: Ctrl = AsksOnStat ? 0x1du : 0x1cu; break;
                     case 0x1c: if (confirm || cancel) Ctrl = 0x19; break;
+                    case 0x15: case 0x1d: if (cancel) Ctrl = Ctrl == 0x15 ? 0x11u : 0x19u; break; // No: back to the list
                     case 0x13: Ctrl = 0x14; break;
                     case 0x14: if (confirm || cancel) Ctrl = 0x11; break;
                 }
                 if (scan != 0) Log.Append($"[{before:x}>{Ctrl:x} {Name(scan)}] ");
             }
+        }
+
+        [Test]
+        public void TheStormCheckSeesAPickOnAListAtEveryGameSpeed([Values(1, 2, 3)] int speed)
+        {
+            // review of lane B373: the live tab storm (AeonPagesSelfTest) fails the run when a pick in a list reached
+            // the game, by the control state it reads once a frame. 0x13 and 0x1b last one game update, so at ×2/×3
+            // only what follows them is read: the yes/no of an affordable stat (0x1d) or ability (0x15), which stays
+            // up until answered.
+            var stat = new SummonGame(0) { Ctrl = 0x1a, AsksOnStat = true };
+            var growth = new SummonGame(0) { Ctrl = 0x12, AsksOnGrowth = true };
+            var refused = new SummonGame(0) { Ctrl = 0x1a };
+            for (int u = 0; u < speed; u++) // one frame at this speed: the Confirm, then the game's other updates
+            {
+                int scan = u == 0 ? ExtraMenusDriver.ScanConfirm : 0;
+                stat.Step(scan);
+                growth.Step(scan);
+                refused.Step(scan);
+            }
+            TestContext.WriteLine($"x{speed}: stat pick 0x{stat.Ctrl:x}, ability pick 0x{growth.Ctrl:x}, refused stat 0x{refused.Ctrl:x}");
+            Assert.That(stat.Ctrl, Is.EqualTo(speed == 1 ? 0x1bu : 0x1du), "a stat pick: 0x1b for one update, then its yes/no");
+            Assert.That(growth.Ctrl, Is.EqualTo(0x15u), "an ability pick: its yes/no in the same update");
+            Assert.That(AeonPagesSelfTest.AfterPick(stat.Ctrl), Is.True, $"x{speed}: the stat pick's yes/no (0x{stat.Ctrl:x})");
+            Assert.That(AeonPagesSelfTest.AfterPick(growth.Ctrl), Is.True, $"x{speed}: the ability pick's yes/no (0x{growth.Ctrl:x})");
+            Assert.That(AeonPagesSelfTest.AfterPick(refused.Ctrl), Is.True, $"x{speed}: the 'not enough' notice (0x{refused.Ctrl:x})");
+            // every state the storm moves between is not a pick, and nothing after a pick is left out
+            foreach (uint c in new uint[] { 3, 4, 5, 6, 9, 0xa, 0xb, 0xc, 0xd, 0xe, 0xf, 0x10, 0x11, 0x12, 0x18, 0x19, 0x1a })
+                Assert.That(AeonPagesSelfTest.AfterPick(c), Is.False, $"0x{c:x} is a place of the section, not a pick");
+            foreach (uint c in new uint[] { 0x13, 0x14, 0x16, 0x17, 0x1b, 0x1e, 0x1f })
+                Assert.That(AeonPagesSelfTest.AfterPick(c), Is.True, $"0x{c:x} comes only after a pick");
+        }
+
+        [Test]
+        public void TheStormCheckFailsWhileTheGamesYesNoOrNoticeIsUp()
+        {
+            // review of lane B373: a tab click never answers a list row, so the game's yes/no or notice window up
+            // while the storm clicks tabs means a stray Confirm got through, whatever state the control reads
+            Assert.That(AeonPagesSelfTest.PickFault(0x1a, dialog: true, choices: true), Is.Not.Null, "a yes/no over the stat list");
+            Assert.That(AeonPagesSelfTest.PickFault(0xd, dialog: true, choices: false), Is.Not.Null, "a notice over the roster");
+            Assert.That(AeonPagesSelfTest.PickFault(0x12, dialog: false, choices: false), Is.Null, "the ability list waits");
+            Assert.That(AeonPagesSelfTest.PickFault(0xd, dialog: false, choices: false), Is.Null, "the roster waits");
+            Assert.That(AeonPagesSelfTest.PickFault(0x15, dialog: false, choices: false), Is.Not.Null, "a pick's state counts alone");
         }
 
         [Test]
