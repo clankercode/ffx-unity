@@ -712,10 +712,14 @@ end, "Gives Yuna 1,000 AP, paid as battle AP")
 ### The bundled mod: Grant AP & Spheres
 
 `StreamingAssets/mods/grant-ap` (`api = 16`, `cheats = true`, off by default) organizes its Esc › Mods actions into
-collapsible sections with inline button rows: **Party AP** (`+100 AP`, `+1,000 AP`, `+1 S.Lv` for the party),
-**Spheres (+99)** (`Power ×99`, `Mana ×99`, `Speed ×99`, `Ability ×99`, and `All 4 ×99`), and **Party Members**
-(collapsed by default, with one inline button row per character). It refuses in battle before asking; FFXU refuses the
-rest. Turn it on in Settings › Mods, and turn on Allow cheat mods too.
+collapsible sections with inline button rows: **Party AP** (`+100 AP`, `+1,000 AP`, `+1 S.Lv` for the party); **Party
+Members** (collapsed by default, with one inline button row per character); and five sphere sections, each sphere with a
+`×1` and a `×99` button — **Basic Spheres** (with **All 4 ×99** too), **Magic & Skill Spheres**, **Key & Level
+Spheres**, **Stat Spheres** and **Travel Spheres** (lane B415). The 30 spheres are the kernel item table's
+`0x2046..0x2063`, granted by numeric ID. Every section is declared `cheats = true`, so the mod's whole page is locked
+while Allow cheat mods is off. Its button labels carry the kernel's English names (the mod does not read the game's text
+at run time); each grant's toast and log line name the sphere in the game's own text. It refuses in battle before
+asking; FFXU refuses the rest. Turn it on in Settings › Mods, and turn on Allow cheat mods too.
 
 ## API version 13
 
@@ -1345,9 +1349,12 @@ end)
   sectioned `ffxu.menu.action`, `ffxu.menu.remove` on sections/rows, `ffxu.cheats.grant_item` (single item, sphere aliases,
   batch list, `{item, amount}` pairs, gates, refusal, callback, summary, API 15 isolation), collapsible section folding
   (click, Enter, Left/Right, persisted across republish), inline button navigation (Left/Right, Enter, click, hover
-  description), button-aware filter flattening (including collapsed sections), and bundled `grant-ap` load & action checks.
+  description), button-aware filter flattening (including collapsed sections), the `cheats = true` section option and
+  the per-section cheats-off lock (through the loader), and bundled `grant-ap` load, action and coverage checks (every
+  sphere of the item table at ×1 and ×99).
 - Native `cheats` tests (`tools/native.sh test cheats`): AP and item-grant rules (`MsSaveItemUse`, cap at 99, partial
-  stack, full inventory refusal, request bounds, gate).
+  stack, full inventory refusal, request bounds, gate), and `grant_ap_sphere_list_matches_the_kernel` (the bundled
+  grant-ap's 30 sphere IDs and English names against the game's kernel item table).
 - EditMode `ModHostApi15OverkillTests` (API 15, `ModHostApi15OverkillTests.cs`): 88-byte FXBV parsing (overkill
   threshold/left, `SensorHidden` bit, `BitScan`, and 80-byte backward compatibility), a Lua test mod reading all API 15
   fields across unrevealed / Sensor / Scan / overkill / `NO_OVERKILL` transitions, API 14 isolation and read-only

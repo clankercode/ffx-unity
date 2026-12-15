@@ -2,14 +2,18 @@
 -- to grant AP (+100, +1,000, or +1 S.Lv) to the party or any individual character, and to grant x1 or x99 of every
 -- sphere item in the game's kernel item table (Power, Mana, Speed, Ability, Fortune, Attribute, Special, Skill, Wht/Blk
 -- Magic, Master, Lv. 1-4 Key, the ten stat-boost spheres, and the travel spheres Clear, Return, Friend, Teleport, Warp).
--- The sphere list below is the kernel item table's spheres (names as the game shows them, grant ID = 0x2000 + kernel
--- item index, contiguous 0x2046..0x2063). The mod does not scan the table in Lua: a measured scan is about 2.9 ms per
+-- The sphere list below is the kernel item table's spheres (grant ID = 0x2000 + kernel item index, contiguous
+-- 0x2046..0x2063). Its names are the kernel's English ones, written out here for the button labels only: the mod does
+-- not read the game's text at run time, so in another language the buttons still say Power, Mana, ... while the toast
+-- and log line of each grant name the sphere in the game's own text. The mod does not scan the table in Lua: a
+-- measured scan is about 2.9 ms per
 -- record over 112 records — three times the mod's load budget — so the list is pinned instead by the native test
 -- cheats::grant_ap_sphere_list_matches_the_kernel, which reads the kernel item table and fails on any wrong or stale
 -- ID. FFXU applies every grant on the game thread at the frame boundary through the game's own MsSaveAddAP /
 -- MsSaveItemUse, and shows one toast and one log line per grant. Refused, with the reason, in battle, with a game
 -- menu or the sphere grid open, during a room change, while saving, and while Settings › Mods › "Allow cheat mods"
--- is off (while cheats are off the host also draws this mod's sections collapsed and greyed).
+-- is off (while cheats are off the host also draws this mod's sections collapsed and greyed: each one is declared
+-- with cheats = true).
 
 local NAMES = { [0] = "Tidus", "Yuna", "Auron", "Kimahri", "Wakka", "Lulu", "Rikku" }
 local AMOUNTS = {
@@ -61,8 +65,8 @@ local BASIC_ALL4 = { 0x2046, 0x2047, 0x2048, 0x2049 }
 local function grant_item_id(items, amount)
   if ffxu.state.battle then
     -- FFXU cuts a toast to the pickup feed's one row, the reason ahead of the mod's name: this shows whole, with the
-    -- name cut ("Grant AP &…: not in battle (results pay AP)")
-    ffxu.ui.toast("Grant AP & Spheres: not in battle (results pay AP)")
+    -- name cut ("Grant AP &…: not in battle")
+    ffxu.ui.toast("Grant AP & Spheres: not in battle")
     return
   end
   ffxu.cheats.grant_item(items, amount)
@@ -70,6 +74,8 @@ end
 
 local function grant_ap(who, amount)
   if ffxu.state.battle then
+    -- FFXU cuts a toast to the pickup feed's one row, the reason ahead of the mod's name: this shows whole, with the
+    -- name cut ("Grant AP &…: not in battle (results pay AP)")
     ffxu.ui.toast("Grant AP & Spheres: not in battle (results pay AP)")
     return
   end
@@ -140,8 +146,7 @@ local function register_sphere_groups()
     ffxu.menu.section("sph-" .. g.id, g.label, {
       collapsed = true,
       cheats = true,
-      description = "Grant x1 or x99 of each " .. g.label:lower():gsub("spheres$", "sphere")
-        .. " to the inventory (names from the game's kernel).",
+      description = "Grant x1 or x99 of each " .. g.label:lower():gsub("spheres$", "sphere") .. " to the inventory.",
     })
     local row_no = 0
     for start = 1, #g.items, g.per_row do
