@@ -467,24 +467,47 @@ namespace FFXU.Modding
                 yield break;
             }
 
-            // Send a manual Defend tap and verify the turn advances cleanly.
-            int beforeActor = host.View.Current!.Menus.BattleCharacter;
-            uint tapUpdate = host.View.Current!.Update;
-            SelfTestInput.TapIfIdle(host, Defend, 2);
-            double manualWait = Time.realtimeSinceStartupAsDouble + 10.0;
-            bool manualAdvanced = false;
+            // Wait briefly for the manual command menu slide-in to settle, then confirm Attack -> Target menu opens cleanly.
+            yield return WaitFrames(20);
+            bool targetOpened = false;
+            uint lastTapU = 0;
+            double manualWait = Time.realtimeSinceStartupAsDouble + 12.0;
             while (!Late() && Time.realtimeSinceStartupAsDouble < manualWait)
             {
                 var s = host.View.Current;
-                if (s == null || !s.World.Battle) { manualAdvanced = true; break; }
-                if (s.Update > tapUpdate + 4 && (s.Menus.BattleWindow == 0 || s.Menus.BattleCharacter != beforeActor || BattleData.Shared.View.ActingActor != BattleView.NoActor))
+                if (s == null || !s.World.Battle) break;
+                if (s.Menus.BattleTarget.Open)
                 {
-                    manualAdvanced = true;
+                    targetOpened = true;
                     break;
                 }
+                if (unchecked(s.Update - lastTapU) >= 12 && SelfTestInput.TapIfIdle(host, Confirm, 2))
+                    lastTapU = s.Update;
                 yield return null;
             }
-            Finish(manualAdvanced, $"autoActions={actions.Count} manualMenu={manualMenuSeen} manualAdvanced={manualAdvanced}");
+            if (!targetOpened)
+            {
+                Finish(false, $"autoActions={actions.Count} manualMenu={manualMenuSeen} targetOpened=False");
+                yield break;
+            }
+            // Confirm the target so the manual turn executes cleanly with no stuck input.
+            yield return WaitFrames(6);
+            bool manualActed = false;
+            lastTapU = 0;
+            double execWait = Time.realtimeSinceStartupAsDouble + 12.0;
+            while (!Late() && Time.realtimeSinceStartupAsDouble < execWait)
+            {
+                var s = host.View.Current;
+                if (s == null || !s.World.Battle || BattleData.Shared.View.ActingActor != BattleView.NoActor || !s.Menus.BattleTarget.Open)
+                {
+                    manualActed = true;
+                    break;
+                }
+                if (unchecked(s.Update - lastTapU) >= 12 && SelfTestInput.TapIfIdle(host, Confirm, 2))
+                    lastTapU = s.Update;
+                yield return null;
+            }
+            Finish(manualActed, $"autoActions={actions.Count} manualMenu={manualMenuSeen} targetOpened={targetOpened} manualActed={manualActed}");
         }
 
         private IEnumerator RunChest(GameHost host)
