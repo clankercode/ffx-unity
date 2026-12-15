@@ -1808,9 +1808,7 @@ namespace FFXU.Runtime.UI
             if (!_loc.TryGetValue(key, out var value))
             {
                 value = Game.LocalizedText((uint)id, Language, flash);
-                _loc[key] = value = flash
-                    ? FFXU.Runtime.UI.Text.QuoteRules.TurnOpeningQuotes(value.Replace("@el@", "\n").Trim())
-                    : MessageView.Clean(value);
+                _loc[key] = value = flash ? value.Replace("@el@", "\n").Trim() : MessageView.Clean(value);
             }
             return value.Length == 0 ? fallback : value;
         }

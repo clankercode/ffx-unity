@@ -1,6 +1,6 @@
-// FFXU (lane B424, battle-ui-small): EditMode tests ensuring every FFXU text path (including Scan descriptions,
-// Sensor help, UiText.Raw, MessageView.Clean and MessageView.Rich) applies the game's context-based opening-quote
-// rule so straight double quotes from the Western table open with U+201C (“) and close with U+201D (”).
+// FFXU (lane B424, battle-ui-small): EditMode tests ensuring MessageView.Clean / Rich and SensorView Scan
+// rendering preserve native display-decoded opening quotes (U+201C / U+201D from message_text::display) without
+// double-converting explicit curly closing quotes (slot 0x65) or non-Western quotes.
 #nullable enable
 using System;
 using System.Text;
@@ -15,27 +15,30 @@ namespace FFXU.Tests
     public sealed class ScanQuoteTests
     {
         [Test]
-        public void MessageCleanAndRichTurnOpeningDoubleQuotesByContext()
+        public void MessageCleanAndRichDoNotDoubleConvertExplicitClosingQuotes()
         {
-            // Rikku's Scan description (owner report 2026-12-16_0018_nagi00_a):
-            // Western charset decodes straight quote (0x0c) as U+201D on both ends unless turned by context.
-            const string rawRikku = "She affectionately calls Yuna \u201dYunie\u201d as a nickname.";
-            const string wantRikku = "She affectionately calls Yuna \u201cYunie\u201d as a nickname.";
-            Assert.That(MessageView.Clean(rawRikku), Is.EqualTo(wantRikku));
-            Assert.That(MessageView.Rich(rawRikku), Is.EqualTo(wantRikku));
+            // Native message_text::display (lane B16b) turns only Western slot 0x0c (straight quote) by context,
+            // intentionally preserving explicit curly closing quotes (slot 0x65, U+201D) and non-Western quotes
+            // (tested in native/ffx-unity-core/src/message_text/tests.rs:371-374: "\u201d \u201c").
+            // MessageView.Clean / Rich run AFTER native decoding and must NOT double-convert those preserved U+201D
+            // quotes into U+201C.
+            Assert.That(MessageView.Clean("\u201d \u201c"), Is.EqualTo("\u201d \u201c"),
+                "explicit curly closing quote U+201D preserved by native must not be turned into U+201C");
+            Assert.That(MessageView.Rich("\u201d \u201c"), Is.EqualTo("\u201d \u201c"),
+                "MessageView.Rich must not double-convert explicit U+201D");
+            Assert.That(MessageView.Clean("Say \u201dkeep\u201d"), Is.EqualTo("Say \u201dkeep\u201d"),
+                "already-decoded text with U+201D after space must not be altered by C# markup pass");
 
-            // Start of line, after newline, after opening bracket, after colour code.
-            Assert.That(MessageView.Clean("\u201dSin\u201d?"), Is.EqualTo("\u201cSin\u201d?"));
-            Assert.That(MessageView.Clean("A:\n\u201dx\u201d (\u201dy\u201d)"), Is.EqualTo("A:\n\u201cx\u201d (\u201cy\u201d)"));
-            Assert.That(MessageView.Clean("Say {0a:41}\u201dhello\u201d"), Is.EqualTo("Say \u201chello\u201d"));
-
-            // Apostrophes and already-correct quotes remain untouched.
+            // Opening/closing quotes already turned by native display decode, colour codes, and apostrophes pass through cleanly.
+            const string decodedRikku = "She affectionately calls Yuna \u201cYunie\u201d as a nickname.";
+            Assert.That(MessageView.Clean(decodedRikku), Is.EqualTo(decodedRikku));
+            Assert.That(MessageView.Rich(decodedRikku), Is.EqualTo(decodedRikku));
+            Assert.That(MessageView.Clean("Say {0a:41}\u201chello\u201d"), Is.EqualTo("Say \u201chello\u201d"));
             Assert.That(MessageView.Clean("don\u2019t run \u2019em"), Is.EqualTo("don\u2019t run \u2019em"));
-            Assert.That(MessageView.Clean(wantRikku), Is.EqualTo(wantRikku), "idempotent on already-turned text");
         }
 
         [Test]
-        public void ScanCardTurnsOpeningQuoteInRikkuDescription()
+        public void ScanCardPreservesNativeOpeningQuotesInRikkuDescription()
         {
             var root = new VisualElement();
             var helpBox = new VisualElement();
@@ -46,9 +49,9 @@ namespace FFXU.Tests
 
             var sensorView = new SensorView(root, helpBox, helpLabel, false, scanLayer);
 
-            // Build a minimal valid FXSN record with ScanOpen=true and Rikku's description payload.
+            // Build a minimal valid FXSN record with ScanOpen=true and Rikku's native display-decoded description.
             byte[] nameBytes = Encoding.ASCII.GetBytes("Rikku");
-            byte[] helpBytes = Encoding.UTF8.GetBytes("She affectionately calls Yuna \u201dYunie\u201d as a nickname.");
+            byte[] helpBytes = Encoding.UTF8.GetBytes("She affectionately calls Yuna \u201cYunie\u201d as a nickname.");
             var record = BuildScanRecord(nameBytes, helpBytes);
             var sensor = new SensorState();
             Assert.That(sensor.Parse(record, record.Length), Is.True);

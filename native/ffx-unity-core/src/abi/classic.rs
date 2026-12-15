@@ -1064,6 +1064,33 @@ mod tests {
             "Yuna \u{201c}Yunie\u{201d}",
             "ffxu_decode_text must turn opening straight quotes (0x0c) into U+201C"
         );
+
+        // Explicit curly slots (0x65 = U+201D, 0x64 = U+201C) are preserved verbatim by display decoding.
+        let explicit_curly: &[u8] = &[0x30 + 0x65, 0x3a, 0x30 + 0x64];
+        let n2 = unsafe {
+            ffxu_decode_text(
+                null_mut(),
+                explicit_curly.as_ptr(),
+                explicit_curly.len() as u32,
+                c"us".as_ptr(),
+                out.as_mut_ptr(),
+                out.len() as u32,
+            )
+        };
+        assert!(n2 > 0, "ffxu_decode_text returned {n2} on explicit curly slots");
+        let decoded_curly = unsafe { std::ffi::CStr::from_ptr(out.as_ptr()) }.to_str().unwrap();
+        assert_eq!(
+            decoded_curly,
+            "\u{201d} \u{201c}",
+            "explicit curly closing quote slot 0x65 must remain U+201D"
+        );
+
+        // Lossless Classic::decode stays unchanged for editors / round-trips.
+        assert_eq!(
+            classic().decode("us", bytes).as_deref(),
+            Some("Yuna \u{201d}Yunie\u{201d}"),
+            "lossless Classic::decode must keep raw table glyph U+201D for slot 0x0c"
+        );
         let _ = std::fs::remove_dir_all(&cache);
     }
 }
