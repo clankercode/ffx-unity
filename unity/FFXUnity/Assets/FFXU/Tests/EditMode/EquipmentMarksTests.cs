@@ -431,5 +431,212 @@ namespace FFXU.Tests
             Assert.That(saleMark.style.display.value, Is.Not.EqualTo(DisplayStyle.None));
             Assert.That(noneMark.style.display.value, Is.EqualTo(DisplayStyle.None));
         }
+
+        [Test]
+        public void SellFavouriteWithIdenticalDuplicateSellsOnlyOneConfirmedPiece()
+        {
+            var store = EquipmentMarksStore.Current;
+            store.SetSaveIdentity("test-fav-dup-sale");
+
+            var s = new ShopState
+            {
+                Flags = ShopState.FlagOpen | ShopState.FlagWeaponShop | ShopState.FlagReady | ShopState.FlagInputReady,
+                Update = 10,
+                Page = ShopPage.SellList,
+                ActiveTab = 1,
+                ListCursor = 0,
+                ListVisible = 9,
+                ListColumns = 1,
+                Gil = 1000,
+                EquipUsed = 3,
+                EquipMax = 200,
+            };
+            // Two identical Favourite swords in slots 0 and 1, plus one unmarked sword in slot 2.
+            s.Sell.Add(MakeShopGear(0, 101, 0, false, 500, sellable: true, equipped: false, 2, 0x8001));
+            s.Sell.Add(MakeShopGear(1, 101, 0, false, 500, sellable: true, equipped: false, 2, 0x8001));
+            s.Sell.Add(MakeShopGear(2, 102, 0, false, 300, sellable: true, equipped: false, 1, 0x8002));
+            s.ListCount = (ushort)s.Sell.Count;
+
+            store.SetMark(GearIdentity.FromShopEntry(s.Sell[0]), EquipmentMark.Favourite);
+            store.SetMark(GearIdentity.FromShopEntry(s.Sell[1]), EquipmentMark.Favourite);
+
+            var view = new ShopView(new VisualElement(), null);
+            var text = new FakeShopText();
+            view.RenderStagedForTest(s, text, classic: false);
+            view.ClickActionForTest();
+            Assert.That(view.OwnModalOpen, Is.True);
+            view.ConfirmOwnModalForTest(true);
+            Assert.That(view.Driver.SellingBatch, Is.True);
+
+            double now = 1.0;
+            var soldSlots = new List<ushort>();
+            for (int tick = 0; tick < 200 && view.Driver.Busy; tick++)
+            {
+                s.Update += 6;
+                now += 0.05;
+                int scan = view.Driver.NextScan(s, shopMaskUp: true, blocked: false, playerActed: false, now);
+                if (scan == 0) continue;
+                if (s.Page == ShopPage.SellList)
+                {
+                    if (scan == ShopDriver.ScanDown && s.ListCursor + 1 < s.Sell.Count) s.ListCursor++;
+                    else if (scan == ShopDriver.ScanUp && s.ListCursor > 0) s.ListCursor--;
+                    else if (scan == ShopDriver.ScanConfirm)
+                    {
+                        s.Page = ShopPage.SellConfirm;
+                        s.Flags |= ShopState.FlagDialogOpen | ShopState.FlagDialogYesNo;
+                        s.DialogCursor = 1;
+                    }
+                }
+                else if (s.Page == ShopPage.SellConfirm)
+                {
+                    if (scan == ShopDriver.ScanUp) s.DialogCursor = 0;
+                    else if (scan == ShopDriver.ScanConfirm && s.DialogCursor == 0)
+                    {
+                        var sold = s.Sell[s.ListCursor];
+                        soldSlots.Add(GearIdentity.NormalizeSlot(sold.Id));
+                        s.Gil += (uint)sold.Price;
+                        s.EquipUsed--;
+                        // Real FFX leaves an empty slot in s.Sell rather than shrinking s.Sell.Count.
+                        s.Sell[s.ListCursor] = new ShopEntry { Flags = ShopEntry.FlagEmpty };
+                        s.Page = ShopPage.SellList;
+                        s.Flags = (ushort)(s.Flags & ~(ShopState.FlagDialogOpen | ShopState.FlagDialogYesNo));
+                    }
+                }
+            }
+
+            Assert.That(view.Driver.Busy, Is.False);
+            Assert.That(soldSlots, Is.EqualTo(new ushort[] { 0 }),
+                "confirming sale of one favourite must never also sell a second identical favourite");
+            Assert.That(s.Gil, Is.EqualTo(1500u));
+            Assert.That(s.Sell[1].IsEmpty, Is.False, "second identical favourite must remain owned");
+        }
+
+        [Test]
+        public void RemoveExactDoesNotDeleteMarkedDuplicateWhenUnmarkedDuplicateIsSold()
+        {
+            var store = EquipmentMarksStore.Current;
+            store.SetSaveIdentity("test-unmarked-dup-sale");
+
+            var favSword = Id(5, 100, 0, false, 2, 0x8001);
+            var unmarkedSword = Id(8, 100, 0, false, 2, 0x8001); // identical fingerprint, unmarked
+            store.SetMark(in favSword, EquipmentMark.Favourite);
+
+            // Selling the unmarked duplicate in slot 8 must NOT remove slot 5's Favourite mark.
+            Assert.That(store.RemoveExact(in unmarkedSword), Is.False,
+                "unmarked slot 8 has no mark to remove");
+            Assert.That(store.GetMark(in favSword), Is.EqualTo(EquipmentMark.Favourite),
+                "selling an unmarked duplicate must preserve the Favourite mark on slot 5");
+        }
+
+        [Test]
+        public void SellAllAtMaxGilRemovesSoldMarkWithoutTransferringToDuplicate()
+        {
+            var store = EquipmentMarksStore.Current;
+            store.SetSaveIdentity("test-max-gil-dup");
+
+            var s = new ShopState
+            {
+                Flags = ShopState.FlagOpen | ShopState.FlagWeaponShop | ShopState.FlagReady | ShopState.FlagInputReady,
+                Update = 10,
+                Page = ShopPage.SellConfirm,
+                ActiveTab = 1,
+                ListCursor = 0,
+                ListVisible = 9,
+                ListColumns = 1,
+                Gil = 999_999_999u, // max gil: selling does not increase Gil
+                EquipUsed = 2,
+                EquipMax = 200,
+            };
+            var marked = MakeShopGear(5, 100, 0, false, 500, sellable: true, equipped: false, 2, 0x8001);
+            var dupUnmarked = MakeShopGear(8, 100, 0, false, 500, sellable: true, equipped: false, 2, 0x8001);
+            s.Sell.Add(marked);
+            s.Sell.Add(dupUnmarked);
+            s.ListCount = 2;
+
+            var markedId = GearIdentity.FromShopEntry(in marked);
+            var dupId = GearIdentity.FromShopEntry(in dupUnmarked);
+            store.SetMark(in markedId, EquipmentMark.ForSale);
+
+            var view = new ShopView(new VisualElement(), null);
+            var text = new FakeShopText();
+            // Frame 1: in SellConfirm for slot 5 at max gil.
+            view.RenderStagedForTest(s, text, classic: false);
+
+            // Frame 2: sale completes -> slot 5 becomes empty, EquipUsed drops 2 -> 1, Gil stays 999,999,999, Sell.Count stays 2.
+            s.Page = ShopPage.SellList;
+            s.EquipUsed = 1;
+            s.Sell[0] = new ShopEntry { Flags = ShopEntry.FlagEmpty };
+            view.RenderStagedForTest(s, text, classic: false);
+
+            Assert.That(store.GetMark(in dupId), Is.EqualTo(EquipmentMark.None),
+                "at max gil with fixed Sell list slots, sold item's mark must be removed and never migrate to an identical unmarked duplicate");
+        }
+
+        [Test]
+        public void SellBatchStopsCleanlyOnInterruptsAndNeverConfirmsWrongRow()
+        {
+            var store = EquipmentMarksStore.Current;
+            store.SetSaveIdentity("test-batch-interrupt");
+
+            var s = new ShopState
+            {
+                Flags = ShopState.FlagOpen | ShopState.FlagWeaponShop | ShopState.FlagReady | ShopState.FlagInputReady,
+                Update = 10,
+                Page = ShopPage.SellList,
+                ActiveTab = 1,
+                ListCursor = 0,
+                ListVisible = 9,
+                ListColumns = 1,
+                Gil = 1000,
+                EquipUsed = 4,
+                EquipMax = 200,
+            };
+            s.Sell.Add(MakeShopGear(0, 100, 0, false, 200, sellable: true, equipped: false, 2, 0x8001)); // unmarked
+            s.Sell.Add(MakeShopGear(1, 101, 0, false, 500, sellable: true, equipped: false, 2, 0x8002)); // ForSale
+            s.Sell.Add(MakeShopGear(2, 102, 0, false, 900, sellable: true, equipped: false, 2, 0x8003)); // Favourite
+            s.Sell.Add(MakeShopGear(3, 103, 0, false, 400, sellable: true, equipped: false, 2, 0x8004)); // ForSale
+            s.ListCount = 4;
+
+            store.SetMark(GearIdentity.FromShopEntry(s.Sell[1]), EquipmentMark.ForSale);
+            store.SetMark(GearIdentity.FromShopEntry(s.Sell[2]), EquipmentMark.Favourite);
+            store.SetMark(GearIdentity.FromShopEntry(s.Sell[3]), EquipmentMark.ForSale);
+
+            var view = new ShopView(new VisualElement(), null);
+            var text = new FakeShopText();
+            view.RenderStagedForTest(s, text, classic: false);
+            view.ClickSellMarkedForTest();
+            view.ConfirmOwnModalForTest(true);
+            Assert.That(view.Driver.SellingBatch, Is.True);
+
+            // Step 1: moves cursor toward slot 1.
+            s.Update += 6;
+            int scan1 = view.Driver.NextScan(s, shopMaskUp: true, blocked: false, playerActed: false, now: 1.0);
+            Assert.That(scan1, Is.EqualTo(ShopDriver.ScanDown));
+
+            // Simulate stray game cursor landing on Favourite (row 2) while SellConfirm unexpectedly opens:
+            // SellBatch must NOT confirm Yes on a non-target row (must cancel/abort instead)!
+            s.ListCursor = 2;
+            s.Page = ShopPage.SellConfirm;
+            s.Flags |= ShopState.FlagDialogOpen | ShopState.FlagDialogYesNo;
+            s.DialogCursor = 0; // even if cursor were already on Yes!
+            s.Update += 6;
+            int scanOnWrongRow = view.Driver.NextScan(s, shopMaskUp: true, blocked: false, playerActed: false, now: 1.1);
+            Assert.That(scanOnWrongRow, Is.Not.EqualTo(ShopDriver.ScanConfirm),
+                "SellBatch must never send Confirm on SellConfirm when cursor is on a Favourite / non-target row");
+            Assert.That(view.Driver.SellingBatch, Is.False, "SellBatch aborts cleanly on mismatch");
+
+            // Restart batch and verify playerActed (Esc/MouseBack) stops cleanly mid-batch.
+            s.Page = ShopPage.SellList;
+            s.Flags = (ushort)(s.Flags & ~(ShopState.FlagDialogOpen | ShopState.FlagDialogYesNo));
+            s.ListCursor = 0;
+            view.RenderStagedForTest(s, text, classic: false);
+            view.ClickSellMarkedForTest();
+            view.ConfirmOwnModalForTest(true);
+            Assert.That(view.Driver.SellingBatch, Is.True);
+            s.Update += 6;
+            int scanInterrupt = view.Driver.NextScan(s, shopMaskUp: true, blocked: false, playerActed: true, now: 2.0);
+            Assert.That(scanInterrupt, Is.EqualTo(0));
+            Assert.That(view.Driver.SellingBatch, Is.False);
+        }
     }
 }
