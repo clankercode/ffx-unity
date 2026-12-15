@@ -581,7 +581,7 @@ namespace FFXU.Tests
         [Test]
         public void UnmarkedLinesAmongTheRowsAreShownInPlaceNeverRunTogether()
         {
-            // lane B180 (owner 2026-12-10 00:39): Assign Positions lists the players already placed (blue, no row mark)
+            // lane B180 (owner 2026-12-10 00:39): Assign Positions lists the players already placed (grey, no row mark)
             // between the ones to pick; each ran into the row above it, drawn over the next row in its fixed height
             const string text = "{09:30}{0a:42}Head{03}{0a:41}{10:30}P0\n{10:31}P1\n{10:32}P2\n{10:33}P3\n"
                 + "{0a:42}Placed1{0a:41}\n{10:34}P4\n{0a:42}Placed2{0a:41}";
@@ -593,8 +593,8 @@ namespace FFXU.Tests
             var lines = view.Lines;
             Assert.That(lines, Is.Not.Null);
             Assert.That(lines!.Row, Is.EqualTo(new[] { 0, 1, 2, 3, -1, 4, -1 }), "the placed players sit where the game lists them");
-            Assert.That(lines.Text[4], Does.Contain("Placed1").And.Not.Contain("P4"), "its own line, in the game's blue");
-            Assert.That(lines.Text[6], Does.Contain("Placed2").And.Not.Contain("P3"), "its own line, in the game's blue");
+            Assert.That(lines.Text[4], Does.Contain("Placed1").And.Not.Contain("P4"), "its own line, in the game's grey");
+            Assert.That(lines.Text[6], Does.Contain("Placed2").And.Not.Contain("P3"), "its own line, in the game's grey");
             Assert.That(lines.LineOf(4), Is.EqualTo(5), "the game's row 4 is drawn on line 5");
             Assert.That(lines.LineOf(-1), Is.EqualTo(-1));
             // marks past the game's rows (shown, never picked) are lines of their own too
@@ -608,19 +608,20 @@ namespace FFXU.Tests
         public void ARunOfPlacedPlayersEndsItsColourBeforeTheNextRow()
         {
             // lane B299 (owner 2026-12-13 22:21, "jumal and jassu should not be marked as selected"): Assign Positions
-            // draws the placed players in blue and puts the colour back ({0a:41}) alone on the line before the next
-            // row's mark; that line has nothing to read, and skipping it left the next players to pick blue too
+            // draws the placed players in grey ({0a:42}, the game's dimmed name: lane B376 put FFXU's colours to the
+            // game's) and puts the colour back ({0a:41}) alone on the line before the next row's mark; that line has
+            // nothing to read, and skipping it left the next players to pick grey too
             const string text = "{09:30}{0a:42}Placed0\n{0a:41}{10:30}Free0\n{0a:42}Placed1\n{0a:42}Placed2\n{0a:41}"
                 + "{10:31}Free1\n{0a:42}Placed3\n{0a:41}{10:32}Free2";
             var view = FFXU.Runtime.UI.MessageView.Layout(text, 3, 1);
             Assert.That(view.Lines!.Row, Is.EqualTo(new[] { 0, -1, -1, 1, -1, 2 }));
-            string blue = "<color=#8bb8ff>";
-            Assert.That(view.Body, Does.Contain(blue + "Placed0"));
+            string grey = "<color=#8c8c8c>";
+            Assert.That(view.Body, Does.Contain(grey + "Placed0"));
             foreach (var free in new[] { 0, 1, 2 })
                 Assert.That(view.Options[free], Does.Not.Contain("<color="), "a player to pick is drawn white: " + free);
-            Assert.That(view.Lines.Text[1], Does.Contain(blue + "Placed1"));
-            Assert.That(view.Lines.Text[2], Does.Contain(blue + "Placed2"));
-            Assert.That(view.Lines.Text[4], Does.Contain(blue + "Placed3"));
+            Assert.That(view.Lines.Text[1], Does.Contain(grey + "Placed1"));
+            Assert.That(view.Lines.Text[2], Does.Contain(grey + "Placed2"));
+            Assert.That(view.Lines.Text[4], Does.Contain(grey + "Placed3"));
             Assert.That(view.Lines.Text[3], Is.SameAs(view.Options[1]), "a row shown is the row the game walks");
         }
 
