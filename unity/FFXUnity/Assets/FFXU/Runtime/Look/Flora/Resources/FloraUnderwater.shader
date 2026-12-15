@@ -18,15 +18,17 @@ Shader "Hidden/FFXU/Look/FloraUnderwater"
     float _MaxDistance;
 
     struct SeaAttributes { float3 p : POSITION; float3 n : NORMAL; float2 uv : TEXCOORD0; float4 c : COLOR; };
-    struct SeaVaryings { float4 clip : SV_POSITION; float3 world : TEXCOORD0; float3 uvKind : TEXCOORD1; float3 colour : TEXCOORD2; };
+    struct SeaVaryings { float4 clip : SV_POSITION; float3 world : TEXCOORD0; float4 uvKind : TEXCOORD1; float3 colour : TEXCOORD2; };
 
     SeaVaryings SeaVert(SeaAttributes i, uint svInstanceID : SV_InstanceID)
     {
         SeaVaryings o;
         FloraSeaItem b = _FloraSea[_InstanceBase + (int)svInstanceID];
         float t = _FoliageWind.w;
-        float h1 = FoliageHash(b.seed * 23.1 + 1.9);
-        float h2 = FoliageHash(b.seed * 47.3 + 6.7);
+        float bladeId = floor(i.c.b * 4.0 + .5);
+        float bladeSeed = b.kind < 1.5 ? FoliageHash2(b.seed, 3.0 + bladeId * 7.0) : b.seed;
+        float h1 = FoliageHash2(bladeSeed, 5.0);
+        float h2 = FoliageHash2(b.seed, 7.0);
 
         float far = length(b.position - GetCameraPositionWS());
         float maxD = b.kind > 2.5 ? min(_MaxDistance, 220.0) : _MaxDistance;
@@ -38,9 +40,10 @@ Shader "Hidden/FFXU/Look/FloraUnderwater"
         // lane B295: no sea grass clump, kelp ribbon or coral fan fills the camera's view (cutscene cameras included)
         if (b.kind < 2.5) fade *= FloraViewFade(b.position, b.scale.y);
 
-        float ang = b.seed * 6.2831853 + (b.kind > 2.5 ? t * (280 * FOLIAGE_W) : 0);
+        float ang = FoliageHash2(b.seed, 1.0) * 6.2831853 + (b.kind > 2.5 ? t * (280 * FOLIAGE_W) : 0);
         float ca = cos(ang), sa = sin(ang);
-        float3 scaled = float3(i.p.x * b.scale.x, i.p.y * b.scale.y, i.p.z * b.scale.x) * fade;
+        float bladeH = b.kind < .5 ? lerp(.84, 1.16, FoliageHash2(bladeSeed, 9.0)) : 1.0;
+        float3 scaled = float3(i.p.x * b.scale.x, i.p.y * b.scale.y * bladeH, i.p.z * b.scale.x) * fade;
         float3 lp = float3(scaled.x * ca - scaled.z * sa, scaled.y, scaled.x * sa + scaled.z * ca);
         float3 ln = float3(i.n.x * ca - i.n.z * sa, i.n.y, i.n.x * sa + i.n.z * ca);
         float3 world = b.position + lp;
@@ -49,16 +52,20 @@ Shader "Hidden/FFXU/Look/FloraUnderwater"
         if (b.kind < .5) // sea grass: fluid S-wave sway in the current
         {
             float amp = clamp(b.scale.y * .26, .6, 2.4);
-            float3 sway = FoliageCurrentOffset(world, pow(weight, 1.35), b.seed + i.c.b * .25, amp);
-            float wave = sin(t * (380 * FOLIAGE_W) + b.seed * 6.2831853 - weight * 3.2) * weight * b.scale.y * .07;
-            world += sway + float3(wave, 0, wave * .6);
+            float3 sway = FoliageCurrentOffset(world, pow(weight, 1.35), bladeSeed, amp);
+            float wPhase = FoliageHash2(bladeSeed, 13.0) * 6.2831853;
+            float wAng = FoliageHash2(bladeSeed, 19.0) * 6.2831853;
+            float wave = sin(t * (380 * FOLIAGE_W) + wPhase - weight * 3.2) * weight * b.scale.y * .07;
+            world += sway + float3(cos(wAng) * wave, 0, sin(wAng) * wave);
         }
         else if (b.kind < 1.5) // tall kelp ribbon: slow broad billow + undulating ribbon wave
         {
             float amp = clamp(b.scale.y * .22, 1.2, 4.2);
-            float3 sway = FoliageCurrentOffset(world, pow(weight, 1.25), b.seed, amp);
-            float undulate = sin(t * (260 * FOLIAGE_W) + b.seed * 6.2831853 - weight * 4.5) * weight * b.scale.y * .09;
-            world += sway + float3(undulate, 0, -undulate * .7);
+            float3 sway = FoliageCurrentOffset(world, pow(weight, 1.25), bladeSeed, amp);
+            float uPhase = FoliageHash2(bladeSeed, 13.0) * 6.2831853;
+            float uAng = FoliageHash2(bladeSeed, 19.0) * 6.2831853;
+            float undulate = sin(t * (260 * FOLIAGE_W) + uPhase - weight * 4.5) * weight * b.scale.y * .09;
+            world += sway + float3(cos(uAng) * undulate, 0, sin(uAng) * undulate);
         }
         else if (b.kind < 2.5) // lacy branching coral: stiff base, gentle tip flex
         {
@@ -66,7 +73,7 @@ Shader "Hidden/FFXU/Look/FloraUnderwater"
         }
         else // drifting underwater plant matter
         {
-            float ph = b.seed * 6.2831853;
+            float ph = FoliageHash2(b.seed, 13.0) * 6.2831853;
             float3 drift = float3(
                 sin(t * (112 * FOLIAGE_W) + ph) * 8.0 + sin(t * (288 * FOLIAGE_W) + ph * 1.7) * 2.5,
                 sin(t * (144 * FOLIAGE_W) + ph * 1.3 + .7) * 3.5,
@@ -94,12 +101,12 @@ Shader "Hidden/FFXU/Look/FloraUnderwater"
 
         float3 rgb = palette * b.colour.rgb * i.c.g;
         if (b.kind < 2.5)
-            rgb = FoliageShade(rgb, world, normalize(ln), weight, b.seed, 5, .52, .58);
+            rgb = FoliageShade(rgb, world, normalize(ln), weight, bladeSeed, 5, .52, .58);
         else
             rgb *= 1.05;
 
         o.world = world;
-        o.uvKind = float3(i.uv.x, i.uv.y, b.kind);
+        o.uvKind = float4(i.uv.x, i.uv.y, b.kind, bladeSeed);
         o.colour = rgb;
         o.clip = TransformWorldToHClip(world);
         if (fade <= 0) o.clip = float4(2, 2, 2, 1);
@@ -119,9 +126,14 @@ Shader "Hidden/FFXU/Look/FloraUnderwater"
         }
         else if (i.uvKind.z < 1.5)
         {
-            // subtle organic longitudinal vein texture on sea grass & kelp blades
-            float stripe = .88 + .18 * sin(i.world.y * 2.2 + i.world.x * 1.4);
-            col *= stripe;
+            // lane B394: subtle blade-local longitudinal midrib and vein ribs in UV space (never world space)
+            float u = i.uvKind.x;
+            float v = i.uvKind.y;
+            float midrib = exp(-pow((u - .5) * 4.2, 2.0)) * .07;
+            float ridgeFreq = lerp(4.5, 8.5, FoliageHash2(i.uvKind.w, 61.0));
+            float ridgePhase = FoliageHash2(i.uvKind.w, 67.0) * 6.2831853;
+            float veins = sin((u - .5) * ridgeFreq * 3.14159265 + ridgePhase) * .035 * (1.0 - v * .35);
+            col *= (.96 + midrib + veins);
         }
         float depth = -TransformWorldToView(i.world).z;
         float3 c = Fog(col, depth);
