@@ -86,6 +86,8 @@ namespace FFXU.Modding
             internal bool IsPrimers;
             internal bool IsSaveEditor;
             internal bool IsBlitzGoals;
+            internal bool IsAbilityCurator; // API 30 (lane B431)
+            internal bool AbilityLearn;
         }
 
         private readonly List<PendingGrant> _grants = new List<PendingGrant>();
@@ -112,6 +114,7 @@ namespace FFXU.Modding
             if (m.Manifest.Api >= 18) Api18Cheats(m, cheats);
             if (m.Manifest.Api >= 25) Api25Cheats(m, cheats);
             if (m.Manifest.Api >= 26) Api26Cheats(m, cheats);
+            if (m.Manifest.Api >= 30) Api30Cheats(m, cheats); // lane B431
             ffxu.Set("cheats", ReadOnly(m, cheats, "ffxu.cheats"));
         }
 
@@ -251,6 +254,7 @@ namespace FFXU.Modding
             [NoPrimersReason] = "no primers in saves",
             [NothingNewReason] = "nothing new in saves",
             [DroppedRequest] = "game dropped it",
+            [CuratorMissing] = "no cheat support",
             ["too many grants are waiting for the game"] = "too many grants waiting",
             ["no game is loaded"] = "no game loaded",
             // the game's gates
@@ -261,6 +265,15 @@ namespace FFXU.Modding
             ["not while a save is written or loaded"] = "save in progress",
             ["not during a room change"] = "room is changing",
             ["not during a cutscene or while the menu is locked"] = "cutscene / menu locked",
+            ["not while the Abilities list is not waiting"] = "abilities list busy", // lane B431
+            // the ability curator's rules (lane B431)
+            ["only the party's abilities can be curated"] = "not a party ability",
+            ["the game's starting abilities could not be read"] = "no starting data",
+            ["the last learned ability in its tab"] = "last in its tab",
+            ["Kimahri's starting Ronso Rages stay"] = "starting Rage stays",
+            ["abilities a character starts with stay"] = "starting ability stays",
+            ["only an ability the curator unlearned can be learned again"] = "not unlearned here",
+            ["the game did not keep the change"] = "change not kept",
             // the game's jobs
             ["the front line must keep at least one member"] = "front line needs 1+",
             ["the game refused the party swap"] = "party swap refused",
@@ -576,16 +589,26 @@ namespace FFXU.Modding
         /// </summary>
         public void PollCheats()
         {
+            SyncKeep(); // lane B431 review: the game keeps nothing unlearned while cheats are off or the curator mod stops
             if (_grants.Count == 0 || _services is not IModCheats cheats) return;
             var itemCheats = _services as IModItemCheats;
             var airshipCheats = _services as IModAirshipCheats;
             var primerCheats = _services as IModPrimerCheats;
             var saveEditor = _services as IModSaveEditor;
             var blitzCheats = _services as IModBlitzScorersCheats;
+            var curator = _services as IModAbilityCurator;
             for (int i = 0; i < _grants.Count; i++)
             {
                 var g = _grants[i];
-                if (g.IsSaveEditor)
+                if (g.IsAbilityCurator)
+                {
+                    if (curator == null) { _grants.RemoveAt(i--); AnsweredAbilityCurator(g, null); continue; }
+                    int state = curator.AbilityCuratorResult(g.Ticket, out string json);
+                    if (state == 0) continue;
+                    _grants.RemoveAt(i--);
+                    AnsweredAbilityCurator(g, state > 0 ? json : null);
+                }
+                else if (g.IsSaveEditor)
                 {
                     if (saveEditor == null) { _grants.RemoveAt(i--); AnsweredSaveEditor(g, null); continue; }
                     int state = saveEditor.SaveEditorResult(g.Ticket, out string json);

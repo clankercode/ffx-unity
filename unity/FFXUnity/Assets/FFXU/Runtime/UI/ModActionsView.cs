@@ -57,6 +57,17 @@ namespace FFXU.Runtime.UI
         /// <summary>Lane B396: Mods › Logs, the last row of the mods list.</summary>
         private readonly ModLogsView _logs;
         internal const string LogsRow = "Logs";
+        // lane B435: the page's own Back and Resume (mouse, keys and pad), the last stop of every level's ring
+        internal const string BackText = "‹ Back", ResumeText = "Resume";
+        private const int NavCount = 2;
+        private readonly VisualElement _nav;
+        private readonly Button[] _navButtons = new Button[NavCount];
+        private bool _navOn;
+        private int _navCursor;
+        /// The menu goes back a page (the mods list is this page's first one): PauseView's Back.
+        internal Action Leave = () => { };
+        /// The game goes on: PauseView's Resume.
+        internal Action Resume = () => { };
 
         internal VisualElement Root => _root;
         internal Level Current => _level;
@@ -84,6 +95,12 @@ namespace FFXU.Runtime.UI
         internal bool FilterFocused => _filterOn && _filter.panel?.focusController?.focusedElement is VisualElement f && (f == _filter || _filter.Contains(f));
         /// <summary>The box has the keys or is about to (Tab was pressed; it takes them next frame).</summary>
         internal bool FilterHasKeys => _filterOn && (_focusFrom >= 0 || FilterFocused);
+        internal bool OnNav => _shown && _navOn;
+        internal int NavCursor => _navCursor;
+        internal bool NavFocused(int which) => _navButtons[which].ClassListContains("pc-mod-btn-focused");
+        internal IReadOnlyList<Button> NavButtonsForTest => _navButtons;
+        internal void PressNavForTest(int which) => PressNav(which);
+        internal void HoverNavForTest(int which) => HoverNav(which);
 
         internal ModActionsView(VisualElement parent, Ui ui)
         {
@@ -115,10 +132,42 @@ namespace FFXU.Runtime.UI
             _logs = new ModLogsView(_root);
             _logs.Note = ModActions.SetNote;
             _logs.Moved = () => Ui.Text(_description, _logs.Describe());
+            // review of lane B435: the pointer on one of the logs' own controls takes the turn from Back / Resume
+            _logs.InnerPointer = () =>
+            {
+                if (!_shown || !(_navOn || _logs.OuterFocus)) return;
+                _navOn = false;
+                _logs.OuterFocus = false;
+                Present();
+            };
             _description = Ui.Label(_root, "ui-copy", "");
             _description.AddToClassList("pc-mods-description");
             _note = Ui.Label(_root, "ui-copy", "");
             _note.AddToClassList("pc-mods-note");
+            // lane B435: Back and Resume under every page (the last stop of the ring: Navigate)
+            _nav = new VisualElement { name = "pc-mod-nav", pickingMode = PickingMode.Ignore };
+            _nav.AddToClassList("pc-mod-nav");
+            for (int i = 0; i < NavCount; i++)
+            {
+                int which = i;
+                var button = new Button
+                {
+                    name = i == NavBack ? "pc-mod-nav-back" : "pc-mod-nav-resume",
+                    text = i == NavBack ? BackText : ResumeText,
+                    tooltip = i == NavBack
+                        ? "Back one page (Esc, the pad's B and the mouse's back button do the same)"
+                        : "Close the menu and play on",
+                    focusable = false,
+                    usageHints = UsageHints.DynamicColor,
+                };
+                button.AddToClassList("pc-mod-btn");
+                button.AddToClassList("pc-mod-nav-btn");
+                button.RegisterCallback<PointerEnterEvent>(_ => HoverNav(which));
+                button.RegisterCallback<ClickEvent>(e => { PressNav(which); e.StopPropagation(); });
+                _navButtons[i] = button;
+                _nav.Add(button);
+            }
+            _root.Add(_nav);
             Ui.Show(_filter, false);
             OptionsPanel.Move(_root, false);
         }
@@ -131,6 +180,7 @@ namespace FFXU.Runtime.UI
             _filter.SetValueWithoutNotify("");
             _modCursor = 0;
             _buttonCursor = 0;
+            _navOn = false;
             _level = Level.Mods;
             _group = null;
             _logs.Hide();
@@ -143,6 +193,8 @@ namespace FFXU.Runtime.UI
         {
             if (!_shown) return;
             _shown = false;
+            _navOn = false;
+            _logs.OuterFocus = false;
             _logs.Hide();
             BlurFilter();
             OptionsPanel.Move(_root, false);
@@ -184,10 +236,38 @@ namespace FFXU.Runtime.UI
                 if (confirm || down) { BlurFilter(); if (RowCount > 0) Move(0); }
                 return;
             }
-            if (_level == Level.Logs) { _logs.Navigate(up, down, left, right, confirm); return; }
+            // lane B435: the Back / Resume bar (the ring's last stop): Left / Right choose, Confirm presses, Up and Down
+            // go back to the rows (the last row above it, the first row under it)
+            if (_navOn)
+            {
+                if (left || right) { _navCursor = (_navCursor + (right ? 1 : NavCount - 1)) % NavCount; Present(); }
+                if (confirm) PressNav(_navCursor);
+                else if (up) LeaveNav(true);
+                else if (down) LeaveNav(false);
+                return;
+            }
+            if (_level == Level.Logs)
+            {
+                // the logs' own ring (bar and lines) hands its two ends to the bar: Up off the bar, Down off the last line
+                if (up && _logs.OnBar) { EnterNav(NavResume); return; }
+                if (down && _logs.OnLastLine) { EnterNav(NavBack); return; }
+                _logs.Navigate(up, down, left, right, confirm);
+                return;
+            }
             if (toggle && _filterOn) { FocusFilter(); return; }
             int count = RowCount;
-            if ((up || down) && count > 0) Move((_cursor + (up ? count - 1 : 1)) % count);
+            if (count == 0)
+            {
+                // review of lane B435: a page with no row to select (a filter that matches nothing, a mod without an action):
+                // its ring is the bar alone, so Up, Down and Confirm go to Back
+                if (up || down || confirm) EnterNav(NavBack);
+                return;
+            }
+            if ((up || down) && count > 0)
+            {
+                if (down && _cursor == count - 1) EnterNav(NavBack);
+                else Move((_cursor + (up ? count - 1 : 1)) % count);
+            }
             if ((left || right) && _richMode && (uint)_cursor < (uint)_visible.Count)
                 StepRowHorizontal(_visible[_cursor], right ? 1 : -1);
             if (confirm) Select(_cursor, true);
@@ -197,9 +277,10 @@ namespace FFXU.Runtime.UI
         /// menu goes back.</summary>
         internal bool Back()
         {
+            _navOn = false;
             if (FilterHasKeys) { BlurFilter(); return true; }
             if (_level == Level.Mods) return false;
-            if (_level == Level.Logs) { _logs.Hide(); _modCursor = ModActions.Groups.Count; }
+            if (_level == Level.Logs) { _logs.OuterFocus = false; _logs.Hide(); _modCursor = ModActions.Groups.Count; }
             if (_level == Level.Filter) { _filter.SetValueWithoutNotify(""); _filterText = ""; }
             _level = Level.Mods;
             _group = null;
@@ -529,10 +610,7 @@ namespace FFXU.Runtime.UI
             badge.AddToClassList("pc-mod-section-count");
             header.Add(badge);
 
-            header.RegisterCallback<PointerEnterEvent>(_ =>
-            {
-                if (_cursor != rowIndex) Move(rowIndex);
-            });
+            header.RegisterCallback<PointerEnterEvent>(_ => HoverRow(rowIndex));
             header.RegisterCallback<ClickEvent>(e =>
             {
                 Select(rowIndex, true);
@@ -576,8 +654,9 @@ namespace FFXU.Runtime.UI
                     btn.AddToClassList("pc-mod-btn");
                     btn.RegisterCallback<PointerEnterEvent>(_ =>
                     {
-                        if (_cursor != rowIndex || _buttonCursor != btnIdx)
+                        if (_navOn || _cursor != rowIndex || _buttonCursor != btnIdx)
                         {
+                            _navOn = false;
                             _cursor = rowIndex;
                             _buttonCursor = btnIdx;
                             Present();
@@ -592,10 +671,7 @@ namespace FFXU.Runtime.UI
                     buttons[i] = btn;
                 }
 
-                row.RegisterCallback<PointerEnterEvent>(_ =>
-                {
-                    if (_cursor != rowIndex) Move(rowIndex);
-                });
+                row.RegisterCallback<PointerEnterEvent>(_ => HoverRow(rowIndex));
                 FfxuKeys.DisableFocusRecursive(row);
                 _rich.Add(row);
 
@@ -618,10 +694,7 @@ namespace FFXU.Runtime.UI
                 label.AddToClassList("pc-mod-action-label");
                 row.Add(label);
 
-                row.RegisterCallback<PointerEnterEvent>(_ =>
-                {
-                    if (_cursor != rowIndex) Move(rowIndex);
-                });
+                row.RegisterCallback<PointerEnterEvent>(_ => HoverRow(rowIndex));
                 row.RegisterCallback<ClickEvent>(e =>
                 {
                     Select(rowIndex, true);
@@ -648,6 +721,7 @@ namespace FFXU.Runtime.UI
 
         private void Move(int row)
         {
+            _navOn = false;
             _cursor = row;
             Present();
             if (_scroll.panel == null) return;
@@ -665,12 +739,18 @@ namespace FFXU.Runtime.UI
 
         private void Present()
         {
-            if (_level == Level.Logs) return;
+            for (int i = 0; i < NavCount; i++)
+                _navButtons[i].EnableInClassList("pc-mod-btn-focused", _navOn && i == _navCursor);
+            if (_level == Level.Logs)
+            {
+                if (_navOn) Ui.Text(_description, NavDescription());
+                return;
+            }
             if (_richMode)
             {
                 for (int i = 0; i < _visible.Count; i++)
                 {
-                    bool selected = i == _cursor;
+                    bool selected = i == _cursor && !_navOn;
                     var v = _visible[i];
                     v.Element.EnableInClassList("ui-row-selected", selected);
                     if (v.Buttons != null && v.Buttons.Length > 0)
@@ -683,9 +763,9 @@ namespace FFXU.Runtime.UI
             }
             else
             {
-                _list.Present(_rows, _rows.Count == 0 ? -1 : _cursor, 0x6d6f64, null, _select, _counts, null);
+                _list.Present(_rows, _navOn || _rows.Count == 0 ? -1 : _cursor, 0x6d6f64, null, _select, _counts, null);
             }
-            Ui.Text(_description, SelectedDescription());
+            Ui.Text(_description, _navOn ? NavDescription() : SelectedDescription());
         }
 
         private string SelectedDescription()
@@ -719,6 +799,64 @@ namespace FFXU.Runtime.UI
                 default: return "";
             }
         }
+
+        /* Lane B435 (the owner, 2026-12-16: "these menus need a way to navigate back with the mouse (and ultimately
+           resume the game)"): every Mods page ends in a Back / Resume bar, the last stop of the page's ring. The mouse
+           clicks it; the keys and the pad reach it with Down past the last row (Logs: Up off its bar, Down off its last
+           line), choose with Left / Right and press with Confirm. Back at the mods list is the menu's own Back (PauseView);
+           Resume closes the menu. */
+        private const int NavBack = 0, NavResume = 1;
+
+        private void EnterNav(int which)
+        {
+            _navOn = true;
+            _navCursor = which;
+            _logs.OuterFocus = _level == Level.Logs;
+            if (_level == Level.Logs) _logs.Refresh();
+            Present();
+        }
+
+        /// <param name="up">True: Up left the bar for the last row or line; false: Down left it for the first ones.</param>
+        private void LeaveNav(bool up)
+        {
+            _navOn = false;
+            if (_level != Level.Logs) { Move(up ? Math.Max(0, RowCount - 1) : 0); return; }
+            _logs.OuterFocus = false;
+            if (up) _logs.SelectLastLine();
+            else _logs.SelectBar(_logs.BarCursor);
+        }
+
+        /// <summary>
+        /// Review of lane B435: the pointer entered row <paramref name="row"/>. The row takes the turn unless it is the
+        /// cursor's row and the bar is off (the plain list's rows always had that rule; a rich row's own handler skipped it
+        /// while the row held the cursor, so the bar stayed lit over the row the pointer was on, and Enter pressed the bar).
+        /// </summary>
+        private void HoverRow(int row)
+        {
+            if (!_shown || (!_navOn && _cursor == row)) return;
+            Move(row);
+        }
+
+        internal void HoverRowForTest(int row) => HoverRow(row);
+
+        private void HoverNav(int which)
+        {
+            if (!_shown || (_navOn && _navCursor == which)) return;
+            EnterNav(which);
+        }
+
+        private void PressNav(int which)
+        {
+            if (!_shown) return;
+            if (which == NavBack) { if (!Back()) Leave(); }
+            else { _navOn = false; Resume(); }
+        }
+
+        private string NavDescription() => _navCursor == NavBack
+            ? _level == Level.Mods
+                ? "Back to the PC menu. Esc, the pad's B and the mouse's back button do the same."
+                : "Back to the mods list. Esc, the pad's B and the mouse's back button do the same."
+            : "Resume: close the menu and play on.";
 
         private void FocusFilter()
         {
