@@ -24,11 +24,20 @@ Shader "Hidden/FFXU/Map/Composite"
         {
             Cull Off ZTest Always ZWrite Off
             HLSLPROGRAM
-            #pragma vertex Vert
+            #pragma vertex VertInk
             #pragma fragment Frag
-            float4 Frag(float4 position : SV_POSITION) : SV_Target
+            #pragma multi_compile _ FFXU_MAP_FOG
+            struct InkVert { float4 clip : SV_POSITION; float2 ndc : TEXCOORD0; };
+            InkVert VertInk(uint id : SV_VertexID)
             {
-                int2 at = int2(position.xy);
+                InkVert o;
+                o.clip = MapFullscreen(id);
+                o.ndc = o.clip.xy;
+                return o;
+            }
+            float4 Frag(InkVert i) : SV_Target
+            {
+                int2 at = int2(i.clip.xy);
                 int k = max(1, (int)_MapInk.x);
                 float3 col = LOAD_TEXTURE2D(_MapSceneTex, at).rgb;
                 float4 a = Aux(at), e = Aux(at + int2(k, 0)), w = Aux(at - int2(k, 0)), n = Aux(at + int2(0, k)), s = Aux(at - int2(0, k));
@@ -40,6 +49,23 @@ Shader "Hidden/FFXU/Map/Composite"
                 float shown = max(a.w, max(max(e.w, w.w), max(n.w, s.w)));
                 float ink = saturate(max(smoothstep(_MapInk.y, _MapInk.y * 2.5, bend), smoothstep(.3, .8, turn) * .6)) * shown;
                 col = lerp(col, MapLinear(_MapInkColour.rgb), ink * _MapInkColour.a * _MapInk.z);
+                #ifdef FFXU_MAP_FOG
+                if (_MapFogStyle.x >= .5)
+                {
+                    float3 wp = mul((float3x3)_MapFogClipToPlane, float3(i.ndc, 1));
+                    float2 worldXZ = wp.xy / (abs(wp.z) > 1e-5 ? wp.z : 1e-5);
+                    float fogVis = MapFogVisibility(MapFogReveal(worldXZ));
+                    // Keep revealed 3D geometry clear even where its ground-plane ray hits an unrevealed cell.
+                    float clearVis = saturate(max(a.w, fogVis));
+                    float veil = 1 - clearVis;
+                    float edgeMist = 4 * fogVis * (1 - fogVis);
+                    float noise = MapFogVeilNoise(worldXZ);
+                    float3 mistTone = MapLinear(lerp(float3(.036, .088, .114), float3(.088, .175, .205), noise));
+                    float3 edgeTone = MapLinear(float3(.110, .215, .240));
+                    col = lerp(col, mistTone, veil * .85);
+                    col = lerp(col, edgeTone, edgeMist * (.14 + .12 * noise) * (1 - a.w * .5));
+                }
+                #endif
                 return float4(col, 1);
             }
             ENDHLSL

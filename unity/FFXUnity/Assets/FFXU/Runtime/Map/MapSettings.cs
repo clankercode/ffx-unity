@@ -23,6 +23,11 @@ namespace FFXU.Runtime.RoomMap
         /// <summary>People, save spheres, chests and exits; the player is always marked.</summary>
         public bool Markers = true;
         /// <summary>
+        /// Lane B371 (map-fog): hide unrevealed areas of rooms whose guide keeps fog of war
+        /// (Sin - Sea of Sorrow, Sin - City of Dying Dreams, Omega Ruins). Default on.
+        /// </summary>
+        public bool FogOfWar = true;
+        /// <summary>
         /// Lane B96: show the map number and short level name beside the room map's place name.
         /// -1 = default (on when F12 developer tools are available, off in release builds), 0 = off, 1 = on.
         /// </summary>
@@ -44,6 +49,7 @@ namespace FFXU.Runtime.RoomMap
             var run = (MapSettings)MemberwiseClone();
             run.Enabled = Switch(arg("minimap"), Enabled);
             run.Markers = Switch(arg("minimap-markers"), Markers);
+            run.FogOfWar = Switch(arg("minimap-fog"), FogOfWar);
             if (float.TryParse(arg("minimap-size"), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float size)) run.Size = size;
             if (float.TryParse(arg("minimap-opacity"), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float opacity)) run.Opacity = opacity;
             string? rotation = arg("minimap-rotation");

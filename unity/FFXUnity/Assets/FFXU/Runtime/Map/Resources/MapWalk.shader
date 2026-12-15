@@ -23,6 +23,7 @@ Shader "Hidden/FFXU/Map/Walk"
             #pragma vertex Vert
             #pragma fragment Frag
             #pragma target 3.5
+            #pragma multi_compile _ FFXU_MAP_FOG
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
             #include "../MapCommon.hlsl"
             CBUFFER_START(UnityPerMaterial)
@@ -50,6 +51,10 @@ Shader "Hidden/FFXU/Map/Walk"
             }
             float4 Frag(Varyings i) : SV_Target
             {
+                #ifdef FFXU_MAP_FOG
+                float fogVis = MapFogVisibility(MapFogReveal(i.world.xz));
+                if (fogVis < .01) discard;
+                #endif
                 float4 c = _Colour;
                 if (_Kind < .5)
                 {
@@ -73,6 +78,9 @@ Shader "Hidden/FFXU/Map/Walk"
                 }
                 float behind = step(LOAD_TEXTURE2D(_MapAuxTex, int2(i.clip.xy)).z * 1.03 + 3, i.pixel.y);
                 c.a *= lerp(1, _Width.z, behind);
+                #ifdef FFXU_MAP_FOG
+                c.a *= fogVis;
+                #endif
                 c.rgb = MapLinear(c.rgb);
                 return c;
             }
