@@ -639,5 +639,118 @@ namespace FFXU.Tests
                     "Load this save? Unsaved progress will be lost."),
                 Is.True, "title screen double-click still loads at once");
         }
+
+        private static SavedPartyMember MakePartyMember(int id, uint hp, uint maxHp, uint mp, uint maxMp, byte slv)
+        {
+            var bytes = new byte[SaveLibrary.SaveSize];
+            int rec = 0x40 + 0x55cc + id * 0x94;
+            BitConverter.GetBytes(hp).CopyTo(bytes, rec + 0x1c);
+            BitConverter.GetBytes(mp).CopyTo(bytes, rec + 0x20);
+            BitConverter.GetBytes(maxHp).CopyTo(bytes, rec + 0x24);
+            BitConverter.GetBytes(maxMp).CopyTo(bytes, rec + 0x28);
+            bytes[rec + 0x3b] = slv;
+            using var reader = new BinaryReader(new MemoryStream(bytes, writable: false));
+            return new SavedPartyMember(id, 0, reader);
+        }
+
+        [TestCase(1920, 1080, 1.0f)]
+        [TestCase(2560, 1080, 1.0f)]
+        [TestCase(1024, 768, 1.0f)]
+        [TestCase(1280, 600, 1.0f)]
+        [TestCase(1920, 1080, 2.0f)]
+        public void PartyTableAlignsFourMembersLongNamesHidesMissingMpAndFitsAllLayouts(int width, int height, float uiScale)
+        {
+            using var host = new LayoutHost();
+            var page = new AnywhereLoadView();
+            host.Root.Add(page);
+
+            // Empty and damaged detail cards stay mutually exclusive and clean.
+            page.Present(Array.Empty<SaveEntry>(), menu: true);
+            host.LayoutAt(width, height, uiScale);
+            Assert.That(page.Q<VisualElement>("save-detail-empty")!.style.display.value, Is.EqualTo(DisplayStyle.Flex));
+            Assert.That(page.Q<VisualElement>("save-detail-content")!.style.display.value, Is.EqualTo(DisplayStyle.None));
+            Assert.That(page.Q<VisualElement>("save-detail-damaged")!.style.display.value, Is.EqualTo(DisplayStyle.None));
+
+            page.Present(new[] { DamagedEntry() }, menu: true);
+            host.StepLayout();
+            Assert.That(page.Q<VisualElement>("save-detail-damaged")!.style.display.value, Is.EqualTo(DisplayStyle.Flex));
+            Assert.That(page.Q<VisualElement>("save-detail-content")!.style.display.value, Is.EqualTo(DisplayStyle.None));
+            Assert.That(page.Q<VisualElement>("save-detail-empty")!.style.display.value, Is.EqualTo(DisplayStyle.None));
+
+            // 4 members with long names and high HP/MP: every column aligns with header and never overlaps.
+            page.Present(new[] { QuickEntry("q1", "Besaid", 1) }, menu: true);
+            page.SetPlace("", "", true, "");
+            var longNames = new[]
+            {
+                "Tidus of Zanarkand Dream",
+                "Wakka the Besaid Aurochs",
+                "Yuna High Summoner Braska",
+                "Lulu Black Mage of Spira",
+            };
+            typeof(AnywhereLoadView).GetField("_decode", Any)!.SetValue(page,
+                new Func<SavedPartyMember, string>(m => longNames[m.Id % longNames.Length]));
+            var populate = typeof(AnywhereLoadView).GetMethod("PopulatePartyTable", Any)!;
+            var four = new List<SavedPartyMember>
+            {
+                MakePartyMember(0, 99999, 99999, 9999, 9999, 99),
+                MakePartyMember(1, 0, 9999, 0, 12, 14),
+                MakePartyMember(2, 4210, 5200, 0, 0, 7),
+                MakePartyMember(3, 1850, 1850, 320, 420, 3),
+            };
+            populate.Invoke(page, new object[] { four });
+            host.StepLayout(4);
+
+            var table = page.Q<VisualElement>("save-party-table")!;
+            Assert.That(table.style.display.value, Is.EqualTo(DisplayStyle.Flex));
+            var rows = table.Query<VisualElement>(className: "save-party-row").ToList();
+            Assert.That(rows.Count, Is.EqualTo(5), "header + 4 party rows");
+            var head = rows[0];
+            var hName = head.Q<Label>(className: "save-party-name")!;
+            var hSlv = head.Q<Label>(className: "save-party-slv")!;
+            var hHp = head.Q<Label>(className: "save-party-hp")!;
+            var hMp = head.Q<Label>(className: "save-party-mp")!;
+            Assert.That(hMp.style.display.value, Is.Not.EqualTo(DisplayStyle.None));
+
+            for (int i = 1; i <= 4; i++)
+            {
+                var rName = rows[i].Q<Label>(className: "save-party-name")!;
+                var rSlv = rows[i].Q<Label>(className: "save-party-slv")!;
+                var rHp = rows[i].Q<Label>(className: "save-party-hp")!;
+                var rMp = rows[i].Q<Label>(className: "save-party-mp")!;
+                Assert.That(rName.worldBound.x, Is.EqualTo(hName.worldBound.x).Within(1f), $"row {i} Name x");
+                Assert.That(rSlv.worldBound.x, Is.EqualTo(hSlv.worldBound.x).Within(1f), $"row {i} S.Lv x");
+                Assert.That(rHp.worldBound.x, Is.EqualTo(hHp.worldBound.x).Within(1f), $"row {i} HP x");
+                Assert.That(rMp.worldBound.x, Is.EqualTo(hMp.worldBound.x).Within(1f), $"row {i} MP x");
+                Assert.That(rName.worldBound.xMax, Is.LessThanOrEqualTo(rSlv.worldBound.xMin + 0.5f), $"row {i} Name/S.Lv overlap");
+                Assert.That(rSlv.worldBound.xMax, Is.LessThanOrEqualTo(rHp.worldBound.xMin + 0.5f), $"row {i} S.Lv/HP overlap");
+                Assert.That(rHp.worldBound.xMax, Is.LessThanOrEqualTo(rMp.worldBound.xMin + 0.5f), $"row {i} HP/MP overlap");
+            }
+            Assert.That(rows[2].Q<Label>(className: "save-party-mp")!.text, Is.EqualTo("0/12"), "0/12 MP is depleted, not missing");
+            Assert.That(rows[3].Q<Label>(className: "save-party-mp")!.text, Is.EqualTo("—"), "0/0 MP renders as em-dash when others have MP");
+
+            // Missing MP for all members: MP column hides cleanly.
+            var noMp = new List<SavedPartyMember>
+            {
+                MakePartyMember(0, 520, 520, 0, 0, 1),
+                MakePartyMember(1, 618, 618, 0, 0, 0),
+            };
+            populate.Invoke(page, new object[] { noMp });
+            host.StepLayout();
+            Assert.That(hMp.style.display.value, Is.EqualTo(DisplayStyle.None), "MP header hides when save has no MP");
+            Assert.That(rows[1].Q<Label>(className: "save-party-mp")!.style.display.value, Is.EqualTo(DisplayStyle.None));
+
+            // Popup stays inside viewport at every tested shape (including 4:3, short window, scale 2).
+            var before = page.PanelBounds;
+            page.LoadPrompt = e => SaveRules.LoadPrompt(SaveRules.PromptName(e), true, true);
+            page.Submit();
+            host.StepLayout(4);
+            var card = page.Q<VisualElement>("save-confirm-card")!;
+            var viewport = host.Root.worldBound;
+            Assert.That(page.PanelBounds.height, Is.EqualTo(before.height).Within(0.5f));
+            Assert.That(card.worldBound.xMin, Is.GreaterThanOrEqualTo(viewport.xMin));
+            Assert.That(card.worldBound.yMin, Is.GreaterThanOrEqualTo(viewport.yMin));
+            Assert.That(card.worldBound.xMax, Is.LessThanOrEqualTo(viewport.xMax));
+            Assert.That(card.worldBound.yMax, Is.LessThanOrEqualTo(viewport.yMax));
+        }
     }
 }

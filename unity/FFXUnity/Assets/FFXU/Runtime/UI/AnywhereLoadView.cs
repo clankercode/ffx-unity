@@ -35,7 +35,7 @@ namespace FFXU.Runtime.UI
         private readonly Label _detailPlace, _detailSub, _detailNote, _metaPlayValue, _metaGilValue;
         private readonly Label _emptyTitle, _emptySub, _damagedTitle, _damagedSub, _damagedBody;
         private readonly VisualElement _partyTable, _partyRowsHost;
-        private readonly Label _partyError;
+        private readonly Label _partyHeadMp, _partyError;
         private readonly List<PartyRow> _partyRows = new();
         private readonly List<string> _partyNames = new();
 
@@ -55,6 +55,7 @@ namespace FFXU.Runtime.UI
         private Vector2? _popupPointer;
         private bool _guardOpeningRelease;
         private Vector2? _mouseButtonPointer;
+        private int _popupLayoutPasses;
         private int _mouseButtonFrame = -1;
         private int _lastRowClickIndex = -1;
         private double _lastRowClickTime = -10;
@@ -185,7 +186,7 @@ namespace FFXU.Runtime.UI
             Ui.Label(partyHead, "save-party-name", "Name");
             Ui.Label(partyHead, "save-party-slv", "S.Lv");
             Ui.Label(partyHead, "save-party-hp", "HP");
-            Ui.Label(partyHead, "save-party-mp", "MP");
+            _partyHeadMp = Ui.Label(partyHead, "save-party-mp", "MP");
             _partyRowsHost = new VisualElement();
             _partyTable.Add(_partyRowsHost);
             _partyTable.style.display = DisplayStyle.None;
@@ -213,8 +214,16 @@ namespace FFXU.Runtime.UI
 
             _panel.RegisterCallback<GeometryChangedEvent>(e =>
                 _body.EnableInClassList("save-body-narrow", e.newRect.width < 600));
-            _body.RegisterCallback<GeometryChangedEvent>(_ => UpdatePictureSize());
-            _detailsScroll.RegisterCallback<GeometryChangedEvent>(_ => UpdatePictureSize());
+            _body.RegisterCallback<GeometryChangedEvent>(e =>
+            {
+                if (Mathf.Abs(e.newRect.width - e.oldRect.width) > 2f || Mathf.Abs(e.newRect.height - e.oldRect.height) > 2f)
+                    UpdatePictureSize();
+            });
+            _detailsScroll.RegisterCallback<GeometryChangedEvent>(e =>
+            {
+                if (Mathf.Abs(e.newRect.width - e.oldRect.width) > 2f || Mathf.Abs(e.newRect.height - e.oldRect.height) > 2f)
+                    UpdatePictureSize();
+            });
 
             _list.style.flexShrink = 1;
             _list.focusable = true;
@@ -307,10 +316,32 @@ namespace FFXU.Runtime.UI
             _accept.AddToClassList("save-confirm-btn");
             _accept.RegisterCallback<PointerDownEvent>(_ => { _guardOpeningRelease = false; _lastRowClickIndex = -1; _lastNonRowClickTime = Time.realtimeSinceStartupAsDouble; }, TrickleDown.TrickleDown);
 
-            _confirmCard.RegisterCallback<GeometryChangedEvent>(_ => LayoutPopup());
-            _confirmHeading.RegisterCallback<GeometryChangedEvent>(_ => LayoutPopup());
-            _confirmButtons.RegisterCallback<GeometryChangedEvent>(_ => LayoutPopup());
-            _confirmScrim.RegisterCallback<GeometryChangedEvent>(_ => LayoutPopup());
+            _confirmCard.RegisterCallback<GeometryChangedEvent>(e =>
+            {
+                if (Mathf.Abs(e.newRect.width - e.oldRect.width) > 0.5f
+                    || Mathf.Abs(e.newRect.height - e.oldRect.height) > 0.5f
+                    || _confirmCard.style.opacity.keyword == StyleKeyword.Null
+                    || _confirmCard.style.opacity.value < 0.99f)
+                    LayoutPopup();
+            });
+            _confirmHeading.RegisterCallback<GeometryChangedEvent>(e =>
+            {
+                if (Mathf.Abs(e.newRect.width - e.oldRect.width) > 0.5f || Mathf.Abs(e.newRect.height - e.oldRect.height) > 0.5f)
+                    LayoutPopup();
+            });
+            _confirmButtons.RegisterCallback<GeometryChangedEvent>(e =>
+            {
+                if (Mathf.Abs(e.newRect.width - e.oldRect.width) > 0.5f || Mathf.Abs(e.newRect.height - e.oldRect.height) > 0.5f)
+                    LayoutPopup();
+            });
+            _confirmScrim.RegisterCallback<GeometryChangedEvent>(e =>
+            {
+                if (Mathf.Abs(e.newRect.width - e.oldRect.width) > 2f || Mathf.Abs(e.newRect.height - e.oldRect.height) > 2f)
+                {
+                    _popupLayoutPasses = 0;
+                    LayoutPopup();
+                }
+            });
 
             // Track pointer presses/releases so action-bar mouse clicks position the popup under the cursor
             // and the release of a row double-click that opened the popup never triggers a popup button.
@@ -383,8 +414,7 @@ namespace FFXU.Runtime.UI
             float maxH = bodyHeight > 10f
                 ? (compact ? Mathf.Clamp(bodyHeight * 0.34f, 84f, 118f) : 200f)
                 : DetailsPictureFullHeight;
-            float availW = _detailsScroll.contentRect.width;
-            if (availW <= 10f) availW = _detailsScroll.layout.width - 20f;
+            float availW = _detailsScroll.layout.width - 24f;
             if (availW <= 10f) availW = 400f;
             float aspect = _picture.image is { width: > 0, height: > 0 } img
                 ? (float)img.width / img.height
@@ -849,6 +879,7 @@ namespace FFXU.Runtime.UI
                 Write(entry, library => library.Rename(entry, name), done);
             });
             _renaming = true;
+            _popupLayoutPasses = 0;
             _name.SetValueWithoutNotify(entry.Stock && !entry.Named || entry.Label == SaveLibrary.QuickLabel ? "" : entry.Label);
             _name.style.display = DisplayStyle.Flex;
             FfxuKeys.SetInputFocusable(_name, true);
@@ -1156,6 +1187,10 @@ namespace FFXU.Runtime.UI
                 _partyTable.style.display = DisplayStyle.None;
                 return;
             }
+            bool hasMp = false;
+            for (int i = 0; i < party.Count; i++)
+                if (party[i].MaxMp > 0 || party[i].Mp > 0) { hasMp = true; break; }
+            Show(_partyHeadMp, hasMp);
             while (_partyRows.Count < party.Count)
             {
                 var row = new PartyRow();
@@ -1170,7 +1205,7 @@ namespace FFXU.Runtime.UI
                 if (string.IsNullOrEmpty(memberName)) memberName = $"Party member {member.Id + 1}";
                 _partyNames.Add(memberName);
                 _partyRows[i].style.display = DisplayStyle.Flex;
-                _partyRows[i].Bind(memberName, member, (i & 1) == 1);
+                _partyRows[i].Bind(memberName, member, (i & 1) == 1, hasMp);
             }
             _partyTable.style.display = DisplayStyle.Flex;
         }
@@ -1233,6 +1268,7 @@ namespace FFXU.Runtime.UI
             _confirmAccept = acceptFirst;
             _popupPointer = pointer;
             _guardOpeningRelease = openedOnPointerDown;
+            _popupLayoutPasses = 0;
 
             _confirmCard.style.opacity = 0f;
             _confirmScrim.style.display = DisplayStyle.Flex;
@@ -1252,7 +1288,10 @@ namespace FFXU.Runtime.UI
         private void LayoutPopup()
         {
             if (!Confirming || _confirmScrim.style.display.value == DisplayStyle.None) return;
+            if (_popupLayoutPasses >= 3 && _confirmCard.style.opacity.keyword != StyleKeyword.Null && _confirmCard.style.opacity.value >= 0.99f)
+                return;
 
+            bool changed = false;
             if (_confirmNote.style.display.value != DisplayStyle.None)
             {
                 float hw = _confirmHeading.layout.width;
@@ -1263,7 +1302,10 @@ namespace FFXU.Runtime.UI
                     float current = _confirmNote.style.maxWidth.keyword == StyleKeyword.Null
                         ? -1f : _confirmNote.style.maxWidth.value.value;
                     if (Mathf.Abs(current - cap) > 0.5f)
+                    {
                         _confirmNote.style.maxWidth = cap;
+                        changed = true;
+                    }
                 }
             }
 
@@ -1293,9 +1335,16 @@ namespace FFXU.Runtime.UI
             }
 
             if (_confirmCard.style.left.keyword == StyleKeyword.Null || Mathf.Abs(_confirmCard.style.left.value.value - pos.x) > 0.5f)
+            {
                 _confirmCard.style.left = pos.x;
+                changed = true;
+            }
             if (_confirmCard.style.top.keyword == StyleKeyword.Null || Mathf.Abs(_confirmCard.style.top.value.value - pos.y) > 0.5f)
+            {
                 _confirmCard.style.top = pos.y;
+                changed = true;
+            }
+            if (changed) _popupLayoutPasses++;
             if (_confirmCard.style.opacity.keyword == StyleKeyword.Null || _confirmCard.style.opacity.value < 0.99f)
             {
                 _confirmCard.style.opacity = 1f;
@@ -1475,14 +1524,15 @@ namespace FFXU.Runtime.UI
                 _hp = Ui.Label(this, "save-party-hp");
                 _mp = Ui.Label(this, "save-party-mp");
             }
-            internal void Bind(string memberName, SavedPartyMember member, bool alt)
+            internal void Bind(string memberName, SavedPartyMember member, bool alt, bool showMp)
             {
                 EnableInClassList("save-party-row-alt", alt);
                 _name.text = memberName;
                 _slv.text = member.SphereLevels.ToString(CultureInfo.InvariantCulture);
                 _hp.text = $"{member.Hp:N0}/{member.MaxHp:N0}";
                 _hp.EnableInClassList("save-party-ko", member.Hp == 0);
-                _mp.text = $"{member.Mp:N0}/{member.MaxMp:N0}";
+                Show(_mp, showMp);
+                if (showMp) _mp.text = member.MaxMp == 0 && member.Mp == 0 ? "—" : $"{member.Mp:N0}/{member.MaxMp:N0}";
             }
         }
 
