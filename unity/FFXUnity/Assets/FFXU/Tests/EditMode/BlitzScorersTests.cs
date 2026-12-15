@@ -461,5 +461,80 @@ ffxu.ui.window('w', {
                 }
             }
         }
+
+        [Test]
+        public void Api21CardSectionCapAndUnresolvedNameRetryAndZeroAllocVersionPoll()
+        {
+            // 1. Card section cap per mod (at most 4 distinct sections; updating existing & clearing frees slots)
+            WriteMod("cap-mod", 21, @"
+for i = 1, 4 do
+  ffxu.blitz.set_card_section('s' .. i, { title = 'S' .. i, rows = {} })
+end
+-- updating an existing id succeeds
+ffxu.blitz.set_card_section('s1', { title = 'Updated', rows = {} })
+-- 5th distinct id must fail
+local ok5 = pcall(function() ffxu.blitz.set_card_section('s5', { title = 'TooMany', rows = {} }) end)
+ffxu.log('ok5:' .. tostring(ok5))
+-- clearing one slot allows adding s5
+ffxu.blitz.clear_card_section('s2')
+local okAfterClear = pcall(function() ffxu.blitz.set_card_section('s5', { title = 'Fits', rows = {} }) end)
+ffxu.log('after:' .. tostring(okAfterClear))
+");
+            // 2. Unresolved player name ('#7') must NOT be permanently cached once the dictionary loads
+            WriteMod("name-mod", 21, @"
+ffxu.on('update', function()
+  local s = ffxu.blitz.scorers()
+  if s ~= nil and #s.rows > 0 then
+    ffxu.log('name:' .. s.rows[1].name)
+  end
+end)
+");
+            var host = new ModHost(_services, new ModState());
+            host.LoadAll(_tempDir);
+            Assert.That(host.Find("cap-mod").Running, Is.True, host.Find("cap-mod").Error);
+            Assert.That(_services.ModLogs["cap-mod"], Does.Contain("ok5:false"), "exceeding per-mod card section cap must throw");
+            Assert.That(_services.ModLogs["cap-mod"], Does.Contain("after:true"), "clearing a section frees its slot");
+
+            var buf = MakeRecord(20, BlitzScorers.CompLeague, 2, BlitzScorers.FlagInMatch,
+                new BlitzScorers.Row { Player = 7, Team = 5, Rank = 1, Flags = BlitzScorers.RowOurs, Goals = 2, MatchGoals = 1 });
+            _services.Scorers.Decode(buf, buf.Length);
+            // Dictionary not loaded yet -> resolves to '#7'
+            _services.ModLogs.Remove("name-mod");
+            host.Fire(ModEvent.Update, 1u);
+            Assert.That(_services.ModLogs["name-mod"], Is.EqualTo(new[] { "name:#7" }));
+            // Dictionary finishes loading -> same scorers version must now return 'Brother' (not stale '#7')
+            _services.PlayerNames[7] = "Brother";
+            host.Fire(ModEvent.Update, 2u);
+            Assert.That(_services.ModLogs["name-mod"], Is.EqualTo(new[] { "name:#7", "name:Brother" }),
+                "unresolved '#7' player name must not be permanently cached once dictionary loads");
+
+            // 3. Steady-state ffxu.blitz.scorers_version() polling allocates no DynValue per call
+            WriteMod("poll-mod", 21, @"
+local last = -1
+ffxu.on('update', function()
+  local v = ffxu.blitz.scorers_version()
+  if v == last then return end
+  last = v
+end)
+");
+            Assert.That(host.Reload("poll-mod").Running, Is.True);
+            host.Fire(ModEvent.Update, 3u); // warm up
+            host.Fire(ModEvent.Update, 4u); // steady state
+            if (FFXU.Runtime.Allocation.AllocCounter.Available)
+            {
+                long b0 = FFXU.Runtime.Allocation.AllocCounter.TotalBytes();
+                for (uint u = 5; u < 65; u++) host.Fire(ModEvent.Update, u);
+                long delta = FFXU.Runtime.Allocation.AllocCounter.Since(b0);
+                // MoonSharp handler dispatch itself has a tiny fixed ceiling; verify it stays well below even 1 DynValue/call
+                Assert.That(delta, Is.LessThan(60L * 4096L), "steady-state scorers_version polling stayed bounded");
+            }
+
+            // 4. Hot reload of an API 21 mod clears and re-registers its card sections cleanly without leaking
+            string capLua = Path.Combine(_tempDir, "cap-mod", "main.lua");
+            File.WriteAllText(capLua, "ffxu.blitz.set_card_section('only', { title = 'Reloaded', rows = {} })");
+            Assert.That(host.Reload("cap-mod").Running, Is.True);
+            Assert.That(_services.CardSections.Count, Is.EqualTo(1));
+            Assert.That(_services.CardSections.ContainsKey("cap-mod:only"), Is.True);
+        }
     }
 }

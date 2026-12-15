@@ -1491,14 +1491,20 @@ namespace FFXU.Modding
         private readonly string[] _blitzPlayerNames = new string[64];
         private readonly string[] _blitzTeamNames = new string[8];
 
-        public FFXU.Runtime.UI.Blitz.BlitzScorers ReadBlitzScorers() => Ui.Instance?.Blitz?.Scorers;
+        public FFXU.Runtime.UI.Blitz.BlitzScorers ReadBlitzScorers()
+        {
+            var s = Ui.Instance?.Blitz?.Scorers;
+            if (s != null && s.Active && Ui.Instance?.GameText is { } text)
+                SyncBlitzNameCache(text.Language, s);
+            return s;
+        }
 
         public string ResolveBlitzPlayerName(int playerId)
         {
             if (playerId < 0 || playerId >= _blitzPlayerNames.Length) return "#" + playerId;
             var text = Ui.Instance?.GameText;
             if (text?.Game == null) return "#" + playerId;
-            SyncBlitzNameCache(text.Language);
+            SyncBlitzNameCache(text.Language, Ui.Instance?.Blitz?.Scorers);
             if (_blitzPlayerNames[playerId] is { Length: > 0 } cached) return cached;
             var bytes = text.Game.BlitzName(Interop.FfxGame.BlitzPlayers, playerId);
             if (bytes == null) return "#" + playerId;
@@ -1513,7 +1519,7 @@ namespace FFXU.Modding
             if (slot < 0 || slot >= 7) return "";
             var text = Ui.Instance?.GameText;
             if (text?.Game == null) return "";
-            SyncBlitzNameCache(text.Language);
+            SyncBlitzNameCache(text.Language, Ui.Instance?.Blitz?.Scorers);
             if (_blitzTeamNames[slot] is { Length: > 0 } cached) return cached;
             int entry = slot == 6 ? Interop.FfxGame.BlitzTeamFree : Interop.FfxGame.BlitzTeamBase + slot;
             var bytes = text.Game.BlitzName(Interop.FfxGame.BlitzTechs, entry);
@@ -1523,12 +1529,14 @@ namespace FFXU.Modding
             return name;
         }
 
-        private void SyncBlitzNameCache(string lang)
+        private void SyncBlitzNameCache(string lang, FFXU.Runtime.UI.Blitz.BlitzScorers scorers)
         {
             if (string.Equals(_blitzNameLang, lang, StringComparison.Ordinal)) return;
+            bool hadLang = _blitzNameLang != null;
             _blitzNameLang = lang;
             Array.Clear(_blitzPlayerNames, 0, _blitzPlayerNames.Length);
             Array.Clear(_blitzTeamNames, 0, _blitzTeamNames.Length);
+            if (hadLang) scorers?.BumpVersion();
         }
 
         public void SetBlitzCardSection(string modId, string sectionId, string title, string emptyText, bool standalone,

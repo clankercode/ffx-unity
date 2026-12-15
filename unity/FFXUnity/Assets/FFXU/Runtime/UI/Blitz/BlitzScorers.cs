@@ -57,6 +57,9 @@ namespace FFXU.Runtime.UI.Blitz
         /// <summary>Monotonically increments whenever <see cref="ContentSignature"/> changes.</summary>
         public int Version { get; private set; }
 
+        /// <summary>Forces listeners (such as Lua mods caching localized names) to refresh on the next poll.</summary>
+        public void BumpVersion() => Version++;
+
         public bool Active => Competition == CompLeague || Competition == CompTournament;
         public bool InMatch => (Flags & FlagInMatch) != 0;
         public bool InSetup => (Flags & FlagInSetup) != 0;
