@@ -542,7 +542,7 @@ namespace FFXU.Runtime.UI
                 _prefs.TextLanguage = next == 0 ? "" : codes[next - 1];
             }, "language", description: "The language of the game's text. Game default keeps its own setting. Takes effect after a restart.");
             Choice(3, "Game folder", () => FolderChangeAvailable ? "Change…" : "After the game starts", _ => ChangeFolder(),
-                description: "Choose another installed copy of the game. Only once the game has started.");
+                description: "Choose another copy of the game, used at the next start. Only once the game has started.");
             Ui.Label(_pages[3], "ui-copy", "Voice follows the game language. Story dialogue keeps its in-game settings.");
             // lane B39 (first-person-turn): the leader faces where the First person view looks
             ChoiceRow(4, "First person turns the leader", OffOnLabels, () => _prefs.FirstPersonTurnsLeader ? 1 : 0,
