@@ -13,6 +13,8 @@ int ffxu_c_smoke(void) {
     ffxu_buf held = { (const uint8_t *)buf, 1 };
     if (ffxu_fx_hooks() != 0 || ffxu_fx_events(NULL, &held) != 0) return 5;
     if (ffxu_fx_owned_update() != -1) return 7;
+    /* lane B408: the FPS HUD's ticks counter refuses a null game like its update twin */
+    if (ffxu_snapshot_tick(NULL) != -1) return 38;
     if (ffxu_fx_draw_owners(NULL, 1, &held) != 0 || ffxu_fx_events(NULL, NULL) != 0) return 6;
     /* lane B110: field-effect cull bypass starts at 0 and toggles safely */
     ffxu_fx_set_cull_bypass(1);
