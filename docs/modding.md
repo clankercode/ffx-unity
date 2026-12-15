@@ -661,8 +661,9 @@ Cheats change the game through FFXU's own native code, never by a mod writing me
 refused) writes one log line and shows one toast. When a call is refused, here or by the game thread, the log line
 says what was asked and the whole reason, and the toast is the mod's name and the reason said short (`Primer Helper:
 cheats are off` while cheat mods are off, `Grant AP & Spheres: a menu is open` while a game menu is up), so the
-reason shows whole on the toast's one line; a name too wide beside its reason is cut with an ellipsis. Every reason
-FFXU and the game can give has its short form; the test `ModdingCheatToastTests` asks about a new one.
+reason shows whole on the toast's one line; a name too wide beside its reason is cut with an ellipsis. A cheat asked
+for from the Esc menu's Mods page also puts the whole reason in the note under the page's list, which wraps. Every
+reason FFXU and the game can give has its short form; the test `ModdingCheatToastTests` asks about a new one.
 
 | Call | What it does |
 | --- | --- |
