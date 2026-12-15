@@ -1034,5 +1034,67 @@ namespace FFXU.Tests
             Assert.That(page.RefusedAbilitiesShown, Is.True, "Yojimbo automatically shows can't-learn-abilities view");
             Assert.That(page.TabButton(1).ClassListContains("equip-member-pill-active"), Is.True);
         }
+
+        [Test]
+        public void GoalLeaveAtX1AndX4WithFastDoublePressAndCtrl0xdTabsLagLeavesCleanly(
+            [Values(1, 4)] int speed, [Values(0, 2, 4)] int lag)
+        {
+            // Lane B392 review: Goal.Leave at x1 and x4 with a fast double-press of Back mid-leave must exit Aeons
+            // cleanly with zero stray taps and never enter a dialog or sub-menu.
+            foreach (uint startCtrl in new uint[] { 0xd, 0xf, 6 })
+            {
+                var game = new SummonGame(lag) { Ctrl = startCtrl, TabCursor = 1 };
+                var d = new ExtraMenusDriver();
+                double now = 0;
+                Assert.That(d.Back(ExtraSituation.From(game.Record()), now), Is.True);
+                for (int f = 0; f < 240 && game.MainMenuExits == 0; f++)
+                {
+                    now += 1.0 / 60;
+                    var s = ExtraSituation.From(game.Record());
+                    if (f == 3) d.Back(s, now); // fast double-press mid-leave
+                    int scan = d.NextScan(s, open: true, blocked: false, playerActed: false, now);
+                    game.Step(scan);
+                    for (int k = 1; k < speed; k++) game.Step(0);
+                }
+                Assert.That(game.MainMenuExits, Is.EqualTo(1), $"speed x{speed} lag {lag} start 0x{startCtrl:x}: {game.Log}");
+                Assert.That(game.Ctrl, Is.EqualTo(0x22u));
+                Assert.That(game.NotEnough, Is.EqualTo(0));
+                Assert.That(game.StrayConfirms + game.StrayCancels + game.StrayMoves, Is.EqualTo(0),
+                    $"no stray taps at x{speed} lag {lag}: {game.Log}");
+            }
+
+            // If FocusAeonCommands (Where.Tabs) lags into ctrl 0xd with 3 tabs, PlanLeave must NOT clear after the
+            // first Cancel (which only steps 0xd -> 6); it must stay in Goal.Leave to cancel 6 -> 0x22 too.
+            var dLag = new ExtraMenusDriver();
+            var sit0xd = new ExtraSituation { Where = ExtraWhere.Tabs, Ready = true, TabCount = 3, Ctrl = 0xd, Update = 10 };
+            Assert.That(dLag.Back(sit0xd, 0.0), Is.True);
+            Assert.That(dLag.NextScan(sit0xd, open: true, blocked: false, playerActed: false, 0.0),
+                Is.EqualTo(ExtraMenusDriver.ScanCancel));
+            Assert.That(dLag.Leaving, Is.True, "Cancel at ctrl 0xd with 3 tabs only steps to 6; Goal.Leave must continue");
+        }
+
+        [Test]
+        public void BackClearsPendingNavTapsBeforeStartingLeave()
+        {
+            // Lane B392 review: if an in-flight tab/row goal queued ScanConfirm and the player immediately presses Back,
+            // Back must clear pending nav taps so the stale Confirm cannot fire into FFX during Goal.Leave.
+            var st = AeonStats();
+            st.Focus = ExtraMenusState.FocusAeonList;
+            st.Ctrl = 0xd;
+            var root = new VisualElement();
+            using var page = new AeonsPage(root, null);
+            page.RenderStaged(st, Snap(1u << 7), new Text(), classic: false);
+
+            var cleared = new System.Collections.Generic.List<int>();
+            page.ClearTapForTest = scan => cleared.Add(scan);
+            page.RecordOwnedScanForTest(ExtraMenusDriver.ScanConfirm);
+            page.RecordOwnedScanForTest(ExtraMenusDriver.ScanCancel);
+            page.BackForTest();
+
+            Assert.That(cleared, Has.Member(ExtraMenusDriver.ScanConfirm),
+                "Back must clear any pending ScanConfirm tap from an interrupted goal");
+            Assert.That(cleared, Has.No.Member(ExtraMenusDriver.ScanCancel),
+                "Back must not clear Cancel taps");
+        }
     }
 }
