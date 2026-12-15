@@ -1,5 +1,7 @@
 #nullable enable
 using System;
+using System.Collections;
+using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
 using System.Runtime.Serialization;
@@ -27,7 +29,7 @@ namespace FFXU.Tests.EditMode
     /// a few frames (a save being written, a room's walls being read, a portrait's colours being read back). These hold
     /// the ways a frame takes again and again to 0 B, read through the player's own allocation counter
     /// (<see cref="AutosaveKeeperTickTests"/> has the first of the census). The methods are private: each is called
-    /// through a delegate made once, as its caller calls it every frame.
+    /// through a delegate made once, as its caller calls it every frame (the one static method is called as it is).
     /// </summary>
     internal static class FrameCall
     {
@@ -206,6 +208,55 @@ namespace FFXU.Tests.EditMode
                     "WantSpare on a frame of the loading screen");
             }
             finally { view.Dispose(); }
+        }
+    }
+
+    /// <summary>
+    /// <c>CtbBar.Get</c> runs on every battle frame for every row of the turn order bar. The pointer and click callbacks
+    /// of a row it makes close over that row, and C# makes what a method's lambdas close over on entering the method:
+    /// every lookup of a row already made paid for a row being made.
+    /// </summary>
+    public sealed class CtbBarGetTests
+    {
+        private const BindingFlags Private = BindingFlags.NonPublic | BindingFlags.Instance;
+
+        [Test]
+        public void AFrameWithItsRowsMadeAllocatesNothing()
+        {
+            if (!AllocCounter.Available) Assert.Ignore("this editor has no allocation counter");
+            var bar = FormatterServices.GetUninitializedObject(typeof(CtbBar));
+            // the bar's private row type: a row as it is between two frames, nothing on it set (not leaving)
+            var rowType = typeof(CtbBar).GetNestedType("Entry", BindingFlags.NonPublic)!;
+            var rows = (IDictionary)Activator.CreateInstance(typeof(Dictionary<,>).MakeGenericType(typeof(int), rowType))!;
+            rows[7] = FormatterServices.GetUninitializedObject(rowType);
+            typeof(CtbBar).GetField("_byKey", Private)!.SetValue(bar, rows);
+            var get = (Func<int, object>)Delegate.CreateDelegate(typeof(Func<int, object>), bar, typeof(CtbBar).GetMethod("Get", Private)!);
+            Assert.That(FrameCall.BytesOf(() => get(7)), Is.EqualTo(0L), "Get for a row the bar already holds");
+        }
+    }
+
+    /// <summary>
+    /// <c>MessageView.Separate</c> runs on every frame that shows two or more bare windows together (a blitzball match's
+    /// name rows). Its lambda for the sort by top took the boxes with it. A call still makes its two small arrays, which
+    /// are no closures (lane B378 is closures only): they are measured beside it, and a call may make nothing more.
+    /// </summary>
+    public sealed class MessageViewSeparateTests
+    {
+        [Test]
+        public void AFrameOfBareWindowsMakesNoClosure()
+        {
+            if (!AllocCounter.Available) Assert.Ignore("this editor has no allocation counter");
+            Rect[] boxes =
+            {
+                new Rect(1000, 60, 120, 30), new Rect(1010, 40, 120, 30), new Rect(100, 45, 120, 30),
+            };
+            long arrays = FrameCall.BytesOf(() =>
+            {
+                GC.KeepAlive(new float[boxes.Length]);
+                GC.KeepAlive(new int[boxes.Length]);
+            });
+            Assert.That(FrameCall.BytesOf(() => FFXU.Runtime.UI.MessageView.Separate(boxes, 720f)), Is.EqualTo(arrays),
+                "Separate over three boxes: its two arrays, and no closure");
         }
     }
 }
