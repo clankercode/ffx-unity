@@ -77,3 +77,13 @@ in-room state edits / forced room reloads (withdrawn in Owner note 2; follow-up 
   Ruins minigame with its prize table, the save bits (`save+0x03be` bits `0x08..0x40`) and in-room counter (`v31`,
   `storage 6 + 0x94`, read-only because it lives in script RAM rather than `g_SaveData`), and let the minigame chests
   be set or reset cleanly to the exact save-block bytes the game uses. Native rule tests pin the exact bytes written.
+
+## Owner note 3 (2026-12-16 00:2x)
+
+- **Kimahri's Overdrives (Ronso Rages)**: add a `cheats = true` section listing all 12 Ronso Rages (`0x3068..=0x3073`,
+  stored in `g_SaveSharedCommands` at `g_SaveData + 0x3d6d..=0x3d6e`), resolving names at run time from the game's
+  command text (`command.bin`, never hardcoded in the mod or git). Allow unlocking and locking via the same queued
+  frame-boundary save-block edit path (`set_ronso_rage`), refusing to lock the 2 starting Rages (`0x3068`, `0x3069`)
+  so Kimahri's battle Overdrive group (`0xe`) never becomes empty and `0x3068` (not taught by any monster) cannot be
+  lost. Pin exact bytes written + `st_number.bin` census in native tests, add EditMode tests, and verify live on a
+  developer save with Kimahri (unlock -> save -> reload -> open Overdrive list in battle -> lock again).

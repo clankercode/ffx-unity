@@ -42,6 +42,7 @@ namespace FFXU.Modding
             var save = new Table(m.Script);
             save.Set("party", DynValue.NewCallback((c, a) => SaveReadParty(m), "party"));
             save.Set("omega", DynValue.NewCallback((c, a) => SaveReadOmega(m), "omega"));
+            save.Set("ronso", DynValue.NewCallback((c, a) => SaveReadRonso(m), "ronso"));
             ffxu.Set("save", ReadOnly(m, save, "ffxu.save"));
         }
 
@@ -51,6 +52,7 @@ namespace FFXU.Modding
             cheats.Set("save_set_party_slot", DynValue.NewCallback((c, a) => SaveSetPartySlot(m, a), "save_set_party_slot"));
             cheats.Set("save_set_chest", DynValue.NewCallback((c, a) => SaveSetChest(m, a), "save_set_chest"));
             cheats.Set("save_reset_omega_minigame", DynValue.NewCallback((c, a) => SaveResetOmegaMinigame(m, a), "save_reset_omega_minigame"));
+            cheats.Set("save_set_ronso_rage", DynValue.NewCallback((c, a) => SaveSetRonsoRage(m, a), "save_set_ronso_rage"));
         }
 
         // ---- ffxu.save (API 25, read-only, nil when no game is loaded) ----------------------------------------------
@@ -204,6 +206,52 @@ namespace FFXU.Modding
             return ReadOnly(m, tbl, "ffxu.save.omega");
         }
 
+        private DynValue SaveReadRonso(Mod m)
+        {
+            if (_services is not IModSaveEditor svc || !svc.SaveEditorState("ronso", out string json) || string.IsNullOrEmpty(json))
+                return DynValue.Nil;
+            JObject root;
+            try { root = JObject.Parse(json); }
+            catch (Newtonsoft.Json.JsonException) { return DynValue.Nil; }
+
+            var script = m.Script;
+            var tbl = new Table(script);
+            tbl.Set("kimahri_joined", DynValue.NewBoolean((bool?)root["kimahri_joined"] == true));
+            tbl.Set("unlocked_count", DynValue.NewNumber((int?)root["unlocked_count"] ?? 0));
+            tbl.Set("total", DynValue.NewNumber((int?)root["total"] ?? 12));
+
+            var ragesTbl = new Table(script);
+            if (root["rages"] is JArray rages)
+            {
+                int n = 0;
+                foreach (var row in rages)
+                {
+                    int cmd = (int?)row["cmd"] ?? 0;
+                    string name = ResolveCommandName((uint)cmd);
+                    var r = new Table(script);
+                    r.Set("cmd", DynValue.NewNumber(cmd));
+                    r.Set("name", DynValue.NewString(name));
+                    r.Set("unlocked", DynValue.NewBoolean((bool?)row["unlocked"] == true));
+                    r.Set("starting", DynValue.NewBoolean((bool?)row["starting"] == true));
+                    r.Set("save_offset", DynValue.NewNumber((int?)row["save_offset"] ?? 0));
+                    r.Set("bit_mask", DynValue.NewNumber((int?)row["bit_mask"] ?? 0));
+                    ragesTbl.Set(++n, ReadOnly(m, r, "ffxu.save.ronso.rages[" + n + "]"));
+                }
+            }
+            tbl.Set("rages", ReadOnly(m, ragesTbl, "ffxu.save.ronso.rages"));
+            return ReadOnly(m, tbl, "ffxu.save.ronso");
+        }
+
+        private string ResolveCommandName(uint cmdId)
+        {
+            if (_services is IModItemCheats items)
+            {
+                string live = items.ItemName(cmdId);
+                if (!string.IsNullOrEmpty(live)) return live;
+            }
+            return string.Format(CultureInfo.InvariantCulture, "0x{0:x4}", cmdId);
+        }
+
         private string LivePartyName(int index, string fallback)
         {
             if (_services is IModCheats cheats)
@@ -274,6 +322,27 @@ namespace FFXU.Modding
             var done = OptionalCallback(a, 0, "ffxu.cheats.save_reset_omega_minigame");
             string req = new JObject { ["op"] = "reset_omega_minigame" }.ToString(Newtonsoft.Json.Formatting.None);
             return QueueSaveEdit(m, req, "reset Omega Ruins minigame chests", done);
+        }
+
+        private DynValue SaveSetRonsoRage(Mod m, CallbackArguments a)
+        {
+            if (a.Count < 1 || a[0].Type != DataType.Number || Math.Floor(a[0].Number) != a[0].Number
+                || a[0].Number < 0x3068 || a[0].Number > 0x3073)
+                throw new ScriptRuntimeException("ffxu.cheats.save_set_ronso_rage: first argument must be a Ronso Rage command id (0x3068..0x3073)");
+            if (a.Count < 2 || a[1].Type != DataType.Boolean)
+                throw new ScriptRuntimeException("ffxu.cheats.save_set_ronso_rage: second argument must be a boolean (unlocked)");
+            int cmd = (int)a[0].Number;
+            bool unlocked = a[1].Boolean;
+            var done = OptionalCallback(a, 2, "ffxu.cheats.save_set_ronso_rage");
+            string name = ResolveCommandName((uint)cmd);
+            string what = $"{(unlocked ? "unlock" : "lock")} Ronso Rage {name}";
+            string req = new JObject
+            {
+                ["op"] = "set_ronso_rage",
+                ["cmd"] = cmd,
+                ["unlocked"] = unlocked,
+            }.ToString(Newtonsoft.Json.Formatting.None);
+            return QueueSaveEdit(m, req, what, done);
         }
 
         private DynValue QueueSaveEdit(Mod m, string requestJson, string what, DynValue done)
@@ -375,6 +444,14 @@ namespace FFXU.Modding
                 CopyIfPresent(result, t, "reload_needed", DataType.Boolean);
                 CopyIfPresent(result, t, "bits_before", DataType.Number);
                 CopyIfPresent(result, t, "bits_after", DataType.Number);
+                CopyIfPresent(result, t, "cmd", DataType.Number);
+                CopyIfPresent(result, t, "starting", DataType.Boolean);
+                CopyIfPresent(result, t, "unlocked_before", DataType.Boolean);
+                CopyIfPresent(result, t, "unlocked_after", DataType.Boolean);
+                CopyIfPresent(result, t, "save_offset", DataType.Number);
+                CopyIfPresent(result, t, "bit_mask", DataType.Number);
+                if (result["cmd"] != null && result["cmd"].Type == JTokenType.Integer)
+                    t.Set("name", DynValue.NewString(ResolveCommandName((uint)(int)result["cmd"])));
                 if (result["front"] is JArray front)
                 {
                     var ft = new Table(script);
@@ -433,7 +510,13 @@ namespace FFXU.Modding
                     bool opened = (bool?)result["opened_after"] == true;
                     bool reload = (bool?)result["reload_needed"] == true;
                     string state = opened ? "opened" : "closed";
-                    if (compact) return reload ? $"{label}: {state} (reload)" : $"{label}: {state}";
+                    if (compact)
+                    {
+                        int paren = label.IndexOf(" (", StringComparison.Ordinal);
+                        string shortLabel = paren > 0 ? label.Substring(0, paren) : label;
+                        if (shortLabel.Length > 18) shortLabel = shortLabel.Substring(0, 18).TrimEnd();
+                        return $"{shortLabel} {state}";
+                    }
                     return reload ? $"{label}: {state} (re-enter room to update)" : $"{label}: {state}";
                 }
                 case "reset_omega_minigame":
@@ -441,6 +524,13 @@ namespace FFXU.Modding
                     bool reload = (bool?)result["reload_needed"] == true;
                     if (compact) return reload ? "minigame reset (reload)" : "minigame reset";
                     return reload ? "Omega minigame chests reset (re-enter room to update)" : "Omega minigame chests reset";
+                }
+                case "set_ronso_rage":
+                {
+                    int cmd = (int?)result["cmd"] ?? 0;
+                    string name = ResolveCommandName((uint)cmd);
+                    bool after = (bool?)result["unlocked_after"] == true;
+                    return after ? $"{name} unlocked" : $"{name} locked";
                 }
                 default:
                     return "save updated";

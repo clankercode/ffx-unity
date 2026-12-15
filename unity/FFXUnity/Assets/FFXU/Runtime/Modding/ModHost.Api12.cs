@@ -261,6 +261,7 @@ namespace FFXU.Modding
             ["the game refused the party swap"] = "party swap refused",
             ["the game refused moving to reserve"] = "reserve move refused",
             ["no free reserve slot"] = "reserve full",
+            ["starting Ronso Rages cannot be locked"] = "starting Rage stays on",
             ["no party member could take AP"] = "no AP was given",
             ["no item could be added"] = "no item added",
             ["inventory is full"] = "inventory full",

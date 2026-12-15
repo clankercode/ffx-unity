@@ -51,12 +51,29 @@ namespace FFXU.Tests
             "{\"id\":\"omeg00_primer_26\",\"room\":\"omeg00\",\"map\":258,\"label\":\"Al Bhed Primer Vol. XXVI\",\"set\":false,\"writable\":false,\"save_offset\":15635,\"bit_mask\":2,\"note\":\"omeg0000 w29\"}" +
             "]}";
 
-        private sealed class FakeSaveServices : IModServices, IModCheats, IModSaveEditor
+        private const string SampleRonsoJson =
+            "{\"kimahri_joined\":true,\"unlocked_count\":3,\"total\":12,\"rages\":[" +
+            "{\"cmd\":12392,\"unlocked\":true,\"starting\":true,\"save_offset\":15725,\"bit_mask\":1}," +
+            "{\"cmd\":12393,\"unlocked\":true,\"starting\":true,\"save_offset\":15725,\"bit_mask\":2}," +
+            "{\"cmd\":12394,\"unlocked\":true,\"starting\":false,\"save_offset\":15725,\"bit_mask\":4}," +
+            "{\"cmd\":12395,\"unlocked\":false,\"starting\":false,\"save_offset\":15725,\"bit_mask\":8}," +
+            "{\"cmd\":12396,\"unlocked\":false,\"starting\":false,\"save_offset\":15725,\"bit_mask\":16}," +
+            "{\"cmd\":12397,\"unlocked\":false,\"starting\":false,\"save_offset\":15725,\"bit_mask\":32}," +
+            "{\"cmd\":12398,\"unlocked\":false,\"starting\":false,\"save_offset\":15725,\"bit_mask\":64}," +
+            "{\"cmd\":12399,\"unlocked\":false,\"starting\":false,\"save_offset\":15725,\"bit_mask\":128}," +
+            "{\"cmd\":12400,\"unlocked\":false,\"starting\":false,\"save_offset\":15726,\"bit_mask\":1}," +
+            "{\"cmd\":12401,\"unlocked\":false,\"starting\":false,\"save_offset\":15726,\"bit_mask\":2}," +
+            "{\"cmd\":12402,\"unlocked\":false,\"starting\":false,\"save_offset\":15726,\"bit_mask\":4}," +
+            "{\"cmd\":12403,\"unlocked\":false,\"starting\":false,\"save_offset\":15726,\"bit_mask\":8}" +
+            "]}";
+
+        private sealed class FakeSaveServices : IModServices, IModCheats, IModItemCheats, IModSaveEditor
         {
             public bool Allowed;
             public bool GameLoaded = true;
             public string PartyJson = SamplePartyJson;
             public string OmegaJson = SampleOmegaJson;
+            public string RonsoJson = SampleRonsoJson;
             public string ApplyRefusal;
             public readonly List<string> Applied = new List<string>();
             public readonly Dictionary<long, string> Answers = new Dictionary<long, string>();
@@ -92,6 +109,9 @@ namespace FFXU.Tests
 
             public long GrantAp(uint mask, uint amount, out string error) { error = "unused"; return 0; }
             public int GrantApResult(long ticket, out string json) { json = ""; return -1; }
+            public long GrantItems(uint[] itemIds, uint[] amounts, out string error) { error = "unused"; return 0; }
+            public int GrantItemsResult(long ticket, out string json) { json = ""; return -1; }
+            public string ItemName(uint itemId) => string.Format(System.Globalization.CultureInfo.InvariantCulture, "Cmd-{0:x4}", itemId);
             public IReadOnlyList<ModMember> Members() => Array.Empty<ModMember>();
 
             public bool SaveEditorState(string section, out string json)
@@ -99,6 +119,7 @@ namespace FFXU.Tests
                 if (!GameLoaded) { json = ""; return false; }
                 if (section == "party") { json = PartyJson; return true; }
                 if (section == "omega") { json = OmegaJson; return true; }
+                if (section == "ronso") { json = RonsoJson; return true; }
                 json = "";
                 return false;
             }
@@ -166,7 +187,7 @@ namespace FFXU.Tests
                 "ffxu.menu.section('s', 'Sec', { cheats = true })\n" +
                 "ffxu.menu.action('a', 'Act', function() end, { section = 's' })\n", 24, cheats: true);
             WriteMod("new25",
-                "ffxu.log('save=' .. type(ffxu.save) .. ' join=' .. type(ffxu.cheats.save_set_party_join) .. ' slot=' .. type(ffxu.cheats.save_set_party_slot) .. ' chest=' .. type(ffxu.cheats.save_set_chest) .. ' reset=' .. type(ffxu.cheats.save_reset_omega_minigame))\n" +
+                "ffxu.log('save=' .. type(ffxu.save) .. ' ronso=' .. type(ffxu.save.ronso) .. ' join=' .. type(ffxu.cheats.save_set_party_join) .. ' slot=' .. type(ffxu.cheats.save_set_party_slot) .. ' chest=' .. type(ffxu.cheats.save_set_chest) .. ' reset=' .. type(ffxu.cheats.save_reset_omega_minigame) .. ' rage=' .. type(ffxu.cheats.save_set_ronso_rage))\n" +
                 "ffxu.menu.section('s', 'Sec', { cheats = true })\n" +
                 "ffxu.menu.action('a', 'Act', function() end, { section = 's' })\n", 25, cheats: true);
 
@@ -177,7 +198,7 @@ namespace FFXU.Tests
             Assert.That(old24.Running, Is.True, old24.Error);
             Assert.That(new25.Running, Is.True, new25.Error);
             Assert.That(_services.Logged, Has.Some.Matches<(string Mod, string Text, bool Error)>(l => l.Mod == "old24" && l.Text == "save=nil join=nil"));
-            Assert.That(_services.Logged, Has.Some.Matches<(string Mod, string Text, bool Error)>(l => l.Mod == "new25" && l.Text == "save=table join=function slot=function chest=function reset=function"));
+            Assert.That(_services.Logged, Has.Some.Matches<(string Mod, string Text, bool Error)>(l => l.Mod == "new25" && l.Text == "save=table ronso=function join=function slot=function chest=function reset=function rage=function"));
             Assert.That(old24.Sections[0].RequiresCheats, Is.False, "API 24 ignores opts.cheats");
             Assert.That(new25.Sections[0].RequiresCheats, Is.True, "API 25 records opts.cheats");
         }
@@ -187,28 +208,31 @@ namespace FFXU.Tests
         {
             _services.GameLoaded = false;
             WriteMod("reader",
-                "local p0, o0 = ffxu.save.party(), ffxu.save.omega()\n" +
-                "ffxu.log('nogame=' .. tostring(p0) .. ',' .. tostring(o0))\n" +
+                "local p0, o0, r0 = ffxu.save.party(), ffxu.save.omega(), ffxu.save.ronso()\n" +
+                "ffxu.log('nogame=' .. tostring(p0) .. ',' .. tostring(o0) .. ',' .. tostring(r0))\n" +
                 "ffxu.on('map_loaded', function()\n" +
-                "  local p, o = ffxu.save.party(), ffxu.save.omega()\n" +
+                "  local p, o, r = ffxu.save.party(), ffxu.save.omega(), ffxu.save.ronso()\n" +
                 "  ffxu.log('party=' .. #p.members .. ',' .. p.members[1].name .. ',' .. tostring(p.members[7].can_join) .. ',aeons=' .. #p.aeons)\n" +
                 "  ffxu.log('omega=' .. #o.chests .. ',' .. o.chests[1].id .. ',' .. tostring(o.chests[1].opened) .. ',v31=' .. tostring(o.minigame_count))\n" +
+                "  ffxu.log('ronso=' .. #r.rages .. ',' .. r.rages[1].name .. ',' .. tostring(r.rages[1].starting) .. ',' .. tostring(r.rages[12].unlocked))\n" +
                 "  local ok1 = pcall(function() p.members[1].can_join = false end)\n" +
                 "  local ok2 = pcall(function() o.chests[1].opened = false end)\n" +
-                "  ffxu.log('ro=' .. tostring(ok1) .. ',' .. tostring(ok2))\n" +
+                "  local ok3 = pcall(function() r.rages[1].unlocked = false end)\n" +
+                "  ffxu.log('ro=' .. tostring(ok1) .. ',' .. tostring(ok2) .. ',' .. tostring(ok3))\n" +
                 "end)\n", 25);
 
             var host = Load();
             var mod = host.Find("reader");
             Assert.That(mod.Running, Is.True, mod.Error);
-            Assert.That(_services.Logged, Has.Some.Matches<(string Mod, string Text, bool Error)>(l => l.Text == "nogame=nil,nil"));
+            Assert.That(_services.Logged, Has.Some.Matches<(string Mod, string Text, bool Error)>(l => l.Text == "nogame=nil,nil,nil"));
 
             _services.GameLoaded = true;
             host.Fire(ModEvent.MapLoaded);
             Assert.That(mod.Running, Is.True, mod.Error);
             Assert.That(_services.Logged, Has.Some.Matches<(string Mod, string Text, bool Error)>(l => l.Text == "party=7,Tidus,false,aeons=1"));
             Assert.That(_services.Logged, Has.Some.Matches<(string Mod, string Text, bool Error)>(l => l.Text == "omega=7,omeg00_south,true,v31=2"));
-            Assert.That(_services.Logged, Has.Some.Matches<(string Mod, string Text, bool Error)>(l => l.Text == "ro=false,false"));
+            Assert.That(_services.Logged, Has.Some.Matches<(string Mod, string Text, bool Error)>(l => l.Text == "ronso=12,Cmd-3068,true,false"));
+            Assert.That(_services.Logged, Has.Some.Matches<(string Mod, string Text, bool Error)>(l => l.Text == "ro=false,false,false"));
         }
 
         [Test]
@@ -270,7 +294,7 @@ namespace FFXU.Tests
             var mod = host.Find("save-editor");
             Assert.That(mod, Is.Not.Null);
             Assert.That(mod.Running, Is.True, mod.Error);
-            Assert.That(mod.Sections, Has.Count.EqualTo(5));
+            Assert.That(mod.Sections, Has.Count.EqualTo(6));
             Assert.That(mod.Actions.Count, Is.LessThanOrEqualTo(ModHost.MaxActions));
 
             // Verify edit sections require cheats while status + omega-progress do not
@@ -278,6 +302,7 @@ namespace FFXU.Tests
             foreach (var s in mod.Sections) byId[s.Id] = s;
             Assert.That(byId["status"].RequiresCheats, Is.False);
             Assert.That(byId["party"].RequiresCheats, Is.True);
+            Assert.That(byId["ronso-rages"].RequiresCheats, Is.True);
             Assert.That(byId["omega-minigame"].RequiresCheats, Is.True);
             Assert.That(byId["omega-chests"].RequiresCheats, Is.True);
             Assert.That(byId["omega-progress"].RequiresCheats, Is.False);
@@ -295,6 +320,8 @@ namespace FFXU.Tests
             Assert.That(page.IsRichActions, Is.True);
             Assert.That(page.IsSectionLocked("party"), Is.True);
             Assert.That(page.IsSectionCollapsed("party"), Is.True);
+            Assert.That(page.IsSectionLocked("ronso-rages"), Is.True);
+            Assert.That(page.IsSectionCollapsed("ronso-rages"), Is.True);
             Assert.That(page.IsSectionLocked("omega-minigame"), Is.True);
             Assert.That(page.IsSectionCollapsed("omega-minigame"), Is.True);
             Assert.That(page.IsSectionLocked("omega-chests"), Is.True);
@@ -316,17 +343,23 @@ namespace FFXU.Tests
             Assert.That(headerEl, Is.Not.Null);
             Assert.That(headerEl.ClassListContains("pc-mod-section-locked"), Is.True);
 
-            // Turn cheats ON -> republish -> edit sections unlock and expand immediately
+            // Turn cheats ON -> republish -> edit sections unlock and expand immediately (and Ronso Rages show dynamic names)
             PublishFromMod(mod, cheatsAllowed: true);
             page.Tick();
             Assert.That(page.IsSectionLocked("party"), Is.False);
             Assert.That(page.IsSectionCollapsed("party"), Is.False);
+            Assert.That(page.IsSectionLocked("ronso-rages"), Is.False);
+            Assert.That(page.IsSectionCollapsed("ronso-rages"), Is.False);
             Assert.That(page.IsSectionLocked("omega-minigame"), Is.False);
             Assert.That(page.IsSectionCollapsed("omega-minigame"), Is.False);
             Assert.That(page.IsSectionLocked("omega-chests"), Is.False);
             Assert.That(page.IsSectionCollapsed("omega-chests"), Is.False);
             var unlockedEl = page.Root.Q("mod-section-party");
             Assert.That(unlockedEl.ClassListContains("pc-mod-section-locked"), Is.False);
+            int ronsoCount = 0;
+            for (int i = 0; i < page.RowCount; i++)
+                if (page.RowText(i).Contains("Cmd-30")) ronsoCount++;
+            Assert.That(ronsoCount, Is.EqualTo(12), "all 12 Ronso Rages must be listed with runtime-resolved command names");
         }
 
         [Test]
@@ -370,6 +403,7 @@ namespace FFXU.Tests
                 ("the game refused the party swap", "Save Editor: party swap refused"),
                 ("the game refused moving to reserve", "Save Editor: reserve move refused"),
                 ("no free reserve slot", "Save Editor: reserve full"),
+                ("starting Ronso Rages cannot be locked", "Save Editor: starting Rage stays on"),
                 (ModHost.CheatsOff, "Save Editor: cheats are off"),
             };
             foreach (var (reason, expected) in cases)
