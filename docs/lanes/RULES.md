@@ -281,7 +281,8 @@ Read `docs/superpowers/specs/2026-12-03-ffx-unity-design.md` for the design and
   room it can reach, and add a check that would catch it anywhere: a census over all rooms, a self-test that walks
   several rooms, or an EditMode rule test. Don't add the next room to a list. Report the audit's numbers (rooms
   checked, rooms affected before and after). If the general fix is too big for your lane, fix what you can, say so
-  in REPORT.md, and name the general fix as a follow-up.
+  in REPORT.md, and name the general fix as a follow-up. A slider whose change rescales the layout it sits in applies
+  on release, never while the pointer is held (lane B395): a mid-drag relayout moves the track from under the pointer.
 
 ## Definition of done (a lane's deliverable)
 
