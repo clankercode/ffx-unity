@@ -1427,7 +1427,10 @@ with what will be skipped and why, without building; `--full` runs every step. T
 Every platform's icon comes from one texture: `Assets/FFXU/Branding/FFXUIcon.png` (1024 px, square, transparent
 background), set as the project's **default** icon in `ProjectSettings/ProjectSettings.asset`
 (`m_BuildTargetIcons`, the Player Settings › Icon › Default tab; `PlayerSettings.SetIcons(NamedBuildTarget.Unknown, ...)`
-in API terms). Unity derives each platform's icon from it at build time: the Windows exe's icon resources, the
+in API terms). `tools/unity.sh configure-splash` is what wires it — it calls
+`PlayerSettings.SetIcons(NamedBuildTarget.Unknown, …, IconKind.Application)` and lets Unity write the settings file
+itself, so the entry always matches Unity's own format (a hand-edited one does not resolve). Unity derives each
+platform's icon from it at build time: the Windows exe's icon resources, the
 macOS `.app` icns, and the Linux player's window/taskbar icon (`FFXUnity_Data/Resources/UnityPlayer.png`).
 `Assets/FFXU/Tests/EditMode/AppIconTests.cs` fails when the default icon is unset, the texture is under 256 px, or
 the importer stops keeping it sharp (compression on, mipmaps off, alpha not transparency).
