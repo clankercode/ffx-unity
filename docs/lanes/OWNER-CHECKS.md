@@ -2616,6 +2616,12 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      skipped too or listed.
      Result:
 
+371. **Omega Ruins Mimics draw whole** (B419 mimic-look, ff0271832). In Omega Ruins, fight a Mimic (the four
+     treasure-chest swarms): every floating chest, metal and stone piece (43-93 of them) now draws and moves around
+     the glowing core, in both looks, instead of the old dark lump. Their CTB portrait shows the swarm, not "M".
+     Try ×2 and ×4 too: the pieces stay with the body.
+     Result:
+
 ## Done
 
 291. **Zanarkand cloister skip lands you at Spectral Keeper** (B321 zanarkand-cloister, 0c1f5f322). Enter the Zanarkand

@@ -3847,6 +3847,11 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   0d39d5735); (d) a steal of an item held at 99 is not a gain; (e) Mimic portrait live (sent to B419);
   (f) `--portrait-until` timeout names its target; (g) ~625 command-line flags undocumented in dev-tools.md;
   (h) results shown only for a steal read "No items" (owner's call, check 370).
+- B419 mimic-look LANDED ff0271832 (lane 713d7ca11; Opus-high review: land with follow-ups, fix ee8633d0b: Mimic
+  CTB portraits from the mesh-matrix pieces, ×2/×4 blend from the game's previous update). Batch 38 POSTLAND OK
+  (native + compile + 54/54). Owner check 371. The game draws Mimics with graphicAddMeshMatrix (0x00639170), 43-93
+  pieces; off-world base parts (ClassCharacter +0x20 = 1) are hidden. Follow-ups: (a) tests/smoke.c does not call
+  `ffxu_mesh_matrices`; (b) a live Mimic portrait self-test (Steal first, or a CTB shot from MimicLookSelfTest).
 - B407 blitz-xp LANDED 8da65f968 (lane a4bfc6659; glm54 review: land with follow-ups, document only:
   `docs/blitzball-xp.md`). Batch 36 POSTLAND OK (compile + 158/158). 754 award stores censused, level curve
   recomputed at 15 levels. Nothing run in the game; the doc lists its unverified items (action durations, the
