@@ -1,5 +1,7 @@
 land with follow-ups
-reviewed head bb57255ab
+reviewed head 38883290f
+
+Re-merged `ffxu-dev` at `38883290f` after B399 (`368f05101`, Mod API 27); kept both API 27 (`ffxu.places`, `on_fold`) and API 28 (`ModManifest.CurrentApi = 28`, `docs/modding.md` 27 then 28, draggable short-click/L2 folds routed via `_host.ToggleFold`); checks passed: `tools/native.sh clippy` clean, `tools/native.sh test linux -p ffx-unity-core --lib mix` 10/10 passed (0 skipped), `tools/unity.sh check` ok, EditMode expanded filter 382/382 passed (0 failed, 0 skipped).
 
 ## Summary
 
@@ -79,4 +81,4 @@ All 4 live runs used developer save 58 (`--devsave=58 --battle=8,0,0 --party=060
 
 ## EditMode filter for land batch
 
-`MixTracker|Modding|ModActions|SaveEditor|NativeExports|Overdrive|BattleMenu|BugReportDrag|UssStyleSheet|QuitCodes|SelfTestRetapGuard|FloatSortGuard|AllocationWindowsRuleTests|UiOrderTests`
+`MixTracker|Modding|ModActions|SaveEditor|NativeExports|Overdrive|BattleMenu|BugReportDrag|UssStyleSheet|PrimerHelper|AirshipHelper|BattleInfo|QuitCodes|SelfTestRetapGuard|FloatSortGuard|AllocationWindowsRuleTests|UiOrderTests`
