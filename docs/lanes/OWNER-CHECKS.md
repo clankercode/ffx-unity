@@ -2614,7 +2614,8 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      CTB bar: small or dark fiends (Mimic in Omega Ruins) fill their portrait and are lit up. Note: after a steal
      the results still show and read "No items" (stolen items go straight to the bag); say if you want those
      skipped too or listed.
-     Result:
+     Result: owner 2026-12-16, on the steal note: list them under a "STOLEN" subheading; it should look nice and
+     be obvious it wasn't a drop. → B430 results-stolen. (a)-(d) not yet tried.
 
 371. **Omega Ruins Mimics draw whole** (B419 mimic-look, ff0271832). In Omega Ruins, fight a Mimic (the four
      treasure-chest swarms): every floating chest, metal and stone piece (43-93 of them) now draws and moves around
