@@ -27,9 +27,11 @@ namespace FFXU.Modding
         public const int BlitzCardSectionIdMaxLength = 48;
         public const int BlitzCardSectionTitleMaxLength = 64;
         public const int BlitzCardSectionMaxRows = 12;
+        public const int MaxBlitzCardSections = 4;
 
         private static readonly DynValue BlitzCompLeague = DynValue.NewString("league");
         private static readonly DynValue BlitzCompTournament = DynValue.NewString("tournament");
+        private static readonly DynValue BlitzScorersZero = DynValue.NewNumber(0);
 
         public sealed partial class Mod
         {
@@ -37,7 +39,9 @@ namespace FFXU.Modding
             internal int BlitzScorersVersion;
             internal ulong BlitzScorersSignature;
             internal DynValue BlitzScorersValue;
-            internal bool BlitzCardSectionsUsed;
+            internal int BlitzScorersVersionNum;
+            internal DynValue BlitzScorersVersionDyn;
+            internal HashSet<string> BlitzCardSectionIds;
         }
 
         private readonly List<BlitzCardRow> _blitzCardRowScratch = new List<BlitzCardRow>(BlitzCardSectionMaxRows);
@@ -53,13 +57,15 @@ namespace FFXU.Modding
 
         private void StopApi21(Mod m)
         {
-            if (m.BlitzCardSectionsUsed && _services is IModBlitzScorers svc)
+            if (m.BlitzCardSectionIds != null && m.BlitzCardSectionIds.Count > 0 && _services is IModBlitzScorers svc)
                 svc.ClearBlitzCardSection(m.Id, null);
-            m.BlitzCardSectionsUsed = false;
+            m.BlitzCardSectionIds?.Clear();
             m.BlitzScorersCached = false;
             m.BlitzScorersValue = null;
             m.BlitzScorersVersion = 0;
             m.BlitzScorersSignature = 0;
+            m.BlitzScorersVersionNum = 0;
+            m.BlitzScorersVersionDyn = null;
         }
 
         /// <summary>
@@ -69,10 +75,17 @@ namespace FFXU.Modding
         private DynValue BlitzScorersVersionOf(Mod m)
         {
             m.Budget.Charge(4);
-            if (_services is not IModBlitzScorers svc) return DynValue.NewNumber(0);
+            if (_services is not IModBlitzScorers svc) return BlitzScorersZero;
             var s = svc.ReadBlitzScorers();
-            if (s == null || !s.Active) return DynValue.NewNumber(0);
-            return DynValue.NewNumber(s.Version);
+            if (s == null || !s.Active) return BlitzScorersZero;
+            int v = s.Version;
+            if (v == 0) return BlitzScorersZero;
+            if (m.BlitzScorersVersionDyn == null || m.BlitzScorersVersionNum != v)
+            {
+                m.BlitzScorersVersionNum = v;
+                m.BlitzScorersVersionDyn = DynValue.NewNumber(v);
+            }
+            return m.BlitzScorersVersionDyn;
         }
 
         /// <summary>
@@ -107,15 +120,24 @@ namespace FFXU.Modding
 
             var rows = new Table(m.Script);
             int count = Math.Min((int)s.Count, BlitzScorers.MaxRows);
+            bool allNamesResolved = true;
             for (int i = 0; i < count; i++)
             {
                 var r = s.Rows[i];
                 var row = new Table(m.Script);
+                string playerName = svc.ResolveBlitzPlayerName(r.Player);
+                if (string.IsNullOrEmpty(playerName) || playerName[0] == '#')
+                {
+                    allNamesResolved = false;
+                    if (string.IsNullOrEmpty(playerName)) playerName = "#" + r.Player;
+                }
+                string teamName = svc.ResolveBlitzTeamName(r.Team) ?? "";
+                if (teamName.Length == 0) allNamesResolved = false;
                 row.Set("rank", DynValue.NewNumber(r.Rank));
                 row.Set("player", DynValue.NewNumber(r.Player));
-                row.Set("name", DynValue.NewString(svc.ResolveBlitzPlayerName(r.Player) ?? ("#" + r.Player)));
+                row.Set("name", DynValue.NewString(playerName));
                 row.Set("team_id", DynValue.NewNumber(r.Team == BlitzScorers.FreeAgentTeam ? -1 : r.Team));
-                row.Set("team", DynValue.NewString(svc.ResolveBlitzTeamName(r.Team) ?? ""));
+                row.Set("team", DynValue.NewString(teamName));
                 row.Set("goals", DynValue.NewNumber(r.Goals));
                 row.Set("match_goals", DynValue.NewNumber(r.MatchGoals));
                 row.Set("ours", DynValue.NewBoolean(r.Ours));
@@ -124,10 +146,10 @@ namespace FFXU.Modding
             t.Set("rows", ReadOnly(m, rows, "ffxu.blitz.scorers().rows"));
 
             var ro = ReadOnly(m, t, "ffxu.blitz.scorers()");
-            m.BlitzScorersCached = true;
+            m.BlitzScorersCached = allNamesResolved;
             m.BlitzScorersVersion = s.Version;
             m.BlitzScorersSignature = s.ContentSignature;
-            m.BlitzScorersValue = ro;
+            m.BlitzScorersValue = allNamesResolved ? ro : null;
             return ro;
         }
 
@@ -163,10 +185,14 @@ namespace FFXU.Modding
                 }
             }
 
+            m.BlitzCardSectionIds ??= new HashSet<string>(StringComparer.Ordinal);
+            if (!m.BlitzCardSectionIds.Contains(id) && m.BlitzCardSectionIds.Count >= MaxBlitzCardSections)
+                throw new ScriptRuntimeException($"ffxu.blitz.set_card_section: at most {MaxBlitzCardSections} sections per mod");
+
             if (_services is IModBlitzScorers svc)
             {
                 svc.SetBlitzCardSection(m.Id, id, title, empty, standalone, _blitzCardRowScratch);
-                m.BlitzCardSectionsUsed = true;
+                m.BlitzCardSectionIds.Add(id);
             }
             return DynValue.True;
         }
@@ -177,6 +203,8 @@ namespace FFXU.Modding
             string id = null;
             if (a.Count > 0 && !a[0].IsNil())
                 id = ValidateBlitzSectionId(a.AsType(0, "clear_card_section", DataType.String).String, "ffxu.blitz.clear_card_section");
+            if (id == null) m.BlitzCardSectionIds?.Clear();
+            else m.BlitzCardSectionIds?.Remove(id);
             if (_services is IModBlitzScorers svc)
                 return DynValue.NewBoolean(svc.ClearBlitzCardSection(m.Id, id));
             return DynValue.False;
