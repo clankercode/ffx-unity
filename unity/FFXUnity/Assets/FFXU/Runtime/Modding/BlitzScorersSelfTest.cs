@@ -34,6 +34,7 @@ namespace FFXU.Modding
         private const int DownScan = 0xd0;
         private const int UpScan = 0xc8;
         private const int TriangleScan = 0x2f;
+        private const int CancelScan = 0x2d;
 
         private string _mode = "league";
         private string _shotsDir;
@@ -190,8 +191,11 @@ namespace FFXU.Modding
 
         private IEnumerator RunLeague(GameHost host, Ui ui, ModRuntime mods, double deadline)
         {
-            // Fast-forward Round 1 at _fastSpeed so bltz0201 populates real League scorers for Round 2!
+            // Fast-forward Round 1 at _fastSpeed (uncapped VSync so 8x speed isn't capped at 60 Hz!)
             host.Game.SetSpeed(_fastSpeed);
+            int origCap = Application.targetFrameRate, origVsync = QualitySettings.vSyncCount;
+            Application.targetFrameRate = -1;
+            QualitySettings.vSyncCount = 0;
             int matchesEntered = 0;
             bool inMatchNow = false;
             bool sawResults = false;
@@ -259,6 +263,8 @@ namespace FFXU.Modding
                 {
                     matchCaptured = true;
                     host.Game.SetSpeed(1.0);
+                    Application.targetFrameRate = origCap;
+                    QualitySettings.vSyncCount = origVsync;
                     for (int f = 0; f < 10; f++) yield return null;
 
                     string title = mods.DrawnTitle(ModId, WindowId);
@@ -289,6 +295,8 @@ namespace FFXU.Modding
 
                     // Resume fast speed to reach Round 2 half-time
                     host.Game.SetSpeed(_fastSpeed);
+                    Application.targetFrameRate = -1;
+                    QualitySettings.vSyncCount = 0;
                     lastChange = Time.realtimeSinceStartupAsDouble;
                     continue;
                 }
@@ -597,6 +605,8 @@ namespace FFXU.Modding
                 int msg = st.SetUp ? st.MessageIn(m.Window) : -1;
                 if (m.Choice >= 0 && rows > 0)
                 {
+                    if (s.World.Map == StadiumRoom && (msg == 22 || msg == 23 || msg == 33 || msg == 34))
+                        return CancelScan;
                     if ((msg == 0 || msg == 1) && rows >= 3)
                         return m.Choice < 2 ? DownScan : m.Choice > 2 ? UpScan : ConfirmScan;
                     if (msg == 8) return ConfirmScan; // Luca Goers
@@ -604,10 +614,11 @@ namespace FFXU.Modding
                 string text = ui.GameText != null ? MessageView.Clean(ui.GameText.Message(s, m)) : "";
                 if (text.IndexOf("[V]", StringComparison.Ordinal) >= 0) return TriangleScan;
                 string trimmed = text.TrimEnd();
+                bool endsOk = trimmed.EndsWith("ＯＫ", StringComparison.Ordinal) || trimmed.EndsWith("OK", StringComparison.Ordinal);
+                if (s.World.Map == StadiumRoom && m.Choice >= 0 && rows > 0 && msg < 0 && !endsOk)
+                    return 0;
                 if (m.Choice >= 0 && rows > 2 && m.Choice < rows - 1
-                    && (msg == 20 || msg == BlitzCards.SetMarkMessage
-                        || trimmed.EndsWith("ＯＫ", StringComparison.Ordinal)
-                        || trimmed.EndsWith("OK", StringComparison.Ordinal)))
+                    && (msg == 20 || msg == BlitzCards.SetMarkMessage || endsOk))
                     return DownScan;
             }
             return WantsConfirm(s) ? ConfirmScan : 0;
@@ -626,6 +637,16 @@ namespace FFXU.Modding
 
                 if (m.Choice >= 0 && rows > 0)
                 {
+                    // bltz0200: if we accidentally entered a player's Tech Grid (33/34) or Tech Slots (22/23), Cancel back out!
+                    if (s.World.Map == StadiumRoom && (msg == 22 || msg == 23 || msg == 33 || msg == 34))
+                        return CancelScan;
+
+                    // bltz0200: wait a tick while a freshly-opened window's message ID is still -1 (except Assign Positions)
+                    string trimmed = text.TrimEnd();
+                    bool endsOk = trimmed.EndsWith("ＯＫ", StringComparison.Ordinal) || trimmed.EndsWith("OK", StringComparison.Ordinal);
+                    if (s.World.Map == StadiumRoom && msg < 0 && !endsOk)
+                        return 0;
+
                     // bltz0200 main stadium menu: pick row 0 (League)
                     if (s.World.Map == StadiumRoom && (msg == 0 || msg == 1) && rows >= 3)
                         return m.Choice > 0 ? UpScan : ConfirmScan;
@@ -638,10 +659,7 @@ namespace FFXU.Modding
                     }
 
                     // bltz0200 Assign Positions (... OK) / Set Techs (msg 20): walk to OK / Done (last row)
-                    string trimmed = text.TrimEnd();
-                    if (rows > 2 && m.Choice < rows - 1
-                        && (msg == 20 || trimmed.EndsWith("ＯＫ", StringComparison.Ordinal)
-                            || trimmed.EndsWith("OK", StringComparison.Ordinal)))
+                    if (rows > 2 && m.Choice < rows - 1 && (msg == 20 || endsOk))
                         return DownScan;
 
                     // bltz0201 post-match "Continue playing blitzball / Back" (2 rows): pick Continue (row containing Continue or row 0/1)
