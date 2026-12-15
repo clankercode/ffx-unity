@@ -21,10 +21,12 @@ neighbour's. `--fx-hold-last-only` turns this off as well.
 (`pppDrawShapeField*`, `pppDrawShapeCamera*`) emit active slots in slot order; when a new particle spawns into an
 earlier free slot before an expired slot retires (such as `bika03-fp15` cycling 56 → 60 → 56 vertices every 10 updates),
 already-live quads shift up by +4 vertices into the tail. Holding that tail hid a full-brightness sand cloud for one
-update every spawn cycle in both looks. `GrowthHold.CarriedQuads` keeps zero-allocation per-quad summaries of each
-draw's drawn vertices and draws a growth whole when every new tail quad matches a previously drawn quad in size
-(±8%), position (within max 12% of size or 1.5 u), and valid non-zero corner colours (±0.025 RGB, ±0.12 alpha); stale
-B248/azit03 slots and brand-new tail particles stay held, and `--fx-hold-last-only` turns it off. For own cameras
+update every spawn cycle in both looks. `GrowthHold.CarriedQuads` keeps zero-allocation per-quad summaries of each quad draw's drawn vertices (skipping
+`LineList` and non-quad triangle meshes) and draws a growth whole when every new tail quad matches a distinct previously
+drawn quad 1-to-1 in size (±8% per update, capped at 25%), position (within max 12% of size or 1.5 u per update, capped
+at 36%), and corner colours (±0.025 RGB, ±0.12 alpha per update capped at 0.35, allowing gradient-alpha quads with at
+least one non-zero alpha corner); stale B248/azit03 slots and brand-new tail particles stay held, and
+`--fx-hold-last-only` turns it off. For own cameras
 (Third, First, Free), `CameraModes` supplies the drawn camera's field-space view matrix (`CameraMath.BuildFieldViewMatrix`)
 to `vfx_cull` (`ffxu_fx_set_own_camera`), which substitutes it into `g_pppCameraMatrix` (`0x0230ff60`) strictly inside
 `pppFpLoop` (restoring `g_pppCameraMatrix` and `g_pppFillMatrix` on return, and leaving Game camera untouched). Camera-

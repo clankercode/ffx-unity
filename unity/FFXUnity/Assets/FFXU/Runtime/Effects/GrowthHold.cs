@@ -151,7 +151,8 @@ namespace FFXU.Runtime.Effects
             // B393: a ring-buffer particle emitter inserting into an earlier free slot shifts already-live quads into
             // the tail; when every tail quad matches a drawn quad from the previous capture, draw whole
             if (visible < vertices && !LastOnly && isQuads && was.QuadCount > 0
-                && CarriedQuads(_olderQuads, was.QuadStart, was.QuadCount, positions, colours, first, had, vertices))
+                && CarriedQuads(_olderQuads, was.QuadStart, was.QuadCount, positions, colours, first, had, vertices,
+                    Math.Clamp(_update - _olderUpdate, 1u, MostApart)))
             { visible = vertices; LastCarried = true; }
             if (visible < vertices) Held++;
             // only a count drawn whole counts: a held growth that shrinks and grows again is held again
@@ -313,7 +314,7 @@ namespace FFXU.Runtime.Effects
         private const int MaxCarriedPrevQuads = 16384;
 
         private static bool CarriedQuads(QuadSummary[] prevQuads, int prevStart, int prevCount,
-            Vector3[]? positions, Color[]? colours, int first, int had, int vertices)
+            Vector3[]? positions, Color[]? colours, int first, int had, int vertices, uint updateSpan)
         {
             if (positions == null || colours == null || prevCount <= 0 || had <= 0 || vertices <= had
                 || had % 4 != 0 || vertices % 4 != 0 || first < 0
@@ -325,6 +326,11 @@ namespace FFXU.Runtime.Effects
             int addedQuads = (vertices - had) / 4;
             if (prevLen <= 0 || addedQuads > prevLen || prevLen > MaxCarriedPrevQuads)
                 return false;
+            float span = Math.Clamp(updateSpan, 1u, MostApart);
+            float sizeShare = Math.Min(CarriedSizeShare * span, 0.25f);
+            float moveShare = Math.Min(CarriedMoveShare * span, 0.36f);
+            float moveFloor = CarriedMoveFloor * span;
+            float alphaDelta = Math.Min(CarriedAlphaDelta * span, 0.35f);
             Span<ulong> used = stackalloc ulong[(prevLen + 63) >> 6];
             for (int q = had / 4; q < quads; q++)
             {
@@ -335,7 +341,7 @@ namespace FFXU.Runtime.Effects
                 {
                     if ((used[i >> 6] & (1UL << (i & 63))) != 0) continue;
                     ref readonly var prev = ref prevQuads[prevStart + i];
-                    if (!MatchesCarried(in prev, in cur)) continue;
+                    if (!MatchesCarried(in prev, in cur, sizeShare, moveShare, moveFloor, alphaDelta)) continue;
                     float dx = cur.Center.x - prev.Center.x;
                     float dy = cur.Center.y - prev.Center.y;
                     float dz = cur.Center.z - prev.Center.z;
@@ -352,24 +358,25 @@ namespace FFXU.Runtime.Effects
             return true;
         }
 
-        private static bool MatchesCarried(in QuadSummary prev, in QuadSummary cur)
+        private static bool MatchesCarried(in QuadSummary prev, in QuadSummary cur,
+            float sizeShare, float moveShare, float moveFloor, float alphaDelta)
         {
-            if (!(Math.Abs(cur.Size - prev.Size) <= prev.Size * CarriedSizeShare)) return false;
-            float move = Math.Max(prev.Size * CarriedMoveShare, CarriedMoveFloor);
+            if (!(Math.Abs(cur.Size - prev.Size) <= prev.Size * sizeShare)) return false;
+            float move = Math.Max(prev.Size * moveShare, moveFloor);
             if (!(Math.Abs(cur.Center.x - prev.Center.x) <= move
                 && Math.Abs(cur.Center.y - prev.Center.y) <= move
                 && Math.Abs(cur.Center.z - prev.Center.z) <= move))
                 return false;
-            return SameCarriedColour(prev.C0, cur.C0) && SameCarriedColour(prev.C1, cur.C1)
-                && SameCarriedColour(prev.C2, cur.C2) && SameCarriedColour(prev.C3, cur.C3);
+            return SameCarriedColour(prev.C0, cur.C0, alphaDelta) && SameCarriedColour(prev.C1, cur.C1, alphaDelta)
+                && SameCarriedColour(prev.C2, cur.C2, alphaDelta) && SameCarriedColour(prev.C3, cur.C3, alphaDelta);
         }
 
-        private static bool SameCarriedColour(Color prev, Color cur) =>
+        private static bool SameCarriedColour(Color prev, Color cur, float alphaDelta) =>
             prev.a >= 0f && cur.a >= 0f
             && Math.Abs(cur.r - prev.r) <= CarriedRgbDelta
             && Math.Abs(cur.g - prev.g) <= CarriedRgbDelta
             && Math.Abs(cur.b - prev.b) <= CarriedRgbDelta
-            && Math.Abs(cur.a - prev.a) <= CarriedAlphaDelta;
+            && Math.Abs(cur.a - prev.a) <= alphaDelta;
 
         /// <summary>Ends the capture: its draw sizes are what the next capture is compared with.</summary>
         internal void End()
