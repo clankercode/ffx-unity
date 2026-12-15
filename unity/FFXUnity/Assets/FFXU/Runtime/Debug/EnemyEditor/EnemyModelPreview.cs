@@ -84,6 +84,8 @@ namespace FFXU.Runtime.DebugTools
         private Task<ushort[]>? _basesLoad;
         private float _idleAge;
         private readonly List<SkinnedMeshRenderer> _skins = new List<SkinnedMeshRenderer>();
+        private readonly SkinMirrorCull _mirrorCull = new SkinMirrorCull();
+        private int _mirrorRevision = -1;
         private readonly List<Vector3> _framePoints = new List<Vector3>();
         private readonly List<Vector3> _bakedVerts = new List<Vector3>();
         private Mesh? _bakeMesh;
@@ -162,6 +164,8 @@ namespace FFXU.Runtime.DebugTools
                 StageDetailSync.Sync(_instance, out bool detailSwapped);
                 if (detailSwapped)
                 {
+                    _mirrorCull.Sync(_instance, maybeBoneMirrored: _bones == null || _bones.HasMirroredBone);
+                    _mirrorRevision = SkinMirrorCull.MaterialRevision;
                     CollectDraws(_instance);
                     _drawnFrame = -1;
                 }
@@ -342,6 +346,8 @@ namespace FFXU.Runtime.DebugTools
             _far = distance + radius * 2f;
             _projection = Matrix4x4.Perspective(Fov, 1f, _near, _far);
 
+            _mirrorCull.Sync(model);
+            _mirrorRevision = SkinMirrorCull.MaterialRevision;
             CollectDraws(model);
             HideFromWorld();
             model.Root.SetActive(true);
@@ -369,6 +375,9 @@ namespace FFXU.Runtime.DebugTools
             _modelName = modelName;
             StageModel(model);
         }
+
+        internal int DrawCountForTest => _draws.Count;
+        internal Material? DrawMaterialForTest(int index) => index >= 0 && index < _draws.Count ? _draws[index].Material : null;
 
         private void CollectDraws(ClassicLibrary.Instance model)
         {
@@ -442,6 +451,15 @@ namespace FFXU.Runtime.DebugTools
             {
                 if (_idleAge >= _clip.Length) _idleAge %= _clip.Length;
                 _bones.Play(_clip, _idleAge);
+            }
+            if (_instance != null)
+            {
+                _mirrorCull.Sync(_instance, maybeBoneMirrored: _bones.HasMirroredBone);
+                if (_mirrorRevision != SkinMirrorCull.MaterialRevision)
+                {
+                    _mirrorRevision = SkinMirrorCull.MaterialRevision;
+                    CollectDraws(_instance);
+                }
             }
             return true;
         }
@@ -674,6 +692,8 @@ namespace FFXU.Runtime.DebugTools
                     }, TaskScheduler.FromCurrentSynchronizationContext());
                 }
             }
+            _mirrorCull.Dispose();
+            _mirrorRevision = -1;
             if (_instance != null)
             {
                 _instance.DisposeCloth();

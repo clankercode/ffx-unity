@@ -192,14 +192,15 @@ namespace FFXU.Tests.EditMode
             var neg = Matrix4x4.TRS(Vector3.zero, Quaternion.identity, new Vector3(-1f, 1f, 1f));
             var negAll = Matrix4x4.TRS(Vector3.zero, Quaternion.identity, new Vector3(-10f, -10f, -10f));
 
-            // Positive draw + positive bone + positive bind -> no flip.
+            // Positive bone + positive bind -> no flip.
             Assert.That(SkinMirrorCull.NeedsCullFlip(pos, pos, 1f), Is.False);
-            // Negative root transform (Sin's Right Fin): both draw and bone inherit root mirror -> Unity flips cull -> no extra flip.
-            Assert.That(SkinMirrorCull.NeedsCullFlip(negAll, negAll, 1f), Is.False);
+            // Negative root transform (Gemini B, Sin's Right Fin, Penance Left Arm): Unity strips scale from
+            // SkinnedMeshRenderer draw matrices (no hardware cull flip), so negative bone world det MUST flip cull.
+            Assert.That(SkinMirrorCull.NeedsCullFlip(negAll, negAll, 1f), Is.True);
             // Positive draw + mirrored bone -> mirror baked into skinning -> MUST flip cull.
             Assert.That(SkinMirrorCull.NeedsCullFlip(pos, neg, 1f), Is.True);
-            // Negative draw + positive bone (double mirror) -> Unity flips cull but world winding is unflipped -> MUST flip cull.
-            Assert.That(SkinMirrorCull.NeedsCullFlip(negAll, pos, 1f), Is.True);
+            // Negative draw + positive bone (double mirror) -> world winding is unflipped -> no flip.
+            Assert.That(SkinMirrorCull.NeedsCullFlip(negAll, pos, 1f), Is.False);
             // Positive draw + positive bone + mirrored bindpose -> MUST flip cull.
             Assert.That(SkinMirrorCull.NeedsCullFlip(pos, pos, -1f), Is.True);
 

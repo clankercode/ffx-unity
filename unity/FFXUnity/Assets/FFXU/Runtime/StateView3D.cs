@@ -22,6 +22,7 @@ namespace FFXU.Runtime
         private ClassicLibrary? _library;
         private Camera? _camera;
         private ClassicLibrary.Instance? _map, _parked;
+        private readonly SkinMirrorCull _mapMirrorCull = new();
         private string _parkedLevel = "", _loadingLevel = "";
         private string _mapAssetLevel = "", _parkedAssetLevel = "", _loadingAssetLevel = "";
         private Task<ClassicLibrary.Instance?>? _loadingMap;
@@ -667,6 +668,7 @@ namespace FFXU.Runtime
             if (_parkedAssetLevel.Length > 0 && _parkedAssetLevel != assetLevel && _parkedAssetLevel != _mapAssetLevel)
                 _library!.Unload("map", _parkedAssetLevel);
             if (_map != null) FarScenerySkirt.ApplyVisibility(_map.Skirts, false);
+            _mapMirrorCull.Dispose();
             _parked = _map; _parkedLevel = MapLevel; _parkedAssetLevel = _mapAssetLevel;
             _parked?.Root.SetActive(false);
             _map = model; MapLevel = level; _mapAssetLevel = assetLevel;
@@ -691,6 +693,7 @@ namespace FFXU.Runtime
             _mapAnimations = model != null ? TextureAnimations.Load(_library!, "map", assetLevel) : null;
             _layers.Show(assetLevel, level);
             IndexObjects();
+            if (model != null) _mapMirrorCull.Sync(model, maybeBoneMirrored: false);
             string assetTag = assetLevel != level ? $" [assets {assetLevel}]" : "";
             Debug.Log($"ffx: map {level}{assetTag} shown{(model == null ? " (2D layers only)" : "")} (characters held {RevealHoldMs:F0} ms)");
             ClassicLibrary.MapTrace?.Invoke("shown", level, $"characters held {RevealHoldMs:F0} ms");
@@ -1737,6 +1740,7 @@ namespace FFXU.Runtime
                         placed++;
                     }
                 }
+                _mapMirrorCull.Sync(_map, maybeBoneMirrored: false);
             }
             if (probe)
             {
@@ -2242,7 +2246,7 @@ namespace FFXU.Runtime
         internal static void DisposeActorFade(ref ActorFader? fader, SkinMirrorCull mirrorCull)
         {
             if (fader == null) return;
-            mirrorCull.Restore();
+            mirrorCull.Restore(fader);
             fader.Dispose();
             fader = null;
         }
@@ -3678,6 +3682,7 @@ namespace FFXU.Runtime
                 foreach (var task in list)
                     if (task.IsCompletedSuccessfully) task.Result?.DisposeCloth();
             _horizonFill?.Dispose(); _horizonFill = null;
+            _mapMirrorCull.Dispose();
             _map?.DisposeSkirts(); _parked?.DisposeSkirts();
             _mapAnimations?.Dispose(); _layers.Dispose(); // lane B19: the frames' textures
             _charTexAnim.Dispose(); // lane B324: character texture animation patches

@@ -7,9 +7,13 @@ using UnityEngine.Rendering;
 namespace FFXU.Runtime
 {
     /// <summary>
-    /// Lane B339: keeps single-sided skinned submeshes drawing with the right face winding when a bone or bind pose
-    /// mirrors geometry inside skinning space (where Unity's per-transform negative-determinant cull flip does not
-    /// match the skinned triangles' world-space winding). Zero per-frame allocations in steady state.
+    /// Lanes B339/B372: keeps single-sided skinned submeshes drawing with the right face winding whenever skinning
+    /// space has negative determinant (whether from a mirrored actor root such as Gemini B / Sin's Right Fin /
+    /// Penance's Left Arm, a mirrored bone, or a negative bindpose). Unity skins vertices by
+    /// <c>bone.localToWorldMatrix * bindpose</c> and draws <see cref="SkinnedMeshRenderer"/> with an unscaled
+    /// positive-determinant object matrix (never engaging <c>oddNegativeScale</c> hardware cull inversion), so any
+    /// negative skinned world determinant must flip single-sided <c>_Cull</c> (<c>Back &lt;-&gt; Front</c>).
+    /// Zero per-frame allocations in steady state.
     /// </summary>
     internal sealed class SkinMirrorCull : IDisposable
     {
@@ -53,17 +57,28 @@ namespace FFXU.Runtime
         internal static float MatrixDet3x3(in Matrix4x4 m) =>
             Vector3.Dot(Vector3.Cross((Vector3)m.GetColumn(0), (Vector3)m.GetColumn(1)), (Vector3)m.GetColumn(2));
 
-        internal static bool NeedsCullFlip(in Matrix4x4 drawLocalToWorld, in Matrix4x4 boneLocalToWorld, float bindposeDetSign)
+        /// <summary>
+        /// Lane B372: true iff a skinned submesh's world-space triangle winding is reversed and requires flipping
+        /// single-sided <c>_Cull</c> (<c>Back &lt;-&gt; Front</c>). Unity never applies hardware
+        /// <c>oddNegativeScale</c> cull inversion to a <see cref="SkinnedMeshRenderer"/> because scale is baked into
+        /// skinning matrices and stripped from <c>unity_ObjectToWorld</c>, so the flip depends solely on
+        /// <c>det(boneLocalToWorld) * bindposeDetSign &lt; 0</c>.
+        /// </summary>
+        internal static bool NeedsCullFlip(in Matrix4x4 boneLocalToWorld, float bindposeDetSign)
         {
-            float drawDet = MatrixDet3x3(in drawLocalToWorld);
             float boneDet = MatrixDet3x3(in boneLocalToWorld);
-            if (!float.IsFinite(drawDet) || !float.IsFinite(boneDet)
-                || Mathf.Abs(drawDet) < 1e-12f || Mathf.Abs(boneDet) < 1e-12f)
+            if (!float.IsFinite(boneDet) || Mathf.Abs(boneDet) < 1e-12f)
                 return false;
-            float drawSign = drawDet < 0f ? -1f : 1f;
             float skinnedSign = (boneDet < 0f ? -1f : 1f) * (bindposeDetSign < 0f ? -1f : 1f);
-            return drawSign != skinnedSign;
+            return skinnedSign < 0f;
         }
+
+        /// <summary>
+        /// Compatibility overload: <paramref name="drawLocalToWorld"/> is intentionally ignored because Unity strips
+        /// scale from <see cref="SkinnedMeshRenderer"/> draw transforms and never flips hardware culling for them.
+        /// </summary>
+        internal static bool NeedsCullFlip(in Matrix4x4 drawLocalToWorld, in Matrix4x4 boneLocalToWorld, float bindposeDetSign) =>
+            NeedsCullFlip(in boneLocalToWorld, bindposeDetSign);
 
         internal static CullMode FlippedCull(CullMode original)
         {
@@ -77,9 +92,12 @@ namespace FFXU.Runtime
             if (model == null) return;
             if (!ReferenceEquals(_checkedInstance, model) || _checkedMeshSwaps != ClassicLibrary.MeshSwaps)
                 InspectInstance(model);
-            // O(1) early-out: when no bone, bindpose, or static hierarchy node is mirrored and nothing is currently
-            // flipped, skip all renderer/material/matrix work completely.
-            if (!maybeBoneMirrored && !_hasStaticMirror && !_anyFlipped) return;
+            // Lane B372: actor root scale lives on the parent above model.Root (e.g. StateView3D's ActorNode.Root) and
+            // can change dynamically per frame. Walking model.Root -> scene root is 2-3 Transform.localScale reads (O(1), 0 alloc).
+            bool ancestorMirrored = model.Root != null && HasNegativeAncestorScale(model.Root.transform);
+            // O(1) early-out: when no ancestor, bone, bindpose, or static hierarchy node is mirrored and nothing is
+            // currently flipped, skip all renderer/material/matrix work completely.
+            if (!maybeBoneMirrored && !ancestorMirrored && !_hasStaticMirror && !_anyFlipped) return;
 
             FullSyncCount++;
             bool fadeDepthOn = fader != null && fader.DepthOn;
@@ -89,7 +107,7 @@ namespace FFXU.Runtime
             {
                 var r = parts[i].Renderer;
                 if (r is SkinnedMeshRenderer skin && skin != null && skin.enabled)
-                    SyncRenderer(skin, fadeDepthOn, fadeDepthTex);
+                    SyncRenderer(skin, fadeDepthOn, fadeDepthTex, fader);
             }
             bool anyFlipped = false;
             for (int i = 0; i < _entries.Count && !anyFlipped; i++)
@@ -128,7 +146,30 @@ namespace FFXU.Runtime
                     _hasStaticMirror = true;
                     return;
                 }
+                var bones = skin.bones;
+                if (bones != null)
+                {
+                    for (int b = 0; b < bones.Length; b++)
+                    {
+                        if (HasNegativeLocalScaleToRoot(bones[b], modelRoot))
+                        {
+                            _hasStaticMirror = true;
+                            return;
+                        }
+                    }
+                }
             }
+        }
+
+        private static bool HasNegativeAncestorScale(Transform? t)
+        {
+            while (t != null)
+            {
+                Vector3 s = t.localScale;
+                if (s.x * s.y * s.z < 0f) return true;
+                t = t.parent;
+            }
+            return false;
         }
 
         private static bool HasNegativeLocalScaleToRoot(Transform? t, Transform? stopAt)
@@ -142,7 +183,7 @@ namespace FFXU.Runtime
             return false;
         }
 
-        internal void SyncRenderer(SkinnedMeshRenderer skin, bool fadeDepthOn = false, Texture? fadeDepthTex = null)
+        internal void SyncRenderer(SkinnedMeshRenderer skin, bool fadeDepthOn = false, Texture? fadeDepthTex = null, ActorFader? fader = null)
         {
             if (skin == null) return;
             var mesh = skin.sharedMesh;
@@ -189,9 +230,6 @@ namespace FFXU.Runtime
                 }
             }
 
-            var drawTransform = skin.rootBone != null ? skin.rootBone : skin.transform;
-            Matrix4x4 drawMatrix = drawTransform.localToWorldMatrix;
-
             bool dirty = false;
             int checkCount = Mathf.Min(matCount, subCount);
             for (int s = 0; s < matCount; s++)
@@ -219,7 +257,7 @@ namespace FFXU.Runtime
                     int boneIdx = entry.SubmeshBone[s];
                     Transform? bone = boneIdx >= 0 && boneIdx < entry.Bones.Length ? entry.Bones[boneIdx] : null;
                     if (bone != null)
-                        wantFlip = NeedsCullFlip(in drawMatrix, bone.localToWorldMatrix, entry.BindDetSign[s]);
+                        wantFlip = NeedsCullFlip(bone.localToWorldMatrix, entry.BindDetSign[s]);
                 }
 
                 if (wantFlip != entry.AppliedFlipped[s])
@@ -244,7 +282,7 @@ namespace FFXU.Runtime
                     int boneIdx = entry.SubmeshBone[s];
                     Transform? bone = boneIdx >= 0 && boneIdx < entry.Bones.Length ? entry.Bones[boneIdx] : null;
                     if (bone != null)
-                        wantFlip = NeedsCullFlip(in drawMatrix, bone.localToWorldMatrix, entry.BindDetSign[s]);
+                        wantFlip = NeedsCullFlip(bone.localToWorldMatrix, entry.BindDetSign[s]);
                 }
 
                 entry.AppliedFlipped[s] = wantFlip;
@@ -252,6 +290,7 @@ namespace FFXU.Runtime
                 if (!wantFlip || orig == null || !orig.HasProperty(CullId))
                 {
                     entry.AppliedMats[s] = orig;
+                    fader?.SyncDepthMaterial(skin, s, orig);
                     continue;
                 }
 
@@ -260,6 +299,7 @@ namespace FFXU.Runtime
                 if (flippedCull == origCull)
                 {
                     entry.AppliedMats[s] = orig;
+                    fader?.SyncDepthMaterial(skin, s, orig);
                     continue;
                 }
 
@@ -282,6 +322,7 @@ namespace FFXU.Runtime
                         ref entry.AppliedDepthOn[s], ref entry.AppliedDepthTex[s], forceDepth: false);
                 }
                 entry.AppliedMats[s] = entry.FlippedMats[s];
+                fader?.SyncDepthMaterial(skin, s, entry.FlippedMats[s]);
             }
 
             skin.sharedMaterials = entry.AppliedMats;
@@ -365,7 +406,7 @@ namespace FFXU.Runtime
             }
         }
 
-        private void RestoreAndDestroy(Entry entry)
+        private void RestoreAndDestroy(Entry entry, ActorFader? fader = null)
         {
             if (entry.Renderer != null && entry.OrigMats.Length > 0)
             {
@@ -380,6 +421,7 @@ namespace FFXU.Runtime
                         {
                             anyOurs = true;
                             entry.AppliedMats[s] = entry.OrigMats[s];
+                            fader?.SyncDepthMaterial(entry.Renderer, s, entry.OrigMats[s]);
                         }
                         else
                         {
@@ -407,10 +449,10 @@ namespace FFXU.Runtime
         /// cached bone/submesh tables. Called before <see cref="ActorFader"/> captures or restores materials so the
         /// fader never captures a <see cref="SkinMirrorCull"/> clone as its original.
         /// </summary>
-        internal void Restore()
+        internal void Restore(ActorFader? fader = null)
         {
             for (int i = 0; i < _entries.Count; i++)
-                RestoreAndDestroy(_entries[i]);
+                RestoreAndDestroy(_entries[i], fader);
             _anyFlipped = false;
         }
 
