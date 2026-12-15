@@ -18,6 +18,9 @@ namespace FFXU.Runtime.UI
     {
         internal const int MaxRows = 4;
         internal const double Stay = 3.0, KeyStay = 5.0, Fade = 0.45, MergeWindow = 1.0, SlideIn = 0.18;
+        /// <summary>The most a row's words are wide: one line always, a longer text ends in an ellipsis on screen
+        /// (lane B370: what a mod's toast may say is checked against this).</summary>
+        internal const float TextMaxWidth = 380;
         /// <summary>A row's height and the gap above it (reference pixels at 1280×720).</summary>
         private const float RowHeight = 34, Gap = 4;
         private static readonly Color Panel = new Color32(10, 26, 38, 224), KeyEdge = new Color32(243, 199, 135, 255),
@@ -46,6 +49,9 @@ namespace FFXU.Runtime.UI
         internal event Action<PickupClaim, string> Received;
         internal Entry this[int i] => _entries[i];
         internal string RowText(int i) => _rows[i].Text.text;
+        /// <summary>How wide row <paramref name="i"/>'s words are as the row's font and size draw them (for checks):
+        /// over <see cref="TextMaxWidth"/> the row ends in an ellipsis. The row must be in a laid-out panel.</summary>
+        internal float RowTextWidth(int i) => _rows[i].TextWidth();
 
         internal PickupFeed(VisualElement root)
         {
@@ -211,13 +217,16 @@ namespace FFXU.Runtime.UI
                 Text.style.marginLeft = Text.style.marginRight = Text.style.marginTop = Text.style.marginBottom = 0;
                 // one line always: a very long name ends in an ellipsis instead of growing the row
                 Text.style.whiteSpace = WhiteSpace.NoWrap;
-                Text.style.maxWidth = 380;
+                Text.style.maxWidth = TextMaxWidth;
                 Text.style.overflow = Overflow.Hidden;
                 Text.style.textOverflow = TextOverflow.Ellipsis;
                 Root.Add(Icon); Root.Add(Text);
                 parent.Add(Root);
                 Ui.Show(Root, false);
             }
+
+            internal float TextWidth() =>
+                Text.MeasureTextSize(Text.text, 0f, VisualElement.MeasureMode.Undefined, 0f, VisualElement.MeasureMode.Undefined).x;
 
             internal void Set(in Entry e)
             {

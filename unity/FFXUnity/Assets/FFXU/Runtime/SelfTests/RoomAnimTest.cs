@@ -458,6 +458,9 @@ namespace FFXU.Runtime
             bool probe = GameSettings.Flag("room-anim-probe");
             var probeStats = probe ? new Dictionary<string, EffectProbe>(StringComparer.Ordinal) : null;
             uint probeLastUpdate = 0;
+            var objIds = ParseObjectIds(GameSettings.Arg("room-anim-objects"));
+            var objCsv = objIds.Count > 0 ? new StringBuilder("frame,wall_s,update,alpha,speed,obj_id,mesh,drawn,interp,game_ex,game_ey,game_ez,drawn_ex,drawn_ey,drawn_ez,ang_diff_deg,game_px,game_py,game_pz,drawn_px,drawn_py,drawn_pz,w0,w1,w2,w3,w4,w5,w6,w7,w11\n") : null;
+            var camHold = ApplyRoomAnimCam(gameObject);
             var listedTrace = new List<(double T, double Val)>(512);
             while (Time.realtimeSinceStartupAsDouble - start < seconds || kept.Count < shots)
             {
@@ -533,8 +536,12 @@ namespace FFXU.Runtime
                     .Append(',').Append(source).Append(',').Append(draw?.AtOneTicks ?? 0);
                 foreach (double c in cells) csv.Append(',').Append(c.ToString("F2", CultureInfo.InvariantCulture));
                 csv.Append('\n');
+                if (objCsv != null && s != null && StateView3D.Instance is { } sv)
+                    SampleObjects(objCsv, frames, Time.realtimeSinceStartupAsDouble - start, s, host.View.Alpha, speed, sv, objIds);
                 frames++;
             }
+            if (camHold != null) camHold.Hold = null;
+            if (objCsv != null) File.WriteAllText(Path.Combine(_dir, $"{label}-objects.csv"), objCsv.ToString());
             double elapsed = Time.realtimeSinceStartupAsDouble - start;
             long updates = (host.View.Current?.Update ?? 0) - firstUpdate;
             File.WriteAllText(Path.Combine(_dir, $"{label}.csv"), csv.ToString());
@@ -981,6 +988,71 @@ namespace FFXU.Runtime
             if (_arrows[arrow] == down) return;
             _arrows[arrow] = down;
             host.Game?.ScanInput(ScanCode.Of(Arrows[arrow])!.Value, down);
+        }
+
+        private static HashSet<uint> ParseObjectIds(string? spec)
+        {
+            var set = new HashSet<uint>();
+            if (string.IsNullOrEmpty(spec)) return set;
+            foreach (var w in spec!.Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries))
+                if (uint.TryParse(w.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out uint id))
+                    set.Add(id);
+            return set;
+        }
+
+        private static Looks.Foliage.FoliageViewCamera? ApplyRoomAnimCam(GameObject go)
+        {
+            var spec = GameSettings.Arg("room-anim-cam");
+            if (string.IsNullOrEmpty(spec)) return null;
+            var p = spec!.Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries);
+            if (p.Length < 6) return null;
+            if (!float.TryParse(p[0], NumberStyles.Float, CultureInfo.InvariantCulture, out float ex)
+                || !float.TryParse(p[1], NumberStyles.Float, CultureInfo.InvariantCulture, out float ey)
+                || !float.TryParse(p[2], NumberStyles.Float, CultureInfo.InvariantCulture, out float ez)
+                || !float.TryParse(p[3], NumberStyles.Float, CultureInfo.InvariantCulture, out float tx)
+                || !float.TryParse(p[4], NumberStyles.Float, CultureInfo.InvariantCulture, out float ty)
+                || !float.TryParse(p[5], NumberStyles.Float, CultureInfo.InvariantCulture, out float tz))
+                return null;
+            float fov = 37.2f;
+            if (p.Length >= 7) float.TryParse(p[6], NumberStyles.Float, CultureInfo.InvariantCulture, out fov);
+            var holder = go.GetComponent<Looks.Foliage.FoliageViewCamera>() ?? go.AddComponent<Looks.Foliage.FoliageViewCamera>();
+            holder.Hold = new Looks.Foliage.FoliageView { Name = "room-anim", Eye = new Vector3(ex, ey, ez), Target = new Vector3(tx, ty, tz), Fov = fov };
+            return holder;
+        }
+
+        private static void SampleObjects(StringBuilder csv, int frame, double wallS, FFXU.Api.Snapshot s, float alpha, double speed, StateView3D sv, HashSet<uint> ids)
+        {
+            var ci = CultureInfo.InvariantCulture;
+            for (int oi = 0; oi < s.Objects.Count; oi++)
+            {
+                var obj = s.Objects[oi];
+                if (!ids.Contains(obj.Id)) continue;
+                for (int k = 0; k < obj.Meshes.Count; k++)
+                {
+                    var m = obj.Meshes[k];
+                    var gamePose = StateView3D.ObjectMatrix(m.World);
+                    var ge = gamePose.Rotation.eulerAngles;
+                    sv.TryGetObjectTransform(obj.Id, k, out var tr, out bool enabled, out bool interp);
+                    var dr = tr != null ? tr.rotation : Quaternion.identity;
+                    var dp = tr != null ? tr.position : Vector3.zero;
+                    var de = dr.eulerAngles;
+                    float diff = tr != null && gamePose.Solid ? Quaternion.Angle(gamePose.Rotation, dr) : -1f;
+                    csv.Append(frame).Append(',').Append(wallS.ToString("F4", ci))
+                        .Append(',').Append(s.Update).Append(',').Append(alpha.ToString("F3", ci))
+                        .Append(',').Append(speed.ToString("F1", ci)).Append(',').Append(obj.Id).Append(',').Append(k)
+                        .Append(',').Append(m.Drawn ? 1 : 0).Append(enabled ? "/1" : "/0")
+                        .Append(',').Append(interp ? 1 : 0)
+                        .Append(',').Append(ge.x.ToString("F2", ci)).Append(',').Append(ge.y.ToString("F2", ci)).Append(',').Append(ge.z.ToString("F2", ci))
+                        .Append(',').Append(de.x.ToString("F2", ci)).Append(',').Append(de.y.ToString("F2", ci)).Append(',').Append(de.z.ToString("F2", ci))
+                        .Append(',').Append(diff.ToString("F3", ci))
+                        .Append(',').Append(gamePose.Position.x.ToString("F2", ci)).Append(',').Append(gamePose.Position.y.ToString("F2", ci)).Append(',').Append(gamePose.Position.z.ToString("F2", ci))
+                        .Append(',').Append(dp.x.ToString("F2", ci)).Append(',').Append(dp.y.ToString("F2", ci)).Append(',').Append(dp.z.ToString("F2", ci))
+                        .Append(',').Append(m.World[0].ToString("F4", ci)).Append(',').Append(m.World[1].ToString("F4", ci)).Append(',').Append(m.World[2].ToString("F4", ci))
+                        .Append(',').Append(m.World[3].ToString("F4", ci)).Append(',').Append(m.World[4].ToString("F4", ci)).Append(',').Append(m.World[5].ToString("F4", ci))
+                        .Append(',').Append(m.World[6].ToString("F4", ci)).Append(',').Append(m.World[7].ToString("F4", ci)).Append(',').Append(m.World[11].ToString("F4", ci))
+                        .Append('\n');
+                }
+            }
         }
 
         private void Finish(bool pass, string why)

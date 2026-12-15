@@ -81,13 +81,11 @@ namespace FFXU.Modding
             if (!Directory.Exists(src)) throw new IOException("missing bundled mod folder " + src);
             string dst = Path.Combine(_bundled, ModId);
             Directory.CreateDirectory(dst);
+            // The copy is the bundled mod as shipped: it is on from the start (mod.toml `enabled = true`), so a data
+            // folder with no saved choice for it exercises that default.
             foreach (var file in Directory.GetFiles(src))
                 if (!file.EndsWith(".meta", StringComparison.Ordinal))
                     File.Copy(file, Path.Combine(dst, Path.GetFileName(file)));
-            string toml = Path.Combine(dst, "mod.toml");
-            string text = File.ReadAllText(toml);
-            if (!text.Contains("enabled = false")) throw new IOException("airship-helper/mod.toml lacks 'enabled = false'");
-            File.WriteAllText(toml, text.Replace("enabled = false", "enabled = true"));
         }
 
         private void Awake() => _started = Time.realtimeSinceStartupAsDouble;
@@ -208,12 +206,24 @@ namespace FFXU.Modding
                 Finish(false, $"cheat-off refusal mutated flags: 0x{maskBefore:x3} -> 0x{maskAfterRefusal:x3}");
                 yield break;
             }
-            if (rt.Toasts.Count != toastsBefore + 1 || !rt.Toasts[rt.Toasts.Count - 1].Contains("refused"))
+            // The toast is the mod's name and the reason said short, and it shows whole on the screen's own pickup feed
+            string refused = rt.Toasts.Count > 0 ? rt.Toasts[rt.Toasts.Count - 1] : "";
+            string wantToast = ModHost.CheatRefusalToast("Airship Helper", ModHost.CheatsOff);
+            if (rt.Toasts.Count != toastsBefore + 1 || refused != wantToast)
             {
-                Finish(false, $"expected 1 refusal toast, got delta={rt.Toasts.Count - toastsBefore}, last='{(rt.Toasts.Count > 0 ? rt.Toasts[rt.Toasts.Count - 1] : "")}'");
+                Finish(false, $"expected 1 refusal toast '{wantToast}', got delta={rt.Toasts.Count - toastsBefore} (last '{refused}')");
                 yield break;
             }
-            Debug.Log($"ffx selftest airship-helper: cheat-off refused cleanly: {rt.Toasts[rt.Toasts.Count - 1]}");
+            var pickups = Ui.Instance?.Pickups;
+            int toastRow = -1;
+            if (pickups != null) for (int i = 0; i < pickups.Count; i++) if (pickups.RowText(i) == refused) toastRow = i;
+            float toastWidth = toastRow < 0 ? -1 : pickups.RowTextWidth(toastRow);
+            Debug.Log($"ffx selftest airship-helper: cheat-off refused cleanly: '{refused}' ({toastWidth:0} px of {PickupFeed.TextMaxWidth:0} on screen)");
+            if (toastWidth < 0 || toastWidth > PickupFeed.TextMaxWidth)
+            {
+                Finish(false, $"the refusal toast '{refused}' does not show whole: {toastWidth:0} px, a pickup feed row shows {PickupFeed.TextMaxWidth:0}");
+                yield break;
+            }
             yield return CaptureShot(Path.Combine(_shotsDir, $"{_prefix}-02-refused.png"));
 
             // 2. Cheat mods ON -> Unlock ONE (search_2, bit 2)

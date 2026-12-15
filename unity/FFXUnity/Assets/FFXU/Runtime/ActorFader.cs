@@ -59,6 +59,14 @@ namespace FFXU.Runtime
         internal bool DepthOn => _depthSlot >= 0 && _depthOn;
         /// <summary>The bound actor depth pre-pass texture, or null when inactive.</summary>
         internal Texture? DepthTexture => _depthSlot >= 0 ? ActorFadeDepth.Texture(_depthSlot) : null;
+        internal int DepthSlotForTest => _depthSlot;
+
+        /// <summary>Lane B372: keeps the actor fade depth pre-pass material in sync with <see cref="SkinMirrorCull"/>.</summary>
+        internal void SyncDepthMaterial(Renderer renderer, int submesh, Material? material)
+        {
+            if (_depthSlot >= 0 && material != null)
+                ActorFadeDepth.SetMaterial(_depthSlot, renderer, submesh, material);
+        }
 
         /// <summary>
         /// The opacity the game asks for this frame. With a paired previous actor, interpolate its alpha to the

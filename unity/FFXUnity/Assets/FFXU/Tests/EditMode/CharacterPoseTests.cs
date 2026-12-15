@@ -1095,12 +1095,15 @@ namespace FFXU.Tests.EditMode
             for (int i = 0; i < samples.Length; i++)
                 StateView3D.BoneDriver.TryParseSkeletonElement(samples[i], out _, out _);
 
-            long beforeParse = FFXU.Runtime.Allocation.AllocCounter.TotalBytes();
             int sum = 0;
-            for (int rep = 0; rep < 200; rep++)
-                for (int i = 0; i < samples.Length; i++)
-                    if (StateView3D.BoneDriver.TryParseSkeletonElement(samples[i], out int e, out _)) sum += e;
-            long parseBytes = FFXU.Runtime.Allocation.AllocCounter.Since(beforeParse);
+            long parseBytes = Allocations.LeastBytes(() =>
+            {
+                long beforeParse = FFXU.Runtime.Allocation.AllocCounter.TotalBytes();
+                for (int rep = 0; rep < 200; rep++)
+                    for (int i = 0; i < samples.Length; i++)
+                        if (StateView3D.BoneDriver.TryParseSkeletonElement(samples[i], out int e, out _)) sum += e;
+                return FFXU.Runtime.Allocation.AllocCounter.Since(beforeParse);
+            });
             Assert.That(sum, Is.GreaterThan(0));
             Assert.That(parseBytes, Is.EqualTo(0L), "TryParseSkeletonElement must allocate 0 bytes");
 
@@ -1139,10 +1142,14 @@ namespace FFXU.Tests.EditMode
                 // Warm up managed Tick
                 driver.Tick(a1, null, 1, 1f);
                 driver.Tick(a2, a1, 2, 0.5f);
-                long beforeTick = FFXU.Runtime.Allocation.AllocCounter.TotalBytes();
-                for (int f = 0; f < 20; f++)
-                    driver.Tick(a2, a1, 2, (f & 1) == 0 ? 0.25f : 0.75f);
-                Assert.That(FFXU.Runtime.Allocation.AllocCounter.Since(beforeTick), Is.EqualTo(0L),
+                long tickBytes = Allocations.LeastBytes(() =>
+                {
+                    long beforeTick = FFXU.Runtime.Allocation.AllocCounter.TotalBytes();
+                    for (int f = 0; f < 20; f++)
+                        driver.Tick(a2, a1, 2, (f & 1) == 0 ? 0.25f : 0.75f);
+                    return FFXU.Runtime.Allocation.AllocCounter.Since(beforeTick);
+                });
+                Assert.That(tickBytes, Is.EqualTo(0L),
                     "steady-state dual-skeleton BoneDriver.Tick must allocate 0 bytes");
 
                 // Warm up Burst PoseBatch (roster + scratch buffers)
@@ -1155,14 +1162,18 @@ namespace FFXU.Tests.EditMode
                     batch.Enqueue(driver, a2, a1, decoded: 4, alpha: 0.5f, over: null);
                     batch.Execute();
 
-                    long beforeBatch = FFXU.Runtime.Allocation.AllocCounter.TotalBytes();
-                    for (int f = 0; f < 20; f++)
+                    long batchBytes = Allocations.LeastBytes(() =>
                     {
-                        batch.BeginFrame();
-                        batch.Enqueue(driver, a2, a1, decoded: 4, alpha: (f & 1) == 0 ? 0.25f : 0.75f, over: null);
-                        batch.Execute();
-                    }
-                    Assert.That(FFXU.Runtime.Allocation.AllocCounter.Since(beforeBatch), Is.EqualTo(0L),
+                        long beforeBatch = FFXU.Runtime.Allocation.AllocCounter.TotalBytes();
+                        for (int f = 0; f < 20; f++)
+                        {
+                            batch.BeginFrame();
+                            batch.Enqueue(driver, a2, a1, decoded: 4, alpha: (f & 1) == 0 ? 0.25f : 0.75f, over: null);
+                            batch.Execute();
+                        }
+                        return FFXU.Runtime.Allocation.AllocCounter.Since(beforeBatch);
+                    });
+                    Assert.That(batchBytes, Is.EqualTo(0L),
                         "steady-state dual-skeleton PoseBatch.Execute must allocate 0 bytes");
                 }
             }
@@ -1370,6 +1381,57 @@ namespace FFXU.Tests.EditMode
                 Object.DestroyImmediate(rootGo);
                 Object.DestroyImmediate(mesh0);
                 Object.DestroyImmediate(mesh2);
+            }
+        }
+
+        [Test]
+        public void GagazetRingObjectMatrixAndInterpolationMatchOuterYawAndInnerRoll()
+        {
+            // Lane B369 (owner report 1035, mtgz07): Wakka's trial outer rings (obj 8/9) spin in yaw (+1.875 deg/tick)
+            // and inner rings (obj 10/11) spin in roll (-1.25 deg/tick in Unity space), including across 0/360 deg.
+            var mapRoot = new GameObject("mtgz07-root");
+            mapRoot.transform.localScale = Vector3.one * ClassicLibrary.MapScale;
+            var mesh = new Mesh();
+            try
+            {
+                var ringGo = new GameObject("ring");
+                ringGo.transform.SetParent(mapRoot.transform, false);
+                var renderer = ringGo.AddComponent<MeshRenderer>();
+                var part = new ClassicLibrary.Part(renderer, mesh, default, 0, 0);
+                var morphs = new Dictionary<Renderer, (int Kind, Vector2 Last)>();
+                var block = new MaterialPropertyBlock();
+                var entry = new StateView3D.MapObjectEntry(
+                    new List<ClassicLibrary.Part> { part }, morphs, mapRoot.transform, new HashSet<Transform> { ringGo.transform });
+
+                var ringCenter = new Vector3(37.112f, -10.1197f, 37.4081f); // * Scale = (371.12, -101.20, 374.08)
+                var cases = new[]
+                {
+                    (Name: "outer yaw wrap", Prev: Quaternion.Euler(0f, 359.0f, 0f), Cur: Quaternion.Euler(0f, 0.875f, 0f)),
+                    (Name: "inner roll wrap", Prev: Quaternion.Euler(0f, 0f, 0.625f), Cur: Quaternion.Euler(0f, 0f, 359.375f)),
+                    (Name: "inner roll 180", Prev: Quaternion.Euler(0f, 0f, 181.25f), Cur: Quaternion.Euler(0f, 0f, 180.0f)),
+                };
+                long decoded = 1, tm = 0, tt = 0, tmo = 0;
+                foreach (var c in cases)
+                {
+                    var wPrev = SceneObjectWorld(ringCenter, c.Prev, Vector3.one * ClassicLibrary.MapScale);
+                    var wCur = SceneObjectWorld(ringCenter, c.Cur, Vector3.one * ClassicLibrary.MapScale);
+                    var prevObj = MakeSceneObject(10, wPrev);
+                    var curObj = MakeSceneObject(10, wCur);
+                    decoded++;
+                    foreach (float alpha in new[] { 0f, 0.25f, 0.5f, 0.75f, 1f })
+                    {
+                        int moved = 0;
+                        StateView3D.ApplyObjectMesh(entry, curObj, prevObj, 0, decoded, false, alpha, 1f, false, morphs, block, ref moved, false, ref tm, ref tt, ref tmo);
+                        var expected = Quaternion.Slerp(c.Prev, c.Cur, alpha);
+                        Assert.That(Quaternion.Angle(expected, ringGo.transform.rotation), Is.LessThan(0.01f),
+                            $"{c.Name} alpha={alpha}");
+                    }
+                }
+            }
+            finally
+            {
+                Object.DestroyImmediate(mapRoot);
+                Object.DestroyImmediate(mesh);
             }
         }
     }

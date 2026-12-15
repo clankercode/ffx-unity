@@ -23,7 +23,7 @@ namespace FFXU.Runtime.UI
         private readonly Image _picture;
         private readonly Func<int, int, Texture?>? _draw;
         private bool _pending, _waiting, _hidden;
-        private int _retries, _drawnWidth, _drawnHeight;
+        private int _retries, _drawnWidth, _drawnHeight, _drawnFogRevision = -1;
         private int _placedWindowW = -1, _placedWindowH = -1, _placeChecks;
         private float _drawnScale, _placedScale = -1f;
         private string _level = "", _drawnIn = "\0";
@@ -219,9 +219,10 @@ namespace FFXU.Runtime.UI
             if (box.width < 8 || box.height < 8) return;
             float scale = Ui.Instance?.PanelScale ?? 1f;
             int width = Even(box.width * scale), height = Even(box.height * scale);
+            int fogRev = RoomMap.MapView.Instance?.FogUiRevision ?? 0;
             if (!_pending)
             {
-                if (Mathf.Abs(width - _drawnWidth) <= 2 && Mathf.Abs(height - _drawnHeight) <= 2 && Mathf.Abs(scale - _drawnScale) < 0.01f) return;
+                if (Mathf.Abs(width - _drawnWidth) <= 2 && Mathf.Abs(height - _drawnHeight) <= 2 && Mathf.Abs(scale - _drawnScale) < 0.01f && fogRev == _drawnFogRevision) return;
                 _pending = true; _retries = 0; _nextTry = 0;
             }
             if (!laidOut || Time.realtimeSinceStartupAsDouble < _nextTry) return;
@@ -242,6 +243,7 @@ namespace FFXU.Runtime.UI
             _pending = false;
             Map = texture;
             _drawnIn = _level; _drawnWidth = width; _drawnHeight = height; _drawnScale = scale;
+            _drawnFogRevision = RoomMap.MapView.Instance?.FogUiRevision ?? fogRev;
             _picture.image = texture;
         }
 

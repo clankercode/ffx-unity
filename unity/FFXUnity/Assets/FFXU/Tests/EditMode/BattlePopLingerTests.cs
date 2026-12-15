@@ -643,9 +643,10 @@ namespace FFXU.Tests
             long bytes = after.SteadyBytes - before.SteadyBytes;
             Assert.That(steady, Is.GreaterThanOrEqualTo(20), "the frames were counted, so the rest is not empty");
             Assert.That(changed, Is.Zero, "no label was made, written or hidden: nothing was born or gone");
-            // the counter covers every thread of the editor, so a stray byte of another thread's can land in a frame;
-            // measured here, 30 steady frames read 0 (Allocations.Least reasons the same way)
-            Assert.That(busy, Is.Zero, "every steady frame empty, by the collector's own count (" + bytes + " B in " + busy + " of " + steady
+            // the counter covers every thread of the editor: Mono's finalizer thread allocates a burst when a collection
+            // finishes (B367), and it can land in one frame. Code that allocates in a steady frame fills them all, so at
+            // most one busy frame still proves the numbers' code allocates nothing (release 188: 96 B in 1 of 29).
+            Assert.That(busy, Is.LessThanOrEqualTo(1), "every steady frame but one stray empty, by the collector's own count (" + bytes + " B in " + busy + " of " + steady
                 + " frames); the numbers' code allocating in a steady frame would fill them all");
         }
 

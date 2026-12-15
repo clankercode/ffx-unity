@@ -27,7 +27,7 @@ namespace FFXU.Runtime.RoomMap
         private static readonly float[] OpeningSteps = { 0, .14f, .28f, .42f, .56f, .7f, .85f, 1 };
         private static readonly Key[] Arrows = { Key.UpArrow, Key.DownArrow, Key.LeftArrow, Key.RightArrow };
         private readonly bool[] _arrows = new bool[4];
-        private string? _shots, _bench, _chestCheck, _primerCheck, _walkError;
+        private string? _shots, _bench, _chestCheck, _primerCheck, _fogCheck, _walkError;
         private bool _started;
 
         private void Awake()
@@ -36,6 +36,7 @@ namespace FFXU.Runtime.RoomMap
             _bench = GameSettings.Arg("map-bench");
             _chestCheck = GameSettings.Arg("map-chest-check");
             _primerCheck = GameSettings.Arg("map-primer-check");
+            _fogCheck = GameSettings.Arg("map-fog-check");
             MapRenderer.SkipLayers = GameSettings.Arg("map-layers") == "off";
         }
 
@@ -97,6 +98,7 @@ namespace FFXU.Runtime.RoomMap
             if (_bench != null) yield return Bench(map, host, _bench);
             else if (_chestCheck != null) yield return ChestCheck(map, host, _chestCheck, Late);
             else if (_primerCheck != null) yield return PrimerCheck(map, host, _primerCheck, Late);
+            else if (_fogCheck != null) yield return FogCheck(map, host, _fogCheck, Late);
             else yield return Shots(map, host, _shots!);
         }
 
@@ -659,6 +661,169 @@ namespace FFXU.Runtime.RoomMap
                 }
                 return n;
             }
+        }
+
+        /// <summary>
+        /// Lane B371 (map-fog): <c>--map-fog-check=DIR</c> in a fogged room (e.g. devsave 109 <c>sins02</c>, or
+        /// <c>--map-jump=0x102,0</c> for <c>omeg00</c>). Captures minimap, room map and Esc-menu map before and after
+        /// walking in both Remastered and Classic looks; verifies fog bits keep filling while the minimap is hidden;
+        /// verifies the Fog of war toggle off shows all; saves and reloads and verifies revealed fog survives.
+        /// </summary>
+        private IEnumerator FogCheck(MapView map, GameHost host, string dir, Func<bool> late)
+        {
+            if (!Path.IsPathRooted(dir)) dir = Path.Combine(Paths.Data, dir);
+            dir = Path.GetFullPath(dir);
+            Directory.CreateDirectory(dir);
+            var game = host.Game!;
+            var ui = UI.Ui.Instance;
+            if (ui == null) { Finish(false, "no UI host for fog check"); yield break; }
+
+            map.PollFog(game);
+            Debug.Log($"ffx map fog (start): level={map.Level} player={map.PlayerAt:F1} {map.FogSummary}");
+            if (!map.FogRoomActive) { Finish(false, $"expected fog active in {map.Level}, got {map.FogSummary}"); yield break; }
+            if (!map.FogMaskingNow) { Finish(false, $"expected fog masking enabled in {map.Level}, got {map.FogSummary}"); yield break; }
+            int beforeBits = map.FogRevealedBits;
+            if (beforeBits <= 0) { Finish(false, $"expected >0 revealed bits around player at start, got {beforeBits}"); yield break; }
+
+            IEnumerator CaptureTriple(string prefix, bool classic)
+            {
+                Looks.LiveLook.Set(classic, "fog-check");
+                map.PollFog(game);
+                for (int k = 0; k < 6; k++) yield return null;
+                yield return CapturePair(map, dir, prefix);
+                ui.Pause.Open(host, game, false);
+                for (int k = 0; k < 10; k++) yield return null;
+                yield return Shot(dir, prefix + "-esc");
+                ui.Pause.Resume();
+                for (int k = 0; k < 6; k++) yield return null;
+                while (!late() && !map.Showing) yield return null;
+            }
+
+            Vector3? PickWalkGoal(Vector3 origin, float minDist, float maxDist)
+            {
+                var walk = map.RoomData?.Walk;
+                if (walk == null || walk.Vertices.Length < 3) return null;
+                Vector3? best = null;
+                float bestScore = -1f;
+                int vertexCount = walk.Vertices.Length / 3;
+                int stride = Math.Max(1, vertexCount / 300);
+                for (int i = 0; i < vertexCount; i += stride)
+                {
+                    int b = i * 3;
+                    var v = MapData.World(walk.Vertices[b], walk.Vertices[b + 1], walk.Vertices[b + 2]);
+                    float d = Flat(v - origin).magnitude;
+                    if (d < minDist || d > maxDist) continue;
+                    var path = MapRoute.Find(walk, origin, v);
+                    if (path.Count < 2) continue;
+                    float score = d + (map.IsFogRevealed(v) ? 0f : 10000f);
+                    if (score > bestScore) { bestScore = score; best = v; }
+                }
+                return best;
+            }
+
+            yield return CaptureTriple("before-remastered", false);
+            yield return CaptureTriple("before-classic", true);
+            Looks.LiveLook.Set(false, "fog-check");
+            map.PollFog(game);
+            for (int k = 0; k < 4; k++) yield return null;
+
+            // 1. Walk with minimap visible and confirm more fog cells are revealed.
+            var startPos = map.PlayerAt;
+            var goal1 = PickWalkGoal(startPos, 150f, 340f) ?? PickWalkGoal(startPos, 90f, 500f);
+            if (goal1 == null) { Finish(false, $"could not find a reachable walk goal from {startPos:F1}"); yield break; }
+            Debug.Log($"ffx map fog (walk1): from {startPos:F1} toward {goal1.Value:F1}");
+            yield return WalkNear(map, host, late, goal1.Value, 32f);
+            for (int k = 0; k < 6; k++) yield return null;
+            map.PollFog(game);
+            int afterWalkBits = map.FogRevealedBits;
+            Debug.Log($"ffx map fog (after walk1): player={map.PlayerAt:F1} {map.FogSummary}");
+            if (afterWalkBits <= beforeBits) { Finish(false, $"walking did not reveal new fog cells: before={beforeBits} after={afterWalkBits}"); yield break; }
+
+            // 2. Hide FFXU's minimap and walk further: the game's Guide_RevealFog must keep filling the bits.
+            bool savedMinimapEnabled = UserSettings.Current.Minimap.Enabled;
+            UserSettings.Current.Minimap.Enabled = false;
+            double hideWait = Time.realtimeSinceStartupAsDouble + 1.0;
+            while (MapView.MinimapShown && Time.realtimeSinceStartupAsDouble < hideWait) yield return null;
+            if (MapView.MinimapShown) { UserSettings.Current.Minimap.Enabled = savedMinimapEnabled; Finish(false, "minimap stayed shown after disabling"); yield break; }
+            var pos2 = map.PlayerAt;
+            var goal2 = PickWalkGoal(pos2, 130f, 320f) ?? PickWalkGoal(pos2, 80f, 450f);
+            if (goal2 == null) { UserSettings.Current.Minimap.Enabled = savedMinimapEnabled; Finish(false, $"could not find second walk goal from {pos2:F1}"); yield break; }
+            Debug.Log($"ffx map fog (walk2 hidden minimap): from {pos2:F1} toward {goal2.Value:F1}");
+            yield return WalkNear(map, host, late, goal2.Value, 32f);
+            for (int k = 0; k < 6; k++) yield return null;
+            UserSettings.Current.Minimap.Enabled = savedMinimapEnabled;
+            while (!late() && !map.Showing) yield return null;
+            map.PollFog(game);
+            int afterHiddenBits = map.FogRevealedBits;
+            Debug.Log($"ffx map fog (after hidden walk2): player={map.PlayerAt:F1} {map.FogSummary}");
+            if (afterHiddenBits <= afterWalkBits) { Finish(false, $"walking with hidden minimap did not reveal new fog cells: walk1={afterWalkBits} hiddenWalk2={afterHiddenBits}"); yield break; }
+
+            // 3. After-walk captures in both looks.
+            yield return CaptureTriple("after-remastered", false);
+            yield return CaptureTriple("after-classic", true);
+            Looks.LiveLook.Set(false, "fog-check");
+            map.PollFog(game);
+            for (int k = 0; k < 4; k++) yield return null;
+
+            // 4. Toggle Fog of war OFF -> verify pass is skipped and whole room shows, then restore ON.
+            UserSettings.Current.Minimap.FogOfWar = false;
+            map.NotifyFogSettingChanged();
+            for (int k = 0; k < 6; k++) yield return null;
+            bool passWhenOff = map.FogPassActive;
+            map.ForcedProgress = 1f;
+            for (int k = 0; k < 6; k++) yield return null;
+            yield return Shot(dir, "toggle-off-remastered-room");
+            map.ForcedProgress = null;
+            UserSettings.Current.Minimap.FogOfWar = true;
+            map.NotifyFogSettingChanged();
+            for (int k = 0; k < 6; k++) yield return null;
+            bool passWhenOn = map.FogPassActive;
+            Debug.Log($"ffx map fog (toggle): passWhenOff={passWhenOff} passWhenOn={passWhenOn}");
+            if (passWhenOff) { Finish(false, "FogPassActive stayed true when Fog of war was toggled off"); yield break; }
+            if (!passWhenOn) { Finish(false, "FogPassActive did not return to true when Fog of war was toggled back on"); yield break; }
+
+            // 5. Save and reload: revealed fog lives in the save and must survive.
+            double waitSave = Time.realtimeSinceStartupAsDouble;
+            while (!late() && (game.SaveAvailability != 1 || ui.SaveBusy))
+            {
+                if (Time.realtimeSinceStartupAsDouble - waitSave > 5) { Finish(false, $"save not available (avail={game.SaveAvailability}, busy={ui.SaveBusy})"); yield break; }
+                yield return null;
+            }
+            ui.SaveHere(game);
+            if (!ui.SaveBusy) { Finish(false, $"quick save did not start: {game.LastError}"); yield break; }
+            double savingSince = Time.realtimeSinceStartupAsDouble;
+            while (!late() && ui.SaveBusy)
+            {
+                if (Time.realtimeSinceStartupAsDouble - savingSince > 15) { Finish(false, "quick save timed out"); yield break; }
+                yield return null;
+            }
+            var entry = ui.SaveLibrary.Read().Find(e => !e.Stock);
+            if (entry == null || !ui.LoadSave(entry)) { Finish(false, "quick save not listed or load refused"); yield break; }
+            double loadSince = Time.realtimeSinceStartupAsDouble;
+            bool leftControl = false;
+            while (!late())
+            {
+                var s = host.View.Current;
+                double now = Time.realtimeSinceStartupAsDouble;
+                bool free = s != null && s.World.PlayerControl && !s.World.Battle && !s.World.MapLoading && !s.World.Paused && !s.World.MapChange && !ui.SaveBusy;
+                if (!free) leftControl = true;
+                if (free && map.Showing && (leftControl || now - loadSince > 3.0)) break;
+                if (now - loadSince > 30) { Finish(false, $"reload timed out (free={free}, showing={map.Showing})"); yield break; }
+                yield return null;
+            }
+            if (late()) { Finish(false, "timed out waiting for reload"); yield break; }
+            double reloadSettle = Time.realtimeSinceStartupAsDouble + 3.0;
+            while (Time.realtimeSinceStartupAsDouble < reloadSettle) yield return null;
+            map.PollFog(game);
+            int reloadBits = map.FogRevealedBits;
+            Debug.Log($"ffx map fog (reload): player={map.PlayerAt:F1} {map.FogSummary}");
+            if (!map.FogRoomActive || reloadBits < afterHiddenBits)
+            {
+                Finish(false, $"fog did not survive reload: active={map.FogRoomActive} reloadBits={reloadBits} expected>={afterHiddenBits}");
+                yield break;
+            }
+            yield return CaptureTriple("reload-remastered", false);
+            Finish(true, $"level={map.Level} before={beforeBits} walk1={afterWalkBits} hiddenWalk2={afterHiddenBits} reload={reloadBits} share={map.FogRevealedShare:F3}; pictures in {dir}");
         }
 
         private static IEnumerator Shot(string dir, string name)

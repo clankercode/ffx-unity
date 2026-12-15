@@ -325,7 +325,7 @@ end)
             var manifest = ModManifest.Parse(File.ReadAllText(tomlPath), "airship-helper", out string parseErr);
             Assert.That(manifest, Is.Not.Null, parseErr);
             Assert.That(manifest.Api, Is.EqualTo(17));
-            Assert.That(manifest.Enabled, Is.False, "cheat-capable bundled mod starts disabled by default");
+            Assert.That(manifest.Enabled, Is.True, "the bundled helper is on from the start (mod.toml enabled = true); its readout needs no cheat");
             Assert.That(manifest.Cheats, Is.True);
 
             _state.Map = 66;
@@ -424,6 +424,86 @@ end)
             Assert.That(host.RunAction("airship-helper", "unlock-all"), Is.Null);
             Assert.That(svc.AirshipUnlocks.Count, Is.EqualTo(beforeBattle));
             Assert.That(CountToasts(svc, "airship-helper") - toasts, Is.EqualTo(1));
+        }
+
+        [Test]
+        public void Api17BundledAirshipHelperRunsWithoutASavedChoice()
+        {
+            var svc = new AirshipCheatServices { Allowed = false, Mask = 1 << 0 };
+            _services = svc;
+            _state.Map = 66;
+            _state.PasswordEntry = false;
+            string bundledDir = Path.Combine(Application.streamingAssetsPath, "mods");
+            // No saved on/off choice: a player who never opened Settings › Mods
+            var host = new ModHost(_services, _state, _ => null);
+            host.LoadAll(_dir, bundledDir);
+            var mod = host.Find("airship-helper");
+            Assert.That(mod, Is.Not.Null);
+            Assert.That(mod.Running, Is.True, "the bundled helper is on from the start: " + mod.Error);
+        }
+
+        [Test]
+        public void Api17BundledAirshipHelperStaysOffWhenThePlayerSwitchedItOff()
+        {
+            var svc = new AirshipCheatServices { Allowed = false, Mask = 1 << 0 };
+            _services = svc;
+            _state.Map = 66;
+            _state.PasswordEntry = false;
+            string bundledDir = Path.Combine(Application.streamingAssetsPath, "mods");
+            var host = new ModHost(_services, _state, id => id == "airship-helper" ? false : (bool?)null);
+            host.LoadAll(_dir, bundledDir);
+            var mod = host.Find("airship-helper");
+            Assert.That(mod, Is.Not.Null);
+            Assert.That(mod.Running, Is.False, "a saved Off wins over the mod's default");
+        }
+
+        [Test]
+        public void Api17BundledAirshipHelperHidesPasswordsByDefaultUntilSwitchedOn()
+        {
+            var svc = new AirshipCheatServices { Allowed = false, Mask = 1 << 0 };
+            _services = svc;
+            string bundledDir = Path.Combine(Application.streamingAssetsPath, "mods");
+            _state.Map = 382;
+            _state.PasswordEntry = false;
+            var host = new ModHost(_services, _state, _ => null);
+            host.LoadAll(_dir, bundledDir);
+            var mod = host.Find("airship-helper");
+            Assert.That(mod, Is.Not.Null);
+            Assert.That(mod.Running, Is.True, mod.Error);
+            host.Fire(ModEvent.MapLoaded, 382, "Airship - Bridge");
+            host.Fire(ModEvent.Update);
+            Assert.That(mod.OpenWindows, Has.Count.EqualTo(1));
+            var win = mod.OpenWindows[0];
+
+            // A fresh player: Settings › Mods says Off, the window names no password, and says how to show them
+            int listIdx = FindItemIndex(win, ModItemKind.List);
+            int hintIdx = FindItemIndex(win, ModItemKind.Text);
+            host.Click(win, listIdx, 7); // the first Password destination (not found)
+            Assert.That(host.GetModSettingIndex("airship-helper", "show_passwords"), Is.EqualTo(0));
+            Assert.That(host.FormatModSetting("airship-helper", "show_passwords"), Is.EqualTo("Off"));
+            Assert.That(win.Items[listIdx].Rows[6], Does.Contain("Pw #1").And.Not.Contain("CODEONE"));
+            Assert.That(win.Items[hintIdx].Text, Does.Contain("click Show passwords").And.Not.Contain("CODEONE"));
+            Assert.That(FindButtonIndex(win, "Show passwords"), Is.GreaterThanOrEqualTo(0), "the window keeps its Show passwords button");
+
+            // The same on the airship password screen
+            _state.PasswordEntry = true;
+            host.Fire(ModEvent.AirshipChanged);
+            var pwWin = mod.OpenWindows[0];
+            int pwListIdx = FindItemIndex(pwWin, ModItemKind.List);
+            Assert.That(pwWin.Items[pwListIdx].Rows[0], Does.Contain("Password #1").And.Not.Contain("CODEONE"));
+            _state.PasswordEntry = false;
+            host.Fire(ModEvent.AirshipChanged);
+            win = mod.OpenWindows[0];
+            listIdx = FindItemIndex(win, ModItemKind.List);
+            hintIdx = FindItemIndex(win, ModItemKind.Text);
+
+            // Switching it on (Settings › Mods "On") shows them, and the button then offers to hide them
+            Assert.That(host.SetModSettingIndex("airship-helper", "show_passwords", 1), Is.True);
+            Assert.That(win.Items[listIdx].Rows[6], Does.Contain("CODEONE"));
+            Assert.That(win.Items[hintIdx].Text, Does.Contain("CODEONE"));
+            Assert.That(host.GetModSettingIndex("airship-helper", "show_passwords"), Is.EqualTo(1));
+            Assert.That(host.FormatModSetting("airship-helper", "show_passwords"), Is.EqualTo("On"));
+            Assert.That(FindButtonIndex(win, "Hide passwords"), Is.GreaterThanOrEqualTo(0));
         }
 
         [Test]

@@ -1810,13 +1810,16 @@ namespace FFXU.Tests
                 // Warm up JIT
                 float acc = RagdollDirector.HitPushSpeed(1415, 3475, true, true);
                 Vector3 v = RagdollDirector.HitPushDirection(hips, spot, Vector3.zero, true);
-                long b0 = AllocCounter.TotalBytes();
-                for (int i = 0; i < 1000; i++)
+                long used = Allocations.LeastBytes(() =>
                 {
-                    acc += RagdollDirector.HitPushSpeed(1415 + i, 3475, (i & 1) == 0, (i & 2) == 0);
-                    v += RagdollDirector.HitPushDirection(hips, spot, Vector3.zero, (i & 1) == 0);
-                }
-                long used = AllocCounter.Since(b0);
+                    long b0 = AllocCounter.TotalBytes();
+                    for (int i = 0; i < 1000; i++)
+                    {
+                        acc += RagdollDirector.HitPushSpeed(1415 + i, 3475, (i & 1) == 0, (i & 2) == 0);
+                        v += RagdollDirector.HitPushDirection(hips, spot, Vector3.zero, (i & 1) == 0);
+                    }
+                    return AllocCounter.Since(b0);
+                });
                 Assert.That(used, Is.EqualTo(0), $"HitPushSpeed/HitPushDirection must allocate 0 B (got {used} B, {acc}, {v})");
             }
         }
@@ -1865,10 +1868,13 @@ namespace FFXU.Tests
             if (AllocCounter.Available)
             {
                 var r = RagdollDirector.ClassifyHitNumber(curMulti[1], curMulti, prevMulti, true, 1, 105, 100);
-                long b0 = AllocCounter.TotalBytes();
-                for (int i = 0; i < 1000; i++)
-                    r = RagdollDirector.ClassifyHitNumber(curCatchup[i & 1], curCatchup, prevCatchup, true, 0, 110, 110);
-                long used = AllocCounter.Since(b0);
+                long used = Allocations.LeastBytes(() =>
+                {
+                    long b0 = AllocCounter.TotalBytes();
+                    for (int i = 0; i < 1000; i++)
+                        r = RagdollDirector.ClassifyHitNumber(curCatchup[i & 1], curCatchup, prevCatchup, true, 0, 110, 110);
+                    return AllocCounter.Since(b0);
+                });
                 Assert.That(used, Is.EqualTo(0), $"ClassifyHitNumber must allocate 0 B (got {used} B, {r})");
             }
         }

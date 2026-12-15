@@ -2318,10 +2318,11 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      sky/airship patch. In rebuilt rooms (`kami01`, `luca04`) character shadows stay single and feet don't sink
      into the floor.
      Result:
-324. **Airship Helper mod: show passwords and unlock destinations** (B355 airship-unlocks, 458da50cf). Turn on
-     **Airship Helper** in Settings › Mods (and **Allow cheat mods** for unlocks). On the bridge, talk to Cid and open
-     Input (Enter Password): click **Show passwords** on the helper at the right while typing, then unlock one or all
-     destinations, fly to one, and quick-save and reload: the unlocks stay.
+324. **Airship Helper mod: show passwords and unlock destinations** (B355 airship-unlocks, 458da50cf). The helper is
+     on from the start (check 339): only if its card on Settings › Mods says Off, switch it on. Turn on **Allow cheat
+     mods** for unlocks. On the bridge, talk to Cid and open Input (Enter Password): click **Show passwords** on the
+     helper at the right while typing, then unlock one or all destinations, fly to one, and quick-save and reload:
+     the unlocks stay.
      Result:
 325. **Settings › Mods as cards; button groups across Settings** (B357 mods-ui, df8b04e1e). Open Esc › Settings ›
      Mods: each mod is a card with a checkbox; open a card's drawer, change a setting, turn the mod off and on again
@@ -2376,6 +2377,40 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      movement mode (`Auto`, `Manual A`, `Manual B`) in a dark pill beside it, in both looks (F7). In Manual B a faint
      wedge on the radar's rim shows which way Up steers right now (the camera's forward). Switch modes with Triangle
      (`V`) › Movement: is the label easy to read over the bright pool, and does the wedge match where Up swims?
+     Result:
+334. **Gagazet cave floor: no sea grass above the water** (bug 1034, B369 gagazet-trial, 00b1d5499). In the Mt. Gagazet
+     caves (`mtgz06`/`mtgz07`, Wakka's ring trial room) the dry cave floor and tunnel no longer grow kelp, seagrass,
+     coral or motes, in both looks (F7). Real underwater seabeds elsewhere keep their flora (Baaj `bjyt02`, Besaid
+     waterfall pool `bsil03`): do they still look lush, and is the Gagazet cave floor clean?
+     Result:
+335. **Wakka's ring trial: the rings drawn are the game's rings** (bug 1035, B369). Measured: the drawn rings match the
+     game's own ring angles to within 0.011° at ×1 and ×2. A throw that looks clear but bounces is the original
+     game's rule: it checks the gap 44 frames after the throw starts (wind-up + flight), when the rings have turned
+     on, and only counts the inner ring's two 60° windows. Try a few throws: does it now feel like the game?
+     Result:
+336. **Fog of war on the maps in Sin and Omega Ruins** (B371 map-fog, e2e8ac811). In `sins02`/`sins04` (inside
+     Sin) and `omeg00`/`omeg01` (Omega Ruins) the minimap, room map and Esc map now show only ground you have walked,
+     as the game's own map does (soft edge in Remastered, 40-unit cells in Classic, F7). Every other room is
+     unchanged. Settings › Interface › Map › Fog of war (default On): off shows the whole map at once; does the reveal
+     survive a save and reload? FFXU also hides chests, primers, exits, save spheres and NPC markers in unwalked
+     cells; the game draws them through fog. Keep that, or match the game?
+     Result:
+337. **Mirrored monsters no longer inside out** (B372 mirrored-models, 19bcd4f63). Gemini B (Sin, `--battle=77,0,3`
+     or the real fight), Sin's Right Fin and Penance's Left Arm were drawn inside out: their skinned bodies showed the
+     inside faces. They now look solid like their unmirrored twins, in battle, in CTB portraits and target outlines,
+     in both looks. Gemini A, Gandarewa and other monsters are unchanged. Do any other monsters look hollow?
+     Result:
+338. **Mod refusal messages say why first** (B370 primer-nits, d55f1b0cd). With **Allow cheat mods** off, press
+     **Learn all primers from my saves** (Primer Helper) or an airship-helper button: the toast now starts with the
+     reason (for example "cheat mods are off") and fits on one line; a long mod name is cut with "…" instead of the
+     reason. The note under Esc › Mods shows the whole reason. Is every refusal clear?
+     Result:
+339. **Airship Helper is on from the start, passwords hidden** (owner request 2026-12-15, lane airship-helper-default).
+     With a data folder that never saved a choice for it (or after switching the helper off and on again on Settings ›
+     Mods), board the airship and open the NavMap (`hiku21`): the **Airship Destinations** window is there without
+     switching anything on, and its password rows read `Pw #1` to `Pw #3`. Click **Show passwords** on it: the passwords
+     appear and the button reads **Hide passwords**. Unlock still needs **Allow cheat mods**. A data folder that already
+     saved "Show passwords" On keeps showing them: a saved choice beats the default.
      Result:
 ## Done
 
