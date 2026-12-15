@@ -47,6 +47,14 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void TheHomeQuitRowNamesThePageNotOneOfItsChoices()
+        {
+            // the Home row opens a page that also offers Quit to Start Screen: it is not "Quit to desktop"
+            Assert.That(PauseView.HomeLabels[(int)PauseView.HomeRow.Quit], Is.EqualTo("Quit…"));
+            Assert.That(PauseView.HomeLabels.Length, Is.EqualTo((int)PauseView.HomeRow.Quit + 1), "Quit stays last");
+        }
+
+        [Test]
         public void QuitToStartScreenIsRefusedDuringASaveOrLoadAndWhereTheGameRefusesALoad()
         {
             Assert.That(PauseView.TitleRefusalFor(false, 1, false), Is.Empty, "field");
