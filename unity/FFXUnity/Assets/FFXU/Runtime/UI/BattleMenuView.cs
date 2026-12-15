@@ -587,7 +587,8 @@ namespace FFXU.Runtime.UI
                 strip.Attach(rowEl);
                 var info = view.Find(_targetIds[i]);
                 ulong mask = info is { HasStatusMask: true } ? (info.StatusMask & BattleStatuses.DisplayMask) : 0UL;
-                strip.Render(mask, classic, _targetStatusScratch);
+                // lane B387: with Doom, the tag carries its countdown (the count B375's over-head badge reads)
+                strip.Render(mask, BattleStatuses.DoomChipCount(info), classic, _targetStatusScratch);
             }
             for (int i = _targetIds.Count; i < _targetStrips.Count; i++)
                 _targetStrips[i].Hide();
@@ -600,6 +601,7 @@ namespace FFXU.Runtime.UI
             private readonly Label[] _tags = new Label[MaxRowStatusBadges + 1];
             private ulong _mask = ulong.MaxValue;
             private bool _classic;
+            private int _doom = -1;
             private bool _shown;
             internal ulong ShownMask => _shown ? _mask : 0UL;
 
@@ -651,12 +653,18 @@ namespace FFXU.Runtime.UI
                 if (_root != null) Ui.Show(_root, false);
             }
 
-            internal void Render(ulong mask, bool classic, List<BattleStatusDef> scratch)
+            /// <summary>
+            /// The row's tags. <paramref name="doomCount"/> (lane B387) is the battler's Doom countdown: the Doom tag then
+            /// reads "Doom (N)"; it is part of the key, so a tick redraws the tags under the same mask. Nothing changes,
+            /// nothing is done.
+            /// </summary>
+            internal void Render(ulong mask, int doomCount, bool classic, List<BattleStatusDef> scratch)
             {
                 if (_root == null) return;
-                if (_shown == (mask != 0) && _mask == mask && _classic == classic) return;
+                if (_shown == (mask != 0) && _mask == mask && _classic == classic && _doom == doomCount) return;
                 _mask = mask;
                 _classic = classic;
+                _doom = doomCount;
                 _shown = mask != 0;
                 _root.EnableInClassList("status-classic", classic);
                 Ui.Show(_root, _shown);
@@ -668,7 +676,7 @@ namespace FFXU.Runtime.UI
                     var def = scratch[i];
                     var tag = _tags[i];
                     Ui.Show(tag, true);
-                    Ui.Text(tag, def.ShortLabel);
+                    Ui.Text(tag, BattleStatuses.ChipText(def, def.ShortLabel, doomCount));
                     string wantCss = def.CssClass;
                     for (int c = 0; c < BattleStatuses.AllCssClasses.Length; c++)
                         tag.EnableInClassList(BattleStatuses.AllCssClasses[c], BattleStatuses.AllCssClasses[c] == wantCss);
