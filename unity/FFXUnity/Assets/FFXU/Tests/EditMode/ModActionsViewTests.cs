@@ -1208,5 +1208,23 @@ namespace FFXU.Tests
             Assert.That(help, Does.Contain("Back"), "the help line still names Back");
             Assert.That(help, Does.Contain("Resume"), "and the bar's Resume");
         }
+
+        // ---- review of lane B435 ----
+
+        [Test]
+        public void TheModsPageHelpLineNamesDownOnceBeforeBackAndResume()
+        {
+            // the lead (2026-12-16): the legend's last item read "[↓]↓ Back · Resume"
+            Publish(2, 1);
+            Build();
+            _view.TickOpen(null, false);
+            _view.SelectHome(PauseView.HomeRow.Mods);
+            _view.TickOpen(null, false);
+            string help = _view.HelpTextForTest;
+            Assert.That(help, Does.Contain("[↓] Back · Resume"), "one Down, in its cap, then the bar");
+            Assert.That(help, Does.Not.Contain("↓↓"), "no second, bare arrow: " + help);
+            Assert.That(help, Does.Not.Match(@"\][↓↑←→]"), "nothing bare follows a key cap: " + help);
+        }
+
     }
 }
