@@ -3696,3 +3696,11 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   x-left 16:9 + x-boss 4:3: idle jitter 0.34 → 0.008 px mean, Doom 7 → 6; mods +0.1 ms; sweep 3/3. POSTLAND OK
   (native 845/0/4, compile, 501/504/0/3). Owner check 343 (also bug 0030, task #338). Follow-up: boss-bars MoonSharp
   proxy allocation (~125 KB p95) already listed.
+- **B379 mod-toast-fit landed 165955f91** (1fbc07cf6; glm54 lane, glm54-medium review: land with follow-ups, 3 fixes:
+  9c08ccc13 per-glyph bold width table, bbca4bfd9 a toast starting with a line break shows its words, a868d90e7 the
+  120-sign clip never leaves half a sign; c51508b63 tests; b79417bd8 mod-actions self-test logs row widths). One toast
+  path (`ModHost.Toast`, 6 callers). `--selftest-mod-actions` + `--selftest-mods-ui` PASS on x-left (rows 327.5 /
+  341.3 px of 380). POSTLAND OK (compile, `Modding|Toast|Pickup|Cheat|Primer|ModsUi|Anim` 288/289/0/1). Owner check
+  344. Follow-ups: (a) non-ASCII signs (→) count about twice their drawn width, so that row cuts a word early; (b) a
+  refused clip's row shows the mod name twice; (c) a refused cheat's Mods note shows the cut row, not the whole reason;
+  (d) pictures and UI scale ≠ 1 not checked.

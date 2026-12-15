@@ -2435,6 +2435,11 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      The badge stays still while the battler idles and follows real moves. Try a Doom fight (e.g. Ghosts or Nagi
      Plains; bug 0030 nagi00_a said no counter showed), at ×1 and ×3, with Lua mods on and off, 16:9 and 4:3.
      Result:
+344. **Mod toasts fit their row** (B379 mod-toast-fit, 165955f91).
+     Every mod toast (cheats, Grant AP & Spheres, refusals, reloads) now goes one way and is cut to the toast row with
+     "…" instead of running past it; the whole text stays in the Mods page note. Turn a few mods on and off, use a
+     cheat with cheats off, and grant AP: does every toast fit, and is the cut in a sensible place?
+     Result:
 ## Done
 
 291. **Zanarkand cloister skip lands you at Spectral Keeper** (B321 zanarkand-cloister, 0c1f5f322). Enter the Zanarkand
