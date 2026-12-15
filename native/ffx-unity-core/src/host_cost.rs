@@ -142,8 +142,11 @@ impl TelemetryRing {
         let idx = ((seq - 1) as usize) & TELEMETRY_RING_MASK;
         let slot = &self.slots[idx];
         // Odd version marks an in-progress write; readers skip slots whose version is odd or changes.
+        // The Release fence prevents subsequent word stores from reordering before the odd version
+        // and pairs with read()'s Acquire fence (C11/Rust fence-fence synchronization).
         slot.version
-            .store(seq.wrapping_mul(2).wrapping_sub(1), Ordering::Release);
+            .store(seq.wrapping_mul(2).wrapping_sub(1), Ordering::Relaxed);
+        std::sync::atomic::fence(Ordering::Release);
         let words = pack_row(&row);
         for (dst, val) in slot.words.iter().zip(words) {
             dst.store(val, Ordering::Relaxed);
@@ -439,40 +442,108 @@ fn timed(part: usize, e: &mut Exec, args: &Args, next: Next) -> Ret {
     r
 }
 
+#[derive(Clone, Copy)]
+struct FrameBegin {
+    now: Instant,
+    sleep_ns: u64,
+    epoch: u64,
+}
+
+fn begin_telemetry_frame(now: Instant) -> Option<FrameBegin> {
+    if !TELEMETRY_ON.load(Ordering::Relaxed) {
+        return None;
+    }
+    let epoch = TELEMETRY_EPOCH.load(Ordering::Acquire);
+    let sleep_ns = ACCUM.with(|cell| {
+        let mut a = cell.get();
+        if a.epoch != epoch {
+            a.epoch = epoch;
+            a.last_frame_end = None;
+        }
+        #[allow(clippy::cast_possible_truncation)]
+        let sleep = a
+            .last_frame_end
+            .map_or(0, |prev| now.saturating_duration_since(prev).as_nanos() as u64);
+        a.in_frame = true;
+        a.animate_ns = 0;
+        a.update_ns = 0;
+        a.render_ns = 0;
+        a.flip_ns = 0;
+        a.pause_ns = 0;
+        a.paused = false;
+        a.ticks_at_start = crate::media::updates();
+        a.speed_up_yes = 0;
+        a.speed_up_no = 0;
+        cell.set(a);
+        sleep
+    });
+    Some(FrameBegin {
+        now,
+        sleep_ns,
+        epoch,
+    })
+}
+
+fn finish_telemetry_frame(ring_ref: &TelemetryRing, begin: FrameBegin, end: Instant, speed: f64) -> bool {
+    let still_same_epoch = TELEMETRY_ON.load(Ordering::Acquire)
+        && TELEMETRY_EPOCH.load(Ordering::Acquire) == begin.epoch;
+    if !still_same_epoch {
+        ACCUM.with(|cell| {
+            let mut a = cell.get();
+            a.in_frame = false;
+            a.last_frame_end = None;
+            cell.set(a);
+        });
+        return false;
+    }
+    #[allow(clippy::cast_possible_truncation)] // far below 2^64 ns
+    let raw_frame_ns = end.saturating_duration_since(begin.now).as_nanos() as u64;
+    let snap = ACCUM.with(|cell| {
+        let mut a = cell.get();
+        a.in_frame = false;
+        a.last_frame_end = Some(end);
+        cell.set(a);
+        a
+    });
+    let origin = *TELEMETRY_ORIGIN.get_or_init(|| end);
+    #[allow(clippy::cast_possible_truncation)]
+    let wall_ns = end.saturating_duration_since(origin).as_nanos() as u64;
+    let frame_ns = raw_frame_ns.saturating_sub(snap.pause_ns);
+    let animate_ns = snap.animate_ns.saturating_sub(snap.pause_ns);
+    let ticks = crate::media::updates().wrapping_sub(snap.ticks_at_start);
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let speed_milli = (speed.clamp(0.0, 100.0) * 1000.0).round() as u32;
+    let mut flags = 0u32;
+    if snap.speed_up_no > 0 {
+        flags |= FLAG_SPEED_UP_REFUSED;
+    }
+    if snap.paused || speed_milli == 0 {
+        flags |= FLAG_PAUSED;
+    }
+    ring_ref.push(TelemetryRow {
+        seq: 0,
+        wall_ns,
+        frame_ns,
+        animate_ns,
+        update_ns: snap.update_ns,
+        render_ns: snap.render_ns,
+        flip_ns: snap.flip_ns,
+        sleep_ns: begin.sleep_ns,
+        ticks,
+        speed_milli,
+        speed_up_yes: snap.speed_up_yes,
+        speed_up_no: snap.speed_up_no,
+        flags,
+    });
+    true
+}
+
 fn frame(e: &mut Exec, args: &Args, next: Next) -> Ret {
     if !ACTIVE.load(Ordering::Relaxed) || !e.is_main() {
         return next.call(e, args);
     }
-    let telem = TELEMETRY_ON.load(Ordering::Relaxed);
     let now = Instant::now();
-    let sleep_ns = if telem {
-        let epoch = TELEMETRY_EPOCH.load(Ordering::Acquire);
-        ACCUM.with(|cell| {
-            let mut a = cell.get();
-            if a.epoch != epoch {
-                a.epoch = epoch;
-                a.last_frame_end = None;
-            }
-            #[allow(clippy::cast_possible_truncation)]
-            let sleep = a
-                .last_frame_end
-                .map_or(0, |prev| now.saturating_duration_since(prev).as_nanos() as u64);
-            a.in_frame = true;
-            a.animate_ns = 0;
-            a.update_ns = 0;
-            a.render_ns = 0;
-            a.flip_ns = 0;
-            a.pause_ns = 0;
-            a.paused = false;
-            a.ticks_at_start = crate::media::updates();
-            a.speed_up_yes = 0;
-            a.speed_up_no = 0;
-            cell.set(a);
-            sleep
-        })
-    } else {
-        0
-    };
+    let begin = begin_telemetry_frame(now);
 
     let r = next.call(e, args);
     let end = Instant::now();
@@ -486,45 +557,8 @@ fn frame(e: &mut Exec, args: &Args, next: Next) -> Ret {
         }
     }
 
-    if telem {
-        let snap = ACCUM.with(|cell| {
-            let mut a = cell.get();
-            a.in_frame = false;
-            a.last_frame_end = Some(end);
-            cell.set(a);
-            a
-        });
-        let origin = *TELEMETRY_ORIGIN.get_or_init(|| end);
-        #[allow(clippy::cast_possible_truncation)]
-        let wall_ns = end.saturating_duration_since(origin).as_nanos() as u64;
-        let frame_ns = raw_frame_ns.saturating_sub(snap.pause_ns);
-        let animate_ns = snap.animate_ns.saturating_sub(snap.pause_ns);
-        let ticks = crate::media::updates().wrapping_sub(snap.ticks_at_start);
-        let speed = e.shared().clock.speed();
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-        let speed_milli = (speed.clamp(0.0, 100.0) * 1000.0).round() as u32;
-        let mut flags = 0u32;
-        if snap.speed_up_no > 0 {
-            flags |= FLAG_SPEED_UP_REFUSED;
-        }
-        if snap.paused || speed_milli == 0 {
-            flags |= FLAG_PAUSED;
-        }
-        ring().push(TelemetryRow {
-            seq: 0,
-            wall_ns,
-            frame_ns,
-            animate_ns,
-            update_ns: snap.update_ns,
-            render_ns: snap.render_ns,
-            flip_ns: snap.flip_ns,
-            sleep_ns,
-            ticks,
-            speed_milli,
-            speed_up_yes: snap.speed_up_yes,
-            speed_up_no: snap.speed_up_no,
-            flags,
-        });
+    if let Some(begin) = begin {
+        let _ = finish_telemetry_frame(ring(), begin, end, e.shared().clock.speed());
     }
     r
 }
@@ -865,5 +899,67 @@ mod tests {
         if !enabled() {
             assert!(!active());
         }
+    }
+
+    #[test]
+    fn mid_frame_disable_drops_partial_row_and_does_not_leak_in_frame() {
+        let test_ring = TelemetryRing::new();
+        set_telemetry_enabled(true);
+        let t0 = Instant::now();
+        let begin = begin_telemetry_frame(t0);
+        assert!(begin.is_some());
+
+        // Simulate telemetry disabled while parked at frame boundary: note_pause_hold returns early.
+        set_telemetry_enabled(false);
+        note_pause_hold(5_000_000_000);
+
+        let pushed = finish_telemetry_frame(
+            &test_ring,
+            begin.unwrap(),
+            t0 + std::time::Duration::from_secs(5),
+            1.0,
+        );
+        assert!(!pushed, "mid-frame disable must discard the partial/un-discounted row");
+        let mut out = [TelemetryRow::default(); 4];
+        assert_eq!(test_ring.read(&mut out, 0), 0);
+        assert!(!ACCUM.with(|c| c.get().in_frame), "in_frame must be cleared on discard");
+
+        // Rapid off->on toggle mid-frame (epoch bumped) must also discard the partial row.
+        set_telemetry_enabled(true);
+        let begin2 = begin_telemetry_frame(t0).expect("telemetry active");
+        set_telemetry_enabled(false);
+        set_telemetry_enabled(true);
+        let pushed2 = finish_telemetry_frame(
+            &test_ring,
+            begin2,
+            t0 + std::time::Duration::from_millis(16),
+            1.0,
+        );
+        set_telemetry_enabled(false);
+        assert!(!pushed2, "mid-frame epoch restart must discard the partial row");
+        assert_eq!(test_ring.read(&mut out, 0), 0);
+    }
+
+    #[test]
+    fn pause_hold_subtraction_never_underflows_and_sets_paused_flag() {
+        let test_ring = TelemetryRing::new();
+        set_telemetry_enabled(true);
+        let t0 = Instant::now();
+        let begin = begin_telemetry_frame(t0).expect("telemetry active");
+        // Pause hold larger than raw frame duration must clamp to 0 (never negative/wrap).
+        note_pause_hold(10_000_000_000);
+        let pushed = finish_telemetry_frame(
+            &test_ring,
+            begin,
+            t0 + std::time::Duration::from_millis(20),
+            1.0,
+        );
+        set_telemetry_enabled(false);
+        assert!(pushed);
+        let mut out = [TelemetryRow::default(); 4];
+        assert_eq!(test_ring.read(&mut out, 0), 1);
+        assert_eq!(out[0].frame_ns, 0);
+        assert_eq!(out[0].animate_ns, 0);
+        assert_ne!(out[0].flags & FLAG_PAUSED, 0);
     }
 }
