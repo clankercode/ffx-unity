@@ -57,6 +57,12 @@ namespace FFXU.Runtime.UI.SphereGrid
         internal const int MaxNoChangeTaps = 4;
         /// <summary>Lane B417: cursor taps in a row that each put the cursor back on the node the last one left.</summary>
         internal const int MaxCursorBounces = 4;
+        /// <summary>
+        /// Lane B417 (review): taps a goal that gives up may spend backing the grid out of the pick it holds (Cancel
+        /// per screen, No on the game's own yes/no card) before it ends where it is. Leaving a pick takes three or
+        /// four; when the game takes no notice of them either, the goal still ends, with its one notice.
+        /// </summary>
+        internal const int MaxBackOutTaps = 12;
         internal const int MaxR1Switches = 10;
         internal const int PreviewWaitUpdates = 30;
         internal const float CameraArriveEpsilon = 0.5f;
@@ -239,6 +245,8 @@ namespace FFXU.Runtime.UI.SphereGrid
         private int _lastTapFrom = -1;
         private int _cursorBounces;
         private int _cursorLongTaps;
+        // Lane B417 (review): taps the goal has spent backing the grid out of a pick it is leaving (see MaxBackOutTaps).
+        private int _backOutTaps;
 
         internal SphereGridDriver()
         {
@@ -446,6 +454,7 @@ namespace FFXU.Runtime.UI.SphereGrid
             StatusDetail = "";
             StepIndex = 0;
             StepCount = 0;
+        _backOutTaps = 0;
         }
 
         /// <summary>Full reset (call when the Sphere Grid closes completely).</summary>
@@ -715,6 +724,7 @@ namespace FFXU.Runtime.UI.SphereGrid
             }
 
             _stopReason = reason;
+            _backOutTaps = 0;
             if (Tracer != null)
                 Tracer("stopping: " + reason + " (backing the grid out of the pick it is holding)");
         }
@@ -722,6 +732,24 @@ namespace FFXU.Runtime.UI.SphereGrid
         /// <summary>The toast for a goal-level stop: a sweep says how far it got before the reason.</summary>
         private string GoalNotice(string reason) =>
             _goal == GoalKind.Sweep ? SweepStopPrefix() + reason : reason;
+
+        /// <summary>
+        /// Lane B417 (review): one tap of a back-out (a Cancel per screen, No on the game's own yes/no card). The game
+        /// normally leaves a pick in three or four. Once <see cref="MaxBackOutTaps"/> went unanswered the goal ends
+        /// where it is, with the notice that says why it stopped: a back-out the game ignores is not tapped for ever.
+        /// </summary>
+        private StepDecision BackOutTap(int scan, string reason, SphereGridMode mode)
+        {
+            if (_backOutTaps >= MaxBackOutTaps)
+            {
+                if (Tracer != null)
+                    Tracer(string.Format(CultureInfo.InvariantCulture,
+                        "the grid took no notice of {0} back-out taps on {1}: ending where it is", _backOutTaps, mode));
+                return StepDecision.Fail(reason + " (the grid was left asking for a pick; Cancel leaves it)");
+            }
+            _backOutTaps++;
+            return StepDecision.Tap(scan);
+        }
 
         /// <summary>True while the goal has the game on a screen with a pending pick: a move target, a sphere, a node.</summary>
         private bool HoldsPick() =>
@@ -746,7 +774,7 @@ namespace FFXU.Runtime.UI.SphereGrid
                 if (Tracer != null)
                     Tracer(string.Format(CultureInfo.InvariantCulture,
                         "step #{0} -> #{1}: the game did not move the cursor (try {2} of {3})",
-                        _preTapCursor, expected, _noChangeCount + 1, MaxNoChangeTaps));
+                        _preTapCursor, expected, _noChangeCount, MaxNoChangeTaps));
                 if (_noChangeCount >= MaxNoChangeTaps)
                 {
                     StopGoal("Game did not respond to input", now);
@@ -1188,11 +1216,11 @@ namespace FFXU.Runtime.UI.SphereGrid
                 // The game's own yes/no dialog is up for a move that is no longer wanted: answer No (row 1).
                 if (panel == null || !panel.Open || panel.Panel != SphereGridPanel.ConfirmPanel)
                     return StepDecision.Wait();
-                if (panel.Cursor != 1) return StepDecision.Tap(panel.Cursor < 1 ? ScanDown : ScanUp);
-                return StepDecision.Tap(ScanConfirm);
+                if (panel.Cursor != 1) return BackOutTap(panel.Cursor < 1 ? ScanDown : ScanUp, reason, mode);
+                return BackOutTap(ScanConfirm, reason, mode);
             }
             if (mode == SphereGridMode.ChooseMoveTarget || mode == SphereGridMode.CommandPanel)
-                return StepDecision.Tap(ScanCancel);
+                return BackOutTap(ScanCancel, reason, mode);
             if (mode == SphereGridMode.Homing || mode == SphereGridMode.SelectHoming)
                 return StepDecision.Wait();
             return StepDecision.Fail(reason);
@@ -1346,13 +1374,13 @@ namespace FFXU.Runtime.UI.SphereGrid
             if (mode == SphereGridMode.Browse) return StepDecision.Fail(reason);
             if (mode == SphereGridMode.ItemTarget || mode == SphereGridMode.ItemsPanel
                 || mode == SphereGridMode.CommandPanel)
-                return StepDecision.Tap(ScanCancel);
+                return BackOutTap(ScanCancel, reason, mode);
             if (mode == SphereGridMode.ConfirmMove)
             {
                 if (panel == null || !panel.Open || panel.Panel != SphereGridPanel.ConfirmPanel)
                     return StepDecision.Wait();
-                if (panel.Cursor != 1) return StepDecision.Tap(panel.Cursor < 1 ? ScanDown : ScanUp);
-                return StepDecision.Tap(ScanConfirm);
+                if (panel.Cursor != 1) return BackOutTap(panel.Cursor < 1 ? ScanDown : ScanUp, reason, mode);
+                return BackOutTap(ScanConfirm, reason, mode);
             }
             if (mode == SphereGridMode.Homing || mode == SphereGridMode.SelectHoming
                 || mode == SphereGridMode.Moving || mode == SphereGridMode.Activating
