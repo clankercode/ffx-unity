@@ -80,6 +80,8 @@ namespace FFXU.Runtime.UI.PartyPicker
 
         /// <summary>Main-thread cost hooks for the self-check (stopwatch ticks per Render / Pump call).</summary>
         internal static Action<long>? RenderCost, PumpCost;
+        /// <summary>Review B382: bytes allocated inside Render/Pump while cost hooks are active, for the checks.</summary>
+        internal static long OwnAllocBytes;
         /// <summary>Main-thread time in the stage's Show and the cards' Present (Stopwatch ticks), for the checks.</summary>
         internal static long ShowTicks, PresentTicks;
 
@@ -359,9 +361,11 @@ namespace FFXU.Runtime.UI.PartyPicker
         {
             if (!field && _shown == PickerMode.None && _owned == 0 && !_triangleOpen) return PickerMode.None;
             if (RenderCost == null) return RenderCore(s, game, text, field, stripHost);
+            long b0 = Allocation.AllocCounter.Available ? Allocation.AllocCounter.TotalBytes() : -1;
             long began = System.Diagnostics.Stopwatch.GetTimestamp();
             var shown = RenderCore(s, game, text, field, stripHost);
             RenderCost(System.Diagnostics.Stopwatch.GetTimestamp() - began);
+            if (b0 >= 0) { long d = Allocation.AllocCounter.Since(b0); if (d > 0) OwnAllocBytes += d; }
             return shown;
         }
 
@@ -678,9 +682,11 @@ namespace FFXU.Runtime.UI.PartyPicker
                 return;
             }
             if (PumpCost == null) { PumpCore(host, s, blocked, now); return; }
+            long b0 = Allocation.AllocCounter.Available ? Allocation.AllocCounter.TotalBytes() : -1;
             long began = System.Diagnostics.Stopwatch.GetTimestamp();
             PumpCore(host, s, blocked, now);
             PumpCost(System.Diagnostics.Stopwatch.GetTimestamp() - began);
+            if (b0 >= 0) { long d = Allocation.AllocCounter.Since(b0); if (d > 0) OwnAllocBytes += d; }
         }
 
         private void PumpCore(GameHost host, Snapshot s, bool blocked, double now)

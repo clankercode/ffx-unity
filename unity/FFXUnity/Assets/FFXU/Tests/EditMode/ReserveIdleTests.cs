@@ -547,4 +547,32 @@ public sealed class ReserveIdleTests
             UnityEngine.Object.DestroyImmediate(node);
         }
     }
+
+    [Test]
+    public void HiddenReserveActorReusesActorPoolAfterRevealWithoutStealingReady()
+    {
+        // Review B382: toggling FFX-2 models live while the picker or battle swap-party menu is open swaps hidden/reserve
+        // actors (shown=false). Before reveal, hidden actors must not steal spares counted for shown actors; once revealed,
+        // hidden/reserve actors must reuse pooled instances from _actorPool (never _ready) so toggling leaks 0 GameObjects.
+        var pooled = new object();
+        var ready = new object();
+        var readyList = new List<(string Name, object Node)> { ("c002->x2_c001", ready) };
+        var poolList = new List<(string Name, object Node)> { ("c002->x2_c001", pooled) };
+
+        // 1. Before room reveal: hidden actor takes nothing from _ready or _actorPool.
+        Assert.That(StateView3D.TakeFromLists(readyList, poolList, "c002->x2_c001", shown: false, revealed: false), Is.Null);
+        Assert.That(readyList.Count, Is.EqualTo(1));
+        Assert.That(poolList.Count, Is.EqualTo(1));
+
+        // 2. After room reveal: hidden/reserve actor reuses _actorPool, still never stealing _ready.
+        Assert.That(StateView3D.TakeFromLists(readyList, poolList, "c002->x2_c001", shown: false, revealed: true), Is.SameAs(pooled));
+        Assert.That(poolList.Count, Is.EqualTo(0));
+        Assert.That(readyList.Count, Is.EqualTo(1), "hidden/reserve actor must never steal reveal spares from _ready");
+
+        // 3. With _actorPool empty, hidden actor still leaves _ready alone; shown actor claims _ready.
+        Assert.That(StateView3D.TakeFromLists(readyList, poolList, "c002->x2_c001", shown: false, revealed: true), Is.Null);
+        Assert.That(readyList.Count, Is.EqualTo(1));
+        Assert.That(StateView3D.TakeFromLists(readyList, poolList, "c002->x2_c001", shown: true, revealed: true), Is.SameAs(ready));
+        Assert.That(readyList.Count, Is.EqualTo(0));
+    }
 }
