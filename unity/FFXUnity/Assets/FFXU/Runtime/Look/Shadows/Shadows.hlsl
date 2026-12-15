@@ -16,6 +16,7 @@
     }
     float3 FfxuMapShadow(float3 baked, float3 world, float3 normal) { return 1; }
     float FfxuKeyShadow(float3 world, float3 normal) { return 1; }
+    float FfxuSunVisible(float3 world) { return 1; }
 #elif FFXU_SHADOWS
     // URP's cascaded main-light shadow map, soft filtered (the asset's soft shadows are on in Low and High)
     #ifndef _MAIN_LIGHT_SHADOWS_CASCADE
@@ -55,6 +56,15 @@
         return 1 - k;
     }
     /// <summary>
+    /// Lane B401: how much of the sun reaches a point (1 lit or shadows off, 0 in full shadow), without the room's
+    /// strength: for light that only the sun gives (the glow through a backlit leaf), which a shadow puts out.
+    /// </summary>
+    float FfxuSunVisible(float3 world)
+    {
+        if (_FfxuShadow.y < .5 || _FfxuShadow.x <= 0) return 1;
+        return FfxuShadow(world);
+    }
+    /// <summary>
     /// The characters' key light (light 0) under the shadow, by the room's strength. Lane B158: applies a
     /// receiver-side slope-scaled normal offset and grazing-angle fade so close-up high-detail faces do not
     /// self-shadow with diagonal shadow-map acne under B114's tight caster biases (0.14), without altering
@@ -73,5 +83,6 @@
 #else
     float3 FfxuMapShadow(float3 baked, float3 world, float3 normal) { return 1; }
     float FfxuKeyShadow(float3 world, float3 normal) { return 1; }
+    float FfxuSunVisible(float3 world) { return 1; }
 #endif
 #endif
