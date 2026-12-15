@@ -3688,3 +3688,11 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   entry (O'aka, Yojimbo hire `nagi0600`) has no mouse digit controls; (b) live Bribe / Spare Change not run (no
   devsave with Bribe learned); Spare Change's button reads "Bribe" (parent command `w+0xc == 0x3024` tells them
   apart); (c) `GilSelfTest` can't start a second battle after Yojimbo wins the Mouse round (run Max separately).
+- **B375 overhead-badges landed 92cc90f4d** (4328acfd7; agy Neon lane, agy Neon review: land, 6 fixes: merged B371
+  and renumbered the badge API to Lua API 20; `doom_start` only while Doom is active; single-row shrink overflow;
+  selftest 1.5x scale really applied; unlaid NaN canvas size poisoned the badge offset with mods off (badge at the
+  screen corner); smoothed anchor tracks real moves and resets off screen; `ffxu.badges.set` id/colour/number checks,
+  per-battler caps, cleared at battle end). FXBV battler stride 88 → 104 B; offsets checked against ffx-rust. Live
+  x-left 16:9 + x-boss 4:3: idle jitter 0.34 → 0.008 px mean, Doom 7 → 6; mods +0.1 ms; sweep 3/3. POSTLAND OK
+  (native 845/0/4, compile, 501/504/0/3). Owner check 343 (also bug 0030, task #338). Follow-up: boss-bars MoonSharp
+  proxy allocation (~125 KB p95) already listed.

@@ -2429,6 +2429,12 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      key/pad Confirm at 0 is held back until released. Try Pay 1, a middle amount and Max, at ×1 and ×3, in both
      looks. Does the game take exactly the amount shown?
      Result:
+343. **Doom counter and turn-counted statuses over each battler** (B375 overhead-badges, 92cc90f4d).
+     In battle, Remastered shows a small "DOOM n" badge over a doomed battler (party or enemy) that ticks down each
+     turn, plus badges for other statuses with a turn count; Classic shows the game's own bare pulsing Doom digits.
+     The badge stays still while the battler idles and follows real moves. Try a Doom fight (e.g. Ghosts or Nagi
+     Plains; bug 0030 nagi00_a said no counter showed), at ×1 and ×3, with Lua mods on and off, 16:9 and 4:3.
+     Result:
 ## Done
 
 291. **Zanarkand cloister skip lands you at Spectral Keeper** (B321 zanarkand-cloister, 0c1f5f322). Enter the Zanarkand
