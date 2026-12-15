@@ -261,14 +261,17 @@ namespace FFXU.Runtime
         }
 
         /// <summary>
-        /// One display frame's reading for the tick plot: the counter (a cheap read, no parse). Review seam for
-        /// FpsTicksTests; the HUD's only path into its <see cref="TickMeter"/>.
+        /// One display frame's reading for the tick plot: the counter (a cheap read, no parse). The game's running
+        /// speed keeps its value while the game is paused, so the HUD itself tells the meter that a paused game
+        /// expects no ticks, and ends the open window at each pause and resume: no bar spans the change. Review
+        /// seam for FpsTicksTests; the HUD's only path into its <see cref="TickMeter"/>.
         /// </summary>
         internal static void Feed(TickMeter meter, long ticks, double time, bool paused, float expectedRunning,
             ref bool wasPaused)
         {
-            meter.Sample(ticks, time, expectedRunning);
+            if (paused != wasPaused) meter.RestartWindow();
             wasPaused = paused;
+            meter.Sample(ticks, time, paused ? 0f : expectedRunning);
         }
 
         /// <summary>The colour of the meter's sample <paramref name="i"/>: its rate against the ticks/s it was
