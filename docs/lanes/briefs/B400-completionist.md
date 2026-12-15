@@ -13,6 +13,13 @@ Starts after B399 primer-guide (shares the primer data and the NavMap window pla
   regions, how to read the done state from the save (offset/bit/key item, with source) or "not found", and the
   airship destination → region table. Use only reads with a source; groups without a reliable read are left out (say
   which in the REPORT) rather than guessed.
+- Research result: there are verified reads for primers, cloister and Destruction Sphere treasures, celestial
+  weapons (acquired, half power and full power), dark aeons and Penance, optional aeons, lightning dodges, arena
+  captures, chocobo records, cactuars, the airship, overdrive modes and Blitzball. Twelve groups have no read yet
+  (groups.md lists them; Jecht Spheres and the story aeons are among them). Find a read for them from the game's
+  event scripts (`.ebp` census, as B384 did) or leave them out.
+  ff33's `docs/control/protocol.md` "sidequests" section reads the same offsets, so use it as a cross-check.
+  On the NavMap, key the region on the current room id, as groups.md recommends.
 - Existing read-only Lua APIs: `ffxu.primers`, `ffxu.airship.destinations()`, `ffxu.blitz` (`docs/modding.md`).
   Native readers in `native/ffx-unity-core/src/` (save, blitz, airship); `upstream/ffx-rust/docs/formats/save.md`
   (~l.214: `0xc38-0xc91` celestials, airship, Jecht spheres, aeons, dark aeons).
