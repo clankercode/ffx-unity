@@ -37,10 +37,27 @@ namespace FFXU.Runtime.Looks.Flora
             return (state >> 8) * (1f / 16777216f);
         }
 
-        /// <summary>Smooth 2D value noise (0..1) for organic patch clustering (sea-grass beds, clover, moss).</summary>
+        // Precomputed golden-angle lattice rotations so multi-octave PatchNoise never aligns with world X/Z axes (lane B394).
+        private static readonly (float Cos, float Sin)[] PatchRotations = BuildPatchRotations();
+
+        private static (float Cos, float Sin)[] BuildPatchRotations()
+        {
+            var table = new (float, float)[16];
+            for (int k = 0; k < table.Length; k++)
+            {
+                float a = k * 2.39996323f + .41f;
+                table[k] = (Mathf.Cos(a), Mathf.Sin(a));
+            }
+            return table;
+        }
+
+        /// <summary>Smooth 2D value noise (0..1) on a per-salt rotated lattice for isotropic patch clustering.</summary>
         internal static float PatchNoise(float x, float z, float scale, int salt)
         {
-            float sx = x * scale, sz = z * scale;
+            var (ca, sa) = PatchRotations[Hash((uint)salt * 0x9E3779B9u) & 15u];
+            float rx = x * ca - z * sa;
+            float rz = x * sa + z * ca;
+            float sx = rx * scale, sz = rz * scale;
             int ix = Mathf.FloorToInt(sx), iz = Mathf.FloorToInt(sz);
             float fx = sx - ix, fz = sz - iz;
             float u = fx * fx * (3f - 2f * fx), v = fz * fz * (3f - 2f * fz);
@@ -48,6 +65,22 @@ namespace FFXU.Runtime.Looks.Flora
             float c = Cell(ix, iz + 1, salt), d = Cell(ix + 1, iz + 1, salt);
             return Mathf.Lerp(Mathf.Lerp(a, b, u), Mathf.Lerp(c, d, u), v);
         }
+
+        /// <summary>
+        /// CPU mirror of <c>FoliageHash2</c> in <c>Foliage.hlsl</c>: domain-separated [0, 1) hash per attribute channel
+        /// (yaw, height, tint, sway phase) from one per-instance seed.
+        /// </summary>
+        internal static float HashChannel(float seed, float channel)
+        {
+            float px = Frac((seed * 127.1f + channel * 311.7f) * .1031f);
+            float py = Frac((seed * 269.5f + channel * 183.3f) * .1030f);
+            float pz = Frac((seed * 419.2f + channel * 371.9f) * .0973f);
+            float d = px * (py + 33.33f) + py * (pz + 33.33f) + pz * (px + 33.33f);
+            px += d; py += d; pz += d;
+            return Frac((px + py) * pz);
+        }
+
+        private static float Frac(float v) => v - Mathf.Floor(v);
 
         private static float Cell(int x, int z, int salt)
         {
