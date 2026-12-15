@@ -173,26 +173,34 @@ namespace FFXU.Runtime.Effects.Remaster
             Hold,
             /// <summary>The game dissolves the body in its VFX pass (an aeon's departure): pyreflies now, the game's alpha fades it.</summary>
             Fire,
-            /// <summary>The game dropped the body from its draw, or the wait ran out: pyreflies now and our fade of the body.</summary>
+            /// <summary>The game dropped the body from its draw: pyreflies now and our fade of the body.</summary>
             FireAndFade,
-            /// <summary>A death from before a load or far behind the frames: forgotten.</summary>
+            /// <summary>A death from before a load (the updates went back): forgotten.</summary>
             Drop,
         }
 
-        /// <summary>The longest a fallback death waits for the game's own end of the body (updates; 5 s at 30 a second).</summary>
+        /// <summary>
+        /// Kept for callers and tests that name it: once 150 updates (5 s at 30 a second) bounded the wait. Lane B428:
+        /// a body the game still draws is never timed out (a dead Magus Sister stays drawn until the last one falls),
+        /// so no wait cap applies; the hold ends with the game's own end of the body or with the level.
+        /// </summary>
         public const uint FallbackHoldCap = 150;
 
         /// <summary>
         /// Review (B181): when a fallback death (<see cref="IsFallbackDeath"/>) made at <paramref name="eventUpdate"/> goes
-        /// off, at update <paramref name="update"/>: when the game starts its own end of the body (it hands it to its VFX
-        /// pass, <paramref name="gameDissolves"/>, or stops drawing it, <paramref name="bodyDrawn"/> false), or after
-        /// <see cref="FallbackHoldCap"/> updates. Updates going back (a load) drop it.
+        /// off, at update <paramref name="update"/>: when the game starts its own end of the body: it hands it to its VFX
+        /// pass (<paramref name="gameDissolves"/>: pyreflies, the game's alpha fades it) or stops drawing it
+        /// (<paramref name="bodyDrawn"/> false: pyreflies and our fade). Updates going back (a load) drop it.
+        /// Lane B428: no time limit while the game still draws the body as before. A group's members (the Magus
+        /// Sisters) stay drawn in their death pose until the group's last death, then the game dissolves them all; a
+        /// cap faded them early and the game showed them again for its own dissolve. The hold ends with the level
+        /// (<see cref="Tick"/> clears it on a level change, so a battle's end takes what is left).
         /// </summary>
         public static FallbackRelease Release(bool bodyDrawn, bool gameDissolves, uint update, uint eventUpdate)
         {
-            if (update < eventUpdate || update - eventUpdate > FallbackHoldCap + 90) return FallbackRelease.Drop;
+            if (update < eventUpdate) return FallbackRelease.Drop;
             if (gameDissolves) return FallbackRelease.Fire;
-            if (!bodyDrawn || update - eventUpdate >= FallbackHoldCap) return FallbackRelease.FireAndFade;
+            if (!bodyDrawn) return FallbackRelease.FireAndFade;
             return FallbackRelease.Hold;
         }
 
