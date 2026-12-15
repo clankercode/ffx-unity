@@ -103,7 +103,7 @@ Everything is in the global table `ffxu`, which is read-only, as are its tables.
 
 | Name | Since | What it does |
 | --- | --- | --- |
-| `ffxu.api` | 1 | the API version this FFXU runs (18) |
+| `ffxu.api` | 1 | the API version this FFXU runs (20) |
 | `ffxu.id`, `ffxu.name`, `ffxu.version` | 1 | the mod's own, from `mod.toml` |
 | `ffxu.log(...)` | 1 | a line in the player log, `[mod <id>] text` (arguments joined by tabs) |
 | `ffxu.on(event, fn)` | 1 | calls `fn` on each `event` (below); several handlers run in the order added |
@@ -598,7 +598,7 @@ end)
 
 ### The bundled mod: Ronso Rage hint
 
-`StreamingAssets/mods/ronso-hint` (`api = 19`) registers the small original Ronso medallion icon in the shared over-head
+`StreamingAssets/mods/ronso-hint` (`api = 20`) registers the small original Ronso medallion icon in the shared over-head
 badge row (`ffxu.badges.set`, `priority = 200`, `bare = true`) over each living enemy in battle that can teach Kimahri a
 Ronso Rage he has not learnt yet, whenever Kimahri has joined the party. It hides icons immediately when a Rage is learnt
 (`rage_learnt`), when an enemy dies or leaves (`enemies_changed`) and when the battle ends (`battle_end`), doing no
@@ -729,7 +729,7 @@ end)
 
 ### The bundled mod: Capture helper
 
-`StreamingAssets/mods/capture-helper` (`api = 19`) registers a compact `C x/10` badge (`ffxu.badges.set`,
+`StreamingAssets/mods/capture-helper` (`api = 20`) registers a compact `C x/10` badge (`ffxu.badges.set`,
 `priority = 100`, gold at `0/10` and teal at `1..9/10`) in the shared over-head badge row above each living arena fiend
 with fewer than 10 captures, while one of the first three party members has a Capture weapon. Fiends at 10 and enemies
 the arena doesn't list show nothing. It redraws on `battle_start`, `enemies_changed` and `captures_changed` and does no
@@ -1021,7 +1021,23 @@ the most first) with the primers it holds. Its cheat-gated buttons are **Learn a
 
 ## API version 19
 
-`api = 19` in `mod.toml` (lane B375, overhead-badges). Everything in API 1 to 18 stays; older mods see none of the API 19
+`api = 19` in `mod.toml` (lane B371, map-fog). Everything in API 1 to 18 stays; older mods see none of the API 19
+additions.
+
+### Read-only map fog of war (`ffxu.map`)
+
+On the four rooms whose guide keeps fog of war (`sins02` Sin - Sea of Sorrow, `sins04` Sin - City of Dying Dreams,
+`omeg00` / `omeg01` Omega Ruins; `rcbgGuideSetWalkFog` `0x0091ce50`), `ffxu.map` exposes the current room's fog state
+and revealed share (read-only, no cheat gate, cached per mod until the fog generation or setting changes):
+
+| Name | What it does |
+| --- | --- |
+| `ffxu.map.fog()` | Read-only table `{ active, enabled, revealed_share, revealed_cells, total_cells, walkable_revealed, walkable_total }`, or `nil, reason` when no game is loaded. `active` is `true` when the room's guide keeps fog (`guide + 0x70 != 0`); `enabled` is FFXU's Settings › Interface › Map › Fog of war toggle; `revealed_share` is in `0..1` (`walkable_revealed / walkable_total` when the walk mesh is loaded, else `revealed_cells / total_cells`; `1` on rooms without fog). |
+| `ffxu.map.revealed_share()` | Shortcut returning just `revealed_share` (`0..1`), or `nil, reason` when no game is loaded. |
+
+## API version 20
+
+`api = 20` in `mod.toml` (lane B375, overhead-badges). Everything in API 1 to 19 stays; older mods see none of the API 20
 additions.
 
 ### Shared over-head badge row (`ffxu.badges`)
@@ -1053,7 +1069,7 @@ Remastered look, finite turn-counted statuses (`Sleep`, `Silence`, `Darkness`, `
 `Haste`, `Slow`; hit-absorbed Nul-elemental slots are omitted). In Classic look, only bare pulsing Doom digits are drawn,
 matching the original game. Built-in badges render even when Lua mods are disabled.
 
-Both bundled mods `ronso-hint` and `capture-helper` now target `api = 19` and place their badges in the shared row.
+Both bundled mods `ronso-hint` and `capture-helper` now target `api = 20` and place their badges in the shared row.
 
 ## Live reload
 
@@ -1095,12 +1111,12 @@ end)
 
 ## Checks
 
-- EditMode `OverheadBadgeTests` & `ModdingTests` (API 19, `OverheadBadgeTests.cs`): 104-byte FXBV parsing (`doom_counter`,
+- EditMode `OverheadBadgeTests` & `ModdingTests` (API 20, `OverheadBadgeTests.cs`): 104-byte FXBV parsing (`doom_counter`,
   `doom_counter_init`, `status_counters[13]`) and 88-byte fallback, Doom badge value matching the game counter across
   ticks in Remastered and Classic (bare pulsing digits only), finite turn-counted statuses in Remastered only (skipping
   `0xff` permanent and hit-absorbed Nul-elementals), zero-overlap badge row layout across 10 badges / narrow 4:3–21:9
   screens / UI scales, HUD and multi-fiend `TopReserve` clearance, smoothed head anchor jitter elimination & camera-cut
-  snap, API 18 isolation & API 19 Lua validation, bundled `capture-helper` + `ronso-hint` + built-in ordering, and 0 B/frame
+  snap, API 19 isolation & API 20 Lua validation, bundled `capture-helper` + `ronso-hint` + built-in ordering, and 0 B/frame
   steady-state allocation; `--selftest-overhead-badges` on `--devsave=82 --battle=57,0,1` verifies live Calm Lands
   Capture + Ronso + Doom tick, Remastered & Classic looks, jitter before/after, and 3-enemy battle cost.
 - EditMode `PrimerScanTests` & `ModdingTests` (API 18, `ModdingApi18Tests.cs`): the primer bits decoded from a save

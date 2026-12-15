@@ -534,7 +534,7 @@ namespace FFXU.Modding
                     }
                     m.BattlerStatusTables.Add(statuses);
                     Table counters = null;
-                    if (api >= 19)
+                    if (api >= 20)
                     {
                         counters = new Table(m.Script);
                         data.Set("status_counters", ReadOnly(m, counters, "ffxu.state.battlers[" + (i + 1) + "].status_counters"));
@@ -639,7 +639,7 @@ namespace FFXU.Modding
             if (api >= 13) BattlerArena(t, b, was, all);
             if (api >= 14) Battler14(t, b, was, all);
             if (api >= 15) Battler15(t, b, was, all);
-            if (api >= 19) Battler19(t, counters, b, was, all);
+            if (api >= 20) Battler20(t, counters, b, was, all);
         }
 
         /// <summary>

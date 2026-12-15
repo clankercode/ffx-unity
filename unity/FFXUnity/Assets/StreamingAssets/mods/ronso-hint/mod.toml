@@ -1,7 +1,7 @@
-# FFXU's own Lua mod (docs/modding.md, API 19): marks enemies in battle that can still teach Kimahri a Ronso Rage
+# FFXU's own Lua mod (docs/modding.md, API 20): marks enemies in battle that can still teach Kimahri a Ronso Rage
 # in the shared over-head badge row. On by default; Settings › Mods turns it off. Edit main.lua while the game runs.
 id = "ronso-hint"
 name = "Ronso Rage hint"
 version = "1.0.0"
-api = 19
+api = 20
 enabled = true

@@ -1,4 +1,4 @@
--- Capture helper (FFXU's own Lua mod, API 19): in battle, while one of the first three party members has a Capture
+-- Capture helper (FFXU's own Lua mod, API 20): in battle, while one of the first three party members has a Capture
 -- weapon, registers a compact "C x/10" badge in the shared over-head badge row above each living arena fiend with
 -- fewer than 10 captures. Fiends at 10 and enemies the arena doesn't list show nothing. Purely event-driven
 -- (battle_start, enemies_changed, captures_changed, battle_end, room_enter): no per-update work while shown.
