@@ -2760,7 +2760,12 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      known, the destination screen shows no Primer Helper window. Load a save with fewer: the folded window comes back.
      Result:
 
-394. **Window and taskbar icon** (B450 exe-icon). In a build with the new FFXU icon (any build after the art swap),
+394. **Evrae summon and Load during a stuck battle** (B434 evrae-summon-stuck, 84068bea8). On the airship deck
+     (Evrae), summon an aeon: it walks in and the battle goes on, at ×1 and at speed. In a battle that hangs, press
+     Load: after about 1 s the loading screen says what it waits for, and after 3 s the battle ends and the load goes
+     ahead. Try Cancel while "The battle is ending…" shows: you should not be left stuck. A long Overdrive or summon
+     with Load pressed mid-animation should finish on its own first.
+395. **Window and taskbar icon** (B450 exe-icon). In a build with the new FFXU icon (any build after the art swap),
      look at the game's window title-bar icon and its taskbar entry, and at the exe's icon in a file manager.
      All three should show the FFXU icon, not Unity's default. (The exe icon check is the Windows build; on Linux the
      window/taskbar icon comes from the player's UnityPlayer.png, which the build checks compare against the source

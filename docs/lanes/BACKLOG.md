@@ -3954,3 +3954,9 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   392. Follow-ups: (a) story battle, equipment-full stop and unfocused window are test-only; (b) help/tutorial windows
   are not seen by the page wait; (c) a message window that stays open holds both skips.
 - B440 primer-navmap-complete (glm53-flash lane, glm53-flash review: land, no fixes; batch 61 POSTLAND OK 57/58, 1 skip) LANDED f9cac23fb. Owner check 393.
+- B434 evrae-summon-stuck LANDED 84068bea8 (Opus-high review: land with follow-ups, 3 fixes f3878a480 summon wait ends
+  when its asks stop, f84ddcb7b END_KIND 5 only after 120 still updates, 859b75584 Cancel never strands; native
+  939/0/4; live 6/6; sweep 3/3; batch 62 POSTLAND OK 534/537, 3 skipped). Owner check 394. Follow-ups: (a) Cancel
+  during "The battle is ending…" has no live run; (b) END_KIND 5 leaves +0xd0 = 5 for the field (harmless before a
+  load); (c) trace Aeon Overdrives / Grand Summons at ×1 with --summon-trace to confirm the 120-update margin;
+  (d) mirror the native forced-end line into the Unity log.
