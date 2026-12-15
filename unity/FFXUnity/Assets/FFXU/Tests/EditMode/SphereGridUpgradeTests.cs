@@ -2864,6 +2864,74 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void SelfTestConfirmCardsCountOnePerMoveTargetAndFlagAnyOther()
+        {
+            // Lane B417 (review): the live check counts the confirm-move cards the game opens while a Move & Sweep runs.
+            // One per move op, on that op's target, is right; a card on another node, or a second on one target, is a
+            // confirm asked partway and must fail the check.
+            var machine = new FakeSphereGridMachine();
+            SweepPlan plan = BuildLoadBoard(machine);
+            List<int> stops = MoveStops(plan);
+            Assert.That(stops.Count, Is.GreaterThanOrEqualTo(2), "the plan must move more than once");
+
+            var cards = default(FFXU.Runtime.SphereGridConfirmCards);
+            cards.Begin(null);
+            Assert.That(cards.Moves, Is.EqualTo(0), "no plan, no move ops");
+
+            cards.Begin(plan);
+            Assert.That(cards.Moves, Is.EqualTo(stops.Count));
+            Assert.That(cards.Cards, Is.EqualTo(0));
+            Assert.That(cards.Stray, Is.EqualTo(0));
+            Assert.That(cards.FirstStray, Is.EqualTo(-1));
+
+            Assert.That(cards.Observe(shown: false, cursorNode: 3, out _, out _), Is.False, "nothing is open");
+            Assert.That(cards.Observe(shown: true, cursorNode: stops[0], out int index, out bool stray), Is.True, "a card opened");
+            Assert.That(index, Is.EqualTo(1));
+            Assert.That(stray, Is.False, "the first move's own target");
+            Assert.That(cards.Observe(shown: true, cursorNode: stops[0], out _, out _), Is.False, "the same card still up is no new card");
+            cards.Observe(shown: false, cursorNode: stops[0], out _, out _);
+            cards.Observe(shown: true, cursorNode: stops[1], out index, out stray);
+            Assert.That(index, Is.EqualTo(2), "the second move's own target");
+            Assert.That(stray, Is.False);
+            Assert.That(cards.Cards, Is.EqualTo(2));
+            Assert.That(cards.Stray, Is.EqualTo(0), "one card per move op, each on its target");
+
+            // The fault the lane fixed: a card on a node the walk only passed.
+            cards.Observe(shown: false, cursorNode: 2, out _, out _);
+            Assert.That(cards.Observe(shown: true, cursorNode: 2, out index, out stray), Is.True);
+            Assert.That(stray, Is.True, "a card partway through a route");
+            Assert.That(cards.FirstStray, Is.EqualTo(2));
+            // And asked twice for a move it already confirmed.
+            cards.Observe(shown: false, cursorNode: stops[1], out _, out _);
+            cards.Observe(shown: true, cursorNode: stops[1], out _, out stray);
+            Assert.That(stray, Is.True, "a second card for the same move");
+            Assert.That(cards.Cards, Is.EqualTo(4));
+            Assert.That(cards.Stray, Is.EqualTo(2));
+        }
+
+        [Test]
+        public void SelfTestMidSweepStillIsTakenOnAWalkOrNamedForItsScreen()
+        {
+            // Lane B417 (review): the still titled "sweep running" is taken only while the game is on a cursor walk.
+            // A still that falls on the game's yes/no card is named for that screen instead, after a wait.
+            const FFXU.Runtime.UI.SphereGrid.SphereGridMode Pick = FFXU.Runtime.UI.SphereGrid.SphereGridMode.ChooseMoveTarget;
+            const FFXU.Runtime.UI.SphereGrid.SphereGridMode Use = FFXU.Runtime.UI.SphereGrid.SphereGridMode.ItemTarget;
+            const FFXU.Runtime.UI.SphereGrid.SphereGridMode Card = FFXU.Runtime.UI.SphereGrid.SphereGridMode.ConfirmMove;
+
+            Assert.That(FFXU.Runtime.SphereGridSelfTest.MidSweepStillName(Pick, panelShown: false, sinceDue: 0.0), Is.EqualTo("04-sweep-running"));
+            Assert.That(FFXU.Runtime.SphereGridSelfTest.MidSweepStillName(Use, panelShown: false, sinceDue: 0.0), Is.EqualTo("04-sweep-running"));
+            Assert.That(FFXU.Runtime.SphereGridSelfTest.MidSweepStillName(Pick, panelShown: true, sinceDue: 0.0), Is.Null,
+                "a panel up on the move screen is not the walk");
+            Assert.That(FFXU.Runtime.SphereGridSelfTest.MidSweepStillName(Card, panelShown: true, sinceDue: 1.0), Is.Null,
+                "the game's yes/no card: the still waits for the walk");
+            Assert.That(FFXU.Runtime.SphereGridSelfTest.MidSweepStillName(Card, panelShown: true, sinceDue: 0.0), Is.Null);
+            double wait = FFXU.Runtime.SphereGridSelfTest.WalkShotWaitSeconds;
+            Assert.That(FFXU.Runtime.SphereGridSelfTest.MidSweepStillName(Card, panelShown: true, sinceDue: wait - 0.001), Is.Null);
+            Assert.That(FFXU.Runtime.SphereGridSelfTest.MidSweepStillName(Card, panelShown: true, sinceDue: wait), Is.EqualTo("04-sweep-ConfirmMove"),
+                "past the wait the still is named for the screen it shows, never a running sweep");
+        }
+
+        [Test]
         public void DriverSweepEndsWithOneNoticeWhenTheGameIgnoresTheBackOut()
         {
             // Lane B417 (review): a goal that gives up while the game asks for a move target backs the grid out with
