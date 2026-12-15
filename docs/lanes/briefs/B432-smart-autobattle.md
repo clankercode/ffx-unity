@@ -56,6 +56,17 @@ Owner request 2026-12-16 (in chat), runner agy Gemini 4 Neon (high):
 7. Tests that fail first: rule matching and order, the fallback equals the game's pick, the handover (one choice per
    turn, F4 off mid-battle hands back at once, no input left held), log rows; 0 B/frame when idle.
 
+## Added 2026-12-16: owner notes (also in the lane's `.scratch/smart-autobattle/OWNER-NOTE.md`)
+
+1. "we can extend the plugin API as needed to support anything the plugin requires": a Lua mod on mod API 31; the
+   native/C# side only adds tested API calls, documented in docs/modding.md.
+2. "treasure chests we try to steal from first and don't attack them. we can change to a party member with steal if
+   someone else doesn't have it. we shouldn't kill the last fiend while we can still steal from the chest." Default
+   rules (each can be turned off): chest fiends get only Steal/Mug while they have something to steal (no attack,
+   spell, item or group action that would hit them); swap in a reserve member who can steal when the actor can't;
+   while a chest can still be stolen from, never kill the last other fiend (say how "would kill" is judged); normal
+   rules once the chest is empty. Tests that fail first for each rule.
+
 ## Checks
 
 - `tools/native.sh clippy` and `tools/native.sh test linux` if native changes; `tools/unity.sh check`;
