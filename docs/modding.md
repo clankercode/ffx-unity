@@ -1049,7 +1049,7 @@ and revealed share (read-only, no cheat gate, cached per mod until the fog gener
 
 | Name | What it does |
 | --- | --- |
-| `ffxu.map.fog()` | Read-only table `{ active, enabled, revealed_share, revealed_cells, total_cells, walkable_revealed, walkable_total }`, or `nil, reason` when no game is loaded. `active` is `true` when the room's guide keeps fog (`guide + 0x70 != 0`); `enabled` is FFXU's Settings › Interface › Map › Fog of war toggle; `revealed_share` is in `0..1` (`walkable_revealed / walkable_total` when the walk mesh is loaded, else `revealed_cells / total_cells`; `1` on rooms without fog). |
+| `ffxu.map.fog()` | Read-only table `{ active, enabled, revealed_share, revealed_cells, total_cells, walkable_revealed, walkable_total }`, or `nil, reason` when no game is loaded. `active` is `true` when the room's guide keeps fog (`guide + 0x70 != 0`); `enabled` is FFXU's Settings › Interface › Minimap: fog of war toggle; `revealed_share` is in `0..1` (`walkable_revealed / walkable_total` when the walk mesh is loaded, else `revealed_cells / total_cells`; `1` on rooms without fog). |
 | `ffxu.map.revealed_share()` | Shortcut returning just `revealed_share` (`0..1`), or `nil, reason` when no game is loaded. |
 
 ## API version 20
