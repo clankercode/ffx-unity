@@ -19,6 +19,7 @@ namespace FFXU.Runtime.UI.Battle
         private readonly VisualElement _root;
         private readonly Label _label;
         private VisualElement? _owner;
+        private VisualElement? _avoidContainer;
         private Vector2 _pointerLocal;
         private Rect _avoidLocal;
         private bool _shown;
@@ -26,6 +27,7 @@ namespace FFXU.Runtime.UI.Battle
         internal VisualElement Root => _root;
         internal bool IsShown => _shown;
         internal string CurrentText => _shown ? _label.text : "";
+        internal Rect CurrentAvoidLocal => _avoidLocal;
         internal Vector2 CurrentPosition => new Vector2(
             _root.style.left.keyword == StyleKeyword.Undefined ? _root.style.left.value.value : 0f,
             _root.style.top.keyword == StyleKeyword.Undefined ? _root.style.top.value.value : 0f);
@@ -45,7 +47,7 @@ namespace FFXU.Runtime.UI.Battle
 
         internal void SetClassic(bool classic) => _root.EnableInClassList("battle-status-tooltip-classic", classic);
 
-        internal void Show(VisualElement owner, string text, Vector2 pointerWorldPos, Rect avoidWorldRect = default)
+        internal void Show(VisualElement owner, string text, Vector2 pointerWorldPos, Rect avoidWorldRect = default, VisualElement? avoidContainer = null)
         {
             if (string.IsNullOrEmpty(text))
             {
@@ -53,6 +55,7 @@ namespace FFXU.Runtime.UI.Battle
                 return;
             }
             _owner = owner;
+            _avoidContainer = avoidContainer;
             _pointerLocal = ToHostLocal(pointerWorldPos);
             _avoidLocal = ToHostLocalRect(avoidWorldRect);
             _shown = true;
@@ -61,7 +64,7 @@ namespace FFXU.Runtime.UI.Battle
             Reposition();
         }
 
-        internal void ShowAtLocal(VisualElement owner, string text, Vector2 pointerLocal, Rect avoidLocalRect = default)
+        internal void ShowAtLocal(VisualElement owner, string text, Vector2 pointerLocal, Rect avoidLocalRect = default, VisualElement? avoidContainer = null)
         {
             if (string.IsNullOrEmpty(text))
             {
@@ -69,6 +72,7 @@ namespace FFXU.Runtime.UI.Battle
                 return;
             }
             _owner = owner;
+            _avoidContainer = avoidContainer;
             _pointerLocal = pointerLocal;
             _avoidLocal = avoidLocalRect;
             _shown = true;
@@ -77,9 +81,10 @@ namespace FFXU.Runtime.UI.Battle
             Reposition();
         }
 
-        internal void Move(VisualElement owner, Vector2 pointerWorldPos, Rect avoidWorldRect = default)
+        internal void Move(VisualElement owner, Vector2 pointerWorldPos, Rect avoidWorldRect = default, VisualElement? avoidContainer = null)
         {
             if (!_shown || !ReferenceEquals(_owner, owner)) return;
+            if (avoidContainer != null) _avoidContainer = avoidContainer;
             _pointerLocal = ToHostLocal(pointerWorldPos);
             if (avoidWorldRect.width > 0.5f && avoidWorldRect.height > 0.5f)
                 _avoidLocal = ToHostLocalRect(avoidWorldRect);
@@ -95,11 +100,13 @@ namespace FFXU.Runtime.UI.Battle
         }
 
         internal bool IsOwnedBy(VisualElement owner) => _shown && ReferenceEquals(_owner, owner);
+        internal bool IsOwnedByContainer(VisualElement container) => _shown && ReferenceEquals(_avoidContainer, container);
 
         internal void Hide(VisualElement? owner = null)
         {
             if (owner != null && !ReferenceEquals(_owner, owner)) return;
             _owner = null;
+            _avoidContainer = null;
             _avoidLocal = default;
             if (!_shown) return;
             _shown = false;
@@ -132,8 +139,41 @@ namespace FFXU.Runtime.UI.Battle
             return Rect.MinMaxRect(Math.Min(min.x, max.x), Math.Min(min.y, max.y), Math.Max(min.x, max.x), Math.Max(min.y, max.y));
         }
 
-        private void Reposition()
+        private void RefreshAvoidFromContainer()
         {
+            if (_avoidContainer == null) return;
+            bool any = false;
+            float xMin = 0f, yMin = 0f, xMax = 0f, yMax = 0f;
+            int n = _avoidContainer.childCount;
+            for (int i = 0; i < n; i++)
+            {
+                var child = _avoidContainer[i];
+                if (child.style.display.value == DisplayStyle.None) continue;
+                Rect r = child.worldBound;
+                if (!float.IsFinite(r.xMin) || !float.IsFinite(r.yMin) || r.width <= 0.5f || r.height <= 0.5f) continue;
+                if (!any) { xMin = r.xMin; yMin = r.yMin; xMax = r.xMax; yMax = r.yMax; any = true; }
+                else
+                {
+                    if (r.xMin < xMin) xMin = r.xMin;
+                    if (r.yMin < yMin) yMin = r.yMin;
+                    if (r.xMax > xMax) xMax = r.xMax;
+                    if (r.yMax > yMax) yMax = r.yMax;
+                }
+            }
+            if (any)
+            {
+                _avoidLocal = ToHostLocalRect(Rect.MinMaxRect(xMin, yMin, xMax, yMax));
+                return;
+            }
+            Rect cr = _avoidContainer.worldBound;
+            if (float.IsFinite(cr.xMin) && float.IsFinite(cr.yMin) && cr.width > 0.5f && cr.height > 0.5f)
+                _avoidLocal = ToHostLocalRect(cr);
+        }
+
+        internal void Reposition()
+        {
+            if (!_shown) return;
+            RefreshAvoidFromContainer();
             Vector2 size = _root.layout.size;
             if (!float.IsFinite(size.x) || !float.IsFinite(size.y) || size.x <= 1f || size.y <= 1f)
             {

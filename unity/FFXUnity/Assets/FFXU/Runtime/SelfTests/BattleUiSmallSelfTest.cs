@@ -363,12 +363,26 @@ namespace FFXU.Runtime.SelfTests
                     {
                         _stageHoverChipIdx = -1;
                         _stageChipMasks = false;
-                        Finish(false, $"status tooltip overlapped chip {i} ('{((Label)chip).text}'): tip={tipBound}, chip={chip.worldBound}");
+                        Finish(false, $"status tooltip overlapped chip {i} ('{((Label)chip).text}'): tip={tipBound}, chip={chip.worldBound}, avoid={battle.StatusTooltip.CurrentAvoidLocal}, ptr={ptrLocal}");
                         yield break;
                     }
                 }
-                Debug.Log($"ffx battle-ui-small: tooltip text='{battle.StatusTooltip.CurrentText.Replace("\n", " | ")}' pos={battle.StatusTooltip.CurrentPosition} ptr={ptrLocal} tipBound={tipBound}");
+                Debug.Log($"ffx battle-ui-small: tooltip text='{battle.StatusTooltip.CurrentText.Replace("\n", " | ")}' pos={battle.StatusTooltip.CurrentPosition} ptr={ptrLocal} avoid={battle.StatusTooltip.CurrentAvoidLocal} tipBound={tipBound}");
                 yield return Capture("06-battle-chips-tooltip");
+                // Re-verify after Capture's frame span (covering multiple 30 Hz game ticks) so no tick can drop the tooltip onto the chips.
+                Rect tipBoundAfter = battle.StatusTooltip.Root.worldBound;
+                for (int i = 0; i < strip1.Root.childCount; i++)
+                {
+                    var chip = strip1.Root[i];
+                    if (chip.style.display.value == DisplayStyle.None) continue;
+                    if (tipBoundAfter.Overlaps(chip.worldBound))
+                    {
+                        _stageHoverChipIdx = -1;
+                        _stageChipMasks = false;
+                        Finish(false, $"status tooltip overlapped chip {i} ('{((Label)chip).text}') after capture: tip={tipBoundAfter}, chip={chip.worldBound}, avoid={battle.StatusTooltip.CurrentAvoidLocal}, ptr={ptrLocal}");
+                        yield break;
+                    }
+                }
                 _stageHoverChipIdx = -1;
                 battle.StatusTooltip.Hide();
             }
