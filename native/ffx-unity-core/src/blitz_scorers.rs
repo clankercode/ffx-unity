@@ -204,7 +204,7 @@ pub fn read<S: Source>(src: &S, blitz: &BlitzState) -> BlitzScorers {
         .unwrap_or(out)
 }
 
-/// Reads the save's Spira League or Yevon Cup top scorers on demand (API 23, `ffxu_blitz_competition_scorers`),
+/// Reads the save's Spira League or Yevon Cup top scorers on demand (API 25, `ffxu_blitz_competition_scorers`),
 /// including on the main stadium menu and on the field whenever a post-Luca save is loaded.
 ///
 /// `comp_req`: `0` (`COMP_AUTO`) picks the active competition (preferring `COMPETITION_MODE`), `1` (`COMP_LEAGUE`)

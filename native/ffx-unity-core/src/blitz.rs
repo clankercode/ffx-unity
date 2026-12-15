@@ -1023,7 +1023,7 @@ fn names() -> &'static Mutex<Names> {
 static NAMES_WANTED: AtomicBool = AtomicBool::new(false);
 
 /// Asks the game thread to read the players' and techniques' names at its next update boundary, also outside a
-/// match (API 23's competition scorers on the field). Never reads game memory itself: `MacroDic_Load` (boot,
+/// match (API 25's competition scorers on the field). Never reads game memory itself: `MacroDic_Load` (boot,
 /// language load) sets `g_MacroDic` before it fills the 16 section pointers, so only the boundary, where the game
 /// thread is between updates, sees a whole dictionary.
 pub fn request_names() {

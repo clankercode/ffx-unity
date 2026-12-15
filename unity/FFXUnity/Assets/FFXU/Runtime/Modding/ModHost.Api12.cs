@@ -109,7 +109,7 @@ namespace FFXU.Modding
             if (m.Manifest.Api >= 16) Api16Cheats(m, cheats);
             if (m.Manifest.Api >= 17) Api17Cheats(m, cheats);
             if (m.Manifest.Api >= 18) Api18Cheats(m, cheats);
-            if (m.Manifest.Api >= 23) Api23Cheats(m, cheats);
+            if (m.Manifest.Api >= 25) Api25Cheats(m, cheats);
             ffxu.Set("cheats", ReadOnly(m, cheats, "ffxu.cheats"));
         }
 

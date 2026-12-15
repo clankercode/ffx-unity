@@ -1,4 +1,4 @@
-// FFXU (review of lane blitz-scorers-cheat): live check of mod API 23 and the bundled blitz-scorers-editor mod on a
+// FFXU (review of lane blitz-scorers-cheat): live check of mod API 25 and the bundled blitz-scorers-editor mod on a
 // post-Luca developer save: both competitions read on the field, one saved goal set and read back through the cheat
 // ticket, the mod's own +1 button on Esc › Mods (refused with cheats off, paid with them on), then restored.
 using System;
@@ -136,8 +136,8 @@ namespace FFXU.Modding
             }
             var game = host.Game;
             var mod = mods.Host.Find(ModId);
-            if (mod is not { Running: true } || mod.Manifest.Api != 23)
-            { Finish(false, $"{ModId} not running as API 23 (error {mod?.Error})"); yield break; }
+            if (mod is not { Running: true } || mod.Manifest.Api != 25)
+            { Finish(false, $"{ModId} not running as API 25 (error {mod?.Error})"); yield break; }
             var w = host.View.Current.World;
             Log($"field: map {w.Map}, story {w.Story}, {Screen.width}x{Screen.height}");
 

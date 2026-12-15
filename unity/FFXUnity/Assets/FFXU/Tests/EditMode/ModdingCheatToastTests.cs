@@ -533,7 +533,7 @@ namespace FFXU.Tests
             };
             var literal = new Regex(
                 @"refused = (?:string\.IsNullOrEmpty\(error\) \? ""(?<l>[^""]+)"" : error|\$?""(?<l>[^""]+)"")|why = ""(?<l>[^""]+)""");
-            foreach (string file in new[] { "ModHost.Api12.cs", "ModHost.Api16.cs", "ModHost.Api17.cs", "ModHost.Api18.cs", "ModHost.Api23.cs" })
+            foreach (string file in new[] { "ModHost.Api12.cs", "ModHost.Api16.cs", "ModHost.Api17.cs", "ModHost.Api18.cs", "ModHost.Api25.cs" })
             {
                 foreach (Match m in literal.Matches(RuntimeFile("Modding/" + file)))
                 {

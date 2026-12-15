@@ -56,7 +56,7 @@ namespace FFXU.Interop
         public const uint AirshipDiscoverableMask = 0x07f5;
         /// <summary>The 26 known Al Bhed letter bits (g_SaveData + 0x3d10, save file +0x3d50; lane B365).</summary>
         public const uint PrimerAllMask = 0x03ff_ffff;
-        /// <summary>Blitzball player count (0..59) and maximum editable saved goals per player (API 23).</summary>
+        /// <summary>Blitzball player count (0..59) and maximum editable saved goals per player (API 25).</summary>
         public const uint BlitzPlayerCount = 60, BlitzGoalMax = 9999;
 
         /// <summary>The answer to a <see cref="GrantAp"/> or <see cref="GrantItems"/> ticket.</summary>
@@ -150,7 +150,7 @@ namespace FFXU.Interop
             ReadCheatResult(ticket, ffxu_learn_primers_result, out json);
 
         /// <summary>
-        /// API 23: queues setting blitzball player <paramref name="player"/> (0..59)'s saved goals in
+        /// API 25: queues setting blitzball player <paramref name="player"/> (0..59)'s saved goals in
         /// <paramref name="comp"/> (<see cref="BlitzCompLeague"/> or <see cref="BlitzCompTournament"/>) to
         /// <paramref name="goals"/> (0..<see cref="BlitzGoalMax"/>) on the game thread at the next frame boundary.
         /// Returns a ticket (&gt; 0), or 0 with <see cref="LastError"/> set when refused at once.

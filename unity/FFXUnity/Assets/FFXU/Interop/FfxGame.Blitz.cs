@@ -127,7 +127,7 @@ namespace FFXU.Interop
         }
 
         /// <summary>
-        /// API 23: reads the save's Spira League or Yevon Cup top scorers on demand ("FXBS" v1, 96 bytes),
+        /// API 25: reads the save's Spira League or Yevon Cup top scorers on demand ("FXBS" v1, 96 bytes),
         /// including on the stadium menu and on the field whenever a post-Luca save is loaded.
         /// <paramref name="competition"/> is <see cref="BlitzCompAuto"/> (0), <see cref="BlitzCompLeague"/> (1), or
         /// <see cref="BlitzCompTournament"/> (2). Returns 96 on success, or 0 otherwise.

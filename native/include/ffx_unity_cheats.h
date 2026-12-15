@@ -73,7 +73,7 @@ int64_t ffxu_learn_primers(ffxu_game *g, uint32_t mask);
  * "already"}), written into buf when it fits cap with its NUL. */
 int32_t ffxu_learn_primers_result(ffxu_game *g, int64_t ticket, char *buf, uint32_t cap);
 
-/* Set blitzball competition goals (API 23): sets player's (0..59) saved goal
+/* Set blitzball competition goals (API 25): sets player's (0..59) saved goal
  * tally in comp (1 league, 2 tournament) to goals (0..9999) on the game thread
  * at the next frame boundary, refreshing any active blitz_scorers snapshot.
  * Refused at once with no game loaded or out-of-range arguments; on the game
