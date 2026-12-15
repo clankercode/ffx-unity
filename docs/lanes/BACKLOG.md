@@ -3785,3 +3785,8 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   interrupts/focus loss stop a batch, reordered walks anchored, nav conflicts, 200% UI slot cards). Batch 27 POSTLAND
   OK (464/0/3). Owner check 359. Follow-ups: reconcile marks before the battle gear menu after an Items › Sort;
   battle command panel keeps the Remastered look after F7 while the gear card switches (pre-existing).
+- B393 desert-sand LANDED 5a27aea5c (lane 22294de0c; agy Neon lane + agy Neon review: land, 4 fixes in CarriedQuads:
+  gradient-alpha corners, 1-to-1 matching, lines/meshes skipped, tolerances scaled for ×2/×4; 370/370, sweep 3/3).
+  Causes: GrowthHold held a ring-buffer quad shifted into the tail (sand flash, class-wide), and own cameras left
+  g_pppCameraMatrix on the game camera (camera-attached effects hung in mid-air, half culled). Batch 28. Owner check
+  360. B405 (sins02 clouds) confirmed a separate class: constant-count flashes, not growths.
