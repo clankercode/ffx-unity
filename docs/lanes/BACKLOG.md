@@ -3766,3 +3766,17 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   chips, bug report Save/Cancel. Owner check 354. Follow-ups: (a) pressed (`:active`) colours of the new buttons not
   seen in a player, Classic X has no pressed rule; (b) `--selftest-sensor=scan` could assert the Doom count; (c) a USS
   comment cites report 1204 for the X (it is 1444).
+- B383 summon-fx LANDED 5bd86a2be (lane 407e1b446; agy Neon review: land, 3 fixes: TopLeft screenUv conversion,
+  _Form 11 single-pass alpha, --bench-full-summons needs --bench; 572/0/4, sweep 3/3). Owner check 355. Note:
+  EffectBlend withholds ~4% of Shiva's compacted crystal-stream updates (stepped, not blended, on those ticks).
+- B398 sphere-stop-default LANDED 4ed0877b3 (lane 50a20d90a; glm54 medium review: land with follow-ups, +2 tests).
+  Owner check 356; check 348's label updated. Follow-ups: an Off picked in build 195 moves to On once; no player run.
+- B397 fog-reveal LANDED 2239fdce0 (lane 1e27bbd46; agy Neon lane + agy Neon review: land, 3 fixes: per-cell reveal
+  timing before the blur, room-load fog snap held until ready, blank row descriptions take no space; 411/0, sweep
+  3/3, live omeg00 PASS). Batch 25 POSTLAND OK. Owner check 357. Added the settings-row description slot
+  (`.pc-setting-desc`) that #362 fills. Follow-up: Map README still says "per-texel" start times (now per cell).
+- B392 aeons-page-ux LANDED 23285a30e (lane d8f1e818c; agy Neon lane + agy Neon review: land with follow-ups, fixes:
+  preload yields on character loads, framing sliced across frames 63 -> 32 ms tick, closing-frame presses kept, nav
+  taps cleared on Back; 211/211, sweep 3/3, 10/10 aeons in 1.66 s, +16.6 MB resident). Batch 26 POSTLAND OK. Owner
+  check 358. Follow-up: boot preload's FinishIdleFrames still runs FitView twice on one frame (32 ms tick, setup
+  19 ms) -> slice under 16 ms.

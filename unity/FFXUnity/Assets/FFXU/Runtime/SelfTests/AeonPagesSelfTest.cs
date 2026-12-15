@@ -7,11 +7,14 @@ using System.Globalization;
 using System.IO;
 using FFXU.Api;
 using FFXU.Runtime.Allocation;
+using FFXU.Runtime.DebugTools;
 using FFXU.Runtime.Looks;
 using FFXU.Runtime.UI;
 using FFXU.Runtime.UI.FieldMenu;
 using Unity.Profiling;
 using UnityEngine;
+using UnityEngine.InputSystem;
+using UnityEngine.InputSystem.LowLevel;
 using UnityEngine.UIElements;
 
 namespace FFXU.Runtime.SelfTests
@@ -88,6 +91,24 @@ namespace FFXU.Runtime.SelfTests
                 + $"look={(LiveLook.Classic ? "classic" : "remastered")}");
             bool savedClassic = LiveLook.Classic;
 
+            // Lane B392: wait for background startup aeon preload (unless disabled) and log its boot/memory cost.
+            if (!GameSettings.Flag("no-aeon-preload"))
+            {
+                double preloadDeadline = Time.realtimeSinceStartupAsDouble + 45.0;
+                while (!AeonModelCache.PreloadDone && Time.realtimeSinceStartupAsDouble < preloadDeadline)
+                    yield return null;
+                Debug.Log(Tag + string.Format(CultureInfo.InvariantCulture,
+                    "aeon-preload done={0} ready={1}/{2} failed={3} time={4:F2}s alloc=+{5:F1}MB gfx=+{6:F1}MB managed=+{7:F1}MB max-tick={8:F2}ms total-main={9:F1}ms yielded={10}",
+                    AeonModelCache.PreloadDone, AeonModelCache.ReadyCount, AeonModelCache.AllModels.Length,
+                    AeonModelCache.FailedCount, AeonModelCache.PreloadSeconds,
+                    AeonModelCache.PreloadAllocatedBytes / (1024.0 * 1024.0),
+                    AeonModelCache.PreloadGfxBytes / (1024.0 * 1024.0),
+                    AeonModelCache.PreloadManagedBytes / (1024.0 * 1024.0),
+                    AeonModelCache.MaxTickMs, AeonModelCache.TotalMainMs, AeonModelCache.YieldedTicks));
+                if (!AeonModelCache.PreloadDone)
+                { Finish(false, $"aeon preload did not finish in 45 s ({AeonModelCache.ReadyCount}/{AeonModelCache.AllModels.Length})"); yield break; }
+            }
+
             if (_costSeconds > 0)
             {
                 yield return MeasureCost("shut", ui!, _costSeconds);
@@ -109,7 +130,7 @@ namespace FFXU.Runtime.SelfTests
                 yield return OpenSection(host, ui!, aeonsRow, AeonsBit, () => ui!.Field.Aeons.Open
                     && ui.Field.Aeons.State.Open && ui.Field.Aeons.State.Slot == ExtraMenusState.SlotAeons, "Aeons");
                 if (_done) yield break;
-                yield return CheckAeons(host, ui!);
+                yield return CheckAeons(host, ui!, aeonsRow);
                 if (_done) yield break;
                 aeonsDone = true;
             }
@@ -154,6 +175,13 @@ namespace FFXU.Runtime.SelfTests
                 if (bad != null) { Finish(false, $"aeon {kv.Key} reads back unlike the page: {bad}"); yield break; }
                 checkedAeons++;
             }
+
+            if (aeonsDone && GameSettings.Flag("aeons-review-parity"))
+            {
+                yield return RunReviewParity(host, ui!, aeonsRow);
+                if (_done) yield break;
+            }
+
             LiveLook.Set(savedClassic, "aeon pages selftest restore");
             Finish(true, $"aeons={_drawn.Count} readback={checkedAeons} customize={customizeDone} "
                 + (_notes.Count > 0 ? "notes: " + string.Join("; ", _notes) : ""));
@@ -161,7 +189,7 @@ namespace FFXU.Runtime.SelfTests
 
         // ---- Aeons ----
 
-        private IEnumerator CheckAeons(GameHost host, Ui ui)
+        private IEnumerator CheckAeons(GameHost host, Ui ui, int aeonsRow)
         {
             var page = ui.Field.Aeons;
             yield return WaitUntil(() => !page.Driver.Busy && page.State.Focus != 0, "Aeons page settles");
@@ -178,7 +206,47 @@ namespace FFXU.Runtime.SelfTests
             // every aeon in the roster, by a click on its row (the game's L1/R1)
             int count = st.AeonCount;
             if (count <= 0) { Finish(false, "the Aeons page lists no aeon"); yield break; }
-            int start = st.AeonPos;
+
+            // Lane B392: fast-scroll through every aeon (2 full laps via Down) and verify 0 placeholder-letter frames.
+            if (count > 1 && !st.Tutorial && AeonModelCache.PreloadDone)
+            {
+                int letterFrames = 0, loadingFrames = 0, totalFrames = 0, steps = 0;
+                int laps = Math.Min(count * 2, 20);
+                for (int i = 0; i < laps; i++)
+                {
+                    int before = page.State.AeonPos;
+                    double stepBy = Time.realtimeSinceStartupAsDouble + 2.0;
+                    while (!SelfTestInput.TapIfIdle(host, DownScan) && Time.realtimeSinceStartupAsDouble < stepBy)
+                    {
+                        totalFrames++;
+                        if (page.TileKind == "initial") letterFrames++;
+                        else if (page.TileKind == "loading") loadingFrames++;
+                        yield return null;
+                    }
+                    while (page.State.AeonPos == before && Time.realtimeSinceStartupAsDouble < stepBy)
+                    {
+                        totalFrames++;
+                        if (page.TileKind == "initial") letterFrames++;
+                        else if (page.TileKind == "loading") loadingFrames++;
+                        yield return null;
+                    }
+                    if (page.State.AeonPos != before) steps++;
+                    // Check the frame immediately after the aeon changed as well.
+                    for (int f = 0; f < 2; f++)
+                    {
+                        totalFrames++;
+                        if (page.TileKind == "initial") letterFrames++;
+                        else if (page.TileKind == "loading") loadingFrames++;
+                        yield return null;
+                    }
+                }
+                Debug.Log(Tag + $"fast-scroll: steps={steps}/{laps} frames={totalFrames} letter-frames={letterFrames} loading-frames={loadingFrames}");
+                if (steps < count) { Finish(false, $"fast-scroll moved only {steps}/{laps} steps"); yield break; }
+                if (letterFrames > 0 || loadingFrames > 0)
+                { Finish(false, $"fast-scroll showed {letterFrames} letter frame(s) and {loadingFrames} loading frame(s) after preload"); yield break; }
+            }
+
+            int start = page.State.AeonPos;
             for (int k = 0; k < count; k++)
             {
                 int pos = (start + k) % count;
@@ -223,7 +291,7 @@ namespace FFXU.Runtime.SelfTests
                 Debug.Log(Tag + $"hover row {hover}: highlighted, game pos stays {before} (ctrl 0x{ctrl:x})");
             }
 
-            // the views by their tabs: Attributes, then Abilities
+            // the views by their tabs: Attributes, then Yojimbo/refused Abilities (if present), then Abilities
             int stats = TabOf(page, ExtraMenusState.CommandStats), growth = TabOf(page, ExtraMenusState.CommandGrowth);
             if (stats >= 0)
             {
@@ -231,17 +299,51 @@ namespace FFXU.Runtime.SelfTests
                 if (_done) yield break;
                 yield return CheckStatsView(host, page);
                 if (_done) yield break;
+                // Lane B392: mouse-only prev/next aeon button inside Attributes switches aeon and stays on Attributes
+                if (count > 1 && !page.State.Tutorial)
+                {
+                    int beforePos = page.State.AeonPos;
+                    page.StepAeonForTest(+1);
+                    yield return WaitDriven(page, () => page.State.AeonPos != beforePos
+                        && page.State.Focus == ExtraMenusState.FocusAeonStats && !page.Driver.Busy, "Attributes next-aeon button");
+                    if (_done) yield break;
+                    Debug.Log(Tag + $"Attributes next-aeon button: pos {beforePos} -> {page.State.AeonPos} ('{page.Model.AeonName}') stayed in Attributes");
+                }
             }
             else _notes.Add("no Attributes tab");
+
+            // Lane B392: check Yojimbo / Magus Sisters' reachable Abilities tab if any non-learning aeon is in the roster.
+            int refusedPos = -1;
+            for (int i = 0; i < page.State.AeonCount; i++)
+                if (ExtraMenusState.CommandRefused(ExtraMenusState.CommandGrowth, page.State.Roster[i])) { refusedPos = i; break; }
+            if (growth >= 0 && refusedPos >= 0 && !page.State.Tutorial)
+            {
+                if (page.State.AeonPos != refusedPos || page.State.Focus != ExtraMenusState.FocusAeonList)
+                {
+                    page.ClickAeonForTest(refusedPos);
+                    yield return WaitDriven(page, () => page.State.AeonPos == refusedPos
+                        && page.State.Focus == ExtraMenusState.FocusAeonList && !page.Driver.Busy, $"aeon click to refused {refusedPos}");
+                    if (_done) yield break;
+                }
+                page.ClickTabForTest(growth);
+                yield return WaitUntil(() => page.RefusedAbilitiesShown && !page.Driver.Busy, "Yojimbo Abilities tab reachable");
+                if (_done) yield break;
+                yield return WaitSeconds(0.25);
+                if (page.Model.EmptyMessage.IndexOf("can't learn abilities", StringComparison.OrdinalIgnoreCase) < 0)
+                { Finish(false, $"Yojimbo Abilities message unexpected: '{page.Model.EmptyMessage}'"); yield break; }
+                Debug.Log(Tag + $"Yojimbo/refused Abilities view ('{page.Model.AeonName}'): '{page.Model.EmptyMessage}'");
+                yield return Looks(page, "yojimbo-abilities");
+                if (_done) yield break;
+                // Back leaves cleanly to Roster (still open, not exiting Aeons).
+                page.BackForTest();
+                yield return WaitUntil(() => !page.RefusedAbilitiesShown && page.Open
+                    && page.State.Focus == ExtraMenusState.FocusAeonList && !page.Driver.Busy, "Yojimbo Abilities Back to roster");
+                if (_done) yield break;
+                Debug.Log(Tag + "Yojimbo/refused Abilities: 1 Back returned cleanly to Roster");
+            }
+
             if (growth >= 0 && page.Model.TabRefused[growth])
             {
-                // the game refuses Abilities for this aeon (Yojimbo, the Magus Sisters): greyed, and a click is nothing
-                byte focusBefore = page.State.Focus;
-                page.ClickTabForTest(growth);
-                yield return WaitUpdates(host, 20);
-                if (page.Driver.Busy || page.State.Focus != focusBefore)
-                { Finish(false, $"a click on the refused Abilities tab moved the game (focus {focusBefore} -> {page.State.Focus})"); yield break; }
-                Debug.Log(Tag + $"Abilities tab refused for '{page.Model.AeonName}': greyed, a click sends nothing");
                 int learner = -1;
                 for (int i = 0; i < page.State.AeonCount; i++)
                     if (!ExtraMenusState.CommandRefused(ExtraMenusState.CommandGrowth, page.State.Roster[i])) { learner = i; break; }
@@ -277,8 +379,439 @@ namespace FFXU.Runtime.SelfTests
                 if (_done) yield break;
             }
 
-            // Back, as the game's own button, until the section is gone
-            yield return BackOut(host, page, ui, "Aeons");
+            // Lane B392: one-Back from Roster leaves Aeons (mouse Back button): first back out of any open view to Roster.
+            if (page.State.Focus is ExtraMenusState.FocusAeonGrowth or ExtraMenusState.FocusAeonStats)
+            {
+                page.BackForTest();
+                yield return WaitUntil(() => page.State.Focus == ExtraMenusState.FocusAeonList && !page.Driver.Busy, "Back from view to Roster");
+                if (_done) yield break;
+            }
+            page.BackForTest();
+            yield return WaitUntil(() => !page.Open, "Mouse 1-Back leaves Aeons from Roster");
+            if (_done) yield break;
+            Debug.Log(Tag + $"Aeons closed by 1 mouse Back from Roster; menu mask 0x{host.View.Current?.Menus.MainMask:x}");
+            yield return WaitSeconds(0.3);
+
+            // Lane B392: keyboard-only and gamepad-only live verification (tabs, roster, 1-Back leaves).
+            if (!st.Tutorial && count > 1 && growth >= 0 && stats >= 0)
+            {
+                yield return CheckDeviceOnlyRuns(host, ui, aeonsRow);
+                if (_done) yield break;
+            }
+        }
+
+        private IEnumerator CheckDeviceOnlyRuns(GameHost host, Ui ui, int aeonsRow)
+        {
+            var page = ui.Field.Aeons;
+            using var input = new SelfTestInput("aeons-kb", "aeons-pad");
+
+            // 1. Keyboard-only: reopen Aeons, Right -> Abilities (or Yojimbo), Right -> Attributes, Right -> Status, Down -> next aeon, X (1-Back) -> leaves!
+            yield return OpenSection(host, ui, aeonsRow, AeonsBit, () => page.Open
+                && page.State.Open && page.State.Slot == ExtraMenusState.SlotAeons, "Aeons (keyboard)");
+            if (_done) yield break;
+            yield return WaitUntil(() => !page.Driver.Busy && page.State.Focus == ExtraMenusState.FocusAeonList, "Aeons keyboard settles");
+            if (_done) yield break;
+
+            int kbBeforePos = page.State.AeonPos;
+            yield return input.Tap(Key.DownArrow, SelfTestInput.GameHoldSeconds);
+            yield return WaitUntil(() => page.State.AeonPos != kbBeforePos, "keyboard Down changes aeon");
+            if (_done) yield break;
+
+            yield return input.Tap(Key.RightArrow);
+            yield return WaitUntil(() => (page.State.Focus == ExtraMenusState.FocusAeonGrowth || page.RefusedAbilitiesShown) && !page.Driver.Busy,
+                "keyboard Right opens Abilities");
+            if (_done) yield break;
+
+            yield return input.Tap(Key.RightArrow);
+            yield return WaitUntil(() => page.State.Focus == ExtraMenusState.FocusAeonStats && !page.Driver.Busy,
+                "keyboard Right opens Attributes");
+            if (_done) yield break;
+
+            yield return input.Tap(Key.RightArrow);
+            yield return WaitUntil(() => page.State.Focus == ExtraMenusState.FocusAeonList && !page.RefusedAbilitiesShown && !page.Driver.Busy,
+                "keyboard Right returns to Status/Roster");
+            if (_done) yield break;
+
+            yield return input.Tap(Key.X);
+            yield return WaitUntil(() => !page.Open, "keyboard 1-Back (X) leaves Aeons");
+            if (_done) yield break;
+            Debug.Log(Tag + "keyboard-only PASS: Down aeon, Right tabs (Abilities -> Attributes -> Status), 1-Back (X) leaves");
+            yield return WaitSeconds(0.3);
+
+            // 2. Gamepad-only: reopen Aeons, DpadRight -> Abilities, DpadRight -> Attributes, DpadRight -> Status, DpadDown -> next aeon, East (1-Back) -> leaves!
+            yield return OpenSection(host, ui, aeonsRow, AeonsBit, () => page.Open
+                && page.State.Open && page.State.Slot == ExtraMenusState.SlotAeons, "Aeons (gamepad)");
+            if (_done) yield break;
+            yield return WaitUntil(() => !page.Driver.Busy && page.State.Focus == ExtraMenusState.FocusAeonList, "Aeons gamepad settles");
+            if (_done) yield break;
+
+            int padBeforePos = page.State.AeonPos;
+            yield return input.TapPad(GamepadButton.DpadDown, SelfTestInput.GameHoldSeconds);
+            yield return WaitUntil(() => page.State.AeonPos != padBeforePos, "gamepad DpadDown changes aeon");
+            if (_done) yield break;
+
+            yield return input.TapPad(GamepadButton.DpadRight);
+            yield return WaitUntil(() => (page.State.Focus == ExtraMenusState.FocusAeonGrowth || page.RefusedAbilitiesShown) && !page.Driver.Busy,
+                "gamepad DpadRight opens Abilities");
+            if (_done) yield break;
+
+            yield return input.TapPad(GamepadButton.DpadRight);
+            yield return WaitUntil(() => page.State.Focus == ExtraMenusState.FocusAeonStats && !page.Driver.Busy,
+                "gamepad DpadRight opens Attributes");
+            if (_done) yield break;
+
+            yield return input.TapPad(GamepadButton.DpadRight);
+            yield return WaitUntil(() => page.State.Focus == ExtraMenusState.FocusAeonList && !page.RefusedAbilitiesShown && !page.Driver.Busy,
+                "gamepad DpadRight returns to Status/Roster");
+            if (_done) yield break;
+
+            yield return input.TapPad(GamepadButton.East);
+            yield return WaitUntil(() => !page.Open, "gamepad 1-Back (East) leaves Aeons");
+            if (_done) yield break;
+            Debug.Log(Tag + "gamepad-only PASS: DpadDown aeon, DpadRight tabs (Abilities -> Attributes -> Status), 1-Back (East) leaves");
+            yield return WaitSeconds(0.3);
+        }
+
+        // ---- review parity walk (--aeons-review-parity): teach ability + raise stat per device, Magus Sisters, x4 double-Back, F7 + reload ----
+
+        private IEnumerator RunReviewParity(GameHost host, Ui ui, int aeonsRow)
+        {
+            var page = ui.Field.Aeons;
+            using var input = new SelfTestInput("review-kb", "review-pad");
+
+            // 1. Magus Sisters (Cindy refused Abilities + Mindy Status) in both looks
+            yield return OpenSection(host, ui, aeonsRow, AeonsBit, () => page.Open
+                && page.State.Open && page.State.Slot == ExtraMenusState.SlotAeons, "Aeons (review)");
+            if (_done) yield break;
+            yield return WaitUntil(() => !page.Driver.Busy && page.State.Focus == ExtraMenusState.FocusAeonList, "review open settles");
+            if (_done) yield break;
+            int growth = TabOf(page, ExtraMenusState.CommandGrowth);
+            int stats = TabOf(page, ExtraMenusState.CommandStats);
+            int status = TabOf(page, ExtraMenusState.CommandStatus);
+
+            int cindyPos = FindAeonPos(page.State, 15);
+            if (cindyPos >= 0 && growth >= 0)
+            {
+                page.ClickAeonForTest(cindyPos);
+                yield return WaitDriven(page, () => page.State.AeonPos == cindyPos && !page.Driver.Busy, "review click Cindy");
+                if (_done) yield break;
+                page.ClickTabForTest(growth);
+                yield return WaitUntil(() => page.RefusedAbilitiesShown && !page.Driver.Busy, "Cindy Abilities refused view");
+                if (_done) yield break;
+                if (page.Model.EmptyMessage.IndexOf("can't learn abilities", StringComparison.OrdinalIgnoreCase) < 0)
+                { Finish(false, $"Cindy Abilities message unexpected: '{page.Model.EmptyMessage}'"); yield break; }
+                yield return Looks(page, "magus-cindy-abilities");
+                if (_done) yield break;
+                page.BackForTest();
+                yield return WaitUntil(() => !page.RefusedAbilitiesShown && page.Open && page.State.Focus == ExtraMenusState.FocusAeonList, "Cindy Back to roster");
+                if (_done) yield break;
+                Debug.Log(Tag + $"review: Magus Sisters Cindy refused Abilities PASS ('{page.Model.AeonName}')");
+            }
+            int mindyPos = FindAeonPos(page.State, 17);
+            if (mindyPos >= 0)
+            {
+                page.ClickAeonForTest(mindyPos);
+                yield return WaitDriven(page, () => page.State.AeonPos == mindyPos && !page.Driver.Busy, "review click Mindy");
+                if (_done) yield break;
+                yield return Looks(page, "magus-mindy-status");
+                if (_done) yield break;
+            }
+
+            // 2. Mouse-only: teach an ability, flip aeon staying in Abilities, raise a stat, flip aeon staying in Attributes, Status, 1-Back leaves
+            page.ClickAeonForTest(0); // Valefor
+            yield return WaitDriven(page, () => page.State.AeonPos == 0 && !page.Driver.Busy, "mouse select Valefor");
+            if (_done) yield break;
+            page.ClickTabForTest(growth);
+            yield return WaitDriven(page, () => page.State.Focus == ExtraMenusState.FocusAeonGrowth && !page.Driver.Busy, "mouse open Abilities");
+            if (_done) yield break;
+            int mouseAbRow = FindLearnableRow(page);
+            if (mouseAbRow < 0) { Finish(false, "mouse: no learnable ability found on Valefor"); yield break; }
+            string mouseAbName = RowName(page, mouseAbRow);
+            page.ClickRowForTest(mouseAbRow);
+            yield return WaitUntil(() => page.State.DialogPresent && page.DialogShown && !page.Driver.Busy, "mouse teach Yes/No");
+            if (_done) yield break;
+            page.AnswerForTest(true);
+            yield return WaitUntil(() => page.State.DialogPresent && !page.State.DialogChoices && page.DialogShown && !page.Driver.Busy, "mouse teach OK notice");
+            if (_done) yield break;
+            page.AnswerForTest(true);
+            yield return WaitUntil(() => !page.State.DialogPresent && page.State.Focus == ExtraMenusState.FocusAeonGrowth && !page.Driver.Busy, "mouse teach done");
+            if (_done) yield break;
+            if (!IsRowLearnt(page, mouseAbRow)) { Finish(false, $"mouse: ability '{mouseAbName}' not marked Learnt after teaching"); yield break; }
+            int beforeMouseAbAeon = page.State.AeonPos;
+            page.StepAeonForTest(+1);
+            yield return WaitDriven(page, () => page.State.AeonPos != beforeMouseAbAeon && page.State.Focus == ExtraMenusState.FocusAeonGrowth && !page.Driver.Busy, "mouse next-aeon in Abilities");
+            if (_done) yield break;
+            page.ClickTabForTest(stats);
+            yield return WaitDriven(page, () => page.State.Focus == ExtraMenusState.FocusAeonStats && !page.Driver.Busy, "mouse open Attributes");
+            if (_done) yield break;
+            int mouseStat = FindAffordableStat(page.State);
+            if (mouseStat < 0) { Finish(false, "mouse: no affordable stat found"); yield break; }
+            uint mouseStatBefore = page.State.StatInfo[mouseStat].Value;
+            page.ClickRowForTest(mouseStat);
+            yield return WaitUntil(() => page.State.DialogPresent && page.DialogShown && !page.Driver.Busy, "mouse stat Yes/No");
+            if (_done) yield break;
+            page.AnswerForTest(true);
+            yield return WaitUntil(() => page.State.DialogPresent && !page.State.DialogChoices && page.DialogShown && !page.Driver.Busy, "mouse stat OK notice");
+            if (_done) yield break;
+            page.AnswerForTest(true);
+            yield return WaitUntil(() => !page.State.DialogPresent && page.State.Focus == ExtraMenusState.FocusAeonStats && !page.Driver.Busy, "mouse stat done");
+            if (_done) yield break;
+            if (page.State.StatInfo[mouseStat].Value <= mouseStatBefore)
+            { Finish(false, $"mouse: stat {mouseStat} did not increase ({mouseStatBefore} -> {page.State.StatInfo[mouseStat].Value})"); yield break; }
+            uint mouseStatAfter = page.State.StatInfo[mouseStat].Value;
+            page.ClickTabForTest(status);
+            yield return WaitDriven(page, () => page.State.Focus == ExtraMenusState.FocusAeonList && !page.Driver.Busy, "mouse return to Status");
+            if (_done) yield break;
+            page.BackForTest();
+            yield return WaitUntil(() => !page.Open, "mouse 1-Back leaves");
+            if (_done) yield break;
+            Debug.Log(Tag + $"review mouse-only PASS: taught '{mouseAbName}', raised stat[{mouseStat}] {mouseStatBefore}->{mouseStatAfter}, next-aeon in Abilities, 1-Back leaves");
+            yield return WaitSeconds(0.25);
+
+            // 3. Keyboard-only: reopen, Right -> Abilities, D (R1) flips aeon staying in Abilities, teach ability, Right -> Attributes, S (L1) flips aeon, raise stat, Right -> Status, X (1-Back) leaves
+            yield return OpenSection(host, ui, aeonsRow, AeonsBit, () => page.Open && page.State.Open && page.State.Slot == ExtraMenusState.SlotAeons, "Aeons (review kb)");
+            if (_done) yield break;
+            yield return WaitUntil(() => !page.Driver.Busy && page.State.Focus == ExtraMenusState.FocusAeonList, "review kb settles");
+            if (_done) yield break;
+            yield return input.Tap(Key.RightArrow);
+            yield return WaitUntil(() => page.State.Focus == ExtraMenusState.FocusAeonGrowth && !page.Driver.Busy, "kb Right -> Abilities");
+            if (_done) yield break;
+            int kbAbBeforePos = page.State.AeonPos;
+            yield return input.Tap(Key.D);
+            yield return WaitUntil(() => page.State.AeonPos != kbAbBeforePos && page.State.Focus == ExtraMenusState.FocusAeonGrowth && !page.Driver.Busy, "kb D (R1) flips aeon in Abilities");
+            if (_done) yield break;
+            int kbAbRow = FindLearnableRow(page);
+            if (kbAbRow < 0) { Finish(false, "kb: no learnable ability found"); yield break; }
+            string kbAbName = RowName(page, kbAbRow);
+            yield return MoveListCursor(input, page, kbAbRow, usePad: false, "kb ability cursor");
+            if (_done) yield break;
+            yield return input.Tap(Key.Enter, SelfTestInput.GameHoldSeconds);
+            yield return WaitUntil(() => page.State.DialogPresent && page.State.DialogChoices && page.DialogShown, "kb teach Yes/No");
+            if (_done) yield break;
+            yield return input.Tap(Key.UpArrow, SelfTestInput.GameHoldSeconds);
+            yield return WaitUntil(() => page.State.DialogCursor == 0, "kb Yes cursor");
+            if (_done) yield break;
+            yield return input.Tap(Key.Enter, SelfTestInput.GameHoldSeconds);
+            yield return WaitUntil(() => page.State.DialogPresent && !page.State.DialogChoices && page.DialogShown, "kb teach OK notice");
+            if (_done) yield break;
+            yield return input.Tap(Key.Enter, SelfTestInput.GameHoldSeconds);
+            yield return WaitUntil(() => !page.State.DialogPresent && page.State.Focus == ExtraMenusState.FocusAeonGrowth, "kb teach done");
+            if (_done) yield break;
+            if (!IsRowLearnt(page, kbAbRow)) { Finish(false, $"kb: ability '{kbAbName}' not marked Learnt"); yield break; }
+            yield return input.Tap(Key.RightArrow);
+            yield return WaitUntil(() => page.State.Focus == ExtraMenusState.FocusAeonStats && !page.Driver.Busy, "kb Right -> Attributes");
+            if (_done) yield break;
+            int kbStatBeforePos = page.State.AeonPos;
+            yield return input.Tap(Key.S);
+            yield return WaitUntil(() => page.State.AeonPos != kbStatBeforePos && page.State.Focus == ExtraMenusState.FocusAeonStats && !page.Driver.Busy, "kb S (L1) flips aeon in Attributes");
+            if (_done) yield break;
+            int kbStat = FindAffordableStat(page.State);
+            if (kbStat < 0) { Finish(false, "kb: no affordable stat found"); yield break; }
+            uint kbStatBefore = page.State.StatInfo[kbStat].Value;
+            yield return MoveListCursor(input, page, kbStat, usePad: false, "kb stat cursor");
+            if (_done) yield break;
+            yield return input.Tap(Key.Enter, SelfTestInput.GameHoldSeconds);
+            yield return WaitUntil(() => page.State.DialogPresent && page.State.DialogChoices && page.DialogShown, "kb stat Yes/No");
+            if (_done) yield break;
+            yield return input.Tap(Key.UpArrow, SelfTestInput.GameHoldSeconds);
+            yield return WaitUntil(() => page.State.DialogCursor == 0, "kb stat Yes cursor");
+            if (_done) yield break;
+            yield return input.Tap(Key.Enter, SelfTestInput.GameHoldSeconds);
+            yield return WaitUntil(() => page.State.DialogPresent && !page.State.DialogChoices && page.DialogShown, "kb stat OK notice");
+            if (_done) yield break;
+            yield return input.Tap(Key.Enter, SelfTestInput.GameHoldSeconds);
+            yield return WaitUntil(() => !page.State.DialogPresent && page.State.Focus == ExtraMenusState.FocusAeonStats, "kb stat done");
+            if (_done) yield break;
+            if (page.State.StatInfo[kbStat].Value <= kbStatBefore)
+            { Finish(false, $"kb: stat {kbStat} did not increase ({kbStatBefore} -> {page.State.StatInfo[kbStat].Value})"); yield break; }
+            uint kbStatAfter = page.State.StatInfo[kbStat].Value;
+            yield return input.Tap(Key.RightArrow);
+            yield return WaitUntil(() => page.State.Focus == ExtraMenusState.FocusAeonList && !page.Driver.Busy, "kb Right -> Status");
+            if (_done) yield break;
+            yield return input.Tap(Key.X);
+            yield return WaitUntil(() => !page.Open, "kb 1-Back (X) leaves");
+            if (_done) yield break;
+            Debug.Log(Tag + $"review keyboard-only PASS: D/S aeon switch in sub-views, taught '{kbAbName}', raised stat[{kbStat}] {kbStatBefore}->{kbStatAfter}, 1-Back leaves");
+            yield return WaitSeconds(0.25);
+
+            // 4. Gamepad-only: reopen, DpadRight -> Abilities, R1 flips aeon staying in Abilities, teach ability, DpadRight -> Attributes, L1 flips aeon, raise stat, DpadRight -> Status, East (1-Back) leaves
+            yield return OpenSection(host, ui, aeonsRow, AeonsBit, () => page.Open && page.State.Open && page.State.Slot == ExtraMenusState.SlotAeons, "Aeons (review pad)");
+            if (_done) yield break;
+            yield return WaitUntil(() => !page.Driver.Busy && page.State.Focus == ExtraMenusState.FocusAeonList, "review pad settles");
+            if (_done) yield break;
+            yield return input.TapPad(GamepadButton.DpadRight);
+            yield return WaitUntil(() => page.State.Focus == ExtraMenusState.FocusAeonGrowth && !page.Driver.Busy, "pad DpadRight -> Abilities");
+            if (_done) yield break;
+            int padAbBeforePos = page.State.AeonPos;
+            yield return input.TapPad(GamepadButton.RightShoulder);
+            yield return WaitUntil(() => page.State.AeonPos != padAbBeforePos && page.State.Focus == ExtraMenusState.FocusAeonGrowth && !page.Driver.Busy, "pad R1 flips aeon in Abilities");
+            if (_done) yield break;
+            int padAbRow = FindLearnableRow(page);
+            if (padAbRow < 0) { Finish(false, "pad: no learnable ability found"); yield break; }
+            string padAbName = RowName(page, padAbRow);
+            yield return MoveListCursor(input, page, padAbRow, usePad: true, "pad ability cursor");
+            if (_done) yield break;
+            yield return input.TapPad(GamepadButton.South, SelfTestInput.GameHoldSeconds);
+            yield return WaitUntil(() => page.State.DialogPresent && page.State.DialogChoices && page.DialogShown, "pad teach Yes/No");
+            if (_done) yield break;
+            yield return input.TapPad(GamepadButton.DpadUp, SelfTestInput.GameHoldSeconds);
+            yield return WaitUntil(() => page.State.DialogCursor == 0, "pad Yes cursor");
+            if (_done) yield break;
+            yield return input.TapPad(GamepadButton.South, SelfTestInput.GameHoldSeconds);
+            yield return WaitUntil(() => page.State.DialogPresent && !page.State.DialogChoices && page.DialogShown, "pad teach OK notice");
+            if (_done) yield break;
+            yield return input.TapPad(GamepadButton.South, SelfTestInput.GameHoldSeconds);
+            yield return WaitUntil(() => !page.State.DialogPresent && page.State.Focus == ExtraMenusState.FocusAeonGrowth, "pad teach done");
+            if (_done) yield break;
+            if (!IsRowLearnt(page, padAbRow)) { Finish(false, $"pad: ability '{padAbName}' not marked Learnt"); yield break; }
+            yield return input.TapPad(GamepadButton.DpadRight);
+            yield return WaitUntil(() => page.State.Focus == ExtraMenusState.FocusAeonStats && !page.Driver.Busy, "pad DpadRight -> Attributes");
+            if (_done) yield break;
+            int padStatBeforePos = page.State.AeonPos;
+            yield return input.TapPad(GamepadButton.LeftShoulder);
+            yield return WaitUntil(() => page.State.AeonPos != padStatBeforePos && page.State.Focus == ExtraMenusState.FocusAeonStats && !page.Driver.Busy, "pad L1 flips aeon in Attributes");
+            if (_done) yield break;
+            int padStat = FindAffordableStat(page.State);
+            if (padStat < 0) { Finish(false, "pad: no affordable stat found"); yield break; }
+            uint padStatBefore = page.State.StatInfo[padStat].Value;
+            yield return MoveListCursor(input, page, padStat, usePad: true, "pad stat cursor");
+            if (_done) yield break;
+            yield return input.TapPad(GamepadButton.South, SelfTestInput.GameHoldSeconds);
+            yield return WaitUntil(() => page.State.DialogPresent && page.State.DialogChoices && page.DialogShown, "pad stat Yes/No");
+            if (_done) yield break;
+            yield return input.TapPad(GamepadButton.DpadUp, SelfTestInput.GameHoldSeconds);
+            yield return WaitUntil(() => page.State.DialogCursor == 0, "pad stat Yes cursor");
+            if (_done) yield break;
+            yield return input.TapPad(GamepadButton.South, SelfTestInput.GameHoldSeconds);
+            yield return WaitUntil(() => page.State.DialogPresent && !page.State.DialogChoices && page.DialogShown, "pad stat OK notice");
+            if (_done) yield break;
+            yield return input.TapPad(GamepadButton.South, SelfTestInput.GameHoldSeconds);
+            yield return WaitUntil(() => !page.State.DialogPresent && page.State.Focus == ExtraMenusState.FocusAeonStats, "pad stat done");
+            if (_done) yield break;
+            if (page.State.StatInfo[padStat].Value <= padStatBefore)
+            { Finish(false, $"pad: stat {padStat} did not increase ({padStatBefore} -> {page.State.StatInfo[padStat].Value})"); yield break; }
+            uint padStatAfter = page.State.StatInfo[padStat].Value;
+            yield return input.TapPad(GamepadButton.DpadRight);
+            yield return WaitUntil(() => page.State.Focus == ExtraMenusState.FocusAeonList && !page.Driver.Busy, "pad DpadRight -> Status");
+            if (_done) yield break;
+            yield return input.TapPad(GamepadButton.East);
+            yield return WaitUntil(() => !page.Open, "pad 1-Back (East) leaves");
+            if (_done) yield break;
+            Debug.Log(Tag + $"review gamepad-only PASS: R1/L1 aeon switch in sub-views, taught '{padAbName}', raised stat[{padStat}] {padStatBefore}->{padStatAfter}, 1-Back leaves");
+            yield return WaitSeconds(0.25);
+
+            // 5. x4 game speed + fast double-press Back -> exits Aeons cleanly into Main Menu (never closes Main Menu, never leaves page drawn)
+            yield return OpenSection(host, ui, aeonsRow, AeonsBit, () => page.Open && page.State.Open && page.State.Slot == ExtraMenusState.SlotAeons, "Aeons (x4 double-Back)");
+            if (_done) yield break;
+            yield return WaitUntil(() => !page.Driver.Busy && page.State.Focus == ExtraMenusState.FocusAeonList, "x4 open settles");
+            if (_done) yield break;
+            host.Game!.SetSpeed(4.0);
+            try
+            {
+                yield return input.Tap(Key.X, holdSeconds: 0.04);
+                yield return WaitSeconds(0.03);
+                yield return input.Tap(Key.X, holdSeconds: 0.04);
+                yield return WaitUntil(() => !page.Open, "x4 fast double-Back leaves Aeons");
+                if (_done) yield break;
+                yield return WaitSeconds(0.25);
+                uint maskAfter = host.View.Current?.Menus.MainMask ?? 0;
+                if ((maskAfter & (1u << AeonsBit)) != 0 || page.Open)
+                { Finish(false, $"x4 double-Back left Aeons active (mask=0x{maskAfter:x}, open={page.Open})"); yield break; }
+                if ((maskAfter & 2u) == 0)
+                { Finish(false, $"x4 double-Back leaked into Main Menu and closed it (mask=0x{maskAfter:x})"); yield break; }
+                Debug.Log(Tag + $"review x4 double-Back PASS: Aeons closed cleanly into Main Menu (mask=0x{maskAfter:x})");
+            }
+            finally
+            {
+                host.Game!.SetSpeed(1.0);
+            }
+
+            // 6. F7 look switches (closed & open) + room reload survival (AeonModelCache stays 10/10, 0 letter frames)
+            LiveLook.Set(true, "review F7 while closed");
+            yield return WaitSeconds(0.15);
+            yield return OpenSection(host, ui, aeonsRow, AeonsBit, () => page.Open && page.State.Open && page.State.Slot == ExtraMenusState.SlotAeons, "Aeons (after F7)");
+            if (_done) yield break;
+            yield return WaitUntil(() => page.State.Focus == ExtraMenusState.FocusAeonList, "after F7 settles");
+            if (_done) yield break;
+            if (AeonModelCache.ReadyCount != AeonModelCache.AllModels.Length || page.TileKind != "model")
+            { Finish(false, $"F7 closed survival failed: ready={AeonModelCache.ReadyCount} tile={page.TileKind}"); yield break; }
+            LiveLook.Set(false, "review F7 while open");
+            yield return WaitSeconds(0.15);
+            if (page.TileKind != "model") { Finish(false, $"F7 open survival failed: tile={page.TileKind}"); yield break; }
+            yield return input.Tap(Key.X);
+            yield return WaitUntil(() => !page.Open, "close Aeons before reload");
+            if (_done) yield break;
+            // Close Triangle menu, trigger full room reload via devsave 109, verify preload survives with 0 letter frames.
+            double closeBy = Time.realtimeSinceStartupAsDouble + 8.0;
+            while (host.View.Current is { } cs && cs.Menus.MainMask != 0 && Time.realtimeSinceStartupAsDouble < closeBy)
+            {
+                SelfTestInput.TapIfIdle(host, CancelScan);
+                yield return WaitUpdates(host, 10);
+            }
+            if (!host.Game!.RequestDevSave(109)) { Finish(false, "review reload devsave 109 refused"); yield break; }
+            yield return WaitSeconds(1.0);
+            yield return WaitUntil(() => host.View.Current is { } rs && rs.Save.Valid && rs.World.PlayerControl
+                && !rs.World.MapLoading && !rs.World.MapChange && !rs.World.Fading && rs.Menus.MainMask == 0, "review reload field control");
+            if (_done) yield break;
+            if (AeonModelCache.ReadyCount != AeonModelCache.AllModels.Length)
+            { Finish(false, $"preload did not survive room reload: ready={AeonModelCache.ReadyCount}/{AeonModelCache.AllModels.Length}"); yield break; }
+            yield return OpenSection(host, ui, aeonsRow, AeonsBit, () => page.Open && page.State.Open && page.State.Slot == ExtraMenusState.SlotAeons, "Aeons (after reload)");
+            if (_done) yield break;
+            yield return WaitUntil(() => page.State.Focus == ExtraMenusState.FocusAeonList, "after reload settles");
+            if (_done) yield break;
+            if (page.TileKind != "model") { Finish(false, $"after reload tile={page.TileKind}, expected model"); yield break; }
+            Debug.Log(Tag + $"review F7+reload survival PASS: ready={AeonModelCache.ReadyCount}/{AeonModelCache.AllModels.Length} tile={page.TileKind}");
+        }
+
+        private static int FindAeonPos(ExtraMenusState st, byte aeonId)
+        {
+            for (int i = 0; i < st.AeonCount && i < st.Roster.Length; i++)
+                if (st.Roster[i] == aeonId) return i;
+            return -1;
+        }
+
+        private static int FindLearnableRow(AeonsPage page)
+        {
+            foreach (var r in page.Model.Rows)
+                if (r.Enabled && !r.Short) return r.GameIndex;
+            return -1;
+        }
+
+        private static string RowName(AeonsPage page, int gameIndex)
+        {
+            foreach (var r in page.Model.Rows)
+                if (r.GameIndex == gameIndex) return r.Name;
+            return $"#{gameIndex}";
+        }
+
+        private static bool IsRowLearnt(AeonsPage page, int gameIndex)
+        {
+            foreach (var r in page.Model.Rows)
+                if (r.GameIndex == gameIndex) return string.Equals(r.Badge, "Learnt", StringComparison.Ordinal);
+            return false;
+        }
+
+        private static int FindAffordableStat(ExtraMenusState st)
+        {
+            for (int k = 0; k < ExtraMenusState.Stats; k++)
+                if ((st.GrowMask & (1u << k)) != 0 && st.StatInfo[k].Enough) return k;
+            return -1;
+        }
+
+        private IEnumerator MoveListCursor(SelfTestInput input, AeonsPage page, int targetGameIndex, bool usePad, string step)
+        {
+            double deadline = Time.realtimeSinceStartupAsDouble + 12.0;
+            while (page.Model.ListCursor != targetGameIndex && Time.realtimeSinceStartupAsDouble < deadline)
+            {
+                int cur = page.Model.ListCursor;
+                bool down = cur < targetGameIndex;
+                if (usePad) yield return input.TapPad(down ? GamepadButton.DpadDown : GamepadButton.DpadUp, SelfTestInput.GameHoldSeconds);
+                else yield return input.Tap(down ? Key.DownArrow : Key.UpArrow, SelfTestInput.GameHoldSeconds);
+                double stepBy = Time.realtimeSinceStartupAsDouble + 1.5;
+                while (page.Model.ListCursor == cur && Time.realtimeSinceStartupAsDouble < stepBy) yield return null;
+            }
+            if (page.Model.ListCursor != targetGameIndex)
+                Finish(false, $"{step}: cursor {page.Model.ListCursor} did not reach {targetGameIndex}");
         }
 
         /// <summary>
@@ -672,9 +1205,9 @@ namespace FFXU.Runtime.SelfTests
                 if (list.RowGameIndex(i) != gameIndex) continue;
                 var element = list.RowElement(i);
                 var at = element.worldBound.center;
-                var touch = new Touch { fingerId = 7, phase = TouchPhase.Began, tapCount = 1, position = at, rawPosition = at };
+                var touch = new Touch { fingerId = 7, phase = UnityEngine.TouchPhase.Began, tapCount = 1, position = at, rawPosition = at };
                 using (var down = PointerDownEvent.GetPooled(touch, default)) { down.target = element; element.SendEvent(down); }
-                touch.phase = TouchPhase.Ended;
+                touch.phase = UnityEngine.TouchPhase.Ended;
                 using (var up = PointerUpEvent.GetPooled(touch, default)) { up.target = element; element.SendEvent(up); }
                 return true;
             }

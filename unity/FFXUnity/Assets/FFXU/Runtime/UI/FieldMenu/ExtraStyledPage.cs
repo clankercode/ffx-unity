@@ -223,7 +223,8 @@ namespace FFXU.Runtime.UI.FieldMenu
             Driver.TabKindsFrom(State);
             bool classic = Looks.LiveLook.Classic;
             Layer.EnableInClassList("equip-classic", classic);
-            ulong key = Key(_buffer, n, s, Hover, ScrollKey, classic, text.Language);
+            ulong key = Key(_buffer, n, s, Hover, ScrollKey, classic, text.Language)
+                ^ ((ulong)(uint)ExtraRebuildKey * 0x9e3779b97f4a7c15UL);
             if (_hasKey && key == _key) return;
             // lane B373: a record from between two of the game's places keeps the frame last drawn (its layout);
             // the key isn't stored, so every update asks again
@@ -271,6 +272,12 @@ namespace FFXU.Runtime.UI.FieldMenu
 
         /// <summary>A number that changes when the page scrolls (part of the rebuild key).</summary>
         protected abstract int ScrollKey { get; }
+
+        /// <summary>Optional extra page-local state folded into the rebuild key (e.g. Aeons' refused-abilities view).</summary>
+        protected virtual int ExtraRebuildKey => 0;
+
+        /// <summary>True on a frame where the page itself consumed keyboard/pad input to start a driver goal.</summary>
+        protected virtual bool SuppressPlayerActed => false;
 
         protected void SetFooter(string help, string hint)
         {
@@ -345,15 +352,17 @@ namespace FFXU.Runtime.UI.FieldMenu
         internal ExtraSituation Situation => ExtraSituation.From(State);
         protected static double Now => Time.realtimeSinceStartupAsDouble;
 
-        private void OnBack()
+        protected virtual void OnBack()
         {
             if (!_open || !State.Open) return;
+            ClearPendingNavTaps();
             Driver.Back(Situation, Now);
         }
 
         private void OnAnswer(bool yes)
         {
             if (!_open || !State.Open || !State.DialogPresent) return;
+            ClearPendingNavTaps();
             Driver.Answer(yes, Situation, Now);
         }
 
@@ -397,7 +406,8 @@ namespace FFXU.Runtime.UI.FieldMenu
                 && (s.Menus.MainMask & (1u << Bit)) != 0 && State.Open;
             bool effectiveBlocked = blocked || host.Captured || RoomMap.MapView.Active || StateOverlay.FullOpen;
             Tick(menuOpen && !effectiveBlocked);
-            bool acted = !effectiveBlocked && (Driver.Busy || _owned != 0) && EquipmentPage.PlayerActedThisFrame();
+            bool acted = !effectiveBlocked && !SuppressPlayerActed && !Driver.Leaving
+                && (Driver.Busy || _owned != 0) && EquipmentPage.PlayerActedThisFrame();
             if (!menuOpen || effectiveBlocked) ClearOwned(host, MaskAll);
             else if (acted) ClearOwned(host, MaskNav);
             int scan = Driver.NextScan(Situation, menuOpen, effectiveBlocked, acted, now);
@@ -410,6 +420,9 @@ namespace FFXU.Runtime.UI.FieldMenu
 
         /// <summary>Self-tests (lane B373): each tap the driver sends, with the game's control state it read.</summary>
         internal Action<int, uint>? ScanSentForTest;
+        internal Action<int>? ClearTapForTest;
+        internal void RecordOwnedScanForTest(int scan) => _owned |= MaskOf(scan);
+        protected void ClearPendingNavTaps() => ClearOwned(_lastHost, MaskNav);
 
         /// <summary>Per-frame work while the section is up and unblocked (Aeons: the model turns and loads).</summary>
         protected virtual void Tick(bool live) { }
@@ -430,13 +443,14 @@ namespace FFXU.Runtime.UI.FieldMenu
             byte clear = (byte)(_owned & mask);
             if (clear == 0) return;
             _owned = (byte)(_owned & ~clear);
-            if (host == null) return;
-            if ((clear & MaskUp) != 0) host.ClearTap(ExtraMenusDriver.ScanUp);
-            if ((clear & MaskDown) != 0) host.ClearTap(ExtraMenusDriver.ScanDown);
-            if ((clear & MaskConfirm) != 0) host.ClearTap(ExtraMenusDriver.ScanConfirm);
-            if ((clear & MaskCancel) != 0) host.ClearTap(ExtraMenusDriver.ScanCancel);
-            if ((clear & MaskShoulder) != 0) { host.ClearTap(ExtraMenusDriver.ScanL1); host.ClearTap(ExtraMenusDriver.ScanR1); }
-            if ((clear & MaskSide) != 0) { host.ClearTap(ExtraMenusDriver.ScanLeft); host.ClearTap(ExtraMenusDriver.ScanRight); }
+            void Drop(int scan) { host?.ClearTap(scan); ClearTapForTest?.Invoke(scan); }
+            if (host == null && ClearTapForTest == null) return;
+            if ((clear & MaskUp) != 0) Drop(ExtraMenusDriver.ScanUp);
+            if ((clear & MaskDown) != 0) Drop(ExtraMenusDriver.ScanDown);
+            if ((clear & MaskConfirm) != 0) Drop(ExtraMenusDriver.ScanConfirm);
+            if ((clear & MaskCancel) != 0) Drop(ExtraMenusDriver.ScanCancel);
+            if ((clear & MaskShoulder) != 0) { Drop(ExtraMenusDriver.ScanL1); Drop(ExtraMenusDriver.ScanR1); }
+            if ((clear & MaskSide) != 0) { Drop(ExtraMenusDriver.ScanLeft); Drop(ExtraMenusDriver.ScanRight); }
         }
 
         public virtual void Dispose() => Show(false);

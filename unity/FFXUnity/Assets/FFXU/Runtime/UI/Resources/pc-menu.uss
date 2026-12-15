@@ -19,6 +19,15 @@
 .pc-page-host { flex-grow: 1; flex-basis: 0; min-height: 0; position: relative; }
 .pc-page-fill { position: absolute; left: 0; right: 0; top: 0; bottom: 0; }
 .pc-setting { margin: 3px 12px 3px 0; min-height: 42px; flex-shrink: 0; color: #f4f5ec; }
+/* Lane B397 (fog-reveal): optional description line drawn under a Settings row (smaller, dimmer, wrapped, fixed in flow). */
+.pc-setting-desc {
+    flex-shrink: 0;
+    margin: 0 14px 6px 13px;
+    padding: 0;
+    font-size: 14px;
+    color: #9bb8b6;
+    white-space: normal;
+}
 Button.pc-setting { background-color: #1c414b; border-color: #4c777a; padding-left: 13px; -unity-text-align: middle-left; }
 Button.pc-setting:hover, Button.pc-setting:focus, .pc-setting.ui-row-selected { background-color: #27535b; border-color: #f3c787; }
 .pc-setting .unity-base-field__label { color: #f4f5ec; min-width: 145px; }
