@@ -345,15 +345,43 @@ namespace FFXU.Runtime.UI.Blitz
         /// <summary>Tests: the set-up card is a mod's own (no native card), so it sits under the game's Positions list.</summary>
         internal void SetStandaloneForTest(bool standalone) { _setupStandalone = standalone; PlaceSetup(); }
 
-        /// <summary>Whether the set-up card is a mod section alone (no native player card).</summary>
+        /// <summary>Whether the set-up card is placed as a mod section alone (no native player card); true while it is
+        /// hidden too, as its styles are (it says how the card is placed, like the "Mark:" mode).</summary>
         internal bool SetupStandalone => _setupStandalone;
+
+        /// <summary>
+        /// Tests: the game is on a half-time set-up screen where the mod sections stand alone (no native player
+        /// card), as <see cref="Render"/> finds it once per new game update.
+        /// </summary>
+        internal void RenderModOnlyForTest()
+        {
+            _lastSetUp = true; _lastHalfTime = true; _lastGridOpen = false; _lastBlocked = false;
+            _setupHasNative = false;
+            RefreshModSections();
+        }
+
+        /// <summary>
+        /// Tests: the game shows Set Mark or "Mark:" with the cursor on one of our players, as <see cref="Render"/>
+        /// finds it once per new game update. <paramref name="state"/> needs no names read (<c>#id</c> is shown).
+        /// </summary>
+        internal void RenderNativeForTest(BlitzState state, bool markMode, int cursor)
+        {
+            _lastSetUp = true; _lastHalfTime = true; _lastGridOpen = false; _lastBlocked = false;
+            _setupHasNative = true;
+            Ui.Show(_setupHead, true);
+            RenderSetup(state, null, markMode ? MarkMessage : SetMarkMessage, cursor);
+            RefreshModSections();
+        }
 
         /// <summary>Hides both (no match or team menu, a menu over the game, a battle).</summary>
         internal void Hide()
         {
             if (_techShown) { _techShown = false; Ui.Show(_tech, false); _techKey = int.MinValue; }
             if (_setupShown) { _setupShown = false; _setupHasNative = false; Ui.Show(_setup, false); _setupKey = int.MinValue; }
-            _setupStandalone = false;
+            // _setupMark and _setupStandalone stay as the card's styles are (both say how the card is placed): the
+            // next show sees the mode it needs against them and places the card again when it differs. Reset
+            // _setupStandalone here and a native card shown straight after a mod-only one kept the mod-only card's
+            // clip and place (lane B413 review).
             _lastSetUp = false; _lastHalfTime = false; _lastGridOpen = false;
         }
 
@@ -547,7 +575,7 @@ namespace FFXU.Runtime.UI.Blitz
             if (!_techShown) { _techShown = true; Ui.Show(_tech, true); }
         }
 
-        private void RenderSetup(BlitzState state, UiText text, int message, int cursor)
+        private void RenderSetup(BlitzState state, UiText? text, int message, int cursor)
         {
             bool markMode = message == MarkMessage;
             if (markMode != _setupMark) { _setupMark = markMode; PlaceSetup(); }
@@ -565,7 +593,7 @@ namespace FFXU.Runtime.UI.Blitz
         }
 
         /// <summary>Set Mark: the player under the cursor (slot <paramref name="slot"/>, our team) with all his stats.</summary>
-        private void Stats(BlitzState state, UiText text, int slot)
+        private void Stats(BlitzState state, UiText? text, int slot)
         {
             Ui.Text(_setupHead, PositionNames[slot] + "  " + Name(text, FfxGame.BlitzPlayers, state.Player[slot]));
             int n = 0;
@@ -584,7 +612,7 @@ namespace FFXU.Runtime.UI.Blitz
         /// the opponent's AT against the marker's EN when he has the ball (the game's own break-through check), so
         /// each line shows the opponent's EN and AT and the marker's edge in each (green ahead, red behind).
         /// </summary>
-        private void Compare(BlitzState state, UiText text, int marker, int cursor)
+        private void Compare(BlitzState state, UiText? text, int marker, int cursor)
         {
             int en = marker >= 0 ? state.SetupOf(BlitzState.SetupStat.EN, marker) : 0;
             int at = marker >= 0 ? state.SetupOf(BlitzState.SetupStat.AT, marker) : 0;

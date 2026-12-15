@@ -11,10 +11,14 @@ namespace FFXU.Tests
 {
     public sealed class BlitzSetupLayoutTests
     {
-        /// <summary>The screens the brief names: 16:9, 21:9 and 4:3.</summary>
+        /// <summary>
+        /// The screens the brief names (16:9, 21:9 and 4:3) and the shapes between and beyond them: 16:10 (letterboxed
+        /// like 4:3) and 32:9 (pillarboxed further than 21:9).
+        /// </summary>
         private static readonly Vector2Int[] Screens =
         {
             new Vector2Int(1280, 720), new Vector2Int(1680, 720), new Vector2Int(960, 720),
+            new Vector2Int(1920, 1200), new Vector2Int(3840, 1080),
         };
 
         /// <summary>The Interface scales the brief names (85% - 150%) and the largest the slider offers.</summary>
@@ -68,6 +72,8 @@ namespace FFXU.Tests
                             $"{what}: the mod card runs off the right of the screen");
                         Assert.That(modOnly.yMax, Is.LessThanOrEqualTo(panel.y + 0.01f),
                             $"{what}: the mod card runs off the bottom of the screen");
+                        Assert.That(modOnly.xMin, Is.GreaterThanOrEqualTo(BlitzCards.ViewportInset - 0.01f),
+                            $"{what}: the mod card runs off the left of the screen");
                         Assert.That(modOnly.height, Is.LessThanOrEqualTo(BlitzCards.StandaloneFreeHeight(panel) + 0.01f),
                             $"{what}: the mod card must not grow past the free area under the list");
 
@@ -158,6 +164,95 @@ namespace FFXU.Tests
             // and they must not set a padding of their own either: .blitz-card-row's padding is the card's
             Assert.That(Rule(uss, @"(?<=^|\n)\.blitz-card-mod-row\s*\{"), Is.Null,
                 "a mod row must keep .blitz-card-row's padding");
+        }
+
+        [Test]
+        public void AWideModOnlyCardOnANarrowScreenMovesLeftAndStaysUnderTheList()
+        {
+            // 4:3 at the largest Interface scale: the game's frame is at its smallest in panel units, so the widest
+            // card has less room right of its origin than it needs and is moved left to stay on screen
+            var panel = PanelFor(new Vector2Int(960, 720), 1.62f);
+            var positions = BlitzCards.GamePositionsBand(panel);
+            var origin = BlitzCards.SetupOrigin(panel, markMode: false, standalone: true);
+            var box = BlitzCards.SetupRect(panel, markMode: false, new Vector2(420f, 420f), standalone: true);
+            Assert.That(box.xMin, Is.LessThan(origin.x), "the widest card does not fit right of its origin here");
+            Assert.That(box.xMax, Is.LessThanOrEqualTo(panel.x - BlitzCards.ViewportInset + 0.01f));
+            Assert.That(box.xMin, Is.GreaterThanOrEqualTo(BlitzCards.ViewportInset - 0.01f));
+            // moved left, it is still under the game's list and never over it
+            Assert.That(box.yMin, Is.EqualTo(origin.y).Within(0.01f));
+            Assert.That(box.yMin, Is.GreaterThanOrEqualTo(positions.yMax));
+            Assert.That(box.Overlaps(positions), Is.False);
+            Assert.That(box.height, Is.LessThanOrEqualTo(BlitzCards.StandaloneFreeHeight(panel) + 0.01f),
+                "the free area under the list caps its height");
+        }
+
+        [Test]
+        public void ANativeCardShownAfterTheModOnlyCardWasHiddenIsPlacedAsTheNativeCard()
+        {
+            var cards = new BlitzCards(new UnityEngine.UIElements.VisualElement());
+            var at = new Vector2(1600f, 900f);
+            cards.Place(at);
+            cards.SetModSection("mod", "sec", "Top scorers", "", standalone: true, new[]
+            {
+                new BlitzCardRow("1. One", "3", false), new BlitzCardRow("2. Two", "2", false),
+            });
+
+            // the half-time set-up screen where the section stands alone: under the game's Positions list, its height
+            // capped to the free area there
+            cards.RenderModOnlyForTest();
+            Assert.That(cards.SetupShown, Is.True, "the mod-only card shows");
+            Assert.That(cards.SetupStandalone, Is.True);
+            Assert.That(cards.SetupBox.style.overflow.value, Is.EqualTo(UnityEngine.UIElements.Overflow.Hidden));
+            Assert.That(cards.SetupBox.style.top.value.value,
+                Is.EqualTo(BlitzCards.SetupOrigin(at, markMode: false, standalone: true).y).Within(0.01f));
+
+            // a menu over the game (the Esc menu) hides the card
+            cards.Cover(true);
+            Assert.That(cards.SetupShown, Is.False, "hidden while a menu covers the game");
+
+            // the next set-up screen has the game's cursor on one of our players: the native card with the section
+            // under it is placed as that card (unclipped, at the native card's place), not left where and how the
+            // mod-only card was
+            cards.RenderNativeForTest(new BlitzState(), markMode: false, cursor: 0);
+            Assert.That(cards.SetupShown, Is.True);
+            Assert.That(cards.SetupStandalone, Is.False);
+            Assert.That(cards.SetupBox.style.overflow.value, Is.EqualTo(UnityEngine.UIElements.Overflow.Visible));
+            Assert.That(cards.SetupBox.style.maxHeight.value.value,
+                Is.EqualTo(at.y - 2f * BlitzCards.ViewportInset).Within(0.01f));
+            var native = BlitzCards.SetupOrigin(at, markMode: false);
+            Assert.That(cards.SetupBox.style.left.value.value, Is.EqualTo(native.x).Within(0.01f));
+            Assert.That(cards.SetupBox.style.top.value.value, Is.EqualTo(native.y).Within(0.01f));
+        }
+
+        [Test]
+        public void TheShownSetUpCardsAllocateNothingPerGameUpdate()
+        {
+            var cards = new BlitzCards(new UnityEngine.UIElements.VisualElement());
+            cards.Place(new Vector2(1600f, 900f));
+            cards.SetModSection("mod", "sec", "Top scorers", "", standalone: true, new[]
+            {
+                new BlitzCardRow("1. One", "3", false), new BlitzCardRow("2. Two", "2", false),
+            });
+            var state = new BlitzState();
+
+            long Steady(System.Action update)
+            {
+                for (int i = 0; i < 4; i++) update(); // the show itself
+                return Allocations.LeastBytes(() =>
+                {
+                    long before = FFXU.Runtime.Allocation.AllocCounter.TotalBytes();
+                    for (int i = 0; i < 60; i++) update();
+                    return FFXU.Runtime.Allocation.AllocCounter.Since(before);
+                });
+            }
+
+            // the mod-only card: shown again every game update, rebuilt only when the mod changes its section
+            long modOnly = Steady(cards.RenderModOnlyForTest);
+            Assert.That(modOnly, Is.EqualTo(0L), $"the mod-only card's steady state allocated {modOnly} B over 60 updates");
+
+            // the native Set Mark card with the section under it
+            long native = Steady(() => cards.RenderNativeForTest(state, markMode: false, cursor: 0));
+            Assert.That(native, Is.EqualTo(0L), $"the native card's steady state allocated {native} B over 60 updates");
         }
 
         private static string Rule(string uss, string selectorPattern)

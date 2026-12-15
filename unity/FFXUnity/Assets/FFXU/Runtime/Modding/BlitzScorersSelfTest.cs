@@ -326,9 +326,9 @@ namespace FFXU.Modding
                 // Lane B413: the mod-only card on the Assign Positions page (the set-up page where the game asks for
                 // the positions): it must be clear of the game's own Positions list, which is drawn in the right
                 // column of the frame's top band. The page is caught as soon as the card stands alone (no native
-                // card), with scorers already in the section so the stills show rows.
+                // card) and is shown, with scorers already in the section so the stills show rows.
                 if (positionsMode && !positionsCaptured && s.World.Map == StadiumRoom && st.SetUp && sc.Active
-                    && sc.Count > 0 && ui.BlitzCards.SetupStandalone)
+                    && sc.Count > 0 && ui.BlitzCards.SetupStandalone && ui.BlitzCards.SetupShown)
                 {
                     positionsCaptured = true;
                     host.Game.SetSpeed(1.0);
