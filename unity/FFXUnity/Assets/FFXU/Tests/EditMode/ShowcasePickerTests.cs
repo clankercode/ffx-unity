@@ -282,6 +282,24 @@ namespace FFXU.Tests
 
         // ---- review of lane B414 -----------------------------------------------------------------------------
 
+        [Test]
+        public void AScreenHiddenAfterTheCacheWasDisposedReturnsNothingAndThrowsNothing()
+        {
+            var root = new VisualElement();
+            var view = new LoadingView(root);
+            try
+            {
+                Assert.That(PartyModelCache.RegisterForTest("c002", MakeSynth("c002")), Is.True);
+                Assert.That(PartyModelCache.TryBorrow("c002", view, out var entry) && entry != null, Is.True);
+                view.StageAeonForTest(entry!, "c002");
+                PartyModelCache.ResetForTests(); // world teardown while the screen still holds the borrow
+                Assert.That(entry!.Pivot == null, Is.True, "the cache destroyed its staged instance");
+                Assert.DoesNotThrow(() => view.Dispose(), "hiding after teardown must not touch the destroyed entry");
+                Assert.That(PartyModelCache.IsFree("c002"), Is.False, "nothing is staged again by the late return");
+            }
+            finally { PartyModelCache.ResetForTests(); }
+        }
+
         private static FFXU.Api.Save SaveWithJoined(params int[] joined)
         {
             var save = new FFXU.Api.Save { Valid = true };

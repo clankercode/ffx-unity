@@ -223,6 +223,12 @@ namespace FFXU.Runtime.Setup
                 bool mirrorChanged = _mirrorRevision != _mirrorCull.LocalRevision;
                 if (detailSwapped || mirrorChanged) { _mirrorRevision = _mirrorCull.LocalRevision; CollectDraws(_model); _nextFrame = 0; }
             }
+            if (_aeon != null && (_aeon.Pivot == null || _aeon.Instance.Root == null))
+            {
+                // review of lane B414: the cache was disposed under the screen (world teardown); nothing to return
+                _aeon = null;
+                _draws.Clear();
+            }
             if (_aeon != null)
             {
                 StageDetailSync.Sync(_aeon.Instance, out bool aeonSwapped);
@@ -770,7 +776,17 @@ namespace FFXU.Runtime.Setup
         {
             if (!CachedDraws.Stale(_draws, DrawRendererOf, DrawMaterialOf)) return;
             CachedDraws.CountRebuild("loading showcase");
-            if (_aeon != null) CollectAeonDraws();
+            if (_aeon != null)
+            {
+                // review of lane B414: the entry's own list is what went stale (a look switch); build it again from
+                // its instance, or the view copies the same dead draws back every frame
+                if (_aeon.Instance.Root != null)
+                {
+                    EnemyModelPreview.CollectDrawsInto(_aeon.Instance, _aeon.Draws);
+                    _aeon.MirrorRevision = _aeon.MirrorCull.LocalRevision;
+                }
+                CollectAeonDraws();
+            }
             else if (_model != null && _model.Root != null) CollectDraws(_model); else _draws.Clear();
         }
 
