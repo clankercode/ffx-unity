@@ -1,10 +1,10 @@
 land with follow-ups
-reviewed head 5aa02c820
+reviewed head facf4e2ac
 
 # B406 settings-descriptions: REVIEW
 
-The implementer's head 197007b8f (work 875054f86) was merged with ffxu-dev first (1788a3199), and ten review
-commits sit on top. 5aa02c820 is the head to land.
+The implementer's head 197007b8f (work 875054f86) was merged with ffxu-dev first (1788a3199), and eleven review
+commits sit on top. facf4e2ac is the head to land.
 
 Seven of the 68 lines were not true as written and are changed; the other 61 hold. The 11 blank rows are right to
 be blank. The allow-list test fails for a new row without a line. On screen (1920×1080 at UI 100% and 150%, and
@@ -71,7 +71,7 @@ and one `ffx aspects: settings layout` line per page and size (9c2f66802). The l
 described ones and names any description label that overlaps its row or what follows it, or is clipped. A bad
 label fails the run. The line is the layout dump this review reports from.
 
-Three headless runs of a developer save on the test box, on 5aa02c820, all PASS (6, 6 and 1 pictures; no size
+Three headless runs of a developer save on the test box, on facf4e2ac, all PASS (6, 6 and 1 pictures; no size
 missed, none black, 0 layout errors):
 
 | Size and UI scale | Pages | Rows / described | Most lines one wraps to | Bad |
@@ -84,7 +84,13 @@ So no description overlaps or is clipped at any of the three. One Graphics line 
 (22 described of 23): it is one of Sharpness (AMD FSR 1, NVIDIA NIS) and Anime4K quality (Anime4K), which depend
 on the chosen upscaler. I did not check which one the default shows.
 
-### Stills (13, for the lead: this reviewer did not look at them)
+The menu's title and its rail mark follow the page in every still. The first set of stills had both on Display,
+the page Settings opened on, over every other page (the lead saw it). The tool had switched the body with
+`Options.SetCategory` alone. It now takes the menu's own hook, `PauseView.SetCategoryForTest`, as the up and down
+keys do, and the layout line logs the title and the rail: Display 0, Graphics 1, Audio 2, Game 3, Interface 5,
+Mods 6 on all 13. The game menu is not at fault.
+
+### Stills (13, retaken at facf4e2ac, for the lead: this reviewer did not look at them)
 
 In `.scratch/settings-descriptions/stills/`:
 
@@ -114,20 +120,21 @@ measured by the layout line but are not in the picture.
 | 9c2f66802 | `--settings-pages` and the layout line in `AspectShotsTest`, with its dev-tools.md entry |
 | 78bb43aeb | The layout line did not compile (`IResolvedStyle` has no line height): one line is measured instead |
 | 5aa02c820 | The layout line read the panel's y as growing up and named all 64 labels as overlapping. It grows down; fixed |
+| facf4e2ac | The stills tool switched the body only, so the title and the rail stayed on the page Settings opened on. It now uses the menu's hook, and the layout line logs the title and the rail |
 
 The six text-only fixes have no test of their own: the three guard tests (length, label, one label under the row)
 cover them, and the commit body of each names the code it was read from.
 
-## Checks (on 5aa02c820 unless said)
+## Checks (on facf4e2ac unless said)
 
 | Command | Result |
 | --- | --- |
 | `tools/unity.sh check` | `FFXU compile ok`; 0 `error CS` lines |
 | `tools/unity.sh test EditMode "OptionsPanel\|SettingsChoiceGroups\|MapFog\|PcSettings\|InterfaceScale\|Sensor\|QuitCodes\|SelfTestRetapGuard\|FloatSortGuard\|AllocationWindowsRuleTests\|UiOrderTests"` | 244 run: 243 passed, 0 failed, 0 inconclusive, 1 skipped; exit 0. Skipped: `SensorTests.KernelOverkillReadsTheMonsterRecordsStatOverkill`, as in the implementer's run |
-| Same filter on 78bb43aeb (the head before the last tool fix) | 244 run: 243 passed, 0 failed, 0 inconclusive, 1 skipped; exit 0 |
+| Same filter on 78bb43aeb and on 5aa02c820 (earlier heads) | 244 run: 243 passed, 0 failed, 0 inconclusive, 1 skipped; exit 0, both |
 | `OptionsPanelDescriptionsTests` alone, fail-first: the implementer's lines plus the probe row and the new test | 5 run: 3 passed, 2 failed, both meant |
 | `tools/native.sh build linux` and `install-unity linux` at the merge 1788a3199 | exit 0 and exit 0. No review commit touches native |
-| `tools/unity.sh build linux64` | built at 78bb43aeb and at 5aa02c820 |
+| `tools/unity.sh build linux64` | built at 78bb43aeb, 5aa02c820 and facf4e2ac |
 | `tools/xleft.sh run --headless`, three runs (the command is in section 4) | all PASS; log-scan ok on all three |
 | `python3 -I tools/check-privacy.py` before each commit | `privacy: clean` |
 
@@ -147,5 +154,5 @@ test XML, the layout lines).
 
 ## Left behind
 
-`.build/player/linux64` (Mono, 5aa02c820) in this worktree, the stills and the evidence above. The run folder on
+`.build/player/linux64` (Mono, facf4e2ac) in this worktree, the stills and the evidence above. The run folder on
 the test box is removed. No player, editor or process of this review is running.
