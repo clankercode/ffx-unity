@@ -2703,6 +2703,14 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      again. Belgemine's farewell (Remiem, lmyt01) has more pyreflies.
      Result:
 
+386. **Frame Telemetry panel** (B433 frame-telemetry, 0b895880a). Shift+F9 (or the Debug Launcher `~` › frame-telemetry)
+     opens a panel with a per-frame bar chart of where time goes, the game's own 30 Hz thread below it, and a verdict
+     line (game ticks/s against 30 at ×1, missed deadlines, display fps, main-thread work). Try Baaj (heavy effects):
+     the game thread runs about 20 updates/s there, which is the "×1 feels slow" you reported. Export CSV writes a
+     file in the data folder. The panel hides while the bug report or Esc menu is open. Bug reports gain a
+     "Game thread" section.
+     Result:
+
 ## Done
 
 291. **Zanarkand cloister skip lands you at Spectral Keeper** (B321 zanarkand-cloister, 0c1f5f322). Enter the Zanarkand
