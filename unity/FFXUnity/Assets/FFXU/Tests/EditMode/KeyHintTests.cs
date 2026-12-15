@@ -51,6 +51,10 @@ namespace FFXU.Tests
                 "a long line");
             Assert.That(KeyHintRows.Parse("{0b:5a}: No such icon"), Is.Null, "a code FFXU does not know");
             Assert.That(KeyHintRows.Parse("{0a:42}{0b:33}: Surface"), Is.Null, "a colour that is not the default");
+            Assert.That(KeyHintRows.Parse("{0a:b1}{0b:33}: Surface"), Is.Null,
+                "a cyan highlight echo ({0a:b1}) is not the default");
+            Assert.That(KeyHintRows.Parse("{0a:b0}{0b:33}: Surface"), Is.Null,
+                "a cyan highlight echo ({0a:b0}) is not the default");
             Assert.That(MessageView.Clean(Swim), Is.EqualTo("[Z]: Surface\n[X]: Dive"), "the text as it was drawn");
             Assert.That(KeyHintRows.Parse(""), Is.Null);
             Assert.That(KeyHintRows.Parse("\n \n"), Is.Null);
