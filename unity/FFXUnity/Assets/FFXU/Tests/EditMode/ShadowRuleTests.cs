@@ -827,5 +827,44 @@ namespace FFXU.Tests.EditMode
                 Object.DestroyImmediate(go);
             }
         }
+
+        [Test]
+        public void FarSkyAndEmissiveCutMaterialsNeitherReceiveNorCast()
+        {
+            // lane B401 review: across 224 3D maps, 132 blended+cut+depth-writing materials are far/sky-class
+            // (dobjKind == 1, ClassicMaterials.RenderQueue 2600..3099) or postTransparent (>= 3790), and 20 are
+            // self-lit emissive billboards/lights (_Emissiveness >= 0.5 in znkd03/07/08/09/14). None of those
+            // should take room shadows or cast plant shadows, while normal room cut surfaces (queue 3100..3599) still do.
+            LiveLook.ResetForTest(classic: false, pinned: false);
+            var farSky = MapMaterial("ClassicMap", BlendMode.SrcAlpha, BlendMode.OneMinusSrcAlpha, true, true, .5f);
+            var postCut = MapMaterial("ClassicMap", BlendMode.SrcAlpha, BlendMode.OneMinusSrcAlpha, true, true, .5f);
+            var neon = MapMaterial("ClassicMap", BlendMode.SrcAlpha, BlendMode.OneMinusSrcAlpha, true, true, .5f);
+            var roomTuft = MapMaterial("ClassicMap", BlendMode.SrcAlpha, BlendMode.OneMinusSrcAlpha, true, true, .5f);
+            farSky.renderQueue = ClassicMaterials.RenderQueue(ClassicMaterials.EffectiveRenderOrder(0, dobjKind: 1), layer: false, post: false, blend: true);
+            postCut.renderQueue = ClassicMaterials.RenderQueue(0, layer: false, post: true, blend: true);
+            neon.renderQueue = ClassicMaterials.RenderQueue(0, layer: false, post: false, blend: true);
+            neon.SetVector("_Emissiveness", new Vector4(.52f, .52f, .52f, 1f));
+            roomTuft.renderQueue = ClassicMaterials.RenderQueue(0, layer: false, post: false, blend: true);
+            try
+            {
+                foreach (var m in new[] { farSky, postCut, neon })
+                {
+                    ShadowSettings.Material(m, "map");
+                    Assert.That(m.GetFloat("_ShadowReceive"), Is.EqualTo(0), $"queue={m.renderQueue} em={m.GetVector("_Emissiveness")} must not receive");
+                    Assert.IsFalse(m.GetShaderPassEnabled("ShadowCaster"));
+                    Assert.IsFalse(ShadowSettings.PlantCasts(m));
+                }
+                ShadowSettings.Material(roomTuft, "map");
+                Assert.That(roomTuft.GetFloat("_ShadowReceive"), Is.EqualTo(1), "normal room cut tuft still receives");
+                Assert.IsTrue(ShadowSettings.PlantCasts(roomTuft), "normal room cut tuft still casts");
+            }
+            finally
+            {
+                Object.DestroyImmediate(farSky);
+                Object.DestroyImmediate(postCut);
+                Object.DestroyImmediate(neon);
+                Object.DestroyImmediate(roomTuft);
+            }
+        }
     }
 }

@@ -176,20 +176,30 @@ namespace FFXU.Runtime.Looks
             return solid || IsCutSurface(classic);
         }
 
-        private static readonly int Cut = Shader.PropertyToID("_AlphaThreshold"), BlendOpId = Shader.PropertyToID("_BlendOp");
+        private static readonly int Cut = Shader.PropertyToID("_AlphaThreshold"), BlendOpId = Shader.PropertyToID("_BlendOp"),
+            EmissivenessId = Shader.PropertyToID("_Emissiveness");
 
         /// <summary>
         /// Lane B401: drawn blended over what is behind (SrcAlpha, OneMinusSrcAlpha, BlendOp.Add) with an alpha cut
         /// above 0 and the depth write: the pixels kept are the surface's own, so a shadow on them is a shadow on the
-        /// surface. Additive, subtractive and premultiplied materials (glows, shafts, darkeners) and those that leave
-        /// the depth alone (films) are not.
+        /// surface. Additive, subtractive and premultiplied materials (glows, shafts, darkeners), those that leave the
+        /// depth alone (films), far/sky-class backdrops (<c>renderQueue</c> 2600..3099 or post-transparent &gt;= 3790),
+        /// and self-lit emissive signs/lights (<c>_Emissiveness</c> &gt; 0.25) are not.
         /// </summary>
-        internal static bool IsCutSurface(Material m) =>
-            Mathf.Approximately(m.GetFloat("_SrcBlend"), (float)BlendMode.SrcAlpha)
-            && Mathf.Approximately(m.GetFloat("_DstBlend"), (float)BlendMode.OneMinusSrcAlpha)
-            && (!m.HasProperty(BlendOpId) || Mathf.Approximately(m.GetFloat(BlendOpId), (float)BlendOp.Add))
-            && m.HasProperty(DepthWrite) && m.GetFloat(DepthWrite) > .5f
-            && m.IsKeywordEnabled("FFX_ALPHA_TEST") && m.HasProperty(Cut) && m.GetFloat(Cut) > 0;
+        internal static bool IsCutSurface(Material m)
+        {
+            if ((m.renderQueue >= 2600 && m.renderQueue < 3100) || m.renderQueue >= 3790) return false;
+            if (m.HasProperty(EmissivenessId))
+            {
+                var em = m.GetVector(EmissivenessId);
+                if (Mathf.Max(em.x, Mathf.Max(em.y, em.z)) > .25f) return false;
+            }
+            return Mathf.Approximately(m.GetFloat("_SrcBlend"), (float)BlendMode.SrcAlpha)
+                && Mathf.Approximately(m.GetFloat("_DstBlend"), (float)BlendMode.OneMinusSrcAlpha)
+                && (!m.HasProperty(BlendOpId) || Mathf.Approximately(m.GetFloat(BlendOpId), (float)BlendOp.Add))
+                && m.HasProperty(DepthWrite) && m.GetFloat(DepthWrite) > .5f
+                && m.IsKeywordEnabled("FFX_ALPHA_TEST") && m.HasProperty(Cut) && m.GetFloat(Cut) > 0;
+        }
 
         /// <summary>
         /// A classic renderer: characters, fiends and their weapons cast; map parts start off and are enabled on the
