@@ -78,6 +78,11 @@ namespace FFXU.Runtime.UI
         internal int Cursor => _cursor;
         internal bool RichText { get; set; }
         /// <summary>
+        /// Lane B424: when true, rows reserve the full width of counts/icons/marks and progressively shrink/squeeze
+        /// or wrap long labels onto 2 compact lines before any ellipsis truncation. Enabled on battle command lists.
+        /// </summary>
+        internal bool FitLongLabels { get; set; }
+        /// <summary>
         /// When true (default), moving the mouse over a row selects it immediately. Set false (lanes B70/B85/B102)
         /// for views where hover highlights visually via CSS only and clicks select/confirm.
         /// </summary>
@@ -329,6 +334,8 @@ namespace FFXU.Runtime.UI
                 {
                     if (e.pointerType == PointerType.mouse && e.button == 0) { Select(i, true); e.StopPropagation(); }
                 });
+                row.Element.RegisterCallback<GeometryChangedEvent>(_ => { if (FitLongLabels) UpdateRowLabelFit(row); });
+                row.Text.RegisterCallback<GeometryChangedEvent>(_ => { if (FitLongLabels) VerifyRowLabelFitAfterLayout(row); });
                 Width(row);
                 if (!float.IsNaN(_rowHeight)) Height(row);
                 if (_cells != null) Cell(row, i);
@@ -378,6 +385,105 @@ namespace FFXU.Runtime.UI
                 Ui.Text(row.Mark, i == cursor ? "▸" : "");
                 row.Element.EnableInClassList("ui-row-selected", i == cursor);
                 row.Element.EnableInClassList("ui-row-disabled", !row.Active || row.Greyed);
+                if (FitLongLabels)
+                {
+                    bool hasIcon = icon >= 0;
+                    bool hasGear = gearMark != EquipmentMarks.EquipmentMark.None;
+                    if (row.FitText != text[i] || row.FitCount != count || row.FitIcon != hasIcon || row.FitGear != hasGear)
+                    {
+                        row.FitText = text[i];
+                        row.FitCount = count;
+                        row.FitIcon = hasIcon;
+                        row.FitGear = hasGear;
+                        UpdateRowLabelFit(row);
+                    }
+                }
+            }
+        }
+
+        private static float SiblingOuterWidth(VisualElement el, float minFallback)
+        {
+            if (el == null || el.style.display.value == DisplayStyle.None) return 0f;
+            float w = el.layout.width;
+            if (!float.IsFinite(w) || w <= 0.1f) w = minFallback;
+            float ml = el.resolvedStyle.marginLeft;
+            float mr = el.resolvedStyle.marginRight;
+            if (float.IsFinite(ml)) w += ml;
+            if (float.IsFinite(mr)) w += mr;
+            return w;
+        }
+
+        private void UpdateRowLabelFit(Row row)
+        {
+            string labelText = row.Text.text;
+            if (string.IsNullOrEmpty(labelText))
+            {
+                if (row.FitTier != LabelFitTier.Normal)
+                {
+                    row.FitTier = LabelFitTier.Normal;
+                    BattleListRowFit.ApplyTier(row.Text, LabelFitTier.Normal);
+                }
+                return;
+            }
+            float rowInner = row.Element.contentRect.width;
+            if (!float.IsFinite(rowInner) || rowInner <= 1f || row.Text.panel == null) return;
+
+            float used = SiblingOuterWidth(row.Mark, 22f);
+            if (row.Icon != null && row.Icon.style.display.value != DisplayStyle.None)
+                used += SiblingOuterWidth(row.Icon, 24f);
+            if (row.GearMark != null && row.GearMark.style.display.value != DisplayStyle.None)
+                used += SiblingOuterWidth(row.GearMark, 25f);
+            if (row.Count != null && row.Count.style.display.value != DisplayStyle.None)
+            {
+                float cw = row.Count.layout.width;
+                if (!float.IsFinite(cw) || cw <= 0.1f) cw = 0f;
+                string ct = row.Count.text;
+                if (!string.IsNullOrEmpty(ct))
+                {
+                    float measuredC = row.Count.MeasureTextSize(ct, 0f, VisualElement.MeasureMode.Undefined, 0f, VisualElement.MeasureMode.Undefined).x;
+                    float pl = row.Count.resolvedStyle.paddingLeft, pr = row.Count.resolvedStyle.paddingRight;
+                    if (float.IsFinite(pl)) measuredC += pl;
+                    if (float.IsFinite(pr)) measuredC += pr;
+                    if (measuredC > cw) cw = measuredC;
+                }
+                float mr = row.Count.resolvedStyle.marginRight;
+                if (float.IsFinite(mr)) cw += mr;
+                used += cw + 4f; // small breathing gap between name and count
+            }
+
+            float textExtra = 0f;
+            float tml = row.Text.resolvedStyle.marginLeft, tmr = row.Text.resolvedStyle.marginRight;
+            float tpl = row.Text.resolvedStyle.paddingLeft, tpr = row.Text.resolvedStyle.paddingRight;
+            if (float.IsFinite(tml)) textExtra += tml;
+            if (float.IsFinite(tmr)) textExtra += tmr;
+            if (float.IsFinite(tpl)) textExtra += tpl;
+            if (float.IsFinite(tpr)) textExtra += tpr;
+
+            float avail = rowInner - used - textExtra;
+            if (avail <= 1f) return;
+
+            float rawW = row.Text.MeasureTextSize(labelText, 0f, VisualElement.MeasureMode.Undefined, 0f, VisualElement.MeasureMode.Undefined).x;
+            float baseW = BattleListRowFit.NormalizeWidthToBase(row.Text, row.FitTier, rawW, labelText.Length);
+            var want = BattleListRowFit.ChooseTier(avail, baseW, BattleListRowFit.BaseFontSize, labelText.Length);
+            if (want != row.FitTier)
+            {
+                row.FitTier = want;
+                BattleListRowFit.ApplyTier(row.Text, want);
+            }
+        }
+
+        private void VerifyRowLabelFitAfterLayout(Row row)
+        {
+            if (row.FitTier >= LabelFitTier.TwoLine || row.Text.panel == null) return;
+            string labelText = row.Text.text;
+            if (string.IsNullOrEmpty(labelText)) return;
+            float cw = row.Text.contentRect.width;
+            if (!float.IsFinite(cw) || cw <= 1f) return;
+            float needed = row.Text.MeasureTextSize(labelText, 0f, VisualElement.MeasureMode.Undefined, 0f, VisualElement.MeasureMode.Undefined).x;
+            if (needed > cw + 0.5f)
+            {
+                row.FitTier = (LabelFitTier)((int)row.FitTier + 1);
+                BattleListRowFit.ApplyTier(row.Text, row.FitTier);
             }
         }
 
@@ -513,6 +619,9 @@ namespace FFXU.Runtime.UI
             internal Label Count;
             internal bool Active, Greyed;
             internal int Touch = -1;
+            internal string FitText = "", FitCount = "";
+            internal bool FitIcon, FitGear;
+            internal LabelFitTier FitTier;
             internal Row(VisualElement parent, int index)
             {
                 Element = new VisualElement { name = "row-" + index };
@@ -520,6 +629,7 @@ namespace FFXU.Runtime.UI
                 parent.Add(Element);
                 Mark = Ui.Label(Element, "ui-cursor");
                 Text = Ui.Label(Element);
+                Text.AddToClassList("ui-row-label");
             }
         }
     }
