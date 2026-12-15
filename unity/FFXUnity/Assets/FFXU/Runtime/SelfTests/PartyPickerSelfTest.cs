@@ -802,7 +802,7 @@ namespace FFXU.Runtime.SelfTests
                     if (picker.State.Cursor != r)
                     {
                         int step = PartyPickerDriver.Step(picker.State.Cursor, r, picker.State.Rows);
-                        if (step != 0) host.TapUpdates(step);
+                        if (step != 0) while (!SelfTestInput.TapIfIdle(host, step)) yield return null;
                         yield return WaitUntil(() => picker.State.InputReady && picker.State.Cursor == r, $"walk cursor to {r}");
                         if (_done) yield break;
                         yield return WaitSeconds(0.28);
@@ -818,7 +818,7 @@ namespace FFXU.Runtime.SelfTests
                     {
                         int before = picker.State.Cursor;
                         int step = PartyPickerDriver.Step(before, 0, picker.State.Rows);
-                        if (step != 0) host.TapUpdates(step);
+                        if (step != 0) while (!SelfTestInput.TapIfIdle(host, step)) yield return null;
                         yield return WaitUntil(() => picker.State.InputReady && picker.State.Cursor != before, "walk cursor toward 0");
                         if (_done) yield break;
                     }

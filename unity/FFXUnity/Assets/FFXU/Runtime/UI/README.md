@@ -140,6 +140,32 @@ of it as of Skip FMV (`MessageView.SkipFmvRect`). Settings › Graphics › Movi
 default) turns it off; `--skip-cutscene-button=on|off` overrides. Lua: nothing new is exposed. The pacer must run on
 the game's own update, under the native core's observer, which Lua cannot reach; the button is one more lower-left
 Skip button beside two C# ones, driving the C# skip controller.
+Lane B385 (owner reports 2026-12-15: "skip cutscene button comes up in blitzball intermission screen", "skip cutscene
+can show up in the airship menu too"): the scene rule (`CutsceneSkip.CanStartInEngine`) takes a cutscene to be "no
+control, nothing asked", which is what a game screen or a menu page is too. The half-time score card (212) and the
+team menus (347) between their windows are blitzball, so the button came up on the card after 4 s and the chord would
+have started a x16 skip through it. For rooms that are never a story cutscene the skip reads one named set,
+`CutsceneSkip.NoCutsceneRooms` (in map order, each room with the reason a running skip ends with there): every room
+whose event is `bltz*` (62, 212, 340, 347, 352, 354, 355, 356, 359; `StopReason.Blitzball`) and the airship's menu room
+(382, `hiku2100`: its three options List, Input and Search, the destination list, the password and search entry, and
+the airship helper's windows over it; `StopReason.Menu`). The button, the chord and the stop reason read the set
+(`CutsceneSkip.NotCutsceneReason`) and the rule behind it: a running `bltz*` event (`MessageView.IsBlitzEvent`) is
+never a cutscene in any room. The lane's review found the ninth blitzball room (354, a match the team menus end into)
+missing from the hand-written list. The
+story scenes around Luca's match are the stadium's own events (`lchb08`, `lchb13`, `lchb06`, `lchb00`) and the
+airship's other rooms keep their own scenes (Cid's talk on the bridge, 194; the rides, 374 and 375): both stay
+cutscenes. The pacer's map list above still names the pool alone: no skip can be running when the game comes into
+another blitzball room, and C# stops it on its next frame. A room is the wrong rule where a game runs inside a room
+that also has its own scenes: the live census found the button up for half a minute on the Bevelle conveyor (room 306:
+control off, no window, no choice, no menu slot, the pad read by the script), and a skip would have run at x16 through
+the trial. There the skip reads the native mini-game marker (`minigame.rs`, `FfxGame.MinigameState`):
+`CutsceneSkip.MinigameLoop` is true for its loop reasons (1 a raw-pad loop, 5 a clock, 6 blitzball, 7 a challenge, 8 a
+patrol, 9 the conveyor) and not for the booster's tables (3, 4) or the lightning dodge (10): that reason is a worker
+that reads the pad for the rest of the room, so counting it made the Thunder Plains' scenes unskippable (the lane's
+review; live on developer save 51 it read 10 for every logged second). The button and the chord
+get the marker from `SkipCutsceneButton.MinigameReason`, and a skip that is running when a loop begins ends as
+`StopReason.Minigame`. Not covered: the seconds before a loop begins while control is already off (the start of the
+conveyor's ride) still look like a scene.
 
 ### The PC menu (lane B7)
 

@@ -3739,3 +3739,35 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   IDs + empty-node glyph, CLI override + focus steal + halted route preview, panel wheel/Command/row clicks, inspector
   width under the toast; 0 B over 64 steady frames). Owner check 348. Follow-up: at the largest UI scale a toast can
   sit behind an open inspector card. underwater-default-off LANDED 31a375433: owner check 349.
+- B390 load-popup LANDED f655f66a2 (lane 6bd22bd83; agy Neon review: land, 5 findings fixed, no follow-ups): popup
+  confirm under the pointer for every saves-page confirm, title double-click loads at once, [×] close, bigger
+  Anywhere pictures, party table. Owner check 350.
+- B382 party-chooser-poses LANDED 000997405 (lane 5444b55b6; agy Neon review: land, 5 fixes: shared retarget math in
+  RetargetClipPose, stale hover/holder cache, BoneDriver.ElementTransform 0 B (was 64 B/call), +580 GOs per live FFX-2
+  toggle (hidden actors reuse the pool), 16:9 Tidus offset). Merge conflict with B386 in ReserveGearStage.Piece (both
+  fields kept). Post-land: SelfTestRetapGuard caught two raw re-taps in PartyPickerSelfTest (now TapIfIdle). Owner
+  check 351. Follow-up: x-left lacks FFX2_Data.vbf for FFX-2 GPU benchmarks there.
+- B385 blitz-skip-button LANDED b0b6987e3 (lane 6990bf524; glm54 review: land with follow-ups): one named set
+  `CutsceneSkip.NoCutsceneRooms` (bltz rooms 62-359 + airship NavMap 382, each with its reason) read by the button,
+  the chord and the stop reason, plus the native mini-game marker (Bevelle conveyor). Owner check 352. Follow-ups:
+  (a) native pacer `NEVER_PRESS_MAPS` (cutscene_skip.rs:82) has no mini-game guard: refuse on a `bltz` event and on
+  the marker (defence in depth); (b) ride destination lists (374, 375) need a list-window signal, not a room rule;
+  (c) `CutsceneSkipSelfTest` l.469/588 calls the rule without the marker; (d) reason 6 BLITZ is reserved, never set.
+- B384 blitz-top-scorers LANDED fbb218ba1 (lane b04ae6054; agy Neon review: land with follow-ups, 3 fix commits: setup
+  card clamped in the viewport, mod window look synced after a hidden F7, API 21 card sections capped + scorers_version
+  cached): native FXBS reader of the save's league/tournament goal tallies, Mod API 21, bundled `blitz-scorers` Lua mod
+  (half-time card section + bottom-right in-match window, League/Tournament only). Post-land: QuitCodes caught a raw
+  `Application.Quit` in `BlitzScorersSelfTest` (fixed a494257b0; RULES now asks lanes to run the guards). Owner check
+  353. Follow-ups: (a) `ModRuntime._blitzPlayerNames[0]` keeps Tidus's name per language across save loads (clear it on
+  save load or a name epoch); (b) tournament, overtime goals and live goal counting checked by tests and script
+  reading only, no live tournament save.
+- B387 close-buttons-doom-chip LANDED 459071612 (lane b64d58428; glm54 review: land with follow-ups, fix fb8662b2f: the
+  Scan X sends one Confirm per showing, only in the game's state 4, nothing carried over): Scan window X, Doom (N)
+  chips, bug report Save/Cancel. Owner check 354. Follow-ups: (a) pressed (`:active`) colours of the new buttons not
+  seen in a player, Classic X has no pressed rule; (b) `--selftest-sensor=scan` could assert the Doom count; (c) a USS
+  comment cites report 1204 for the X (it is 1444).
+- B383 summon-fx LANDED 5bd86a2be (lane 407e1b446; agy Neon review: land, 3 fixes: TopLeft screenUv conversion,
+  _Form 11 single-pass alpha, --bench-full-summons needs --bench; 572/0/4, sweep 3/3). Owner check 355. Note:
+  EffectBlend withholds ~4% of Shiva's compacted crystal-stream updates (stepped, not blended, on those ticks).
+- B398 sphere-stop-default LANDED 4ed0877b3 (lane 50a20d90a; glm54 medium review: land with follow-ups, +2 tests).
+  Owner check 356; check 348's label updated. Follow-ups: an Off picked in build 195 moves to On once; no player run.
