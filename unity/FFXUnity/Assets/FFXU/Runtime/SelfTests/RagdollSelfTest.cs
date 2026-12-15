@@ -512,6 +512,8 @@ namespace FFXU.Runtime
                         RagdollDirector.SimulatedKo = 1u << battler;
                         Debug.Log($"ffx selftest ragdolls: census: battler {battler} KO'd in the drawing at update {s.Update} (HP {Hp(s, battler)} of {MaxHp(s, battler)})");
                         _censusFellAt = 0; _censusShots = 0;
+                        // lane B425: --ragdoll-clip records each census fall too (the KO framing stepping back)
+                        _clip?.Start($"census-b{battler}", 300);
                         break;
                     }
                     if (body?.Rig is not { } rig) { if (now - _since > 5) Finish(false, $"census: no ragdoll for battler {battler}"); break; }
