@@ -1,5 +1,6 @@
 // FFXU (lane B411, auto-battle-results): with auto battle on, the battle results go on by themselves.
 #nullable enable
+using FFXU.Api;
 namespace FFXU.Runtime.UI.Battle
 {
     /// <summary>
@@ -75,5 +76,23 @@ namespace FFXU.Runtime.UI.Battle
             GilCountState or SpoilsState => !gearFull,
             _ => false,
         };
+
+        /// <summary>
+        /// True while a script page is up: a message window opening, open, or open with its text shown (state 1, 2 or
+        /// 4; one that is closing, 3, is on its way out). The game's message windows read Confirm themselves (a page
+        /// turned, a choice taken), so while one shows, over the results or under them, the results' seam sends no tap at
+        /// all: neither this skip's nor B402's empty results' (lane B411 review). The results' own controller has no
+        /// yes/no and no page of the story's; this is what keeps a Confirm meant for it from reaching one that is up for
+        /// any other reason. Allocates nothing.
+        /// </summary>
+        internal static bool PageOpen(System.Collections.Generic.List<Message> messages)
+        {
+            for (int i = 0; i < messages.Count; i++)
+            {
+                ushort state = messages[i].State;
+                if (state == 1 || state == 2 || state == 4) return true;
+            }
+            return false;
+        }
     }
 }
