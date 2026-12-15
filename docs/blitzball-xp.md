@@ -31,8 +31,8 @@ keeper, 14-15 their bench.
 
 ## EXP per action
 
-Every award in the match script is the same two statements (bltz0000; the same code is in bltz0002, where
-the variables are numbered one lower):
+Every award in the match script is the same two statements. bltz0002 has the same 754 award stores, with
+the Hi-Risk flag named `v234` instead of `v236`:
 
 ```
 matchExp[slot] = matchExp[slot] + N * (1 + hiRisk[slot])
@@ -40,7 +40,7 @@ if (matchExp[slot] > 250) matchExp[slot] = 250
 ```
 
 `hiRisk[slot]` is 1 when the player has Hi-Risk equipped, otherwise 0. The match starts with
-`matchExp[0..15] = 0` (bltz0000 worker 0 entry 1, lines 3561-3650). `N` is a constant per action:
+`matchExp[0..15] = 0` (bltz0000 worker 0 entry 1; the store is at 3537). `N` is a constant per action:
 
 | Action | N | Who gets it | Source (bltz0000) |
 | --- | --- | --- | --- |
@@ -50,13 +50,13 @@ if (matchExp[slot] > 250) matchExp[slot] = 250
 | Shot attempted | 1 | shooter | 1337911 |
 | Plain shot that scores | 2 | shooter | 1630994 |
 | Technique shot that scores | 2 | shooter | 1472570 |
-| Jecht Shot used | 2 | shooter | w2 e33 75934-76220, w2 e34 109557-109843 |
+| Jecht Shot used | 2 | shooter | w2 e34 75934-76220, w2 e35 109557-109843 |
 | Sphere Shot used | 1 | shooter | same |
 | Invisible Shot used | 2 | shooter | same |
 | Jecht Shot 2 used | 5 | shooter | same |
 | Aurochs Spirit used | 5 | shooter | same |
 | Venom, Nap, Wither Shot used, tier 1 / 2 / 3 | 1 / 2 / 3 | shooter | same |
-| Technique tackle used, tier 1 / 2 / 3 | 1 / 2 / 3 | tackler | w2 e24 27597-27883, w2 e29 40615-40901 |
+| Technique tackle used, tier 1 / 2 / 3 | 1 / 2 / 3 | tackler | w2 e24 27597-27883, w2 e30 40615-40901 |
 | Volley Shot | 3 | shooter | 1359709, 1440840 |
 | Winning the ball in a defensive play | 3 | the player who takes it | 1346125 (trigger not traced) |
 | Good Morning! triggers | 4 | the player | 1363734, 1373089, 1476186, 1485541 |
@@ -65,7 +65,7 @@ if (matchExp[slot] > 250) matchExp[slot] = 250
 | Anti-X triggers, other player worker | 1 | the player | w2 e28 35010, 36959, 37620 |
 | Keeper catches a plain shot | 2 | keeper | 1634178, 1634371 |
 | Keeper fumbles a plain shot | 4 | keeper | 1636377, 1636570 |
-| Keeper saves a technique shot | 8 (4 + 4) | keeper | 1552468-1552543, 1552728 |
+| Keeper saves a technique shot | 8 (4 + 4) when `v273 == 2` | keeper | 1552468-1552543, 1552728 |
 | Keeper's Super Goalie triggers | 2 | keeper | 1469186 |
 | Keeper's Anti-X blocks a status shot | 1 | keeper | 1351692, 1352577, 1353293 |
 
@@ -78,10 +78,18 @@ Notes on the table:
 - A tier-3 technique pass that is completed pays 3 + 1 = 4.
 - Tackle tiers: Venom, Nap, Wither and Drain Tackle, each in three tiers.
 - Anti-X and Super Goalie need a random roll and enough HP; each trigger then costs HP.
-- The match script has one more award of 1 to the ball holder at 1346597. No jump in the match brain
-  reaches it, so it looks like dead code. Unverified.
+- Technique names are not in the scripts. Jecht Shot, Sphere Shot, Venom Shot, Wither Shot, Nap Pass 3,
+  Nap Tackle, Wither Tackle, Anti-Venom 2 and Aurochs Spirit have the same numbers in FFXU's technique
+  menu code and tests (`blitz_tech_menu.rs`, `BlitzTechMenuTests.cs`). The other names are unverified.
+- The ball holder gets 1 in two places that the match brain picks with a switch on `v258` when
+  `v164 == 0` (1346582-1346585, 1715252-1715260): 1346597 for 0 and 1440028 for 1. A third award of 3 to
+  the ball holder sits at 1715851, after a look at the ball holder's technique slots (1715703). What
+  triggers any of these was not traced, so when they pay is unverified.
 - A plain shot with an exhausted shooter (the roll at 1335526-1335615 is 0) pays 1 and is then rushed.
   It needs a shooter with almost no EN left. Unverified how often it happens.
+- A count of all 754 award stores finds further copies in the match brain (w36 e6): goals 1746729 and
+  1905153, Good Morning! 1750345 and 1911791, Super Goalie 1743345, a keeper save 1826647, a catch
+  1908337 and a fumble 1910536.
 
 ## What pays nothing
 
