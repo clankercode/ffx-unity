@@ -783,5 +783,161 @@ namespace FFXU.Tests
             Assert.That(model.WindowBase, Is.EqualTo(0), "window stays anchored on display row 0 while walking to pinned favourite");
             Assert.That(model.WindowCursor, Is.EqualTo(0), "highlight stays on display row 0 while walking to pinned favourite");
         }
+
+        [Test]
+        public void ClassicLoadCancelDoesNotSwitchSaveIdentityAndUsesTrueFileSlot()
+        {
+            var store = EquipmentMarksStore.Current;
+            store.SetSaveIdentity("classic-ffx_005");
+            var sword = Id(3, 101, 0, false, 2, 0x8001);
+            store.SetMark(in sword, EquipmentMark.Favourite);
+
+            var go = new GameObject("SaveLoadViewTest");
+            go.SetActive(false);
+            var ui = go.AddComponent<Ui>();
+            var root = new VisualElement();
+            var view = new SaveLoadView(root, ui);
+            try
+            {
+                var flash = new FlashScreens();
+                var call = JsonUtility.FromJson<FlashCall>(
+                    "{\"movie\":\"saveload\",\"function\":\"addSaveLoadItem\",\"args\":[\"6\",\"012\",\"Besaid\",\"1:23\",\"Tidus\",\"Yuna\",\"\",\"\",\"\",\"\",\"\",\"\"]}");
+                flash.Items[6] = new FlashScreens.SaveItem(call);
+                var autoCall = JsonUtility.FromJson<FlashCall>(
+                    "{\"movie\":\"saveload\",\"function\":\"addSaveLoadItem\",\"args\":[\"0\",\"\",\"Besaid\",\"1:23\",\"Tidus\",\"Yuna\",\"\",\"\",\"\",\"\",\"Auto-Save\",\"\"]}");
+                flash.Items[0] = new FlashScreens.SaveItem(autoCall);
+                flash.Focus = 6;
+
+                var s = new Snapshot();
+                // 1. Open load list at SaveTop=5, SaveCursor=1 (row 6 -> file 012), open Yes/No prompt (0x0d), then CANCEL (0x0c -> 0x11 -> 0x0a).
+                s.Menus.SaveTop = 5;
+                s.Menus.SaveCursor = 1;
+                s.Menus.SaveState = 0x0c; view.Render(s, flash);
+                s.Menus.SaveState = 0x0d; view.Render(s, flash); // Yes/No prompt
+                s.Menus.SaveState = 0x0c; view.Render(s, flash); // Player chose No
+                s.Menus.SaveState = 0x11; view.Render(s, flash); // Back out
+                s.Menus.SaveState = 0x0a; view.Render(s, flash); // Closed without loading
+
+                Assert.That(store.SaveKey, Is.EqualTo("classic-ffx_005"),
+                    "cancelling Classic Load Yes/No prompt must not switch save identity");
+                Assert.That(store.GetMark(in sword), Is.EqualTo(EquipmentMark.Favourite));
+
+                // 2. Now actually confirm Load (0x0c -> 0x0d -> 0x0e -> 0x0f -> 0x11 -> 0x0a) on row 6 (file 012).
+                s.Menus.SaveState = 0x0c; view.Render(s, flash);
+                s.Menus.SaveState = 0x0d; view.Render(s, flash);
+                s.Menus.SaveState = 0x0e; view.Render(s, flash); // Player chose Yes!
+                s.Menus.SaveState = 0x0f; view.Render(s, flash); // CRC check ok
+                s.Menus.SaveState = 0x11; view.Render(s, flash);
+                s.Menus.SaveState = 0x0a; view.Render(s, flash);
+
+                Assert.That(store.SaveKey, Is.EqualTo("classic-ffx_012"),
+                    "confirmed Classic Load must use the true file slot (012), not the 0..4 screen SaveCursor (1)");
+
+                // 3. Loading autosave row (arg10="Auto-Save") resolves slot 0 (classic-ffx_000).
+                flash.Focus = 0;
+                s.Menus.SaveTop = 0;
+                s.Menus.SaveCursor = 0;
+                s.Menus.SaveState = 0x0c; view.Render(s, flash);
+                s.Menus.SaveState = 0x0e; view.Render(s, flash);
+                s.Menus.SaveState = 0x0f; view.Render(s, flash);
+                s.Menus.SaveState = 0x0a; view.Render(s, flash);
+                Assert.That(store.SaveKey, Is.EqualTo("classic-ffx_000"),
+                    "confirmed autosave load must resolve to slot 000");
+
+                // 4. --loadpack keys distinguish identical filenames in different directories.
+                Assert.That(
+                    EquipmentMarksStore.SaveKeyForLoadPack("/tmp/run-a/save.bin"),
+                    Is.Not.EqualTo(EquipmentMarksStore.SaveKeyForLoadPack("/tmp/run-b/save.bin")));
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(go);
+            }
+        }
+
+        [Test]
+        public void NewGameDoesNotPersistOrReloadSharedSessionFile()
+        {
+            var store = EquipmentMarksStore.Current;
+            store.ClearMemory();
+            Assert.That(store.SaveKey, Is.EqualTo(""));
+
+            var root = new VisualElement();
+            using var page = new EquipmentPage(root, null);
+            var text = new FakeEquipText();
+            var st = new EquipmentState
+            {
+                Flags = EquipmentState.FlagOpen | EquipmentState.FlagListOpen | EquipmentState.FlagInputReady,
+                CurrentPlayer = 0,
+                PlayerCount = 1,
+                AltMode = 0,
+                ListCursor = 0,
+                ListCount = 1,
+                WeaponCount = 1,
+            };
+            st.Players[0] = 0;
+            st.Entries.Add(new EquipmentGear
+            {
+                SlotId = 0x5004,
+                EntryFlags = EquipmentGear.FlagValid,
+                GearNameRec = 101 | 0x8000_0000u,
+                OwnerChr = 0,
+                EquippedBy = 0xff,
+                Slots = 2,
+                Ability0 = 0x8001,
+                Ability1 = 0xff,
+                Ability2 = 0xff,
+                Ability3 = 0xff,
+            });
+
+            // New Game 1: mark weapon in memory without saving to any slot.
+            page.RenderStagedForTest(st, text, classic: false);
+            Assert.That(page.CycleMarkAt(0), Is.EqualTo(EquipmentMark.ForSale));
+            Assert.That(store.SaveKey, Is.EqualTo(""),
+                "unsaved New Game must keep marks in memory rather than binding a shared session file on disk");
+            Assert.That(File.Exists(store.FilePathForKey("session-default")), Is.False);
+
+            // Simulate returning to Title Screen and starting New Game 2.
+            store.ClearMemory();
+            page.RenderStagedForTest(st, text, classic: false);
+            Assert.That(store.Count, Is.EqualTo(0), "a new game must never inherit marks from a previous unsaved new game");
+        }
+
+        [Test]
+        public void EditorRealDataGuardRejectsWritesOutsideTempFolder()
+        {
+            Assert.That(UserSettings.RealDataGuard, Is.True, "RealDataIsolation enables RealDataGuard in EditMode");
+            var badStore = new EquipmentMarksStore(Paths.RealData);
+            badStore.SetSaveIdentity("guard-should-throw");
+            var sword = Id(1, 101, 0, false, 2, 0x8001);
+            Assert.Throws<InvalidOperationException>(() => badStore.SetMark(in sword, EquipmentMark.ForSale),
+                "editor-only write guard must refuse writes targeting real player data");
+        }
+
+        [Test]
+        public void ReconcileUnchangedAllocatesZeroBytes()
+        {
+            var store = EquipmentMarksStore.Current;
+            store.SetSaveIdentity("test-zero-alloc-reconcile");
+            var list = new List<GearIdentity>
+            {
+                Id(1, 101, 0, false, 2, 0x8001),
+                Id(4, 102, 0, false, 3, 0x8002, 0x8003),
+                Id(9, 201, 1, true, 2, 0x8004),
+            };
+            store.SetMark(list[0], EquipmentMark.ForSale);
+            store.SetMark(list[1], EquipmentMark.Favourite);
+
+            // Warm up once, then prove steady-state unchanged Reconcile allocates 0 B.
+            Assert.That(store.Reconcile(list, fullInventory: true), Is.False);
+            long bytes = Allocations.LeastBytes(() =>
+            {
+                long before = FFXU.Runtime.Allocation.AllocCounter.TotalBytes();
+                for (int i = 0; i < 16; i++)
+                    store.Reconcile(list, fullInventory: true);
+                return FFXU.Runtime.Allocation.AllocCounter.Since(before);
+            });
+            Assert.That(bytes, Is.EqualTo(0), "unchanged Reconcile must allocate 0 bytes/frame");
+        }
     }
 }

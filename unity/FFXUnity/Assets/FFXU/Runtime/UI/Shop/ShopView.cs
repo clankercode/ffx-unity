@@ -459,8 +459,6 @@ namespace FFXU.Runtime.UI.Shop
             if (_state.IsWeaponShop)
             {
                 var marks = EquipmentMarksStore.Current;
-                if (marks.SaveKey.Length == 0 && s != null && s.Save.Valid && text != null)
-                    marks.EnsureDefaultIdentity(EquipmentMarksStore.SaveKeyForSession(text.Member(s, 0)));
                 if (_state.Page == ShopPage.SellConfirm)
                 {
                     if (!_wasInSellConfirm)

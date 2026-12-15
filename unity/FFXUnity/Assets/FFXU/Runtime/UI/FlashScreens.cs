@@ -55,11 +55,29 @@ namespace FFXU.Runtime.UI
         internal sealed class SaveItem
         {
             internal readonly string Text;
+            /// <summary>Lane B391: actual FFX save file slot number (0 = autosave, 1..200 = numbered slot, -1 unknown).</summary>
+            internal readonly int SlotNumber;
             internal SaveItem(FlashCall c)
             {
                 string slot = c.Arg(10).Length > 0 ? c.Arg(10) : c.Arg(1);
                 Text = c.Arg(11).Length > 0 && c.Arg(3).Length == 0 ? c.Arg(11)
                     : $"{slot}   {c.Arg(2)}   {c.Arg(3)}\n{c.Arg(4)}    {c.Arg(5)}";
+                SlotNumber = ParseSlotNumber(c.Arg(1), c.Arg(10));
+            }
+
+            private static int ParseSlotNumber(string arg1, string arg10)
+            {
+                // m5a_savedata.rs puts the localized "Auto-Save" label in arg10 when picture > 0 (slot 0).
+                if (arg10.Length > 0) return 0;
+                int val = 0;
+                bool any = false;
+                for (int i = 0; i < arg1.Length; i++)
+                {
+                    char ch = arg1[i];
+                    if (ch >= '0' && ch <= '9') { val = val * 10 + (ch - '0'); any = true; }
+                    else if (any) break;
+                }
+                return any && val >= 0 && val <= 999 ? val : -1;
             }
         }
     }
