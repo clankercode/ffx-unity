@@ -1,5 +1,6 @@
 // FFXU (lane B273 ui-scale, lane B280 ui-scale-2): Settings › Interface "Interface scale" as a logarithmic slider over
-// the window's own range, followed live while dragging, with a Reset to 100%.
+// the window's own range; the knob and the value follow a drag and the size applies on the release (lane B395), with a
+// Reset to 100%.
 using System;
 using UnityEngine;
 using UnityEngine.UIElements;

@@ -850,7 +850,7 @@ namespace FFXU.Runtime.UI
         }
 
         /// <summary>Lane B273, lane B280: the Interface scale slider row. Keys, the pad and the wheel apply each new stop
-        /// at once; a held drag applies its stop on a rest or the release; confirm (and the row's "100%" button)
+        /// at once; a held drag applies its stop only on the release (lane B395); confirm (and the row's "100%" button)
         /// resets to 100% (<see cref="PcMenuScaleRow"/>).
         /// Saved after the change settles.</summary>
         private void ScaleRow(int page, string name, string description = null)
