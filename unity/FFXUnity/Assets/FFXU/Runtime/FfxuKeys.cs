@@ -181,9 +181,25 @@ namespace FFXU.Runtime
             foreach (var other in Table)
                 if (other.Action != a && Overlap(other.Scope, info.Scope) && KeyOf(prefs, other.Action) == key)
                     return "FFXU: " + other.Label;
+            if (info.Scope == FfxuScope.EquipMenu) return EquipMenuGameHolder(prefs, scan);
             if (info.Scope != FfxuScope.Always) return null;
             int ownExtra = !info.Withheld && ScanCode.Of(info.Default) is int def ? def : 0;
             return GameHolder(prefs, scan, ownExtra);
+        }
+
+        /// <summary>
+        /// Lane B391: Gameplay actions active inside the Equipment page and Shop Sell list (navigation, Confirm,
+        /// Cancel, L1/R1, Enter). Square (default Z) is unused there so it stays free for EquipMark.
+        /// </summary>
+        private static string? EquipMenuGameHolder(UserSettings prefs, int scan)
+        {
+            if (scan is 0x1c or 0x9c) return "Gameplay: Confirm (Enter)";
+            foreach (var (action, name) in GameInput.KeyActions)
+            {
+                if (action is not (0xc8 or 0xd0 or 0xcb or 0xcd or 0x2e or 0x2d or 0x1f or 0x20)) continue;
+                if (GameInput.ControlOf(prefs, action, false) == scan) return "Gameplay: " + name;
+            }
+            return null;
         }
 
         /// <summary>The game's action or key on <paramref name="scan"/> (Gameplay: …), or null.</summary>

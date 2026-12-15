@@ -458,7 +458,7 @@ namespace FFXU.Runtime.UI.FieldMenu
                 _lastPlayer = _state.CurrentPlayer;
                 _lastListOpen = _state.ListOpen;
                 _scrollOffset = -1;
-                if (!_state.ListOpen) _hoveredGameIndex = -1;
+                _hoveredGameIndex = -1;
             }
 
             bool classic = Looks.LiveLook.Classic;
@@ -696,7 +696,8 @@ namespace FFXU.Runtime.UI.FieldMenu
         /// </summary>
         internal void ReadMarkInput(Snapshot s, bool blocked)
         {
-            if (blocked || !_open || !_state.Open || _state.DialogOpen || s == null || (s.Menus.MainMask & (1u << Bit)) == 0)
+            if (blocked || !_open || !_state.Open || _state.DialogOpen || s == null
+                || (s.Menus.MainMask & (1u << Bit)) == 0 || FfxuKeys.TextFieldFocused())
                 return;
             bool keyPressed = FfxuKeys.Pressed(FfxuAction.EquipMark);
             var pad = Gamepad.current;
@@ -708,7 +709,7 @@ namespace FFXU.Runtime.UI.FieldMenu
                 if (scan > 0) GameInput.WithholdUntilReleased(scan);
             }
             if (padPressed) GameInput.WithholdPadButtonUntilReleased(0x4000);
-            int target = _hoveredGameIndex >= 0 ? _hoveredGameIndex : (_state.ListOpen ? _state.ListCursor : -1);
+            int target = _state.ListOpen ? _state.ListCursor : _hoveredGameIndex;
             if (target >= 0) CycleMarkAt(target);
         }
 
