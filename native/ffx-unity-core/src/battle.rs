@@ -2023,6 +2023,108 @@ pub fn leave_battle(mem: &mut impl Mem) -> Result<String, String> {
     }
 }
 
+/// Lane B434: what [`force_end_rule`] needs of the battle: the game's own
+/// gates for a soft reset ending it (`MsCheckSoftResetOk`, `0x00792e80`,
+/// ffx-battle process.rs:135), all readable from memory, but the voice check,
+/// which the end steps wait out themselves.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ForceEndPlace {
+    /// `STATUS`: 1 while the battle runs.
+    pub status: i8,
+    /// A battle game over is under way (`END_GAME_OVER` or `END_FORCED` 1).
+    pub game_over: bool,
+    /// `END_KIND` already set (a soft reset or an earlier forced end).
+    pub end_kind: i8,
+    /// `MsBtlReadCueLevel`: a file read is queued.
+    pub read_cue: u8,
+    /// `MsSEPtransAmount`: sound effects in transfer.
+    pub sep_trans: u32,
+    /// `RESET_WAIT` / `RESET_WAIT2`: the battle asked soft resets to wait.
+    pub reset_wait: bool,
+    /// `MsStoneEffectCheck`: a petrify shatter runs.
+    pub stone: i32,
+    /// `MsEffectCheck`: actors in a motion phase (`+0xdfb`).
+    pub effects: u32,
+    /// Host updates the battle's command state has held still
+    /// (`summon_trace::still_updates`): no cue, number, actor command,
+    /// motion, move or turn counter change.
+    pub still: u32,
+}
+
+/// Lane B434 review: how long a battle's command state must hold still
+/// before a load may end it ([`force_end_rule`]): 120 host updates, about
+/// 4 s at any game speed (a host update runs more game ticks above ×1). A
+/// battle at work (a summon's entrance at ×1, an Overdrive, a long walk)
+/// changes it every second or two; the stuck Evrae summon never did.
+pub const FORCE_END_STILL_UPDATES: u32 = 120;
+
+/// Lane B434: whether a battle a load could not leave (busy past the
+/// frontend's bound: a command that never ends, as the Evrae summon before
+/// this lane) may be ended at once through `END_KIND` 5, the end
+/// `ms_battle_process` takes the same update for a soft reset (6) or the
+/// debug forced end (5): `END_STEPS`, `MsBattleFree` and
+/// `AtelBattleEndCallback`, whose kind 5 goes back to the field
+/// (`battle_end_queue`; 6 would close the window, `PostReset`). Allowed only
+/// while the battle runs (status 1), not in game over, not already ending, and
+/// when the game's own soft-reset gates are clear; else the reason.
+pub fn force_end_rule(p: ForceEndPlace) -> Result<(), &'static str> {
+    if p.status != 1 {
+        return Err("the battle is not running (opening, ending or none)");
+    }
+    if p.game_over {
+        return Err("the battle is in game over");
+    }
+    if p.end_kind != 0 {
+        return Err("the battle is already ending");
+    }
+    if p.read_cue != 0 {
+        return Err("a battle file read is queued");
+    }
+    if p.sep_trans != 0 {
+        return Err("sound effects are in transfer");
+    }
+    if p.reset_wait {
+        return Err("the battle holds soft resets");
+    }
+    if p.stone != 0 {
+        return Err("a petrify shatter runs");
+    }
+    if p.effects != 0 {
+        return Err("an effect motion runs");
+    }
+    if p.still < FORCE_END_STILL_UPDATES {
+        return Err("the battle is still at work (its commands moved lately)");
+    }
+    Ok(())
+}
+
+/// Lane B434: ends the running battle at once through `END_KIND` 5 when
+/// [`force_end_rule`] allows it (called at the frame boundary, before the
+/// battle's next update; `still`: `summon_trace::still_updates`). The line to
+/// log, or why it is refused.
+pub fn force_end_battle(mem: &mut impl Mem, still: u32) -> Result<String, String> {
+    use ffx_battle::battle_end::bridge::{END_GAME_OVER, END_KIND};
+    use ffx_battle::menu::bridge::END_FORCED;
+    use ffx_battle::process::bridge::{RESET_WAIT, RESET_WAIT2};
+    use ffx_battle::state::bridge::{READ_CUE_LEVEL, SEP_TRANS, STONE_EFFECT};
+    let [a, b] = STONE_EFFECT.get(mem);
+    let place = ForceEndPlace {
+        status: STATUS.get(mem),
+        game_over: END_GAME_OVER.get(mem) != 0 || END_FORCED.get(mem) == 1,
+        end_kind: END_KIND.get(mem),
+        read_cue: READ_CUE_LEVEL.get(mem),
+        sep_trans: SEP_TRANS.get(mem),
+        reset_wait: RESET_WAIT.get(mem) != 0 || RESET_WAIT2.get(mem) != 0,
+        stone: i32::from(a) + i32::from(b),
+        effects: ffx_battle::minor::bridge::ms_effect_check(mem),
+        still,
+    };
+    force_end_rule(place).map_err(|why| format!("battle force end refused: {why}"))?;
+    let holds = end_holds(mem);
+    END_KIND.set(mem, 5);
+    Ok(format!("battle force end: END_KIND 5 set; the battle frees and returns to the field this update ({holds})"))
+}
+
 /// What holds the game's end steps (for the leave's log line): the command
 /// queue and damage numbers step 2 waits on, and the gates of
 /// `MsBattleCanProgress` (ffx-battle `process`), which keep the end steps from
@@ -3235,6 +3337,50 @@ mod tests {
         assert!(leave_battle(&mut mem).unwrap().contains("resuming step 1"));
         assert_eq!(mem.read::<u8>(0x0112_c9f1), 0, "END_FORCED cleared so step 1 drains");
         assert_eq!(mem.read::<u8>(0x0112_a8e0), 1, "STATUS resumed to 1");
+    }
+
+    #[test]
+    fn a_busy_battle_is_force_ended_only_where_a_soft_reset_could_end_it() {
+        // lane B434: the Evrae summon's held command (cue 1) is exactly what the rule does not look at
+        let running = ForceEndPlace { status: 1, still: FORCE_END_STILL_UPDATES, ..ForceEndPlace::default() };
+        assert_eq!(force_end_rule(running), Ok(()));
+        for (what, p) in [
+            ("not in a battle", ForceEndPlace { status: 0, ..running }),
+            ("still opening", ForceEndPlace { status: 3, ..running }),
+            ("already ending", ForceEndPlace { status: 2, ..running }),
+            ("ending later", ForceEndPlace { status: 0x1e, ..running }),
+            ("game over", ForceEndPlace { game_over: true, ..running }),
+            ("a soft reset already asked", ForceEndPlace { end_kind: 6, ..running }),
+            ("forced already", ForceEndPlace { end_kind: 5, ..running }),
+            ("a file read queued", ForceEndPlace { read_cue: 1, ..running }),
+            ("sound effects in transfer", ForceEndPlace { sep_trans: 4, ..running }),
+            ("the battle holds soft resets", ForceEndPlace { reset_wait: true, ..running }),
+            ("a petrify shatter", ForceEndPlace { stone: 1, ..running }),
+            ("an effect motion", ForceEndPlace { effects: 1, ..running }),
+            ("a battle still at work", ForceEndPlace { still: FORCE_END_STILL_UPDATES - 1, ..running }),
+        ] {
+            assert!(force_end_rule(p).is_err(), "{what}");
+        }
+    }
+
+    #[test]
+    fn force_end_sets_end_kind_5_and_nothing_else() {
+        let m = Fake::default();
+        m.put(0x0112_a8e0, &[1]); // running
+        m.put(0x0112_bde1, &[1]); // a command held in the cue, as at Evrae
+        let mut mem = Overlay::new(&m);
+        assert!(force_end_battle(&mut mem, FORCE_END_STILL_UPDATES - 1).is_err(), "a battle at work is left to end");
+        let line = force_end_battle(&mut mem, FORCE_END_STILL_UPDATES).expect("a running battle held still");
+        assert!(line.contains("END_KIND 5"), "{line}");
+        assert_eq!(mem.read::<u8>(0x0112_a8e3), 5, "END_KIND: ms_battle_process ends the battle this update");
+        assert_eq!(mem.read::<u8>(0x0112_a8e0), 1, "STATUS untouched: the end path runs from 1");
+        assert_eq!(mem.read::<u8>(0x0112_c9f1), 0, "END_FORCED untouched");
+        assert_eq!(mem.read::<u8>(0x0112_bde1), 1, "the cue is the battle's to free");
+        let mut again = Overlay::new(&m);
+        again.write(0x0112_a8e3u32, 5u8);
+        assert!(force_end_battle(&mut again, FORCE_END_STILL_UPDATES).is_err(), "asked once");
+        m.put(0x0112_c9f4, &[1]);
+        assert!(force_end_battle(&mut Overlay::new(&m), FORCE_END_STILL_UPDATES).is_err(), "game over refused");
     }
 
     #[test]
