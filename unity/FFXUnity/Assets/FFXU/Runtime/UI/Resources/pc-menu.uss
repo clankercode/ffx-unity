@@ -81,6 +81,17 @@ Button.pc-setting:hover, Button.pc-setting:focus, .pc-setting.ui-row-selected { 
 .pc-report-help { font-size: 14px; color: #ace0d4; margin: 8px 0 0 0; }
 .pc-report-input .unity-base-text-field__input { margin: 0; color: #f4f5ec; background-color: #091f29; border-width: 1px; border-color: #84c8ba; border-radius: 4px; padding: 8px 10px; font-size: 16px; white-space: normal; -unity-text-align: upper-left; --unity-cursor-color: #f4f5ec; --unity-selection-color: rgba(132, 200, 186, 0.35); }
 .pc-report-input:focus .unity-base-text-field__input { border-color: #f3c787; }
+/* Lane B387 (owner report 1444): the help line's row, with Save and Cancel buttons at its right for the mouse. Each runs
+   what its key runs (Ctrl+Enter, Esc); neither takes the focus, so the field keeps the keyboard (lane B135). */
+.pc-report-actions { flex-direction: row; align-items: center; margin: 8px 0 0 0; }
+.pc-report-actions .pc-report-help { flex-grow: 1; flex-shrink: 1; min-width: 0; margin: 0; white-space: normal; }
+Button.pc-report-btn {
+    flex-shrink: 0; min-width: 64px; height: 28px; margin: 0 0 0 8px; padding: 0 10px;
+    font-size: 14px; color: #d8eee8; background-color: #143944;
+    border-width: 1px; border-color: #4c777a; border-radius: 3px;
+}
+Button.pc-report-btn:hover { background-color: #225460; border-color: #f3c787; color: #f1e9cd; }
+Button.pc-report-btn:active { background-color: #346a72; }
 /* Lane B290: the Mods page (Esc › Mods): a filter box when the list is long, the rows scroll, the action's text and the last outcome under them. */
 .pc-mods-page { flex-direction: column; }
 .pc-mods-filter { margin: 0 12px 10px 0; min-height: 38px; flex-shrink: 0; }
