@@ -171,6 +171,8 @@ end";
             public bool HasFiles => FileCount > 0;
             /// <summary>Why it stopped, or "" (cleared by a reload).</summary>
             public string Error = "";
+            /// <summary>Lane B379: its last toast as it was said, before the pickup feed's row cut it (the Mods page's note).</summary>
+            public string ToastWhole = "";
             internal Script Script;
             internal readonly ModBudget Budget = new ModBudget();
             /// <summary>Calls left that get the load budget: a mod's first calls after (re)loading also pay one-time
@@ -573,7 +575,13 @@ end";
             var ui = new Table(script);
             ui.Set("panel", DynValue.NewCallback((c, a) => Panel(m, a), "panel"));
             ui.Set("hide_panel", DynValue.NewCallback((c, a) => { if (m.Manifest.Api >= 2) UiCall(m, "hide_panel"); _services.SetPanel(m.Id, null, null); return DynValue.Nil; }, "hide_panel"));
-            ui.Set("toast", DynValue.NewCallback((c, a) => { if (m.Manifest.Api >= 2) UiCall(m, "toast"); _services.Toast(m.Id, Clip(a.AsType(0, "toast", DataType.String).String, ToastLength), false); return DynValue.Nil; }, "toast"));
+            ui.Set("toast", DynValue.NewCallback((c, a) =>
+            {
+                if (m.Manifest.Api >= 2) UiCall(m, "toast");
+                string text = a.AsType(0, "toast", DataType.String).String;
+                Toast(m, ModToast(m.Name, text), false, Clip(text, ToastLength));
+                return DynValue.Nil;
+            }, "toast"));
             BattlersTables(m); // lanes B91/B92: every mod
             if (m.Manifest.Api >= 2) Api2(m, ffxu, ui); // lane B91
             if (m.Manifest.Api >= 3) Api3(m, ffxu); // lane B134
@@ -837,6 +845,21 @@ end";
 
         private static string Clip(string s, int most) => s == null ? "" : s.Length <= most ? s : s.Substring(0, most - 1) + "…";
 
+        /// <summary>
+        /// The one way the host shows a toast (lane B379): <paramref name="row"/> goes to the pickup feed, cut to its
+        /// one row (<see cref="ModToast"/>, <see cref="FitToast"/>), and is remembered as the mod's. When
+        /// <paramref name="whole"/> is given (what was said, before the cut), the Esc › Mods page's note shows that
+        /// instead: it has the room (lane B290, <see cref="ToastWhole"/>).
+        /// </summary>
+        private void Toast(Mod m, string row, bool error, string whole = null)
+        {
+            m.ToastWhole = Clip(whole ?? row, ToastLength);
+            _services.Toast(m.Id, row, error);
+        }
+
+        /// <summary>A mod's last toast as it was said, before the pickup feed's row cut it; "" before its first one.</summary>
+        public string ToastWhole(string modId) => Find(modId)?.ToastWhole ?? "";
+
         private static string Join(CallbackArguments a)
         {
             if (a.Count == 1) return a[0].ToPrintString();
@@ -928,7 +951,10 @@ end";
             m.Error = error ?? "failed";
             Version++;
             _services.Log(m.Id, m.Error, true);
-            _services.Toast(m.Id, $"Mod {m.Name} stopped: {Clip(m.Error, ToastLength)}", true);
+            string whole = $"Mod {m.Name} stopped: {Clip(m.Error, ToastLength)}";
+            // The mod's name is the news here (its error is on the Mods page and in the log), so this one is cut where the
+            // row ends, name first; a "who: what" toast puts what first (FitToast)
+            Toast(m, CutTo(whole, ToastRoom, true), true, whole);
             return m;
         }
 
