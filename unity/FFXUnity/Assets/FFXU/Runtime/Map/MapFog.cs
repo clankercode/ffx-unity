@@ -103,13 +103,34 @@ namespace FFXU.Runtime.RoomMap
         /// </summary>
         public static void BuildSmoothMask(byte[] bitmap, byte[] dst128, float[] scratchA, float[] scratchB)
         {
-            const int n = SmoothSize;
-            const int total = n * n;
+            const int total = SmoothSize * SmoothSize;
             if (bitmap == null || bitmap.Length < BitmapBytes || dst128 == null || dst128.Length < total
                 || scratchA == null || scratchA.Length < total || scratchB == null || scratchB.Length < total)
                 return;
 
-            // 1. 2x nearest upsample of the 64x64 binary bitmap into 128x128 scratchA.
+            BuildSmoothMaskFloat(bitmap, scratchA, scratchB);
+
+            // Quantize to R8.
+            for (int i = 0; i < total; i++)
+            {
+                int b = Mathf.RoundToInt(Mathf.Clamp01(scratchA[i]) * 255f);
+                dst128[i] = (byte)b;
+            }
+        }
+
+        /// <summary>
+        /// Computes the unquantized 128x128 blurred Remastered fog mask into <paramref name="dst128"/> (values in 0..1),
+        /// using <paramref name="scratch128"/> as the separable blur scratch buffer. Allocates nothing.
+        /// </summary>
+        public static void BuildSmoothMaskFloat(byte[] bitmap, float[] dst128, float[] scratch128)
+        {
+            const int n = SmoothSize;
+            const int total = n * n;
+            if (bitmap == null || bitmap.Length < BitmapBytes || dst128 == null || dst128.Length < total
+                || scratch128 == null || scratch128.Length < total)
+                return;
+
+            // 1. 2x nearest upsample of the 64x64 binary bitmap into 128x128 dst128.
             for (int cz = 0; cz < GridSize; cz++)
             {
                 int rowByte = cz * 8;
@@ -123,10 +144,10 @@ namespace FFXU.Runtime.RoomMap
                     {
                         float v = (bits & (1 << k)) != 0 ? 1f : 0f;
                         int x0 = xBase + k * 2;
-                        scratchA[y0 + x0] = v;
-                        scratchA[y0 + x0 + 1] = v;
-                        scratchA[y1 + x0] = v;
-                        scratchA[y1 + x0 + 1] = v;
+                        dst128[y0 + x0] = v;
+                        dst128[y0 + x0 + 1] = v;
+                        dst128[y1 + x0] = v;
+                        dst128[y1 + x0 + 1] = v;
                     }
                 }
             }
@@ -135,21 +156,21 @@ namespace FFXU.Runtime.RoomMap
             float w0 = BlurWeights[0], w1 = BlurWeights[1], w2 = BlurWeights[2], w3 = BlurWeights[3], w4 = BlurWeights[4];
             for (int pass = 0; pass < 3; pass++)
             {
-                // Horizontal: scratchA -> scratchB
+                // Horizontal: dst128 -> scratch128
                 for (int y = 0; y < n; y++)
                 {
                     int row = y * n;
                     for (int x = 0; x < n; x++)
                     {
-                        float s = scratchA[row + x] * w2;
-                        if (x >= 2) s += scratchA[row + x - 2] * w0;
-                        if (x >= 1) s += scratchA[row + x - 1] * w1;
-                        if (x + 1 < n) s += scratchA[row + x + 1] * w3;
-                        if (x + 2 < n) s += scratchA[row + x + 2] * w4;
-                        scratchB[row + x] = s;
+                        float s = dst128[row + x] * w2;
+                        if (x >= 2) s += dst128[row + x - 2] * w0;
+                        if (x >= 1) s += dst128[row + x - 1] * w1;
+                        if (x + 1 < n) s += dst128[row + x + 1] * w3;
+                        if (x + 2 < n) s += dst128[row + x + 2] * w4;
+                        scratch128[row + x] = s;
                     }
                 }
-                // Vertical: scratchB -> scratchA
+                // Vertical: scratch128 -> dst128
                 for (int y = 0; y < n; y++)
                 {
                     int row = y * n;
@@ -159,22 +180,29 @@ namespace FFXU.Runtime.RoomMap
                     int yp2 = y + 2 < n ? (y + 2) * n : -1;
                     for (int x = 0; x < n; x++)
                     {
-                        float s = scratchB[row + x] * w2;
-                        if (ym2 >= 0) s += scratchB[ym2 + x] * w0;
-                        if (ym1 >= 0) s += scratchB[ym1 + x] * w1;
-                        if (yp1 >= 0) s += scratchB[yp1 + x] * w3;
-                        if (yp2 >= 0) s += scratchB[yp2 + x] * w4;
-                        scratchA[row + x] = s;
+                        float s = scratch128[row + x] * w2;
+                        if (ym2 >= 0) s += scratch128[ym2 + x] * w0;
+                        if (ym1 >= 0) s += scratch128[ym1 + x] * w1;
+                        if (yp1 >= 0) s += scratch128[yp1 + x] * w3;
+                        if (yp2 >= 0) s += scratch128[yp2 + x] * w4;
+                        dst128[row + x] = s;
                     }
                 }
             }
+        }
 
-            // 3. Quantize to R8.
-            for (int i = 0; i < total; i++)
-            {
-                int b = Mathf.RoundToInt(Mathf.Clamp01(scratchA[i]) * 255f);
-                dst128[i] = (byte)b;
-            }
+        /// <summary>
+        /// Returns true when any bit set in <paramref name="previous"/> is cleared in <paramref name="current"/>.
+        /// Normal walking only ORs new bits in (<c>Guide_RevealFog</c>), so lost bits indicate a save load or room
+        /// reset that must snap immediately rather than animating.
+        /// </summary>
+        public static bool BitmapLostBits(byte[]? previous, byte[]? current)
+        {
+            if (previous == null || current == null || previous.Length < BitmapBytes || current.Length < BitmapBytes)
+                return false;
+            for (int i = 0; i < BitmapBytes; i++)
+                if ((previous[i] & ~current[i]) != 0) return true;
+            return false;
         }
 
         /// <summary>
@@ -284,6 +312,208 @@ namespace FFXU.Runtime.RoomMap
             x = (x & 0x3333333333333333UL) + ((x >> 2) & 0x3333333333333333UL);
             x = (x + (x >> 4)) & 0x0F0F0F0F0F0F0F0FUL;
             return (int)((x * 0x0101010101010101UL) >> 56);
+        }
+    }
+
+    /// <summary>
+    /// Lane B397 (fog-reveal): per-texel eased reveal animation for Remastered fog of war (128x128 smooth mask).
+    /// Each texel keeps its own start time and starting value so consecutive reveals while walking blend smoothly
+    /// without restarting earlier cells; room loads, save loads (including bit losses), look switches, and toggling
+    /// the setting on snap to the current bitmap immediately. Real-time clocked (independent of game speed); zero
+    /// allocations after construction and O(1) no-op once settled.
+    /// </summary>
+    public sealed class MapFogRevealState
+    {
+        /// <summary>Real-time fade duration for newly revealed fog texels (seconds).</summary>
+        public const float DefaultDuration = 0.5f;
+        private const int TexelCount = MapFog.SmoothSize * MapFog.SmoothSize;
+        private const float Epsilon = 1e-4f;
+
+        private readonly float[] _scratchA = new float[TexelCount];
+        private readonly float[] _scratchB = new float[TexelCount];
+        private readonly float[] _from = new float[TexelCount];
+        private readonly float[] _target = new float[TexelCount];
+        private readonly float[] _start = new float[TexelCount];
+        private readonly byte[] _lastBitmap = new byte[MapFog.BitmapBytes];
+        private readonly float _duration;
+        private bool _hasBitmap;
+        private double _timeOrigin;
+        private int _activeMin = TexelCount;
+        private int _activeMax = -1;
+
+        public MapFogRevealState(float duration = DefaultDuration)
+        {
+            _duration = duration > 1e-4f ? duration : DefaultDuration;
+            for (int i = 0; i < TexelCount; i++) _start[i] = -1f;
+        }
+
+        /// <summary>True while at least one texel is still fading toward its target value.</summary>
+        public bool IsAnimating => _activeMin <= _activeMax;
+
+        /// <summary>Real-time duration of each texel's reveal fade in seconds.</summary>
+        public float Duration => _duration;
+
+        /// <summary>Cubic smoothstep easing over 0..1.</summary>
+        public static float Ease(float u)
+        {
+            u = Mathf.Clamp01(u);
+            return u * u * (3f - 2f * u);
+        }
+
+        /// <summary>Clears cached state so the next <see cref="ApplyBitmap"/> snaps immediately (room change or toggle off).</summary>
+        public void Reset()
+        {
+            _hasBitmap = false;
+            _activeMin = TexelCount;
+            _activeMax = -1;
+        }
+
+        /// <summary>
+        /// Applies a new 64x64 fog bitmap at real time <paramref name="now"/>, updating <paramref name="outBytes"/>
+        /// (128x128 R8). Returns true if any byte of <paramref name="outBytes"/> changed.
+        /// </summary>
+        public bool ApplyBitmap(byte[] bitmap, double now, byte[] outBytes, bool snap)
+        {
+            if (bitmap == null || bitmap.Length < MapFog.BitmapBytes || outBytes == null || outBytes.Length < TexelCount)
+                return false;
+
+            MapFog.BuildSmoothMaskFloat(bitmap, _scratchA, _scratchB);
+            bool forceSnap = snap || !_hasBitmap || MapFog.BitmapLostBits(_lastBitmap, bitmap);
+            Buffer.BlockCopy(bitmap, 0, _lastBitmap, 0, MapFog.BitmapBytes);
+            _hasBitmap = true;
+
+            if (forceSnap)
+            {
+                _timeOrigin = now;
+                _activeMin = TexelCount;
+                _activeMax = -1;
+                for (int i = 0; i < TexelCount; i++)
+                {
+                    float v = Mathf.Clamp01(_scratchA[i]);
+                    _from[i] = v;
+                    _target[i] = v;
+                    _start[i] = -1f;
+                    outBytes[i] = (byte)Mathf.RoundToInt(v * 255f);
+                }
+                return true;
+            }
+
+            if (!IsAnimating) _timeOrigin = now;
+            float relNow = (float)Math.Max(0.0, now - _timeOrigin);
+            float invDur = 1f / _duration;
+            int newMin = TexelCount, newMax = -1;
+            bool anyChanged = false;
+
+            for (int i = 0; i < TexelCount; i++)
+            {
+                float cur;
+                float s = _start[i];
+                if (s >= 0f)
+                {
+                    float u = (relNow - s) * invDur;
+                    if (u >= 1f)
+                    {
+                        cur = _target[i];
+                        _start[i] = -1f;
+                    }
+                    else
+                    {
+                        cur = Mathf.Lerp(_from[i], _target[i], Ease(u));
+                    }
+                }
+                else
+                {
+                    cur = _target[i];
+                }
+
+                float next = Mathf.Clamp01(_scratchA[i]);
+                if (next > _target[i] + Epsilon)
+                {
+                    if (next - cur > Epsilon)
+                    {
+                        _from[i] = cur;
+                        _target[i] = next;
+                        _start[i] = relNow;
+                    }
+                    else
+                    {
+                        _from[i] = next;
+                        _target[i] = next;
+                        _start[i] = -1f;
+                        cur = next;
+                    }
+                }
+                else if (next < _target[i] - Epsilon)
+                {
+                    _from[i] = next;
+                    _target[i] = next;
+                    _start[i] = -1f;
+                    cur = next;
+                }
+
+                if (_start[i] >= 0f)
+                {
+                    if (i < newMin) newMin = i;
+                    if (i > newMax) newMax = i;
+                }
+
+                byte q = (byte)Mathf.RoundToInt(Mathf.Clamp01(cur) * 255f);
+                if (outBytes[i] != q)
+                {
+                    outBytes[i] = q;
+                    anyChanged = true;
+                }
+            }
+
+            _activeMin = newMin;
+            _activeMax = newMax;
+            return anyChanged;
+        }
+
+        /// <summary>
+        /// Advances all active texels to real time <paramref name="now"/>, updating <paramref name="outBytes"/>.
+        /// O(1) no-op when settled; zero allocations. Returns true if any byte of <paramref name="outBytes"/> changed.
+        /// </summary>
+        public bool Tick(double now, byte[] outBytes)
+        {
+            if (_activeMin > _activeMax || outBytes == null || outBytes.Length < TexelCount)
+                return false;
+
+            float relNow = (float)Math.Max(0.0, now - _timeOrigin);
+            float invDur = 1f / _duration;
+            int newMin = TexelCount, newMax = -1;
+            bool changed = false;
+
+            for (int i = _activeMin; i <= _activeMax; i++)
+            {
+                float s = _start[i];
+                if (s < 0f) continue;
+
+                float u = (relNow - s) * invDur;
+                float cur;
+                if (u >= 1f)
+                {
+                    cur = _target[i];
+                    _start[i] = -1f;
+                }
+                else
+                {
+                    cur = Mathf.Lerp(_from[i], _target[i], Ease(u));
+                    if (i < newMin) newMin = i;
+                    if (i > newMax) newMax = i;
+                }
+
+                byte q = (byte)Mathf.RoundToInt(Mathf.Clamp01(cur) * 255f);
+                if (outBytes[i] != q)
+                {
+                    outBytes[i] = q;
+                    changed = true;
+                }
+            }
+
+            _activeMin = newMin;
+            _activeMax = newMax;
+            return changed;
         }
     }
 }
