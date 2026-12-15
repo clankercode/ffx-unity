@@ -794,20 +794,34 @@ namespace FFXU.Tests
 
         // ---- lane B387: the Scan window's X ----
 
-        private static (SensorView view, SensorState st, Snapshot s) ScanWindow(bool classic)
+        private static (SensorView view, SensorState st, Snapshot s) ScanParts(bool classic)
         {
             var helpBox = new VisualElement();
             var helpLabel = new Label();
             helpBox.Add(helpLabel);
             var view = new SensorView(new VisualElement(), helpBox, helpLabel, classic);
-            var st = new SensorState();
-            byte open = SensorState.FlagInBattle | SensorState.FlagScanOpen;
-            var raw = BuildRecord(flags: open, targetActor: 0xff, targetHp: 0, targetMaxHp: 0, targetWeak: 0, targetAbsorb: 0,
-                targetImmune: 0, scanActor: 20, scanState: 4, scanName: new byte[] { 0x56 });
-            Assert.IsTrue(st.Parse(raw, raw.Length));
-            var s = new Snapshot { World = new World { Battle = true } };
-            view.RenderScan(s, new FFXU.Runtime.UI.UiText { DecodeOverrideForTest = (_, _) => "Dingo" }, st);
+            return (view, new SensorState(), new Snapshot { World = new World { Battle = true } });
+        }
+
+        private static (SensorView view, SensorState st, Snapshot s) ScanWindow(bool classic)
+        {
+            var (view, st, s) = ScanParts(classic);
+            ShowScan(view, st, s, 4, Time.realtimeSinceStartupAsDouble);
             return (view, st, s);
+        }
+
+        /// <summary>
+        /// The game's Scan window in <paramref name="state"/> of its own state machine (0: closed), rendered once at
+        /// <paramref name="now"/> (the clock the X's close is timed on).
+        /// </summary>
+        private static void ShowScan(SensorView view, SensorState st, Snapshot s, short state, double now)
+        {
+            byte flags = SensorState.FlagInBattle;
+            if (state != 0) flags |= SensorState.FlagScanOpen;
+            var raw = BuildRecord(flags: flags, targetActor: 0xff, targetHp: 0, targetMaxHp: 0, targetWeak: 0, targetAbsorb: 0,
+                targetImmune: 0, scanActor: 20, scanState: state, scanName: new byte[] { 0x56 });
+            Assert.IsTrue(st.Parse(raw, raw.Length));
+            view.RenderScanAt(s, new FFXU.Runtime.UI.UiText { DecodeOverrideForTest = (_, _) => "Dingo" }, st, now);
         }
 
         /// <summary>A left click as the button's Clickable delivers it (no panel in EditMode to dispatch one).</summary>
@@ -873,6 +887,118 @@ namespace FFXU.Tests
             view.ClickScanClose();
             Assert.AreEqual(0, SensorView.ScanCloseClicks, "nothing was tapped: there is no window to close");
             Assert.AreEqual(-1, SensorView.LastScanCloseTap);
+        }
+
+        // ---- lane B387 review: the X sends one Confirm per showing of the window, where the game reads it ----
+        //
+        // The game's Scan window has a state machine of its own (TOBtlCtrlLibraWindow): 2 slides it in (20 frames) and 3
+        // is one update, neither reads a key; 4 is the only state that reads Confirm; 5 and 6 slide it out. The window is
+        // up for FFXU from 2 to 6, so the X can be clicked while the game drops the key, and again once it is closing.
+        // The times below are the clock the X's close is timed on (ClickScanCloseAt, RenderScanAt).
+
+        [Test]
+        public void ScanXSendsOneConfirmPerShowingOfTheWindow()
+        {
+            SensorView.ScanCloseClicks = 0;
+            var (view, st, s) = ScanParts(classic: false);
+            ShowScan(view, st, s, 4, 10.0);
+            view.ClickScanCloseAt(10.0);
+            view.ClickScanCloseAt(10.1); // a double click: the second lands while the window still slides out
+            Assert.AreEqual(1, SensorView.ScanCloseClicks,
+                "one Confirm closes the window; a second would be left for whatever the battle shows after it");
+
+            ShowScan(view, st, s, 5, 10.15); // the game slides the window out: it is still up, the X with it
+            view.ClickScanCloseAt(10.2);
+            ShowScan(view, st, s, 6, 10.25);
+            view.ClickScanCloseAt(10.3);
+            Assert.AreEqual(1, SensorView.ScanCloseClicks, "and none while it slides out");
+
+            ShowScan(view, st, s, 0, 10.4);
+            ShowScan(view, st, s, 4, 11.0);
+            view.ClickScanCloseAt(11.0);
+            Assert.AreEqual(2, SensorView.ScanCloseClicks, "the window's next showing is the X's to close again");
+
+            // still listening a second after the X's Confirm: that tap never reached the game (the window lost the focus
+            // in between, which clears queued taps), so the X answers again
+            ShowScan(view, st, s, 4, 11.5);
+            view.ClickScanCloseAt(11.5);
+            Assert.AreEqual(2, SensorView.ScanCloseClicks, "within that second the X stays quiet");
+            ShowScan(view, st, s, 4, 12.0);
+            view.ClickScanCloseAt(12.0);
+            Assert.AreEqual(3, SensorView.ScanCloseClicks, "after it the X answers again");
+        }
+
+        [Test]
+        public void ScanXClickedWhileTheWindowSlidesInIsAnsweredWhenTheGameReadsConfirm()
+        {
+            SensorView.ScanCloseClicks = 0;
+            SensorView.LastScanCloseTap = -1;
+            var (view, st, s) = ScanParts(classic: false);
+            ShowScan(view, st, s, 2, 20.0);
+            Assert.IsTrue(view.ScanShown, "the window is up while the game slides it in");
+            view.ClickScanCloseAt(20.0);
+            Assert.AreEqual(0, SensorView.ScanCloseClicks, "the game drops a Confirm while the window slides in: none is sent");
+            ShowScan(view, st, s, 3, 20.4);
+            view.ClickScanCloseAt(20.4);
+            Assert.AreEqual(0, SensorView.ScanCloseClicks, "a second early click changes nothing");
+
+            ShowScan(view, st, s, 4, 20.45);
+            Assert.AreEqual(1, SensorView.ScanCloseClicks, "the game reads Confirm from here: the click is answered");
+            Assert.AreEqual(GameInput.ConfirmAction, SensorView.LastScanCloseTap, "with the game's own Confirm");
+            ShowScan(view, st, s, 4, 20.5);
+            view.ClickScanCloseAt(20.5);
+            Assert.AreEqual(1, SensorView.ScanCloseClicks, "and that is the showing's one close, early clicks included");
+        }
+
+        [Test]
+        public void ScanXStaysQuietWhileTheWindowSlidesOutAfterAKeyClosedIt()
+        {
+            SensorView.ScanCloseClicks = 0;
+            var (view, st, s) = ScanParts(classic: true);
+            ShowScan(view, st, s, 5, 30.0); // Confirm on the keyboard: the game slides the window out, the X is still up
+            view.ClickScanCloseAt(30.0);
+            ShowScan(view, st, s, 6, 30.1);
+            view.ClickScanCloseAt(30.1);
+            Assert.AreEqual(0, SensorView.ScanCloseClicks, "nothing to close: a Confirm now would be left for the battle menu");
+
+            ShowScan(view, st, s, 0, 30.2);
+            ShowScan(view, st, s, 4, 31.0);
+            view.ClickScanCloseAt(31.0);
+            Assert.AreEqual(1, SensorView.ScanCloseClicks, "the window's next showing is closed by the X");
+        }
+
+        [Test]
+        public void AnEarlyClickOnTheScanXIsNotKeptForTheNextShowingOfTheWindow()
+        {
+            SensorView.ScanCloseClicks = 0;
+            var (view, st, s) = ScanParts(classic: false);
+
+            // asked while sliding in; a key closed the window before the game read a key
+            ShowScan(view, st, s, 2, 40.0);
+            view.ClickScanCloseAt(40.0);
+            ShowScan(view, st, s, 5, 40.3);
+            ShowScan(view, st, s, 0, 40.4);
+            ShowScan(view, st, s, 4, 41.0);
+            Assert.AreEqual(0, SensorView.ScanCloseClicks, "nothing was asked of this showing");
+
+            // asked in state 3; the window closed and came back between two frames (the state only rises within a showing)
+            ShowScan(view, st, s, 3, 41.1);
+            view.ClickScanCloseAt(41.1);
+            ShowScan(view, st, s, 2, 41.2);
+            ShowScan(view, st, s, 4, 41.3);
+            Assert.AreEqual(0, SensorView.ScanCloseClicks, "the click was for the showing before");
+        }
+
+        [Test]
+        public void TheScanXsButtonDoubleClickTapsConfirmOnce()
+        {
+            // the button's own path (its Clickable, the real clock): the same one close per showing
+            SensorView.ScanCloseClicks = 0;
+            var (view, _, _) = ScanWindow(classic: false);
+            var x = view.ScanPanel.Q<Button>("scan-close");
+            Click(x);
+            Click(x);
+            Assert.AreEqual(1, SensorView.ScanCloseClicks, "two clicks on the button, one Confirm");
         }
     }
 }
