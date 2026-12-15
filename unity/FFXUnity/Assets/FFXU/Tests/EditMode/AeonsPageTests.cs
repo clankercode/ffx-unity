@@ -1096,5 +1096,59 @@ namespace FFXU.Tests
             Assert.That(cleared, Has.No.Member(ExtraMenusDriver.ScanCancel),
                 "Back must not clear Cancel taps");
         }
+
+        [Test]
+        public void AeonPreloadYieldsDuringCharacterLoadsAndLoadHold()
+        {
+            var settled = new Snapshot { World = new World { Level = "/map/sins/sins02/", CharactersLoading = 0 } };
+            Assert.That(FFXU.Runtime.DebugTools.AeonModelCache.ShouldYield(settled, "/map/sins/sins02/", loadHoldActive: false),
+                Is.False, "settled room allows preload");
+
+            var charLoading = new Snapshot { World = new World { Level = "/map/titl/titl02/", CharactersLoading = 5 } };
+            Assert.That(FFXU.Runtime.DebugTools.AeonModelCache.ShouldYield(charLoading, "/map/titl/titl02/", loadHoldActive: false),
+                Is.True, "must yield while native is loading room characters");
+
+            Assert.That(FFXU.Runtime.DebugTools.AeonModelCache.ShouldYield(settled, "/map/sins/sins02/", loadHoldActive: true),
+                Is.True, "must yield while StateView3D room load hold is active");
+        }
+
+        [Test]
+        public void TryAttachCachedCleansUpPendingFallbackInstantiate()
+        {
+            var shader = UnityEngine.Shader.Find("Universal Render Pipeline/Unlit") ?? UnityEngine.Shader.Find("Sprites/Default");
+            var mat = new UnityEngine.Material(shader);
+            var mesh = new UnityEngine.Mesh
+            {
+                vertices = new[] { new UnityEngine.Vector3(-0.5f, 0, 0), new UnityEngine.Vector3(0.5f, 0, 0), new UnityEngine.Vector3(0, 1, 0) },
+                triangles = new[] { 0, 1, 2 },
+            };
+            mesh.RecalculateBounds();
+            try
+            {
+                var go = new UnityEngine.GameObject("s001");
+                go.AddComponent<UnityEngine.MeshFilter>().sharedMesh = mesh;
+                var mr = go.AddComponent<UnityEngine.MeshRenderer>();
+                mr.sharedMaterial = mat;
+                var inst = new ClassicLibrary.Instance(go);
+                inst.Parts.Add(new ClassicLibrary.Part(mr, mesh, default, 0, 0));
+                Assert.That(FFXU.Runtime.DebugTools.AeonModelCache.RegisterForTest("s001", inst), Is.True);
+
+                using var preview = new FFXU.Runtime.DebugTools.EnemyModelPreview(64, idle: true);
+                var pending = new System.Threading.Tasks.TaskCompletionSource<ClassicLibrary.Instance?>();
+                preview.SetPendingInstantiateForTest(pending.Task);
+                Assert.That(preview.HasPendingInstantiateForTest, Is.True);
+
+                Assert.That(preview.TryAttachCachedForTest("s001"), Is.True);
+                Assert.That(preview.HasPendingInstantiateForTest, Is.False,
+                    "borrowing a cached entry must detach any in-flight fallback instantiation task");
+                pending.SetResult(null);
+            }
+            finally
+            {
+                FFXU.Runtime.DebugTools.AeonModelCache.ResetForTests();
+                UnityEngine.Object.DestroyImmediate(mat);
+                UnityEngine.Object.DestroyImmediate(mesh);
+            }
+        }
     }
 }
