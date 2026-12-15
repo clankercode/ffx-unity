@@ -140,6 +140,18 @@ of it as of Skip FMV (`MessageView.SkipFmvRect`). Settings › Graphics › Movi
 default) turns it off; `--skip-cutscene-button=on|off` overrides. Lua: nothing new is exposed. The pacer must run on
 the game's own update, under the native core's observer, which Lua cannot reach; the button is one more lower-left
 Skip button beside two C# ones, driving the C# skip controller.
+Lane B385 (owner report 2026-12-15, "skip cutscene button comes up in blitzball intermission screen"): the scene rule
+(`CutsceneSkip.CanStartInEngine`) takes a cutscene to be "no control, nothing asked", which is all a blitzball screen
+is too (the half-time score card 212, the team menus 347 between their windows: no control, no choice, no menu slot),
+so the button came up on the card after 4 s and the chord would have started a x16 skip through it. The skip now reads
+one named set, `CutsceneSkip.BlitzRooms`: every room whose event is `bltz*` (62, 212, 340, 347, 352, 355, 356, 359),
+for the button, the chord and the stop reason (`StopReason.Blitzball`). The story scenes around Luca's match are the
+stadium's own events (`lchb08`, `lchb13`, `lchb06`, `lchb00`) and stay cutscenes. The pacer's map list above still
+names the pool alone: no skip can be running when the game comes into another blitzball room, and C# stops it on its
+next frame. A room is the right rule only where every screen of the room is the game's: a raw-pad mini-game inside a
+story scene (the Jecht Shot, `swin0000` w32: a loop with no control call, choice or menu of its own) can still show
+the button today; its rule is the native mini-game marker (`minigame.rs`, `FfxGame.MinigameState`), which B385 did not
+add (it runs through `PauseView`, shared code).
 
 ### The PC menu (lane B7)
 
