@@ -692,7 +692,7 @@ namespace FFXU.Tests
                 }
             }
             TestContext.Out.WriteLine($"{texts} toast texts, {cut} cut, {listed} listed");
-            Assert.That(texts, Is.EqualTo(6), "the bundled toast texts this test reads");
+            Assert.That(texts, Is.EqualTo(7), "the bundled toast texts this test reads");
             Assert.That(problems, Is.Empty);
         }
 

@@ -37,19 +37,24 @@ pub unsafe extern "C" fn ffxu_blitz_state(g: *mut Game, out: *mut u8, cap: u32) 
 /// with a closing 0 into `buf` when `cap` exceeds its length. Returns the
 /// length, 0 when the dictionary isn't loaded or the entry is out of range, or
 /// -1 without a game. Read at the update boundary like the record (both
-/// dictionaries once, again when the game loads another).
+/// dictionaries once, again when the game loads another); a miss asks the game
+/// thread to read them at its next boundary (API 25, also outside a match).
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ffxu_blitz_name(g: *mut Game, dict: u32, entry: u32, buf: *mut u8, cap: u32) -> i32 {
     if g.is_null() {
         return -1;
     }
     unsafe {
-        with_game(g, |_| {
+        with_game(g, |g| {
             let out = (!buf.is_null() && cap > 0).then(|| {
                 // SAFETY: the caller passes at least `cap` writable bytes.
                 std::slice::from_raw_parts_mut(buf, cap as usize)
             });
             let len = crate::blitz::copy_name(dict, entry, out);
+            if len == 0 && g.shared().is_some() {
+                // read at the next update boundary on the game thread, never here (the game may be loading it)
+                crate::blitz::request_names();
+            }
             i32::try_from(len).unwrap_or(-1)
         })
     }
@@ -60,6 +65,8 @@ pub unsafe extern "C" fn ffxu_blitz_name(g: *mut Game, dict: u32, entry: u32, bu
 const _: () = assert!(crate::blitz::BYTES == 848 && crate::blitz::BYTES_V1 == 384 && crate::blitz::BYTES_V2 == 800);
 // Lane B384: the blitz scorers wire record ("FXBS" v1) is fixed at 96 bytes.
 const _: () = assert!(crate::blitz_scorers::BYTES == 96);
+// Lane B389: the Set Techs menu wire record ("FXBT" v1) is fixed at 172 bytes.
+const _: () = assert!(crate::blitz_tech_menu::BYTES == 172);
 
 /// Lane B384: copies the newest update's blitzball top-scorers record ("FXBS" v1, 96 bytes) into
 /// `out` (`cap` at least 96) and returns 96 while a Spira League or Yevon Cup tournament match or
@@ -79,6 +86,57 @@ pub unsafe extern "C" fn ffxu_blitz_scorers(g: *mut Game, out: *mut u8, cap: u32
                 return 0;
             }
             let encoded = crate::blitz_scorers::encode(&s);
+            // SAFETY: the caller passes at least `cap` writable bytes.
+            std::ptr::copy_nonoverlapping(encoded.as_ptr(), out, encoded.len());
+            i32::try_from(encoded.len()).unwrap_or(0)
+        })
+    }
+}
+
+/// API 25: reads the save's Spira League or Yevon Cup top scorers on demand ("FXBS" v1, 96 bytes) into
+/// `out` (`cap` at least 96) and returns 96, including on the main stadium menu and on the field whenever a
+/// post-Luca save is loaded. `comp`: 0 auto, 1 league, 2 tournament. Returns 0 when unavailable or invalid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_blitz_competition_scorers(g: *mut Game, comp: u32, out: *mut u8, cap: u32) -> i32 {
+    if out.is_null() || (cap as usize) < crate::blitz_scorers::BYTES || comp > 2 {
+        return 0;
+    }
+    unsafe {
+        with_game(g, |g| {
+            let Some(shared) = g.shared() else {
+                return 0;
+            };
+            let blitz = crate::blitz::is_active().then(crate::blitz::state);
+            #[allow(clippy::cast_possible_truncation)] // checked <= 2
+            let Some(s) = crate::blitz_scorers::read_competition(shared.arena(), comp as u8, blitz.as_ref()) else {
+                return 0;
+            };
+            let encoded = crate::blitz_scorers::encode(&s);
+            // SAFETY: the caller passes at least `cap` writable bytes.
+            std::ptr::copy_nonoverlapping(encoded.as_ptr(), out, encoded.len());
+            i32::try_from(encoded.len()).unwrap_or(0)
+        })
+    }
+}
+
+/// Lane B389: copies the newest update's Set Techs menu record ("FXBT" v1, 172 bytes) into `out`
+/// (`cap` at least 172) and returns 172 while `bltz0200`'s Set Techs screens run, or 0 without a
+/// game, without enough room, or outside Set Techs.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_blitz_tech_menu(g: *mut Game, out: *mut u8, cap: u32) -> i32 {
+    if out.is_null() || (cap as usize) < crate::blitz_tech_menu::BYTES {
+        return 0;
+    }
+    unsafe {
+        with_game(g, |_| {
+            if !crate::blitz_tech_menu::is_active() {
+                return 0;
+            }
+            let s = crate::blitz_tech_menu::state();
+            if (s.flags & crate::blitz_tech_menu::FLAG_ACTIVE) == 0 {
+                return 0;
+            }
+            let encoded = crate::blitz_tech_menu::encode(&s);
             // SAFETY: the caller passes at least `cap` writable bytes.
             std::ptr::copy_nonoverlapping(encoded.as_ptr(), out, encoded.len());
             i32::try_from(encoded.len()).unwrap_or(0)
@@ -165,5 +223,18 @@ mod tests {
         assert_eq!(unsafe { super::ffxu_blitz_scorers(std::ptr::null_mut(), out.as_mut_ptr(), cap - 1) }, 0);
         assert_eq!(unsafe { super::ffxu_blitz_scorers(std::ptr::null_mut(), std::ptr::null_mut(), cap) }, 0);
         assert_eq!(unsafe { super::ffxu_blitz_scorers(std::ptr::null_mut(), out.as_mut_ptr(), cap) }, 0);
+        assert_eq!(unsafe { super::ffxu_blitz_competition_scorers(std::ptr::null_mut(), 0, out.as_mut_ptr(), cap - 1) }, 0);
+        assert_eq!(unsafe { super::ffxu_blitz_competition_scorers(std::ptr::null_mut(), 3, out.as_mut_ptr(), cap) }, 0);
+        assert_eq!(unsafe { super::ffxu_blitz_competition_scorers(std::ptr::null_mut(), 0, out.as_mut_ptr(), cap) }, 0);
+    }
+
+    #[test]
+    fn tech_menu_abi_refuses_null_and_short_buffers() {
+        let mut out = [0u8; crate::blitz_tech_menu::BYTES];
+        let cap = u32::try_from(crate::blitz_tech_menu::BYTES).unwrap_or(0);
+        // SAFETY: null game / null out / short buffer are refused before writing.
+        assert_eq!(unsafe { super::ffxu_blitz_tech_menu(std::ptr::null_mut(), out.as_mut_ptr(), cap - 1) }, 0);
+        assert_eq!(unsafe { super::ffxu_blitz_tech_menu(std::ptr::null_mut(), std::ptr::null_mut(), cap) }, 0);
+        assert_eq!(unsafe { super::ffxu_blitz_tech_menu(std::ptr::null_mut(), out.as_mut_ptr(), cap) }, 0);
     }
 }

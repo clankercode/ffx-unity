@@ -326,10 +326,13 @@ namespace FFXU.Tests
         }
 
         // Lane B280: a new size relayouts the whole panel (about 34 ms of UI Toolkit work at 1080p, measured), so a
-        // held drag shows each stop on the row (knob, value) and the UI takes it when the drag rests or ends: never a
-        // relayout per stop passed. Moves within the stop shown cost nothing and allocate nothing.
+        // held drag shows each stop on the row (knob, value) and the UI takes it when the drag ends: never a relayout
+        // per stop passed. Moves within the stop shown cost nothing and allocate nothing.
+        // Lane B395 (owner report 2026-12-15_1801): not at a rest either. The relayout a rest applied moved and
+        // resized the track under the pointer, so the next move took another stop and the next rest applied that:
+        // the scale changed from under the mouse twice or more in one drag.
         [Test]
-        public void AHeldDragShowsEachStopAndAppliesItOnARestOrTheRelease()
+        public void AHeldDragAppliesItsStopOnTheReleaseOnlyNeverOnARest()
         {
             float saved = UserSettings.Current.UiScale;
             try
@@ -346,7 +349,7 @@ namespace FFXU.Tests
                     Assert.That(row.Dragging, Is.True, "still held");
                     Assert.That(UserSettings.Current.UiScale, Is.EqualTo(1f).Within(1e-6f),
                         "the size waits while it moves");
-                    row.Tick(true, i * 0.016); // held and moving: no rest yet
+                    row.Tick(true, i * 0.016); // held and moving
                 }
                 Assert.That(row.ValueText, Is.EqualTo("60%"), "the row shows the stop under the pointer");
                 Assert.That(row.Position, Is.EqualTo(sixty).Within(1e-5f), "the knob sits on it");
@@ -357,16 +360,25 @@ namespace FFXU.Tests
                 for (int i = 0; i < 100; i++) row.Dragged(sixty + (i % 3) * 1e-4f);
                 long bytes = GC.GetAllocatedBytesForCurrentThread() - before;
                 Assert.That(bytes, Is.EqualTo(0), "holding the slider within a stop allocates nothing");
-                // a rest on the stop applies it, once (its last move was at 0.64 s)
-                row.Tick(true, 0.64 + PcMenuScaleRow.RestSeconds - 0.05);
-                Assert.That(UserSettings.Current.UiScale, Is.EqualTo(1f).Within(1e-6f), "not before the rest");
-                row.Tick(true, 0.64 + PcMenuScaleRow.RestSeconds + 0.01);
-                Assert.That(UserSettings.Current.UiScale, Is.EqualTo(0.6f).Within(1e-6f), "a rest applies the stop");
-                Assert.That(row.Pending, Is.False);
+                // lane B395: a rest on the stop applies nothing, however long (ten seconds of held ticks)
+                for (int i = 0; i < 600; i++)
+                {
+                    row.Tick(true, 0.64 + i * 0.016);
+                    Assert.That(UserSettings.Current.UiScale, Is.EqualTo(1f).Within(1e-6f),
+                        $"a held drag applies nothing on a rest (tick {i})");
+                }
+                Assert.That(row.Pending, Is.True, "the stop is still only shown");
                 Assert.That(row.Dragging, Is.True, "and the drag goes on");
+                // the pointer jitters a pixel either side of the same stop, held between: still nothing
+                for (int i = 0; i < 60; i++)
+                {
+                    row.Dragged(sixty + ((i % 3) - 1) * 1e-4f);
+                    row.Tick(true, 20 + i * 0.1);
+                }
+                Assert.That(UserSettings.Current.UiScale, Is.EqualTo(1f).Within(1e-6f), "jitter on a stop applies nothing");
                 // a further move, then the release applies where it ended
                 row.Dragged(InterfaceScale.ToPosition(0.5f));
-                Assert.That(UserSettings.Current.UiScale, Is.EqualTo(0.6f).Within(1e-6f));
+                Assert.That(UserSettings.Current.UiScale, Is.EqualTo(1f).Within(1e-6f), "still held: nothing yet");
                 row.Release();
                 Assert.That(row.Dragging, Is.False);
                 Assert.That(UserSettings.Current.UiScale, Is.EqualTo(0.5f).Within(1e-6f),
@@ -488,5 +500,43 @@ namespace FFXU.Tests
             }
             finally { UserSettings.Current.UiScale = saved; }
         }
+
+        // Lane B395: the class, not the one slider. A slider whose change rescales the layout it sits in applies on
+        // release. Audio does not rescale the layout, so it may apply live. Subtitle size resizes the subtitle
+        // windows, not this panel, so it may apply live. The census is the rows this panel builds.
+        [Test]
+        public void ASliderThatRescalesItsOwnLayoutAppliesOnRelease()
+        {
+            var options = OpenOptions();
+            var scale = options.ScaleRowForTest;
+            Assert.That(scale, Is.Not.Null, "the panel builds an Interface scale row");
+            float saved = UserSettings.Current.UiScale;
+            try
+            {
+                UserSettings.Current.UiScale = 1f;
+                scale.PressForTest();
+                scale.Dragged(InterfaceScale.ToPosition(0.55f));
+                for (int i = 0; i < 40; i++) scale.Tick(true, i);
+                Assert.That(UserSettings.Current.UiScale, Is.EqualTo(1f).Within(1e-6f),
+                    "Interface scale rescales this panel, so a held drag writes nothing");
+                scale.Release();
+                Assert.That(UserSettings.Current.UiScale, Is.EqualTo(0.55f).Within(1e-4f));
+            }
+            finally { UserSettings.Current.UiScale = saved; }
+
+            var sub = options.SubtitleScaleRowForTest;
+            Assert.That(sub, Is.Not.Null, "the panel builds a Subtitle size row");
+            // Subtitle size does not move this panel. Its live apply is the other half of the rule.
+            float savedSub = UserSettings.Current.SubtitleScale;
+            try
+            {
+                UserSettings.Current.SubtitleScale = 1f;
+                sub.Dragged(FFXU.Runtime.UI.SubtitleScale.ToPosition(1.5f));
+                Assert.That(UserSettings.Current.SubtitleScale, Is.EqualTo(1.5f).Within(1e-3f),
+                    "Subtitle size does not rescale this panel, so it applies as it moves");
+            }
+            finally { UserSettings.Current.SubtitleScale = savedSub; }
+        }
+
     }
 }

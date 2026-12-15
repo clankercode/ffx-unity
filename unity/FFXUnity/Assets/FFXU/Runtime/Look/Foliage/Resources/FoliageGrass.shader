@@ -49,9 +49,9 @@ Shader "Hidden/FFXU/Look/FoliageGrass"
         GrassVaryings o;
         GrassBlade b = _Blades[_InstanceBase + (int)svInstanceID];
         float k = i.p.z, y = i.p.y;
-        float seed = frac(b.seed + k * .3183);
-        float h1 = FoliageHash(seed * 17.31 + 1.7), h2 = FoliageHash(seed * 29.17 + 5.3);
-        float h3 = FoliageHash(seed * 41.93 + 9.1), h4 = FoliageHash(b.seed * 53.7 + 2.9);
+        float seed = FoliageHash2(b.seed, 3.0 + k * 7.0);
+        float h1 = FoliageHash2(seed, 5.0), h2 = FoliageHash2(seed, 7.0);
+        float h3 = FoliageHash2(seed, 9.0), h4 = FoliageHash2(b.seed, 13.0);
 
         // the ground under the clump: its colour, and whether grass grows there
         float4 g = SAMPLE_TEXTURE2D_LOD(_Tex, sampler_Tex, b.uv + _UvOffset.xy, 1);
@@ -69,7 +69,7 @@ Shader "Hidden/FFXU/Look/FoliageGrass"
         float edgeScale = 1 + saturate(b.edge) * .62;
         float height = lerp(1.5, 4.5, h1 * h1) * edgeScale * fade * alive;
         float halfWidth = lerp(.15, .3, h2) * (1 - .8 * pow(y, 1.5));
-        float angle = b.seed * 6.2831853 + k * 2.0944 + (h3 - .5) * .9;
+        float angle = FoliageHash2(b.seed, 1.0) * 6.2831853 + k * 2.0944 + (h3 - .5) * 1.1;
         float2 across = float2(cos(angle), sin(angle));
         float2 facing = float2(-across.y, across.x);
         float2 rootOffset = facing * (h2 - .5) * .5 + across * (h3 - .5) * .4;

@@ -37,6 +37,23 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void DifferentToastsWithinASecondAreTwoRows()
+        {
+            // lane B396: mod toasts all come as id 0 of their kind; two different messages close together (a mod
+            // stopped for its budget, then another mod's refusal) are two rows, never one row with the first's words
+            var feed = Feed();
+            feed.Add(10, 0, 1, "Slow Poke took too long", 20);
+            feed.Add(10, 0, 1, "Primer Helper: cheats are off", 20.4);
+            Assert.That(feed.Count, Is.EqualTo(2));
+            Assert.That(feed.RowText(0), Is.EqualTo("Slow Poke took too long"));
+            Assert.That(feed.RowText(1), Is.EqualTo("Primer Helper: cheats are off"));
+            feed.Add(1, 0, 1, "Mod A: saved", 21);
+            feed.Add(1, 0, 1, "Mod A: saved", 21.3); // the same words again still merge
+            Assert.That(feed.Count, Is.EqualTo(3));
+            Assert.That(feed.RowText(2), Is.EqualTo("Mod A: saved"));
+        }
+
+        [Test]
         public void AtMostFourRowsNewestAtTheBottom()
         {
             var feed = Feed();
