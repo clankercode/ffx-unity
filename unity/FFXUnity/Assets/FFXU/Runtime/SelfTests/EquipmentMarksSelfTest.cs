@@ -774,7 +774,15 @@ namespace FFXU.Runtime.SelfTests
                 {
                     if (choices != null && choices.Shown && choices.ShownRows > 0)
                     {
-                        if (SelfTestInput.TapIfIdle(host, CancelScan, 2)) nextTap = now + 0.35;
+                        int leave = choices.ShownRows - 1;
+                        if (choices.Cursor < leave)
+                        {
+                            if (SelfTestInput.TapIfIdle(host, DownScan, 2)) nextTap = now + 0.25;
+                        }
+                        else if (SelfTestInput.TapIfIdle(host, ConfirmScan, 2))
+                        {
+                            nextTap = now + 0.45;
+                        }
                     }
                     else if (snap != null && snap.Messages.Count > 0)
                     {
