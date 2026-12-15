@@ -421,11 +421,13 @@ namespace FFXU.Runtime.UI.FieldMenu
             return EquipmentModel.SlotDots(slots, filled);
         }
 
+        private const byte MemberCount = 18; // 0..7 party (+ Seymour), 8..17 aeons
+
         private static byte OwnerOf(in ExtraMenusRowExt e, byte recordCharacter, bool hasRecordCharacter)
         {
-            if (e.OwnerChr != 0xff) return e.OwnerChr;
-            if (e.EquippedBy != 0xff) return e.EquippedBy;
-            return hasRecordCharacter && recordCharacter != 0xff ? recordCharacter : (byte)0xff;
+            if (e.OwnerChr < MemberCount) return e.OwnerChr;
+            if (e.EquippedBy < MemberCount) return e.EquippedBy;
+            return hasRecordCharacter && recordCharacter < MemberCount ? recordCharacter : (byte)0xff;
         }
 
         private void BuildGear(ExtraMenusState st, Snapshot s, IExtraMenusText t, int hover, EquipmentMarksStore markStore)
@@ -443,7 +445,7 @@ namespace FFXU.Runtime.UI.FieldMenu
                     GameIndex = game, Name = t.GearName(r.GearRecord), Detail = Dots(e),
                     Price = SellValue.RowText(e.SellPrice, e.SellKnown),
                     // greyed, and its click still goes to the game, which answers with its own notice
-                    Badge = owner != 0xff ? t.Member(owner) : "",
+                    Badge = owner < MemberCount ? t.Member(owner) : "",
                     Equipped = e.IsEquipped,
                     Mark = rowMark,
                     Enabled = true,
@@ -485,7 +487,7 @@ namespace FFXU.Runtime.UI.FieldMenu
             }
             PieceName = name;
             byte owner = OwnerOf(in e, pieceChr, hasPieceChr);
-            PieceWearer = owner != 0xff ? t.Member(owner) : "";
+            PieceWearer = owner < MemberCount ? t.Member(owner) : "";
             PieceEquipped = e.IsEquipped;
             PiecePrice = SellValue.CardText(e.SellPrice, e.SellKnown);
             PieceMark = markStore.GetMark(GearIdentity.FromExtraMenusPiece(pieceId, pieceNameId, pieceKind,
