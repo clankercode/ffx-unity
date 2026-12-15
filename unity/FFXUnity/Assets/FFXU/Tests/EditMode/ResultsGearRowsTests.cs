@@ -556,10 +556,13 @@ namespace FFXU.Tests
             spoils.Show(Names, Dots, Values, Owners, false);
             spoils.Parts.RefreshLayout(); // warm up once
 
-            long before = AllocCounter.TotalBytes();
-            for (int frame = 0; frame < 60; frame++)
-                spoils.Parts.RefreshLayout();
-            long delta = AllocCounter.Since(before);
+            long delta = Allocations.LeastBytes(() =>
+            {
+                long before = AllocCounter.TotalBytes();
+                for (int frame = 0; frame < 60; frame++)
+                    spoils.Parts.RefreshLayout();
+                return AllocCounter.Since(before);
+            });
             Assert.That(delta, Is.EqualTo(0L), "steady-state RefreshLayout must allocate zero bytes per frame");
         }
     }

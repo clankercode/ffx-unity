@@ -214,15 +214,13 @@ namespace FFXU.Tests.EditMode
             AllocCounter.ResetSourceForTest();
             Assert.That(AllocCounter.Available, Is.True, "AllocCounter must be available in EditMode");
 
-            long minBytes = long.MaxValue;
-            for (int attempt = 0; attempt < 5 && minBytes > 0; attempt++)
+            long minBytes = Allocations.LeastBytes(() =>
             {
                 long before = AllocCounter.TotalBytes();
                 for (int i = 0; i < 64; i++)
                     _input.Poll(_game, focused: true, captured: false, update: update++);
-                long delta = AllocCounter.Since(before);
-                if (delta >= 0 && delta < minBytes) minBytes = delta;
-            }
+                return AllocCounter.Since(before);
+            });
             Assert.That(minBytes, Is.EqualTo(0), "GameInput.Poll must allocate 0 bytes per frame");
 
             Allocations.None("GameInput.Poll steady state", () =>
