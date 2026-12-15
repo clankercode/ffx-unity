@@ -140,6 +140,40 @@ namespace FFXU.Tests.EditMode
             state.Battlers[0] = mb;
             reg.SyncBuiltIns(state, classic: false);
             Assert.That(reg.Find(ModBadge.BuiltInModId, 20, "status_doom"), Is.Null, "dead battler drops Doom badge");
+
+            // Party member (index 0, Enemy == false) with Doom + finite Sleep + 0xfe/0xff permanent statuses
+            state.Battlers.Clear();
+            var party = new ModBattler
+            {
+                Index = 0,
+                Enemy = false,
+                Name = "Tidus",
+                HasStatusMask = true,
+                StatusMask = (1UL << BattleStatuses.BitDoom) | (1UL << BattleStatuses.BitHaste)
+                    | (1UL << BattleStatuses.BitProtect) | (1UL << BattleStatuses.BitShell),
+                HasStatusCounters = true,
+                DoomCounter = 5,
+                DoomStart = 5,
+            };
+            party.SetStatusCounter(11, 4);    // Haste: 4 turns -> SHOW in Remastered
+            party.SetStatusCounter(4, 0xfe);  // Protect: 0xfe permanent -> DO NOT SHOW
+            party.SetStatusCounter(3, 0xff);  // Shell: 0xff forever -> DO NOT SHOW
+            state.Battlers.Add(party);
+
+            reg.SyncBuiltIns(state, classic: false);
+            var partyDoom = reg.Find(ModBadge.BuiltInModId, 0, "status_doom");
+            Assert.That(partyDoom, Is.Not.Null, "Doom badge must also render on party members");
+            Assert.That(partyDoom.Text, Is.EqualTo("DOOM 5"));
+            Assert.That(reg.Find(ModBadge.BuiltInModId, 0, "status_haste")?.Text, Is.EqualTo("HST 4"));
+            Assert.That(reg.Find(ModBadge.BuiltInModId, 0, "status_protect"), Is.Null, "0xfe counter must not show");
+            Assert.That(reg.Find(ModBadge.BuiltInModId, 0, "status_shell"), Is.Null, "0xff counter must not show");
+
+            reg.SyncBuiltIns(state, classic: true);
+            var partyClassicDoom = reg.Find(ModBadge.BuiltInModId, 0, "status_doom");
+            Assert.That(partyClassicDoom, Is.Not.Null);
+            Assert.That(partyClassicDoom.Text, Is.EqualTo("5"));
+            Assert.That(partyClassicDoom.Bare, Is.True);
+            Assert.That(reg.Find(ModBadge.BuiltInModId, 0, "status_haste"), Is.Null, "Classic omits non-Doom counted statuses on party");
         }
 
         [Test]
@@ -576,6 +610,94 @@ end)
             }
             long after = GC.GetAllocatedBytesForCurrentThread();
             Assert.That(after - before, Is.EqualTo(0L), "steady-state 3-enemy badge sync + layout + anchor smoothing must allocate 0 bytes/frame");
+        }
+
+        [Test]
+        public void Api20BadgesValidateInputsEnforcePerBattlerBoundsIsolateModsAndClearOnBattleEndAndReload()
+        {
+            string dir = Path.Combine(Path.GetTempPath(), "ffxu-api20-strict-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(dir);
+            try
+            {
+                string modA = Path.Combine(dir, "moda");
+                Directory.CreateDirectory(modA);
+                File.WriteAllText(Path.Combine(modA, "mod.toml"), "id = \"moda\"\nname = \"Mod A\"\nversion = \"1.0.0\"\napi = 20\nenabled = true\n");
+                File.WriteAllText(Path.Combine(modA, "main.lua"), @"
+ffxu.on('update', function()
+  local e0 = ffxu.state.enemies[1]
+  ffxu.log('nodoom=' .. tostring(e0.doom_counter) .. '/' .. tostring(e0.doom_start))
+  local okSpaceId = pcall(ffxu.badges.set, 20, 'bad id', { text = 'A' })
+  local okLongId = pcall(ffxu.badges.set, 20, string.rep('a', 49), { text = 'A' })
+  local okBadCol = pcall(ffxu.badges.set, 20, 'c1', { text = 'A', color = 'notacolor' })
+  local okBadHex = pcall(ffxu.badges.set, 20, 'c2', { text = 'A', color = '#zzzzzz' })
+  local okBadBg = pcall(ffxu.badges.set, 20, 'c3', { text = 'A', bg = true })
+  local okInfPri = pcall(ffxu.badges.set, 20, 'c4', { text = 'A', priority = 1/0 })
+  local okBadTxt = pcall(ffxu.badges.set, 20, 'c5', { text = {} })
+  ffxu.log('valid=' .. tostring(okSpaceId) .. ',' .. tostring(okLongId) .. ',' .. tostring(okBadCol)
+    .. ',' .. tostring(okBadHex) .. ',' .. tostring(okBadBg) .. ',' .. tostring(okInfPri) .. ',' .. tostring(okBadTxt))
+
+  -- Register 8 badges on battler 20 (hits per-mod per-battler cap); 9th must fail; updating existing must succeed
+  for i = 1, 8 do
+    ffxu.badges.set(20, 'b' .. i, { text = 'T' .. i, priority = i })
+  end
+  local okCap = pcall(ffxu.badges.set, 20, 'b9', { text = 'T9' })
+  local okUpdate = pcall(ffxu.badges.set, 20, 'b1', { text = 'UPDATED' })
+  ffxu.log('cap=' .. tostring(okCap) .. ',upd=' .. tostring(okUpdate))
+end)
+");
+
+                string modB = Path.Combine(dir, "modb");
+                Directory.CreateDirectory(modB);
+                File.WriteAllText(Path.Combine(modB, "mod.toml"), "id = \"modb\"\nname = \"Mod B\"\nversion = \"1.0.0\"\napi = 20\nenabled = true\n");
+                File.WriteAllText(Path.Combine(modB, "main.lua"), @"
+ffxu.on('update', function()
+  ffxu.badges.set(20, 'b1', { text = 'MODB', priority = 10 })
+  local removedOther = ffxu.badges.remove(20, 'b2')
+  local clearedCount = ffxu.badges.clear(20)
+  ffxu.log('iso=' .. tostring(removedOther) .. ',' .. tostring(clearedCount))
+  ffxu.badges.set(20, 'keep', { text = 'STAY' })
+end)
+");
+
+                var services = new FakeServices();
+                var state = new ModState { Battle = true, Update = 1 };
+                state.Battlers.Add(new ModBattler
+                {
+                    Index = 20, Enemy = true, Name = "Ghost",
+                    HasStatusMask = true, StatusMask = 0UL, // Doom NOT active, even though +0x5c9 holds monster doom_init=7
+                    HasStatusCounters = true, DoomCounter = 0, DoomStart = 7,
+                });
+
+                var host = new ModHost(services, state, _ => true, () => 0);
+                host.LoadAll(dir, null);
+                Assert.That(host.Find("moda").Running, Is.True, host.Find("moda").Error);
+                Assert.That(host.Find("modb").Running, Is.True, host.Find("modb").Error);
+
+                host.Fire(ModEvent.Update);
+
+                Assert.That(services.Logs, Does.Contain("moda:nodoom=0/0"), "doom_start must be 0 when Doom status bit is inactive");
+                Assert.That(services.Logs, Does.Contain("moda:valid=false,false,false,false,false,false,false"), "invalid badge inputs must be rejected");
+                Assert.That(services.Logs, Does.Contain("moda:cap=false,upd=true"), "per-battler cap must reject overflow while allowing updates");
+                Assert.That(services.Logs, Does.Contain("modb:iso=false,1"), "mod B remove/clear must only affect mod B's own badges");
+                Assert.That(host.Badges.CountForMod("moda"), Is.EqualTo(8), "mod B clear must not delete mod A's badges");
+                Assert.That(host.Badges.Find("moda", 20, "b1")?.Text, Is.EqualTo("UPDATED"));
+                Assert.That(host.Badges.CountForMod("modb"), Is.EqualTo(1));
+
+                // Reloading mod B clears only mod B's badges
+                host.Reload("modb");
+                Assert.That(host.Badges.CountForMod("modb"), Is.EqualTo(0), "reloading mod B must clear its badges");
+                Assert.That(host.Badges.CountForMod("moda"), Is.EqualTo(8), "reloading mod B must keep mod A's badges");
+
+                // BattleEnd clears all badges even when mod A has no battle_end handler
+                state.Battle = false;
+                host.Fire(ModEvent.BattleEnd, 5.0, "won");
+                Assert.That(host.Badges.CountForMod("moda"), Is.EqualTo(0), "BattleEnd must clear badges from mods without a battle_end handler");
+                Assert.That(host.Badges.Badges.Count, Is.EqualTo(0));
+            }
+            finally
+            {
+                try { if (Directory.Exists(dir)) Directory.Delete(dir, true); } catch { }
+            }
         }
     }
 }
