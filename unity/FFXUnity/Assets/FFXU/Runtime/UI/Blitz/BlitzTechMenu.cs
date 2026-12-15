@@ -84,6 +84,7 @@ namespace FFXU.Runtime.UI.Blitz
         internal const int Columns = 3;
         internal const int TechRowsPerCol = 10;
         internal const int WindowSetSlots = 0;
+        internal const int WindowRosterList = 1;
         internal const int WindowTechGrid = 4;
         internal const int WindowHpKeyTechs = 5;
 
@@ -251,12 +252,15 @@ namespace FFXU.Runtime.UI.Blitz
             if (techId <= 0)
                 return new BlitzTechCellInfo(0, BlitzTechCellKind.Empty, 0, false, false, -1);
             bool key = state.IsKeyTech(techId);
+            int eqSlot = state.EquippedSlotOf(techId);
+            if (eqSlot >= 0)
+            {
+                short cost = state.CostOf(techId);
+                return new BlitzTechCellInfo(techId, BlitzTechCellKind.LearnedSet, cost, key, false, eqSlot);
+            }
             if (state.IsLearned(techId))
             {
                 short cost = state.CostOf(techId);
-                int eqSlot = state.EquippedSlotOf(techId);
-                if (eqSlot >= 0)
-                    return new BlitzTechCellInfo(techId, BlitzTechCellKind.LearnedSet, cost, key, false, eqSlot);
                 bool overHp = state.ExceedsHpToEquip(techId);
                 return new BlitzTechCellInfo(techId, BlitzTechCellKind.LearnedAvailable, cost, key, overHp, -1);
             }
@@ -274,15 +278,17 @@ namespace FFXU.Runtime.UI.Blitz
 
         /// <summary>
         /// Bitmask of <see cref="MessageView"/> windows to hide while the Set Techs grid is open:
-        /// Remastered hides windows 0 (bare set slots), 4 (raw 3-col grid), and 5 (bare HP/Key Techs);
-        /// Classic keeps window 4 and hides windows 0 and 5 (replaced by the clean footer under window 4).
+        /// Remastered hides windows 0 (bare set slots), 1 (background Set Techs roster list that would bleed
+        /// behind the card while already named in the header), 4 (raw 3-col grid), and 5 (bare HP/Key Techs),
+        /// while keeping window 3 (hovered tech description) cleanly visible above the card;
+        /// Classic keeps windows 1 and 4 and hides only colliding bare windows 0 and 5.
         /// </summary>
         internal static uint HiddenMessageMask(BlitzState? blitz, BlitzTechMenuState? menu, bool classic, bool blocked)
         {
             if (blocked || !IsTechGridWindowOpen(blitz) || menu == null || !menu.GridOpen) return 0u;
             return classic
                 ? (1u << WindowSetSlots) | (1u << WindowHpKeyTechs)
-                : (1u << WindowSetSlots) | (1u << WindowTechGrid) | (1u << WindowHpKeyTechs);
+                : (1u << WindowSetSlots) | (1u << WindowRosterList) | (1u << WindowTechGrid) | (1u << WindowHpKeyTechs);
         }
 
         internal static BlitzTechRemasteredLayout ComputeRemasteredLayout(Vector2 panelSize)
@@ -302,7 +308,7 @@ namespace FFXU.Runtime.UI.Blitz
             float availH = Mathf.Max(0f, maxBottom - minTop);
 
             float headerH = Mathf.Clamp(Mathf.Round(frame.height * 0.042f), 26f, 34f);
-            float footerH = Mathf.Clamp(Mathf.Round(frame.height * 0.105f), 54f, 84f);
+            float footerH = Mathf.Clamp(Mathf.Round(frame.height * 0.068f), 48f, 62f);
             float chromeH = CardPadTop + CardPadBottom + headerH + 6f + FooterSepHeight + footerH;
             float availGridH = Mathf.Max(0f, availH - chromeH);
             float rowH = Mathf.Clamp(Mathf.Floor((availGridH - ActionGap) / (TechRowsPerCol + 1)), MinRowHeight, MaxRowHeight);
@@ -348,7 +354,9 @@ namespace FFXU.Runtime.UI.Blitz
             var frame = MessageView.DesignFrame(panelSize);
             float maxW = Mathf.Max(0f, panelSize.x - 2f * ViewportInset);
             float maxH = Mathf.Max(0f, panelSize.y - 2f * ViewportInset);
-            float wantW = footerSize.x > 1f ? footerSize.x : frame.width * 0.91f;
+            float wantW = window4Box.HasValue && window4Box.Value.width > 1f
+                ? window4Box.Value.width
+                : (footerSize.x > 1f ? footerSize.x : frame.width * 0.91f);
             float w = Mathf.Min(wantW, maxW);
             float h = Mathf.Min(footerSize.y > 1f ? footerSize.y : 72f, maxH);
 
@@ -389,7 +397,8 @@ namespace FFXU.Runtime.UI.Blitz
             _card.style.top = _layout.CardRect.y;
             _card.style.width = _layout.CardRect.width;
             _card.style.maxWidth = _layout.CardRect.width;
-            _card.style.minHeight = _layout.CardRect.height;
+            _card.style.height = StyleKeyword.Auto;
+            _card.style.maxHeight = Mathf.Max(0f, _panelSize.y - ViewportInset - _layout.CardRect.y);
             _grid.SetCells(_layout.Cells);
         }
 
@@ -398,11 +407,14 @@ namespace FFXU.Runtime.UI.Blitz
             if (!(_panelSize.x > 0f) || !(_panelSize.y > 0f)) return;
             var frame = MessageView.DesignFrame(_panelSize);
             float maxW = Mathf.Max(0f, _panelSize.x - 2f * ViewportInset);
-            float wantW = Mathf.Min(frame.width * 0.91f, maxW);
+            float baseW = _lastWindow4Box.HasValue && _lastWindow4Box.Value.width > 1f
+                ? _lastWindow4Box.Value.width
+                : frame.width * 0.91f;
+            float wantW = Mathf.Min(baseW, maxW);
             _classicCard.style.width = wantW;
             _classicCard.style.maxWidth = wantW;
             var cur = _classicCard.layout.size;
-            var size = new Vector2(wantW, !float.IsNaN(cur.y) && cur.y > 1f ? cur.y : 72f);
+            var size = new Vector2(wantW, !float.IsNaN(cur.y) && cur.y > 1f ? cur.y : 58f);
             var r = ComputeClassicFooterRect(_panelSize, _lastWindow4Box, size);
             _classicCard.style.left = r.x;
             _classicCard.style.top = r.y;
