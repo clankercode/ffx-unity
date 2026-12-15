@@ -35,6 +35,10 @@ namespace FFXU.Runtime.Effects.Remaster
     /// body's radius (default 10.5, a small fiend's), so one big death can be measured against the old fixed dozen.
     /// The cost line reports main-thread work less the frame-limit/present waits, render-thread work and GPU time,
     /// each with mean/p95/p99.
+    /// Lane B428: a fallback death (no game effect part: a boss's own end, an enemy aeon, a Magus Sister) owns no
+    /// game draw to hide, so it passes by when it went off (<see cref="ReleaseOk"/>): at the game's dissolve, or our
+    /// fade only once the game stopped drawing the body. <c>--fx-plant-hold-cap=N</c> plants the old N-update wait cap,
+    /// which must fail the check (a dead sister faded while the game still draws her).
     /// </summary>
     internal sealed partial class FxSelfTest { }
 
@@ -136,6 +140,49 @@ namespace FFXU.Runtime.Effects.Remaster
             Finish(false, $"the game's {key} event (update {e.Update}) was left to the game's own effect: "
                 + (EffectReplacements.WhyOff(key) ?? $"its replacement refused it [{handler?.Describe()}]") + "; " + Summary());
         }
+        // Lane B428: the deaths taken, a native one (the game's effect part, whose draws are skipped) apart from a
+        // fallback one (no part: a boss's own end, an enemy aeon, a Magus Sister), and how each fallback one went off
+        private int _nativeTaken, _fallbackTaken, _fallbackReleased, _badReleases;
+        private string _badRelease;
+        internal void Took(in FxEvent e)
+        {
+            if (!Mine(e)) return;
+            if (RemasterRuntime.IsFallbackDeath(e)) _fallbackTaken++;
+            else _nativeTaken++;
+        }
+        internal void Released(in FxEvent e, RemasterRuntime.FallbackRelease release, bool bodyDrawn, bool gameDissolves)
+        {
+            if (!Mine(e)) return;
+            _fallbackReleased++;
+            Debug.Log($"ffx selftest {Name}: fallback death slot {e.Slot} (update {e.Update}) went off as {release} "
+                + $"(body drawn {bodyDrawn}, the game dissolves it {gameDissolves})");
+            if (ReleaseOk(release, bodyDrawn, gameDissolves)) return;
+            _badReleases++;
+            _badRelease ??= $"slot {e.Slot} {release} with body drawn {bodyDrawn}, game dissolving {gameDissolves}";
+        }
+
+        /// <summary>
+        /// Lane B428: a fallback death goes off right when the game ends the body: <see cref="RemasterRuntime.FallbackRelease.Fire"/>
+        /// only at the game's own dissolve, <see cref="RemasterRuntime.FallbackRelease.FireAndFade"/> only for a body the game
+        /// no longer draws (so our fade never hides one the game still shows: no early fade, no forced end of a kept
+        /// body). A dropped death made no pyreflies.
+        /// </summary>
+        internal static bool ReleaseOk(RemasterRuntime.FallbackRelease release, bool bodyDrawn, bool gameDissolves) => release switch
+        {
+            RemasterRuntime.FallbackRelease.Fire => gameDissolves,
+            RemasterRuntime.FallbackRelease.FireAndFade => !bodyDrawn && !gameDissolves,
+            _ => false,
+        };
+
+        /// <summary>
+        /// Lane B428: the deaths' part of the pass. A native death is judged by the game's death draws it hid (they
+        /// carry its owner). A fallback death has no game part, so no draw of it to hide: it is judged by when it went
+        /// off instead: every one taken went off, each by <see cref="ReleaseOk"/>.
+        /// </summary>
+        internal static bool DeathsOk(int nativeTaken, long skippedDraws, int fallbackTaken, int fallbackReleased, int badReleases) =>
+            nativeTaken + fallbackTaken > 0 && (nativeTaken == 0 || skippedDraws > 0)
+            && fallbackReleased >= fallbackTaken && badReleases == 0;
+
         internal void Fired(in FxEvent e)
         {
             if (!Mine(e)) return;
@@ -213,7 +260,10 @@ namespace FFXU.Runtime.Effects.Remaster
                 // every fiend's model was there before the fight, so every burst must have come from its body
                 // and every burst is drawn by the pyreflies' own pass (in the renderer's own it is under the map's sheets)
                 bool bodies = !(handler is PyreSmoke p) || p.FromBody == p.Started && p.PassFrames > 0;
-                bool ok = _runtime.Taken >= _wanted && EffectReplacements.SkippedDraws > 0 && handler != null && handler.Started >= _wanted && bodies
+                bool deaths = _pyreflies
+                    ? DeathsOk(_nativeTaken, EffectReplacements.SkippedDraws, _fallbackTaken, _fallbackReleased, _badReleases)
+                    : EffectReplacements.SkippedDraws > 0;
+                bool ok = _runtime.Taken >= _wanted && deaths && handler != null && handler.Started >= _wanted && bodies
                     && _pausedFrames > 3 && _pauseDrift == 0 && EffectsRuntime.Instance.Draw.FxOwnerMisses == 0
                     && EffectsRuntime.Instance.Draw.FxEarlyDraws == 0;
                 // lane B202 (--fx-jobs-ab with --shot-dir): the held frame drawn by PyreSmoke's managed and Burst builds
@@ -674,6 +724,7 @@ namespace FFXU.Runtime.Effects.Remaster
             var handler = EffectReplacements.Find(Key);
             var camera = StateView3D.ClassicCamera;
             return $"{_events} event(s) from the game, {_runtime.Taken} taken, {_fired} shown, {EffectReplacements.SkippedDraws} classic draw(s) skipped, "
+                + (_pyreflies ? $"deaths {_nativeTaken} native + {_fallbackTaken} fallback, {_fallbackReleased} fallback went off, {_badReleases} wrongly{(_badRelease == null ? "" : $" (first: {_badRelease})")}, " : "")
                 + (camera == null ? "" : $"camera at {camera.transform.position} depth mode {camera.depthTextureMode}, ")
                 + $"replacement {(handler == null ? "none" : $"started {handler.Started}, showing {handler.Showing} [{handler.Describe()}]")}, "
                 + $"{_captured} picture(s), {_frames} frame(s) with dt {(_maxDt > 0 ? _minDt * 1000 : 0):F2}..{_maxDt * 1000:F2} ms, "

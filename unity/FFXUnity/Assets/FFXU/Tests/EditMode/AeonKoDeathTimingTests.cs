@@ -93,6 +93,46 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void TheSelfTestPassesAFallbackDeathByWhenItWentOffNotBySkippedDraws()
+        {
+            // Lane B428: a fallback death owns no game draw, so 0 skipped draws is right for it; the live Magus Sisters
+            // run (3 fallback deaths, all Fire at the game's dissolve) must pass, a native death still needs its draws
+            Assert.That(FxSelfTest.DeathsOk(nativeTaken: 0, skippedDraws: 0, fallbackTaken: 3, fallbackReleased: 3, badReleases: 0), Is.True);
+            Assert.That(FxSelfTest.DeathsOk(1, 0, 0, 0, 0), Is.False, "a native death whose game draws were never hidden");
+            Assert.That(FxSelfTest.DeathsOk(1, 12, 0, 0, 0), Is.True);
+            Assert.That(FxSelfTest.DeathsOk(0, 0, 0, 0, 0), Is.False, "no death taken at all");
+            Assert.That(FxSelfTest.DeathsOk(0, 0, 3, 2, 0), Is.False, "a sister still held when the check ran: no pyreflies for her");
+            Assert.That(FxSelfTest.DeathsOk(0, 0, 3, 3, 1), Is.False, "one went off wrongly");
+        }
+
+        [Test]
+        public void APlantedEarlyFadeOrForcedReleaseFailsTheSelfTestsRule()
+        {
+            Assert.That(FxSelfTest.ReleaseOk(Release.Fire, bodyDrawn: true, gameDissolves: true), Is.True, "the game's dissolve");
+            Assert.That(FxSelfTest.ReleaseOk(Release.Fire, bodyDrawn: false, gameDissolves: true), Is.True);
+            Assert.That(FxSelfTest.ReleaseOk(Release.FireAndFade, bodyDrawn: false, gameDissolves: false), Is.True, "the game dropped it");
+            // planted faults: the old 150-update cap (our fade over a body the game still draws, the owner's bug),
+            // pyreflies before the game's end of the body, our fade over the game's own dissolve, a dropped death
+            Assert.That(FxSelfTest.ReleaseOk(Release.FireAndFade, bodyDrawn: true, gameDissolves: false), Is.False, "forced end of a kept body");
+            Assert.That(FxSelfTest.ReleaseOk(Release.Fire, bodyDrawn: true, gameDissolves: false), Is.False, "early pyreflies");
+            Assert.That(FxSelfTest.ReleaseOk(Release.FireAndFade, bodyDrawn: false, gameDissolves: true), Is.False, "our fade over the game's");
+            Assert.That(FxSelfTest.ReleaseOk(Release.Drop, bodyDrawn: false, gameDissolves: false), Is.False, "a dropped death");
+            Assert.That(FxSelfTest.ReleaseOk(Release.Hold, bodyDrawn: true, gameDissolves: false), Is.False);
+            // the old cap, replayed over the group: the first two sisters go off as FireAndFade while drawn
+            uint[] deaths = { 1181, 1243, 1700 };
+            int bad = 0;
+            foreach (uint d in deaths)
+            {
+                uint at = d + RemasterRuntime.FallbackHoldCap;
+                bool drawn = at < 1712, dissolves = at >= 1712;
+                var r = dissolves ? Release.Fire : Release.FireAndFade;
+                if (!FxSelfTest.ReleaseOk(r, drawn, dissolves)) bad++;
+            }
+            Assert.That(bad, Is.EqualTo(2));
+            Assert.That(FxSelfTest.DeathsOk(0, 0, 3, 3, bad), Is.False, "the old cap fails the check");
+        }
+
+        [Test]
         public void TheFallbackFadeNeverHidesABodyTheGameDissolves()
         {
             Assert.That(StateView3D.YieldToGame(0f, vfxDrawn: true), Is.EqualTo(-1f), "fade ended, the game still dissolves it: the game's alpha decides");

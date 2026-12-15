@@ -89,6 +89,7 @@ namespace FFXU.Runtime.Effects.Remaster
                 }
                 if (EffectReplacements.Take(e, s.World.Level) is not EffectReplacement handler) { _test?.Left(e, s); continue; }
                 Taken++;
+                _test?.Took(e);
                 if (_pending.Count < 256) _pending.Add(new Pending { Event = e, Handler = handler });
             }
         }
@@ -117,6 +118,7 @@ namespace FFXU.Runtime.Effects.Remaster
                 if (_clock.Shown < due && due - _clock.Shown < 90) { _pending[kept++] = p; continue; }
                 bool fallback = IsFallbackDeath(p.Event);
                 var release = FallbackRelease.Fire;
+                bool bodyDrawn = false, gameDissolves = false;
                 if (fallback)
                 {
                     // Review (B181): the native side sends a death without a game effect part a few updates after the
@@ -124,9 +126,14 @@ namespace FFXU.Runtime.Effects.Remaster
                     // enemy aeon's departure dissolve (magic 161, drawn by the game's VFX pass) or a boss popped out
                     // of the draw. The pyreflies wait for it, so they start with the game's death, never before.
                     ushort slot = (ushort)p.Event.Slot;
-                    release = Release(BodyDrawn(s, slot), world.GameDissolves(slot), s.Update, p.Event.Update);
+                    bodyDrawn = BodyDrawn(s, slot);
+                    gameDissolves = world.GameDissolves(slot);
+                    release = Release(bodyDrawn, gameDissolves, s.Update, p.Event.Update);
+                    // dev check (--fx-plant-hold-cap=N): the old wait cap back, so the self-test's rule is seen to fail
+                    if (release == FallbackRelease.Hold && PlantHoldCap > 0 && s.Update - p.Event.Update >= PlantHoldCap)
+                        release = FallbackRelease.FireAndFade;
                     if (release == FallbackRelease.Hold) { _pending[kept++] = p; continue; }
-                    if (release == FallbackRelease.Drop) continue;
+                    if (release == FallbackRelease.Drop) { _test?.Released(p.Event, release, bodyDrawn, gameDissolves); continue; }
                 }
                 else if (_clock.Shown - due > 90) continue;
                 var actor = p.Event.Slot >= 0 ? world.ActorRoot((ushort)p.Event.Slot) : null;
@@ -137,6 +144,7 @@ namespace FFXU.Runtime.Effects.Remaster
                 // (B181): never over a body the game dissolves itself; its own alpha is the fade.
                 if (fallback && release == FallbackRelease.FireAndFade)
                     world.FadeActor((ushort)p.Event.Slot, s.Update + 1, 16);
+                if (fallback) _test?.Released(p.Event, release, bodyDrawn, gameDissolves);
                 _test?.Fired(p.Event);
             }
             _pending.RemoveRange(kept, _pending.Count - kept);
@@ -185,6 +193,9 @@ namespace FFXU.Runtime.Effects.Remaster
         /// so no wait cap applies; the hold ends with the game's own end of the body or with the level.
         /// </summary>
         public const uint FallbackHoldCap = 150;
+
+        /// <summary>Dev check only (<c>--fx-plant-hold-cap=N</c>, 0 = off): a planted fault, the old wait cap.</summary>
+        private static readonly uint PlantHoldCap = (uint)Math.Max(GameSettings.Int("fx-plant-hold-cap", 0), 0);
 
         /// <summary>
         /// Review (B181): when a fallback death (<see cref="IsFallbackDeath"/>) made at <paramref name="eventUpdate"/> goes
