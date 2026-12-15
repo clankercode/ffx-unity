@@ -298,6 +298,24 @@ namespace FFXU.Runtime.UI.Blitz
                 : (1u << WindowSetSlots) | (1u << WindowRosterList) | (1u << WindowTechGrid) | (1u << WindowHpKeyTechs);
         }
 
+        internal static bool HasActiveWindow4(Snapshot? snap)
+        {
+            if (snap == null) return false;
+            for (int i = 0; i < snap.Messages.Count; i++)
+            {
+                var m = snap.Messages[i];
+                if (m.Window == WindowTechGrid && (m.State == 1 || m.State == 2)) return true;
+            }
+            return false;
+        }
+
+        internal static uint HiddenMessageMask(BlitzState? blitz, BlitzTechMenuState? menu, Snapshot? snap, bool classic, bool blocked)
+        {
+            if (snap != null && (snap.World.Battle || !MessageView.IsBlitzEvent(snap.World.Event) || !HasActiveWindow4(snap)))
+                return 0u;
+            return HiddenMessageMask(blitz, menu, classic, blocked);
+        }
+
         internal static BlitzTechRemasteredLayout ComputeRemasteredLayout(Vector2 panelSize)
         {
             if (!(panelSize.x > 0f) || !(panelSize.y > 0f))
@@ -480,6 +498,7 @@ namespace FFXU.Runtime.UI.Blitz
             _lastRenderKey = 0;
             _lastCursor = int.MinValue;
             _lastScope = int.MinValue;
+            _lastSnap = null;
         }
 
         internal void Cover(bool blocked)
@@ -516,7 +535,14 @@ namespace FFXU.Runtime.UI.Blitz
             bool classic = Looks.LiveLook.Classic;
             _lastClassic = classic;
 
-            if (blocked || s.World.Battle || (!allowNoGame && text?.Game == null) || !IsTechGridWindowOpen(blitz) || !menu.GridOpen)
+            if (blocked)
+            {
+                if (_remasteredShown) { _remasteredShown = false; Ui.Show(_card, false); _grid.ClearIntent(); }
+                if (_classicShown) { _classicShown = false; Ui.Show(_classicCard, false); }
+                return;
+            }
+            if (s.World.Battle || !MessageView.IsBlitzEvent(s.World.Event)
+                || (!allowNoGame && text?.Game == null) || !IsTechGridWindowOpen(blitz) || !menu.GridOpen || !HasActiveWindow4(s))
             {
                 Hide();
                 return;
