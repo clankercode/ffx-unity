@@ -25,6 +25,10 @@ namespace FFXU.Modding
     /// cheat-mods-off refusal, "Learn all primers from my saves" and "Learn all 26", quick-saves, reloads and checks the
     /// letters stay; with <c>--primer-lines=K</c> it then plays the save's scene and wants K Al Bhed lines drawn with
     /// every letter known.
+    /// Lane B396: with <c>--primer-copies=N</c> it writes N more copies of the save (Anywhere slots 1000 and up), scans
+    /// them from Esc › Mods (the menu open) and again with the window's own button, wants Primer Helper still running
+    /// with its rows bounded, then trips a small test mod's budget and pictures Esc › Mods › Logs
+    /// (<c>{prefix}-06-logs.png</c>) with both mods' lines.
     /// </summary>
     [DefaultExecutionOrder(210)]
     internal sealed class PrimerHelperSelfTest : MonoBehaviour
@@ -35,7 +39,8 @@ namespace FFXU.Modding
         private string _folder = "", _bundled = "", _shotsDir = "", _prefix = "primer-helper";
         private bool _done, _started;
         private double _begun, _nextTap;
-        private int _wantLines, _lineSeconds = 60;
+        private int _wantLines, _lineSeconds = 60, _copies;
+        private const string SlowId = "slow-poke";
         private readonly MessageWindows _windows = new MessageWindows();
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -54,6 +59,7 @@ namespace FFXU.Modding
             if (!string.IsNullOrEmpty(prefix)) test._prefix = prefix;
             test._wantLines = GameSettings.Int("primer-lines", 0);
             test._lineSeconds = GameSettings.Int("primer-seconds", 60);
+            test._copies = GameSettings.Int("primer-copies", 0);
             try { test.Prepare(); }
             catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
             {
@@ -83,6 +89,17 @@ namespace FFXU.Modding
             // lane B396: Primer Helper is on by default now; an older copy (off by default) is switched on here
             if (text.Contains("enabled = false")) File.WriteAllText(toml, text.Replace("enabled = false", "enabled = true"));
             else if (!text.Contains("enabled = true")) throw new IOException("primer-helper/mod.toml has no 'enabled' line");
+            if (_copies > 0)
+            {
+                // lane B396: a developer's mod whose one action loops past its budget, for the Logs page's stopped line
+                string slow = Path.Combine(_folder, SlowId);
+                Directory.CreateDirectory(slow);
+                File.WriteAllText(Path.Combine(slow, "mod.toml"),
+                    "id = \"" + SlowId + "\"\nname = \"Slow Poke\"\nversion = \"1.0\"\napi = 22\n");
+                File.WriteAllText(Path.Combine(slow, "main.lua"),
+                    "ffxu.log('ready: its action loops past its budget')\n"
+                    + "ffxu.menu.action('loop', 'Loop forever', function() while true do end end)\n");
+            }
         }
 
         private void Awake() => _begun = Time.realtimeSinceStartupAsDouble;
@@ -199,6 +216,14 @@ namespace FFXU.Modding
                     Finish(false, $"the scan does not list {want}: {names}");
                     yield break;
                 }
+
+            if (_copies > 0)
+            {
+                string why = null;
+                yield return ManySaves(rt, ui, host, game, packed, union, w => why = w);
+                if (why != null) { Finish(false, why); yield break; }
+                if (_done) yield break;
+            }
 
             // 3. the bundled mod's window (pinned from Esc › Mods)
             string actionError = rt.Host.RunAction(ModId, "toggle-window");
@@ -381,8 +406,123 @@ namespace FFXU.Modding
             }
 
             Finish(true, $"developer save: 0x{(uint)known0:x7} known; scanned {scan.Scanned} saves in {scan.Milliseconds} ms ({scan.BytesRead} bytes), union 0x{union:x7} ({scan.UnionCount}); "
+                + (_copies > 0 ? _manyNote + "; " : "")
                 + $"learned from the saves and all 26 (0x{(uint)known1:x7}) after cheat-off refusal; quick save {quick.ShortName} + reload keeps all 26; "
                 + $"{lines} Al Bhed line(s) drawn in full; pictures in {_shotsDir}");
+        }
+
+        private string _manyNote = "";
+
+        /// <summary>
+        /// Lane B396: <see cref="_copies"/> more copies of the save, scanned from Esc › Mods (the menu open) and with the
+        /// window's own button; Primer Helper keeps running, its rows bounded; then Slow Poke is stopped for its budget and
+        /// Esc › Mods › Logs is pictured. Sets <paramref name="fail"/> on a failure.
+        /// </summary>
+        private IEnumerator ManySaves(ModRuntime rt, Ui ui, GameHost host, FfxGame game, byte[] packed, uint union, Action<string> fail)
+        {
+            string log = "ffx selftest primer-helper: ";
+            var helper = rt.Host.Find(ModId);
+            if (helper == null || !helper.Running) { fail("Primer Helper is not running before the copies: " + helper?.Error); yield break; }
+            for (int i = 0; i < _copies; i++) WriteSave(false, 1000 + i, packed, 0x0000_007f | (1u << (i % 25)));
+            Debug.Log(log + $"wrote {_copies} copies (Anywhere slots 1000..{999 + _copies})");
+
+            // a. from Esc › Mods: the menu is open while the scan runs and its result comes
+            ui.Pause.Open(host, game, false);
+            double until = Now() + 5;
+            while (Now() < until && !ui.Pause.Blocking) yield return null;
+            if (!ui.Pause.Blocking) { fail("the Esc menu did not open"); yield break; }
+            ui.Pause.SelectHome(PauseView.HomeRow.Mods);
+            yield return null;
+            if (ui.Pause.Screen != "Mods") { fail("Esc › Mods did not open: " + ui.Pause.Screen); yield break; }
+            // TakeFinishedPrimerScan(true) is a look at the last finished scan: wait for one that is not the earlier one
+            PrimerScanResult before = rt.TakeFinishedPrimerScan(true), scan = null;
+            string started = rt.Host.RunAction(ModId, "scan-saves");
+            if (started != null) { fail("Esc › Mods scan: " + started); yield break; }
+            until = Now() + 120;
+            while (Now() < until && ((scan = rt.TakeFinishedPrimerScan(true)) == null || ReferenceEquals(scan, before))) yield return null;
+            if (ReferenceEquals(scan, before)) scan = null;
+            if (scan == null) { fail("the Esc › Mods scan of the copies did not finish in 120 s"); yield break; }
+            for (int f = 0; f < 10; f++) yield return null;   // the primers_scanned handler and a few frames of drawing
+            Debug.Log(log + $"Esc › Mods scan: {scan.Scanned} saves in {scan.Milliseconds} ms ({scan.BytesRead} bytes); "
+                + $"Primer Helper running={helper.Running} steps={helper.BudgetSteps} error='{helper.Error}'");
+            if (scan.Scanned < _copies) { fail($"the scan saw {scan.Scanned} saves, wanted at least {_copies}"); yield break; }
+            if (!rt.Host.Find(ModId).Running) { fail("Primer Helper stopped after the Esc › Mods scan: " + rt.Host.Find(ModId).Error); yield break; }
+            ui.Pause.Resume();
+            until = Now() + 5;
+            while (Now() < until && ui.Pause.Blocking) yield return null;
+
+            // b. the window's own "Scan all my saves" button (the sphere screen's window): the result is drawn, bounded
+            string toggled = rt.Host.RunAction(ModId, "toggle-window");
+            if (toggled != null) { fail("toggle-window: " + toggled); yield break; }
+            until = Now() + 5;
+            while (Now() < until && !rt.IsWindowShown(ModId, ModId)) yield return null;
+            var win = rt.Window(ModId, ModId);
+            if (win == null) { fail("the primer-helper window did not open for the copies"); yield break; }
+            int scanIdx = FindButtonIndex(win, "Scan all my saves");
+            if (scanIdx < 0) { fail("no scan button in the window: " + Rows(win)); yield break; }
+            before = rt.TakeFinishedPrimerScan(true);
+            rt.Host.Click(win, scanIdx);
+            until = Now() + 120;
+            while (Now() < until && ((scan = rt.TakeFinishedPrimerScan(true)) == null || ReferenceEquals(scan, before))) yield return null;
+            if (ReferenceEquals(scan, before)) scan = null;
+            if (scan == null) { fail("the window's scan of the copies did not finish in 120 s"); yield break; }
+            for (int f = 0; f < 10; f++) yield return null;
+            helper = rt.Host.Find(ModId);
+            win = rt.Window(ModId, ModId);
+            int listIdx = win == null ? -1 : FindItemIndex(win, ModItemKind.List);
+            int rows = listIdx < 0 ? 0 : win.Items[listIdx].Rows.Count;
+            string lastRow = rows > 0 ? win.Items[listIdx].Rows[rows - 1] : "";
+            Debug.Log(log + $"window scan: {scan.Scanned} saves in {scan.Milliseconds} ms; Primer Helper running={helper.Running} "
+                + $"steps={helper.BudgetSteps} rows={rows} last='{lastRow}'");
+            if (!helper.Running) { fail("Primer Helper stopped after the window's scan: " + helper.Error); yield break; }
+            if (rows == 0 || rows > 9 || !lastRow.StartsWith("... ", StringComparison.Ordinal))
+            {
+                fail($"the window's rows are not bounded ({rows} rows, last '{lastRow}'): {Rows(win)}");
+                yield break;
+            }
+            yield return CaptureShot(Path.Combine(_shotsDir, $"{_prefix}-05-many-window.png"));
+            rt.Host.RunAction(ModId, "toggle-window");   // closed again for the rest of the check
+
+            // c. Slow Poke's action loops: it is stopped for its budget, said plainly; then Esc › Mods › Logs
+            var slow = rt.Host.Find(SlowId);
+            if (slow == null || !slow.Running) { fail("the Slow Poke test mod is not running: " + slow?.Error); yield break; }
+            for (int i = 0; i <= ModHost.WarmUpCalls && rt.Host.Find(SlowId).Running; i++)
+            {
+                rt.Host.RunAction(SlowId, "loop");
+                yield return null;
+            }
+            slow = rt.Host.Find(SlowId);
+            string toast = rt.Host.ToastWhole(SlowId);
+            Debug.Log(log + $"Slow Poke running={slow.Running} error='{slow.Error}' toast='{toast}'");
+            if (slow.Running || toast != "Slow Poke " + ModHost.TookTooLong) { fail($"Slow Poke was not stopped plainly: '{toast}'"); yield break; }
+            ui.Pause.Open(host, game, false);
+            until = Now() + 5;
+            while (Now() < until && !ui.Pause.Blocking) yield return null;
+            ui.Pause.SelectHome(PauseView.HomeRow.Mods);
+            yield return null;
+            var page = ui.Pause.ModsViewForTest;
+            page.OpenLogs();
+            yield return new WaitForSecondsRealtime(0.6f);
+            var logs = page.LogsForTest;
+            bool helperLine = false, slowError = false;
+            for (int i = 0; i < logs.LineCount; i++)
+            {
+                string line = logs.LineText(i);
+                if (line.Contains(" · Primer Helper · ")) helperLine = true;
+                if (line.Contains(" · Slow Poke · ") && line.Contains("took too long") && logs.LineIsError(i)) slowError = true;
+            }
+            Debug.Log(log + $"Mods › Logs: {logs.LineCount} lines, last '{logs.LineText(logs.LineCount - 1)}'");
+            if (!slowError) { fail("Mods › Logs has no Slow Poke error line"); yield break; }
+            yield return CaptureShot(Path.Combine(_shotsDir, $"{_prefix}-06-logs.png"));
+            ui.Pause.Resume();
+            until = Now() + 5;
+            while (Now() < until && ui.Pause.Blocking) yield return null;
+            // the row turns it on again without a restart
+            rt.Host.SetEnabled(SlowId, true);
+            bool back = rt.Host.Find(SlowId)?.Running == true;
+            _manyNote = $"{_copies} copies scanned from Esc › Mods and the window, Primer Helper running ({rows} rows); "
+                + $"Slow Poke stopped plainly and back from its row: {back}; Logs {logs.LineCount} lines (Primer Helper line {helperLine})";
+            if (!back) fail("Slow Poke did not come back from its row: " + rt.Host.Find(SlowId)?.Error);
         }
 
         private static string Best(PrimerScanResult scan)

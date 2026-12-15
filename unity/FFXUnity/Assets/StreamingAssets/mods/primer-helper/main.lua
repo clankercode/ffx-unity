@@ -272,6 +272,10 @@ ffxu.on("primers_scanned", function()
   scanning = false
   result = ffxu.primers.last()
   selected = 1
+  if result then
+    -- one line in Esc › Mods › Logs a scan (B396)
+    ffxu.log(string.format("scanned %d saves in %d ms", result.scanned, result.milliseconds))
+  end
   draw(true)
 end)
 
