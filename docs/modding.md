@@ -661,8 +661,8 @@ Cheats change the game through FFXU's own native code, never by a mod writing me
 refused) writes one log line and shows one toast. When a call is refused, here or by the game thread, the log line
 says what was asked and the whole reason, and the toast is the mod's name and the reason said short (`Primer Helper:
 cheats are off` while cheat mods are off, `Grant AP & Spheres: a menu is open` while a game menu is up), so the
-reason shows whole on the toast's one line. Every reason FFXU and the game can give has its short form; the test
-`ModdingCheatToastTests` asks about a new one.
+reason shows whole on the toast's one line; a name too wide beside its reason is cut with an ellipsis. Every reason
+FFXU and the game can give has its short form; the test `ModdingCheatToastTests` asks about a new one.
 
 | Call | What it does |
 | --- | --- |
@@ -1078,8 +1078,10 @@ end)
   `FFXU_PRIMER_SCAN_DIR=<folder of developer saves>` adds the scan's time on them.
 - EditMode `ModdingTests` (`ModdingCheatToastTests.cs`): a pickup feed in a laid-out panel measures every Primer
   Helper toast and every cheat's refusal (before the grant is queued and when the game thread says no): the toast is
-  the mod's name and the reason first, it shows whole on the feed's one line (a reason that is long by itself, or one
-  from the game, is said short or may be cut at its end), and a count is its button's own.
+  the mod's name and the reason first, every reason the host and the game can give is said short and shows whole
+  after a bundled mod's name, the host's width estimate is never under what the row draws, and a long name or
+  reason is cut with an ellipsis and never runs past the row; a count is its button's own. `PickupFeedTests` pins
+  the row's one line (380 px, overflow hidden, an ellipsis).
 - Native `cheats` tests: the maps with no game are one list (`NO_GAME_MAPS`: before the game starts, the title, the
   opening and the attract movie, by `map_jump`'s names) that every gate and reader asks.
 - EditMode `ModdingTests` (API 17, `ModdingApi17Tests.cs`): `ffxu.airship.destinations()` (read-only, no cheat gate,
