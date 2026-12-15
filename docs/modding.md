@@ -598,11 +598,11 @@ end)
 
 ### The bundled mod: Ronso Rage hint
 
-`StreamingAssets/mods/ronso-hint` floats a small original Ronso medallion icon (`bare = true`, `follow = enemy.index`,
-`area = "full"`) over each living enemy in battle that can teach Kimahri a Ronso Rage he has not learnt yet, whenever
-Kimahri has joined the party. It hides icons immediately when a Rage is learnt (`rage_learnt`), when an enemy dies or
-leaves (`enemies_changed`) and when the battle ends (`battle_end`), doing no per-update work and 0 B of GC a frame
-while shown. It is on by default; Settings › Mods turns it off.
+`StreamingAssets/mods/ronso-hint` (`api = 19`) registers the small original Ronso medallion icon in the shared over-head
+badge row (`ffxu.badges.set`, `priority = 200`, `bare = true`) over each living enemy in battle that can teach Kimahri a
+Ronso Rage he has not learnt yet, whenever Kimahri has joined the party. It hides icons immediately when a Rage is learnt
+(`rage_learnt`), when an enemy dies or leaves (`enemies_changed`) and when the battle ends (`battle_end`), doing no
+per-update work and 0 B of GC a frame while shown. It is on by default; Settings › Mods turns it off.
 
 ## API version 11
 
@@ -729,11 +729,11 @@ end)
 
 ### The bundled mod: Capture helper
 
-`StreamingAssets/mods/capture-helper` shows a compact left-side battle panel (`anchor = "top_left"`, `show = "battle"`,
-clear of fiend health bars, command menu, and minimap) listing each living arena fiend species in the battle with fewer
-than 10 captures (`Name  x/10`), while one of the first three party members has a Capture weapon. Fiends at 10 and
-enemies the arena doesn't list show nothing. It redraws on `battle_start`, `enemies_changed` and `captures_changed` and
-does no per-update work. It is off by default; Settings › Mods turns it on.
+`StreamingAssets/mods/capture-helper` (`api = 19`) registers a compact `C x/10` badge (`ffxu.badges.set`,
+`priority = 100`, gold at `0/10` and teal at `1..9/10`) in the shared over-head badge row above each living arena fiend
+with fewer than 10 captures, while one of the first three party members has a Capture weapon. Fiends at 10 and enemies
+the arena doesn't list show nothing. It redraws on `battle_start`, `enemies_changed` and `captures_changed` and does no
+per-update work. It is off by default; Settings › Mods turns it on.
 
 All mod windows (`ModWindows`) and retained HUD groups (`ModHudView`) share `HudAvoidance`: each standing HUD piece
 (command menu, tabs, help box, party HP, CTB bar, battle camera bar, boss bar, minimap, FPS HUD, booster badges, and
@@ -1018,6 +1018,42 @@ own screen and when toggled from Esc › Mods: the primers known, the missing on
 **All 26 primers known.**, and after **Scan all my saves** one row a save that holds a missing primer (the save holding
 the most first) with the primers it holds. Its cheat-gated buttons are **Learn all primers from my saves** and
 **Learn all 26**.
+
+## API version 19
+
+`api = 19` in `mod.toml` (lane B375, overhead-badges). Everything in API 1 to 18 stays; older mods see none of the API 19
+additions.
+
+### Shared over-head badge row (`ffxu.badges`)
+
+Any mod can register compact over-head badges for a battler (`0..31`). The host lays out every badge for a battler —
+built-in status counters and mod badges together — in one shared row above that battler's bar (higher `priority` first),
+reserving vertical space above `boss-bars` fiend plates and avoiding screen edges, battle HUD, and other battlers' bars
+and badge rows at every UI scale and aspect ratio. Over-head anchors use a smoothed head anchor so idle head-bone bobbing
+does not shake bars or badges.
+
+| Call | What it does |
+| --- | --- |
+| `ffxu.badges.set(battler, id, spec)` | Registers or updates badge `id` (`1..48` letters/digits/`_`/`-`) on battler `battler` (`0..31`). `spec` is a table with at least `text` (up to 24 chars) or `icon` (mod-relative PNG path), plus optional `priority` (`-1000..1000`, default `0`, higher is leftmost), `color` (named or `#RRGGBB`), `bg`/`background`, `height` (`14..36`), `bare` (default `true` for icon-only badges, `false` otherwise), and `show` (default `"battle"`). At most 64 badges per mod. |
+| `ffxu.badges.remove(battler, id)` | Removes badge `id` from `battler`; returns `true` if one was removed. |
+| `ffxu.badges.clear([battler])` | Clears all of this mod's badges (or only those on `battler`); returns the number removed. |
+
+### Built-in counted-status badges & read-only battler counter fields
+
+Each entry of `ffxu.state.battlers` and `ffxu.state.enemies` adds:
+
+- `doom_counter`: current Doom countdown (`+0x5c8`, `0` when Doom is inactive).
+- `doom_start`: initial Doom countdown (`+0x5c9`) when Doom was inflicted.
+- `status_counters`: read-only table mapping finite (`1..253`) status counters from `+0x608..+0x614` (`sleep`, `silence`,
+  `darkness`, `shell`, `protect`, `reflect`, `regen`, `haste`, `slow`, `nul_tide`, `nul_blaze`, `nul_shock`, `nul_frost`).
+  Permanent (`254`/`255`) and inactive (`0`) slots are `nil`.
+
+The host automatically renders built-in badges for **Doom** (`DOOM n`, pulsing with FFX's countdown hue ramp) and, in
+Remastered look, finite turn-counted statuses (`Sleep`, `Silence`, `Darkness`, `Shell`, `Protect`, `Reflect`, `Regen`,
+`Haste`, `Slow`; hit-absorbed Nul-elemental slots are omitted). In Classic look, only bare pulsing Doom digits are drawn,
+matching the original game. Built-in badges render even when Lua mods are disabled.
+
+Both bundled mods `ronso-hint` and `capture-helper` now target `api = 19` and place their badges in the shared row.
 
 ## Live reload
 
