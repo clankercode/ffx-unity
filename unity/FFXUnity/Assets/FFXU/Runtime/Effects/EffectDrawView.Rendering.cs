@@ -58,6 +58,8 @@ namespace FFXU.Runtime.Effects
         internal int GrowthHeld => _growth.Held;
         /// <summary>Lane B296: draws of the shown capture the quad-by-quad exception drew whole (indices into its draws).</summary>
         internal IReadOnlyList<int> GrowthPaired => _growth.PairedDraws;
+        /// <summary>Lane B393: draws of the shown capture the carried-quad exception drew whole (indices into its draws).</summary>
+        internal IReadOnlyList<int> GrowthCarried => _growth.CarriedDraws;
 
         private void ApplyGrowthHold()
         {
