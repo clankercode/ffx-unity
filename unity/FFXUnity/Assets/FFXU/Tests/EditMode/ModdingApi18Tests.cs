@@ -681,6 +681,7 @@ end)
             int idle = Allocations.Least(() => host.Fire(ModEvent.PrimersChanged));
             int redraw = Allocations.Least(() => { svc.Known = svc.Known == 0x7 ? 0xb : 0x7; host.Fire(ModEvent.PrimersChanged); });
             Assert.That(mod.UiCallsMade, Is.GreaterThan(ui), "changed letters redraw");
+            Assert.That(mod.Running, Is.True, "the redraws ran without error: " + mod.Error);
             Assert.That(idle, Is.LessThan(redraw), "an unchanged event is the Lua call alone; changed letters redraw the window");
 
             _state.CompilationSphere = false;

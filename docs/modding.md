@@ -1051,9 +1051,11 @@ the button shows: the primers not known yet, not all the saves hold.
 
 Under the readout, the **guide** (lane B399, [API 27](#api-version-27)) says where each missing primer is: one line
 `Known: N/26`, then one row a region that still holds a missing primer, in story order (`> Area (2 missing)`, with
-`· missable` when a spot can be lost). A click on a row opens that region (one at a time): each missing primer with its
-spot, and `missable after …` or the second place the game puts it while it is missing. With all 26 known the guide is
-the one line. The table is `guide.lua` (primer, region, the game's place index, notes); the place and region names come
+`· missable` when a spot can be lost). A click on a row opens that region (one at a time): right under its row, each
+missing primer with its spot, and `missable after …` or the second place the game puts it while it is missing; the
+regions after it follow (a second list, `guide-rest`). With all 26 known the guide is the one line. The names are read
+once a language and an Esc › Mods row is sent again only when its label changed, so a redraw stays well inside the
+event budget. The table is `guide.lua` (primer, region, the game's place index, notes); the place and region names come
 from the game in the player's language (`ffxu.places.name`), so the mod carries no game text. The window lists the
 first 8 regions; **Esc › Mods › Primer Guide** has a row for every region (pad and keyboard open them there) and
 **Open / fold the window on the airship screen**.
@@ -1348,7 +1350,8 @@ end)
   the 256-name cap, read-only), `on_fold` (called with the new state on each title click, not for an API 26 mod, a
   non-function refused), and the bundled `primer-helper` guide: `guide.lua`'s 26 primers once each in order with their
   numerals and known regions, the four missable ones; the grouping for primers I and II known (Known 2/26, the first 8
-  regions in story order with counts, the rest as one line, a click opening one region's spots, another closing it, an
+  regions in story order with counts, the rest as one line, a click opening one region's spots right under its row
+  with the later regions after them (a click there opens one too), another closing it, an
   Esc › Mods row opening a region beyond the 8, a region gone when learnt, one line at 26/26, a place without a name);
   and the NavMap (map 382) window: field only, folded by default, the player's unfold kept across leaving and coming
   back, Esc › Mods folding it, left of the Airship Helper's window with a gap and clear of the game's list at 16:9 and

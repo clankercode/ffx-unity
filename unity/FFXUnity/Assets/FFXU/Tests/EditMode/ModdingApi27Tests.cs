@@ -278,6 +278,24 @@ namespace FFXU.Tests
             Assert.That(win.Items[regionsIdx].Selected, Is.EqualTo(4));
             Assert.That(win.Items[FindItemById(win, "guide-6")].Text, Is.EqualTo("VI · Area108 - Room108"));
             Assert.That(win.Items[FindItemById(win, "guide-7")].Text, Is.EqualTo("VII · Area104 - Room104"));
+            // its primers sit right under its row, the regions after it below them, then the "more" line
+            Assert.That(win.Items[regionsIdx].Rows, Has.Count.EqualTo(4), "the rows up to the open one");
+            int restIdx = FindItemById(win, "guide-rest");
+            Assert.That(FindItemById(win, "guide-6"), Is.EqualTo(regionsIdx + 1));
+            Assert.That(restIdx, Is.GreaterThan(FindItemById(win, "guide-7")));
+            Assert.That(win.Items[restIdx].Rows, Is.EqualTo(new[]
+            {
+                "> Area120 (2 missing)", "> Area133 (1 missing)", "> Area132 (1 missing)", "> Area159 (1 missing)",
+            }));
+            Assert.That(FindItemById(win, "guide-more"), Is.GreaterThan(restIdx));
+            // a click on the second list opens that region (row 1 there is the fifth region)
+            host.Click(win, restIdx, 1);
+            regionsIdx = FindItemById(win, "guide-regions");
+            Assert.That(win.Items[regionsIdx].Rows[4], Is.EqualTo("v Area120 (2 missing)"));
+            Assert.That(FindItemById(win, "guide-6"), Is.LessThan(0));
+            Assert.That(win.Items[FindItemById(win, "guide-rest")].Rows, Has.Count.EqualTo(3));
+            host.Click(win, regionsIdx, 4);
+            regionsIdx = FindItemById(win, "guide-regions");
 
             // another: one open at a time, with its second pickup
             host.Click(win, regionsIdx, 1);
