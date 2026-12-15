@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using FFXU.Interop;
+using FFXU.Runtime.DebugTools;
 using FFXU.Runtime.UI;
 using UnityEngine;
 using UnityEngine.Experimental.Rendering;
@@ -22,11 +23,12 @@ namespace FFXU.Runtime.Setup
     /// studio camera's matrices, into a texture, with a soft key light and no room fog. Its instance sits on a layer
     /// the world's camera skips. It is redrawn at most <see cref="ShowcaseFps"/> times a second, with no allocation.
     /// </summary>
-    internal sealed class LoadingView
+    internal sealed class LoadingView : IAeonBorrower
     {
         internal const double Delay = 0.5, Fade = 0.25, ListEvery = 0.2, ListAtLeast = 0.6, TurnSeconds = 24;
-        /// <summary><c>--no-showcase</c>: the list alone (the load-time check's baseline).</summary>
-        private static readonly bool NoShowcase = GameSettings.Flag("no-showcase");
+        /// <summary><c>--no-showcase</c>: the list alone (the load-time check's baseline). A field, not readonly:
+        /// the tests set it (the editor's own arguments have no flags).</summary>
+        internal static bool NoShowcase = GameSettings.Flag("no-showcase");
         /// <summary>
         /// The rows that fit the list's box (ffxu-setup.uss): its 504 units (70% of the panel's 720, which Expand keeps
         /// at any aspect from 16:9 wider; narrower screens are taller) hold the title (42), 8 rows (8 x 24), the
@@ -60,6 +62,18 @@ namespace FFXU.Runtime.Setup
         internal bool FullyShown => _alpha >= 1;
         /// <summary>The showcase's model, once it has been drawn this wait; empty before.</summary>
         internal string ShowcaseShown { get; private set; } = "";
+        /// <summary>What the showcase shows this wait and where its pose came from: the pool it was drawn from
+        /// (<c>gear</c>, <c>aeons</c>, <c>party</c>), the clip played (or <c>rest</c>) and its start frame (the
+        /// check's per-screen log; lane B414).</summary>
+        internal string PickPool { get; private set; } = "";
+        internal string PickClip { get; private set; } = "";
+        internal string PickFrame { get; private set; } = "";
+
+        /// <summary>The loading check's per-screen log: how many models each pool had at the last draw, so an
+        /// empty pool (a weapon never resident, aeons before their preload) is evidence, not a guess.</summary>
+        internal int GearPoolCount => _picker.LastGear;
+        internal int AeonPoolCount => _picker.LastAeons;
+        internal int PartyPoolCount => _picker.LastParty;
         /// <summary>The rows listed now: loading and loaded, and the "and N more" counts (for the check's log).</summary>
         internal (int Loading, int MoreLoading, int Loaded, int MoreLoaded) Listed { get; private set; }
 
@@ -89,6 +103,17 @@ namespace FFXU.Runtime.Setup
         private Task<ClassicLibrary.Instance?>? _instancing;
         private CancellationTokenSource _cancel = new();
         private bool _chosen;
+        // Lane B414: the picker draws from three resident pools (gear, staged aeons, held party members) and its
+        // random also chooses each pose's start frame, so consecutive screens show different models and poses.
+        private readonly ShowcasePicker _picker = new();
+        private readonly System.Random _poseRandom = new();
+        private AeonModelCache.StagedEntry? _aeon;
+        private bool _aeonIsParty; // which cache the entry came from: the borrow goes back to the same one
+        private float _aeonAge;
+        private double _posedAt;
+        // The showcase render's main-thread cost (the check's A/B against --no-showcase and ffxu-dev).
+        private double _renderMsSum, _renderMsMax;
+        private int _renderCount;
         // The next showcase, instantiated and hidden during play (at most one). The screen adopts it, so the first
         // frame already has the picture. --no-showcase-spare is the old path, for the before clip.
         private static readonly bool NoSpare = GameSettings.Flag("no-showcase-spare");
@@ -198,7 +223,18 @@ namespace FFXU.Runtime.Setup
                 bool mirrorChanged = _mirrorRevision != _mirrorCull.LocalRevision;
                 if (detailSwapped || mirrorChanged) { _mirrorRevision = _mirrorCull.LocalRevision; CollectDraws(_model); _nextFrame = 0; }
             }
-            if (_model != null && now >= _nextFrame && now - _stagedAt >= 0.15) Render(now);
+            if (_aeon != null)
+            {
+                StageDetailSync.Sync(_aeon.Instance, out bool aeonSwapped);
+                if (aeonSwapped)
+                {
+                    _aeon.MirrorCull.Sync(_aeon.Instance, maybeBoneMirrored: _aeon.Bones.HasMirroredBone);
+                    _aeon.MirrorRevision = _aeon.MirrorCull.LocalRevision;
+                    CollectAeonDraws();
+                    _nextFrame = 0;
+                }
+            }
+            if ((_model != null || _aeon != null) && now >= _nextFrame && now - _stagedAt >= 0.15) Render(now);
         }
 
         /// <summary>
@@ -266,39 +302,155 @@ namespace FFXU.Runtime.Setup
         private void Choose(ClassicLibrary library, ShowcaseMemory memory, double now)
         {
             _chosen = true;
-            // Only what the library already holds: the showcase never adds to the load it waits for.
-            if (memory.PickHeld(library) is not { } pick) return;
-            if (library.Held("chr", pick.Model) is not { } asset) return;
-            (_modelName, _modelLabel) = (pick.Model, pick.Name);
+            if (NoShowcase) return; // --no-showcase: the list alone (Tick also gates this; the seam keeps it true)
+            // Only what is already resident: the showcase never adds to the load it waits for. Lane B414: staged
+            // aeons (borrowed, never stolen from a busy preview) and held party members joined the gear.
+            if (_picker.Peek(library, memory) is not { } pick) return;
+            PickPool = pick.Pool switch
+            {
+                ShowcasePicker.Pool.Gear => "gear",
+                ShowcasePicker.Pool.Aeons => "aeons",
+                _ => "party",
+            };
+            if (pick.Pool != ShowcasePicker.Pool.Gear)
+            {
+                // staged aeons and party members are borrowed, never stolen from a busy borrower
+                bool party = pick.Pool == ShowcasePicker.Pool.Party;
+                AeonModelCache.StagedEntry? entry;
+                bool borrowed = party
+                    ? PartyModelCache.TryBorrow(pick.Model, this, out entry)
+                    : AeonModelCache.TryBorrow(pick.Model, this, out entry);
+                if (!borrowed || entry == null)
+                {
+                    _picker.Drop();
+                    PickPool = "";
+                    return;
+                }
+                _aeonIsParty = party;
+                _picker.Commit(pick);
+                StageAeon(entry, pick.Model, now);
+                Debug.Log($"ffx showcase pick: {pick.Model} pool={PickPool} clip={PickClip} frame={PickFrame}");
+                return;
+            }
+            if (library.Held("chr", pick.Model) is not { } asset) { _picker.Drop(); PickPool = ""; return; }
+            _picker.Commit(pick);
+            (_modelName, _modelLabel) = (pick.Model, pick.Label);
             EnsureStage();
             if (_spareName == pick.Model && (_spare != null || _spareTask != null))
             {
                 AdoptSpare(now);
+                Debug.Log($"ffx showcase pick: {pick.Model} pool={PickPool} clip={PickClip} frame={PickFrame}");
                 return;
             }
             _instancing = asset.Instantiate(_stage!.transform, _cancel.Token);
+            Debug.Log($"ffx showcase pick: {pick.Model} pool={PickPool} clip=instantiating frame=-");
         }
 
         /// <summary>
-        /// The model to hold in advance: the one the screen would turn, or the next one once that is on screen.
-        /// Null when the screen is already turning it and no other held model is known. Asked on every frame of the
-        /// screen: the picks are <see cref="ShowcaseMemory.PickHeld"/>, which makes nothing on a call.
+        /// Lane B414: shows a staged aeon borrowed from <see cref="AeonModelCache"/> — its framed camera
+        /// (<see cref="EnemyModelPreview.CameraFrame"/>; aeons are big) and collected draws, posed in its battle
+        /// idle at a random frame of the loop. The entry goes back in <see cref="Release"/> the moment the screen
+        /// hides, so the Aeons page or an enemy preview can borrow it again (a busy aeon is skipped by the picker,
+        /// never stolen).
+        /// </summary>
+        private void StageAeon(AeonModelCache.StagedEntry entry, string model, double now)
+        {
+            _aeon = entry;
+            _modelName = model;
+            _modelLabel = "";
+            EnsureStage();
+            _stagedAt = now;
+            _posedAt = now;
+            _aeonAge = entry.Clip != null ? PoseAge(entry.Clip) : 0f;
+            ApplyFrame(entry.SquareFrame);
+            CollectAeonDraws();
+            if (entry.Clip != null) entry.Bones.Play(entry.Clip, _aeonAge);
+            HideFromWorld();
+            (PickClip, PickFrame) = entry.Clip != null
+                ? ($"0x{entry.Clip.Motion:x4}", $"{_aeonAge.ToString("F2", System.Globalization.CultureInfo.InvariantCulture)}s/{entry.Clip.Length.ToString("F2", System.Globalization.CultureInfo.InvariantCulture)}s")
+                : ("rest", "bind pose");
+        }
+
+        private void ApplyFrame(in EnemyModelPreview.CameraFrame frame)
+        {
+            _view = frame.View;
+            _projection = frame.Projection;
+            _eye = frame.Eye;
+            _near = frame.Near;
+            _far = frame.Far;
+        }
+
+        private void CollectAeonDraws()
+        {
+            if (_aeon == null) return;
+            _draws.Clear();
+            var draws = _aeon.Draws;
+            for (int i = 0; i < draws.Count; i++)
+            {
+                var d = draws[i];
+                _draws.Add((d.Renderer, d.Material, d.Submesh, d.Pass));
+            }
+        }
+
+        /// <summary>A random start inside the clip's loop: the pose differs between screens even when only one clip is resident.</summary>
+        internal float PoseAge(ReserveIdle.Clip clip) => PoseAge(clip, _poseRandom);
+
+        /// <summary>The seeded form (the picker shares its random): tests pin the seed and check the range.</summary>
+        internal static float PoseAge(ReserveIdle.Clip clip, System.Random random)
+        {
+            float length = clip.Length;
+            float age = (float)random.NextDouble() * length;
+            if (!(length > 0f)) return 0f;
+            age %= length;
+            return age < 0f ? age + length : age;
+        }
+
+        /// <summary>
+        /// Advances the shown model's pose by real time and plays it at the showcase's draw rate: the clip samples
+        /// blend between frames, so 30 pictures a second show smooth motion, not 30 Hz pose steps.
+        /// </summary>
+        private void PoseForRender(double now)
+        {
+            float dt = (float)Math.Max(0.0, now - _posedAt);
+            _posedAt = now;
+            if (_aeon is { } aeon)
+            {
+                if (aeon.Clip is { } clip)
+                {
+                    _aeonAge = WrapAge(_aeonAge + dt, clip.Length);
+                    aeon.Bones.Play(clip, _aeonAge);
+                }
+                aeon.MirrorCull.Sync(aeon.Instance, maybeBoneMirrored: aeon.Bones.HasMirroredBone);
+                if (aeon.MirrorRevision != aeon.MirrorCull.LocalRevision)
+                {
+                    aeon.MirrorRevision = aeon.MirrorCull.LocalRevision;
+                    CollectAeonDraws();
+                }
+            }
+        }
+
+        private static float WrapAge(float age, float length)
+        {
+            if (!(length > 0f)) return 0f;
+            age %= length;
+            return age < 0f ? age + length : age;
+        }
+
+        /// <summary>
+        /// The model to hold in advance: the one the screen would turn (<see cref="ShowcasePicker.Peek"/>, the pick
+        /// <c>Choose</c> will commit — so the spare stages what the screen actually shows), or, once that is on
+        /// screen, the next one (the picker's next draw never repeats the committed model). Null when there is
+        /// nothing to stage: a ready aeon is borrowed from the cache, not instantiated. Asked on every frame of the
+        /// screen: the picker makes nothing on a call.
         /// </summary>
         private string? WantSpare(ClassicLibrary library, ShowcaseMemory memory, out string label)
         {
             label = "";
-            var best = memory.PickHeld(library);
-            if (best == null) return null;
-            if (ShowcaseShown.Length > 0 && best.Model == _modelName)
-            {
-                var next = memory.PickHeld(library, _modelName);
-                if (next == null) return null;
-                label = next.Name;
-                return next.Model;
-            }
-            if (best.Model == _modelName || best.Model == _spareName) return null;
-            label = best.Name;
-            return best.Model;
+            if (library == null) return null;
+            if (_picker.Peek(library, memory) is not { } pick || pick.Pool != ShowcasePicker.Pool.Gear) return null;
+            if (pick.Model == _spareName || pick.Model == _modelName && ShowcaseShown.Length == 0) return null;
+            label = pick.Label;
+            return pick.Model;
         }
 
         private void MaintainSpare(ClassicLibrary? library, ShowcaseMemory memory, double now, bool waiting)
@@ -494,6 +646,7 @@ namespace FFXU.Runtime.Setup
                 if (_modelLabel.Length > 0) { _name.text = _modelLabel; Ui.Show(_name, true); }
             }
             else if (now - _stagedAt >= 0.15) { /* Render this frame: the gate below sees _stagedAt */ }
+            _posedAt = now;
         }
 
         private void EnsureStage()
@@ -552,6 +705,7 @@ namespace FFXU.Runtime.Setup
             CollectDraws(model);
             HideFromWorld();
             model.Root.SetActive(true);
+            _posedAt = now;
         }
 
         /// <summary>Each part's sub-meshes with the materials its renderer has now, into <see cref="_draws"/>.</summary>
@@ -607,7 +761,8 @@ namespace FFXU.Runtime.Setup
         {
             if (!CachedDraws.Stale(_draws, DrawRendererOf, DrawMaterialOf)) return;
             CachedDraws.CountRebuild("loading showcase");
-            if (_model != null && _model.Root != null) CollectDraws(_model); else _draws.Clear();
+            if (_aeon != null) CollectAeonDraws();
+            else if (_model != null && _model.Root != null) CollectDraws(_model); else _draws.Clear();
         }
 
         /// <summary>For the checks: the kept showcase draw list of <paramref name="model"/> as <see cref="Render"/> draws it.</summary>
@@ -628,6 +783,12 @@ namespace FFXU.Runtime.Setup
             EnsureStage();
             Stage(model, now);
         }
+
+        /// <summary>Tests (lane B414): the pick for a set of resident pools, without a wait around it.</summary>
+        internal void ChooseForTest(ClassicLibrary library, ShowcaseMemory memory, double now = 100.0) => Choose(library, memory, now);
+
+        /// <summary>Tests (lane B414): stages a borrowed aeon so a following Dispose proves the borrow is returned.</summary>
+        internal void StageAeonForTest(AeonModelCache.StagedEntry entry, string model, double now = 100.0) => StageAeon(entry, model, now);
 
         /// <summary>The world's camera never draws the showcase's layer (before its model first shows, and after).</summary>
         private static void HideFromWorld()
@@ -676,7 +837,8 @@ namespace FFXU.Runtime.Setup
                 _target.Create();
                 _art.style.backgroundImage = Background.FromRenderTexture(_target);
             }
-            _pivot!.localRotation = Quaternion.Euler(0, (float)((now - _shownAt) * 360 / TurnSeconds), 0);
+            if (_pivot != null) _pivot.localRotation = Quaternion.Euler(0, (float)((now - _shownAt) * 360 / TurnSeconds), 0);
+            PoseForRender(now);
             HideFromWorld();
             var cmd = _commands!;
             cmd.Clear();
@@ -718,8 +880,13 @@ namespace FFXU.Runtime.Setup
             if (_roomDirs.Count > 0) cmd.SetGlobalVectorArray(LightDirs, _roomDirs);
             if (_roomColours.Count > 0) cmd.SetGlobalVectorArray(LightColours, _roomColours);
             var active = RenderTexture.active;
+            long began = System.Diagnostics.Stopwatch.GetTimestamp();
             Graphics.ExecuteCommandBuffer(cmd);
             RenderTexture.active = active;
+            double ms = (System.Diagnostics.Stopwatch.GetTimestamp() - began) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+            _renderMsSum += ms;
+            if (ms > _renderMsMax) _renderMsMax = ms;
+            _renderCount++;
             if (ShowcaseShown.Length == 0)
             {
                 ShowcaseShown = _modelName;
@@ -731,6 +898,24 @@ namespace FFXU.Runtime.Setup
 
         private void Release()
         {
+            if (_renderCount > 0)
+                Debug.Log($"ffx showcase render: {_renderCount} draw(s) of {_modelName}, main-thread mean "
+                    + $"{(_renderMsSum / _renderCount).ToString("F2", System.Globalization.CultureInfo.InvariantCulture)} ms, "
+                    + $"max {_renderMsMax.ToString("F2", System.Globalization.CultureInfo.InvariantCulture)} ms");
+            _renderMsSum = _renderMsMax = 0;
+            _renderCount = 0;
+            // Lane B414: a borrowed aeon or party member goes back the moment the screen hides, so the Aeons
+            // page, an enemy preview or the party picker can borrow it again (TryBorrow refuses a second
+            // borrower; it is never stolen). The return goes to the cache the borrow came from.
+            if (_aeon != null)
+            {
+                if (_aeonIsParty) PartyModelCache.Return(_aeon, this);
+                else AeonModelCache.Return(_aeon, this);
+                _aeon = null;
+            }
+            _posedAt = 0;
+            _aeonAge = 0;
+            PickPool = PickClip = PickFrame = "";
             _cancel.Cancel();
             _cancel.Dispose();
             _cancel = new CancellationTokenSource();

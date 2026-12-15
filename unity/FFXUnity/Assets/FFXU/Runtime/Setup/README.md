@@ -96,11 +96,29 @@ it (self-tests, benches, the sweep, any `--devsave` run and the other checks' pi
   A wait holds what was unfinished when it began and everything asked since (`WaitScope`), and
   "newest" is across both sources (`LoadingWait`). The rows have fixed heights so that 8 loading and
   12 done rows, with both "more" lines, fit the list's box at any aspect.
-- **The showcase.** A model the library already holds turns once every 24 s, left of centre: a
-  weapon (named in the game's text when a party member holds it), else an object, from the weapons
-  and objects seen in the latest rooms (`ShowcaseMemory`). It never starts an import. It is drawn as
-  the battle portraits are (its own materials, a studio light, no room fog) into a texture, at most
-  30 times a second, with no allocation per frame. Nothing held yet: the list alone.
+- **The showcase.** A model that is already resident turns once every 24 s, left of centre, drawn at
+  random from three pools (`ShowcasePicker`, lane B414) and never the model shown just before: the
+  weapons and objects seen in the latest rooms (`ShowcaseMemory`; a weapon is named in the game's
+  text when a party member holds it), the aeons `AeonModelCache` has staged that no preview is
+  borrowing (borrowed for the screen, returned the moment it hides; a busy aeon is skipped, never
+  stolen), and the party members `PartyModelCache` has staged, the same way (the borrow/return rules
+  are the aeons'; a busy party member is skipped, never stolen). It never starts an import or an
+  archive read: an aeon or a party member plays its cache's battle idle; otherwise the model rests
+  in its bind pose. The pose starts at a random frame of the loop and blends between frames by real
+  time as it plays, so there are no 30 Hz pose steps. Aeons are framed with their cache's square
+  camera (`EnemyModelPreview.CameraFrame` — Bahamut and Anima are big); gear and party keep the
+  studio turn. It is drawn as the battle portraits are (its own materials, a studio light, no room
+  fog) into a texture, at most 30 times a second, with no allocation per frame. Nothing held yet:
+  the list alone.
+
+- **The party model cache** (`PartyModelCache`, lane B414 part 1). The seven playable party
+  members' chr models (c001 Tidus through c007 Rikku) preload once in the background after
+  startup, through the same machinery as the aeons' cache (`ResidentModelCache`: the queue, the
+  yield rules, the incremental framing, the borrow/return, the metrics). The imports stay resident
+  for the session, so the party picker's and the menu model views' `library.Load("chr", ...)` calls
+  complete on the spot and their first open no longer waits on a load; the staged, framed instances
+  are also the loading showcase's party pool. Entries nobody borrows sit disabled with zero
+  per-frame work. `--no-party-preload` turns the preload off (the aeons' is `--no-aeon-preload`).
 
 `--no-loading-screen` turns it off; `--no-showcase` keeps the list alone.
 
@@ -111,6 +129,18 @@ screen, its list and a showcase), then 7 again (the parked room: a quick change,
 quick change), fails if the list runs past its box, logs each wait, and ends with
 `ffx loading: PASS` or `FAIL`. With
 `--no-showcase` or `--no-loading-screen` it times the same waits for comparison.
+
+`--loading-extra=SAVE,SAVE...` (lane B414) adds more devsave swaps to the check (the first two saves,
+then the extras alternating with the first) until it has shown at least 6 loading screens and
+pictured one model of each pool. Give extras whose developer saves sit in different rooms: a room
+already imported reloads in well under a second, and a load that quick never shows a screen at all —
+only first visits to fresh rooms hold the screen long enough to count. Each screen logs
+`ffx loading: showcase screen N: model M pool=P clip=C frame=F pools g=G a=A p=P` (P is `gear`,
+`aeons` or `party`, C the clip's motion id or `rest`, F the pose's random start in its loop, and
+G/A/P how many models each pool had at the draw: an empty pool is evidence, not a guess), and a new
+pool's first picture is saved as `6-showcase-P-M.png`. A pool that nothing resident fed is logged as
+missing, not failed. Each screen's hide also logs the showcase's main-thread render cost
+(`ffx showcase render: N draw(s) of M, main-thread mean/max ms`).
 
 `--selftest-results-load-flash --devsave=7 --battle=6,0,0 --language=en --assume-focus` (lane B106,
 `ResultsLoadFlashTest.cs`) enables the loading screen on a developer-save run, fights
