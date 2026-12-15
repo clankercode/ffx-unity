@@ -57,7 +57,9 @@ namespace FFXU.Runtime
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install()
         {
-            if (GameSettings.Flag("selftest-save-party") || GameSettings.Arg("selftest-save-party") != null)
+            // SaveTest uses --selftest-saves with --selftest-save-party=NAME; never hijack that run.
+            if (GameSettings.Flag("selftest-saves") || GameSettings.Arg("selftest-saves") != null) return;
+            if (GameSettings.Flag("selftest-save-party"))
                 new GameObject("Save party check").AddComponent<SavePartyTest>();
         }
 
