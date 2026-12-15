@@ -124,13 +124,15 @@ Button.field-back-btn.field-back-classic:active { background-color: rgba(56, 68,
 .ui-classic .ui-gear-mark,
 .shop-classic .ui-gear-mark,
 .battle-classic .ui-gear-mark,
-.br-classic .ui-gear-mark {
+.br-classic .ui-gear-mark,
+.equip-classic .ui-gear-mark {
     border-radius: 0;
 }
 .ui-classic .ui-gear-mark-fav,
 .shop-classic .ui-gear-mark-fav,
 .battle-classic .ui-gear-mark-fav,
-.br-classic .ui-gear-mark-fav {
+.br-classic .ui-gear-mark-fav,
+.equip-classic .ui-gear-mark-fav {
     color: #0a0e28;
     background-color: #fff27a;
     border-color: #ffffff;
@@ -138,7 +140,8 @@ Button.field-back-btn.field-back-classic:active { background-color: rgba(56, 68,
 .ui-classic .ui-gear-mark-sale,
 .shop-classic .ui-gear-mark-sale,
 .battle-classic .ui-gear-mark-sale,
-.br-classic .ui-gear-mark-sale {
+.br-classic .ui-gear-mark-sale,
+.equip-classic .ui-gear-mark-sale {
     color: #0a0e28;
     background-color: #ffab66;
     border-color: #ffe0b5;

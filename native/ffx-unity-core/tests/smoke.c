@@ -89,5 +89,10 @@ int ffxu_c_smoke(void) {
     if (ffxu_blitz_competition_scorers(NULL, 1, (uint8_t *)buf, 8) != 0) return 42;
     if (ffxu_set_blitz_goals(NULL, 1, 0, 0) != 0) return 43;
     if (ffxu_set_blitz_goals_result(NULL, 1, buf, sizeof buf) != 0) return 44;
+    /* lane B410: extra menus record (v3, 3300 bytes) returns 0 without a game, null buf or short cap */
+    uint8_t extra_menus[3300];
+    if (ffxu_extra_menus_state(NULL, extra_menus, sizeof extra_menus) != 0) return 38;
+    if (ffxu_extra_menus_state(NULL, NULL, sizeof extra_menus) != 0) return 39;
+    if (ffxu_extra_menus_state(NULL, extra_menus, sizeof extra_menus - 1) != 0) return 40;
     return 0;
 }

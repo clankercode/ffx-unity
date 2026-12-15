@@ -3,6 +3,7 @@
 using System;
 using System.Collections.Generic;
 using FFXU.Api;
+using FFXU.Runtime.EquipmentMarks;
 using FFXU.Runtime.UI.Battle;
 
 namespace FFXU.Runtime.UI.FieldMenu
@@ -24,8 +25,14 @@ namespace FFXU.Runtime.UI.FieldMenu
         public string Name;
         /// <summary>Right-hand text: a cost, a value, ability dots.</summary>
         public string Detail;
-        /// <summary>A short tag: "Learnt", "Short", "Equipped by …".</summary>
+        /// <summary>Shortened sell price on gear rows (e.g. "123k G"), empty otherwise.</summary>
+        public string Price;
+        /// <summary>A short tag: "Learnt", "Short", or the gear's character (owner).</summary>
         public string Badge;
+        /// <summary>True when a gear row is currently worn by a party member.</summary>
+        public bool Equipped;
+        /// <summary>B391 sell/favourite mark on a gear row.</summary>
+        public EquipmentMark Mark;
         /// <summary>
         /// A click acts on the row (the driver walks the game's cursor there and confirms). Off for a row the game
         /// would only buzz: it stays as it is.
@@ -214,7 +221,7 @@ namespace FFXU.Runtime.UI.FieldMenu
                 }
                 Roster.Add(new ExtraRow
                 {
-                    GameIndex = i, Name = t.Member(id), Detail = detail, Badge = "", Enabled = true,
+                    GameIndex = i, Name = t.Member(id), Detail = detail, Price = "", Badge = "", Enabled = true,
                     Cursor = i == st.AeonPos, Hovered = i == hover,
                 });
             }
@@ -272,7 +279,7 @@ namespace FFXU.Runtime.UI.FieldMenu
                 Rows.Add(new ExtraRow
                 {
                     GameIndex = game, Name = t.Kernel(r.Id),
-                    Detail = r.HasItem ? $"{t.Kernel(r.Item)} ×{r.Need}" : "",
+                    Detail = r.HasItem ? $"{t.Kernel(r.Item)} ×{r.Need}" : "", Price = "",
                     Badge = badge, Enabled = r.Kind == ExtraMenusRow.GrowLearnable,
                     Greyed = r.Kind != ExtraMenusRow.GrowLearnable, Cursor = game == ListCursor,
                     Hovered = game == hover, Short = shortOf,
@@ -307,7 +314,7 @@ namespace FFXU.Runtime.UI.FieldMenu
                 string cost = info.Known && info.Grows ? $"{t.Kernel(info.Item)} ×{info.Need}" : info.Limit != 0 && !info.Grows ? "Max" : "";
                 Rows.Add(new ExtraRow
                 {
-                    GameIndex = k, Name = StatNames[k], Detail = value + (cost.Length > 0 ? "    " + cost : ""),
+                    GameIndex = k, Name = StatNames[k], Detail = value + (cost.Length > 0 ? "    " + cost : ""), Price = "",
                     Badge = "", Enabled = grows, Greyed = !grows, Cursor = k == ListCursor, Hovered = k == hover,
                     Short = info.Known && info.Grows && info.Owned < info.Need,
                 });
@@ -356,10 +363,11 @@ namespace FFXU.Runtime.UI.FieldMenu
         /// row's piece (<see cref="PiecePreview"/>), else the game's cursor's. <see cref="PieceKind"/> is "WEAPON",
         /// "ARMOUR" or "PREVIEW"; a cell is an ability, "—" an empty slot or "" no slot.
         /// </summary>
-        public string PieceName = "", PieceKind = "", PieceWearer = "", PieceStatus = "";
+        public string PieceName = "", PieceKind = "", PieceWearer = "", PiecePrice = "", PieceStatus = "";
         public readonly string[] PieceCells = new string[4];
         public int PieceFilled, PieceSlots;
-        public bool PieceCelestial, PieceRefused, PiecePreview;
+        public bool PieceCelestial, PieceRefused, PiecePreview, PieceEquipped;
+        public EquipmentMark PieceMark;
         /// <summary>The inspected ability: name, its cost line, what the party has.</summary>
         public string CostTitle = "", CostLine = "", CostHave = "";
         public bool CostShort;
@@ -373,7 +381,8 @@ namespace FFXU.Runtime.UI.FieldMenu
         public readonly string[] CompareSelected = new string[GearCompareModel.Rows];
         public string Help = "", Hint = "";
 
-        public void Build(ExtraMenusState st, Snapshot s, IExtraMenusText t, int hover, string help, bool tutorial)
+        public void Build(ExtraMenusState st, Snapshot s, IExtraMenusText t, int hover, string help, bool tutorial,
+            EquipmentMarksStore? marks = null)
         {
             Clear();
             Visible = st.Open && st.Slot == ExtraMenusState.SlotCustomize;
@@ -383,8 +392,9 @@ namespace FFXU.Runtime.UI.FieldMenu
             var gw = st.Window[0];
             GearCursor = gw.Present ? gw.Cursor : -1;
             GearFirst = gw.First; GearCount = gw.Rows;
-            if (st.Focus == ExtraMenusState.FocusCustomizeGear) BuildGear(st, s, t, hover);
-            BuildPiece(st, t, st.Focus == ExtraMenusState.FocusCustomizeGear ? hover : -1);
+            var markStore = marks ?? EquipmentMarksStore.Current;
+            if (st.Focus == ExtraMenusState.FocusCustomizeGear) BuildGear(st, s, t, hover, markStore);
+            BuildPiece(st, t, st.Focus == ExtraMenusState.FocusCustomizeGear ? hover : -1, markStore);
             if (st.Focus == ExtraMenusState.FocusCustomizeList) BuildAbilities(st, t, hover);
             Hint = st.Focus == ExtraMenusState.FocusCustomizeList
                 ? "Click an ability or ▲ ▼ then Confirm · wheel scrolls · Back to the gear"
@@ -395,8 +405,9 @@ namespace FFXU.Runtime.UI.FieldMenu
         {
             Visible = false; Focus = 0; Gear.Clear(); Abilities.Clear();
             GearCursor = ListCursor = -1; GearFirst = GearCount = ListFirst = ListCount = 0;
-            PieceName = PieceKind = PieceWearer = PieceStatus = ""; for (int i = 0; i < 4; i++) PieceCells[i] = "";
-            PieceFilled = PieceSlots = 0; PieceCelestial = PieceRefused = PiecePreview = false;
+            PieceName = PieceKind = PieceWearer = PiecePrice = PieceStatus = ""; for (int i = 0; i < 4; i++) PieceCells[i] = "";
+            PieceFilled = PieceSlots = 0; PieceCelestial = PieceRefused = PiecePreview = PieceEquipped = false;
+            PieceMark = EquipmentMark.None;
             CostTitle = CostLine = CostHave = ""; CostShort = false;
             Compare.Clear(); CompareShown = false; Help = Hint = "";
             CompareWornName = CompareSelectedName = "";
@@ -407,13 +418,19 @@ namespace FFXU.Runtime.UI.FieldMenu
         internal static string Dots(in ExtraMenusRowExt e)
         {
             int filled = e.Filled, slots = Math.Max((int)e.Slots, filled);
-            if (slots == 0) return "";
-            var c = new char[slots];
-            for (int i = 0; i < slots; i++) c[i] = i < filled ? '●' : '○';
-            return new string(c);
+            return EquipmentModel.SlotDots(slots, filled);
         }
 
-        private void BuildGear(ExtraMenusState st, Snapshot s, IExtraMenusText t, int hover)
+        private const byte MemberCount = 18; // 0..7 party (+ Seymour), 8..17 aeons
+
+        private static byte OwnerOf(in ExtraMenusRowExt e, byte recordCharacter, bool hasRecordCharacter)
+        {
+            if (e.OwnerChr < MemberCount) return e.OwnerChr;
+            if (e.EquippedBy < MemberCount) return e.EquippedBy;
+            return hasRecordCharacter && recordCharacter < MemberCount ? recordCharacter : (byte)0xff;
+        }
+
+        private void BuildGear(ExtraMenusState st, Snapshot s, IExtraMenusText t, int hover, EquipmentMarksStore markStore)
         {
             for (int i = 0; i < st.RowCount; i++)
             {
@@ -421,38 +438,60 @@ namespace FFXU.Runtime.UI.FieldMenu
                 if (!r.IsGear) continue;
                 int game = st.RowBase + i;
                 var e = st.RowExt[i];
+                byte owner = OwnerOf(in e, r.GearCharacter, hasRecordCharacter: true);
+                var rowMark = markStore.GetMark(GearIdentity.FromExtraMenusGear(in r, in e));
                 Gear.Add(new ExtraRow
                 {
                     GameIndex = game, Name = t.GearName(r.GearRecord), Detail = Dots(e),
+                    Price = SellValue.RowText(e.SellPrice, e.SellKnown),
                     // greyed, and its click still goes to the game, which answers with its own notice
-                    Badge = e.EquippedBy != 0xff ? t.Member(e.EquippedBy) : "", Enabled = true,
+                    Badge = owner < MemberCount ? t.Member(owner) : "",
+                    Equipped = e.IsEquipped,
+                    Mark = rowMark,
+                    Enabled = true,
                     Greyed = e.CustomizeRefused,
                     Cursor = game == GearCursor, Hovered = game == hover,
                 });
             }
         }
 
-        private void BuildPiece(ExtraMenusState st, IExtraMenusText t, int hover)
+        private void BuildPiece(ExtraMenusState st, IExtraMenusText t, int hover, EquipmentMarksStore markStore)
         {
             if (!st.GearValid && hover < 0) return;
             ExtraMenusRowExt e = st.GearExt;
             string name = st.GearValid ? t.GearName(st.GearRecord) : "";
             PieceKind = st.GearValid ? (st.GearKind == 0 ? "WEAPON" : "ARMOUR") : "";
+            ushort pieceId = st.GearId;
+            ushort pieceNameId = st.GearName;
+            byte pieceKind = st.GearKind;
+            byte pieceChr = st.GearCharacter;
+            bool hasPieceChr = st.GearValid;
             if (hover >= 0 && hover != GearCursor)
             {
                 // the gear list: the hovered row's piece is previewed (hover never moves the game's cursor)
                 for (int i = 0; i < st.RowCount; i++)
                 {
                     if (st.RowBase + i != hover || !st.Rows[i].IsGear) continue;
+                    var hr = st.Rows[i];
                     e = st.RowExt[i];
-                    name = t.GearName(st.Rows[i].GearRecord);
+                    name = t.GearName(hr.GearRecord);
+                    pieceId = hr.Id;
+                    pieceNameId = hr.GearName;
+                    pieceKind = hr.Kind;
+                    pieceChr = hr.GearCharacter;
+                    hasPieceChr = true;
                     PieceKind = "PREVIEW";
                     PiecePreview = true;
                     break;
                 }
             }
             PieceName = name;
-            PieceWearer = e.EquippedBy != 0xff ? t.Member(e.EquippedBy) : "";
+            byte owner = OwnerOf(in e, pieceChr, hasPieceChr);
+            PieceWearer = owner < MemberCount ? t.Member(owner) : "";
+            PieceEquipped = e.IsEquipped;
+            PiecePrice = SellValue.CardText(e.SellPrice, e.SellKnown);
+            PieceMark = markStore.GetMark(GearIdentity.FromExtraMenusPiece(pieceId, pieceNameId, pieceKind,
+                owner != 0xff ? owner : pieceChr, in e));
             PieceFilled = e.Filled;
             PieceSlots = Math.Max((int)e.Slots, PieceFilled);
             for (int i = 0; i < 4; i++)
@@ -493,7 +532,7 @@ namespace FFXU.Runtime.UI.FieldMenu
                 Abilities.Add(new ExtraRow
                 {
                     GameIndex = game, Name = t.Kernel(r.Id),
-                    Detail = r.HasItem ? $"{t.Kernel(r.Item)} ×{r.Need}  ({owned})" : "",
+                    Detail = r.HasItem ? $"{t.Kernel(r.Item)} ×{r.Need}  ({owned})" : "", Price = "",
                     Badge = badge, Enabled = r.Kind == ExtraMenusRow.KaizouUsable,
                     Greyed = r.Kind != ExtraMenusRow.KaizouUsable, Cursor = game == ListCursor,
                     Hovered = game == hover, Short = r.HasItem && owned < r.Need,
