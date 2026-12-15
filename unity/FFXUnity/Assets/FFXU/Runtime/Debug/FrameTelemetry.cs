@@ -771,6 +771,36 @@ namespace FFXU.Runtime
             return rows;
         }
 
+        /// <summary>
+        /// Resolves a CSV output path safely: rejects control characters, forbids relative <c>..</c> traversal outside
+        /// <paramref name="baseDir"/>, and forbids rooted paths unless <paramref name="allowAbsolute"/> is true (CLI only).
+        /// </summary>
+        internal static bool TryResolveCsvPath(string? rawPath, string baseDir, bool allowAbsolute, out string resolved)
+        {
+            resolved = "";
+            if (string.IsNullOrWhiteSpace(rawPath) || string.IsNullOrWhiteSpace(baseDir)) return false;
+            for (int i = 0; i < rawPath.Length; i++)
+                if (rawPath[i] < 0x20) return false;
+            try
+            {
+                if (Path.IsPathRooted(rawPath))
+                {
+                    if (!allowAbsolute) return false;
+                    resolved = Path.GetFullPath(rawPath);
+                    return true;
+                }
+                string fullBase = Path.GetFullPath(baseDir);
+                string full = Path.GetFullPath(Path.Combine(fullBase, rawPath));
+                if (!Paths.IsInside(full, fullBase)) return false;
+                resolved = full;
+                return true;
+            }
+            catch (Exception)
+            {
+                return false;
+            }
+        }
+
         public static int WriteFile(
             string path,
             DisplayFrameSample[] display,
@@ -928,6 +958,16 @@ namespace FFXU.Runtime
         internal void AppendMarkdown(StringBuilder b)
         {
             var ci = CultureInfo.InvariantCulture;
+            if (!HasDetailedBreakdown && TicksPerSecond <= 0f)
+            {
+                b.Append("- Pace: not sampled (expected ")
+                 .Append(ExpectedTicksPerSecond.ToString("F0", ci))
+                 .Append(" at ×")
+                 .Append(RunningSpeed.ToString("0.##", ci))
+                 .Append(")\n");
+                b.Append("- Detailed game-thread breakdown: inactive (open Frame telemetry with Shift+F9 or pass --telemetry)\n");
+                return;
+            }
             b.Append("- Pace: ")
              .Append(TicksPerSecond.ToString("F1", ci))
              .Append(" ticks/s (expected ")
@@ -972,6 +1012,13 @@ namespace FFXU.Runtime
         {
             var ci = CultureInfo.InvariantCulture;
             writer.WriteLine("== GameThread ==");
+            if (!HasDetailedBreakdown && TicksPerSecond <= 0f)
+            {
+                writer.WriteLine(string.Format(ci, "Pace: not sampled (expected {0:F0} at x{1:0.##})",
+                    ExpectedTicksPerSecond, RunningSpeed));
+                writer.WriteLine("Breakdown: inactive");
+                return;
+            }
             writer.WriteLine(string.Format(ci, "Pace: {0:F1} ticks/s (expected {1:F0} at x{2:0.##})",
                 TicksPerSecond, ExpectedTicksPerSecond, RunningSpeed));
             if (!HasDetailedBreakdown)
@@ -1170,7 +1217,13 @@ namespace FFXU.Runtime
             {
                 _skipNextFrame = true;
                 _hasNativeOffset = false;
-                _lastNativeSeq = 0;
+                // Keep _lastNativeSeq monotonic across close/reopen (and advance past any pre-existing rows)
+                // so stale updates from an earlier session/room are never replayed as current.
+                if (GameHost.Instance?.Game is { } game)
+                {
+                    int skipped = game.ReadTelemetry(_nativeBuf, _lastNativeSeq);
+                    if (skipped > 0) _lastNativeSeq = _nativeBuf[skipped - 1].Seq;
+                }
                 Ticks.Reset();
                 OpenRecorders();
                 InstallLoopHooks();
@@ -1358,7 +1411,11 @@ namespace FFXU.Runtime
         {
             if (_csvWritten || string.IsNullOrWhiteSpace(_csvPath)) return;
             _csvWritten = true;
-            string full = Path.IsPathRooted(_csvPath) ? _csvPath : Path.Combine(Paths.Data, _csvPath);
+            if (!TelemetryCsv.TryResolveCsvPath(_csvPath, Paths.Data, allowAbsolute: true, out string full))
+            {
+                Debug.LogError($"ffx telemetry: refused CSV path '{_csvPath}' (outside data folder)");
+                return;
+            }
             int rows = ExportCsv(full, windowSeconds: 0.0);
             Debug.Log($"ffx telemetry: wrote {rows} CSV rows to {full}");
         }
@@ -1476,6 +1533,15 @@ namespace FFXU.Runtime
             }
             root.subSystemList = list.ToArray();
             return root;
+        }
+
+        internal static bool HasLoopHooks(PlayerLoopSystem root)
+        {
+            if (root.type == typeof(FrameTelemetryLoop)) return true;
+            if (root.subSystemList is not { } systems) return false;
+            for (int i = 0; i < systems.Length; i++)
+                if (HasLoopHooks(systems[i])) return true;
+            return false;
         }
 
         private static PlayerLoopSystem StripLoopHooks(PlayerLoopSystem root)
