@@ -2703,6 +2703,22 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      again. Belgemine's farewell (Remiem, lmyt01) has more pyreflies.
      Result:
 
+386. **Frame Telemetry panel** (B433 frame-telemetry, 0b895880a). Shift+F9 (or the Debug Launcher `~` › frame-telemetry)
+     opens a panel with a per-frame bar chart of where time goes, the game's own 30 Hz thread below it, and a verdict
+     line (game ticks/s against 30 at ×1, missed deadlines, display fps, main-thread work). Try Baaj (heavy effects):
+     the game thread runs about 20 updates/s there, which is the "×1 feels slow" you reported. Export CSV writes a
+     file in the data folder. The panel hides while the bug report or Esc menu is open. Bug reports gain a
+     "Game thread" section.
+     Result:
+
+387. **KO'd bodies lie on the floor and stay in view** (B425 ko-body, d238e01f6). Remastered, Calm Lands
+     (Catoblepas) or any fight: let a party member be KO'd. Rikku (and everyone) lies flat on the ground with knees
+     that bend, never frozen in the air or propped up by ribbons, sashes or coat tails. If the body falls outside the
+     battle's idle shot or under the menus, the camera eases back a little (within limits) to keep it in view, and
+     eases back again after a revive. Options › Game "Keep KO'd fighters in view" (or `--ko-framing=off`) turns
+     it off.
+     Result:
+
 ## Done
 
 291. **Zanarkand cloister skip lands you at Spectral Keeper** (B321 zanarkand-cloister, 0c1f5f322). Enter the Zanarkand
