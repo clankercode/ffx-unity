@@ -989,6 +989,17 @@ first target (characters without it Attack), then flees,
 and passes only when the battle was fled, not won, and the results were shown exactly when the battle gained
 something (`results shown True, skipped 0` after a steal; `results shown False, skipped 1` when nothing was gained).
 It saves `flee-results.png` while the results show.
+
+Stolen goods on the results (lane B430, `Runtime/UI/BattleEndView.cs`): the results list what the party stole under a
+STOLEN heading of their own, apart from the drops and never in the 3D spoil tray: one row per thief and item (the
+thief's name, the item, `×count`; at most 8 rows, then `+N more`) and one row per thief for gil taken with Mug (`name`,
+`N gil`), which is never added to the gil won. The rows come from the game's own steal records (`ffxu_battle_stolen`:
+thief, item, count and gil for every steal and Mug, taken by a hook on the command calculation, `MsCalcCommand`,
+because the game clears its steal flags within an update; the records stay through the results screen, which the game
+shows once its battle state is gone, until the next battle), not from the bag's counts, so a steal into a stack of 99
+shows too. A battle with only a steal keeps its results: the empty skip counts the recorded steals. With
+`--battle-ui-command=Steal` the self-test's line ends `stolen N, listed R (...)` (`results-*.png` of a won battle and
+`flee-results.png` show the band; `--look=classic` and `--ui-scale=P` give the other look and sizes).
 `--rlf-census=DIR` (lane B248 review, the colour-bar flashes after battles) adds a texture census: from the battle's
 end until 3 s after the field is back it logs, each frame, every texture created since the end began and every render
 texture whose surface was re-made, reads each new 2D colour render texture back at the end of that frame and saves it
