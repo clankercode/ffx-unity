@@ -17,7 +17,7 @@ namespace FFXU.Runtime.DebugTools
     /// for the Enemies editor window. Allocates nothing while closed and destroys its RenderTexture, CommandBuffer,
     /// and model instance immediately on <see cref="Release"/>.
     /// </summary>
-    internal sealed class EnemyModelPreview : IDisposable
+    internal sealed class EnemyModelPreview : IDisposable, IAeonBorrower
     {
         internal const int ShowcaseLayer = 31;
         private const int DefaultSize = 256;
