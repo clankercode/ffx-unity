@@ -591,7 +591,7 @@ namespace FFXU.Runtime.UI.FieldMenu
             float layer = _layer.contentRect.height, panel = _panel.layout.height, content = _subRow.layout.height;
             float avail;
             if (layer > 1f && panel > 1f && !float.IsNaN(content))
-                avail = Math.Max(content, layer * (_lastCompact ? 0.96f : 0.94f) - (panel - content));
+                avail = Math.Max(content, Math.Min(680f, layer * (_lastCompact ? 0.96f : 0.94f)) - (panel - content));
             else
                 avail = _subRow.contentRect.height;
             if (!(avail > 1f)) return;

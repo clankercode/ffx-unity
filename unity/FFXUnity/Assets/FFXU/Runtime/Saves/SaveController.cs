@@ -69,7 +69,8 @@ namespace FFXU.Runtime.Saves
                 _owner._png = png;
                 if (_thenRead != null) { try { await _thenRead; } catch (Exception) { } } // its failure is the load's to report
                 if (!_numbered) return _owner._library.Save(_packed, _metadata, png, _label, false, _protect, _undo);
-                _owner._library.WriteNumbered(_classic, _overwrite, _packed, _metadata, png);
+                int slot = _owner._library.WriteNumberedSlot(_classic, _overwrite, _packed, _metadata, png);
+                _owner._lastNumberedKey = EquipmentMarks.EquipmentMarksStore.SaveKeyForSlot(_classic, slot);
                 return _overwrite ?? new SaveEntry();
             }
         }
@@ -98,6 +99,7 @@ namespace FFXU.Runtime.Saves
         private bool _loading, _classic, _numbered;
         private bool _numberedWrite;
         private SaveEntry? _overwrite;
+        private string _pendingLoadKey = "", _lastNumberedKey = "";
         internal SaveLibrary Library => _library;
         internal event Action? NumberedSaved;
         internal bool Busy => _packed != null || _write != null || _read != null || LoadWaiting || _loading;
@@ -184,6 +186,10 @@ namespace FFXU.Runtime.Saves
             if (n <= 0) return;
             foreach (var e in ParseGuard(FfxGame.SaveResponseText(_guardText)))
             {
+                if (e.kind == "saved" || e.kind == "ok" || string.IsNullOrEmpty(e.kind))
+                    EquipmentMarks.EquipmentMarksStore.Current.SaveCopyTo(
+                        EquipmentMarks.EquipmentMarksStore.SaveKeyForSlot(e.Classic, e.slot),
+                        switchActive: e.slot > 0);
                 GameSaved?.Invoke(e);
                 if (GuardNotice(e) is { } notice) Notice?.Invoke(notice);
             }
@@ -217,6 +223,7 @@ namespace FFXU.Runtime.Saves
         {
             if (Busy) return;
             _classic = entry.Classic;
+            _pendingLoadKey = EquipmentMarks.EquipmentMarksStore.SaveKeyOf(entry);
             _read = Task.Run(() => _library.Load(entry));
             LoadCover.Begin();
         }
@@ -304,7 +311,13 @@ namespace FFXU.Runtime.Saves
                     if (bytes == null)
                     {
                         if (!dev.HasValue || !game.RequestDevSave(dev.Value)) { Notice?.Invoke(game.LastError); LoadCover.Fail(); }
-                        else { LoadCover.Queued(); Debug.Log($"ffx: saves: developer save {dev.Value} asked"); }
+                        else
+                        {
+                            EquipmentMarks.EquipmentMarksStore.Current.SetSaveIdentity(
+                                EquipmentMarks.EquipmentMarksStore.SaveKeyForDevSave(dev.Value), forceReload: true);
+                            LoadCover.Queued();
+                            Debug.Log($"ffx: saves: developer save {dev.Value} asked");
+                        }
                     }
                     else if (!game.RequestSaveLoad(bytes, _classic)) { Notice?.Invoke(game.LastError); LoadCover.Fail(); }
                     else { _firedBytes = bytes; _firedWait = activeWait; _loading = true; }
@@ -370,12 +383,26 @@ namespace FFXU.Runtime.Saves
                 {
                     LastPicture = _numberedWrite ? null : _png;
                     Notice?.Invoke(_numberedWrite ? "Game saved." : SaveRules.QuickSavedNotice(write.Result));
-                    if (_numberedWrite) NumberedSaved?.Invoke();
+                    if (_numberedWrite)
+                    {
+                        if (_lastNumberedKey.Length > 0)
+                            EquipmentMarks.EquipmentMarksStore.Current.SaveCopyTo(_lastNumberedKey, switchActive: true);
+                        NumberedSaved?.Invoke();
+                    }
                     else
                     {
                         if (write.Result.ShortName.Length != 0)
                             Debug.Log($"ffx: saves: quick save {write.Result.ShortName} ({write.Result.Id})");
-                        if (_thenLoad != null) { _classic = _thenLoad.Classic; _read = _thenRead; LoadCover.Begin(); }
+                        string quickKey = EquipmentMarks.EquipmentMarksStore.SaveKeyOf(write.Result);
+                        if (quickKey.Length > 0)
+                            EquipmentMarks.EquipmentMarksStore.Current.SaveCopyTo(quickKey, switchActive: _thenLoad == null);
+                        if (_thenLoad != null)
+                        {
+                            _classic = _thenLoad.Classic;
+                            _pendingLoadKey = EquipmentMarks.EquipmentMarksStore.SaveKeyOf(_thenLoad);
+                            _read = _thenRead;
+                            LoadCover.Begin();
+                        }
                         _thenLoad = null; _thenRead = null;
                         QuickSaveDone?.Invoke(write.Result);
                     }
@@ -412,6 +439,8 @@ namespace FFXU.Runtime.Saves
             if (loaded == 1)
             {
                 _firedBytes = null; _firedWait = null;
+                if (_pendingLoadKey.Length > 0)
+                    EquipmentMarks.EquipmentMarksStore.Current.SetSaveIdentity(_pendingLoadKey, forceReload: true);
                 Notice?.Invoke(message);
                 LoadCover.Queued(); LoadQueued?.Invoke();
                 return;
