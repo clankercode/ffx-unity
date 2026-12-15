@@ -522,8 +522,8 @@ namespace FFXU.Tests
                 for (int i = 0; i < 4; i++) view.Tick(1f / 60f); // settle
                 long best = Allocations.LeastBytes(() =>
                 {
-                        before = AllocCounter.TotalBytes();
-                        for (int i = 0; i < 240; i++) view.Tick(1f / 60f);
+                    before = AllocCounter.TotalBytes();
+                    for (int i = 0; i < 240; i++) view.Tick(1f / 60f);
                     return AllocCounter.Since(before);
                 });
                 Assert.That(best, Is.EqualTo(0L), $"scale {scale}: 240 steady frames");
