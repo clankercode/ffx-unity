@@ -1564,6 +1564,41 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void LineupHeightComesFromMeasuredGearNotAFixedCardAspect()
+        {
+            // Review B426: a fixed cardWidth * 1.75 cap shrank every single-row lineup by ~23% at 16:9 even when no
+            // member's gear came near a screen edge (Yuna in slot 0, 1440p). The lineup stays at its heroic height
+            // unless measured body+gear spans need less, and then only as much less as they need.
+            const float chrome = 84f, cardW = 259f, height = 900f, baseModel = 340f;
+            float heroic = Mathf.Floor(height * 0.78f - chrome);
+            Assert.That(PickerLayout.HeroicModelHeight(baseModel, cardW, height, chrome, float.PositiveInfinity),
+                Is.EqualTo(heroic), "no gear limit: the full heroic height, whatever the card's aspect");
+            Assert.That(PickerLayout.HeroicModelHeight(baseModel, cardW, height, chrome, 500f), Is.EqualTo(500f),
+                "a measured gear limit below heroic sets the height");
+            Assert.That(PickerLayout.HeroicModelHeight(baseModel, cardW, height, chrome, 120f), Is.EqualTo(baseModel),
+                "never below the layout's own fit (the per-member pull-back covers the rest)");
+
+            // The fitted height is the tallest at which the budgets SyncScreenBudgets derives need no pull-back for
+            // this member: slot 0 of 7 with a long blade to the left (pMin -1.2).
+            const float panelW = 1882f;
+            float cardCenterX = 0.5f * (panelW - (7f * cardW + 6f * PickerLayout.Gap)) + 0.5f * cardW;
+            float fit = PickerModelElement.GearFitModelHeight(-1.2f, 0.45f, cardCenterX, panelW, cardW);
+            Assert.That(fit, Is.LessThan(heroic).And.GreaterThan(baseModel));
+            foreach (float h in new[] { fit - 1f, fit + 6f })
+            {
+                float halfH = 0.5f * h;
+                float safePMin = ((PickerModelElement.ScreenEdgePad - cardCenterX) / PickerModelElement.CursorScale) / halfH;
+                float safePMax = ((panelW - PickerModelElement.ScreenEdgePad - cardCenterX) / PickerModelElement.CursorScale) / halfH;
+                float maxShiftP = PickerModelElement.MaxCleanShiftShare * cardW / halfH;
+                float scale = PickerFraming.FitScreenScale(-1.2f, 0.45f, safePMin, safePMax, maxShiftP);
+                if (h < fit) Assert.That(scale, Is.EqualTo(1f).Within(1e-4f), $"at {h:F0} px the member fits as is");
+                else Assert.That(scale, Is.GreaterThan(1f), $"above the fit ({h:F0} px) the member would need pull-back");
+            }
+            Assert.That(PickerModelElement.GearFitModelHeight(-0.4f, 0.4f, panelW * 0.5f, panelW, cardW),
+                Is.GreaterThan(2000f), "a centred member without long gear never limits the lineup");
+        }
+
+        [Test]
         public void CellHeightScalesAcrossResolutionsAndRespectsMaxTextureSizeAndScreenScaleFitsWeapons()
         {
             // Lane B426: 1080p, 1440p, 4K, and GPU texture-limit capping (4096 / 8192).
