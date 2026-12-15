@@ -97,9 +97,10 @@ garbage collection, a loaded CPU), not the mod. A loop passes that much work in 
 **Limits.** A panel shows 16 lines of up to 120 characters under a 64-character title, and a toast keeps up to 120
 characters. A toast is one row of the pickup toasts' feed (380 px: about 40 characters in regular, 37 in the host's bold
 error rows), and FFXU cuts every toast a mod raises to that row itself, at a word's end with an ellipsis, so say what
-matters first. A toast that leads with the mod's own name (`Grant AP & Spheres: not in battle`) gets the name rule of the
-cheat refusals: the reason shows whole where it can, and the name is what is cut. The log takes 50 lines a second per mod; the rest are dropped, with one line
-saying so.
+matters first. A row is one line: only a toast's first line shows, and while the Esc menu is up its Mods page shows
+what was said, whole. A toast that leads with the mod's own name (`Grant AP & Spheres: not in battle`) gets the name
+rule of the cheat refusals: the reason shows whole where it can, and the name is what is cut. The log takes 50 lines a
+second per mod; the rest are dropped, with one line saying so.
 
 ## API version 1
 
@@ -1110,7 +1111,10 @@ end)
   refused clip registration and a cheat's answer are each cut to the pickup feed's row at a word's end and fit it as the
   feed's own font draws it; every toast comes through the host's one cut (read from the sources); the regular width
   table is never under what the row draws; and the bundled mods' toast texts fit the row or are listed with how they
-  read cut.
+  read cut. The review adds: the bold table held to the row's font character by character and on words (never under, not
+  far over); 300 cut toasts, bold and regular, no wider than the row as its font draws them; the Esc menu's Mods page
+  note showing the whole toast through `ModRuntime` and `Ui`; tags in a toast drawn as written; a name wider than the
+  row; a toast that begins with a line break; and a sign never halved at the 120.
 - Native `cheats` tests: the maps with no game are one list (`NO_GAME_MAPS`: before the game starts, the title, the
   opening and the attract movie, by `map_jump`'s names) that every gate and reader asks.
 - EditMode `ModdingTests` (API 17, `ModdingApi17Tests.cs`): `ffxu.airship.destinations()` (read-only, no cheat gate,
