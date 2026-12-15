@@ -1090,7 +1090,8 @@ first 8 regions; **Esc › Mods › Primer Guide** has a row for every region (p
 
 On the airship's destination screen (the NavMap, map 382) the window shows by itself, guide only, 300 wide, left of the
 Airship Helper's window, folded to its title (`> Al Bhed Primers 19/26`). A click on the title (or the Esc › Mods row)
-opens it; the mod keeps the player's fold for the session through `on_fold`.
+opens it; the mod keeps the player's fold for the session through `on_fold`. With all 26 primers known the NavMap
+shows no window (the pinned window and the compilation sphere still do); a save below 26 brings it back as before.
 
 ## API version 19
 
