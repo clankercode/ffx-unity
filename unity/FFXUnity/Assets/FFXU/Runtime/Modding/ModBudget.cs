@@ -1,4 +1,5 @@
-// FFXU (lane B62, lua-mods): the time budget of one call into a mod.
+// FFXU (lane B62, lua-mods): the time budget of one call into a mod. Lane B396: host work inside a call is credited.
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using MoonSharp.Interpreter;
@@ -29,8 +30,13 @@ namespace FFXU.Modding
 
         private static readonly DebuggerAction Run = new DebuggerAction { Action = DebuggerAction.ActionType.Run };
         private static readonly List<DynamicExpression> NoWatches = new List<DynamicExpression>();
-        private long _deadline, _instructions, _limit, _nativeSteps;
-        private int _untilClock;
+        /// <summary>The most host time (lane B396) one call may be credited back: FFXU's own work inside a mod's call
+        /// (building a result table, wrapping it read-only) does not count against the mod, up to this much a call, so a
+        /// mod that loops on a host call still meets its deadline.</summary>
+        public const double MostHostCreditMs = 50;
+
+        private long _deadline, _instructions, _limit, _nativeSteps, _hostStart, _hostCredit, _mostHostCredit;
+        private int _untilClock, _hostDepth;
         private bool _active;
 
         /// <summary>The last call ran past its budget (cleared by <see cref="Begin"/>).</summary>
@@ -50,11 +56,42 @@ namespace FFXU.Modding
             _nativeSteps = 0;
             _limit = MostInstructions;
             _untilClock = ClockEvery;
+            _hostDepth = 0;
+            _hostCredit = 0;
+            _mostHostCredit = (long)(MostHostCreditMs * Stopwatch.Frequency / 1000.0);
             Tripped = false;
             _active = true;
         }
 
-        public void End() => _active = false;
+        public void End() { _active = false; _hostDepth = 0; }
+
+        /// <summary>Lane B396: FFXU's own work inside the mod's call starts (building a value the API returns, wrapping
+        /// it read-only). Until the matching <see cref="EndHost"/> no instruction or native step is counted, and the time
+        /// it took is added to the call's deadline (at most <see cref="MostHostCreditMs"/> a call). Nests. Never run a
+        /// mod's own function inside it.</summary>
+        public void BeginHost()
+        {
+            if (!_active) return;
+            if (_hostDepth++ == 0) _hostStart = Stopwatch.GetTimestamp();
+        }
+
+        /// <summary>Lane B396: the host work begun by <see cref="BeginHost"/> ends; its time is credited to the call.</summary>
+        public void EndHost()
+        {
+            if (!_active || _hostDepth == 0) return;
+            if (--_hostDepth > 0) return;
+            long spent = Stopwatch.GetTimestamp() - _hostStart;
+            long credit = Math.Min(spent, _mostHostCredit - _hostCredit);
+            if (credit <= 0) return;
+            _hostCredit += credit;
+            _deadline += credit;
+        }
+
+        /// <summary>Lane B396: host work is running inside the call (nothing is counted).</summary>
+        public bool InHost => _active && _hostDepth > 0;
+
+        /// <summary>Lane B396: the host time credited to the call that runs now (or ran last), in milliseconds.</summary>
+        public double HostCreditMs => _hostCredit * 1000.0 / Stopwatch.Frequency;
 
         /// <summary>A call is running under this budget (review B134: host helpers called from inside a mod's call must
         /// not start or end the budget of the call around them).</summary>
@@ -67,7 +104,7 @@ namespace FFXU.Modding
         /// enforces the deadline once <see cref="FreeSteps"/> is passed, so slow native calls cannot hide behind FreeSteps.</summary>
         public void Charge(long steps)
         {
-            if (!_active || steps <= 0) return;
+            if (!_active || steps <= 0 || _hostDepth > 0) return;
             _nativeSteps += steps;
             if (!Tripped && Steps < _limit && (Steps < FreeSteps || Stopwatch.GetTimestamp() < _deadline)) return;
             Tripped = true;
@@ -78,6 +115,7 @@ namespace FFXU.Modding
         {
             if (!_active) return false;
             if (Tripped) throw Over();
+            if (_hostDepth > 0) return false; // lane B396: FFXU's own Lua (the read-only prelude) is not the mod's work
             ++_instructions;
             if (--_untilClock > 0 && _instructions < _limit) return false;
             _untilClock = ClockEvery;
