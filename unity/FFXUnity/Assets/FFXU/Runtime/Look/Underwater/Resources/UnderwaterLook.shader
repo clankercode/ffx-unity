@@ -43,11 +43,17 @@ Shader "FFXU/Look/Underwater"
         float _UwDebug;         // 1: the world point (frac), 2: the normal, 3: the caustics alone
         float4 _UwGate;         // lane B381: x 1: held below _UwSurface.x (a dry room over a pool); y: the soft band (world)
 
-        struct VaryingsQuad { float4 positionCS : SV_POSITION; };
+        struct VaryingsQuad
+        {
+            float4 positionCS : SV_POSITION;
+            nointerpolation float eyeUnder : TEXCOORD0;
+        };
         VaryingsQuad VertQuad(uint id : SV_VertexID)
         {
             VaryingsQuad o;
             o.positionCS = GetFullScreenTriangleVertexPosition(id);
+            o.eyeUnder = _UwGate.x < .5 ? 1
+                : smoothstep(0, 1, saturate((_UwSurface.x + _UwGate.y - GetCameraPositionWS().y) / (2 * _UwGate.y)));
             return o;
         }
 
@@ -58,7 +64,11 @@ Shader "FFXU/Look/Underwater"
         float3 WorldAt(float2 pixel, float raw)
         {
             float2 uv = pixel / _ScaledScreenParams.xy;
-            return ComputeWorldSpacePosition(uv, raw, UNITY_MATRIX_I_VP);
+            float clipZ = raw;
+        #if !UNITY_REVERSED_Z
+            clipZ = lerp(UNITY_NEAR_CLIP_VALUE, 1.0, raw);
+        #endif
+            return ComputeWorldSpacePosition(uv, clipZ, UNITY_MATRIX_I_VP);
         }
         bool IsSky(float raw)
         {
@@ -66,6 +76,15 @@ Shader "FFXU/Look/Underwater"
             return raw <= 1e-6;
         #else
             return raw >= 1 - 1e-6;
+        #endif
+        }
+        // Finite depth just inside the far clip plane so sky rays stay finite even under infinite projections.
+        float SkyRaw()
+        {
+        #if UNITY_REVERSED_Z
+            return 1e-5;
+        #else
+            return 1 - 1e-5;
         #endif
         }
 
@@ -88,54 +107,73 @@ Shader "FFXU/Look/Underwater"
         // Lane B381 (UnderwaterParams.Wet, the same): how much of the look a world point gets. Held (a dry room over a
         // pool): 1 below the surface, 0 above it, eased over the soft band; the eye under water sees it all, and the eye's
         // side is eased over the same band (a camera crossing the surface never switches the look at once); else 1.
-        float Wet(float3 w)
+        float WetAt(float3 w, float eyeUnder)
         {
             if (_UwGate.x < .5) return 1;
             float held = smoothstep(0, 1, saturate((_UwSurface.x + _UwGate.y - w.y) / (2 * _UwGate.y)));
+            return held + (1 - held) * eyeUnder;
+        }
+        float Wet(float3 w)
+        {
+            if (_UwGate.x < .5) return 1;
             float under = smoothstep(0, 1, saturate((_UwSurface.x + _UwGate.y - GetCameraPositionWS().y) / (2 * _UwGate.y)));
-            return held + (1 - held) * under;
+            return WetAt(w, under);
         }
 
         float4 Frag(VaryingsQuad i) : SV_Target
         {
             float2 pixel = i.positionCS.xy;
             float2 size = _ScaledScreenParams.xy;
-            // the wobble: a slow, gentle bend of the picture (pixels), the same on colour and depth
-            float t = _UwTime * _UwWobble.z;
-            float k = 6.2831853 * _UwWobble.y / size.y;
-            float2 bend = float2(sin(pixel.y * k + t) + .5 * sin(pixel.y * k * 2.3 - t * 1.3),
-                                 sin(pixel.x * k * .8 + t * .9) + .5 * sin(pixel.x * k * 1.9 + t * 1.7));
-            float2 at = pixel;
             float raw = LOAD_TEXTURE2D_X(_UwDepth, uint2(pixel)).r;
+            bool sky = IsSky(raw);
             float3 eye = GetCameraPositionWS();
-            // lane B381: nothing above a held surface is touched (not bent, not graded, no caustics)
-            float wet = Wet(WorldAt(pixel, IsSky(raw) ? lerp(raw, UNITY_RAW_FAR_CLIP_VALUE, .999) : raw));
+            float3 w = WorldAt(pixel, sky ? SkyRaw() : raw);
+            // lane B381: nothing above a held surface is touched (not bent, not graded, no caustics).
+            // Compute world-space derivatives before the non-uniform early return so quads straddling the waterline
+            // keep valid caustic normals and fully dry waves can exit cleanly without helper lanes.
+            float3 cr = cross(ddy(w), ddx(w));
+            float wet = WetAt(w, i.eyeUnder);
             if (wet <= 0) return LOAD_TEXTURE2D_X(_UwSource, uint2(pixel));
+            float2 at = pixel;
+            bool wobbled = false;
             if (_UwWobble.x > 0)
             {
+                // the wobble: a slow, gentle bend of the picture (pixels), the same on colour and depth
+                float t = _UwTime * _UwWobble.z;
+                float k = 6.2831853 * _UwWobble.y / size.y;
+                float2 bend = float2(sin(pixel.y * k + t) + .5 * sin(pixel.y * k * 2.3 - t * 1.3),
+                                     sin(pixel.x * k * .8 + t * .9) + .5 * sin(pixel.x * k * 1.9 + t * 1.7));
                 float amount = 1;
                 if (_UwWobble.w > 0)
                 {
                     // far water only: a pixel nearer than the start is never bent, and the bend eases in over 10 m
-                    float nearDist = IsSky(raw) ? 1e5 : length(WorldAt(pixel, raw) - eye);
+                    float nearDist = sky ? 1e5 : length(w - eye);
                     amount = saturate((nearDist - _UwWobble.w) / 100);
                 }
-                float2 bent = clamp(pixel + bend * _UwWobble.x * size.y * _UwStrength * amount * wet, .5, size - .5);
-                float bentRaw = LOAD_TEXTURE2D_X(_UwDepth, uint2(bent)).r;
-                // never take a nearer pixel's colour (a fighter's edge smeared into the water behind it)
-                float bentDist = IsSky(bentRaw) ? 1e5 : length(WorldAt(bent, bentRaw) - eye);
-                if (amount > 0 && (_UwWobble.w <= 0 || bentDist >= _UwWobble.w)) { at = bent; raw = bentRaw; }
+                if (amount > 0)
+                {
+                    float2 bent = clamp(pixel + bend * _UwWobble.x * size.y * _UwStrength * amount * wet, .5, size - .5);
+                    float bentRaw = LOAD_TEXTURE2D_X(_UwDepth, uint2(bent)).r;
+                    bool bentSky = IsSky(bentRaw);
+                    float3 bentW = WorldAt(bent, bentSky ? SkyRaw() : bentRaw);
+                    // never take a nearer pixel's colour or a dry above-water pixel
+                    float bentDist = bentSky ? 1e5 : length(bentW - eye);
+                    if ((_UwWobble.w <= 0 || bentDist >= _UwWobble.w) && WetAt(bentW, i.eyeUnder) > 0)
+                    {
+                        at = bent; raw = bentRaw; sky = bentSky; w = bentW; wobbled = true;
+                    }
+                }
             }
-            float4 source = SAMPLE_TEXTURE2D_X(_UwSource, sampler_LinearClamp, at / size);
-            float3 colour = ToLinear(source.rgb);
-            bool sky = IsSky(raw);
-            float3 w = WorldAt(at, sky ? lerp(raw, UNITY_RAW_FAR_CLIP_VALUE, .999) : raw);
+            float4 source = wobbled
+                ? SAMPLE_TEXTURE2D_X_LOD(_UwSource, sampler_LinearClamp, at / size, 0)
+                : LOAD_TEXTURE2D_X(_UwSource, uint2(pixel));
+            float3 baseColour = ToLinear(source.rgb);
+            float3 colour = baseColour;
             float3 ray = w - eye;
             float dist = sky ? 1e5 : length(ray);
             float3 dir = ray / max(length(ray), 1e-4);
 
             // caustics on surfaces that face the light, map and characters alike
-            float3 cr = cross(ddy(w), ddx(w));
             float3 n = dot(cr, cr) > 1e-12 ? normalize(cr) : float3(0, 1, 0);
             if (dot(n, -dir) < 0) n = -n;
             float facing = pow(saturate(dot(n, -_UwLight.xyz)), _UwCaustic.w);
@@ -174,7 +212,7 @@ Shader "FFXU/Look/Underwater"
             shaft *= len / max(_UwShafts.z, 1e-3) / max(steps, 1);
             colour += light * shaft * _UwShafts.x;
 
-            float3 result = lerp(ToLinear(source.rgb), colour, _UwStrength * wet);
+            float3 result = lerp(baseColour, colour, _UwStrength * wet);
             return float4(ToTarget(result), source.a);
         }
 
@@ -197,6 +235,15 @@ Shader "FFXU/Look/Underwater"
             float3 drift = float3(sin(t * (.21 + seed.x * .2) + seed.y * 6.28) * .04, (.35 + .3 * seed.z) * t * .06, cos(t * (.17 + seed.y * .2) + seed.x * 6.28) * .04) * box;
             float3 local = frac(seed + (drift - eye) / box) - .5;
             float3 pos = eye + local * box;
+            float wet = Wet(pos);
+            if (wet <= 0)
+            {
+                o.positionCS = 0;
+                o.corner = 0;
+                o.fade = 0;
+                o.viewZ = 0;
+                return o;
+            }
             float edge = saturate((.5 - max(abs(local.x), max(abs(local.y), abs(local.z)))) * 8);
             float4 view = mul(UNITY_MATRIX_V, float4(pos, 1));
             float size = _UwMotes.y * (.5 + seed.x);
@@ -205,7 +252,7 @@ Shader "FFXU/Look/Underwater"
             o.corner = c;
             o.viewZ = -view.z;
             float twinkle = .6 + .4 * sin(_UwTime * (1.3 + seed.z * 2) + seed.y * 40);
-            o.fade = edge * twinkle * saturate(o.viewZ / (box * .08)) * Wet(pos);
+            o.fade = edge * twinkle * saturate(o.viewZ / (box * .08)) * wet;
             return o;
         }
         float4 FragMote(VaryingsMote i) : SV_Target
