@@ -35,6 +35,9 @@ namespace FFXU.Modding
         private void Api22(Mod m, Table ffxu)
         {
             ffxu.Set("task", DynValue.NewCallback((c, a) => TaskCall(m, a), "task"));
+            // ffxu.yield(): the same function as coroutine.yield, so a task reads `ffxu.yield()` between slices
+            var co = m.Script.Globals.Get("coroutine");
+            if (co.Type == DataType.Table) ffxu.Set("yield", co.Table.Get("yield"));
         }
 
         private void Api22Primers(Mod m, Table primers)

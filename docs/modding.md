@@ -1134,7 +1134,8 @@ none of the API 22 additions. The host-work rule and the budget-stop wording (se
 ### `ffxu.task(fn)`: long work, a slice a frame
 
 `ffxu.task(fn)` runs `fn` as a coroutine. FFXU resumes it once a frame (after the `frame` event); each resume has its
-own event budget (4 ms), so work that would never fit one call fits when it yields between slices. A task that
+own event budget (4 ms), so work that would never fit one call fits when it yields between slices: `ffxu.yield()`
+(the same function as `coroutine.yield()`). Lua stays on the main thread; a task is not a thread. A task that
 returns is done; one that errs, or runs past its budget without yielding, stops its mod like any handler. A mod's tasks
 stop with it (stop, reload, turned off). Returns `true`, or `nil, reason` (`"8 tasks are already running"`); `fn`
 must be a function. At most 8 tasks a mod.
@@ -1147,7 +1148,7 @@ ffxu.on("primers_scanned", function()
     local total = 0
     for i = 1, #r.saves do
       total = total + r.saves[i].count
-      if i % 200 == 0 then coroutine.yield() end
+      if i % 200 == 0 then ffxu.yield() end
     end
     ffxu.log("primers across all saves: " .. total)
   end)
