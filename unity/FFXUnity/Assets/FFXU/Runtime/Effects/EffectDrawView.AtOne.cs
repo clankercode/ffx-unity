@@ -405,7 +405,9 @@ namespace FFXU.Runtime.Effects
                 if (w < 1 && d.Key != 0 && _atAt.TryGetValue((d.Key, n), out int j) && a.Draws[j] is var m
                     && m.Vertices == d.Vertices && m.Texture == d.Texture)
                 {
-                    int group = EffectBlend.Group(d.Vertices);
+                    int group = EffectBlend.Group(in d);
+                    if (group > 4 && EffectBlend.TrianglesScrambled(_atMix, in d, a.Positions, a.Colours, m.First, null, 0, useFlags: false))
+                        continue;
                     for (int g = 0; g + group <= d.Vertices; g += group)
                     {
                         bool jumped = false;
@@ -475,7 +477,9 @@ namespace FFXU.Runtime.Effects
                 if (d.Key == 0 || !_atAt.TryGetValue((d.Key, n), out int j)) continue;
                 var m = a.Draws[j];
                 if (m.Vertices != d.Vertices || m.Texture != d.Texture) continue;
-                int group = EffectBlend.Group(d.Vertices);
+                int group = EffectBlend.Group(in d);
+                if (group > 4 && EffectBlend.TrianglesScrambled(_atMix, in d, a.Positions, a.Colours, m.First, null, 0, useFlags: false))
+                    continue;
                 for (int g = 0; g + group <= d.Vertices; g += group)
                 {
                     bool jumped = false;

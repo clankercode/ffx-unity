@@ -57,6 +57,9 @@ enum Job {
     /// Lane B291 (self-checks only): Capture on these characters' weapons
     /// (`crate::battle::give_capture_for_self_check`), before a battle.
     Capture(Vec<u32>),
+    /// Lane B383 (self-checks only): sets `SAVE_MENU` bit `0x800` (Config -> Aeons -> Normal)
+    /// so developer saves play full summon animations (`crate::battle::enable_full_summons_for_self_check`).
+    FullSummons,
 }
 
 type Inbox = Arc<Mutex<Vec<Job>>>;
@@ -820,6 +823,16 @@ impl Game {
         self.enqueue(Job::UnlockWakkaReels)
     }
 
+    /// Lane B383 (self-checks only): queues setting `SAVE_MENU` bit `0x800` (Aeons: Normal)
+    /// for `--bench-full-summons`; refused outside that flag.
+    pub(crate) fn enable_full_summons_for_self_check(&mut self) -> bool {
+        if !crate::battle::full_summons_check_running(std::env::args_os()) {
+            eprintln!("ffx: full summons refused: --bench-full-summons is not active");
+            return self.fail("full summons refused: --bench-full-summons is not active");
+        }
+        self.enqueue(Job::FullSummons)
+    }
+
     /// Lane B289 (self-checks only): queues seeding Monster Arena unlock flags
     /// and sample captures for `--selftest-arena`; refused outside that check.
     pub(crate) fn seed_arena_for_self_check(&mut self, unlocked: bool) -> bool {
@@ -1018,6 +1031,20 @@ fn install_dispatcher(shared: &Arc<Shared>, inbox: Inbox, results: Results, dev_
                     let line = crate::overdrive::unlock_wakka_reels_for_self_check(
                         &mut mem,
                         crate::overdrive::self_check_running(std::env::args_os()),
+                    )
+                    .unwrap_or_else(|e| e);
+                    eprintln!("ffx: {line}");
+                    if let Ok(mut v) = results.lock() {
+                        v.push(line);
+                    }
+                }
+                Job::FullSummons => {
+                    let mut mem = ffx_host::arena::ArenaMem {
+                        arena: Arc::clone(shared.arena()),
+                    };
+                    let line = crate::battle::enable_full_summons_for_self_check(
+                        &mut mem,
+                        crate::battle::full_summons_check_running(std::env::args_os()),
                     )
                     .unwrap_or_else(|e| e);
                     eprintln!("ffx: {line}");
