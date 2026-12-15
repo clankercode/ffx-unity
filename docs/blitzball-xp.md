@@ -184,9 +184,12 @@ level 30 needs 733, level 50 needs 1925, level 70 needs 3677, level 99 needs 721
 
 ## Edge cases
 
-- Draw at full time (0-0 included): the match script sets the outcome byte 0x14b4 to 1 and goes to the
-  results event (bltz0000 1222176-1222189). The results event shows "Overtime!" and returns to the team
-  menu (bltz0201 32940-32969). So a draw is not a final result.
+- Draw at full time in Tournament mode (mode byte 1), 0-0 included, with the save byte 0x1454 at 1: the
+  match script sets the outcome byte 0x14b4 to 1 and goes to the results event (bltz0000 1222176-1222189).
+  The results event shows "Overtime!" and returns to the team menu (bltz0201 32940-32969). So in a
+  Tournament a draw is not a final result.
+- In League mode (mode byte 0) that test fails and the outcome byte is set to 0 (1222202). A League draw
+  ends like any other result.
 - Overtime: the match is entered again. Kick-off sets every slot's match EXP to 0, so the EXP from the
   first two halves is probably lost. Unverified; do not test your luck with a draw while farming.
 - Outcome byte 0x14b4 is set to 2 if the match ends while the state is "second-half kick-off"
@@ -221,7 +224,8 @@ What to pick around the match:
 
 - **Opponent:** the weakest team you can. EXP does not grow with the opponent's level, and a weak
   opponent lets you keep the ball and take more actions.
-- **Mode:** League or Tournament. Exhibition pays nothing after the Luca section. Never draw on purpose.
+- **Mode:** League or Tournament. Exhibition pays nothing after the Luca section. A Tournament draw
+  means overtime; see "Edge cases".
 - **Players:** the six on the pitch with technique passes and a 5-EXP shot.
 - **Game speed:** x4 in FFXU for the same EXP per match in a quarter of the real time.
 
@@ -254,8 +258,8 @@ A League match against a weak team, at 60 EXP for each of five field players and
    technique pass, shot, tackle) with a stopwatch or a frame counter.
 2. **What triggers the +3 "wins the ball" award** (bltz0000 1346125). Trace the match brain's state
    variable into that block.
-3. **Overtime and the EXP from the first two halves.** Play a match to a draw, then compare the match
-   EXP block (save 0x140a) and the totals (0x1568) before and after.
+3. **Overtime and the EXP from the first two halves.** Play a Tournament match to a draw, then compare
+   the match EXP block (save 0x140a) and the totals (0x1568) before and after.
 4. **Forfeit and quit.** Quit a match and read the same two blocks. Check whether the results event ran.
 5. **Exhibition after Luca.** Play one exhibition match late in the story and read the totals.
 6. **The rounding at levels 10, 20, 30 ...** Read the "next EXP" value the team screen shows for a
