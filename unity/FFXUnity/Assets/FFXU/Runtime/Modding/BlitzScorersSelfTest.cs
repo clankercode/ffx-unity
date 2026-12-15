@@ -20,8 +20,10 @@ using UnityEngine.UIElements;
 namespace FFXU.Modding
 {
     /// <summary>
-    /// <c>--selftest-blitz-scorers=league|exhibition --devsave=82 --mods --assume-focus
-    /// [--scorers-shots=DIR] [--scorers-cost=8] [--scorers-speed=8] [--scorers-timeout=240]</c>.
+    /// <c>--selftest-blitz-scorers=league|exhibition|make-save|halftime|positions --devsave=82 --mods
+    /// --assume-focus [--scorers-shots=DIR] [--scorers-cost=8] [--scorers-speed=8] [--scorers-timeout=240]</c>.
+    /// The <c>positions</c> mode (lane B413) stops on the half-time Assign Positions page, where the mod section
+    /// stands alone, and photographs the set-up card against the game's own Positions list.
     /// </summary>
     internal sealed class BlitzScorersSelfTest : MonoBehaviour
     {
@@ -203,8 +205,12 @@ namespace FFXU.Modding
             int matchesEntered = 0;
             bool inMatchNow = false;
             bool sawResults = false;
-            bool matchCaptured = _mode == "halftime";
+            bool matchCaptured = _mode == "halftime" || _mode == "positions";
             bool halftimeCaptured = false;
+            bool positionsCaptured = false;
+            // lane B413: the "positions" mode stops on the half-time Assign Positions page (the one where the mod
+            // section stands alone) and photographs it; the "halftime" mode keeps B384's Set Mark card capture
+            bool positionsMode = _mode == "positions";
             uint lastTap = 0;
             double lastWarpBack = 0;
             double lastChange = Time.realtimeSinceStartupAsDouble;
@@ -317,8 +323,27 @@ namespace FFXU.Modding
                     continue;
                 }
 
+                // Lane B413: the mod-only card on the Assign Positions page (the set-up page where the game asks for
+                // the positions): it must be clear of the game's own Positions list, which is drawn in the right
+                // column of the frame's top band. The page is caught as soon as the card stands alone (no native
+                // card), with scorers already in the section so the stills show rows.
+                if (positionsMode && !positionsCaptured && s.World.Map == StadiumRoom && st.SetUp && sc.Active
+                    && sc.Count > 0 && ui.BlitzCards.SetupStandalone)
+                {
+                    positionsCaptured = true;
+                    host.Game.SetSpeed(1.0);
+                    Application.targetFrameRate = origCap;
+                    QualitySettings.vSyncCount = origVsync;
+                    for (int f = 0; f < 10; f++) yield return null;
+                    Log($"Assign Positions page (league R{sc.Round}): {ui.BlitzCards.SetupText}");
+                    yield return CapturePositionsPage(host, ui);
+                    if (_done) yield break;
+                    Finish(true, $"league R{sc.Round} verified (Assign Positions page: the mod card is clear of the game's Positions list at 16:9/21:9 and UI 85/100/150%)");
+                    yield break;
+                }
+
                 // After match check (or in halftime mode once Round 2 has scorers): capture half-time card in room 347 with HalfTime == true!
-                if (matchCaptured && !halftimeCaptured && s.World.Map == StadiumRoom && st.SetUp && sc.Active && sc.HalfTime
+                if (!positionsMode && matchCaptured && !halftimeCaptured && s.World.Map == StadiumRoom && st.SetUp && sc.Active && sc.HalfTime
                     && sc.Round >= 2 && sc.Count > 0)
                 {
                     // Wait until Set Mark (msg 37) so BlitzCards._setup shows BOTH the player card AND Top Scorers section!
@@ -448,6 +473,90 @@ namespace FFXU.Modding
                 host.HoldPause(this, false);
             }
             for (int f = 0; f < 8; f++) yield return null;
+        }
+
+        /// <summary>
+        /// Lane B413: the mod-only card on the Assign Positions page, at 16:9 and 21:9 and Interface scales 100%, 85%
+        /// and 150%: the card must stay clear of the game's own Positions list at every one of them.
+        /// </summary>
+        private IEnumerator CapturePositionsPage(GameHost host, Ui ui)
+        {
+            int w0 = Screen.width, h0 = Screen.height;
+            float scale0 = ui.ScaleSetting;
+            var specs = new[]
+            {
+                ("16x9", 1280, 720),
+                ("21x9", 1680, 720),
+            };
+            var scales = new[] { 1.0f, 0.85f, 1.5f };
+            host.HoldPause(this, true);
+            try
+            {
+                foreach (var (tag, w, h) in specs)
+                {
+                    if (Screen.width != w || Screen.height != h)
+                    {
+                        Screen.SetResolution(w, h, FullScreenMode.Windowed);
+                        double since = Time.realtimeSinceStartupAsDouble;
+                        bool asked = false;
+                        while (Screen.width != w || Screen.height != h)
+                        {
+                            double t = Time.realtimeSinceStartupAsDouble - since;
+                            if (!asked && t > 0.8)
+                            {
+                                asked = true;
+                                using var x = FFXU.Runtime.WindowX11.Open();
+                                x?.ManagerResize(w, h);
+                            }
+                            if (t > 3.0) break;
+                            yield return null;
+                        }
+                        for (int f = 0; f < 10; f++) yield return null;
+                    }
+                    foreach (var scale in scales)
+                    {
+                        ui.SetScale(scale);
+                        for (int f = 0; f < 12; f++) yield return null;
+                        if (!VerifyCardClearOfPositionsList(ui))
+                        {
+                            Finish(false, $"the mod card covers the game's Positions list at scale {scale * 100f:F0}%");
+                            yield break;
+                        }
+                        yield return Capture($"positions-{tag}-ui{scale * 100f:F0}");
+                    }
+                }
+            }
+            finally
+            {
+                ui.SetScale(scale0);
+                if (Screen.width != w0 || Screen.height != h0)
+                {
+                    Screen.SetResolution(w0, h0, FullScreenMode.Windowed);
+                    using var x = FFXU.Runtime.WindowX11.Open();
+                    x?.ManagerResize(w0, h0);
+                }
+                host.HoldPause(this, false);
+            }
+            for (int f = 0; f < 8; f++) yield return null;
+        }
+
+        /// <summary>
+        /// Lane B413: the drawn set-up card against the game's own Positions list (the band of the frame's top band
+        /// the game draws it in), both in the panel's coordinates.
+        /// </summary>
+        private bool VerifyCardClearOfPositionsList(Ui ui)
+        {
+            var box = ui.BlitzCards.SetupBox;
+            var parent = box?.parent;
+            if (box == null || parent == null) return false;
+            var style = box.resolvedStyle;
+            Rect card = new Rect(style.left, style.top, style.width, style.height);
+            Rect band = BlitzCards.GamePositionsBand(parent.layout.size);
+            bool hit = HudAvoidance.Intersects(card, band);
+            Log($"positions-page: card=({card.x:F0},{card.y:F0},{card.width:F0}x{card.height:F0}) "
+                + $"positionsList=({band.x:F0},{band.y:F0},{band.width:F0}x{band.height:F0}) hitPositionsList={hit} "
+                + $"panelScale={ui.CurrentPanelScale:F3}");
+            return !hit;
         }
 
         private IEnumerator VerifyModsPageToggle(Ui ui, ModRuntime mods)
