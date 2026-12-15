@@ -430,8 +430,8 @@ namespace FFXU.Runtime.SelfTests
         /// Lane B406 review: one <c>ffx aspects: settings layout</c> line for a Settings page, and one more per
         /// description label that overlaps its row or the element after it, or whose text is taller than the label
         /// (clipped). Returns the number of bad labels. A label sits under its row in the page's scroll content, so
-        /// in panel coordinates (y up) its top is at or under the row's bottom, and what follows starts at or under
-        /// the label's bottom.
+        /// in panel coordinates (y grows down: yMin is the top edge) its top is at or under its row's bottom, and
+        /// what follows starts at or under the label's bottom.
         /// </summary>
         private static int LogSettingsLayout(int page)
         {
@@ -455,10 +455,10 @@ namespace FFXU.Runtime.SelfTests
                 int lines = oneLine > 0.5f ? Mathf.Max(1, Mathf.RoundToInt(needed.y / oneLine)) : 1;
                 mostLines = Mathf.Max(mostLines, lines);
                 var problems = new List<string>();
-                if (bounds.yMax > element.worldBound.yMin + 0.5f) problems.Add("overlaps its row");
+                if (bounds.yMin < element.worldBound.yMax - 0.5f) problems.Add("overlaps its row");
                 int next = label.parent.IndexOf(label) + 1;
                 var follows = label.parent.childCount > next ? label.parent[next] : null;
-                if (follows != null && follows.resolvedStyle.display != DisplayStyle.None && follows.worldBound.yMin < bounds.yMin - 0.5f)
+                if (follows != null && follows.resolvedStyle.display != DisplayStyle.None && follows.worldBound.yMin < bounds.yMax - 0.5f)
                     problems.Add("overlaps what follows");
                 if (needed.y > label.layout.height + 1f) problems.Add($"clipped: text {needed.y:F0} px, label {label.layout.height:F0} px");
                 if (needed.x > inner + 1f) problems.Add($"too wide: text {needed.x:F0} px, label {inner:F0} px");
