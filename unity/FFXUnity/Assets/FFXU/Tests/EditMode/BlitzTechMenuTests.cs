@@ -352,5 +352,131 @@ namespace FFXU.Tests.EditMode
                 UnityEngine.Object.DestroyImmediate(host);
             }
         }
+
+        [Test]
+        public void LearnedCountIncludesPreEquippedTechWhenLearnedBitIsClear()
+        {
+            var state = new BlitzTechMenuState();
+            var buf = MakeBuffer(
+                equipped: new byte[] { 3, 0, 0, 0, 0 },
+                learnedP1: 1u << 1,
+                learnedP2: 0u,
+                uncoveredP1: 1u << 3,
+                slotCount: 1);
+            Assert.That(state.Decode(buf, buf.Length), Is.True);
+            Assert.That(state.LearnedCount(), Is.EqualTo(2),
+                "pre-equipped Sphere Shot (tech 3) must be counted beside Jecht Shot (tech 1)");
+        }
+
+        [Test]
+        public void ClassicFooterRealignsWhenWindow4RectBecomesAvailableAfterLookSwitch()
+        {
+            var host = new GameObject("BlitzTechMenu classic realign test");
+            bool wasClassic = FFXU.Runtime.Looks.LiveLook.Classic;
+            try
+            {
+                var ui = host.AddComponent<Ui>();
+                var view = new BlitzTechMenu(new VisualElement(), ui);
+                view.Place(new Vector2(1280f, 720f));
+
+                var blitz = new BlitzState { Flags = BlitzState.FlagSetUp };
+                blitz.WindowMessage[4] = BlitzCards.TechGridMessage;
+                var menu = new BlitzTechMenuState();
+                Assert.That(menu.Decode(MakeBuffer(), BlitzTechMenuState.WireBytes), Is.True);
+                var snap = new FFXU.Api.Snapshot
+                {
+                    Update = 42,
+                    World = new FFXU.Api.World { Event = "bl/bltz0200", Language = 1 },
+                };
+                snap.Messages.Add(new FFXU.Api.Message { Window = 4, State = 2, Choice = 0, Flags = 8192 });
+
+                // F7 to Classic before Window 4 has finished its first layout pass (TryWindowRect unavailable).
+                FFXU.Runtime.Looks.LiveLook.Set(true, "BlitzTechMenuTests");
+                view.Window4RectForTest = null;
+                view.RenderForTest(blitz, menu, snap, blocked: false);
+                Assert.That(view.ClassicFooterShown, Is.True);
+
+                // Next frame: Window 4 finishes layout while the game is paused (only Cover runs).
+                var win4 = new Rect(87f, 249f, 1180f, 360f);
+                view.Window4RectForTest = win4;
+                view.Cover(false);
+                Assert.That(view.ClassicFooterElement.style.left.value.value, Is.EqualTo(win4.x).Within(1f),
+                    "footer left must snap to Window 4 once laid out");
+                Assert.That(view.ClassicFooterElement.style.width.value.value, Is.EqualTo(win4.width).Within(1f),
+                    "footer width must snap to Window 4 once laid out");
+                Assert.That(view.ClassicFooterElement.style.top.value.value,
+                    Is.EqualTo(win4.yMax + BlitzTechMenu.ClassicFooterGap).Within(1f),
+                    "footer top must sit directly beneath Window 4");
+            }
+            finally
+            {
+                FFXU.Runtime.Looks.LiveLook.Set(wasClassic, "BlitzTechMenuTests");
+                UnityEngine.Object.DestroyImmediate(host);
+            }
+        }
+
+        [Test]
+        public void SteadyStateRenderAndCoverAllocateZeroBytesInBothLooks()
+        {
+            if (!FFXU.Runtime.Allocation.AllocCounter.Available)
+                Assert.Ignore(FFXU.Runtime.Allocation.AllocCounter.NotMeasurable);
+
+            var host = new GameObject("BlitzTechMenu zero-alloc test");
+            bool wasClassic = FFXU.Runtime.Looks.LiveLook.Classic;
+            try
+            {
+                var ui = host.AddComponent<Ui>();
+                var view = new BlitzTechMenu(new VisualElement(), ui);
+                view.Place(new Vector2(1280f, 720f));
+                view.Window4RectForTest = new Rect(87f, 249f, 1180f, 360f);
+
+                var blitz = new BlitzState { Flags = BlitzState.FlagSetUp };
+                blitz.WindowMessage[4] = BlitzCards.TechGridMessage;
+                var buf = MakeBuffer();
+                var menu = new BlitzTechMenuState();
+                Assert.That(menu.Decode(buf, buf.Length), Is.True);
+                var snap = new FFXU.Api.Snapshot
+                {
+                    Update = 42,
+                    World = new FFXU.Api.World { Event = "bl/bltz0200", Language = 1 },
+                };
+                snap.Messages.Add(new FFXU.Api.Message { Window = 4, State = 2, Choice = 18, Flags = 8192 });
+
+                foreach (bool classic in new[] { false, true })
+                {
+                    FFXU.Runtime.Looks.LiveLook.Set(classic, "BlitzTechMenuTests");
+                    // Warm up first open + layout
+                    for (int i = 0; i < 4; i++)
+                    {
+                        snap.Update++;
+                        menu.Decode(buf, buf.Length);
+                        BlitzTechMenu.HiddenMessageMask(blitz, menu, classic, blocked: false);
+                        view.RenderForTest(blitz, menu, snap, blocked: false);
+                        view.Cover(false);
+                    }
+
+                    long bytes = FFXU.Tests.Allocations.LeastBytes(() =>
+                    {
+                        long before = FFXU.Runtime.Allocation.AllocCounter.TotalBytes();
+                        for (int f = 0; f < 60; f++)
+                        {
+                            snap.Update++;
+                            menu.Decode(buf, buf.Length);
+                            _ = BlitzTechMenu.HiddenMessageMask(blitz, menu, classic, blocked: false);
+                            view.RenderForTest(blitz, menu, snap, blocked: false);
+                            view.Cover(false);
+                        }
+                        return FFXU.Runtime.Allocation.AllocCounter.Since(before);
+                    });
+                    Assert.That(bytes, Is.EqualTo(0L),
+                        (classic ? "Classic" : "Remastered") + " steady state must allocate 0 B/frame");
+                }
+            }
+            finally
+            {
+                FFXU.Runtime.Looks.LiveLook.Set(wasClassic, "BlitzTechMenuTests");
+                UnityEngine.Object.DestroyImmediate(host);
+            }
+        }
     }
 }
