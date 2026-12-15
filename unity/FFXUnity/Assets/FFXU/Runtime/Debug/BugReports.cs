@@ -117,7 +117,7 @@ namespace FFXU.Runtime
         private bool _shotWarmed;
         private Task<KeptPng?>? _shot, _boxShot;
 
-        private VisualElement? _layer, _box;
+        private VisualElement? _layer, _box, _titleRow, _note;
         private TextField? _input;
 
         // the self-check: --selftest-bug-report [--bug-report-when=field|battle|menu|cutscene] [--bug-report-text=...]
@@ -125,6 +125,23 @@ namespace FFXU.Runtime
         private bool _battleAsked;
         private int _testTaps;
         private string _testWhen = "field", _testText = SelfTestText;
+        // the self-check's drag (lane B409): how far it asks the box to go, what it found, and the stills of the box while it
+        // is dragged and once it has been moved
+        private Vector2 _testDrag = new(120f, 60f), _testDragFrom, _testDragGot;
+        private Rect _testBoxBefore, _testBoxAfter;
+        private int _testPointer, _testMoves, _testIdleFrames, _testDragFrames, _testIdleFrom, _testDragFromFrame;
+        private long _testMoveBytes, _testIdleAt, _testIdleBytes, _testDragAt, _testDragBytes;
+        private int _testMoveAllocs, _testMoveAllocAt = -1, _testMoveAllocMax; // the moves that allocated: how many, the first, the most
+        private float _testDimDragging = -1f, _testDimAfter = -1f;
+        private bool _testCaptured, _testTyped, _testTypedBefore, _testFocusKept;
+        private string _testTypeNote = ""; // where the focus is and where the check's own keys went, for the log
+        private string _testBeforeNote = ""; // what the field read after the typing before anything was touched, when it did not take it
+        private readonly List<string> _testDragProblems = new(4);
+        private Task<KeptPng?>? _testDraggingShot, _testDraggedShot;
+        /// <summary>Typed into the field right after the drag (then taken out again: the report keeps the check's own text).</summary>
+        private const string TestTyped = " (typed after the drag)";
+        /// <summary>Typed into the field before anything is touched: whether the check's own typing can reach the field at all.</summary>
+        private const string TestBefore = " (typed before anything is touched)";
         private double _testAt, _startedAt, _beganAt, _battleAt, _nextTap, _fieldAt, _menuAt, _cutsceneAt;
 
         // the costs, for the checks: per frame, the main thread's time (less its waits and the box's hold on it), the render
@@ -268,6 +285,7 @@ namespace FFXU.Runtime
             if (GameSettings.Flag("selftest-bug-report")) _selfTest = 1;
             _testWhen = GameSettings.Arg("bug-report-when") ?? "field";
             _testText = GameSettings.Arg("bug-report-text") ?? SelfTestText;
+            _testDrag = SelfTestDragAsked(GameSettings.Arg("bug-report-drag"));
             Debug.Log(BuildInfo.Line());
         }
 
@@ -350,6 +368,7 @@ namespace FFXU.Runtime
             {
                 TickSnapshotDump(host);
             }
+            DragHeld(); // lane B409: a drag whose release never came ends with its button
             if (_selfTest != 0) { SelfTestOpen(); return; }
             var k = Keyboard.current;
             if (k == null) return;
@@ -859,6 +878,7 @@ namespace FFXU.Runtime
             Stage("box");
             OptionsPanel.Move(_layer!, true);
             _layer!.pickingMode = PickingMode.Position;
+            Place(); // lane B409: where the box was left in this run, if it was moved, else its own place
             _input!.SetValueWithoutNotify("");
             _input.Focus();
             _boxMs = Ms(Stopwatch.GetTimestamp() - t0);
@@ -889,8 +909,17 @@ namespace FFXU.Runtime
             _box.AddToClassList("pc-report");
             _box.pickingMode = PickingMode.Position;
             _box.usageHints = UsageHints.DynamicTransform;
-            Ui.Label(_box, "pc-report-title", "Bug report");
-            Ui.Label(_box, "pc-report-note", "What is wrong? The report keeps a screenshot of the game as it was, the room's map, the game state and your saves.");
+            // lane B409: the box is dragged by its title row (the whole row: the move cursor, and a grip beside the title), by
+            // its note and by its own empty area. The field and the buttons keep what they do.
+            _titleRow = new VisualElement { name = "pc-report-title-row", pickingMode = PickingMode.Position };
+            _titleRow.AddToClassList("pc-report-title-row");
+            _box.Add(_titleRow);
+            Ui.Label(_titleRow, "pc-report-title", "Bug report");
+            var grip = new VisualElement { name = "pc-report-grip", pickingMode = PickingMode.Ignore };
+            grip.AddToClassList("pc-report-grip");
+            _titleRow.Add(grip);
+            _note = Ui.Label(_box, "pc-report-note", "What is wrong? The report keeps a screenshot of the game as it was, the room's map, the game state and your saves.");
+            _note.pickingMode = PickingMode.Position;
             _input = UI.UiTextFields.ConfigureMultiline(new TextField { name = "pc-report-input", multiline = true, isDelayed = false });
             _input.AddToClassList("pc-report-input");
             _input.style.height = 116;
@@ -909,6 +938,15 @@ namespace FFXU.Runtime
             var cancel = new Button(Cancel) { name = "pc-report-cancel", text = "Cancel", focusable = false };
             cancel.AddToClassList("pc-report-btn");
             actions.Add(cancel);
+            // lane B409: the drag's events, and the window's changes (they put a box that is up back where it belongs). The
+            // press is read on the way down (TrickleDown): before the panel's own rule for a press can touch the focus
+            _box.RegisterCallback<PointerDownEvent>(BoxPressed, TrickleDown.TrickleDown);
+            _box.RegisterCallback<PointerMoveEvent>(BoxMoved);
+            _box.RegisterCallback<PointerUpEvent>(BoxReleased);
+            _box.RegisterCallback<PointerCaptureOutEvent>(BoxCaptureLost);
+            _box.RegisterCallback<PointerCancelEvent>(BoxCancelled);
+            _box.RegisterCallback<GeometryChangedEvent>(BoxGeometry);
+            _layer.RegisterCallback<GeometryChangedEvent>(BoxGeometry);
             OptionsPanel.Move(_layer, false);
             return true;
         }
@@ -925,6 +963,200 @@ namespace FFXU.Runtime
             }
             else if (e.keyCode == KeyCode.Escape) { e.PreventDefault(); e.StopPropagation(); Cancel(); }
         }
+
+        // ---- lane B409: dragging the box ---------------------------------------------------------------------------------
+        // The box is dragged by its title row, its note and its own empty area, never by the field or the buttons: the player
+        // moves it aside to see the game as the report's screenshot keeps it (taken before the box came up, lane B140). While
+        // it is dragged the layer's dim fades to clear, and once it has been moved it stays light until the box closes
+        // (pc-menu.uss). Where it was left is where the next open of this run finds it, as far as the window allows.
+
+        /// <summary>A press becomes a drag once the pointer has gone this far from where it pressed (panel units): a click does nothing.</summary>
+        internal const float DragStart = 4f;
+        /// <summary>
+        /// No pointer is pressed on the box. A name of the box's own, not a negative number: -1 is the panel's own
+        /// "no valid pointer" (<c>PointerId.invalidPointerId</c>), which an event made that way carries, and the mouse is 0.
+        /// </summary>
+        internal const int DragNoPointer = int.MinValue;
+        private const string DraggingClass = "pc-report-dragging", MovedClass = "pc-report-moved";
+        // The box is moved by its own translate (the layer's is the show and the hide). Unity's style setter takes no notice
+        // of a translate that is the very object it already holds (InlineStyleAccess.SetInlineTranslate), so two are kept and
+        // handed over in turn: nothing is allocated for a move, and every move is applied.
+        private readonly Translate[] _moves = { new Translate(0, 0), new Translate(0, 0) };
+        private int _move;                       // the one handed over last
+        private Vector2 _shift;                  // the box's translate now: its corner less its layout's corner (the layer's units)
+        private Vector2 _left = new(float.NaN, float.NaN); // where the box was left: its corner's place in the window's free width and height (0..1)
+        private int _dragPointer = DragNoPointer; // the pointer pressed on the box (DragNoPointer: none)
+        private bool _dragging, _dragMouse;
+        private Vector2 _press, _grab;           // the layer's units: where the press was; where the pointer holds the box's corner
+
+        /// <summary>True while the box follows the pointer.</summary>
+        internal bool Dragging => _dragging;
+        /// <summary>True once the box has been moved since it came up: the dim stays light until it closes.</summary>
+        internal bool Moved { get; private set; }
+        /// <summary>
+        /// Checks and self-checks drive a drag with events that no mouse button holds: with this the drag does not end on
+        /// that (<see cref="DragHeld"/>).
+        /// </summary>
+        internal bool DragHoldForTest { get; set; }
+
+        /// <summary>A pointer's place, the panel's units, in the layer's own: where the box is moved and the window's limits are.</summary>
+        private Vector2 ToLayer(Vector2 pointer)
+        {
+            var origin = _layer!.worldBound.position;
+            return new Vector2(pointer.x - origin.x, pointer.y - origin.y);
+        }
+
+        /// <summary>
+        /// The left button pressed on the title row, the note or the box's own area: the box takes the pointer and remembers
+        /// where it holds the box. The drag itself begins with the first move (<see cref="DragStart"/>). The field's and the
+        /// buttons' presses never come here (the buttons stop theirs; the field is not a handle).
+        /// </summary>
+        /// <remarks>
+        /// Read on the way down (<see cref="TrickleDown.TrickleDown"/>): a press on what cannot take the focus takes it from
+        /// what has it, by UI Toolkit's own rule for a press, unless the panel is told to leave the focus alone. So the field
+        /// keeps the focus and its caret through a click and a drag on the box (lane B135: only the field has the focus here).
+        /// </remarks>
+        private void BoxPressed(PointerDownEvent e)
+        {
+            if (e.button != 0 || _dragPointer != DragNoPointer || _box == null || _box.layout.width <= 0) return;
+            if (!ReferenceEquals(e.target, _box) && !ReferenceEquals(e.target, _titleRow) && !ReferenceEquals(e.target, _note)) return;
+            var panel = _box.panel;
+            if (panel == null) return;
+            panel.focusController?.IgnoreEvent(e);
+            _box.CapturePointer(e.pointerId);
+            var local = ToLayer(e.position);
+            _press = local;
+            _grab = local - _box.layout.position - _shift;
+            _dragMouse = e.pointerType == UnityEngine.UIElements.PointerType.mouse; // qualified: UnityEngine has a PointerType too
+            _dragPointer = e.pointerId;
+        }
+
+        /// <summary>
+        /// The held pointer moves: past <see cref="DragStart"/> the drag begins (the dim clears), and from then on the box's
+        /// corner stays under where the pointer holds it. A move allocates nothing.
+        /// </summary>
+        private void BoxMoved(PointerMoveEvent e)
+        {
+            if (e.pointerId != _dragPointer) return;
+            long before = _selfTest != 0 ? AllocCounter.TotalBytes() : 0; // the self-check measures the move
+            var local = ToLayer(e.position);
+            if (!_dragging)
+            {
+                float dx = local.x - _press.x, dy = local.y - _press.y;
+                if (dx * dx + dy * dy < DragStart * DragStart) return;
+                _dragging = true;
+                Moved = true;
+                _layer!.EnableInClassList(DraggingClass, true);
+            }
+            MoveTo(local - _grab);
+            if (_selfTest != 0)
+            {
+                long bytes = Math.Max(0, AllocCounter.Since(before));
+                _testMoves++; _testMoveBytes += bytes;
+                if (bytes > 0)
+                {
+                    if (_testMoveAllocs++ == 0) _testMoveAllocAt = _testMoves; // the first move that allocated
+                    if (bytes > _testMoveAllocMax) _testMoveAllocMax = (int)Math.Min(bytes, int.MaxValue);
+                }
+            }
+        }
+
+        /// <summary>The pointer is let go, wherever it is: the drag ends and the box stays.</summary>
+        private void BoxReleased(PointerUpEvent e)
+        {
+            if (e.pointerId == _dragPointer) EndDrag();
+        }
+
+        /// <summary>The panel took the capture from the box (another view took the pointer, the window lost it): the drag ends.</summary>
+        private void BoxCaptureLost(PointerCaptureOutEvent e)
+        {
+            if (e.pointerId == _dragPointer) EndDrag();
+        }
+
+        /// <summary>
+        /// The pointer's interaction was cancelled (the system took a touch, the window lost it): the press or the drag
+        /// ends as on a release, as Unity's own controls end theirs (<see cref="Clickable"/>'s press, a ScrollView's drag).
+        /// </summary>
+        private void BoxCancelled(PointerCancelEvent e)
+        {
+            if (e.pointerId == _dragPointer) EndDrag();
+        }
+
+        /// <summary>
+        /// Each frame while the mouse is pressed on the box: a release the box never heard (the window lost the mouse, the
+        /// button went up outside it) ends the press, as the scale row's drag ends (<see cref="PcMenuScaleRow"/>).
+        /// </summary>
+        private void DragHeld()
+        {
+            if (_dragPointer == DragNoPointer || !_dragMouse || DragHoldForTest) return;
+            if (Mouse.current is { } mouse && !mouse.leftButton.isPressed) EndDrag();
+        }
+
+        /// <summary>
+        /// The press or the drag ends where the box is: the pointer's capture is given back (its capture-out comes back to a
+        /// box with no drag on), and a box that was dragged keeps the light dim until it closes.
+        /// </summary>
+        private void EndDrag()
+        {
+            if (_dragPointer == DragNoPointer) return;
+            int pointer = _dragPointer;
+            _dragPointer = DragNoPointer;
+            if (_box!.panel != null && _box.HasPointerCapture(pointer)) _box.ReleasePointer(pointer);
+            if (!_dragging) return;
+            _dragging = false;
+            _layer!.EnableInClassList(DraggingClass, false);
+            _layer.EnableInClassList(MovedClass, true);
+        }
+
+        /// <summary>
+        /// The box's corner goes to <paramref name="corner"/> (the layer's units) as far as the window allows: the box is never
+        /// partly off it. Where a dragged box ends up is remembered for this run's next opens. Nothing in it allocates.
+        /// </summary>
+        private void MoveTo(in Vector2 corner)
+        {
+            var box = _box!.layout;
+            var room = _layer!.layout;
+            float farX = Mathf.Max(0f, room.width - box.width), farY = Mathf.Max(0f, room.height - box.height);
+            float x = Mathf.Clamp(corner.x, 0f, farX), y = Mathf.Clamp(corner.y, 0f, farY);
+            if (_dragging) _left = new Vector2(farX > 0f ? x / farX : 0.5f, farY > 0f ? y / farY : 0.5f);
+            float dx = x - box.x, dy = y - box.y;
+            if (Mathf.Approximately(dx, _shift.x) && Mathf.Approximately(dy, _shift.y)) return;
+            _shift.Set(dx, dy);
+            var move = _moves[_move ^ 1];
+            move.x = new Length(dx, LengthUnit.Pixel);
+            move.y = new Length(dy, LengthUnit.Pixel);
+            _box.style.translate = move;
+            _move ^= 1;
+        }
+
+        /// <summary>
+        /// Where the box belongs now: where it was left, if it has been moved in this run, else its own place, each as far as
+        /// the window allows. At every open (<see cref="Show"/>), and whenever the window or the box changes size while the box
+        /// is up (<see cref="BoxGeometry"/>).
+        /// </summary>
+        private void Place()
+        {
+            if (_box == null || _layer == null || _box.layout.width <= 0) return;
+            var box = _box.layout;
+            var room = _layer.layout;
+            var corner = box.position;
+            if (!float.IsNaN(_left.x) && !float.IsNaN(_left.y))
+                corner = new Vector2(_left.x * Mathf.Max(0f, room.width - box.width), _left.y * Mathf.Max(0f, room.height - box.height));
+            MoveTo(corner);
+        }
+
+        /// <summary>
+        /// The window changed size, or so did the box (a narrower window re-wraps its note): a box that is up is put back where
+        /// it belongs, on screen. A closed box is not looked at.
+        /// </summary>
+        private void BoxGeometry(GeometryChangedEvent e)
+        {
+            if (!Shown) return;
+            Place();
+        }
+
+        /// <summary>For checks (lane B409): one move of a drag that is on, the pointer at <paramref name="pointer"/> (the panel's units).</summary>
+        internal void DragMoveForTest(Vector2 pointer) => MoveTo(ToLayer(pointer) - _grab);
 
         // ---- close --------------------------------------------------------------------------------------------------------
 
@@ -971,10 +1203,14 @@ namespace FFXU.Runtime
 
         private void Release()
         {
+            EndDrag(); // lane B409: the drag ends with the box; where it was left is kept for the next open
+            Moved = false;
             if (_layer != null)
             {
                 OptionsPanel.Move(_layer, false);
                 _layer.pickingMode = PickingMode.Ignore;
+                _layer.EnableInClassList(DraggingClass, false);
+                _layer.EnableInClassList(MovedClass, false);
             }
             _input?.Blur();
             if (GameHost.Instance is { } host)
@@ -1306,8 +1542,9 @@ namespace FFXU.Runtime
         // ---- the self-check -----------------------------------------------------------------------------------------------
 
         /// <summary>
-        /// <c>--selftest-bug-report [--bug-report-when=field|battle|menu|cutscene] [--battle=F,G,N] [--bug-report-text=…]</c>: opens the box
-        /// where asked, types the text, files the report as the player would, and ends the run with PASS or FAIL.
+        /// <c>--selftest-bug-report [--bug-report-when=field|battle|menu|cutscene] [--battle=F,G,N] [--bug-report-text=…]
+        /// [--bug-report-drag=DX,DY]</c>: opens the box where asked, types the text, drags the box by DX,DY panel units (120,60
+        /// by default; lane B409), files the report as the player would, and ends the run with PASS or FAIL.
         /// </summary>
         private void SelfTest(GameHost host, FfxGame game)
         {
@@ -1394,6 +1631,17 @@ namespace FFXU.Runtime
             _testAt = Time.realtimeSinceStartupAsDouble + .7;
         }
 
+        /// <summary><c>--bug-report-drag=DX,DY</c>: how far, in panel units, the self-check drags the box; 120 right and 60 down
+        /// when it is not given or does not read as two numbers.</summary>
+        private static Vector2 SelfTestDragAsked(string? arg)
+        {
+            var asked = new Vector2(120f, 60f);
+            if (arg == null) return asked;
+            string[] parts = arg.Split(',');
+            return parts.Length == 2 && float.TryParse(parts[0], NumberStyles.Float, CultureInfo.InvariantCulture, out float x)
+                && float.TryParse(parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out float y) ? new Vector2(x, y) : asked;
+        }
+
         /// <summary>The field with the player's control, out of a room change: where the game takes the menu key.</summary>
         private static bool Field(Snapshot s) =>
             s.World.PlayerControl && !s.World.Battle && !s.World.MapChange && !s.World.SceneLoading;
@@ -1409,25 +1657,269 @@ namespace FFXU.Runtime
             }
             else if (_testStage == 2 && now >= _testAt)
             {
-                Stage("box shot");
-                _boxShot = Capture();
+                // lane B409: the check's own typing before anything is touched, to know that it can reach the field at all (read at
+                // the next step)
+                _testTypeNote = SelfTestType(TestBefore);
                 _testStage = 3;
-                _testAt = now + 0.8;
+                _testAt = now + 0.4;
             }
-            else if (_testStage == 3 && now >= _testAt) Submit();
+            else if (_testStage == 3 && now >= _testAt)
+            {
+                _testTypedBefore = SelfTestTyped(TestBefore, out _testBeforeNote);
+                _testBeforeNote = _testTypedBefore ? "" : " (" + _testBeforeNote + ")"; // for the log
+                _input!.SetValueWithoutNotify(_testText);
+                Stage("box shot");
+                _boxShot = Capture(); // the box as it comes up
+                _testBoxBefore = _box!.worldBound;
+                // lane B409: a click on the title row is no drag (read at the next step); the frames until then, with the box
+                // up and nothing happening, are what the drag's frames are set against
+                SelfTestClick();
+                _testIdleAt = AllocCounter.TotalBytes();
+                _testIdleFrom = Time.frameCount;
+                _testStage = 4;
+                _testAt = now + 0.3;
+            }
+            else if (_testStage == 4 && now >= _testAt)
+            {
+                SelfTestDragBegan();
+                _testIdleBytes = AllocCounter.TotalBytes() - _testIdleAt;
+                _testIdleFrames = Time.frameCount - _testIdleFrom;
+                _testDragAt = AllocCounter.TotalBytes();
+                _testDragFromFrame = Time.frameCount;
+                _testStage = 5;
+                _testAt = now + 0.35;
+            }
+            else if (_testStage == 5 && now >= _testAt)
+            {
+                // 0.3 s into the drag: the dim has faded (read for the log); the rest of the way, and a still while the box is
+                // still dragged
+                _testDimDragging = _layer!.resolvedStyle.backgroundColor.a;
+                SelfTestDragMoved(1f);
+                _testDraggingShot = Capture();
+                _testStage = 6;
+                _testAt = now + 0.4;
+            }
+            else if (_testStage == 6 && now >= _testAt)
+            {
+                SelfTestDragEnded();
+                _testDragBytes = AllocCounter.TotalBytes() - _testDragAt;
+                _testDragFrames = Time.frameCount - _testDragFromFrame;
+                _testStage = 7;
+                _testAt = now + 0.5;
+            }
+            else if (_testStage == 7 && now >= _testAt)
+            {
+                // 0.4 s after the release: the dim is light (read for the log); a still of the box where it was left; and typing
+                // right after the drag (read at the next step)
+                _testDimAfter = _layer!.resolvedStyle.backgroundColor.a;
+                _testDraggedShot = Capture();
+                _testTypeNote = SelfTestType(TestTyped);
+                _testStage = 8;
+                _testAt = now + 0.4;
+            }
+            else if (_testStage == 8 && now >= _testAt)
+            {
+                _testTyped = SelfTestTyped(TestTyped, out string note);
+                if (_testTyped) { SelfTestTypedAfterDrag(); return; }
+                // Not reached: with the focus asked for again, typing says whether the field or the check's own keys are at fault
+                _testTypeNote += "; " + note + "; the focus " + (FieldHasFocus ? "still in the field" : "elsewhere")
+                    + "; with the focus asked for again: ";
+                _input!.Focus();
+                SelfTestType(TestTyped);
+                _testStage = 9;
+                _testAt = now + 0.4;
+            }
+            else if (_testStage == 9 && now >= _testAt)
+            {
+                if (SelfTestTyped(TestTyped, out string again)) _testTypeNote += "typing reaches the field";
+                else _testTypeNote += "typing still does not reach the field (" + again + ")";
+                SelfTestTypedAfterDrag();
+            }
+        }
+
+        /// <summary>
+        /// The self-check's pointer (lane B409): a mouse event as the panel gives it to the box. The press goes to the title row,
+        /// the moves and the release to the box, which has the pointer then. No mouse button is held, so the drag is kept by
+        /// <see cref="DragHoldForTest"/>. Answers the pointer's id.
+        /// </summary>
+        private int SelfTestPointer(EventType type, Vector2 at)
+        {
+            var mouse = new UnityEngine.Event { type = type, button = 0, mousePosition = at };
+            EventBase e;
+            if (type == EventType.MouseDown) e = PointerDownEvent.GetPooled(mouse);
+            else if (type == EventType.MouseUp) e = PointerUpEvent.GetPooled(mouse);
+            else e = PointerMoveEvent.GetPooled(mouse);
+            var to = type == EventType.MouseDown ? _titleRow! : _box!;
+            using (e)
+            {
+                e.target = to;
+                to.SendEvent(e);
+                return (e as IPointerEvent)?.pointerId ?? -1;
+            }
+        }
+
+        /// <summary>A click on the title row that is no drag: the press and its release at one place.</summary>
+        private void SelfTestClick()
+        {
+            var on = _titleRow!.worldBound.center;
+            SelfTestPointer(EventType.MouseDown, on);
+            SelfTestPointer(EventType.MouseUp, on);
+        }
+
+        /// <summary>What the click did, then the drag's first half: the press on the title row and ten moves of the held pointer.</summary>
+        private void SelfTestDragBegan()
+        {
+            if (Moved || Dragging || _box!.worldBound.min != _testBoxBefore.min)
+                _testDragProblems.Add("a click on the title row moved the box");
+            DragHoldForTest = true;
+            _testDragFrom = _titleRow!.worldBound.center;
+            _testMoves = 0; _testMoveBytes = 0;
+            _testMoveAllocs = 0; _testMoveAllocAt = -1; _testMoveAllocMax = 0;
+            _testPointer = SelfTestPointer(EventType.MouseDown, _testDragFrom);
+            _testCaptured = _box.HasPointerCapture(_testPointer);
+            SelfTestDragMoved(0.5f);
+        }
+
+        /// <summary>Part <paramref name="way"/> (0..1) of the drag's way, in ten moves of the held pointer.</summary>
+        private void SelfTestDragMoved(float way)
+        {
+            for (int i = 1; i <= 10; i++) SelfTestPointer(EventType.MouseMove, _testDragFrom + _testDrag * (way * i / 10f));
+        }
+
+        /// <summary>
+        /// The release, and what the drag did: the box went as far as the window allows and no further, it is wholly on screen,
+        /// the drag ended with the release, and the field kept the focus and its text (lane B135).
+        /// </summary>
+        private void SelfTestDragEnded()
+        {
+            SelfTestPointer(EventType.MouseUp, _testDragFrom + _testDrag);
+            DragHoldForTest = false;
+            var box = _box!.worldBound;
+            var panel = _layer!.worldBound;
+            _testBoxAfter = box;
+            _testDragGot = box.min - _testBoxBefore.min;
+            Vector2 from = _testBoxBefore.min - panel.min; // the box's corner in the window, before
+            Vector2 allowed = new(
+                Mathf.Clamp(from.x + _testDrag.x, 0f, Mathf.Max(0f, panel.width - box.width)) - from.x,
+                Mathf.Clamp(from.y + _testDrag.y, 0f, Mathf.Max(0f, panel.height - box.height)) - from.y);
+            if (Mathf.Abs(_testDragGot.x - allowed.x) > 0.75f || Mathf.Abs(_testDragGot.y - allowed.y) > 0.75f)
+                _testDragProblems.Add($"the box moved by ({_testDragGot.x:F1}, {_testDragGot.y:F1}), not by ({allowed.x:F1}, {allowed.y:F1})");
+            if (box.xMin < panel.xMin - 0.75f || box.yMin < panel.yMin - 0.75f || box.xMax > panel.xMax + 0.75f || box.yMax > panel.yMax + 0.75f)
+                _testDragProblems.Add("the box is not wholly on screen");
+            if (!_testCaptured) _testDragProblems.Add("the box did not take the pointer");
+            if (Dragging) _testDragProblems.Add("the drag did not end with the release");
+            if (!Moved) _testDragProblems.Add("the box does not count as moved");
+            _testFocusKept = FieldHasFocus;
+            if (!_testFocusKept) _testDragProblems.Add("the field lost the focus in the drag");
+            if (TypedText != _testText) _testDragProblems.Add("the field's text changed in the drag");
+        }
+
+        /// <summary>True while the panel's focus is the field's own: the panel answers the field itself, not the text inside it.</summary>
+        private bool FieldHasFocus
+        {
+            get
+            {
+                var input = _input;
+                if (input?.panel?.focusController.focusedElement is not VisualElement focused) return false;
+                return ReferenceEquals(focused, input) || input.Contains(focused);
+            }
+        }
+
+        /// <summary>Where the focus is and where the keys went: the note for the log.</summary>
+        private string SelfTestTypeNote(VisualElement? focused, VisualElement? to)
+        {
+            string where = focused == null ? "nowhere" : "on " + focused.GetType().Name + "." + focused.name;
+            string keys = to == null ? "nothing" : to.GetType().Name + "." + to.name;
+            return "the focus " + where + ", the keys to " + keys + ", at most " + _input!.maxLength + " characters";
+        }
+
+        /// <summary>
+        /// Types <paramref name="text"/> to the field, as the panel's own key events would: to the text element of what has the
+        /// focus (lane B409). Whether the field took it is read later. Says where the focus is and where the keys went.
+        /// </summary>
+        private string SelfTestType(string text)
+        {
+            var focused = _input!.panel?.focusController.focusedElement as VisualElement;
+            VisualElement? to = focused == null ? null : focused.Q<TextElement>() ?? focused; // nothing has the focus: nothing to type to
+            foreach (char ch in text)
+            {
+                if (to == null) break;
+                using var e = KeyDownEvent.GetPooled(new UnityEngine.Event { type = EventType.KeyDown, character = ch, keyCode = KeyCode.None });
+                e.target = to;
+                to.SendEvent(e);
+            }
+            return SelfTestTypeNote(focused, to);
+        }
+
+        /// <summary>
+        /// Whether <paramref name="typed"/> got into the field and nothing else of <paramref name="was"/> changed: once, or again when
+        /// the check typed twice. The check does not place the caret, so the text may sit anywhere: the check puts its own text into
+        /// the field and the field keeps its old caret (lane B409: seen at index 35 in the headless player, after the check's earlier
+        /// typing). A player types at their own caret, which the drag does not touch. Pure, for the EditMode tests.
+        /// </summary>
+        internal static bool SelfTestTookTyping(string text, string was, string typed) =>
+            typed.Length > 0 && text.Length > was.Length && text.Replace(typed, "") == was;
+
+        /// <summary>
+        /// Lane B409: whether the check's typing got into the field (see <see cref="SelfTestTookTyping"/>); <paramref name="note"/>
+        /// says what the field reads when it did not.
+        /// </summary>
+        private bool SelfTestTyped(string typed, out string note)
+        {
+            string text = TypedText;
+            bool ok = SelfTestTookTyping(text, _testText, typed);
+            note = ok ? "" : text == _testText ? "the field reads as before"
+                : "the field reads " + text.Length + " characters, the typed text at " + text.IndexOf(typed);
+            return ok;
+        }
+
+        /// <summary>
+        /// The typed text reached the field right after the drag (lane B409). The report keeps the check's own text.
+        /// </summary>
+        private void SelfTestTypedAfterDrag()
+        {
+            if (!_testTyped) _testDragProblems.Add("typing did not reach the field right after the drag");
+            _input!.SetValueWithoutNotify(_testText);
+            Submit();
+        }
+
+        /// <summary>Lane B409: what the self-check's drag did, one line for the log: the box's rectangles (panel units, and pixels), the
+        /// dim, the field, and what the moves allocated.</summary>
+        private string SelfTestDragLine()
+        {
+            var panel = _layer!.worldBound;
+            float px = panel.height > 0f ? Screen.height / panel.height : 0f; // pixels in a panel unit
+            string Units(Rect r) => $"({r.xMin:F1}, {r.yMin:F1}, {r.width:F1} x {r.height:F1})";
+            string Pixels(Rect r) => px > 0f ? $"({r.xMin * px:F0}, {r.yMin * px:F0}, {r.width * px:F0} x {r.height * px:F0})" : "-";
+            float idle = _testIdleFrames > 0 ? _testIdleBytes / (float)_testIdleFrames : 0f, drag = _testDragFrames > 0 ? _testDragBytes / (float)_testDragFrames : 0f;
+            bool clamped = Mathf.Abs(_testDragGot.x - _testDrag.x) > 0.75f || Mathf.Abs(_testDragGot.y - _testDrag.y) > 0.75f;
+            string moves = _testMoveAllocs > 0 ? $" ({_testMoveAllocs} of them: the first is move {_testMoveAllocAt}, the most {_testMoveAllocMax} B)" : "";
+            var ui = UI.Ui.Instance;
+            return "ffx: selftest: bug report: drag:" +
+                $" window {Screen.width}x{Screen.height}, panel {panel.width:F0}x{panel.height:F0} (x {px:F3} px a unit), UI scale {(ui != null ? ui.ScaleSetting : 0f):F2}" +
+                $"; the box before {Units(_testBoxBefore)} px {Pixels(_testBoxBefore)}" +
+                $", after {Units(_testBoxAfter)} px {Pixels(_testBoxAfter)}" +
+                $"; asked ({_testDrag.x:F0}, {_testDrag.y:F0}), moved ({_testDragGot.x:F1}, {_testDragGot.y:F1})" + (clamped ? " (clamped at the window's edge)" : "") +
+                $"; the dim {_testDimDragging:F2} while dragging, {_testDimAfter:F2} after" +
+                $"; the field {(_testFocusKept ? "kept" : "lost")} the focus and its text; typing {(_testTyped ? "reached" : "did not reach")} the field right after the drag" +
+                " (before anything was touched it " + (_testTypedBefore ? "reached" : "did not reach") + " the field" + _testBeforeNote +
+                "; " + _testTypeNote + ")" +
+                $"; {_testMoves} moves allocated {_testMoveBytes} B" + moves +
+                $"; whole frames with the box up: {_testIdleFrames} idle {_testIdleBytes} B ({idle:F0} B a frame)" +
+                $", {_testDragFrames} dragging {_testDragBytes} B ({drag:F0} B a frame)" +
+                $"; stills bug-report-box-, bug-report-dragging-, bug-report-dragged-{_testWhen}.png";
         }
 
         private bool TimedOut() => Time.realtimeSinceStartupAsDouble - _startedAt > TimeoutSeconds;
 
         private void SelfTestDone()
         {
-            if (_boxShot is { IsCompletedSuccessfully: true } box && box.Result is { } picture)
-            {
-                try { picture.WriteTo(Path.Combine(Paths.Data, $"bug-report-box-{_testWhen}.png")); }
-                catch (IOException) { }
-            }
-            Discard(_boxShot); // written or not, its bytes are freed
+            SelfTestStill(_boxShot, $"bug-report-box-{_testWhen}.png");
             _boxShot = null;
+            SelfTestStill(_testDraggingShot, $"bug-report-dragging-{_testWhen}.png"); // lane B409: while the box is dragged
+            _testDraggingShot = null;
+            SelfTestStill(_testDraggedShot, $"bug-report-dragged-{_testWhen}.png"); // and once it has been moved
+            _testDraggedShot = null;
             var d = _data;
             bool ok = LastError.Length == 0 && d != null && d.HasScreenshot;
             string why = "";
@@ -1457,6 +1949,7 @@ namespace FFXU.Runtime
                     if (!snap.Contains("== FrameTimes ==", StringComparison.Ordinal)) { ok = false; why += " (snapshot.txt missing == FrameTimes ==)"; }
                 }
             }
+            if (_testDragProblems.Count != 0) { ok = false; why += (why.Length == 0 ? "" : "; ") + "drag: " + string.Join("; ", _testDragProblems); }
             End:
             var lines = new List<string>();
             if (Directory.Exists(LastFolder)) List(LastFolder, LastFolder, lines);
@@ -1464,11 +1957,23 @@ namespace FFXU.Runtime
                 (d == null ? "" : $"; place {d.PlaceName}; {d.Mode}; quick save {d.QuickSave}; last save {d.LastSave}; the screenshot dark {d.ScreenshotBlank}, taken {1 + _shotTries} times") +
                 $"; files: {(lines.Count == 0 ? "none" : string.Join(", ", lines))}; {LastCosts.Line()}";
             if (ok) Debug.Log(report); else Debug.LogError(report);
+            Debug.Log(SelfTestDragLine()); // lane B409: the drag's rectangles and readings, for whoever looks at the stills
             string line = $"ffx selftest: {(ok ? "PASS" : "FAIL")} (selftest-bug-report: {why})";
             if (ok) Debug.Log(line); else Debug.LogError(line);
             _selfTest = 0;
             enabled = false;
             SelfTestExit.Quit(ok ? 0 : 1);
+        }
+
+        /// <summary>A still of the box from the self-check, written to the data folder if it arrived; its bytes are freed either way.</summary>
+        private void SelfTestStill(Task<KeptPng?>? shot, string file)
+        {
+            if (shot is { IsCompletedSuccessfully: true } taken && taken.Result is { } picture)
+            {
+                try { picture.WriteTo(Path.Combine(Paths.Data, file)); }
+                catch (IOException) { }
+            }
+            Discard(shot); // written or not, its bytes are freed
         }
 
         private static void List(string root, string folder, List<string> into)
