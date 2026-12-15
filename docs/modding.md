@@ -1437,7 +1437,8 @@ mid-battle hands control straight back to the player's manual battle menu on the
 | `ffxu.state.auto_battle` | Read-only boolean: `true` while F4 auto-battle is active. |
 | `ffxu.autobattle.take_over(on)` | Claims (`true`) or releases (`false`) the single auto-battle owner slot. Returns `true` on success, or `false, why` when another mod already owns it. Releasing (or unloading/reloading/stopping the owning mod) restores vanilla auto-battle at once. |
 | `ffxu.autobattle.owner()` | The `id` of the mod currently owning auto-battle, or `nil` when vanilla owns it. |
-| `ffxu.autobattle.state()` | Read-only snapshot of the current battle turn (`nil` outside battle): `update`, `turn_seq`, `in_battle`, `auto_battle`, `override_active`, `turn_ready`, `command_missed`, `in_flight`, `swap_allowed`, `actor`, `actor_str`, `actor_mag`, `depth`, `window_kind`, `enemies` (each with `index`, `monster_id`, `flying`, `armored`, `stealable`, `chest`, `evasion`, `steal_count`, `steal_chance`, `steal_common`, `weak`, `absorb`, `immune`, `half`), `ctb` (array of `{actor, ticks}`), `commands` (available actions for `actor`: `{id, parent_id, window_kind, name, usable, is_item, is_overdrive, is_defend, is_steal, is_multi, is_damaging, is_heal, mp, count, power, formula}`), and `reserve` (bench party members: `{index, dead, stone, can_act, can_steal, can_mug, hp_pct}`). |
+| `ffxu.autobattle.state()` | Read-only snapshot of the current battle turn (`nil` outside battle): `update`, `turn_seq`, `in_battle`, `auto_battle`, `override_active`, `turn_ready`, `command_missed`, `in_flight`, `swap_allowed`, `actor`, `actor_str`, `actor_mag`, `depth`, `window_kind`, `enemies` (each with `index`, `monster_id`, `flying`, `armored`, `stealable`, `chest`, `evasion`, `steal_count`, `steal_chance`, `steal_common`, `weak`, `absorb`, `immune`, `half`), `ctb` (array of `{actor, ticks}`), `commands` (available actions for `actor`: `{id, parent_id, window_kind, name, usable, is_item, is_overdrive, is_defend, is_steal, is_multi, is_damaging, is_heal, mp, count, power, formula}`), and `reserve` (bench party members: `{index, dead, stone, can_act, can_steal, can_mug, hp_pct}`). `party_thief` (an active member who can act now has Steal or Mug) and `party_thief_knows` (any active member has one) are set only under a takeover. |
+| `ffxu.autobattle.hold(on)` / `ffxu.autobattle.held()` | Only the owner: it holds the open turn itself (its Pause). A hold suspends the native decision watchdog; `hold` returns `true`, or `false, why`. Released with the takeover. |
 | `ffxu.autobattle.choose(turn_seq, choice)` | Submits one decision for `turn_seq` (owning mod only; returns `true` or `false, why`). `choice` is a table with `mode`: `"fallback"` (exact vanilla auto-battle pick), `"defend"` (Triangle/skip turn), `"command"` (`command` id or name, optional `parent` id, optional `target` battler index `0..27`), or `"swap"` (`member` reserve character index `0..7` to swap in via the Change window). |
 | `ffxu.autobattle.register_condition(name, fn)` | Registers a named cross-mod condition (`custom:<name>`) callable by any API 31 mod via `eval_condition`. One handler per `name`; cleared when the registering mod stops or reloads. |
 | `ffxu.autobattle.unregister_condition(name)` | Removes a condition registered by this mod. |
@@ -1448,6 +1449,12 @@ Events (API 31+):
 
 - `autobattle_changed(on)` — fires when F4 auto-battle toggles on or off.
 - `autobattle_turn(turn_seq, actor)` — fires once per active party turn while F4 is on and a turn is awaiting a pick.
+- Nobody has to answer. A window left open with no decision for 300 game updates (and no `hold`) is given to
+  the game's own auto-battle until it changes: `choose` then refuses that turn, so a mod that stops answering
+  never hangs the battle. A turn still open when the takeover changes hands is announced again.
+- The record costs nothing when it is not read. Native refreshes it only while a mod that can read it runs and
+  (for `commands`, `reserve` and the thief flags) only under a takeover with F4 on; with F4 off and no takeover
+  `state()` fetches it itself, once a frame at most.
 
 ### Enemy traits on battlers
 
@@ -1472,6 +1479,10 @@ append).
 | `ffxu.files.append(path, text)` | Appends UTF-8 text (e.g. a JSONL line) to a file inside the mod's data folder. |
 | `ffxu.files.delete(path)` | Deletes a file inside the mod's data folder. |
 | `ffxu.files.read_bundled(path)` | Read-only read of a bundled data file shipped inside the mod's own folder (e.g. `profiles/default.txt`). |
+
+  Paths may not use Windows' reserved device names (`NUL.jsonl`, `CON.txt`, ...) whatever the extension.
+  `write` replaces the file in one rename (a unique temporary beside it): never half written, never missing.
+  `read` never reads past the cap, whatever the file does meanwhile; UTF-8 and UTF-16 marks are handled.
 
 ### Bundled mod: Smarter Autobattle (`smart-autobattle`)
 

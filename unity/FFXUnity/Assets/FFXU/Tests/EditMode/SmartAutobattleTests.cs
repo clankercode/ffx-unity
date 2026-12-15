@@ -335,6 +335,150 @@ ffxu.log('b:' .. tostring(ok) .. ':' .. tostring(why))
             Assert.That(_services.Submissions[1].Target, Is.EqualTo(22), "Auron resumes normal armored targeting once chest is done");
         }
 
+        // ---- 5b. Review: the chest rules never deadlock, bad profile lines are told ------------------------------
+
+        // Runs the bundled rules engine on its own (its source, then `scenario`) in a throwaway API 31 mod.
+        private string RunRules(string scenario)
+        {
+            string rules = File.ReadAllText(Path.Combine(BundledModRoot, "smart-autobattle", "lib", "rules.lua"));
+            WriteMod("z-rules", 31, "local rules = (function()\n" + rules + "\nend)()\n" + scenario);
+            var host = CreateHost(includeBundled: false, choice: _ => true);
+            Assert.That(host.Find("z-rules").Running, Is.True, host.Find("z-rules").Error);
+            return string.Join("\n", _services.Logs("z-rules"));
+        }
+
+        [Test]
+        public void ProfileParserReportsEveryDroppedLine()
+        {
+            string log = RunRules(@"
+local rules, problems = rules.parse_profile('on good | any | always | defend\nnope\non a | rikku | alway | cmd:Attak | first\non b | zidane | always | defend | default\non c | any | always\n')
+ffxu.log(#rules .. '|' .. table.concat(problems, '; '))
+");
+            Assert.That(log.Split('\n')[0], Is.EqualTo(
+                "2|line 2 must start with \"on \" or \"off \"; line 4 unknown character \"zidane\"; line 5 needs at least: id | character | when | action"));
+        }
+
+        [Test]
+        public void DamageEstimateErrsHigh()
+        {
+            // str/mag +5 (Cheer/Focus), the game's bases, x271/256 variance, x2 critical (physical), x1.5 weakness.
+            string log = RunRules(@"
+local atk = { id = 0x3000, is_damaging = true, power = 30, formula = 1 }
+local fire = { id = 0x3040, is_damaging = true, power = 16, formula = 3 }
+local odd = { id = 0x3100, is_damaging = true, power = 0, formula = 9 }
+local pierce = { id = 0x3050, is_damaging = true, power = 16, formula = 2 }
+local heal = { id = 0x3060, is_heal = true, power = 16, formula = 3 }
+ffxu.log(tostring(rules.estimate_max_damage(20, 20, atk)) .. '|' .. tostring(rules.estimate_max_damage(20, 20, fire)) .. '|' .. tostring(rules.estimate_max_damage(20, 20, odd)) .. '|' .. tostring(rules.estimate_max_damage(20, 20, pierce)) .. '|' .. tostring(rules.estimate_max_damage(20, 20, heal)))
+");
+            Assert.That(log.Split('\n')[0], Is.EqualTo("3087|764|9999|1646|0"));
+        }
+
+        [Test]
+        public void BadProfileLinesAreReportedAndTheGoodOnesStillRun()
+        {
+            string profDir = Path.Combine(_dataDir, "smart-autobattle", "profiles");
+            Directory.CreateDirectory(profDir);
+            File.WriteAllText(Path.Combine(profDir, "default.txt"),
+                "on good_defend | any | always | defend | default\non oops | zidane | always | defend | default\n");
+            var host = CreateHost();
+            Assert.That(host.Find("smart-autobattle").Running, Is.True, host.Find("smart-autobattle").Error);
+            Assert.That(string.Join("\n", _services.Logs("smart-autobattle")), Does.Contain("line 2 unknown character \"zidane\""));
+            SeedPartyAndEnemies((20, "Dingo", false, false, false, false, 150, 150, true));
+            _services.SetTurn(1, actor: 0, new[] { Cmd(0x3000, 0, "Attack", usable: true, damaging: true, power: 16, formula: 1) });
+            host.FireAutoBattleTurn(1, 0);
+            Assert.That(_services.Submissions[0].Mode, Is.EqualTo(AutoBattleState.ModeDefend));
+        }
+
+        [Test]
+        public void ChestProtectionGivesUpWhenNoStealEverComes()
+        {
+            var host = CreateHost();
+            Assert.That(host.Find("smart-autobattle").Running, Is.True);
+            // Last non-chest fiend at 80 HP, a stealable chest, and nobody in the party who can Steal or Mug.
+            SeedPartyAndEnemies(
+                (20, "Zaurus", false, false, false, false, 80, 7850, true),
+                (21, "Treasure Chest", false, false, true, true, 100, 100, true));
+            var atk = new[] { Cmd(0x3000, 0, "Attack", usable: true, damaging: true, power: 16, formula: 1) };
+            for (uint turn = 1; turn <= 12; turn++)
+            {
+                _services.SetTurn(turn, actor: 2, atk, swapAllowed: false, actorStr: 50);
+                host.FireAutoBattleTurn(turn, 2);
+            }
+            Assert.That(_services.Submissions.Count, Is.EqualTo(12));
+            for (int i = 0; i < 9; i++)
+                Assert.That(_services.Submissions[i].Mode, Is.EqualTo(AutoBattleState.ModeDefend), "turn " + (i + 1));
+            for (int i = 9; i < 12; i++)
+                Assert.That(_services.Submissions[i].Mode, Is.Not.EqualTo(AutoBattleState.ModeDefend),
+                    "turn " + (i + 1) + ": the chest rules must not defend forever");
+        }
+
+        [Test]
+        public void AStealNowAndThenKeepsTheChestProtectionAlive()
+        {
+            var host = CreateHost();
+            Assert.That(host.Find("smart-autobattle").Running, Is.True);
+            SeedPartyAndEnemies(
+                (20, "Zaurus", false, false, false, false, 80, 7850, true),
+                (21, "Treasure Chest", false, false, true, true, 100, 100, true));
+            var atk = new[] { Cmd(0x3000, 0, "Attack", usable: true, damaging: true, power: 16, formula: 1) };
+            var steal = new[] { Cmd(0x3016, 0, "Steal", usable: true, steal: true), Cmd(0x3000, 0, "Attack", usable: true, damaging: true, power: 16, formula: 1) };
+            for (uint turn = 1; turn <= 12; turn++)
+            {
+                bool rikku = turn % 2 == 1;
+                _services.SetTurn(turn, actor: rikku ? 6 : 2, rikku ? steal : atk, swapAllowed: false, actorStr: 50);
+                host.FireAutoBattleTurn(turn, rikku ? 6 : 2);
+            }
+            Assert.That(_services.Submissions.Count, Is.EqualTo(12));
+            for (int i = 0; i < 12; i += 2)
+            {
+                Assert.That(_services.Submissions[i].Mode, Is.EqualTo(AutoBattleState.ModeCommand), "Rikku turn " + (i + 1));
+                Assert.That(_services.Submissions[i].CmdId, Is.EqualTo(0x3016), "Rikku steals");
+                Assert.That(_services.Submissions[i + 1].Mode, Is.EqualTo(AutoBattleState.ModeDefend), "Auron turn " + (i + 2));
+            }
+        }
+
+        [Test]
+        public void TheLogAndWindowSayWhyARuleWasSkipped()
+        {
+            var host = CreateHost();
+            Assert.That(host.Find("smart-autobattle").Running, Is.True);
+            SeedPartyAndEnemies((20, "Dingo", false, false, false, false, 150, 150, true));
+            // Rikku without Mug (devsave 110): her Mug rules cannot fire and say so.
+            _services.SetTurn(1, actor: 6, new[] { Cmd(0x3000, 0, "Attack", usable: true, damaging: true, power: 16, formula: 1) });
+            host.FireAutoBattleTurn(1, 6);
+            Assert.That(_services.Submissions.Count, Is.EqualTo(1));
+            string logs = string.Join("\n", _services.Logs("smart-autobattle"));
+            Assert.That(logs, Does.Contain("skipped: "));
+            Assert.That(logs.ToLowerInvariant(), Does.Contain("mug"), "the Mug rules say why they cannot fire");
+        }
+
+        [Test]
+        public void RetakingTheTakeoverReAnnouncesAnOpenTurn()
+        {
+            WriteMod("z-take", 31, "ffxu.autobattle.take_over(true)\nffxu.autobattle.take_over(true)\nffxu.autobattle.take_over(false)\n");
+            var host = CreateHost(includeBundled: false, choice: _ => true);
+            Assert.That(host.Find("z-take").Running, Is.True, host.Find("z-take").Error);
+            Assert.That(_services.OwnerChanged, Is.EqualTo(3), "take, re-take and release each let a new owner hear the open turn");
+        }
+
+        [Test]
+        public void FilesWritesAreAtomicAndRefuseDeviceNames()
+        {
+            WriteMod("fs-atomic", 31, @"
+local a, e1 = ffxu.files.write('NUL.jsonl', 'x')
+local b = ffxu.files.write('a.txt', 'one')
+local c = ffxu.files.write('a.txt', 'two')
+local r = ffxu.files.read('a.txt')
+ffxu.log(tostring(a) .. ' ' .. tostring(b) .. ' ' .. tostring(c) .. ' ' .. tostring(r) .. ' ' .. tostring(e1))
+");
+            var host = CreateHost(includeBundled: false, choice: _ => true);
+            Assert.That(host.Find("fs-atomic").Running, Is.True, host.Find("fs-atomic").Error);
+            Assert.That(_services.Logs("fs-atomic")[0], Is.EqualTo("false true true two path segment is a reserved device name"));
+            string[] files = Directory.GetFiles(Path.Combine(_dataDir, "fs-atomic"), "*", SearchOption.AllDirectories);
+            Assert.That(files, Has.Length.EqualTo(1), "no temporary is left behind");
+            Assert.That(File.ReadAllText(files[0]), Is.EqualTo("two"));
+        }
+
         // ---- 6. Scripts/macros & cross-mod custom condition hooks ---------------------------------------------------
 
         [Test]
@@ -536,6 +680,10 @@ ffxu.log(tostring(a) .. ' ' .. tostring(b) .. ' ' .. tostring(c) .. ' ' .. tostr
 
         private sealed class FakeAutoBattleServices : IModServices, IModAutoBattle
         {
+            public int OwnerChanged;
+            public void AutoBattleOwnerChanged() { OwnerChanged++; }
+            public bool HoldOn;
+            public bool SetAutoBattleHold(bool on) { HoldOn = on; return true; }
             public readonly AutoBattleState AbState = new AutoBattleState { InBattle = true, AutoBattle = true };
             public bool OverrideOn;
             public readonly List<(uint Seq, int Actor, int Mode, int Parent, int CmdId, int Target)> Submissions =
