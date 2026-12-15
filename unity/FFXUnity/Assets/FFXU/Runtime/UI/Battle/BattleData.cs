@@ -63,10 +63,9 @@ namespace FFXU.Runtime.UI.Battle
             // lane B284: the reserve members' worn gear, from its own call (the game loads no gear actors for them)
             if (Available && View.InBattle && View.ReserveCount > 0 && game != null)
                 ApplyReserveGear(View, game.BattleReserveGear(_reserveGear) > 0 ? _reserveGear : null);
-            // lane B430: the battle's steals come from their own call too (the game pays them into the bag at once).
-            // Like the names below they stay through the results, which the game shows once its battle state is gone
-            View.StolenCount = Available && game != null && StealsShown(View.InBattle, _wasBattle, s.World.Battle, s.Menus.BattleEnd.Open)
-                ? ReadStolen(game.BattleStolen(_stolenBytes), _stolenBytes, View) : 0;
+            // lane B430: the battle's steals come from their own call too (the game pays them into the bag at once)
+            int stolen = Available && game != null ? game.BattleStolen(_stolenBytes) : 0;
+            View.StolenCount = StolenCount(Available, stolen, _stolenBytes, View);
             // lane B189: the aeons only while a list of battlers (a summon list) is open, from their own call
             int aeonLen = Available && View.InBattle && game != null && SummonListOpen(View.List) ? game.BattleAeons(ref _aeonBytes) : 0;
             if (aeonLen <= 0 || !Aeons.Parse(_aeonBytes, aeonLen)) Aeons.Clear();
@@ -127,13 +126,15 @@ namespace FFXU.Runtime.UI.Battle
         }
 
         /// <summary>
-        /// Lane B430: whether the battle's steals are read: in a battle, and after one as long as its names stay
-        /// (the game still in its battle, or the results screen open) — the results of a fled or won battle show
-        /// once the game's battle state is gone. Back on the field they end, as the names do.
+        /// Lane B430: the steals the view lists: the native side's records whenever the view is available. It keeps
+        /// a battle's steals from the steal to the next battle, and the game is out of its battle state for some
+        /// updates before it shows the results of a fled or won battle, so they are not tied to being in a battle or
+        /// to the results being open (tied to the names' rule, the results listed none, live). Back on the field
+        /// nothing draws them; the next battle starts clean there.
         /// </summary>
-        internal static bool StealsShown(bool inBattle, bool wasBattle, bool worldBattle, bool resultsOpen)
+        internal static int StolenCount(bool available, int records, byte[] bytes, BattleView view)
         {
-            return inBattle || (wasBattle && (worldBattle || resultsOpen));
+            return available && records > 0 ? ReadStolen(records, bytes, view) : 0;
         }
 
         /// <summary>
