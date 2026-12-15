@@ -46,12 +46,34 @@ namespace FFXU.Runtime.UI.Battle
         internal static bool Active => Forced ?? UserSettings.Current.SkipResultsInAutoBattle;
 
         /// <summary>Whether the results go on by themselves: auto battle is on and the row is On.</summary>
-        internal static bool Wanted(bool autoBattle, bool setting) => false;
+        internal static bool Wanted(bool autoBattle, bool setting) => autoBattle && setting;
 
         /// <summary><see cref="Wanted"/> with the row as it is now.</summary>
-        internal static bool ActiveFor(bool autoBattle) => Wanted(autoBattle, Active);
+        internal static bool ActiveFor(bool autoBattle) => autoBattle && Active;
 
-        /// <summary>Whether auto battle taps Confirm in results state <paramref name="state"/>.</summary>
-        internal static bool Taps(uint state, bool gearFull) => false;
+        /// <summary>The AP count's wait: Confirm finishes the count.</summary>
+        internal const uint ApCountState = 0xc;
+        /// <summary>The AP page's wait: Confirm leaves the page (a level-up's entries included).</summary>
+        internal const uint ApPageState = 0xe;
+        /// <summary>The gil panel's wait (the page shown when there is no AP page).</summary>
+        internal const uint GilPanelState = 0x13;
+        /// <summary>The gil count's wait: Confirm finishes the count.</summary>
+        internal const uint GilCountState = 0x18;
+        /// <summary>The closing wait: Confirm ends the results, or opens the equipment exchange when the gear is full.</summary>
+        internal const uint SpoilsState = 0x1a;
+
+        /// <summary>
+        /// Whether auto battle taps Confirm in results state <paramref name="state"/>: only where the game's controller
+        /// reads it to go on, and never where it would answer for the player. The controller reads Confirm nowhere else
+        /// before the close (0xb and 0x17 step on to 0xc and 0x18 in the same call, so a snapshot never shows them), and
+        /// the equipment exchange (0x1c-0x2b) is the player's. With the equipment full (<paramref name="gearFull"/>: the
+        /// spoils do not fit) the closing wait's Confirm opens that exchange, so from the gil count on nothing is tapped.
+        /// </summary>
+        internal static bool Taps(uint state, bool gearFull) => state switch
+        {
+            ApCountState or ApPageState or GilPanelState => true,
+            GilCountState or SpoilsState => !gearFull,
+            _ => false,
+        };
     }
 }

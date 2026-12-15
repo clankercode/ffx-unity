@@ -43,6 +43,8 @@ namespace FFXU.Runtime.UI.Battle
         private uint _lowGil;
         private bool _open, _shown, _tapped;
         private uint _lastTap;
+        private const uint NoState = 0xffffffff;
+        private uint _autoState = NoState, _autoLast, _autoTried;
 
         /// <summary>Something was gained during the battle that the results' lists don't show (a steal, Mug).</summary>
         internal bool Gained { get; private set; }
@@ -52,6 +54,10 @@ namespace FFXU.Runtime.UI.Battle
         internal int SkippedCount { get; private set; }
         /// <summary>For the checks: Confirm taps auto battle's results skip (lane B411) has had the game take.</summary>
         internal int AutoTaps { get; private set; }
+        /// <summary>
+        /// For the log line when the results close: the states auto battle's skip tapped in this results, one bit each.
+        /// </summary>
+        internal uint AutoTappedStates { get; private set; }
 
         /// <summary>
         /// True when nothing is on the results: no gil, no AP, no item, no equipment (nor the exchange), no level-up, and
@@ -124,6 +130,11 @@ namespace FFXU.Runtime.UI.Battle
         /// One step per decoded snapshot: true while the results are open and empty (the screen stays hidden). Taps
         /// Confirm through <paramref name="tap"/> in the wait states, at most once per <see cref="RetapUpdates"/> game
         /// updates and never twice for the same update (a paused game, or a frame that draws the same update again).
+        /// <para>
+        /// Lane B411: a screen that shows (<see cref="IsEmpty"/> false) is left on screen and returns false as before;
+        /// with <paramref name="autoSkip"/> (auto battle on and the row on) its own waits are tapped the same way,
+        /// where <see cref="AutoBattleResultsSkip.Taps"/> says, and nothing the player must answer is.
+        /// </para>
         /// </summary>
         internal bool Step(BattleEnd e, bool open, uint update, Func<int, bool> tap, bool autoSkip = false)
         {
@@ -136,6 +147,7 @@ namespace FFXU.Runtime.UI.Battle
                     _inBattle = false;
                 }
                 Skipping = false;
+                _autoState = NoState;
                 return false;
             }
             if (!_open)
@@ -143,11 +155,14 @@ namespace FFXU.Runtime.UI.Battle
                 _open = true;
                 _shown = false;
                 _tapped = false;
+                _autoState = NoState;
+                AutoTappedStates = 0;
             }
             if (!_shown && !IsEmpty(e, Gained)) _shown = true;
             if (_shown)
             {
                 Skipping = false;
+                if (autoSkip && AutoBattleResultsSkip.Taps(e.State, e.GearFull)) AutoTap(e.State, update, tap);
                 return false;
             }
             if (!Skipping) SkippedCount++;
@@ -158,6 +173,28 @@ namespace FFXU.Runtime.UI.Battle
                 _lastTap = update;
             }
             return true;
+        }
+
+        /// <summary>
+        /// Lane B411: one Confirm tap for the wait state <paramref name="state"/>, paced as the empty results' taps are:
+        /// never twice for the same game update (a paused game, or a frame that draws the same update again), and again
+        /// only <see cref="RetapUpdates"/> game updates after the last tap the host took. So a wait that outlives one
+        /// tap, or a tap the host could not take, gets another, and a state that moves on gets none.
+        /// </summary>
+        private void AutoTap(uint state, uint update, Func<int, bool> tap)
+        {
+            if (_autoState != state)
+            {
+                _autoState = state;
+                _autoLast = unchecked(update - RetapUpdates);
+                _autoTried = unchecked(update - 1);
+            }
+            if (update == _autoTried || unchecked(update - _autoLast) < RetapUpdates) return;
+            _autoTried = update;
+            if (!tap(ConfirmScan)) return;
+            _autoLast = update;
+            AutoTaps++;
+            AutoTappedStates |= 1u << (int)(state & 31);
         }
     }
 }
