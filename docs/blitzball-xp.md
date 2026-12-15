@@ -104,8 +104,13 @@ Notes on the table:
 
 ## Hi-Risk, and the 250 cap
 
-- Hi-Risk (script technique 56) sets `hiRisk[slot] = 1` and costs 180 HP at kick-off. It doubles every
-  award the player gets, including the keeper's kick-off award.
+- Hi-Risk (script technique 56, in one of the player's five technique slots) sets `hiRisk[slot] = 1` and
+  costs 180 HP at kick-off (bltz0000 3394-3424). It doubles every award the player gets, including the
+  keeper's kick-off award.
+- A player with less than 180 HP at kick-off is set to 0 HP and does not get Hi-Risk (3403-3409).
+- While Hi-Risk is on, the player worker divides six per-player arrays by 2 (bltz0000 w2 e27, 34564-34609;
+  the copy in e28 from 39140). They look like the values the player plays with, so a Hi-Risk player plays
+  at half strength. Which array is which was not traced.
 - The cap is applied after doubling. A player with Hi-Risk reaches 250 after 125 points of base actions;
   without it, after 250. No player can bank more than 250 EXP in one match.
 - The 250 is per match, per player. It is not carried over: the next match starts again from 0.
@@ -197,8 +202,9 @@ level 30 needs 733, level 50 needs 1925, level 70 needs 3677, level 99 needs 721
 The ranking is by EXP per action, because action durations were not measured. The second half of the
 ranking (EXP per real minute) needs a timed match.
 
-1. **Equip Hi-Risk on everyone who has it.** It doubles every award below. Make sure the 180 HP cost at
-   kick-off does not leave the player unable to act.
+1. **Equip Hi-Risk on everyone who has it.** It doubles every award below. It costs 180 HP at kick-off,
+   a player with under 180 HP does not get it, and a Hi-Risk player plays at half strength (see the
+   Hi-Risk section). Weigh that against the doubled awards.
 2. **Keep the ball and pass with technique passes.** A completed tier-3 technique pass pays 4, a plain
    pass 1. Passes are also the quickest way to give the ball to the next player.
 3. **Shoot with the best technique shot the player has.** Aurochs Spirit and Jecht Shot 2 pay 6 per
