@@ -241,10 +241,11 @@ namespace FFXU.Tests
                 panel.Layout();
                 var win = view.ScanPanel;
                 var head = win.Q(className: "scan-head");
-                var name = win.Q<Label>("scan-name");
+                // Ui.Label's second argument is a style class, so the name is looked up by its class
+                var name = win.Q<Label>(className: "scan-name");
                 var x = win.Q<Button>("scan-close");
-                Assert.IsNotNull(head);
-                Assert.IsNotNull(name);
+                Assert.IsNotNull(head, "the head row");
+                Assert.IsNotNull(name, "the name");
                 Assert.IsNotNull(x, "the window has an X");
                 Assert.AreEqual(classic, win.ClassListContains("scan-classic"), "the look asked for");
 
