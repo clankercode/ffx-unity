@@ -14,8 +14,24 @@ namespace FFXU.Runtime.UI.Battle
     {
         internal static BattleData Shared { get; } = new();
 
+        /// <summary>
+        /// Lane B432: set by the mod runtime for a frame whose auto-battle record someone reads (the game's auto
+        /// battle is on, or a mod holds the takeover). Other frames neither call native nor touch the record
+        /// after clearing it once; a mod that asks for the state with F4 off fetches it itself
+        /// (<see cref="RefreshAutoBattleState"/>).
+        /// </summary>
+        internal static bool AutoBattleWanted;
+
+        /// <summary>Lane B432: one fetch and parse of the native auto-battle record ("FXAB").</summary>
+        internal void RefreshAutoBattleState(FfxGame game)
+        {
+            int abLen = game == null ? 0 : game.BattleAutoBattleState(ref _autoBattleBytes);
+            if (abLen <= 0 || !AutoBattle.Parse(_autoBattleBytes, abLen)) AutoBattle.Clear();
+        }
+
         internal readonly BattleView View = new();
         internal readonly SensorState Sensor = new();
+        internal readonly AutoBattleState AutoBattle = new();
         internal readonly ResultsModel Results = new();
         /// <summary>Lane B402: skips fully empty results; watches the inventory and gil while a battle runs.</summary>
         internal readonly EmptyResultsSkip EmptySkip = new();
@@ -41,6 +57,7 @@ namespace FFXU.Runtime.UI.Battle
 
         private byte[] _bytes = new byte[4096];
         private byte[] _sensorBytes = new byte[1024];
+        private byte[] _autoBattleBytes = new byte[1024];
         private byte[] _aeonBytes = new byte[1024];
         private readonly int[] _gilWords = new int[FfxGame.GilInputLength];
         private readonly ushort[] _reserveGear = new ushort[FfxGame.ReserveGearLength];
@@ -71,6 +88,8 @@ namespace FFXU.Runtime.UI.Battle
             if (!GilOpen) Gil = default;
             int sensorLen = game == null ? 0 : game.BattleSensor(ref _sensorBytes);
             if (sensorLen <= 0 || !Sensor.Parse(_sensorBytes, sensorLen)) Sensor.Clear();
+            if (AutoBattleWanted) RefreshAutoBattleState(game);
+            else if (AutoBattle.Fetched) AutoBattle.Clear();
             if (!ReferenceEquals(_language, text.Language)) { _language = text.Language; Forget(); }
             if (View.InBattle)
             {

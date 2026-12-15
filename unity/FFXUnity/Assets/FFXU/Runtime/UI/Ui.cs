@@ -547,6 +547,13 @@ namespace FFXU.Runtime.UI
 
         private void LateUpdate()
         {
+            long telemetryStart = TelemetryProbe.Begin();
+            try { LateUpdateCore(); }
+            finally { TelemetryProbe.End(TelemetryPart.Ui, telemetryStart); }
+        }
+
+        private void LateUpdateCore()
+        {
             TickCursor();
             FFXU.Runtime.UI.SafeArea.SyncReference(_settings);
             ApplyScale(); // review of lane B273: a resized window may fit more or less

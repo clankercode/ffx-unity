@@ -310,6 +310,47 @@ pub unsafe extern "C" fn ffxu_host_cost(
     unsafe { write_text(buf, cap, &text) }
 }
 
+/// Lane B433 (`frame-telemetry`): enables or disables the always-available
+/// lock-free per-game-update telemetry ring. Off by default (zero recording).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_telemetry_set_enabled(g: *mut Game, enabled: i32) {
+    unsafe {
+        with_game(g, |_| {
+            crate::host_cost::set_telemetry_enabled(enabled != 0);
+        });
+    }
+}
+
+/// Lane B433 (`frame-telemetry`): returns 1 if live per-game-update telemetry
+/// recording is currently enabled, else 0.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_telemetry_is_enabled(g: *mut Game) -> i32 {
+    unsafe { with_game(g, |_| i32::from(crate::host_cost::telemetry_enabled())) }
+}
+
+/// Lane B433 (`frame-telemetry`): copies up to `max_rows` newest per-update
+/// rows with `seq > after_seq` in chronological order into `out_rows` (0 heap
+/// allocations). Returns the number of rows copied (0 if none or invalid).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_telemetry_read(
+    g: *mut Game,
+    out_rows: *mut crate::host_cost::TelemetryRow,
+    max_rows: u32,
+    after_seq: u64,
+) -> i32 {
+    if out_rows.is_null() || max_rows == 0 {
+        return 0;
+    }
+    unsafe {
+        with_game(g, |_| {
+            let cap = (max_rows as usize).min(crate::host_cost::TELEMETRY_RING_CAP);
+            // SAFETY: caller provides a writable array of at least `max_rows` elements.
+            let slice = std::slice::from_raw_parts_mut(out_rows, cap);
+            i32::try_from(crate::host_cost::read_telemetry(slice, after_seq)).unwrap_or(0)
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use ffx_host::arena::ArenaRef;
