@@ -1432,7 +1432,7 @@ in its language. Read on open, `map_loaded` or after an edit, not every frame.
 
 | Name | What it does |
 | --- | --- |
-| `ffxu.abilities.character(chr)` | `{ chr, name, tabs, unlearned }`. `tabs` lists the Abilities page's four lists in the page's order, each with `{ kind, label, learned, total, commands }`. `unlearned` lists what the curator keeps unlearned for this character. A command row is `{ cmd, name, learned, kept, held, can_unlearn, can_learn, refuse, starting, grid_taught, grid_has }`. |
+| `ffxu.abilities.character(chr)` | `{ chr, name, tabs, unlearned }`. `tabs` lists the Abilities page's four lists in the page's order, each with `{ kind, label, learned, total, commands }`. `unlearned` lists what the curator keeps unlearned for this character. A command row is `{ cmd, name, learned, kept, held, can_unlearn, can_learn, refuse, starting, grid_taught, grid_has }`. `grid_taught`: some Sphere Grid node kind teaches the command (the game's `panel.bin`), nil when the game's data cannot be read; `grid_has`: this character's grid has an activated node that teaches it. |
 | `ffxu.abilities.selection()` | What Triangle › Abilities shows now: `{ page_open, list_ready, chr, character, rows, cursor, cmd, name, learned, can_unlearn, refuse, kept, grid_has }`. Only `page_open = false` with the page shut. |
 | `ffxu.abilities.command(chr, cmd)` | One command's row, as in `tabs`, with the rules' answer for now (`can_unlearn` and why not in `refuse`). |
 | `ffxu.abilities.kept()` | The kept-unlearned lists: 7 lists of command IDs, Tidus first (index 1). |

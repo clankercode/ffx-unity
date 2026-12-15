@@ -502,6 +502,14 @@ impl Classic {
         open.importer.ply_save_learned(chr)
     }
 
+    /// The commands the Sphere Grid's node kinds teach, from `panel.bin`
+    /// (`ffx_import::Importer::grid_taught_commands`, lane B431).
+    #[must_use]
+    pub fn grid_taught_commands(&self) -> Option<Vec<u16>> {
+        let open = lock(&self.open).clone()?;
+        open.importer.grid_taught_commands()
+    }
+
     /// Sphere grid node kind `kind`'s name in `language`, decoded
     /// (`ffx_import::Importer::grid_node_name`).
     #[must_use]
