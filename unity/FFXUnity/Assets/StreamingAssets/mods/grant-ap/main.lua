@@ -7,7 +7,8 @@
 -- game is loaded (or when the game has no name for an item) a button shows a neutral fallback with the item's ID
 -- ("item 0x2046") and the section's description says so; the rows are registered again, with the names, when a map
 -- loads or a menu opens and the names differ. An English name loses its " Sphere" suffix on a button (Power, Mana,
--- ...); every other language shows the game's whole name.
+-- ...); every other language shows the game's whole name. A row is split by the width of its label too, so no
+-- language reads a cut one (English rows hold up to four spheres; a language with longer names gets shorter rows).
 -- The sphere list below is the kernel item table's spheres (grant ID = 0x2000 + kernel item index, contiguous
 -- 0x2046..0x2063). The mod does not scan the table in Lua: a measured scan is about 2.9 ms per record over 112
 -- records, three times the mod's load budget. The list is pinned instead by the native test
@@ -116,8 +117,9 @@ local function sphere_buttons(id, name)
   }
 end
 
--- Sphere groups (lane B415). Each: section id/label, its spheres (kernel IDs, in table order), and how many
--- spheres one row holds (x2 buttons per sphere; the host takes at most 8 buttons a row).
+-- Sphere groups (lane B415). Each: section id/label, its spheres (kernel IDs, in table order), and the most
+-- spheres one row holds (x2 buttons per sphere; the host takes at most 8 buttons a row). A row also keeps its
+-- label within ROW_LABEL_MAX characters (sphere_rows below).
 local GROUPS = {
   { id = "basic",  label = "Basic Spheres",         per_row = 4, items = { 0x2046, 0x2047, 0x2048, 0x2049 } },
   { id = "magic",  label = "Magic & Skill Spheres", per_row = 4, items = { 0x204d, 0x204e, 0x204f, 0x2050 } },
@@ -135,6 +137,36 @@ local function list_names(names, ids)
   return table.concat(out, ", ", 1, #out - 1) .. " and " .. out[#out]
 end
 
+-- A row's label joins its spheres' labels with " · ", and the host cuts a label at ROW_LABEL_MAX characters
+-- (ModHost.ActionLabelLength; the EditMode tests and the native pin hold the two equal). So a row holds at most
+-- g.per_row spheres, and only as many as fit that width once the game has named them: English keeps four to a
+-- row, a language with longer names (French) gets shorter ones. A name too long for a row of its own stays whole
+-- here and is the one label the host cuts.
+local ROW_LABEL_MAX = 64   -- ModHost.ActionLabelLength
+local ROW_LABEL_SEP = " · "
+
+-- one group's spheres, in table order, split into rows: at most per_row spheres, and a label no longer than
+-- ROW_LABEL_MAX characters (#s counts as the host does: one unit per UTF-16 code unit)
+local function sphere_rows(g, labels)
+  local rows, row, width = {}, {}, 0
+  for _, id in ipairs(g.items) do
+    local added = #labels[id]
+    if row[1] ~= nil then added = added + #ROW_LABEL_SEP end
+    if #row >= g.per_row or width + added > ROW_LABEL_MAX then
+      rows[#rows + 1] = row
+      row, width, added = {}, 0, #labels[id]
+    end
+    row[#row + 1] = id
+    width = width + added
+  end
+  if row[1] ~= nil then rows[#rows + 1] = row end
+  return rows
+end
+
+-- how many rows each group had the last time its rows were registered: a later registration with fewer (the
+-- game's language changed to one with shorter names) removes the rest, or they would stay with stale labels
+local row_counts = {}
+
 local function register_sphere_groups(names, missing)
   local unnamed = missing > 0 and " The game's names are not available yet, so some buttons show item IDs." or ""
   for _, g in ipairs(GROUPS) do
@@ -144,24 +176,24 @@ local function register_sphere_groups(names, missing)
       description = "Grant x1 or x99 of each " .. g.label:lower():gsub("spheres$", "sphere") .. " to the inventory."
         .. unnamed,
     })
-    local row_no = 0
-    for start = 1, #g.items, g.per_row do
-      row_no = row_no + 1
-      local buttons, labels = {}, {}
-      for k = 0, g.per_row - 1 do
-        local id = g.items[start + k]
-        if id ~= nil then
-          labels[#labels + 1] = sphere_label(names[id])
-          local pair = sphere_buttons(id, names[id])
-          buttons[#buttons + 1] = pair[1]
-          buttons[#buttons + 1] = pair[2]
-        end
+    local labels = {}
+    for _, id in ipairs(g.items) do labels[id] = sphere_label(names[id]) end
+    local rows = sphere_rows(g, labels)
+    for row_no, row in ipairs(rows) do
+      local buttons, on_row = {}, {}
+      for k, id in ipairs(row) do
+        on_row[k] = labels[id]
+        local pair = sphere_buttons(id, names[id])
+        buttons[#buttons + 1] = pair[1]
+        buttons[#buttons + 1] = pair[2]
       end
-      ffxu.menu.row("sph-" .. g.id .. "-row" .. row_no, table.concat(labels, " · "), buttons, {
+      ffxu.menu.row("sph-" .. g.id .. "-row" .. row_no, table.concat(on_row, ROW_LABEL_SEP), buttons, {
         section = "sph-" .. g.id,
         description = "Grant x1 or x99 of each sphere on this row.",
       })
     end
+    for row_no = #rows + 1, row_counts[g.id] or #rows do ffxu.menu.remove("sph-" .. g.id .. "-row" .. row_no) end
+    row_counts[g.id] = #rows
     -- keep the classic "All 4 ×99": one button that adds 99 of each of BASIC_ALL4 at once
     if g.id == "basic" then
       ffxu.menu.row("sph-basic-all4", "All 4 ×99", {
