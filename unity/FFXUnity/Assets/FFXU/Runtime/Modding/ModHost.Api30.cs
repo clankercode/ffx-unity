@@ -75,9 +75,46 @@ namespace FFXU.Modding
 
         private void StopApi30(Mod m)
         {
+            if (_keepOwner == m) _keepOwner = null; // the game keeps nothing for a mod that stopped (SyncKeep clears it)
             if (m.PageAction == null) return;
             m.PageAction = null;
             ActionsVersion++;
+        }
+
+        // ---- the game's kept set (review of B431) -------------------------------------------------------------------
+        // The native kept set lives in the game, not in the mod: once a mod pushes it, the game clears those learned
+        // bits at every frame boundary until told otherwise. So the host owns what the game should hold: the last list
+        // the running mod gave while cheats are allowed, and nothing otherwise (mod stopped, switched off, reloaded,
+        // all mods off, or Allow cheat mods off). SyncKeep pushes on a change and retries a refused push.
+
+        /// <summary>The mod whose kept list the game should hold, or null.</summary>
+        private Mod _keepOwner;
+        /// <summary>That mod's last list as the game takes it (<c>{"keep":[...]}</c>).</summary>
+        private string _keepJson;
+        /// <summary>What the game holds as far as the host knows: the JSON last taken, or null when unknown.</summary>
+        private string _keepInGame;
+        internal const string KeepNothing = "{\"keep\":[]}";
+
+        /// <summary>Records <paramref name="m"/>'s list (taken by the game just now, or reported back in an answer).</summary>
+        private void OwnKeep(Mod m, string json, bool taken)
+        {
+            _keepOwner = m;
+            _keepJson = json;
+            if (taken) _keepInGame = json;
+        }
+
+        /// <summary>
+        /// Brings the game's kept set in line with what the host allows: the owner's list while it runs and cheats are
+        /// allowed, else nothing. One comparison while in line; a refused push is tried again on the next call.
+        /// </summary>
+        private void SyncKeep()
+        {
+            if (_keepInGame == null && _keepOwner == null) return; // nothing was ever pushed
+            if (_services is not IModAbilityCurator curator) return;
+            bool allowed = _keepOwner != null && _keepOwner.Running && CheatGate(_keepOwner) == null;
+            string want = allowed ? _keepJson : KeepNothing;
+            if (ReferenceEquals(want, _keepInGame) || want == _keepInGame) return;
+            if (curator.AbilityCuratorKeep(want, out _) >= 0) _keepInGame = want;
         }
 
         // ---- ffxu.abilities (read-only, nil when no game is loaded) -------------------------------------------------
@@ -411,6 +448,7 @@ namespace FFXU.Modding
             {
                 kept = ((IModAbilityCurator)_services).AbilityCuratorKeep(req, out string error);
                 if (kept < 0) refused = string.IsNullOrEmpty(error) ? "the game refused" : error;
+                else OwnKeep(m, req, true);
             }
             if (refused != null)
             {
@@ -436,6 +474,8 @@ namespace FFXU.Modding
             AnswerToast(m, ok, summary, error);
             if (!ok) m.LastRefusal = error;
             AbilityPageActions.Touch(); // the open page asks its row again
+            if (ok && result["keep"] is JArray answered)
+                OwnKeep(m, new JObject { ["keep"] = answered }.ToString(Newtonsoft.Json.Formatting.None), true);
             if (g.Done == null || !m.Running) return;
 
             var t = new Table(m.Script);
