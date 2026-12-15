@@ -760,7 +760,30 @@ namespace FFXU.Runtime.SelfTests
                     nextTap = now + 0.35;
                 yield return null;
             }
-            yield return WaitSeconds(0.2);
+            // Advance any merchant farewell dialogue / choice menu until field control returns.
+            double ctrlDeadline = Time.realtimeSinceStartupAsDouble + 12.0;
+            nextTap = 0;
+            while (host.View.Current is not { } fs || !FieldReady(fs))
+            {
+                double now = Time.realtimeSinceStartupAsDouble;
+                if (now > ctrlDeadline)
+                { Finish(false, "field control did not return after closing shop"); yield break; }
+                var snap = host.View.Current;
+                var choices = ui.Messages.Choices;
+                if (now >= nextTap)
+                {
+                    if (choices != null && choices.Shown && choices.ShownRows > 0)
+                    {
+                        if (SelfTestInput.TapIfIdle(host, CancelScan, 2)) nextTap = now + 0.35;
+                    }
+                    else if (snap != null && snap.Messages.Count > 0)
+                    {
+                        if (SelfTestInput.TapIfIdle(host, ConfirmScan, 2)) nextTap = now + 0.35;
+                    }
+                }
+                yield return null;
+            }
+            yield return WaitSeconds(0.25);
         }
 
         private IEnumerator MeasureCost(string label, Ui ui, double seconds, bool expectEquipOpen, bool expectShopOpen)
