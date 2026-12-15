@@ -145,9 +145,8 @@ namespace FFXU.Tests
             public void Dispose()
             {
                 if (_panel is IDisposable d) d.Dispose();
-                for (int i = 0; i < _fallbacks.Count; i++)
-                    if (_fallbacks[i] != null) UnityEngine.Object.DestroyImmediate(_fallbacks[i]);
-                if (_font != null) UnityEngine.Object.DestroyImmediate(_font);
+                TextCoreTestFonts.Destroy(_fallbacks);
+                TextCoreTestFonts.Destroy(_font);
                 if (_owner != null) UnityEngine.Object.DestroyImmediate(_owner);
             }
         }

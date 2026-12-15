@@ -70,7 +70,15 @@ namespace FFXU.Runtime.UI
         private readonly SphereGridCanvas _canvas = new SphereGridCanvas();
         private readonly SphereGridPanel _panel = new SphereGridPanel();
         private readonly SphereGridBoard _board = new SphereGridBoard();
-        private readonly SphereGridDriver _driver = new SphereGridDriver();
+        private readonly SphereGridDriver _driver = CreateDriver();
+
+        /// <summary>The driver's own account of a goal (every cursor landing, every op, how it ended) goes to the log.</summary>
+        private static SphereGridDriver CreateDriver()
+        {
+            var driver = new SphereGridDriver();
+            driver.Tracer = line => Debug.Log("ffx sphere grid: " + line);
+            return driver;
+        }
         private readonly byte[] _panelRecord = new byte[SphereGridPanel.Bytes];
         private readonly byte[] _boardRecord = new byte[SphereGridBoard.Bytes];
 
@@ -214,6 +222,13 @@ namespace FFXU.Runtime.UI
         private int _lastGameMember = -1;
         private int _hoveredNode = -1;
         private int _inspectedNode = -1;
+
+        // Lane B417: a goal (a move, a sweep, an activation) gave up while the game was still asking for a move target.
+        // The card for the node under the cursor would read as a fresh pick of an intermediate node (Confirm Move, Move
+        // & Sweep), so it stays off, and Square starts no sweep, until the cursor moves, the screen changes or the player
+        // picks a node. The driver backs the grid out to Browse first; this is for a back-out that did not finish.
+        private bool _pickMuted;
+        private int _pickMutedNode = -1;
         private Vector2 _lastPointerPos;
         private bool _pointerInside;
         private bool _pointerDown;
@@ -811,6 +826,7 @@ namespace FFXU.Runtime.UI
         internal void InspectNodeForTest(int node)
         {
             _inspectedNode = node;
+            _pickMuted = false;
             _previewStateKey = 0;
             if (_open && _lastText != null && node >= 0 && node < _board.NodeCount)
             {
@@ -1068,7 +1084,7 @@ namespace FFXU.Runtime.UI
                 }
             }
 
-            if (_driver.Active || _mode != SphereGridMode.ChooseMoveTarget) return;
+            if (_driver.Active || _pickMuted || _mode != SphereGridMode.ChooseMoveTarget) return;
             if (_previewSweep == null || !_previewSweep.Reachable || !_previewSweep.CanAfford || _previewSweep.AllLights.Count == 0)
                 return;
 
@@ -1154,9 +1170,14 @@ namespace FFXU.Runtime.UI
             // tick a goal (a sweep, a move, a use, a character switch, a panel row) starts to the tick it ends, is cancelled
             // or gives up, so the game is never left told active with nobody sending input.
             SyncAutoInput(host);
-            if (wasActive && !_driver.Active && !string.IsNullOrEmpty(_driver.LastNotice))
+            if (wasActive && !_driver.Active)
             {
-                ShowToast(_driver.LastNotice, now);
+                if (!string.IsNullOrEmpty(_driver.LastNotice)) ShowToast(_driver.LastNotice, now);
+                NoteGoalEnded(_driver.LastNoticeIsError, _mode, _board.CursorNode);
+            }
+            else if (!wasActive && _driver.Active)
+            {
+                _pickMuted = false;
             }
             RenderSweepBannerAndToast(now);
         }
@@ -1428,6 +1449,7 @@ namespace FFXU.Runtime.UI
                     _lastGameZoom = gameZoom;
                     _targetScale = ZoomTargetScale(gameZoom);
                 }
+                NoteCursor(_mode, cursorNode);
                 if (cursorNode != _lastGameCursor || activeChr != _lastGameMember)
                 {
                     bool memberSwitched = activeChr != _lastGameMember;
@@ -1611,12 +1633,43 @@ namespace FFXU.Runtime.UI
             _board.RebuildAdjacencyIfNeeded();
         }
 
+        /// <summary>True while the move-target screen's live card is held off after a goal that gave up (lane B417).</summary>
+        internal bool PickMuted => _pickMuted;
+
+        /// <summary>
+        /// Lane B417: a goal just ended. A goal that ended with an error while the game is still on the move-target
+        /// screen leaves a pick the player never made (the node the cursor rests on): its card is held off. The end of
+        /// every goal is logged with where it left the game.
+        /// </summary>
+        internal void NoteGoalEnded(bool error, SphereGridMode mode, int cursorNode)
+        {
+            Debug.Log($"ffx sphere grid: goal ended error={error} notice='{_driver.LastNotice}' mode={mode} cursor=#{cursorNode}");
+            if (!error || mode != SphereGridMode.ChooseMoveTarget || cursorNode < 0)
+            {
+                _pickMuted = false;
+                return;
+            }
+            if (!_pickMuted) Debug.Log("ffx sphere grid: the move card stays off until the cursor moves (the goal gave up on the move-target screen)");
+            _pickMuted = true;
+            _pickMutedNode = cursorNode;
+        }
+
+        /// <summary>
+        /// Lane B417: the game's cursor and screen, each frame: once the cursor leaves the node the failed goal left it
+        /// on, or the game leaves the move-target screen, what is under the cursor is the player's own pick again.
+        /// </summary>
+        internal void NoteCursor(SphereGridMode mode, int cursorNode)
+        {
+            if (_pickMuted && (cursorNode != _pickMutedNode || mode != SphereGridMode.ChooseMoveTarget)) _pickMuted = false;
+        }
+
         private void UpdateRoutePreview(int activeChr, int cursorNode, UiText text)
         {
             // Target node to preview: explicitly clicked node takes priority; otherwise live preview in ChooseMoveTarget!
             int target = _inspectedNode;
             bool fromMoveMode = false;
-            if (target < 0 && _mode == SphereGridMode.ChooseMoveTarget && cursorNode >= 0 && cursorNode < _board.NodeCount)
+            if (target < 0 && _mode == SphereGridMode.ChooseMoveTarget && !_pickMuted
+                && cursorNode >= 0 && cursorNode < _board.NodeCount)
             {
                 target = cursorNode;
                 fromMoveMode = true;
@@ -2731,6 +2784,7 @@ namespace FFXU.Runtime.UI
                     }
 
                     _inspectedNode = hit;
+                    _pickMuted = false;
                     _previewStateKey = 0; // force fresh inspector update
                     if (_lastText != null)
                     {

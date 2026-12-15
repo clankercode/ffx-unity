@@ -7,6 +7,37 @@ namespace FFXU.Tests
     public sealed class SphereGridViewTests
     {
         [Test]
+        public void PickStaysMutedAfterAFailedGoalUntilTheCursorMovesOn()
+        {
+            // Lane B417: a goal that gave up while the game still asks for a move target must not have the node under the
+            // cursor shown as a fresh pick (Confirm Move, Move & Sweep). The card stays off until the cursor moves, the
+            // screen changes or the player picks a node; a goal that ended well mutes nothing.
+            const FFXU.Runtime.UI.SphereGrid.SphereGridMode Pick = FFXU.Runtime.UI.SphereGrid.SphereGridMode.ChooseMoveTarget;
+            const FFXU.Runtime.UI.SphereGrid.SphereGridMode Browse = FFXU.Runtime.UI.SphereGrid.SphereGridMode.Browse;
+            var root = new UnityEngine.UIElements.VisualElement();
+            using var view = new SphereGridView(root);
+            Assert.That(view.PickMuted, Is.False);
+            view.NoteGoalEnded(error: false, Pick, 7);
+            Assert.That(view.PickMuted, Is.False, "a goal that ended well leaves the card alone");
+            view.NoteGoalEnded(error: true, Browse, 7);
+            Assert.That(view.PickMuted, Is.False, "nothing to mute outside the move-target screen");
+
+            view.NoteGoalEnded(error: true, Pick, 7);
+            Assert.That(view.PickMuted, Is.True, "the node a failed goal left the cursor on is not a pick");
+            view.NoteCursor(Pick, 7);
+            Assert.That(view.PickMuted, Is.True, "the same node on the same screen stays muted");
+            view.NoteCursor(Pick, 8);
+            Assert.That(view.PickMuted, Is.False, "a moved cursor is the player's pick again");
+
+            view.NoteGoalEnded(error: true, Pick, 7);
+            view.InspectNodeForTest(3);
+            Assert.That(view.PickMuted, Is.False, "a clicked node is a fresh pick");
+            view.NoteGoalEnded(error: true, Pick, 7);
+            view.NoteCursor(Browse, 7);
+            Assert.That(view.PickMuted, Is.False, "another screen lifts it");
+        }
+
+        [Test]
         public void StatsFollowSelectedCharacterAndInPlaceSnapshotUpdates()
         {
             var root = new UnityEngine.UIElements.VisualElement();
