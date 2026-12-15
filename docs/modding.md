@@ -38,7 +38,7 @@ tables, multi-line strings or `[[arrays of tables]]`.
 id = "hello-ffxu"        # required: lowercase letters, digits, - and _ (64 at most), and the folder's name
 name = "Hello FFXU"      # required: shown on the Mods page
 version = "1.0.0"        # required: any text
-api = 1                  # required: the mod API it needs (this FFXU runs 17; a higher number is refused)
+api = 1                  # required: the mod API it needs (this FFXU runs 21; a higher number is refused)
 description = "..."      # optional: one-line description shown on the mod's card in Settings › Mods
 entry = "main.lua"       # optional, main.lua by default: a .lua file inside the folder
 enabled = true           # optional, true by default: on until the player switches it
@@ -108,7 +108,7 @@ Everything is in the global table `ffxu`, which is read-only, as are its tables.
 
 | Name | Since | What it does |
 | --- | --- | --- |
-| `ffxu.api` | 1 | the API version this FFXU runs (20) |
+| `ffxu.api` | 1 | the API version this FFXU runs (21) |
 | `ffxu.id`, `ffxu.name`, `ffxu.version` | 1 | the mod's own, from `mod.toml` |
 | `ffxu.log(...)` | 1 | a line in the player log, `[mod <id>] text` (arguments joined by tabs) |
 | `ffxu.on(event, fn)` | 1 | calls `fn` on each `event` (below); several handlers run in the order added |
@@ -1087,6 +1087,38 @@ Remastered look, finite turn-counted statuses (`Sleep`, `Silence`, `Darkness`, `
 matching the original game. Built-in badges render even when Lua mods are disabled.
 
 Both bundled mods `ronso-hint` and `capture-helper` now target `api = 20` and place their badges in the shared row.
+
+## API version 21
+
+`api = 21` in `mod.toml` (lane B384, blitz-top-scorers). Everything in API 1 to 20 stays; older mods (`api <= 20`) see
+none of the API 21 additions.
+
+### Blitzball competition top scorers & half-time card sections (`ffxu.blitz`)
+
+Read-only competition goal tallies for the running Spira League or Yevon Cup tournament, combining the save's cumulative
+goal table (`g_SaveData + 0x1894` for League, `+ 0x190c` for Tournament) with the live in-match goal log (`+ 0x16a2`)
+that `bltz0000`/`bltz0002` append to on every goal before `bltz0201` commits them at full-time.
+
+| Call | What it does |
+| --- | --- |
+| `ffxu.blitz.scorers()` | Returns `nil` outside an active League or Tournament (exhibition matches, the Luca story match, the tutorial, the main stadium menu, and outside blitz). Otherwise returns a cached read-only table `{ competition, round, in_match, in_setup, half_time, live_goals_included, update, rows }` where `competition` is `"league"` or `"tournament"`, `round` is `1..10` (League) or `1..3` (Tournament), and `rows` holds up to 10 ranked scorers (`goals > 0`, descending by goals, player's team first on ties) `{ rank, player, name, team_id, team, goals, match_goals, ours }`. |
+| `ffxu.blitz.scorers_version()` | Cheap integer revision (`0` outside League/Tournament) that increments only when the competition scorers snapshot changes. Lets mods skip work and allocations on steady-state frames. |
+| `ffxu.blitz.set_card_section(id, spec)` | Registers or updates a section (`id`: `1..48` letters/digits/`_`/`-`, at most 4 sections per mod) on FFXU's blitzball half-time intermission card (`BlitzCards`). `spec` takes `title` (up to 64 chars), `rows` (up to 12 tables of `{ label, value, highlight }`), optional `empty` text when `rows` is empty, and optional `standalone = true` to show on half-time set-up screens when no player stats card is open. Cleared automatically on mod stop/reload. |
+| `ffxu.blitz.clear_card_section([id])` | Removes section `id` (or all of this mod's sections when omitted); returns `true` if any were removed. |
+
+### Blitz window style & row highlight (`ffxu.ui.window`)
+
+- `style = "default" | "blitz"` on `ffxu.ui.window`: `"blitz"` draws the window with FFXU's blitz-card look in
+  Remastered and switches live (F7) to the square Classic game-window look in Classic.
+- `highlight = true` on `"row"` items: marks the row with the blitz-card accent stripe and highlight tint (used for the
+  player's team).
+- While a blitzball match runs, windows with `avoid_hud = true` smoothly avoid the blitzball radar, the game's
+  bottom-right TIME/score box, the bottom-left minimap, the top-left play menu, the top-right stat rows, and FFXU's
+  technique card across aspect ratios and UI scales.
+
+Bundled mod `StreamingAssets/mods/blitz-scorers` (`api = 21`, on by default) uses these APIs to add a "Top Scorers"
+section to the half-time intermission card and a compact bottom-right "Top Scorers" window during League and Tournament
+matches.
 
 ## Live reload
 

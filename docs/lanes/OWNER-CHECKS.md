@@ -2495,6 +2495,19 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      there in a normal cutscene?
      Result:
 
+353. **Blitzball top scorers: half-time card and an in-match window** (B384 blitz-top-scorers, fbb218ba1).
+     A bundled Lua mod (on by default, Esc › Mods) reads the game's own league / tournament goal tallies. In a Spira
+     League or Yevon Cup match, a small "Top scorers" window sits at the bottom right (hidden in exhibition, the Luca
+     story match and the tutorial), and the half-time card lists the current top scorers. Score a goal: does the count
+     go up at once? Does the window keep clear of the radar and the score? Try both looks (F7).
+     Result:
+
+354. **Battle: Scan window X, Doom (N) chips, bug report Save/Cancel** (B387 close-buttons-doom-chip).
+     The Scan window has an X that closes it with one click (also while it is still sliding in; a double-click closes
+     it once and picks no command). A unit under Doom shows a "Doom (N)" chip with the count. The bug report (Insert)
+     has Save and Cancel buttons. Do all three work with the mouse, and does nothing carry over to the next window?
+     Result:
+
 ## Done
 
 291. **Zanarkand cloister skip lands you at Spectral Keeper** (B321 zanarkand-cloister, 0c1f5f322). Enter the Zanarkand

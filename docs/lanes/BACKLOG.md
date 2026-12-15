@@ -3753,3 +3753,16 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   (a) native pacer `NEVER_PRESS_MAPS` (cutscene_skip.rs:82) has no mini-game guard: refuse on a `bltz` event and on
   the marker (defence in depth); (b) ride destination lists (374, 375) need a list-window signal, not a room rule;
   (c) `CutsceneSkipSelfTest` l.469/588 calls the rule without the marker; (d) reason 6 BLITZ is reserved, never set.
+- B384 blitz-top-scorers LANDED fbb218ba1 (lane b04ae6054; agy Neon review: land with follow-ups, 3 fix commits: setup
+  card clamped in the viewport, mod window look synced after a hidden F7, API 21 card sections capped + scorers_version
+  cached): native FXBS reader of the save's league/tournament goal tallies, Mod API 21, bundled `blitz-scorers` Lua mod
+  (half-time card section + bottom-right in-match window, League/Tournament only). Post-land: QuitCodes caught a raw
+  `Application.Quit` in `BlitzScorersSelfTest` (fixed a494257b0; RULES now asks lanes to run the guards). Owner check
+  353. Follow-ups: (a) `ModRuntime._blitzPlayerNames[0]` keeps Tidus's name per language across save loads (clear it on
+  save load or a name epoch); (b) tournament, overtime goals and live goal counting checked by tests and script
+  reading only, no live tournament save.
+- B387 close-buttons-doom-chip LANDED 459071612 (lane b64d58428; glm54 review: land with follow-ups, fix fb8662b2f: the
+  Scan X sends one Confirm per showing, only in the game's state 4, nothing carried over): Scan window X, Doom (N)
+  chips, bug report Save/Cancel. Owner check 354. Follow-ups: (a) pressed (`:active`) colours of the new buttons not
+  seen in a player, Classic X has no pressed rule; (b) `--selftest-sensor=scan` could assert the Doom count; (c) a USS
+  comment cites report 1204 for the X (it is 1444).

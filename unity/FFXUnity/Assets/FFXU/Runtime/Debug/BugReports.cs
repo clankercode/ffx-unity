@@ -864,10 +864,21 @@ namespace FFXU.Runtime
             _boxMs = Ms(Stopwatch.GetTimestamp() - t0);
         }
 
-        private bool Build()
+        private bool Build() => Build(UI.Ui.Instance?.OverlayRoot);
+
+        /// <summary>For checks (lane B387): the box built on a test root (null when it could not be built).</summary>
+        internal VisualElement? BuildForTest(VisualElement root) => Build(root) ? _box : null;
+
+        /// <summary>
+        /// For checks (lane B387): how often Save (Ctrl+Enter, or its button) and Cancel (Esc, or its button) were asked
+        /// for, counted where both ways come together.
+        /// </summary>
+        internal int SaveAsked { get; private set; }
+        internal int CancelAsked { get; private set; }
+
+        private bool Build(VisualElement? root)
         {
-            var ui = UI.Ui.Instance;
-            if (ui == null || ui.OverlayRoot is not { } root) return false;
+            if (root == null) return false;
             var style = Resources.Load<StyleSheet>("pc-menu");
             _layer = new VisualElement { name = "pc-report-layer", pickingMode = PickingMode.Ignore };
             _layer.AddToClassList("pc-report-layer");
@@ -885,7 +896,19 @@ namespace FFXU.Runtime
             _input.style.height = 116;
             _input.RegisterCallback<KeyDownEvent>(BoxKeys, TrickleDown.TrickleDown);
             _box.Add(_input);
-            Ui.Label(_box, "pc-report-help", "[Ctrl+Enter] Save report      [Esc] Cancel");
+            // lane B387: the help line, and beside it Save and Cancel for the mouse. Each button runs what its key runs
+            // (Ctrl+Enter, Esc), and neither takes the focus: per lane B135 only the field may, so the field keeps every
+            // key until the box goes.
+            var actions = new VisualElement { name = "pc-report-actions", pickingMode = PickingMode.Ignore };
+            actions.AddToClassList("pc-report-actions");
+            _box.Add(actions);
+            Ui.Label(actions, "pc-report-help", "[Ctrl+Enter] Save report      [Esc] Cancel");
+            var save = new Button(Submit) { name = "pc-report-save", text = "Save", focusable = false };
+            save.AddToClassList("pc-report-btn");
+            actions.Add(save);
+            var cancel = new Button(Cancel) { name = "pc-report-cancel", text = "Cancel", focusable = false };
+            cancel.AddToClassList("pc-report-btn");
+            actions.Add(cancel);
             OptionsPanel.Move(_layer, false);
             return true;
         }
@@ -908,6 +931,7 @@ namespace FFXU.Runtime
         /// <summary>Ctrl+Enter: the box goes, the game runs again, and the report is written on a worker.</summary>
         private void Submit()
         {
+            SaveAsked++;
             long t0 = Stopwatch.GetTimestamp();
             var d = _data;
             if (_state != State.Open || d == null) return;
@@ -929,6 +953,7 @@ namespace FFXU.Runtime
         /// <summary>Esc: the box goes, the game runs again, and the folder of this report (its screenshot) is removed.</summary>
         private void Cancel()
         {
+            CancelAsked++;
             if (_state != State.Open) return;
             Release();
             StopMeasuring();
