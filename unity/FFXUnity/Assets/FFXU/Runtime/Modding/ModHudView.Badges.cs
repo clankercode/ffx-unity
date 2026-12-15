@@ -299,6 +299,12 @@ namespace FFXU.Modding
                 bool wasPlaced = (uint)battler < (uint)_badgeAvoid.Length && _badgeAvoid[battler].Placed;
                 Rect finalBounds = BadgeRowLayout.PlaceRowAvoiding(
                     baseBounds, viewport, koBuf.Slice(0, koCount), barGap, prevOff, wasPlaced, motion, out Vector2 newOff);
+                if (!float.IsFinite(finalBounds.x) || !float.IsFinite(finalBounds.y)
+                    || !float.IsFinite(newOff.x) || !float.IsFinite(newOff.y))
+                {
+                    if ((uint)battler < (uint)_badgeAvoid.Length) _badgeAvoid[battler].Placed = false;
+                    continue;
+                }
                 if ((uint)battler < (uint)_badgeAvoid.Length)
                 {
                     _badgeAvoid[battler].Offset = newOff;

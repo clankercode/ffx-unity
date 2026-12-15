@@ -360,8 +360,22 @@ namespace FFXU.Modding
 
             _canvasW = _rootLayer.layout.width;
             _canvasH = _rootLayer.layout.height;
-            if (_canvasW <= 1f || _canvasH <= 1f) { _canvasW = Screen.width; _canvasH = Screen.height; }
-            if (_canvasW <= 1f || _canvasH <= 1f) return;
+            if (!float.IsFinite(_canvasW) || !float.IsFinite(_canvasH) || _canvasW <= 1f || _canvasH <= 1f)
+            {
+                if (_rootLayer.parent != null)
+                {
+                    _canvasW = _rootLayer.parent.layout.width;
+                    _canvasH = _rootLayer.parent.layout.height;
+                }
+            }
+            if (!float.IsFinite(_canvasW) || !float.IsFinite(_canvasH) || _canvasW <= 1f || _canvasH <= 1f)
+            {
+                float ps = Ui.Instance != null ? Ui.Instance.CurrentPanelScale : 1f;
+                if (!float.IsFinite(ps) || ps <= 0.01f) ps = 1f;
+                _canvasW = Screen.width / ps;
+                _canvasH = Screen.height / ps;
+            }
+            if (!float.IsFinite(_canvasW) || !float.IsFinite(_canvasH) || _canvasW <= 1f || _canvasH <= 1f) return;
 
             ConsumeFloats(animNow, battle);
             if (modelsDirty) DetachAndRemoveGoneModels(animNow, battle);
