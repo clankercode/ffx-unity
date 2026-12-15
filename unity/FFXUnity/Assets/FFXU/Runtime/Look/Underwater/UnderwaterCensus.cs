@@ -67,21 +67,77 @@ namespace FFXU.Runtime.Looks.Underwater
         private int _pendingReads;
         private bool _walking, _walkFirst;
 
+        /// <summary>Dev builds only: release builds never install or run the census.</summary>
+        internal static bool Allowed(bool isDev, string? dirArg) => isDev && !string.IsNullOrWhiteSpace(dirArg);
+
+        /// <summary>
+        /// Resolves <paramref name="arg"/> relative to <paramref name="root"/> and rejects any path that escapes
+        /// <paramref name="root"/> (prevents <c>..</c> or external absolute paths from writing outside the run's data folder).
+        /// </summary>
+        internal static string? ResolveDirInRoot(string root, string? arg)
+        {
+            if (string.IsNullOrWhiteSpace(root) || string.IsNullOrWhiteSpace(arg)) return null;
+            string fullRoot = Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            string candidate = Path.GetFullPath(Path.IsPathRooted(arg) ? arg : Path.Combine(fullRoot, arg))
+                .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            string prefix = fullRoot + Path.DirectorySeparatorChar;
+            return candidate.Equals(fullRoot, StringComparison.Ordinal) || candidate.StartsWith(prefix, StringComparison.Ordinal)
+                ? candidate : null;
+        }
+
+        /// <summary>Strips path separators and dots so tags built from room codes or look arguments cannot traverse folders.</summary>
+        internal static string SafeSegment(string raw)
+        {
+            if (string.IsNullOrEmpty(raw)) return "unknown";
+            var sb = new StringBuilder(raw.Length);
+            for (int i = 0; i < raw.Length; i++)
+            {
+                char c = raw[i];
+                sb.Append((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' ? c : '_');
+            }
+            return sb.Length > 0 ? sb.ToString() : "unknown";
+        }
+
+        /// <summary>Combines <paramref name="child"/> under <paramref name="dir"/> and rejects any path outside <paramref name="dir"/>.</summary>
+        internal static string? ResolveChildPath(string dir, string child)
+        {
+            if (string.IsNullOrWhiteSpace(dir) || string.IsNullOrWhiteSpace(child)) return null;
+            string fullDir = Path.GetFullPath(dir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            string fullChild = Path.GetFullPath(Path.Combine(fullDir, child));
+            return fullChild.StartsWith(fullDir + Path.DirectorySeparatorChar, StringComparison.Ordinal) ? fullChild : null;
+        }
+
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install()
         {
-            if (!BuildFlavor.IsDev || GameHost.Instance == null) return;
             string? dir = GameSettings.Arg("underwater-census");
-            if (string.IsNullOrEmpty(dir)) return;
+            if (!Allowed(BuildFlavor.IsDev, dir) || GameHost.Instance == null) return;
+            string? resolvedDir = ResolveDirInRoot(Paths.Data, dir);
+            if (resolvedDir == null)
+            {
+                Debug.LogError($"ffx underwater census: refusing output dir outside data folder: {dir}");
+                return;
+            }
+            string? rawShotDir = GameSettings.Arg("shot-dir");
+            string? resolvedShotDir = null;
+            if (!string.IsNullOrWhiteSpace(rawShotDir))
+            {
+                resolvedShotDir = ResolveDirInRoot(Paths.Data, rawShotDir);
+                if (resolvedShotDir == null)
+                {
+                    Debug.LogError($"ffx underwater census: refusing shot dir outside data folder: {rawShotDir}");
+                    return;
+                }
+            }
             var go = new GameObject("FFXU underwater census");
             DontDestroyOnLoad(go);
             var c = go.AddComponent<UnderwaterCensus>();
-            c._dir = Path.GetFullPath(Path.Combine(Paths.Data, dir!));
+            c._dir = resolvedDir;
             c._seconds = Math.Max(1, GameSettings.Float("underwater-census-seconds", 4));
             c._walkSeconds = Math.Max(1, GameSettings.Float("underwater-census-walk", 12));
             c._clip = Mathf.Clamp(GameSettings.Int("underwater-census-clip", 0), 0, 600);
             c._looks = (GameSettings.Arg("underwater-census-looks") ?? "rem").Split(',', StringSplitOptions.RemoveEmptyEntries);
-            c._shotDir = GameSettings.Arg("shot-dir");
+            c._shotDir = resolvedShotDir;
             c._walkFirst = GameSettings.Flag("underwater-census-still");
             // the owner's frame rate (bjyt08: 119 fps at x2); --fps-cap is for --selftest-* runs only
             if (GameSettings.Int("underwater-census-fps", 0) is > 0 and var fps) { QualitySettings.vSyncCount = 0; Application.targetFrameRate = fps; }
@@ -211,8 +267,9 @@ namespace FFXU.Runtime.Looks.Underwater
         {
             string level = host.View.Current?.World.Level ?? "";
             string code = level.TrimEnd('/');
-            code = code.Substring(code.LastIndexOf('/') + 1);
-            return $"{code}-{r.Map}{(r.Walk.Count > 0 ? "-walk" : "")}{(r.Dive ? "-dive" : "")}{(r.Swim > 0 ? "-swim" : "")}-{look}";
+            code = SafeSegment(code.Substring(code.LastIndexOf('/') + 1));
+            string ent = r.Entrance > 0 ? $"-e{r.Entrance}" : "";
+            return $"{code}-{r.Map}{ent}{(r.Walk.Count > 0 ? "-walk" : "")}{(r.Dive ? "-dive" : "")}{(r.Swim > 0 ? "-swim" : "")}-{SafeSegment(look)}";
         }
 
         private static IEnumerator Wait(double seconds)
@@ -313,7 +370,7 @@ namespace FFXU.Runtime.Looks.Underwater
             int frames = 0, lookFrames = 0, lookFlips = 0, whyFlips = 0, uwFlips = 0, gridFlips = 0, uwMax = 0;
             float dryMax = 0; double drySum = 0, aboveSum = 0; int gatedFrames = 0;
             string lastWhy = "", why0 = ""; bool lastOn = false, lastGrid = false; int lastUw = -1;
-            string? clipDir = _clip > 0 && _shotDir != null ? Path.Combine(Path.GetFullPath(_shotDir), "clip-" + tag) : null;
+            string? clipDir = _clip > 0 && _shotDir != null ? ResolveChildPath(_shotDir, "clip-" + tag) : null;
             if (clipDir != null) Directory.CreateDirectory(clipDir);
             double t0 = Time.realtimeSinceStartupAsDouble;
             while (_walking || Time.realtimeSinceStartupAsDouble - t0 < _seconds)
@@ -371,7 +428,7 @@ namespace FFXU.Runtime.Looks.Underwater
             // put each frame's whole-view brightness in its row
             string text = log.ToString();
             for (int k = 0; k < wholeRows.Length; k++) text = text.Replace("\t@" + k + "\t", "\t" + F(wholeRows[k]) + "\t");
-            File.WriteAllText(Path.Combine(_dir, $"frames-{tag}.tsv"), text);
+            if (ResolveChildPath(_dir, $"frames-{tag}.tsv") is { } framesPath) File.WriteAllText(framesPath, text);
             // every frame's 16x9 cells (brightness 0..255), for locating a flash by place and frame
             var cellsText = new StringBuilder(_luma.Count * Gx * Gy * 6);
             for (int k = 0; k < _luma.Count; k++)
@@ -379,7 +436,7 @@ namespace FFXU.Runtime.Looks.Underwater
                 for (int c = 0; c < Gx * Gy; c++) { if (c > 0) cellsText.Append('\t'); cellsText.Append(_luma[k][c].ToString("F1", CultureInfo.InvariantCulture)); }
                 cellsText.AppendLine();
             }
-            File.WriteAllText(Path.Combine(_dir, $"cells-{tag}.tsv"), cellsText.ToString());
+            if (ResolveChildPath(_dir, $"cells-{tag}.tsv") is { } cellsPath) File.WriteAllText(cellsPath, cellsText.ToString());
             var w = host.View.Current?.World;
             string line = FormattableString.Invariant(
                 $"{r.Spec}\t{look}\t{w?.Map}\t{w?.Level}\t{(why0.Length == 0 ? "-" : why0)}\t{uw?.Sense.Water ?? -1}\t{(uw?.Sense.Surface is { } su ? su.ToString("F1", CultureInfo.InvariantCulture) : "-")}\t{(StateView3D.ClassicCamera is { } cc ? cc.transform.position.y : 0):F1}\t{frames}\t{lookFrames}\t{gatedFrames}\t{(frames > 0 ? aboveSum / frames : 0):F3}\t{(frames > 0 ? drySum / frames : 0):F3}\t{dryMax:F3}\t{lookFlips}\t{whyFlips}\t{uwMax}\t{uwFlips}\t{gridFlips}\t{wholeMax:F2}\t{cellFlash}\t{cellP99:F2}\tok");
@@ -479,13 +536,16 @@ namespace FFXU.Runtime.Looks.Underwater
 
         /// <summary>
         /// The window's flicker: the largest frame-to-frame step of the whole view's brightness (0..255), the number of
-        /// there-and-back steps over 3/255 in any cell (a flash), and the 99th percentile of the cells' steps.
+        /// there-and-back steps over 3/255 in any cell (both 1-frame reversals and 2-frame single-update drops at high
+        /// frame rates such as 120 fps at x2), and the 99th percentile of the cells' steps.
         /// </summary>
-        private (float WholeMax, int CellFlash, float CellP99, float[] Whole) Flicker()
+        private (float WholeMax, int CellFlash, float CellP99, float[] Whole) Flicker() => ComputeFlicker(_luma);
+
+        internal static (float WholeMax, int CellFlash, float CellP99, float[] Whole) ComputeFlicker(IReadOnlyList<float[]> luma)
         {
-            int n = _luma.Count;
+            int n = luma.Count;
             var whole = new float[n];
-            for (int i = 0; i < n; i++) whole[i] = _luma[i][Gx * Gy];
+            for (int i = 0; i < n; i++) whole[i] = luma[i][Gx * Gy];
             float wholeMax = 0;
             for (int i = 1; i < n; i++) wholeMax = Mathf.Max(wholeMax, Mathf.Abs(whole[i] - whole[i - 1]));
             int flash = 0;
@@ -493,12 +553,20 @@ namespace FFXU.Runtime.Looks.Underwater
             for (int c = 0; c < Gx * Gy; c++)
                 for (int i = 1; i < n; i++)
                 {
-                    float a = _luma[i][c] - _luma[i - 1][c];
+                    float a = luma[i][c] - luma[i - 1][c];
                     steps.Add(Mathf.Abs(a));
                     if (i + 1 < n)
                     {
-                        float b = _luma[i + 1][c] - _luma[i][c];
-                        if (Mathf.Abs(a) > 3 && Mathf.Abs(b) > 3 && Mathf.Sign(a) != Mathf.Sign(b)) flash++;
+                        float b = luma[i + 1][c] - luma[i][c];
+                        if (Mathf.Abs(a) > 3 && Mathf.Abs(b) > 3 && Mathf.Sign(a) != Mathf.Sign(b))
+                        {
+                            flash++;
+                        }
+                        else if (i + 2 < n && Mathf.Abs(a) > 3 && Mathf.Abs(b) <= 1.5f)
+                        {
+                            float b2 = luma[i + 2][c] - luma[i + 1][c];
+                            if (Mathf.Abs(b2) > 3 && Mathf.Sign(a) != Mathf.Sign(b2)) flash++;
+                        }
                     }
                 }
             steps.Sort();
@@ -508,15 +576,16 @@ namespace FFXU.Runtime.Looks.Underwater
 
         private IEnumerator Picture(string tag)
         {
-            string dir = Path.GetFullPath(_shotDir!);
-            Directory.CreateDirectory(dir);
+            string? shotPath = _shotDir != null ? ResolveChildPath(_shotDir, $"census-{tag}.png") : null;
+            if (shotPath == null) yield break;
+            Directory.CreateDirectory(_shotDir!);
             yield return new WaitForEndOfFrame();
             var rgba = ScreenCapture.CaptureScreenshotAsTexture();
             try
             {
                 var rgb = new Texture2D(rgba.width, rgba.height, TextureFormat.RGB24, false);
                 rgb.SetPixels32(rgba.GetPixels32()); rgb.Apply();
-                File.WriteAllBytes(Path.Combine(dir, $"census-{tag}.png"), rgb.EncodeToPNG());
+                File.WriteAllBytes(shotPath, rgb.EncodeToPNG());
                 Destroy(rgb);
             }
             finally { Destroy(rgba); }

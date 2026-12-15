@@ -607,6 +607,52 @@ namespace FFXU.Tests.EditMode
             Assert.IsNull(UnderwaterSense.ResolveSurface(null, null));
         }
 
+        // B381 review: dev-only census must never activate in release builds, must confine output and shot paths inside
+        // Paths.Data, and must sanitize tags so no look/level argument can traverse outside its folder.
+        [Test]
+        public void CensusNeverRunsInReleaseAndNeverWritesOutsideItsFolder()
+        {
+            Assert.IsFalse(UnderwaterCensus.Allowed(isDev: false, "census"), "release builds never run census");
+            Assert.IsFalse(UnderwaterCensus.Allowed(isDev: true, null));
+            Assert.IsFalse(UnderwaterCensus.Allowed(isDev: true, ""));
+            Assert.IsTrue(UnderwaterCensus.Allowed(isDev: true, "census"));
+
+            string root = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "ffxu-census-root");
+            Assert.IsNotNull(UnderwaterCensus.ResolveDirInRoot(root, "census"));
+            Assert.IsNotNull(UnderwaterCensus.ResolveDirInRoot(root, System.IO.Path.Combine(root, "sub")));
+            Assert.IsNull(UnderwaterCensus.ResolveDirInRoot(root, "../escape"), "relative traversal rejected");
+            Assert.IsNull(UnderwaterCensus.ResolveDirInRoot(root, "../../etc"), "parent traversal rejected");
+            Assert.IsNull(UnderwaterCensus.ResolveDirInRoot(root, root + "-sibling"), "sibling prefix rejected");
+            Assert.IsNull(UnderwaterCensus.ResolveDirInRoot(root, System.IO.Path.GetTempPath()), "outside root rejected");
+
+            string safe = UnderwaterCensus.SafeSegment("../../evil/look");
+            Assert.That(safe, Does.Not.Contain(".."));
+            Assert.That(safe, Does.Not.Contain("/"));
+            Assert.That(safe, Does.Not.Contain("\\"));
+
+            Assert.IsNotNull(UnderwaterCensus.ResolveChildPath(root, "frames-bjyt02-0-rem.tsv"));
+            Assert.IsNull(UnderwaterCensus.ResolveChildPath(root, "../outside.tsv"), "child path traversal rejected");
+        }
+
+        // B381 review: at 120 fps / x2, a single 60 Hz game-update drop spans 2 rendered frames ([50, 60, 60, 50]);
+        // a 1-frame-only reversal check misses it.
+        [Test]
+        public void CensusDetectsTwoFrameSingleUpdateOverlayDrops()
+        {
+            float[] Frame(float luma)
+            {
+                var row = new float[16 * 9 + 1];
+                for (int i = 0; i < row.Length; i++) row[i] = luma;
+                return row;
+            }
+            var frames = new System.Collections.Generic.List<float[]>
+            {
+                Frame(50f), Frame(60f), Frame(60f), Frame(50f), Frame(50f)
+            };
+            var res = UnderwaterCensus.ComputeFlicker(frames);
+            Assert.GreaterOrEqual(res.CellFlash, 16 * 9, "2-frame single-update drop must register as cell flashes");
+        }
+
         [Test]
         public void TargetOutlineShaderProvidesGridWarpPassesForUnderwaterDistortion()
         {
