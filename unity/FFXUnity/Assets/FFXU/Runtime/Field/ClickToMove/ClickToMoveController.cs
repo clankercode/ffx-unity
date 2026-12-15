@@ -989,6 +989,8 @@ namespace FFXU.Runtime.Field.ClickToMove
         {
             // lane B408: the FPS card's tabs and plot take their own clicks; a press there never walks.
             if (FpsHud.ClaimsPress(screenPos)) return true;
+            // lane B433: the Frame Telemetry panel takes its own clicks and drags; a press there never walks.
+            if (FrameTelemetryView.ClaimsPress(screenPos)) return true;
             if (_uiDoc == null && Ui.Instance != null)
                 _uiDoc = Ui.Instance.GetComponent<UIDocument>();
             if (_uiDoc == null || !_uiDoc.enabled || _uiDoc.rootVisualElement?.panel is not { } panel)
