@@ -1227,8 +1227,34 @@ window stays open as before.
 
 ## API version 25
 
-`api = 25` in `mod.toml` (lane B416, save-editor-1). Everything in API 1 to 24 stays; older mods (`api <= 24`) see none
-of the API 25 additions.
+`api = 25` in `mod.toml` (blitz-scorers-cheat). Everything in API 1 to 24 stays; older mods (`api <= 24`) see none of
+the API 25 additions.
+
+### On-demand blitzball competition scorers (`ffxu.blitz.competition_scorers`)
+
+Reads the save's Spira League or Yevon Cup top scorers on demand — in a match, at half-time, on the main stadium menu,
+or on the field once post-Luca blitzball is unlocked. No cheat gate is required to read.
+
+| Name | What it does |
+| --- | --- |
+| `ffxu.blitz.competition_scorers([comp])` | `comp` is `"auto"` (default), `"league"`, or `"tournament"`. Returns `nil` when no post-Luca game is loaded or the competition has no active round/goals. Otherwise returns a read-only table `{ competition, round, in_match, in_setup, half_time, live_goals_included, update, rows }` where each row adds `saved_goals` (`goals - match_goals`) alongside the API 21 fields (`rank`, `player`, `name`, `team_id`, `team`, `goals`, `match_goals`, `ours`). Live in-match `GOAL_LOG` entries are added only when a match/half-time runs for the same competition. |
+
+### Blitzball goal cheat (`ffxu.cheats.set_blitz_goals`)
+
+Requires `cheats = true` in `mod.toml` and Settings › Mods › "Allow cheat mods" on.
+
+| Name | What it does |
+| --- | --- |
+| `ffxu.cheats.set_blitz_goals(comp, player, goals[, done])` | Queues setting blitzball player `player` (`0..59`)'s saved competition goal tally in `comp` (`"league"` or `"tournament"`) to `goals` (`0..9999`) on the game thread at the next frame boundary, immediately refreshing any active `ffxu.blitz.scorers()` snapshot. Refused in battle, in the sphere grid, during a room change, while saving/loading, with no game loaded, or before Luca blitzball unlocks. Logs one line, shows one toast, and invokes optional `done({ ok, error?, competition, player, name, goals_before, goals_after })`. |
+
+**Bundled mod (`blitz-scorers-editor`, off by default, `cheats = true`):** shows the Spira League / Yevon Cup top
+scorers table under Esc › Mods with an Auto / League / Cup switcher and inline `-1`, `+1`, `-5`, `+5`, `0` buttons to
+adjust any scorer's saved competition goals.
+
+## API version 26
+
+`api = 26` in `mod.toml` (lane B416, save-editor-1). Everything in API 1 to 25 stays; older mods (`api <= 25`) see none
+of the API 26 additions.
 
 ### Read-only save-block inspection (`ffxu.save`)
 
@@ -1267,7 +1293,7 @@ the section collapsed and greyed in **Esc › Mods** (badge `Cheats off`) whenev
 
 ### The bundled mod: Save Editor
 
-`StreamingAssets/mods/save-editor` (`api = 25`, `enabled = false`, `cheats = true`) adds **Save Editor** under **Esc ›
+`StreamingAssets/mods/save-editor` (`api = 26`, `enabled = false`, `cheats = true`) adds **Save Editor** under **Esc ›
 Mods** with sections for **Party Members**, **Kimahri: Ronso Rages**, **Omega Ruins: 12-Chest Minigame**, **Omega
 Ruins: Fixed Chests**, and **Omega Ruins: Progress (Read-Only)**. Its edit sections stay collapsed and greyed while
 **Allow cheat mods** is off.
@@ -1312,7 +1338,7 @@ end)
 
 ## Checks
 
-- EditMode `SaveEditorTests` & native `save_editor` tests (API 25, lane B416): API 24 isolation for `ffxu.save`,
+- EditMode `SaveEditorTests` & native `save_editor` tests (API 26, lane B416): API 25 isolation for `ffxu.save`,
   `ffxu.cheats.save_*`, and `ffxu.menu.section` `opts.cheats`; read-only party/Omega snapshots (nil with no game);
   cheat gate, ticket queueing, callback, toast width, and `ModActionsView` cheats-off collapsed/greyed section locking
   that unlocks on toggle; bundled `save-editor` manifest (`enabled = false`, `cheats = true`), 6 sections, and 0 B/frame

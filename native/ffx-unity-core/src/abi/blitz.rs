@@ -37,19 +37,24 @@ pub unsafe extern "C" fn ffxu_blitz_state(g: *mut Game, out: *mut u8, cap: u32) 
 /// with a closing 0 into `buf` when `cap` exceeds its length. Returns the
 /// length, 0 when the dictionary isn't loaded or the entry is out of range, or
 /// -1 without a game. Read at the update boundary like the record (both
-/// dictionaries once, again when the game loads another).
+/// dictionaries once, again when the game loads another); a miss asks the game
+/// thread to read them at its next boundary (API 25, also outside a match).
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ffxu_blitz_name(g: *mut Game, dict: u32, entry: u32, buf: *mut u8, cap: u32) -> i32 {
     if g.is_null() {
         return -1;
     }
     unsafe {
-        with_game(g, |_| {
+        with_game(g, |g| {
             let out = (!buf.is_null() && cap > 0).then(|| {
                 // SAFETY: the caller passes at least `cap` writable bytes.
                 std::slice::from_raw_parts_mut(buf, cap as usize)
             });
             let len = crate::blitz::copy_name(dict, entry, out);
+            if len == 0 && g.shared().is_some() {
+                // read at the next update boundary on the game thread, never here (the game may be loading it)
+                crate::blitz::request_names();
+            }
             i32::try_from(len).unwrap_or(-1)
         })
     }
@@ -80,6 +85,32 @@ pub unsafe extern "C" fn ffxu_blitz_scorers(g: *mut Game, out: *mut u8, cap: u32
             if s.competition == crate::blitz_scorers::COMP_NONE {
                 return 0;
             }
+            let encoded = crate::blitz_scorers::encode(&s);
+            // SAFETY: the caller passes at least `cap` writable bytes.
+            std::ptr::copy_nonoverlapping(encoded.as_ptr(), out, encoded.len());
+            i32::try_from(encoded.len()).unwrap_or(0)
+        })
+    }
+}
+
+/// API 25: reads the save's Spira League or Yevon Cup top scorers on demand ("FXBS" v1, 96 bytes) into
+/// `out` (`cap` at least 96) and returns 96, including on the main stadium menu and on the field whenever a
+/// post-Luca save is loaded. `comp`: 0 auto, 1 league, 2 tournament. Returns 0 when unavailable or invalid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_blitz_competition_scorers(g: *mut Game, comp: u32, out: *mut u8, cap: u32) -> i32 {
+    if out.is_null() || (cap as usize) < crate::blitz_scorers::BYTES || comp > 2 {
+        return 0;
+    }
+    unsafe {
+        with_game(g, |g| {
+            let Some(shared) = g.shared() else {
+                return 0;
+            };
+            let blitz = crate::blitz::is_active().then(crate::blitz::state);
+            #[allow(clippy::cast_possible_truncation)] // checked <= 2
+            let Some(s) = crate::blitz_scorers::read_competition(shared.arena(), comp as u8, blitz.as_ref()) else {
+                return 0;
+            };
             let encoded = crate::blitz_scorers::encode(&s);
             // SAFETY: the caller passes at least `cap` writable bytes.
             std::ptr::copy_nonoverlapping(encoded.as_ptr(), out, encoded.len());
@@ -192,6 +223,9 @@ mod tests {
         assert_eq!(unsafe { super::ffxu_blitz_scorers(std::ptr::null_mut(), out.as_mut_ptr(), cap - 1) }, 0);
         assert_eq!(unsafe { super::ffxu_blitz_scorers(std::ptr::null_mut(), std::ptr::null_mut(), cap) }, 0);
         assert_eq!(unsafe { super::ffxu_blitz_scorers(std::ptr::null_mut(), out.as_mut_ptr(), cap) }, 0);
+        assert_eq!(unsafe { super::ffxu_blitz_competition_scorers(std::ptr::null_mut(), 0, out.as_mut_ptr(), cap - 1) }, 0);
+        assert_eq!(unsafe { super::ffxu_blitz_competition_scorers(std::ptr::null_mut(), 3, out.as_mut_ptr(), cap) }, 0);
+        assert_eq!(unsafe { super::ffxu_blitz_competition_scorers(std::ptr::null_mut(), 0, out.as_mut_ptr(), cap) }, 0);
     }
 
     #[test]

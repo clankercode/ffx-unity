@@ -1,4 +1,4 @@
--- Save Editor (FFXU's own Lua mod, API 25, slice 1):
+-- Save Editor (FFXU's own Lua mod, API 26, slice 1):
 -- Edits the running game's save block (g_SaveData, written by the next in-game save); never edits .dat files on disk.
 -- Sections are organized so later slices (attributes, gear, items/key items/primers, blitzball) add sections cleanly.
 -- Edit sections declare `cheats = true` so Esc › Mods keeps them collapsed and greyed while "Allow cheat mods" is off.

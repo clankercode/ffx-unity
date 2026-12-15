@@ -85,6 +85,7 @@ namespace FFXU.Modding
             internal bool IsAirship;
             internal bool IsPrimers;
             internal bool IsSaveEditor;
+            internal bool IsBlitzGoals;
         }
 
         private readonly List<PendingGrant> _grants = new List<PendingGrant>();
@@ -110,6 +111,7 @@ namespace FFXU.Modding
             if (m.Manifest.Api >= 17) Api17Cheats(m, cheats);
             if (m.Manifest.Api >= 18) Api18Cheats(m, cheats);
             if (m.Manifest.Api >= 25) Api25Cheats(m, cheats);
+            if (m.Manifest.Api >= 26) Api26Cheats(m, cheats);
             ffxu.Set("cheats", ReadOnly(m, cheats, "ffxu.cheats"));
         }
 
@@ -243,6 +245,8 @@ namespace FFXU.Modding
             [CheatsNotAsked] = "not a cheat mod",
             [CheatsMissing] = "no cheat support",
             ["primer cheats are not available in this FFXU"] = "no cheat support",
+            ["blitz cheats are not available in this FFXU"] = "no cheat support",
+            ["blitzball league is not unlocked yet"] = "blitzball locked",
             [NoScanReason] = "no saves scanned yet",
             [NoPrimersReason] = "no primers in saves",
             [NothingNewReason] = "nothing new in saves",
@@ -568,6 +572,7 @@ namespace FFXU.Modding
             var airshipCheats = _services as IModAirshipCheats;
             var primerCheats = _services as IModPrimerCheats;
             var saveEditor = _services as IModSaveEditor;
+            var blitzCheats = _services as IModBlitzScorersCheats;
             for (int i = 0; i < _grants.Count; i++)
             {
                 var g = _grants[i];
@@ -578,6 +583,14 @@ namespace FFXU.Modding
                     if (state == 0) continue;
                     _grants.RemoveAt(i--);
                     AnsweredSaveEditor(g, state > 0 ? json : null);
+                }
+                else if (g.IsBlitzGoals)
+                {
+                    if (blitzCheats == null) { _grants.RemoveAt(i--); AnsweredBlitzGoals(g, null); continue; }
+                    int state = blitzCheats.SetBlitzGoalsResult(g.Ticket, out string json);
+                    if (state == 0) continue;
+                    _grants.RemoveAt(i--);
+                    AnsweredBlitzGoals(g, state > 0 ? json : null);
                 }
                 else if (g.IsPrimers)
                 {
