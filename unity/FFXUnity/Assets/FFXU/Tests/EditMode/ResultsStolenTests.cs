@@ -617,16 +617,17 @@ namespace FFXU.Tests.EditMode
                 Assert.That(thief.worldBound.xMax, Is.LessThanOrEqualTo(name.worldBound.xMin + 0.5f), $"{where}: the thief's name ends before the item's");
                 Rect longName_ = name.worldBound, longCount = count.worldBound;
 
-                // the same row with a name that fits (the row's labels change with the steals): the name and the
-                // count sit exactly where they sat
+                // the same row with a name that fits. The row's labels change with the steals, so a second steal
+                // (a mug by another thief) refreshes them; the first row keeps its count, so its room is comparable
                 kernel[Tonic] = "Hi-Potion";
-                view.StagedView = StealsView((0, Tonic, 3, 0));
+                view.StagedView = StealsView((0, Tonic, 99, 0), (1, 0, 0, 40));
                 Settle(host, view, s, text);
                 var shortRow = StolenRows(view)[0];
                 var shortName = shortRow.Q<Label>(className: "br-stolen-name")!;
                 var shortCount = shortRow.Q<Label>(className: "br-stolen-count")!;
-                Assert.That(RowText(shortRow), Is.EqualTo(("Tidus Tidus Tidus", "Hi-Potion", "×3")));
-                Assert.That(Math.Abs(shortName.worldBound.width - longName_.width), Is.LessThan(0.5f), $"{where}: the name's room is the same with a long name");
+                Assert.That(RowText(shortRow), Is.EqualTo(("Tidus Tidus Tidus", "Hi-Potion", "×99")));
+                Assert.That(Math.Abs(shortName.worldBound.xMin - longName_.xMin), Is.LessThan(0.5f), $"{where}: the name starts where it started");
+                Assert.That(Math.Abs(shortName.worldBound.xMax - longName_.xMax), Is.LessThan(0.5f), $"{where}: the name's room is the same with a long name");
                 Assert.That(Math.Abs(shortCount.worldBound.xMin - longCount.xMin), Is.LessThan(0.5f), $"{where}: the count does not move for a long name");
                 Assert.That(Math.Abs(shortCount.worldBound.width - longCount.width), Is.LessThan(0.5f), $"{where}: the count is not squeezed by a long name");
             }
