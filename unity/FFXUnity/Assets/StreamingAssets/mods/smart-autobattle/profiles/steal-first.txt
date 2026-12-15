@@ -1,0 +1,9 @@
+# Smarter Autobattle profile: steal-first (script/macro example)
+# Turn 1 Steal (or Mug), then normal attacks with flyer/armored priorities and chest protection.
+on chest_steal    | any   | chest_stealable                         | steal_chest | chest
+on chest_swap     | any   | chest_needs_thief                       | swap:thief  | default
+on chest_protect  | any   | chest_last_fiend                        | defend      | default
+on rikku_t1_steal | rikku | turn == 1 + enemy_stealable             | cmd:Steal   | stealable
+on rikku_mug      | rikku | cmd_available:Mug                       | cmd:Mug     | first
+on wakka_flyer    | wakka | enemy_flying                            | cmd:Attack  | flyer
+on auron_armored  | auron | enemy_armored                           | cmd:Attack  | armored

@@ -730,6 +730,7 @@ namespace FFXU.Modding
             if (api >= 14) Battler14(t, b, was, all);
             if (api >= 15) Battler15(t, b, was, all);
             if (api >= 20) Battler20(t, counters, b, was, all);
+            if (api >= 31) Battler31(t, b, was, all);
         }
 
         /// <summary>
