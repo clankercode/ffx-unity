@@ -20,6 +20,12 @@ namespace FFXU.Runtime.SelfTests
     /// <list type="bullet">
     /// <item><c>--rlf-mode=win|flee|room</c>: win N battles in a row (default), flee from battles (no results), or
     /// verify a real cold room change still shows the loading screen.</item>
+    /// <item><c>--rlf-mode=auto|autooff</c> (lane B411): auto battle fights (F4, then the supercharge) and the check
+    /// never taps first. <c>auto</c> (<c>--auto-battle-results=on</c>) needs each battle's results taken through by the
+    /// row's skip, never into the equipment exchange; <c>autooff</c> (<c>--auto-battle-results=off</c>) needs them to
+    /// wait 6 s for a press, then taps on as a player would. Each battle's line adds <c>autoTaps=</c> (the skip's
+    /// Confirm taps), <c>resS=</c>, <c>resUpdates=</c> (how long the results stayed), <c>items=</c>, <c>gear=</c>,
+    /// <c>levelUp=</c> and <c>ok=</c>.</item>
     /// <item><c>--rlf-battles=N</c> (default 10), <c>--rlf-speeds=1,4</c>, <c>--rlf-always1x=on|off|both</c>,
     /// <c>--battle=F,G,N</c> (default 6,0,0).</item>
     /// <item><c>--rlf-clip=DIR</c>: 60 fps <see cref="FrameClip"/> of battle #1's end through results and back to field.</item>
@@ -45,6 +51,17 @@ namespace FFXU.Runtime.SelfTests
         private double[] _speeds = { 1.0, 4.0 };
         private string _always1xMode = "on";
         private bool _allowFlash;
+        /// <summary>
+        /// Lane B411: <c>--rlf-mode=auto</c> leaves each battle's results to auto battle's skip, which must take them
+        /// through (nothing else taps them); <c>--rlf-mode=autooff</c> checks the results wait for a press with the
+        /// skip off, then taps on as a player would.
+        /// </summary>
+        private bool AutoResults => _mode == "auto" || _mode == "autooff";
+        /// <summary>"auto" fails when a battle's results stay open this long: the skip did not take them through.</summary>
+        private const double AutoResultsMaxSeconds = 15;
+        /// <summary>"autooff": how long the results must stay open with no press before the check goes on as a player.</summary>
+        private const double AutoOffWaitSeconds = 6;
+        private int _autoPassed;
         /// <summary>Lane B190/B279 (<c>--rlf-music-gaps</c>): fail when a battle's start, end or room return paused the
         /// game's mix (a gap in the music) or the output ran dry.</summary>
         private bool _musicGaps;
@@ -157,6 +174,10 @@ namespace FFXU.Runtime.SelfTests
                 yield break;
             }
 
+            // Lane B411: a self-test run has the row off unless asked, so the mode says which it needs
+            if (AutoResults && FFXU.Runtime.UI.Battle.AutoBattleResultsSkip.Active != (_mode == "auto"))
+            { Finish(false, $"--rlf-mode={_mode} needs --auto-battle-results={(_mode == "auto" ? "on" : "off")}"); yield break; }
+
             bool boostersEnabled = false;
             int battlesDone = 0;
             var perBattle = new List<string>();
@@ -193,6 +214,12 @@ namespace FFXU.Runtime.SelfTests
                 uint fleeTapAt = 0;
                 bool sawView = false;
                 int skipped0 = BattleData.Shared.EmptySkip.SkippedCount;
+                // Lane B411 (auto|autooff): when the results opened, how long they stayed, what they showed, the skip's taps
+                int autoTaps0 = BattleData.Shared.EmptySkip.AutoTaps;
+                double resultsAt = -1, resultsSeconds = -1;
+                uint resultsUpdates = 0, waitedState = 0;
+                int resItems = 0, resGear = 0, resFlashing = 0;
+                bool resGearFull = false, resExchange = false, offWaited = false;
 
                 while (!Late())
                 {
@@ -304,6 +331,42 @@ namespace FFXU.Runtime.SelfTests
                         _clip.Frame(s.Update);
                     }
 
+                    // Lane B411: in auto|autooff nothing is tapped in the results before their time. "auto" waits for the
+                    // row's skip to take them through; "autooff" checks they stay open until the check goes on, below.
+                    if (AutoResults)
+                    {
+                        bool resultsShown = end.Open || viewOpen;
+                        if (resultsShown)
+                        {
+                            if (resultsAt < 0) { resultsAt = now; resultsUpdates = s.Update; }
+                            if (end.Items.Count > resItems) resItems = end.Items.Count;
+                            if (end.GearSpoils.Count > resGear) resGear = end.GearSpoils.Count;
+                            if (end.GearFull) resGearFull = true;
+                            if (end.State >= 0x1c) resExchange = true;
+                            var rows = end.Rows;
+                            int flashing = 0;
+                            for (int i = 0; i < rows.Count; i++) if (rows[i].Flash > 0) flashing++;
+                            if (flashing > resFlashing) resFlashing = flashing;
+                            if (_mode == "auto" && now - resultsAt > AutoResultsMaxSeconds)
+                            {
+                                Finish(false, $"auto battle's skip left battle #{b + 1}'s results open {AutoResultsMaxSeconds} s at state 0x{end.State:x} (items={resItems}, gear={resGear}, gearFull={resGearFull})");
+                                yield break;
+                            }
+                        }
+                        else if (resultsAt >= 0 && resultsSeconds < 0)
+                        {
+                            resultsSeconds = now - resultsAt;
+                            resultsUpdates = unchecked(s.Update - resultsUpdates);
+                            // lane B402's own skip hides results with nothing on them and passes them: nobody pressed anything
+                            bool emptied = BattleData.Shared.EmptySkip.SkippedCount != skipped0;
+                            if (_mode == "autooff" && !offWaited && !emptied)
+                            {
+                                Finish(false, $"battle #{b + 1}'s results went on by themselves with the skip off, after {resultsSeconds:F2} s");
+                                yield break;
+                            }
+                        }
+                    }
+
                     // Input driving
                     if (_mode == "win")
                     {
@@ -320,6 +383,24 @@ namespace FFXU.Runtime.SelfTests
                             {
                                 nextTap = now + (end.Open ? 0.35 : 0.35);
                             }
+                        }
+                    }
+                    else if (_mode is "auto" or "autooff")
+                    {
+                        // Lane B411: auto battle fights, with the supercharge as in "win"; nothing is tapped while the
+                        // results show until their time. "autooff": once the results have waited AutoOffWaitSeconds with
+                        // no press, Confirm goes on as a player would press it.
+                        if (sawBattle && now >= nextTap && battle && !end.Open && !boostersEnabled)
+                        {
+                            if (!s.Boosters.Powerup) { host.Tap(PowerupKey); nextTap = now + 0.3; }
+                            else if (!s.Boosters.AutoBattle) { host.Tap(AutoBattleKey); nextTap = now + 0.3; boostersEnabled = true; }
+                            else boostersEnabled = true;
+                        }
+                        else if (_mode == "autooff" && end.Open && resultsAt >= 0 && now >= nextTap)
+                        {
+                            if (!offWaited && now - resultsAt >= AutoOffWaitSeconds) { offWaited = true; waitedState = end.State; }
+                            if (offWaited && !ResultsBackdropCapture.IsClosingState(end.State)
+                                && SelfTestInput.TapIfIdle(host, ConfirmKey, 2)) nextTap = now + 0.35;
                         }
                     }
                     else if (_mode == "flee")
@@ -419,6 +500,21 @@ namespace FFXU.Runtime.SelfTests
                 if (maxAlpha > _overallMaxAlpha) _overallMaxAlpha = maxAlpha;
                 string line = $"#{b + 1}(x{speed:F0},a1x={(always1x ? 1 : 0)},res={(sawResults ? 1 : 0)},view={(sawView ? 1 : 0)},skipped={BattleData.Shared.EmptySkip.SkippedCount - skipped0}):waitF={waitingFrames},maxWait={maxWaitMs:F0}ms,shownF={shownFrames},flashes={flashEvents},maxA={maxAlpha:F3},startPauses={startPauses},endPauses={endPauses},startUnderruns={startUnderruns}";
                 perBattle.Add(line);
+                // Lane B411: what the results showed and who took them through
+                if (AutoResults)
+                {
+                    int autoTaps = BattleData.Shared.EmptySkip.AutoTaps - autoTaps0;
+                    // lane B402's own skip passed them (nothing on them): no press was needed either way
+                    bool emptied = BattleData.Shared.EmptySkip.SkippedCount != skipped0;
+                    bool passed = _mode == "auto"
+                        ? sawResults && resultsSeconds >= 0 && (resGearFull || !resExchange) && (autoTaps > 0 || emptied)
+                        : sawResults && autoTaps == 0 && (offWaited || emptied);
+                    if (passed) _autoPassed++;
+                    line += $", autoTaps={autoTaps}, resS={(resultsSeconds < 0 ? 0 : resultsSeconds):F2}, resUpdates={resultsUpdates}"
+                        + $", items={resItems}, gear={resGear}, gearFull={(resGearFull ? 1 : 0)}, levelUp={(resFlashing > 0 ? 1 : 0)}"
+                        + $", waitedAt={(offWaited ? "0x" + waitedState.ToString("x") : "-")}, ok={(passed ? 1 : 0)}";
+                    perBattle[perBattle.Count - 1] = line;
+                }
                 Debug.Log("ffx rlf: battle " + line);
 
                 // Brief breather between battles on clean field (the census watches 3 s more of it).
@@ -437,7 +533,8 @@ namespace FFXU.Runtime.SelfTests
             AlwaysAtOne.Forced = null;
             host.Game?.SetSpeed(1.0);
             bool ok = battlesDone == _battleCount && (_allowFlash || _totalShownFrames == 0)
-                && (!_musicGaps || _totalStartPauses == 0 && _totalEndPauses == 0 && _totalStartUnderruns == 0);
+                && (!_musicGaps || _totalStartPauses == 0 && _totalEndPauses == 0 && _totalStartUnderruns == 0)
+                && (!AutoResults || _autoPassed == _battleCount);
             Finish(ok, $"{_mode}: {battlesDone}/{_battleCount} battles, totalShownFrames={_totalShownFrames}, flashEvents={_totalFlashEvents}, maxAlpha={_overallMaxAlpha:F3}, startPauses={_totalStartPauses}, endPauses={_totalEndPauses}, startUnderruns={_totalStartUnderruns}; {string.Join("; ", perBattle)}");
         }
 

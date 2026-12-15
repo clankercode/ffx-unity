@@ -3949,3 +3949,8 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   API 31). Owner check 391. Follow-ups: (a) a cheat refusal in battle shows only on the Esc › Mods note: mod toasts
   need a battle-safe spot; (b) no live run moves the cursor between the two presses (EditMode covers it); (c) live
   cost lines are process-wide: a per-system GC counter would give a real number.
+- B411 auto-battle-results LANDED 38534c4dc (glm54-medium review: land with follow-ups, fix d62dae5a2 no Confirm
+  while a script page is up, also for B402's empty-results skip, + 7 tests; batch 60 POSTLAND OK 225/225). Owner check
+  392. Follow-ups: (a) story battle, equipment-full stop and unfocused window are test-only; (b) help/tutorial windows
+  are not seen by the page wait; (c) a message window that stays open holds both skips.
+- B440 primer-navmap-complete (glm53-flash lane, glm53-flash review: land, no fixes; batch 61 POSTLAND OK 57/58, 1 skip) LANDED f9cac23fb. Owner check 393.
