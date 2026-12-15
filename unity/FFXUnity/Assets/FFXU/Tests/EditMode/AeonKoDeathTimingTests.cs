@@ -52,13 +52,44 @@ namespace FFXU.Tests
         }
 
         [Test]
-        public void TheWaitEndsAtTheCapAndOldDeathsAreDropped()
+        public void ABodyTheGameKeepsDrawingIsHeldPastAnyWait()
         {
+            // Lane B428 (owner report 0216, the Magus Sisters): a dead sister stays drawn, in her death pose, while
+            // any sister lives; the game dissolves them all at the last death. Our old 150-update cap faded her and
+            // the game showed her again for its own dissolve.
             uint at = 5000;
-            Assert.That(RemasterRuntime.Release(true, false, at + RemasterRuntime.FallbackHoldCap - 1, at), Is.EqualTo(Release.Hold));
-            Assert.That(RemasterRuntime.Release(true, false, at + RemasterRuntime.FallbackHoldCap, at), Is.EqualTo(Release.FireAndFade));
-            Assert.That(RemasterRuntime.Release(true, false, at + RemasterRuntime.FallbackHoldCap + 91, at), Is.EqualTo(Release.Drop), "frames far past it");
+            foreach (uint after in new uint[] { RemasterRuntime.FallbackHoldCap - 1, RemasterRuntime.FallbackHoldCap,
+                         RemasterRuntime.FallbackHoldCap + 91, 3000, 40000 })
+                Assert.That(RemasterRuntime.Release(true, false, at + after, at), Is.EqualTo(Release.Hold), $"{after} updates after");
+            Assert.That(RemasterRuntime.Release(true, true, at + 3000, at), Is.EqualTo(Release.Fire), "the game's dissolve, however late");
+            Assert.That(RemasterRuntime.Release(false, false, at + 3000, at), Is.EqualTo(Release.FireAndFade), "the game dropped it, however late");
             Assert.That(RemasterRuntime.Release(false, false, at - 1, at), Is.EqualTo(Release.Drop), "a load took the updates back");
+        }
+
+        [Test]
+        public void AGroupWhoseMembersDieApartFiresEachOneAtTheGamesDissolve()
+        {
+            // Lane B428: three members, KO'd at 1181, 1243 and 1700 (the last one's death is the group's end); the
+            // game keeps the first two drawn until 1712, then dissolves all three together in its VFX pass. Each one
+            // fires once, at 1712, with the game's alpha as the fade: none early, none faded by us, none dropped.
+            uint[] deaths = { 1181, 1243, 1700 };
+            const uint dissolve = 1712;
+            var fired = new uint[deaths.Length];
+            var how = new Release[deaths.Length];
+            for (uint u = 1181; u < 1800; u++)
+                for (int i = 0; i < deaths.Length; i++)
+                {
+                    if (fired[i] != 0 || u < deaths[i]) continue;
+                    var r = RemasterRuntime.Release(bodyDrawn: u < dissolve, gameDissolves: u >= dissolve, u, deaths[i]);
+                    if (r == Release.Hold) continue;
+                    fired[i] = u;
+                    how[i] = r;
+                }
+            for (int i = 0; i < deaths.Length; i++)
+            {
+                Assert.That(fired[i], Is.EqualTo(dissolve), $"member {i} (KO at {deaths[i]})");
+                Assert.That(how[i], Is.EqualTo(Release.Fire), $"member {i}: the game's own dissolve, not our fade");
+            }
         }
 
         [Test]
