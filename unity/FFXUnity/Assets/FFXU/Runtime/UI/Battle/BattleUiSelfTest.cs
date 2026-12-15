@@ -68,6 +68,16 @@ namespace FFXU.Runtime.UI.Battle
         private int _fleeSkipped0;
         private uint _fleeTapAt;
         private string _fleeMenuSeen = "";
+        /// <summary>
+        /// Lane B430's review (<c>--battle-ui-then-load</c>, with <c>--battle-ui-command</c>): a quick save is made in
+        /// the field before the battle; once the command's steal is recorded, the save is loaded from inside the battle
+        /// (the battle is left first, lane B148) and the next battle is fought to its results, which must list no steal
+        /// of the battle before the load.
+        /// </summary>
+        private bool _thenLoad, _loadSaved;
+        private FFXU.Runtime.Saves.SaveEntry? _loadTarget;
+        private int _loadField, _loadGroup, _loadFormation, _loadStolen, _loadShot;
+        private double _loadFieldSince;
         /// <summary>Turns passed with Attack while the acting character lacks <see cref="_command"/>; whether this one's target was confirmed.</summary>
         private int _turnsPassed;
         /// <summary>The top command whose list is looked in for <see cref="_command"/> (-1 not yet, MaxValue none left).</summary>
@@ -122,6 +132,9 @@ namespace FFXU.Runtime.UI.Battle
             if (_clickTarget && _walk == null) _walk = new BattleWalkCheck { Skip = true };
             // lane B402: the command then the flee, without the column walk
             if (_thenFlee && _command != null && _walk == null) _walk = new BattleWalkCheck { Skip = true };
+            // lane B430's review: the command, then the load from the battle, without the column walk
+            _thenLoad = GameSettings.Flag("battle-ui-then-load");
+            if (_thenLoad && _command != null && _walk == null) _walk = new BattleWalkCheck { Skip = true };
             _item = _walk != null && (GameSettings.Flag("battle-ui-item") || _command != null);
             if (GameSettings.Flag("battle-ui-aim-axes")) _axes = new AimAxesCheck(_walk ??= new BattleWalkCheck { Skip = true });
             // a clip of the walk: every rendered frame at a 60 fps cap, one picture each (encode with ffmpeg -framerate 60)
@@ -167,9 +180,25 @@ namespace FFXU.Runtime.UI.Battle
             switch (_phase)
             {
                 case 0 when FieldReady(s, now) && _frame > 30:
+                    // lane B430's review: the quick save the load comes back to, in the field, before the battle
+                    if (_thenLoad && _loadTarget == null)
+                    {
+                        if (!_loadSaved)
+                        {
+                            if (host.Game.SaveAvailability != 1) break;
+                            ui.SaveHere(host.Game);
+                            if (!ui.SaveBusy) { Finish(false, "the quick save did not start: " + host.Error); break; }
+                            _loadSaved = true; _entered = now; break;
+                        }
+                        if (ui.SaveBusy) { if (now - _entered > 30) Finish(false, "the quick save did not end"); break; }
+                        _loadTarget = ui.SaveLibrary.Read().Find(e => !e.Stock);
+                        if (_loadTarget == null) { Finish(false, "the quick save was not written"); break; }
+                        Debug.Log($"ffx battle-ui: quick save {_loadTarget.ShortName} made for the load from the battle");
+                    }
                     string[] parts = (GameSettings.Arg("battle") ?? "3,0,0").Split(',');
                     if (parts.Length != 3 || !int.TryParse(parts[0], out int field) || !int.TryParse(parts[1], out int group) || !int.TryParse(parts[2], out int formation))
                     { Finish(false, "use --battle=FIELD,GROUP,FORMATION"); break; }
+                    (_loadField, _loadGroup, _loadFormation) = (field, group, formation);
                     if (GameSettings.Arg("party") is { Length: 16 } party)
                     {
                         var bytes = new byte[8];
@@ -268,10 +297,45 @@ namespace FFXU.Runtime.UI.Battle
                         // --battle-ui-stop-after-item: a long battle (Tros) need not be fought out for this proof
                         if (GameSettings.Flag("battle-ui-stop-after-item"))
                         { Finish(true, $"battle UI (stopped after the item): {_walkSummary}; {_itemSummary}; {_overdriveSummary}"); break; }
+                        if (_thenLoad) { _phase = 85; _entered = now; break; }
                         if (_thenFlee) { _phase = 80; _entered = now; _nextTap = now + 1; _fleeSkipped0 = data.EmptySkip.SkippedCount; break; }
                         Tap(host, now); _phase = 3; _entered = now;
                     }
                     break;
+                // lane B430's review: the steal is recorded, then the quick save is loaded from inside the battle
+                case 85:
+                    if (data.View.StolenCount == 0)
+                    { if (now - _entered > 25) Finish(false, "no steal was recorded in the battle before the load"); break; }
+                    _loadStolen = data.View.StolenCount;
+                    if (host.Game.LoadAvailability != 3)
+                    { if (now - _entered > 25) Finish(false, $"the game does not allow the load from the battle (code {host.Game.LoadAvailability})"); break; }
+                    if (_loadTarget == null || !ui.LoadSave(_loadTarget))
+                    { Finish(false, $"the load did not start (busy {ui.SaveBusy})"); break; }
+                    Debug.Log($"ffx battle-ui: loading {_loadTarget.ShortName} from the battle: {_loadStolen} steal(s) recorded before it");
+                    _phase = 86; _entered = now; _loadFieldSince = 0;
+                    break;
+                // the field after the load: the next battle is asked for there
+                case 86:
+                    bool fieldBack = FieldReady(s, now) && !ui.SaveBusy && !ui.LoadWaiting && !FFXU.Runtime.Saves.LoadCover.Rule.Active;
+                    if (!fieldBack) { _loadFieldSince = 0; if (now - _entered > 90) Finish(false, $"the field did not come back after the load (battle {s.World.Battle}, busy {ui.SaveBusy}, waiting {ui.LoadWaiting})"); break; }
+                    if (_loadFieldSince == 0) _loadFieldSince = now;
+                    if (now - _loadFieldSince < 1.5) break;
+                    Debug.Log($"ffx battle-ui: loaded {_loadTarget!.ShortName}: back on the field, steals in the view {data.View.StolenCount}; asking for battle {_loadField},{_loadGroup},{_loadFormation} again");
+                    if (!host.Game.RequestBattle(_loadField, _loadGroup, _loadFormation)) { Finish(false, "cannot queue the next battle"); break; }
+                    _phase = 87; _entered = now; _nextTap = now + 4;
+                    break;
+                // the next battle is fought out with Confirm (Attack on its first target); its results are judged
+                case 87 when end.Open: _phase = 88; _entered = now; break;
+                case 87 when s.World.Battle && now >= _nextTap && now - _entered > 5: Tap(host, now); break;
+                case 88 when now - _entered > 1.2 && _loadShot == 0: _loadShot = 1; Shot("next-battle-results"); break;
+                case 88 when now - _entered > 2:
+                {
+                    int stale = data.View.StolenCount, rows = ui.Battle.End.StolenRowsShown;
+                    string text = ui.Battle.End.StolenText;
+                    Finish(stale == 0 && rows == 0, "battle UI then load: " + _itemSummary + $"; {_loadStolen} steal(s) recorded, then {_loadTarget!.ShortName} was loaded from the battle; "
+                        + $"the next battle's results list stolen {stale}, {rows} row(s) ({text})");
+                    break;
+                }
                 // A command list longer than the window, laid out from made-up ids (fifteen items): the cursor at the
                 // list's top, then scrolled down and moved back to its middle, then at its end. The rows scroll under
                 // the cursor and the window keeps its height.
