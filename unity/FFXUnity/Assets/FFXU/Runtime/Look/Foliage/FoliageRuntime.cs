@@ -850,6 +850,15 @@ namespace FFXU.Runtime.Looks.Foliage
             public int TextureIndex; // -1 none
         }
 
+        /// <summary>
+        /// Lane B369 review: whether a map part contributes to room-wide ceiling coverage.
+        /// Always excludes sky domes; counts visible parts (including tall multi-level cave shells like mtgz06)
+        /// and zone-culled static room geometry (ObjId null or &lt;= 0, like mtgz07's cave sections), while skipping
+        /// hidden dynamic/script-toggled objects (ObjId &gt; 0) that may be off-screen debris or cutscene props.
+        /// </summary>
+        internal static bool CountsTowardCeiling(bool isSky, bool visible, long? objId) =>
+            !isSky && (visible || objId == null || objId.Value <= 0);
+
         private sealed class ExtractedPart
         {
             public Renderer Renderer = null!;
@@ -866,6 +875,7 @@ namespace FFXU.Runtime.Looks.Foliage
             public string RendererName = "";
             public bool Visible;
             public bool IsSky;
+            public long? ObjId;
             public int RawIndex;
         }
 
@@ -1556,6 +1566,7 @@ namespace FFXU.Runtime.Looks.Foliage
                 RendererName = r.name,
                 Visible = visibleNow,
                 IsSky = setup.SkyRenderers.Contains(r),
+                ObjId = p.Meta.ObjId,
                 RawIndex = index,
             });
             setup.AddMs("Extract:renderer", rendererBegan);
@@ -1954,10 +1965,10 @@ namespace FFXU.Runtime.Looks.Foliage
                         {
                             ct.ThrowIfCancellationRequested();
                             var p = setup.Parts[pi];
-                            // Lane B369: skip only actual sky domes here; tall multi-level cave shells (e.g. mtgz06,
-                            // 518-663 u) and zone-culled cave sections (mtgz07) are real roofs whose per-triangle
-                            // height above each walk cell is already bounded by MarkCeilingTriangles (22..450 u).
-                            if (p.IsSky) continue;
+                            // Lane B369: skip sky domes and hidden dynamic/script objects (ObjId > 0); keep visible
+                            // tall multi-level cave shells (mtgz06, 518-663 u) and zone-culled static room sections
+                            // (mtgz07, ObjId 0) whose per-triangle height above walk cells is bounded by MarkCeilingTriangles.
+                            if (!CountsTowardCeiling(p.IsSky, p.Visible, p.ObjId)) continue;
                             var md = p.MeshData;
                             int limit = Math.Min(md.SubmeshTris.Length, p.MatIndices.Length);
                             for (int s = 0; s < limit && covered.Count < walkCells.Count; s++)

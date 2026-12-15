@@ -187,8 +187,9 @@ Built on R6/R9 for dense woods and paved paths (Remastered look only; Classic st
   - **Sea flora gate (`FloraBiomeRules.AllowsSeaFlora` & `FloraUnderwater.SolidOccluder`):** the seabed scatter
     (`FloraUnderwater`) grows only under open water: the room's live `IndoorFactor < .85` and (a sky or wind > .05).
     Roofed, still water gets none: Via Purifico (`bvyt10`, indoor 1.00, no wind), Luca's covered pools (`lchb04/05`),
-    and Gagazet's underground caves (`mtgz06/07`, lane B369: `Indoors` wind override and ceiling coverage no longer
-    skips tall >450 u or zone-culled cave shells). Per surface, `FloraUnderwater.SolidOccluder` (lane B369) rejects any
+    and Gagazet's underground caves (`mtgz06/07`, lane B369: `Indoors` wind override and ceiling coverage counts
+    visible tall >450 u shells and zone-culled static map sections `ObjId <= 0`, while skipping sky domes and hidden
+    dynamic `ObjId > 0` objects). Per surface, `FloraUnderwater.SolidOccluder` (lane B369) rejects any
     candidate seabed point separated from the water plane above it by an opaque non-water map triangle (clearance 1.5 u),
     preventing dry lower walkways/decks beneath an upper water surface (`mtgz07`, `mtgz06`, `swin00/02`, `slik00/11`,
     `znkd08/09`, `lchb02/03`) from ever receiving underwater flora.
