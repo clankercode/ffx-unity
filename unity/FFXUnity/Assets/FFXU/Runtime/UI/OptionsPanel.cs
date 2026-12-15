@@ -708,7 +708,7 @@ namespace FFXU.Runtime.UI
         /// </summary>
         private void AttachDescription(int page, Row row, string description)
         {
-            if (string.IsNullOrEmpty(description)) return;
+            if (string.IsNullOrWhiteSpace(description)) return;
             row.Description = description;
             var label = new Label(description) { enableRichText = false, pickingMode = PickingMode.Ignore, focusable = false };
             label.name = "desc-" + row.Name.ToLowerInvariant().Replace(' ', '-');
@@ -1063,7 +1063,7 @@ namespace FFXU.Runtime.UI
         private void ScrollRowIntoView(int page, Row row)
         {
             if (_pages[page].panel == null) return;
-            if (row.DescriptionLabel != null) _pages[page].ScrollTo(row.DescriptionLabel);
+            if (row.DescriptionLabel != null && row.IsVisible) _pages[page].ScrollTo(row.DescriptionLabel);
             _pages[page].ScrollTo(row.Element);
         }
 

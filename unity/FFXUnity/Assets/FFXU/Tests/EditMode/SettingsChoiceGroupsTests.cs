@@ -598,6 +598,107 @@ namespace FFXU.Tests
             }
         }
 
+        [TestCase(1920, 1080, 0.85f)]
+        [TestCase(1920, 1080, 1.00f)]
+        [TestCase(1920, 1080, 1.25f)]
+        [TestCase(1920, 1080, 2.00f)]
+        [TestCase(2560, 1080, 0.85f)]
+        [TestCase(2560, 1080, 1.00f)]
+        [TestCase(2560, 1080, 1.25f)]
+        [TestCase(2560, 1080, 2.00f)]
+        public void LongRowDescriptionWrapsCleanlyAcrossScalesAndAspectsWithoutAffectingEmptyRowsOrFocus(int width, int height, float uiScale)
+        {
+            // Review B397: verify empty rows take no height (only 1 .pc-setting-desc on Interface, no Map header),
+            // long text wraps cleanly inside page bounds at 85/100/125/200% on 16:9 and 21:9, and focus / hit area
+            // of the row itself are unchanged.
+            InterfaceScale.WindowForTest = new Vector2Int(width, height);
+            UserSettings.Current.UiScale = uiScale;
+            float panelScale = InterfaceScale.Panel(uiScale, width, height);
+            float ppu = InterfaceScale.PixelsPerUnit(width, height);
+            int logicalW = Mathf.RoundToInt(width / (ppu * panelScale));
+            int logicalH = Mathf.RoundToInt(height / (ppu * panelScale));
+
+            using var panel = new MenuPanel(logicalW, logicalH);
+            var go = new GameObject("long description layout test");
+            PauseView view = null;
+            try
+            {
+                var ui = go.AddComponent<Ui>();
+                view = new PauseView(panel.Root, ui);
+                view.OpenForTest();
+                var options = view.Options;
+                options.SuppressSaveForTest = true;
+                options.Show(null, null);
+                options.SetCategory(OptionsPanel.InterfacePage);
+                view.FitShell();
+                panel.Layout();
+
+                // Empty rows take no height: only "Minimap: fog of war" has a .pc-setting-desc label, and no "Map" header exists.
+                var fogRow = panel.Root.Q<VisualElement>("choice-minimap:-fog-of-war");
+                var roomNumRow = panel.Root.Q<VisualElement>("choice-minimap:-room-number");
+                var sphereBgRow = panel.Root.Q<VisualElement>("choice-vanilla-sphere-grid-bg");
+                var autoHideRow = panel.Root.Q<VisualElement>("choice-auto-hide-cursor");
+                var showFpsRow = panel.Root.Q<VisualElement>("choice-show-fps");
+                Assert.That(fogRow, Is.Not.Null);
+                Assert.That(roomNumRow, Is.Not.Null);
+                var page = fogRow.parent;
+                var allDescs = page.Query<Label>(className: "pc-setting-desc").ToList();
+                Assert.That(allDescs.Count, Is.EqualTo(1), "rows without descriptions must not create .pc-setting-desc elements");
+                foreach (var lbl in page.Query<Label>().ToList())
+                    Assert.That(lbl.text, Is.Not.EqualTo("Map"), "standalone Map section header must remain removed");
+
+                // Empty row gap matches non-described neighbour pair, and described row keeps identical hit-area height.
+                float emptyGap = sphereBgRow.layout.yMin - roomNumRow.layout.yMax;
+                float baselineGap = showFpsRow.layout.yMin - autoHideRow.layout.yMax;
+                Assert.That(emptyGap, Is.EqualTo(baselineGap).Within(0.5f), "empty row must add zero extra vertical space");
+                Assert.That(fogRow.layout.height, Is.EqualTo(roomNumRow.layout.height).Within(0.5f), "row hit-area height must be unchanged");
+
+                // Focus / input invariants: description is non-focusable and ignores pointer picking; keyboard navigation
+                // steps directly across the described row without landing on the description.
+                Assert.That(options.TryRowDescriptionForTest(OptionsPanel.InterfacePage, "Minimap: fog of war", out _, out Label desc), Is.True);
+                Assert.That(desc.focusable, Is.False);
+                Assert.That(desc.pickingMode, Is.EqualTo(PickingMode.Ignore));
+
+                // Long text (~240 chars) wraps cleanly onto multiple lines inside page bounds without horizontal overflow.
+                desc.text = "Only inside Sin (Sea of Sorrow and City of Dying Dreams) and the Omega Ruins: hides the parts of the room you have not walked yet and reveals them softly as you explore, while leaving the story objective arrow and your own marker visible at all times.";
+                panel.Layout();
+
+                var descRect = desc.worldBound;
+                var pageRect = page.worldBound;
+                Vector2 singleLine = desc.MeasureTextSize(desc.text, 0f, VisualElement.MeasureMode.Undefined, 0f, VisualElement.MeasureMode.Undefined);
+                Assert.That(descRect.xMin, Is.GreaterThanOrEqualTo(pageRect.xMin - 0.5f), "long desc left inside page");
+                Assert.That(descRect.xMax, Is.LessThanOrEqualTo(pageRect.xMax + 0.5f), "long desc right inside page");
+                Assert.That(descRect.yMin, Is.GreaterThanOrEqualTo(fogRow.worldBound.yMax - 1f), "long desc starts under fog row");
+                Assert.That(descRect.yMax, Is.LessThanOrEqualTo(roomNumRow.worldBound.yMin + 1f), "long desc stays above next row");
+                Assert.That(descRect.height, Is.GreaterThan(singleLine.y * 1.4f),
+                    $"long description must wrap onto >= 2 lines at {width}x{height}@{uiScale:0.##} (singleLine={singleLine}, laidOut={descRect.size})");
+            }
+            finally
+            {
+                InterfaceScale.WindowForTest = default;
+                view?.Dispose();
+                UnityEngine.Object.DestroyImmediate(go);
+            }
+        }
+
+        [Test]
+        public void WhitespaceOnlyDescriptionCreatesNoDescriptionElement()
+        {
+            // Review B397: AttachDescription must ignore whitespace-only strings just like null/empty so a blank
+            // description never inserts an empty line into the Settings page.
+            var options = _view.Options;
+            var attach = typeof(OptionsPanel).GetMethod("AttachDescription", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+            var rowsField = typeof(OptionsPanel).GetField("_rows", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+            Assert.That(attach, Is.Not.Null);
+            var pages = (System.Collections.IList[])rowsField!.GetValue(options);
+            var roomNumRow = pages[OptionsPanel.InterfacePage][6]; // "Minimap: room number"
+            attach!.Invoke(options, new object[] { OptionsPanel.InterfacePage, roomNumRow, "   \t  " });
+
+            Assert.That(options.TryRowDescriptionForTest(OptionsPanel.InterfacePage, "Minimap: room number", out string desc, out Label label), Is.True);
+            Assert.That(desc, Is.Null, "whitespace-only description must be ignored");
+            Assert.That(label, Is.Null, "whitespace-only description must not create a Label");
+        }
+
         private sealed class MenuPanel : IDisposable
         {
             private readonly ScriptableObject _owner;
