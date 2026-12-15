@@ -215,5 +215,22 @@ namespace FFXU.Runtime.UI.PartyPicker
             }
             return (perRow, Math.Max(1f, (float)Math.Floor(w)), (float)Math.Floor(model));
         }
+
+        /// <summary>
+        /// The single-row lineup's model height: up to 78% of <paramref name="height"/> less the card chrome, but no
+        /// taller than <paramref name="gearFitHeight"/> (review B426: the height the members' measured body+gear spans
+        /// allow, so a long weapon at a screen edge shortens the lineup only as much as it needs, and a lineup without
+        /// one stands at full height whatever the card's aspect); never shorter than <paramref name="modelHeight"/> from
+        /// <see cref="Fit(int, float, float, float, float, float)"/>.
+        /// </summary>
+        public static float HeroicModelHeight(float modelHeight, float cardWidth, float height, float chrome,
+            float gearFitHeight)
+        {
+            if (!float.IsFinite(height) || !(height > chrome + 40f)) return modelHeight;
+            float heroic = Math.Min(height - chrome, Math.Max(modelHeight, height * 0.78f - chrome));
+            if (gearFitHeight > 0f && !float.IsNaN(gearFitHeight)) heroic = Math.Min(heroic, gearFitHeight);
+            heroic = (float)Math.Floor(heroic);
+            return heroic > modelHeight ? heroic : modelHeight;
+        }
     }
 }
