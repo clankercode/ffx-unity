@@ -1,5 +1,5 @@
 // FFXU (lane B432, smart-autobattle): live player self-test for Smarter Autobattle (API 31).
-// Modes: defaults | fallback-vanilla | fallback-mod | f4off | chest
+// Modes: defaults | fallback-vanilla | fallback-mod | f4off | chest | modoff | loadmid | chestnothief
 #nullable enable
 using System;
 using System.Collections;
@@ -18,7 +18,7 @@ namespace FFXU.Modding
 {
     /// <summary>
     /// Lane B432 live self-test:
-    /// <c>--selftest-smart-autobattle=defaults|fallback-vanilla|fallback-mod|f4off|chest</c>
+    /// <c>--selftest-smart-autobattle=defaults|fallback-vanilla|fallback-mod|f4off|chest|modoff|loadmid|chestnothief</c>
     /// with <c>--devsave=N --battle=F,G,N [--party=HEX16] [--mods|--no-mods] [--smart-ab-shots=DIR] [--smart-ab-trace=FILE]</c>.
     /// </summary>
     [DefaultExecutionOrder(1106)]
@@ -40,6 +40,13 @@ namespace FFXU.Modding
         private int _maxTurns = 6;
         private double _deadline;
         private bool _done;
+
+        // One watcher for a whole run (modoff, loadmid): the same action is never counted twice across phases.
+        private readonly List<ObservedAction> _watched = new List<ObservedAction>();
+        private int _wActor = -1, _wCmd = -1;
+        private uint _wTgts;
+        private bool _watch;
+        private bool _manualMenu, _manualTarget, _manualActed;
 
         private struct ObservedAction
         {
@@ -73,6 +80,13 @@ namespace FFXU.Modding
         private void OnDestroy()
         {
             if (GameHost.Instance?.Game is { } g) g.SetSpeed(1.0);
+        }
+
+        private void Update()
+        {
+            var s = GameHost.Instance?.View.Current;
+            if (_watch && s != null && s.World.Battle)
+                RecordPartyAction(BattleData.Shared, ref _wActor, ref _wCmd, ref _wTgts, _watched);
         }
 
         private bool Late() => Time.realtimeSinceStartupAsDouble >= _deadline;
@@ -252,6 +266,9 @@ namespace FFXU.Modding
                 case "fallback-mod": yield return RunFallback(host, withMod: true); break;
                 case "f4off": yield return RunF4Off(host); break;
                 case "chest": yield return RunChest(host); break;
+                case "modoff": yield return RunModOff(host); break;
+                case "loadmid": yield return RunLoadMid(host); break;
+                case "chestnothief": yield return RunChestNoThief(host); break;
                 default: Finish(false, "unknown mode: " + _mode); break;
             }
         }
@@ -598,6 +615,218 @@ namespace FFXU.Modding
 
             bool ok = !badHitOnChest && sawChestStolen && sawRikkuAct;
             Finish(ok, badHitOnChest ? badDetail : $"chestIdx={chestIdx} rikkuActed={sawRikkuAct} chestStolen={sawChestStolen} actions={actions.Count}");
+        }
+
+        // Waits, with no input, until the watcher has seen `want` party actions. Returns early when the battle ends.
+        private IEnumerator WaitWatched(int want, double seconds)
+        {
+            double until = Time.realtimeSinceStartupAsDouble + seconds;
+            while (!Late() && Time.realtimeSinceStartupAsDouble < until && _watched.Count < want)
+            {
+                var s = GameHost.Instance!.View.Current;
+                if (s == null || !s.World.Battle) yield break;
+                yield return null;
+            }
+        }
+
+        // With F4 off the game's own command window comes back, Confirm opens the target list and Confirm acts.
+        // The outcome is in _manualMenu, _manualTarget and _manualActed.
+        private IEnumerator TryManualTurn(double menuSeconds)
+        {
+            _manualMenu = _manualTarget = _manualActed = false;
+            var host = GameHost.Instance!;
+            double menuWait = Time.realtimeSinceStartupAsDouble + menuSeconds;
+            while (!Late() && Time.realtimeSinceStartupAsDouble < menuWait)
+            {
+                var s = host.View.Current;
+                if (s == null || !s.World.Battle) yield break;
+                if (s.Menus.BattleWindow != 0 && BattleData.Shared.View.ActingActor == BattleView.NoActor)
+                {
+                    _manualMenu = true;
+                    break;
+                }
+                yield return null;
+            }
+            if (!_manualMenu) yield break;
+            yield return WaitFrames(20);
+            uint lastTapU = 0;
+            double manualWait = Time.realtimeSinceStartupAsDouble + 12.0;
+            while (!Late() && Time.realtimeSinceStartupAsDouble < manualWait)
+            {
+                var s = host.View.Current;
+                if (s == null || !s.World.Battle) yield break;
+                if (s.Menus.BattleTarget.Open)
+                {
+                    _manualTarget = true;
+                    break;
+                }
+                if (unchecked(s.Update - lastTapU) >= 12 && SelfTestInput.TapIfIdle(host, Confirm, 2)) lastTapU = s.Update;
+                yield return null;
+            }
+            if (!_manualTarget) yield break;
+            yield return WaitFrames(6);
+            lastTapU = 0;
+            double execWait = Time.realtimeSinceStartupAsDouble + 12.0;
+            while (!Late() && Time.realtimeSinceStartupAsDouble < execWait)
+            {
+                var s = host.View.Current;
+                if (s == null || !s.World.Battle || BattleData.Shared.View.ActingActor != BattleView.NoActor || !s.Menus.BattleTarget.Open)
+                {
+                    _manualActed = true;
+                    yield break;
+                }
+                if (unchecked(s.Update - lastTapU) >= 12 && SelfTestInput.TapIfIdle(host, Confirm, 2)) lastTapU = s.Update;
+                yield return null;
+            }
+        }
+
+        // The mod is switched off while it drives an auto-battle: its window goes and the takeover is released at
+        // once, the game's own auto-battle carries the battle on (F4 is still on), and manual control is back with F4.
+        private IEnumerator RunModOff(GameHost host)
+        {
+            const string id = "smart-autobattle";
+            var rt = ModRuntime.Instance;
+            if (rt == null || !rt.On || rt.Host == null)
+            {
+                Finish(false, "ModRuntime not active for modoff");
+                yield break;
+            }
+            if (!string.Equals(rt.Host.AutoBattleOwner, id, StringComparison.Ordinal))
+            {
+                Finish(false, $"expected AutoBattleOwner={id}, got {rt.Host.AutoBattleOwner ?? "null"}");
+                yield break;
+            }
+            _watch = true;
+            yield return ToggleF4(host, true);
+            if (Late()) { Finish(false, "timed out turning F4 on"); yield break; }
+            yield return WaitWatched(1, 20.0);
+            int modActions = _watched.Count;
+            if (modActions < 1)
+            {
+                Finish(false, "no auto-battle action before the mod was switched off");
+                yield break;
+            }
+
+            rt.Host.SetEnabled(id, false);
+            Debug.Log($"ffx smart-ab: mod switched off mid-battle after {modActions} action(s)");
+            yield return WaitFrames(10);
+            bool windowClosed = rt.DrawnTitle(id, "panel") == null;
+            string owner = rt.Host.AutoBattleOwner ?? "null";
+            bool f4On = host.View.Current?.Boosters.AutoBattle == true;
+
+            int before = _watched.Count;
+            yield return WaitWatched(before + 1, 25.0);
+            int vanillaActions = _watched.Count - before;
+
+            yield return ToggleF4(host, false);
+            if (Late()) { Finish(false, "timed out turning F4 off"); yield break; }
+            yield return TryManualTurn(25.0);
+            rt.Host.SetEnabled(id, true);
+            bool ok = windowClosed && owner == "null" && f4On && vanillaActions >= 1 && _manualMenu && _manualTarget && _manualActed;
+            Finish(ok, $"modActions={modActions} windowClosed={windowClosed} ownerAfter={owner} f4StillOn={f4On} "
+                + $"vanillaActions={vanillaActions} manualMenu={_manualMenu} targetOpened={_manualTarget} manualActed={_manualActed}");
+        }
+
+        // A save is Loaded while the mod drives an auto-battle: the battle is left, the field comes back, and a
+        // second battle under the same mod is driven again and handed back to manual control.
+        private IEnumerator RunLoadMid(GameHost host)
+        {
+            const string id = "smart-autobattle";
+            int save = GameSettings.Int("devsave", 0);
+            var rt = ModRuntime.Instance;
+            if (rt == null || !rt.On || rt.Host == null)
+            {
+                Finish(false, "ModRuntime not active for loadmid");
+                yield break;
+            }
+            if (save <= 0)
+            {
+                Finish(false, "loadmid needs --devsave=N (a developer save)");
+                yield break;
+            }
+            if (!string.Equals(rt.Host.AutoBattleOwner, id, StringComparison.Ordinal))
+            {
+                Finish(false, $"expected AutoBattleOwner={id}, got {rt.Host.AutoBattleOwner ?? "null"}");
+                yield break;
+            }
+            _watch = true;
+            yield return ToggleF4(host, true);
+            if (Late()) { Finish(false, "timed out turning F4 on"); yield break; }
+            yield return WaitWatched(1, 20.0);
+            int modActions = _watched.Count;
+            if (modActions < 1)
+            {
+                Finish(false, "no auto-battle action before the load");
+                yield break;
+            }
+
+            var ui = FFXU.Runtime.UI.Ui.Instance;
+            if (ui == null || !ui.LoadDevSave(host.Game!, save))
+            {
+                Finish(false, $"LoadDevSave({save}) was refused during the auto-battle");
+                yield break;
+            }
+            Debug.Log($"ffx smart-ab: loading devsave {save} mid-battle after {modActions} action(s)");
+
+            // The field of the loaded save: control back, the room shown, nothing loading.
+            var world = StateView3D.Instance!;
+            double until = Time.realtimeSinceStartupAsDouble + 90.0;
+            double settled = -1;
+            bool leftBattle = false;
+            while (!Late() && Time.realtimeSinceStartupAsDouble < until)
+            {
+                if (host.Error.Length != 0) { Finish(false, host.Error); yield break; }
+                var s = host.View.Current;
+                if (s != null && !s.World.Battle) leftBattle = true;
+                bool ready = s != null && leftBattle && s.World.PlayerControl && !s.World.Battle && !s.World.MapChange
+                    && !s.World.SceneLoading && !world.LoadHolding && world.MapLevel == s.World.Level && world.ModelsPending == 0;
+                if (ready && settled < 0) settled = Time.realtimeSinceStartupAsDouble;
+                if (!ready) settled = -1;
+                if (settled >= 0 && Time.realtimeSinceStartupAsDouble - settled >= 1.2) break;
+                yield return null;
+            }
+            var now = host.View.Current;
+            bool loaded = settled >= 0 && now != null && now.World.PlayerControl && !now.World.Battle;
+            string map = now == null ? "?" : now.World.Map.ToString(CultureInfo.InvariantCulture);
+            string ownerAfter = rt.Host.AutoBattleOwner ?? "null";
+            bool modRunning = rt.Host.Find(id)?.Running == true;
+
+            // Second battle, driven by the same mod again, then handed back to manual control.
+            yield return ToggleF4(host, false);
+            if (Late()) { Finish(false, "timed out turning F4 off after the load"); yield break; }
+            yield return EnterBattle(host, world);
+            if (_done) yield break;
+            yield return ToggleF4(host, true);
+            if (Late()) { Finish(false, "timed out turning F4 on for the second battle"); yield break; }
+            int second = _watched.Count;
+            yield return WaitWatched(second + 1, 25.0);
+            int secondActions = _watched.Count - second;
+            string ownerSecond = rt.Host.AutoBattleOwner ?? "null";
+            yield return ToggleF4(host, false);
+            if (Late()) { Finish(false, "timed out turning F4 off in the second battle"); yield break; }
+            yield return TryManualTurn(25.0);
+            bool ok = loaded && modRunning && secondActions >= 1 && _manualMenu && _manualTarget && _manualActed;
+            Finish(ok, $"modActions={modActions} loaded={loaded} map={map} ownerAfterLoad={ownerAfter} modRunning={modRunning} "
+                + $"secondActions={secondActions} ownerSecond={ownerSecond} manualMenu={_manualMenu} targetOpened={_manualTarget} manualActed={_manualActed}");
+        }
+
+        // A chest battle with nobody who can Steal (a party without Rikku): the mod defends for a few turns,
+        // then gives the chest up and the battle ends. It must never defend forever.
+        private IEnumerator RunChestNoThief(GameHost host)
+        {
+            _watch = true;
+            yield return ToggleF4(host, true);
+            if (Late()) { Finish(false, "timed out turning F4 on"); yield break; }
+            double until = Time.realtimeSinceStartupAsDouble + 220.0;
+            while (!Late() && Time.realtimeSinceStartupAsDouble < until)
+            {
+                var s = host.View.Current;
+                if (s == null || !s.World.Battle) break;
+                yield return null;
+            }
+            var end = host.View.Current;
+            bool ended = end != null && !end.World.Battle;
+            Finish(ended, $"actions={_watched.Count} battleEnded={ended}");
         }
 
         private void WriteTrace(List<ObservedAction> actions)
