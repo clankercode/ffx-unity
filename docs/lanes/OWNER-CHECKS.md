@@ -2318,10 +2318,11 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      sky/airship patch. In rebuilt rooms (`kami01`, `luca04`) character shadows stay single and feet don't sink
      into the floor.
      Result:
-324. **Airship Helper mod: show passwords and unlock destinations** (B355 airship-unlocks, 458da50cf). Turn on
-     **Airship Helper** in Settings › Mods (and **Allow cheat mods** for unlocks). On the bridge, talk to Cid and open
-     Input (Enter Password): click **Show passwords** on the helper at the right while typing, then unlock one or all
-     destinations, fly to one, and quick-save and reload: the unlocks stay.
+324. **Airship Helper mod: show passwords and unlock destinations** (B355 airship-unlocks, 458da50cf). The helper is
+     on from the start (check 339): only if its card on Settings › Mods says Off, switch it on. Turn on **Allow cheat
+     mods** for unlocks. On the bridge, talk to Cid and open Input (Enter Password): click **Show passwords** on the
+     helper at the right while typing, then unlock one or all destinations, fly to one, and quick-save and reload:
+     the unlocks stay.
      Result:
 325. **Settings › Mods as cards; button groups across Settings** (B357 mods-ui, df8b04e1e). Open Esc › Settings ›
      Mods: each mod is a card with a checkbox; open a card's drawer, change a setting, turn the mod off and on again
@@ -2403,6 +2404,13 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      **Learn all primers from my saves** (Primer Helper) or an airship-helper button: the toast now starts with the
      reason (for example "cheat mods are off") and fits on one line; a long mod name is cut with "…" instead of the
      reason. The note under Esc › Mods shows the whole reason. Is every refusal clear?
+     Result:
+339. **Airship Helper is on from the start, passwords hidden** (owner request 2026-12-15, lane airship-helper-default).
+     With a data folder that never saved a choice for it (or after switching the helper off and on again on Settings ›
+     Mods), board the airship and open the NavMap (`hiku21`): the **Airship Destinations** window is there without
+     switching anything on, and its password rows read `Pw #1` to `Pw #3`. Click **Show passwords** on it: the passwords
+     appear and the button reads **Hide passwords**. Unlock still needs **Allow cheat mods**. A data folder that already
+     saved "Show passwords" On keeps showing them: a saved choice beats the default.
      Result:
 ## Done
 
