@@ -194,7 +194,7 @@ Button.field-back-btn.field-back-classic:active { background-color: rgba(56, 68,
 /* Lane B420: a short pane. Tighter party rows, and the picture sits beside the head (it comes first in the intro
    block, so a reverse row puts it at the right) instead of over it: seven rows stay whole under them. */
 .save-details-compact .save-detail-intro { flex-direction: row-reverse; flex-grow: 0; margin-bottom: 4px; }
-.save-details-compact .save-picture-frame { flex: 0 0 auto; height: 84px; align-self: flex-start; margin: 0 0 0 10px; }
+.save-details-compact .save-picture-frame { flex: 0 0 auto; min-height: 0; height: 84px; align-self: flex-start; margin: 0 0 0 10px; }
 .save-details-compact .save-detail-text { flex-grow: 1; flex-basis: 0; min-width: 0; }
 .save-details-compact .save-detail-head { margin-bottom: 4px; }
 .save-details-compact .save-detail-place { font-size: 16px; }
