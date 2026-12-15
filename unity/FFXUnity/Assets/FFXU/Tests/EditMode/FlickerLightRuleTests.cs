@@ -433,14 +433,12 @@ namespace FFXU.Tests.EditMode
             // Warm up slots and JIT.
             for (int k = 0; k < 25; k++) clf.Observe(frame, idOf);
 
-            long best = long.MaxValue;
-            for (int attempt = 0; attempt < 5 && best > 0; attempt++)
+            long best = Allocations.LeastBytes(() =>
             {
                 long before = AllocCounter.TotalBytes();
                 for (int k = 0; k < 60; k++) clf.Observe(frame, idOf);
-                long used = AllocCounter.Since(before);
-                if (used < best) best = used;
-            }
+                return AllocCounter.Since(before);
+            });
             Assert.That(best, Is.EqualTo(0), "FlickerLightClassifier.Observe must allocate 0 bytes per capture");
         }
 
@@ -707,15 +705,13 @@ namespace FFXU.Tests.EditMode
                 var (_, sum25) = view.AtOneShown();
 
                 // Advancing 60 sub-frames inside [100, 101] must upload 0 more times and allocate 0 bytes.
-                long best = long.MaxValue;
-                for (int attempt = 0; attempt < 5 && best > 0; attempt++)
+                long best = Allocations.LeastBytes(() =>
                 {
                     long before = AllocCounter.TotalBytes();
                     for (int k = 1; k <= 60; k++)
                         view.AtOneDrawGpuAtForTest(100.0 + k / 61.0);
-                    long used = AllocCounter.Since(before);
-                    if (used < best) best = used;
-                }
+                    return AllocCounter.Since(before);
+                });
                 Assert.That(view.AtOneMeshUploadsForTest, Is.EqualTo(uploadsAfterFirst), "sub-frames within a 30 Hz bracket must reuse uploaded _atMesh via GPU blend");
                 Assert.That(best, Is.EqualTo(0), "steady-frame AtOne GPU blend update must allocate 0 bytes");
 
