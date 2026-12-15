@@ -2416,8 +2416,11 @@ namespace FFXU.Runtime.UI
                         lines != null && i < n && lines.Row[i] < 0);
                 _extraShown = n;
                 float height = float.IsNaN(Pitch) ? GridRowHeight : Pitch;
-                Rows.SetCells(cells != null && lines == null ? CellRects(cells, penScale, height) : null);
-                Panel.EnableInClassList("message-grid", cells != null && lines == null);
+                bool grid = cells != null && lines == null;
+                Rows.RingWrap = grid;
+                Rows.Total = grid ? options.Length : int.MaxValue;
+                Rows.SetCells(grid ? CellRects(cells, penScale, height) : null);
+                Panel.EnableInClassList("message-grid", grid);
             }
 
             /// <summary>Lane B180: a grid row's height when the window keeps FFXU's line box (UI points).</summary>
