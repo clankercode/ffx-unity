@@ -41,6 +41,16 @@ namespace FFXU.Runtime.UI.FieldMenu
         private readonly TargetSlot[] _targets = new TargetSlot[AbilitiesModel.MaxTargets];
         private readonly Label _hint;
         private readonly Button _back;
+        /// <summary>Lane B431: the mods' Triangle › Abilities action (<see cref="AbilityPageActions"/>), with a confirm.</summary>
+        private readonly Button _action;
+        private int _actionVersion = -1, _actionChr = -1, _actionCmd = -1;
+        private AbilityPageAction? _actionFor;
+        private AbilityPageSelection _actionSel;
+        private bool _actionArmed, _actionShown, _actionEnabled;
+        private double _actionArmedAt;
+        private string _actionNote = "", _actionNoteFor = "";
+        /// <summary>A first press arms the action; a second within this many seconds runs it.</summary>
+        internal const double ActionConfirmSeconds = 4.0;
 
         private readonly AbilitiesState _state = new();
         private readonly AbilitiesModel _model = new();
@@ -236,6 +246,10 @@ namespace FFXU.Runtime.UI.FieldMenu
             // ---- footer ----
             var footer = Box(_panel, "abilities-footer");
             _hint = Ui.Label(footer, "abilities-hint", "");
+            _action = new Button(PressAction) { name = "abilities-action", text = "", focusable = false };
+            _action.AddToClassList("abilities-action");
+            footer.Add(_action);
+            Ui.Show(_action, false);
             _back = new Button(OnBack) { name = "abilities-back", text = "Back", focusable = false };
             _back.AddToClassList("abilities-back");
             footer.Add(_back);
@@ -357,6 +371,7 @@ namespace FFXU.Runtime.UI.FieldMenu
                 if (_driver.Busy) _driver.Clear();
             }
             _driver.Observe(_state);
+            if (_visible) SyncAction(Now);
 
             if (_state.Cursor != _lastCursor || _state.Chr != _lastChr)
             {
@@ -551,8 +566,124 @@ namespace FFXU.Runtime.UI.FieldMenu
                 _targetScrollBar.Apply(_model.TargetWindow);
             }
 
-            Ui.Text(_hint, _model.Hint);
             if (_back.text != _model.BackLabel) _back.text = _model.BackLabel;
+            SyncAction(Now);
+        }
+
+        // ---- lane B431: the mods' action (Unlearn) ------------------------------------------------------------------
+
+        internal Button ActionButtonForTest => _action;
+        internal bool ActionArmedForTest => _actionArmed;
+        internal string HintTextForTest => _hint.text;
+        internal void PressActionForTest() => PressAction();
+        internal void SyncActionForTest(double now) => SyncAction(now);
+
+        /// <summary>
+        /// Shows the first mod action for the row under the game's cursor: its label and the ability's name, greyed with
+        /// the rules' reason when refused (asked again only when the row, the member or <see cref="AbilityPageActions.Version"/>
+        /// moves). A confirm that waits past <see cref="ActionConfirmSeconds"/> or a move to another row lapses.
+        /// </summary>
+        private void SyncAction(double now)
+        {
+            var a = AbilityPageActions.Current;
+            int cursor = _state.Cursor;
+            bool can = a != null && _visible && _state.Open && !_state.TargetOpen && cursor >= 0 && cursor < _state.RowCount
+                && _state.Chr < 7;
+            int chr = can ? _state.Chr : -1, cmd = can ? _state.Rows[cursor].Id : -1;
+            if (_actionArmed && (chr != _actionChr || cmd != _actionCmd || now - _actionArmedAt > ActionConfirmSeconds))
+                _actionArmed = false;
+            bool changed = a != _actionFor || chr != _actionChr || cmd != _actionCmd
+                || AbilityPageActions.Version != _actionVersion;
+            if (changed)
+            {
+                _actionFor = a; _actionChr = chr; _actionCmd = cmd; _actionVersion = AbilityPageActions.Version;
+                _actionSel = can && a!.Check != null ? a.Check(chr, cmd)
+                    : new AbilityPageSelection(chr, cmd, "", can, can ? "" : "no ability under the cursor");
+                if (_actionNoteFor != chr + ":" + cmd) _actionNote = "";
+            }
+            if (!can)
+            {
+                if (_actionShown) { Ui.Show(_action, false); _actionShown = false; }
+                _actionArmed = false;
+                if (_hint.text != _model.Hint) Ui.Text(_hint, _model.Hint);
+                return;
+            }
+            bool cheatsOff = a!.Cheats && !AbilityPageActions.CheatsAllowed;
+            _actionEnabled = _actionSel.Allowed && !cheatsOff;
+            string name = _actionSel.Name.Length > 0 ? _actionSel.Name : "ability";
+            string text = _actionArmed ? $"Confirm: {a.Label} {name}?" : $"{a.Label} {name}";
+            if (_action.text != text) _action.text = text;
+            _action.SetEnabled(_actionEnabled);
+            _action.EnableInClassList("abilities-action-armed", _actionArmed);
+            if (!_actionShown) { Ui.Show(_action, true); _actionShown = true; }
+            string key = FfxuKeys.KeyName(FfxuKeys.KeyOf(FfxuAction.AbilityAction));
+            string hint = _actionNote.Length > 0 ? _actionNote
+                : _actionArmed ? $"{key} again (or click) to {a.Label.ToLowerInvariant()} {name}; Back keeps it"
+                : cheatsOff ? $"{a.Label}: cheat mods are off (Settings › Mods › Allow cheat mods)"
+                : !_actionSel.Allowed ? $"{a.Label} {name}: {_actionSel.Refused}"
+                : _model.Hint + " · " + key + " " + a.Label.ToLowerInvariant();
+            if (_hint.text != hint) Ui.Text(_hint, hint);
+        }
+
+        /// <summary>The action's press (button, key or pad): the first arms it, the second within the confirm window runs it.</summary>
+        private void PressAction()
+        {
+            double now = Now;
+            SyncAction(now);
+            var a = _actionFor;
+            if (a == null || !_actionShown) return;
+            ClearHoverAbility();
+            if (!_actionEnabled)
+            {
+                _actionArmed = false;
+                SyncAction(now);
+                return;
+            }
+            if (!_actionArmed)
+            {
+                _actionArmed = true;
+                _actionArmedAt = now;
+                _actionNote = "";
+                SyncAction(now);
+                return;
+            }
+            _actionArmed = false;
+            string? why = a.Run(_actionSel);
+            string name = _actionSel.Name.Length > 0 ? _actionSel.Name : "ability";
+            _actionNote = why == null ? $"{a.Label} {name}: asked the game" : $"{a.Label} {name}: {why}";
+            _actionNoteFor = _actionChr + ":" + _actionCmd;
+            _actionVersion = -1; // ask the rules again
+            SyncAction(now);
+        }
+
+        /// <summary>
+        /// Called right before <see cref="GameInput.Poll"/> (via <see cref="FieldMenuView.SyncHorizontalNav"/>): the action's
+        /// key (default Z) or pad West presses the action without reaching the game; Back while it waits for its confirm
+        /// lapses it and does not leave the page.
+        /// </summary>
+        internal void ReadActionInput(Snapshot s, bool blocked)
+        {
+            if (blocked || !_visible || !_state.Open || _state.TargetOpen || s == null
+                || (s.Menus.MainMask & (1u << Bit)) == 0 || FfxuKeys.TextFieldFocused() || AbilityPageActions.Current == null)
+                return;
+            if (_actionArmed && GameInput.CancelPressedThisFrame())
+            {
+                GameInput.WithholdCancelPress();
+                _actionArmed = false;
+                SyncAction(Now);
+                return;
+            }
+            bool keyPressed = FfxuKeys.Pressed(FfxuAction.AbilityAction);
+            var pad = Gamepad.current;
+            bool padPressed = pad != null && pad.buttonWest.wasPressedThisFrame;
+            if (!keyPressed && !padPressed) return;
+            if (keyPressed)
+            {
+                int scan = FfxuKeys.ScanOf(FfxuAction.AbilityAction);
+                if (scan > 0) GameInput.WithholdUntilReleased(scan);
+            }
+            if (padPressed) GameInput.WithholdPadButtonUntilReleased(0x4000);
+            PressAction();
         }
 
         private void Hide()
@@ -561,6 +692,8 @@ namespace FFXU.Runtime.UI.FieldMenu
             _listScrollOverride = -1; _targetScrollOverride = -1; _hoveredIndex = -1;
             _lastSnap = null; _lastText = null;
             _lastCursor = -1; _lastChr = 0xff; _lastTargetCursor = -1; _lastTargetOpen = false;
+            _actionArmed = false; _actionNote = ""; _actionFor = null; _actionVersion = -1;
+            if (_actionShown) { Ui.Show(_action, false); _actionShown = false; }
             _driver.Reset();
             _taps.ClearAll(null);
             Ui.Show(_layer, false);

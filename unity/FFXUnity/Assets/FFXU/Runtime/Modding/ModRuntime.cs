@@ -10,6 +10,7 @@ using FFXU.Runtime;
 using FFXU.Runtime.Allocation;
 using FFXU.Runtime.UI;
 using FFXU.Runtime.UI.Battle;
+using FFXU.Runtime.UI.FieldMenu;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using Debug = UnityEngine.Debug;
@@ -26,7 +27,7 @@ namespace FFXU.Modding
     /// </summary>
     [DefaultExecutionOrder(150)] // after the game UI (100) has read the snapshot
     public sealed class ModRuntime : MonoBehaviour, IModServices, IModCheats, IModItemCheats, IModAirship, IModAirshipCheats,
-        IModPrimers, IModPrimerCheats, IModMap, IModBlitzScorers, IModBlitzScorersCheats, IModPlaces, IModSaveEditor, IModMix
+        IModPrimers, IModPrimerCheats, IModMap, IModBlitzScorers, IModBlitzScorersCheats, IModPlaces, IModSaveEditor, IModMix, IModAbilityCurator
     {
         public static ModRuntime Instance { get; private set; }
         /// <summary>Seconds a changed file waits for more changes before its mod reloads (editors save in steps).</summary>
@@ -1765,6 +1766,33 @@ namespace FFXU.Modding
                 groups.Add(g);
             }
             ModActions.Set(groups);
+            PublishPageActions(cheatsAllowed);
+        }
+
+        private readonly List<ModHost.Mod> _pageActionMods = new List<ModHost.Mod>();
+
+        /// <summary>Lane B431: hands the running mods' Triangle › Abilities actions to the page
+        /// (<see cref="AbilityPageActions"/>), with the cheats switch as it is now.</summary>
+        private void PublishPageActions(bool cheatsAllowed)
+        {
+            _host.PageActionMods(_pageActionMods);
+            var actions = new List<AbilityPageAction>(_pageActionMods.Count);
+            foreach (var m in _pageActionMods)
+            {
+                var a = m.AbilityPageAction;
+                string modId = m.Id;
+                actions.Add(new AbilityPageAction
+                {
+                    ModId = modId,
+                    ModName = m.Name,
+                    Label = a.Label,
+                    Description = a.Description,
+                    Cheats = a.Cheats,
+                    Check = (chr, cmd) => _host.CheckAbility(chr, cmd),
+                    Run = sel => _host.RunPageAction(modId, sel),
+                });
+            }
+            AbilityPageActions.Set(actions, cheatsAllowed);
         }
 
         /// <summary>
@@ -1835,6 +1863,45 @@ namespace FFXU.Modding
                 case FfxGame.GrantState.Done: return 1;
                 default: return -1;
             }
+        }
+
+        // ---- API 30: ability curator (lane B431) ----------------------------------------------------------------------
+
+        public bool AbilityCuratorState(string section, out string json)
+        {
+            json = "";
+            if (GameHost.Instance is not { Started: true, Game: { } game }) return false;
+            return game.AbilityCuratorState(section, out json);
+        }
+
+        public long AbilityCuratorApply(string requestJson, out string error)
+        {
+            error = "";
+            if (GameHost.Instance is not { Started: true, Game: { } game }) { error = "the game is not running"; return 0; }
+            long ticket = game.AbilityCuratorApply(requestJson);
+            if (ticket <= 0) error = game.LastError;
+            return ticket;
+        }
+
+        public int AbilityCuratorResult(long ticket, out string json)
+        {
+            json = "";
+            if (GameHost.Instance?.Game is not { } game) return -1;
+            switch (game.AbilityCuratorResult(ticket, out json))
+            {
+                case FfxGame.GrantState.Pending: return 0;
+                case FfxGame.GrantState.Done: return 1;
+                default: return -1;
+            }
+        }
+
+        public int AbilityCuratorKeep(string keepJson, out string error)
+        {
+            error = "";
+            if (GameHost.Instance is not { Started: true, Game: { } game }) { error = "the game is not running"; return -1; }
+            int kept = game.AbilityCuratorKeep(keepJson);
+            if (kept < 0) error = string.IsNullOrEmpty(game.LastError) ? "the game refused the list" : game.LastError;
+            return kept;
         }
 
         public int GrantItemsResult(long ticket, out string json)

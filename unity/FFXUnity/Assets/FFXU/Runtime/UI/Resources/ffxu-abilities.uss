@@ -586,6 +586,52 @@ Button.abilities-tab-active:hover {
     text-overflow: ellipsis;
 }
 
+/* lane B431: a mod's action on the row under the cursor (Ability Curator's Unlearn) */
+Button.abilities-action {
+    margin: 0 8px 0 0;
+    padding: 4px 12px;
+    font-size: 14px;
+    max-width: 320px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: #ffd9b0;
+    background-color: rgba(60, 34, 20, 0.9);
+    border-width: 1px;
+    border-color: #8a5a3a;
+    border-radius: 3px;
+}
+
+Button.abilities-action:hover {
+    color: #fff1df;
+    background-color: rgba(96, 52, 26, 0.95);
+    border-color: #d08a52;
+}
+
+Button.abilities-action.abilities-action-armed {
+    color: #fff1df;
+    background-color: rgba(140, 48, 30, 0.95);
+    border-color: #ff9a6a;
+}
+
+Button.abilities-action:disabled {
+    opacity: 0.45;
+}
+
+.abilities-classic Button.abilities-action {
+    border-radius: 0;
+    color: #ffe0b8;
+    background-color: rgba(60, 24, 52, 0.9);
+    border-color: #8a5f88;
+}
+
+.abilities-classic Button.abilities-action:hover,
+.abilities-classic Button.abilities-action.abilities-action-armed {
+    color: #fff27a;
+    background-color: rgba(110, 40, 80, 0.95);
+    border-color: #d9a9cf;
+}
+
 Button.abilities-back {
     margin: 0;
     padding: 4px 18px;
