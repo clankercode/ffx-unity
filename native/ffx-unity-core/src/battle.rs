@@ -302,6 +302,15 @@ pub struct Battler {
     /// (`+0xf60`, clamped to `>= 0`), 0 once spent, under `NO_OVERKILL`,
     /// when threshold is not positive, or for party actors.
     pub overkill_left: i32,
+    /// Lane B375: Doom countdown (`+0x5c8`, `STAT_DEATH_SENTENCE_COUNT`) and its
+    /// initial value (`+0x5c9`, `STAT_DEATH_SENTENCE_START`). Active while
+    /// `status_mask` bit 39 (`+0x616 & 0x4000`) is set.
+    pub doom_counter: u8,
+    pub doom_counter_init: u8,
+    /// Lane B375: the 13 status duration counters (`+0x608..=+0x614`: Sleep,
+    /// Silence, Darkness, Shell, Protect, Reflect, NulTide, NulBlaze, NulShock,
+    /// NulFrost, Regen, Haste, Slow). 0 = off, 1..=253 = finite count, 254/255 = forever.
+    pub status_counters: [u8; 13],
 }
 
 /// A battler's head and feet as its model's points give them (field space,
@@ -784,6 +793,14 @@ fn battlers(mem: &mut impl Mem) -> Vec<Battler> {
                     extra_flags |= 4;
                 }
             }
+            let doom_counter: u8 = mem.read(a.wrapping_add(0x5c8));
+            let doom_counter_init: u8 = mem.read(a.wrapping_add(0x5c9));
+            let mut status_counters = [0u8; 13];
+            for (k, dst) in status_counters.iter_mut().enumerate() {
+                #[allow(clippy::cast_possible_truncation)]
+                let off = 0x608 + k as u32;
+                *dst = mem.read(a.wrapping_add(off));
+            }
             Some(Battler {
                 index: i.to_le_bytes()[0],
                 flags,
@@ -802,6 +819,9 @@ fn battlers(mem: &mut impl Mem) -> Vec<Battler> {
                 status_mask,
                 overkill_threshold,
                 overkill_left,
+                doom_counter,
+                doom_counter_init,
+                status_counters,
             })
         })
         .collect()
@@ -1331,7 +1351,7 @@ fn water<M: Mem>(mem: &M, battle: bool) -> u8 {
 pub const MAGIC: u32 = u32::from_le_bytes(*b"FXBV");
 pub const VERSION: u16 = 6;
 const HEADER: usize = 76;
-const BATTLER: usize = 88;
+const BATTLER: usize = 104;
 const GEAR: usize = 8;
 const CELL: usize = 12;
 /// Lane B80: a piece of the gear comparison, and the block (4 bytes, then
@@ -1438,6 +1458,9 @@ pub fn encode(v: &View) -> Vec<u8> {
         b.extend(x.status_mask.to_le_bytes());
         b.extend(x.overkill_threshold.to_le_bytes());
         b.extend(x.overkill_left.to_le_bytes());
+        b.extend([x.doom_counter, x.doom_counter_init]);
+        b.extend(x.status_counters);
+        b.push(0);
         debug_assert_eq!(b.len(), start + BATTLER);
     }
     for t in v.turns.iter().chain(&v.preview_turns) {
@@ -2079,7 +2102,7 @@ mod tests {
         assert_eq!(u16::from_le_bytes([b[6], b[7]]) as usize, HEADER);
         assert_eq!((b[12], b[13], b[14], b[15]), (1, 1, 0, 3));
         assert_eq!(u32::from_le_bytes(b[16..20].try_into().unwrap()), 1 << 20);
-        assert_eq!((b[30], b[31], b[40], b[41]), (4, 32, 88, 18));
+        assert_eq!((b[30], b[31], b[40], b[41]), (4, 32, 104, 18));
         assert_eq!(
             b.len(),
             HEADER + 4 * BATTLER + 8 * TURNS + 12 * 18 + 4 * WINDOW_ROWS
@@ -3047,9 +3070,9 @@ mod tests {
         assert_eq!((b21.overkill_threshold, b21.overkill_left, b21.extra_flags), (800, 0, 2 | 4));
         assert_eq!((b22.overkill_threshold, b22.overkill_left, b22.extra_flags), (0, 0, 0));
 
-        // Encoded wire carries BATTLER=88 with threshold at +80..+84 and left at +84..+88
+        // Encoded wire carries BATTLER=104 with threshold at +80..+84 and left at +84..+88
         let wire = encode(&v);
-        assert_eq!(wire[40] as usize, 88);
+        assert_eq!(wire[40] as usize, 104);
         let at20 = HEADER + BATTLER * v.battlers.iter().position(|x| x.index == 20).unwrap();
         assert_eq!(i32::from_le_bytes(wire[at20 + 80..at20 + 84].try_into().unwrap()), 500);
         assert_eq!(i32::from_le_bytes(wire[at20 + 84..at20 + 88].try_into().unwrap()), 200);
@@ -3071,5 +3094,45 @@ mod tests {
             assert_eq!((b.overkill_threshold, b.overkill_left), (0, 0), "NO_OVERKILL zeroes actor {idx}");
             assert_eq!(b.extra_flags & 2, 0);
         }
+    }
+
+    #[test]
+    fn doom_counter_and_status_counters_encode_from_actor_memory() {
+        let m = battle();
+        let p0 = TOP;
+        m.put(p0 + 0x616, &(1u16 << 14).to_le_bytes()); // Doom
+        m.put(p0 + 0x5c8, &[5, 5]); // doom_counter=5, doom_counter_init=5
+        m.put(p0 + 0x608, &[3, 0, 2, 0xff, 0, 0, 1, 0, 0, 0, 10, 0xff, 0]); // Sleep 3, Dark 2, Shell inf, NulTide 1, Regen 10, Haste inf
+
+        let mon20 = TOP + 20 * SIZE;
+        m.put(mon20 + 0x616, &(1u16 << 14).to_le_bytes()); // Doom
+        m.put(mon20 + 0x5c8, &[7, 7]); // doom_counter=7, doom_counter_init=7
+        m.put(mon20 + 0x609, &[4]); // Silence 4
+        m.put(mon20 + 0x614, &[3]); // Slow 3
+
+        let v = read(&m, 300, &mut Overkills::default());
+        let bp0 = v.battlers.iter().find(|x| x.index == 0).unwrap();
+        let b20 = v.battlers.iter().find(|x| x.index == 20).unwrap();
+        assert_eq!((bp0.doom_counter, bp0.doom_counter_init), (5, 5));
+        assert_eq!(bp0.status_counters, [3, 0, 2, 0xff, 0, 0, 1, 0, 0, 0, 10, 0xff, 0]);
+        assert_eq!((b20.doom_counter, b20.doom_counter_init), (7, 7));
+        assert_eq!(b20.status_counters[1], 4);
+        assert_eq!(b20.status_counters[12], 3);
+
+        let wire = encode(&v);
+        assert_eq!(wire[40] as usize, 104);
+        let at0 = HEADER + BATTLER * v.battlers.iter().position(|x| x.index == 0).unwrap();
+        assert_eq!((wire[at0 + 88], wire[at0 + 89]), (5, 5));
+        assert_eq!(&wire[at0 + 90..at0 + 103], &[3, 0, 2, 0xff, 0, 0, 1, 0, 0, 0, 10, 0xff, 0]);
+        let at20 = HEADER + BATTLER * v.battlers.iter().position(|x| x.index == 20).unwrap();
+        assert_eq!((wire[at20 + 88], wire[at20 + 89]), (7, 7));
+        assert_eq!(wire[at20 + 91], 4);
+        assert_eq!(wire[at20 + 102], 3);
+
+        // Doom ticks down on monster 20 (7 -> 6)
+        m.put(mon20 + 0x5c8, &[6]);
+        let v2 = read(&m, 301, &mut Overkills::default());
+        let b20_2 = v2.battlers.iter().find(|x| x.index == 20).unwrap();
+        assert_eq!((b20_2.doom_counter, b20_2.doom_counter_init), (6, 7));
     }
 }
