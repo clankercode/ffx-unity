@@ -42,8 +42,9 @@ namespace FFXU.Modding
             internal TextElement Pin;
             /// <summary>The window's size when it was last laid out (0 before the first layout).</summary>
             internal float W, H;
-            /// <summary>Lane B421: last layer size used to clamp a dragged or max-height window (re-clamps on UI scale / aspect change).</summary>
+            /// <summary>Lane B421: last layer and window sizes used to clamp a dragged or max-height window (re-clamps on UI scale / aspect / content growth).</summary>
             internal Vector2 ClampedLayerSize;
+            internal Vector2 ClampedWinSize;
             /// <summary>Lane B349: temporally eased avoidance offset in the parent layer's local coordinates.</summary>
             internal Vector2 AvoidOffset;
             internal Vector2 AppliedAvoidOffset;
@@ -78,7 +79,7 @@ namespace FFXU.Modding
         private VisualElement _safe, _full, _overPassword, _overSphere;
         private int _version = -1;
         private bool _hidden, _nameEntryOpen, _passwordOpen, _passwordActive, _sphereOpen, _sphereActive, _classic, _testAttached;
-        private View _hover;
+        private View _hover, _draggingView;
         private double _lastNow = double.NaN;
         private float _frameMotion = 1f;
         private int _anchoredShown;
@@ -190,7 +191,12 @@ namespace FFXU.Modding
                 {
                     v.Shown = want;
                     v.Root.style.display = want ? DisplayStyle.Flex : DisplayStyle.None;
-                    if (!want) { v.AvoidPlaced = false; v.AvoidOffset = default; v.HasAppliedAvoid = false; v.AppliedAvoidOffset = default; v.PlacedLocal = default; }
+                    if (!want)
+                    {
+                        v.Drag?.Cancel();
+                        if (_draggingView == v) _draggingView = null;
+                        v.AvoidPlaced = false; v.AvoidOffset = default; v.HasAppliedAvoid = false; v.AppliedAvoidOffset = default; v.PlacedLocal = default;
+                    }
                     SyncHover();
                 }
                 if (want)
@@ -371,6 +377,7 @@ namespace FFXU.Modding
             foreach (var w in _gone)
             {
                 if (_hover != null && _hover.Window == w) { _hover = null; SyncHover(); }
+                if (_draggingView != null && _draggingView.Window == w) { _draggingView = null; SyncHover(); }
                 _views[w].Drag?.Dispose();
                 _views[w].Root.RemoveFromHierarchy();
                 _views[w].Pin?.RemoveFromHierarchy();
@@ -408,6 +415,7 @@ namespace FFXU.Modding
                         pos =>
                         {
                             if (v.Window == null) return;
+                            if (_draggingView != v) { _draggingView = v; SyncHover(); }
                             v.Window.HasDragPos = true;
                             v.Window.DragX = pos.x;
                             v.Window.DragY = pos.y;
@@ -415,6 +423,7 @@ namespace FFXU.Modding
                         },
                         pos =>
                         {
+                            if (_draggingView == v) { _draggingView = null; SyncHover(); }
                             if (v.Window == null) return;
                             v.Window.HasDragPos = true;
                             v.Window.DragX = pos.x;
@@ -516,6 +525,7 @@ namespace FFXU.Modding
                 w.DragY = clamped.y;
                 WindowDrag.ApplyTopLeft(v.Root, clamped);
                 v.ClampedLayerSize = layerSize;
+                v.ClampedWinSize = (v.Root.layout.width > 1f && v.Root.layout.height > 1f) ? v.Root.layout.size : Vector2.zero;
             }
             else if (w.Follow < 0)
             {
@@ -741,16 +751,29 @@ namespace FFXU.Modding
             var layer = LayerFor(w);
             if (layer == null || layer.layout.width <= 1f || layer.layout.height <= 1f) return;
             Vector2 layerSize = layer.layout.size;
-            if (Mathf.Abs(layerSize.x - v.ClampedLayerSize.x) < 0.5f && Mathf.Abs(layerSize.y - v.ClampedLayerSize.y) < 0.5f) return;
+            float curW = v.Root.layout.width > 1f ? v.Root.layout.width : w.Width;
+            float curH = v.Root.layout.height > 1f ? v.Root.layout.height : 0f;
+            bool layerChanged = Mathf.Abs(layerSize.x - v.ClampedLayerSize.x) >= 0.5f || Mathf.Abs(layerSize.y - v.ClampedLayerSize.y) >= 0.5f;
+            bool winChanged = curH > 1f && (Mathf.Abs(curW - v.ClampedWinSize.x) >= 0.5f || Mathf.Abs(curH - v.ClampedWinSize.y) >= 0.5f);
+            if (!layerChanged && !winChanged) return;
             v.ClampedLayerSize = layerSize;
-            if (w.MaxHeight > 0f)
+            if (curH > 1f) v.ClampedWinSize = new Vector2(curW, curH);
+            if (layerChanged && w.MaxHeight > 0f)
             {
                 float cap = Math.Min(w.MaxHeight, Math.Max(80f, layerSize.y - 24f));
                 if (Mathf.Abs(v.Root.style.maxHeight.value.value - cap) > 0.5f) v.Root.style.maxHeight = cap;
+                for (int i = 0; i < v.Kinds.Count && i < w.Count; i++)
+                {
+                    if (v.Kinds[i] == ModItemKind.Cards && w.Items[i].MaxHeight > 0 && v.Items[i] is ScrollView sv)
+                    {
+                        float cardCap = Math.Min(w.Items[i].MaxHeight, Math.Max(90f, layerSize.y * 0.52f));
+                        if (Mathf.Abs(sv.style.maxHeight.value.value - cardCap) > 0.5f) sv.style.maxHeight = cardCap;
+                    }
+                }
             }
             if (w.HasDragPos)
             {
-                Vector2 winSize = new Vector2(v.Root.layout.width > 1f ? v.Root.layout.width : w.Width, v.Root.layout.height);
+                Vector2 winSize = new Vector2(curW, curH);
                 Vector2 clamped = WindowDrag.Clamp(new Vector2(w.DragX, w.DragY), winSize, layerSize);
                 if (Mathf.Abs(clamped.x - w.DragX) > 0.5f || Mathf.Abs(clamped.y - w.DragY) > 0.5f)
                 {
@@ -1129,7 +1152,6 @@ namespace FFXU.Modding
             scroll.scrollOffset = off;
         }
 
-        private float _padRepeatCooldown;
         private bool _padL2Held, _padR2Held;
 
         /// <summary>
@@ -1149,7 +1171,7 @@ namespace FFXU.Modding
             bool r2Edge = r2 && !_padR2Held;
             _padL2Held = l2;
             _padR2Held = r2;
-            if (Mathf.Abs(rsy) < 0.2f && !l2Edge && !r2Edge) { _padRepeatCooldown = 0f; return; }
+            if (Mathf.Abs(rsy) < 0.2f && !l2Edge && !r2Edge) return;
 
             // Find top-most shown window that has a Cards scroll view (or collapsible+draggable window).
             View target = null;
@@ -1185,7 +1207,6 @@ namespace FFXU.Modding
                     ScrollCardsBy(targetScroll, -rsy * 360f * dt);
                 }
             }
-            _padRepeatCooldown = 0f;
         }
 
         private void List(View v, VisualElement list, ModItem item)
@@ -1408,7 +1429,9 @@ namespace FFXU.Modding
         internal Rect? WorldBoundOf(ModWindow w) => _views.TryGetValue(w, out var v) && v.Shown ? v.Root.worldBound : (Rect?)null;
 
         /// <summary>The pointer is over a window that takes it (click-to-move and the game leave the click alone).</summary>
-        internal bool PointerOver => _hover != null && _hover.Shown && (_hover.Window.Interactive || _hover.Window.Collapsible || _hover.Window.Draggable);
+        internal bool PointerOver =>
+            (_draggingView != null && _draggingView.Shown && _draggingView.Drag is { IsDragging: true })
+            || (_hover != null && _hover.Shown && (_hover.Window.Interactive || _hover.Window.Collapsible || _hover.Window.Draggable));
 
         private void SyncHover() => ModKeys.PointerOverWindow = PointerOver;
 
@@ -1424,6 +1447,7 @@ namespace FFXU.Modding
             foreach (var t in _images.Values) if (t != null) UnityEngine.Object.Destroy(t);
             _images.Clear();
             _hover = null;
+            _draggingView = null;
             ModKeys.PointerOverWindow = false;
         }
     }

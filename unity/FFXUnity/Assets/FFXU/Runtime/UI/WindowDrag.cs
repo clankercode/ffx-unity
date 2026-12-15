@@ -98,8 +98,8 @@ namespace FFXU.Runtime.UI
             var tr = st.translate.value;
             if (st.translate.keyword != StyleKeyword.Undefined || tr.x.value != 0f || tr.y.value != 0f)
                 st.translate = new Translate(0f, 0f);
-            if (Mathf.Abs(st.left.value.value - pos.x) > 0.01f || st.left.keyword == StyleKeyword.Auto) st.left = pos.x;
-            if (Mathf.Abs(st.top.value.value - pos.y) > 0.01f || st.top.keyword == StyleKeyword.Auto) st.top = pos.y;
+            if (st.left.keyword != StyleKeyword.Undefined || st.left.value.unit != LengthUnit.Pixel || Mathf.Abs(st.left.value.value - pos.x) > 0.01f) st.left = pos.x;
+            if (st.top.keyword != StyleKeyword.Undefined || st.top.value.unit != LengthUnit.Pixel || Mathf.Abs(st.top.value.value - pos.y) > 0.01f) st.top = pos.y;
         }
 
         /// <summary>Attaches a reusable drag controller to <paramref name="handle"/> moving <paramref name="target"/>.</summary>
@@ -189,8 +189,7 @@ namespace FFXU.Runtime.UI
             private void OnPointerDown(PointerDownEvent e)
             {
                 if (_detached || _pressed || e.button != 0) return;
-                bool draggable = _canDrag();
-                if (!draggable && _onClick == null) return;
+                if (!_canDrag()) return;
                 var bounds = _boundsProvider();
                 if (bounds == null) return;
 
@@ -202,7 +201,7 @@ namespace FFXU.Runtime.UI
                 _startPos = CurrentTopLeft(bounds);
                 _lastPos = _startPos;
                 _pointerStart = LocalPointer(bounds, e.position);
-                if (draggable) _handle.CapturePointer(e.pointerId);
+                _handle.CapturePointer(e.pointerId);
             }
 
             private void OnPointerMove(PointerMoveEvent e)
@@ -263,6 +262,18 @@ namespace FFXU.Runtime.UI
                 _dragging = false;
                 _hasPointer = false;
                 if (wasDrag) _onDrop?.Invoke(finalPos);
+            }
+
+            /// <summary>Aborts any active press or drag and releases pointer capture (e.g. when hiding the window mid-drag).</summary>
+            public void Cancel()
+            {
+                if (!_pressed && !_hasPointer && !_dragging) return;
+                bool hadPointer = _hasPointer;
+                int pid = _pointerId;
+                _pressed = false;
+                _dragging = false;
+                _hasPointer = false;
+                if (hadPointer && _handle.HasPointerCapture(pid)) _handle.ReleasePointer(pid);
             }
 
             public void Dispose()
