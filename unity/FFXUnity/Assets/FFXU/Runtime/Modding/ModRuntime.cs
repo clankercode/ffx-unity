@@ -26,7 +26,7 @@ namespace FFXU.Modding
     /// </summary>
     [DefaultExecutionOrder(150)] // after the game UI (100) has read the snapshot
     public sealed class ModRuntime : MonoBehaviour, IModServices, IModCheats, IModItemCheats, IModAirship, IModAirshipCheats,
-        IModPrimers, IModPrimerCheats, IModMap, IModBlitzScorers, IModBlitzScorersCheats
+        IModPrimers, IModPrimerCheats, IModMap, IModBlitzScorers, IModBlitzScorersCheats, IModPlaces, IModSaveEditor, IModMix
     {
         public static ModRuntime Instance { get; private set; }
         /// <summary>Seconds a changed file waits for more changes before its mod reloads (editors save in steps).</summary>
@@ -48,6 +48,7 @@ namespace FFXU.Modding
         private bool _rescan, _loaded, _on;
         private long _lastUpdate = -1;
         private int _lastMap = -1, _pageVersion = -1, _actionsVersion = -1, _actionsHostVersion = -1, _settingsVersion = -1;
+        private bool _actionsCheatsAllowed;
         private readonly OverheadAnchorSmoother _anchorSmoother = new OverheadAnchorSmoother();
         private struct SmoothHeadCache
         {
@@ -243,7 +244,7 @@ namespace FFXU.Modding
         private void Tick()
         {
             if (_pageVersion != _host.Version || _settingsVersion != _host.SettingsVersion) PublishPage();
-            if (_actionsVersion != _host.ActionsVersion || _actionsHostVersion != _host.Version) PublishActions(); // lane B290
+            if (_actionsVersion != _host.ActionsVersion || _actionsHostVersion != _host.Version || _actionsCheatsAllowed != CheatsAllowed) PublishActions(); // lane B290/B416
             _host.PollCheats(); // lane B290: one count check while no grant waits; runs with the Esc menu holding the game
             bool wanted = Wanted();
             if (!wanted)
@@ -311,6 +312,7 @@ namespace FFXU.Modding
                 AirshipEvents(passwordChanged);
                 PrimerEvents();
                 ScanEvents();
+                MixEvents(game);
                 _host.Fire(ModEvent.Update);
             }
             else
@@ -318,6 +320,7 @@ namespace FFXU.Modding
                 if (passwordChanged) AirshipEvents(true);
                 PrimerEvents();
                 ScanEvents();
+                MixEvents(game);
             }
             if (first) _menus.Seed(pcMenu, escMenu, mainMenu);
             else _menus.Update(pcMenu, escMenu, mainMenu, _host);
@@ -498,6 +501,16 @@ namespace FFXU.Modding
             _state.PasswordEntry = false;
             _state.Sensor = false;
             _state.NoOverkill = false;
+            _state.MixMenu = false;
+            _mixTable = null;
+            _lastMixSeq = 0;
+            _mixInvHash = 0;
+            _mixInvVersion = 0;
+            _lastMixInvVersion = 0;
+            _mixInvValid = false;
+            _mixInvCounts.Clear();
+            _lastMixMenu = false;
+            _lastMixCheats = false;
             Array.Clear(_scanned, 0, _scanned.Length);
             Debug.Log("ffx mods: off");
         }
@@ -1716,13 +1729,15 @@ namespace FFXU.Modding
         {
             _actionsVersion = _host.ActionsVersion;
             _actionsHostVersion = _host.Version;
+            bool cheatsAllowed = CheatsAllowed;
+            _actionsCheatsAllowed = cheatsAllowed;
             _host.ActionMods(_actionMods);
             var groups = new List<ModActionGroup>(_actionMods.Count);
             foreach (var m in _actionMods)
             {
                 var g = new ModActionGroup { ModId = m.Id, Name = m.Name };
                 foreach (var s in m.Sections)
-                    g.Sections.Add(new ModActionSection { Id = s.Id, Label = s.Label, Description = s.Description, Collapsed = s.Collapsed });
+                    g.Sections.Add(new ModActionSection { Id = s.Id, Label = s.Label, Description = s.Description, Collapsed = s.Collapsed, Locked = s.RequiresCheats && !cheatsAllowed });
                 foreach (var a in m.Actions)
                 {
                     string modId = m.Id, actionId = a.Id;
@@ -1792,6 +1807,36 @@ namespace FFXU.Modding
             return ticket;
         }
 
+        // ---- API 26: save editor (lane B416) ------------------------------------------------------------------------
+
+        public bool SaveEditorState(string section, out string json)
+        {
+            json = "";
+            if (GameHost.Instance is not { Started: true, Game: { } game }) return false;
+            return game.SaveEditorState(section, out json);
+        }
+
+        public long SaveEditorApply(string requestJson, out string error)
+        {
+            error = "";
+            if (GameHost.Instance is not { Started: true, Game: { } game }) { error = "the game is not running"; return 0; }
+            long ticket = game.SaveEditorApply(requestJson);
+            if (ticket <= 0) error = game.LastError;
+            return ticket;
+        }
+
+        public int SaveEditorResult(long ticket, out string json)
+        {
+            json = "";
+            if (GameHost.Instance?.Game is not { } game) return -1;
+            switch (game.SaveEditorResult(ticket, out json))
+            {
+                case FfxGame.GrantState.Pending: return 0;
+                case FfxGame.GrantState.Done: return 1;
+                default: return -1;
+            }
+        }
+
         public int GrantItemsResult(long ticket, out string json)
         {
             json = "";
@@ -1802,6 +1847,22 @@ namespace FFXU.Modding
                 case FfxGame.GrantState.Done: return 1;
                 default: return -1;
             }
+        }
+
+        // ---- API 27 (lane B399): the game's place names by index -------------------------------------------------------
+
+        public string PlaceLanguage => _mapNameLanguage.Length > 0 ? _mapNameLanguage : "en";
+
+        /// <summary>Shares <see cref="MapName"/>'s cache, which a language change clears.</summary>
+        public string PlaceName(int index)
+        {
+            if (GameHost.Instance is not { Started: true, Game: { } game }) return null;
+            if (index <= 0) return "";
+            // before the first MapName pass the language is not known yet: answer in English, uncached
+            if (_mapNameLanguage.Length == 0) return MessageView.Clean(game.PlaceName(index, "en") ?? "").Trim();
+            if (!_placeNames.TryGetValue(index, out var name))
+                _placeNames[index] = name = MessageView.Clean(game.PlaceName(index, _mapNameLanguage) ?? "").Trim();
+            return name;
         }
 
         public string ItemName(uint itemId)
@@ -2288,6 +2349,146 @@ namespace FFXU.Modding
             }
             _cardsPublished = true;
             ModsPage.SetCards(cards, _footerRows, status);
+        }
+
+        // ---- API 28 (lane B421): Rikku's Mix recipe table, live Mix event stream, and item inventory ----------------
+
+        private MixTableData _mixTable;
+        private uint _lastMixSeq;
+        private ulong _mixInvHash, _mixInvVersion, _lastMixInvVersion;
+        private bool _mixInvValid, _lastMixMenu, _lastMixCheats;
+        private readonly List<MixEventRecord> _mixEventScratch = new List<MixEventRecord>(8);
+        private readonly List<MixInventorySlot> _mixInvScratch = new List<MixInventorySlot>(112);
+        private readonly Dictionary<int, int> _mixInvCounts = new Dictionary<int, int>(112);
+        private readonly Dictionary<int, string> _mixItemNames = new Dictionary<int, string>(128);
+        private readonly Dictionary<int, string> _mixCmdNames = new Dictionary<int, string>(128);
+        private string _mixNameLang = "";
+        private int _mixTextVersion;
+
+        public static uint NormalizeMixSeq(uint currentSeq, uint lastSeq) => currentSeq < lastSeq ? 0u : lastSeq;
+
+        public int MixTextVersion
+        {
+            get
+            {
+                EnsureMixNameLanguage();
+                return _mixTextVersion;
+            }
+        }
+
+        private void EnsureMixNameLanguage()
+        {
+            string lang = _mapNameLanguage.Length > 0 ? _mapNameLanguage : "en";
+            if (!string.Equals(_mixNameLang, lang, StringComparison.Ordinal))
+            {
+                _mixNameLang = lang;
+                _mixItemNames.Clear();
+                _mixCmdNames.Clear();
+                _mixTextVersion++;
+                if (_mixInvValid) _mixInvVersion++;
+            }
+        }
+
+        public MixTableData ReadMixTable()
+        {
+            if (_mixTable != null) return _mixTable;
+            if (GameHost.Instance is not { Started: true, Game: { } game }) return null;
+            _mixTable = game.ReadMixTable();
+            return _mixTable;
+        }
+
+        public bool ReadMixInventory(out ulong version, out IReadOnlyDictionary<int, int> counts)
+        {
+            EnsureMixNameLanguage();
+            if (!_mixInvValid && GameHost.Instance is { Started: true, Game: { } game })
+                PollMixInventory(game);
+            version = _mixInvVersion;
+            counts = _mixInvCounts;
+            return _mixInvValid;
+        }
+
+        public string ResolveMixItemName(int itemId)
+        {
+            EnsureMixNameLanguage();
+            if (_mixItemNames.TryGetValue(itemId, out string cached)) return cached;
+            if (GameHost.Instance is not { Started: true, Game: { } game }) return "";
+            int fullId = (itemId & 0xf000) == 0 ? (0x2000 | itemId) : itemId;
+            string raw = game.KernelName(fullId, _mixNameLang);
+            string clean = string.IsNullOrEmpty(raw) ? "" : MessageView.Clean(raw).Trim();
+            if (clean.Length > 0) _mixItemNames[itemId] = clean;
+            return clean;
+        }
+
+        public string ResolveMixCommandName(int commandId)
+        {
+            EnsureMixNameLanguage();
+            if (_mixCmdNames.TryGetValue(commandId, out string cached)) return cached;
+            if (GameHost.Instance is not { Started: true, Game: { } game }) return "";
+            string raw = game.KernelName(commandId, _mixNameLang);
+            string clean = string.IsNullOrEmpty(raw) ? "" : MessageView.Clean(raw).Trim();
+            if (clean.Length > 0) _mixCmdNames[commandId] = clean;
+            return clean;
+        }
+
+        private bool PollMixInventory(FfxGame game)
+        {
+            int rc = game.MixInventory(_mixInvHash, out ulong newHash, _mixInvScratch);
+            if (rc == 1)
+            {
+                _mixInvHash = newHash;
+                _mixInvVersion++;
+                _mixInvValid = true;
+                _mixInvCounts.Clear();
+                for (int i = 0; i < _mixInvScratch.Count; i++)
+                {
+                    var slot = _mixInvScratch[i];
+                    if (slot.Count == 0) continue;
+                    int prev = _mixInvCounts.TryGetValue(slot.ItemId, out int c) ? c : 0;
+                    _mixInvCounts[slot.ItemId] = prev + slot.Count;
+                }
+                return true;
+            }
+            return false;
+        }
+
+        private void MixEvents(FfxGame game)
+        {
+            if (!RunningApi(28)) return;
+            EnsureMixNameLanguage();
+            var list = BattleData.Shared.View.List;
+            bool mixMenu = _state.Battle && list.Open && list.Kind != 1 && list.Window == 0x14;
+            _state.MixMenu = mixMenu;
+
+            // Single atomic load in the common case (no Mix used this frame -> 0 allocations).
+            uint seq = game.MixEventSeq();
+            _lastMixSeq = NormalizeMixSeq(seq, _lastMixSeq);
+            if (seq > _lastMixSeq)
+            {
+                _mixEventScratch.Clear();
+                int got = game.MixEvents(_lastMixSeq, _mixEventScratch);
+                for (int i = 0; i < got; i++)
+                {
+                    var ev = _mixEventScratch[i];
+                    if (ev.Seq > _lastMixSeq) _lastMixSeq = ev.Seq;
+                    // Refresh Mix table in case a modded prepare.bin was loaded into g_MixTable.
+                    _mixTable = game.ReadMixTable() ?? _mixTable;
+                    string whoName = "";
+                    for (int b = 0; b < _state.Battlers.Count; b++)
+                        if (_state.Battlers[b].Index == ev.Actor) { whoName = _state.Battlers[b].Name ?? ""; break; }
+                    _host.FireMixUsed(ev.ItemA, ev.ItemB, ev.Result, ev.Actor, whoName, ev.Update, _state.GameTime);
+                }
+            }
+
+            // Read inventory only in battle (or before first valid read); native hash check is O(112) with 0 allocs when unchanged.
+            if (_state.Battle || !_mixInvValid) PollMixInventory(game);
+            bool cheats = CheatsAllowed;
+            if (mixMenu != _lastMixMenu || cheats != _lastMixCheats || _mixInvVersion != _lastMixInvVersion)
+            {
+                _lastMixMenu = mixMenu;
+                _lastMixCheats = cheats;
+                _lastMixInvVersion = _mixInvVersion;
+                _host.Fire(ModEvent.MixChanged);
+            }
         }
 
         private void Toggle(string id)

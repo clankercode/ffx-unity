@@ -360,6 +360,16 @@ fn headless_real_clock_and_besaid_devsave() {
         let s: serde_json::Value = serde_json::from_str(&text(g, ffxu_state)).unwrap();
         s["event_frame"].as_u64().is_some_and(|n| n > 5) && unsafe { ffxu_snapshot_update(g) } > 30
     });
+    // B408: the FPS HUD's ticks/s reads this every display frame, so it must track the game's
+    // ticks (`Sg_MainLoop` calls, 30 a second at 1×) without a state parse, and refuse null.
+    assert_eq!(unsafe { ffxu_snapshot_tick(ptr::null_mut()) }, -1);
+    wait_for(g, || unsafe { ffxu_snapshot_tick(g) } >= 30);
+    let a = unsafe { ffxu_snapshot_tick(g) };
+    let start = Instant::now();
+    sleep(Duration::from_secs(1));
+    let b = unsafe { ffxu_snapshot_tick(g) };
+    let rate = (b - a) as f64 / start.elapsed().as_secs_f64();
+    assert!((24.0..=36.0).contains(&rate), "ticks ran at 1x: {rate}");
     let mut prev = Buf::default();
     let mut curr = Buf::default();
     let mut meta = [0; 512];

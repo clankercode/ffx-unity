@@ -66,7 +66,7 @@ namespace FFXU.Runtime.UI.Blitz
         private bool _renderedModHadNative;
         private Vector2 _size;
         private int _techKey = int.MinValue, _setupKey = int.MinValue;
-        private bool _techShown, _setupShown, _setupMark, _setupHasNative, _classic;
+        private bool _techShown, _setupShown, _setupMark, _setupHasNative, _setupStandalone, _classic;
         private bool _lastSetUp, _lastHalfTime, _lastGridOpen, _lastBlocked;
 
         private sealed class Line
@@ -198,37 +198,88 @@ namespace FFXU.Runtime.UI.Blitz
         }
 
         /// <summary>
-        /// Where the set-up card sits in the panel: Set Mark (msg 37) by its top-left corner in the empty right half;
-        /// "Mark:" (msg 39), the Tech Copy comparison, by its bottom-right corner at the bottom right of the game's
-        /// frame (lane B299, the owner 2026-12-13 22:25: "in the bottom right quadrant so it doesn't overlap anything
-        /// important"), so it grows up and left at any Interface scale and stays clear of the player list (top left),
-        /// the "Mark:" window (top right) and the help text (bottom middle). The point is that corner.
+        /// Where the set-up card sits in the panel. The game's own set-up lists (the Positions/formation list) are
+        /// drawn in the frame's top band, so the card must stay out of that band:
+        /// <list type="bullet">
+        /// <item>Set Mark (msg 37) by its top-left corner in the empty right half: that page's list is in the left
+        /// column (lane B299).</item>
+        /// <item>"Mark:" (msg 39), the Tech Copy comparison, by its bottom-right corner at the bottom right of the
+        /// game's frame (lane B299, the owner 2026-12-13 22:25: "in the bottom right quadrant so it doesn't overlap
+        /// anything important"), so it grows up and left at any Interface scale and stays clear of the player list
+        /// (top left), the "Mark:" window (top right) and the help text (bottom middle).</item>
+        /// <item>A mod-only card (a mod section with no native card, the half-time Assign Positions page) below the
+        /// game's Positions list, in the right column of the frame: on that page the list is in the right column of
+        /// the frame's top band (the owner, 2026-12-15 20:53: "top scorers ... overlaps positions that we're
+        /// setting"), and the space under it is the free area (lane B413).</item>
+        /// </list>
         /// </summary>
-        internal static Vector2 SetupOrigin(Vector2 panelSize, bool markMode)
+        internal static Vector2 SetupOrigin(Vector2 panelSize, bool markMode, bool standalone = false)
         {
             var frame = MessageView.DesignFrame(panelSize);
-            return markMode
-                ? new Vector2(frame.xMax - frame.width * MarkInset, frame.yMax - frame.height * MarkInset)
-                : new Vector2(frame.x + frame.width * 0.60f, frame.y + frame.height * 0.28f);
+            if (markMode)
+                return new Vector2(frame.xMax - frame.width * MarkInset, frame.yMax - frame.height * MarkInset);
+            if (standalone)
+                return new Vector2(frame.x + frame.width * 0.60f, frame.y + frame.height * StandaloneTop);
+            return new Vector2(frame.x + frame.width * 0.60f, frame.y + frame.height * 0.28f);
         }
 
         /// <summary>The "Mark:" card's inset from the frame's bottom-right corner, a share of the frame.</summary>
         internal const float MarkInset = 0.025f;
         /// <summary>Minimum viewport padding (panel units) so mod sections never push the set-up card off screen.</summary>
         internal const float ViewportInset = 8f;
+        /// <summary>The game's Positions list, in the frame: its top and bottom (the "Positions" title and the six rows).</summary>
+        internal const float PositionsBandTop = 0.12f, PositionsBandBottom = 0.42f;
+        /// <summary>Where a mod-only card starts: just under the game's Positions list.</summary>
+        internal const float StandaloneTop = 0.44f;
+
+        /// <summary>
+        /// The band of the game's frame where its own Positions/formation list is drawn on the Assign Positions page:
+        /// the "Positions" title and the LF..KP rows, in the right column of the frame's top half (measured on the
+        /// owner's set-up screenshot, 2026-12-15 20:53, and the reference stills of Assign Positions). The set-up
+        /// card must never cover it, whatever a mod adds to the card (lane B413).
+        /// </summary>
+        internal static Rect GamePositionsBand(Vector2 panelSize)
+        {
+            var frame = MessageView.DesignFrame(panelSize);
+            return new Rect(frame.x + frame.width * 0.60f, frame.y + frame.height * PositionsBandTop,
+                frame.width * 0.12f, frame.height * (PositionsBandBottom - PositionsBandTop));
+        }
+
+        /// <summary>
+        /// The same list on the Set Mark page, where the game draws it in the left column instead (the labels and the
+        /// names of the players under the cursor).
+        /// </summary>
+        internal static Rect GameSetMarkBand(Vector2 panelSize)
+        {
+            var frame = MessageView.DesignFrame(panelSize);
+            return new Rect(frame.x + frame.width * 0.08f, frame.y + frame.height * 0.12f,
+                frame.width * 0.22f, frame.height * 0.38f);
+        }
+
+        /// <summary>
+        /// The height a mod-only card may have: the free area under the game's Positions list, in panel units. A
+        /// section taller than this is cut off rather than reaching the list (lane B413).
+        /// </summary>
+        internal static float StandaloneFreeHeight(Vector2 panelSize)
+        {
+            var frame = MessageView.DesignFrame(panelSize);
+            return Mathf.Max(0f, frame.height * (1f - StandaloneTop) - ViewportInset);
+        }
 
         /// <summary>
         /// The set-up card's box for a card of <paramref name="cardSize"/> (panel units): Set Mark's top-left corner at
-        /// its point, "Mark:"'s bottom-right corner at its point (<see cref="SetupOrigin"/>), clamped inside
-        /// <paramref name="panelSize"/> so mod sections never push the card off screen at any aspect ratio or UI scale.
+        /// its point, "Mark:"'s bottom-right corner at its point, a mod-only card's top-left corner at the free area
+        /// under the game's Positions list (<see cref="SetupOrigin"/>), clamped inside <paramref name="panelSize"/> so
+        /// mod sections never push the card off screen at any aspect ratio or UI scale.
         /// </summary>
-        internal static Rect SetupRect(Vector2 panelSize, bool markMode, Vector2 cardSize)
+        internal static Rect SetupRect(Vector2 panelSize, bool markMode, Vector2 cardSize, bool standalone = false)
         {
-            var at = SetupOrigin(panelSize, markMode);
+            var at = SetupOrigin(panelSize, markMode, standalone);
             float maxW = Mathf.Max(0f, panelSize.x - 2f * ViewportInset);
             float maxH = Mathf.Max(0f, panelSize.y - 2f * ViewportInset);
             float w = Mathf.Min(cardSize.x, maxW);
             float h = Mathf.Min(cardSize.y, maxH);
+            if (standalone) h = Mathf.Min(h, StandaloneFreeHeight(panelSize));
             float x = markMode ? at.x - w : at.x;
             float y = markMode ? at.y - h : at.y;
             float maxX = Mathf.Max(ViewportInset, panelSize.x - ViewportInset - w);
@@ -250,14 +301,21 @@ namespace FFXU.Runtime.UI.Blitz
         private void PlaceSetup()
         {
             if (!(_size.x > 0f) || !(_size.y > 0f)) return;
-            _setup.style.maxHeight = Mathf.Max(0f, _size.y - 2f * ViewportInset);
+            // a mod-only card never grows into the game's Positions list: the free area under it caps its height,
+            // and the card clips what does not fit instead of painting over the list
+            _setup.style.overflow = _setupStandalone ? Overflow.Hidden : Overflow.Visible;
+            _setup.style.maxHeight = _setupStandalone
+                ? StandaloneFreeHeight(_size)
+                : Mathf.Max(0f, _size.y - 2f * ViewportInset);
             var cardSize = _setup.layout.size;
             bool laidOut = !float.IsNaN(cardSize.x) && !float.IsNaN(cardSize.y) && cardSize.x > 1f && cardSize.y > 1f;
             if (laidOut)
             {
-                var r = SetupRect(_size, _setupMark, cardSize);
+                var r = SetupRect(_size, _setupMark, cardSize, _setupStandalone);
                 if (_setupMark)
                 {
+                    // by its bottom-right corner: the card's own size (it grows with the Interface scale) never pushes
+                    // it out of the quadrant or off the frame
                     _setup.style.left = StyleKeyword.Auto; _setup.style.top = StyleKeyword.Auto;
                     _setup.style.right = _size.x - r.xMax; _setup.style.bottom = _size.y - r.yMax;
                 }
@@ -268,11 +326,9 @@ namespace FFXU.Runtime.UI.Blitz
                 }
                 return;
             }
-            var at = SetupOrigin(_size, _setupMark);
+            var at = SetupOrigin(_size, _setupMark, _setupStandalone);
             if (_setupMark)
             {
-                // by its bottom-right corner: the card's own size (it grows with the Interface scale) never pushes it
-                // out of the quadrant or off the frame
                 _setup.style.left = StyleKeyword.Auto; _setup.style.top = StyleKeyword.Auto;
                 _setup.style.right = _size.x - at.x; _setup.style.bottom = _size.y - at.y;
             }
@@ -286,11 +342,46 @@ namespace FFXU.Runtime.UI.Blitz
         /// <summary>Tests: the set-up card shows "Mark:" (placed by its bottom-right corner) or Set Mark.</summary>
         internal void SetMarkModeForTest(bool markMode) { _setupMark = markMode; PlaceSetup(); }
 
+        /// <summary>Tests: the set-up card is a mod's own (no native card), so it sits under the game's Positions list.</summary>
+        internal void SetStandaloneForTest(bool standalone) { _setupStandalone = standalone; PlaceSetup(); }
+
+        /// <summary>Whether the set-up card is placed as a mod section alone (no native player card); true while it is
+        /// hidden too, as its styles are (it says how the card is placed, like the "Mark:" mode).</summary>
+        internal bool SetupStandalone => _setupStandalone;
+
+        /// <summary>
+        /// Tests: the game is on a half-time set-up screen where the mod sections stand alone (no native player
+        /// card), as <see cref="Render"/> finds it once per new game update.
+        /// </summary>
+        internal void RenderModOnlyForTest()
+        {
+            _lastSetUp = true; _lastHalfTime = true; _lastGridOpen = false; _lastBlocked = false;
+            _setupHasNative = false;
+            RefreshModSections();
+        }
+
+        /// <summary>
+        /// Tests: the game shows Set Mark or "Mark:" with the cursor on one of our players, as <see cref="Render"/>
+        /// finds it once per new game update. <paramref name="state"/> needs no names read (<c>#id</c> is shown).
+        /// </summary>
+        internal void RenderNativeForTest(BlitzState state, bool markMode, int cursor)
+        {
+            _lastSetUp = true; _lastHalfTime = true; _lastGridOpen = false; _lastBlocked = false;
+            _setupHasNative = true;
+            Ui.Show(_setupHead, true);
+            RenderSetup(state, null, markMode ? MarkMessage : SetMarkMessage, cursor);
+            RefreshModSections();
+        }
+
         /// <summary>Hides both (no match or team menu, a menu over the game, a battle).</summary>
         internal void Hide()
         {
             if (_techShown) { _techShown = false; Ui.Show(_tech, false); _techKey = int.MinValue; }
             if (_setupShown) { _setupShown = false; _setupHasNative = false; Ui.Show(_setup, false); _setupKey = int.MinValue; }
+            // _setupMark and _setupStandalone stay as the card's styles are (both say how the card is placed): the
+            // next show sees the mode it needs against them and places the card again when it differs. Reset
+            // _setupStandalone here and a native card shown straight after a mod-only one kept the mod-only card's
+            // clip and place (lane B413 review).
             _lastSetUp = false; _lastHalfTime = false; _lastGridOpen = false;
         }
 
@@ -365,6 +456,14 @@ namespace FFXU.Runtime.UI.Blitz
         {
             bool allowStandalone = _lastSetUp && _lastHalfTime && !_lastGridOpen && !_lastBlocked && HasStandaloneModSection();
             bool showMod = _setupHasNative ? _modSections.Count > 0 : allowStandalone;
+            // a mod-only card (no native player card) goes below the game's Positions list, in the right column of
+            // the frame's top band (lane B413)
+            bool standalone = !_setupHasNative && showMod;
+            if (standalone != _setupStandalone)
+            {
+                _setupStandalone = standalone;
+                PlaceSetup();
+            }
             if (!_setupHasNative && !showMod)
             {
                 if (_setupShown) { _setupShown = false; Ui.Show(_setup, false); }
@@ -476,7 +575,7 @@ namespace FFXU.Runtime.UI.Blitz
             if (!_techShown) { _techShown = true; Ui.Show(_tech, true); }
         }
 
-        private void RenderSetup(BlitzState state, UiText text, int message, int cursor)
+        private void RenderSetup(BlitzState state, UiText? text, int message, int cursor)
         {
             bool markMode = message == MarkMessage;
             if (markMode != _setupMark) { _setupMark = markMode; PlaceSetup(); }
@@ -494,7 +593,7 @@ namespace FFXU.Runtime.UI.Blitz
         }
 
         /// <summary>Set Mark: the player under the cursor (slot <paramref name="slot"/>, our team) with all his stats.</summary>
-        private void Stats(BlitzState state, UiText text, int slot)
+        private void Stats(BlitzState state, UiText? text, int slot)
         {
             Ui.Text(_setupHead, PositionNames[slot] + "  " + Name(text, FfxGame.BlitzPlayers, state.Player[slot]));
             int n = 0;
@@ -513,7 +612,7 @@ namespace FFXU.Runtime.UI.Blitz
         /// the opponent's AT against the marker's EN when he has the ball (the game's own break-through check), so
         /// each line shows the opponent's EN and AT and the marker's edge in each (green ahead, red behind).
         /// </summary>
-        private void Compare(BlitzState state, UiText text, int marker, int cursor)
+        private void Compare(BlitzState state, UiText? text, int marker, int cursor)
         {
             int en = marker >= 0 ? state.SetupOf(BlitzState.SetupStat.EN, marker) : 0;
             int at = marker >= 0 ? state.SetupOf(BlitzState.SetupStat.AT, marker) : 0;
