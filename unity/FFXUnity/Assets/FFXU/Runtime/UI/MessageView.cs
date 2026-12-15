@@ -785,7 +785,7 @@ namespace FFXU.Runtime.UI
         // selected action command). No shipped text uses 4, 5 or 8-15: 4 is the game's white again, 8-15 tint its
         // shadow shape (a silhouette there, so dark).
         // Index 6 (code low nibble 7, pen 0x56): the game's own text uses it only around each Al Bhed Primer letter
-        // ("{0a:97}X{0a:41}" in the event texts), and its Al Bhed windows draw known letters and names in it (lane B47).
+        // ("{0a:97}X{0a:41}" in the event texts), and its Al Bhed windows draw known letters and names in it (B47).
         private static readonly string[] Palette = {
             null, "#8c8c8c", "#ffd800", "#ff4324", null, "#333333", "#ff8be0", "#39ecf7",
             "#1a1a1a", "#1a1a1a", "#cccccc", "#f20000", "#162b79", "#390808", "#21087d", "#007188"
@@ -796,7 +796,9 @@ namespace FFXU.Runtime.UI
         // Any other echo behind a white face is the game's plain text, as lane B47 left untranslated Al Bhed ({0a:a1}).
         private const string Highlight = "#9cf6fb";
 
-        /// <summary>The flat colour of a pen: its face's, else the highlight over a white face, else the default.</summary>
+        /// <summary>
+        /// The flat colour of a pen: its face's, else the highlight over a white face, else the default.
+        /// </summary>
         private static string Tint(int face, int echo) => Palette[face] ?? (echo == 7 ? Highlight : null);
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
         private static readonly HashSet<string> UnknownCodes = new();
@@ -1886,10 +1888,10 @@ namespace FFXU.Runtime.UI
         }
 
         /// <summary>
-        /// Lane B376 (the blitz menu tour and checks): the lines FFXU draws for window <paramref name="id"/> in a colour
-        /// of their own, each "[row|colour|text]" in their drawn order (the row is the game's, "-" a line only shown;
-        /// the colour is the line's colour tag): "no" when the window is not drawn, "none" when every line takes the
-        /// default colour. With <paramref name="all"/>, every line that has text, its colour "-" in the default.
+        /// Lane B376 (the blitz menu tour and checks): the lines FFXU draws for window <paramref name="id"/> in a
+        /// colour of their own, each "[row|colour|text]" in their drawn order (the row is the game's, "-" a line only
+        /// shown; the colour is the line's colour tag): "no" when the window is not drawn, "none" when every line takes
+        /// the default colour. With <paramref name="all"/>, every line that has text, its colour "-" in the default.
         /// </summary>
         internal string ColoursForTest(int id, bool all = false)
         {
@@ -1921,7 +1923,9 @@ namespace FFXU.Runtime.UI
             return text.Length == 0 ? "none" : text.ToString();
         }
 
-        /// <summary>A rich-text line without its tags (the markup escapes a literal "<", so a tag is always a tag).</summary>
+        /// <summary>
+        /// A rich-text line without its tags (the markup escapes a literal "&lt;", so a tag is always a tag).
+        /// </summary>
         private static string Words(string rich)
         {
             if (rich.IndexOf('<') < 0) return rich;
