@@ -601,6 +601,91 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void TheSelfTestsStagedExchangeFitsUnderTheBandAtEveryScale()
+        {
+            // lane B430's review: the battle UI self-test lays the exchange out from a made-up state (a party's
+            // weapons held five times over, two of them won, two items) at every UI scale it runs at. With the STOLEN
+            // band open under it, a short one and the longest one, every list stays inside its column, the held list
+            // keeps two whole rows where it has room for four without the band, and the band ends above the hint row.
+            var sizes = new (int w, int h, string scale)[]
+            {
+                (1882, 1059, "16:9 85%"), (1600, 900, "16:9 100%"), (1067, 600, "16:9 150%"),
+                (1882, 1412, "4:3 85%"), (1600, 1200, "4:3 100%"), (1067, 800, "4:3 150%"),
+            };
+            var report = new List<string>();
+            var bad = new List<string>();
+            int withoutBand = 0;
+            bool wasClassic = FFXU.Runtime.Looks.LiveLook.Classic;
+            try
+            {
+                foreach (bool classic in new[] { false, true })
+                foreach (var (w, h, scale) in sizes)
+                foreach (int steals in new[] { 0, 1, 7 })
+                {
+                    string where = $"{(classic ? "Classic" : "Remastered")} {scale} {w}x{h}, {steals} steal(s)";
+                    using var host = new EditorPanelHost(w, h);
+                    BattleEndView.SuppressBackdrop = true;
+                    SpoilsModelStage.SuppressRender = true;
+                    using var view = new BattleEndView(host.Root, host.Ui);
+                    try
+                    {
+                        typeof(BattleData).GetMethod("Forget", Any)!.Invoke(BattleData.Shared, null);
+                        FFXU.Runtime.Looks.LiveLook.Set(classic, "BattleEndGearExchangeTests");
+                        var s = StagedLikeTheSelfTest(3, 420, steals, out var end, out var bv);
+                        view.Staged = end;
+                        view.StagedView = bv;
+                        view.StagedGearRecords = MakeRecord(0xb000, 300, 0, true, 0, 0, 0, 4, 2718, 0x8001, 0x8002);
+                        view.StagedHeldGearRecords = MakeHeldRecords(bv);
+                        var text = MakeText(end, bv);
+                        text.DecodeOverrideForTest = (bytes, _) => System.Text.Encoding.ASCII.GetString(bytes);
+                        NameStagedItems(text);
+                        for (int f = 0; f < 12; f++) { view.Render(s, text); view.Tick(1f / 30f); host.Layout(); }
+                        RestageLikeTheSelfTest(s, 0, steals, end, bv);
+                        view.StagedHeldGearRecords = MakeHeldRecords(bv);
+                        for (int f = 0; f < 40; f++) { view.Render(s, text); view.Tick(1f / 30f); host.Layout(); }
+
+                        var band = view.StolenElement;
+                        bool bandShown = band.resolvedStyle.display == DisplayStyle.Flex;
+                        int bandRows = view.StolenRowsShown;
+                        var heldColumn = view.HeldColumnElement.worldBound;
+                        var hint = view.HintElement.worldBound;
+                        report.Add($"{where}: held {view.HeldVisibleRows} row(s), band {(bandShown ? bandRows : 0)} row(s), held column {heldColumn.height:0} px");
+                        if (steals == 0) withoutBand = view.HeldVisibleRows;
+
+                        void Check(bool ok, string what) { if (!ok) bad.Add($"{where}: {what}"); }
+                        Check(view.ExchangeOpen, "the exchange shows");
+                        Check(view.SpoilsFit, $"no list reaches past its column: {view.SpoilsFitReport}");
+                        Check(view.HeldVisibleRows >= 1, "at least one whole held row fits");
+                        Check(view.HeldNames.Count == Math.Min(6, view.HeldVisibleRows), "only whole rows are listed");
+                        var rows = host.Root.Q("spoils-held").Query(className: "ui-row").ToList();
+                        rows.RemoveAll(r => r.resolvedStyle.display == DisplayStyle.None);
+                        Check(rows.Count == view.HeldNames.Count, $"{rows.Count} row(s) drawn for {view.HeldNames.Count} listed");
+                        if (steals == 0) { Check(!bandShown, "no steal, no band"); continue; }
+
+                        // the band gives way to the held list before the list loses its rows
+                        Check(bandShown, "the band shows");
+                        Check(bandRows >= 1 && bandRows <= steals, $"{bandRows} band row(s) for {steals} steal(s)");
+                        Check(withoutBand < 4 || view.HeldVisibleRows >= 2, $"only {view.HeldVisibleRows} held row(s) under the band, {withoutBand} without it");
+                        Check(heldColumn.yMax <= band.worldBound.yMin + 0.5f, $"the held column ends at {heldColumn.yMax:0}, the band starts at {band.worldBound.yMin:0}");
+                        Check(band.worldBound.yMax <= hint.yMin + 0.5f, $"the band ends at {band.worldBound.yMax:0}, the hint row starts at {hint.yMin:0}");
+                        Check(hint.height > 20f, $"the hint row is {hint.height:0} px");
+                    }
+                    finally
+                    {
+                        BattleEndView.SuppressBackdrop = false;
+                        SpoilsModelStage.SuppressRender = false;
+                    }
+                }
+            }
+            finally
+            {
+                FFXU.Runtime.Looks.LiveLook.Set(wasClassic, "BattleEndGearExchangeTests");
+            }
+            Assert.That(bad, Is.Empty, string.Join("\n", bad) + "\n" + string.Join("\n", report));
+            Assert.Pass(string.Join("\n", report));
+        }
+
+        [Test]
         public void HeldRowsShowSlotDotsSellValueAndCharacterLikeWonRows()
         {
             using var host = new EditorPanelHost(1600, 900);
