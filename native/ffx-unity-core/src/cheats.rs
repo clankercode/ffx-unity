@@ -715,11 +715,16 @@ pub fn read_primers(src: &impl Source) -> Option<u32> {
     Some(read_u32(src, PRIMER_KNOWN)? & PRIMER_ALL)
 }
 
-/// Whether a game is loaded (`CURRENT_MAP` is a playable map); the tests' twin of the ABI's `read_primers(..).is_some()`.
-#[cfg(test)]
-fn game_loaded(src: &impl Source) -> bool {
+/// Whether a playable game is loaded (`CURRENT_MAP` is mapped and not in [`NO_GAME_MAPS`]).
+#[must_use]
+pub(crate) fn is_game_loaded(src: &impl Source) -> bool {
     use crate::map_jump::CURRENT_MAP;
     matches!(read_u32(src, CURRENT_MAP), Some(map) if !no_game_map(map))
+}
+
+fn read_u16(src: &impl Source, at: u32) -> Option<u16> {
+    let mut b = [0u8; 2];
+    src.read(at, &mut b).then(|| u16::from_le_bytes(b))
 }
 
 /// Learns the letters in `mask` as picking up their primers does: `TkMsImportantSet(0xa004 + bit)` for each letter not
@@ -846,6 +851,177 @@ pub(crate) fn run_learn_primers(exec: &mut ffx_host::exec::Exec, mask: u32) -> S
             let after = save.primers_known() & PRIMER_ALL;
             json!({ "ok": false, "error": e, "mask_after": after }).to_string()
         }
+    }
+}
+
+// ---- Blitzball top scorers (API 25) ----------------------------------------------------------------------------
+
+/// Maximum saved goals assignable to one blitzball player in a competition (`u16` in `g_SaveData`).
+pub const BLITZ_GOAL_MAX: u32 = 9999;
+
+/// Result of setting one blitzball player's saved goal tally for a League or Tournament.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct BlitzGoalsChange {
+    pub competition: u8,
+    pub player: u32,
+    pub goals_before: u16,
+    pub goals_after: u16,
+}
+
+/// The save [`set_blitz_goals`] works on: reads and writes the `u16[60]` competition goal array.
+pub trait BlitzGoalsSave {
+    fn goals(&mut self, comp: u8, player: u32) -> u16;
+    fn set_goals(&mut self, comp: u8, player: u32, value: u16);
+}
+
+fn blitz_goals_addr(comp: u8, player: u32) -> Option<u32> {
+    use crate::blitz_scorers::{off, COMP_LEAGUE, COMP_TOURNAMENT, PLAYERS, SAVE_DATA};
+    if player as usize >= PLAYERS {
+        return None;
+    }
+    let table_off = match comp {
+        COMP_LEAGUE => off::LEAGUE_GOALS,
+        COMP_TOURNAMENT => off::TOURNEY_GOALS,
+        _ => return None,
+    };
+    Some(SAVE_DATA + table_off + player * 2)
+}
+
+#[cfg(test)]
+impl<M: Mem> BlitzGoalsSave for MemSave<M> {
+    fn goals(&mut self, comp: u8, player: u32) -> u16 {
+        let addr = blitz_goals_addr(comp, player).expect("validated blitz goal address");
+        let lo: u8 = self.0.read(addr);
+        let hi: u8 = self.0.read(addr + 1);
+        u16::from_le_bytes([lo, hi])
+    }
+    fn set_goals(&mut self, comp: u8, player: u32, value: u16) {
+        let addr = blitz_goals_addr(comp, player).expect("validated blitz goal address");
+        let [lo, hi] = value.to_le_bytes();
+        self.0.write(addr, lo);
+        self.0.write(addr + 1, hi);
+    }
+}
+
+impl BlitzGoalsSave for ExecSave<'_> {
+    fn goals(&mut self, comp: u8, player: u32) -> u16 {
+        let addr = blitz_goals_addr(comp, player).expect("validated blitz goal address");
+        let mem = self.0.mem();
+        let lo: u8 = mem.read(addr);
+        let hi: u8 = mem.read(addr + 1);
+        u16::from_le_bytes([lo, hi])
+    }
+    fn set_goals(&mut self, comp: u8, player: u32, value: u16) {
+        let addr = blitz_goals_addr(comp, player).expect("validated blitz goal address");
+        let [lo, hi] = value.to_le_bytes();
+        let mut mem = self.0.mem();
+        mem.write(addr, lo);
+        mem.write(addr + 1, hi);
+    }
+}
+
+/// Validates a blitzball goal-edit request before queuing it to the game thread.
+pub fn check_blitz_goals_request(comp: u32, player: u32, goals: u32) -> Result<u8, String> {
+    use crate::blitz_scorers::{COMP_LEAGUE, COMP_TOURNAMENT, PLAYERS};
+    let comp_u8 = match comp {
+        1 => COMP_LEAGUE,
+        2 => COMP_TOURNAMENT,
+        _ => return Err(format!("invalid blitz competition {comp} (expected 1 league or 2 tournament)")),
+    };
+    if player as usize >= PLAYERS {
+        return Err(format!("invalid blitz player {player} (expected 0..{})", PLAYERS - 1));
+    }
+    if goals > BLITZ_GOAL_MAX {
+        return Err(format!("goals must be from 0 to {BLITZ_GOAL_MAX}"));
+    }
+    Ok(comp_u8)
+}
+
+/// Sets one player's saved competition goals (`u16` in `LEAGUE_GOALS` or `TOURNEY_GOALS`).
+pub fn set_blitz_goals(
+    save: &mut impl BlitzGoalsSave,
+    comp: u32,
+    player: u32,
+    goals: u32,
+) -> Result<BlitzGoalsChange, String> {
+    let comp_u8 = check_blitz_goals_request(comp, player, goals)?;
+    let before = save.goals(comp_u8, player);
+    #[allow(clippy::cast_possible_truncation)] // checked <= BLITZ_GOAL_MAX (9999)
+    let want = goals as u16;
+    if want != before {
+        save.set_goals(comp_u8, player, want);
+    }
+    let after = save.goals(comp_u8, player);
+    Ok(BlitzGoalsChange { competition: comp_u8, player, goals_before: before, goals_after: after })
+}
+
+/// Why blitzball goals cannot be edited now, or `None` when they can.
+/// Allowed during a match, at half-time, on the stadium menu (`bltz0200`), and on the field once post-Luca
+/// blitzball is unlocked (`STORY_PROGRESS > 582`). Refused with no game, in battle, in the sphere grid,
+/// while saving/loading, during a room change, or before Luca blitzball unlocks.
+#[must_use]
+pub fn gate_blitz_goals(src: &impl Source) -> Option<&'static str> {
+    use crate::blitz_scorers::{off, SAVE_DATA, STORY_AFTER_LUCA};
+    use crate::map_jump::{BATTLE, BATTLE_PENDING, CURRENT_MAP, JUMP_REQUEST};
+    let Some(map) = read_u32(src, CURRENT_MAP) else {
+        return Some("the game is not running");
+    };
+    if no_game_map(map) {
+        return Some("no game is loaded");
+    }
+    if read_u8(src, BATTLE).is_some_and(|v| v != 0) || read_u8(src, BATTLE_PENDING).is_some_and(|v| v != 0) {
+        return Some("not in battle");
+    }
+    if read_u32(src, SPHERE_GRID_RUNNING).is_some_and(|v| v != 0) {
+        return Some("not while the sphere grid is open");
+    }
+    let machine = read_u32(src, SAVE_MACHINE_STATE).unwrap_or(0);
+    let save_screen = read_u32(src, SAVE_SCREEN_STATE).is_some_and(|v| v != 0)
+        && read_u32(src, SAVE_SCREEN_IS_SAVE).is_some_and(|v| v == 1);
+    if matches!(machine, 1..=6 | 0xb..=0x11 | 0x15..=0x1b) || save_screen {
+        return Some("not while a save is written or loaded");
+    }
+    if read_u32(src, JUMP_REQUEST).is_some_and(|v| v != 0) {
+        return Some("not during a room change");
+    }
+    let story = read_u16(src, SAVE_DATA + off::STORY_PROGRESS).unwrap_or(0);
+    if story <= STORY_AFTER_LUCA {
+        return Some("blitzball league is not unlocked yet");
+    }
+    None
+}
+
+/// The blitz-goals cheat job: runs the gate, writes the `u16` goal count on the game thread, and immediately
+/// refreshes the cached `blitz_scorers` snapshot if active so HUD and Lua mods see the change without waiting
+/// for another game tick.
+pub(crate) fn run_set_blitz_goals(exec: &mut ffx_host::exec::Exec, comp: u32, player: u32, goals: u32) -> String {
+    if let Some(why) = gate_blitz_goals(exec.arena()) {
+        return json!({ "ok": false, "error": why }).to_string();
+    }
+    let save = &mut ExecSave(&mut *exec);
+    match set_blitz_goals(save, comp, player, goals) {
+        Ok(c) => {
+            if crate::blitz_scorers::is_active() {
+                let st = crate::blitz::state();
+                let updated = crate::blitz_scorers::read(exec.arena(), &st);
+                crate::blitz_scorers::store(updated);
+            }
+            let comp_name =
+                if c.competition == crate::blitz_scorers::COMP_LEAGUE { "league" } else { "tournament" };
+            eprintln!(
+                "ffx cheats: set blitz goals comp={comp_name} player={}: {} -> {}",
+                c.player, c.goals_before, c.goals_after
+            );
+            json!({
+                "ok": true,
+                "competition": comp_name,
+                "player": c.player,
+                "goals_before": c.goals_before,
+                "goals_after": c.goals_after,
+            })
+            .to_string()
+        }
+        Err(e) => json!({ "ok": false, "error": e }).to_string(),
     }
 }
 
@@ -1484,12 +1660,12 @@ mod tests {
         let mut f = Fake::field();
         f.put32(PRIMER_KNOWN, (1 << 4) | (1 << 19));
         assert_eq!(read_primers(&f), Some((1 << 4) | (1 << 19)));
-        assert!(game_loaded(&Fake::field()));
+        assert!(is_game_loaded(&Fake::field()));
         for map in NO_GAME {
             let mut f = Fake::field();
             f.put32(crate::map_jump::CURRENT_MAP, map);
             assert_eq!(read_primers(&f), None, "map {map}");
-            assert!(!game_loaded(&f), "map {map}");
+            assert!(!is_game_loaded(&f), "map {map}");
         }
     }
 
@@ -1628,5 +1804,86 @@ mod tests {
         let out = run_learn_primers(&mut exec, 1 << 3);
         assert!(out.contains("not in battle"), "{out}");
         assert_eq!(exec.mem().read::<u32>(PRIMER_KNOWN) & (1 << 3), 0);
+    }
+
+    #[test]
+    fn blitz_goals_request_validation_and_writes() {
+        use crate::blitz_scorers::{off, COMP_LEAGUE, COMP_TOURNAMENT, SAVE_DATA};
+
+        assert!(check_blitz_goals_request(0, 0, 10).is_err());
+        assert!(check_blitz_goals_request(3, 0, 10).is_err());
+        assert!(check_blitz_goals_request(1, 60, 10).is_err());
+        assert!(check_blitz_goals_request(1, 0, BLITZ_GOAL_MAX + 1).is_err());
+        assert_eq!(check_blitz_goals_request(1, 0, 24).unwrap(), COMP_LEAGUE);
+        assert_eq!(check_blitz_goals_request(2, 59, BLITZ_GOAL_MAX).unwrap(), COMP_TOURNAMENT);
+
+        let mut mem = MemSave(VecMem::new(SAVE_DATA, 0x2000));
+        // Seed Tidus=25, Wakka=12 in league; Tidus=7 in tournament
+        mem.set_goals(COMP_LEAGUE, 0, 25);
+        mem.set_goals(COMP_LEAGUE, 1, 12);
+        mem.set_goals(COMP_TOURNAMENT, 0, 7);
+
+        let res = set_blitz_goals(&mut mem, 1, 0, 24).unwrap();
+        assert_eq!(res.goals_before, 25);
+        assert_eq!(res.goals_after, 24);
+        assert_eq!(mem.goals(COMP_LEAGUE, 0), 24);
+        assert_eq!(mem.goals(COMP_LEAGUE, 1), 12, "other players untouched");
+        assert_eq!(mem.goals(COMP_TOURNAMENT, 0), 7, "tournament untouched");
+        // Verify exact byte address in g_SaveData
+        assert_eq!(mem.0.read::<u8>(SAVE_DATA + off::LEAGUE_GOALS), 24);
+        assert_eq!(mem.0.read::<u8>(SAVE_DATA + off::LEAGUE_GOALS + 1), 0);
+
+        // Tournament write leaves league untouched
+        let tres = set_blitz_goals(&mut mem, 2, 0, 300).unwrap();
+        assert_eq!(tres.goals_before, 7);
+        assert_eq!(tres.goals_after, 300);
+        assert_eq!(mem.goals(COMP_LEAGUE, 0), 24);
+        assert_eq!(
+            u16::from_le_bytes([
+                mem.0.read::<u8>(SAVE_DATA + off::TOURNEY_GOALS),
+                mem.0.read::<u8>(SAVE_DATA + off::TOURNEY_GOALS + 1),
+            ]),
+            300
+        );
+    }
+
+    #[test]
+    fn blitz_goals_gate_refuses_unsafe_states_and_allows_blitz_and_field() {
+        use crate::blitz_scorers::{off, SAVE_DATA, STORY_AFTER_LUCA};
+        use crate::map_jump::{BATTLE, CURRENT_MAP, JUMP_REQUEST};
+
+        let mut exec = crate::test_support::test_exec(ffx_host::ports::table());
+        for map in NO_GAME {
+            exec.mem().write(CURRENT_MAP, map);
+            assert_eq!(gate_blitz_goals(exec.arena()), Some("no game is loaded"), "map {map}");
+        }
+        exec.mem().write(CURRENT_MAP, 347u32); // blitzball stadium
+        exec.mem().write(SAVE_DATA + off::STORY_PROGRESS, STORY_AFTER_LUCA);
+        assert_eq!(gate_blitz_goals(exec.arena()), Some("blitzball league is not unlocked yet"));
+
+        exec.mem().write(SAVE_DATA + off::STORY_PROGRESS, STORY_AFTER_LUCA + 1);
+        assert_eq!(gate_blitz_goals(exec.arena()), None);
+
+        exec.mem().write(BATTLE, 1u8);
+        assert_eq!(gate_blitz_goals(exec.arena()), Some("not in battle"));
+        exec.mem().write(BATTLE, 0u8);
+
+        exec.mem().write(SPHERE_GRID_RUNNING, 1u32);
+        assert_eq!(gate_blitz_goals(exec.arena()), Some("not while the sphere grid is open"));
+        exec.mem().write(SPHERE_GRID_RUNNING, 0u32);
+
+        exec.mem().write(SAVE_MACHINE_STATE, 3u32);
+        assert_eq!(gate_blitz_goals(exec.arena()), Some("not while a save is written or loaded"));
+        exec.mem().write(SAVE_MACHINE_STATE, 0u32);
+
+        exec.mem().write(JUMP_REQUEST, 1u32);
+        assert_eq!(gate_blitz_goals(exec.arena()), Some("not during a room change"));
+        exec.mem().write(JUMP_REQUEST, 0u32);
+
+        // End-to-end job write on post-Luca stadium map
+        exec.mem().write(SAVE_DATA + off::LEAGUE_GOALS, 25u16);
+        let out = run_set_blitz_goals(&mut exec, 1, 0, 24);
+        assert!(out.contains("\"ok\":true") && out.contains("\"goals_before\":25") && out.contains("\"goals_after\":24"), "{out}");
+        assert_eq!(exec.mem().read::<u16>(SAVE_DATA + off::LEAGUE_GOALS), 24);
     }
 }

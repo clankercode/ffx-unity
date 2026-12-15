@@ -248,6 +248,17 @@ namespace FFXU.Runtime.Looks.Upscale
         }
 
         /// <summary>
+        /// Lane B395, named rule "2D screens at native resolution": a room with no 3D map is not upscaled. Menus and
+        /// other UI Toolkit screens already draw at native resolution; this is the game picture under them. A 3D map
+        /// room, including the airship NavMap, is not a 2D screen.
+        /// </summary>
+        public static bool SkipGameUpscale(bool has3dMap) => !has3dMap;
+
+        /// <summary>The render scale a room should use: 1 on a 2D screen, the setting on a 3D map room.</summary>
+        public static float EffectiveRenderScale(float renderScale, bool has3dMap) =>
+            SkipGameUpscale(has3dMap) ? 1f : renderScale;
+
+        /// <summary>
         /// Returns true when Anime4K's native 2x Depth-to-Space output (<c>2*src</c>) does not match
         /// (<paramref name="dstWidth"/>, <paramref name="dstHeight"/>) and needs a sharp Lanczos-2 resample pass.
         /// </summary>

@@ -77,6 +77,7 @@ namespace FFXU.Modding
             primers.Set("list", DynValue.NewCallback((c, a) => PrimerList(m), "list"));
             primers.Set("scan", DynValue.NewCallback((c, a) => PrimerScan(m, a), "scan"));
             primers.Set("last", DynValue.NewCallback((c, a) => PrimerLast(m), "last"));
+            if (m.Manifest.Api >= 23) Api23Primers(m, primers); // lane B396
             ffxu.Set("primers", ReadOnly(m, primers, "ffxu.primers"));
         }
 
@@ -180,7 +181,10 @@ namespace FFXU.Modding
             if (result == null) return DynValue.Nil;
             if (m.PrimerScanValue != null && ReferenceEquals(m.PrimerScanSeen, result)) return m.PrimerScanValue;
             m.PrimerScanSeen = result;
-            m.PrimerScanValue = PrimerResultTable(m, result);
+            // review B396: the whole build is one host call (one charge), not one a row (API 18 builds every row now)
+            if (m.Budget.Active) m.Budget.BeginHost();
+            try { m.PrimerScanValue = PrimerResultTable(m, result); }
+            finally { if (m.Budget.Active) m.Budget.EndHost(); }
             return m.PrimerScanValue;
         }
 
@@ -196,6 +200,7 @@ namespace FFXU.Modding
             t.Set("milliseconds", DynValue.NewNumber(result.Milliseconds));
             t.Set("bytes_read", DynValue.NewNumber(result.BytesRead));
             if (result.Error != null) t.Set("error", DynValue.NewString(result.Error));
+            if (m.Manifest.Api >= 23) return PrimerResultTableLazy(m, result, t); // lane B396: rows built on read
             var saves = new Table(script);
             for (int i = 0; i < result.Saves.Count; i++)
             {
