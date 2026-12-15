@@ -149,7 +149,7 @@ namespace FFXU.Tests.EditMode
         {
             var bytes = new byte[SaveLibrary.SaveSize];
             for (int i = 5; i < 12; ++i) bytes[i] = None;
-            Array.Copy(header, bytes, header.Length);
+            Array.Copy(header, 0, bytes, 5, header.Length);
             for (int i = 0; i < 3; ++i) bytes[FrontLine + i] = None;
             for (int i = 0; i < 17; ++i) bytes[Reserve + i] = None;
             Array.Copy(front, 0, bytes, FrontLine, front.Length);
@@ -191,8 +191,10 @@ namespace FFXU.Tests.EditMode
                 for (int i = 5; i < 12; ++i) bytes[i] = 0xff;
                 bytes[5] = 2;
                 for (int i = 0; i < 3; ++i) bytes[FrontLine + i] = 0xff;
+                for (int i = 0; i < 17; ++i) bytes[Reserve + i] = 0xff;
                 bytes[FrontLine] = 2;
                 const int member = 0x40 + 0x55cc + 2 * 0x94;
+                bytes[member + 0x2c] = 0x11;
                 bytes[member + 0x1c] = 0x34; bytes[member + 0x1d] = 0x12;
                 bytes[member + 0x24] = 0x45; bytes[member + 0x25] = 0x23;
                 bytes[member + 0x3b] = 12;
@@ -252,12 +254,12 @@ namespace FFXU.Tests.EditMode
 
             // Developer save 44: Seymour (a guest) has the joined flag and is in neither slot list.
             byte[] seymour = { 0, 1, 2, 3, 4, 5, 7, 8, 9, 10 };
-            var guest = ReadPartyOf(PartySave(new byte[] { 2, 0, 1, 3, 4 }, new byte[] { 2, 0, 1 }, new byte[] { 3, 4 }, seymour, seymour));
-            Assert.That(Ids(guest), Is.EqualTo(new[] { 2, 0, 1, 3, 4 }), "Seymour alone by his flag is not a party member");
+            var guest = ReadPartyOf(PartySave(new byte[] { 2, 0, 1, 3, 4, 5 }, new byte[] { 2, 0, 1 }, new byte[] { 3, 4, 5 }, seymour, seymour));
+            Assert.That(Ids(guest), Is.EqualTo(new[] { 2, 0, 1, 3, 4, 5 }), "Seymour alone by his flag is not a party member");
 
-            // Seymour in the front line is shown, as the save has him.
-            var withGuest = ReadPartyOf(PartySave(new byte[] { 2, 7, 1 }, new byte[] { 2, 7, 1 }, new byte[] { 3, 4 }, seymour, seymour));
-            Assert.That(Ids(withGuest), Is.EqualTo(new[] { 2, 7, 1, 3, 4 }));
+            // Seymour in the front line is shown, as the save has him (Tidus is away and still listed after the reserve).
+            var withGuest = ReadPartyOf(PartySave(new byte[] { 2, 7, 1, 3, 4, 5 }, new byte[] { 2, 7, 1 }, new byte[] { 3, 4, 5 }, seymour, seymour));
+            Assert.That(Ids(withGuest), Is.EqualTo(new[] { 2, 7, 1, 3, 4, 5, 0 }));
         }
 
         [Test]
@@ -274,6 +276,52 @@ namespace FFXU.Tests.EditMode
             var single = ReadPartyOf(PartySave(new byte[] { 0 }, new byte[] { 0, None, None }, Array.Empty<byte>(), aeons, aeons));
             Assert.That(Ids(single), Is.EqualTo(new[] { 0 }));
             Assert.That(single[0].FrontLine, Is.True);
+        }
+
+        [Test]
+        public void ReadPartyRejectsCorruptShortUnjoinedAndAeonEntriesAndReadsOldSaveSize()
+        {
+            // All-zero save (front/reserve bytes are 0 = Tidus, but ply_save flags are 0): nobody joined, no phantom Tidus.
+            Assert.That(SaveLibrary.ReadParty(new byte[SaveLibrary.SaveSize]), Is.Empty, "zeroed save has no joined party");
+
+            // All-0xff corrupt save (flags byte has unused high bits 0xe0 set): never lists junk.
+            var allFf = new byte[SaveLibrary.SaveSize];
+            Array.Fill(allFf, (byte)0xff);
+            Assert.That(SaveLibrary.ReadParty(allFf), Is.Empty, "0xff-filled corrupt save lists nobody");
+
+            // Short / truncated byte spans: empty without throwing.
+            Assert.That(SaveLibrary.ReadParty(ReadOnlySpan<byte>.Empty), Is.Empty);
+            Assert.That(SaveLibrary.ReadParty(new byte[64]), Is.Empty);
+            Assert.That(SaveLibrary.ReadParty(new byte[SaveLibrary.MinPartySaveSize - 1]), Is.Empty);
+
+            // PS2 / developer save length (0x64f8, without PC's 0x408-byte tail): reads the full party cleanly.
+            byte[] all7 = { 0, 1, 2, 3, 4, 5, 6 };
+            var fullPc = PartySave(new byte[] { 1, 2, 6 }, new byte[] { 1, 2, 6 }, new byte[] { 3, 0, 4, 5 }, all7, all7);
+            var ps2Sized = new byte[0x64f8];
+            Array.Copy(fullPc, ps2Sized, ps2Sized.Length);
+            var fromPs2 = SaveLibrary.ReadParty(ps2Sized);
+            Assert.That(Ids(fromPs2), Is.EqualTo(new[] { 1, 2, 6, 3, 0, 4, 5 }));
+            Assert.That(Lines(fromPs2), Is.EqualTo(new[] { true, true, true, false, false, false, false }));
+
+            // Unjoined characters in front/reserve slots, aeons in both front and reserve, and garbage IDs (>=18) are skipped.
+            var unjoinedAndAeons = PartySave(
+                header: new byte[] { 0, 1, 2 },
+                front: new byte[] { 0, 8, 2 },        // Tidus joined, Valefor aeon (8), Auron NOT joined
+                reserve: new byte[] { 9, 17, 18, 99, 254, 4, 5 }, // aeons + junk + Wakka joined + Lulu NOT joined
+                inPartyNow: new byte[] { 0, 4, 8, 9, 17 },
+                joined: new byte[] { 0, 4, 8, 9, 17 });
+            var filtered = SaveLibrary.ReadParty(unjoinedAndAeons);
+            Assert.That(Ids(filtered), Is.EqualTo(new[] { 0, 4 }), "only joined party members 0..7 are listed; unjoined and aeons skipped");
+            Assert.That(Lines(filtered), Is.EqualTo(new[] { true, false }));
+
+            // Corrupt language byte (255) and a 20-byte name without a NUL terminator never throw.
+            var weirdName = PartySave(new byte[] { 0 }, new byte[] { 0 }, Array.Empty<byte>(), new byte[] { 0 }, new byte[] { 0 });
+            weirdName[0xc] = 255;
+            for (int i = 0; i < 20; i++) weirdName[0x40 + 0x634c + i] = (byte)(0x30 + i);
+            var one = SaveLibrary.ReadParty(weirdName);
+            Assert.That(one, Has.Count.EqualTo(1));
+            Assert.That(one[0].Language, Is.EqualTo(255));
+            Assert.That(one[0].Name, Has.Length.EqualTo(20));
         }
 
         [Test]
