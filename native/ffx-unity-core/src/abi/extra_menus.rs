@@ -37,6 +37,7 @@ mod tests {
 
     #[test]
     fn abi_rejects_null_game_null_buffer_and_short_cap() {
+        assert_eq!(crate::extra_menus::BYTES, 3300);
         let mut buf = [0u8; crate::extra_menus::BYTES];
         let mut short = [0u8; 64];
         let cap = u32::try_from(buf.len()).unwrap();
@@ -44,6 +45,7 @@ mod tests {
             assert_eq!(ffxu_extra_menus_state(ptr::null_mut(), buf.as_mut_ptr(), cap), 0);
             assert_eq!(ffxu_extra_menus_state(ptr::null_mut(), ptr::null_mut(), cap), 0);
             assert_eq!(ffxu_extra_menus_state(ptr::null_mut(), short.as_mut_ptr(), 64), 0);
+            assert_eq!(ffxu_extra_menus_state(ptr::null_mut(), buf.as_mut_ptr(), cap - 1), 0);
         }
     }
 }

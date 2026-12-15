@@ -3824,6 +3824,12 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   FSR at scale 1.00 (SMAA or x2 texture-animation blending); the NavMap's 48 overlay layers are upscaled below scale
   1 (own rule if the owner wants it sharp); `GameUpscalePass.NoteProbe` scans the command line each call (cache it);
   B123's pc-menu open gates flip between runs on an idle box (release 199: open_cold 9.46 then 5.30 ms on x-left).
+- blitz-scorers-cheat LANDED 8e718cb0a (lane c8251693a, outside agent; Opus-high review: land with follow-ups, mod
+  API 25, merged with B389/B395/B396; batch 34 POSTLAND OK, native + 403/403; owner check 366). Follow-ups: a first
+  name miss reads `macro:macrodic` on the main thread once per session (rely on the boundary refresh); the umbrella
+  `ffx_unity.h` lacks the blitz, classic, core and sphere_grid headers; no live read at the stadium menu or in a
+  match; `SetBlitzGoals` (like every cheat) charges no mod Budget; Auto labelling at the stadium menu unchecked;
+  smoke.c on ffxu-dev reuses return codes 7, 10, 33 and 36 (a failure there names two checks).
 - B396 primer-scan-budget LANDED ec66eda72 (lane b268b2aef; Opus-high review: land with follow-ups, merged with B391 and
   moved to mod API 23). Batch 32 POSTLAND OK (compile + 372/372). Owner check 364. Follow-ups: the one-time migration
   turns Primer Helper on for players who chose Off while Off was the default (no record of that choice); "Open log

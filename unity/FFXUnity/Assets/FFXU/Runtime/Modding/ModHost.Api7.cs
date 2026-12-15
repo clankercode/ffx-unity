@@ -19,6 +19,7 @@ namespace FFXU.Modding
             var blitz = new Table(m.Script);
             blitz.Set("state", DynValue.NewCallback((c, a) => BlitzStateOf(m), "state"));
             if (m.Manifest.Api >= 21) Api21Blitz(m, blitz); // lane B384
+            if (m.Manifest.Api >= 25) Api25Blitz(m, blitz);
             ffxu.Set("blitz", ReadOnly(m, blitz, "ffxu.blitz"));
         }
 

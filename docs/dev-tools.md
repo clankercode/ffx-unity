@@ -259,7 +259,7 @@ A live resize used to show black frames on Linux. Unity's X11 window keeps Forge
 
 Player check: `--selftest-resize --devsave=7 --assume-focus [--resize-count=100] [--resize-via=wm|unity] [--resize-drag] [--resize-guard=off] [--resize-strict] [--resize-shots=DIR]`. It waits for a lit scene, then resizes the window N times, either jumping through six sizes or dragging in 33 ms steps. It watches two things. Unity's own frame: each end-of-frame capture is read back at 64×36. The X window: the middle row is read every 1 ms through xcb. It fails on any black frame on either. A dark strip at a growing edge (the area the window gains, until Unity draws at the new size) is counted and logged; `--resize-strict` fails it too. Removing it would need `_NET_WM_SYNC_REQUEST`, which Unity's X11 window doesn't implement. It works only on an X11/XWayland window (x-boss hidden runs, or `--api glcore`), not under `-force-wayland`.
 
-Pictures at every shape: `--selftest-aspects --assume-focus --aspect-scene=field|battle|esc|movie|cutscene|overlays|devpanel|devpanel-compact [--devsave=N] [--battle=F,G,N] [--aspect-sizes=WxH,...] [--aspect-shots=DIR]`. It waits for the scene, then sets each size in turn and saves `SCENE-WxH.png` (in DIR, which is relative to the data folder unless absolute; `aspect-shots` by default). The default sizes are 4:3, 16:9, 21:9, 32:9, 1:2 and 9:16, at most 1920×1080. Each size logs an `ffx aspects:` line with the viewport frame, the safe area and the cutscene cap's strength (`devpanel` also logs the panel scale, checks B11 safe-area containment, and clicks the panel's Snapshot and Actors buttons through a virtual mouse at scaled screen coordinates). Field, battle and Esc pictures hold the game, so every shape shows the same moment; with `esc`, `--battle=F,G,N` opens the menu in that battle. For the welcome screen, use `--selftest-firstrun=shots` with `--size`.
+Pictures at every shape: `--selftest-aspects --assume-focus --aspect-scene=field|battle|esc|movie|cutscene|overlays|devpanel|devpanel-compact [--devsave=N] [--battle=F,G,N] [--aspect-sizes=WxH,...] [--aspect-shots=DIR]`. It waits for the scene, then sets each size in turn and saves `SCENE-WxH.png` (in DIR, which is relative to the data folder unless absolute; `aspect-shots` by default). The default sizes are 4:3, 16:9, 21:9, 32:9, 1:2 and 9:16, at most 1920×1080. Each size logs an `ffx aspects:` line with the viewport frame, the safe area and the cutscene cap's strength (`devpanel` also logs the panel scale, checks B11 safe-area containment, and clicks the panel's Snapshot and Actors buttons through a virtual mouse at scaled screen coordinates). Field, battle and Esc pictures hold the game, so every shape shows the same moment; with `esc`, `--battle=F,G,N` opens the menu in that battle. For the welcome screen, use `--selftest-firstrun=shots` with `--size`. With `settings`, `--settings-page=N` reopens Settings on page N, and `--settings-pages=A,B,...` shoots every listed page at every size (`settings-PAGE-WxH.png`) and logs an `ffx aspects: settings layout` line per page and size (rows, described, the most lines a description wraps to, and any that overlaps or is clipped; a bad one fails the run; lane B406 review).
 
 ## Character pose check
 
@@ -1101,6 +1101,8 @@ The game's message windows fade by the game's own opening and closing: the drawn
   two fast-scroll laps, verifies Yojimbo / Magus Sisters' reachable Abilities tab ("can't learn abilities")
   and clean Back, verifies mouse-only prev/next aeon switching inside Attributes, and checks keyboard-only
   and gamepad-only tab switching, roster scrolling, and 1-Back exit from the Status/Roster view.
+  Lane B410 adds `--aeon-skip-aeons` (runs Customize only) and checks that every Customize gear row names its
+  owner character, marks worn pieces, and carries sell prices from `arms_rate.bin`.
   The tutorial pages: Triangle › Aeons (slot 7) and Customize (slot 9) are drawn from the game's state (`ffxu_extra_menus_state`), and any other tutorial step gets a frame with its help line. "Skip tutorial" (lower left, End, pad L3) ends the tutorial through the cutscene skip's tutorial path. Settings › Game › "Story tutorials: Skip" (default) skips each one as it opens; command line `--tutorial-skip=on|off` (automated runs default to off).
 - `--selftest-button-prompt --language=en --assume-focus [--prompt-line=TEXT] [--prompt-shots=DIR]` takes pictures of a button prompt for the keyboard, an Xbox pad and a PlayStation pad, and fails when a label is missing. Use `--prompt-line='{09:30}{0b:32}: Go down.'`, which draws that line in the check's own window at the title. Without it, the check plays from New Game until a prompt appears, which the opening does not reach within its time limit.
 
@@ -1535,6 +1537,13 @@ tools/native.sh install-unity" (the player also logs that warning once per run).
 inflict Doom on the Ronso-teachable fiend, verifies the shared badge row (`DOOM n`, Ronso icon, `C 0/10`) has zero
 overlaps against fiend bars/badges in Remastered, Classic (bare pulsing Doom digits only), after Doom ticks down, and at
 1.5× UI scale, measures fiend-bar jitter before (raw head) vs after (smoothed head), and logs A/B/A/B 3-enemy battle cost.
+
+`--selftest-blitz-scorers-editor --devsave=82 --mods --assume-focus [--scorers-editor-shots=DIR]` (review of
+blitz-scorers-cheat, Mod API 25) switches on a copy of the bundled `blitz-scorers-editor`, reads
+`ffxu_blitz_competition_scorers` for auto, Spira League and Yevon Cup on the field, sets the top league scorer's saved
+goals +7 through `ffxu_set_blitz_goals` and reads them back, presses the mod's +1 on Esc › Mods with "Allow cheat mods"
+off (refused toast, unchanged) and on (one more), writes the first value back, and saves `01-mods-table.png`,
+`02-refused.png` and `03-plus-one.png`.
 
 `--selftest-boss-bars=boss|fiends|classic|cost|shot --devsave=N --battle=F,G,N --mods --assume-focus [--boss-bars-shots=DIR]
 [--boss-bars-shot-tag=NAME] [--boss-bars-attack] [--boss-bars-sensor] [--boss-bars-peers] [--boss-bars-clip=S]
