@@ -27,7 +27,9 @@ namespace FFXU.Runtime.UI.SphereGrid
     {
         internal const int Bytes = 4096, MaxEntries = 64, NameBytes = 22, HelpBytes = 128;
         internal const int EntriesAt = 176, EntryBytes = 32, HelpAt = 40;
-        internal const short CommandPanel = 7, ItemsPanel = 8, ConfirmPanel = 0xb;
+        internal const short StatusPanel = 1, SpecialPanel = 2, SkillPanel = 3,
+            WhiteMagicPanel = 4, BlackMagicPanel = 5, HintPanel = 6,
+            CommandPanel = 7, ItemsPanel = 8, ConfirmPanel = 0xb;
 
         /// <summary>The panels whose rows are named by <c>MsMenuGetText(9, id)</c>: 6, 7, 9, 10, 11.</summary>
         internal static bool MenuTextPanel(int panel) => panel is 6 or 7 or 9 or 10 or 11;

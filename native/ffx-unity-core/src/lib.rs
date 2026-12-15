@@ -10,6 +10,7 @@ mod atel_shadow; // lane C2 (atel-vm): the record the C# Atel VM replays, only u
 mod atel_stall;
 mod atel_view; // lane B68 (atel-view): script disassembly and live worker sampling
 mod audio;
+mod autobattle; // lane B432 (smart-autobattle): battle-pad takeover & command inspection for Lua API 31
 mod battle;
 mod battle_cameras; // lane B52 (battle-cameras)
 mod buses; // lane B24 (audio-buses)

@@ -7,6 +7,11 @@ behind), and the frames in between never exist to draw. This page is how that co
 
 ## How to measure
 
+For live per-frame telemetry without restarting under `--host-cost`, press **Shift+F9** (or `~` › **Frame telemetry**,
+lane B433) or pass `--telemetry` / `--telemetry-csv=PATH`. The six `host_cost.rs` hooks are chained at boot behind a
+relaxed atomic toggle (`ffxu_telemetry_set_enabled`: off = zero recording) feeding a lock-free 512-row ring alongside
+Unity's 600-frame main-thread breakdown, render thread, GPU, and per-mod Lua timings (`docs/dev-tools.md`).
+
 `--selftest-host-cost=PLAN` (`Runtime/SelfTests/HostCostTest.cs`) runs one measurement per entry of PLAN, each
 `save[b]@speed`: a developer save, `b` for a fresh battle there (`--host-cost-battle=FIELD,GROUP,FORMATION`, default `3,0,0`, fought by
 the game's auto-battle), at a game speed, for `--host-cost-seconds` (default 6). It implies `--host-cost`, which sets

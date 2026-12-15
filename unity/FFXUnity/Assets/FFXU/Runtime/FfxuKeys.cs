@@ -102,7 +102,7 @@ namespace FFXU.Runtime
             Fixed(FfxuAction.SpeedChord, "speed-chord", "Game speed", Key.None, "Ctrl+Shift+↑ ↓"),
             Fixed(FfxuAction.SkipScene, "skip-scene", "Skip a scene", Key.None, "Ctrl+Shift+→"),
             Fixed(FfxuAction.ClickToMove, "click-to-move", "Click to move / talk", Key.None, "Left click · Tap"),
-            Fixed(FfxuAction.FrameTimes, "frame-times", "Frame times (developer)", Key.F9, "F9"),
+            Fixed(FfxuAction.FrameTimes, "frame-times", "Frame times / telemetry (developer)", Key.F9, "F9 · Shift+F9"),
             Fixed(FfxuAction.DeveloperPanel, "developer", "Developer panel", Key.F12, "F12 · Shift+F12"),
             // lane B44: the debug launcher (dev builds). DIK 0x29: the game's default table binds nothing to it.
             Fixed(FfxuAction.DebugLauncher, "debug-launcher", "Debug launcher (developer)", Key.Backquote, "~"),

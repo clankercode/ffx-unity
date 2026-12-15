@@ -165,18 +165,20 @@ namespace FFXU.Tests
         [Test]
         public void Api30IsGatedAndOlderModsSeeNoAbilitiesTableOrCuratorCheats()
         {
-            WriteMod("old29", "ffxu.log('ab=' .. tostring(ffxu.abilities) .. ' un=' .. tostring(ffxu.cheats.unlearn_ability))\n", 29, cheats: true);
+            WriteMod("old29", "ffxu.log('ab=' .. tostring(ffxu.abilities) .. ' un=' .. tostring(ffxu.cheats.unlearn_ability)"
+                + " .. ' auto=' .. tostring(ffxu.autobattle) .. ' files=' .. tostring(ffxu.files))\n", 29, cheats: true);
             WriteMod("new30",
                 "ffxu.log('ab=' .. type(ffxu.abilities) .. ' ch=' .. type(ffxu.abilities.character) .. ' sel=' .. type(ffxu.abilities.selection)"
                 + " .. ' cmd=' .. type(ffxu.abilities.command) .. ' kept=' .. type(ffxu.abilities.kept) .. ' pa=' .. type(ffxu.abilities.page_action)"
-                + " .. ' un=' .. type(ffxu.cheats.unlearn_ability) .. ' le=' .. type(ffxu.cheats.learn_ability) .. ' ku=' .. type(ffxu.cheats.keep_unlearned))\n",
+                + " .. ' un=' .. type(ffxu.cheats.unlearn_ability) .. ' le=' .. type(ffxu.cheats.learn_ability) .. ' ku=' .. type(ffxu.cheats.keep_unlearned)"
+                + " .. ' auto=' .. tostring(ffxu.autobattle) .. ' files=' .. tostring(ffxu.files))\n",
                 30, cheats: true);
             var host = Load();
-            Assert.That(ModManifest.CurrentApi, Is.GreaterThanOrEqualTo(30));
+            Assert.That(ModManifest.CurrentApi, Is.EqualTo(31));
             Assert.That(host.Find("old29").Running, Is.True, host.Find("old29").Error);
             Assert.That(host.Find("new30").Running, Is.True, host.Find("new30").Error);
-            Assert.That(LoggedText("old29", "ab=nil un=nil"), Is.True);
-            Assert.That(LoggedText("new30", "ab=table ch=function sel=function cmd=function kept=function pa=function un=function le=function ku=function"), Is.True);
+            Assert.That(LoggedText("old29", "ab=nil un=nil auto=nil files=nil"), Is.True, "an API 29 mod sees neither API 30 nor API 31");
+            Assert.That(LoggedText("new30", "ab=table ch=function sel=function cmd=function kept=function pa=function un=function le=function ku=function auto=nil files=nil"), Is.True, "an API 30 mod sees API 30 but not API 31");
         }
 
         // ---- reads -------------------------------------------------------------------------------------------------
