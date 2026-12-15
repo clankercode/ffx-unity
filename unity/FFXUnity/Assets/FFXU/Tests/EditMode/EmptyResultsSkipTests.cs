@@ -200,6 +200,31 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void AStealAloneShowsWithTheAutoBattleSkipOnAndIsTappedOnlyWhereItsRuleSays()
+        {
+            // lane B430 with lane B411: with the results skip of auto battle on, a steal still shows the screen,
+            // and only the waits that rule names are tapped for it, never the skip's own Confirm
+            var skip = new EmptyResultsSkip();
+            int taps = 0;
+            Func<int, bool> tap = _ => { taps++; return true; };
+            skip.Observe(Snap(true, 100, null, 1, ((ushort)0x2000, (byte)1)));
+            uint[] path = { 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1a, 0x1a, 0x1a };
+            uint update = 10;
+            foreach (uint state in path)
+            {
+                int before = taps;
+                Assert.That(skip.Step(EmptyFlee(state), true, update, 1, tap, true), Is.False,
+                    $"state {state}: a steal shows the screen, with the auto-battle skip on or off");
+                if (taps > before)
+                    Assert.That(AutoBattleResultsSkip.Taps(state, false), Is.True,
+                        $"state {state}: tapped only where the shown screen's rule says");
+                update++;
+            }
+            Assert.That(taps, Is.GreaterThan(0), "the shown screen's own waits are tapped for auto battle");
+            Assert.That(skip.Skipping, Is.False);
+        }
+
+        [Test]
         public void NoTapWhileTheGameIsPausedOrTheSameUpdateIsDrawnAgain()
         {
             var skip = new EmptyResultsSkip();
