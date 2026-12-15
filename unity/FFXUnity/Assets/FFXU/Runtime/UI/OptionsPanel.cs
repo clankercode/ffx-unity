@@ -217,7 +217,7 @@ namespace FFXU.Runtime.UI
             // lane B11 (viewport): how wide a cutscene is drawn on a wider window; past it the strips are dimmed and soft
             ChoiceRow(0, "Cutscene width", Viewport.CutsceneWidthNames, () => Mathf.Clamp(Run().CutsceneWidth, 0, 2), i =>
             { _prefs.CutsceneWidth = i; ApplyGraphics(Run()); }, overrideArg: "cutscene-width",
-                description: "How wide a cutscene picture is drawn on a wider window. Past it the strips are dimmed and blurred.");
+                description: "In cutscenes on a wider window, the side strips past this width are dimmed and blurred, not cut off.");
             // lane B84 (battle-hud): how wide the UI lays out on landscape widescreen (live on change; portrait/below 4:3 stay B11)
             bool uiLayoutPinned = SafeArea.ParseLayout(GameSettings.Arg("ui-layout") ?? GameSettings.Arg("ui-width")) != null;
             ChoiceRow(0, "UI layout", SafeArea.LayoutNames, () => Mathf.Clamp(Run().UiLayout, 0, SafeArea.LayoutNames.Length - 1), i =>
