@@ -273,6 +273,96 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void AdjacentWalkingRevealDoesNotRestartOrStallEarlierCells()
+        {
+            // Review B397: revealing an adjacent cell (within the 3-cell Gaussian blur radius, as happens on every
+            // walking step at x1 and x4) must NOT restart or stretch the reveal schedule of cells already fading,
+            // and settled bytes must match MapFog.BuildSmoothMask bit-for-bit.
+            var start = new byte[MapFog.BitmapBytes];
+            RevealDiamond(start, 10, 10);
+
+            var step1 = (byte[])start.Clone();
+            int bitA = 20 * MapFog.GridSize + 20;
+            step1[bitA >> 3] |= (byte)(1 << (bitA & 7));
+
+            var step2 = (byte[])step1.Clone();
+            int bitB = 20 * MapFog.GridSize + 21; // immediately east of (20, 20)
+            step2[bitB >> 3] |= (byte)(1 << (bitB & 7));
+
+            var refStep1 = new byte[MapFog.SmoothSize * MapFog.SmoothSize];
+            var refStep2 = new byte[MapFog.SmoothSize * MapFog.SmoothSize];
+            var scratchA = new float[refStep1.Length];
+            var scratchB = new float[refStep1.Length];
+            MapFog.BuildSmoothMask(step1, refStep1, scratchA, scratchB);
+            MapFog.BuildSmoothMask(step2, refStep2, scratchA, scratchB);
+
+            int idxA = (20 * 2) * MapFog.SmoothSize + (20 * 2);
+            byte refA = refStep1[idxA];
+
+            var state = new MapFogRevealState(0.5f);
+            var outBytes = new byte[MapFog.SmoothSize * MapFog.SmoothSize];
+            state.ApplyBitmap(start, 10.0, outBytes, snap: true);
+
+            // Reveal cell (20, 20) at t = 10.0.
+            state.ApplyBitmap(step1, 10.0, outBytes, snap: false);
+            Assert.That(state.IsAnimating, Is.True);
+            Assert.That(outBytes[idxA], Is.EqualTo(0));
+
+            // Halfway through (20, 20)'s fade (t = 10.25), walk east and reveal adjacent cell (21, 20).
+            state.Tick(10.25, outBytes);
+            state.ApplyBitmap(step2, 10.25, outBytes, snap: false);
+
+            // At t = 10.30 (0.30 s after A revealed, 0.05 s after B): A must keep advancing on its original t=10.0
+            // smoothstep curve (>= Ease(0.6) * refA), not stall at Ease(0.1) from a restarted timer.
+            state.Tick(10.30, outBytes);
+            int minAt030 = Mathf.RoundToInt(refA * MapFogRevealState.Ease(0.6f)) - 2;
+            Assert.That((int)outBytes[idxA], Is.GreaterThanOrEqualTo(minAt030),
+                $"cell (20,20) stalled when adjacent cell (21,20) revealed (got {outBytes[idxA]}, expected >= {minAt030})");
+
+            // At t = 10.50 (exact 0.50 s after A revealed): A's own contribution is complete (>= refA).
+            state.Tick(10.50, outBytes);
+            Assert.That(outBytes[idxA], Is.GreaterThanOrEqualTo(refA),
+                $"cell (20,20) did not finish on its original 0.5 s schedule (got {outBytes[idxA]}, refAlone={refA})");
+            Assert.That(state.IsAnimating, Is.True, "cell (21,20) is still halfway through its fade");
+
+            // At t = 10.75 (0.50 s after B revealed): animation settles and matches BuildSmoothMask bit-for-bit.
+            state.Tick(10.75, outBytes);
+            Assert.That(state.IsAnimating, Is.False);
+            Assert.That(state.Tick(11.00, outBytes), Is.False, "settled Tick must do no work");
+            for (int i = 0; i < outBytes.Length; i++)
+                Assert.That(outBytes[i], Is.EqualTo(refStep2[i]), $"settled byte mismatch at texel {i}");
+        }
+
+        [Test]
+        public void BrandNewMarkerAdjacentToRevealedCellFadesInFromZero()
+        {
+            // Review B397: when walking into an adjacent cell, the previous cell's Gaussian blur already bleeds >0.05
+            // into the unrevealed neighbour; a marker newly discovered in that adjacent cell must still fade 0 -> 1
+            // instead of popping immediately at alpha 1.0, while the already-revealed edge marker stays at 1.0.
+            var before = new byte[MapFog.BitmapBytes];
+            RevealDiamond(before, 10, 10); // reveals up to (12, 10); (13, 10) is unrevealed but receives blur bleed
+            var after = (byte[])before.Clone();
+            RevealDiamond(after, 11, 10);  // reveals (13, 10) right next to (12, 10)
+
+            using var renderer = new MapRenderer();
+            float ox = -500f, oz = 500f, cell = 40f;
+            renderer.SetFog(true, false, ox, oz, cell, before, true, now: 10.0);
+            renderer.SetFog(true, false, ox, oz, cell, after, true, now: 11.0);
+            Assert.That(renderer.FogAnimating, Is.True);
+
+            var edgeOld = new Vector3(ox + 12.5f * cell, 0f, oz - 10.5f * cell);
+            var adjacentNew = new Vector3(ox + 13.5f * cell, 0f, oz - 10.5f * cell);
+
+            Assert.That(renderer.SampleFogMarkerAlpha(edgeOld, 11.0), Is.EqualTo(1f), "already-revealed edge marker stays opaque");
+            Assert.That(renderer.SampleFogMarkerAlpha(adjacentNew, 11.0), Is.LessThan(0.05f), "newly revealed adjacent marker must start hidden");
+            Assert.That(renderer.SampleFogMarkerAlpha(edgeOld, 11.25), Is.EqualTo(1f), "already-revealed edge marker stays opaque mid-fade");
+            Assert.That(renderer.SampleFogMarkerAlpha(adjacentNew, 11.25), Is.InRange(0.35f, 0.65f), "newly revealed adjacent marker is mid-fade at +0.25 s");
+            renderer.TickFog(11.6);
+            Assert.That(renderer.FogAnimating, Is.False);
+            Assert.That(renderer.SampleFogMarkerAlpha(adjacentNew, 11.6), Is.EqualTo(1f));
+        }
+
+        [Test]
         public void MaskRebuildsWhenBitsChangedWhileFogWasOff()
         {
             // Review B371: bits the game revealed (or another fog room's bitmap) while Fog of war was off must show
