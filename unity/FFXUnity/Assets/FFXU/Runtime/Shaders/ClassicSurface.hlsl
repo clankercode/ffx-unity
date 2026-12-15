@@ -25,7 +25,7 @@ float4 _UVSets, _ScrollTex0, _ScrollTex1, _ScrollN1, _ScrollN2, _SpecularColour;
 float4 _SceneTan, _LayerRect, _LayerUV, _LayerTransform;
 float4x4 _SceneView;
 float _FogEffect, _AlphaThreshold, _UvMorphSet, _Morph, _HasCube, _Shininess, _MultiTexBlend, _MapPanY;
-float _LayerAlpha, _LayerOverlay; // lane B164: runtime 2D layer alpha (0..1) and UI prerender overlay flag
+float _LayerAlpha, _LayerOverlay, _LayerOffsetX; // lane B164/B380: runtime 2D layer alpha (0..1), UI prerender overlay flag, and ultrawide NDC X offset
 // review (B249): a 2D layer's own AlphaThreshold and the cut on its texture's alpha (the game's preTransparent pass)
 float _LayerCut, _TexCut;
 float _ShadowReceive; // lane R7: 1 on the surfaces that take real-time shadows (Look/Shadows)
@@ -186,7 +186,7 @@ Varyings Vert(Attributes i) {
         px=px*_LayerTransform.x+_LayerTransform.z;
         py=py*_LayerTransform.y+_LayerTransform.w;
     }
-    float x=(px-256)/256*scaleX+_ffx_layer_window.z;
+    float x=(px-256)/256*scaleX+_ffx_layer_window.z+_LayerOffsetX;
     float y=(-(py-224)/224+_ffx_layer_window.w)*_ffx_layer_window.y+_ffx_layer_window.x;
     float zClip;
     if (_LayerOverlay>.5) zClip=.5;
