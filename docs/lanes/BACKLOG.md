@@ -3960,3 +3960,9 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   during "The battle is ending…" has no live run; (b) END_KIND 5 leaves +0xd0 = 5 for the field (harmless before a
   load); (c) trace Aeon Overdrives / Grand Summons at ×1 with --summon-trace to confirm the 120-update margin;
   (d) mirror the native forced-end line into the Unity log.
+- B439 yuna-wedding-outfit LANDED 4c224f315 (Opus-high review: land with follow-ups, no fixes; ids checked from game
+  data: c121/c043 are the dress, c122/c044 Seymour's; tests fail first shown; batch 63 POSTLAND OK 470/479, 9
+  skipped). Owner check 397. Follow-ups: (a) authored cloth chain for the dress's back panel (with B438
+  costume-cloth); (b) a self-test option to walk a chosen party member, so field clips can show Yuna; (c) sizeRatio
+  for canonical-rig swaps (x2_*, c121, c043) should use shared bones only or skip; (d) `--md-low-hp` is fragile on
+  devsave 105, a +10 mesh leak-test blip once.

@@ -2767,6 +2767,13 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      with Load pressed mid-animation should finish on its own first.
      Result:
 
+397. **Yuna's wedding dress** (B439 yuna-wedding-outfit, 4c224f315). Settings › Graphics › Character models › Yuna
+     now offers FFX / FFX-2 / Wedding dress. Pick Wedding dress: Yuna wears it in the field, in battle and in the
+     menus, in both looks (Classic uses the game's low-poly dress, which has no eyelids, so it doesn't blink). Check
+     her scale, the staff grip and the long back panel while she runs. Without FFX-2 data only the FFX-2 button greys
+     out; Wedding dress still works.
+     Result:
+
 ## Done
 
 291. **Zanarkand cloister skip lands you at Spectral Keeper** (B321 zanarkand-cloister, 0c1f5f322). Enter the Zanarkand
