@@ -145,10 +145,11 @@ namespace FFXU.Runtime.UI.FieldMenu
         /// <summary>A tab's view-opening Confirm (never refused) is sent again while the game stays put, at most this often.</summary>
         public const int MaxConfirms = 3;
 
-        private enum Goal : byte { None, Tab, Aeon, Row, Answer, Cancel }
+        private enum Goal : byte { None, Tab, Aeon, Row, Answer, Cancel, Leave }
 
         private Goal _goal;
         private int _target;
+        private int _returnTab = -1;
         private bool _yes;
         private ExtraWhere _origin;
         private int _lastDistance = -1, _stalls, _attempts, _confirms;
@@ -160,13 +161,14 @@ namespace FFXU.Runtime.UI.FieldMenu
         private double _commitAt;
 
         public bool Busy => _goal != Goal.None;
+        public bool Leaving => _goal == Goal.Leave;
         public int WrongWays { get; private set; }
         /// <summary>For the checks: the last scan planned (0 none).</summary>
         public int LastScan { get; private set; }
 
         public void Clear()
         {
-            _goal = Goal.None; _target = -1; _lastDistance = -1; _stalls = 0; _attempts = 0; _confirms = 0;
+            _goal = Goal.None; _target = -1; _returnTab = -1; _lastDistance = -1; _stalls = 0; _attempts = 0; _confirms = 0;
         }
 
         public void Reset() { Clear(); _sentAny = false; _lastWasCommit = false; _flip = false; }
@@ -181,13 +183,26 @@ namespace FFXU.Runtime.UI.FieldMenu
             return true;
         }
 
-        /// <summary>Shows aeon <paramref name="pos"/> (its place in the roster).</summary>
-        public bool ClickAeon(int pos, in ExtraSituation s, double now)
+        /// <summary>Shows aeon <paramref name="pos"/> (its place in the roster), optionally reopening <paramref name="returnTab"/> afterwards.</summary>
+        public bool ClickAeon(int pos, in ExtraSituation s, double now, int returnTab = -1)
         {
             if (s.Where is ExtraWhere.Other or ExtraWhere.Dialog or ExtraWhere.Gear or ExtraWhere.Abilities) return false;
             if ((uint)pos >= (uint)s.AeonCount || s.AeonCount <= 1) return false;
-            if (pos == s.AeonPos && s.Where is ExtraWhere.Tabs or ExtraWhere.AeonList) return false;
+            if (pos == s.AeonPos && returnTab < 0 && s.Where is ExtraWhere.Tabs or ExtraWhere.AeonList) return false;
             Start(Goal.Aeon, pos, s, now);
+            _returnTab = returnTab;
+            return true;
+        }
+
+        /// <summary>Returns the Aeons section cleanly to the Roster (<c>0xd</c>) without entering the dead Status view (<c>0xf</c>).</summary>
+        public bool ReturnToRoster(in ExtraSituation s, double now)
+        {
+            if (s.Where is ExtraWhere.Other or ExtraWhere.Dialog or ExtraWhere.Gear or ExtraWhere.Abilities) return false;
+            if (s.Where == ExtraWhere.AeonList) { Clear(); return true; }
+            int statusTab = 0;
+            for (int k = 0; k < TabKinds.Length; k++)
+                if (TabKinds[k] == ExtraMenusState.CommandStatus) { statusTab = k; break; }
+            Start(Goal.Tab, statusTab, s, now);
             return true;
         }
 
@@ -208,17 +223,25 @@ namespace FFXU.Runtime.UI.FieldMenu
             return true;
         }
 
-        /// <summary>The game's own Back: one Cancel.</summary>
+        /// <summary>
+        /// Back: one Cancel when that causes a visible change (closing a dialog or a sub-view), or <see cref="Goal.Leave"/>
+        /// when on Aeons' Status/Roster/Tabs overview so any non-visible intermediate state is skipped and one Back leaves.
+        /// </summary>
         public bool Back(in ExtraSituation s, double now)
         {
             if (s.Where == ExtraWhere.Other) return false;
+            if (s.Where is ExtraWhere.Tabs or ExtraWhere.AeonList or ExtraWhere.Status)
+            {
+                Start(Goal.Leave, 0, s, now);
+                return true;
+            }
             Start(Goal.Cancel, 0, s, now);
             return true;
         }
 
         private void Start(Goal g, int target, in ExtraSituation s, double now)
         {
-            _goal = g; _target = target; _origin = s.Where; _startedAt = now;
+            _goal = g; _target = target; _returnTab = -1; _origin = s.Where; _startedAt = now;
             _lastDistance = -1; _stalls = 0; _attempts = 0; _confirms = 0; _flip = false;
         }
 
@@ -264,6 +287,8 @@ namespace FFXU.Runtime.UI.FieldMenu
                 case Goal.Cancel:
                     Clear();
                     return ScanCancel;
+                case Goal.Leave:
+                    return PlanLeave(s);
                 case Goal.Answer:
                     if (s.Where != ExtraWhere.Dialog) { Clear(); return 0; }
                     if (!s.DialogChoices) { Clear(); return ScanConfirm; }
@@ -285,7 +310,8 @@ namespace FFXU.Runtime.UI.FieldMenu
 
         private static ExtraWhere ViewOf(byte kind) => kind switch
         {
-            ExtraMenusState.CommandStatus => ExtraWhere.Status,
+            // Lane B392: Status IS the Roster/Status overview (0xd); never push into the dead duplicate 0xf state.
+            ExtraMenusState.CommandStatus => ExtraWhere.AeonList,
             ExtraMenusState.CommandGrowth => ExtraWhere.Growth,
             ExtraMenusState.CommandStats => ExtraWhere.Stats,
             _ => ExtraWhere.Other,
@@ -301,9 +327,45 @@ namespace FFXU.Runtime.UI.FieldMenu
                 TabKinds[k] = k < st.CommandCount ? st.CommandKinds[k] : (byte)k;
         }
 
+        private int PlanLeave(in ExtraSituation s)
+        {
+            switch (s.Where)
+            {
+                case ExtraWhere.Status:
+                    return ScanCancel;
+                case ExtraWhere.AeonList:
+                    if (s.TabCount <= 1) Clear();
+                    return ScanCancel;
+                case ExtraWhere.Tabs:
+                    Clear();
+                    return ScanCancel;
+                default:
+                    Clear();
+                    return 0;
+            }
+        }
+
         private int PlanTab(in ExtraSituation s)
         {
             var want = (uint)_target < 3 ? ViewOf(TabKinds[_target]) : ExtraWhere.Other;
+            if (want == ExtraWhere.AeonList)
+            {
+                switch (s.Where)
+                {
+                    case ExtraWhere.AeonList:
+                        Clear();
+                        return 0;
+                    case ExtraWhere.Status:
+                    case ExtraWhere.Growth:
+                    case ExtraWhere.Stats:
+                        return ScanCancel;
+                    case ExtraWhere.Tabs:
+                        return ScanConfirm;
+                    default:
+                        Clear();
+                        return 0;
+                }
+            }
             switch (s.Where)
             {
                 case ExtraWhere.Dialog: Clear(); return 0;
@@ -343,7 +405,22 @@ namespace FFXU.Runtime.UI.FieldMenu
                 case ExtraWhere.Tabs:
                 case ExtraWhere.AeonList:
                 {
-                    if (s.AeonPos == _target) { Clear(); return 0; }
+                    if (s.AeonPos == _target)
+                    {
+                        int ret = _returnTab;
+                        if (ret >= 0 && (uint)ret < (uint)TabKinds.Length)
+                        {
+                            byte kind = TabKinds[ret];
+                            if (ViewOf(kind) is ExtraWhere.Growth or ExtraWhere.Stats
+                                && !ExtraMenusState.CommandRefused(kind, s.Aeon))
+                            {
+                                Start(Goal.Tab, ret, s, _startedAt);
+                                return PlanTab(s);
+                            }
+                        }
+                        Clear();
+                        return 0;
+                    }
                     int dist = Wrap(s.AeonPos, _target, s.AeonCount);
                     if (_lastDistance >= 0 && dist > _lastDistance && !_flip)
                     {
