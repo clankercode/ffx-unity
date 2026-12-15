@@ -173,6 +173,44 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void CancelNeverStrandsThePlayerPastABattleItsLeaveEnded()
+        {
+            // lane B434 review: Cancel after the leave took (the escape or END_KIND 5 under way) dropped the load and
+            // left the player in the field past a battle it had ended (a no-escape battle skipped)
+            var before = new LoadWait();
+            before.Tick(5, 0);
+            Assert.That(before.AskCancel(0.5), Is.EqualTo(LoadWait.CancelAnswer.Drop), "nothing asked of the battle yet: dropped at once");
+
+            var ending = new LoadWait();
+            Assert.That(ending.Tick(3, 0), Is.EqualTo(LoadWait.Act.Leave));
+            ending.Tick(3, 0.2, battleActive: false); // the escape took: STATUS 2
+            Assert.That(ending.CanCancel, Is.False, "the battle is ending: Cancel can no longer stay in it");
+            Assert.That(ending.AskCancel(1.5), Is.EqualTo(LoadWait.CancelAnswer.Refused));
+            Assert.That(ending.Tick(1, 2), Is.EqualTo(LoadWait.Act.None), "the load goes on");
+            Assert.That(ending.Tick(1, 2 + LoadWait.SettleSeconds + 0.01), Is.EqualTo(LoadWait.Act.Fire));
+
+            // a leave may still be on its way to the boundary: Cancel asks nothing more and waits it out
+            var racing = new LoadWait();
+            racing.Tick(3, 0);
+            racing.Tick(3, 1.2);
+            Assert.That(racing.CanCancel, Is.True);
+            Assert.That(racing.AskCancel(1.5), Is.EqualTo(LoadWait.CancelAnswer.Pending));
+            Assert.That(racing.Tick(3, 1.6), Is.EqualTo(LoadWait.Act.None), "no new leave while Cancel waits");
+            racing.Tick(3, 1.7, battleActive: false); // the leave asked at 0 s landed after all
+            Assert.That(racing.Tick(2, 1.8), Is.Not.EqualTo(LoadWait.Act.Cancelled), "too late to stay: the load goes on");
+            Assert.That(racing.CancelRefused, Is.True);
+
+            // still the same running battle after the wait: dropped, the battle as it was
+            var stays = new LoadWait();
+            stays.Tick(3, 0);
+            Assert.That(stays.AskCancel(LoadWait.ForceEndSeconds + 1), Is.EqualTo(LoadWait.CancelAnswer.Pending));
+            Assert.That(stays.Tick(3, LoadWait.ForceEndSeconds + 1.1), Is.EqualTo(LoadWait.Act.None), "no forced end while Cancel waits");
+            Assert.That(stays.Tick(3, LoadWait.ForceEndSeconds + 1 + LoadWait.CancelSettleSeconds), Is.EqualTo(LoadWait.Act.Cancelled));
+
+            Assert.That(LoadWait.ScreenTitle("The battle is ending…", canCancel: false), Is.EqualTo("The battle is ending…"));
+        }
+
+        [Test]
         public void TheLoadingScreenSaysWhatTheLoadWaitsOn()
         {
             var w = new LoadWait();
