@@ -199,7 +199,7 @@ namespace FFXU.Runtime.Looks.Foliage
         /// <summary>
         /// Per-frame transition while foliage is parked for a battle: resume immediately when returning to the exact
         /// parked field instance, stay parked while the battle runs and the field map remains parked, or evict on any
-        /// other room, fresh reload, parked-map eviction, or build-configuration change.
+        /// other room, fresh reload, parked-map eviction, look switch (F7), quit, save load, or build-configuration change.
         /// </summary>
         public static FoliageParkAction StepParked(
             string parkedRoom,
@@ -207,13 +207,27 @@ namespace FFXU.Runtime.Looks.Foliage
             bool currentPartsMatchParked,
             string? worldParkedRoom,
             bool worldParkedPartsMatch,
-            bool buildConfigMatches)
+            bool buildConfigMatches,
+            bool lookMatches = true,
+            bool gameRunning = true,
+            bool loadOrTitleActive = false,
+            bool anyLayerWanted = true)
         {
-            if (!buildConfigMatches || string.IsNullOrEmpty(parkedRoom)) return FoliageParkAction.Evict;
+            if (!buildConfigMatches || !lookMatches || !gameRunning || loadOrTitleActive || !anyLayerWanted
+                || string.IsNullOrEmpty(parkedRoom))
+                return FoliageParkAction.Evict;
             if (currentRoom == parkedRoom && currentPartsMatchParked) return FoliageParkAction.Resume;
             if (IsBattleRoom(currentRoom) && worldParkedRoom == parkedRoom && worldParkedPartsMatch)
                 return FoliageParkAction.StayParked;
             return FoliageParkAction.Evict;
         }
+
+        /// <summary>
+        /// Lane B427 review: while a save load or Quit-to-Start-Screen is waiting to leave a battle/menu
+        /// (<paramref name="loadAsked"/>) or the queued load is mid-map-change (<paramref name="loadActive"/> &amp;&amp;
+        /// <paramref name="mapLoading"/>), skip building foliage for the transient room being abandoned.
+        /// </summary>
+        public static bool ShouldDeferBuildForLoad(bool loadAsked, bool loadActive, bool mapLoading) =>
+            loadAsked || (loadActive && mapLoading);
     }
 }

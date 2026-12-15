@@ -138,10 +138,11 @@ Built on R6/R9 for dense woods and paved paths (Remastered look only; Classic st
     for a battle arena (`/btlmap/...`) whose pre-battle map stays parked in `StateView3D`, `FoliageRuntime` hands
     Classic materials/meshes back to the parked renderers (`Apply(false, false, false)`), clears moss/path shader
     globals and room water/stats, and keeps all foliage materials, meshes, RTs, and GPU buffers dormant (zero draws
-    and zero per-frame work during battle). On the first frame back in that parked field room (win, flee, auto battle,
-    or same-room load), `ResumeFromBattle` re-applies the kept foliage, grass, flora, moss, vines, joint plants, and
-    plant shadows immediately with zero rebuild and zero pop-in. Any other room transition, second battle arena evicting
-    `_parked`, cold reload (game-over retry), or quality/layer build-config change evicts the parked foliage cleanly.
+    and zero per-frame work during battle). On the first frame back in that parked field room (win, flee, auto battle),
+    `ResumeFromBattle` re-applies the kept foliage, grass, flora, moss, vines, joint plants, and plant shadows
+    immediately with zero rebuild and zero pop-in. Any other room transition, second battle arena evicting `_parked`,
+    look switch (F7), quit, save load during battle (including same-room loads), cold reload (game-over retry), or
+    quality/layer build-config change evicts the parked foliage cleanly.
     Dev flag `--foliage-legacy-battle-rebuild` restores teardown-and-rebuild on battle entry for before/after checks
     and battle-cost measurement.
   - **Non-parked return guards:** `TickRevealHold` lets non-parked setup run in the background while Battle Results
