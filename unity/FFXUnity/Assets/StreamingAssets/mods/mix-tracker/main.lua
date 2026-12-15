@@ -11,7 +11,7 @@ local WINDOW_ID = "mix-tracker"
 local CARDS_ID = "mix-cards"
 local TOP_CARDS_ID = "mix-top-cards"
 
-local DEFAULT_WIDTH = 420
+local DEFAULT_WIDTH = 412
 local DEFAULT_MAX_HEIGHT = 352
 local DEFAULT_CARDS_HEIGHT = 195
 local CHEAT_TOP_LIMIT = 2
@@ -604,7 +604,7 @@ draw = function(force)
     title = title,
     anchor = "top_right",
     area = "safe",
-    x = -224,
+    x = -296,
     y = 8,
     width = DEFAULT_WIDTH,
     max_height = DEFAULT_MAX_HEIGHT,
