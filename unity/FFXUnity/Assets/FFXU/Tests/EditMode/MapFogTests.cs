@@ -691,8 +691,10 @@ namespace FFXU.Tests.EditMode
                 Assert.That(greyBefore, Is.False);
                 Assert.That(options.TryRowTextForTest(OptionsPanel.InterfacePage, "Minimap: room number", out _), Is.True);
 
-                var desc = root.Q<Label>(className: "pc-setting-desc");
+                // Lane B406: every Interface row has a description now, so the label is found by its name.
+                var desc = root.Q<Label>("desc-minimap:-fog-of-war");
                 Assert.That(desc, Is.Not.Null, "Minimap: fog of war must render a .pc-setting-desc description label");
+                Assert.That(desc!.ClassListContains("pc-setting-desc"), Is.True);
                 Assert.That(desc!.text, Is.EqualTo("Only inside Sin and the Omega Ruins: hides the parts of the map you haven't walked yet."));
 
                 Assert.That(options.FocusAndStepRowForTest(OptionsPanel.InterfacePage, "Minimap: fog of war", -1), Is.True);
