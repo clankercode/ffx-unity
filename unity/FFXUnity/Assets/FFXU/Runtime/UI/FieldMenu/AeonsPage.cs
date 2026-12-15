@@ -103,9 +103,17 @@ namespace FFXU.Runtime.UI.FieldMenu
 
         protected override int ScrollKey => _list.Scroll;
 
+        // lane B373: TkMenuCtrlSummon between two places (a view closing, the list reopening) keeps the last frame,
+        // once a frame from a place it waits in is on screen (the open's first states draw as they come)
+        private bool _settledDrawn;
+
+        protected override bool HoldFrame => _settledDrawn && State.Open && !State.Tutorial && !State.DialogPresent
+            && !ExtraSituation.AeonSettled(State.Ctrl);
+
         protected override void Apply(Snapshot s, IExtraMenusText text, string help)
         {
             var st = State;
+            if (ExtraSituation.AeonSettled(st.Ctrl)) _settledDrawn = true;
             _model.Build(st, s, text, Hover, help, st.Tutorial);
             var m = _model;
             Ui.Text(TitleLabel, m.AeonName.Length > 0 ? $"{Title} / {m.AeonName}" : Title);
@@ -220,6 +228,7 @@ namespace FFXU.Runtime.UI.FieldMenu
 
         protected override void OnHidden()
         {
+            _settledDrawn = false;
             _modelId = 0;
             _preview?.Release();
             _image.image = null;

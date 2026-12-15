@@ -2318,10 +2318,11 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      sky/airship patch. In rebuilt rooms (`kami01`, `luca04`) character shadows stay single and feet don't sink
      into the floor.
      Result:
-324. **Airship Helper mod: show passwords and unlock destinations** (B355 airship-unlocks, 458da50cf). Turn on
-     **Airship Helper** in Settings › Mods (and **Allow cheat mods** for unlocks). On the bridge, talk to Cid and open
-     Input (Enter Password): click **Show passwords** on the helper at the right while typing, then unlock one or all
-     destinations, fly to one, and quick-save and reload: the unlocks stay.
+324. **Airship Helper mod: show passwords and unlock destinations** (B355 airship-unlocks, 458da50cf). The helper is
+     on from the start (check 339): only if its card on Settings › Mods says Off, switch it on. Turn on **Allow cheat
+     mods** for unlocks. On the bridge, talk to Cid and open Input (Enter Password): click **Show passwords** on the
+     helper at the right while typing, then unlock one or all destinations, fly to one, and quick-save and reload:
+     the unlocks stay.
      Result:
 325. **Settings › Mods as cards; button groups across Settings** (B357 mods-ui, df8b04e1e). Open Esc › Settings ›
      Mods: each mod is a card with a checkbox; open a card's drawer, change a setting, turn the mod off and on again
@@ -2403,6 +2404,30 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      **Learn all primers from my saves** (Primer Helper) or an airship-helper button: the toast now starts with the
      reason (for example "cheat mods are off") and fits on one line; a long mod name is cut with "…" instead of the
      reason. The note under Esc › Mods shows the whole reason. Is every refusal clear?
+     Result:
+339. **Airship Helper is on from the start, passwords hidden** (owner request 2026-12-15, lane airship-helper-default).
+     With a data folder that never saved a choice for it (or after switching the helper off and on again on Settings ›
+     Mods), board the airship and open the NavMap (`hiku21`): the **Airship Destinations** window is there without
+     switching anything on, and its password rows read `Pw #1` to `Pw #3`. Click **Show passwords** on it: the passwords
+     appear and the button reads **Hide passwords**. Unlock still needs **Allow cheat mods**. A data folder that already
+     saved "Show passwords" On keeps showing them: a saved choice beats the default.
+     Result:
+340. **Learnable blitz techniques in cyan; game text in the game's own colours** (B376 blitz-tech-colours, 713cfccf7).
+     On a blitzball Set Mark card, a technique the player can learn from that opponent is drawn cyan; others stay
+     white. Game text everywhere now uses the game's own tint table: headings yellow (were red), dimmed names grey
+     (were blue), selected Pass/Shoot cyan, the red team red (was green). Al Bhed known letters stay pink. Do the
+     colours look like the game's, in both looks? If the cyan on the teal water is too faint, say so (one-line change).
+     Result:
+341. **Status Next Page and Aeons tab switching without glitches** (B373 menu-page-glitches, e4ee87353).
+     Triangle menu › Status: Next Page on a character's pages no longer flashes a bigger box for a frame. Aeons:
+     switching Abilities ↔ Attributes over and over no longer closes the page or tries to raise a stat ("not enough
+     items"); taps you make are sent at the game's next wait. Try both, also at ×2/×3, and L1/R1 between characters.
+     Result:
+342. **Yojimbo Pay and Bribe: a gil entry you can see and set** (B374 yojimbo-pay, ee6e77185).
+     In battle, Yojimbo's Pay (and Bribe) now shows the amount as digits with ▲/▼ per digit, Max, Clear, Pay and Back,
+     and works with mouse, keys and pad. It never confirms 0 gil (which dismisses Yojimbo): Pay is greyed at 0 and a
+     key/pad Confirm at 0 is held back until released. Try Pay 1, a middle amount and Max, at ×1 and ×3, in both
+     looks. Does the game take exactly the amount shown?
      Result:
 ## Done
 

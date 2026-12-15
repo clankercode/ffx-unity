@@ -3651,3 +3651,40 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
 - **Flaky: `EffectAllocTests.EffectBlendMatchDoesNotResizeDictionariesForOpeningDrawCount`** saw 288 B in release
   189's first full EditMode run (all `LeastBytes` tries) and passed 3/3 alone on the same commit. An earlier test
   likely leaves state that makes `EffectBlend` grow its dictionaries; find it (B367 class).
+- **airship-helper-default landed 3e0f11233** (b9e83e646; owner request 2026-12-15 via the @airship-helper-defaults
+  session; glm-5.4 review: land with follow-ups, 1 fix c986f63ad: owner check 324 follows the new default).
+  Airship Helper is on from the start, `show_passwords` stays off; a saved choice still wins. POSTLAND OK
+  (compile, `Modding|BattleInfo|HudAnimAvoidance|UiWarmGlyphs` 218/218). Owner check 339. Follow-ups for the owner:
+  (a) with passwords hidden, search coordinates and destination names still show (the request named only the
+  password setting); (b) the Airship Helper card has no description line and is now the first card on
+  Settings › Mods.
+- **B376 blitz-tech-colours landed 713cfccf7** (d7724b263; glm54 lane + agy Neon review: land with follow-ups, 2
+  fixes: MessageView lines over 120 chars, KeyHintRows kept the new cyan highlight). `MessageView` keeps both colour
+  nibbles (face/echo, as `TOSetDrawInfo`) and its palette is the game's tint table (FFX.exe `0x00b5f890`, checked
+  byte for byte); every screen that draws coloured game text listed in the review, all match the game; B47 white and
+  Al Bhed pink unchanged. 11 of 15 tests fail on the old code. POSTLAND OK (compile,
+  `Blitz|MessageText|MessageView|KeyHint|GameUi|Tutorial|AlBhed|Arena` 257/257). Owner check 340. Follow-ups: (a)
+  German `{0a:71}` (2 lines) draws plain white; the game has a red echo there; (b) `#9cf6fb` is faint alone on the
+  teal water (one constant); (c) `BlitzSelfTest.Menus.cs` logs `card -1no` (missing space); (d) flaky
+  `--selftest-tutorial-machines=help` double-click race on fast hosts.
+- **B373 menu-page-glitches landed e4ee87353** (28505c0e6; Opus-high lane + glm54 medium review: land with follow-ups,
+  fixes 74045fe4e (the tab-storm self-test now fails on any state after a pick or the yes/no/notice window, every
+  frame) and 992781846 (dev-tools docs)). Status keeps the outgoing sub-page through the game's in-between states
+  7/9/11/13; Aeons taps go out only at the game's waits (`AeonWaits`), the commit hold ends only on a settled wait,
+  styled pages hold their last frame at most 0.25 s. Red on old code: 6 of 12. Live x-left devsave 109 ×1 and ×3:
+  20 clicks, 21 taps, 0 stray. POSTLAND OK (compile, filter 259/259). Owner check 341. Follow-ups: (a)
+  `ExtraStyledPage.RenderCore` doesn't reset `_holdSince` when the frame key equals the last drawn key (one line;
+  no game sequence found that reaches it); (b) nobody has looked at the Next Page / tab-storm pictures (the run
+  folder held them and is gone; take them with the next `--selftest-status-page` run); (c) `AeonWaits` is not applied
+  under the story tutorial (B196); (d) hold path "no allocation" read, not measured (`--aeon-cost`/`--status-cost`);
+  (e) `TabStorm` waits up to 60 s where other steps fail after 5 s without progress.
+- **B374 yojimbo-pay landed ee6e77185** (38b96866b; agy Neon review: land with follow-ups, 3 fixes: c38642a10
+  Confirm locked while in flight + walk taps wait on `IsScanTapBusy` + Back tab/stick cancel; ba8a50152
+  `GuardGilInput` reads native directly (no 1-frame stale state), clears its own `SuppressGameMouse`, withholds a held
+  Confirm at 0 or while a tap is in flight without trapping arrows/Cancel; 9f5748b1d no 1-frame "How much?" overlap).
+  Native `ffxu_battle_gil_input` offsets checked against ffx-rust. Live `--selftest-gil` devsave 109 both looks: Stray,
+  Keys 1, Mouse 1234, Max 464275 PASS; sweep 3/3. POSTLAND OK (native 844/0/4, compile,
+  `GilEntry|BattleMenu|MessageView|NumberEntry|Bribe|Battle` 327/327). Owner check 342. Follow-ups: (a) field number
+  entry (O'aka, Yojimbo hire `nagi0600`) has no mouse digit controls; (b) live Bribe / Spare Change not run (no
+  devsave with Bribe learned); Spare Change's button reads "Bribe" (parent command `w+0xc == 0x3024` tells them
+  apart); (c) `GilSelfTest` can't start a second battle after Yojimbo wins the Mouse round (run Max separately).

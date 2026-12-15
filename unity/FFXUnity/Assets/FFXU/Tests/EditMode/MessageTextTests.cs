@@ -268,12 +268,12 @@ namespace FFXU.Tests
         }
 
         [Test]
-        public void KnownAlBhedLettersArePinkAndOtherColourCodesKeepTheirColours()
+        public void KnownAlBhedLettersArePinkAndEveryColourCodeTakesTheGamesColour()
         {
-            // Colour 6 is the only one this lane changed: its neighbours stay as they were.
+            // Lane B376: each is the game's tint for the colour code's face nibble (FFX.exe's table), pink included.
             Assert.That(FFXU.Runtime.UI.MessageView.Layout("{0a:97}A", 0, -1).Body, Is.EqualTo("<color=#ff8be0>A</color>"));
-            Assert.That(FFXU.Runtime.UI.MessageView.Layout("{0a:46}A", 0, -1).Body, Is.EqualTo("<color=#bd9aff>A</color>"));
-            Assert.That(FFXU.Runtime.UI.MessageView.Layout("{0a:48}A", 0, -1).Body, Is.EqualTo("<color=#b6bdc9>A</color>"));
+            Assert.That(FFXU.Runtime.UI.MessageView.Layout("{0a:46}A", 0, -1).Body, Is.EqualTo("<color=#333333>A</color>"));
+            Assert.That(FFXU.Runtime.UI.MessageView.Layout("{0a:48}A", 0, -1).Body, Is.EqualTo("<color=#39ecf7>A</color>"));
             // The game's own primer line: the letter in colour 6, back to colour 0 after it.
             Assert.That(FFXU.Runtime.UI.MessageView.Layout("Found {0a:97}X{0a:41}!", 0, -1).Body, Is.EqualTo("Found <color=#ff8be0>X</color>!"));
         }
@@ -283,7 +283,7 @@ namespace FFXU.Tests
         {
             // An end mark lost past a line break must not leave the mark open on the next line.
             var body = FFXU.Runtime.UI.MessageView.Layout("{0a:43}12{10:5e}3\n45", 0, -1).Body;
-            Assert.That(body, Does.Contain("3</u></b></color></mark>\n<color=#ff7777>45"));
+            Assert.That(body, Does.Contain("3</u></b></color></mark>\n<color=#ffd800>45"));
             Assert.That(FFXU.Runtime.UI.MessageView.Clean("{10:5e}9{10:5f}"), Is.EqualTo("9"));
         }
 
