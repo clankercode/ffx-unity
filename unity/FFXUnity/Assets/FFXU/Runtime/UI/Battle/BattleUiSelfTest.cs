@@ -484,7 +484,7 @@ namespace FFXU.Runtime.UI.Battle
                     Stage(s, ui.Battle.End, data, 0, 7); _phase = 15; _entered = now; break;
                 // at rest, like the staged exchange above; a failure names the list that is cut off
                 case 15 when (now - _entered > 1.4 && ui.Battle.End.LayoutSettled) || now - _entered > 4:
-                    if (!ui.Battle.End.SpoilsFit) { Finish(false, $"the exchange with seven characters does not fit, at rest {ui.Battle.End.LayoutSettled}: {ui.Battle.End.SpoilsFitReport}"); break; }
+                    if (!ui.Battle.End.SpoilsFit) { Shot("staged-exchange-seven-fail"); Finish(false, $"the exchange with seven characters does not fit, at rest {ui.Battle.End.LayoutSettled}: {ui.Battle.End.SpoilsFitReport}"); break; }
                     Shot("staged-exchange-full"); _phase = 16; _entered = now; break;
                 // and the page before it: seven rows, eight items and two pieces of gear
                 case 16 when now - _entered > 0.3 && _frame > _shotFrame + 1:
@@ -493,7 +493,7 @@ namespace FFXU.Runtime.UI.Battle
                     for (int i = full.Items.Count; i < 8; i++) full.Items.Add(new ItemStack { Slot = (byte)i, Id = (ushort)(0x2000 + i), Count = (byte)(i + 1) });
                     _phase = 17; _entered = now; break;
                 case 17 when (now - _entered > 0.8 && ui.Battle.End.LayoutSettled) || now - _entered > 4:
-                    if (!ui.Battle.End.SpoilsFit) { Finish(false, $"the results with seven characters and eight items do not fit, at rest {ui.Battle.End.LayoutSettled}: {ui.Battle.End.SpoilsFitReport}"); break; }
+                    if (!ui.Battle.End.SpoilsFit) { Shot("staged-results-full-fail"); Finish(false, $"the results with seven characters and eight items do not fit, at rest {ui.Battle.End.LayoutSettled}: {ui.Battle.End.SpoilsFitReport}"); break; }
                     Shot("staged-results-full"); _phase = 18; _entered = now; break;
                 case 18 when now - _entered > 0.3 && _frame > _shotFrame + 1:
                     ui.Battle.End.Staged = null; ui.Battle.End.StagedView = null;
