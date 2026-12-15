@@ -82,12 +82,14 @@ namespace FFXU.Runtime.UI
         /// <list type="bullet">
         /// <item>Blitzball: a room is one when its event is <c>bltz*</c> (the map catalogue: the matches and the
         /// tutorial in level <c>lchb08</c>, the half-time screens in <c>bltz02</c>): the match pool (62), the half-time
-        /// score card and the results (212), another match script (340), the team menus (347), the unused match copy
-        /// (352), the Luca tutorial (355), its drills (356) and 359. The player has no control on the half-time
-        /// screens and nothing is asked there, which is all a cutscene is to the scene rule, so the owner saw the
-        /// Skip cutscene button on the half-time card (2026-12-15). The story scenes around Luca's match are the
-        /// stadium's own events (<c>lchb08</c>'s rooms 121 and 124-126, <c>lchb13</c>, <c>lchb06</c>,
-        /// <c>lchb00</c>), which are not in the set.</item>
+        /// score card and the results (212), another match script (340), the team menus (347), the later matches (352),
+        /// a third match script (354), the Luca tutorial (355), its drills (356) and a short screen with three windows
+        /// (359). The player has no control on the half-time screens and nothing is asked there, which is all a
+        /// cutscene is to the scene rule, so the owner saw the Skip cutscene button on the half-time card
+        /// (2026-12-15). The story scenes around Luca's match are the stadium's own events (<c>lchb08</c>'s rooms
+        /// 121 and 124-126, <c>lchb13</c>, <c>lchb06</c>, <c>lchb00</c>), which are not in the set. The rule is read
+        /// as well as the list (<see cref="NotCutsceneReason(Snapshot)"/>): the lane's review found 354 missing from
+        /// the list, though the team menus end into it (<c>bltz0200</c>: <c>v127 == 2</c> sends <c>MapChange(354)</c>).</item>
         /// <item>The airship's menu: room 382 (<c>hi/hiku2100</c>, the NavMap), the game's own Flash menu: its three
         /// options (List, Input, Search), the destination list, the password and search entry, and the airship
         /// helper's windows over it (B355). Its script holds control off from the menu's first update and reads the
@@ -99,8 +101,8 @@ namespace FFXU.Runtime.UI
         internal static readonly (ushort Map, StopReason Reason)[] NoCutsceneRooms =
         {
             (62, StopReason.Blitzball), (212, StopReason.Blitzball), (340, StopReason.Blitzball), (347, StopReason.Blitzball),
-            (352, StopReason.Blitzball), (355, StopReason.Blitzball), (356, StopReason.Blitzball), (359, StopReason.Blitzball),
-            (382, StopReason.Menu),
+            (352, StopReason.Blitzball), (354, StopReason.Blitzball), (355, StopReason.Blitzball), (356, StopReason.Blitzball),
+            (359, StopReason.Blitzball), (382, StopReason.Menu),
         };
 
         /// <summary>
@@ -113,6 +115,21 @@ namespace FFXU.Runtime.UI
             for (int i = 0; i < rooms.Length; i++)
                 if (rooms[i].Map == map) return rooms[i].Reason;
             return StopReason.None;
+        }
+
+        /// <summary>
+        /// Lane B385 review: the snapshot's reason, which the button, the chord and the stop reason read:
+        /// <see cref="NotCutsceneReason(ushort)"/> for its room, and else <see cref="StopReason.Blitzball"/> when its
+        /// running event is a blitzball script (<see cref="MessageView.IsBlitzEvent"/>, <c>bl/bltz*</c>). The room list
+        /// was read from that rule by hand and one room was missed (354, a match the team menus end into), so the rule
+        /// itself is read as well: a <c>bltz</c> event is never a cutscene in whatever room it runs.
+        /// </summary>
+        internal static StopReason NotCutsceneReason(Snapshot s)
+        {
+            StopReason room = NotCutsceneReason(s.World.Map);
+            return room != StopReason.None ? room
+                : MessageView.IsBlitzEvent(s.World.Event) ? StopReason.Blitzball
+                : StopReason.None;
         }
 
         /// <summary>
@@ -348,7 +365,7 @@ namespace FFXU.Runtime.UI
             && !s.World.Battle
             && !s.World.Paused
             && !IsTitleOrBootMap(s.World.Map)
-            && NotCutsceneReason(s.World.Map) == StopReason.None
+            && NotCutsceneReason(s) == StopReason.None
             && !MinigameLoop(minigame)
             && !HasBlockingMenu(s)
             && !HasChoice(s);
@@ -623,9 +640,9 @@ namespace FFXU.Runtime.UI
             }
             _skippedMidMovie = false;
 
-            StopReason roomReason = NotCutsceneReason(s.World.Map);
+            StopReason notScene = NotCutsceneReason(s);
             StopReason stop = IsTitleOrBootMap(s.World.Map) ? StopReason.Title
-                : roomReason != StopReason.None ? roomReason
+                : notScene != StopReason.None ? notScene
                 : MinigameLoop(minigame) ? StopReason.Minigame
                 : s.World.Battle ? StopReason.Battle
                 : s.World.Paused ? StopReason.Paused

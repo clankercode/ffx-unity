@@ -17,17 +17,21 @@ namespace FFXU.Tests
         /// <summary>
         /// Every blitzball room with the <c>bltz</c> event it runs (<c>docs/lanes/BACKLOG.md</c>, B154/B180; the map
         /// catalogue: level <c>lchb08</c> for the matches and the tutorial, <c>bltz02</c> for the half-time screens).
+        /// Review of lane B385: the catalogue lists nine such events, and the ninth room was missing here and in the
+        /// set. 354 is a match script like 340's, and the team menus end into it too (<c>bltz0200</c>: <c>v127 == 2</c>
+        /// sends <c>MapChange(354)</c>).
         /// </summary>
         private static readonly (ushort Map, string Event)[] BlitzRooms =
         {
-            (62, "bl/bltz0000"),    // the match pool
+            (62, "bl/bltz0000"),    // the match pool: the story match and the exhibitions (blitz.rs)
             (212, "bl/bltz0201"),   // the half-time score card and the results
             (340, "bl/bltz0001"),   // a second match script (the menus' other way into a match)
             (347, "bl/bltz0200"),   // the team menus
-            (352, "bl/bltz0002"),   // the unused match copy
+            (352, "bl/bltz0002"),   // the later matches (blitz.rs)
+            (354, "bl/bltz0004"),   // the menus' third match room
             (355, "bl/bltz0005"),   // the Luca tutorial
             (356, "bl/bltz0006"),   // the tutorial's drills
-            (359, "bl/bltz0009"),
+            (359, "bl/bltz0009"),   // a short menu screen: three windows, no voice, two ways out
         };
 
         [TestCase((ushort)62)]
@@ -35,6 +39,7 @@ namespace FFXU.Tests
         [TestCase((ushort)340)]
         [TestCase((ushort)347)]
         [TestCase((ushort)352)]
+        [TestCase((ushort)354)]
         [TestCase((ushort)355)]
         [TestCase((ushort)356)]
         [TestCase((ushort)359)]
@@ -74,6 +79,37 @@ namespace FFXU.Tests
                 Is.EqualTo(new[] { AirshipMenuMap }), "the airship's menu room alone ends a skip as a menu");
             foreach (var (map, reason) in set)
                 Assert.That(CutsceneSkip.NotCutsceneReason(map), Is.EqualTo(reason), $"room {map}");
+        }
+
+        /// <summary>
+        /// Review of lane B385: the set was read from the rule "a room is a blitzball room when its event is
+        /// <c>bltz*</c>", but its rooms were written down by hand and one was missed (354, a match). So the skip reads
+        /// the rule as well as the list: a <c>bltz</c> event is never a cutscene in whatever room it runs, one of the
+        /// set or one nobody has listed (348 here stands for any room outside it). With the mouse moving for 5 s the
+        /// button never shows, the chord does not start, and a skip begun in a story scene ends as blitzball when the
+        /// event begins.
+        /// </summary>
+        [TestCase("a match script in a room nobody has listed", (ushort)348, "bl/bltz0004")]
+        [TestCase("the half-time card's event outside its own room", (ushort)348, "bl/bltz0201")]
+        public void ABlitzEventIsNotACutsceneInAnyRoom(string what, ushort map, string ev)
+        {
+            Assert.That(CutsceneSkip.NotCutsceneReason(map), Is.EqualTo(CutsceneSkip.StopReason.None), "the room alone is not in the set");
+            var s = Room(map, ev);
+            var button = new SkipCutsceneButton.Controller();
+            for (double t = 0; t < SkipCutsceneButton.Controller.MinSceneSeconds + 1; t += 0.1)
+                Assert.That(button.Tick(SkipCutsceneButton.InEngineCutscene(s, false, false), true, false, false, true, t), Is.False, $"{what}: {ev} in room {map}, t={t:F1}");
+
+            var skip = new CutsceneSkip();
+            double speed = 2;
+            Assert.That(skip.OnChord(s, false, null, false, speed, v => speed = v), Is.EqualTo(CutsceneSkip.TriggerResult.Ignored), $"{what}: the chord must not start");
+            Assert.That(speed, Is.EqualTo(2), what);
+
+            // A skip begun in a story scene ends when the event begins, with the player's speed back.
+            Assert.That(skip.OnChord(Room(72, "lchb1300"), false, null, false, speed, v => speed = v), Is.EqualTo(CutsceneSkip.TriggerResult.Started), what);
+            s.Update = 101;
+            Assert.That(skip.Tick(s, false, false, 0, v => speed = v, null, currentSpeed: speed), Is.EqualTo(CutsceneSkip.StopReason.Blitzball), what);
+            Assert.That(skip.Active, Is.False, what);
+            Assert.That(speed, Is.EqualTo(2), what);
         }
 
         /// <summary>
