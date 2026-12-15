@@ -41,6 +41,7 @@ Shader "FFXU/Look/Underwater"
         float4 _UwLift;         // rgb: a small cool lift added after it (linear)
         float4 _UwLightColour;  // rgb: the light's colour (linear)
         float _UwDebug;         // 1: the world point (frac), 2: the normal, 3: the caustics alone
+        float4 _UwGate;         // lane B381: x 1: held below _UwSurface.x (a dry room over a pool); y: the soft band (world)
 
         struct VaryingsQuad { float4 positionCS : SV_POSITION; };
         VaryingsQuad VertQuad(uint id : SV_VertexID)
@@ -84,6 +85,16 @@ Shader "FFXU/Look/Underwater"
             return _UwSurface.y > .5 ? exp(-max(_UwSurface.x - w.y, 0) * _UwSurface.z) : 1;
         }
         float Hash(float2 p) { return frac(sin(dot(p, float2(12.9898, 78.233))) * 43758.5453); }
+        // Lane B381 (UnderwaterParams.Wet, the same): how much of the look a world point gets. Held (a dry room over a
+        // pool): 1 below the surface, 0 above it, eased over the soft band; the eye under water sees it all, and the eye's
+        // side is eased over the same band (a camera crossing the surface never switches the look at once); else 1.
+        float Wet(float3 w)
+        {
+            if (_UwGate.x < .5) return 1;
+            float held = smoothstep(0, 1, saturate((_UwSurface.x + _UwGate.y - w.y) / (2 * _UwGate.y)));
+            float under = smoothstep(0, 1, saturate((_UwSurface.x + _UwGate.y - GetCameraPositionWS().y) / (2 * _UwGate.y)));
+            return held + (1 - held) * under;
+        }
 
         float4 Frag(VaryingsQuad i) : SV_Target
         {
@@ -97,6 +108,9 @@ Shader "FFXU/Look/Underwater"
             float2 at = pixel;
             float raw = LOAD_TEXTURE2D_X(_UwDepth, uint2(pixel)).r;
             float3 eye = GetCameraPositionWS();
+            // lane B381: nothing above a held surface is touched (not bent, not graded, no caustics)
+            float wet = Wet(WorldAt(pixel, IsSky(raw) ? lerp(raw, UNITY_RAW_FAR_CLIP_VALUE, .999) : raw));
+            if (wet <= 0) return LOAD_TEXTURE2D_X(_UwSource, uint2(pixel));
             if (_UwWobble.x > 0)
             {
                 float amount = 1;
@@ -106,7 +120,7 @@ Shader "FFXU/Look/Underwater"
                     float nearDist = IsSky(raw) ? 1e5 : length(WorldAt(pixel, raw) - eye);
                     amount = saturate((nearDist - _UwWobble.w) / 100);
                 }
-                float2 bent = clamp(pixel + bend * _UwWobble.x * size.y * _UwStrength * amount, .5, size - .5);
+                float2 bent = clamp(pixel + bend * _UwWobble.x * size.y * _UwStrength * amount * wet, .5, size - .5);
                 float bentRaw = LOAD_TEXTURE2D_X(_UwDepth, uint2(bent)).r;
                 // never take a nearer pixel's colour (a fighter's edge smeared into the water behind it)
                 float bentDist = IsSky(bentRaw) ? 1e5 : length(WorldAt(bent, bentRaw) - eye);
@@ -160,7 +174,7 @@ Shader "FFXU/Look/Underwater"
             shaft *= len / max(_UwShafts.z, 1e-3) / max(steps, 1);
             colour += light * shaft * _UwShafts.x;
 
-            float3 result = lerp(ToLinear(source.rgb), colour, _UwStrength);
+            float3 result = lerp(ToLinear(source.rgb), colour, _UwStrength * wet);
             return float4(ToTarget(result), source.a);
         }
 
@@ -191,7 +205,7 @@ Shader "FFXU/Look/Underwater"
             o.corner = c;
             o.viewZ = -view.z;
             float twinkle = .6 + .4 * sin(_UwTime * (1.3 + seed.z * 2) + seed.y * 40);
-            o.fade = edge * twinkle * saturate(o.viewZ / (box * .08));
+            o.fade = edge * twinkle * saturate(o.viewZ / (box * .08)) * Wet(pos);
             return o;
         }
         float4 FragMote(VaryingsMote i) : SV_Target

@@ -451,6 +451,74 @@ namespace FFXU.Tests.EditMode
         public void TheGameCameraDrawsWithTheGamesNearPlane(float gameNear, bool gameCamera, float expected) =>
             Assert.AreEqual(expected, StateView3D.NearFor(gameNear, gameCamera), 1e-6f);
 
+        // lane B381, the owner (build 176, bjyt02): "underwater look in remastered still looks wrong", "we have like
+        // caustics playing over above-water stuff". Baaj's flags read dry; the listed overlay wets the room; the room's
+        // water surface is at y 121.3 while the platform the player stands on is at about 197
+        [Test]
+        public void OnlyAnOverlayRoomIsHeldBelowItsSurface()
+        {
+            Assert.IsTrue(UnderwaterSense.GatesBySurface("overlay", 121.3f), "Baaj's platform above the pool");
+            Assert.IsFalse(UnderwaterSense.GatesBySurface("overlay", null), "no surface found: the whole view, as before");
+            Assert.IsFalse(UnderwaterSense.GatesBySurface("field", -4f), "bjyt08: all under water, a surface below the floor");
+            Assert.IsFalse(UnderwaterSense.GatesBySurface("battle", 10f), "a battle under water");
+            Assert.IsFalse(UnderwaterSense.GatesBySurface("swim", 10f));
+            Assert.IsFalse(UnderwaterSense.GatesBySurface("", 10f), "dry");
+        }
+
+        [Test]
+        public void AboveTheSurfaceGetsNoLookWhenHeld()
+        {
+            const float surface = 121.3f;
+            Assert.AreEqual(0f, UnderwaterParams.Wet(true, surface, eyeY: 260f, pointY: 197f), 1e-6f, "the dry platform");
+            Assert.AreEqual(1f, UnderwaterParams.Wet(true, surface, eyeY: 260f, pointY: 60f), 1e-6f, "the pool's floor");
+            Assert.AreEqual(0.5f, UnderwaterParams.Wet(true, surface, eyeY: 260f, pointY: surface), 1e-6f, "on the surface");
+            Assert.AreEqual(1f, UnderwaterParams.Wet(true, surface, eyeY: 100f, pointY: 197f), 1e-6f, "the eye under water sees all through it");
+            Assert.AreEqual(1f, UnderwaterParams.Wet(false, surface, eyeY: 260f, pointY: 197f), 1e-6f, "not held: the whole view");
+            float a = UnderwaterParams.Wet(true, surface, 260f, surface + UnderwaterParams.GateSoft * .5f);
+            float b = UnderwaterParams.Wet(true, surface, 260f, surface - UnderwaterParams.GateSoft * .5f);
+            Assert.That(a, Is.GreaterThan(0f).And.LessThan(0.5f), "eased above");
+            Assert.That(b, Is.GreaterThan(0.5f).And.LessThan(1f), "eased below");
+        }
+
+        // lane B381, the steady rule (bjyt08: "some of the effects over the screen here flash a bit"): no pixel's share of
+        // the look may jump from one frame to the next while the camera moves smoothly, here the eye crossing a held
+        // room's surface (a camera that bobs at the water line would flash the whole look on and off)
+        [Test]
+        public void TheLookNeverJumpsAsTheEyeCrossesTheSurface()
+        {
+            const float surface = 121.3f;
+            foreach (float pointY in new[] { 60f, surface - 1f, surface, surface + 1f, 197f })
+            {
+                float last = UnderwaterParams.Wet(true, surface, surface + 8f, pointY);
+                for (float eye = surface + 8f; eye >= surface - 8f; eye -= 0.05f)
+                {
+                    float w = UnderwaterParams.Wet(true, surface, eye, pointY);
+                    Assert.That(Mathf.Abs(w - last), Is.LessThanOrEqualTo(0.02f),
+                        $"point {pointY}: the look jumps {last:F3} -> {w:F3} with the eye at {eye:F2}");
+                    last = w;
+                }
+            }
+            Assert.AreEqual(1f, UnderwaterParams.Wet(true, surface, surface - 8f, 197f), 1e-6f, "well under: the whole view");
+            Assert.AreEqual(0f, UnderwaterParams.Wet(true, surface, surface + 8f, 197f), 1e-6f, "well above: the platform dry");
+        }
+
+        [Test]
+        public void TheGateReachesTheShaderOnlyForAnOverlayRoom()
+        {
+            var sense = new UnderwaterSense();
+            sense.TickAt("/map/bjyt/bjyt02/", false, 0, listedOverlay: true, flatRoom: false, grid: false, swimGrid: false, now: 10);
+            sense.SurfaceForTest = 121.3f;
+            Assert.AreEqual("overlay", sense.Why);
+            var g = UnderwaterParams.GateOf(sense);
+            Assert.AreEqual(1f, g.x, "held");
+            Assert.AreEqual(UnderwaterParams.GateSoft, g.y);
+            var wet = new UnderwaterSense();
+            wet.TickAt("/map/bjyt/bjyt08/", false, BattleView.WaterField, listedOverlay: false, flatRoom: false, grid: true, swimGrid: true, now: 10);
+            wet.SurfaceForTest = -4f;
+            Assert.AreEqual("field", wet.Why);
+            Assert.AreEqual(0f, UnderwaterParams.GateOf(wet).x, "bjyt08 keeps today's look");
+        }
+
         [Test]
         public void TargetOutlineShaderProvidesGridWarpPassesForUnderwaterDistortion()
         {
