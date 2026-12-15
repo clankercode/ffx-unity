@@ -4,6 +4,7 @@
 #nullable enable
 using System;
 using System.Collections.Generic;
+using System.Reflection;
 using FFXU.Api;
 using FFXU.Runtime;
 using FFXU.Runtime.UI;
@@ -386,6 +387,328 @@ namespace FFXU.Tests.EditMode
                 OptionsPanel.AutoBattleResultsArgForTest = null;
                 UserSettings.Current.SkipResultsInAutoBattle = savedBefore;
             }
+        }
+
+        private const BindingFlags Any = BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
+
+        /// <summary>The game in battle with its results open (closed when <paramref name="end"/> is null), as the view gets it.</summary>
+        private static Snapshot Game(BattleEnd? end, uint update, bool autoBattle = true)
+        {
+            var s = new Snapshot { Save = new Save { Valid = true, Gil = 1234 } };
+            s.Update = update;
+            s.World.Battle = true;
+            s.Boosters.AutoBattle = autoBattle;
+            if (end != null) { s.Menus.BattleEnd = end; s.Menus.MainMask = 0x20000; }
+            return s;
+        }
+
+        /// <summary>
+        /// Renders every state of <paramref name="path"/> into the view for three frames each, the game's update moving on
+        /// with every frame. Returns the states a Confirm tap was asked for at the view's seam (B402's skip and this lane's).
+        /// </summary>
+        private static List<uint> WalkView(BattleEndView view, Func<uint, BattleEnd> end, uint[] path, ref uint update)
+        {
+            var taps = new List<uint>();
+            uint state = 0;
+            view.TapOverride = scan =>
+            {
+                Assert.That(scan, Is.EqualTo(Confirm), "only Confirm is pressed");
+                taps.Add(state);
+                return true;
+            };
+            var text = ViewText();
+            foreach (uint s in path)
+            {
+                state = s;
+                for (int frame = 0; frame < 3; frame++) { view.Render(Game(end(s), update), text); update++; }
+            }
+            return taps;
+        }
+
+        /// <summary>
+        /// A text the view can name the won item with: its kernel name is filled in ahead, as the gear exchange tests fill
+        /// theirs (a text without a game cannot look one up).
+        /// </summary>
+        private static UiText ViewText()
+        {
+            var text = new UiText();
+            var kernel = (Dictionary<int, string>)typeof(UiText).GetField("_kernel", Any)!.GetValue(text)!;
+            kernel[0x2001] = "Won Item";
+            return text;
+        }
+
+        private static AutoInputHold HoldOf(BattleEndView view) =>
+            (AutoInputHold)typeof(BattleEndView).GetField("_autoSkipInput", Any)!.GetValue(view)!;
+
+        private static void Show(bool on)
+        {
+            BattleEndView.SuppressBackdrop = on;
+            SpoilsModelStage.SuppressRender = on;
+        }
+
+        /// <summary>
+        /// An editor panel with a <see cref="Ui"/>, as the gear exchange tests build one: the view renders the game's own
+        /// results into it. The <see cref="Ui"/> is <c>Ui.Instance</c> meanwhile (what its Awake makes it, which EditMode
+        /// does not run): the view asks it whether the PC menu is up.
+        /// </summary>
+        private sealed class ResultsPanel : IDisposable
+        {
+            private readonly ScriptableObject _owner;
+            private readonly object _panel;
+            private readonly GameObject _uiGo;
+            private readonly Ui? _instanceBefore;
+            internal readonly VisualElement Root;
+            internal readonly Ui Ui;
+
+            internal ResultsPanel()
+            {
+                _owner = ScriptableObject.CreateInstance<PanelSettings>();
+                var uiAsm = typeof(VisualElement).Assembly;
+                var panelType = uiAsm.GetType("UnityEngine.UIElements.Panel")!;
+                var create = panelType.GetMethod("CreateEditorPanel", Any, null, new[] { typeof(ScriptableObject) }, null)!;
+                _panel = create.Invoke(null, new object[] { _owner })!;
+                Root = (VisualElement)panelType.GetProperty("visualTree", Any)!.GetValue(_panel)!;
+                Root.AddToClassList("ui-game");
+                Root.style.width = 1600;
+                Root.style.height = 900;
+                var theme = Resources.Load<ThemeStyleSheet>("GameUiTheme");
+                if (theme != null) Root.styleSheets.Add(theme);
+                var baseSheet = Resources.Load<StyleSheet>("ffxu");
+                if (baseSheet != null) Root.styleSheets.Add(baseSheet);
+                _uiGo = new GameObject("auto-battle results view test");
+                Ui = _uiGo.AddComponent<Ui>();
+                var instance = typeof(Ui).GetProperty("Instance", Any)!;
+                _instanceBefore = (Ui?)instance.GetValue(null);
+                instance.GetSetMethod(true)!.Invoke(null, new object[] { Ui });
+            }
+
+            public void Dispose()
+            {
+                typeof(Ui).GetProperty("Instance", Any)!.GetSetMethod(true)!.Invoke(null, new object?[] { _instanceBefore });
+                if (_uiGo != null) UnityEngine.Object.DestroyImmediate(_uiGo);
+                if (_panel is IDisposable d) d.Dispose();
+                UnityEngine.Object.DestroyImmediate(_owner);
+            }
+        }
+
+        [Test]
+        public void TheViewTapsTheGamesOwnResultsOncePerWaitThroughItsSeam()
+        {
+            Assert.That(AutoBattleResultsSkip.Forced, Is.Null, "an EditMode run is not automated: the saved row decides");
+            using var panel = new ResultsPanel();
+            Show(true);
+            using var view = new BattleEndView(panel.Root, panel.Ui) { SkipEmpty = new EmptyResultsSkip() };
+            try
+            {
+                uint update = 10;
+                var taps = WalkView(view, s => Won(s), WinPath, ref update);
+                Assert.That(view.Open, Is.True, "something is on the results: the screen shows");
+                Assert.That(taps, Is.EqualTo(new[] { 0xcu, 0xeu, 0x18u, 0x1au }), "one Confirm at each of the game's waits, nothing else");
+                Assert.That(view.SkipEmpty.AutoTaps, Is.EqualTo(4));
+                Assert.That(view.SkipEmpty.AutoTappedStates, Is.EqualTo((1u << 0xc) | (1u << 0xe) | (1u << 0x18) | (1u << 0x1a)));
+                Assert.That(view.SkipEmpty.SkippedCount, Is.Zero, "B402's own skip never ran: the screen had something on it");
+            }
+            finally { Show(false); }
+        }
+
+        [Test]
+        public void TheViewPassesALevelUpPageAndAFleeWithGilAndLeavesAnEmptyFleeToB402()
+        {
+            Assert.That(AutoBattleResultsSkip.Forced, Is.Null, "an EditMode run is not automated: the saved row decides");
+            using var panel = new ResultsPanel();
+            Show(true);
+            using var view = new BattleEndView(panel.Root, panel.Ui) { SkipEmpty = new EmptyResultsSkip() };
+            try
+            {
+                var text = ViewText();
+                uint update = 10;
+                // a level-up: its entries page (0xa) is the game's own and passes by itself; the waits are tapped as in any win
+                var level = WalkView(view, s => Won(s, levelUp: true), WinPath, ref update);
+                Assert.That(level, Is.EqualTo(new[] { 0xcu, 0xeu, 0x18u, 0x1au }), "the level-up page is never tapped");
+                for (int frame = 0; frame < 3; frame++) { view.Render(Game(null, update), text); update++; }
+
+                // a flee with gil stolen on the way: the gil panel, the gil count and the spoils page
+                var fled = WalkView(view, Fled, FleePath, ref update);
+                Assert.That(fled, Is.EqualTo(new[] { 0x13u, 0x18u, 0x1au }));
+                Assert.That(view.SkipEmpty.AutoTaps, Is.EqualTo(7));
+                for (int frame = 0; frame < 3; frame++) { view.Render(Game(null, update), text); update++; }
+
+                // an empty flee (lane B402): the screen stays hidden and is tapped through its two waits; this lane adds nothing
+                int autoTaps = view.SkipEmpty.AutoTaps;
+                var empty = WalkView(view, Empty, FleePath, ref update);
+                Assert.That(view.Open, Is.False, "empty results stay hidden");
+                Assert.That(empty, Is.Not.Empty, "tapped through");
+                Assert.That(empty, Is.SubsetOf(new[] { 0x13u, 0x1au }), "the gil panel's and the closing wait only");
+                Assert.That(view.SkipEmpty.AutoTaps, Is.EqualTo(autoTaps), "one tapper here: B402's, none of this lane's");
+                Assert.That(view.SkipEmpty.SkippedCount, Is.EqualTo(1));
+            }
+            finally { Show(false); }
+        }
+
+        [Test]
+        public void ALostBattleHasNoResultsToTap()
+        {
+            // A lost battle (game over) never opens the results; with the menu slot's bit gone the view treats them as closed
+            using var panel = new ResultsPanel();
+            Show(true);
+            using var view = new BattleEndView(panel.Root, panel.Ui) { SkipEmpty = new EmptyResultsSkip() };
+            try
+            {
+                int asked = 0;
+                view.TapOverride = _ => { asked++; return true; };
+                var text = ViewText();
+                uint update = 10;
+                var lost = new BattleEnd { Open = false, State = 0, GilWon = 480, GilLeft = 0, GilStep = 40, Ap = new byte[72] };
+                for (int frame = 0; frame < 10; frame++) { view.Render(Game(lost, update), text); update++; }
+                Assert.That(view.Open, Is.False, "no results are shown");
+                var stale = Game(Won(0x1a), update);
+                stale.Menus.MainMask = 0;
+                for (int frame = 0; frame < 10; frame++) { view.Render(stale, text); update++; }
+                Assert.That(asked, Is.Zero, "nothing is tapped while the results are closed, whatever their record says");
+                Assert.That(view.SkipEmpty.AutoTaps, Is.Zero);
+                Assert.That(HoldOf(view).Held, Is.False, "and nothing is held");
+            }
+            finally { Show(false); }
+        }
+
+        [Test]
+        public void TheViewStopsWhenAutoBattleOrTheRowGoesOffMidResults()
+        {
+            Assert.That(AutoBattleResultsSkip.Forced, Is.Null, "an EditMode run is not automated: the saved row decides");
+            using var panel = new ResultsPanel();
+            Show(true);
+            using var view = new BattleEndView(panel.Root, panel.Ui) { SkipEmpty = new EmptyResultsSkip() };
+            bool saved = UserSettings.Current.SkipResultsInAutoBattle;
+            try
+            {
+                var taps = new List<uint>();
+                uint state = 0;
+                view.TapOverride = scan => { taps.Add(state); return true; };
+                var text = ViewText();
+                uint update = 10;
+                state = 0xc; view.Render(Game(Won(state), update++), text);
+                state = 0xe;
+                for (int frame = 0; frame < 5; frame++) view.Render(Game(Won(state), update++, autoBattle: false), text);
+                UserSettings.Current.SkipResultsInAutoBattle = false;
+                for (int frame = 0; frame < 5; frame++) view.Render(Game(Won(state), update++), text);
+                Assert.That(taps, Is.EqualTo(new[] { 0xcu }), "F4 off, or the row off, while the results are open: the AP page waits");
+                // back on: the rest goes on from where the results are
+                UserSettings.Current.SkipResultsInAutoBattle = true;
+                state = 0x18; view.Render(Game(Won(state), update++), text);
+                Assert.That(taps, Is.EqualTo(new[] { 0xcu, 0x18u }));
+            }
+            finally { UserSettings.Current.SkipResultsInAutoBattle = saved; Show(false); }
+        }
+
+        [Test]
+        public void ThePcMenuStopsTheTapsAndALoadLeavesNothingBehind()
+        {
+            Assert.That(AutoBattleResultsSkip.Forced, Is.Null, "an EditMode run is not automated: the saved row decides");
+            using var panel = new ResultsPanel();
+            Show(true);
+            using var view = new BattleEndView(panel.Root, panel.Ui) { SkipEmpty = new EmptyResultsSkip() };
+            var ui = panel.Ui;
+            var pause = new PauseView(new VisualElement(), ui);
+            var pauseProperty = typeof(Ui).GetProperty("Pause", Any)!;
+            int asked = 0;
+            var taps = new List<uint>();
+            uint state = 0;
+            view.TapOverride = scan => { asked++; taps.Add(state); return true; };
+            var text = ViewText();
+            uint update = 10;
+            try
+            {
+                Assert.That(Ui.Instance, Is.SameAs(ui), "the panel's Ui is the one the view asks about the PC menu");
+                pauseProperty.GetSetMethod(true)!.Invoke(ui, new object[] { pause });
+                state = 0xc; view.Render(Game(Won(state), update++), text);
+                Assert.That(taps, Is.EqualTo(new[] { 0xcu }), "the AP count's wait is tapped");
+                Assert.That(HoldOf(view).Held, Is.True);
+
+                // Esc: the PC menu has the game paused. A Load from battle starts here: nothing is sent, the hold is let go
+                pause.OpenForTest();
+                state = 0xe;
+                for (int frame = 0; frame < 20; frame++) { view.Render(Game(Won(state), update++), text); }
+                Assert.That(asked, Is.EqualTo(1), "with the PC menu up the seam is not even asked for a tap");
+                Assert.That(HoldOf(view).Held, Is.False);
+
+                // the save loads: the battle is gone; then the menu closes
+                for (int frame = 0; frame < 5; frame++) { view.Render(Game(null, update++), text); }
+                pause.Dispose();
+                for (int frame = 0; frame < 5; frame++) { view.Render(Game(null, update++), text); }
+                Assert.That(asked, Is.EqualTo(1), "nothing is sent into the game that was loaded");
+
+                // the next results (a battle in the loaded game) start clean
+                state = 0x1a; view.Render(Game(Won(state), update++), text);
+                Assert.That(taps, Is.EqualTo(new[] { 0xcu, 0x1au }));
+                Assert.That(view.SkipEmpty.AutoTappedStates, Is.EqualTo(1u << 0x1a), "nothing is left of the results before the load");
+            }
+            finally
+            {
+                pauseProperty.GetSetMethod(true)!.Invoke(ui, new object?[] { null });
+                Show(false);
+            }
+        }
+
+        [Test]
+        public void TheHoldForAnUnfocusedWindowFollowsTheResults()
+        {
+            // What lets the taps reach an unfocused window (lane B332's hold) is taken only while the game's own results
+            // are open, auto battle is on and the row is on, and let go the frame any of that ends
+            Assert.That(AutoBattleResultsSkip.Forced, Is.Null, "an EditMode run is not automated: the saved row decides");
+            using var panel = new ResultsPanel();
+            Show(true);
+            var view = new BattleEndView(panel.Root, panel.Ui) { TapOverride = Always, SkipEmpty = new EmptyResultsSkip() };
+            bool saved = UserSettings.Current.SkipResultsInAutoBattle;
+            var hold = HoldOf(view);
+            var text = ViewText();
+            try
+            {
+                uint update = 10;
+                view.Render(Game(null, update++), text);
+                Assert.That(hold.Held, Is.False, "in battle: nothing to tap, nothing held");
+                view.Render(Game(Won(0x9), update++), text);
+                Assert.That(hold.Held, Is.True, "the results open with auto battle on: held");
+                view.Render(Game(Won(0xc), update++, autoBattle: false), text);
+                Assert.That(hold.Held, Is.False, "auto battle switched off while the results are open: let go");
+                view.Render(Game(Won(0xe), update++), text);
+                Assert.That(hold.Held, Is.True);
+                UserSettings.Current.SkipResultsInAutoBattle = false;
+                view.Render(Game(Won(0xe), update++), text);
+                Assert.That(hold.Held, Is.False, "the row switched off in Settings: let go");
+                UserSettings.Current.SkipResultsInAutoBattle = true;
+                view.Render(Game(Won(0x18), update++), text);
+                Assert.That(hold.Held, Is.True);
+                view.Render(Game(null, update++), text);
+                Assert.That(hold.Held, Is.False, "the results closed: let go the same frame");
+            }
+            finally
+            {
+                UserSettings.Current.SkipResultsInAutoBattle = saved;
+                view.Dispose();
+                Show(false);
+            }
+            Assert.That(hold.Held, Is.False, "the view's end lets the hold go whatever it last asked");
+        }
+
+        [Test]
+        public void TheViewsFramesInBattleAndInTheResultsAllocateNothing()
+        {
+            Assert.That(AutoBattleResultsSkip.Forced, Is.Null, "an EditMode run is not automated: the saved row decides");
+            using var panel = new ResultsPanel();
+            Show(true);
+            using var view = new BattleEndView(panel.Root, panel.Ui) { TapOverride = Always, SkipEmpty = new EmptyResultsSkip() };
+            try
+            {
+                var text = ViewText();
+                var battle = Game(null, 50);
+                var spoils = Game(Won(0x1a), 60);
+                Allocations.None("auto-battle results skip: a frame in battle, the results closed", () => view.Render(battle, text));
+                Allocations.None("auto-battle results skip: a frame with the results shown at a wait (the same update: no tap)",
+                    () => view.Render(spoils, text));
+                Assert.That(view.Open, Is.True, "the results were shown for those frames");
+                Assert.That(view.SkipEmpty.AutoTaps, Is.EqualTo(1), "one tap for the spoils page's wait, the first frame");
+            }
+            finally { Show(false); }
         }
 
         /// <summary>The PC menu, open on Settings › Game.</summary>
