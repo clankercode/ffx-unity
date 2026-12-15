@@ -791,7 +791,7 @@ namespace FFXU.Runtime
                 }
                 string fullBase = Path.GetFullPath(baseDir);
                 string full = Path.GetFullPath(Path.Combine(fullBase, rawPath));
-                if (!Paths.IsInside(full, fullBase)) return false;
+                if (!IsPathInside(full, fullBase)) return false;
                 resolved = full;
                 return true;
             }
@@ -799,6 +799,14 @@ namespace FFXU.Runtime
             {
                 return false;
             }
+        }
+
+        private static bool IsPathInside(string path, string folder)
+        {
+            var cmp = Path.DirectorySeparatorChar == '\\' ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+            string p = Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+            string f = Path.GetFullPath(folder).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+            return p.StartsWith(f, cmp);
         }
 
         public static int WriteFile(
