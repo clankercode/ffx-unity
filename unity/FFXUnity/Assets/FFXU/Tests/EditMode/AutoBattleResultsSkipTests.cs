@@ -84,7 +84,7 @@ namespace FFXU.Tests.EditMode
                 state = s;
                 for (int frame = 0; frame < 3; frame++)
                 {
-                    hidden |= skip.Step(end(s), true, update, tap, autoSkip);
+                    hidden |= skip.Step(end(s), true, update, 0, tap, autoSkip);
                     update++;
                 }
             }
@@ -167,8 +167,8 @@ namespace FFXU.Tests.EditMode
             // F4 switched off while the results are up: the rest of the screen waits, as it does from the start
             var skip = new EmptyResultsSkip();
             int tapsOn = 0, tapsAfter = 0;
-            skip.Step(Won(0xc), true, 10, _ => { tapsOn++; return true; }, true);
-            for (uint u = 11; u < 60; u++) skip.Step(Won(0xe), true, u, _ => { tapsAfter++; return true; }, false);
+            skip.Step(Won(0xc), true, 10, 0, _ => { tapsOn++; return true; }, true);
+            for (uint u = 11; u < 60; u++) skip.Step(Won(0xe), true, u, 0, _ => { tapsAfter++; return true; }, false);
             Assert.That(tapsOn, Is.EqualTo(1));
             Assert.That(tapsAfter, Is.Zero, "auto battle off: the AP page waits");
         }
@@ -180,28 +180,28 @@ namespace FFXU.Tests.EditMode
             int taps = 0;
             Func<int, bool> tap = _ => { taps++; return true; };
             // the same update drawn again and again (a paused game, a slow frame): one tap
-            for (int frame = 0; frame < 50; frame++) skip.Step(Won(0xe), true, 40, tap, true);
+            for (int frame = 0; frame < 50; frame++) skip.Step(Won(0xe), true, 40, 0, tap, true);
             Assert.That(taps, Is.EqualTo(1), "one tap while the game shows the same update");
 
             // the tap is in flight (held two updates, then released): it is not repeated
-            for (uint u = 41; u < 40 + EmptyResultsSkip.RetapUpdates; u++) skip.Step(Won(0xe), true, u, tap, true);
+            for (uint u = 41; u < 40 + EmptyResultsSkip.RetapUpdates; u++) skip.Step(Won(0xe), true, u, 0, tap, true);
             Assert.That(taps, Is.EqualTo(1), "a tap in flight is not repeated");
 
             // the wait is still there RetapUpdates later, so the game never saw the tap: one more
-            skip.Step(Won(0xe), true, 40 + EmptyResultsSkip.RetapUpdates, tap, true);
+            skip.Step(Won(0xe), true, 40 + EmptyResultsSkip.RetapUpdates, 0, tap, true);
             Assert.That(taps, Is.EqualTo(2), "a wait still there RetapUpdates later gets another tap");
-            for (uint u = 47; u < 52; u++) skip.Step(Won(0xe), true, u, tap, true);
+            for (uint u = 47; u < 52; u++) skip.Step(Won(0xe), true, u, 0, tap, true);
             Assert.That(taps, Is.EqualTo(2), "and again no more until the next RetapUpdates");
 
             // a tap the game cannot take yet is tried again on the next update, never twice for the same update
             skip = new EmptyResultsSkip();
             int tries = 0;
             Func<int, bool> busy = _ => ++tries > 2;
-            skip.Step(Won(0xe), true, 50, busy, true);
-            skip.Step(Won(0xe), true, 50, busy, true);
+            skip.Step(Won(0xe), true, 50, 0, busy, true);
+            skip.Step(Won(0xe), true, 50, 0, busy, true);
             Assert.That(tries, Is.EqualTo(1), "the same update is not tried twice");
-            skip.Step(Won(0xe), true, 51, busy, true);
-            skip.Step(Won(0xe), true, 52, busy, true);
+            skip.Step(Won(0xe), true, 51, 0, busy, true);
+            skip.Step(Won(0xe), true, 52, 0, busy, true);
             Assert.That(tries, Is.EqualTo(3), "refused on 51, tried again on 52 and taken");
             Assert.That(skip.AutoTaps, Is.EqualTo(1), "only a taken tap counts");
         }
@@ -230,7 +230,7 @@ namespace FFXU.Tests.EditMode
                 active = AutoBattleResultsSkip.ActiveFor(true);
                 wanted = AutoBattleResultsSkip.Wanted(true, true);
                 taps = AutoBattleResultsSkip.Taps(e.State, e.GearFull);
-                shown = skip.Step(e, true, update, tap, true);
+                shown = skip.Step(e, true, update, 0, tap, true);
             });
             Assert.That(shown, Is.False);
             Assert.That(taps, Is.True);
