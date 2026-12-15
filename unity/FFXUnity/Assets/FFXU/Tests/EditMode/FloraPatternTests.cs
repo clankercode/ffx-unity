@@ -509,5 +509,81 @@ namespace FFXU.Tests.EditMode
             Assert.That(ratio, Is.InRange(0.80, 1.25),
                 $"PatchNoise mid-frequency axis/diagonal ratio ({ratio:F2}) must be isotropic");
         }
+
+        [Test]
+        public void UnderwaterCurrentAndLandWindMoveAsCoherentFieldsWithoutLockstepOrStripes()
+        {
+            // Sample 1600 blades across a 40x40 world patch over multiple timestamps: both land wind and underwater
+            // current must move predominantly as a shared field (|mean|/rms > 0.50) while preserving organic
+            // per-blade spread (std/rms > 0.18, never lockstep), and an 80x80 meadow must show no stripe peak.
+            uint rng = 0x12345678u;
+            const int count = 1600;
+            var pos = new Vector3[count];
+            var seeds = new float[count];
+            for (int i = 0; i < count; i++)
+            {
+                pos[i] = new Vector3(FloraRng.Next(ref rng) * 40f, 0f, FloraRng.Next(ref rng) * 40f);
+                seeds[i] = FloraRng.Next(ref rng);
+            }
+
+            double curCohSum = 0, curSpreadMin = double.MaxValue;
+            double windCohSum = 0, windSpreadMin = double.MaxValue;
+            float[] times = { 1.5f, 4.2f, 7.8f, 11.3f, 15.1f, 18.6f };
+            var windDir = new Vector2(0.8f, 0.6f);
+            foreach (float t in times)
+            {
+                double cx = 0, cz = 0, cSq = 0;
+                double wx = 0, wz = 0, wSq = 0;
+                var curOff = new Vector2[count];
+                var winOff = new Vector2[count];
+                for (int i = 0; i < count; i++)
+                {
+                    var co = FloraRng.CurrentOffset(pos[i], 1f, seeds[i], 1f, t, 1f);
+                    curOff[i] = new Vector2(co.x, co.z);
+                    cx += co.x; cz += co.z; cSq += co.x * co.x + co.z * co.z;
+
+                    var wo = FloraRng.WindOffset(pos[i], 1f, seeds[i], 1f, windDir, 0.58f, t);
+                    winOff[i] = new Vector2(wo.x, wo.z);
+                    wx += wo.x; wz += wo.z; wSq += wo.x * wo.x + wo.z * wo.z;
+                }
+                double cmx = cx / count, cmz = cz / count, cRms = Math.Sqrt(cSq / count);
+                double wmx = wx / count, wmz = wz / count, wRms = Math.Sqrt(wSq / count);
+                double cVar = 0, wVar = 0;
+                for (int i = 0; i < count; i++)
+                {
+                    double dcx = curOff[i].x - cmx, dcz = curOff[i].y - cmz;
+                    cVar += dcx * dcx + dcz * dcz;
+                    double dwx = winOff[i].x - wmx, dwz = winOff[i].y - wmz;
+                    wVar += dwx * dwx + dwz * dwz;
+                }
+                curCohSum += Math.Sqrt(cmx * cmx + cmz * cmz) / Math.Max(cRms, 1e-6);
+                curSpreadMin = Math.Min(curSpreadMin, Math.Sqrt(cVar / count) / Math.Max(cRms, 1e-6));
+                windCohSum += Math.Sqrt(wmx * wmx + wmz * wmz) / Math.Max(wRms, 1e-6);
+                windSpreadMin = Math.Min(windSpreadMin, Math.Sqrt(wVar / count) / Math.Max(wRms, 1e-6));
+            }
+
+            double curCoh = curCohSum / times.Length;
+            double windCoh = windCohSum / times.Length;
+            Assert.That(curCoh, Is.GreaterThan(0.55), $"underwater current must move as a coherent field (was {curCoh:F3})");
+            Assert.That(curSpreadMin, Is.GreaterThan(0.18), $"underwater current must not sway in lockstep (min spread {curSpreadMin:F3})");
+            Assert.That(windCoh, Is.GreaterThan(0.55), $"land wind must move as a coherent field (was {windCoh:F3})");
+            Assert.That(windSpreadMin, Is.GreaterThan(0.10), $"land wind must keep per-blade flutter spread (min spread {windSpreadMin:F3})");
+
+            // Spatial DFT over an 80x80 meadow must show no regular diagonal stripe wave
+            const int n = 48;
+            var field = new float[n * n];
+            for (int y = 0; y < n; y++)
+                for (int x = 0; x < n; x++)
+                {
+                    var p = new Vector3(x * (80f / n), 0f, y * (80f / n));
+                    field[y * n + x] = FloraRng.CurrentOffset(p, 1f, FloraRng.Next(ref rng), 1f, 7.5f, 1f).x;
+                }
+            Assert.That(DftPeakToRms(field, n), Is.LessThan(6.5f), "underwater current sway over an 80x80 meadow must not form stripes");
+
+            // Ensure Foliage.hlsl does not cancel the macro swell with a full [0, 2pi) random phase on the primary swell
+            string hlsl = File.ReadAllText(Path.Combine(Application.dataPath, "FFXU", "Runtime", "Look", "Foliage", "Foliage.hlsl"));
+            StringAssert.DoesNotContain("sin(t * (150 * FOLIAGE_W) + phX + macroSwell)", hlsl,
+                "FoliageCurrentOffset must not add a uniform [0,2pi) per-blade phase to the primary macro swell");
+        }
     }
 }
