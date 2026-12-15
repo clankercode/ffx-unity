@@ -60,9 +60,9 @@ namespace FFXU.Runtime.Cameras
 
         /// <summary>
         /// Whether the battle's idle cameras must be read for the framing (the HUD reads them only when someone asks):
-        /// the setting is on and a body lies.
+        /// the setting is on and a body lies, or the framing still eases back from one.
         /// </summary>
-        internal static bool WantsCameras => Enabled && LyingBodies();
+        internal static bool WantsCameras => Enabled && (Adjusting || LyingBodies());
 
         private static bool LyingBodies()
         {
@@ -88,13 +88,15 @@ namespace FFXU.Runtime.Cameras
         {
             bool on = Enabled && s.World.Battle;
             int count = on ? Gather() : 0;
-            var cameras = count > 0 ? UI.BattleHudView.Current?.Cameras : null;
+            // the cameras are read while a body lies, and while the framing still lets go of the shot (the last body just
+            // got up or was swapped out: it eases back rather than jumping)
+            var cameras = on && (count > 0 || Adjusting) ? UI.BattleHudView.Current?.Cameras : null;
             bool own = cameras != null && OwnShot(s.World.Battle, gameMode, closeUp, cameras.Valid, cameras.InBattle, cameras.Showing,
                 cameras.Moving, cameras.Pending, UI.Battle.BattleData.Shared.View.ActingActor != UI.Battle.BattleView.NoActor);
             float needBack = 0, needWider = 1;
             bool reachable = true;
             OwnShotNow = own;
-            if (own)
+            if (own && count > 0)
             {
                 var m = camera.projectionMatrix;
                 int covers = GatherCovers(camera, Covers);
@@ -125,6 +127,9 @@ namespace FFXU.Runtime.Cameras
             p.m00 /= Wider; p.m11 /= Wider;
             camera.projectionMatrix = p;
         }
+
+        /// <summary>For the checks: the framing as it stands after <paramref name="back"/> and <paramref name="wider"/> were eased to.</summary>
+        internal static void SetForTest(float back, float wider) { Back = back; Wider = wider; Adjusting = back > 0 || wider > 1; }
 
         /// <summary>Forgets the framing (a new battle, the setting off, tests).</summary>
         internal static void Reset() { Back = 0; Wider = 1; Adjusting = false; NeedBack = 0; NeedWider = 1; Reachable = true; OwnShotNow = false; }

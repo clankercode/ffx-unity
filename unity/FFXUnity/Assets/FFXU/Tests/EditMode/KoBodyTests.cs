@@ -446,6 +446,66 @@ namespace FFXU.Tests
             Assert.That(Shot(battle: false), Is.False, "the field");
         }
 
+        /// <summary>An "FXBC" battle-camera record: in battle, the idle shot <paramref name="showing"/> standing still (or moving).</summary>
+        private static byte[] CameraRecord(int showing, bool moving)
+        {
+            const int shots = 3;
+            var b = new byte[FFXU.Runtime.UI.Battle.BattleCameras.Header + FFXU.Runtime.UI.Battle.BattleCameras.ShotBytes * shots];
+            b[0] = (byte)'F'; b[1] = (byte)'X'; b[2] = (byte)'B'; b[3] = (byte)'C';
+            b[4] = 1; b[6] = 1; b[8] = shots; b[9] = shots - 1; b[10] = 0xff;
+            b[76] = (byte)showing; b[78] = (byte)(moving ? 1 : 0);
+            return b;
+        }
+
+        [Test]
+        public void WhenTheLastBodyLeavesTheIdleShotTheFramingEasesBackInsteadOfSnapping()
+        {
+            // lane B425 review: a KO'd fighter swapped out (or getting up) while the battle's idle shot still shows: the
+            // framing must ease back to the game's camera, not jump there in one frame
+            var go = new GameObject("ko camera");
+            var hud = new FFXU.Runtime.UI.BattleHudView(new UnityEngine.UIElements.VisualElement());
+            try
+            {
+                var camera = go.AddComponent<Camera>();
+                camera.fieldOfView = 40;
+                var record = CameraRecord(showing: 1, moving: false);
+                Assert.That(hud.Cameras.Parse(record, record.Length), Is.True);
+                var s = new FFXU.Api.Snapshot();
+                s.World.Battle = true;
+                Assert.That(RagdollDirector.Instance?.Bodies.Any(b => b.Limp) ?? false, Is.False, "no body lies (it just left)");
+                KoFraming.SetForTest(30, 1.2f);
+                go.transform.position = Vector3.zero;
+                KoFraming.Apply(camera, s, 1f / 60, gameMode: true, closeUp: false);
+                Assert.That(KoFraming.Back, Is.GreaterThan(25f).And.LessThan(30f), "eased one frame's worth back, not snapped to the game's camera");
+                Assert.That(KoFraming.Wider, Is.GreaterThan(1.1f).And.LessThan(1.2f));
+                Assert.That(KoFraming.Adjusting, Is.True);
+                Assert.That(KoFraming.WantsCameras, Is.True, "the idle shot is still read while the framing lets go");
+                // over a couple of seconds it is all the way back
+                for (int i = 0; i < 180; i++) KoFraming.Apply(camera, s, 1f / 60, true, false);
+                Assert.That(KoFraming.Back, Is.EqualTo(0)); Assert.That(KoFraming.Wider, Is.EqualTo(1)); Assert.That(KoFraming.Adjusting, Is.False);
+                Assert.That(KoFraming.WantsCameras, Is.False, "and then nothing more is read");
+
+                // the game moves its camera (an action, a summon) or the battle ends: let go at once, as before
+                KoFraming.SetForTest(30, 1.2f);
+                record = CameraRecord(showing: 1, moving: true);
+                hud.Cameras.Parse(record, record.Length);
+                KoFraming.Apply(camera, s, 1f / 60, true, false);
+                Assert.That(KoFraming.Back, Is.EqualTo(0), "the game moves its camera: given back at once");
+                KoFraming.SetForTest(30, 1.2f);
+                record = CameraRecord(showing: 1, moving: false);
+                hud.Cameras.Parse(record, record.Length);
+                s.World.Battle = false;
+                KoFraming.Apply(camera, s, 1f / 60, true, false);
+                Assert.That(KoFraming.Back, Is.EqualTo(0), "the battle ends: given back at once");
+            }
+            finally
+            {
+                KoFraming.Reset();
+                hud.Dispose();
+                UnityEngine.Object.DestroyImmediate(go);
+            }
+        }
+
         [Test]
         public void TheSettingIsOnByDefault()
         {
