@@ -1245,7 +1245,7 @@ namespace FFXU.Runtime.UI.PartyPicker
             m.Follow.Clear();
             m.ArmHidden = false;
             m.MirrorCull.Sync(model, maybeBoneMirrored: m.Bones == null || m.Bones.HasMirroredBone);
-            m.MirrorRevision = SkinMirrorCull.MaterialRevision;
+            m.MirrorRevision = m.MirrorCull.LocalRevision;
             CollectDraws(model, m.Draws, m.Skins);
             m.SkinRecalcActive = false;
             if (m.Draws.Count == 0) m.Failed = true;
@@ -1270,7 +1270,7 @@ namespace FFXU.Runtime.UI.PartyPicker
                 PlaceRigidParts(root, model.Parts, g.Bases ?? Array.Empty<ushort>(), g.Nodes);
                 g.Hull = BuildGearHull(root, model);
                 g.MirrorCull.Sync(model, maybeBoneMirrored: false);
-                g.MirrorRevision = SkinMirrorCull.MaterialRevision;
+                g.MirrorRevision = g.MirrorCull.LocalRevision;
                 CollectDraws(model, g.Draws, g.Skins);
                 g.SkinRecalcActive = false;
                 if (g.Draws.Count == 0) g.Failed = true;
@@ -1290,7 +1290,7 @@ namespace FFXU.Runtime.UI.PartyPicker
                 if (swapped)
                 {
                     m.MirrorCull.Sync(m.Instance, maybeBoneMirrored: m.Bones == null || m.Bones.HasMirroredBone);
-                    m.MirrorRevision = SkinMirrorCull.MaterialRevision;
+                    m.MirrorRevision = m.MirrorCull.LocalRevision;
                     CollectDraws(m.Instance, m.Draws, m.Skins);
                     m.SkinRecalcActive = false;
                     changed = true;
@@ -1302,7 +1302,7 @@ namespace FFXU.Runtime.UI.PartyPicker
                 if (swapped)
                 {
                     m.Weapon.MirrorCull.Sync(m.Weapon.Instance, maybeBoneMirrored: false);
-                    m.Weapon.MirrorRevision = SkinMirrorCull.MaterialRevision;
+                    m.Weapon.MirrorRevision = m.Weapon.MirrorCull.LocalRevision;
                     CollectDraws(m.Weapon.Instance, m.Weapon.Draws, m.Weapon.Skins);
                     m.Weapon.SkinRecalcActive = false;
                     changed = true;
@@ -1314,7 +1314,7 @@ namespace FFXU.Runtime.UI.PartyPicker
                 if (swapped)
                 {
                     m.Armour.MirrorCull.Sync(m.Armour.Instance, maybeBoneMirrored: false);
-                    m.Armour.MirrorRevision = SkinMirrorCull.MaterialRevision;
+                    m.Armour.MirrorRevision = m.Armour.MirrorCull.LocalRevision;
                     CollectDraws(m.Armour.Instance, m.Armour.Draws, m.Armour.Skins);
                     m.Armour.SkinRecalcActive = false;
                     changed = true;
@@ -1473,27 +1473,27 @@ namespace FFXU.Runtime.UI.PartyPicker
             if (m.Instance != null)
             {
                 m.MirrorCull.Sync(m.Instance, maybeBoneMirrored: m.Bones == null || m.Bones.HasMirroredBone);
-                if (m.MirrorRevision != SkinMirrorCull.MaterialRevision)
+                if (m.MirrorRevision != m.MirrorCull.LocalRevision)
                 {
-                    m.MirrorRevision = SkinMirrorCull.MaterialRevision;
+                    m.MirrorRevision = m.MirrorCull.LocalRevision;
                     CollectDraws(m.Instance, m.Draws, m.Skins);
                 }
             }
             if (m.Weapon?.Instance != null)
             {
                 m.Weapon.MirrorCull.Sync(m.Weapon.Instance, maybeBoneMirrored: false);
-                if (m.Weapon.MirrorRevision != SkinMirrorCull.MaterialRevision)
+                if (m.Weapon.MirrorRevision != m.Weapon.MirrorCull.LocalRevision)
                 {
-                    m.Weapon.MirrorRevision = SkinMirrorCull.MaterialRevision;
+                    m.Weapon.MirrorRevision = m.Weapon.MirrorCull.LocalRevision;
                     CollectDraws(m.Weapon.Instance, m.Weapon.Draws, m.Weapon.Skins);
                 }
             }
             if (m.Armour?.Instance != null)
             {
                 m.Armour.MirrorCull.Sync(m.Armour.Instance, maybeBoneMirrored: false);
-                if (m.Armour.MirrorRevision != SkinMirrorCull.MaterialRevision)
+                if (m.Armour.MirrorRevision != m.Armour.MirrorCull.LocalRevision)
                 {
-                    m.Armour.MirrorRevision = SkinMirrorCull.MaterialRevision;
+                    m.Armour.MirrorRevision = m.Armour.MirrorCull.LocalRevision;
                     CollectDraws(m.Armour.Instance, m.Armour.Draws, m.Armour.Skins);
                 }
             }

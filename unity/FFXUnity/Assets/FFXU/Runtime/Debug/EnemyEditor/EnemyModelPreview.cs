@@ -165,7 +165,7 @@ namespace FFXU.Runtime.DebugTools
                 if (detailSwapped)
                 {
                     _mirrorCull.Sync(_instance, maybeBoneMirrored: _bones == null || _bones.HasMirroredBone);
-                    _mirrorRevision = SkinMirrorCull.MaterialRevision;
+                    _mirrorRevision = _mirrorCull.LocalRevision;
                     CollectDraws(_instance);
                     _drawnFrame = -1;
                 }
@@ -347,7 +347,7 @@ namespace FFXU.Runtime.DebugTools
             _projection = Matrix4x4.Perspective(Fov, 1f, _near, _far);
 
             _mirrorCull.Sync(model);
-            _mirrorRevision = SkinMirrorCull.MaterialRevision;
+            _mirrorRevision = _mirrorCull.LocalRevision;
             CollectDraws(model);
             HideFromWorld();
             model.Root.SetActive(true);
@@ -455,9 +455,9 @@ namespace FFXU.Runtime.DebugTools
             if (_instance != null)
             {
                 _mirrorCull.Sync(_instance, maybeBoneMirrored: _bones.HasMirroredBone);
-                if (_mirrorRevision != SkinMirrorCull.MaterialRevision)
+                if (_mirrorRevision != _mirrorCull.LocalRevision)
                 {
-                    _mirrorRevision = SkinMirrorCull.MaterialRevision;
+                    _mirrorRevision = _mirrorCull.LocalRevision;
                     CollectDraws(_instance);
                 }
             }

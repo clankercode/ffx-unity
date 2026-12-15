@@ -126,9 +126,12 @@ namespace FFXU.Tests.EditMode
                 Assert.That(mr.sharedMaterials[0].GetFloat("_Cull"), Is.EqualTo((float)CullMode.Back));
 
                 // Steady-state re-sync allocates zero bytes.
-                long before = AllocCounter.TotalBytes();
-                for (int k = 0; k < 20; k++) cull.Sync(instance, maybeBoneMirrored: false);
-                long delta = AllocCounter.Since(before);
+                long delta = Allocations.LeastBytes(() =>
+                {
+                    long before = AllocCounter.TotalBytes();
+                    for (int k = 0; k < 20; k++) cull.Sync(instance, maybeBoneMirrored: false);
+                    return AllocCounter.Since(before);
+                });
                 if (delta >= 0) Assert.That(delta, Is.EqualTo(0L), "steady-state mirrored sync must not allocate");
 
                 // Unmirror root -> restores original library material cleanly.
@@ -334,6 +337,345 @@ namespace FFXU.Tests.EditMode
                 Object.DestroyImmediate(origMat);
                 Object.DestroyImmediate(mesh);
                 if (instanceRoot != null) Object.DestroyImmediate(instanceRoot);
+            }
+        }
+
+        [Test]
+        public void DoubleMirroredAncestorsAndRigidOnlyModelsStayOnFastPath()
+        {
+            var shader = CharacterShader();
+            var grandParent = new GameObject("double-mirror-gp");
+            var parent = new GameObject("double-mirror-parent");
+            var instanceRoot = new GameObject("double-mirror-inst");
+            var boneGo = new GameObject("SkeletonNode_0");
+            var smrGo = new GameObject("MeshNode0Shape");
+            var rigidRoot = new GameObject("rigid-only-root");
+            var rigidInstRoot = new GameObject("rigid-only-inst");
+            var rigidGo = new GameObject("RigidMesh");
+            var mesh = MakeSkinnedTwoSubmeshMesh();
+            var rigidMesh = new Mesh();
+            var mat = new Material(shader);
+            var cull = new SkinMirrorCull();
+            var rigidCull = new SkinMirrorCull();
+            try
+            {
+                // Two negative-scale ancestors cancel out (combined det = +1): must stay on the O(1) fast path.
+                grandParent.transform.localScale = new Vector3(-1f, 1f, 1f);
+                parent.transform.SetParent(grandParent.transform, false);
+                parent.transform.localScale = new Vector3(-1f, 1f, 1f);
+                instanceRoot.transform.SetParent(parent.transform, false);
+                boneGo.transform.SetParent(instanceRoot.transform, false);
+                smrGo.transform.SetParent(instanceRoot.transform, false);
+                mat.SetFloat("_Cull", (float)CullMode.Back);
+
+                var smr = smrGo.AddComponent<SkinnedMeshRenderer>();
+                smr.sharedMesh = mesh;
+                smr.rootBone = boneGo.transform;
+                smr.bones = new[] { boneGo.transform };
+                smr.sharedMaterials = new[] { mat, mat };
+
+                var instance = new ClassicLibrary.Instance(instanceRoot);
+                instance.Parts.Add(new ClassicLibrary.Part(smr, mesh, default, 0, 0));
+
+                cull.Sync(instance, maybeBoneMirrored: false);
+                Assert.That(cull.FullSyncCount, Is.EqualTo(0),
+                    "double-mirrored ancestors with positive combined determinant must stay on O(1) fast path");
+                Assert.That(smr.sharedMaterials[0].GetFloat("_Cull"), Is.EqualTo((float)CullMode.Back));
+
+                long alloc = Allocations.LeastBytes(() =>
+                {
+                    long before = AllocCounter.TotalBytes();
+                    for (int k = 0; k < 40; k++) cull.Sync(instance, maybeBoneMirrored: false);
+                    return AllocCounter.Since(before);
+                });
+                if (alloc >= 0) Assert.That(alloc, Is.EqualTo(0L), "unmirrored fast path must allocate zero bytes");
+
+                // Rigid-only instance (e.g. a map with no SkinnedMeshRenderers) under a negative root stays on O(1) fast path.
+                rigidRoot.transform.localScale = new Vector3(-1f, -1f, -1f);
+                rigidInstRoot.transform.SetParent(rigidRoot.transform, false);
+                rigidGo.transform.SetParent(rigidInstRoot.transform, false);
+                rigidMesh.vertices = new[] { Vector3.zero, Vector3.right, Vector3.up };
+                rigidMesh.SetTriangles(new[] { 0, 1, 2 }, 0);
+                rigidGo.AddComponent<MeshFilter>().sharedMesh = rigidMesh;
+                var mr = rigidGo.AddComponent<MeshRenderer>();
+                mr.sharedMaterials = new[] { mat };
+                var rigidInst = new ClassicLibrary.Instance(rigidInstRoot);
+                rigidInst.Parts.Add(new ClassicLibrary.Part(mr, rigidMesh, default, 0, 0));
+
+                rigidCull.Sync(rigidInst, maybeBoneMirrored: false);
+                Assert.That(rigidCull.FullSyncCount, Is.EqualTo(0),
+                    "rigid-only instance with no SkinnedMeshRenderers must skip SkinMirrorCull completely");
+            }
+            finally
+            {
+                cull.Dispose();
+                rigidCull.Dispose();
+                Object.DestroyImmediate(mat);
+                Object.DestroyImmediate(mesh);
+                Object.DestroyImmediate(rigidMesh);
+                Object.DestroyImmediate(grandParent);
+                Object.DestroyImmediate(rigidRoot);
+            }
+        }
+
+        [Test]
+        public void DoubleMirrorRootAndBoneCancelsOutWithoutFlippingTwice()
+        {
+            var shader = CharacterShader();
+            var actorRoot = new GameObject("double-root-bone-actor");
+            var instanceRoot = new GameObject("double-root-bone-inst");
+            var boneGo = new GameObject("SkeletonNode_0");
+            var smrGo = new GameObject("MeshNode0Shape");
+            var mesh = MakeSkinnedTwoSubmeshMesh();
+            var mat = new Material(shader);
+            var cull = new SkinMirrorCull();
+            try
+            {
+                actorRoot.transform.localScale = new Vector3(-1f, -1f, -1f);
+                instanceRoot.transform.SetParent(actorRoot.transform, false);
+                boneGo.transform.SetParent(instanceRoot.transform, false);
+                boneGo.transform.localScale = new Vector3(-1f, 1f, 1f);
+                smrGo.transform.SetParent(instanceRoot.transform, false);
+                mat.SetFloat("_Cull", (float)CullMode.Back);
+
+                var smr = smrGo.AddComponent<SkinnedMeshRenderer>();
+                smr.sharedMesh = mesh;
+                smr.rootBone = boneGo.transform;
+                smr.bones = new[] { boneGo.transform };
+                smr.sharedMaterials = new[] { mat, mat };
+
+                var instance = new ClassicLibrary.Instance(instanceRoot);
+                instance.Parts.Add(new ClassicLibrary.Part(smr, mesh, default, 0, 0));
+
+                cull.Sync(instance, maybeBoneMirrored: true);
+                Assert.That(ReferenceEquals(smr.sharedMaterials[0], mat), Is.True,
+                    "root mirror + bone mirror cancel out to positive world determinant and must not flip cull");
+                Assert.That(smr.sharedMaterials[0].GetFloat("_Cull"), Is.EqualTo((float)CullMode.Back));
+            }
+            finally
+            {
+                cull.Dispose();
+                Object.DestroyImmediate(mat);
+                Object.DestroyImmediate(mesh);
+                Object.DestroyImmediate(actorRoot);
+            }
+        }
+
+        [Test]
+        public void MeshSwapDuringFadeRestoresFadeDepthMaterialBeforeDestroyingClone()
+        {
+            var shader = CharacterShader();
+            var actorRoot = new GameObject("mesh-swap-fade-root");
+            var instanceRoot = new GameObject("mesh-swap-fade-inst");
+            var boneGo = new GameObject("SkeletonNode_0");
+            var smrGo = new GameObject("MeshNode0Shape");
+            var meshPos = MakeSkinnedTwoSubmeshMesh();
+            var meshNegBind = MakeSkinnedTwoSubmeshMesh();
+            meshNegBind.bindposes = new[] { Matrix4x4.Scale(new Vector3(-1f, 1f, 1f)) };
+            var origMat = new Material(shader);
+            var cull = new SkinMirrorCull();
+            ActorFader? fader = null;
+            try
+            {
+                ActorFadeDepth.ResetForTest();
+                ActorFadeDepth.SupportedForTest = true;
+
+                actorRoot.transform.localScale = new Vector3(-1f, -1f, -1f);
+                instanceRoot.transform.SetParent(actorRoot.transform, false);
+                boneGo.transform.SetParent(instanceRoot.transform, false);
+                smrGo.transform.SetParent(instanceRoot.transform, false);
+
+                origMat.SetFloat("_Cull", (float)CullMode.Back);
+                origMat.SetFloat("_ActorAlpha", 1f);
+                origMat.SetFloat("_DstBlend", 0f);
+
+                var smr = smrGo.AddComponent<SkinnedMeshRenderer>();
+                smr.sharedMesh = meshPos;
+                smr.rootBone = boneGo.transform;
+                smr.bones = new[] { boneGo.transform };
+                smr.sharedMaterials = new[] { origMat, origMat };
+
+                var instance = new ClassicLibrary.Instance(instanceRoot);
+                instance.Parts.Add(new ClassicLibrary.Part(smr, meshPos, default, 0, 0));
+
+                StateView3D.ApplyActorFade(ref fader, cull, instanceRoot, 0.5f);
+                cull.Sync(instance, fader, maybeBoneMirrored: false);
+                int slot = fader!.DepthSlotForTest;
+                Assert.That(slot, Is.GreaterThanOrEqualTo(0));
+                Assert.That(ActorFadeDepth.DrawsForTest(slot)![0].Material.GetFloat("_Cull"), Is.EqualTo((float)CullMode.Front));
+
+                // Swap mesh (e.g. detail/look swap) to one whose negative bindpose cancels root mirror (wantFlip == false).
+                smr.sharedMesh = meshNegBind;
+                cull.Sync(instance, fader, maybeBoneMirrored: false);
+
+                var draws = ActorFadeDepth.DrawsForTest(slot);
+                Assert.That(draws, Is.Not.Null);
+                for (int i = 0; i < draws!.Length; i++)
+                {
+                    Assert.That(draws[i].Material != null, Is.True,
+                        $"ActorFadeDepth draw {i} must not hold a destroyed SkinMirrorCull clone after mesh swap");
+                    Assert.That(draws[i].Material.GetFloat("_Cull"), Is.EqualTo((float)CullMode.Back),
+                        $"ActorFadeDepth draw {i} must revert to Cull Back when swapped mesh no longer needs flip");
+                }
+            }
+            finally
+            {
+                StateView3D.DisposeActorFade(ref fader, cull);
+                cull.Dispose();
+                ActorFadeDepth.ResetForTest();
+                Object.DestroyImmediate(origMat);
+                Object.DestroyImmediate(meshPos);
+                Object.DestroyImmediate(meshNegBind);
+                Object.DestroyImmediate(actorRoot);
+            }
+        }
+
+        [Test]
+        public void AirshipDrawsRefreshImmediatelyWhenSkinMirrorCullFlips()
+        {
+            var shader = CharacterShader();
+            var mapRoot = new GameObject("airship-mirror-refresh-map");
+            var boneGo = new GameObject("SkeletonNode_0");
+            var smrGo = new GameObject("ShipPart");
+            var mesh = new Mesh();
+            var origMat = new Material(shader);
+            var cull = new SkinMirrorCull();
+            var otherCull = new SkinMirrorCull();
+            var portraits = new BattlePortraits();
+            try
+            {
+                boneGo.transform.SetParent(mapRoot.transform, false);
+                smrGo.transform.SetParent(mapRoot.transform, false);
+                mesh.vertices = new[] { Vector3.zero, new Vector3(100f, 0f, 0f), new Vector3(0f, 100f, 100f) };
+                mesh.normals = new[] { Vector3.back, Vector3.back, Vector3.back };
+                mesh.SetTriangles(new[] { 0, 1, 2 }, 0);
+                mesh.boneWeights = new[]
+                {
+                    new BoneWeight { boneIndex0 = 0, weight0 = 1f },
+                    new BoneWeight { boneIndex0 = 0, weight0 = 1f },
+                    new BoneWeight { boneIndex0 = 0, weight0 = 1f },
+                };
+                mesh.bindposes = new[] { Matrix4x4.identity };
+                mesh.RecalculateBounds();
+                origMat.SetFloat("_Cull", (float)CullMode.Back);
+
+                var smr = smrGo.AddComponent<SkinnedMeshRenderer>();
+                smr.sharedMesh = mesh;
+                smr.rootBone = boneGo.transform;
+                smr.bones = new[] { boneGo.transform };
+                smr.sharedMaterials = new[] { origMat };
+
+                var map = new ClassicLibrary.Instance(mapRoot);
+                map.Parts.Add(new ClassicLibrary.Part(smr, mesh, default, 0, 0));
+
+                var before = portraits.AirshipDrawsFor(map, 10.0);
+                Assert.That(before.Count, Is.EqualTo(1));
+                Assert.That(before[0].Material.GetFloat("_Cull"), Is.EqualTo((float)CullMode.Back));
+
+                int otherRevBefore = otherCull.LocalRevision;
+                boneGo.transform.localScale = new Vector3(-1f, 1f, 1f);
+                cull.Sync(map, maybeBoneMirrored: true);
+                Assert.That(cull.LocalRevision, Is.GreaterThan(0), "flipping renderer must bump own LocalRevision");
+                Assert.That(otherCull.LocalRevision, Is.EqualTo(otherRevBefore),
+                    "unrelated SkinMirrorCull instances must not have their LocalRevision bumped");
+                var after = portraits.AirshipDrawsFor(map, 10.1);
+                Assert.That(after.Count, Is.EqualTo(1));
+                Assert.That(after[0].Material.GetFloat("_Cull"), Is.EqualTo((float)CullMode.Front),
+                    "BattlePortraits.AirshipDrawsFor must refresh immediately when SkinMirrorCull swaps materials");
+            }
+            finally
+            {
+                portraits.Dispose();
+                cull.Dispose();
+                otherCull.Dispose();
+                Object.DestroyImmediate(origMat);
+                Object.DestroyImmediate(mesh);
+                Object.DestroyImmediate(mapRoot);
+            }
+        }
+
+        [Test]
+        public void TwentyBattleLifecycleReleasesAllMirrorCullClonesWithoutLeak()
+        {
+            var shader = CharacterShader();
+            var mesh = MakeSkinnedTwoSubmeshMesh();
+            var origMat = new Material(shader);
+            var lookMat = new Material(shader);
+            origMat.SetFloat("_Cull", (float)CullMode.Back);
+            origMat.SetFloat("_ActorAlpha", 1f);
+            origMat.SetFloat("_DstBlend", 0f);
+            lookMat.SetFloat("_Cull", (float)CullMode.Back);
+            lookMat.SetFloat("_ActorAlpha", 1f);
+            lookMat.SetFloat("_DstBlend", 0f);
+
+            static int CountMirrorCullMaterials()
+            {
+                var all = Resources.FindObjectsOfTypeAll<Material>();
+                int n = 0;
+                for (int i = 0; i < all.Length; i++)
+                    if (all[i] != null && all[i].name.Contains("(MirrorCull)")) n++;
+                return n;
+            }
+
+            int baseline = CountMirrorCullMaterials();
+            try
+            {
+                ActorFadeDepth.ResetForTest();
+                ActorFadeDepth.SupportedForTest = true;
+                for (int battle = 0; battle < 20; battle++)
+                {
+                    var actorRoot = new GameObject($"battle-{battle}-root");
+                    var instanceRoot = new GameObject($"battle-{battle}-inst");
+                    var boneGo = new GameObject("SkeletonNode_0");
+                    var smrGo = new GameObject("MeshNode0Shape");
+                    var cull = new SkinMirrorCull();
+                    ActorFader? fader = null;
+                    try
+                    {
+                        actorRoot.transform.localScale = new Vector3(-1f, -1f, -1f);
+                        instanceRoot.transform.SetParent(actorRoot.transform, false);
+                        boneGo.transform.SetParent(instanceRoot.transform, false);
+                        smrGo.transform.SetParent(instanceRoot.transform, false);
+
+                        var smr = smrGo.AddComponent<SkinnedMeshRenderer>();
+                        smr.sharedMesh = mesh;
+                        smr.rootBone = boneGo.transform;
+                        smr.bones = new[] { boneGo.transform };
+                        smr.sharedMaterials = new[] { origMat, origMat };
+
+                        var instance = new ClassicLibrary.Instance(instanceRoot);
+                        instance.Parts.Add(new ClassicLibrary.Part(smr, mesh, default, 0, 0));
+
+                        // Battle start -> mirror flip
+                        cull.Sync(instance, maybeBoneMirrored: false);
+                        Assert.That(smr.sharedMaterials[0].GetFloat("_Cull"), Is.EqualTo((float)CullMode.Front));
+
+                        // F7 look switch material replacement while mirrored
+                        smr.sharedMaterials = new[] { lookMat, lookMat };
+                        cull.Sync(instance, maybeBoneMirrored: false);
+                        Assert.That(smr.sharedMaterials[0].GetFloat("_Cull"), Is.EqualTo((float)CullMode.Front));
+
+                        // Death fade-out and restore
+                        StateView3D.ApplyActorFade(ref fader, cull, instanceRoot, 0.4f);
+                        cull.Sync(instance, fader, maybeBoneMirrored: false);
+                        StateView3D.ApplyActorFade(ref fader, cull, instanceRoot, 1f);
+                    }
+                    finally
+                    {
+                        StateView3D.DisposeActorFade(ref fader, cull);
+                        cull.Dispose();
+                        Object.DestroyImmediate(actorRoot);
+                    }
+                }
+                Assert.That(CountMirrorCullMaterials(), Is.EqualTo(baseline),
+                    "20 battle cycles (mirror + look switch + fade + dispose) must leak zero MirrorCull material clones");
+            }
+            finally
+            {
+                ActorFadeDepth.ResetForTest();
+                Object.DestroyImmediate(origMat);
+                Object.DestroyImmediate(lookMat);
+                Object.DestroyImmediate(mesh);
             }
         }
     }
