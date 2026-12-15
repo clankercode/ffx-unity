@@ -343,7 +343,7 @@ namespace FFXU.Runtime.Effects
         }
 
         private static bool SameCarriedColour(Color prev, Color cur) =>
-            prev.a > 0f && cur.a > 0f
+            prev.a >= 0f && cur.a >= 0f
             && Math.Abs(cur.r - prev.r) <= CarriedRgbDelta
             && Math.Abs(cur.g - prev.g) <= CarriedRgbDelta
             && Math.Abs(cur.b - prev.b) <= CarriedRgbDelta
