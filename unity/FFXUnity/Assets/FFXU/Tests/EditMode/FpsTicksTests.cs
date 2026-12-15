@@ -1,3 +1,5 @@
+using System;
+using System.Linq;
 using NUnit.Framework;
 using UnityEngine;
 using FFXU.Runtime;
@@ -87,6 +89,153 @@ namespace FFXU.Tests
             meter.Reset();
             Assert.That(meter.Count, Is.EqualTo(0));
             Assert.That(meter.RateOver(.5f), Is.EqualTo(0f));
+        }
+
+        // ---- Review (B408): the history's order, the live number, pauses and speed changes ----
+
+        /// <summary>Display frames of exactly 1/64 s (exact in binary): every 0.25 s window is exactly 16 frames, and
+        /// the windows end on the quarter seconds, where the runs below change speed or pause.</summary>
+        private const double Frame = 1 / 64.0;
+
+        /// <summary>A run of display frames as the HUD reads them: the counter, the clock and the pause state.</summary>
+        private sealed class FeedRun
+        {
+            internal readonly TickMeter Meter = new();
+            private long _ticks;
+            private double _time, _carry;
+            private bool _wasPaused;
+
+            /// <summary>The reading at t = 0, where the first window opens; every later one comes on a frame.</summary>
+            internal FeedRun() => FpsHud.Feed(Meter, 0, 0, false, TickMath.ExpectedRate(1f), ref _wasPaused);
+
+            /// <summary>Feeds <paramref name="seconds"/> of frames with the counter advancing
+            /// <paramref name="ticksPerSecond"/> (whole ticks per frame, as the real counter does) at the game's
+            /// <paramref name="speed"/>, through the HUD's own reading path.</summary>
+            internal void Run(double seconds, double ticksPerSecond, float speed = 1f, bool paused = false)
+            {
+                int frames = (int)Math.Round(seconds / Frame);
+                float expected = TickMath.ExpectedRate(speed);
+                for (int f = 0; f < frames; f++)
+                {
+                    _time += Frame;
+                    _carry += ticksPerSecond * Frame;
+                    long whole = (long)_carry;
+                    _ticks += whole;
+                    _carry -= whole;
+                    FpsHud.Feed(Meter, _ticks, _time, paused, expected, ref _wasPaused);
+                }
+            }
+        }
+
+        private static bool IsGreen(Color32 c) => c.g > c.r;
+        private static bool IsAmber(Color32 c) => c.r >= c.g && c.g > 180;
+        private static bool IsRed(Color32 c) => c.r - c.g > 75;
+
+        /// <summary>The plot's colours, oldest bar first, as the HUD draws them.</summary>
+        private static Color32[] Colours(TickMeter meter) =>
+            Enumerable.Range(0, meter.Count).Select(i => FpsHud.BarColorFor(meter, i)).ToArray();
+
+        /// <summary>Windows <paramref name="from"/>..<paramref name="from"/>+<paramref name="count"/> of the plot all in
+        /// the colour <paramref name="band"/> names (the message lists the ones that are not).</summary>
+        private static void AssertColours(TickMeter meter, int from, int count, Func<Color32, bool> band, string because)
+        {
+            Color32[] colours = Colours(meter);
+            Assert.That(colours.Length, Is.GreaterThanOrEqualTo(from + count), because + ": windows");
+            Assert.That(string.Join(",", Enumerable.Range(from, count).Where(i => !band(colours[i]))), Is.Empty, because);
+        }
+
+        [Test]
+        public void HistoryKeepsItsOrderPastTheWrap()
+        {
+            // 70 s of readings is 280 windows: by the end the 240-slot history has wrapped once. What is left is
+            // the last 60 s: 80 windows at 30, 140 at 120, then 20 at 60 ticks/s.
+            var run = new FeedRun();
+            run.Run(30, 30);
+            run.Run(35, 120);
+            run.Run(5, 60);
+            TickMeter meter = run.Meter;
+            Assert.That(meter.Count, Is.EqualTo(TickMeter.Capacity));
+            Assert.That(meter[0], Is.EqualTo(30f).Within(3f), "the oldest bar left is 30 ticks/s");
+            Assert.That(meter[79], Is.EqualTo(30f).Within(3f));
+            Assert.That(meter[80], Is.EqualTo(120f).Within(4f));
+            Assert.That(meter[219], Is.EqualTo(120f).Within(4f));
+            Assert.That(meter[220], Is.EqualTo(60f).Within(3f));
+            Assert.That(meter[239], Is.EqualTo(60f).Within(3f), "the newest bar is 60 ticks/s");
+            Assert.That(meter.RateOver(.5f), Is.EqualTo(60f).Within(3f), "the number reads the newest windows");
+        }
+
+        [Test]
+        public void AStallShowsInTheNumberAtOnce()
+        {
+            // The number is the rate over the last half second, counted from the readings themselves: a frozen
+            // counter shows in it at once, not a quarter second later when the open window closes.
+            var run = new FeedRun();
+            run.Run(1, 30);
+            Assert.That(run.Meter.RateOver(.5f), Is.EqualTo(30f).Within(3f));
+            run.Run(.125, 0); // the counter freezes for an eighth of a second
+            Assert.That(run.Meter.RateOver(.5f), Is.InRange(19f, 26f), "the last 0.5 s holds 0.375 s of ticks");
+            run.Run(.375, 0); // frozen for half a second in all
+            Assert.That(run.Meter.RateOver(.5f), Is.LessThan(3f));
+            run.Run(.125, 30); // and it picks up again
+            Assert.That(run.Meter.RateOver(.5f), Is.InRange(4f, 11f));
+            run.Run(.5, 30);
+            Assert.That(run.Meter.RateOver(.5f), Is.EqualTo(30f).Within(3f));
+        }
+
+        [Test]
+        public void APausedGameNeverReadsRed()
+        {
+            // FfxGame.RunningSpeed keeps the clock's speed while the game is paused, so the HUD itself tells the
+            // meter that a paused game expects no ticks, and starts a fresh window at each pause and resume.
+            var run = new FeedRun();
+            run.Run(1, 30);
+            AssertColours(run.Meter, 0, run.Meter.Count, IsGreen, "running at ×1");
+            run.Run(1, 0, paused: true);
+            AssertColours(run.Meter, 0, run.Meter.Count, IsGreen, "a pause is not a stall");
+            Assert.That(run.Meter[run.Meter.Count - 1], Is.LessThan(3f), "and the paused bars are flat");
+            run.Run(1, 30);
+            AssertColours(run.Meter, 0, run.Meter.Count, IsGreen, "nor is a resume");
+            Assert.That(run.Meter.RateOver(.5f), Is.EqualTo(30f).Within(3f));
+        }
+
+        [Test]
+        public void AStallWhileRunningReadsRed()
+        {
+            // The game not paused but its counter frozen is a stall, which the pause rule must not hide.
+            var run = new FeedRun();
+            run.Run(1, 30);
+            run.Run(.6, 0);
+            AssertColours(run.Meter, run.Meter.Count - 1, 1, IsRed, "the newest bar is a stalled one");
+            AssertColours(run.Meter, 0, 1, IsGreen, "the older ones keep their colour");
+            Assert.That(run.Meter.RateOver(.5f), Is.LessThan(3f));
+        }
+
+        [Test]
+        public void ASpeedChangeKeepsTheOldBarsColour()
+        {
+            // Each window is judged against the speed it ran at: speeding up to ×2 must not turn the ×1 bars
+            // (30 ticks/s) amber, and a ×2 that only manages 60% of its rate must read amber.
+            var run = new FeedRun();
+            run.Run(1, 30);
+            run.Run(.5, 60, speed: 2f);
+            run.Run(.5, 36, speed: 2f);
+            Assert.That(run.Meter.Count, Is.EqualTo(8));
+            AssertColours(run.Meter, 0, 4, IsGreen, "the ×1 windows");
+            AssertColours(run.Meter, 4, 2, IsGreen, "×2 on the rate");
+            AssertColours(run.Meter, 6, 2, IsAmber, "×2 at 36 ticks/s");
+        }
+
+        [Test]
+        public void ASpeedChangeInsideAWindowIsNotAStall()
+        {
+            // ×1 to ×2 in the middle of a window: that one window averages 44 ticks/s. Against the faster speed
+            // it would read amber for a quarter second, though nothing stalled.
+            var run = new FeedRun();
+            run.Run(.875, 30);
+            run.Run(.125, 60, speed: 2f);
+            Assert.That(run.Meter.Count, Is.EqualTo(4));
+            Assert.That(run.Meter[3], Is.EqualTo(44f).Within(2f));
+            AssertColours(run.Meter, 0, 4, IsGreen, "no window stalled");
         }
 
         // ---- TickMath ----
