@@ -112,7 +112,8 @@ namespace FFXU.Runtime.UI
             internal Func<string> StatusText; // lane B357: disabled/override reason shown as note & returned by TryRowTextForTest
             internal PcMenuModCard ModCard; // lane B357: a Settings › Mods card (header or inner setting)
             internal PcMenuModCard.SettingEntry ModSetting; // lane B357: non-null for an inner setting row
-            internal string Name, Value, Text, Override;
+            internal string Name, Value, Text, Override, Description;
+            internal Label DescriptionLabel; // lane B397: optional wrapped description line drawn under the row
             internal int Source;
             internal bool Pad, Enabled = true, BaseEnabled = true, IsVisible = true, CommandLine;
             // lane B54: a Controls page binding row: its column (0 Gameplay, 1 FFXU; -1 not a binding) and, for FFXU's,
@@ -526,20 +527,21 @@ namespace FFXU.Runtime.UI
             ChoiceRow(InterfacePage, "3D spoils", OffOnLabels, () => (Battle.SpoilsModelRules.CliOverride() ?? _prefs.Spoils3D) ? 1 : 0,
                 i => { if (spoils3dCli) return; _prefs.Spoils3D = i != 0; },
                 commandLine: spoils3dCli);
-            // lane B371 (map-fog): Map section with Fog of war (default On) and Show room number
-            SectionHeader(InterfacePage, "Map");
+            // lane B371 / B397 (map-fog / fog-reveal): Minimap rows (prefixed like Subtitle rows; no standalone Map header
+            // since the Interface rows below are unrelated to the map).
             bool? mapFogArg = RoomMap.MapSettings.ParseSwitch(MapFogArgForTest ?? GameSettings.Arg("minimap-fog"));
-            ChoiceRow(InterfacePage, "Fog of war", OffOnLabels,
+            ChoiceRow(InterfacePage, "Minimap: fog of war", OffOnLabels,
                 () => (mapFogArg ?? _prefs.Minimap.FogOfWar) ? 1 : 0,
                 i =>
                 {
                     if (mapFogArg.HasValue) return;
                     _prefs.Minimap.FogOfWar = i != 0;
                     RoomMap.MapView.Instance?.NotifyFogSettingChanged();
-                }, commandLine: mapFogArg.HasValue);
-            // lane B96: map number beside the room map's place name (default on with F12 dev tools, off in release)
+                }, commandLine: mapFogArg.HasValue,
+                description: "Only inside Sin and the Omega Ruins: hides the parts of the map you haven't walked yet.");
+            // lane B96 / B397: map number beside the room map's place name (default on with F12 dev tools, off in release)
             bool? roomNumberArg = RoomMap.MapSettings.ParseSwitch(GameSettings.Arg("minimap-room-number"));
-            ChoiceRow(InterfacePage, "Show room number", OffOnLabels,
+            ChoiceRow(InterfacePage, "Minimap: room number", OffOnLabels,
                 () => (roomNumberArg ?? _prefs.Minimap.ShowsRoomNumber(BuildFlavor.IsDev)) ? 1 : 0,
                 i =>
                 {
@@ -699,7 +701,24 @@ namespace FFXU.Runtime.UI
             note.style.marginBottom = 6;
         }
 
-        private void Choice(int page, string name, Func<string> read, Action<int> change, string overrideArg = null, bool commandLine = false, Func<bool> visible = null, bool enabled = true, Func<bool> enabledWhen = null)
+        /// <summary>
+        /// Lane B397 (fog-reveal): optional wrapped description line drawn under any Settings row in smaller, dimmer
+        /// text. Always occupies its fixed flow slot (never shown/hidden on selection or hover), so scrolling and moving
+        /// the cursor never shift the page's row layout; hides with the row when <see cref="Row.Visible"/> hides it.
+        /// </summary>
+        private void AttachDescription(int page, Row row, string description)
+        {
+            if (string.IsNullOrEmpty(description)) return;
+            row.Description = description;
+            var label = new Label(description) { enableRichText = false, pickingMode = PickingMode.Ignore, focusable = false };
+            label.name = "desc-" + row.Name.ToLowerInvariant().Replace(' ', '-');
+            label.AddToClassList("pc-setting-desc");
+            if (!row.IsVisible) label.style.display = DisplayStyle.None;
+            row.DescriptionLabel = label;
+            _pages[page].Add(label);
+        }
+
+        private void Choice(int page, string name, Func<string> read, Action<int> change, string overrideArg = null, bool commandLine = false, Func<bool> visible = null, bool enabled = true, Func<bool> enabledWhen = null, string description = null)
         {
             bool initialEnabled = enabled && (enabledWhen == null || enabledWhen());
             var row = new Row { Name = name, Read = read, Change = change, Visible = visible, EnabledWhen = enabledWhen, BaseEnabled = enabled, Enabled = initialEnabled, CommandLine = commandLine };
@@ -717,6 +736,7 @@ namespace FFXU.Runtime.UI
                 e.StopPropagation();
             });
             _rows[page].Add(row); _pages[page].Add(button);
+            AttachDescription(page, row, description);
         }
 
         internal static string AntiAliasingStatusNote(int setting, bool classic, bool msaaSupported)
@@ -767,7 +787,8 @@ namespace FFXU.Runtime.UI
         /// </summary>
         private PcMenuChoiceRow ChoiceRow(int page, string name, string[] labels, Func<int> read, Action<int> write,
             int split = -1, string overrideArg = null, bool commandLine = false, Func<bool> visible = null,
-            bool enabled = true, Func<bool> enabledWhen = null, Func<string> statusText = null, bool wheelSteps = false)
+            bool enabled = true, Func<bool> enabledWhen = null, Func<string> statusText = null, bool wheelSteps = false,
+            string description = null)
         {
             bool initialEnabled = enabled && (enabledWhen == null || enabledWhen());
             var row = new Row
@@ -793,6 +814,7 @@ namespace FFXU.Runtime.UI
             };
             _choiceRows.Add(row.Choice);
             _rows[page].Add(row);
+            AttachDescription(page, row, description);
             return row.Choice;
         }
 
@@ -807,7 +829,7 @@ namespace FFXU.Runtime.UI
             Refresh(page, false);
         }
 
-        private void Audio(string name, Func<float> read, Func<bool> muted, Action<float, bool> write, string overrideArg = null)
+        private void Audio(string name, Func<float> read, Func<bool> muted, Action<float, bool> write, string overrideArg = null, string description = null)
         {
             var row = new Row { Name = name };
             if (overrideArg != null && (GameSettings.Arg(overrideArg) != null || GameSettings.Flag("mute"))) row.Override = FromCommandLine;
@@ -824,13 +846,14 @@ namespace FFXU.Runtime.UI
             foreach (var child in row.Element.Query<VisualElement>().ToList()) child.focusable = false;
             _audio.Add(row.Audio);
             _rows[AudioPage].Add(row);
+            AttachDescription(AudioPage, row, description);
         }
 
         /// <summary>Lane B273, lane B280: the Interface scale slider row. Keys, the pad and the wheel apply each new stop
         /// at once; a held drag applies its stop on a rest or the release; confirm (and the row's "100%" button)
         /// resets to 100% (<see cref="PcMenuScaleRow"/>).
         /// Saved after the change settles.</summary>
-        private void ScaleRow(int page, string name)
+        private void ScaleRow(int page, string name, string description = null)
         {
             var row = new Row { Name = name };
             row.Scale = _scale = new PcMenuScaleRow(_pages[page], name, () => _prefs.UiScale, v =>
@@ -848,12 +871,13 @@ namespace FFXU.Runtime.UI
             row.Change = d => { if (d == 0) row.Scale.Reset(); else row.Scale.Step(d); }; // confirm: back to 100%
             foreach (var child in row.Element.Query<VisualElement>().ToList()) child.focusable = false;
             _rows[page].Add(row);
+            AttachDescription(page, row, description);
         }
 
         /// <summary>Lane B282: the Subtitle size slider row (50%-200% on top of Interface scale). Steps and drags apply
         /// live; Confirm or the Reset button returns to the default (140%, lane B322). Greyed and locked when
         /// <c>--subtitle-scale</c> is set.</summary>
-        private void SubtitleScaleRow(int page, string name)
+        private void SubtitleScaleRow(int page, string name, string description = null)
         {
             bool pinned = SubtitleScale.CliPinned;
             var row = new Row { Name = name, Enabled = !pinned, BaseEnabled = !pinned };
@@ -873,6 +897,7 @@ namespace FFXU.Runtime.UI
             row.Change = d => row.SubtitleScale.Step(d);
             foreach (var child in row.Element.Query<VisualElement>().ToList()) child.focusable = false;
             _rows[page].Add(row);
+            AttachDescription(page, row, description);
         }
 
         /// <summary>Makes an audio row live or disabled ("Coming soon"); keyboard and pad skip disabled rows.</summary>
@@ -1035,6 +1060,13 @@ namespace FFXU.Runtime.UI
         internal int SelectedRowForTest => _inRows ? _row : -1;
         internal int RowCountForTest => _rows[_page].Count;
 
+        private void ScrollRowIntoView(int page, Row row)
+        {
+            if (_pages[page].panel == null) return;
+            if (row.DescriptionLabel != null) _pages[page].ScrollTo(row.DescriptionLabel);
+            _pages[page].ScrollTo(row.Element);
+        }
+
         /// <summary>Left or right on a binding row: the row at the same height in the other column.</summary>
         private bool SwitchColumn(int step)
         {
@@ -1048,7 +1080,7 @@ namespace FFXU.Runtime.UI
                 if (rows[i].Column == target && RowAvailable(rows[i])) { best = i; seen++; }
             if (best < 0) return true;
             _row = best;
-            if (_pages[_page].panel != null) _pages[_page].ScrollTo(rows[_row].Element);
+            ScrollRowIntoView(_page, rows[_row]);
             Highlight();
             return true;
         }
@@ -1137,7 +1169,7 @@ namespace FFXU.Runtime.UI
                     if (RowAvailable(rows[_row])) break;
                 }
                 // ScrollTo needs a panel (it is always attached in the player; not in a standalone test tree).
-                if (_pages[_page].panel != null) _pages[_page].ScrollTo(rows[_row].Element);
+                ScrollRowIntoView(_page, rows[_row]);
                 Highlight();
             }
             var row = rows[_row];
@@ -1253,6 +1285,17 @@ namespace FFXU.Runtime.UI
                 }
             enabled = false; greyed = false; return false;
         }
+        internal bool TryRowDescriptionForTest(int page, string name, out string description, out Label label)
+        {
+            foreach (var r in _rows[page])
+                if (r.Name == name)
+                {
+                    description = r.Description;
+                    label = r.DescriptionLabel;
+                    return true;
+                }
+            description = null; label = null; return false;
+        }
         /// <summary>Enter or the pad's South on a row: a slider row's own confirm (mute, back to 100%), else a
         /// step.</summary>
         private void Confirm(Row row) => Change(row, row.Audio != null || row.Scale != null || row.SubtitleScale != null ? 0 : 1);
@@ -1283,7 +1326,7 @@ namespace FFXU.Runtime.UI
             {
                 if (r.Name != name) continue;
                 FocusRow(page, r);
-                if (_pages[page].panel != null) _pages[page].ScrollTo(r.Element);
+                ScrollRowIntoView(page, r);
                 if (step != 0) Change(r, step);
                 return true;
             }
@@ -1320,7 +1363,9 @@ namespace FFXU.Runtime.UI
                     if (vis != row.IsVisible)
                     {
                         row.IsVisible = vis;
-                        row.Element.style.display = vis ? DisplayStyle.Flex : DisplayStyle.None;
+                        var disp = vis ? DisplayStyle.Flex : DisplayStyle.None;
+                        row.Element.style.display = disp;
+                        if (row.DescriptionLabel != null) row.DescriptionLabel.style.display = disp;
                     }
                 }
                 if (row.Choice != null)

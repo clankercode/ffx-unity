@@ -231,7 +231,8 @@ namespace FFXU.Tests
             new object[] { OptionsPanel.InterfacePage, "Show FPS", 2 },
             new object[] { OptionsPanel.InterfacePage, "Menu background", 3 },
             new object[] { OptionsPanel.InterfacePage, "3D spoils", 2 },
-            new object[] { OptionsPanel.InterfacePage, "Show room number", 2 },
+            new object[] { OptionsPanel.InterfacePage, "Minimap: fog of war", 2 },
+            new object[] { OptionsPanel.InterfacePage, "Minimap: room number", 2 },
             new object[] { OptionsPanel.InterfacePage, "Vanilla sphere grid bg", 2 },
             new object[] { OptionsPanel.InterfacePage, "Subtitle background", 2 },
             new object[] { OptionsPanel.InterfacePage, "Subtitle speaker", 4 },
@@ -489,6 +490,105 @@ namespace FFXU.Tests
                 }
                 Assert.That(checkedRows, Is.GreaterThanOrEqualTo(50), "expected all migrated Settings + mod choice rows to be laid out and verified");
                 Assert.That(failures, Is.Empty, string.Join("\n", failures));
+            }
+            finally
+            {
+                InterfaceScale.WindowForTest = default;
+                view?.Dispose();
+                UnityEngine.Object.DestroyImmediate(go);
+            }
+        }
+
+        [TestCase(1920, 1080, 1.0f, false)]
+        [TestCase(1920, 1080, 2.0f, false)]
+        [TestCase(1280, 720, 2.0f, true)]
+        public void FogOfWarDescriptionWrapsAtUiScale2AndSelectionMoveDoesNotShiftRows(int width, int height, float uiScale, bool forceRawScale2)
+        {
+            // Lane B397: "Minimap: fog of war" has a wrapped description line under it in smaller, dimmer text,
+            // fits inside the page at UI scale 2 (both clamped top scale 162% and raw panel scale 2.0), and moving
+            // the cursor across Interface rows does not change any row's position or size.
+            InterfaceScale.WindowForTest = new Vector2Int(width, height);
+            UserSettings.Current.UiScale = uiScale;
+            float panelScale = forceRawScale2 ? 2.0f : InterfaceScale.Panel(uiScale, width, height);
+            float ppu = InterfaceScale.PixelsPerUnit(width, height);
+            int logicalW = Mathf.RoundToInt(width / (ppu * panelScale));
+            int logicalH = Mathf.RoundToInt(height / (ppu * panelScale));
+
+            using var panel = new MenuPanel(logicalW, logicalH);
+            var go = new GameObject("fog description layout test");
+            PauseView view = null;
+            try
+            {
+                var ui = go.AddComponent<Ui>();
+                view = new PauseView(panel.Root, ui);
+                view.OpenForTest();
+                var options = view.Options;
+                options.SuppressSaveForTest = true;
+                options.Show(null, null);
+                options.SetCategory(OptionsPanel.InterfacePage);
+                view.FitShell();
+                panel.Layout();
+
+                Assert.That(options.TryRowDescriptionForTest(OptionsPanel.InterfacePage, "Minimap: fog of war", out string descText, out Label desc), Is.True);
+                Assert.That(descText, Is.EqualTo("Only inside Sin and the Omega Ruins: hides the parts of the map you haven't walked yet."));
+                Assert.That(desc, Is.Not.Null);
+                Assert.That(desc.ClassListContains("pc-setting-desc"), Is.True);
+
+                var fogRow = panel.Root.Q<VisualElement>("choice-minimap:-fog-of-war");
+                var roomNumRow = panel.Root.Q<VisualElement>("choice-minimap:-room-number");
+                Assert.That(fogRow, Is.Not.Null);
+                Assert.That(roomNumRow, Is.Not.Null);
+                var page = fogRow.parent;
+                Assert.That(page, Is.Not.Null);
+
+                // Drawn under the row, above the next row, and inside the page's horizontal bounds.
+                var rowRect = fogRow.worldBound;
+                var descRect = desc.worldBound;
+                var nextRect = roomNumRow.worldBound;
+                var pageRect = page.worldBound;
+                Assert.That(descRect.yMin, Is.GreaterThanOrEqualTo(rowRect.yMax - 1f), "description must sit under the fog row");
+                Assert.That(descRect.yMax, Is.LessThanOrEqualTo(nextRect.yMin + 1f), "description must stay above the next row");
+                Assert.That(descRect.xMin, Is.GreaterThanOrEqualTo(pageRect.xMin - 0.5f), "description left inside page");
+                Assert.That(descRect.xMax, Is.LessThanOrEqualTo(pageRect.xMax + 0.5f), "description right inside page");
+                Assert.That(descRect.width, Is.GreaterThan(40f));
+                Assert.That(descRect.height, Is.GreaterThan(10f));
+
+                // Smaller font and wrapped text.
+                var nameLabel = fogRow.Q<Label>(className: "pc-choice-name");
+                Assert.That(nameLabel, Is.Not.Null);
+                Assert.That(desc.resolvedStyle.whiteSpace, Is.EqualTo(WhiteSpace.Normal), "description must wrap");
+                Assert.That(desc.resolvedStyle.fontSize, Is.LessThan(nameLabel.resolvedStyle.fontSize), "description font must be smaller than the row label");
+
+                if (forceRawScale2 || uiScale >= 1.6f)
+                {
+                    // At narrow/UI-scale-2 widths, the full sentence exceeds one line and must wrap to >= 2 lines.
+                    Vector2 singleLine = desc.MeasureTextSize(desc.text, 0f, VisualElement.MeasureMode.Undefined, 0f, VisualElement.MeasureMode.Undefined);
+                    if (singleLine.x > descRect.width + 1f)
+                        Assert.That(descRect.height, Is.GreaterThan(singleLine.y * 1.4f), $"description should wrap onto multiple lines (singleLine={singleLine}, laidOut={descRect.size})");
+                }
+
+                // Moving selection and scrolling across Interface rows must not shift any row's or description's local
+                // layout inside the ScrollView content container.
+                var rowsBefore = new List<Rect>();
+                foreach (var r in options.ChoiceRowsOnPageForTest(OptionsPanel.InterfacePage))
+                    rowsBefore.Add(r.Root.layout);
+                var descBefore = desc.layout;
+
+                options.Navigate(false, false, false, true, false); // enter rows
+                for (int step = 0; step < 6; step++)
+                {
+                    options.Navigate(false, true, false, false, false);
+                    panel.Layout();
+                    var choiceRows = options.ChoiceRowsOnPageForTest(OptionsPanel.InterfacePage);
+                    for (int i = 0; i < choiceRows.Count; i++)
+                    {
+                        var after = choiceRows[i].Root.layout;
+                        Assert.That(after.y, Is.EqualTo(rowsBefore[i].y).Within(0.5f), $"row '{choiceRows[i].Name}' shifted in layout on selection step {step}");
+                        Assert.That(after.height, Is.EqualTo(rowsBefore[i].height).Within(0.5f), $"row '{choiceRows[i].Name}' changed height on selection step {step}");
+                    }
+                    Assert.That(desc.layout.y, Is.EqualTo(descBefore.y).Within(0.5f), $"description shifted in layout on selection step {step}");
+                    Assert.That(desc.layout.height, Is.EqualTo(descBefore.height).Within(0.5f), $"description height changed on selection step {step}");
+                }
             }
             finally
             {
