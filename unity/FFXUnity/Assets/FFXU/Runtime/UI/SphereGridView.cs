@@ -596,7 +596,10 @@ namespace FFXU.Runtime.UI
                 text = "Stop before a skipped node",
                 value = StopBeforeSkipSetting(),
                 focusable = false,
+                delegatesFocus = false,
             };
+            var toggleInput = _stopBeforeSkipToggle.Q(className: Toggle.inputUssClassName);
+            if (toggleInput != null) toggleInput.focusable = false;
             _stopBeforeSkipToggle.AddToClassList("sg-insp-checkbox");
             _stopBeforeSkipToggle.RegisterCallback<PointerDownEvent>(e => e.StopPropagation());
             _stopBeforeSkipToggle.RegisterValueChangedCallback(OnStopBeforeSkipChanged);
@@ -1659,8 +1662,14 @@ namespace FFXU.Runtime.UI
             _previewLock = SphereGridPlanner.EvaluateLockActivation(_board, activeChr, target);
 
             // Choose best route links to visualize on canvas:
-            // If reachable now, show exact Move route; if unaffordable for S.Lv only, compute unbounded route to show path!
-            if (_previewMove.Reachable && _previewMove.PathLinks.Length > 0)
+            // When halted before a skipped node with lights before the halt, draw the halted route and its affordability;
+            // otherwise show exact Move route, or unbounded route when unaffordable for S.Lv only.
+            if (_previewSweep.HaltedBeforeSkip && _previewSweep.AllLights.Count > 0)
+            {
+                _previewRouteLinks = _previewSweep.RouteLinks.Length > 0 ? _previewSweep.RouteLinks : null;
+                _previewAffordable = _previewSweep.CanAfford;
+            }
+            else if (_previewMove.Reachable && _previewMove.PathLinks.Length > 0)
             {
                 _previewRouteLinks = _previewMove.PathLinks;
                 _previewAffordable = true;
@@ -1680,7 +1689,41 @@ namespace FFXU.Runtime.UI
             PopulateInspectorCard(activeChr, target, fromMoveMode, text);
         }
 
-        private static bool StopBeforeSkipSetting() => UserSettings.Current.SphereGridStopBeforeSkip;
+        private static bool _stopBeforeSkipCliParsed;
+        private static bool? _stopBeforeSkipCliOverride;
+        private static bool? _stopBeforeSkipTestCliOverride;
+        private static bool _stopBeforeSkipUserToggled;
+
+        internal static void SetStopBeforeSkipCliForTest(bool? value)
+        {
+            _stopBeforeSkipTestCliOverride = value;
+            _stopBeforeSkipUserToggled = false;
+        }
+
+        internal static void ResetStopBeforeSkipForTest()
+        {
+            _stopBeforeSkipTestCliOverride = null;
+            _stopBeforeSkipUserToggled = false;
+        }
+
+        private static bool? StopBeforeSkipCliOverride()
+        {
+            if (_stopBeforeSkipTestCliOverride.HasValue)
+                return _stopBeforeSkipTestCliOverride;
+            if (!_stopBeforeSkipCliParsed)
+            {
+                _stopBeforeSkipCliOverride = SphereGridBackgroundRules.Parse(GameSettings.Arg("sphere-grid-stop-before-skip"));
+                _stopBeforeSkipCliParsed = true;
+            }
+            return _stopBeforeSkipCliOverride;
+        }
+
+        private static bool StopBeforeSkipSetting()
+        {
+            if (!_stopBeforeSkipUserToggled && StopBeforeSkipCliOverride() is bool cli)
+                return cli;
+            return UserSettings.Current.SphereGridStopBeforeSkip;
+        }
 
         private ulong ComputePreviewKey(int chr, int target, bool fromMoveMode, bool stopBeforeSkip)
         {
@@ -2925,6 +2968,7 @@ namespace FFXU.Runtime.UI
 
         private void ApplyStopBeforeSkip(bool value)
         {
+            _stopBeforeSkipUserToggled = true;
             var settings = UserSettings.Current;
             if (settings.SphereGridStopBeforeSkip != value)
             {
