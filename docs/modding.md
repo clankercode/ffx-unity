@@ -94,10 +94,13 @@ A mod's first three calls after it loads or reloads get the loading budget, sinc
 A call over its time that has done little work (under 20,000 steps) is not stopped: the time went to the host (a
 garbage collection, a loaded CPU), not the mod. A loop passes that much work in well under a millisecond.
 
-**Limits.** A panel shows 16 lines of up to 120 characters under a 64-character title, and a toast up to 120
-characters. A toast is one line of the pickup toasts' feed: about 37 characters in bold (40 in regular) show and a longer
-text ends in an ellipsis, so say what matters first. The log takes 50 lines a second per mod; the rest are dropped, with one line
-saying so.
+**Limits.** A panel shows 16 lines of up to 120 characters under a 64-character title, and a toast keeps up to 120
+characters. A toast is one row of the pickup toasts' feed (380 px: about 40 characters in regular, 37 in the host's bold
+error rows), and FFXU cuts every toast a mod raises to that row itself, at a word's end with an ellipsis, so say what
+matters first. A row is one line: only a toast's first line shows, and while the Esc menu is up its Mods page shows
+what was said, whole. A toast that leads with the mod's own name (`Grant AP & Spheres: not in battle`) gets the name
+rule of the cheat refusals: the reason shows whole where it can, and the name is what is cut. The log takes 50 lines a
+second per mod; the rest are dropped, with one line saying so.
 
 ## API version 1
 
@@ -105,7 +108,7 @@ Everything is in the global table `ffxu`, which is read-only, as are its tables.
 
 | Name | Since | What it does |
 | --- | --- | --- |
-| `ffxu.api` | 1 | the API version this FFXU runs (19) |
+| `ffxu.api` | 1 | the API version this FFXU runs (20) |
 | `ffxu.id`, `ffxu.name`, `ffxu.version` | 1 | the mod's own, from `mod.toml` |
 | `ffxu.log(...)` | 1 | a line in the player log, `[mod <id>] text` (arguments joined by tabs) |
 | `ffxu.on(event, fn)` | 1 | calls `fn` on each `event` (below); several handlers run in the order added |
@@ -600,11 +603,11 @@ end)
 
 ### The bundled mod: Ronso Rage hint
 
-`StreamingAssets/mods/ronso-hint` floats a small original Ronso medallion icon (`bare = true`, `follow = enemy.index`,
-`area = "full"`) over each living enemy in battle that can teach Kimahri a Ronso Rage he has not learnt yet, whenever
-Kimahri has joined the party. It hides icons immediately when a Rage is learnt (`rage_learnt`), when an enemy dies or
-leaves (`enemies_changed`) and when the battle ends (`battle_end`), doing no per-update work and 0 B of GC a frame
-while shown. It is on by default; Settings › Mods turns it off.
+`StreamingAssets/mods/ronso-hint` (`api = 20`) registers the small original Ronso medallion icon in the shared over-head
+badge row (`ffxu.badges.set`, `priority = 200`, `bare = true`) over each living enemy in battle that can teach Kimahri a
+Ronso Rage he has not learnt yet, whenever Kimahri has joined the party. It hides icons immediately when a Rage is learnt
+(`rage_learnt`), when an enemy dies or leaves (`enemies_changed`) and when the battle ends (`battle_end`), doing no
+per-update work and 0 B of GC a frame while shown. It is on by default; Settings › Mods turns it off.
 
 ## API version 11
 
@@ -736,11 +739,11 @@ end)
 
 ### The bundled mod: Capture helper
 
-`StreamingAssets/mods/capture-helper` shows a compact left-side battle panel (`anchor = "top_left"`, `show = "battle"`,
-clear of fiend health bars, command menu, and minimap) listing each living arena fiend species in the battle with fewer
-than 10 captures (`Name  x/10`), while one of the first three party members has a Capture weapon. Fiends at 10 and
-enemies the arena doesn't list show nothing. It redraws on `battle_start`, `enemies_changed` and `captures_changed` and
-does no per-update work. It is off by default; Settings › Mods turns it on.
+`StreamingAssets/mods/capture-helper` (`api = 20`) registers a compact `C x/10` badge (`ffxu.badges.set`,
+`priority = 100`, gold at `0/10` and teal at `1..9/10`) in the shared over-head badge row above each living arena fiend
+with fewer than 10 captures, while one of the first three party members has a Capture weapon. Fiends at 10 and enemies
+the arena doesn't list show nothing. It redraws on `battle_start`, `enemies_changed` and `captures_changed` and does no
+per-update work. It is off by default; Settings › Mods turns it on.
 
 All mod windows (`ModWindows`) and retained HUD groups (`ModHudView`) share `HudAvoidance`: each standing HUD piece
 (command menu, tabs, help box, party HP, CTB bar, battle camera bar, boss bar, minimap, FPS HUD, booster badges, and
@@ -1049,6 +1052,42 @@ and revealed share (read-only, no cheat gate, cached per mod until the fog gener
 | `ffxu.map.fog()` | Read-only table `{ active, enabled, revealed_share, revealed_cells, total_cells, walkable_revealed, walkable_total }`, or `nil, reason` when no game is loaded. `active` is `true` when the room's guide keeps fog (`guide + 0x70 != 0`); `enabled` is FFXU's Settings › Interface › Map › Fog of war toggle; `revealed_share` is in `0..1` (`walkable_revealed / walkable_total` when the walk mesh is loaded, else `revealed_cells / total_cells`; `1` on rooms without fog). |
 | `ffxu.map.revealed_share()` | Shortcut returning just `revealed_share` (`0..1`), or `nil, reason` when no game is loaded. |
 
+## API version 20
+
+`api = 20` in `mod.toml` (lane B375, overhead-badges). Everything in API 1 to 19 stays; older mods see none of the API 20
+additions.
+
+### Shared over-head badge row (`ffxu.badges`)
+
+Any mod can register compact over-head badges for a battler (`0..31`). The host lays out every badge for a battler —
+built-in status counters and mod badges together — in one shared row above that battler's bar (higher `priority` first),
+reserving vertical space above `boss-bars` fiend plates and avoiding screen edges, battle HUD, and other battlers' bars
+and badge rows at every UI scale and aspect ratio. Over-head anchors use a smoothed head anchor so idle head-bone bobbing
+does not shake bars or badges.
+
+| Call | What it does |
+| --- | --- |
+| `ffxu.badges.set(battler, id, spec)` | Registers or updates badge `id` (`1..48` letters/digits/`_`/`-`) on battler `battler` (`0..31`). `spec` is a table with at least `text` (up to 24 chars) or `icon` (mod-relative PNG path), plus optional `priority` (`-1000..1000`, default `0`, higher is leftmost), `color` (named, `#rgb`/`#rrggbb`/`#rrggbbaa`, or `0xRRGGBB`), `bg`/`background`, `height` (`14..36`), `bare` (default `true` for icon-only badges, `false` otherwise), and `show` (default `"battle"`). At most 8 badges per battler per mod, 16 mod badges per battler total, and 64 badges per mod; cleared automatically on battle end, mod reload, and mod disable. |
+| `ffxu.badges.remove(battler, id)` | Removes badge `id` from `battler`; returns `true` if one was removed. |
+| `ffxu.badges.clear([battler])` | Clears all of this mod's badges (or only those on `battler`); returns the number removed. |
+
+### Built-in counted-status badges & read-only battler counter fields
+
+Each entry of `ffxu.state.battlers` and `ffxu.state.enemies` adds:
+
+- `doom_counter`: current Doom countdown (`+0x5c8`, `0` when Doom is inactive).
+- `doom_start`: initial Doom countdown (`+0x5c9`) when Doom was inflicted.
+- `status_counters`: read-only table mapping finite (`1..253`) status counters from `+0x608..+0x614` (`sleep`, `silence`,
+  `darkness`, `shell`, `protect`, `reflect`, `regen`, `haste`, `slow`, `nul_tide`, `nul_blaze`, `nul_shock`, `nul_frost`).
+  Permanent (`254`/`255`) and inactive (`0`) slots are `nil`.
+
+The host automatically renders built-in badges for **Doom** (`DOOM n`, pulsing with FFX's countdown hue ramp) and, in
+Remastered look, finite turn-counted statuses (`Sleep`, `Silence`, `Darkness`, `Shell`, `Protect`, `Reflect`, `Regen`,
+`Haste`, `Slow`; hit-absorbed Nul-elemental slots are omitted). In Classic look, only bare pulsing Doom digits are drawn,
+matching the original game. Built-in badges render even when Lua mods are disabled.
+
+Both bundled mods `ronso-hint` and `capture-helper` now target `api = 20` and place their badges in the shared row.
+
 ## Live reload
 
 A file watcher notes a change to any file in a mod's folder (the player's and the bundled one); a poll of each mod folder every 2 s stands behind it,
@@ -1089,6 +1128,14 @@ end)
 
 ## Checks
 
+- EditMode `OverheadBadgeTests` & `ModdingTests` (API 20, `OverheadBadgeTests.cs`): 104-byte FXBV parsing (`doom_counter`,
+  `doom_counter_init`, `status_counters[13]`) and 88-byte fallback, Doom badge value matching the game counter across
+  ticks in Remastered and Classic (bare pulsing digits only), finite turn-counted statuses in Remastered only (skipping
+  `0xff` permanent and hit-absorbed Nul-elementals), zero-overlap badge row layout across 10 badges / narrow 4:3–21:9
+  screens / UI scales, HUD and multi-fiend `TopReserve` clearance, smoothed head anchor jitter elimination & camera-cut
+  snap, API 19 isolation & API 20 Lua validation, bundled `capture-helper` + `ronso-hint` + built-in ordering, and 0 B/frame
+  steady-state allocation; `--selftest-overhead-badges` on `--devsave=82 --battle=57,0,1` verifies live Calm Lands
+  Capture + Ronso + Doom tick, Remastered & Classic looks, jitter before/after, and 3-enemy battle cost.
 - EditMode `PrimerScanTests` & `ModdingTests` (API 18, `ModdingApi18Tests.cs`): the primer bits decoded from a save
   file (none, some, all, only the 26 letter bits), the scan's union over both books, the autosaves and the quick saves
   at slots 200, 250, 472 and 1000 (newest first, the save holding the most, which saves hold each primer, one read a
@@ -1104,6 +1151,14 @@ end)
   after a bundled mod's name, the host's width estimate is never under what the row draws, and a long name or
   reason is cut with an ellipsis and never runs past the row; a count is its button's own. `PickupFeedTests` pins
   the row's one line (380 px, overflow hidden, an ellipsis).
+- EditMode `ModdingTests` (`ModdingToastFitTests.cs`, lane B379): a mod's own `ffxu.ui.toast` text, a stopped mod, a
+  refused clip registration and a cheat's answer are each cut to the pickup feed's row at a word's end and fit it as the
+  feed's own font draws it; every toast comes through the host's one cut (read from the sources); the regular width
+  table is never under what the row draws; and the bundled mods' toast texts fit the row or are listed with how they
+  read cut. The review adds: the bold table held to the row's font character by character and on words (never under, not
+  far over); 300 cut toasts, bold and regular, no wider than the row as its font draws them; the Esc menu's Mods page
+  note showing the whole toast through `ModRuntime` and `Ui`; tags in a toast drawn as written; a name wider than the
+  row; a toast that begins with a line break; and a sign never halved at the 120.
 - Native `cheats` tests: the maps with no game are one list (`NO_GAME_MAPS`: before the game starts, the title, the
   opening and the attract movie, by `map_jump`'s names) that every gate and reader asks.
 - EditMode `ModdingTests` (API 17, `ModdingApi17Tests.cs`): `ffxu.airship.destinations()` (read-only, no cheat gate,

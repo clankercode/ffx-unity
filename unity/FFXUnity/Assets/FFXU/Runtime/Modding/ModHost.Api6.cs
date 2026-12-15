@@ -145,7 +145,7 @@ namespace FFXU.Modding
         {
             string text = $"ffxu.anim.{what}: {why}";
             _services.Log(m.Id, text, true);
-            _services.Toast(m.Id, Clip($"Mod {m.Name}: {text}", ToastLength), true);
+            Toast(m, FitToast($"Mod {m.Name}", text, bold: true), true, Clip($"Mod {m.Name}: {text}", ToastLength));
             return DynValue.NewTuple(DynValue.Nil, DynValue.NewString(why));
         }
 

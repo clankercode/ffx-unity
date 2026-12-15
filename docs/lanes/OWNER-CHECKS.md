@@ -2429,6 +2429,23 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      key/pad Confirm at 0 is held back until released. Try Pay 1, a middle amount and Max, at ×1 and ×3, in both
      looks. Does the game take exactly the amount shown?
      Result:
+343. **Doom counter and turn-counted statuses over each battler** (B375 overhead-badges, 92cc90f4d).
+     In battle, Remastered shows a small "DOOM n" badge over a doomed battler (party or enemy) that ticks down each
+     turn, plus badges for other statuses with a turn count; Classic shows the game's own bare pulsing Doom digits.
+     The badge stays still while the battler idles and follows real moves. Try a Doom fight (e.g. Ghosts or Nagi
+     Plains; bug 0030 nagi00_a said no counter showed), at ×1 and ×3, with Lua mods on and off, 16:9 and 4:3.
+     Result:
+344. **Mod toasts fit their row** (B379 mod-toast-fit, 165955f91).
+     Every mod toast (cheats, Grant AP & Spheres, refusals, reloads) now goes one way and is cut to the toast row with
+     "…" instead of running past it; the whole text stays in the Mods page note. Turn a few mods on and off, use a
+     cheat with cheats off, and grant AP: does every toast fit, and is the cut in a sensible place?
+     Result:
+345. **Airship NavMap above the clouds; airship camera at ×1** (B380 airship-navmap, f091b059b).
+     On the airship's NavMap (hiku21) the HELP bar, buttons and sidebar draw above the clouds, and at 21:9/32:9 the
+     sidebar sits flush left. The airship's slow camera orbits turn at ×1 speed whatever the game speed, and after
+     Cid's "here we go" at ×3 the new map comes in under a second. Open the NavMap at 16:9 and your wide size in both
+     looks, and fly somewhere at ×3: does it read right, and is there a grey wedge at the right edge at 32:9?
+     Result:
 ## Done
 
 291. **Zanarkand cloister skip lands you at Spectral Keeper** (B321 zanarkand-cloister, 0c1f5f322). Enter the Zanarkand

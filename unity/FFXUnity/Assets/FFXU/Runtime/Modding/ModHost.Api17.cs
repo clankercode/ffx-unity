@@ -388,7 +388,7 @@ namespace FFXU.Modding
                 : summary;
 
             _services.Log(m.Id, "cheat unlock airship: " + summary, !ok);
-            _services.Toast(m.Id, ok ? Clip($"{m.Name}: {toastSummary}", ToastLength) : CheatRefusalToast(m.Name, error), !ok);
+            AnswerToast(m, ok, toastSummary, error);
 
             if (g.Done == null || !m.Running) return;
             var t = new Table(m.Script);

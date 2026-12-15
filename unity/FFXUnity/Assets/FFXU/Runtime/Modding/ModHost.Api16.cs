@@ -393,7 +393,7 @@ namespace FFXU.Modding
             string summary = ok ? ItemsSummary(result, compact: false) : "refused: " + error;
             string toastSummary = ok ? ItemsSummary(result, compact: true) : null;
             _services.Log(m.Id, "cheat grant item: " + summary, !ok);
-            _services.Toast(m.Id, toastSummary == null ? CheatRefusalToast(m.Name, error) : Clip($"{m.Name}: {toastSummary}", ToastLength), !ok);
+            AnswerToast(m, ok, toastSummary, error);
             if (g.Done == null || !m.Running) return;
             var t = new Table(m.Script);
             t.Set("ok", DynValue.NewBoolean(ok));
