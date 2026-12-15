@@ -2567,6 +2567,27 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      didn't ask for?
      Result:
 
+364. **Primer Helper scans all your saves without stopping** (B396 primer-scan-budget, ec66eda72). Esc › Mods: turn
+     Primer Helper on, then "Scan all my saves". The scan should finish (a toast says how many) and the mod stay on,
+     even with many saves; the game should not hitch while it runs. Then open Esc › Mods › Logs and pick Primer Helper:
+     its log lines show there. Anything stopped, slow, or a toast twice?
+     Result:
+
+365. **Interface scale applies when you let go, airship list folds, 2D rooms stay sharp** (B395 small-ui-fixes,
+     cabf42845). (a) Esc › Settings › Interface: drag the Interface scale slider; the menus resize once, when you let
+     go of the button, not while dragging. (b) With Airship Helper on and all nine destinations found, its window
+     folds to "> Airship Destinations (9/9)"; a click on the title opens it. (c) With game upscaling on, a room
+     without a 3D model (a painted 2D room) stays sharp. Anything resizing mid-drag, not folding, or blurry?
+     Result:
+
+366. **Blitzball scorers mod: league/tournament top scorers and a goal editor** (blitz-scorers-cheat, 8e718cb0a,
+     mod API 25). Esc › Mods › Blitz Scorers (enable it): (a) with a league or tournament under way, the table lists
+     that competition's top scorers by name and team (Auto picks the active competition; League/Tournament switch
+     it); (b) with cheats on, the +/− buttons change a player's goals and the table follows; with cheats off they
+     refuse with a toast. Check Auto at the Luca stadium menu with a league running. Wrong names, wrong
+     competition, or goals that don't stick after a save and reload?
+     Result:
+
 ## Done
 
 291. **Zanarkand cloister skip lands you at Spectral Keeper** (B321 zanarkand-cloister, 0c1f5f322). Enter the Zanarkand

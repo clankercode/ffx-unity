@@ -1,3 +1,4 @@
+using FFXU.Runtime;
 using UnityEngine;
 using UnityEngine.Experimental.Rendering;
 using UnityEngine.Rendering;
@@ -103,7 +104,21 @@ namespace FFXU.Runtime.Looks.Upscale
             int dstW = cameraData.camera != null ? cameraData.camera.pixelWidth : Screen.width;
             int dstH = cameraData.camera != null ? cameraData.camera.pixelHeight : Screen.height;
 
-            if (!UpscaleSettings.ShouldUpscale(srcW, srcH, dstW, dstH)) return;
+            // Lane B395: 2D screens (no 3D map) stay at native resolution. The pass stays registered when the
+            // setting applies to the game, so a later 3D room upscales without waiting for a settings change.
+            var world = StateView3D.Instance;
+            bool has3d = world != null && world.Has3dMap;
+            if (UpscaleSettings.SkipGameUpscale(has3d))
+            {
+                NoteProbe(srcW, srcH, dstW, dstH, false);
+                return;
+            }
+
+            if (!UpscaleSettings.ShouldUpscale(srcW, srcH, dstW, dstH))
+            {
+                NoteProbe(srcW, srcH, dstW, dstH, false);
+                return;
+            }
 
             bool needsUav = settings.Kind == UpscalerKind.Nis;
             GraphicsFormat srcFmt = srcInfo.format;
@@ -150,6 +165,25 @@ namespace FFXU.Runtime.Looks.Upscale
             LastDestinationSize = new Vector2Int(dstW, dstH);
             LastAppliedKind = settings.Kind;
             UpscaledFrames++;
+            NoteProbe(srcW, srcH, dstW, dstH, true);
+        }
+
+        /// <summary>Lane B395: <c>--upscale-probe</c> logs the upscaler's active state once a second.</summary>
+        private static double _probeAt;
+        private static void NoteProbe(int srcW, int srcH, int dstW, int dstH, bool ran)
+        {
+            if (!GameSettings.Flag("upscale-probe")) return;
+            double now = Time.realtimeSinceStartupAsDouble;
+            if (now < _probeAt) return;
+            _probeAt = now + 1.0;
+            var world = StateView3D.Instance;
+            var s = GameHost.Instance != null ? GameHost.Instance.View.Current : null;
+            int map = s != null ? s.World.Map : -1;
+            bool has3d = world != null && world.Has3dMap;
+            var eff = UpscalerRuntime.Effective;
+            Debug.Log("ffx upscale probe: map " + map + " has3d " + has3d + " kind " + eff.Kind
+                + " scope " + (eff.AppliesToGame ? "game" : "movies") + " ran " + ran
+                + " src " + srcW + "x" + srcH + " dst " + dstW + "x" + dstH + " frames " + UpscaledFrames);
         }
 
         private static void RecordLanczos(RenderGraph graph, TextureHandle source, TextureHandle dst,

@@ -124,7 +124,7 @@ namespace FFXU.Runtime.SelfTests
             LogOptions(host.View.Current!, ui!);
 
             bool aeonsDone = false, customizeDone = false;
-            int aeonsRow = FindOption(host.View.Current!, ui!, AeonsId, null);
+            int aeonsRow = GameSettings.Flag("aeon-skip-aeons") ? -1 : FindOption(host.View.Current!, ui!, AeonsId, null);
             if (aeonsRow >= 0)
             {
                 yield return OpenSection(host, ui!, aeonsRow, AeonsBit, () => ui!.Field.Aeons.Open
@@ -1038,9 +1038,18 @@ namespace FFXU.Runtime.SelfTests
             yield return Looks(page, "customize");
             if (_done) yield break;
             if (m.Gear.Count == 0) { _notes.Add("customize: no gear rows"); yield return BackOut(host, page, ui, "Customize"); yield break; }
-            int names = 0;
-            foreach (var r in m.Gear) if (r.Name.Length > 0 && !r.Name.StartsWith("Gear #", StringComparison.Ordinal)) names++;
+            int names = 0, owners = 0, equippedCount = 0, priced = 0;
+            foreach (var r in m.Gear)
+            {
+                if (r.Name.Length > 0 && !r.Name.StartsWith("Gear #", StringComparison.Ordinal)) names++;
+                if (!string.IsNullOrEmpty(r.Badge)) owners++;
+                if (r.Equipped) equippedCount++;
+                if (!string.IsNullOrEmpty(r.Price)) priced++;
+            }
+            Debug.Log(Tag + $"customize gear-info: total={m.Gear.Count} names={names} owners={owners} equipped={equippedCount} priced={priced} cardWearer='{m.PieceWearer}' cardEq={m.PieceEquipped} cardPrice='{m.PiecePrice}'");
             if (names == 0) { Finish(false, "customize: no gear row has a name"); yield break; }
+            if (owners < m.Gear.Count) { Finish(false, $"customize: only {owners}/{m.Gear.Count} gear rows named their character"); yield break; }
+            if (priced == 0) { Finish(false, "customize: no gear row has a sell price"); yield break; }
 
             // hover a piece: highlight only
             int cursor = m.GearCursor;

@@ -46,6 +46,8 @@ use ffx_kernel::bridge::excel_data;
 use crate::aeon_preview::Cache;
 use crate::battle::{Overlay, Source};
 use crate::formation::{read_help_bytes, read_u32_arena};
+use crate::shop::{GearPrices, with_gear_prices};
+use crate::spoil_gear::SELL_UNKNOWN;
 
 /// `g_TkMenuMainActiveMask` and `g_TkMenuSlots`.
 const MENU_MAIN_MASK: u32 = 0x0184_08ec;
@@ -128,7 +130,7 @@ const DIALOG_LABEL: usize = 32;
 
 /// Wire format (`native/include/ffx_unity_extra_menus.h`).
 pub const MAGIC: [u8; 4] = *b"FXXM";
-pub const VERSION: u16 = 2;
+pub const VERSION: u16 = 3;
 pub const HEADER_BYTES: usize = 104;
 pub const HELP_BYTES: usize = crate::formation::HELP_BYTES;
 pub const LABELS: usize = 16;
@@ -138,9 +140,9 @@ pub const MAX_ROWS: usize = 64;
 pub const WINDOWS: usize = 4;
 /// Version 1's part (1512 bytes), unchanged.
 pub const V1_BYTES: usize = HEADER_BYTES + HELP_BYTES + LABELS * LABEL_BYTES + ROW_BYTES * MAX_ROWS;
-/// Lane B211's extension: the aeon (24), its stats (10 x 16), its command
-/// lists (32 + 16 `u16`), one 12-byte extra per row, the gear the customise
-/// lists are for (24) and the yes/no window (200).
+/// Lane B211/B410's extension: the aeon (24), its stats (10 x 16), its command
+/// lists (32 + 16 `u16`), one 20-byte extra per row, the gear the customise
+/// lists are for (28) and the yes/no window (200).
 pub const EXT_AEON: usize = V1_BYTES;
 pub const AEON_BYTES: usize = 24;
 pub const EXT_STATS: usize = EXT_AEON + AEON_BYTES;
@@ -149,9 +151,9 @@ pub const EXT_COMMANDS: usize = EXT_STATS + STATS * STAT_BYTES;
 pub const MAX_COMMANDS: usize = 32;
 pub const MAX_OVERDRIVES: usize = 16;
 pub const EXT_ROWS: usize = EXT_COMMANDS + 2 * (MAX_COMMANDS + MAX_OVERDRIVES);
-pub const ROW_EXT_BYTES: usize = 12;
+pub const ROW_EXT_BYTES: usize = 20;
 pub const EXT_GEAR: usize = EXT_ROWS + ROW_EXT_BYTES * MAX_ROWS;
-pub const GEAR_BYTES: usize = 24;
+pub const GEAR_BYTES: usize = 28;
 pub const EXT_DIALOG: usize = EXT_GEAR + GEAR_BYTES;
 pub const DIALOG_BYTES: usize = 8 + DIALOG_TEXT + 2 * DIALOG_LABEL;
 pub const BYTES: usize = EXT_DIALOG + DIALOG_BYTES;
@@ -228,8 +230,10 @@ pub struct Stat {
     pub flags: u8,
 }
 
-/// Lane B211: a row's extra: a gear row's four abilities, slots, wearer and
-/// record flags; an ability row's item count owned.
+/// Lane B211/B410: a row's extra: a gear row's four abilities, slots, wearer
+/// (`equipped_by`, `0xff` none), owner character (`owner_chr`, record +4, `0xff`
+/// none), record flags and sell price (`SELL_UNKNOWN` when unknown, `0` when
+/// unsellable); an ability row's item count owned.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RowExt {
     pub abilities: [u16; 4],
@@ -237,6 +241,8 @@ pub struct RowExt {
     pub equipped_by: u8,
     pub gear_flags: u8,
     pub owned: u8,
+    pub owner_chr: u8,
+    pub sell_price: u32,
 }
 
 impl Default for RowExt {
@@ -247,6 +253,8 @@ impl Default for RowExt {
             equipped_by: 0xff,
             gear_flags: 0,
             owned: 0,
+            owner_chr: 0xff,
+            sell_price: SELL_UNKNOWN,
         }
     }
 }
@@ -669,8 +677,12 @@ fn read_aeons<S: Source>(mem: &mut Overlay<'_, S>, s: &mut ExtraMenusState, kana
     }
 }
 
-/// A gear record's abilities, slots, wearer and flags (`MsGetSaveWeapon`'s 22 bytes).
+/// A gear record's abilities, slots, owner, wearer, flags and sell price (`MsGetSaveWeapon`'s 22 bytes).
 fn gear_ext<S: Source>(mem: &Overlay<'_, S>, rec: u32) -> RowExt {
+    with_gear_prices(|prices| gear_ext_with(mem, rec, prices))
+}
+
+fn gear_ext_with<S: Source>(mem: &Overlay<'_, S>, rec: u32, prices: Option<&GearPrices>) -> RowExt {
     let r = mem.read::<[u8; 22]>(rec);
     let abilities = [
         u16::from_le_bytes([r[0xe], r[0xf]]),
@@ -678,12 +690,15 @@ fn gear_ext<S: Source>(mem: &Overlay<'_, S>, rec: u32) -> RowExt {
         u16::from_le_bytes([r[0x12], r[0x13]]),
         u16::from_le_bytes([r[0x14], r[0x15]]),
     ];
+    let sell_price = prices.map_or(SELL_UNKNOWN, |p| p.sell_price(r[3], r[0xb], &abilities));
     RowExt {
         abilities,
         slots: ability_slots(abilities, r[0xb]).min(4),
         equipped_by: r[6],
         gear_flags: r[3],
         owned: 0,
+        owner_chr: r[4],
+        sell_price,
     }
 }
 
@@ -937,6 +952,8 @@ fn encode_row_ext(r: &RowExt, b: &mut [u8]) {
     b[9] = r.equipped_by;
     b[10] = r.gear_flags;
     b[11] = r.owned;
+    b[12] = r.owner_chr;
+    b[16..20].copy_from_slice(&r.sell_price.to_le_bytes());
 }
 
 fn put_bytes(b: &mut [u8], text: &[u8], limit: usize) -> u8 {
@@ -1394,14 +1411,23 @@ mod tests {
     }
 
     #[test]
-    fn encode_v2_gear_and_row_extras() {
+    fn encode_v3_gear_and_row_extras() {
         let mut s = ExtraMenusState { aeon_model: 0x1234, kaizou_state: 7, command_ids: 2, ..ExtraMenusState::default() };
         s.commands[1] = 0x3021;
         s.overdrives[0] = 0x3080;
-        s.row_ext[3] = RowExt { abilities: [0x8000, 0xff, 0xff, 0xff], slots: 2, equipped_by: 1, gear_flags: 4, owned: 9 };
-        s.gear = Gear { valid: true, id: 0x40, row: s.row_ext[3], name: 0x21, character: 1, kana: 0, kind: 1 };
+        s.row_ext[3] = RowExt {
+            abilities: [0x8000, 0xff, 0xff, 0xff],
+            slots: 2,
+            equipped_by: 1,
+            gear_flags: 4,
+            owned: 9,
+            owner_chr: 2,
+            sell_price: 12_345,
+        };
+        s.gear = Gear { valid: true, id: 0x40, row: s.row_ext[3], name: 0x21, character: 2, kana: 0, kind: 1 };
         let b = encode(&s);
-        assert_eq!(BYTES, 2784);
+        assert_eq!(BYTES, 3300);
+        assert_eq!(u16::from_le_bytes([b[4], b[5]]), 3);
         assert_eq!(u16::from_le_bytes([b[EXT_AEON], b[EXT_AEON + 1]]), 0x1234);
         assert_eq!((b[EXT_AEON + 2], b[EXT_AEON + 3]), (7, 2));
         assert_eq!(u16::from_le_bytes([b[EXT_COMMANDS + 2], b[EXT_COMMANDS + 3]]), 0x3021);
@@ -1409,13 +1435,67 @@ mod tests {
         assert_eq!(u16::from_le_bytes([b[od], b[od + 1]]), 0x3080);
         let r = EXT_ROWS + 3 * ROW_EXT_BYTES;
         assert_eq!(u16::from_le_bytes([b[r], b[r + 1]]), 0x8000);
-        assert_eq!((b[r + 8], b[r + 9], b[r + 10], b[r + 11]), (2, 1, 4, 9));
+        assert_eq!((b[r + 8], b[r + 9], b[r + 10], b[r + 11], b[r + 12]), (2, 1, 4, 9, 2));
+        assert_eq!(u32::from_le_bytes([b[r + 16], b[r + 17], b[r + 18], b[r + 19]]), 12_345);
         let g = EXT_GEAR;
         assert_eq!((b[g], b[g + 1], u16::from_le_bytes([b[g + 2], b[g + 3]])), (1, 1, 0x40));
-        assert_eq!((u16::from_le_bytes([b[g + 4], b[g + 5]]), b[g + 6]), (0x21, 1));
-        assert_eq!(b[g + 8 + 8], 2);
-        // an empty row extra: abilities 0xff, no wearer
+        assert_eq!((u16::from_le_bytes([b[g + 4], b[g + 5]]), b[g + 6]), (0x21, 2));
+        assert_eq!((b[g + 8 + 8], b[g + 8 + 12]), (2, 2));
+        assert_eq!(u32::from_le_bytes([b[g + 8 + 16], b[g + 8 + 17], b[g + 8 + 18], b[g + 8 + 19]]), 12_345);
+        // an empty row extra: abilities 0xff, no wearer, no owner, sell price unknown
         let e = EXT_ROWS;
-        assert_eq!((b[e], b[e + 9]), (0xff, 0xff));
+        assert_eq!((b[e], b[e + 9], b[e + 12]), (0xff, 0xff, 0xff));
+        assert_eq!(u32::from_le_bytes([b[e + 16], b[e + 17], b[e + 18], b[e + 19]]), SELL_UNKNOWN);
+    }
+
+    #[test]
+    fn customize_gear_reads_owner_equipped_and_sell_price() {
+        let mem = Fake::default();
+        // Ability price table at 0x21_0000: one segment, id 0x1e -> base price 200
+        let header = [
+            1, 0, 0, 0, 0, 0, 0, 0, 0x1e, 0, 0x1e, 0, 4, 0, 0, 0, 0x20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        ];
+        mem.put(0x21_0000, &header);
+        mem.put(0x21_0020, &200u32.to_le_bytes());
+        let prices = GearPrices::read_shared(&Overlay::new(&mem), 0x21_0000);
+
+        let mut ov = Overlay::new(&mem);
+        let at0 = ms_get_save_weapon(&mut ov, 0x5000, 0);
+        let at1 = ms_get_save_weapon(&mut ov, 0x5001, 0);
+        let at2 = ms_get_save_weapon(&mut ov, 0x5002, 0);
+        // Piece 0: Auron (owner 2), UNEQUIPPED (equipped_by 0xff), 2 slots, Firestrike (0x801e) -> 93 gil
+        mem.put(at0, &[0x23, 0x01, 1, 0, 2, 0, 0xff, 0, 1, 16, 3, 2, 0, 0, 0x1e, 0x80, 0xff, 0, 0xff, 0, 0xff, 0]);
+        // Piece 1: Tidus (owner 0), EQUIPPED by Tidus (equipped_by 0), 4 empty slots -> 25,000 gil
+        mem.put(at1, &[0x24, 0x01, 1, 0, 0, 0, 0, 0, 1, 16, 3, 4, 0, 0, 0xff, 0, 0xff, 0, 0xff, 0, 0xff, 0]);
+        // Piece 2: Yuna (owner 1), celestial flag 0x04 -> unsellable (0 gil), unequipped
+        mem.put(at2, &[0x25, 0x01, 1, 4, 1, 0, 0xff, 0, 1, 16, 3, 4, 0, 0, 0x1e, 0x80, 0xff, 0, 0xff, 0, 0xff, 0]);
+
+        let ov = Overlay::new(&mem);
+        let e0 = gear_ext_with(&ov, at0, Some(&prices));
+        assert_eq!((e0.owner_chr, e0.equipped_by, e0.slots, e0.sell_price), (2, 0xff, 2, 93));
+        let e0_no_prices = gear_ext_with(&ov, at0, None);
+        assert_eq!(e0_no_prices.sell_price, SELL_UNKNOWN);
+        let e1 = gear_ext_with(&ov, at1, Some(&prices));
+        assert_eq!((e1.owner_chr, e1.equipped_by, e1.slots, e1.sell_price), (0, 0, 4, 25_000));
+        let e2 = gear_ext_with(&ov, at2, Some(&prices));
+        assert_eq!((e2.owner_chr, e2.equipped_by, e2.gear_flags, e2.sell_price), (1, 0xff, 4, 0));
+
+        // Full read_customize path: verifies both rows[i]/row_ext[i] and s.gear carry owner_chr and equipped_by
+        let list_ptr: u32 = 0x0260_0000;
+        mem.u32(MENU_MAIN_MASK, 1 << SLOT_CUSTOMIZE);
+        mem.u32(MENU_SLOTS + 4 * u32::from(SLOT_CUSTOMIZE), REC);
+        mem.win(KAIZOU_WINDOW, SUB, CTRL_KAIZOU, 3, 0);
+        mem.u32(KAIZOU_WEAPONS, list_ptr);
+        mem.u16(KAIZOU_WEAPON_COUNT, 3);
+        mem.u16(list_ptr, 0x5000);
+        mem.u16(list_ptr + 2, 0x5001);
+        mem.u16(list_ptr + 4, 0x5002);
+        let st = read(&mem, 42);
+        assert_eq!(st.focus, FOCUS_CUSTOMIZE_GEAR);
+        assert_eq!(st.row_count, 3);
+        assert_eq!((st.row_ext[0].owner_chr, st.row_ext[0].equipped_by), (2, 0xff));
+        assert_eq!((st.row_ext[1].owner_chr, st.row_ext[1].equipped_by), (0, 0));
+        assert_eq!((st.row_ext[2].owner_chr, st.row_ext[2].equipped_by), (1, 0xff));
+        assert_eq!((st.gear.character, st.gear.row.owner_chr, st.gear.row.equipped_by), (2, 2, 0xff));
     }
 }

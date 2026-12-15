@@ -1,9 +1,19 @@
-# B404 macalania-flora: Macalania Woods gets its own foliage that fits its look
+# B404 macalania-flora: Macalania Woods and Baaj underwater get their own foliage that fits their look
 
 Owner request, build 195, Remastered. Read only their text, screenshots, `map.png` and `snapshot.txt`; never load or copy a report's saves (none were copied).
 
 1. `.scratch/owner-2026-12-15d/reports/2026-12-15_1923_mcfr00/` (Macalania Woods - South, map 110 `mcfr00`): "the vines here are kinda cool but
    also don't exactly fit the macalania vibe. we should have separate foliage for macalania that blends in more."
+
+## Added 2026-12-15 23:4x: Baaj underwater (owner report, build 198)
+
+2. `.scratch/owner-2026-12-15f/reports/2026-12-15_2217_bjyt02/` (Ruins - Underwater Hall, map 49 `bjyt02`): "The
+   baaj underwater grasses should match the aesthetic of baaj more. darker, tagled vines / seaweed, some grass still,
+   less colorful." The screenshot shows bright saturated green grass blades over the whole floor of the sunken hall.
+
+The per-region set this lane adds covers Baaj too: a Baaj underwater set (darker, desaturated, tangled vines and
+seaweed with some grass) next to the Macalania one, using the same region rule (B394 seagrass-pattern and R8/B93
+underwater are the earlier work there). Pictures of bjyt02 before/after in the Checks too.
 
 ## What is known
 
