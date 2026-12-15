@@ -620,14 +620,16 @@ namespace FFXU.Runtime.Battle.Ragdolls
         public float Lowest()
         {
             float least = float.MaxValue;
-            for (int b = 0; b < Parts.Length; b++)
-            {
-                var capsule = Parts[b].Capsule;
-                float half = Mathf.Max(0, capsule.height / 2 - capsule.radius);
-                float y = Parts[b].Body.position.y - Mathf.Abs((Parts[b].Body.rotation * Vector3.up).y) * half - capsule.radius;
-                least = Mathf.Min(least, y);
-            }
+            for (int b = 0; b < Parts.Length; b++) least = Mathf.Min(least, Bottom(b));
             return least;
+        }
+
+        /// <summary>The lowest point of body <paramref name="b"/>'s capsule.</summary>
+        public float Bottom(int b)
+        {
+            var capsule = Parts[b].Capsule;
+            float half = Mathf.Max(0, capsule.height / 2 - capsule.radius);
+            return Parts[b].Body.position.y - Mathf.Abs((Parts[b].Body.rotation * Vector3.up).y) * half - capsule.radius;
         }
 
         /// <summary>How far the worst joint has been pulled apart, in units.</summary>

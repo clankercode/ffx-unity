@@ -289,6 +289,11 @@ namespace FFXU.Runtime
         // battle, and nothing of the battle's cameras is read or written. Command line: --battle-cameras=on|off.
         public bool BattleCameras;
 
+        // lane B425 (ko-body): "Keep KO'd fighters in view" on the Game page. True (the default): while a KO'd fighter's
+        // body lies out of frame and the battle shows its own idle shot, the camera steps back or widens (within limits)
+        // to keep it in view (Cameras.KoFraming); a camera the game moves is never touched. Command line: --ko-framing=on|off.
+        public bool KoFraming = true;
+
         // Settings › Game › "AP share". False (the default): vanilla FFX AP rules (only characters who took part in
         // battle receive AP). True: every eligible party member receives battle AP at the end of battle as if they
         // had participated. Command line: --ap-share=on|off (or --ap-share).
@@ -306,9 +311,13 @@ namespace FFXU.Runtime
         public bool BlitzAutoTechCopy;
 
         // lane B101 (dev-panel-scale): Settings › Developer › "Developer panel size" (0.75, 1.0, 1.25, 1.5; default 1.0).
-        // Scales the F12 / Shift+F12 developer panel and F9 frame-time panel on top of DevPanelScale.BaseScale.
+        // Scales the F12 / Shift+F12 developer panel, F9 frame-time panel, and Shift+F9 frame-telemetry panel.
         // Command line: --dev-panel-scale=75%|100%|125%|150% (or 0.75..1.5).
         public float DeveloperPanelScale = DevPanelScale.DefaultMultiplier;
+
+        // lane B433 (frame-telemetry): dragged top-left position of the Frame Telemetry panel (panel px; < 0 = default).
+        public float TelemetryPanelX = -1f;
+        public float TelemetryPanelY = -1f;
 
         // lane B107 / B121 (drops-3d / spoils-classic): Settings › Interface › "3D spoils". True (the default): battle
         // results show slowly turning 3D models for dropped equipment (weapons and armour) in both Remastered and
@@ -533,6 +542,7 @@ namespace FFXU.Runtime
             run.PauseWhileMinimized = BackgroundPolicy.ParsePauseMinimized(arg("minimized")) ?? PauseWhileMinimized;
             run.UnfocusedFrameLimit = BackgroundPolicy.ParseUnfocusedFps(arg("unfocused-fps")) ?? UnfocusedFrameLimit;
             run.BattleCameras = Switch(arg("battle-cameras"), BattleCameras);
+            run.KoFraming = Switch(arg("ko-framing"), KoFraming);
             run.ApShare = UI.ApShare.ResolveOverride(arg("ap-share"), flag("ap-share")) ?? ApShare;
             run.AlwaysSensor = UI.AlwaysSensor.ResolveOverride(arg("always-sensor"), flag("always-sensor")) ?? AlwaysSensor;
             run.BlitzAutoTechCopy = UI.Blitz.BlitzAutoTechCopy.ResolveOverride(arg(UI.Blitz.BlitzAutoTechCopy.ArgName),
@@ -601,6 +611,8 @@ namespace FFXU.Runtime
             UiScale = UI.InterfaceScale.Clamp(UiScale); // lane B280: 5%-162% kept; each window draws its own range
             SubtitleScale = UI.SubtitleScale.Clamp(SubtitleScale); // lane B282: 50%-200%
             DeveloperPanelScale = DevPanelScale.ClampMultiplier(DeveloperPanelScale);
+            if (!float.IsFinite(TelemetryPanelX)) TelemetryPanelX = -1f;
+            if (!float.IsFinite(TelemetryPanelY)) TelemetryPanelY = -1f;
             QuickSlots = Mathf.Clamp(QuickSlots, 1, 99);
             Shadows = Mathf.Clamp(Shadows, 0, 2);
             if (Underwater < Looks.Underwater.UnderwaterLook.Off || Underwater > Looks.Underwater.UnderwaterLook.Atmospheric)

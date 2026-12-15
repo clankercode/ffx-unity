@@ -66,8 +66,15 @@ namespace FFXU.Modding
         /// <summary>Where stores marked <c>keep_store = true</c> are written (null: kept only while FFXU runs).</summary>
         public string StoreFolder;
 
-        /// <summary>A new frame: each mod's UI call count starts again.</summary>
-        public void BeginFrame() => _frame++;
+        /// <summary>A new frame: each mod's UI call count starts again (and per-mod telemetry ticks reset when active).</summary>
+        public void BeginFrame()
+        {
+            _frame++;
+            if (FFXU.Runtime.TelemetryProbe.Active)
+            {
+                for (int i = 0; i < _mods.Count; i++) _mods[i].FrameTicks = 0L;
+            }
+        }
 
         // ---- the sandbox's API 2 tables --------------------------------------------------------------------------------
 

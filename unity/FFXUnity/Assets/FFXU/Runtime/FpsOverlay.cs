@@ -33,7 +33,9 @@ namespace FFXU.Runtime
             // Boot adds its own copy for no-game; the host's copy takes over when the game starts.
             if (_live != (GameHost.Instance?.Started == true)) return;
             _history.Add(Time.unscaledDeltaTime);
-            if (FfxuKeys.PressedFree(GameHost.Instance, FfxuAction.FrameTimes)) ToggleFrameTimes();
+            var keys = Keyboard.current;
+            bool shift = keys != null && (keys.leftShiftKey.isPressed || keys.rightShiftKey.isPressed);
+            if (!shift && FfxuKeys.PressedFree(GameHost.Instance, FfxuAction.FrameTimes)) ToggleFrameTimes();
             if (!_visible || _plot == null || _readout == null) return;
             DevPanelScale.Apply(_settings, Screen.width, Screen.height);
             _plot.MarkDirtyRepaint();
