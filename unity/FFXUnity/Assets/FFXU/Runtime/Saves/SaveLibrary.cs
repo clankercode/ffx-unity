@@ -1,5 +1,6 @@
 #nullable enable
 using System;
+using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -15,20 +16,19 @@ namespace FFXU.Runtime.Saves
         public float[] position = Array.Empty<float>();
     }
 
+    /// <summary>The PC save header's display fields (play time, gil, place). The party is not read from the header
+    /// (bytes +5..+0xc hold menu memory that can be front-line-only); use <see cref="SaveLibrary.ReadParty(SaveEntry)"/>.</summary>
     public sealed class SaveHeader
     {
         public uint PlaySeconds { get; }
         public uint Gil { get; }
         public int Place { get; }
-        public byte[] Party { get; }
 
         internal SaveHeader(byte[] bytes)
         {
             PlaySeconds = U32(bytes, 0x10);
             Gil = U32(bytes, 0x14);
             Place = bytes[0x18] | bytes[0x19] << 8;
-            Party = new byte[7];
-            Array.Copy(bytes, 5, Party, 0, Party.Length);
         }
 
         private static uint U32(byte[] data, int i) => (uint)data[i] | (uint)data[i + 1] << 8
@@ -45,11 +45,32 @@ namespace FFXU.Runtime.Saves
         public byte SphereLevels { get; }
         public byte[] Name { get; }
         public byte Language { get; }
+        /// <summary>One of the save's front line (the three who fight). False for the reserve, and for a member who has
+        /// joined but is in neither list (away with the story).</summary>
+        public bool FrontLine { get; }
 
-        internal SavedPartyMember(int id, byte language, BinaryReader reader)
+        internal SavedPartyMember(int id, byte language, ReadOnlySpan<byte> bytes, bool frontLine = true)
         {
             Id = id;
             Language = language;
+            FrontLine = frontLine;
+            // PC header + PartyMember record and name table (ffx-state save reader).
+            int record = 0x40 + 0x55cc + id * 0x94;
+            Hp = BinaryPrimitives.ReadUInt32LittleEndian(bytes.Slice(record + 0x1c, 4));
+            Mp = BinaryPrimitives.ReadUInt32LittleEndian(bytes.Slice(record + 0x20, 4));
+            MaxHp = BinaryPrimitives.ReadUInt32LittleEndian(bytes.Slice(record + 0x24, 4));
+            MaxMp = BinaryPrimitives.ReadUInt32LittleEndian(bytes.Slice(record + 0x28, 4));
+            SphereLevels = bytes[record + 0x3b];
+            var rawName = bytes.Slice(0x40 + 0x634c + id * 20, 20);
+            int end = rawName.IndexOf((byte)0);
+            Name = (end >= 0 ? rawName.Slice(0, end) : rawName).ToArray();
+        }
+
+        internal SavedPartyMember(int id, byte language, BinaryReader reader, bool frontLine = true)
+        {
+            Id = id;
+            Language = language;
+            FrontLine = frontLine;
             // PC header + PartyMember record and name table (ffx-state save reader).
             long record = 0x40 + 0x55cc + id * 0x94;
             reader.BaseStream.Position = record + 0x1c;
@@ -632,17 +653,66 @@ namespace FFXU.Runtime.Saves
             return Interop.FfxGame.SavePicture(entry.Header?.Place ?? 0, position, japanese);
         }
 
-        public List<SavedPartyMember> ReadParty(SaveEntry entry)
+        /// <summary>In a save file: <c>g_SaveInParty</c>, the front line (3 slots, 0xff when empty).</summary>
+        public const int FrontLineOffset = 0x40 + 0x3d58;
+        /// <summary>In a save file: <c>g_SaveOutParty</c>, the reserve (17 slots).</summary>
+        public const int ReserveOffset = 0x40 + 0x3d5b;
+        private const int FrontLineSize = 3, ReserveSize = 17;
+        private const int PlyOffset = 0x40 + 0x55cc, PlySize = 0x94, PlyFlags = 0x2c;
+        private const int NamesOffset = 0x40 + 0x634c, NameSize = 20;
+        /// <summary><c>ply_save</c> flags: bit 0 <c>MsGetSavePlyJoin</c> (currently in the party), bit 4
+        /// <c>MsGetSavePlyJoined</c> (has joined the party; the developer saves from story 922 to 2420 have it for
+        /// Seymour too, a guest; and for each aeon once obtained). Bits 5..7 are unused by FFX and mark corrupt bytes.</summary>
+        private const byte Join = 0x01, Joined = 0x10, JoinOrJoined = Join | Joined, UnusedFlagsMask = 0xe0;
+        /// <summary>Rikku (0..6 are the permanent party); 7 is Seymour (a guest, listed only where a save has him in a
+        /// slot); 8..17 are aeons and are never listed.</summary>
+        private const int LastMember = 6, MaxListedId = 7;
+        /// <summary>Minimum save length containing header, party slots, ply records, and character names (covers both
+        /// 0x6900 PC saves and 0x64f8 PS2 / developer saves).</summary>
+        internal const int MinPartySaveSize = NamesOffset + (MaxListedId + 1) * NameSize;
+
+        /// <summary>
+        /// Everyone who has joined in this save, for the save screens' table: the front line, then the reserve, then
+        /// any other member (one who is away with the story), each once; aeons and unjoined characters are never listed.
+        /// <para>The header's bytes +5..+0xc are not the party. <c>MenuSave_PackSave</c> fills them from the game
+        /// menu's player list (<c>MENU_PLAYERS</c>, memory: the list as the menu last built it, 0xff padded) and then
+        /// writes the front line over +5..+7. A save packed while that list was short holds the front line and
+        /// nothing else: lane B420, the owner's late saves showed three of seven. So the party is read from the save
+        /// body, which every save has whatever the menu was doing (110 developer saves agree where the header is
+        /// full).</para>
+        /// </summary>
+        public List<SavedPartyMember> ReadParty(SaveEntry entry) => ReadParty(Load(entry));
+
+        /// <summary>Reads the joined party from raw save bytes (PC 0x6900 or PS2/developer 0x64f8). Short or corrupt
+        /// buffers return an empty list without throwing or listing unjoined/aeon/junk entries.</summary>
+        public static List<SavedPartyMember> ReadParty(ReadOnlySpan<byte> bytes)
         {
-            using var reader = new BinaryReader(new MemoryStream(Load(entry), writable: false));
-            reader.BaseStream.Position = 5;
-            var ids = reader.ReadBytes(7);
+            if (bytes.Length < MinPartySaveSize) return new List<SavedPartyMember>(0);
             // MenuSave_PackSave writes TOGetFFXLang here; stock Load also uses it to detect a rename.
-            byte language = reader.ReadByte();
-            var party = new List<SavedPartyMember>(ids.Length);
-            var seen = new HashSet<byte>();
-            foreach (byte id in ids)
-                if (id < 18 && seen.Add(id)) party.Add(new SavedPartyMember(id, language, reader));
+            byte language = bytes[0xc];
+            var party = new List<SavedPartyMember>(MaxListedId + 1);
+            Span<bool> listed = stackalloc bool[MaxListedId + 1];
+            for (int pass = 0; pass < 2; pass++)
+            {
+                int at = pass == 0 ? FrontLineOffset : ReserveOffset;
+                int count = pass == 0 ? FrontLineSize : ReserveSize;
+                for (int i = 0; i < count; i++)
+                {
+                    byte id = bytes[at + i];
+                    if (id > MaxListedId || listed[id]) continue;   // 0xff empty, 8..17 aeons, >=18 invalid; list once
+                    byte flags = bytes[PlyOffset + id * PlySize + PlyFlags];
+                    if ((flags & UnusedFlagsMask) != 0 || (flags & JoinOrJoined) == 0) continue;
+                    listed[id] = true;
+                    party.Add(new SavedPartyMember(id, language, bytes, pass == 0));
+                }
+            }
+            for (int id = 0; id <= LastMember; id++)
+            {
+                if (listed[id]) continue;
+                byte flags = bytes[PlyOffset + id * PlySize + PlyFlags];
+                if ((flags & UnusedFlagsMask) == 0 && (flags & Joined) != 0)
+                    party.Add(new SavedPartyMember(id, language, bytes, false));
+            }
             return party;
         }
 
