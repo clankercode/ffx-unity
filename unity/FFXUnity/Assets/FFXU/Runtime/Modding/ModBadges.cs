@@ -419,7 +419,12 @@ namespace FFXU.Modding
         {
             rowBounds = default;
             int n = Math.Min(items.Length, output.Length);
-            if (n <= 0 || viewport.width <= 1f || viewport.height <= 1f) return 0;
+            if (n <= 0
+                || !float.IsFinite(anchorCenterX) || !float.IsFinite(anchorBottomY)
+                || !float.IsFinite(viewport.x) || !float.IsFinite(viewport.y)
+                || !float.IsFinite(viewport.width) || !float.IsFinite(viewport.height)
+                || viewport.width <= 1f || viewport.height <= 1f)
+                return 0;
 
             float safeGap = Mathf.Max(1f, gap);
             float safeRowGap = Mathf.Max(1f, rowGap);
@@ -584,7 +589,15 @@ namespace FFXU.Modding
             float gap, Vector2 prevOffset, bool wasPlaced, float motion, out Vector2 newOffset)
         {
             newOffset = default;
-            if (baseRowBounds.width <= 0.5f || baseRowBounds.height <= 0.5f) return baseRowBounds;
+            if (!float.IsFinite(baseRowBounds.x) || !float.IsFinite(baseRowBounds.y)
+                || !float.IsFinite(baseRowBounds.width) || !float.IsFinite(baseRowBounds.height)
+                || baseRowBounds.width <= 0.5f || baseRowBounds.height <= 0.5f)
+                return baseRowBounds;
+            if (!float.IsFinite(prevOffset.x) || !float.IsFinite(prevOffset.y))
+            {
+                prevOffset = Vector2.zero;
+                wasPlaced = false;
+            }
             float margin = HudAvoidance.DefaultMargin(gap);
             Vector2 targetOff = HudAvoidance.Resolve(baseRowBounds, keepOuts, viewport, gap, margin, prevOffset.y, wasPlaced);
             Vector2 curOff = HudAvoidance.StepOffset(prevOffset, targetOff, wasPlaced, motion);

@@ -874,5 +874,37 @@ end)
                 try { if (Directory.Exists(dir)) Directory.Delete(dir, true); } catch { }
             }
         }
+
+        [Test]
+        public void BadgeLayoutAndAvoidanceRejectUnlaidNaNViewportAndRecoverFromNaNPrevOffset()
+        {
+            // Regression: a freshly attached VisualElement has layout=(NaN, NaN, NaN, NaN) on frame 0 before UI Toolkit
+            // runs its first layout pass (e.g. ModHudView recreated by TickBuiltInBadgesOnly after TurnOff).
+            // Because (NaN <= 1f) is false in IEEE-754, NaN slipped into LayoutRow and poisoned _badgeAvoid permanently.
+            var items = new[]
+            {
+                new BadgeRowLayout.BadgeMeasure { Index = 0, Width = 62f, Height = 24f, Bare = false },
+            };
+            var placed = new BadgeRowLayout.PlacedBadge[1];
+            var unlaidViewport = new Rect(float.NaN, float.NaN, float.NaN, float.NaN);
+            int unlaidCount = BadgeRowLayout.LayoutRow(items, float.NaN, float.NaN, unlaidViewport, 4f, 3f, 0.65f, placed, out Rect unlaidBounds);
+            Assert.That(unlaidCount, Is.EqualTo(0), "unlaid NaN viewport must not emit NaN badge rects");
+
+            var validViewport = new Rect(8f, 8f, 1584f, 1184f);
+            int validCount = BadgeRowLayout.LayoutRow(items, 750f, 300f, validViewport, 4f, 3f, 0.65f, placed, out Rect baseBounds);
+            Assert.That(validCount, Is.EqualTo(1));
+
+            // Even if a previous offset were NaN, PlaceRowAvoiding and StepOffset must recover to finite coordinates
+            var nanPrev = new Vector2(float.NaN, float.NaN);
+            var stepped = HudAvoidance.StepOffset(nanPrev, new Vector2(0f, -12f), wasPlaced: true, motion: 0.25f);
+            Assert.That(float.IsFinite(stepped.x) && float.IsFinite(stepped.y), Is.True, "StepOffset must recover from NaN prevOffset");
+
+            Rect avoided = BadgeRowLayout.PlaceRowAvoiding(baseBounds, validViewport, ReadOnlySpan<HudKeepOut>.Empty,
+                4f, nanPrev, wasPlaced: true, motion: 0.25f, out Vector2 newOff);
+            Assert.That(float.IsFinite(avoided.x) && float.IsFinite(avoided.y), Is.True,
+                $"PlaceRowAvoiding must return finite rect even if prevOffset was NaN (got {avoided})");
+            Assert.That(float.IsFinite(newOff.x) && float.IsFinite(newOff.y), Is.True,
+                $"PlaceRowAvoiding must return finite newOffset (got {newOff})");
+        }
     }
 }
