@@ -64,11 +64,12 @@ namespace FFXU.Runtime
         private List<Entry> _cur = new();
         private List<Entry> _prev = new();
         private long _decoded = -1;
+        private uint _curUpdate;
         private bool _consecutive;
 
         private GameObject? _root;
         private readonly List<PooledMesh> _pool = new();
-        private readonly List<(ushort Slot, MeshRenderer Renderer)> _active = new();
+        private readonly List<(ushort Slot, MeshRenderer Renderer, Mesh Mesh)> _active = new();
         private readonly List<Material> _matScratch = new(4);
         private readonly MaterialPropertyBlock _propBlock = new();
         private int _lastActiveCount;
@@ -77,25 +78,39 @@ namespace FFXU.Runtime
         internal int OffWorldCount => _offWorld.Count;
         internal int ActiveRendererCount => _active.Count;
 
-        /// <summary>Reads the current update's off-world slots and mesh-matrix draws once per decoded snapshot.</summary>
-        public void Read(FfxGame game, long decoded, uint update)
+        /// <summary>
+        /// Reads the off-world slots and mesh-matrix draws of <paramref name="update"/> and the draws of
+        /// <paramref name="previousUpdate"/> (the snapshot the frame blends from) once per decoded snapshot. Reuses the
+        /// last read update when it is that previous one; otherwise (×2/×4, where the game ran more than one update
+        /// between decodes) fetches the exact previous update from the native ring, so the pieces blend over the
+        /// same pair of updates as the bodies they belong to (review, B419; as <see cref="ActorStoneLook"/> does).
+        /// </summary>
+        public void Read(FfxGame game, long decoded, uint update, uint previousUpdate)
         {
             if (decoded == _decoded) return;
-            bool consecutive = _decoded >= 0 && decoded == _decoded + 1;
+            bool canSwap = _decoded >= 0 && previousUpdate == _curUpdate && previousUpdate != update;
             _decoded = decoded;
-            _consecutive = consecutive;
-            if (consecutive)
+            if (canSwap)
             {
                 var swap = _prev;
                 _prev = _cur;
                 _cur = swap;
+                _consecutive = true;
+            }
+            else if (previousUpdate != update)
+            {
+                int prevLength = game.MeshMatricesInto(previousUpdate, ref _buffer);
+                Parse(_buffer, prevLength, _offWorld, _prev);
+                _consecutive = prevLength > 0;
             }
             else
             {
                 _prev.Clear();
+                _consecutive = false;
             }
             int length = game.MeshMatricesInto(update, ref _buffer);
             Parse(_buffer, length, _offWorld, _cur);
+            _curUpdate = update;
         }
 
         /// <summary>For EditMode tests: loads current and optional previous encoded MMTX buffers directly.</summary>
@@ -200,6 +215,22 @@ namespace FFXU.Runtime
                 if (_active[i].Slot != slot) continue;
                 var r = _active[i].Renderer;
                 if (r != null && r.enabled && r.gameObject.activeInHierarchy) into.Add(r);
+            }
+            return into.Count > before;
+        }
+
+        /// <summary>
+        /// Review (B419): appends every active pooled renderer for <paramref name="slot"/> with the mesh it draws to
+        /// <paramref name="into"/> (the CTB portrait draws them when the slot's base parts are hidden off-world).
+        /// </summary>
+        public bool AppendRendererMeshes(ushort slot, List<(Renderer Renderer, Mesh Mesh)> into)
+        {
+            int before = into.Count;
+            for (int i = 0; i < _active.Count; i++)
+            {
+                if (_active[i].Slot != slot) continue;
+                var r = _active[i].Renderer;
+                if (r != null && r.enabled && r.gameObject.activeInHierarchy && _active[i].Mesh != null) into.Add((r, _active[i].Mesh));
             }
             return into.Count > before;
         }
@@ -349,7 +380,7 @@ namespace FFXU.Runtime
             item.Transform.localScale = pose.Scale;
             if (!item.Go.activeSelf) item.Go.SetActive(true);
             if (!item.Renderer.enabled) item.Renderer.enabled = true;
-            _active.Add((slot, item.Renderer));
+            _active.Add((slot, item.Renderer, mesh));
         }
 
         private static bool MaterialsMatch(List<Material?> cached, List<Material> current)

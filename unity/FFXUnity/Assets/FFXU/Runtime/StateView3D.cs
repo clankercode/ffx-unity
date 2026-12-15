@@ -1955,7 +1955,7 @@ namespace FFXU.Runtime
             {
                 _hidden.Read(game, view.Decoded, drawnState.Update);
                 if (!_noVfxActors) _vfxActors.Read(game, view.Decoded, drawnState.Update);
-                _meshMatrices.Read(game, view.Decoded, drawnState.Update);
+                _meshMatrices.Read(game, view.Decoded, drawnState.Update, view.Previous?.Update ?? drawnState.Update);
                 _stoneLook.Read(game, view.Decoded, drawnState.Update, view.Previous?.Update ?? drawnState.Update);
                 _charTexAnim.Read(game, view.Decoded, drawnState.Update, _library?.TextureRequests);
             }
@@ -2716,11 +2716,7 @@ namespace FFXU.Runtime
             return portraitSlots.Contains(slot);
         }
 
-        /// <summary>
-        /// Lane B28: the renderers drawing the model in <paramref name="slot"/>'s actor (enabled and shown ones), added
-        /// to <paramref name="into"/>. False when no model is attached there or it is posed on <see cref="HiddenLayer"/>
-        /// for CTB avatars only.
-        /// </summary>
+        /// <summary>Lane B419: the model, whether it is drawn, and its layer, for a slot's <c>graphicAddMeshMatrix</c> pieces.</summary>
         private (ClassicLibrary.Instance? Instance, bool Active, int Layer) LookupActorForMeshMatrix(ushort slot)
         {
             if (!_actors.TryGetValue(slot, out var n) || n.Instance == null || n.Root == null || !n.Root.activeSelf)
@@ -2728,6 +2724,23 @@ namespace FFXU.Runtime
             return (n.Instance, true, n.Root.layer);
         }
 
+        /// <summary>
+        /// Review (B419): the <c>graphicAddMeshMatrix</c> pieces drawn for <paramref name="slot"/> while its base parts are
+        /// hidden because the game keeps them off-world (Omega Ruins Mimics), each with its mesh; false for any other slot.
+        /// The CTB portrait (<c>BattlePortraits</c>) draws these instead of the hidden base parts.
+        /// </summary>
+        internal bool OffWorldMeshMatrixDraws(ushort slot, List<(Renderer Renderer, Mesh Mesh)> into)
+        {
+            if (DisableMeshMatrices || !_actors.TryGetValue(slot, out var n) || !n.OffWorldHidden || n.Instance == null
+                || n.Root == null || !n.Root.activeInHierarchy) return false;
+            return _meshMatrices.AppendRendererMeshes(slot, into);
+        }
+
+        /// <summary>
+        /// Lane B28: the renderers drawing the model in <paramref name="slot"/>'s actor (enabled and shown ones), added
+        /// to <paramref name="into"/>. False when no model is attached there or it is posed on <see cref="HiddenLayer"/>
+        /// for CTB avatars only.
+        /// </summary>
         internal bool Renderers(ushort slot, List<Renderer> into)
         {
             if (!_actors.TryGetValue(slot, out var n) || n.Instance == null || n.Root == null

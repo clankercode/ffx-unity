@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using FFXU.Api;
 using FFXU.Runtime;
+using FFXU.Runtime.UI.Battle;
 using NUnit.Framework;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -299,6 +300,44 @@ namespace FFXU.Tests
             Assert.That(draws.ActiveRendererCount, Is.EqualTo(0));
             collected.Clear();
             Assert.That(draws.AppendRenderers(25, collected), Is.False);
+        }
+
+        [Test]
+        public void OffWorldPiecesGiveTheCtbPortraitTheirMeshesAndAWholeBodyFrame()
+        {
+            // review (B419): a Mimic's base parts are hidden, so its CTB picture is its mesh-matrix pieces
+            var hostGo = new GameObject("TestHostPortrait");
+            _owned.Add(hostGo);
+            var inst = MakeRigidInstance(4, out _);
+            using var draws = new MeshMatrixDraws();
+            var bytes = Encode(50, new ushort[] { 25 },
+                (25, 0, RowMajorIdentityWithTranslation(0f, 0f, 0f)),
+                (25, 1, RowMajorIdentityWithTranslation(0f, -6f, 0f)),
+                (9, 2, RowMajorIdentityWithTranslation(40f, 0f, 0f)));
+            draws.LoadForTest(bytes, bytes.Length);
+            Func<ushort, (ClassicLibrary.Instance? Instance, bool Active, int Layer)> lookup =
+                slot => slot == 25 || slot == 9 ? (inst, true, 0) : (null, false, 0);
+            draws.Sync(hostGo.transform, lookup, alpha: 1f, cut: false, hideAll: false);
+
+            var pieces = new List<(Renderer Renderer, Mesh Mesh)>();
+            Assert.That(draws.AppendRendererMeshes(25, pieces), Is.True);
+            Assert.That(pieces.Count, Is.EqualTo(2), "only the slot's own pieces");
+            Assert.That(pieces[0].Mesh, Is.SameAs(inst.Parts[0].Mesh));
+            Assert.That(pieces[1].Mesh, Is.SameAs(inst.Parts[1].Mesh));
+
+            var box = pieces[0].Renderer.bounds;
+            box.Encapsulate(pieces[1].Renderer.bounds);
+            Assert.That(BattlePortraits.AimPieces(box, Vector3.forward, out var centre, out var dir, out float radius), Is.True);
+            Assert.That(centre, Is.EqualTo(box.center));
+            Assert.That(dir, Is.EqualTo(Vector3.forward));
+            // Aim's "all" rule (a little inside the box): spans both pieces, 6 units apart, not just one
+            Assert.That(radius, Is.EqualTo(.30f * box.size.magnitude).Within(1e-4f));
+            Assert.That(radius, Is.GreaterThan(.5f * 6f * .6f), "frames both pieces, not one");
+            Assert.That(BattlePortraits.AimPieces(new Bounds(Vector3.zero, Vector3.zero), Vector3.forward, out _, out _, out _), Is.False);
+
+            draws.HideAll();
+            pieces.Clear();
+            Assert.That(draws.AppendRendererMeshes(25, pieces), Is.False, "hidden pieces are not drawn");
         }
 
         [Test]
