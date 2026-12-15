@@ -1,7 +1,7 @@
 // FFXU (lane grant-ap-spheres): mod API 16 tests — collapsible sections (ffxu.menu.section), inline button rows
 // (ffxu.menu.row), sectioned ffxu.menu.action, inventory item grants (ffxu.cheats.grant_item), API 15 isolation,
-// and the bundled grant-ap mod. Lane B415 (review): the section's cheats option (mod API 26, landed with B416;
-// Api26... tests here), ffxu.data.item_name (mod API 29), and the bundled mod's labels coming from that lookup.
+// and the bundled grant-ap mod. Lane B415 (review): ffxu.data.item_name (mod API 29) and the bundled mod's labels
+// and rows coming from that lookup; the section's cheats option (mod API 26, landed with B416) is tested here too.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -580,6 +580,125 @@ ffxu.cheats.grant_item('power_sphere', 1, function() ffxu.log('cb:' .. tostring(
             cheats.Answers[1] = "{\"ok\":true,\"items\":[{\"item\":8262,\"asked\":1,\"added\":1,\"dropped\":0,\"count_before\":0,\"count_after\":1}]}";
             Assert.That(host.RunActionButton("grant-ap", "sph-basic-row1", "x1-8262"), Is.Null);
             Assert.That(cheats.ItemGrants.Single().Items, Is.EqualTo(new uint[] { 0x2046 }));
+        }
+
+        // lane B415 (review): a row's label joins its spheres' names, and the host cuts a label at 64 characters. The
+        // native pin found French over it (four Stat Spheres read 66), so the mod splits a group's rows by label width
+        // as well as by count. The real Lua, on names built to sit on the rule: two 30-character names share a row
+        // (three would read 96); the width is counted as the host counts it, one unit a UTF-16 code unit, so a
+        // 31-unit name whose last character takes two units has a row to itself while two 30-unit ones share; a name
+        // of 64 has a row to itself uncut, a longer one is cut by the host, once, and still alone; and when the names
+        // grow shorter again the rows there is no longer room for are removed, not left behind with stale labels
+        [Test]
+        public void BundledGrantApRowsSplitByLabelWidthSoNoRowLabelIsCut()
+        {
+            string bundledDir = Path.Combine(Application.streamingAssetsPath, "mods");
+            var cheats = new ItemCheatServices { Allowed = true };
+            _services = cheats;
+            var host = new ModHost(_services, _state, id => id == "grant-ap" ? true : (bool?)false);
+            host.LoadAll(_dir, bundledDir);
+            var m = host.Find("grant-ap");
+            Assert.That(m.Running, Is.True, m.Error);
+            const string Star = "\U0001D400"; // one character outside the BMP: two UTF-16 code units
+            // a name of exactly n units by the host's count (string.Length), accented so no ASCII case hides a miscount
+            string Name(int units, bool starLast = false) =>
+                "Sphère" + (starLast ? Star : "") + new string('é', units - 6 - (starLast ? 2 : 0));
+            Assert.That(Name(30).Length, Is.EqualTo(30));
+            Assert.That(Name(31, true).Length, Is.EqualTo(31), "the star is one character and two units");
+            uint[] spheres = Enumerable.Range(0x2046, 0x2063 - 0x2046 + 1).Select(i => (uint)i).ToArray();
+
+            // one section's sphere rows in the mod's order: the row's label and the spheres on it (a ×1 button's id
+            // carries its sphere's grant ID in decimal)
+            List<(string Label, uint[] Items)> Rows(string section)
+            {
+                var rows = new List<(string Label, int No, uint[] Items)>();
+                foreach (var a in m.Actions)
+                {
+                    if (a.SectionId != section) continue;
+                    int at = a.Id.LastIndexOf("-row", StringComparison.Ordinal);
+                    if (at < 0) continue; // sph-basic-all4
+                    rows.Add((a.Label, int.Parse(a.Id.Substring(at + 4), System.Globalization.CultureInfo.InvariantCulture),
+                        a.Buttons.Where(b => b.Id.StartsWith("x1-", StringComparison.Ordinal))
+                            .Select(b => uint.Parse(b.Id.Substring(3), System.Globalization.CultureInfo.InvariantCulture)).ToArray()));
+                }
+                return rows.OrderBy(r => r.No).Select(r => (r.Label, r.Items)).ToList();
+            }
+            // every row fits whole: no label reaches the host's cut, a row holds four spheres at most, its label is
+            // its spheres' names, and no row stops early (when the next row begins with a sphere that would have
+            // fit, the mod left room)
+            void Fits(List<(string Label, uint[] Items)> rows, Func<uint, string> name)
+            {
+                Assert.That(rows, Is.Not.Empty);
+                for (int i = 0; i < rows.Count; i++)
+                {
+                    Assert.That(rows[i].Label.Length, Is.LessThanOrEqualTo(ModHost.ActionLabelLength), rows[i].Label);
+                    Assert.That(rows[i].Label, Is.EqualTo(string.Join(" · ", rows[i].Items.Select(id => name(id)))), "a row's label is its spheres' names");
+                    Assert.That(rows[i].Items.Length, Is.LessThanOrEqualTo(4), "a row holds four spheres (eight buttons) at most");
+                    if (i + 1 < rows.Count && rows[i].Items.Length < 4)
+                        Assert.That(rows[i].Label.Length + 3 + name(rows[i + 1].Items[0]).Length,
+                            Is.GreaterThan(ModHost.ActionLabelLength), $"row {i + 1} could have held the next row's first sphere");
+                }
+            }
+            // after a re-registration: the mod is still running and inside the host's cap of 32 rows (over it
+            // ffxu.menu.row refuses and the mod stops)
+            void Healthy()
+            {
+                Assert.That(m.Running, Is.True, m.Error);
+                Assert.That(m.Actions.Count, Is.LessThanOrEqualTo(ModHost.MaxActions), "the rows the host takes from a mod");
+            }
+
+            // 30 characters a name: two share a row (63), three would read 96
+            foreach (uint id in spheres) cheats.Names[id] = Name(30);
+            host.Fire(ModEvent.MenuOpened, "pc");
+            Healthy();
+            var stat = Rows("sph-stat");
+            Assert.That(stat.Select(r => r.Items.Length), Is.EqualTo(new[] { 2, 2, 2, 2, 2, 1 }));
+            Assert.That(stat[0].Label.Length, Is.EqualTo(63), "30 + \" · \" + 30");
+            Assert.That(stat.SelectMany(r => r.Items), Is.EqualTo(new uint[] { 0x2055, 0x2056, 0x2057, 0x2058, 0x2059, 0x205a, 0x205b, 0x205c, 0x205d, 0x205e, 0x204a }),
+                "the same spheres in the same order, whatever the split");
+            // (the key group's rows stop at three by count, so they are held to the width rule only here, with names
+            // long enough to split by it)
+            foreach (string section in new[] { "sph-basic", "sph-magic", "sph-key", "sph-stat", "sph-travel" }) Fits(Rows(section), id => Name(30));
+
+            // the width is counted in UTF-16 code units, as the host's cut counts it: 31 units is one too many to
+            // share a row (30 code points would have fit), while a 30-unit name still fits beside a 31-unit one (64)
+            cheats.Names[0x2055] = Name(31, starLast: true);
+            cheats.Names[0x2056] = Name(31);
+            host.Fire(ModEvent.MenuOpened, "pc");
+            stat = Rows("sph-stat");
+            Assert.That(stat.Select(r => r.Items.Length), Is.EqualTo(new[] { 1, 2, 2, 2, 2, 2 }));
+            Assert.That(stat[0].Items, Is.EqualTo(new uint[] { 0x2055 }), "31 units alone");
+            Assert.That(stat[0].Label, Is.EqualTo(Name(31, true)));
+            Assert.That(stat[1].Items, Is.EqualTo(new uint[] { 0x2056, 0x2057 }), "31 + 3 + 30 is 64: the rule's edge, kept");
+            Fits(stat, id => cheats.Names[id]);
+            Healthy();
+
+            // the rule's ends: a name of 64 fills a row of its own, uncut; a longer one is alone, so the host cuts
+            // that one label and nothing beside it
+            cheats.Names[0x2055] = Name(64);
+            cheats.Names[0x2056] = Name(70);
+            host.Fire(ModEvent.MenuOpened, "pc");
+            stat = Rows("sph-stat");
+            Assert.That(stat[0].Items, Is.EqualTo(new uint[] { 0x2055 }));
+            Assert.That(stat[0].Label, Is.EqualTo(Name(64)));
+            Assert.That(stat[1].Items, Is.EqualTo(new uint[] { 0x2056 }), "a 70-character name has no neighbour");
+            Assert.That(stat[1].Label.Length, Is.EqualTo(ModHost.ActionLabelLength));
+            Assert.That(stat[1].Label, Does.EndWith("…"), "the host's cut");
+            Assert.That(stat.Select(r => r.Items.Length), Is.EqualTo(new[] { 1, 1, 1, 2, 2, 2, 2 }));
+            Assert.That(stat.Skip(2).All(r => !r.Label.EndsWith("…", StringComparison.Ordinal)), Is.True, "no other row is cut");
+            Healthy();
+            Assert.That(m.Actions.Count, Is.EqualTo(26), "18 rows when names fit four to a row, plus the eight the width split adds here");
+
+            // short names again (the game's language changed back): four to a row, and the four rows there is no
+            // longer room for are removed
+            foreach (uint id in spheres) cheats.Names[id] = "Nom " + id;
+            host.Fire(ModEvent.MapLoaded, 7, "Besaid");
+            Healthy();
+            stat = Rows("sph-stat");
+            Assert.That(stat.Select(r => r.Items.Length), Is.EqualTo(new[] { 4, 4, 3 }));
+            Fits(stat, id => cheats.Names[id]);
+            Assert.That(m.Actions.Any(a => a.Id == "sph-stat-row4"), Is.False, "a row with stale labels stays behind otherwise");
+            Assert.That(m.Actions.Count, Is.EqualTo(18), "the layout with names that fit four to a row");
         }
 
         // lane B415 (review): the cheats-off lock is per section. airship-helper and primer-helper ask for cheats and

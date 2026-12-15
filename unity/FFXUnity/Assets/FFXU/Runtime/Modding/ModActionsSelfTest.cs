@@ -1,8 +1,8 @@
 // FFXU (lane B290, mod-actions; B415 grant-spheres): live self-check for mod API 12: the Mods page from Esc and from
 // F10 with 31 mods, the bundled grant-ap mod refused with "Allow cheat mods" off (and its sections drawn collapsed
 // and greyed, expansion refused) and paid with it on at once, sphere groups granting x1/x99 of Warp, Teleport,
-// Friend and Blk Magic Spheres with the inventory counts logged, the grant seen on the Triangle status page, and the
-// closed menu's cost.
+// Friend and Blk Magic Spheres with the inventory counts logged (and no label of the mod cut by the host, its rows
+// being split by label width), the grant seen on the Triangle status page, and the closed menu's cost.
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -272,6 +272,28 @@ namespace FFXU.Modding
             };
             if (findRow("Warp") < 0 || findRow("Blk Magic") < 0)
             { Finish(false, $"expanded sphere rows missing: {page.RowCount} rows"); yield break; }
+            // the review's rule, live in this game's language: the host cuts a label that is too long, and the mod's
+            // rows are split so it never has to (the native pin holds every other language)
+            {
+                int labels = 0;
+                string cut = null;
+                foreach (var g in ModActions.Groups)
+                {
+                    if (g.ModId != GrantAp) continue;
+                    foreach (var a in g.Actions)
+                    {
+                        labels++;
+                        if (a.Label.EndsWith("…", StringComparison.Ordinal)) cut = $"{a.Id}: '{a.Label}'";
+                        foreach (var b in a.Buttons)
+                        {
+                            labels++;
+                            if (b.Label.EndsWith("…", StringComparison.Ordinal) && cut == null) cut = $"{a.Id}/{b.Id}: '{b.Label}'";
+                        }
+                    }
+                }
+                if (cut != null) { Finish(false, "a label of the grant-ap mod is cut by the host: " + cut); yield break; }
+                Log($"grant-ap in this game's language: {labels} labels, none cut by the host");
+            }
             yield return Shot("05c-cheats-on-spheres");
             yield return GrantSphere(host, page, findRow, "Warp", 0, 0x2063);                       // travel row 2, ×1
             yield return GrantSphere(host, page, findRow, "Warp", 1, 0x2063);                       // travel row 2, ×99

@@ -715,12 +715,14 @@ collapsible sections with inline button rows: **Party AP** (`+100 AP`, `+1,000 A
 Members** (collapsed by default, with one inline button row per character); and five sphere sections, each sphere with a
 `×1` and a `×99` button: **Basic Spheres** (with **All 4 ×99** too), **Magic & Skill Spheres**, **Key & Level
 Spheres**, **Stat Spheres** and **Travel Spheres** (lane B415). The 30 spheres are the kernel item table's
-`0x2046..0x2063`, granted by numeric ID. Every section is marked `cheats = true`, so the mod's every row is locked
-while Allow cheat mods is off. The mod carries IDs, never names: each button's label is the game's own name of the
-sphere in the player's language (`ffxu.data.item_name`, [API 29](#api-version-29); in English without its " Sphere"
-suffix, so `Power ×99`), and each grant's toast and log line name the sphere the same way. The names come with a game:
-before one is loaded the buttons read `item 0x2046 ×1`, and the mod asks again when a map loads or a menu opens. It
-refuses in battle before asking; FFXU refuses the rest. Turn it on in Settings › Mods, and turn on Allow cheat mods too.
+`0x2046..0x2063`, granted by numeric ID. A row holds up to four spheres, fewer when their names are long: rows split
+by the width of their label, so no language reads a cut one. Every section is marked `cheats = true`, so every
+row is locked while Allow cheat mods is off. The mod carries IDs, never names: each button's label is the game's own
+name of the sphere in the player's language (`ffxu.data.item_name`, [API 29](#api-version-29); in English without its
+" Sphere" suffix, so `Power ×99`), and each grant's toast and log line name the sphere the same way. The names come
+with a game: before one is loaded the buttons read `item 0x2046 ×1`, and the mod asks again when a map loads or a menu
+opens. It refuses in battle before asking; FFXU refuses the rest. Turn it on in Settings › Mods, and turn on Allow cheat
+mods too.
 
 ## API version 13
 
@@ -926,7 +928,7 @@ sections) and flattens matching buttons into directly runnable filter rows.
 | Call | What it does |
 | --- | --- |
 | `ffxu.menu.section(id, label[, opts])` | Adds or updates a collapsible section (up to 16 per mod). `opts` is an optional description string or `{ collapsed = bool, description = string }`, and from [API 26](#api-version-26) also `cheats = bool`: `cheats = true` marks a section of cheats, which Esc › Mods keeps collapsed and greyed while Allow cheat mods is off. Collapsed state set by the player persists while the session runs. |
-| `ffxu.menu.row(id, label, buttons[, opts])` | Adds or updates an inline button row (counts toward the 32-entry cap per mod; 1 to 8 buttons per row). Each button is `{ [id = string], label = string (32 chars max), fn = function, [description = string] }`. `opts` is an optional description string or `{ description = string, section = section_id }`. |
+| `ffxu.menu.row(id, label, buttons[, opts])` | Adds or updates an inline button row (counts toward the 32-entry cap per mod; 1 to 8 buttons per row). Each button is `{ [id = string], label = string (32 chars max), fn = function, [description = string] }`. `opts` is an optional description string or `{ description = string, section = section_id }`. The row's own label is cut at 64 characters, so a mod that joins long names into one splits its rows by width (the bundled grant-ap does, by the game's names). |
 | `ffxu.menu.action(id, label, fn[, desc_or_opts])` | In API 16, the fourth argument may also be a table `{ description = string, section = section_id }` to place a single-action row inside a collapsible section. |
 | `ffxu.menu.remove(id)` | Removes an action, button row, or section by `id`; returns `true` when found. |
 
@@ -1381,12 +1383,15 @@ end)
 - EditMode `ModdingTests` (API 29, `ModdingApi16Tests.cs`, lane B415): `ffxu.data.item_name` (the host's item-name
   lookup's text, `nil` with a reason for an id out of range, an item with no name or a host without names, absent
   from an API 28 mod), and the bundled grant-ap: its labels come from that lookup (no names: `item 0x2046 ×1`; names
-  given: on the buttons, the rows and the descriptions; the rows are built again only when a name differs), and every
-  sphere of the item table is granted at ×1 and ×99. `ModActionsViewTests`: the selected row is scrolled fully into
-  view after an expand. Native `cheats` test `grant_ap_sphere_list_matches_the_kernel`: the mod's 30 sphere IDs,
-  read from its `main.lua`, against the game's kernel item table; that the mod writes none of the game's names; and
-  that in every language the game folder has, each sphere's name fits on its button, on its row's label and in the
-  descriptions the mod writes.
+  given: on the buttons, the rows and the descriptions; the rows are built again only when a name differs), every
+  sphere of the item table granted at ×1 and ×99, and the rows split by label width on the real Lua (two 30-character
+  names share a row and three do not; the width is counted in UTF-16 code units, as the host counts it; a name too
+  long for a row of its own is cut once, alone; the rows there is no longer room for are removed).
+  `ModActionsViewTests`: the selected row is scrolled fully into view after an expand. Native `cheats` test
+  `grant_ap_sphere_list_matches_the_kernel`: the mod's 30 sphere IDs, read from its `main.lua`, against the game's
+  kernel item table; that the mod writes none of the game's names; and that in every language the game folder has,
+  each sphere's name fits on its button and in the descriptions, and the rows the mod builds from those names fit
+  their label and the host's 32 entries a mod may add.
 - EditMode `SaveEditorTests` & native `save_editor` tests (API 26, lane B416): API 25 isolation for `ffxu.save`,
   `ffxu.cheats.save_*`, and `ffxu.menu.section` `opts.cheats`; read-only party/Omega snapshots (nil with no game);
   cheat gate, ticket queueing, callback, toast width, and `ModActionsView` cheats-off collapsed/greyed section locking

@@ -1544,8 +1544,12 @@ mod tests {
     /// in "Sphere" over the grant range `0x2000 + 0..=0x6f`, and demands the two match exactly (a
     /// wrong, stale or missing ID in either place fails); that the mod writes none of the game's
     /// names; and that in every language the game folder has, each sphere has a name that fits what
-    /// the mod writes it on: a button (the host cuts a label at 32 characters), its row's label (64)
-    /// and the descriptions (160).
+    /// the mod writes it on: a button (the host cuts a label at 32 characters) and the descriptions
+    /// (160). A row's label joins its spheres' names, and the host cuts that at 64: the mod splits a
+    /// group's rows by that width as well as by count (the review found French reading 66 on four),
+    /// so here the rows are built again for each language the way the mod builds them, and each one
+    /// fits and they all stay inside the host's 32 entries a mod may add. The split itself, on the
+    /// real Lua, is EditMode's (`BundledGrantApRowsSplitByLabelWidthSoNoRowLabelIsCut`).
     #[test]
     fn grant_ap_sphere_list_matches_the_kernel() {
         const GRANT_AP_LUA: &str =
@@ -1556,24 +1560,35 @@ mod tests {
         const ROW_LABEL: usize = 64;
         /// `ModHost.ActionDescriptionLength`
         const DESCRIPTION: usize = 160;
+        /// `ModHost.MaxActions`: the rows a mod may add, this mod's other ones included (the party row, seven
+        /// member rows and All 4)
+        const MAX_ACTIONS: usize = 32;
+        const OTHER_ROWS: usize = 9;
+        /// how the mod joins a row's spheres on its label (`ROW_LABEL_SEP` in its main.lua)
+        const ROW_SEP: &str = " · ";
         let lua =
             std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(GRANT_AP_LUA))
                 .expect("the bundled grant-ap's main.lua");
         let ids = grant_ap_lua_table(&lua, "SPHERE_IDS");
         let all4 = grant_ap_lua_table(&lua, "BASIC_ALL4");
-        let rows = grant_ap_sphere_rows(&lua);
+        let groups = grant_ap_sphere_groups(&lua);
         assert_eq!(ids.len(), 30, "the kernel item table's spheres");
         assert!(
             ids.iter().all(|id| (0x2000..=0x206f).contains(id)),
             "every ID is inside the grant range"
         );
         assert!(ids.windows(2).all(|w| w[0] < w[1]), "kernel table order, no ID twice");
-        let mut on_rows = rows.iter().flatten().copied().collect::<Vec<_>>();
-        on_rows.sort_unstable();
-        assert_eq!(on_rows, ids, "every sphere is on exactly one of the mod's rows");
+        let mut grouped = groups.iter().flat_map(|g| g.1.iter().copied()).collect::<Vec<_>>();
+        grouped.sort_unstable();
+        assert_eq!(grouped, ids, "every sphere is in exactly one of the mod's groups");
         assert!(
-            rows.iter().all(|r| (1..=4).contains(&r.len())),
+            groups.iter().all(|g| (1..=4).contains(&g.0)),
             "a row holds at most 4 spheres (8 buttons)"
+        );
+        assert_eq!(
+            grant_ap_lua_number(&lua, "ROW_LABEL_MAX"),
+            ROW_LABEL as u64,
+            "the mod splits its rows by the host's label width (ModHost.ActionLabelLength)"
         );
         assert_eq!(all4, vec![0x2046, 0x2047, 0x2048, 0x2049], "the All 4 button's spheres");
         assert!(
@@ -1665,10 +1680,29 @@ mod tests {
                     DESCRIPTION,
                 );
             }
-            for row in &rows {
-                let text = row.iter().map(|id| label(*id)).collect::<Vec<_>>().join(" · ");
-                fits("a row's label", &text, ROW_LABEL);
+            // the rows the mod builds in this language (its `sphere_rows`: spheres in order, a row taking one
+            // more while it holds fewer than the group's `per_row` and its label stays within 64): every row's
+            // label fits, and with the mod's other rows they stay inside what the host takes from a mod (over
+            // that, `ffxu.menu.row` refuses and the mod stops)
+            let mut rows = Vec::new();
+            let mut widest = 0usize;
+            for (per_row, items) in &groups {
+                let widths = items.iter().map(|id| label(*id).encode_utf16().count()).collect::<Vec<_>>();
+                for row in grant_ap_pack_rows(&widths, *per_row, ROW_LABEL) {
+                    let text = row.iter().map(|i| label(items[*i])).collect::<Vec<_>>().join(ROW_SEP);
+                    fits(&format!("a row's label ({} spheres)", row.len()), &text, ROW_LABEL);
+                    widest = widest.max(text.encode_utf16().count());
+                    rows.push(row);
+                }
             }
+            let sphere_rows = rows.len();
+            assert!(
+                OTHER_ROWS + rows.len() <= MAX_ACTIONS,
+                "{code}: the mod's sphere rows come to {}, {} with its other rows: the host takes {MAX_ACTIONS}",
+                rows.len(),
+                OTHER_ROWS + rows.len()
+            );
+            eprintln!("{code}: {sphere_rows} sphere rows, the widest {widest} of {ROW_LABEL}");
             let four = all4.iter().map(|id| names[id].as_str()).collect::<Vec<_>>();
             fits(
                 "the All 4 button's description",
@@ -1723,13 +1757,12 @@ mod tests {
             .collect()
     }
 
-    /// The grant-ap mod's sphere rows: its `GROUPS` table, each group's items split into rows of
-    /// `per_row` the way the mod builds them, in file order (each is one inline button row's IDs).
-    fn grant_ap_sphere_rows(lua: &str) -> Vec<Vec<u64>> {
+    /// The grant-ap mod's sphere groups: its `GROUPS` table as `(per_row, items)`, in file order.
+    fn grant_ap_sphere_groups(lua: &str) -> Vec<(usize, Vec<u64>)> {
         let head = "local GROUPS = {";
         let start = lua.find(head).expect("the mod's GROUPS table") + head.len();
         let end = start + lua[start..].find("\n}").expect("the table's end");
-        let mut rows = Vec::new();
+        let mut groups = Vec::new();
         let mut rest = &lua[start..end];
         while let Some(i) = rest.find("per_row = ") {
             let after = &rest[i + "per_row = ".len()..];
@@ -1737,8 +1770,41 @@ mod tests {
             let per_row: usize = digits.parse().expect("per_row");
             let items = after.find("items = {").expect("items after per_row") + "items = {".len();
             let close = items + after[items..].find('}').expect("the items' end");
-            rows.extend(hex_ids(&after[items..close]).chunks(per_row).map(<[u64]>::to_vec));
+            groups.push((per_row, hex_ids(&after[items..close])));
             rest = &after[close..];
+        }
+        groups
+    }
+
+    /// The grant-ap mod's `local <name> = <number>` (a whole number).
+    fn grant_ap_lua_number(lua: &str, name: &str) -> u64 {
+        let head = format!("local {name} = ");
+        let start = lua.find(&head).unwrap_or_else(|| panic!("the mod's {name}")) + head.len();
+        let digits: String = lua[start..].chars().take_while(char::is_ascii_digit).collect();
+        digits.parse().unwrap_or_else(|e| panic!("{name} = '{digits}': {e}"))
+    }
+
+    /// The grant-ap mod's row split (its `sphere_rows` in main.lua), on labels of `widths` UTF-16 units, in
+    /// order: a row takes one more while it holds fewer than `per_row` and the label (the widths joined by
+    /// ` · `) stays within `most`. A label too wide for a row of its own has one anyway.
+    fn grant_ap_pack_rows(widths: &[usize], per_row: usize, most: usize) -> Vec<Vec<usize>> {
+        let sep = " · ".encode_utf16().count();
+        let (mut rows, mut row, mut width) = (Vec::new(), Vec::new(), 0usize);
+        for (i, w) in widths.iter().enumerate() {
+            let mut added = *w;
+            if !row.is_empty() {
+                added += sep;
+            }
+            if row.len() >= per_row || width + added > most {
+                rows.push(std::mem::take(&mut row));
+                width = 0;
+                added = *w;
+            }
+            row.push(i);
+            width += added;
+        }
+        if !row.is_empty() {
+            rows.push(row);
         }
         rows
     }
