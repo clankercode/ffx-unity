@@ -1,14 +1,14 @@
--- Ronso Rage hint (FFXU's own Lua mod, API 10): in battle, while Kimahri has joined the party, floats a small
--- original Ronso icon over each living enemy whose Lancet command (`ronso_rage`) Kimahri has not learnt yet.
--- Purely event-driven (battle_start, enemies_changed, rage_learnt, battle_end, room_enter): no per-update work
--- and 0 B of GC a frame while icons are shown.
+-- Ronso Rage hint (FFXU's own Lua mod, API 20): in battle, while Kimahri has joined the party, registers the small
+-- original Ronso icon in the shared over-head badge row above each living enemy whose Lancet command (`ronso_rage`)
+-- Kimahri has not learnt yet. Purely event-driven (battle_start, enemies_changed, rage_learnt, battle_end,
+-- room_enter): no per-update work and 0 B of GC a frame while icons are shown.
 
 local shown = {}
 
-local function close_all()
-  for id in pairs(shown) do
-    ffxu.ui.close(id)
-    shown[id] = nil
+local function clear_all()
+  if next(shown) ~= nil then
+    ffxu.badges.clear()
+    shown = {}
   end
 end
 
@@ -16,7 +16,7 @@ local function refresh()
   local s = ffxu.state
   local k = s.kimahri
   if not s.battle or k == nil or not k.joined then
-    close_all()
+    clear_all()
     return
   end
 
@@ -28,28 +28,25 @@ local function refresh()
   local want = {}
   for _, e in ipairs(s.enemies) do
     if not e.dead and e.ronso_rage ~= nil and not learnt[e.ronso_rage] then
-      local id = "ronso" .. e.index
-      want[id] = true
-      if not shown[id] then
-        shown[id] = true
-        ffxu.ui.window(id, {
-          follow = e.index,
-          area = "full",
+      local idx = e.index
+      want[idx] = true
+      if not shown[idx] then
+        shown[idx] = true
+        ffxu.badges.set(idx, "ronso", {
+          icon = "icon.png",
+          height = 24,
+          priority = 200,
           bare = true,
-          y = -8,
           show = "battle",
-          items = {
-            { "image", "icon.png", height = 36 },
-          },
         })
       end
     end
   end
 
-  for id in pairs(shown) do
-    if not want[id] then
-      ffxu.ui.close(id)
-      shown[id] = nil
+  for idx in pairs(shown) do
+    if not want[idx] then
+      ffxu.badges.remove(idx, "ronso")
+      shown[idx] = nil
     end
   end
 end
@@ -64,5 +61,5 @@ ffxu.on("update", first)
 ffxu.on("battle_start", refresh)
 ffxu.on("enemies_changed", refresh)
 ffxu.on("rage_learnt", refresh)
-ffxu.on("battle_end", close_all)
+ffxu.on("battle_end", clear_all)
 ffxu.on("room_enter", refresh)

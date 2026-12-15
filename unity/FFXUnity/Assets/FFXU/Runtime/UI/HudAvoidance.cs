@@ -105,7 +105,9 @@ namespace FFXU.Runtime.UI
         /// <summary>Temporally eases a piece's avoidance offset toward <paramref name="targetOffset"/> without feedback.</summary>
         public static Vector2 StepOffset(Vector2 prevOffset, Vector2 targetOffset, bool wasPlaced, float motion)
         {
-            if (!wasPlaced || motion >= 0.999f) return targetOffset;
+            if (!float.IsFinite(targetOffset.x) || !float.IsFinite(targetOffset.y)) return Vector2.zero;
+            if (!wasPlaced || !float.IsFinite(prevOffset.x) || !float.IsFinite(prevOffset.y) || motion >= 0.999f)
+                return targetOffset;
             if (motion <= 0f) return prevOffset;
             return new Vector2(
                 Mathf.Lerp(prevOffset.x, targetOffset.x, motion),

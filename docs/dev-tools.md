@@ -1522,6 +1522,13 @@ tools/native.sh install-unity" (the player also logs that warning once per run).
 - `--capture-cost=S` (either mode): S seconds each of the mod off, on, off, on in the battle (only this mod is switched):
   the mods' own time and allocations, main-thread work minus waits, render thread and GPU (mean, p95, p99).
 
+`--selftest-overhead-badges --devsave=82 --battle=57,0,1 --party=00060301020405ff --mods --assume-focus
+[--overhead-shots=DIR] [--overhead-cost=S]` (lane B375) runs `boss-bars`, `capture-helper` and `ronso-hint` together in a
+3-enemy Calm Lands battle with Capture granted to Tidus and 5× Candle of Life granted to the inventory, drives Rikku to
+inflict Doom on the Ronso-teachable fiend, verifies the shared badge row (`DOOM n`, Ronso icon, `C 0/10`) has zero
+overlaps against fiend bars/badges in Remastered, Classic (bare pulsing Doom digits only), after Doom ticks down, and at
+1.5× UI scale, measures fiend-bar jitter before (raw head) vs after (smoothed head), and logs A/B/A/B 3-enemy battle cost.
+
 `--selftest-boss-bars=boss|fiends|classic|cost|shot --devsave=N --battle=F,G,N --mods --assume-focus [--boss-bars-shots=DIR]
 [--boss-bars-shot-tag=NAME] [--boss-bars-attack] [--boss-bars-sensor] [--boss-bars-peers] [--boss-bars-clip=S]
 [--boss-bars-cost=S]` (lane B320) runs the bundled `boss-bars` mod (API 14) alongside `encounters` in an isolated folder
