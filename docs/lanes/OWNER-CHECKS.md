@@ -2453,6 +2453,13 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      part clean, and does the surface break look right?
      Result:
 
+347. **Battle end gear exchange: held rows fit, no hover flicker** (B386 gear-exchange, caa4be7a9).
+     When a battle ends with a full gear list, the exchange screen's held column now fits its rows (scroll bar and
+     "more" arrows), each held row shows its facts with inline details, hovering no longer flickers, and the 3D
+     mirror models are culled behind spoils/reserve/loading. Win a battle with full equipment and swap a few
+     pieces with mouse, keys and pad: do the rows fit, and does anything flicker or jump?
+     Result:
+
 ## Done
 
 291. **Zanarkand cloister skip lands you at Spectral Keeper** (B321 zanarkand-cloister, 0c1f5f322). Enter the Zanarkand
