@@ -8,6 +8,7 @@ using System.IO;
 using FFXU.Api;
 using FFXU.Interop;
 using FFXU.Runtime;
+using FFXU.Runtime.Allocation;
 using FFXU.Runtime.Looks;
 using FFXU.Runtime.UI;
 using FFXU.Runtime.UI.FieldMenu;
@@ -115,13 +116,44 @@ namespace FFXU.Modding
             string name = mods.Host.CheckAbility(chr, cmd).Name;
             Log($"chr={chr} rows={page.State.RowCount} pick row {pick} 0x{cmd:x4} '{name}'; refused row {refusedRow}: {refusedWhy}");
 
+            // a refused row greyed with its reason (review of B431): this member's, else the first member that has one
+            int homePos = page.State.PlayerPos;
+            if (refusedRow < 0)
+            {
+                for (int pos = 0; pos < page.State.Members && refusedRow < 0; pos++)
+                {
+                    if (pos == page.State.PlayerPos) continue;
+                    int want = pos;
+                    if (!page.ClickMemberForTest(want)) continue;
+                    yield return Wait(() => page.State.PlayerPos == want && page.State.ListReady && !page.Driver.Busy, StepSeconds);
+                    yield return WaitFrames(6);
+                    for (int i = 0; i < page.State.RowCount; i++)
+                    {
+                        var row = page.State.Rows[i];
+                        var sel = mods.Host.CheckAbility(page.State.Chr, row.Id);
+                        if (!sel.Allowed && !row.FieldUse) { refusedRow = i; refusedWhy = sel.Refused; break; }
+                    }
+                    Log($"member pos {want} chr {page.State.Chr}: {page.State.RowCount} rows, refused row {refusedRow}");
+                }
+            }
             if (refusedRow >= 0)
             {
                 page.ClickCellForTest(refusedRow);
                 yield return Wait(() => page.State.Cursor == refusedRow && !page.Driver.Busy, StepSeconds);
                 yield return WaitFrames(6);
                 if (page.ActionButtonForTest.enabledSelf) { Finish(false, "the refused row's action is not greyed"); yield break; }
+                Log($"refused row chr {page.State.Chr} row {refusedRow}: button '{page.ActionButtonForTest.text}', hint '{page.HintTextForTest}'");
+                if (!page.HintTextForTest.Contains(refusedWhy)) { Finish(false, "the refused row's hint lacks its reason: " + page.HintTextForTest); yield break; }
                 yield return Shot("01-page-refused");
+            }
+            else Log("no member has a refused row on this save");
+            if (page.State.PlayerPos != homePos)
+            {
+                page.ClickMemberForTest(homePos);
+                yield return Wait(() => page.State.PlayerPos == homePos && page.State.ListReady && !page.Driver.Busy, StepSeconds);
+                yield return WaitFrames(6);
+                if (page.State.Chr != chr) { Finish(false, $"could not switch back to chr {chr} ({page.State.Chr})"); yield break; }
+                for (int i = 0; i < page.State.RowCount; i++) if (page.State.Rows[i].Id == cmd) { pick = i; break; }
             }
             page.ClickCellForTest(pick);
             yield return Wait(() => page.State.Cursor == pick && !page.Driver.Busy, StepSeconds);
@@ -153,8 +185,13 @@ namespace FFXU.Modding
             Log($"unlearned 0x{cmd:x4}: rows {rowsBefore} -> {page.State.RowCount}; grid {GridHas(host.Game, chr, cmd)}; hint '{page.HintTextForTest}'");
             if (page.State.RowCount != rowsBefore - 1) { Finish(false, "the open list did not lose the row"); yield break; }
             yield return Shot("05-page-after-unlearn");
+            // cost (review of B431): the process's GC bytes over 120 still frames, page open, then closed in the field
+            yield return WaitFrames(30);
+            yield return Measure("page open, still");
             yield return ClosePage(host, page);
             if (_done) yield break;
+            yield return WaitFrames(30);
+            yield return Measure("page closed, field");
 
             // 4. save, load: the game gives the bit back from the grid; the kept set clears it again
             yield return Wait(() => host.Game.SaveAvailability == 1 && !ui.SaveBusy, 8.0);
@@ -222,7 +259,13 @@ namespace FFXU.Modding
             if (!host.Game.RequestBattle(57, 0, 1)) { Finish(false, "RequestBattle(57, 0, 1) refused: " + host.Game.LastError); yield break; }
             yield return Wait(() => host.View.Current is { } bs && bs.World.Battle, 20.0);
             if (host.View.Current is not { World: { Battle: true } }) { Finish(false, "no battle started"); yield break; }
+            // the battle on screen, not its entry shatter (review of B431): wait for the command menu
+            yield return Wait(() => host.View.Current is { } rs && rs.World.Battle && ui.Battle.PanelOpen && rs.Menus.BattleDepth == 0, 30.0);
+            Log($"battle ready: panel={ui.Battle.PanelOpen} depth={host.View.Current?.Menus.BattleDepth}");
             bool? learnedBefore = Learned(host.Game, chr, cmd);
+            // the player's path: the mod's own action, which answers with a refusal toast
+            string modAnswer = mods.Host.RunPageAction(ModId, new AbilityPageSelection(chr, cmd, name, true, ""));
+            Log("in battle: page action -> " + (modAnswer ?? "ran (answer comes as a toast)"));
             string battleAnswer = null;
             long ticket = host.Game.AbilityCuratorApply($"{{\"op\":\"set_ability\",\"chr\":{chr},\"cmd\":{cmd},\"learned\":false}}");
             if (ticket <= 0) battleAnswer = host.Game.LastError;
@@ -242,6 +285,7 @@ namespace FFXU.Modding
             Log("in battle: apply -> " + battleAnswer + "; row -> " + (check ? inBattle : "-"));
             if (battleAnswer == null || !battleAnswer.Contains("not in battle") || Learned(host.Game, chr, cmd) != learnedBefore)
             { Finish(false, "the edit in battle was not refused as 'not in battle': " + battleAnswer); yield break; }
+            yield return WaitSeconds(0.6); // the refusal toast in
             yield return Shot("10-battle-refused");
 
             UserSettings.Current.AllowCheatMods = savedAllow;
@@ -374,6 +418,16 @@ namespace FFXU.Modding
             Destroy(tex);
             Destroy(rgb);
             Log("picture " + name);
+        }
+
+        private static IEnumerator Measure(string what)
+        {
+            if (!AllocCounter.Available) { Log("cost " + what + ": no alloc counter"); yield break; }
+            const int frames = 120;
+            long before = AllocCounter.TotalBytes();
+            for (int i = 0; i < frames; i++) yield return null;
+            long bytes = AllocCounter.Since(before);
+            Log($"cost {what}: {bytes} B over {frames} frames ({bytes / (double)frames:0.#} B/frame, {AllocCounter.SourceName})");
         }
 
         private static IEnumerator Wait(Func<bool> ready, double seconds)
