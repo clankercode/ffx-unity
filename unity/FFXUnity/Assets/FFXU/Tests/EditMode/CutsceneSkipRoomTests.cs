@@ -144,6 +144,8 @@ namespace FFXU.Tests
         /// Lane B385 census, live log 2026-12-15: the Bevelle conveyor (room 306) holds control off and reads the pad
         /// itself for as long as its loop runs, with no window, choice or menu slot, so the scene rule took it for a
         /// cutscene and the button was up there for half a minute. The native mini-game marker says it is a game.
+        /// Review of lane B385: reason 10 (the lightning dodge) is not among these: see
+        /// <see cref="TheLightningDodgesCounterIsNotASceneBreak"/>.
         /// </summary>
         [TestCase(1)]
         [TestCase(5)]
@@ -151,7 +153,6 @@ namespace FFXU.Tests
         [TestCase(7)]
         [TestCase(8)]
         [TestCase(9)]
-        [TestCase(10)]
         public void AMiniGameLoopIsNotACutsceneThoughNothingIsAsked(int reason)
         {
             var s = Room(306, "bv/bvyt1100");
@@ -177,9 +178,40 @@ namespace FFXU.Tests
         public void OnlyALoopCountsNotTheBoosterTables()
         {
             int[] loops = Enumerable.Range(0, 13).Where(CutsceneSkip.MinigameLoop).ToArray();
-            Assert.That(loops, Is.EqualTo(new[] { 1, 5, 6, 7, 8, 9, 10 }), "raw pad, clock, blitz, challenge, patrol, conveyor, lightning");
-            foreach (int reason in new[] { 0, 2, 3, 4, 11, 12 })
+            Assert.That(loops, Is.EqualTo(new[] { 1, 5, 6, 7, 8, 9 }), "raw pad, clock, blitz, challenge, patrol, conveyor");
+            foreach (int reason in new[] { 0, 2, 3, 4, 10, 11, 12 })
                 Assert.That(SkipCutsceneButton.InEngineCutscene(Room(17, "ba/besaid00"), false, false, reason), Is.True, $"reason {reason} is no loop");
+        }
+
+        /// <summary>
+        /// Review of lane B385: reason 10 is not a mini-game's moment but a worker that never stops. In
+        /// <c>ka/kami0000</c> (the south plains, room 140) worker 30 parks while <c>v18</c> is zero and otherwise reads
+        /// the raw pad once a frame, for the rest of the room; the dodge itself is free roam with control on, where the
+        /// button never shows anyway. Live, developer save 51 (<c>--skip-button-log</c>): the marker read 10 for every
+        /// logged second of the room, the 71 with control and the 4 without. While 10 counted as a loop, no later scene
+        /// in the room could be skipped and a skip that ran into the room ended as a mini-game. So the reason leaves
+        /// the skip's loop set: with it on, the button still comes up on a scene there and the chord starts.
+        /// </summary>
+        [TestCase((ushort)140, "ka/kami0000")]
+        [TestCase((ushort)162, "ka/kami0300")]
+        public void TheLightningDodgesCounterIsNotASceneBreak(ushort map, string ev)
+        {
+            const int dodge = 10;
+            var s = Room(map, ev);
+            s.Messages.Add(new Message { Window = 0, State = 2, Mode = CutsceneSkip.WaitingModeBit, Choice = -1, Text = new byte[] { 0x50, 0x51 } });
+            Assert.That(SkipCutsceneButton.InEngineCutscene(s, false, false, dodge), Is.True, $"{ev}: reason 10 is no loop");
+
+            var button = new SkipCutsceneButton.Controller();
+            for (double t = 0; t < 5; t += 0.1)
+                button.Tick(SkipCutsceneButton.InEngineCutscene(s, false, false, dodge), true, false, false, true, t);
+            Assert.That(button.Visible, Is.True, $"{ev}: the button comes up after 4 s");
+
+            var skip = new CutsceneSkip();
+            double speed = 2;
+            Assert.That(skip.OnChord(s, false, null, false, speed, v => speed = v, minigame: dodge), Is.EqualTo(CutsceneSkip.TriggerResult.Started), $"{ev}: the chord starts");
+            s.Update = 101;
+            Assert.That(skip.Tick(s, false, false, 0, v => speed = v, null, currentSpeed: speed, minigame: dodge), Is.EqualTo(CutsceneSkip.StopReason.None), $"{ev}: the skip runs on");
+            Assert.That(skip.Active, Is.True, ev);
         }
 
         /// <summary>The airship's menu room: <c>hiku21</c>, the NavMap.</summary>

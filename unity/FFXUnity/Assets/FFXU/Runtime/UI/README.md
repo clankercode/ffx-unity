@@ -160,7 +160,9 @@ that also has its own scenes: the live census found the button up for half a min
 control off, no window, no choice, no menu slot, the pad read by the script), and a skip would have run at x16 through
 the trial. There the skip reads the native mini-game marker (`minigame.rs`, `FfxGame.MinigameState`):
 `CutsceneSkip.MinigameLoop` is true for its loop reasons (1 a raw-pad loop, 5 a clock, 6 blitzball, 7 a challenge, 8 a
-patrol, 9 the conveyor, 10 the lightning dodge; the booster's tables 3 and 4 are not loops). The button and the chord
+patrol, 9 the conveyor) and not for the booster's tables (3, 4) or the lightning dodge (10): that reason is a worker
+that reads the pad for the rest of the room, so counting it made the Thunder Plains' scenes unskippable (the lane's
+review; live on developer save 51 it read 10 for every logged second). The button and the chord
 get the marker from `SkipCutsceneButton.MinigameReason`, and a skip that is running when a loop begins ends as
 `StopReason.Minigame`. Not covered: the seconds before a loop begins while control is already off (the start of the
 conveyor's ride) still look like a scene.
