@@ -699,5 +699,73 @@ end)
                 try { if (Directory.Exists(dir)) Directory.Delete(dir, true); } catch { }
             }
         }
+
+        [Test]
+        public void BadgeRowLayoutSingleRowShrinkNeverOverflowsViewportAcrossAspectsAndUiScales()
+        {
+            // Direct regression: 10 badges in the shrink-to-fit band (minK <= singleRowK < 1.0)
+            // Previously singleRowK underestimated gap as safeGap * minK instead of safeGap * k,
+            // overflowing viewport.xMax by (n - 1) * safeGap * (k - minK) pixels.
+            var narrowViewport = new Rect(8f, 8f, 400f, 300f);
+            var shrinkItems = new BadgeRowLayout.BadgeMeasure[10];
+            var shrinkPlaced = new BadgeRowLayout.PlacedBadge[10];
+            for (int i = 0; i < 10; i++)
+                shrinkItems[i] = new BadgeRowLayout.BadgeMeasure { Index = i, Width = 41f, Height = 22f, Bare = false };
+            int shrinkCount = BadgeRowLayout.LayoutRow(shrinkItems, narrowViewport.center.x, 200f,
+                narrowViewport, gap: 4f, rowGap: 3f, minScale: 0.65f, shrinkPlaced, out Rect shrinkBounds);
+            Assert.That(shrinkCount, Is.EqualTo(10));
+            Assert.That(shrinkBounds.xMin, Is.GreaterThanOrEqualTo(narrowViewport.xMin - 0.01f), "single-row shrink left edge");
+            Assert.That(shrinkBounds.xMax, Is.LessThanOrEqualTo(narrowViewport.xMax + 0.01f),
+                $"single-row shrink must not overflow viewport right edge (got xMax={shrinkBounds.xMax:F2} > {narrowViewport.xMax:F2})");
+
+            // Full aspect (4:3, 16:9, 21:9) x UI scale (1.0, 1.5, 2.0) matrix with 10 badges
+            var baseAspects = new (float w, float h, string name)[]
+            {
+                (1024f, 768f, "4:3"),
+                (1920f, 1080f, "16:9"),
+                (2560f, 1080f, "21:9"),
+            };
+            var uiScales = new[] { 1.0f, 1.5f, 2.0f };
+            var items = new BadgeRowLayout.BadgeMeasure[10];
+            var placed = new BadgeRowLayout.PlacedBadge[10];
+
+            foreach (var (bw0, bh0, aspectName) in baseAspects)
+            {
+                foreach (float uiScale in uiScales)
+                {
+                    float panelW = bw0 / uiScale;
+                    float panelH = bh0 / uiScale;
+                    float scale = Mathf.Max(0.35f, panelH / 1080f);
+                    float inset = 8f * scale;
+                    var viewport = new Rect(inset, inset, panelW - 2f * inset, panelH - 2f * inset);
+                    string tag = $"{aspectName} @ {uiScale:0.0}x ({panelW:0}x{panelH:0})";
+
+                    for (int i = 0; i < 10; i++)
+                    {
+                        var mb = new ModBadge
+                        {
+                            Text = i == 0 ? "DOOM 7" : i == 1 ? "" : i == 2 ? "C 7/10" : $"HST {i}",
+                            IconPath = i == 1 ? "icon.png" : "",
+                            Height = i == 1 ? 24f : 22f,
+                            Bare = i == 1,
+                        };
+                        BadgeRowLayout.MeasureBadge(mb, scale, 1f, out float bw, out float bh);
+                        items[i] = new BadgeRowLayout.BadgeMeasure { Index = i, Width = bw, Height = bh, Bare = mb.Bare };
+                    }
+
+                    int cnt = BadgeRowLayout.LayoutRow(items, viewport.center.x, viewport.yMin + viewport.height * 0.45f,
+                        viewport, 4f * scale, 3f * scale, 0.65f, placed, out Rect bounds);
+                    Assert.That(cnt, Is.EqualTo(10), tag);
+                    Assert.That(bounds.xMin, Is.GreaterThanOrEqualTo(viewport.xMin - 0.05f), tag);
+                    Assert.That(bounds.xMax, Is.LessThanOrEqualTo(viewport.xMax + 0.05f), tag);
+                    Assert.That(bounds.yMin, Is.GreaterThanOrEqualTo(viewport.yMin - 0.05f), tag);
+                    Assert.That(bounds.yMax, Is.LessThanOrEqualTo(viewport.yMax + 0.05f), tag);
+                    for (int i = 0; i < cnt; i++)
+                        for (int j = i + 1; j < cnt; j++)
+                            Assert.That(HudAvoidance.Intersects(placed[i].Rect, placed[j].Rect), Is.False,
+                                $"{tag}: badge {i} overlaps {j}");
+                }
+            }
+        }
     }
 }
