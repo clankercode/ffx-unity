@@ -172,7 +172,7 @@ namespace FFXU.Runtime
         internal static bool HasGameViewProjection { get; private set; }
         private static long _gameVpCurrentUpdate = -1, _gameVpPreviousUpdate = -1;
         private static Matrix4x4 _gameVpPrevious = Matrix4x4.identity;
-        internal static bool IsGameCameraActive => Instance != null && Instance.CloseUp == null
+        internal static bool IsGameCameraActive => Instance != null && Instance.CloseUp == null && !Cameras.KoFraming.Adjusting
             && (Cameras.CameraModes.Instance is not { } m || m.Drawn == Cameras.CameraMode.Game);
 
         internal static Matrix4x4 WorldToCameraOf(Vector3 origin, Quaternion rotation) =>
@@ -417,6 +417,9 @@ namespace FFXU.Runtime
                     _camera.fieldOfView = CloseUpFov;
                     _camera.ResetProjectionMatrix();
                 }
+                // lane B425: a KO'd body kept in frame by FFXU's own idle shot (never a game camera that moves)
+                Cameras.KoFraming.Apply(_camera, s, Time.unscaledDeltaTime,
+                    Cameras.CameraModes.Instance is not { } framed || framed.Drawn == Cameras.CameraMode.Game, CloseUp != null);
             }
             else if (_camera != null)
             {

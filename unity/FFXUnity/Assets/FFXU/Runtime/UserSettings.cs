@@ -289,6 +289,11 @@ namespace FFXU.Runtime
         // battle, and nothing of the battle's cameras is read or written. Command line: --battle-cameras=on|off.
         public bool BattleCameras;
 
+        // lane B425 (ko-body): "Keep KO'd fighters in view" on the Game page. True (the default): while a KO'd fighter's
+        // body lies out of frame and the battle shows its own idle shot, the camera steps back or widens (within limits)
+        // to keep it in view (Cameras.KoFraming); a camera the game moves is never touched. Command line: --ko-framing=on|off.
+        public bool KoFraming = true;
+
         // Settings › Game › "AP share". False (the default): vanilla FFX AP rules (only characters who took part in
         // battle receive AP). True: every eligible party member receives battle AP at the end of battle as if they
         // had participated. Command line: --ap-share=on|off (or --ap-share).
@@ -533,6 +538,7 @@ namespace FFXU.Runtime
             run.PauseWhileMinimized = BackgroundPolicy.ParsePauseMinimized(arg("minimized")) ?? PauseWhileMinimized;
             run.UnfocusedFrameLimit = BackgroundPolicy.ParseUnfocusedFps(arg("unfocused-fps")) ?? UnfocusedFrameLimit;
             run.BattleCameras = Switch(arg("battle-cameras"), BattleCameras);
+            run.KoFraming = Switch(arg("ko-framing"), KoFraming);
             run.ApShare = UI.ApShare.ResolveOverride(arg("ap-share"), flag("ap-share")) ?? ApShare;
             run.AlwaysSensor = UI.AlwaysSensor.ResolveOverride(arg("always-sensor"), flag("always-sensor")) ?? AlwaysSensor;
             run.BlitzAutoTechCopy = UI.Blitz.BlitzAutoTechCopy.ResolveOverride(arg(UI.Blitz.BlitzAutoTechCopy.ArgName),
