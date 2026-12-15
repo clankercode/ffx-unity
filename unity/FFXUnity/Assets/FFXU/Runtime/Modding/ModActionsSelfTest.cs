@@ -1,6 +1,8 @@
-// FFXU (lane B290, mod-actions): live self-check for mod API 12: the Mods page from Esc and from F10 with 31 mods,
-// the bundled grant-ap mod refused with "Allow cheat mods" off and paid with it on, the grant seen on the Triangle
-// status page, and the closed menu's cost.
+// FFXU (lane B290, mod-actions; B415 grant-spheres): live self-check for mod API 12: the Mods page from Esc and from
+// F10 with 31 mods, the bundled grant-ap mod refused with "Allow cheat mods" off (and its sections drawn collapsed
+// and greyed, expansion refused) and paid with it on at once, sphere groups granting x1/x99 of Warp, Teleport,
+// Friend and Blk Magic Spheres with the inventory counts logged, the grant seen on the Triangle status page, and the
+// closed menu's cost.
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -144,7 +146,9 @@ namespace FFXU.Modding
             yield return _input.TapAndWait(Key.Enter, () => ui.Pause.Screen == "Mods", 3.0);
             var page = ui.Pause.ModsViewForTest;
             if (ui.Pause.Screen != "Mods") { Finish(false, "Enter on Mods did not open the Mods page: " + ui.Pause.Screen); yield break; }
-            if (page.RowCount != Mods + 1 || !page.FilterShown || page.Current != ModActionsView.Level.Mods)
+            // the Mods page lists every mod with actions plus the always-last Logs row (B396):
+            // derive the count, so the next always-present row can't stale this check again
+            if (page.RowCount != ModActions.Groups.Count + 1 || !page.FilterShown || page.Current != ModActionsView.Level.Mods)
             { Finish(false, $"Mods page: {page.RowCount} rows, filter {page.FilterShown}, level {page.Current}"); yield break; }
             yield return Shot("01-esc-mods");
             if (page.FilterFocused || page.FilterFocusable) { Finish(false, "the filter box holds the keys before it was asked"); yield break; }
@@ -196,19 +200,8 @@ namespace FFXU.Modding
             LogToasts(ui);
             yield return Shot("04-refused");
 
-            // 4. On: paid at the frame boundary, one log line, the note says what it did.
-            UserSettings.Current.AllowCheatMods = true;
-            int logs1 = CountLogs(mods, "cheat grant");
-            if (logs1 != logs0 + 1) { Finish(false, $"the refusal wrote {logs1 - logs0} log lines"); yield break; }
-            yield return _input.Tap(Key.Enter);
-            yield return Wait(() => ModActions.Note.Contains("S.Lv") || ModActions.Note.Contains("refused"), 5.0);
-            if (!ModActions.Note.Contains("S.Lv")) { Finish(false, "the grant did not answer: '" + ModActions.Note + "'"); yield break; }
-            if (CountLogs(mods, "cheat grant") != logs1 + 1) { Finish(false, "the grant did not write exactly one log line"); yield break; }
-            Log("granted: " + ModActions.Note);
-            LogToasts(ui);
-            yield return Shot("05-granted");
-
-            // 4b. Open Grant AP & Spheres directly: verify collapsible sections + button rows, and grant all 4 spheres.
+            // 3b. Lane B415: with cheats still off, the mod's page draws every section collapsed and greyed with the
+            // cheats-off note as the description, and expanding one is refused.
             page.TypeFilter("");
             yield return null;
             int grantIdx = -1;
@@ -217,18 +210,73 @@ namespace FFXU.Modding
             if (grantIdx < 0) { Finish(false, "Grant AP & Spheres mod row not found"); yield break; }
             page.Select(grantIdx, true);
             yield return null;
-            if (!page.IsRichActions || !page.IsSectionCollapsed("members") || page.RowCount != 5)
-            { Finish(false, $"Grant AP rich layout unexpected: rich={page.IsRichActions}, membersCollapsed={page.IsSectionCollapsed("members")}, rows={page.RowCount}"); yield break; }
-            yield return Shot("05b-grant-ap-sections");
-            // Click "All 4 ×99" button (row 3 = Add 99 spheres row, button index 4 = All 4 ×99)
-            if (!page.ClickButtonForTest(3, 4))
-            { Finish(false, "failed to click All 4 spheres button"); yield break; }
+            if (!page.IsRichActions) { Finish(false, "Grant AP did not open its rich page while cheats are off"); yield break; }
+            if (page.RowCount != 7)
+            { Finish(false, $"the locked page shows {page.RowCount} rows, wanted 7 collapsed section headers"); yield break; }
+            if (!page.IsSectionCollapsed("party-ap") || !page.IsSectionCollapsed("members")
+                || !page.IsSectionCollapsed("sph-basic") || !page.IsSectionCollapsed("sph-travel"))
+            { Finish(false, "a section of the locked mod is not collapsed"); yield break; }
+            if (!page.RowText(0).Contains("▸")) { Finish(false, $"row 0 is not a collapsed header: '{page.RowText(0)}'"); yield break; }
+            if (page.Description != ModActions.CheatsOffNote)
+            { Finish(false, $"the locked description is '{page.Description}'"); yield break; }
+            page.SetSectionCollapsedForTest("sph-basic", false);
+            // the note shows once, on the description line; the status line must not repeat it (lead fix, B415)
+            if (!page.IsSectionCollapsed("sph-basic") || page.RowCount != 7
+                || page.Description != ModActions.CheatsOffNote || ModActions.Note == ModActions.CheatsOffNote)
+            { Finish(false, "expanding a locked section was not refused, or the note shows twice"); yield break; }
+            Log("cheats off: sections collapsed and greyed, expansion refused, note shown once on the description line");
+            yield return Shot("05b-cheats-off-locked");
+
+            // 4. Cheats on: the group republishes unlocked and the page is usable at once, without a mod reload.
+            UserSettings.Current.AllowCheatMods = true;
+            yield return Wait(() => page.RowCount == 8 && !page.IsSectionCollapsed("party-ap"), 5.0);
+            if (page.RowCount != 8 || page.IsSectionCollapsed("party-ap"))
+            { Finish(false, $"after cheats on: {page.RowCount} rows, party-ap collapsed={page.IsSectionCollapsed("party-ap")}"); yield break; }
+            int logs1 = CountLogs(mods, "cheat grant");
+            if (logs1 != logs0 + 1) { Finish(false, $"the refusal wrote {logs1 - logs0} log lines"); yield break; }
+            // Party row is row 1 (Party AP header, Party row); button 2 is "+1 S.Lv"
+            if (!page.ClickButtonForTest(1, 2)) { Finish(false, "failed to click the party +1 S.Lv button"); yield break; }
+            yield return Wait(() => ModActions.Note.Contains("S.Lv") || ModActions.Note.Contains("refused"), 5.0);
+            if (!ModActions.Note.Contains("S.Lv")) { Finish(false, "the grant did not answer: '" + ModActions.Note + "'"); yield break; }
+            if (CountLogs(mods, "cheat grant") != logs1 + 1) { Finish(false, "the grant did not write exactly one log line"); yield break; }
+            Log("granted: " + ModActions.Note);
+            LogToasts(ui);
+            yield return Shot("05-granted");
+
+            // 4b. Sphere groups: expand Basic, Magic & Skill and Travel; grant ×1 and ×99 of Warp, Teleport, Friend
+            // and Blk Magic Spheres with the inventory counts logged before and after each grant.
+            page.SetSectionCollapsedForTest("sph-basic", false);
+            page.SetSectionCollapsedForTest("sph-magic", false);
+            page.SetSectionCollapsedForTest("sph-travel", false);
+            yield return WaitFrames(3);
+            System.Func<string, int> findRow = text =>
+            {
+                for (int i = 0; i < page.RowCount; i++)
+                    if (page.RowText(i).Contains(text)) return i;
+                return -1;
+            };
+            if (findRow("Warp") < 0 || findRow("Blk Magic") < 0)
+            { Finish(false, $"expanded sphere rows missing: {page.RowCount} rows"); yield break; }
+            yield return Shot("05c-cheats-on-spheres");
+            yield return GrantSphere(host, page, findRow, "Warp", 0, 0x2063);                       // travel row 2, ×1
+            yield return GrantSphere(host, page, findRow, "Warp", 1, 0x2063);                       // travel row 2, ×99
+            yield return GrantSphere(host, page, findRow, "Clear · Return · Friend · Teleport", 6, 0x2062); // Teleport ×1
+            yield return GrantSphere(host, page, findRow, "Clear · Return · Friend · Teleport", 7, 0x2062); // Teleport ×99
+            yield return GrantSphere(host, page, findRow, "Clear · Return · Friend · Teleport", 4, 0x2061); // Friend ×1
+            yield return GrantSphere(host, page, findRow, "Clear · Return · Friend · Teleport", 5, 0x2061); // Friend ×99
+            yield return GrantSphere(host, page, findRow, "Skill · Wht Magic · Blk Magic · Master", 4, 0x204f); // Blk ×1
+            yield return GrantSphere(host, page, findRow, "Skill · Wht Magic · Blk Magic · Master", 5, 0x204f); // Blk ×99
+            Log("inventory now: Warp " + ItemCount(host, 0x2063) + ", Teleport " + ItemCount(host, 0x2062)
+                + ", Friend " + ItemCount(host, 0x2061) + ", Blk Magic " + ItemCount(host, 0x204f));
+            // The classic "All 4 ×99" still grants Power, Mana, Speed and Ability at once
+            int all4 = findRow("All 4 ×99");
+            if (all4 < 0 || !page.ClickButtonForTest(all4, 0)) { Finish(false, "failed to click All 4 ×99"); yield break; }
             yield return Wait(() => ModActions.Note.Contains("Power Sphere") || ModActions.Note.Contains("refused"), 5.0);
             if (!ModActions.Note.Contains("Power Sphere"))
-            { Finish(false, "sphere grant did not answer: '" + ModActions.Note + "'"); yield break; }
+            { Finish(false, "the all-4 grant did not answer: '" + ModActions.Note + "'"); yield break; }
             Log("spheres granted: " + ModActions.Note);
             LogToasts(ui);
-            yield return Shot("05c-spheres-granted");
+            yield return Shot("05d-spheres-granted");
 
             // 5. Close; the snapshot shows both the AP grant and all 4 spheres at 99.
             yield return CloseMenu(ui);
@@ -258,7 +306,7 @@ namespace FFXU.Modding
             yield return Shot("06-f10-settings");
             yield return _input.TapAndWait(Key.Enter, () => ui.Pause.Screen == "Mods", 3.0);
             if (ui.Pause.Screen != "Mods") { Finish(false, "Enter on 'Mod actions' did not open the Mods page: " + ui.Pause.Screen); yield break; }
-            if (page.RowCount != Mods + 1 || page.Current != ModActionsView.Level.Mods)
+            if (page.RowCount != ModActions.Groups.Count + 1 || page.Current != ModActionsView.Level.Mods)
             { Finish(false, $"the Mods page from F10: {page.RowCount} rows, level {page.Current}"); yield break; }
             yield return Shot("07-f10-mods");
             yield return _input.TapAndWait(Key.Escape, () => ui.Pause.Screen == "Options", 3.0);
@@ -317,6 +365,37 @@ namespace FFXU.Modding
             foreach (var line in mods.Logs) if (line.StartsWith(GrantAp + ": ", StringComparison.Ordinal) && line.Contains(what)) n++;
             return n;
         }
+
+        /// <summary>Lane B415: clicks one ×1/×99 sphere button, logs the inventory count before and after, and checks
+        /// the count moved by the asked amount (capped at 99).</summary>
+        private IEnumerator GrantSphere(GameHost host, ModActionsView page, System.Func<string, int> findRow,
+            string rowText, int button, ushort id)
+        {
+            int row = findRow(rowText);
+            if (row < 0) { Finish(false, $"no row '{rowText}' on the sphere page"); yield break; }
+            string name = rowText.Contains("·") ? SphereName(id) : rowText;
+            int before = ItemCount(host, id);
+            Log($"sphere grant ({rowText} button {button}): {name} count before {before}");
+            if (!page.ClickButtonForTest(row, button))
+            { Finish(false, $"click '{rowText}' button {button} failed"); yield break; }
+            yield return Wait(() => ModActions.Note.Contains(name) || ModActions.Note.Contains("refused"), 5.0);
+            if (!ModActions.Note.Contains(name))
+            { Finish(false, $"{name} grant did not answer: '{ModActions.Note}'"); yield break; }
+            yield return WaitUpdates(host, 2);
+            int after = ItemCount(host, id);
+            int want = Math.Min(99, before + (button % 2 == 0 ? 1 : 99));
+            Log($"sphere grant {name} ×{(button % 2 == 0 ? 1 : 99)}: note '{ModActions.Note}'; count {before} -> {after}");
+            if (after != want) { Finish(false, $"{name}: count {before} -> {after}, wanted {want}"); yield break; }
+        }
+
+        private static string SphereName(ushort id) => id switch
+        {
+            0x204f => "Blk Magic Sphere",
+            0x2061 => "Friend Sphere",
+            0x2062 => "Teleport Sphere",
+            0x2063 => "Warp Sphere",
+            _ => $"sphere 0x{id:x4}",
+        };
 
         private IEnumerator CloseMenu(Ui ui)
         {
