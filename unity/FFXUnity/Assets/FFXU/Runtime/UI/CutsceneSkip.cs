@@ -34,6 +34,8 @@ namespace FFXU.Runtime.UI
             GameStopped,
             Stalled,
             TutorialEnd,
+        /// <summary>Lane B385: a mini-game's own loop began while the skip ran (see <see cref="MinigameLoop"/>).</summary>
+        Minigame,
         }
 
         internal enum TriggerResult
@@ -92,6 +94,18 @@ namespace FFXU.Runtime.UI
                 if (rooms[i] == map) return true;
             return false;
         }
+
+        /// <summary>
+        /// Lane B385: whether the native mini-game marker's reason says a worker is inside a game's own loop this
+        /// update (<c>native/ffx-unity-core/src/minigame.rs</c>): 1 a raw-pad loop (the Jecht Shot, the lightning
+        /// dodge), 5 a game clock (the chocobo races, the butterfly hunt, the cactuar hunt), 6 a blitzball event, 7 a
+        /// challenge loop, 8 a patrol, 9 the Bevelle conveyor, 10 the lightning dodge. The booster's map and battle
+        /// tables (3, 4) are not loops and stay out. Such a moment is not a cutscene even where the player has no
+        /// control and nothing is asked: the Bevelle conveyor (room 306) holds control off and reads the pad itself,
+        /// so the scene rule took it for a cutscene and the button came up there for half a minute (live log,
+        /// 2026-12-15). A skip never starts in a loop and ends when one begins.
+        /// </summary>
+        internal static bool MinigameLoop(int reason) => reason == 1 || (reason >= 5 && reason <= 10);
 
         /// <summary>Game updates of sustained player control before ending fast-forward (~0.5 s game time, ~30 ms wall at ×16).</summary>
         internal const uint ControlHoldUpdates = 15;
@@ -306,7 +320,7 @@ namespace FFXU.Runtime.UI
             return -1;
         }
 
-        internal static bool CanStartInEngine(Snapshot? s, bool movieActive, bool uiBlocked) =>
+        internal static bool CanStartInEngine(Snapshot? s, bool movieActive, bool uiBlocked, int minigame = 0) =>
             s != null
             && !movieActive
             && !uiBlocked
@@ -315,6 +329,7 @@ namespace FFXU.Runtime.UI
             && !s.World.Paused
             && !IsTitleOrBootMap(s.World.Map)
             && !IsBlitzRoom(s.World.Map)
+            && !MinigameLoop(minigame)
             && !HasBlockingMenu(s)
             && !HasChoice(s);
 
@@ -329,7 +344,8 @@ namespace FFXU.Runtime.UI
             Func<double>? clock = null,
             bool tutorialOnly = false,
             bool fromButton = false,
-            int frame = -1)
+            int frame = -1,
+            int minigame = 0)
         {
             if (Active)
             {
@@ -342,7 +358,7 @@ namespace FFXU.Runtime.UI
             if (uiBlocked) return TriggerResult.Ignored;
             if (movieActive)
                 return skipMovie != null && skipMovie() ? TriggerResult.SkippedMovie : TriggerResult.Ignored;
-            if (!CanStartInEngine(s, false, false)) return TriggerResult.Ignored;
+            if (!CanStartInEngine(s, false, false, minigame)) return TriggerResult.Ignored;
             Active = true;
             _buttonStartFrame = fromButton && frame >= 0 ? frame : -1;
             _tutorialOnly = tutorialOnly;
@@ -554,7 +570,8 @@ namespace FFXU.Runtime.UI
             double? currentSpeed = null,
             Func<double>? clock = null,
             long nativePresses = -1,
-            bool nativeChoice = false)
+            bool nativeChoice = false,
+            int minigame = 0)
         {
             if (!Active) return StopReason.None;
             if (nativePresses >= 0 && s != null && nativePresses != _nativePresses)
@@ -588,6 +605,7 @@ namespace FFXU.Runtime.UI
 
             StopReason stop = IsTitleOrBootMap(s.World.Map) ? StopReason.Title
                 : IsBlitzRoom(s.World.Map) ? StopReason.Blitzball
+                : MinigameLoop(minigame) ? StopReason.Minigame
                 : s.World.Battle ? StopReason.Battle
                 : s.World.Paused ? StopReason.Paused
                 : HasNameEntry(s) ? StopReason.NameEntry
