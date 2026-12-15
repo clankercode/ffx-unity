@@ -20,11 +20,16 @@ namespace FFXU.Interop
         [DllImport("ffx_unity_core", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         private static extern ulong ffxu_fx_cull_bypassed();
         [DllImport("ffx_unity_core", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        private static extern void ffxu_fx_set_own_camera(int valid, float[]? viewMatrix16);
+        [DllImport("ffx_unity_core", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        private static extern ulong ffxu_fx_own_camera_applied();
+        [DllImport("ffx_unity_core", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         private static extern int ffxu_fx_fp_entries(IntPtr g, long update, out NativeMethods.Buffer result);
         [DllImport("ffx_unity_core", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         private static extern int ffxu_fx_rwtt(IntPtr g, out NativeMethods.Buffer result);
 
         private bool _noFxCullBypass;
+        private bool _noFxOwnCamera;
         private bool _noFxFpEntries;
         private bool _noFxRwtt;
 
@@ -67,6 +72,43 @@ namespace FFXU.Interop
                 catch (EntryPointNotFoundException)
                 {
                     _noFxCullBypass = true;
+                    return 0;
+                }
+            }
+        }
+
+        /// <summary>
+        /// Lane B393 (desert-sand): supplies FFXU's drawn camera view matrix (16 floats, FFX field space) to
+        /// <c>pppFpLoop</c> while an FFXU camera mode is drawing, or clears it (<paramref name="valid"/> false) in Game
+        /// camera mode so camera-attached VFX and <c>drawMdl</c> winding tests match the drawn camera.
+        /// </summary>
+        public void SetOwnVfxCamera(bool valid, float[]? viewMatrix16)
+        {
+            if (_noFxOwnCamera) return;
+            try
+            {
+                ffxu_fx_set_own_camera(valid && viewMatrix16 != null && viewMatrix16.Length >= 16 ? 1 : 0,
+                    valid ? viewMatrix16 : null);
+            }
+            catch (EntryPointNotFoundException)
+            {
+                _noFxOwnCamera = true;
+            }
+        }
+
+        /// <summary>Lane B393: how many <c>pppFpLoop</c> camera copies used FFXU's drawn camera since boot (diagnostics).</summary>
+        public ulong FxOwnCameraApplied
+        {
+            get
+            {
+                if (_noFxOwnCamera) return 0;
+                try
+                {
+                    return ffxu_fx_own_camera_applied();
+                }
+                catch (EntryPointNotFoundException)
+                {
+                    _noFxOwnCamera = true;
                     return 0;
                 }
             }

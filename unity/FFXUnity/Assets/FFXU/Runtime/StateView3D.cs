@@ -111,6 +111,8 @@ namespace FFXU.Runtime
         /// B11's side fills beside it (Kilika's inn, ptkl14; lane B93: no underwater look there).
         /// </summary>
         public bool LayersOnly => _map == null && _layers.HasLayers && !_layers.RebuiltDrawing;
+        /// <summary>Lane B395: a 3D map is loaded. A 2D room (layers only) and a room still loading are not.</summary>
+        public bool Has3dMap => _map != null;
         /// <summary>Lane R13: the painted room is drawn rebuilt in 3D (planes at the layers' depths, the walk-mesh floor).</summary>
         public bool RoomRebuilt => _layers.RebuiltDrawing;
         /// <summary>
