@@ -130,6 +130,18 @@ namespace FFXU.Tests
             Assert.That(problems, Is.Empty, "descriptions that break the rules");
         }
 
+        /// <summary>
+        /// Review of lane B406: the line of Interface › Minimap: room number quotes the text the map really shows. It
+        /// first said "its area's short name"; the second half of that text is the room's own code
+        /// (<see cref="FFXU.Runtime.RoomMap.MapView.RoomNumberText"/>).
+        /// </summary>
+        [Test]
+        public void RoomNumberLineQuotesTheTextTheMapShows()
+        {
+            var row = Settings().Single(r => r.Page == OptionsPanel.InterfacePage && r.Name == "Minimap: room number");
+            Assert.That(row.Description, Does.Contain(FFXU.Runtime.RoomMap.MapView.RoomNumberText(53, "/map/ptkl/ptkl10/")));
+        }
+
         [Test]
         public void EveryDescriptionIsOneLabelRightUnderItsRowAndBlankRowsHaveNone()
         {

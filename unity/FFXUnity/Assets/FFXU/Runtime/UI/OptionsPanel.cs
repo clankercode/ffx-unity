@@ -604,7 +604,7 @@ namespace FFXU.Runtime.UI
                     if (roomNumberArg.HasValue) return;
                     _prefs.Minimap.RoomNumber = i != 0 ? 1 : 0;
                 }, commandLine: roomNumberArg.HasValue,
-                description: "Shows the map's number and its area's short name beside the room map's place name.");
+                description: "Shows the map's number and room code (like Map 53 · ptkl10) beside the room map's place name.");
             // Vanilla Sphere Grid background (default Off: shares Remastered field menu backdrop; On: deep-space cosmos)
             ChoiceRow(InterfacePage, "Vanilla sphere grid bg", OffOnLabels,
                 () => SphereGridBackgroundRules.Enabled(_prefs.VanillaSphereGridBackground, SphereGridBackgroundRules.CliOverride) ? 1 : 0,
