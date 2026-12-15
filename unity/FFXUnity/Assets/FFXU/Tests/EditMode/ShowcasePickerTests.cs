@@ -280,6 +280,84 @@ namespace FFXU.Tests
             finally { PartyModelCache.ResetForTests(); }
         }
 
+        // ---- review of lane B414 -----------------------------------------------------------------------------
+
+        private static FFXU.Api.Save SaveWithJoined(params int[] joined)
+        {
+            var save = new FFXU.Api.Save { Valid = true };
+            for (int i = 0; i < 18; i++)
+                save.Members.Add(new FFXU.Api.PartyMember { Index = (byte)i, Joined = Array.IndexOf(joined, i) >= 0 });
+            return save;
+        }
+
+        [Test]
+        public void TheJoinedMaskIsReadFromTheSave()
+        {
+            Assert.That(ShowcasePicker.JoinedMask(null), Is.EqualTo(0u), "no save: nobody");
+            Assert.That(ShowcasePicker.JoinedMask(new FFXU.Api.Save { Valid = false }), Is.EqualTo(0u), "unreadable: nobody");
+            uint mask = ShowcasePicker.JoinedMask(SaveWithJoined(0, 4, 8));
+            Assert.That(mask, Is.EqualTo((1u << 0) | (1u << 4) | (1u << 8)));
+            Assert.That(ShowcasePicker.CharacterOf("c005", ShowcasePicker.Pool.Party), Is.EqualTo(4), "Wakka is character 4");
+            Assert.That(ShowcasePicker.CharacterOf("s001", ShowcasePicker.Pool.Aeons), Is.EqualTo(8), "Valefor is character 8");
+            Assert.That(ShowcasePicker.CharacterOf("s011", ShowcasePicker.Pool.Aeons), Is.EqualTo(17), "Mindy is character 17");
+            Assert.That(ShowcasePicker.CharacterOf("w041", ShowcasePicker.Pool.Gear), Is.EqualTo(-1));
+        }
+
+        [Test]
+        public void APartyMemberOrAeonNotJoinedYetIsNeverDrawn()
+        {
+            var library = LibraryWith();
+            try
+            {
+                Assert.That(PartyModelCache.RegisterForTest("c001", MakeSynth("c001")), Is.True);
+                Assert.That(PartyModelCache.RegisterForTest("c007", MakeSynth("c007")), Is.True); // Rikku: not met yet
+                Assert.That(AeonModelCache.RegisterForTest("s001", MakeSynth("s001")), Is.True);
+                Assert.That(AeonModelCache.RegisterForTest("s006", MakeSynth("s006")), Is.True); // Bahamut: not yet
+                uint joined = ShowcasePicker.JoinedMask(SaveWithJoined(0, 8)); // Tidus and Valefor
+                var picker = new ShowcasePicker(11);
+                var seen = new HashSet<string>();
+                for (int i = 0; i < 60; i++)
+                {
+                    if (picker.Peek(library, new ShowcaseMemory(), joined) is not { } pick) break;
+                    seen.Add(pick.Model);
+                    picker.Commit(pick);
+                }
+                Assert.That(seen, Is.EquivalentTo(new[] { "c001", "s001" }), "only the joined member and aeon are drawn");
+
+                // nobody joined (a save not read yet): no party member or aeon at all
+                Assert.That(new ShowcasePicker(3).Peek(library, new ShowcaseMemory(), 0u), Is.Null);
+            }
+            finally
+            {
+                AeonModelCache.ResetForTests();
+                PartyModelCache.ResetForTests();
+            }
+        }
+
+        [Test]
+        public void ALoneResidentModelIsShownAgainRatherThanNothing()
+        {
+            // one held weapon, nothing else resident: the second screen in a row turns it again (before the review it
+            // had no model at all, the no-repeat rule leaving the draw empty)
+            var memory = new ShowcaseMemory();
+            memory.Note(new[] { new Actor { Slot = 0, Model = "w041", Parent = 1 } }, _ => "");
+            var library = LibraryWith("w041");
+            var picker = new ShowcasePicker(5);
+            for (int screen = 0; screen < 3; screen++)
+            {
+                var drawn = picker.Peek(library, memory);
+                Assert.That(drawn.HasValue, Is.True, $"screen {screen} has a model");
+                var p = drawn!.Value;
+                Assert.That(p.Model, Is.EqualTo("w041"));
+                picker.Commit(p);
+            }
+            // once a second model is resident, the no-repeat rule is back
+            memory.Note(new[] { new Actor { Slot = 0, Model = "f002" } }, _ => "");
+            var two = LibraryWith("w041", "f002");
+            var next = picker.Peek(two, memory)!.Value;
+            Assert.That(next.Model, Is.EqualTo("f002"), "with another model resident, the last one is not repeated");
+        }
+
         [OneTimeTearDown]
         public void DestroySynthMesh()
         {
