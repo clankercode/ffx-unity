@@ -77,3 +77,7 @@ Unsaved progress will be lost.       <- smaller text, no wider than min(heading 
 ## Not this lane
 
 - What a load does after it starts; the save file format; the Classic game's own save screens.
+
+## Owner decisions
+
+- 2026-12-15: on the title screen a double-click loads at once with no popup (nothing can be lost): keep it.
