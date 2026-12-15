@@ -190,8 +190,9 @@ namespace FFXU.Modding
                 ? (ModWindowStyle)Choice(spec, "style", WindowStyleNames, (int)ModWindowStyle.Default, new Where("ffxu.ui.window"))
                 : ModWindowStyle.Default;
             string title = Clip(Text(spec, "title", ""), TitleLength);
-            // Lane B395: collapsible is additive. Older mods never pass it, so they stay as they were.
-            bool collapsible = !bare && title.Length > 0 && spec.Get("collapsible").CastToBool();
+            // Lane B395: collapsible is mod API 23, additive like `bare` (API 10) and `style` (API 21). A mod on an
+            // older API that passes it gets the window it always had.
+            bool collapsible = m.Manifest.Api >= 23 && !bare && title.Length > 0 && spec.Get("collapsible").CastToBool();
             bool collapsed = collapsible && spec.Get("collapsed").CastToBool();
             var onKey = spec.Get("on_key");
             if (!onKey.IsNil() && onKey.Type != DataType.Function && onKey.Type != DataType.ClrFunction)

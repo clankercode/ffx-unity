@@ -1,4 +1,4 @@
--- Airship Helper (FFXU's own Lua mod, API 17): lists all 9 discoverable airship destinations (6 Search coordinates and
+-- Airship Helper (FFXU's own Lua mod, API 23): lists all 9 discoverable airship destinations (6 Search coordinates and
 -- 3 Input passwords) with live found state from the save. Shows automatically on the airship NavMap (hiku21, map 382)
 -- and on the airship password screen, and can also be toggled from Esc › Mods. Every destination name and password is
 -- read from the game's own localized text at run time. Unlock buttons are cheat-gated (Settings › Mods › "Allow cheat

@@ -38,7 +38,7 @@ tables, multi-line strings or `[[arrays of tables]]`.
 id = "hello-ffxu"        # required: lowercase letters, digits, - and _ (64 at most), and the folder's name
 name = "Hello FFXU"      # required: shown on the Mods page
 version = "1.0.0"        # required: any text
-api = 1                  # required: the mod API it needs (this FFXU runs 21; a higher number is refused)
+api = 1                  # required: the mod API it needs (this FFXU runs 23; a higher number is refused)
 description = "..."      # optional: one-line description shown on the mod's card in Settings › Mods
 entry = "main.lua"       # optional, main.lua by default: a .lua file inside the folder
 enabled = true           # optional, true by default: on until the player switches it
@@ -108,7 +108,7 @@ Everything is in the global table `ffxu`, which is read-only, as are its tables.
 
 | Name | Since | What it does |
 | --- | --- | --- |
-| `ffxu.api` | 1 | the API version this FFXU runs (21) |
+| `ffxu.api` | 1 | the API version this FFXU runs (23) |
 | `ffxu.id`, `ffxu.name`, `ffxu.version` | 1 | the mod's own, from `mod.toml` |
 | `ffxu.log(...)` | 1 | a line in the player log, `[mod <id>] text` (arguments joined by tabs) |
 | `ffxu.on(event, fn)` | 1 | calls `fn` on each `event` (below); several handlers run in the order added |
@@ -203,8 +203,8 @@ ffxu.ui.window("counter", {
   follow = nil,              -- a battler's index: the window floats over its drawn head instead, each frame (area "full" suits it)
   avoid_hud = nil,           -- smooth HUD keep-out avoidance: defaults to false for fixed anchors, true for follow windows
   on_key = function(key) end, -- keys pressed while the pointer is over the window ("H", "Digit1", "Space")
-  collapsible = false,       -- lane B395: the title bar folds the body (a click toggles it). Needs a title; ignored on a bare window
-  collapsed = false,         -- start folded. A title click holds until the mod passes a different value
+  collapsible = false,       -- (API 23) the title bar folds the body (a left click on it toggles it). Needs a title; ignored on a bare window
+  collapsed = false,         -- (API 23) ask it folded. A title click holds until the mod passes a different value
   items = {
     {"text", "Hello", size = 18, color = "gold", bold = true, align = "center"},
     {"row", "Battles", "3", id = "battles"},                 -- a label left, a value right
@@ -224,8 +224,8 @@ Colours are `#rgb`, `#rrggbb`, `#rrggbbaa` or a name from FFXU's palette: `text`
 Every window hides under the Esc menu and FFXU's PC menu, in movies, and while the map, the developer panel, a save
 screen or the name entry is up. Windows sit over the HUD and under every FFXU screen. A window with a button, a list
 or `on_key` takes the mouse where it is drawn: a click on it never walks the party (click-to-move) or reaches the game.
-A `collapsible` window takes the mouse on its title too (lane B395). The title shows `v` while open and `>` while folded,
-and the body hides. Passing the same `collapsed` again does not undo the player's click; passing the other value does.
+A `collapsible` window ([API 23](#api-version-23)) takes the mouse where it is drawn, as one with a button does: the title
+shows `v` while open and `>` while folded, the body hides, and a left click on the title folds or unfolds it at once.
 
 **Cost.** The view rebuilds only what changed: a window's layout when its place, its size or its elements' kinds
 changed, an element's content when its text or value changed. Calling `ffxu.ui.window` each update with the same spec
@@ -976,7 +976,7 @@ a room change, while saving/loading, or with no game loaded.
 
 ### The bundled mod: Airship Helper
 
-`StreamingAssets/mods/airship-helper` (`api = 17`, `enabled = true`, `cheats = true`) shows a helper window on the
+`StreamingAssets/mods/airship-helper` (`api = 23` since lane B395, `enabled = true`, `cheats = true`) shows a helper window on the
 airship NavMap (`hiku21`, map 382), on the airship password screen, and when toggled from Esc › Mods. It is on from
 the start, so a player sees it without visiting Settings › Mods; a player who switched it off there keeps it off.
 It lists all 9 discoverable destinations with live found state, Search coordinates, and password hints, plus
@@ -1139,6 +1139,36 @@ game's save) read-only to mods, cached per store version with zero steady-state 
 | `ffxu.equip_marks.get(slot)` | Returns `"sale"`, `"favourite"`, or `nil` for `g_Equipment` slot `0..199` (or gear ID `0x5000..0x50c7`). |
 | `ffxu.equip_marks.all()` | Read-only array of marked gear entries `{ slot, mark, name_id, owner, is_armor, slots, abilities }` (`abilities` is a read-only array of non-empty `0x8000+` ability IDs). |
 | `ffxu.equip_marks.counts()` | Read-only table `{ sale, favourite, total }`. |
+
+## API version 23
+
+`api = 23` in `mod.toml` (lane B395, small-ui-fixes). Everything in API 1 to 22 stays; older mods (`api <= 22`) see none of
+the API 23 additions: a window of theirs that passes `collapsible` or `collapsed` is the window it always was.
+
+### Collapsible windows (`ffxu.ui.window`)
+
+Two optional fields of a titled window (see [Windows](#windows)). `collapsible = true` lets the title bar fold the body:
+the title shows `v` while open and `>` while folded, and the body hides while folded. `collapsed = true` asks for it folded.
+
+| Field | What it does |
+| --- | --- |
+| `collapsible` | boolean, default false: a left click on the title folds or unfolds the body. It needs a title and is ignored on a bare window. |
+| `collapsed` | boolean, default false: the fold the mod wants. Taken on the mod's first ask and whenever the ask changes; the same ask again changes nothing. |
+
+The mod passes `collapsed` each update with the state it wants, as it passes every other field. The first value is taken;
+after that only a *change* is. So a player's click holds: a mod that asks "folded while all nine destinations are found"
+does not fold the list again on its next update after the player opened it, only once its ask has been something else.
+A window that stops being `collapsible` unfolds and forgets the click.
+
+The fold costs nothing per frame: the title's mark and the body's visibility are written when the window is laid out and
+on the click. A `collapsible` window takes the mouse where it is drawn, as a window with a button does.
+
+### The bundled mod: Airship Helper
+
+`StreamingAssets/mods/airship-helper` now asks for `api = 23` and uses it for one thing. Once every discoverable destination
+is found, its destinations window on the airship NavMap folds to its heading, `> Airship Destinations (9/9)`; a click on
+the heading shows the list again. The password window does not fold (the player is using it), and below nine found the
+window stays open as before.
 
 ## Live reload
 
