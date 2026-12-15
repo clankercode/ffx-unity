@@ -349,6 +349,7 @@ namespace FFXU.Runtime
             if (host.View.Current is not { } s) return;
             if (_camera == null) StartCamera();
             _library.Poll();
+            DebugTools.AeonModelCache.TickPreload(_library, s, MapLevel);
             PollBattleHair();
             var view = host.View;
             // The new room's characters start loading with the map, hidden, so the reveal is not waiting on them.
@@ -3744,6 +3745,7 @@ namespace FFXU.Runtime
             _map?.DisposeSkirts(); _parked?.DisposeSkirts();
             _mapAnimations?.Dispose(); _layers.Dispose(); // lane B19: the frames' textures
             _charTexAnim.Dispose(); // lane B324: character texture animation patches
+            DebugTools.AeonModelCache.Dispose();
             _cancel.Cancel(); _library?.Dispose(); _cancel.Dispose();
             if (Instance == this) Instance = null;
         }

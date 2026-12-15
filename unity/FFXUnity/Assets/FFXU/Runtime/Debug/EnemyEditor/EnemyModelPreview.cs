@@ -19,7 +19,7 @@ namespace FFXU.Runtime.DebugTools
     /// </summary>
     internal sealed class EnemyModelPreview : IDisposable
     {
-        private const int ShowcaseLayer = 31;
+        internal const int ShowcaseLayer = 31;
         private const int DefaultSize = 256;
         private const float Fov = 28f;
         private const float TurnSeconds = 10f;
@@ -31,13 +31,28 @@ namespace FFXU.Runtime.DebugTools
         internal const float IdleFill = 0.94f;
         private const int IdleSamples = 8;
 
-        private struct DrawCall
+        internal struct DrawCall
         {
             public Renderer Renderer;
             public Material Material;
             public int Submesh;
             public int Pass;
             public int Queue;
+        }
+
+        internal readonly struct CameraFrame
+        {
+            public readonly Matrix4x4 View;
+            public readonly Matrix4x4 Projection;
+            public readonly Vector3 Eye;
+            public readonly float Near;
+            public readonly float Far;
+            public readonly bool Valid;
+
+            public CameraFrame(Matrix4x4 view, Matrix4x4 projection, Vector3 eye, float near, float far)
+            {
+                View = view; Projection = projection; Eye = eye; Near = near; Far = far; Valid = true;
+            }
         }
 
         private static readonly int LinearOut = Shader.PropertyToID("_ffx_linear_out");
@@ -67,6 +82,7 @@ namespace FFXU.Runtime.DebugTools
         private GameObject? _stage;
         private Transform? _pivot;
         private ClassicLibrary.Instance? _instance;
+        private AeonModelCache.StagedEntry? _borrowed;
         private Task<ClassicLibrary.Asset?>? _loadTask;
         private Task<ClassicLibrary.Instance?>? _instantiateTask;
         private CancellationTokenSource _cancel = new CancellationTokenSource();
@@ -106,8 +122,9 @@ namespace FFXU.Runtime.DebugTools
         /// <summary>The frame the preview last drew (model close-up pictures wait for a fresh one).</summary>
         internal int DrawnFrame => _drawnFrame;
         /// <summary>The draws of the staged model (its materials are the model's own, shared with the library).</summary>
-        internal int DrawCount => _draws.Count;
-        internal Material DrawMaterial(int i) => _draws[i].Material;
+        internal int DrawCount => ActiveDraws.Count;
+        internal Material DrawMaterial(int i) => ActiveDraws[i].Material;
+        private List<DrawCall> ActiveDraws => _borrowed != null ? _borrowed.Draws : _draws;
 
         /// <param name="size">The square picture's side in pixels.</param>
         /// <param name="idle">Lane B252: pose the model in its battle idle (<see cref="ReserveIdle"/>) at a fixed
@@ -138,7 +155,64 @@ namespace FFXU.Runtime.DebugTools
             ClearModel();
             _modelName = want;
             _spinAge = 0f;
-            if (want.Length == 0) _failed = true;
+            if (want.Length == 0) { _failed = true; return; }
+            if (_idle)
+            {
+                if (TryAttachCached(want)) return;
+                if (AeonModelCache.HasFailed(want)) { _failed = true; return; }
+                if (AeonModelCache.IsAeonModel(want)) AeonModelCache.Prioritize(want);
+            }
+        }
+
+        private bool TryAttachCached(string modelName)
+        {
+            if (!AeonModelCache.TryBorrow(modelName, this, out var entry) || entry == null) return false;
+            _borrowed = entry;
+            _clip = entry.Clip;
+            _clipKnown = true;
+            _idleFramed = true;
+            _idleAge = 0f;
+            _failed = false;
+
+            StageDetailSync.Sync(entry.Instance, out bool detailSwapped);
+            if (detailSwapped)
+            {
+                entry.MirrorCull.Sync(entry.Instance, maybeBoneMirrored: entry.Bones.HasMirroredBone);
+                entry.MirrorRevision = entry.MirrorCull.LocalRevision;
+                CollectDrawsInto(entry.Instance, entry.Draws);
+            }
+            if (entry.Clip != null) entry.Bones.Play(entry.Clip, 0f);
+            entry.MirrorCull.Sync(entry.Instance, maybeBoneMirrored: entry.Bones.HasMirroredBone);
+            if (entry.MirrorRevision != entry.MirrorCull.LocalRevision)
+            {
+                entry.MirrorRevision = entry.MirrorCull.LocalRevision;
+                CollectDrawsInto(entry.Instance, entry.Draws);
+            }
+
+            var frame = _round && entry.RoundFrame.Valid ? entry.RoundFrame : entry.SquareFrame;
+            if (frame.Valid) ApplyFrame(frame);
+            _ready = entry.Draws.Count > 0;
+            if (!_ready) { ClearModel(); _failed = true; return false; }
+
+            // Draw frame 0 immediately so Texture is populated on the very first frame (zero placeholder-letter frames).
+            EnsureTarget();
+            if (BuildCommands())
+            {
+                var prev = RenderTexture.active;
+                Graphics.ExecuteCommandBuffer(_commands!);
+                RenderTexture.active = prev;
+                MarkDrawn();
+            }
+            return true;
+        }
+
+        private void ApplyFrame(in CameraFrame frame)
+        {
+            _view = frame.View;
+            _projection = frame.Projection;
+            _eye = frame.Eye;
+            _near = frame.Near;
+            _far = frame.Far;
         }
 
         /// <summary>Pure fallback rule: run the synchronous command buffer only when URP has not rendered since the previous frame.</summary>
@@ -154,33 +228,60 @@ namespace FFXU.Runtime.DebugTools
             }
             _spinAge += dt;
             if (library != null) AdvanceLoad(library);
-            if (!_ready || _pivot == null)
+            if (!_ready || (_borrowed == null && _pivot == null))
             {
                 _renderRequested = false;
                 return;
             }
-            if (_instance != null)
+            if (_borrowed != null)
             {
-                StageDetailSync.Sync(_instance, out bool detailSwapped);
+                var b = _borrowed;
+                StageDetailSync.Sync(b.Instance, out bool detailSwapped);
                 if (detailSwapped)
                 {
-                    _mirrorCull.Sync(_instance, maybeBoneMirrored: _bones == null || _bones.HasMirroredBone);
-                    _mirrorRevision = _mirrorCull.LocalRevision;
-                    CollectDraws(_instance);
+                    b.MirrorCull.Sync(b.Instance, maybeBoneMirrored: b.Bones.HasMirroredBone);
+                    b.MirrorRevision = b.MirrorCull.LocalRevision;
+                    CollectDrawsInto(b.Instance, b.Draws);
                     _drawnFrame = -1;
                 }
-            }
-            if (_idle)
-            {
-                if (!AdvanceIdle(dt))
+                _idleAge += dt;
+                if (b.Clip != null)
                 {
-                    _renderRequested = false;
-                    return;
+                    if (_idleAge >= b.Clip.Length) _idleAge %= b.Clip.Length;
+                    b.Bones.Play(b.Clip, _idleAge);
+                }
+                b.MirrorCull.Sync(b.Instance, maybeBoneMirrored: b.Bones.HasMirroredBone);
+                if (b.MirrorRevision != b.MirrorCull.LocalRevision)
+                {
+                    b.MirrorRevision = b.MirrorCull.LocalRevision;
+                    CollectDrawsInto(b.Instance, b.Draws);
                 }
             }
             else
             {
-                _pivot.localRotation = Quaternion.Euler(0f, _spinAge * 360f / TurnSeconds, 0f);
+                if (_instance != null)
+                {
+                    StageDetailSync.Sync(_instance, out bool detailSwapped);
+                    if (detailSwapped)
+                    {
+                        _mirrorCull.Sync(_instance, maybeBoneMirrored: _bones == null || _bones.HasMirroredBone);
+                        _mirrorRevision = _mirrorCull.LocalRevision;
+                        CollectDraws(_instance);
+                        _drawnFrame = -1;
+                    }
+                }
+                if (_idle)
+                {
+                    if (!AdvanceIdle(dt))
+                    {
+                        _renderRequested = false;
+                        return;
+                    }
+                }
+                else
+                {
+                    _pivot!.localRotation = Quaternion.Euler(0f, _spinAge * 360f / TurnSeconds, 0f);
+                }
             }
 
             int frame = Time.frameCount;
@@ -244,6 +345,7 @@ namespace FFXU.Runtime.DebugTools
         private void AdvanceLoad(ClassicLibrary library)
         {
             if (_ready || _failed || !library.Open) return;
+            if (_idle && TryAttachCached(_modelName)) return;
             if (_instantiateTask != null)
             {
                 if (!_instantiateTask.IsCompleted) return;
@@ -315,10 +417,11 @@ namespace FFXU.Runtime.DebugTools
             _commands ??= new CommandBuffer { name = "FFXU enemy preview" };
         }
 
-        private void StageModel(ClassicLibrary.Instance model)
+        /// <summary>
+        /// Lane B392: shared pivot/bounds setup used by both <see cref="EnemyModelPreview"/> and <see cref="AeonModelCache"/>.
+        /// </summary>
+        internal static GameObject StagePivot(GameObject stage, ClassicLibrary.Instance model, string modelName, out CameraFrame defaultFrame)
         {
-            EnsureStage();
-            _instance = model;
             var root = model.Root.transform;
             foreach (var t in model.Root.GetComponentsInChildren<Transform>(true))
                 t.gameObject.layer = ShowcaseLayer;
@@ -326,25 +429,34 @@ namespace FFXU.Runtime.DebugTools
             root.localPosition = Vector3.zero;
             root.localRotation = Quaternion.Euler(0f, 0f, 180f); // FFX FlipXY
 
-            var bounds = ComputeBounds(model);
-            var pivot = new GameObject("Enemy preview pivot " + _modelName) { layer = ShowcaseLayer }.transform;
-            pivot.gameObject.hideFlags = HideFlags.HideAndDontSave;
-            pivot.SetParent(_stage!.transform, false);
-            pivot.localPosition = bounds.center;
-            root.SetParent(pivot, true);
-            _pivot = pivot;
+            var bounds = ComputeBoundsForStage(stage, model);
+            var pivot = new GameObject("Enemy preview pivot " + modelName) { layer = ShowcaseLayer };
+            pivot.hideFlags = HideFlags.HideAndDontSave;
+            pivot.transform.SetParent(stage.transform, false);
+            pivot.transform.localPosition = bounds.center;
+            root.SetParent(pivot.transform, true);
 
             var e = bounds.extents;
             float radius = Mathf.Max(0.05f, Mathf.Sqrt(e.x * e.x + e.y * e.y + e.z * e.z));
             float distance = radius / Mathf.Sin(Fov * 0.5f * Mathf.Deg2Rad) * 1.12f;
-            var centre = _stage.transform.TransformPoint(bounds.center);
+            var centre = stage.transform.TransformPoint(bounds.center);
             var eye = centre + CameraDir * distance;
-            _view = Matrix4x4.TRS(eye, Quaternion.LookRotation(centre - eye, Vector3.up), Vector3.one).inverse;
-            _view.SetRow(2, -_view.GetRow(2));
-            _eye = eye;
-            _near = Mathf.Max(0.02f, distance - radius * 2f);
-            _far = distance + radius * 2f;
-            _projection = Matrix4x4.Perspective(Fov, 1f, _near, _far);
+            var view = Matrix4x4.TRS(eye, Quaternion.LookRotation(centre - eye, Vector3.up), Vector3.one).inverse;
+            view.SetRow(2, -view.GetRow(2));
+            float near = Mathf.Max(0.02f, distance - radius * 2f);
+            float far = distance + radius * 2f;
+            var proj = Matrix4x4.Perspective(Fov, 1f, near, far);
+            defaultFrame = new CameraFrame(view, proj, eye, near, far);
+            return pivot;
+        }
+
+        private void StageModel(ClassicLibrary.Instance model)
+        {
+            EnsureStage();
+            _instance = model;
+            var pivot = StagePivot(_stage!, model, _modelName, out var defaultFrame).transform;
+            _pivot = pivot;
+            ApplyFrame(defaultFrame);
 
             _mirrorCull.Sync(model);
             _mirrorRevision = _mirrorCull.LocalRevision;
@@ -376,24 +488,27 @@ namespace FFXU.Runtime.DebugTools
             StageModel(model);
         }
 
-        internal int DrawCountForTest => _draws.Count;
-        internal Material? DrawMaterialForTest(int index) => index >= 0 && index < _draws.Count ? _draws[index].Material : null;
+        internal int DrawCountForTest => ActiveDraws.Count;
+        internal Material? DrawMaterialForTest(int index) => index >= 0 && index < ActiveDraws.Count ? ActiveDraws[index].Material : null;
 
-        private void CollectDraws(ClassicLibrary.Instance model)
+        private void CollectDraws(ClassicLibrary.Instance model) => CollectDrawsInto(model, _draws, _materials);
+
+        internal static void CollectDrawsInto(ClassicLibrary.Instance model, List<DrawCall> draws, List<Material>? scratchMaterials = null)
         {
-            _draws.Clear();
+            draws.Clear();
+            var mats = scratchMaterials ?? new List<Material>();
             foreach (var part in model.Parts)
             {
                 if (part.Renderer == null || part.Mesh == null) continue;
                 part.Renderer.shadowCastingMode = ShadowCastingMode.Off;
-                part.Renderer.GetSharedMaterials(_materials);
-                int count = Mathf.Min(_materials.Count, part.Mesh.subMeshCount);
+                part.Renderer.GetSharedMaterials(mats);
+                int count = Mathf.Min(mats.Count, part.Mesh.subMeshCount);
                 for (int i = 0; i < count; i++)
                 {
-                    if (_materials[i] is not { } mat) continue;
+                    if (mats[i] is not { } mat) continue;
                     int pass = mat.FindPass("UniversalForward");
                     if (ClassicMaterials.TryGetCardCorePass(mat, out int corePass))
-                        _draws.Add(new DrawCall
+                        draws.Add(new DrawCall
                         {
                             Renderer = part.Renderer,
                             Material = mat,
@@ -401,7 +516,7 @@ namespace FFXU.Runtime.DebugTools
                             Pass = corePass,
                             Queue = ClassicMaterials.CardCoreQueue,
                         });
-                    _draws.Add(new DrawCall
+                    draws.Add(new DrawCall
                     {
                         Renderer = part.Renderer,
                         Material = mat,
@@ -411,13 +526,13 @@ namespace FFXU.Runtime.DebugTools
                     });
                 }
             }
-            _materials.Clear();
-            for (int i = 1; i < _draws.Count; i++)
+            mats.Clear();
+            for (int i = 1; i < draws.Count; i++)
             {
-                var key = _draws[i];
+                var key = draws[i];
                 int j = i - 1;
-                while (j >= 0 && _draws[j].Queue > key.Queue) { _draws[j + 1] = _draws[j]; j--; }
-                _draws[j + 1] = key;
+                while (j >= 0 && draws[j].Queue > key.Queue) { draws[j + 1] = draws[j]; j--; }
+                draws[j + 1] = key;
             }
         }
 
@@ -470,6 +585,55 @@ namespace FFXU.Runtime.DebugTools
         /// framed on their bodies. Bones alone miss what hangs past them (a horn, a wing) and count bones the skin
         /// never reaches (a root left on the ground under a flier). Runs once per model.
         /// </summary>
+        /// <summary>
+        /// Lane B392: samples the idle loop once and computes both square (AeonsPage) and round (battle AeonPreviewPane)
+        /// fitted camera frames for a resident cached aeon model.
+        /// </summary>
+        internal static void ComputeIdleFrames(
+            ClassicLibrary.Instance instance,
+            StateView3D.BoneDriver bones,
+            ReserveIdle.Clip? clip,
+            in CameraFrame fallback,
+            out CameraFrame squareFrame,
+            out CameraFrame roundFrame)
+        {
+            squareFrame = fallback;
+            roundFrame = fallback;
+            var points = new List<Vector3>(1024);
+            var verts = new List<Vector3>(512);
+            Mesh? bakeMesh = null;
+            try
+            {
+                int samples = clip != null ? IdleSamples : 1;
+                for (int k = 0; k < samples; k++)
+                {
+                    if (clip != null) bones.Play(clip, clip.Length * k / samples);
+                    AddFigurePointsInto(instance, points, verts, ref bakeMesh);
+                }
+            }
+            finally
+            {
+                if (bakeMesh != null) DestroyObject(bakeMesh);
+            }
+            if (points.Count < 2) return;
+            if (BuildFittedFrame(points, round: false, out var sq)) squareFrame = sq;
+            if (BuildFittedFrame(points, round: true, out var rd)) roundFrame = rd;
+        }
+
+        private static bool BuildFittedFrame(List<Vector3> points, bool round, out CameraFrame frame)
+        {
+            frame = default;
+            if (!FitView(points, CameraDir, Fov, IdlePad, IdleFill, round, out var centre, out float distance, out float reach)) return false;
+            var eye = centre + CameraDir * distance;
+            var view = Matrix4x4.TRS(eye, Quaternion.LookRotation(centre - eye, Vector3.up), Vector3.one).inverse;
+            view.SetRow(2, -view.GetRow(2));
+            float near = Mathf.Max(0.02f, distance - reach * 2f);
+            float far = distance + reach * 2f;
+            var proj = Matrix4x4.Perspective(Fov, 1f, near, far);
+            frame = new CameraFrame(view, proj, eye, near, far);
+            return true;
+        }
+
         private void FrameIdle()
         {
             _framePoints.Clear();
@@ -477,53 +641,47 @@ namespace FFXU.Runtime.DebugTools
             for (int k = 0; k < samples; k++)
             {
                 if (_clip != null) _bones!.Play(_clip, _clip.Length * k / samples);
-                AddFigurePoints();
+                if (_instance != null) AddFigurePointsInto(_instance, _framePoints, _bakedVerts, ref _bakeMesh);
             }
             if (_bakeMesh != null) _bakeMesh.Clear();
             _bakedVerts.Clear();
             if (_framePoints.Count < 2) return;
-            if (!FitView(_framePoints, CameraDir, Fov, IdlePad, IdleFill, _round, out var centre, out float distance, out float reach)) return;
-            var eye = centre + CameraDir * distance;
-            _view = Matrix4x4.TRS(eye, Quaternion.LookRotation(centre - eye, Vector3.up), Vector3.one).inverse;
-            _view.SetRow(2, -_view.GetRow(2));
-            _eye = eye;
-            _near = Mathf.Max(0.02f, distance - reach * 2f);
-            _far = distance + reach * 2f;
-            _projection = Matrix4x4.Perspective(Fov, 1f, _near, _far);
+            if (BuildFittedFrame(_framePoints, _round, out var fitted)) ApplyFrame(fitted);
             _framePoints.Clear();
         }
 
         /// <summary>Lane B252: the drawn figure's points in world space (the view is built there; the stage sits at the origin, unturned).</summary>
-        private void AddFigurePoints()
+        private static void AddFigurePointsInto(ClassicLibrary.Instance instance, List<Vector3> into, List<Vector3> bakedVerts, ref Mesh? bakeMesh)
         {
-            if (_instance == null) return;
-            foreach (var part in _instance.Parts)
+            foreach (var part in instance.Parts)
             {
                 var renderer = part.Renderer;
                 if (renderer == null || !renderer.enabled || !renderer.gameObject.activeInHierarchy) continue;
                 if (renderer is SkinnedMeshRenderer skin)
                 {
-                    _bakeMesh ??= new Mesh { name = "FFXU aeon frame bake" };
-                    skin.BakeMesh(_bakeMesh, true);
-                    _bakeMesh.GetVertices(_bakedVerts);
+                    bakeMesh ??= new Mesh { name = "FFXU aeon frame bake" };
+                    skin.BakeMesh(bakeMesh, true);
+                    bakeMesh.GetVertices(bakedVerts);
                     var t = skin.transform;
                     var m = Matrix4x4.TRS(t.position, t.rotation, Vector3.one);
-                    for (int i = 0; i < _bakedVerts.Count; i++) AddFramePoint(m.MultiplyPoint3x4(_bakedVerts[i]));
+                    for (int i = 0; i < bakedVerts.Count; i++)
+                    {
+                        var p = m.MultiplyPoint3x4(bakedVerts[i]);
+                        if (float.IsFinite(p.x + p.y + p.z)) into.Add(p);
+                    }
                 }
                 else if (part.Mesh != null)
                 {
                     var m = renderer.transform.localToWorldMatrix;
                     var b = part.Mesh.bounds;
                     for (int corner = 0; corner < 8; corner++)
-                        AddFramePoint(m.MultiplyPoint3x4(b.center + Vector3.Scale(b.extents, new Vector3(
-                            (corner & 1) == 0 ? -1f : 1f, (corner & 2) == 0 ? -1f : 1f, (corner & 4) == 0 ? -1f : 1f))));
+                    {
+                        var p = m.MultiplyPoint3x4(b.center + Vector3.Scale(b.extents, new Vector3(
+                            (corner & 1) == 0 ? -1f : 1f, (corner & 2) == 0 ? -1f : 1f, (corner & 4) == 0 ? -1f : 1f)));
+                        if (float.IsFinite(p.x + p.y + p.z)) into.Add(p);
+                    }
                 }
             }
-        }
-
-        private void AddFramePoint(Vector3 p)
-        {
-            if (float.IsFinite(p.x + p.y + p.z)) _framePoints.Add(p);
         }
 
         /// <summary>
@@ -578,9 +736,9 @@ namespace FFXU.Runtime.DebugTools
             return float.IsFinite(distance) && distance > 0f;
         }
 
-        private Bounds ComputeBounds(ClassicLibrary.Instance model)
+        private static Bounds ComputeBoundsForStage(GameObject stage, ClassicLibrary.Instance model)
         {
-            var toStage = _stage!.transform.worldToLocalMatrix;
+            var toStage = stage.transform.worldToLocalMatrix;
             var bounds = new Bounds();
             bool any = false;
             foreach (var part in model.Parts)
@@ -618,7 +776,8 @@ namespace FFXU.Runtime.DebugTools
 
         private bool BuildCommands()
         {
-            if (_target == null || _commands == null || !_ready || _draws.Count == 0) return false;
+            var draws = ActiveDraws;
+            if (_target == null || _commands == null || !_ready || draws.Count == 0) return false;
             HideFromWorld();
             var cmd = _commands;
             cmd.Clear();
@@ -649,9 +808,9 @@ namespace FFXU.Runtime.DebugTools
             var globals = OffscreenCameraGlobals.Perspective(_view, _projection, _eye, _near, _far,
                 _target.width, _target.height, _target.antiAliasing);
             OffscreenCameraGlobals.Apply(cmd, in globals, SystemInfo.graphicsUVStartsAtTop);
-            for (int d = 0; d < _draws.Count; d++)
+            for (int d = 0; d < draws.Count; d++)
             {
-                var draw = _draws[d];
+                var draw = draws[d];
                 if (!CachedDraws.Gone(draw.Renderer, draw.Material) && draw.Renderer.enabled && draw.Renderer.gameObject.activeInHierarchy)
                     cmd.DrawRenderer(draw.Renderer, draw.Material, draw.Submesh, draw.Pass);
             }
@@ -676,6 +835,11 @@ namespace FFXU.Runtime.DebugTools
 
         private void ClearModel()
         {
+            if (_borrowed != null)
+            {
+                AeonModelCache.Return(_borrowed, this);
+                _borrowed = null;
+            }
             if (_instantiateTask != null)
             {
                 var late = _instantiateTask;
@@ -721,7 +885,7 @@ namespace FFXU.Runtime.DebugTools
             _drawnOnce = false;
         }
 
-        private static void HideFromWorld()
+        internal static void HideFromWorld()
         {
             var cam = Camera.main;
             if (cam != null && (cam.cullingMask & (1 << ShowcaseLayer)) != 0)
