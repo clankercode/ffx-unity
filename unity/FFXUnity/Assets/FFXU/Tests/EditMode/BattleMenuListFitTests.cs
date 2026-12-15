@@ -187,7 +187,9 @@ namespace FFXU.Tests
 
                         var nameLabel = FindNameLabel(row);
                         Assert.That(nameLabel, Is.Not.Null, $"row {i} missing name label");
-                        Assert.That(nameLabel!.contentRect.width, Is.GreaterThan(10f), $"row {i} name label collapsed");
+                        Assert.That(nameLabel!.ClassListContains("ui-copy"), Is.True,
+                            $"row {i} name label must retain .ui-copy alongside .ui-row-label so other MenuList stylesheets (e.g. battle results) keep matching");
+                        Assert.That(nameLabel.contentRect.width, Is.GreaterThan(10f), $"row {i} name label collapsed");
 
                         if (nameLabel.resolvedStyle.whiteSpace == WhiteSpace.Normal)
                         {
