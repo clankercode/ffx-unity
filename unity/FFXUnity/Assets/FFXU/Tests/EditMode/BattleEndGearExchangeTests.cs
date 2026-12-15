@@ -231,6 +231,80 @@ namespace FFXU.Tests.EditMode
             }
         }
 
+        [TestCase(1600, 900, TestName = "16:9 UI scale 100%")]
+        [TestCase(1067, 600, TestName = "16:9 UI scale 150%")]
+        [TestCase(1600, 1200, TestName = "4:3 UI scale 100%")]
+        public void TheStolenBandLeavesWholeHeldRowsAndStaysInsideThePanel(int width, int height)
+        {
+            // lane B430's review: the STOLEN band takes its room below the spoils, so the exchange's held list must
+            // still be whole rows that fit (lane B386) with the band open under it
+            using var host = new EditorPanelHost(width, height);
+            BattleEndView.SuppressBackdrop = true;
+            SpoilsModelStage.SuppressRender = true;
+            using var view = new BattleEndView(host.Root, host.Ui);
+            try
+            {
+                typeof(BattleData).GetMethod("Forget", Any)!.Invoke(BattleData.Shared, null);
+                var s = MakeExchangeSnapshot(out var end, out var bv, heldCount: 200, wonCount: 1, top: 28, cursor: 0);
+                foreach (var name in new[] { "Tidus", "Yuna", "Auron", "Wakka" })
+                    s.Save.Members.Add(new PartyMember { Name = System.Text.Encoding.ASCII.GetBytes(name) });
+                // three steals of the battle by three thieves: two items and a mug
+                bv.Stolen[0] = new BattleView.StolenInfo { Actor = 0, Item = 0x2000, Count = 3 };
+                bv.Stolen[1] = new BattleView.StolenInfo { Actor = 1, Item = 0x2001, Count = 1 };
+                bv.Stolen[2] = new BattleView.StolenInfo { Actor = 2, Gil = 1250 };
+                bv.StolenCount = 3;
+                view.Staged = end;
+                view.StagedView = bv;
+                view.StagedGearRecords = MakeRecord(0x7000, 100, 4, true, 0, 0, 0, 4, 2718, 0x8001, 0x8002);
+                view.StagedHeldGearRecords = MakeHeldRecords(bv);
+
+                var text = MakeText(end, bv);
+                text.DecodeOverrideForTest = (bytes, _) => System.Text.Encoding.ASCII.GetString(bytes);
+                var kernel = (Dictionary<int, string>)typeof(UiText).GetField("_kernel", Any)!.GetValue(text)!;
+                kernel[0x2000] = "Potion";
+                kernel[0x2001] = "Hi-Potion";
+                view.Render(s, text);
+                for (int f = 0; f < 30; f++) { view.Tick(1f / 30f); host.Layout(); }
+
+                string where = $"{width}x{height}";
+                var band = view.StolenElement;
+                Assert.That(band.resolvedStyle.display, Is.Not.EqualTo(DisplayStyle.None), $"{where}: the band shows");
+                Assert.That(view.StolenRowsShown, Is.EqualTo(3), $"{where}: one row per steal");
+                Assert.That(view.StolenText, Is.EqualTo("0:0x2000 x3 | 1:0x2001 x1 | 2:1250 gil"));
+
+                // the held list is still whole rows that fit their column, and nothing overlaps the band
+                var heldCol = view.HeldColumnElement;
+                var heldList = host.Root.Q("spoils-held");
+                var above = (Label)typeof(BattleEndView).GetField("_above", Any)!.GetValue(view)!;
+                var below = (Label)typeof(BattleEndView).GetField("_below", Any)!.GetValue(view)!;
+                Assert.That(view.SpoilsFit, Is.True, $"{where}: no row of the spoils reaches past its column");
+                Assert.That(view.HeldVisibleRows, Is.GreaterThanOrEqualTo(1), $"{where}: at least one held row fits");
+                Assert.That(view.HeldNames.Count, Is.EqualTo(Math.Min(6, view.HeldVisibleRows)), $"{where}: only whole rows");
+                var rows = heldList.Query(className: "ui-row").ToList();
+                rows.RemoveAll(r => r.resolvedStyle.display == DisplayStyle.None);
+                Assert.That(rows.Count, Is.EqualTo(view.HeldNames.Count), $"{where}");
+                foreach (var r in rows)
+                {
+                    Assert.That(r.worldBound.yMin, Is.GreaterThanOrEqualTo(above.worldBound.yMax - 0.5f), $"{where}: below the more label");
+                    Assert.That(r.worldBound.yMax, Is.LessThanOrEqualTo(below.worldBound.yMin + 0.5f), $"{where}: above the less label");
+                }
+                Assert.That(below.worldBound.yMax, Is.LessThanOrEqualTo(heldCol.worldBound.yMax + 0.5f), $"{where}: labels inside the column");
+                Assert.That(heldCol.worldBound.yMax, Is.LessThanOrEqualTo(band.worldBound.yMin + 0.5f), $"{where}: the held list ends above the band");
+                Assert.That(view.SpoilsElement.worldBound.yMax, Is.LessThanOrEqualTo(band.worldBound.yMin + 0.5f), $"{where}: the band is below the spoils");
+
+                // and the band ends above the hint row, inside the panel
+                Assert.That(band.worldBound.yMax, Is.LessThanOrEqualTo(view.HintElement.worldBound.yMin + 0.5f), $"{where}: above the hint row");
+                Assert.That(band.worldBound.yMax, Is.LessThanOrEqualTo(view.PanelElement.worldBound.yMax + 0.5f), $"{where}: inside the panel");
+                Assert.That(view.HintElement.worldBound.yMax, Is.LessThanOrEqualTo(view.PanelElement.worldBound.yMax + 0.5f), $"{where}: the hint row inside the panel");
+                Assert.That(view.HintElement.worldBound.height, Is.GreaterThan(20f), $"{where}: the hint row is not crushed");
+            }
+            finally
+            {
+                BattleEndView.SuppressBackdrop = false;
+                SpoilsModelStage.SuppressRender = false;
+            }
+        }
+
         [Test]
         public void HeldListDisablesHoverSelectAndWheelMovesExactlyOneStepPerNotch()
         {
