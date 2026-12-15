@@ -367,7 +367,16 @@
     margin: 0 10px 0 0; padding: 2px 8px; font-size: 13px; -unity-font-style: bold;
     color: #102026; background-color: #84c8ba; border-radius: 3px;
 }
-.scan-name { margin: 0; padding: 0; font-size: 24px; color: #ffe1aa; -unity-font-style: bold; }
+.scan-name { margin: 0; padding: 0; font-size: 24px; color: #ffe1aa; -unity-font-style: bold; flex-shrink: 1; min-width: 0; }
+/* Lane B387 (owner report 1204): the Scan window's X, the last child of its head row, for the mouse. Its click taps the
+   game's own Confirm, the key the footer names ("Confirm to close"); the button takes no focus and no key. */
+Button.scan-close {
+    flex-shrink: 0; margin: 0 0 0 12px; padding: 0 0 2px 0; width: 28px; height: 28px;
+    font-size: 20px; -unity-font-style: bold; -unity-text-align: middle-center;
+    color: #ace0d4; background-color: #1c414b; border-width: 1px; border-color: #4c777a; border-radius: 4px;
+}
+Button.scan-close:hover { background-color: #27535b; border-color: #f3c787; color: #f1e9cd; }
+Button.scan-close:active { background-color: #346a72; }
 .scan-body { flex-direction: row; }
 .scan-left { width: 340px; padding-right: 16px; border-right-width: 1px; border-right-color: #345960; flex-shrink: 0; }
 .scan-right { flex-grow: 1; padding-left: 16px; min-width: 0; justify-content: flex-start; }
@@ -404,6 +413,8 @@
 .scan-classic .scan-head { border-bottom-color: #5a5f88; }
 .scan-classic .scan-badge { border-radius: 0; background-color: #c9cde8; color: #0a0e28; }
 .scan-classic .scan-name { color: #ffffff; }
+.scan-classic Button.scan-close { border-radius: 0; background-color: rgba(8, 10, 28, 0.85); border-color: #464b74; color: #c9cde8; }
+.scan-classic Button.scan-close:hover { background-color: rgba(48, 58, 128, 0.95); border-color: #c9cde8; color: #ffffff; }
 .scan-classic .scan-left { border-right-color: #5a5f88; }
 .scan-classic .scan-tag { color: #c9cde8; }
 .scan-classic .scan-hp-meter { border-radius: 0; background-color: #1d2248; }

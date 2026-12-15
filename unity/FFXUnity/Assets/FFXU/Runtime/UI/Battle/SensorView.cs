@@ -10,7 +10,8 @@ namespace FFXU.Runtime.UI.Battle
     /// <summary>
     /// Lane B48: renders Sensor details in the aiming help box (elemental affinities, active statuses, Sensor help
     /// line) and the full Scan (Libra) popup window in both Remastered and Classic looks. Lane B319 adds the
-    /// fiend's overkill threshold to both.
+    /// fiend's overkill threshold to both. Lane B387 puts the Doom countdown on the box's Doom chip and an X (the
+    /// game's Confirm) at the top right of the Scan window.
     /// </summary>
     internal sealed class SensorView
     {
@@ -31,6 +32,7 @@ namespace FFXU.Runtime.UI.Battle
         private readonly VisualElement? _scanLayer;
         private readonly VisualElement _scanPanel;
         private readonly Label _scanName;
+        private readonly Button _scanClose;
         private readonly Label _scanHp;
         private readonly VisualElement _scanHpFill;
         private readonly Label _scanStr;
@@ -48,6 +50,8 @@ namespace FFXU.Runtime.UI.Battle
         private string _statusCache = "";
         private ulong _statusMaskCache = ulong.MaxValue;
         private bool _useMaskCache;
+        // lane B387: the Doom count the status pills were last drawn with (-1 none): the pills are keyed on it too
+        private int _doomCountCache = -1;
         private bool _odShownCache, _odFullCache, _odBrightCache;
         private int _odLimitCache = -1, _odMaxCache = -1;
         // lane B319: the overkill line's number last drawn (its text is built only when it changes)
@@ -163,6 +167,12 @@ namespace FFXU.Runtime.UI.Battle
             var head = Box(_scanPanel, "scan-head");
             Ui.Label(head, "scan-badge", "SCAN");
             _scanName = Ui.Label(head, "scan-name");
+            // lane B387: the X at the right end of the head row, for the mouse. Its click taps the game's own Confirm,
+            // the key the footer names; it takes no focus and no key, and keeps a click on it off the battle beneath.
+            _scanClose = new Button { name = "scan-close", text = "×", focusable = false, usageHints = UsageHints.DynamicColor };
+            _scanClose.AddToClassList("scan-close");
+            _scanClose.RegisterCallback<ClickEvent>(e => { if (e.button != 0) return; ClickScanClose(); e.StopPropagation(); });
+            head.Add(_scanClose);
 
             var body = Box(_scanPanel, "scan-body");
             var left = Box(body, "scan-left");
@@ -235,6 +245,7 @@ namespace FFXU.Runtime.UI.Battle
             _statusCache = "";
             _statusMaskCache = ulong.MaxValue;
             _useMaskCache = false;
+            _doomCountCache = -1;
             _odShownCache = _odFullCache = _odBrightCache = false;
             _odLimitCache = _odMaxCache = -1;
             EnemyOdFill = 0f;
@@ -296,6 +307,8 @@ namespace FFXU.Runtime.UI.Battle
 
             bool useMask = aimed is { HasStatusMask: true };
             ulong statusMask = useMask ? (aimed!.StatusMask & BattleStatuses.DisplayMask) : 0UL;
+            // lane B387: the Doom chip carries its countdown, the count B375's over-head badge reads
+            int doomCount = useMask ? BattleStatuses.DoomChipCount(aimed) : 0;
             ShownStatusMask = statusMask;
 
             string statuses = "";
@@ -385,11 +398,19 @@ namespace FFXU.Runtime.UI.Battle
                 RebuildElemPills(showInfo ? sensor.TargetWeak : (byte)0, showInfo ? sensor.TargetAbsorb : (byte)0,
                     showInfo ? sensor.TargetImmune : (byte)0, showInfo ? sensor.TargetHalf : (byte)0);
                 Ui.Show(_elemRow, hasElems);
-                if (hasMaskStatuses) RebuildStatusPills(statusMask);
+                if (hasMaskStatuses) RebuildStatusPills(statusMask, doomCount);
                 Ui.Show(_statusPillRow, hasMaskStatuses);
                 Ui.Show(_statusLabel, hasTextStatuses);
                 if (hasTextStatuses) Ui.Text(_statusLabel, statuses);
                 Ui.Show(_metaBox, hasMeta);
+                _doomCountCache = doomCount;
+            }
+            // lane B387: the Doom count moved under the same mask (one tick): only the pills are redrawn, and with no
+            // allocation (their texts are a table made once)
+            else if (hasMaskStatuses && doomCount != _doomCountCache)
+            {
+                _doomCountCache = doomCount;
+                RebuildStatusPills(statusMask, doomCount);
             }
 
             _helpBox.EnableInClassList("battle-help-sensor", visible);
@@ -399,7 +420,11 @@ namespace FFXU.Runtime.UI.Battle
             return visible;
         }
 
-        private void RebuildStatusPills(ulong mask)
+        /// <summary>
+        /// The lasting-status pills. <paramref name="doomCount"/> (lane B387) is the aimed battler's Doom countdown: the
+        /// Doom pill then reads "Doom (N)"; 0 or without it the pill keeps its plain label.
+        /// </summary>
+        private void RebuildStatusPills(ulong mask, int doomCount)
         {
             int count = BattleStatuses.Collect(mask, _statusScratch);
             for (int i = 0; i < count; i++)
@@ -416,7 +441,7 @@ namespace FFXU.Runtime.UI.Battle
                 }
                 var def = _statusScratch[i];
                 Ui.Show(pill, true);
-                Ui.Text(pill, def.Label);
+                Ui.Text(pill, BattleStatuses.ChipText(def, def.Label, doomCount));
                 string wantCss = def.CssClass;
                 for (int c = 0; c < BattleStatuses.AllCssClasses.Length; c++)
                     pill.EnableInClassList(BattleStatuses.AllCssClasses[c], BattleStatuses.AllCssClasses[c] == wantCss);
