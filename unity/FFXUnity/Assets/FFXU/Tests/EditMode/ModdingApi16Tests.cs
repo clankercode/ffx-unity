@@ -404,14 +404,70 @@ ffxu.cheats.grant_item('power_sphere', 1, function() ffxu.log('cb:' .. tostring(
             Assert.That(host.RunActionButton("grant-ap", "party-ap-row", "100"), Is.Null);
             Assert.That(cheats.ItemGrants.Count, Is.EqualTo(grantsAtLoad), "grant-ap must refuse spheres synchronously in battle");
             Assert.That(cheats.ApGrants, Is.Empty, "grant-ap must refuse AP synchronously in battle");
-            // Its text leads with the mod's name, so the host keeps the reason whole and cuts the name (lane B379)
-            Assert.That(cheats.Calls, Has.Some.Contains("toast grant-ap: Grant AP &…: not in battle (results pay AP)"));
+            // Each text leads with the mod's name, so the host keeps the reason whole and cuts the name (lane B379).
+            // Only the AP refusal carries AP's reason: a sphere grant is refused for the battle alone (review, B415)
+            int battleToasts = 0, apReason = 0;
+            foreach (string c in cheats.Calls)
+                if (c.StartsWith("toast grant-ap:", StringComparison.Ordinal) && c.Contains("not in battle"))
+                {
+                    battleToasts++;
+                    if (c.Contains("results pay AP")) apReason++;
+                }
+            Assert.That(battleToasts, Is.EqualTo(2), "one refusal toast for the sphere, one for the AP");
+            Assert.That(apReason, Is.EqualTo(1));
 
             // Pending grant callback also sees fresh state
             _state.Map = 225;
             cheats.Answers[1] = "{\"ok\":true,\"items\":[{\"item\":8262,\"asked\":1,\"added\":1,\"dropped\":0,\"count_before\":0,\"count_after\":1}]}";
             host.PollCheats();
             Assert.That(cheats.Logs("state-check"), Does.Contain("cb:225"));
+        }
+
+        // lane B415 (review): the mod's sphere buttons cover the kernel item table's spheres exactly: each of the 30
+        // (0x2046..0x2063, which the native test cheats::grant_ap_sphere_list_matches_the_kernel pins) has one ×1 and
+        // one ×99 button, no duplicates and nothing outside that range, and every label fits the host's limit
+        [Test]
+        public void BundledGrantApGrantsEverySphereAtOneAndNinetyNine()
+        {
+            var cheats = new ItemCheatServices { Allowed = true };
+            _services = cheats;
+            string bundledDir = Path.Combine(Application.streamingAssetsPath, "mods");
+            var host = new ModHost(_services, _state, id => id == "grant-ap" ? true : (bool?)false);
+            host.LoadAll(_dir, bundledDir);
+            var m = host.Find("grant-ap");
+            Assert.That(m.Running, Is.True, m.Error);
+
+            var expected = new HashSet<(uint Item, uint Amount)>();
+            for (uint item = 0x2046; item <= 0x2063; item++) { expected.Add((item, 1)); expected.Add((item, 99)); }
+            var seen = new HashSet<(uint Item, uint Amount)>();
+            int grants = 0;
+            foreach (var a in m.Actions)
+            {
+                Assert.That(a.Buttons.Count, Is.LessThanOrEqualTo(ModHost.MaxButtonsPerRow), a.Id);
+                bool sphereSection = a.SectionId.StartsWith("sph-", StringComparison.Ordinal);
+                foreach (var b in a.Buttons)
+                {
+                    Assert.That(b.Label.Length, Is.LessThanOrEqualTo(ModHost.ButtonLabelLength), b.Id + ": '" + b.Label + "'");
+                    int amount = b.Id.StartsWith("x1-", StringComparison.Ordinal) ? 1 : b.Id.StartsWith("x99-", StringComparison.Ordinal) ? 99 : 0;
+                    if (amount == 0) continue; // "all4" grants the four basic spheres again (the test above checks it)
+                    Assert.That(sphereSection, Is.True, $"button {a.Id}/{b.Id} grants a sphere outside the sphere sections");
+                    Assert.That(b.Label.EndsWith(amount == 1 ? " ×1" : " ×99", StringComparison.Ordinal), Is.True, b.Label);
+                    uint item = uint.Parse(b.Id.Substring(b.Id.IndexOf('-') + 1), System.Globalization.CultureInfo.InvariantCulture);
+                    Assert.That(seen.Add((item, (uint)amount)), Is.True, $"{a.Id}/{b.Id} grants sphere {item} at {amount} a second time");
+                    // the host takes 8 pending grants at most: answer each ticket as it comes
+                    cheats.Answers[grants + 1] = "{\"ok\":true,\"items\":[{\"item\":" + item + ",\"asked\":" + amount + ",\"added\":" + amount
+                        + ",\"dropped\":0,\"count_before\":0,\"count_after\":" + amount + "}]}";
+                    Assert.That(host.RunActionButton("grant-ap", a.Id, b.Id), Is.Null);
+                    host.PollCheats();
+                    Assert.That(host.PendingGrants, Is.EqualTo(0), "the grant was answered at once");
+                    Assert.That(cheats.ItemGrants.Count, Is.EqualTo(grants + 1));
+                    Assert.That(cheats.ItemGrants[grants].Items, Is.EqualTo(new[] { item }));
+                    Assert.That(cheats.ItemGrants[grants].Amounts, Is.EqualTo(new[] { (uint)amount }));
+                    grants++;
+                }
+            }
+            Assert.That(grants, Is.EqualTo(60));
+            Assert.That(seen.SetEquals(expected), Is.True, "every sphere of the item table at ×1 and ×99");
         }
 
         // lane B415 (review): the cheats-off lock is per section. airship-helper and primer-helper ask for cheats and
