@@ -588,6 +588,12 @@ end)
             return -1;
         }
 
+        private static int FindItemById(ModWindow w, string id)
+        {
+            for (int i = 0; i < w.Count; i++) if (w.Items[i].Id == id) return i;
+            return -1;
+        }
+
         private static int FindButtonIndex(ModWindow w, string prefix)
         {
             for (int i = 0; i < w.Count; i++)

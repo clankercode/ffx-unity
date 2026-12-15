@@ -105,6 +105,8 @@ namespace FFXU.Modding
         /// <summary>Some element's content changed (each says which with <see cref="ModItem.Dirty"/>).</summary>
         public bool Dirty = true;
         internal DynValue OnKey;
+        /// <summary>API 27: called with the new state when the player folds or unfolds the window by its title.</summary>
+        internal DynValue OnFold;
         /// <summary>The window wants on_key (the view watches the keyboard while the pointer is over it).</summary>
         public bool WantsKeys => OnKey != null;
         /// <summary>Whether a button or list makes it take the pointer.</summary>
