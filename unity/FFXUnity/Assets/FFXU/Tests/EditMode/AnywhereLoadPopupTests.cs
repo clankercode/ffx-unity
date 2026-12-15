@@ -165,6 +165,24 @@ namespace FFXU.Tests
                 StepLayout();
             }
 
+            internal void SendKeyDown(VisualElement target, KeyCode key)
+            {
+                using var evt = KeyDownEvent.GetPooled('\0', key, EventModifiers.None);
+                evt.target = target;
+                target.SendEvent(evt);
+                _processEvents?.Invoke(_dispatcher, null);
+                StepLayout();
+            }
+
+            internal void SendNavMove(VisualElement target, NavigationMoveEvent.Direction dir)
+            {
+                using var evt = NavigationMoveEvent.GetPooled(dir, EventModifiers.None);
+                evt.target = target;
+                target.SendEvent(evt);
+                _processEvents?.Invoke(_dispatcher, null);
+                StepLayout();
+            }
+
             public void Dispose()
             {
                 Root.Clear();
@@ -559,6 +577,45 @@ namespace FFXU.Tests
             host.SendPointerUp(rows[0], p0, clickCount: 2);
             Assert.That(page.Confirming, Is.False, "click landing while list is scrolling must not confirm or open popup");
             Assert.That(loaded, Has.Count.EqualTo(1));
+        }
+
+        [Test]
+        public void NonMenuPopupFocusesDefaultButtonReturnsFocusOnCancelAndTabActsOnce()
+        {
+            using var host = new LayoutHost();
+            var page = new AnywhereLoadView();
+            host.Root.Add(page);
+            var save0 = QuickEntry("q0", "Besaid", 10);
+            var save1 = QuickEntry("q1", "Kilika", 9);
+            page.Present(new[] { save0, save1 }, menu: false);
+            host.LayoutAt(1920, 1080, 1.0f);
+
+            var list = page.Q<ListView>()!;
+            var accept = page.Q<Button>("save-confirm-accept")!;
+            var cancel = page.Q<Button>("save-confirm-cancel")!;
+            list.selectedIndex = 1;
+            host.StepLayout();
+
+            // Open Load popup in non-menu mode (Title Load): default button (Load) must receive focus once visible.
+            page.Submit();
+            host.StepLayout(4);
+            Assert.That(page.Confirming, Is.True);
+            Assert.That(page.panel.focusController.focusedElement, Is.SameAs(accept),
+                "non-menu popup must focus its default button (Load) once visible so Enter/pad A confirm it");
+
+            // One Tab press via owner (Ui.cs) plus UI Toolkit's KeyDownEvent(Tab) + NavigationMoveEvent(Next) must toggle ONCE.
+            page.ToggleConfirm();
+            host.SendKeyDown(accept, KeyCode.Tab);
+            host.SendNavMove(accept, NavigationMoveEvent.Direction.Next);
+            Assert.That(page.ConfirmAccepts, Is.False, "Tab must toggle once (Load -> Cancel), never double-toggle");
+            Assert.That(page.panel.focusController.focusedElement, Is.SameAs(cancel), "focus must sit on Cancel after Tab");
+
+            // Esc cancels only the popup and returns focus to the list with the selected row intact.
+            page.GoBack();
+            host.StepLayout();
+            Assert.That(page.Confirming, Is.False);
+            Assert.That(page.panel.focusController.focusedElement, Is.SameAs(list), "focus must return to the list after Cancel");
+            Assert.That(list.selectedIndex, Is.EqualTo(1), "selected row must stay intact after Cancel");
         }
     }
 }

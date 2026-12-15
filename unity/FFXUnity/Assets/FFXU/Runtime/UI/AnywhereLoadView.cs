@@ -331,26 +331,20 @@ namespace FFXU.Runtime.UI
 
             // The owner consumes Back independently of UI Toolkit focus.
             RegisterCallback<NavigationCancelEvent>(e => e.StopPropagation());
-            // Moves come from Navigate (the game's controls, read by the owner), so UI Toolkit's own arrow and stick
-            // navigation must not move the list a second step. Tab toggles popup buttons while confirming.
+            // Moves come from Navigate (the game's controls, read by the owner), so UI Toolkit's own arrow, stick
+            // and Tab navigation must not move the list a second step or double-toggle the confirm popup.
             RegisterCallback<NavigationMoveEvent>(e =>
             {
                 if (e.direction is NavigationMoveEvent.Direction.Up or NavigationMoveEvent.Direction.Down
                     or NavigationMoveEvent.Direction.Left or NavigationMoveEvent.Direction.Right)
                     e.StopPropagation();
                 else if (Confirming && !_renaming && e.direction is NavigationMoveEvent.Direction.Next or NavigationMoveEvent.Direction.Previous)
-                {
-                    ToggleConfirm();
                     e.StopPropagation();
-                }
             }, TrickleDown.TrickleDown);
             RegisterCallback<KeyDownEvent>(e =>
             {
                 if (Confirming && !_renaming && e.keyCode == KeyCode.Tab)
-                {
-                    ToggleConfirm();
                     e.StopPropagation();
-                }
             }, TrickleDown.TrickleDown);
             // In menu mode the owner's Confirm is the only submit (the rename box takes Enter through the owner too).
             RegisterCallback<NavigationSubmitEvent>(e => { if (_menu) e.StopPropagation(); }, TrickleDown.TrickleDown);
@@ -1240,7 +1234,7 @@ namespace FFXU.Runtime.UI
             _popupPointer = pointer;
             _guardOpeningRelease = openedOnPointerDown;
 
-            _confirmCard.style.visibility = Visibility.Hidden;
+            _confirmCard.style.opacity = 0f;
             _confirmScrim.style.display = DisplayStyle.Flex;
             _body.AddToClassList("save-body-dimmed");
             _list.SetEnabled(false);
@@ -1302,7 +1296,11 @@ namespace FFXU.Runtime.UI
                 _confirmCard.style.left = pos.x;
             if (_confirmCard.style.top.keyword == StyleKeyword.Null || Mathf.Abs(_confirmCard.style.top.value.value - pos.y) > 0.5f)
                 _confirmCard.style.top = pos.y;
-            _confirmCard.style.visibility = Visibility.Visible;
+            if (_confirmCard.style.opacity.keyword == StyleKeyword.Null || _confirmCard.style.opacity.value < 0.99f)
+            {
+                _confirmCard.style.opacity = 1f;
+                if (!_menu && !_renaming) defaultButton.Focus();
+            }
         }
 
         internal void ToggleConfirm()
