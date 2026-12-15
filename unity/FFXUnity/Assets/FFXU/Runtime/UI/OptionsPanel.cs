@@ -740,6 +740,8 @@ namespace FFXU.Runtime.UI
             BlitzAutoTechCopyArgForTest ?? GameSettings.Arg(Blitz.BlitzAutoTechCopy.ArgName),
             BlitzAutoTechCopyFlagForTest || GameSettings.Flag(Blitz.BlitzAutoTechCopy.ArgName));
 
+        internal static string AutoBattleResultsArgForTest;
+
         private string RenderScaleText()
         {
             var run = Run();

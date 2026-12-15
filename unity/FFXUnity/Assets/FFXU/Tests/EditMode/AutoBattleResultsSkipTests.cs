@@ -1,0 +1,411 @@
+// FFXU (lane B411, auto-battle-results): with auto battle on, the battle results go on by themselves. Confirm is tapped
+// only where the game's own results controller reads it (TkBtlEndCtrl on g_BtlEnd_State), through B402's one step-and-tap
+// seam; nothing the player must answer is tapped. Made-up values only.
+#nullable enable
+using System;
+using System.Collections.Generic;
+using FFXU.Api;
+using FFXU.Runtime;
+using FFXU.Runtime.UI;
+using FFXU.Runtime.UI.Battle;
+using NUnit.Framework;
+using UnityEngine;
+using UnityEngine.UIElements;
+
+namespace FFXU.Tests.EditMode
+{
+    public sealed class AutoBattleResultsSkipTests
+    {
+        private const int Confirm = 0x1c;
+
+        /// <summary>
+        /// A won battle with AP to count: the level-up entries (0xa), the AP count and the AP and level-up page (0xc-0xf),
+        /// the gil text (0x14-0x17), the gil count and the spoils page (0x18-0x1a), the close.
+        /// </summary>
+        private static readonly uint[] WinPath =
+            { 0, 9, 0xa, 0xb, 0xc, 0xd, 0xe, 0xf, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1a, 0x1b, 6, 7, 8 };
+        /// <summary>A battle with no AP to show (a flee): the gil panel (0x10-0x13), then the gil count and the spoils page.</summary>
+        private static readonly uint[] FleePath =
+            { 0, 9, 0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1a, 0x1b, 6, 7, 8 };
+        /// <summary>The equipment exchange the closing wait leads into when the gear doesn't fit (the player's answers).</summary>
+        private static readonly uint[] ExchangePath =
+            { 0x1c, 0x1d, 0x1e, 0x1f, 0x20, 0x21, 0x20, 0x22, 0x23, 0x20, 0x24, 0x25, 0x26, 0x25, 0x27, 0x20, 0x28, 0x29, 0x25, 0x2a, 0x2b };
+
+        /// <summary>The results of a won battle: 480 gil, two of an item, AP for three fighters, with a level-up when asked.</summary>
+        private static BattleEnd Won(uint state, bool gearFull = false, bool levelUp = false)
+        {
+            var e = new BattleEnd
+            {
+                Open = true, State = state, GilWon = 480, GilStep = 40, GilLeft = state == 0x18 ? 240u : 0u,
+                GearFull = gearFull, Ap = new byte[72],
+            };
+            e.Items.Add(new ItemStack { Slot = 0, Id = 0x2001, Count = 2 });
+            for (short c = 0; c < 3; c++)
+            {
+                bool up = levelUp && c == 1;
+                e.Rows.Add(new BattleEndRow { Character = c, Kind = 2, InParty = true, Flash = (short)(up ? 20 : 0) });
+                e.Ap[8 * c] = (byte)(up ? 0 : 6);
+            }
+            return e;
+        }
+
+        /// <summary>A flee with gil stolen on the way: nothing to count in AP, so the game shows the gil panel first.</summary>
+        private static BattleEnd Fled(uint state)
+            => new() { Open = true, State = state, GilWon = 200, GilStep = 20, GilLeft = state == 0x18 ? 80u : 0u, Ap = new byte[72] };
+
+        /// <summary>The owner's empty flee (lane B402): nothing on the screen.</summary>
+        private static BattleEnd Empty(uint state)
+        {
+            var e = new BattleEnd { Open = true, State = state, GilWon = 0, GilLeft = 0, GilStep = 1, Ap = new byte[72] };
+            for (short c = 0; c < 3; c++) e.Rows.Add(new BattleEndRow { Character = c, Kind = 2, InParty = true });
+            return e;
+        }
+
+        /// <summary>
+        /// Steps every state of <paramref name="path"/> in turn, three frames each, the game's update moving on with every
+        /// frame, as the results view does once per decoded snapshot. Returns the states the Confirm taps landed in (one
+        /// entry each) and whether the screen was ever hidden.
+        /// </summary>
+        private static List<uint> Walk(EmptyResultsSkip skip, Func<uint, BattleEnd> end, uint[] path, bool autoSkip, out bool hidden)
+        {
+            var taps = new List<uint>();
+            uint state = 0;
+            Func<int, bool> tap = scan =>
+            {
+                Assert.That(scan, Is.EqualTo(Confirm), "only Confirm is pressed");
+                taps.Add(state);
+                return true;
+            };
+            hidden = false;
+            uint update = 10;
+            foreach (uint s in path)
+            {
+                state = s;
+                for (int frame = 0; frame < 3; frame++)
+                {
+                    hidden |= skip.Step(end(s), true, update, tap, autoSkip);
+                    update++;
+                }
+            }
+            return taps;
+        }
+
+        private static Func<string, string> Arg(string? value) => name => (name == AutoBattleResultsSkip.ArgName ? value : null)!;
+        private static bool NoFlag(string name) => false;
+
+        private static bool Always(int scan) => true;
+
+        [Test]
+        public void OnlyTheWaitsOfTheResultsAreTapped()
+        {
+            // TkBtlEndCtrl reads Confirm (rep & 0x20) in 0xb/0xc, 0xe, 0x13, 0x17/0x18 and 0x1a; 0xb steps on to 0xc in the
+            // same call and 0x17 to 0x18, so 0xc and 0x18 are the states a snapshot shows. Nothing else in 0..0x2b reads it.
+            var waits = new List<uint>();
+            var leftToThePlayer = new List<uint>();
+            for (uint state = 0; state <= 0x2b; state++)
+            {
+                if (AutoBattleResultsSkip.Taps(state, false)) waits.Add(state);
+                if (AutoBattleResultsSkip.Taps(state, true)) leftToThePlayer.Add(state);
+            }
+            Assert.That(waits, Is.EqualTo(new[] { 0xcu, 0xeu, 0x13u, 0x18u, 0x1au }),
+                "the AP count, the AP and level-up page, the gil panel, the gil count, the spoils page: where the game reads Confirm");
+            Assert.That(leftToThePlayer, Is.EqualTo(new[] { 0xcu, 0xeu, 0x13u }),
+                "with the equipment full the gil count and the spoils page are left: their Confirm opens the exchange");
+        }
+
+        [Test]
+        public void TheSkipWantsAutoBattleAndTheRow()
+        {
+            Assert.That(AutoBattleResultsSkip.Wanted(true, true), Is.True, "auto battle on and the row on");
+            Assert.That(AutoBattleResultsSkip.Wanted(true, false), Is.False, "the row is Off: unchanged");
+            Assert.That(AutoBattleResultsSkip.Wanted(false, true), Is.False, "auto battle is off: unchanged");
+            Assert.That(AutoBattleResultsSkip.Wanted(false, false), Is.False);
+        }
+
+        [Test]
+        public void AWonBattleIsTappedThroughEveryWaitAndNothingElse()
+        {
+            foreach (bool levelUp in new[] { false, true })
+            {
+                var taps = Walk(new EmptyResultsSkip(), s => Won(s, levelUp: levelUp), WinPath, true, out bool hidden);
+                Assert.That(hidden, Is.False, "something is on the screen, so it shows");
+                Assert.That(taps, Is.EqualTo(new[] { 0xcu, 0xeu, 0x18u, 0x1au }),
+                    "the AP count, the AP and level-up page, the gil count, the spoils page: one Confirm each, nothing in between");
+            }
+        }
+
+        [Test]
+        public void ABattleWithNoApIsTappedThroughTheGilPanelAndTheSpoils()
+        {
+            var taps = Walk(new EmptyResultsSkip(), Fled, FleePath, true, out bool hidden);
+            Assert.That(hidden, Is.False, "gil was won: the screen shows");
+            Assert.That(taps, Is.EqualTo(new[] { 0x13u, 0x18u, 0x1au }), "the gil panel, the gil count, the spoils page");
+        }
+
+        [Test]
+        public void FullEquipmentLeavesTheEndAndTheExchangeToThePlayer()
+        {
+            var skip = new EmptyResultsSkip();
+            var taps = Walk(skip, s => Won(s, gearFull: true), WinPath, true, out _);
+            Assert.That(taps, Is.EqualTo(new[] { 0xcu, 0xeu }),
+                "only the AP count and the AP page: with the gear full the spoils page's Confirm opens the exchange");
+            var exchange = Walk(skip, s => Won(s, gearFull: true), ExchangePath, true, out _);
+            Assert.That(exchange, Is.Empty, "nothing in the equipment exchange is ever tapped: the choice is the player's");
+        }
+
+        [Test]
+        public void OffOrAutoBattleOffTapsNothing()
+        {
+            foreach (uint[] path in new[] { WinPath, FleePath, ExchangePath })
+            {
+                var taps = Walk(new EmptyResultsSkip(), s => Won(s, gearFull: path == ExchangePath), path, false, out bool hidden);
+                Assert.That(taps, Is.Empty, "the row off, or auto battle off: the results wait for the player as before");
+                Assert.That(hidden, Is.False, "and they show");
+            }
+
+            // F4 switched off while the results are up: the rest of the screen waits, as it does from the start
+            var skip = new EmptyResultsSkip();
+            int tapsOn = 0, tapsAfter = 0;
+            skip.Step(Won(0xc), true, 10, _ => { tapsOn++; return true; }, true);
+            for (uint u = 11; u < 60; u++) skip.Step(Won(0xe), true, u, _ => { tapsAfter++; return true; }, false);
+            Assert.That(tapsOn, Is.EqualTo(1));
+            Assert.That(tapsAfter, Is.Zero, "auto battle off: the AP page waits");
+        }
+
+        [Test]
+        public void OneTapPerWaitNotPerFrameAndAMissedTapComesAgain()
+        {
+            var skip = new EmptyResultsSkip();
+            int taps = 0;
+            Func<int, bool> tap = _ => { taps++; return true; };
+            // the same update drawn again and again (a paused game, a slow frame): one tap
+            for (int frame = 0; frame < 50; frame++) skip.Step(Won(0xe), true, 40, tap, true);
+            Assert.That(taps, Is.EqualTo(1), "one tap while the game shows the same update");
+
+            // the tap is in flight (held two updates, then released): it is not repeated
+            for (uint u = 41; u < 40 + EmptyResultsSkip.RetapUpdates; u++) skip.Step(Won(0xe), true, u, tap, true);
+            Assert.That(taps, Is.EqualTo(1), "a tap in flight is not repeated");
+
+            // the wait is still there RetapUpdates later, so the game never saw the tap: one more
+            skip.Step(Won(0xe), true, 40 + EmptyResultsSkip.RetapUpdates, tap, true);
+            Assert.That(taps, Is.EqualTo(2), "a wait still there RetapUpdates later gets another tap");
+            for (uint u = 47; u < 52; u++) skip.Step(Won(0xe), true, u, tap, true);
+            Assert.That(taps, Is.EqualTo(2), "and again no more until the next RetapUpdates");
+
+            // a tap the game cannot take yet is tried again on the next update, never twice for the same update
+            skip = new EmptyResultsSkip();
+            int tries = 0;
+            Func<int, bool> busy = _ => ++tries > 2;
+            skip.Step(Won(0xe), true, 50, busy, true);
+            skip.Step(Won(0xe), true, 50, busy, true);
+            Assert.That(tries, Is.EqualTo(1), "the same update is not tried twice");
+            skip.Step(Won(0xe), true, 51, busy, true);
+            skip.Step(Won(0xe), true, 52, busy, true);
+            Assert.That(tries, Is.EqualTo(3), "refused on 51, tried again on 52 and taken");
+            Assert.That(skip.AutoTaps, Is.EqualTo(1), "only a taken tap counts");
+        }
+
+        [Test]
+        public void EmptyResultsKeepB402sOwnSkip()
+        {
+            // nothing on the screen: it stays hidden and is tapped through its two waits, as before this lane
+            var taps = Walk(new EmptyResultsSkip(), Empty, FleePath, true, out bool hidden);
+            Assert.That(hidden, Is.True, "empty results stay hidden");
+            Assert.That(taps, Is.Not.Empty, "tapped through");
+            Assert.That(taps, Is.SubsetOf(new[] { 0x13u, 0x1au }), "an empty screen only has the gil panel's and the closing wait");
+        }
+
+        [Test]
+        public void SteppingAllocatesNothing()
+        {
+            var skip = new EmptyResultsSkip();
+            var e = Won(0x1a);
+            Func<int, bool> tap = Always;
+            uint update = 100;
+            bool shown = true, wanted = false, taps = false, active = true;
+            Allocations.None("auto-battle results skip: the rule and one step, steady frame", () =>
+            {
+                update++;
+                active = AutoBattleResultsSkip.ActiveFor(true);
+                wanted = AutoBattleResultsSkip.Wanted(true, true);
+                taps = AutoBattleResultsSkip.Taps(e.State, e.GearFull);
+                shown = skip.Step(e, true, update, tap, true);
+            });
+            Assert.That(shown, Is.False);
+            Assert.That(taps, Is.True);
+            Assert.That(wanted, Is.True);
+            if (!AutoBattleResultsSkip.Forced.HasValue) Assert.That(active, Is.EqualTo(UserSettings.Current.SkipResultsInAutoBattle));
+        }
+
+        [Test]
+        public void TheRowDefaultsOnAndTheCommandLineWins()
+        {
+            Assert.That(new UserSettings().SkipResultsInAutoBattle, Is.True, "on by default (the owner: 2026-12-16)");
+            Assert.That(JsonUtility.FromJson<UserSettings>("{}").SkipResultsInAutoBattle, Is.True,
+                "settings saved before this row load with it on");
+
+            Assert.That(AutoBattleResultsSkip.Parse("on"), Is.True);
+            Assert.That(AutoBattleResultsSkip.Parse(" OFF "), Is.False);
+            Assert.That(AutoBattleResultsSkip.Parse("1"), Is.True);
+            Assert.That(AutoBattleResultsSkip.Parse("0"), Is.False);
+            Assert.That(AutoBattleResultsSkip.Parse("maybe"), Is.Null);
+            Assert.That(AutoBattleResultsSkip.Parse(""), Is.Null);
+            Assert.That(AutoBattleResultsSkip.Parse(null!), Is.Null);
+            Assert.That(AutoBattleResultsSkip.IsEnabled(false, "on"), Is.True);
+            Assert.That(AutoBattleResultsSkip.IsEnabled(true, "off"), Is.False);
+            Assert.That(AutoBattleResultsSkip.IsEnabled(true, "maybe"), Is.True, "an unknown value leaves the saved row");
+
+            var on = new UserSettings { SkipResultsInAutoBattle = true };
+            Assert.That(on.WithOverrides(Arg(null), NoFlag, false).SkipResultsInAutoBattle, Is.True, "a player's run keeps the saved On");
+            Assert.That(on.WithOverrides(Arg("off"), NoFlag, false).SkipResultsInAutoBattle, Is.False, "--auto-battle-results=off");
+            Assert.That(on.WithOverrides(Arg(null), NoFlag, true).SkipResultsInAutoBattle, Is.False,
+                "a run that ends itself or loads a developer save has it off unless asked: its checks tap Confirm themselves");
+            Assert.That(on.WithOverrides(Arg("on"), NoFlag, true).SkipResultsInAutoBattle, Is.True, "--auto-battle-results=on asks");
+            var off = new UserSettings { SkipResultsInAutoBattle = false };
+            Assert.That(off.WithOverrides(Arg(null), NoFlag, false).SkipResultsInAutoBattle, Is.False, "Off stays Off");
+            Assert.That(off.WithOverrides(Arg("on"), NoFlag, false).SkipResultsInAutoBattle, Is.True);
+        }
+
+        [Test]
+        public void TheViewSkipsOnlyTheGamesOwnResultsWhileAutoBattleIsOn()
+        {
+            bool saved = UserSettings.Current.SkipResultsInAutoBattle;
+            try
+            {
+                var s = new Snapshot();
+                s.Boosters.AutoBattle = true;
+                UserSettings.Current.SkipResultsInAutoBattle = true;
+                if (!AutoBattleResultsSkip.Forced.HasValue)
+                {
+                    Assert.That(BattleEndView.AutoSkipFor(s, staged: false), Is.True, "auto battle on and the row on");
+                    Assert.That(AutoBattleResultsSkip.ActiveFor(true), Is.True, "read live, as the row is changed in Settings");
+                }
+                Assert.That(BattleEndView.AutoSkipFor(s, staged: true), Is.False, "a staged results (a picture, a gallery) is never tapped");
+                s.Boosters.AutoBattle = false;
+                Assert.That(BattleEndView.AutoSkipFor(s, staged: false), Is.False, "auto battle off: unchanged, also mid-results (F4)");
+                s.Boosters.AutoBattle = true;
+                UserSettings.Current.SkipResultsInAutoBattle = false;
+                if (!AutoBattleResultsSkip.Forced.HasValue)
+                {
+                    Assert.That(BattleEndView.AutoSkipFor(s, staged: false), Is.False, "the row off: unchanged");
+                    Assert.That(AutoBattleResultsSkip.ActiveFor(true), Is.False);
+                }
+
+                Assert.That(BattleEndView.AutoSkipHolds(true, true, false), Is.True, "FFXU's own input is held while the skip goes on");
+                Assert.That(BattleEndView.AutoSkipHolds(true, false, false), Is.False, "nothing to hold once the results are shut");
+                Assert.That(BattleEndView.AutoSkipHolds(true, true, true), Is.False, "nor while the PC menu has the game paused");
+                Assert.That(BattleEndView.AutoSkipHolds(false, true, false), Is.False, "nor when nothing is skipped");
+            }
+            finally { UserSettings.Current.SkipResultsInAutoBattle = saved; }
+        }
+
+        [Test]
+        public void GamePageHasTheRowThatTogglesAndRespectsTheCommandLine()
+        {
+            bool savedBefore = UserSettings.Current.SkipResultsInAutoBattle;
+            string row = AutoBattleResultsSkip.RowName;
+            PauseView? view = null;
+            GameObject? host = null;
+            try
+            {
+                UserSettings.Current.SkipResultsInAutoBattle = false;
+                OptionsPanel.AutoBattleResultsArgForTest = null;
+                (view, host) = OpenOptions();
+                var options = view.Options;
+
+                Assert.That(options.TryRowTextForTest(OptionsPanel.GamePage, row, out string initial), Is.True, "Settings › Game has the row");
+                Assert.That(initial, Does.Contain("Off"));
+                Assert.That(initial, Does.Not.Contain("(command line)"));
+                Assert.That(options.TryRowEnabledForTest(OptionsPanel.GamePage, row, out _, out bool greyed), Is.True);
+                Assert.That(greyed, Is.False, "an unpinned row is not greyed");
+                Assert.That(options.TryRowDescriptionForTest(OptionsPanel.GamePage, row, out string description, out Label label), Is.True);
+                Assert.That(description, Is.EqualTo(AutoBattleResultsSkip.Description), "the row has its description line");
+                Assert.That(description, Has.Length.LessThanOrEqualTo(120), "lane B406: at most 120 characters");
+                Assert.That(label, Is.Not.Null);
+
+                Assert.That(options.FocusAndStepRowForTest(OptionsPanel.GamePage, row, 1), Is.True);
+                Assert.That(UserSettings.Current.SkipResultsInAutoBattle, Is.True, "stepping switches the saved row to On");
+                Assert.That(options.TryRowTextForTest(OptionsPanel.GamePage, row, out string afterOn), Is.True);
+                Assert.That(afterOn, Does.Contain("On"));
+                Assert.That(afterOn, Does.Not.Contain("Off"));
+                Assert.That(options.FocusAndStepRowForTest(OptionsPanel.GamePage, row, 1), Is.True);
+                Assert.That(UserSettings.Current.SkipResultsInAutoBattle, Is.False, "stepping again switches back to Off");
+                CloseOptions(ref view, ref host);
+            }
+            finally
+            {
+                CloseOptions(ref view, ref host);
+                OptionsPanel.AutoBattleResultsArgForTest = null;
+                UserSettings.Current.SkipResultsInAutoBattle = savedBefore;
+            }
+
+            // --auto-battle-results=on locks the row and shows "(command line)", without touching the saved row
+            try
+            {
+                UserSettings.Current.SkipResultsInAutoBattle = false;
+                OptionsPanel.AutoBattleResultsArgForTest = "on";
+                (view, host) = OpenOptions();
+                var options = view.Options;
+                Assert.That(options.TryRowTextForTest(OptionsPanel.GamePage, row, out string pinned), Is.True);
+                Assert.That(pinned, Does.Contain("(command line)"));
+                Assert.That(pinned, Does.Contain("On"));
+                Assert.That(options.TryRowEnabledForTest(OptionsPanel.GamePage, row, out _, out bool cliGreyed), Is.True);
+                Assert.That(cliGreyed, Is.True, "--auto-battle-results=on greys the row");
+                Assert.That(options.FocusAndStepRowForTest(OptionsPanel.GamePage, row, 1), Is.True);
+                Assert.That(UserSettings.Current.SkipResultsInAutoBattle, Is.False, "a pinned row never overwrites the saved setting");
+                Assert.That(options.TryRowTextForTest(OptionsPanel.GamePage, row, out string afterClick), Is.True);
+                Assert.That(afterClick, Does.Contain("On"));
+                CloseOptions(ref view, ref host);
+            }
+            finally
+            {
+                CloseOptions(ref view, ref host);
+                OptionsPanel.AutoBattleResultsArgForTest = null;
+                UserSettings.Current.SkipResultsInAutoBattle = savedBefore;
+            }
+
+            // --auto-battle-results=off pins Off over a saved On
+            try
+            {
+                UserSettings.Current.SkipResultsInAutoBattle = true;
+                OptionsPanel.AutoBattleResultsArgForTest = "off";
+                (view, host) = OpenOptions();
+                var options = view.Options;
+                Assert.That(options.TryRowTextForTest(OptionsPanel.GamePage, row, out string pinnedOff), Is.True);
+                Assert.That(pinnedOff, Does.Contain("(command line)"));
+                Assert.That(pinnedOff, Does.Contain("Off"));
+                Assert.That(options.TryRowEnabledForTest(OptionsPanel.GamePage, row, out _, out bool offGreyed), Is.True);
+                Assert.That(offGreyed, Is.True, "--auto-battle-results=off greys the row");
+                Assert.That(options.FocusAndStepRowForTest(OptionsPanel.GamePage, row, 1), Is.True);
+                Assert.That(UserSettings.Current.SkipResultsInAutoBattle, Is.True, "--auto-battle-results=off keeps the saved On");
+                CloseOptions(ref view, ref host);
+            }
+            finally
+            {
+                CloseOptions(ref view, ref host);
+                OptionsPanel.AutoBattleResultsArgForTest = null;
+                UserSettings.Current.SkipResultsInAutoBattle = savedBefore;
+            }
+        }
+
+        /// <summary>The PC menu, open on Settings › Game.</summary>
+        private static (PauseView View, GameObject Host) OpenOptions()
+        {
+            var host = new GameObject("auto-battle results options test");
+            var ui = host.AddComponent<Ui>();
+            var view = new PauseView(new VisualElement(), ui);
+            view.OpenForTest();
+            view.Options.Show(null!, null!);
+            view.Options.SetCategory(OptionsPanel.GamePage);
+            return (view, host);
+        }
+
+        private static void CloseOptions(ref PauseView? view, ref GameObject? host)
+        {
+            view?.Dispose();
+            if (host != null) UnityEngine.Object.DestroyImmediate(host);
+            view = null;
+            host = null;
+        }
+    }
+}

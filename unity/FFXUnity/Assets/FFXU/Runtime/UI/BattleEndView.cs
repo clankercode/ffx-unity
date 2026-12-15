@@ -136,6 +136,13 @@ namespace FFXU.Runtime.UI
         /// </summary>
         internal EmptyResultsSkip SkipEmpty = BattleData.Shared.EmptySkip;
         private readonly Func<int, bool> _skipTap;
+        /// <summary>
+        /// Lane B411: with auto battle on and the row on, the game's own results go on by themselves (Confirm is tapped
+        /// where the game waits for it). Results staged by the checks are left alone.
+        /// </summary>
+        internal static bool AutoSkipFor(Snapshot s, bool staged) => false;
+        /// <summary>True while the skip must hold FFXU's own input, so its taps reach an unfocused window.</summary>
+        internal static bool AutoSkipHolds(bool autoSkip, bool gameOpen, bool pauseBlocking) => false;
         internal Action<int> ClearTapOverride;
         internal Func<bool> PlayerActedOverride;
         private float _appliedHeldBoxH = -1f, _lastFitRootH = -1f, _lastFitHeldRowH = -1f, _lastFitFullH = -1f;

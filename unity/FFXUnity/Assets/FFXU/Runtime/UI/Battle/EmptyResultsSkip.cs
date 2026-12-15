@@ -50,6 +50,8 @@ namespace FFXU.Runtime.UI.Battle
         internal bool Skipping { get; private set; }
         /// <summary>For the checks: results opens skipped since start-up.</summary>
         internal int SkippedCount { get; private set; }
+        /// <summary>For the checks: Confirm taps auto battle's results skip (lane B411) has had the game take.</summary>
+        internal int AutoTaps { get; private set; }
 
         /// <summary>
         /// True when nothing is on the results: no gil, no AP, no item, no equipment (nor the exchange), no level-up, and
@@ -123,7 +125,7 @@ namespace FFXU.Runtime.UI.Battle
         /// Confirm through <paramref name="tap"/> in the wait states, at most once per <see cref="RetapUpdates"/> game
         /// updates and never twice for the same update (a paused game, or a frame that draws the same update again).
         /// </summary>
-        internal bool Step(BattleEnd e, bool open, uint update, Func<int, bool> tap)
+        internal bool Step(BattleEnd e, bool open, uint update, Func<int, bool> tap, bool autoSkip = false)
         {
             if (!open)
             {
