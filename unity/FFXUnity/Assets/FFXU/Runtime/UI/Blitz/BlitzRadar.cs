@@ -166,6 +166,11 @@ namespace FFXU.Runtime.UI.Blitz
         /// it is decoded, never into the game's memory. Null otherwise.
         /// </summary>
         internal int[]? AsleepForTest;
+        /// <summary>
+        /// Lane B389 review, self-tests: mutates FFXU's local copy of the Set Techs wire record before decoding (e.g.
+        /// to render a 5-slot player layout live), never writing guest memory. Null otherwise.
+        /// </summary>
+        internal Action<byte[]>? TechMenuOverrideForTest;
         // each swimmer's direction of travel, from its moves between game updates (when the game's facing is unknown)
         internal readonly HeadingTracker Headings = new HeadingTracker();
         // lane B180: each swimmer's facing as the game holds it, turned smoothly between updates
@@ -458,6 +463,8 @@ namespace FFXU.Runtime.UI.Blitz
                 int sn = game.BlitzScorers(_scorersBuffer);
                 if (sn < BlitzScorers.WireBytes || !Scorers.Decode(_scorersBuffer, sn)) Scorers.Clear();
                 int tn = game.BlitzTechMenu(_techMenuBuffer);
+                if (TechMenuOverrideForTest != null && tn >= BlitzTechMenuState.WireBytes)
+                    TechMenuOverrideForTest(_techMenuBuffer);
                 if (tn < BlitzTechMenuState.WireBytes || !TechMenu.Decode(_techMenuBuffer, tn)) TechMenu.Clear();
                 if (!was && State.Active) { Bounds = PoolBounds.WholePool(); Attack = DefaultAttack; Headings.Reset(); Facings.Reset(); }
                 if (State.Active)
