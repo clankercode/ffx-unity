@@ -1,6 +1,7 @@
 // FFXU (lane B290, mod-actions): the Esc menu's Mods row and page, and Settings › Mods' "Mod actions" and "Allow cheat
 // mods" rows, on a standalone tree with no game.
 using System.Collections.Generic;
+using System.Reflection;
 using FFXU.Runtime;
 using FFXU.Runtime.UI;
 using NUnit.Framework;
@@ -15,11 +16,11 @@ namespace FFXU.Tests
         private PauseView _view;
         private readonly List<string> _ran = new List<string>();
 
-        private void Build()
+        private void Build(VisualElement root = null)
         {
             _host = new GameObject("Mods page test");
             var ui = _host.AddComponent<Ui>(); // Awake does not run in EditMode: only the helpers are used
-            _view = new PauseView(new VisualElement(), ui);
+            _view = new PauseView(root ?? new VisualElement(), ui);
             _view.OpenForTest();
         }
 
@@ -451,6 +452,184 @@ namespace FFXU.Tests
             Assert.That(page.FilterShown, Is.False);
             Assert.That(page.FilterHasKeys, Is.False);
             Assert.That(page.FilterFocusable, Is.False, "hiding the filter must clear its focusable state");
+        }
+
+        // lane B415: a cheat mod whose "Allow cheat mods" is off shows collapsed and greyed; expanding is refused
+        [Test]
+        public void ACheatsLockedGroupIsCollapsedAndRefusesToExpand()
+        {
+            var g = MakeRichGroup();
+            g.CheatsLocked = true;
+            ModActions.Set(new[] { g });
+            Build();
+            _view.TickOpen(null, false);
+            _view.SelectHome(PauseView.HomeRow.Mods);
+            var page = _view.ModsViewForTest;
+            _view.HandleOpenInput(Keys(confirm: true));
+            Assert.That(page.Current, Is.EqualTo(ModActionsView.Level.Actions));
+
+            Assert.That(page.IsRichActions, Is.True);
+            Assert.That(page.IsSectionCollapsed("party"), Is.True, "locked: even the open-by-default section is collapsed");
+            Assert.That(page.IsSectionCollapsed("members"), Is.True);
+            Assert.That(page.RowCount, Is.EqualTo(2), "only the two headers show; the rows stay hidden");
+            Assert.That(page.RowText(0), Is.EqualTo("▸ Party AP"));
+            Assert.That(page.RowText(1), Is.EqualTo("▸ Party Members"));
+            Assert.That(page.Description, Is.EqualTo(ModActions.CheatsOffNote), "the locked description is the cheats-off note");
+
+            // Right and Enter on a header must not expand it; the note stays on the description line only
+            // (the status line must not repeat it — lead check on still 05b, lane B415)
+            _view.HandleOpenInput(Keys(right: true));
+            Assert.That(page.IsSectionCollapsed("party"), Is.True, "Right on a locked header does not expand");
+            Assert.That(page.RowCount, Is.EqualTo(2));
+            Assert.That(page.Description, Is.EqualTo(ModActions.CheatsOffNote), "the note stays on the description line");
+            Assert.That(ModActions.Note, Is.Not.EqualTo(ModActions.CheatsOffNote), "the status line must not repeat the note");
+            _view.HandleOpenInput(Keys(confirm: true));
+            Assert.That(page.IsSectionCollapsed("party"), Is.True, "Enter on a locked header does not expand");
+            Assert.That(page.RowCount, Is.EqualTo(2));
+            Assert.That(ModActions.Note, Is.Not.EqualTo(ModActions.CheatsOffNote), "still no duplicate on the status line");
+        }
+
+        [Test]
+        public void UnlockingCheatsRepublishesTheGroupUsableAgain()
+        {
+            var locked = MakeRichGroup();
+            locked.CheatsLocked = true;
+            ModActions.Set(new[] { locked });
+            Build();
+            _view.TickOpen(null, false);
+            _view.SelectHome(PauseView.HomeRow.Mods);
+            var page = _view.ModsViewForTest;
+            _view.HandleOpenInput(Keys(confirm: true));
+            Assert.That(page.RowCount, Is.EqualTo(2), "locked: headers only");
+
+            ModActions.Set(new[] { MakeRichGroup() }); // CheatsLocked false again (cheats turned on)
+            _view.TickOpen(null, false);
+            Assert.That(page.IsSectionCollapsed("party"), Is.False, "unlocked republish: the section's own state rules");
+            Assert.That(page.RowCount, Is.EqualTo(3));
+            Assert.That(page.Description, Is.EqualTo("Whole party AP"), "the mod's own description is back");
+            _view.HandleOpenInput(Keys(down: true));
+            _view.HandleOpenInput(Keys(confirm: true));
+            Assert.That(_ran, Is.EqualTo(new[] { "party/100" }), "buttons run again once unlocked");
+        }
+
+        // lane B415 (lead check on still 05d): a selected row — keys, filter or click — must land fully inside
+        // the scroll viewport, even when Move ran before the fresh rows (section expand, filter) had a layout.
+        [Test]
+        public void SelectingARowScrollsItFullyIntoViewAfterAnExpand()
+        {
+            var g = new ModActionGroup { ModId = "scroll", Name = "Scroll Mod" };
+            g.Sections.Add(new ModActionSection { Id = "long", Label = "Long Section", Collapsed = true });
+            for (int a = 0; a < 30; a++)
+            {
+                var act = new ModAction
+                {
+                    Id = a.ToString(), Label = "Row " + a, Description = "desc " + a, SectionId = "long",
+                    Run = () => null,
+                };
+                act.Buttons.Add(new ModActionButton { Id = a.ToString(), Label = "Go", Run = () => null });
+                g.Actions.Add(act);
+            }
+            ModActions.Set(new[] { g });
+            using var panel = new TestUiPanel(1600, 900);
+            Build(panel.Root);
+            panel.Root[0].style.height = 900; // the ui-dimmer layer (ffxu.uss) is not loaded here: give it its height
+            _view.TickOpen(null, false);
+            _view.SelectHome(PauseView.HomeRow.Mods);
+            var page = _view.ModsViewForTest;
+            _view.HandleOpenInput(Keys(confirm: true)); // open Scroll Mod
+            Assert.That(page.IsRichActions, Is.True);
+            // the pc-menu.uss rules (.pc-settings-scroll min-height:0, .pc-mods-scroll flex-basis:0) make a
+            // plain style.height collapse to 0 in this theme-less panel, so pin the used sizes with min-height:
+            // 31 × 20 px is deterministically taller than the 160 px viewport
+            page.ScrollForTest.style.minHeight = 160;
+            page.SetSectionCollapsedForTest("long", false);
+            Assert.That(page.RowCount, Is.EqualTo(31), "header + 30 rows");
+            page.ScrollForTest.contentViewport.style.minHeight = 160;
+            for (int i = 0; i < page.RowCount; i++) page.RowElementForTest(i).style.minHeight = 20;
+            panel.Layout();
+
+            VisualElement viewport = page.ScrollForTest.contentViewport;
+            Assert.That(viewport.worldBound.height, Is.GreaterThan(0),
+                $"the viewport is laid out (scroll={page.ScrollForTest.worldBound}, viewport={viewport.worldBound}, " +
+                $"resolved={page.ScrollForTest.resolvedStyle.height}/{viewport.resolvedStyle.height}, " +
+                $"display={page.ScrollForTest.resolvedStyle.display}/{viewport.resolvedStyle.display}, " +
+                $"panel={page.ScrollForTest.panel != null}, samePanel={page.ScrollForTest.panel == viewport.panel})");
+            for (int i = 0; i < page.RowCount; i++)
+            {
+                page.Select(i, false); // Move: immediate ScrollTo (stale bounds) + the deferred re-scroll queued
+                panel.Layout();        // the fresh rows' layout lands
+                page.Tick();           // the deferred re-scroll, now with real bounds
+                panel.Layout();        // apply the scroll offset
+                VisualElement e = page.RowElementForTest(i);
+                Assert.That(e, Is.Not.Null);
+                Rect r = e.worldBound, v = viewport.worldBound;
+                Assert.That(r.height, Is.GreaterThan(0), $"row {i} is laid out");
+                Assert.That(r.yMin, Is.GreaterThanOrEqualTo(v.yMin - 1f), $"row {i} must start inside the viewport");
+                Assert.That(r.yMax, Is.LessThanOrEqualTo(v.yMax + 1f),
+                    $"row {i} must end inside the viewport (no half-clipped selected row)");
+            }
+        }
+
+        // lane B415 (lead check on still 05b): the locked rows must read as greyed, not just dimmed — muted
+        // title/count/label colours like other disabled rows (.ui-row-disabled's #a3adae convention).
+        [Test]
+        public void LockedRowsHaveMutedTextInTheStylesheet()
+        {
+            string uss = System.IO.File.ReadAllText("Assets/FFXU/Runtime/UI/Resources/pc-menu.uss");
+            Assert.That(uss, Does.Contain(".pc-mod-locked .pc-mod-section-title { color: #a3adae; }"),
+                "locked section titles use the muted disabled-row colour");
+            Assert.That(uss, Does.Contain(".pc-mod-locked .pc-mod-section-count { color: #6f8285; }"),
+                "locked section counts use a dimmer muted colour");
+            Assert.That(uss, Does.Contain(".pc-mod-locked .pc-mod-action-label, .pc-mod-locked .pc-mod-btn-name { color: #a3adae; }"),
+                "locked action labels and button names use the muted disabled-row colour");
+        }
+
+        // A real editor panel so layout, worldBounds and ScrollView scrolling run in EditMode
+        // (same reflection approach as HudAnimAvoidanceTests.TestUiPanel).
+        private sealed class TestUiPanel : System.IDisposable
+        {
+            private const BindingFlags Any = BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
+            private readonly ScriptableObject _owner;
+            private readonly object _panel;
+            private readonly object _updater;
+            private readonly System.Reflection.MethodInfo _updatePhase;
+            private readonly object _phaseStyles, _phaseLayout, _phaseTransform;
+            internal readonly VisualElement Root;
+
+            internal TestUiPanel(int width, int height)
+            {
+                _owner = ScriptableObject.CreateInstance<PanelSettings>();
+                var uiAsm = typeof(VisualElement).Assembly;
+                var panelType = uiAsm.GetType("UnityEngine.UIElements.Panel");
+                var create = panelType.GetMethod("CreateEditorPanel", Any, null, new[] { typeof(ScriptableObject) }, null);
+                _panel = create.Invoke(null, new object[] { _owner });
+                var panelAsm = _panel.GetType();
+                var phaseType = uiAsm.GetType("UnityEngine.UIElements.VisualTreeUpdatePhase");
+                _updater = panelAsm.GetField("m_VisualTreeUpdater", Any).GetValue(_panel);
+                _updatePhase = _updater.GetType().GetMethod("UpdateVisualTreePhase", Any, null, new[] { phaseType }, null);
+                _phaseStyles = System.Enum.Parse(phaseType, "Styles");
+                _phaseLayout = System.Enum.Parse(phaseType, "Layout");
+                _phaseTransform = System.Enum.Parse(phaseType, "TransformClip");
+                Root = (VisualElement)panelAsm.GetProperty("visualTree", Any).GetValue(_panel);
+                Root.style.width = width;
+                Root.style.height = height;
+            }
+
+            internal void Layout()
+            {
+                for (int pass = 0; pass < 2; pass++)
+                {
+                    _updatePhase.Invoke(_updater, new[] { _phaseStyles });
+                    _updatePhase.Invoke(_updater, new[] { _phaseLayout });
+                    _updatePhase.Invoke(_updater, new[] { _phaseTransform });
+                }
+            }
+
+            public void Dispose()
+            {
+                if (_panel is System.IDisposable d) d.Dispose();
+                Object.DestroyImmediate(_owner);
+            }
         }
 
         // lane B396 (primer-scan-budget): Esc › Mods › Logs

@@ -241,30 +241,47 @@ ffxu.log('q3:' .. tostring(ffxu.cheats.grant_item({ { 0x2046, 10 }, { item = 'Ma
             Assert.That(m.Running, Is.True, m.Error);
             Assert.That(m.Manifest.Api, Is.EqualTo(16));
             Assert.That(m.Manifest.Enabled, Is.False, "bundled grant-ap stays off by default");
-            Assert.That(m.Sections.Count, Is.EqualTo(3));
+            // Lane B415 layout: Party AP (open), Party Members (collapsed), and the five sphere groups
+            Assert.That(m.Sections.Count, Is.EqualTo(7));
             Assert.That(m.Sections[0].Id, Is.EqualTo("party-ap"));
             Assert.That(m.Sections[0].Collapsed, Is.False);
-            Assert.That(m.Sections[1].Id, Is.EqualTo("spheres"));
-            Assert.That(m.Sections[1].Collapsed, Is.False);
-            Assert.That(m.Sections[2].Id, Is.EqualTo("members"));
-            Assert.That(m.Sections[2].Collapsed, Is.True, "individual characters start collapsed");
-            Assert.That(m.Actions.Count, Is.EqualTo(9), "1 party row + 1 spheres row + 7 character rows");
+            Assert.That(m.Sections[1].Id, Is.EqualTo("members"));
+            Assert.That(m.Sections[1].Collapsed, Is.True, "individual characters start collapsed");
+            string[] sphereGroups = { "sph-basic", "sph-magic", "sph-key", "sph-stat", "sph-travel" };
+            for (int g = 0; g < sphereGroups.Length; g++)
+            {
+                Assert.That(m.Sections[2 + g].Id, Is.EqualTo(sphereGroups[g]));
+                Assert.That(m.Sections[2 + g].Collapsed, Is.True, sphereGroups[g] + " starts collapsed");
+            }
+            // 1 party row + 7 character rows + basic row + all-4 row + magic row + 2 key rows
+            // + 3 stat rows + 2 travel rows
+            Assert.That(m.Actions.Count, Is.EqualTo(18));
 
             Assert.That(host.RunActionButton("grant-ap", "party-ap-row", "next"), Is.Null);
             Assert.That(cheats.ApGrants, Is.EqualTo(new[] { (0x7fu, 0u) }));
 
-            Assert.That(host.RunActionButton("grant-ap", "spheres-basic", "power"), Is.Null);
-            Assert.That(host.RunActionButton("grant-ap", "spheres-basic", "mana"), Is.Null);
-            Assert.That(host.RunActionButton("grant-ap", "spheres-basic", "speed"), Is.Null);
-            Assert.That(host.RunActionButton("grant-ap", "spheres-basic", "ability"), Is.Null);
-            Assert.That(host.RunActionButton("grant-ap", "spheres-basic", "all"), Is.Null);
-            Assert.That(cheats.ItemGrants, Has.Count.EqualTo(5));
+            // Sphere groups: ×1 and ×99 pairs with the kernel's names on the labels (button ids carry the
+            // grant ID in decimal, 0x2000 + the kernel item table index)
+            Assert.That(host.RunActionButton("grant-ap", "sph-basic-row1", "x1-8262"), Is.Null);
+            Assert.That(host.RunActionButton("grant-ap", "sph-basic-row1", "x99-8263"), Is.Null);
+            Assert.That(host.RunActionButton("grant-ap", "sph-basic-row1", "x1-8264"), Is.Null);
+            Assert.That(host.RunActionButton("grant-ap", "sph-basic-row1", "x99-8265"), Is.Null);
+            Assert.That(host.RunActionButton("grant-ap", "sph-basic-all4", "all4"), Is.Null);
+            Assert.That(host.RunActionButton("grant-ap", "sph-travel-row1", "x99-8289"), Is.Null); // Friend ×99
+            Assert.That(host.RunActionButton("grant-ap", "sph-travel-row2", "x1-8291"), Is.Null);  // Warp ×1
+            Assert.That(cheats.ItemGrants, Has.Count.EqualTo(7));
             Assert.That(cheats.ItemGrants[0].Items, Is.EqualTo(new uint[] { 0x2046 }));
+            Assert.That(cheats.ItemGrants[0].Amounts, Is.EqualTo(new uint[] { 1 }));
             Assert.That(cheats.ItemGrants[1].Items, Is.EqualTo(new uint[] { 0x2047 }));
+            Assert.That(cheats.ItemGrants[1].Amounts, Is.EqualTo(new uint[] { 99 }));
             Assert.That(cheats.ItemGrants[2].Items, Is.EqualTo(new uint[] { 0x2048 }));
             Assert.That(cheats.ItemGrants[3].Items, Is.EqualTo(new uint[] { 0x2049 }));
             Assert.That(cheats.ItemGrants[4].Items, Is.EqualTo(new uint[] { 0x2046, 0x2047, 0x2048, 0x2049 }));
             Assert.That(cheats.ItemGrants[4].Amounts, Is.EqualTo(new uint[] { 99, 99, 99, 99 }));
+            Assert.That(cheats.ItemGrants[5].Items, Is.EqualTo(new uint[] { 0x2061 }));
+            Assert.That(cheats.ItemGrants[5].Amounts, Is.EqualTo(new uint[] { 99 }));
+            Assert.That(cheats.ItemGrants[6].Items, Is.EqualTo(new uint[] { 0x2063 }));
+            Assert.That(cheats.ItemGrants[6].Amounts, Is.EqualTo(new uint[] { 1 }));
         }
 
         [Test]
@@ -350,7 +367,7 @@ ffxu.cheats.grant_item('power_sphere', 1, function() ffxu.log('cb:' .. tostring(
             Assert.That(cheats.Logs("state-check"), Does.Contain("btn:true:131"));
 
             // Bundled grant-ap sees ffxu.state.battle == true and refuses synchronously without queuing native grants
-            Assert.That(host.RunActionButton("grant-ap", "spheres-basic", "power"), Is.Null);
+            Assert.That(host.RunActionButton("grant-ap", "sph-basic-row1", "x1-8262"), Is.Null);
             Assert.That(host.RunActionButton("grant-ap", "party-ap-row", "100"), Is.Null);
             Assert.That(cheats.ItemGrants.Count, Is.EqualTo(grantsAtLoad), "grant-ap must refuse spheres synchronously in battle");
             Assert.That(cheats.ApGrants, Is.Empty, "grant-ap must refuse AP synchronously in battle");
