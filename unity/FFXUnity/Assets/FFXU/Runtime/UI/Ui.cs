@@ -976,7 +976,7 @@ namespace FFXU.Runtime.UI
                 if (GameHost.Instance?.Game is not { IsRunning: true } game) return PauseView.TitleBusy;
                 var s = GameHost.Instance.View.Current;
                 return PauseView.TitleRefusalFor(_saveController.Busy, game.LoadAvailability,
-                    s != null && s.World.Map == PcMenuRouting.TitleMap);
+                    s != null && CutsceneSkip.IsTitleOrBootMap(s.World.Map)); // the title or the logo it starts with
             };
             Pause.QuitToTitle = () => GameHost.Instance?.Game is { IsRunning: true } game && _saveController.QuitToTitle(game);
             Pause.QuickSaveAndQuit = () =>
