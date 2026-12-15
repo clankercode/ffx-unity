@@ -478,5 +478,66 @@ namespace FFXU.Tests.EditMode
                 UnityEngine.Object.DestroyImmediate(host);
             }
         }
+
+        [Test]
+        public void HiddenMessageMaskClearsOutsideBlitzInBattleAndWhenWindow4IsClosing()
+        {
+            var blitz = new BlitzState { Flags = BlitzState.FlagSetUp };
+            blitz.WindowMessage[4] = BlitzCards.TechGridMessage;
+            var menu = new BlitzTechMenuState();
+            Assert.That(menu.Decode(MakeBuffer(), BlitzTechMenuState.WireBytes), Is.True);
+
+            // Active window 4 (State == 2) in bltz0200: masks 0/1/4/5 in Remastered, 0/5 in Classic.
+            var openSnap = new FFXU.Api.Snapshot
+            {
+                Update = 50,
+                World = new FFXU.Api.World { Event = "bl/bltz0200", Language = 1 },
+            };
+            openSnap.Messages.Add(new FFXU.Api.Message { Window = 4, State = 2, Choice = 0, Flags = 8192 });
+            Assert.That(BlitzTechMenu.HiddenMessageMask(blitz, menu, openSnap, classic: false, blocked: false),
+                Is.EqualTo((1u << 0) | (1u << 1) | (1u << 4) | (1u << 5)));
+            Assert.That(BlitzTechMenu.HiddenMessageMask(blitz, menu, openSnap, classic: true, blocked: false),
+                Is.EqualTo((1u << 0) | (1u << 5)));
+
+            // Opening window 4 (State == 1) in bltz0200: hides immediately to avoid a 1-frame overlap flash.
+            var openingSnap = new FFXU.Api.Snapshot
+            {
+                Update = 51,
+                World = new FFXU.Api.World { Event = "bl/bltz0200", Language = 1 },
+            };
+            openingSnap.Messages.Add(new FFXU.Api.Message { Window = 4, State = 1, Choice = 0, Flags = 8192 });
+            Assert.That(BlitzTechMenu.HiddenMessageMask(blitz, menu, openingSnap, classic: false, blocked: false),
+                Is.EqualTo((1u << 0) | (1u << 1) | (1u << 4) | (1u << 5)));
+
+            // Closing window 4 (State == 3, fade-out while window 0 slot list reopens): must clear immediately!
+            var closingSnap = new FFXU.Api.Snapshot
+            {
+                Update = 52,
+                World = new FFXU.Api.World { Event = "bl/bltz0200", Language = 1 },
+            };
+            closingSnap.Messages.Add(new FFXU.Api.Message { Window = 4, State = 3, Choice = 0, Flags = 8192 });
+            Assert.That(BlitzTechMenu.HiddenMessageMask(blitz, menu, closingSnap, classic: false, blocked: false),
+                Is.EqualTo(0u), "closing window 4 must immediately stop hiding windows 0/1/4/5");
+
+            // Non-blitz room reusing window 4 (even if BlitzState/TechMenu were stale): must clear!
+            var otherRoom = new FFXU.Api.Snapshot
+            {
+                Update = 53,
+                World = new FFXU.Api.World { Event = "bs/bsil0000", Language = 1 },
+            };
+            otherRoom.Messages.Add(new FFXU.Api.Message { Window = 4, State = 2, Choice = 0, Flags = 0 });
+            Assert.That(BlitzTechMenu.HiddenMessageMask(blitz, menu, otherRoom, classic: false, blocked: false),
+                Is.EqualTo(0u), "non-blitz room must never inherit Set Techs hidden mask");
+
+            // Battle: must clear!
+            var battleSnap = new FFXU.Api.Snapshot
+            {
+                Update = 54,
+                World = new FFXU.Api.World { Event = "bl/bltz0200", Battle = true, Language = 1 },
+            };
+            battleSnap.Messages.Add(new FFXU.Api.Message { Window = 4, State = 2, Choice = 0, Flags = 0 });
+            Assert.That(BlitzTechMenu.HiddenMessageMask(blitz, menu, battleSnap, classic: false, blocked: false),
+                Is.EqualTo(0u), "battle must never inherit Set Techs hidden mask");
+        }
     }
 }

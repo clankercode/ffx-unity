@@ -671,7 +671,7 @@ namespace FFXU.Runtime.UI
                     if (MessageView.IsBlitzEvent(s.World.Event)) BlitzCards.Render(Blitz.State, Blitz.Scorers, s, _text, blitzBlocked);
                     else BlitzCards.Hide();
                     uint hiddenMask = (PickupToasts.Active ? game.PickupHidden(s.Update) : 0)
-                        | FFXU.Runtime.UI.Blitz.BlitzTechMenu.HiddenMessageMask(Blitz.State, Blitz.TechMenu, Looks.LiveLook.Classic, blitzBlocked);
+                        | FFXU.Runtime.UI.Blitz.BlitzTechMenu.HiddenMessageMask(Blitz.State, Blitz.TechMenu, s, Looks.LiveLook.Classic, blitzBlocked);
                     long renderBegan = MessageCost != null ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
                     Messages.Render(s, _text, hiddenMask);
                     if (MessageCost != null) messageCost = System.Diagnostics.Stopwatch.GetTimestamp() - renderBegan;
@@ -690,7 +690,7 @@ namespace FFXU.Runtime.UI
                     if (MessageView.IsBlitzEvent(s.World.Event))
                     {
                         uint hiddenMask = (PickupToasts.Active ? game.PickupHidden(s.Update) : 0)
-                            | FFXU.Runtime.UI.Blitz.BlitzTechMenu.HiddenMessageMask(Blitz.State, Blitz.TechMenu, Looks.LiveLook.Classic, blitzBlocked);
+                            | FFXU.Runtime.UI.Blitz.BlitzTechMenu.HiddenMessageMask(Blitz.State, Blitz.TechMenu, s, Looks.LiveLook.Classic, blitzBlocked);
                         Messages.Render(s, _text, hiddenMask);
                         BlitzTechMenu.Render(Blitz.State, Blitz.TechMenu, s, _text, Messages, blitzBlocked);
                     }
