@@ -532,4 +532,102 @@ public sealed class FieldPyrefliesTests
         // the widest head decides: a zero-width glint in the group (seen at ikai06 every other update) changes nothing
         Assert.That(PyreflyCardTracker.ScatteredHeads(new Vector3(3f, 2f, 0f), 8f), Is.True, "glints over the body");
     }
+
+    // ---- lane B428: Belgemine's farewell in lmyt01 (owner report 0218): denser, gathered lower ------------------------
+
+    private const string Lmyt01Core = "../../../FFX_Data/GameData/PS3Data/yonishi_data/dat_et/bat_eff/et_tex/tex/D3D11/15456_19_0_0_256_1024.dds.phyre";
+
+    [Test]
+    public void OnlyTheFarewellRoomIsBoosted()
+    {
+        Assert.That(FieldPyreflies.BoostIndex("lmyt01"), Is.GreaterThanOrEqualTo(0));
+        foreach (var other in new[] { "genk01", "znkd06", "zkrn00", "bvyt00", "lmyt00", "dome00", null })
+            Assert.That(FieldPyreflies.BoostIndex(other), Is.EqualTo(-1), $"{other ?? "no room"} keeps one fly per card");
+        var b = FieldPyreflies.Boosts[FieldPyreflies.BoostIndex("lmyt01")];
+        Assert.That(b.Extra, Is.InRange(1, 4), "denser, within the field's places");
+        // at the most cards seen live (12 per update), the flies and companions fit the field's places
+        Assert.That(12 * (1 + b.Extra), Is.LessThanOrEqualTo(FieldPyreflies.Capacity));
+    }
+
+    [Test]
+    public void CompanionsFlyLowerAndCloserToTheSwarmsMiddle()
+    {
+        var b = FieldPyreflies.Boosts[FieldPyreflies.BoostIndex("lmyt01")];
+        // the live farewell swarm: cards from 0.2 to 13 units up, centred near (164, 6, 1)
+        var centre = new Vector3(164f, 6f, 1f);
+        const float floor = 0.2f;
+        var cards = new[] { new Vector3(161.2f, 7.8f, 4.6f), new Vector3(167.6f, 9.9f, 2.3f), new Vector3(161.7f, 12.6f, -3.4f),
+            new Vector3(166.2f, 0.2f, 0.9f), new Vector3(168.9f, 2.0f, -2.2f) };
+        float cardHeight = 0, compHeight = 0, cardSpread = 0, compSpread = 0;
+        int n = 0;
+        for (int c = 0; c < cards.Length; c++)
+            for (int k = 0; k < b.Extra; k++)
+                for (float age = 0f; age < 6f; age += 0.5f)
+                {
+                    var p = FieldPyreflies.CompanionPlace(in b, cards[c], centre, floor, (uint)(c * 977 + 13), k, age);
+                    Assert.That(float.IsNaN(p.x) || float.IsNaN(p.y) || float.IsNaN(p.z), Is.False);
+                    Assert.That(p.y, Is.GreaterThanOrEqualTo(floor - b.Spread * 0.4f), "never far under the floor");
+                    compHeight += p.y - floor; cardHeight += cards[c].y - floor;
+                    compSpread += new Vector2(p.x - centre.x, p.z - centre.z).magnitude;
+                    cardSpread += new Vector2(cards[c].x - centre.x, cards[c].z - centre.z).magnitude;
+                    n++;
+                }
+        Assert.That(compHeight / n, Is.LessThan(cardHeight / n * 0.7f), "gathered lower than the game's cards");
+        Assert.That(compSpread / n, Is.LessThan(cardSpread / n * 1.05f), "no wider than the swarm");
+        // each companion keeps its own path: two of one fly are apart
+        var a0 = FieldPyreflies.CompanionPlace(in b, cards[0], centre, floor, 5u, 0, 1f);
+        var a1 = FieldPyreflies.CompanionPlace(in b, cards[0], centre, floor, 5u, 1, 1f);
+        Assert.That((a0 - a1).magnitude, Is.GreaterThan(0.05f));
+        // and moves smoothly: a 60th of a second moves it a little
+        var s0 = FieldPyreflies.CompanionPlace(in b, cards[0], centre, floor, 5u, 0, 1f);
+        var s1 = FieldPyreflies.CompanionPlace(in b, cards[0], centre, floor, 5u, 0, 1f + 1f / 60f);
+        Assert.That((s0 - s1).magnitude, Is.LessThan(0.2f));
+    }
+
+    [Test]
+    public void TheFarewellRoomPlacesCompanionsBesideEachCardsFlyAndGenk01DoesNot()
+    {
+        var smoke = new PyreSmoke(null);
+        EffectReplacements.Register(EffectReplacements.DeathKey, smoke, RemasterRuntime.PyrefliesSetting);
+        if (!PyreSmoke.Available) Assert.Ignore("PyreSmoke's shader does not run here");
+        var ctx = new EffectContext(1f / 60f, 0.0, null, null, true, null, Matrix4x4.identity);
+        // genk01: one placed fly per card, as before
+        var genk = new FieldPyreflies(smoke, () => false);
+        var g = Genk01Capture(Vector3.zero);
+        genk.EnterLevel("/map/genk/genk01/", smoke);
+        genk.Step(g.Frame, i => g.Ids[i], 100u, 1f, false, smoke);
+        genk.Place(smoke, 1f, in ctx);
+        Assert.That(genk.CompanionCount, Is.EqualTo(0));
+        Assert.That(smoke.PlacedShowing, Is.EqualTo(2));
+        genk.Kill();
+        // lmyt01: 4 cards (the shared sheets), each fly with its companions
+        var field = new FieldPyreflies(smoke, () => false);
+        var frame = new EffectDrawView.Frame();
+        var ids = new List<string>();
+        for (int c = 0; c < 4; c++)
+        {
+            ulong key = ((ulong)(0x500 + c) << 32) | 1u;
+            var at = new Vector3(160f + c * 2f, 6f + c * 2f, c);
+            IntroFireTests.AddSyntheticPyreflyQuad(frame, ids, "lmyt01-fp5", key, Lmyt01Core, at, 0.8f, new Color(0.5f, 0.45f, 0.3f, 0.7f));
+            for (int q = 0; q < 4; q++)
+                IntroFireTests.AddSyntheticPyreflyQuad(frame, ids, "lmyt01-fp5", key | 2u, SharedWisp, at - new Vector3(0f, q * 0.3f, 0f), 0.5f,
+                    new Color(0.2f, 0.8f, 0.6f, 0.4f), appendToLastDraw: q > 0);
+        }
+        field.EnterLevel("/map/lmyt/lmyt01/", smoke);
+        field.Step(frame, i => ids[i], 200u, 1f, false, smoke);
+        field.Place(smoke, 1f, in ctx);
+        var b = FieldPyreflies.Boosts[FieldPyreflies.BoostIndex("lmyt01")];
+        Assert.That(field.ActiveFlyCount, Is.EqualTo(4), "one tracked fly per card, as everywhere");
+        Assert.That(field.CompanionCount, Is.EqualTo(4 * b.Extra));
+        Assert.That(smoke.PlacedShowing, Is.EqualTo(4 * (1 + b.Extra)));
+        // a frame later the same handles move (no respawn)
+        field.Place(smoke, 1f, in ctx);
+        Assert.That(field.CompanionCount, Is.EqualTo(4 * b.Extra));
+        Assert.That(smoke.PlacedShowing, Is.EqualTo(4 * (1 + b.Extra)));
+        // the cards gone: the companions go with them
+        field.Step(new EffectDrawView.Frame(), _ => null, 260u, 1f, false, smoke);
+        field.Tick("lmyt01-fp5", in ctx);
+        field.Kill();
+        Assert.That(field.CompanionCount, Is.EqualTo(0));
+    }
 }
