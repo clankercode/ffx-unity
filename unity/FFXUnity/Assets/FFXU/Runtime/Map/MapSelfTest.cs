@@ -27,7 +27,7 @@ namespace FFXU.Runtime.RoomMap
         private static readonly float[] OpeningSteps = { 0, .14f, .28f, .42f, .56f, .7f, .85f, 1 };
         private static readonly Key[] Arrows = { Key.UpArrow, Key.DownArrow, Key.LeftArrow, Key.RightArrow };
         private readonly bool[] _arrows = new bool[4];
-        private string? _shots, _bench, _chestCheck, _primerCheck, _fogCheck, _walkError;
+        private string? _shots, _bench, _chestCheck, _primerCheck, _fogCheck, _fogClip, _walkError;
         private bool _started;
 
         private void Awake()
@@ -37,7 +37,9 @@ namespace FFXU.Runtime.RoomMap
             _chestCheck = GameSettings.Arg("map-chest-check");
             _primerCheck = GameSettings.Arg("map-primer-check");
             _fogCheck = GameSettings.Arg("map-fog-check");
+            _fogClip = GameSettings.Arg("map-fog-clip");
             MapRenderer.SkipLayers = GameSettings.Arg("map-layers") == "off";
+            MapRenderer.InstantFogForChecks = GameSettings.Flag("map-fog-instant");
         }
 
         private void Update()
@@ -99,6 +101,7 @@ namespace FFXU.Runtime.RoomMap
             else if (_chestCheck != null) yield return ChestCheck(map, host, _chestCheck, Late);
             else if (_primerCheck != null) yield return PrimerCheck(map, host, _primerCheck, Late);
             else if (_fogCheck != null) yield return FogCheck(map, host, _fogCheck, Late);
+            else if (_fogClip != null) yield return FogClip(map, host, _fogClip, Late);
             else yield return Shots(map, host, _shots!);
         }
 
@@ -689,6 +692,8 @@ namespace FFXU.Runtime.RoomMap
             {
                 Looks.LiveLook.Set(classic, "fog-check");
                 map.PollFog(game);
+                double animWait = Time.realtimeSinceStartupAsDouble + 1.5;
+                while (map.FogAnimating && Time.realtimeSinceStartupAsDouble < animWait) yield return null;
                 for (int k = 0; k < 6; k++) yield return null;
                 yield return CapturePair(map, dir, prefix);
                 ui.Pause.Open(host, game, false);
@@ -824,6 +829,135 @@ namespace FFXU.Runtime.RoomMap
             }
             yield return CaptureTriple("reload-remastered", false);
             Finish(true, $"level={map.Level} before={beforeBits} walk1={afterWalkBits} hiddenWalk2={afterHiddenBits} reload={reloadBits} share={map.FogRevealedShare:F3}; pictures in {dir}");
+        }
+
+        /// <summary>
+        /// Lane B397 (fog-reveal): <c>--map-fog-clip=DIR [--map-fog-tag=NAME] [--map-fog-instant] [--map-fog-settings]</c>.
+        /// Captures a 60 fps clip of the minimap while walking into unseen fog cells (and, when <c>--map-fog-settings</c>
+        /// is passed, captures Settings › Interface scrolled to "Minimap: fog of war" at the current window size and
+        /// <c>--ui-scale</c>).
+        /// </summary>
+        private IEnumerator FogClip(MapView map, GameHost host, string dir, Func<bool> late)
+        {
+            if (!Path.IsPathRooted(dir)) dir = Path.Combine(Paths.Data, dir);
+            dir = Path.GetFullPath(dir);
+            Directory.CreateDirectory(dir);
+            var game = host.Game!;
+            var ui = UI.Ui.Instance;
+            if (ui == null) { Finish(false, "no UI host for fog clip"); yield break; }
+
+            string tag = GameSettings.Arg("map-fog-tag") ?? (Looks.LiveLook.Classic ? "classic" : MapRenderer.InstantFogForChecks ? "before-remastered" : "after-remastered");
+
+            if (GameSettings.Flag("map-fog-settings"))
+            {
+                double warmEnd = Time.realtimeSinceStartupAsDouble + 15.0;
+                while (!late() && !ui.Pause.Warm && Time.realtimeSinceStartupAsDouble < warmEnd) yield return null;
+                if (!ui.Pause.Warm) { Finish(false, "PauseView did not warm up"); yield break; }
+                ui.Pause.Open(host, game, false);
+                yield return null;
+                ui.Pause.SelectHome(UI.PauseView.HomeRow.Settings);
+                ui.Pause.SetCategoryForTest(UI.OptionsPanel.InterfacePage);
+                yield return null;
+                ui.Pause.Options.FocusAndStepRowForTest(UI.OptionsPanel.InterfacePage, "Minimap: fog of war", 0);
+                for (int k = 0; k < 8; k++) yield return null;
+                yield return Shot(dir, tag);
+                ui.Pause.Resume();
+                for (int k = 0; k < 4; k++) yield return null;
+                Finish(true, $"settings shot {tag}.png in {dir} ({Screen.width}x{Screen.height}, uiScale={UserSettings.Current.UiScale:0.##})");
+                yield break;
+            }
+
+            map.PollFog(game);
+            if (!map.FogRoomActive || !map.FogMaskingNow)
+            {
+                Finish(false, $"expected active fog in {map.Level}, got {map.FogSummary}");
+                yield break;
+            }
+
+            // Pick a reachable unrevealed goal to walk into.
+            var walk = map.RoomData?.Walk;
+            if (walk == null || walk.Vertices.Length < 3) { Finish(false, "no walk mesh for fog clip"); yield break; }
+            var origin = map.PlayerAt;
+            Vector3? goal = null;
+            float bestScore = -1f;
+            int vertexCount = walk.Vertices.Length / 3;
+            int stride = Math.Max(1, vertexCount / 300);
+            for (int i = 0; i < vertexCount; i += stride)
+            {
+                int b = i * 3;
+                var v = MapData.World(walk.Vertices[b], walk.Vertices[b + 1], walk.Vertices[b + 2]);
+                float d = Flat(v - origin).magnitude;
+                if (d < 160f || d > 380f) continue;
+                var path = MapRoute.Find(walk, origin, v);
+                if (path.Count < 2) continue;
+                float score = d + (map.IsFogRevealed(v) ? 0f : 10000f);
+                if (score > bestScore) { bestScore = score; goal = v; }
+            }
+            if (goal == null) { Finish(false, $"no walk goal found from {origin:F1}"); yield break; }
+            var way = MapRoute.Find(walk, origin, goal.Value);
+            if (way.Count == 0) { Finish(false, "no path to walk goal"); yield break; }
+
+            QualitySettings.vSyncCount = 0;
+            Application.targetFrameRate = 60;
+            for (int k = 0; k < 10; k++) yield return null;
+
+            int beforeBits = map.FogRevealedBits;
+            string clipDir = Path.Combine(dir, tag);
+            var clip = new UI.Battle.Overdrive.FrameClip(clipDir, 300);
+            var endOfFrame = new WaitForEndOfFrame();
+
+            // 15 frames standing before walking.
+            for (int k = 0; k < 15; k++)
+            {
+                yield return endOfFrame;
+                clip.Frame(host.View.Current?.Update ?? 0);
+            }
+
+            // Walk into unseen cells while capturing at 60 fps.
+            host.Capture(this, true);
+            float side = 1f;
+            double walkStart = Time.realtimeSinceStartupAsDouble, lastMove = walkStart;
+            var lastPos = map.PlayerAt;
+            int animFrames = 0;
+            while (!late() && clip.Frames < 240)
+            {
+                double now = Time.realtimeSinceStartupAsDouble;
+                var p = map.PlayerAt;
+                if (Flat(p - lastPos).sqrMagnitude > 1f) { lastPos = p; lastMove = now; }
+                if (now - lastMove > 5.0) { Steer(host, Vector3.zero, side); host.Capture(this, false); clip.Close(); Finish(false, $"stuck walking in fog clip at {p:F1}"); yield break; }
+                if (Flat(goal.Value - p).magnitude <= 30f || now - walkStart >= 3.2) break;
+                int near = 0;
+                float nearest = float.MaxValue;
+                for (int i = 0; i < way.Count; i++)
+                {
+                    float d = Flat(way[i] - p).sqrMagnitude;
+                    if (d < nearest) { nearest = d; near = i; }
+                }
+                int aim = Mathf.Min(near + 1, way.Count - 1);
+                while (aim < way.Count - 1 && Flat(way[aim] - p).sqrMagnitude < 36f) aim++;
+                Steer(host, Flat(way[aim] - p), side);
+                if (map.FogAnimating) animFrames++;
+                yield return endOfFrame;
+                clip.Frame(host.View.Current?.Update ?? 0);
+            }
+            Steer(host, Vector3.zero, side);
+            host.Capture(this, false);
+
+            // 48 frames (~0.8 s) standing after stopping so the final reveal fade settles on camera.
+            for (int k = 0; k < 48 && clip.Frames < 300; k++)
+            {
+                if (map.FogAnimating) animFrames++;
+                yield return endOfFrame;
+                clip.Frame(host.View.Current?.Update ?? 0);
+            }
+
+            double drain = Time.realtimeSinceStartupAsDouble + 20.0;
+            while (clip.Pending > 0 && Time.realtimeSinceStartupAsDouble < drain) yield return null;
+            clip.Close();
+
+            int afterBits = map.FogRevealedBits;
+            bool ok = afterBits > beforeBits && clip.Frames >= 60;
+            Finish(ok, $"clip={tag} look={(Looks.LiveLook.Classic ? "Classic" : "Remastered")} instant={MapRenderer.InstantFogForChecks} bits={beforeBits}->{afterBits} frames={clip.Frames} skipped={clip.Skipped} animFrames={animFrames} dir={clipDir}");
         }
 
         private static IEnumerator Shot(string dir, string name)

@@ -454,14 +454,14 @@ namespace FFXU.Tests
                 Build();
                 var options = _view.Options;
                 options.Show(null, null);
-                Assert.That(options.TryRowTextForTest(OptionsPanel.InterfacePage, "Show room number", out string before), Is.True);
+                Assert.That(options.TryRowTextForTest(OptionsPanel.InterfacePage, "Minimap: room number", out string before), Is.True);
                 Assert.That(before, Does.Contain(BuildFlavor.IsDev ? "On" : "Off"));
-                Assert.That(options.FocusAndStepRowForTest(OptionsPanel.InterfacePage, "Show room number", 1), Is.True);
+                Assert.That(options.FocusAndStepRowForTest(OptionsPanel.InterfacePage, "Minimap: room number", 1), Is.True);
                 Assert.That(UserSettings.Current.Minimap.RoomNumber, Is.EqualTo(BuildFlavor.IsDev ? 0 : 1));
-                Assert.That(options.TryRowTextForTest(OptionsPanel.InterfacePage, "Show room number", out string after), Is.True);
+                Assert.That(options.TryRowTextForTest(OptionsPanel.InterfacePage, "Minimap: room number", out string after), Is.True);
                 Assert.That(after, Does.Contain(BuildFlavor.IsDev ? "Off" : "On"));
                 // Step back so the in-memory setting is left as it started.
-                Assert.That(options.FocusAndStepRowForTest(OptionsPanel.InterfacePage, "Show room number", 1), Is.True);
+                Assert.That(options.FocusAndStepRowForTest(OptionsPanel.InterfacePage, "Minimap: room number", 1), Is.True);
             }
             finally
             {
