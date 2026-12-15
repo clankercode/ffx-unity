@@ -400,9 +400,13 @@ namespace FFXU.Runtime.SelfTests
                 Finish(false, $"sell-all mismatch: sold={countDrop} (want {expectedBatchCount}), gilGain={gilGain} (want {expectedBatchGil}), remainingMarked={shop.Model.SellMarkedCount}");
                 yield break;
             }
-            if (shop.Model.RowMarks.Count == 0 || shop.Model.RowMarks[0] != EquipmentMark.Favourite)
+            bool favSurvived = store.GetMark(in favId) == EquipmentMark.Favourite
+                && shop.Model.DisplayToGame.Count > 0
+                && shop.Model.DisplayToGame[0] < shop.State.Sell.Count
+                && store.GetMark(GearIdentity.FromShopEntry(shop.State.Sell[shop.Model.DisplayToGame[0]])) == EquipmentMark.Favourite;
+            if (!favSurvived)
             {
-                Finish(false, "Favourite weapon did not survive Sell All Marked");
+                Finish(false, "Favourite weapon did not survive Sell All Marked or is no longer pinned first");
                 yield break;
             }
             yield return Capture($"{_prefix}07-shop-after-sell-marked.png");
@@ -464,9 +468,9 @@ namespace FFXU.Runtime.SelfTests
             yield return CloseMenusToField(host, ui);
             if (_done) yield break;
 
-            // 7. Request battle and open the Battle Weapon list.
-            if (!host.Game!.RequestBattle(57, 0, 1))
-            { Finish(false, $"RequestBattle(57) refused: {host.Game.LastError}"); yield break; }
+            // 7. Request a standard non-tutorial battle and open the Battle Weapon list.
+            if (!host.Game!.RequestBattle(34, 0, 0))
+            { Finish(false, $"RequestBattle(34) refused: {host.Game.LastError}"); yield break; }
 
             yield return WaitUntil(() => host.View.Current is { } bs && bs.World.Battle && ui.Battle.PanelOpen
                 && BattleData.Shared.View.List.Open && BattleData.Shared.View.List.Depth == 0,
