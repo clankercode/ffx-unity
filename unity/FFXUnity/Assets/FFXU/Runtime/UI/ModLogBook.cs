@@ -13,6 +13,8 @@ namespace FFXU.Runtime.UI
         public long Ticks;
         public string ModId, ModName, Text;
         public bool Error;
+        /// <summary><see cref="Format"/>'s text, made once when the page first shows the line.</summary>
+        internal string Shown;
 
         /// <summary>"12:04:31 · Primer Helper · text": what the page and Copy show.</summary>
         public string Format() => new DateTime(Ticks).ToString("HH:mm:ss") + " · " + ModName + " · " + Text;
@@ -52,6 +54,15 @@ namespace FFXU.Runtime.UI
         {
             if ((uint)i >= (uint)_count) throw new ArgumentOutOfRangeException(nameof(i));
             return Ring[(_first + i) % Capacity];
+        }
+
+        /// <summary>Line <paramref name="i"/> as the page shows it, made once a line (a rebuild after a new line makes
+        /// only the new line's text).</summary>
+        public static string Formatted(int i)
+        {
+            if ((uint)i >= (uint)_count) throw new ArgumentOutOfRangeException(nameof(i));
+            int at = (_first + i) % Capacity;
+            return Ring[at].Shown ?? (Ring[at].Shown = Ring[at].Format());
         }
 
         public static void Clear()

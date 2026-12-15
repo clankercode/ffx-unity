@@ -87,8 +87,12 @@ Changed from plain Lua:
 
 **Time budgets.** Each call into a mod has a budget of real time: loading (the entry script) 100 ms, a `frame`
 handler 2 ms, any other handler 4 ms. A hook counts the interpreter's instructions and reads the clock every 256 of
-them. Over the budget, the call is stopped with an error that `pcall` cannot catch, and the mod stops ("stopped
-after 4 ms (its budget): an endless loop?"). A `while true do end` costs the frame its budget and no more.
+them. Over the budget, the call is stopped with an error that `pcall` cannot catch, and the mod stops. The Mods page
+and the toast say "<mod> took too long and was stopped; see Mods › Logs" (API 22 wording, every mod), and the log keeps
+the detail ("update: over its 4 ms budget"). Turning the mod on again from its row on the Mods page restarts it at once.
+A `while true do end` costs the frame its budget and no more. Work FFXU does for a mod inside one of its calls (building
+a result table, a read-only wrapper, a lazy list's row) is host work: it is not counted against the mod's budget (up
+to 50 ms of credit a call). Long work of the mod's own goes in `ffxu.task` (API 22) in slices.
 A mod's first three calls after it loads or reloads get the loading budget, since they also pay one-time warm-up
 (the runtime compiling the paths they take, a first window build) that a busy machine can stretch past 4 ms.
 A call over its time that has done little work (under 20,000 steps) is not stopped: the time went to the host (a
@@ -1028,10 +1032,12 @@ compilation sphere's own screen are allowed.
 
 ### The bundled mod: Primer Helper
 
-`StreamingAssets/mods/primer-helper` (`api = 18`, `enabled = false`, `cheats = true`) shows on the compilation sphere's
+`StreamingAssets/mods/primer-helper` (`api = 22`, `enabled = true` since B396, `cheats = true`) shows on the compilation sphere's
 own screen and when toggled from Esc › Mods: the primers known, the missing ones by number (Primer I..XXVI) or
-**All 26 primers known.**, and after **Scan all my saves** one row a save that holds a missing primer (the save holding
-the most first) with the primers it holds. Its cheat-gated buttons are **Learn all primers from my saves** and
+**All 26 primers known.**, and after **Scan all my saves** the 8 saves holding the most missing primers ("Save 200 (5)",
+ranked on the host with `ffxu.primers.holding`), then "... N more saves"; selecting a row lists that save's primers.
+Thousands of saves stay within its budget (5,000 in the tests). Settings from before B396 get it on once: an old
+"on" entry (it was off by default) is dropped as the default now, and an explicit "off" stays. Its cheat-gated buttons are **Learn all primers from my saves** and
 **Learn all 26**. Its toasts lead with what happened or why not (`Primer Helper: cheats are off`,
 `Primer Helper: no saves scanned yet`, `Primer Helper: not in battle`, `Primer Helper: learned 23 primers (III, IV, …)`), and a count in one is the number
 the button shows: the primers not known yet, not all the saves hold.
@@ -1119,6 +1125,50 @@ that `bltz0000`/`bltz0002` append to on every goal before `bltz0201` commits the
 Bundled mod `StreamingAssets/mods/blitz-scorers` (`api = 21`, on by default) uses these APIs to add a "Top Scorers"
 section to the half-time intermission card and a compact bottom-right "Top Scorers" window during League and Tournament
 matches.
+
+## API version 22
+
+`api = 22` in `mod.toml` (lane B396, primer-scan-budget). Everything in API 1 to 21 stays; older mods (`api <= 21`) see
+none of the API 22 additions. The host-work rule and the budget-stop wording (see **Time budgets**) apply to every mod.
+
+### `ffxu.task(fn)`: long work, a slice a frame
+
+`ffxu.task(fn)` runs `fn` as a coroutine. FFXU resumes it once a frame (after the `frame` event); each resume has its
+own event budget (4 ms), so work that would never fit one call fits when it yields between slices. A task that
+returns is done; one that errs, or runs past its budget without yielding, stops its mod like any handler. A mod's tasks
+stop with it (stop, reload, turned off). Returns `true`, or `nil, reason` (`"8 tasks are already running"`); `fn`
+must be a function. At most 8 tasks a mod.
+
+```lua
+-- count the primers every scanned save holds, 200 saves a frame
+ffxu.on("primers_scanned", function()
+  local r = ffxu.primers.last()
+  ffxu.task(function()
+    local total = 0
+    for i = 1, #r.saves do
+      total = total + r.saves[i].count
+      if i % 200 == 0 then coroutine.yield() end
+    end
+    ffxu.log("primers across all saves: " .. total)
+  end)
+end)
+```
+
+### Primers with many saves
+
+| Name | What it does |
+| --- | --- |
+| `ffxu.primers.last()` | Same shape and values as API 18, but `saves` and each `holders[n]` are lazy read-only lists: `#`, indexing, `ipairs` and `pairs` work as on a plain list, and a row is built (as host work) only when read. A handler that reads the counts of a 5,000-save scan costs a few hundred steps. |
+| `ffxu.primers.holding(mask[, most])` | The saves of the last scan holding any primer in `mask` (bit n-1 is primer n), the save holding the most first (ties: the order of `saves`), at most `most` rows (default 8, up to 64): `{ total, rows = { { index, name, count, mask }, ... } }`. `total` counts every such save; `index` is into `last().saves`; `mask` is the bits of `mask` it holds. `nil` before any scan finished. One pass on the host. |
+
+### Esc › Mods › Logs
+
+The last row of Esc › Mods (and the Home Mods row turns on once a mod has a log line, even with no actions) opens the
+mods' log: the last 1,000 lines every mod wrote (`ffxu.log`, `print`, its errors and why it stopped), one a line as
+`time · mod · text`, newest last, errors in the error colour. A bar above the lines: the mod filter (All mods, then
+each mod with a line; Confirm or a click steps on), **Copy** (the lines shown, errors marked `[error]`), **Clear**, and
+**Open log folder** (the folder of `Player.log` on a desktop; elsewhere it says there is none). Up/Down walk the lines,
+Left/Right the bar, Back returns to the mods. The page rebuilds only when a line comes.
 
 ## Live reload
 
