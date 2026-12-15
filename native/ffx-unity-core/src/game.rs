@@ -247,6 +247,8 @@ pub(crate) struct Game {
     /// Lane B289: `ffxu_arena_state`'s held binary buffer (only filled while slot 0xb is open).
     pub(crate) arena: Vec<u8>,
     pub(crate) equipment: Vec<u8>,
+    /// Lane B371 (map-fog): cached guide fog bitmap and generation counter.
+    pub(crate) map_fog: crate::abi::map::MapFogCache,
     /// Lane B151: `ffxu_items_state`'s held binary buffer (only filled while Items is open).
     pub(crate) items: Vec<u8>,
     /// Lane B162: `ffxu_status_state` and `ffxu_overdrive_menu_state` held buffers.
@@ -420,6 +422,7 @@ impl Game {
             shop: Vec::new(),
             arena: Vec::new(),
             equipment: Vec::new(),
+            map_fog: crate::abi::map::MapFogCache::default(),
             items: Vec::new(),
             status_page: Vec::new(),
             overdrive_menu: Vec::new(),
@@ -1311,6 +1314,7 @@ mod tests {
             shop: Vec::new(),
             arena: Vec::new(),
             equipment: Vec::new(),
+            map_fog: crate::abi::map::MapFogCache::default(),
             items: Vec::new(),
             status_page: Vec::new(),
             overdrive_menu: Vec::new(),
@@ -1379,6 +1383,7 @@ mod tests {
             shop: Vec::new(),
             arena: Vec::new(),
             equipment: Vec::new(),
+            map_fog: crate::abi::map::MapFogCache::default(),
             items: Vec::new(),
             status_page: Vec::new(),
             overdrive_menu: Vec::new(),
@@ -1446,6 +1451,7 @@ mod tests {
             shop: Vec::new(),
             arena: Vec::new(),
             equipment: Vec::new(),
+            map_fog: crate::abi::map::MapFogCache::default(),
             items: Vec::new(),
             status_page: Vec::new(),
             overdrive_menu: Vec::new(),

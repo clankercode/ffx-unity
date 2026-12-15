@@ -67,6 +67,10 @@ Shader "Hidden/FFXU/Map/Surface"
                 gone = gone || cover < .02;
             }
             if (gone) discard;
+            #ifdef FFXU_MAP_FOG
+            float fogVis = MapFogVisibility(MapFogReveal(i.world.xz));
+            if (fogVis < .01) discard;
+            #endif
             float3 g = saturate(Curve(c.rgb * _ffx_colour_scale));
             float lum = dot(g, float3(.299, .587, .114));
             float3 ramp = lerp(_MapDark.rgb, _MapLight.rgb, smoothstep(.02, .85, lum));
@@ -79,9 +83,16 @@ Shader "Hidden/FFXU/Map/Surface"
             float fade = max(smoothstep(_MapFade.x * .4, _MapFade.x, away), .9 * smoothstep(_MapFade.y, _MapFade.z, height));
             fade = max(fade, .9 * smoothstep(40, 220, -height));
             col = lerp(col, _MapBack.rgb, fade);
+            #ifdef FFXU_MAP_FOG
+            col = lerp(_MapBack.rgb, col, fogVis);
+            #endif
             Targets o;
             o.colour = float4(MapLinear(col), cover);
+            #ifdef FFXU_MAP_FOG
+            o.aux = float4(MapOctEncode(n), i.depth, (1 - fade) * fogVis);
+            #else
             o.aux = float4(MapOctEncode(n), i.depth, 1 - fade);
+            #endif
             return o;
         }
         ENDHLSL
@@ -91,6 +102,7 @@ Shader "Hidden/FFXU/Map/Surface"
             HLSLPROGRAM
             #pragma vertex Vert
             #pragma fragment Frag
+            #pragma multi_compile _ FFXU_MAP_FOG
             ENDHLSL
         }
         Pass
@@ -101,6 +113,7 @@ Shader "Hidden/FFXU/Map/Surface"
             HLSLPROGRAM
             #pragma vertex Vert
             #pragma fragment Frag
+            #pragma multi_compile _ FFXU_MAP_FOG
             ENDHLSL
         }
     }

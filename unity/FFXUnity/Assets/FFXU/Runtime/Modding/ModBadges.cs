@@ -8,7 +8,7 @@ using UnityEngine;
 
 namespace FFXU.Modding
 {
-    /// <summary>One badge registered for a battler (built-in or Lua mod API 19).</summary>
+    /// <summary>One badge registered for a battler (built-in or Lua mod API 20).</summary>
     public sealed class ModBadge
     {
         public const string BuiltInModId = "__builtin__";

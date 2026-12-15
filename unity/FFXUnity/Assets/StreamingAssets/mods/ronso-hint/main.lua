@@ -1,4 +1,4 @@
--- Ronso Rage hint (FFXU's own Lua mod, API 19): in battle, while Kimahri has joined the party, registers the small
+-- Ronso Rage hint (FFXU's own Lua mod, API 20): in battle, while Kimahri has joined the party, registers the small
 -- original Ronso icon in the shared over-head badge row above each living enemy whose Lancet command (`ronso_rage`)
 -- Kimahri has not learnt yet. Purely event-driven (battle_start, enemies_changed, rage_learnt, battle_end,
 -- room_enter): no per-update work and 0 B of GC a frame while icons are shown.

@@ -353,25 +353,25 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
-        public void Api19LuaBadgesApiIsolationValidationAndBattlerCounters()
+        public void Api20LuaBadgesApiIsolationValidationAndBattlerCounters()
         {
-            string dir = Path.Combine(Path.GetTempPath(), "ffxu-api19-" + Guid.NewGuid().ToString("N"));
+            string dir = Path.Combine(Path.GetTempPath(), "ffxu-api20-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(dir);
             try
             {
-                // API 18 mod must NOT see ffxu.badges or doom_counter / status_counters
-                string m18 = Path.Combine(dir, "old18");
-                Directory.CreateDirectory(m18);
-                File.WriteAllText(Path.Combine(m18, "mod.toml"), "id = \"old18\"\nname = \"Old 18\"\nversion = \"1.0.0\"\napi = 18\nenabled = true\n");
-                File.WriteAllText(Path.Combine(m18, "main.lua"),
-                    "ffxu.on('update', function() local e = ffxu.state.enemies[1] " +
-                    "ffxu.log(tostring(ffxu.badges) .. ' ' .. tostring(e and e.doom_counter) .. ' ' .. tostring(e and e.status_counters)) end)");
-
-                // API 19 mod tests set/remove/clear, validation, and read-only counters
-                string m19 = Path.Combine(dir, "new19");
+                // API 19 mod must NOT see ffxu.badges or doom_counter / status_counters
+                string m19 = Path.Combine(dir, "old19");
                 Directory.CreateDirectory(m19);
-                File.WriteAllText(Path.Combine(m19, "mod.toml"), "id = \"new19\"\nname = \"New 19\"\nversion = \"1.0.0\"\napi = 19\nenabled = true\n");
-                File.WriteAllText(Path.Combine(m19, "main.lua"), @"
+                File.WriteAllText(Path.Combine(m19, "mod.toml"), "id = \"old19\"\nname = \"Old 19\"\nversion = \"1.0.0\"\napi = 19\nenabled = true\n");
+                File.WriteAllText(Path.Combine(m19, "main.lua"),
+                    "ffxu.on('update', function() local e = ffxu.state.enemies[1] " +
+                    "ffxu.log(tostring(ffxu.badges) .. ' ' .. tostring(e and e.doom_counter) .. ' ' .. tostring(e and e.doom_start) .. ' ' .. tostring(e and e.status_counters)) end)");
+
+                // API 20 mod tests set/remove/clear, validation, and read-only counters
+                string m20 = Path.Combine(dir, "new20");
+                Directory.CreateDirectory(m20);
+                File.WriteAllText(Path.Combine(m20, "mod.toml"), "id = \"new20\"\nname = \"New 20\"\nversion = \"1.0.0\"\napi = 20\nenabled = true\n");
+                File.WriteAllText(Path.Combine(m20, "main.lua"), @"
 ffxu.on('update', function()
   local e = ffxu.state.enemies[1]
   if not e then return end
@@ -403,22 +403,22 @@ end)
 
                 var host = new ModHost(services, state, _ => true, () => 0);
                 host.LoadAll(dir, null);
-                Assert.That(host.Find("old18").Running, Is.True, host.Find("old18").Error);
-                Assert.That(host.Find("new19").Running, Is.True, host.Find("new19").Error);
+                Assert.That(host.Find("old19").Running, Is.True, host.Find("old19").Error);
+                Assert.That(host.Find("new20").Running, Is.True, host.Find("new20").Error);
 
                 host.Fire(ModEvent.Update);
 
-                Assert.That(services.Logs, Does.Contain("old18:nil nil nil"), "API 18 mod must not see API 19 additions");
-                Assert.That(services.Logs, Does.Contain("new19:counters=3/3 slp=4 shl=nil"));
-                Assert.That(services.Logs, Does.Contain("new19:guards=false,false,false"));
-                var badge = host.Badges.Find("new19", 20, "tag");
+                Assert.That(services.Logs, Does.Contain("old19:nil nil nil nil"), "API 19 mod must not see API 20 additions");
+                Assert.That(services.Logs, Does.Contain("new20:counters=3/3 slp=4 shl=nil"));
+                Assert.That(services.Logs, Does.Contain("new20:guards=false,false,false"));
+                var badge = host.Badges.Find("new20", 20, "tag");
                 Assert.That(badge, Is.Not.Null);
                 Assert.That(badge.Text, Is.EqualTo("MARK"));
                 Assert.That(badge.Priority, Is.EqualTo(50));
 
                 // Disabling the mod removes all of its badges cleanly
-                host.SetEnabled("new19", false);
-                Assert.That(host.Badges.CountForMod("new19"), Is.EqualTo(0), "stopping a mod clears its badges");
+                host.SetEnabled("new20", false);
+                Assert.That(host.Badges.CountForMod("new20"), Is.EqualTo(0), "stopping a mod clears its badges");
             }
             finally
             {
