@@ -406,26 +406,27 @@ namespace FFXU.Runtime.Effects
                     && m.Vertices == d.Vertices && m.Texture == d.Texture)
                 {
                     int group = EffectBlend.Group(in d);
-                    if (group > 4 && EffectBlend.TrianglesScrambled(_atMix, in d, a.Positions, a.Colours, m.First, null, 0, useFlags: false))
-                        continue;
-                    for (int g = 0; g + group <= d.Vertices; g += group)
+                    if (group <= 4 || !EffectBlend.TrianglesScrambled(_atMix, in d, a.Positions, a.Colours, m.First, null, 0, useFlags: false))
                     {
-                        bool jumped = false;
-                        for (int k = g; k < g + group && !jumped; k++)
+                        for (int g = 0; g + group <= d.Vertices; g += group)
                         {
-                            var p = a.Positions[m.First + k];
-                            jumped = Blendable(p, a.Colours[m.First + k]) && (_atMix.Positions[d.First + k] - p).sqrMagnitude > warp2;
-                        }
-                        if (jumped) continue;
-                        for (int k = g; k < g + group; k++)
-                        {
-                            var p = a.Positions[m.First + k];
-                            var c = a.Colours[m.First + k];
-                            var bp = _atMix.Positions[d.First + k];
-                            var bc = _atMix.Colours[d.First + k];
-                            if (!Blendable(p, c) || !Blendable(bp, bc)) continue;
-                            _atMix.Positions[d.First + k] = Vector3.LerpUnclamped(p, bp, w);
-                            _atMix.Colours[d.First + k] = Color.LerpUnclamped(c, bc, w);
+                            bool jumped = false;
+                            for (int k = g; k < g + group && !jumped; k++)
+                            {
+                                var p = a.Positions[m.First + k];
+                                jumped = Blendable(p, a.Colours[m.First + k]) && (_atMix.Positions[d.First + k] - p).sqrMagnitude > warp2;
+                            }
+                            if (jumped) continue;
+                            for (int k = g; k < g + group; k++)
+                            {
+                                var p = a.Positions[m.First + k];
+                                var c = a.Colours[m.First + k];
+                                var bp = _atMix.Positions[d.First + k];
+                                var bc = _atMix.Colours[d.First + k];
+                                if (!Blendable(p, c) || !Blendable(bp, bc)) continue;
+                                _atMix.Positions[d.First + k] = Vector3.LerpUnclamped(p, bp, w);
+                                _atMix.Colours[d.First + k] = Color.LerpUnclamped(c, bc, w);
+                            }
                         }
                     }
                 }
@@ -668,6 +669,13 @@ namespace FFXU.Runtime.Effects
         {
             _atHead.Head = headTicks;
             AtOneDraw(Capture.Update, forceCpu: false);
+        }
+
+        /// <summary>Lane B383 review, for EditMode tests: runs <see cref="AppendBlend"/> into a fresh <see cref="AtOneMixForTest"/>.</summary>
+        internal void AtOneAppendBlendForTest(Frame a, Frame b, float w, double span, float share)
+        {
+            _atMix.Clear();
+            AppendBlend(a, b, w, span, share);
         }
 
         internal int AtOneMeshUploadsForTest => _atMeshUploads;
