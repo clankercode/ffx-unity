@@ -223,7 +223,8 @@ namespace FFXU.Runtime.UI.FieldMenu
             Driver.TabKindsFrom(State);
             bool classic = Looks.LiveLook.Classic;
             Layer.EnableInClassList("equip-classic", classic);
-            ulong key = Key(_buffer, n, s, Hover, ScrollKey, classic, text.Language);
+            ulong key = Key(_buffer, n, s, Hover, ScrollKey, classic, text.Language)
+                ^ ((ulong)(uint)ExtraRebuildKey * 0x9e3779b97f4a7c15UL);
             if (_hasKey && key == _key) return;
             // lane B373: a record from between two of the game's places keeps the frame last drawn (its layout);
             // the key isn't stored, so every update asks again
@@ -271,6 +272,12 @@ namespace FFXU.Runtime.UI.FieldMenu
 
         /// <summary>A number that changes when the page scrolls (part of the rebuild key).</summary>
         protected abstract int ScrollKey { get; }
+
+        /// <summary>Optional extra page-local state folded into the rebuild key (e.g. Aeons' refused-abilities view).</summary>
+        protected virtual int ExtraRebuildKey => 0;
+
+        /// <summary>True on a frame where the page itself consumed keyboard/pad input to start a driver goal.</summary>
+        protected virtual bool SuppressPlayerActed => false;
 
         protected void SetFooter(string help, string hint)
         {
@@ -345,7 +352,7 @@ namespace FFXU.Runtime.UI.FieldMenu
         internal ExtraSituation Situation => ExtraSituation.From(State);
         protected static double Now => Time.realtimeSinceStartupAsDouble;
 
-        private void OnBack()
+        protected virtual void OnBack()
         {
             if (!_open || !State.Open) return;
             Driver.Back(Situation, Now);
@@ -397,7 +404,8 @@ namespace FFXU.Runtime.UI.FieldMenu
                 && (s.Menus.MainMask & (1u << Bit)) != 0 && State.Open;
             bool effectiveBlocked = blocked || host.Captured || RoomMap.MapView.Active || StateOverlay.FullOpen;
             Tick(menuOpen && !effectiveBlocked);
-            bool acted = !effectiveBlocked && (Driver.Busy || _owned != 0) && EquipmentPage.PlayerActedThisFrame();
+            bool acted = !effectiveBlocked && !SuppressPlayerActed && !Driver.Leaving
+                && (Driver.Busy || _owned != 0) && EquipmentPage.PlayerActedThisFrame();
             if (!menuOpen || effectiveBlocked) ClearOwned(host, MaskAll);
             else if (acted) ClearOwned(host, MaskNav);
             int scan = Driver.NextScan(Situation, menuOpen, effectiveBlocked, acted, now);
