@@ -15,9 +15,24 @@ namespace FFXU.Tests.EditMode
         [TestCase("--no-portrait-crop")]
         public void LaneB402FlagIsInDevTools(string flag)
         {
-            string doc = Path.GetFullPath(Path.Combine(Application.dataPath, "..", "..", "..", "docs", "dev-tools.md"));
-            Assert.That(File.Exists(doc), Is.True, doc + " is missing");
-            StringAssert.Contains("`" + flag, File.ReadAllText(doc), flag + " is not written up in docs/dev-tools.md");
+            string? doc = FindDevToolsDoc();
+            Assert.That(doc, Is.Not.Null, "docs/dev-tools.md not found above " + Application.dataPath);
+            StringAssert.Contains("`" + flag, File.ReadAllText(doc!), flag + " is not written up in docs/dev-tools.md");
+        }
+
+        // Walk up from the Unity project: tools/unity.sh runs tests in a mirror under .scratch/unity-mirror/, so the
+        // repository root is not at a fixed depth.
+        static string? FindDevToolsDoc()
+        {
+            DirectoryInfo? dir = new DirectoryInfo(Application.dataPath);
+            while (dir != null)
+            {
+                string doc = Path.Combine(dir.FullName, "docs", "dev-tools.md");
+                if (File.Exists(doc))
+                    return doc;
+                dir = dir.Parent;
+            }
+            return null;
         }
     }
 }
