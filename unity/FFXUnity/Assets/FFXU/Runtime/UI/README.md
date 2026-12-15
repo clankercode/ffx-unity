@@ -150,17 +150,17 @@ whose event is `bltz*` (62, 212, 340, 347, 352, 355, 356, 359; `StopReason.Blitz
 (382, `hiku2100`: its three options List, Input and Search, the destination list, the password and search entry, and
 the airship helper's windows over it; `StopReason.Menu`). The button, the chord and the stop reason read the set. The
 story scenes around Luca's match are the stadium's own events (`lchb08`, `lchb13`, `lchb06`, `lchb00`) and the
-airship's other rooms keep their own scenes (Cid's talk on the bridge, 194): both stay cutscenes. The pacer's map list
-above still names the pool alone: no skip can be running when the game comes into another blitzball room, and C# stops
-it on its next frame. A room is the wrong rule where a game runs inside a room that also has its own scenes: the live
-census found the button up for half a minute on the Bevelle conveyor (room 306: control off, no window, no choice, no
-menu slot, the pad read by the script), and a skip would have run at x16 through the trial. There the skip reads the
-native mini-game marker (`minigame.rs`, `FfxGame.MinigameState`): `CutsceneSkip.MinigameLoop` is true for its loop
-reasons (1 a raw-pad loop, 5 a clock, 6 blitzball, 7 a challenge, 8 a patrol, 9 the conveyor, 10 the lightning dodge;
-the booster's tables 3 and 4 are not loops). The button and the chord get the marker from
-`SkipCutsceneButton.MinigameReason`, and a skip that is running when a loop begins ends as `StopReason.Minigame`. Not
-covered: the seconds before a loop begins while control is already off (the start of the conveyor's ride) still look
-like a scene.
+airship's other rooms keep their own scenes (Cid's talk on the bridge, 194; the rides, 374 and 375): both stay
+cutscenes. The pacer's map list above still names the pool alone: no skip can be running when the game comes into
+another blitzball room, and C# stops it on its next frame. A room is the wrong rule where a game runs inside a room
+that also has its own scenes: the live census found the button up for half a minute on the Bevelle conveyor (room 306:
+control off, no window, no choice, no menu slot, the pad read by the script), and a skip would have run at x16 through
+the trial. There the skip reads the native mini-game marker (`minigame.rs`, `FfxGame.MinigameState`):
+`CutsceneSkip.MinigameLoop` is true for its loop reasons (1 a raw-pad loop, 5 a clock, 6 blitzball, 7 a challenge, 8 a
+patrol, 9 the conveyor, 10 the lightning dodge; the booster's tables 3 and 4 are not loops). The button and the chord
+get the marker from `SkipCutsceneButton.MinigameReason`, and a skip that is running when a loop begins ends as
+`StopReason.Minigame`. Not covered: the seconds before a loop begins while control is already off (the start of the
+conveyor's ride) still look like a scene.
 
 ### The PC menu (lane B7)
 

@@ -187,11 +187,14 @@ namespace FFXU.Tests
 
         /// <summary>
         /// The airship's other rooms keep their scenes: the bridge (<c>hiku0800</c>, 194: Cid's talk has control off, a
-        /// voice line and a window per line) and <c>hiku0000</c> (211) are not in the set. The button comes up on
-        /// their lines and the chord skips there.
+        /// voice line and a window per line), <c>hiku0000</c> (211) and the rides (<c>hiku1900</c>, 374;
+        /// <c>hiku2000</c>, 375: live on save 108, the ride onto the airship still reads as a scene). They are not in
+        /// the set: the button comes up on their lines and the chord skips there.
         /// </summary>
         [TestCase((ushort)194, "hi/hiku0800")]
         [TestCase((ushort)211, "hi/hiku0000")]
+        [TestCase((ushort)374, "hi/hiku1900")]
+        [TestCase((ushort)375, "hi/hiku2000")]
         public void TheAirshipsOtherRoomsStillShowTheButtonAndSkip(ushort map, string ev)
         {
             var s = Room(map, ev);
@@ -209,6 +212,30 @@ namespace FFXU.Tests
             s.Update = 101;
             Assert.That(skip.Tick(s, false, false, 0, v => speed = v, null, currentSpeed: speed), Is.EqualTo(CutsceneSkip.StopReason.None), ev);
             Assert.That(skip.Active, Is.True, ev);
+        }
+
+        /// <summary>
+        /// Lane B385 census: the Jecht Shot is the other raw-pad loop the native marker names (<c>minigame.rs</c>,
+        /// reason 1 of <see cref="CutsceneSkip.MinigameLoop"/>: <c>sw/swin0000</c>, <c>sw/swin0200</c>). Not run
+        /// live: by the marker alone the button stays away and a skip ends while the loop runs.
+        /// </summary>
+        [TestCase((ushort)302, "sw/swin0000")]
+        [TestCase((ushort)94, "sw/swin0200")]
+        public void TheJechtShotIsNotACutsceneWhileItsMarkerIsOn(ushort map, string ev)
+        {
+            var s = Room(map, ev);
+            s.Messages.Add(new Message { Window = 0, State = 2, Mode = CutsceneSkip.WaitingModeBit, Choice = -1, Text = new byte[] { 0x50, 0x51 } });
+            Assert.That(SkipCutsceneButton.InEngineCutscene(s, false, false), Is.True, $"{ev}: the snapshot alone looks like a cutscene");
+            Assert.That(SkipCutsceneButton.InEngineCutscene(s, false, false, 1), Is.False, $"{ev}: reason 1: no button");
+
+            var skip = new CutsceneSkip();
+            double speed = 2;
+            Assert.That(skip.OnChord(s, false, null, false, speed, v => speed = v, minigame: 1), Is.EqualTo(CutsceneSkip.TriggerResult.Ignored), $"{ev}: the chord must not start");
+            Assert.That(skip.OnChord(s, false, null, false, speed, v => speed = v), Is.EqualTo(CutsceneSkip.TriggerResult.Started), ev);
+            s.Update = 101;
+            Assert.That(skip.Tick(s, false, false, 0, v => speed = v, null, currentSpeed: speed, minigame: 1), Is.EqualTo(CutsceneSkip.StopReason.Minigame), ev);
+            Assert.That(skip.Active, Is.False, ev);
+            Assert.That(speed, Is.EqualTo(2), ev);
         }
     }
 }

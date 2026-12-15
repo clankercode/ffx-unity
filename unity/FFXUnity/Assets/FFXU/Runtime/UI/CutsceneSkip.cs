@@ -92,8 +92,8 @@ namespace FFXU.Runtime.UI
         /// options (List, Input, Search), the destination list, the password and search entry, and the airship
         /// helper's windows over it (B355). Its script holds control off from the menu's first update and reads the
         /// pad itself, with no choice, so each page looked like a cutscene (owner report 2026-12-15: "skip cutscene
-        /// can show up in the airship menu too"). Cid's talk on the bridge (<c>hiku0800</c>, 194) is a scene and
-        /// stays one.</item>
+        /// can show up in the airship menu too"). Cid's talk on the bridge (<c>hiku0800</c>, 194) and the rides
+        /// (<c>hiku1900</c>, <c>hiku2000</c>) are scenes and stay ones.</item>
         /// </list>
         /// </summary>
         internal static readonly (ushort Map, StopReason Reason)[] NoCutsceneRooms =
