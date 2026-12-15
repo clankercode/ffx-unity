@@ -113,14 +113,16 @@ it (self-tests, benches, the sweep, any `--devsave` run and the other checks' pi
   fog) into a texture, at most 30 times a second, with no allocation per frame. Nothing held yet:
   the list alone.
 
-- **The party model cache** (`PartyModelCache`, lane B414 part 1). The seven playable party
-  members' chr models (c001 Tidus through c007 Rikku) preload once in the background after
-  startup, through the same machinery as the aeons' cache (`ResidentModelCache`: the queue, the
-  yield rules, the incremental framing, the borrow/return, the metrics). The imports stay resident
-  for the session, so the party picker's and the menu model views' `library.Load("chr", ...)` calls
-  complete on the spot and their first open no longer waits on a load; the staged, framed instances
-  are also the loading showcase's party pool. Entries nobody borrows sit disabled with zero
-  per-frame work. `--no-party-preload` turns the preload off (the aeons' is `--no-aeon-preload`).
+- **The party model cache** (`PartyModelCache`, lane B414 part 1). The seven playable party members'
+  chr models (c001 Tidus through c007 Rikku) preload once in the background after the aeons' preload
+  is done (one preload at a time), through the same machinery as the aeons' cache
+  (`ResidentModelCache`: the queue, the yield rules, the incremental framing, the borrow/return, the
+  metrics). The imports stay resident for the session, so the party picker's and the menu model
+  views' `library.Load("chr", ...)` calls complete on the spot and their first open no longer waits
+  on a load; the staged, framed instances are also the loading showcase's party pool. Entries nobody
+  borrows sit disabled with zero per-frame work. It holds about 65 MB; on a machine with less than 8
+  GB of system memory it stays off (logged once). `--no-party-preload` turns the preload off (the
+  aeons' is `--no-aeon-preload`).
 
 `--no-loading-screen` turns it off; `--no-showcase` keeps the list alone.
 

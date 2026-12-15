@@ -31,6 +31,9 @@ namespace FFXU.Runtime.DebugTools
         private readonly string _tag;   // the preload log's tag: "aeon-preload" / "party-preload"
         private readonly string _flag;  // the --no-<flag> switch that turns the preload off
         private readonly string _stageName;
+        private readonly int _minSystemMemoryMb;
+        private readonly bool _disabled;
+        private int _lowMemory = -1; // -1 not asked yet, 0 no, 1 yes (asked once: TickPreload runs every frame)
 
         private readonly Dictionary<string, AeonModelCache.StagedEntry> Entries = new(StringComparer.Ordinal);
         private readonly HashSet<string> FailedModels = new(StringComparer.Ordinal);
@@ -60,16 +63,38 @@ namespace FFXU.Runtime.DebugTools
         private long _startAllocatedBytes, _startGfxBytes, _startManagedBytes;
         private double _maxInstMs, _maxSetupMs, _maxSampleMs, _maxFinishMs;
 
-        internal ResidentModelCache(string[] models, string tag, string flag, string stageName)
+        /// <param name="minSystemMemoryMb">Below this much system memory the preload stays off (0: always on).
+        /// Review of lane B414: the party's 7 staged models are a nicety; a small machine keeps its memory.</param>
+        internal ResidentModelCache(string[] models, string tag, string flag, string stageName, int minSystemMemoryMb = 0)
         {
             _models = models;
             _tag = tag;
             _flag = flag;
             _stageName = stageName;
+            _minSystemMemoryMb = minSystemMemoryMb;
             Queue = new List<string>(models.Length);
+            // read once: TickPreload asks every frame of the session (review of lane B414: a per-frame
+            // "no-" + flag string and argument scan before)
+            _disabled = GameSettings.Flag("no-" + flag);
         }
 
-        internal bool Disabled => GameSettings.Flag("no-" + _flag);
+        /// <summary><c>--no-&lt;flag&gt;</c> was given, or the machine has less memory than the cache asks for.</summary>
+        internal bool Disabled => _disabled || LowMemory;
+
+        /// <summary>True when the machine has less system memory than this cache's minimum (asked and logged once).</summary>
+        internal bool LowMemory
+        {
+            get
+            {
+                if (_lowMemory >= 0) return _lowMemory == 1;
+                int have = _minSystemMemoryMb > 0 ? SystemInfo.systemMemorySize : 0;
+                bool low = _minSystemMemoryMb > 0 && have > 0 && have < _minSystemMemoryMb;
+                _lowMemory = low ? 1 : 0;
+                if (low) Debug.Log($"ffx {_tag}: off: {have} MB of system memory, below {_minSystemMemoryMb} MB");
+                return low;
+            }
+        }
+
         internal bool PreloadStarted => _initialized;
         internal bool PreloadDone => _preloadDone;
         internal int ReadyCount => Entries.Count;
