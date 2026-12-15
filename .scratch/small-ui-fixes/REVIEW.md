@@ -1,10 +1,30 @@
 land with follow-ups
-reviewed head 045c54ddc
+reviewed head c6a273e1e
 
 # Review of lane B395 small-ui-fixes (glm-5.4, medium)
 
 Reviewed `56de3b2a7` after merging `ffxu-dev` (`9fd7433c6`) as `cbb1bf3d0`, then three review commits on top:
 `686149d27`, `fe1ff4034`, `045c54ddc`. No picture was viewed. Every value below comes from a log or a test.
+
+## Update after the review: this lane's feature is mod API 24 (`c6a273e1e`)
+
+- B396 primer-scan-budget took mod API 23 and landed first (`ec66eda72`), so the two `collapsible` fields moved to
+  API 24 in `c6a273e1e`, a merge of `ffxu-dev` `ec66eda72` with the move: the gate (`Api >= 24`), `CurrentApi` 24,
+  the bundled helper's `mod.toml` and header, `docs/modding.md` (an "API version 24" section after B396's 23, and
+  the version lines) and the test pins. `ModdingApi23Tests.cs` is `ModdingApi24Tests.cs` now.
+- The conflict was in `docs/modding.md` only: both lanes had added "API version 23" at the same place. B396's text
+  stays under 23; this lane's is under 24, after it.
+- Fails first, with the pins moved and the gate left at 23 (`review-fail-first-24.log`, `review-fail-first-24.xml`):
+  5 of 383 failed. The one that matters: "an API 23 mod does not see the API 24 fields Expected: False But was:
+  True". The other four are the pins ("Expected: 24 But was: 23") and the "fold" mod of API 24, refused by a player
+  on 23.
+- After the move: the review filter plus `BattleInfo` (it compares the newest API with the one before) is 383 total,
+  383 passed, 0 failed, 0 inconclusive (`review-suite-24.log`, `review-suite-24.xml`). `tools/unity.sh check`:
+  FFXU compile ok (`review-check-24.log`).
+- Not repeated on `c6a273e1e`: the player build and the live runs of findings 1 to 5 ran on `045c54ddc`'s player.
+  Besides the 34 commits merged from `ffxu-dev`, this lane changed only the gate's number, `CurrentApi` and the
+  helper's `mod.toml`.
+- Read "API 23" in the findings below as the number at the time of the review (`686149d27`). On this head it is 24.
 
 ## Findings
 
@@ -158,9 +178,8 @@ Same bench, same box, x-left exclusive, 1920x1080, `--selftest-pc-menu-bench --d
 
 ## Follow-ups for the lead
 
-1. Mod API number: 23 is free on `ffxu-dev` (22 there), but `lane/blitz-scorers-cheat` takes 23 too. The second of
-   the two to land moves to 24 in: `ModManifest.CurrentApi`, its gate, the mod's `mod.toml`, the `docs/modding.md`
-   section, and the test pins (`ModdingTests.cs`, `ModdingApi17Tests.cs` here).
+1. Mod API number, done in `c6a273e1e`: this lane's feature is API 24, after B396's 23. `lane/blitz-scorers-cheat`
+   (written as 23) goes to 25, as the lead said: the same five places as here.
 2. The logo white flash (owner report) is open: not reproduced in 2400 probed frames, and the probe looks at one
    frame in five. Next step is a probe on every frame around the logo, or the owner's own save (the owner's call).
 3. Report 1750's cursor artifacts on map 382 are not FSR at scale 1.00 (the pass does not run). SMAA and the x2
@@ -178,7 +197,9 @@ Same bench, same box, x-left exclusive, 1920x1080, `--selftest-pc-menu-bench --d
 
 ## Left in the worktree
 
-- `.scratch/small-ui-fixes/`: this file, the logs and XMLs named above (6 MB), and `stills/` (7 pictures, 7.6 MB).
+- `.scratch/small-ui-fixes/`: this file, the logs and XMLs named above (6 MB), `stills/` (7 pictures, 7.6 MB), and
+  the files of the move to API 24: `review-fail-first-24.log` and `.xml`, `review-suite-24.log` and `.xml`,
+  `review-check-24.log`, `move24.py` (the move as it was run).
 - `.scratch/xleft/`: the player logs of my runs and the implementer's (3 MB in all).
 - `.scratch/unity-EditMode.7yi0Wnkb.xml` (final run), `TkM8r5iA` and `2QPCFQb8` (the runs between).
 - `.build/player/linux64`: the player built here for the live runs.
