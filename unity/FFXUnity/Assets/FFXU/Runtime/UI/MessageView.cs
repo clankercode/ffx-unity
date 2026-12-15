@@ -1874,7 +1874,7 @@ namespace FFXU.Runtime.UI
         /// </summary>
         /// <summary>
         /// Lane B389: returns the laid-out box of window <paramref name="id"/> in <c>_root</c> coordinates when shown,
-        /// so overlays anchored relative to a game window (e.g. the Classic blitz tech footer under window 4) never overlap it.
+        /// so overlays anchored to a game window (e.g. the Classic blitz tech footer under window 4) never overlap it.
         /// </summary>
         internal bool TryWindowRect(int id, out Rect rect)
         {
