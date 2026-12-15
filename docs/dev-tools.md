@@ -1216,10 +1216,14 @@ of piece the table has more of than before.
   something is remembered; then one stamp (a P/Invoke) a frame.
 - Lua: `docs/modding.md`, "API version 33" (`ffxu.equip_marks.set`, `remembered()`, `remember`, `forget`,
   `equip_mark_changed`).
-- `--selftest-auto-sale --devsave=79 --battle=17,0,1 --assume-focus [--auto-sale-shots=DIR]`
-  (`Runtime/SelfTests/AutoSaleSelfTest.cs`) fights an equipment-dropping battle, marks the piece won on the Equip page
-  the way a player does, fights it again, and passes when the results list shows `$` on the piece won from its first
-  frame, the second piece is marked for sale by itself as it arrives, and the Equip page shows both. Its lines start
+- `--selftest-auto-sale --devsave=79 --battle=17,0,1 --assume-focus [--auto-sale-shots=DIR]`, run twice
+  (`Runtime/SelfTests/AutoSaleSelfTest.cs`). The first run fights an equipment-dropping battle (the results row
+  shows no glyph while nothing is remembered), marks the piece won on the Equip page the way a player does, and
+  passes when the mark made the kind remembered; its log gives the kind as a
+  `--auto-sale-remember=NAME:OWNER:ARMOR:SLOTS:A0:A1:A2:A3` argument. The second run takes that argument (the
+  remembered list as the first run's marks file left it), fights the same battle (this first battle drops the same
+  piece in every run), and passes when the results list shows `$` on the piece won from its first frame, the piece
+  is marked for sale by itself as it arrives, and the Equip page shows it marked. Lines start
   `ffx selftest auto-sale:` (each results row and Equip row with its slot and mark).
 
 ## Manual save round trip

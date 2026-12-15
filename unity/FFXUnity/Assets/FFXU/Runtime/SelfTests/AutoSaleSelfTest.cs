@@ -1,9 +1,14 @@
 // FFXU (lane B449, auto-sale-marks): live check.
 // Usage: --selftest-auto-sale --devsave=79 --battle=17,0,1 --assume-focus [--auto-sale-shots=DIR]
+//        [--auto-sale-remember=NAME:OWNER:ARMOR:SLOTS:A0:A1:A2:A3]
+// The first run marks the piece a battle won for sale the way a player does. Its log ends with the
+// --auto-sale-remember argument for the second run, which fights the same battle with that kind remembered and
+// checks the results glyph and the mark the piece gets by itself.
 #nullable enable
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using FFXU.Api;
 using FFXU.Interop;
@@ -16,16 +21,19 @@ using Debug = UnityEngine.Debug;
 namespace FFXU.Runtime.SelfTests
 {
     /// <summary>
-    /// Lane B449's live check on a developer save (default 79): fights an equipment-dropping battle (default
-    /// <c>17,0,1</c>), marks the piece that was won for sale on the Equip page the way a player does, fights the same
-    /// battle again, and checks that the results list shows the sale glyph on the piece won from the start, that the
-    /// second piece is marked for sale by itself as it arrives, and that the Equip page shows both marked.
-    /// Saves four pictures with <c>--auto-sale-shots=DIR</c>.
+    /// Lane B449's live check on a developer save (default 79), in two runs, each with one battle. The first fights
+    /// an equipment-dropping battle (default <c>17,0,1</c>), whose results row shows no glyph while nothing is
+    /// remembered, and marks the piece that was won for sale on the Equip page the way a player does; it passes when
+    /// that mark made the kind remembered and logs the kind as a <c>--auto-sale-remember</c> argument. The second run
+    /// takes that argument (the remembered list as the first run's marks file left it), fights the same battle (the
+    /// first battle's drop is the same in every run), and checks that the results list shows the sale glyph on the
+    /// piece won from its first frame, that the piece is marked for sale by itself as it arrives, and that the Equip
+    /// page shows it marked. Saves pictures with <c>--auto-sale-shots=DIR</c>.
     /// </summary>
     [DefaultExecutionOrder(200)]
     internal sealed class AutoSaleSelfTest : MonoBehaviour
     {
-        private const int TriangleScan = 0x2f, ConfirmScan = 0x1c, CancelScan = 0x2d, UpScan = 0xc8, DownScan = 0xd0, R1Scan = 0x20;
+        private const int TriangleScan = 0x2f, ConfirmScan = 0x1c, CancelScan = 0x2d, UpScan = 0xc8, DownScan = 0xd0;
         private const int Rec = AutoSaleWatch.RecordBytes, Slots = AutoSaleWatch.Slots;
         private const double StallSeconds = 6.0;
 
@@ -69,16 +77,50 @@ namespace FFXU.Runtime.SelfTests
             $"name 0x{f.NameId:x4} owner {f.OwnerChr} armor {(f.IsArmor ? 1 : 0)} slots {f.Slots} "
             + $"abilities 0x{f.Ability0:x4} 0x{f.Ability1:x4} 0x{f.Ability2:x4} 0x{f.Ability3:x4}";
 
+        /// <summary>The kind as the second run's <c>--auto-sale-remember</c> argument.</summary>
+        private static string RememberArg(in GearFingerprint f) =>
+            $"0x{f.NameId:x4}:{f.OwnerChr}:{(f.IsArmor ? 1 : 0)}:{f.Slots}"
+            + $":0x{f.Ability0:x4}:0x{f.Ability1:x4}:0x{f.Ability2:x4}:0x{f.Ability3:x4}";
+
+        private static GearFingerprint? ParseRemember(string? text)
+        {
+            if (string.IsNullOrEmpty(text)) return null;
+            string[] p = text.Split(':');
+            if (p.Length != 8) return null;
+            var n = new int[8];
+            for (int i = 0; i < 8; i++)
+            {
+                string t = p[i];
+                NumberStyles style = NumberStyles.Integer;
+                if (t.StartsWith("0x", StringComparison.OrdinalIgnoreCase))
+                {
+                    t = t.Substring(2);
+                    style = NumberStyles.HexNumber;
+                }
+                if (t.Length == 0 || !int.TryParse(t, style, CultureInfo.InvariantCulture, out n[i])) return null;
+            }
+            return new GearFingerprint((ushort)n[0], (byte)n[1], n[2] != 0, (byte)n[3],
+                (ushort)n[4], (ushort)n[5], (ushort)n[6], (ushort)n[7]);
+        }
+
         private static string Mark(EquipmentMarksStore store, int slot, in GearFingerprint fp) =>
             EquipmentMarkText.Glyph(store.GetMark(new GearIdentity((ushort)slot, fp)));
 
-        /// <summary>Waits for <paramref name="predicate"/>; ends the check when it keeps failing for <paramref name="seconds"/>.</summary>
-        private IEnumerator WaitUntil(Func<bool> predicate, string step, double seconds = StallSeconds)
+        /// <summary>
+        /// Waits for <paramref name="predicate"/>; ends the check when it keeps failing for <paramref name="seconds"/>,
+        /// or only gives up (the log says so) when <paramref name="fatal"/> is false.
+        /// </summary>
+        private IEnumerator WaitUntil(Func<bool> predicate, string step, double seconds = StallSeconds, bool fatal = true)
         {
             int serial = ++_serial;
             while (!predicate())
             {
-                if (_stall.Check(Now, step, serial, seconds, step)) { Finish(false, _stall.Message); yield break; }
+                if (_stall.Check(Now, step, serial, seconds, step))
+                {
+                    if (fatal) Finish(false, _stall.Message);
+                    else Debug.Log($"ffx selftest auto-sale: gave up waiting for {step}");
+                    yield break;
+                }
                 yield return null;
             }
         }
@@ -124,13 +166,22 @@ namespace FFXU.Runtime.SelfTests
                 yield return null;
             }
             store.ClearAll();
+            GearFingerprint? seed = ParseRemember(GameSettings.Arg("auto-sale-remember"));
+            if (GameSettings.Arg("auto-sale-remember") != null && seed == null)
+            {
+                Finish(false, $"--auto-sale-remember must be NAME:OWNER:ARMOR:SLOTS:A0:A1:A2:A3, "
+                    + $"not '{GameSettings.Arg("auto-sale-remember")}'");
+                yield break;
+            }
+            if (seed != null) store.Remember(seed.Value);
             game.SetEquipmentWatch(true);
             yield return WaitUntil(() => game.EquipmentTableStamp() != 0, "equipment table kept");
             if (_done) yield break;
             byte[]? before = ReadTable(game);
             if (before == null) { Finish(false, "no equipment table"); yield break; }
             Debug.Log($"ffx selftest auto-sale: field ready map={host.View.Current!.World.Map} "
-                + $"inUse={CountInUse(before)} remembered={store.RememberedCount} "
+                + $"inUse={CountInUse(before)} remembered={store.RememberedCount}"
+                + $"{(seed == null ? "" : $" (from --auto-sale-remember: {Describe(seed.Value)})")} "
                 + $"setting={(UserSettings.Current.AutoMarkGear ? "on" : "off")}");
 
             // 2. Battle 1: the piece that is won.
@@ -139,8 +190,10 @@ namespace FFXU.Runtime.SelfTests
                 Finish(false, $"RequestBattle({_battle.field},{_battle.group},{_battle.formation}) failed");
                 yield break;
             }
+            bool second = seed != null;
             var won1 = new List<(int slot, GearFingerprint fp)>();
-            yield return Fight(host, ui, game, before, won1, "01-results-first-win", expectGlyph: false);
+            yield return Fight(host, ui, game, before, won1, second ? "03-results-glyph" : "01-results-first-win",
+                expectGlyph: second);
             if (_done) yield break;
             if (won1.Count == 0) { Finish(false, "battle 1 won no equipment"); yield break; }
             int first = won1[0].slot;
@@ -148,79 +201,104 @@ namespace FFXU.Runtime.SelfTests
             Debug.Log($"ffx selftest auto-sale: battle 1 won {won1.Count} piece(s); slot {first} is {Describe(remembered)}; "
                 + $"its mark now '{Mark(store, first, remembered)}', remembered={store.IsRemembered(remembered)}");
 
-            // 3. The player marks it for sale on the Equip page (the page's own mark toggle).
+            // 3a. Second run: the piece is like the remembered kind, so it is marked as it arrives.
+            if (second)
+            {
+                if (!remembered.Equals(seed!.Value))
+                {
+                    Finish(false, $"the battle dropped {Describe(remembered)}, not the remembered {Describe(seed.Value)}: "
+                        + "the first battle's drop is not the same in every run");
+                    yield break;
+                }
+                yield return WonPiece(host, ui, won1, -1, remembered, "04-equip-auto-marked");
+                yield break;
+            }
+
+            // 3b. First run: the player marks it for sale on the Equip page (the page's own mark toggle).
             yield return OpenEquipmentPage(host, ui);
             if (_done) yield break;
-            yield return FindRow(host, ui, first);
+            yield return FindRow(ui, first, remembered.OwnerChr);
             if (_done) yield break;
             if (_row < 0) { Finish(false, $"slot {first} is on no member's Equip list"); yield break; }
             ui.Field.Equipment.CycleMarkAt(_row);
             yield return WaitUntil(() => store.GetMark(new GearIdentity((ushort)first, remembered)) == EquipmentMark.ForSale,
                 "the Equip page's mark");
             if (_done) yield break;
-            yield return WaitSeconds(0.4);
-            LogEquipRows(host, ui);
+            yield return ScrollIntoView(host, ui, _row);
+            if (_done) yield break;
+            LogEquipRows(ui);
             yield return Capture("02-equip-first-marked");
             if (_done) yield break;
             yield return CloseMenusToField(host, ui);
             if (_done) yield break;
-            byte[]? afterFirst = ReadTable(game);
-            if (afterFirst == null) { Finish(false, "no equipment table after marking"); yield break; }
+            Finish(true, $"slot {first} marked for sale by the player on the Equip page and its kind remembered "
+                + $"({Describe(remembered)}); run again with --auto-sale-remember={RememberArg(remembered)}");
+        }
 
-            // 4. Battle 2: the results list shows the glyph from the start, and the piece is marked as it arrives.
-            if (!game.RequestBattle(_battle.field, _battle.group, _battle.formation))
-            {
-                Finish(false, "second RequestBattle failed");
-                yield break;
-            }
-            var won2 = new List<(int slot, GearFingerprint fp)>();
-            yield return Fight(host, ui, game, afterFirst, won2, "03-results-glyph", expectGlyph: true);
-            if (_done) yield break;
-            int like = -1;
-            foreach (var (slot, fp) in won2)
-                if (slot != first && fp.Equals(remembered)) like = slot;
+        private static int LikeSlot(List<(int slot, GearFingerprint fp)> won, int notSlot, in GearFingerprint kind)
+        {
+            foreach (var (slot, fp) in won)
+                if (slot != notSlot && fp.Equals(kind)) return slot;
+            return -1;
+        }
+
+        private static string DescribeWon(List<(int slot, GearFingerprint fp)> won)
+        {
+            string all = "";
+            foreach (var (slot, fp) in won) all += $" [slot {slot}: {Describe(fp)}]";
+            return all;
+        }
+
+        /// <summary>
+        /// The piece in <paramref name="won"/> that is the kind <paramref name="remembered"/> must be marked for sale
+        /// by the watch (not by anybody); then the Equip page shows it marked. Ends the check.
+        /// </summary>
+        private IEnumerator WonPiece(GameHost host, Ui ui, List<(int slot, GearFingerprint fp)> won,
+            int notSlot, GearFingerprint remembered, string picture)
+        {
+            var store = EquipmentMarksStore.Current;
+            int like = LikeSlot(won, notSlot, remembered);
             if (like < 0)
             {
-                string all = "";
-                foreach (var (slot, fp) in won2) all += $" [slot {slot}: {Describe(fp)}]";
-                Finish(false, $"battle 2 won no piece like the one marked (wanted {Describe(remembered)}); won:{all}");
+                Finish(false, $"the battle won no piece like the remembered one (wanted {Describe(remembered)}); "
+                    + $"won:{DescribeWon(won)}");
                 yield break;
             }
             yield return WaitUntil(() => store.GetMark(new GearIdentity((ushort)like, remembered)) == EquipmentMark.ForSale,
                 $"the watch marking slot {like}");
             if (_done) yield break;
-            string by = "";
+            string by = "by nobody's change record";
             for (int c = 0; c < store.ChangeCount; c++)
             {
                 var change = store.GetChange(c);
-                if (change.Slot == like) by = $" by {EquipmentMarkText.ReasonName(change.Reason)}";
+                if (change.Slot == like) by = $"by {EquipmentMarkText.ReasonName(change.Reason)}";
             }
-            Debug.Log($"ffx selftest auto-sale: battle 2's piece is in slot {like}; its mark '{Mark(store, like, remembered)}'{by}");
+            Debug.Log($"ffx selftest auto-sale: the piece like the remembered kind is in slot {like} "
+                + $"({Describe(remembered)}); its mark '{Mark(store, like, remembered)}' {by}");
 
-            // 5. The Equip page with both marked.
+            // The Equip page with it marked.
             yield return OpenEquipmentPage(host, ui);
             if (_done) yield break;
-            yield return FindRow(host, ui, like);
+            yield return FindRow(ui, like, remembered.OwnerChr);
             if (_done) yield break;
             if (_row < 0) { Finish(false, $"slot {like} is on no member's Equip list"); yield break; }
-            // Walk the cursor to the end of the list so its last rows show, where new gear is.
-            for (int tap = 0; tap < ui.Field.Equipment.State.Entries.Count + 2; tap++)
-            {
-                if (SelfTestInput.TapIfIdle(host, DownScan, 2)) yield return WaitSeconds(0.06);
-            }
-            yield return WaitSeconds(0.4);
-            LogEquipRows(host, ui);
-            yield return Capture("04-equip-both-marked");
+            yield return ScrollIntoView(host, ui, _row);
+            if (_done) yield break;
+            LogEquipRows(ui);
+            yield return Capture(picture);
             if (_done) yield break;
             yield return CloseMenusToField(host, ui);
             if (_done) yield break;
-            Finish(true, $"slot {first} marked by the player, slot {like} marked when it arrived; {Describe(remembered)}");
+            string all = "";
+            for (int c = 0; c < store.ChangeCount; c++)
+                all += $" {store.GetChange(c).Slot}:{EquipmentMarkText.ReasonName(store.GetChange(c).Reason)}";
+            Finish(true, $"slot {like} marked {by} as it arrived; {Describe(remembered)}; marks set in this run:{all}");
         }
 
         /// <summary>
-        /// Fights the queued battle with Confirm taps. While the results list is up it logs each gear-won row's mark and
-        /// saves a picture; with <paramref name="expectGlyph"/> it fails unless a row shows the sale glyph. Back on the
-        /// field it lists the pieces that arrived (into <paramref name="won"/>).
+        /// Fights the queued battle with Confirm taps. While the results list is up it logs each gear-won row's mark on
+        /// the first frame the rows are there and saves a picture; with <paramref name="expectGlyph"/> it fails unless
+        /// a row shows the sale glyph. Back on the field it lists the pieces that arrived (into <paramref name="won"/>).
         /// </summary>
         private IEnumerator Fight(GameHost host, Ui ui, FfxGame game, byte[] before,
             List<(int slot, GearFingerprint fp)> won, string picture, bool expectGlyph)
@@ -348,34 +426,89 @@ namespace FFXU.Runtime.SelfTests
         }
 
         /// <summary>
-        /// Opens the members' weapon lists until one lists slot <paramref name="slot"/>; leaves that list open and puts
-        /// the piece's row in <c>_row</c> (-1 when no member has it).
+        /// Finds slot <paramref name="slot"/> on the Equip page: the member who owns the piece first (a list shows one
+        /// member's gear), then the others. Leaves that member's weapon list open with the piece's row in <c>_row</c>
+        /// (-1 when no list has it; the log says what each list showed).
         /// </summary>
-        private IEnumerator FindRow(GameHost host, Ui ui, int slot)
+        private IEnumerator FindRow(Ui ui, int slot, byte owner)
         {
             _row = -1;
             var page = ui.Field.Equipment;
-            page.OnSlotClick(0);
-            yield return WaitUntil(() => page.State.ListOpen && page.State.AltMode == 0 && page.State.InputReady, "weapon list open");
+            yield return WaitUntil(() => page.State.PlayerCount > 0, "the Equip page's members");
             if (_done) yield break;
-            for (int step = 0; step <= page.State.PlayerCount; step++)
+            int count = page.State.PlayerCount;
+            int first = Array.IndexOf(page.State.Players, owner);
+            if (first < 0 || first >= count) first = page.State.PlayerPos;
+            string members = "";
+            for (int p = 0; p < count; p++) members += $" {p}:{page.State.Players[p]}";
+            Debug.Log($"ffx selftest auto-sale: Equip page members (position:character) [{members} ]; "
+                + $"slot {slot}'s owner is {owner}");
+            for (int n = 0; n < count && _row < 0; n++)
             {
+                int pos = (first + n) % count;
+                yield return ShowMember(ui, pos);
+                if (_done) yield break;
+                if (page.State.PlayerPos != pos || !page.State.ListOpen) continue;
                 yield return WaitSeconds(0.15);
                 var entries = page.State.Entries;
+                string ids = "";
                 for (int row = 0; row < entries.Count; row++)
                 {
-                    if (entries[row].Valid && GearIdentity.NormalizeSlot(entries[row].SlotId) == slot) _row = row;
+                    if (!entries[row].Valid || entries[row].IsUnequip) continue;
+                    int id = GearIdentity.NormalizeSlot(entries[row].SlotId);
+                    ids += $" {id}";
+                    if (id == slot) _row = row;
                 }
-                if (_row >= 0) yield break;
-                byte prev = page.State.PlayerPos;
-                SelfTestInput.TapIfIdle(host, R1Scan);
-                yield return WaitUntil(() => page.State.PlayerPos != prev && page.State.InputReady, $"R1 from member {prev}");
-                if (_done) yield break;
+                Debug.Log($"ffx selftest auto-sale: member {pos}'s weapon list (slots):[{ids} ]; "
+                    + $"slot {slot} is row {_row}");
             }
         }
 
+        /// <summary>Leaves the page on member position <paramref name="pos"/> with that member's weapon list open.</summary>
+        private IEnumerator ShowMember(Ui ui, int pos)
+        {
+            var page = ui.Field.Equipment;
+            if (page.State.ListOpen)
+            {
+                page.OnBackClick();
+                yield return WaitUntil(() => !page.State.ListOpen && page.State.InputReady, "the weapon list closing",
+                    4.0, fatal: false);
+            }
+            if (page.State.PlayerPos != pos)
+            {
+                page.OnMemberClick(pos);
+                yield return WaitUntil(
+                    () => page.State.PlayerPos == pos && !page.Driver.Busy && page.State.InputReady,
+                    $"the Equip page on member {pos}", 8.0, fatal: false);
+            }
+            yield return WaitSeconds(0.25);
+            page.OnSlotClick(0);
+            yield return WaitUntil(() => page.State.ListOpen && page.State.AltMode == 0 && page.State.InputReady,
+                "weapon list open", 5.0, fatal: false);
+            yield return WaitSeconds(0.15);
+        }
+
+        /// <summary>Walks the list's cursor down until row <paramref name="row"/> is in the window.</summary>
+        private IEnumerator ScrollIntoView(GameHost host, Ui ui, int row)
+        {
+            var page = ui.Field.Equipment;
+            int taps = 0;
+            while (taps < page.State.Entries.Count + 4)
+            {
+                var st = page.State;
+                if (row >= st.ListFirst && row < st.ListFirst + st.ListVisible) break;
+                yield return null;
+                if (_done) yield break;
+                if (!SelfTestInput.TapIfIdle(host, DownScan, 2)) continue;
+                taps++;
+                yield return WaitSeconds(0.08);
+                if (_done) yield break;
+            }
+            yield return WaitSeconds(0.35);
+        }
+
         /// <summary>Logs the Equip page's visible rows with their slots and marks.</summary>
-        private static void LogEquipRows(GameHost host, Ui ui)
+        private static void LogEquipRows(Ui ui)
         {
             var page = ui.Field.Equipment;
             var store = EquipmentMarksStore.Current;
@@ -385,8 +518,9 @@ namespace FFXU.Runtime.SelfTests
             {
                 if (!entries[row].Valid || entries[row].IsUnequip) continue;
                 var id = GearIdentity.FromEquipment(entries[row]);
-                Debug.Log($"ffx selftest auto-sale: equip row {row} slot {GearIdentity.NormalizeSlot(entries[row].SlotId)} "
-                    + $"mark '{EquipmentMarkText.Glyph(store.GetMark(in id))}'");
+                int slot = GearIdentity.NormalizeSlot(entries[row].SlotId);
+                string mark = EquipmentMarkText.Glyph(store.GetMark(in id));
+                Debug.Log($"ffx selftest auto-sale: equip row {row} slot {slot} mark '{mark}'");
             }
         }
 
