@@ -55,6 +55,8 @@ namespace FFXU.Runtime.UI.SphereGrid
         /// </summary>
         internal const double SweepTimeoutSeconds = 120.0;
         internal const int MaxNoChangeTaps = 4;
+        /// <summary>Lane B417: cursor taps in a row that each put the cursor back on the node the last one left.</summary>
+        internal const int MaxCursorBounces = 4;
         internal const int MaxR1Switches = 10;
         internal const int PreviewWaitUpdates = 30;
         internal const float CameraArriveEpsilon = 0.5f;
@@ -227,6 +229,16 @@ namespace FFXU.Runtime.UI.SphereGrid
         private double _camStuckSince = -1.0;
         private SphereGridBoard? _filterBoard;
         private readonly Func<int, bool> _selectableFilter;
+        /// <summary>Lane B417: the game repeated the last cursor key, so the route in hand plans two nodes per tap.</summary>
+        private bool _cursorRepeat;
+        private bool _cursorRouteRepeat;
+        private int _cursorStepIdx = -1;
+        /// <summary>Lane B417: the node a tap in flight ends on when the game does the other of one node and two.</summary>
+        private int _stepMid = -1;
+        private int _stepDouble = -1;
+        private int _lastTapFrom = -1;
+        private int _cursorBounces;
+        private int _cursorLongTaps;
 
         internal SphereGridDriver()
         {
@@ -399,6 +411,7 @@ namespace FFXU.Runtime.UI.SphereGrid
             _stepStartedAt = -1.0;
             _watchNode = -1;
             _watchItemId = 0;
+            _cursorRepeat = false;
             _tapPending = false;
             _tapRetired = false;
             _activeScan1 = 0;
@@ -746,25 +759,70 @@ namespace FFXU.Runtime.UI.SphereGrid
             _goalStartedAt = now;
             uint latency = unchecked(board.Update - _stepFirstSentUpdate);
             NoteCursorLatency(latency);
-            if (got == expected && Tracer != null)
-                Tracer(string.Format(CultureInfo.InvariantCulture,
-                    "step #{0} -> #{1} ({2} update{3} after the tap)", _preTapCursor, expected, latency, latency == 1 ? "" : "s"));
 
-            if (got != expected)
+            // Lane B417: a key that a long frame keeps down is repeated by the game, and the cursor goes on from the
+            // node the route named in the same direction. The walk plans for whichever the game did last and reads
+            // which it did now off the cursor: one node on a step planned for a repeat, two on a step planned for one.
+            bool repeated = got == _stepDouble || (got == expected && _stepMid >= 0);
+            if (got == _stepMid) _cursorRepeat = false;
+            else if (repeated)
             {
-                if (Tracer == null) return true;
-                if (RouteIndexOf(_cursorRoute, got) >= 0)
+                _cursorRepeat = true;
+                _cursorLongTaps++;
+            }
+            else if (got == expected)
+            {
+                // A one-node step that lands on it says "not repeated" only where the key could have gone on: at the
+                // end of a line the game's repeat moves nothing, so the walk keeps planning for it.
+                if (_stepMid >= 0 || _stepDouble >= 0) _cursorRepeat = _stepMid >= 0;
+            }
+
+            // A cursor back on the node the last tap started from made no way at all (two nodes passing a key back).
+            if (got == _lastTapFrom && _lastTapFrom >= 0)
+            {
+                if (++_cursorBounces >= MaxCursorBounces)
                 {
-                    _cursorSkips++;
+                    StopGoal("The game repeats every cursor key (the frame rate is too low for a move)", now);
+                    return false;
+                }
+            }
+            else _cursorBounces = 0;
+            _lastTapFrom = _preTapCursor;
+
+            if (got == expected)
+            {
+                if (Tracer != null)
+                    Tracer(string.Format(CultureInfo.InvariantCulture,
+                        "step #{0} -> #{1} ({2} update{3} after the tap){4}", _preTapCursor, expected, latency,
+                        latency == 1 ? "" : "s", _stepMid >= 0
+                            ? " via #" + _stepMid.ToString(CultureInfo.InvariantCulture) + " (planned for a repeated key)"
+                            : ""));
+                return true;
+            }
+
+            // Only a node further along the route than the step in flight is a gain: the walk goes on from there.
+            // Anything else is planned around from the node the cursor is really on.
+            bool ahead = RouteIndexOf(_cursorRoute, got) > _cursorStepIdx;
+            if (ahead) _cursorSkips++;
+            if (Tracer != null)
+            {
+                if (ahead)
                     Tracer(string.Format(CultureInfo.InvariantCulture,
                         "step #{0} -> #{1}: the cursor went on to #{2}, still on the route", _preTapCursor, expected, got));
-                }
-                else
-                {
+                else if (got == _stepMid)
                     Tracer(string.Format(CultureInfo.InvariantCulture,
-                        "step #{0} -> #{1}: the cursor is on #{2}, off the route (a new one is planned from there)",
+                        "step #{0} -> #{1}: the cursor stopped on #{2}, one node short (the key was not repeated); a new route is planned from there",
                         _preTapCursor, expected, got));
-                }
+                else if (got == _stepDouble)
+                    Tracer(string.Format(CultureInfo.InvariantCulture,
+                        "step #{0} -> #{1}: the cursor is on #{2}, off the route (the game repeated the key; a new one is planned from there)",
+                        _preTapCursor, expected, got));
+                else
+                    Tracer(string.Format(CultureInfo.InvariantCulture,
+                        "step #{0} -> #{1}: the cursor is on #{2}, off the route (a new one is planned from there{3})",
+                        _preTapCursor, expected, got, _stepDouble >= 0
+                            ? "; two nodes on would be #" + _stepDouble.ToString(CultureInfo.InvariantCulture)
+                            : ""));
             }
             return true;
         }
@@ -863,8 +921,33 @@ namespace FFXU.Runtime.UI.SphereGrid
             _cursorBudget = 0;
             _stepFrom = -1;
             _stepTo = -1;
+            _cursorRouteRepeat = false;
+            _cursorStepIdx = -1;
+            _stepMid = -1;
+            _stepDouble = -1;
+            _lastTapFrom = -1;
+            _cursorBounces = 0;
+            _cursorLongTaps = 0;
             _haveCam = false;
             _camStuckSince = -1.0;
+        }
+
+        /// <summary>Lane B417: the route for the walk, planned for a game that repeats keys or for one that does not.</summary>
+        private List<CursorTapStep>? PlanCursorRoute(SphereGridBoard board, int from, int to, bool filterSelectable)
+        {
+            Func<int, bool>? filter = filterSelectable ? _selectableFilter : null;
+            _filterBoard = board;
+            try
+            {
+                return _cursorRepeat
+                    ? SphereGridPlanner.TapGraphRoute(board, from, to, filter, repeated: true)
+                        ?? SphereGridPlanner.TapGraphRoute(board, from, to, filter)
+                    : SphereGridPlanner.TapGraphRoute(board, from, to, filter);
+            }
+            finally
+            {
+                _filterBoard = null;
+            }
         }
 
         private void ApplyIssued(IssuedAction action)
@@ -1454,33 +1537,35 @@ namespace FFXU.Runtime.UI.SphereGrid
             int routeIdx = -1;
             if (route != null)
             {
-                for (int i = 0; i < route.Count; i++)
+                // Lane B417: a route is good for the game it was planned for. When the game starts or stops repeating
+                // keys, it is planned again from where the cursor is.
+                if (_cursorRouteRepeat != _cursorRepeat) route = null;
+                else
                 {
-                    if (route[i].From == cur) { routeIdx = i; break; }
+                    for (int i = 0; i < route.Count; i++)
+                    {
+                        if (route[i].From == cur) { routeIdx = i; break; }
+                    }
                 }
             }
 
             if (routeIdx < 0)
             {
                 // Lane B417: a landing off the planned route is planned around as often as it takes, within the walk's
-                // tap budget (set at the first plan of this walk: the route's length plus a slack).
-                _cursorReplans++;
-                _filterBoard = board;
-                try
-                {
-                    route = SphereGridPlanner.TapGraphRoute(board, cur, targetNode,
-                        filterSelectable ? _selectableFilter : null);
-                    _cursorRoute = route;
-                }
-                finally
-                {
-                    _filterBoard = null;
-                }
+                // tap budget (set at the first plan of this walk: the route's nodes plus a slack).
+                route = PlanCursorRoute(board, cur, targetNode, filterSelectable);
+                _cursorRoute = route;
+                _cursorRouteRepeat = _cursorRepeat;
 
                 if (route == null || route.Count == 0)
                     return StepDecision.Fail(string.Format(CultureInfo.InvariantCulture,
                         "No cursor path from #{0} to #{1}", cur, targetNode));
-                if (_cursorBudget == 0) _cursorBudget = route.Count + CursorSlackSteps;
+                if (_cursorBudget == 0)
+                {
+                    foreach (CursorTapStep first in route) _cursorBudget += first.Mid >= 0 ? 2 : 1;
+                    _cursorBudget += CursorSlackSteps;
+                }
+                else _cursorReplans++;
                 routeIdx = 0;
             }
 
@@ -1489,10 +1574,29 @@ namespace FFXU.Runtime.UI.SphereGrid
                     "No cursor path from #{0} to #{1}", cur, targetNode));
 
             if (_cursorTaps >= _cursorBudget)
-                return StepDecision.Fail(string.Format(CultureInfo.InvariantCulture,
-                    "The game's cursor would not follow a route to #{0} ({1} steps)", targetNode, _cursorTaps));
+                return StepDecision.Fail(_cursorLongTaps >= MaxCursorBounces
+                    ? "The game repeats every cursor key (the frame rate is too low for a move)"
+                    : string.Format(CultureInfo.InvariantCulture,
+                        "The game's cursor would not follow a route to #{0} ({1} steps)", targetNode, _cursorTaps));
 
             CursorTapStep step = route[routeIdx];
+            _cursorStepIdx = routeIdx;
+            // Lane B417: where this key lands when the game does the other of one node and two.
+            _stepMid = step.Mid;
+            _stepDouble = -1;
+            if (_stepMid < 0)
+            {
+                _filterBoard = board;
+                try
+                {
+                    _stepDouble = SphereGridPlanner.KeyLanding(board, cur, step.Scan1, step.Scan2, repeated: true,
+                        filterSelectable ? _selectableFilter : null);
+                }
+                finally
+                {
+                    _filterBoard = null;
+                }
+            }
             return StepDecision.Tap(step.Scan1, step.Scan2, expectCursor: step.To);
         }
 
