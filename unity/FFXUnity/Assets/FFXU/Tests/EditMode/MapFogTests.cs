@@ -199,6 +199,16 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void FogInfoLayoutMatchesNativeHeader()
+        {
+            // ffxu_map_fog_info in ffx_unity_map.h: 8 four-byte fields, 32 bytes.
+            Assert.That(System.Runtime.InteropServices.Marshal.SizeOf<FFXU.Interop.FfxGame.MapFogInfo>(), Is.EqualTo(32));
+            string[] order = { "Generation", "Active", "Changed", "RevealedBits", "OriginX", "OriginZ", "CellSize", "GridSize" };
+            for (int i = 0; i < order.Length; i++)
+                Assert.That((int)System.Runtime.InteropServices.Marshal.OffsetOf<FFXU.Interop.FfxGame.MapFogInfo>(order[i]), Is.EqualTo(i * 4), order[i]);
+        }
+
+        [Test]
         public void MarkersFollowFogRulesAndAlwaysShowPlayerAndDestination()
         {
             var bmp = new byte[MapFog.BitmapBytes];
