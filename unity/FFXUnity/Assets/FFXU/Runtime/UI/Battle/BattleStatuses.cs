@@ -110,6 +110,101 @@ namespace FFXU.Runtime.UI.Battle
         public const int BitSentinel = 38;
         public const int BitDoom = 39;
 
+        /// <summary>Lane B375: one of the 13 status duration counters at actor <c>+0x608..+0x614</c>.</summary>
+        public readonly struct CountedStatusDef
+        {
+            public readonly int Slot;
+            public readonly int Bit;
+            public readonly string Id;
+            public readonly string ShortTag;
+            /// <summary>True when FFX's <c>STATUS_COUNT_EFFECTS</c> table (<c>0x00c42464</c>) counts this status down by turns
+            /// (flags bit 0 before-turn or bit 2 after-turn); false for the four Nul elements (flags 0x00, hit-absorbed).</summary>
+            public readonly bool TurnCounted;
+            public readonly BattleStatusKind Kind;
+
+            public CountedStatusDef(int slot, int bit, string id, string shortTag, bool turnCounted, BattleStatusKind kind)
+            {
+                Slot = slot;
+                Bit = bit;
+                Id = id;
+                ShortTag = shortTag;
+                TurnCounted = turnCounted;
+                Kind = kind;
+            }
+        }
+
+        /// <summary>Lane B375: max finite counter value in <c>+0x608..+0x614</c> (0 = off, 1..253 = finite turns, 254/255 = forever).</summary>
+        public const int FiniteCounterMax = 0xfd;
+
+        /// <summary>Lane B375: true when a raw <c>+0x608..+0x614</c> byte represents a finite countdown (<c>1..253</c>).</summary>
+        public static bool IsFiniteCounter(int raw) => raw >= 1 && raw <= FiniteCounterMax;
+
+        /// <summary>
+        /// Lane B375: all 13 status counter slots (<c>+0x608..+0x614</c>) in actor-memory order, with their
+        /// <c>STATUS_COUNT_EFFECTS</c> (<c>0x00c42464</c>) turn-countdown classification.
+        /// </summary>
+        public static readonly CountedStatusDef[] Counted =
+        {
+            new CountedStatusDef(0, BitSleep, "sleep", "SLP", true, BattleStatusKind.Debuff),
+            new CountedStatusDef(1, BitSilence, "silence", "SIL", true, BattleStatusKind.Debuff),
+            new CountedStatusDef(2, BitDarkness, "darkness", "DRK", true, BattleStatusKind.Debuff),
+            new CountedStatusDef(3, BitShell, "shell", "SHL", true, BattleStatusKind.Buff),
+            new CountedStatusDef(4, BitProtect, "protect", "PRO", true, BattleStatusKind.Buff),
+            new CountedStatusDef(5, BitReflect, "reflect", "REF", true, BattleStatusKind.Buff),
+            new CountedStatusDef(6, BitNulTide, "nul_tide", "N·WTR", false, BattleStatusKind.NulWater),
+            new CountedStatusDef(7, BitNulBlaze, "nul_blaze", "N·FIR", false, BattleStatusKind.NulFire),
+            new CountedStatusDef(8, BitNulShock, "nul_shock", "N·LTN", false, BattleStatusKind.NulLightning),
+            new CountedStatusDef(9, BitNulFrost, "nul_frost", "N·ICE", false, BattleStatusKind.NulIce),
+            new CountedStatusDef(10, BitRegen, "regen", "RGN", true, BattleStatusKind.Buff),
+            new CountedStatusDef(11, BitHaste, "haste", "HST", true, BattleStatusKind.Buff),
+            new CountedStatusDef(12, BitSlow, "slow", "SLW", true, BattleStatusKind.Debuff),
+        };
+
+        private static readonly string[] SmallNumbers = BuildSmallNumbers();
+        private static readonly string[] DoomBadgeLabels = BuildPrefixedLabels("DOOM ");
+        private static readonly string[][] CountedBadgeLabels = BuildCountedBadgeLabels();
+
+        private static string[] BuildSmallNumbers()
+        {
+            var a = new string[256];
+            for (int i = 0; i < a.Length; i++) a[i] = i.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            return a;
+        }
+
+        private static string[] BuildPrefixedLabels(string prefix)
+        {
+            var a = new string[256];
+            for (int i = 0; i < a.Length; i++) a[i] = prefix + SmallNumbers[i];
+            return a;
+        }
+
+        private static string[][] BuildCountedBadgeLabels()
+        {
+            var t = new string[Counted.Length][];
+            for (int k = 0; k < Counted.Length; k++)
+                t[k] = BuildPrefixedLabels(Counted[k].ShortTag + " ");
+            return t;
+        }
+
+        /// <summary>Zero-allocation decimal string for a byte counter (<c>0..255</c>).</summary>
+        public static string CachedCount(int value) =>
+            (uint)value < (uint)SmallNumbers.Length ? SmallNumbers[value] : value.ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+        /// <summary>Zero-allocation badge text for Doom (<c>"DOOM N"</c>, or bare <c>"N"</c> in Classic).</summary>
+        public static string FormatDoomBadge(int count, bool classic)
+        {
+            int c = count < 0 ? 0 : count > 255 ? 255 : count;
+            return classic ? SmallNumbers[c] : DoomBadgeLabels[c];
+        }
+
+        /// <summary>Zero-allocation badge text for a finite counted status slot (<c>0..12</c>).</summary>
+        public static string FormatCountedBadge(int slot, int count)
+        {
+            if ((uint)slot >= (uint)CountedBadgeLabels.Length) return CachedCount(count);
+            int c = count < 0 ? 0 : count > 255 ? 255 : count;
+            return CountedBadgeLabels[slot][c];
+        }
+
         /// <summary>Displayed lasting statuses in UI/Lua order.</summary>
         public static readonly BattleStatusDef[] All =
         {

@@ -242,8 +242,8 @@ namespace FFXU.Modding
                     if (b.RonsoRage != 0) { Finish(false, $"unexpected teaching enemy in no-teach mode: {DescribeState(mods)}"); yield break; }
                 }
                 if (enemyCount == 0) { Finish(false, "no enemies in battle"); yield break; }
-                if (mod.OpenWindows.Count != 0 || mods.WindowsShown != 0)
-                { Finish(false, $"expected 0 icons on non-teaching battle: {DescribeState(mods)}"); yield break; }
+                if (mods.Host.Badges.CountForMod(ModId) != 0)
+                { Finish(false, $"expected 0 badges on non-teaching battle: {DescribeState(mods)}"); yield break; }
                 yield return Shot("no-teach");
                 Finish(true, $"no-teach ok ({enemyCount} enemies, 0 icons): {DescribeState(mods)}");
                 yield break;
@@ -256,8 +256,8 @@ namespace FFXU.Modding
                 foreach (var b in mods.State.Battlers)
                     if (b.Enemy && b.RonsoRage != 0) { anyTeaching = true; break; }
                 if (!anyTeaching) { Finish(false, "expected at least one teaching enemy in unjoined check: " + DescribeState(mods)); yield break; }
-                if (mod.OpenWindows.Count != 0 || mods.WindowsShown != 0)
-                { Finish(false, $"expected 0 icons before Kimahri joins: {DescribeState(mods)}"); yield break; }
+                if (mods.Host.Badges.CountForMod(ModId) != 0)
+                { Finish(false, $"expected 0 badges before Kimahri joins: {DescribeState(mods)}"); yield break; }
                 yield return Shot("unjoined");
                 Finish(true, $"unjoined ok (teaching enemy present, kimahri.joined=false, 0 icons): {DescribeState(mods)}");
                 yield break;
@@ -276,13 +276,10 @@ namespace FFXU.Modding
             }
             if (targetIdx < 0)
             { Finish(false, "no enemy with an unlearnt Ronso Rage found: " + DescribeState(mods)); yield break; }
-            if (mod.OpenWindows.Count == 0 || mods.WindowsShown == 0)
-            { Finish(false, $"expected icon window drawn for enemy #{targetIdx} (0x{targetRage:x4}): {DescribeState(mods)}"); yield break; }
-            var iconWin = mods.Window(ModId, "ronso" + targetIdx);
-            if (iconWin == null)
-            { Finish(false, $"missing window ronso{targetIdx}: {DescribeState(mods)}"); yield break; }
-            if (mods.ScreenPoint(iconWin, 0, 0, out var iconPt))
-                Debug.Log($"ffx selftest ronso-hint: icon ronso{targetIdx} drawn at screen ({iconPt.x:F1}, {iconPt.y:F1}) on {Screen.width}x{Screen.height}");
+            if (mods.Host.Badges.CountForMod(ModId) == 0 || mods.HudBadgesShown == 0)
+            { Finish(false, $"expected badge drawn for enemy #{targetIdx} (0x{targetRage:x4}): {DescribeState(mods)}"); yield break; }
+            if (mods.Host.Badges.Find(ModId, targetIdx, "ronso") == null)
+            { Finish(false, $"missing badge ronso on enemy #{targetIdx}: {DescribeState(mods)}"); yield break; }
 
             if (_mode == "shot")
             {
@@ -309,7 +306,7 @@ namespace FFXU.Modding
             { Finish(false, "teach mode requires Kimahri active in battle (--party=03...): " + DescribeState(mods)); yield break; }
 
             // `teach` mode: capture before-lancet, then drive Kimahri to use Lancet on targetIdx.
-            int iconsBefore = mod.OpenWindows.Count;
+            int iconsBefore = mods.Host.Badges.CountForMod(ModId);
             yield return Shot("before-lancet");
             Debug.Log($"ffx selftest ronso-hint: driving Kimahri to Lancet enemy #{targetIdx} for rage 0x{targetRage:x4} (iconsBefore={iconsBefore})");
 
@@ -332,14 +329,14 @@ namespace FFXU.Modding
             for (int i = 0; i < 20; i++) yield return null;
             if (!mods.State.Battle)
             { Finish(false, $"battle ended immediately after Lancet before verifying in-battle icon removal: {DescribeState(mods)}"); yield break; }
-            int iconsAfter = mod.OpenWindows.Count;
-            if (mods.Window(ModId, "ronso" + targetIdx) != null)
-            { Finish(false, $"icon ronso{targetIdx} still open after learning 0x{targetRage:x4}: {DescribeState(mods)}"); yield break; }
-            // Also verify no enemy teaching targetRage still has an icon.
+            int iconsAfter = mods.Host.Badges.CountForMod(ModId);
+            if (mods.Host.Badges.Find(ModId, targetIdx, "ronso") != null)
+            { Finish(false, $"badge ronso on #{targetIdx} still active after learning 0x{targetRage:x4}: {DescribeState(mods)}"); yield break; }
+            // Also verify no enemy teaching targetRage still has a badge.
             foreach (var b in mods.State.Battlers)
             {
-                if (b.Enemy && b.RonsoRage == targetRage && mods.Window(ModId, "ronso" + b.Index) != null)
-                { Finish(false, $"icon ronso{b.Index} still open for same rage 0x{targetRage:x4}: {DescribeState(mods)}"); yield break; }
+                if (b.Enemy && b.RonsoRage == targetRage && mods.Host.Badges.Find(ModId, b.Index, "ronso") != null)
+                { Finish(false, $"badge ronso on #{b.Index} still active for same rage 0x{targetRage:x4}: {DescribeState(mods)}"); yield break; }
             }
             yield return Shot("after-lancet");
             Debug.Log($"ffx selftest ronso-hint: rage 0x{targetRage:x4} learnt; icons before={iconsBefore} after={iconsAfter}; {DescribeState(mods)}");
@@ -487,7 +484,7 @@ namespace FFXU.Modding
                     mods.Host.SetEnabled(ModId, on);
                     double warm = Time.realtimeSinceStartupAsDouble + 1.5;
                     while (Time.realtimeSinceStartupAsDouble < warm) yield return null;
-                    if (on && (!mods.On || mods.Host.Find(ModId) is not { Running: true } || mods.WindowsShown == 0))
+                    if (on && (!mods.On || mods.Host.Find(ModId) is not { Running: true } || mods.Host.Badges.CountForMod(ModId) == 0))
                     { Finish(false, $"cost {name}: ronso-hint not showing icon ({DescribeState(mods)})"); yield break; }
                     if (!on && mods.Host.Find(ModId) is { Running: true })
                     { Finish(false, $"cost {name}: ronso-hint still running ({DescribeState(mods)})"); yield break; }

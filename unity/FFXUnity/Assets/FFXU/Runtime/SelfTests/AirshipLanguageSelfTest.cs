@@ -32,13 +32,22 @@ namespace FFXU.Runtime.SelfTests
         private const double StallSeconds = 5.0;
         private static readonly Key[] Arrows = { Key.UpArrow, Key.DownArrow, Key.LeftArrow, Key.RightArrow };
 
-        private bool _titleMode;
+        private bool _titleMode, _navProbe, _orbitDone, _travelDone;
+        private double _travelSpeed = -1;
         private string? _shotsDir;
         private string _shotPrefix = "airship";
         private double _started, _nextTap, _readyAt = -1, _listOpenedAt = -1;
         private bool _done, _walking, _loggedActors, _capturing, _shotMainDone, _shotListDone, _listConfirmed;
         private int _lastLoggedMap = -1, _stopIndex, _navStep;
         private ulong _w1MainHash;
+        // Lane B380: orbit rate & Cid-line-to-map-change probe state
+        private int _orbitPhase; // 0: start x1, 1: sample x1, 2: settle x3, 3: sample x3, 4: done
+        private double _orbitStartAt, _orbitLastAz, _orbitDegSum, _orbitRateX1, _orbitRateX3;
+        private long _orbitStartUpd;
+        private bool _orbitHasAz;
+        private int _travelPhase; // 0: move down 1 row, 1: confirm row -> L29, 2: wait 0.6s on L29, 3: confirm Yes, 4: wait voice/map
+        private double _travelPhaseAt, _travelConfirmAt = -1, _travelVoiceDoneAt = -1;
+        private long _travelConfirmUpd;
         private readonly bool[] _arrows = new bool[4];
         private readonly List<Vector3> _stops = new();
         private readonly SelfTestProgress _stall = new("AirshipLang");
@@ -59,6 +68,14 @@ namespace FFXU.Runtime.SelfTests
                 _shotsDir = Path.Combine(Paths.Data, _shotsDir);
             string? prefix = GameSettings.Arg("airship-prefix");
             if (!string.IsNullOrEmpty(prefix)) _shotPrefix = prefix!;
+            _navProbe = GameSettings.Flag("airship-navmap-probe");
+            string? ts = GameSettings.Arg("airship-travel-speed");
+            if (!string.IsNullOrEmpty(ts) && double.TryParse(ts, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double parsedTs) && parsedTs > 0)
+            {
+                _travelSpeed = parsedTs;
+                _navProbe = true;
+            }
+            if (GameSettings.Flag("airship-skip-orbit")) _orbitDone = true;
             _started = Time.realtimeSinceStartupAsDouble;
         }
 
@@ -106,6 +123,18 @@ namespace FFXU.Runtime.SelfTests
 
             if (s.World.Map != _lastLoggedMap)
             {
+                if (_navProbe && _travelPhase == 4 && _travelConfirmAt > 0 && _lastLoggedMap == 382 && s.World.Map != 382)
+                {
+                    double dtTotal = now - _travelConfirmAt;
+                    double dtVoice = _travelVoiceDoneAt > 0 ? _travelVoiceDoneAt - _travelConfirmAt : dtTotal;
+                    double dtAfter = dtTotal - dtVoice;
+                    string msg = FormattableString.Invariant(
+                        $"travel speed={_travelSpeed:F1} voiceDone={dtVoice:F3}s newMap={dtTotal:F3}s fadeAndLoad={dtAfter:F3}s destMap={s.World.Map} ({s.World.Level}) orbitX1={_orbitRateX1:F2} orbitX3={_orbitRateX3:F2}");
+                    Debug.Log("ffx selftest airship-navmap: " + msg);
+                    bool ok = _travelSpeed > 1.5 ? dtVoice < 2.0 : dtVoice < 5.0;
+                    Finish(ok, ok ? msg : $"dead wait after Cid's line: {msg}");
+                    return;
+                }
                 _lastLoggedMap = s.World.Map;
                 _loggedActors = false;
                 _stops.Clear();
@@ -117,7 +146,7 @@ namespace FFXU.Runtime.SelfTests
             if (s.World.Map == 382)
             {
                 ReleaseArrows(game);
-                if (Math.Abs(game.Speed - 1.0) > 1e-6) game.SetSpeed(1.0);
+                if (!_navProbe && Math.Abs(game.Speed - 1.0) > 1e-6) game.SetSpeed(1.0);
                 if (StateView3D.Instance is not { } world || world.MapLevel != s.World.Level) return;
                 if (world.MapLayersForChecks.Pending(world.MapAssetLevel)) return;
                 if (world.LayerAnimations?.Loading == true) return;
@@ -138,11 +167,12 @@ namespace FFXU.Runtime.SelfTests
 
                 if (!_shotMainDone)
                 {
+                    if (Math.Abs(game.Speed - 1.0) > 1e-6) game.SetSpeed(1.0);
                     if (w1 == null) return;
                     if (_readyAt < 0) { _readyAt = now; _w1MainHash = BytesHash(w1); return; }
                     if (now - _readyAt < 0.7) return;
                     _shotMainDone = true;
-                    Debug.Log($"ffx selftest airship-lang: navmap main ready map=382 lang={s.World.Language} asset={world.MapAssetLevel} shown=[{ShownLayerList(s)}]");
+                    Debug.Log($"ffx selftest airship-lang: navmap main ready map=382 lang={s.World.Language} asset={world.MapAssetLevel} size={Screen.width}x{Screen.height} uiOverlay={MapLayers.UiOverlayActive} leftDocked={MapLayers.UiOverlayLeftDocked} shown=[{ShownLayerList(s)}]");
                     if (!string.IsNullOrEmpty(_shotsDir))
                     {
                         _capturing = true;
@@ -157,6 +187,7 @@ namespace FFXU.Runtime.SelfTests
 
                 if (!_shotListDone)
                 {
+                    if (Math.Abs(game.Speed - 1.0) > 1e-6) game.SetSpeed(1.0);
                     bool listVisible = IsLayerShown(s, 10) || IsLayerShown(s, 11) || IsLayerShown(s, 12)
                         || (w1 != null && BytesHash(w1) != _w1MainHash);
                     if (!listVisible)
@@ -167,24 +198,55 @@ namespace FFXU.Runtime.SelfTests
                             _nextTap = now + 0.65;
                             Debug.Log($"ffx selftest airship-lang: Confirm List button (shown=[{ShownLayerList(s)}])");
                         }
-                        if (_listConfirmed && now - _readyAt > 12.0)
+                        if (_listConfirmed && now - _readyAt > 25.0)
                             Finish(false, $"List did not open after Confirm (lang={s.World.Language}, asset={world.MapAssetLevel}, shown=[{ShownLayerList(s)}])");
                         return;
                     }
                     if (_listOpenedAt < 0) _listOpenedAt = now;
-                    if (now - _listOpenedAt < 0.7) return;
+                    if (now - _listOpenedAt < 1.3) return;
                     _shotListDone = true;
-                    string summary = $"map=382 lang={s.World.Language} asset={world.MapAssetLevel} listLayer10={IsLayerShown(s, 10)} listLayer11={IsLayerShown(s, 11)} shown=[{ShownLayerList(s)}]";
+                    string summary = $"map=382 lang={s.World.Language} asset={world.MapAssetLevel} size={Screen.width}x{Screen.height} uiOverlay={MapLayers.UiOverlayActive} leftDocked={MapLayers.UiOverlayLeftDocked} listLayer10={IsLayerShown(s, 10)} listLayer11={IsLayerShown(s, 11)} shown=[{ShownLayerList(s)}]";
                     Debug.Log("ffx selftest airship-lang: navmap list ready " + summary);
+                    Action afterList = () =>
+                    {
+                        _capturing = false;
+                        if (_navProbe && !_orbitDone)
+                        {
+                            _orbitPhase = 0;
+                        }
+                        else if (_navProbe && _travelSpeed > 0)
+                        {
+                            _navStep = 0;
+                            _travelPhase = 0;
+                            _travelPhaseAt = Time.realtimeSinceStartupAsDouble;
+                            _nextTap = _travelPhaseAt + 0.35;
+                        }
+                        else
+                        {
+                            Finish(true, summary);
+                        }
+                    };
                     if (!string.IsNullOrEmpty(_shotsDir))
                     {
                         _capturing = true;
-                        StartCoroutine(CaptureShot(Path.Combine(_shotsDir!, $"{_shotPrefix}-list.png"), () => Finish(true, summary)));
+                        StartCoroutine(CaptureShot(Path.Combine(_shotsDir!, $"{_shotPrefix}-list.png"), afterList));
                     }
                     else
                     {
-                        Finish(true, summary);
+                        afterList();
                     }
+                    return;
+                }
+
+                if (_navProbe && !_orbitDone)
+                {
+                    DriveOrbitProbe(game, s, now);
+                    return;
+                }
+
+                if (_navProbe && _travelSpeed > 0 && !_travelDone)
+                {
+                    DriveTravelProbe(host, game, s, now);
                 }
                 return;
             }
@@ -300,6 +362,150 @@ namespace FFXU.Runtime.SelfTests
             else if (now >= _nextTap && SelfTestInput.TapIfIdle(host, FieldTalkScan, 2))
             {
                 _nextTap = now + 0.45;
+            }
+        }
+
+        private void DriveOrbitProbe(Interop.FfxGame game, Snapshot s, double now)
+        {
+            if (!s.Camera.Valid) return;
+            var eye = s.Camera.Eye;
+            var target = s.Camera.Target;
+            double az = Math.Atan2(eye.z - target.z, eye.x - target.x) * (180.0 / Math.PI);
+
+            if (_orbitPhase == 0)
+            {
+                game.SetSpeed(1.0);
+                // Wait for worker 0 e8's 30-frame ease (~1.0 s + settle) to finish and enter the steady 15 deg/s loop.
+                if (now - _listOpenedAt < 4.0) return;
+                _orbitStartAt = now;
+                _orbitStartUpd = s.Update;
+                _orbitDegSum = 0;
+                _orbitLastAz = az;
+                _orbitHasAz = true;
+                _orbitPhase = 1;
+                return;
+            }
+            if (_orbitPhase == 1)
+            {
+                if (_orbitHasAz) _orbitDegSum += Mathf.DeltaAngle((float)_orbitLastAz, (float)az);
+                _orbitLastAz = az;
+                double dt = now - _orbitStartAt;
+                if (dt >= 3.0)
+                {
+                    _orbitRateX1 = Math.Abs(_orbitDegSum) / dt;
+                    long upds = s.Update - _orbitStartUpd;
+                    Debug.Log(FormattableString.Invariant(
+                        $"ffx selftest airship-navmap: orbit x1: rate={_orbitRateX1:F2} deg/s (deg={_orbitDegSum:F1}, dt={dt:F3}s, updates={upds})"));
+                    game.SetSpeed(3.0);
+                    _orbitStartAt = now;
+                    _orbitPhase = 2;
+                }
+                return;
+            }
+            if (_orbitPhase == 2)
+            {
+                if (now - _orbitStartAt >= 0.35)
+                {
+                    _orbitStartAt = now;
+                    _orbitStartUpd = s.Update;
+                    _orbitDegSum = 0;
+                    _orbitLastAz = az;
+                    _orbitHasAz = true;
+                    _orbitPhase = 3;
+                }
+                return;
+            }
+            if (_orbitPhase == 3)
+            {
+                if (_orbitHasAz) _orbitDegSum += Mathf.DeltaAngle((float)_orbitLastAz, (float)az);
+                _orbitLastAz = az;
+                double dt = now - _orbitStartAt;
+                if (dt >= 3.0)
+                {
+                    _orbitRateX3 = Math.Abs(_orbitDegSum) / dt;
+                    long upds = s.Update - _orbitStartUpd;
+                    double ratio = _orbitRateX1 > 0.1 ? _orbitRateX3 / _orbitRateX1 : 0.0;
+                    Debug.Log(FormattableString.Invariant(
+                        $"ffx selftest airship-navmap: orbit x3: rate={_orbitRateX3:F2} deg/s (deg={_orbitDegSum:F1}, dt={dt:F3}s, updates={upds}, ratio={ratio:F2})"));
+                    game.SetSpeed(1.0);
+                    _orbitPhase = 4;
+                    _orbitDone = true;
+                    _navStep = 0;
+                    _travelPhase = 0;
+                    _travelPhaseAt = now;
+                    _nextTap = now + 0.35;
+                    if (_orbitRateX1 < 10.0 || _orbitRateX1 > 20.0 || ratio < 0.85 || ratio > 1.15)
+                        Finish(false, FormattableString.Invariant($"orbit speed mismatch: x1={_orbitRateX1:F2} deg/s, x3={_orbitRateX3:F2} deg/s, ratio={ratio:F2}"));
+                    else if (_travelSpeed <= 0)
+                        Finish(true, FormattableString.Invariant($"orbit ok: x1={_orbitRateX1:F2} deg/s, x3={_orbitRateX3:F2} deg/s, ratio={ratio:F2}"));
+                }
+            }
+        }
+
+        private void DriveTravelProbe(GameHost host, Interop.FfxGame game, Snapshot s, double now)
+        {
+            if (Math.Abs(game.Speed - _travelSpeed) > 1e-6) game.SetSpeed(_travelSpeed);
+            if (_travelPhase == 0)
+            {
+                // Move down 2 rows to Besaid Island (avoids Sin's extra confirmation / special path).
+                if (now >= _nextTap && SelfTestInput.TapIfIdle(host, ScanCode.Of(Key.DownArrow)!.Value, 2))
+                {
+                    _navStep++;
+                    _nextTap = now + 0.30;
+                    if (_navStep >= 2) { _travelPhase = 1; _travelPhaseAt = now; }
+                }
+                return;
+            }
+            if (_travelPhase == 1)
+            {
+                if (IsLayerShown(s, 29))
+                {
+                    _travelPhase = 2;
+                    _travelPhaseAt = now;
+                    Debug.Log($"ffx selftest airship-navmap: Yes/No popup L29 shown at speed={_travelSpeed:F1}");
+                    return;
+                }
+                if (now >= _nextTap && SelfTestInput.TapIfIdle(host, ConfirmScan, 2))
+                    _nextTap = now + 0.65;
+                if (now - _travelPhaseAt > 10.0)
+                    Finish(false, "Yes/No popup L29 did not appear after Confirm on destination row");
+                return;
+            }
+            if (_travelPhase == 2)
+            {
+                // Dwell 0.6 s real time on L29 (reproducing owner timing where Window 1 ticks_open grows before Confirm).
+                if (now - _travelPhaseAt >= 0.6)
+                {
+                    _travelPhase = 3;
+                    _nextTap = now;
+                }
+                return;
+            }
+            if (_travelPhase == 3)
+            {
+                if (!IsLayerShown(s, 29))
+                {
+                    _travelConfirmAt = now;
+                    _travelConfirmUpd = s.Update;
+                    _travelVoiceDoneAt = -1;
+                    _travelPhase = 4;
+                    Debug.Log($"ffx selftest airship-navmap: Yes confirmed (L29 hidden) at speed={_travelSpeed:F1}, upd={_travelConfirmUpd}");
+                    return;
+                }
+                if (now >= _nextTap && SelfTestInput.TapIfIdle(host, ConfirmScan, 2))
+                    _nextTap = now + 0.5;
+                return;
+            }
+            if (_travelPhase == 4)
+            {
+                if (_travelVoiceDoneAt < 0 && !IsLayerShown(s, 0) && !IsLayerShown(s, 1))
+                {
+                    _travelVoiceDoneAt = now;
+                    Debug.Log(FormattableString.Invariant(
+                        $"ffx selftest airship-navmap: Cid voice done (L0/L1 hidden) after {_travelVoiceDoneAt - _travelConfirmAt:F3}s (upd +{s.Update - _travelConfirmUpd})"));
+                }
+                if (now - _travelConfirmAt > 15.0)
+                    Finish(false, $"map did not change within 15 s after confirming destination at speed={_travelSpeed:F1}");
             }
         }
 

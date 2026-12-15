@@ -16,6 +16,7 @@ namespace FFXU.Runtime
         private UI.PcMenuBackdrop.CapturePass _menuCapture;
         private BeginPass _begin;
         private CardCorePass _cardCore;
+        private UiOverlayPass _uiOverlay;
         private DecodePass _decode;
         private GlowPass _glowBefore, _glowAfter;
         private Effects.EffectRenderPasses _effects;
@@ -32,6 +33,7 @@ namespace FFXU.Runtime
             _material = shader != null ? CoreUtils.CreateEngineMaterial(shader) : null;
             _begin = new BeginPass();
             _cardCore = new CardCorePass();
+            _uiOverlay = new UiOverlayPass();
             _decode = new DecodePass(_material);
             _glowBefore = new GlowPass(_material, RenderPassEvent.AfterRenderingTransparents);
             _glowAfter = new GlowPass(_material, (RenderPassEvent)((int)RenderPassEvent.AfterRenderingTransparents + 1));
@@ -48,6 +50,7 @@ namespace FFXU.Runtime
                     ? _glowAfter : _glowBefore);
             renderer.EnqueuePass(_decode);
             _effects.Enqueue(renderer);
+            if (_uiOverlay != null && MapLayers.UiOverlayActive) renderer.EnqueuePass(_uiOverlay);
             if (_menuCapture != null && UI.PcMenuBackdrop.Current?.WantsCapture == true) renderer.EnqueuePass(_menuCapture);
             UI.Ui.Instance?.SaveCapture.Enqueue(renderer);
             Looks.LookPasses.Enqueue(renderer);
@@ -85,6 +88,39 @@ namespace FFXU.Runtime
                 builder.SetRenderFunc(static (Data p, RasterGraphContext ctx) => ctx.cmd.DrawRendererList(p.List));
             }
         }
+        /// <summary>
+        /// Lane B380: draws UI prerender overlay 2D layers (Airship NavMap <c>hiku21</c>, route maps <c>swin02</c>/<c>slik00</c>)
+        /// after 3D main/DTT VFX (<c>EffectRenderPasses</c> at <c>AfterRenderingTransparents</c>..+2) and before
+        /// <c>DecodePass</c> / <c>ScreenPass</c>, matching <c>FFX.exe</c>'s <c>PhyreScene_DrawUIPrerenderScene</c>.
+        /// Enqueued only while <see cref="MapLayers.UiOverlayActive"/> is true (zero cost elsewhere).
+        /// </summary>
+        internal const RenderPassEvent UiOverlayEvent = (RenderPassEvent)((int)RenderPassEvent.AfterRenderingTransparents + 3);
+
+        private sealed class UiOverlayPass : ScriptableRenderPass
+        {
+            private static readonly ShaderTagId Tag = new ShaderTagId(ClassicMaterials.UiOverlayPassName);
+            private sealed class Data { public RendererListHandle List; }
+            public UiOverlayPass() { renderPassEvent = UiOverlayEvent; }
+            public override void RecordRenderGraph(RenderGraph graph, ContextContainer frameData)
+            {
+                var resources = frameData.Get<UniversalResourceData>();
+                if (!resources.activeColorTexture.IsValid()) return;
+                var rendering = frameData.Get<UniversalRenderingData>();
+                var camera = frameData.Get<UniversalCameraData>();
+                var light = frameData.Get<UniversalLightData>();
+                var draw = RenderingUtils.CreateDrawingSettings(Tag, rendering, camera, light, SortingCriteria.RenderQueue);
+                var filter = new FilteringSettings(RenderQueueRange.transparent, camera.camera.cullingMask);
+                var list = graph.CreateRendererList(new RendererListParams(rendering.cullResults, draw, filter));
+                using var builder = graph.AddRasterRenderPass<Data>("FFXU UI prerender overlay", out var pass);
+                pass.List = list;
+                builder.UseRendererList(list);
+                builder.SetRenderAttachment(resources.activeColorTexture, 0, AccessFlags.ReadWrite);
+                if (resources.activeDepthTexture.IsValid())
+                    builder.SetRenderAttachmentDepth(resources.activeDepthTexture, AccessFlags.Read);
+                builder.SetRenderFunc(static (Data p, RasterGraphContext ctx) => ctx.cmd.DrawRendererList(p.List));
+            }
+        }
+
         private sealed class BeginPass : ScriptableRenderPass
         {
             public BeginPass()

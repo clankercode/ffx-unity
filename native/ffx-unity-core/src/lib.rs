@@ -65,6 +65,7 @@ mod ronso; // lane B270 (ronso-hint): Kimahri's Ronso Rages and enemy Lancet lea
 mod rwtt; // lane B354 (ground-effects): Render World To Texture camera state observer
 mod capture; // lane B291 (capture-helper): arena captures, Capture weapons, enemy arena fiends (shared with B289)
 mod msg_skip; // lane B98 (msg-skip): fast unvoiced message dismiss
+mod orbit_camera; // lane B380 (airship-navmap): ambient polar camera orbits at x1 speed independent of game speed
 mod cutscene_skip; // lane B344 (cutscene-skip-fast): the skip's Confirm, one press per two game updates
 mod overdrive; // lane B28 (battle-polish)
 mod parts; // lane B22 (baaj-models)
