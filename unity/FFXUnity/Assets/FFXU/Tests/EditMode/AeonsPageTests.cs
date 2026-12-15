@@ -1150,5 +1150,47 @@ namespace FFXU.Tests
                 UnityEngine.Object.DestroyImmediate(mesh);
             }
         }
+
+        [Test]
+        public void AeonPreloadSlicesIdleFramingAcrossMultipleFrames()
+        {
+            // Lane B392 review: running all 8 BakeMesh framing samples in one frame caused a 42-63 ms main-thread
+            // stall during startup preload. Framing an aeon with an idle clip must spread across >= IdleSamples ticks.
+            var shader = UnityEngine.Shader.Find("Universal Render Pipeline/Unlit") ?? UnityEngine.Shader.Find("Sprites/Default");
+            var mat = new UnityEngine.Material(shader);
+            var mesh = new UnityEngine.Mesh
+            {
+                vertices = new[] { new UnityEngine.Vector3(-0.5f, 0, 0), new UnityEngine.Vector3(0.5f, 0, 0), new UnityEngine.Vector3(0, 1, 0) },
+                triangles = new[] { 0, 1, 2 },
+            };
+            mesh.RecalculateBounds();
+            try
+            {
+                var go = new UnityEngine.GameObject("s001");
+                go.AddComponent<UnityEngine.MeshFilter>().sharedMesh = mesh;
+                var mr = go.AddComponent<UnityEngine.MeshRenderer>();
+                mr.sharedMaterial = mat;
+                var inst = new ClassicLibrary.Instance(go);
+                inst.Parts.Add(new ClassicLibrary.Part(mr, mesh, default, 0, 0));
+                var clip = new ReserveIdle.Clip(frames: 8, bones: 0, fps: 30f, values: System.Array.Empty<float>());
+
+                FFXU.Runtime.DebugTools.AeonModelCache.BeginBuildForTest("s001", inst, clip);
+                int ticks = 0;
+                while (ticks < 32)
+                {
+                    ticks++;
+                    if (FFXU.Runtime.DebugTools.AeonModelCache.StepBuildForTest()) break;
+                }
+                Assert.That(FFXU.Runtime.DebugTools.AeonModelCache.HasReady("s001"), Is.True, "model staged cleanly");
+                Assert.That(ticks, Is.GreaterThanOrEqualTo(FFXU.Runtime.DebugTools.EnemyModelPreview.IdleSamples + 1),
+                    "idle framing must be sliced across separate frames (1 sample per tick), not run synchronously in 1 frame");
+            }
+            finally
+            {
+                FFXU.Runtime.DebugTools.AeonModelCache.ResetForTests();
+                UnityEngine.Object.DestroyImmediate(mat);
+                UnityEngine.Object.DestroyImmediate(mesh);
+            }
+        }
     }
 }

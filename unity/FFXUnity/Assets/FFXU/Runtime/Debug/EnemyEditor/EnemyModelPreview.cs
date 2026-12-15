@@ -29,7 +29,7 @@ namespace FFXU.Runtime.DebugTools
         internal const float IdlePad = 0.03f;
         /// <summary>Lane B252: the share of the picture the padded figure may fill (the rest is margin).</summary>
         internal const float IdleFill = 0.94f;
-        private const int IdleSamples = 8;
+        internal const int IdleSamples = 8;
 
         internal struct DrawCall
         {
@@ -591,6 +591,39 @@ namespace FFXU.Runtime.DebugTools
         /// never reaches (a root left on the ground under a flier). Runs once per model.
         /// </summary>
         /// <summary>
+        /// Lane B392: samples one pose of the idle loop into <paramref name="points"/> (used by incremental preload
+        /// slicing in <see cref="AeonModelCache"/> so framing never stalls a frame).
+        /// </summary>
+        internal static void SampleIdleFrame(
+            ClassicLibrary.Instance instance,
+            StateView3D.BoneDriver bones,
+            ReserveIdle.Clip? clip,
+            int sampleIndex,
+            int totalSamples,
+            List<Vector3> points,
+            List<Vector3> verts,
+            ref Mesh? bakeMesh)
+        {
+            if (clip != null && totalSamples > 0)
+                bones.Play(clip, clip.Length * sampleIndex / totalSamples);
+            AddFigurePointsInto(instance, points, verts, ref bakeMesh);
+        }
+
+        /// <summary>Lane B392: fits square and round camera frames from sampled figure points.</summary>
+        internal static void FinishIdleFrames(
+            List<Vector3> points,
+            in CameraFrame fallback,
+            out CameraFrame squareFrame,
+            out CameraFrame roundFrame)
+        {
+            squareFrame = fallback;
+            roundFrame = fallback;
+            if (points.Count < 2) return;
+            if (BuildFittedFrame(points, round: false, out var sq)) squareFrame = sq;
+            if (BuildFittedFrame(points, round: true, out var rd)) roundFrame = rd;
+        }
+
+        /// <summary>
         /// Lane B392: samples the idle loop once and computes both square (AeonsPage) and round (battle AeonPreviewPane)
         /// fitted camera frames for a resident cached aeon model.
         /// </summary>
@@ -602,8 +635,6 @@ namespace FFXU.Runtime.DebugTools
             out CameraFrame squareFrame,
             out CameraFrame roundFrame)
         {
-            squareFrame = fallback;
-            roundFrame = fallback;
             var points = new List<Vector3>(1024);
             var verts = new List<Vector3>(512);
             Mesh? bakeMesh = null;
@@ -611,18 +642,13 @@ namespace FFXU.Runtime.DebugTools
             {
                 int samples = clip != null ? IdleSamples : 1;
                 for (int k = 0; k < samples; k++)
-                {
-                    if (clip != null) bones.Play(clip, clip.Length * k / samples);
-                    AddFigurePointsInto(instance, points, verts, ref bakeMesh);
-                }
+                    SampleIdleFrame(instance, bones, clip, k, samples, points, verts, ref bakeMesh);
             }
             finally
             {
                 if (bakeMesh != null) DestroyObject(bakeMesh);
             }
-            if (points.Count < 2) return;
-            if (BuildFittedFrame(points, round: false, out var sq)) squareFrame = sq;
-            if (BuildFittedFrame(points, round: true, out var rd)) roundFrame = rd;
+            FinishIdleFrames(points, fallback, out squareFrame, out roundFrame);
         }
 
         private static bool BuildFittedFrame(List<Vector3> points, bool round, out CameraFrame frame)
