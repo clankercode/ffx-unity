@@ -201,14 +201,24 @@ namespace FFXU.Modding
             var onFold = m.Manifest.Api >= 27 ? spec.Get("on_fold") : DynValue.Nil;
             if (!onFold.IsNil() && onFold.Type != DataType.Function && onFold.Type != DataType.ClrFunction)
                 throw new ScriptRuntimeException("ffxu.ui.window: on_fold must be a function");
+            // Lane B432: draggable, drag_x, drag_y, on_move are mod API 31.
+            bool draggable = m.Manifest.Api >= 31 && !bare && title.Length > 0 && follow < 0 && spec.Get("draggable").CastToBool();
+            var dragXVal = draggable ? spec.Get("drag_x") : DynValue.Nil;
+            var dragYVal = draggable ? spec.Get("drag_y") : DynValue.Nil;
+            bool hasDragPos = draggable && (!dragXVal.IsNil() || !dragYVal.IsNil());
+            float dragX = hasDragPos ? (float)Clamp(Number(spec, "drag_x", 0), -4000, 4000) : 0f;
+            float dragY = hasDragPos ? (float)Clamp(Number(spec, "drag_y", 0), -4000, 4000) : 0f;
+            var onMove = m.Manifest.Api >= 31 ? spec.Get("on_move") : DynValue.Nil;
+            if (!onMove.IsNil() && onMove.Type != DataType.Function && onMove.Type != DataType.ClrFunction)
+                throw new ScriptRuntimeException("ffxu.ui.window: on_move must be a function");
             if (w.Anchor != anchor || w.Full != (area == "full") || w.X != x || w.Y != y || w.Width != width || w.Height != height
                 || w.Show != show || w.Follow != follow || w.AvoidHud != avoidHud || w.Bare != bare || w.Style != style
-                || w.Title != title || w.Collapsible != collapsible)
+                || w.Title != title || w.Collapsible != collapsible || w.Draggable != draggable)
             {
                 bool bareChanged = w.Bare != bare || w.Style != style;
                 w.Anchor = anchor; w.Full = area == "full"; w.X = x; w.Y = y; w.Width = width; w.Height = height;
                 w.Show = show; w.Follow = follow; w.AvoidHud = avoidHud; w.Bare = bare; w.Style = style; w.Title = title;
-                w.Collapsible = collapsible;
+                w.Collapsible = collapsible; w.Draggable = draggable;
                 w.LayoutDirty = true;
                 if (bareChanged)
                 {
@@ -218,6 +228,20 @@ namespace FFXU.Modding
             }
             w.OnKey = onKey.IsNil() ? null : onKey;
             w.OnFold = onFold.IsNil() || !collapsible ? null : onFold;
+            w.OnMove = onMove.IsNil() || !draggable ? null : onMove;
+            if (!draggable)
+            {
+                if (w.DragMoved || w.DragX != 0f || w.DragY != 0f) { w.DragMoved = false; w.DragX = 0f; w.DragY = 0f; w.LayoutDirty = true; }
+                w.DragPosSeen = false;
+            }
+            else if (hasDragPos && (!w.DragPosSeen || dragX != w.DragXAsked || dragY != w.DragYAsked))
+            {
+                w.DragPosSeen = true;
+                w.DragXAsked = dragX; w.DragYAsked = dragY;
+                w.DragX = dragX; w.DragY = dragY;
+                w.DragMoved = Math.Abs(dragX) > 0.01f || Math.Abs(dragY) > 0.01f;
+                w.LayoutDirty = true;
+            }
             if (!collapsible) { if (w.Collapsed) { w.Collapsed = false; w.LayoutDirty = true; } w.CollapsedSeen = false; }
             else if (!w.CollapsedSeen || collapsed != w.CollapsedAsked)
             {
@@ -663,6 +687,7 @@ namespace FFXU.Modding
             if (api >= 14) Battler14(t, b, was, all);
             if (api >= 15) Battler15(t, b, was, all);
             if (api >= 20) Battler20(t, counters, b, was, all);
+            if (api >= 31) Battler31(t, b, was, all);
         }
 
         /// <summary>

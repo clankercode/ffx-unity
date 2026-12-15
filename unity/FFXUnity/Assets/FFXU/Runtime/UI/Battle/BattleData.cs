@@ -16,6 +16,7 @@ namespace FFXU.Runtime.UI.Battle
 
         internal readonly BattleView View = new();
         internal readonly SensorState Sensor = new();
+        internal readonly AutoBattleState AutoBattle = new();
         internal readonly ResultsModel Results = new();
         /// <summary>Lane B402: skips fully empty results; watches the inventory and gil while a battle runs.</summary>
         internal readonly EmptyResultsSkip EmptySkip = new();
@@ -41,6 +42,7 @@ namespace FFXU.Runtime.UI.Battle
 
         private byte[] _bytes = new byte[4096];
         private byte[] _sensorBytes = new byte[1024];
+        private byte[] _autoBattleBytes = new byte[1024];
         private byte[] _aeonBytes = new byte[1024];
         private readonly int[] _gilWords = new int[FfxGame.GilInputLength];
         private readonly ushort[] _reserveGear = new ushort[FfxGame.ReserveGearLength];
@@ -71,6 +73,8 @@ namespace FFXU.Runtime.UI.Battle
             if (!GilOpen) Gil = default;
             int sensorLen = game == null ? 0 : game.BattleSensor(ref _sensorBytes);
             if (sensorLen <= 0 || !Sensor.Parse(_sensorBytes, sensorLen)) Sensor.Clear();
+            int abLen = game == null ? 0 : game.BattleAutoBattleState(ref _autoBattleBytes);
+            if (abLen <= 0 || !AutoBattle.Parse(_autoBattleBytes, abLen)) AutoBattle.Clear();
             if (!ReferenceEquals(_language, text.Language)) { _language = text.Language; Forget(); }
             if (View.InBattle)
             {

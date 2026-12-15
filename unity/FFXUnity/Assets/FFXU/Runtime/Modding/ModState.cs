@@ -85,6 +85,9 @@ namespace FFXU.Modding
         public bool HasStatusCounters;
         /// <summary>Lane B375 (API 20): the 13 status duration counters (<c>+0x608..+0x614</c>) packed inline (0..7 in Lo, 8..12 in Hi; zero heap alloc).</summary>
         public ulong StatusCountersLo, StatusCountersHi;
+        /// <summary>Lane B432 (API 31): monster traits (flying +0x505, armored +0x5b8 bit 0, stealable spoils, chest m211) and affinities (+0x5da..+0x5dd).</summary>
+        public bool Flying, Armored, Stealable, Chest;
+        public byte Evasion, StealCount, StealChance, ElemWeak, ElemAbsorb, ElemImmune, ElemHalf;
 
         public byte StatusCounter(int slot)
         {
@@ -120,7 +123,10 @@ namespace FFXU.Modding
             && MonsterId == o.MonsterId && Overkill == o.Overkill && OverkillThreshold == o.OverkillThreshold && OverkillLeft == o.OverkillLeft
             && Targeted == o.Targeted && Depth == o.Depth
             && DoomCounter == o.DoomCounter && DoomStart == o.DoomStart && HasStatusCounters == o.HasStatusCounters
-            && StatusCountersLo == o.StatusCountersLo && StatusCountersHi == o.StatusCountersHi;
+            && StatusCountersLo == o.StatusCountersLo && StatusCountersHi == o.StatusCountersHi
+            && Flying == o.Flying && Armored == o.Armored && Stealable == o.Stealable && Chest == o.Chest
+            && Evasion == o.Evasion && StealCount == o.StealCount && StealChance == o.StealChance
+            && ElemWeak == o.ElemWeak && ElemAbsorb == o.ElemAbsorb && ElemImmune == o.ElemImmune && ElemHalf == o.ElemHalf;
     }
 
     /// <summary>
@@ -217,6 +223,10 @@ namespace FFXU.Modding
         // ---- API 18 (lane B365) ----
         /// <summary>True while the compilation sphere's own screens are up (the game's save machine in its merge states, 0x15..0x1b).</summary>
         public bool CompilationSphere;
+
+        // ---- API 31 (lane B432) ----
+        /// <summary>True while F4 auto-battle (<c>s.Boosters.AutoBattle</c>) is active.</summary>
+        public bool AutoBattle;
 
         /// <summary>
         /// Lane B291: an area's Area Conquest progress, the game's own rule (<c>CheckCaptMonster(area, 1)</c>): the area's
