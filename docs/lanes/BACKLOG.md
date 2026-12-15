@@ -3,6 +3,19 @@
 The lead keeps this list. Each entry gives the owner's request, its date, and where it goes. When a lane takes an
 entry, move it into that lane's brief and delete it here.
 
+## Save editor (owner, 2026-12-15 23:0x; lower priority, after B416 slice 1)
+
+The owner wants a comprehensive save editor, built chunk by chunk as sections of the `save-editor` cheat mod (B416
+sets up the native edit queue, `ffxu.save` reads and `ffxu.cheats.save_*` writes). Each slice is its own lane:
+
+- **Slice 2: party and aeon attributes.** HP/MP and their maximums, Strength to Luck, AP, S.Lv, Overdrive modes and
+  learned abilities, kills; aeon stats and abilities. Refuse values the game can't hold.
+- **Slice 3: gear and gear attributes.** The equipment table: add, remove and edit pieces (abilities, slot count,
+  owner, equipped flags), with the same rules as the shop and Customize.
+- **Slice 4: party items.** Items and counts, key items, Al Bhed primers (with the B396 Primer Helper reading the
+  same bits).
+- **Slice 5: blitzball.** Players, contracts, techs, levels, league and tournament state (B384/B389 readers).
+
 ## Dev tools
 
 - **x-boss hold lock outlives its run** (lead, 2026-12-14 20:5x; found by the B336 review). The remote `bash -s`
