@@ -1077,9 +1077,10 @@ namespace FFXU.Runtime.UI
         /// is one of the maps whose type-1 windows the game leaves unclamped, <c>0x01327104</c>) to the screen edge.
         /// </summary>
         internal static Vector2 AnchorBorderless(
-            Vector2 view, Vector2 size, int x, int y, ushort anchor, float windowAspect)
+            Vector2 view, Vector2 size, int x, int y, ushort anchor, float windowAspect, bool leftDocked = false)
         {
             var paint = PaintingRect(view, windowAspect);
+            if (leftDocked && paint.x > 0f) paint.x = 0f;
             float hs = paint.height / 416f;
             float boxLeft = paint.x + (paint.width - 512f * hs) * 0.5f;
             bool right = anchor == 2 || anchor == 3, bottom = anchor == 1 || anchor == 3, centre = anchor == 4;
@@ -1133,7 +1134,8 @@ namespace FFXU.Runtime.UI
         /// <see cref="KeyHintMargin"/>.
         /// </summary>
         internal static Vector2 AnchorKeyHint(
-            Vector2 view, Vector2 size, int x, int y, ushort anchor, float windowAspect, bool borderless)
+            Vector2 view, Vector2 size, int x, int y, ushort anchor, float windowAspect, bool borderless,
+            bool leftDocked = false)
         {
             float mX = Mathf.Min(KeyHintMargin, Mathf.Max(0f, (view.x - size.x) * 0.5f));
             float mY = Mathf.Min(KeyHintMargin, Mathf.Max(0f, (view.y - size.y) * 0.5f));
@@ -1142,7 +1144,7 @@ namespace FFXU.Runtime.UI
             if (x >= 320 && y >= 300)
                 return new Vector2(maxX, maxY);
             var raw = borderless
-                ? AnchorBorderless(view, size, x, y, anchor, windowAspect)
+                ? AnchorBorderless(view, size, x, y, anchor, windowAspect, leftDocked)
                 : Anchor(view, size, x, y);
             return new Vector2(Mathf.Clamp(raw.x, mX, maxX), Mathf.Clamp(raw.y, mY, maxY));
         }
@@ -1444,13 +1446,21 @@ namespace FFXU.Runtime.UI
         /// Lane B154: bare windows (<see cref="IsBare"/>) shown together are kept from overlapping: the blitzball names
         /// sit one per stat row and the text is taller than the game's. Sorted by top, each that overlaps the one above
         /// moves down below it (or above it, when that would leave the view). Returns the new tops in the input order.
+        /// Asked on every frame that shows two of them together, so the order by top is put in place here, box by
+        /// box: a sort by comparison takes the boxes into a closure, which C# makes on every call (lane B378).
         /// </summary>
         internal static float[] Separate(IReadOnlyList<Rect> boxes, float viewHeight, float gap = 2f)
         {
             var tops = new float[boxes.Count];
             var order = new int[boxes.Count];
             for (int i = 0; i < boxes.Count; i++) { tops[i] = boxes[i].y; order[i] = i; }
-            Array.Sort(order, (a, b) => boxes[a].y.CompareTo(boxes[b].y));
+            // each box goes among the ones before it, by top; boxes of one top keep the order they came in
+            for (int i = 1; i < order.Length; i++)
+            {
+                int at = order[i], k = i - 1;
+                while (k >= 0 && boxes[order[k]].y.CompareTo(boxes[at].y) > 0) { order[k + 1] = order[k]; k--; }
+                order[k + 1] = at;
+            }
             for (int k = 1; k < order.Length; k++)
             {
                 var b = boxes[order[k]];
@@ -2751,10 +2761,11 @@ namespace FFXU.Runtime.UI
                 var view = Root.layout.size;
                 if (!Seen || !float.IsFinite(size.x + size.y + view.x + view.y)) return;
                 float windowAspect = CurrentWindowAspect();
+                bool leftDocked = MapLayers.UiOverlayLeftDocked;
                 var at = KeyShown && !UseFrameRect
-                    ? AnchorKeyHint(view, size, X, Y, FrameAnchor, windowAspect, Borderless)
+                    ? AnchorKeyHint(view, size, X, Y, FrameAnchor, windowAspect, Borderless, leftDocked)
                     : Borderless
-                        ? AnchorBorderless(view, size, X, Y, FrameAnchor, windowAspect)
+                        ? AnchorBorderless(view, size, X, Y, FrameAnchor, windowAspect, leftDocked)
                         : UseFrameRect
                             ? AnchorFrame(view, size, FrameX0, FrameY0, FrameX1, FrameY1, FrameAnchor)
                             : IsBlitzAnchor(PointAnchor) ? AnchorPoint(view, size, X, Y, PointAnchor)

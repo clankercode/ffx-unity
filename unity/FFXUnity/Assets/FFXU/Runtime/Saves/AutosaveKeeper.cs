@@ -61,7 +61,8 @@ namespace FFXU.Runtime.Saves
             }
         }
 
-        /// <summary>Call every frame with the active book (true: Classic). Cheap when off or between checks.</summary>
+        /// <summary>Call every frame with the active book (true: Classic). Cheap when off or between checks, where it
+        /// allocates nothing either (<c>AutosaveKeeperTickTests</c>).</summary>
         public void Tick(bool classic, double now)
         {
             if (_copy is { IsCompleted: true } copy)
@@ -100,8 +101,16 @@ namespace FFXU.Runtime.Saves
             if (now - _pendingSince < SettleSeconds || !stamp.Exists) return;
             _seen = stamp;
             _copyClassic = classic;
-            _copy = Task.Run(() => _library.CopyAutosaveOnce(classic));
+            _copy = CopyOnWorker(classic);
         }
+
+        /// <summary>
+        /// Starts the copy of the book's autosave on a worker. A method of its own, and called only when a copy starts:
+        /// the lambda takes <paramref name="classic"/> with it, and C# makes a method's closure on entering the method
+        /// that holds the lambda. In <see cref="Tick"/> that was one on every call, every frame while copying is on,
+        /// for work that starts a few times a minute at most (lane B378).
+        /// </summary>
+        private Task<SaveEntry?> CopyOnWorker(bool classic) => Task.Run(() => _library.CopyAutosaveOnce(classic));
 
         private static bool ReadSetting(string path)
         {
