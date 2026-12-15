@@ -944,6 +944,7 @@ namespace FFXU.Runtime
             _box.RegisterCallback<PointerMoveEvent>(BoxMoved);
             _box.RegisterCallback<PointerUpEvent>(BoxReleased);
             _box.RegisterCallback<PointerCaptureOutEvent>(BoxCaptureLost);
+            _box.RegisterCallback<PointerCancelEvent>(BoxCancelled);
             _box.RegisterCallback<GeometryChangedEvent>(BoxGeometry);
             _layer.RegisterCallback<GeometryChangedEvent>(BoxGeometry);
             OptionsPanel.Move(_layer, false);
@@ -971,6 +972,11 @@ namespace FFXU.Runtime
 
         /// <summary>A press becomes a drag once the pointer has gone this far from where it pressed (panel units): a click does nothing.</summary>
         internal const float DragStart = 4f;
+        /// <summary>
+        /// No pointer is pressed on the box. A name of the box's own, not a negative number: -1 is the panel's own
+        /// "no valid pointer" (<c>PointerId.invalidPointerId</c>), which an event made that way carries, and the mouse is 0.
+        /// </summary>
+        internal const int DragNoPointer = int.MinValue;
         private const string DraggingClass = "pc-report-dragging", MovedClass = "pc-report-moved";
         // The box is moved by its own translate (the layer's is the show and the hide). Unity's style setter takes no notice
         // of a translate that is the very object it already holds (InlineStyleAccess.SetInlineTranslate), so two are kept and
@@ -979,7 +985,7 @@ namespace FFXU.Runtime
         private int _move;                       // the one handed over last
         private Vector2 _shift;                  // the box's translate now: its corner less its layout's corner (the layer's units)
         private Vector2 _left = new(float.NaN, float.NaN); // where the box was left: its corner's place in the window's free width and height (0..1)
-        private int _dragPointer = -1;           // the pointer pressed on the box (-1: none)
+        private int _dragPointer = DragNoPointer; // the pointer pressed on the box (DragNoPointer: none)
         private bool _dragging, _dragMouse;
         private Vector2 _press, _grab;           // the layer's units: where the press was; where the pointer holds the box's corner
 
@@ -1012,7 +1018,7 @@ namespace FFXU.Runtime
         /// </remarks>
         private void BoxPressed(PointerDownEvent e)
         {
-            if (e.button != 0 || _dragPointer >= 0 || _box == null || _box.layout.width <= 0) return;
+            if (e.button != 0 || _dragPointer != DragNoPointer || _box == null || _box.layout.width <= 0) return;
             if (!ReferenceEquals(e.target, _box) && !ReferenceEquals(e.target, _titleRow) && !ReferenceEquals(e.target, _note)) return;
             var panel = _box.panel;
             if (panel == null) return;
@@ -1068,12 +1074,21 @@ namespace FFXU.Runtime
         }
 
         /// <summary>
+        /// The pointer's interaction was cancelled (the system took a touch, the window lost it): the press or the drag
+        /// ends as on a release, as Unity's own controls end theirs (<see cref="Clickable"/>'s press, a ScrollView's drag).
+        /// </summary>
+        private void BoxCancelled(PointerCancelEvent e)
+        {
+            if (e.pointerId == _dragPointer) EndDrag();
+        }
+
+        /// <summary>
         /// Each frame while the mouse is pressed on the box: a release the box never heard (the window lost the mouse, the
         /// button went up outside it) ends the press, as the scale row's drag ends (<see cref="PcMenuScaleRow"/>).
         /// </summary>
         private void DragHeld()
         {
-            if (_dragPointer < 0 || !_dragMouse || DragHoldForTest) return;
+            if (_dragPointer == DragNoPointer || !_dragMouse || DragHoldForTest) return;
             if (Mouse.current is { } mouse && !mouse.leftButton.isPressed) EndDrag();
         }
 
@@ -1083,9 +1098,9 @@ namespace FFXU.Runtime
         /// </summary>
         private void EndDrag()
         {
-            if (_dragPointer < 0) return;
+            if (_dragPointer == DragNoPointer) return;
             int pointer = _dragPointer;
-            _dragPointer = -1;
+            _dragPointer = DragNoPointer;
             if (_box!.panel != null && _box.HasPointerCapture(pointer)) _box.ReleasePointer(pointer);
             if (!_dragging) return;
             _dragging = false;

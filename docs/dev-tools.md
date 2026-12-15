@@ -1703,8 +1703,8 @@ Triangle-menu Equipment (`MainMask` bit 4 / `0x10`, slot 4, `TkMenuCtrlEquip`) r
 **Drag the box** (lane B409): press on its title row (the move cursor over the whole row and the two-bar grip beside the
 title say so), on its note or on its empty area, and drag: the box follows the pointer 1:1 in panel units (the UI scale and
 the safe area respected) and never leaves the window (clamped on every move, and when the window is resized). The field,
-Save and Cancel are not handles. The box takes the pointer; letting go anywhere, or the panel taking the pointer from it,
-ends the drag. A click without movement does nothing: the field keeps the focus and its caret. While the box is dragged
+Save and Cancel are not handles. The box takes the pointer; letting go anywhere, the panel taking the pointer from it
+or a cancelled pointer (the system took a touch) ends the drag. A click without movement does nothing: the field keeps the focus and its caret. While the box is dragged
 the dim fades to clear in 150 ms, so the game shows as the screenshot in the report keeps it; once the box has been moved
 it stays at a light dim (0.2) until the box closes. The field keeps its text and the focus through a drag, and typing works
 right after it. Where the box was left is where the next Insert of the same run finds it (clamped to the window); a new run
