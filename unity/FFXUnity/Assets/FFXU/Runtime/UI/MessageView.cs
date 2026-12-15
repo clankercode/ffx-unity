@@ -864,6 +864,7 @@ namespace FFXU.Runtime.UI
                 string color = null;
                 bool align = false;
                 bool digitCursor = false;
+                bool opensQuote = true;
                 text = text.Trim('\r', '\n', ' ');
                 void Span()
                 {
@@ -901,14 +902,18 @@ namespace FFXU.Runtime.UI
                     if (_rich)
                         output.Append("<mark=#ffffff26 padding=\"4,4,0,0\"><b>").Append(label).Append("</b></mark>");
                     else output.Append('[').Append(label).Append(']');
+                    opensQuote = false;
                 }
                 void Glyph(char c)
                 {
                     if (c == '\r') return;
-                    if (c == '\n') { EndLine(); output.Append(c); return; }
+                    if (c == '\n') { EndLine(); output.Append(c); opensQuote = true; return; }
+                    if (c == FFXU.Runtime.UI.Text.QuoteRules.ClosingDoubleQuote && opensQuote)
+                        c = FFXU.Runtime.UI.Text.QuoteRules.OpeningDoubleQuote;
                     Span();
                     if (_rich && c == '<') output.Append("<noparse><</noparse>");
                     else output.Append(c);
+                    opensQuote = FFXU.Runtime.UI.Text.QuoteRules.OpensAfter(c);
                 }
                 for (int i = 0; i < text.Length; i++)
                 {
@@ -930,6 +935,8 @@ namespace FFXU.Runtime.UI
                     byte arg = 0;
                     if (token.Length == 5 && (token[2] != ':' || !HexByte(token.Slice(3), out arg)))
                     { Unknown(token); continue; }
+                    if (FFXU.Runtime.UI.Text.QuoteRules.OpensAfterCode(code, arg) is bool nextOpen)
+                        opensQuote = nextOpen;
                     switch (code)
                     {
                         case 0x07:
