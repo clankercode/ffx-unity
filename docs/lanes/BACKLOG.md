@@ -3637,3 +3637,17 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   sweep 3/3, Gemini cost flat. Owner check 337. Follow-ups: (a) `BattlePortraits.Render` allocates 48 + 96 B per
   non-party avatar per frame (older than B372); (b) `LoadingView`, `SpoilsModelStage`, `ReserveGearStage` aren't
   wired to `SkinMirrorCull` (no mirrored assets today); (c) a submesh mixing bone parities would need a split.
+- **B377 maproom-alloc landed 31d6962d5** (4ed69449e; glm54 lane + glm54-medium review: land with follow-ups, no
+  fixes). `MapView.LoadRoom`'s two frame-worker lambdas are now state objects made only when a load starts: 64 → 0 B
+  a frame in every room (bench, 8 phases). B371 follow-ups (a) and (c) closed (`FogOfWar` save/load test). Batch 14
+  POSTLAND OK. Follow-up: `Saves/AutosaveKeeper.cs:103` captures a parameter in a `Task.Run` lambda, so `Tick`
+  allocates on every call while autosave copying is on (read in code, not measured).
+- **B370 primer-nits landed d55f1b0cd** (cc8a781de; lane + glm54 review: land with follow-ups, 3 fixes: a short
+  form for every host and game refusal reason, toasts cut to the feed's width with "…" (reason first), mod-actions
+  and airship-helper self-tests + Esc › Mods note). Native 842/0/4, `Modding|Cheat|Primer` 185/186/0/1, both live
+  self-tests PASS. Owner check 338. Follow-ups: (a) a mod's own `ffxu.ui.toast` text is not cut by the host
+  (grant-ap ~575 px); (b) a refusal the game thread gives after the call reaches the Mods page only as the short
+  toast; (c) the width table follows the feed's font by hand (a test fails on drift).
+- **Flaky: `EffectAllocTests.EffectBlendMatchDoesNotResizeDictionariesForOpeningDrawCount`** saw 288 B in release
+  189's first full EditMode run (all `LeastBytes` tries) and passed 3/3 alone on the same commit. An earlier test
+  likely leaves state that makes `EffectBlend` grow its dictionaries; find it (B367 class).

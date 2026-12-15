@@ -2319,7 +2319,7 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      into the floor.
      Result:
 324. **Airship Helper mod: show passwords and unlock destinations** (B355 airship-unlocks, 458da50cf). The helper is
-     on from the start (check 338): only if its card on Settings › Mods says Off, switch it on. Turn on **Allow cheat
+     on from the start (check 339): only if its card on Settings › Mods says Off, switch it on. Turn on **Allow cheat
      mods** for unlocks. On the bridge, talk to Cid and open Input (Enter Password): click **Show passwords** on the
      helper at the right while typing, then unlock one or all destinations, fly to one, and quick-save and reload:
      the unlocks stay.
@@ -2400,7 +2400,12 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      inside faces. They now look solid like their unmirrored twins, in battle, in CTB portraits and target outlines,
      in both looks. Gemini A, Gandarewa and other monsters are unchanged. Do any other monsters look hollow?
      Result:
-338. **Airship Helper is on from the start, passwords hidden** (owner request 2026-12-15, lane airship-helper-default).
+338. **Mod refusal messages say why first** (B370 primer-nits, d55f1b0cd). With **Allow cheat mods** off, press
+     **Learn all primers from my saves** (Primer Helper) or an airship-helper button: the toast now starts with the
+     reason (for example "cheat mods are off") and fits on one line; a long mod name is cut with "…" instead of the
+     reason. The note under Esc › Mods shows the whole reason. Is every refusal clear?
+     Result:
+339. **Airship Helper is on from the start, passwords hidden** (owner request 2026-12-15, lane airship-helper-default).
      With a data folder that never saved a choice for it (or after switching the helper off and on again on Settings ›
      Mods), board the airship and open the NavMap (`hiku21`): the **Airship Destinations** window is there without
      switching anything on, and its password rows read `Pw #1` to `Pw #3`. Click **Show passwords** on it: the passwords
