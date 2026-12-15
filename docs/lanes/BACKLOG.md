@@ -3899,3 +3899,19 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   flake. Make it deterministic (force a full collect + finalizers before the count, or count live mods by weak ref
   after N collects). Owner 12-16: flaky tests never block releases; tools/release.sh should rerun only the failed
   tests once and pass on a clean rerun.
+- B424 battle-ui-small LANDED a4f0683e7 (agy Neon review: land, 8 fixes incl. the Status screen's swapped
+  White/Black learned counts, double quote conversion, tooltip over chips at 4:3; batch 52 POSTLAND OK 320/321, 1 skip).
+  Owner check 384. No follow-ups.
+- B428 magus-sisters-deaths LANDED a1b990232 (Opus-high review: land with follow-ups, fix 7b50303cd: a held death the
+  game revives is dropped; batch 53 POSTLAND OK 132/132; sweep 3/3). Owner check 385. Follow-ups: (a) body sampling
+  for Tros/Echuilles and a root the game just made inactive (the "bodies" check sees 0 points, also before this lane);
+  (b) lmyt01 boost not seen live (no developer save reaches it); (c) Dark Magus Sisters and Sin's Magus not run live;
+  (d) magic 516 draws its own pyreflies beside ours at the last death.
+- B433 frame-telemetry LANDED 0b895880a (agy Neon review: land with follow-ups, 4 fixes: seqlock writer fence and
+  mid-frame toggle, panel hidden under Bug Report/Esc + install race, CSV paths sandboxed, inactive report says "not
+  sampled"; off cost −0.1 ms vs ffxu-dev; Windows DLL builds; sweep 3/3). Owner check 386. Answer to "×1 feels slow":
+  heavy-effects rooms (Baaj) keep the 30 Hz game thread 100% busy (44-51 ms/update, ~68% in the game's own effect
+  draws on the null back end), so pictures update ~20/s; catch-up keeps ticks at 30/s. Rooms where the game refuses
+  catch-up (Kilika woods) have ~5-10 ms headroom. Follow-ups: (a) `--skip-vfx-draw` on by default (Baaj 59→31 ms per
+  update): fix or sign off the spell-battle lockstep noise on Kilika `10,0,1` first (kept runs already differ the
+  same way); (b) trim the rest of `game_render`/`updateFFX` on the null back end.

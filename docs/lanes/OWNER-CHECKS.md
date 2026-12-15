@@ -2690,6 +2690,27 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      appear in the inventory. With cheats off the section is folded and greyed.
      Result:
 
+384. **Battle UI small fixes** (B424 battle-ui-small, a4f0683e7). In battle at UI 85%, 100% and 150%, 16:9 and 4:3:
+     long item and ability names fit and every count stays whole; status chips fill at most two rows, then "+N";
+     hovering a chip or "+N" shows a tooltip that never covers the chips. Scan text opens quotes the right way
+     (“Yunie”). Sphere Grid White/Black Magic headers and the Status screen learned counts match their lists.
+     Esc › Mods shows each version on the name line.
+     Result:
+
+385. **Magus Sisters deaths** (B428 magus-sisters-deaths, a1b990232). Remastered, Remiem temple: beat the Magus
+     Sisters (and any fight where enemies die together). Each body keeps showing until the game itself dissolves it,
+     and the pyreflies rise at that moment: once per death, never a burst twice when a monster is revived and falls
+     again. Belgemine's farewell (Remiem, lmyt01) has more pyreflies.
+     Result:
+
+386. **Frame Telemetry panel** (B433 frame-telemetry, 0b895880a). Shift+F9 (or the Debug Launcher `~` › frame-telemetry)
+     opens a panel with a per-frame bar chart of where time goes, the game's own 30 Hz thread below it, and a verdict
+     line (game ticks/s against 30 at ×1, missed deadlines, display fps, main-thread work). Try Baaj (heavy effects):
+     the game thread runs about 20 updates/s there, which is the "×1 feels slow" you reported. Export CSV writes a
+     file in the data folder. The panel hides while the bug report or Esc menu is open. Bug reports gain a
+     "Game thread" section.
+     Result:
+
 ## Done
 
 291. **Zanarkand cloister skip lands you at Spectral Keeper** (B321 zanarkand-cloister, 0c1f5f322). Enter the Zanarkand
