@@ -27,6 +27,7 @@ namespace FFXU.Runtime.Looks.Foliage
     /// <item><c>--foliage-distance-ab=S</c> (lane B141): each room's fade distances at 1x and 2x: held pictures, then S s of
     /// each, two rounds (main-thread work, render thread, GPU). <c>--foliage-distance-scale=F</c> sets the scale for a run.</item>
     /// <item><c>--foliage-turn=DEG</c>: turns the third-person camera this far round the leader for the pictures.</item>
+    /// <item><c>--foliage-cam=@tag:...</c> (lane B401): a view whose eye and target are offsets from the party leader.</item>
     /// </list>
     /// Fails when the rules find no plant in a Besaid room, or a picture pair of a planted room (5+ plant parts or
     /// grass) does not differ. A walk that does not move for 5 s fails at once (RULES: checks that walk stop when stuck).
@@ -400,7 +401,17 @@ namespace FFXU.Runtime.Looks.Foliage
                     continue;
                 float fov = 45f;
                 if (parts.Length >= 7) float.TryParse(parts[6], NumberStyles.Float, CultureInfo.InvariantCulture, out fov);
-                holder.Hold = new FoliageView { Name = tag, Eye = new Vector3(ex, ey, ez), Target = new Vector3(tx, ty, tz), Fov = fov };
+                var eye = new Vector3(ex, ey, ez);
+                var target = new Vector3(tx, ty, tz);
+                // lane B401: a tag starting with @ places the view from the party leader (eye and target are offsets)
+                if (tag.StartsWith("@", StringComparison.Ordinal))
+                {
+                    tag = tag.Substring(1);
+                    if (Player(host) is not { } at) { _report.AppendLine($"  view {tag}: no party leader to place it from"); continue; }
+                    eye += at; target += at;
+                    _report.AppendLine(FormattableString.Invariant($"  view {tag}: leader at ({at.x:F1}, {at.y:F1}, {at.z:F1})"));
+                }
+                holder.Hold = new FoliageView { Name = tag, Eye = eye, Target = target, Fov = fov };
                 for (int i = 0; i < 6; i++) yield return null;
                 string shot = $"{prefix}-{tag}";
                 host.HoldPause(this, true);

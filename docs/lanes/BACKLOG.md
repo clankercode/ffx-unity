@@ -3830,6 +3830,29 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   `ffx_unity.h` lacks the blitz, classic, core and sphere_grid headers; no live read at the stadium menu or in a
   match; `SetBlitzGoals` (like every cheat) charges no mod Budget; Auto labelling at the stadium menu unchecked;
   smoke.c on ffxu-dev reuses return codes 7, 10, 33 and 36 (a failure there names two checks).
+- B406 settings-descriptions LANDED edca685ad (glm54 review: land with follow-ups, 7 line fixes); B410
+  customize-gear-info LANDED 2c15f9c33 (agy Neon review: land, 1 fix: owner index ≥18 shows no name); batch 35b
+  POSTLAND OK (native 874/0/4, EditMode 368/0/1 skipped). Follow-ups: (a) Mods footer rows (Reload all mods, Mods
+  folder) have no description and the allow-list test cannot see them; (b) Audio › Movies does not reach the game's
+  own movies (owner may want it to, or a plainer name); (c) no scrolled stills of lower Graphics/Game rows at 150%;
+  (d) Game › KO'd fighters line not traced in depth; (e) three stale FXXM "v2" doc comments (extra_menus.rs,
+  ExtraMenusState.cs, ExtraStyledPage.cs); (f) `with_gear_prices` taken per row in read_customize, once per call
+  would do.
+- B401 calm-lands-grass-shadows LANDED c8ef1932a (lane 04bd15496; agy Neon review: land, 5 fixes: BlendOp.Add cut
+  surfaces, back-facing caster normal, DrawPlantShadows guard, morph-only plants cast, far sky/emissive skipped).
+  Batch 37 POSTLAND OK (compile + 431/431). Owner check 369. mihn04 cost +0.149 ms main / +0.156 ms GPU. No follow-ups.
+- B402 battle-ui-polish LANDED a8d93bca7 (lane 02ddb4430; Opus review: land with follow-ups, 1 docs fix e925023cb).
+  Batch 37 POSTLAND OK. Owner check 370. Follow-ups: (a) Magic Urn B-E get no colour read-back (predates B402);
+  (b) boss-bar glass 20-battle leak check + p95 cost not run; (c) B411 reuses EmptyResultsSkip (brief updated
+  0d39d5735); (d) a steal of an item held at 99 is not a gain; (e) Mimic portrait live (sent to B419);
+  (f) `--portrait-until` timeout names its target; (g) ~625 command-line flags undocumented in dev-tools.md;
+  (h) results shown only for a steal read "No items" (owner's call, check 370).
+- B407 blitz-xp LANDED 8da65f968 (lane a4bfc6659; glm54 review: land with follow-ups, document only:
+  `docs/blitzball-xp.md`). Batch 36 POSTLAND OK (compile + 158/158). 754 award stores censused, level curve
+  recomputed at 15 levels. Nothing run in the game; the doc lists its unverified items (action durations, the
+  +3 trigger, overtime/forfeit, tournament and League prizes, tutorial matches, Hi-Risk halving) each with a
+  "what would settle it" line. Follow-ups: (a) play one League match on a developer save and compare the 16 bytes
+  of match EXP at save 0x140a with the table; (b) trace `v258`, `v164`, `v273` for a complete per-play list.
 - B396 primer-scan-budget LANDED ec66eda72 (lane b268b2aef; Opus-high review: land with follow-ups, merged with B391 and
   moved to mod API 23). Batch 32 POSTLAND OK (compile + 372/372). Owner check 364. Follow-ups: the one-time migration
   turns Primer Helper on for players who chose Off while Off was the default (no record of that choice); "Open log

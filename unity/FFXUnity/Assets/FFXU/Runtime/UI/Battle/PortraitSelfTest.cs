@@ -49,6 +49,9 @@ namespace FFXU.Runtime.UI.Battle
         private int _clipFrame, _clipPending, _clipTail = -1;
         private int _seqFrames;
         private string _seqActor = "lulu";
+        /// <summary>Lane B402 (<c>--portrait-until=NAME</c>): the pictures wait for a battler of this name in the turn
+        /// bar (one who joins later, the Mimic), the party attacking meanwhile.</summary>
+        private string? _until;
         private double _costSeconds;
         private float _uiScale;
         private bool _uiScaleApplied;
@@ -78,10 +81,12 @@ namespace FFXU.Runtime.UI.Battle
             }
             _started = Time.realtimeSinceStartupAsDouble;
             BattlePortraits.ToneLog = Debug.Log;
+            BattlePortraits.CropLog = Debug.Log;
             BattlePortraits.AllLarge = GameSettings.Flag("portrait-large");
             _seqFrames = GameSettings.Int("portrait-frames", 0);
             if (_seqFrames > 0) BattlePortraits.KeepDiagnostics = true;
             if (GameSettings.Arg("portrait-actor") is { Length: > 0 } actor) _seqActor = actor;
+            if (GameSettings.Arg("portrait-until") is { Length: > 0 } until) _until = until;
             if (double.TryParse(GameSettings.Arg("portrait-cost"), NumberStyles.Float, CultureInfo.InvariantCulture, out double costS) && costS > 0)
                 _costSeconds = costS;
             if (float.TryParse(GameSettings.Arg("portrait-ui-scale"), NumberStyles.Float, CultureInfo.InvariantCulture, out float uiScale) && uiScale > 0)
@@ -183,9 +188,17 @@ namespace FFXU.Runtime.UI.Battle
                 // the first command window, the bar settled, every avatar drawn (or 20 s for the slow ones)
                 case 1 when s.World.Battle && WorldReady(s) && ui.Battle.Commands.Cursor >= 0 && hud.Bar.Rows > 0 && hud.Bar.Animating == 0
                     && now - _entered > 2.5 && (hud.Portraits.Pending == 0 && hud.Portraits.Toning == 0 || now - _entered > 20)
-                    && (!_summon || AeonSettled(s, data, hud, now)):
+                    && (!_summon || AeonSettled(s, data, hud, now)) && (_until == null || Joined(s, data, hud)):
                     _phase = 2; _entered = now;
                     StartCoroutine(Save(s, hud, data));
+                    break;
+                // --portrait-until: until the battler joins, each turn attacks its first target (Confirm, Confirm)
+                case 1 when _until != null && s.World.Battle && s.Messages.Count == 0 && now >= _nextTap
+                    && unchecked(s.Update - _tapAt) >= 10 && (s.Menus.BattleTarget.Open || s.Menus.BattleWindow != 0 && s.Menus.BattleDepth == 0)
+                    && data.View.ActingActor == BattleView.NoActor && !Joined(s, data, hud):
+                    host.TapUpdates(Confirm, 1);
+                    _tapAt = s.Update;
+                    _nextTap = now + 0.5;
                     break;
                 // dismiss intro battle dialogue (e.g., Evrae on hiku15) before the first command menu opens
                 case 1 when s.World.Battle && s.Messages.Count > 0 && now >= _nextTap && unchecked(s.Update - _tapAt) >= 10:
@@ -214,6 +227,21 @@ namespace FFXU.Runtime.UI.Battle
                     _tapAt = s.Update;
                     break;
             }
+        }
+
+        /// <summary>Lane B402: whether a battler named like <see cref="_until"/> is in the turn bar with its picture ready.</summary>
+        private bool Joined(Snapshot s, BattleData data, BattleHudView hud)
+        {
+            if (data.Text is not { } text) return false;
+            var v = data.View;
+            for (int i = 0; i < v.BattlerCount; i++)
+            {
+                var b = v.Battlers[i];
+                if (!b.Monster || b.Dead || !Listed(hud.Bar.Model, b.Index)) continue;
+                if (data.Name(s, text, b.Index).IndexOf(_until!, StringComparison.OrdinalIgnoreCase) < 0) continue;
+                return hud.Portraits.Ready(hud.Portraits.CellOf(b.Index));
+            }
+            return false;
         }
 
         /// <summary>The aeon's battler index once it stands in the battle (shown), else -1.</summary>
