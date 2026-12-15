@@ -594,7 +594,7 @@ namespace FFXU.Tests
         public void TheTitleRowShowsAMoveCursorAndAGripBesideTheTitle()
         {
             string uss = File.ReadAllText(Path.Combine(Application.dataPath, "FFXU/Runtime/UI/Resources/pc-menu.uss"));
-            Assert.That(Rule(uss, ".pc-report-title-row"), Does.Contain("-unity-cursor: move"), "the title row's cursor says the box moves");
+            Assert.That(Rule(uss, ".pc-report-title-row"), Does.Contain("cursor: move-arrow").And.Not.Contain("-unity-cursor"), "the title row's cursor says the box moves (a property Unity knows)");
             using var open = new OpenBox(1920, 1080, 1.0f);
             var row = open.Box.Q(className: "pc-report-title-row");
             Assert.That(row, Is.Not.Null, "a title row");
