@@ -37,6 +37,7 @@ Shader "FFXU/Classic/Layer"
         [HideInInspector] _LayerTransform("Layer pixel transform (lane B164)", Vector) = (1,1,0,0)
         [HideInInspector] _LayerAlpha("Layer runtime alpha (lane B164)", Float) = 1
         [HideInInspector] _LayerOverlay("UI prerender overlay (lane B164)", Float) = 0
+        [HideInInspector] _LayerOffsetX("Layer NDC X offset (lane B380)", Float) = 0
         [Enum(UnityEngine.Rendering.CullMode)] _Cull("Cull", Float) = 2
         [Enum(UnityEngine.Rendering.CompareFunction)] _ZTest("Depth test", Float) = 4
         [Toggle] _ZWrite("Depth write", Float) = 1
@@ -51,6 +52,25 @@ Shader "FFXU/Classic/Layer"
         Pass
         {
             Tags { "LightMode"="UniversalForward" }
+            Cull [_Cull]
+            ZTest [_ZTest]
+            ZWrite [_ZWrite]
+            Blend [_SrcBlend] [_DstBlend]
+            BlendOp [_BlendOp]
+            AlphaToMask [_AlphaToMask]
+            HLSLPROGRAM
+            #pragma vertex Vert
+            #pragma fragment Frag
+            #pragma target 3.5
+
+            #define FFX_LAYER 1
+            #include "../ClassicSurface.hlsl"
+            ENDHLSL
+        }
+        Pass
+        {
+            Name "FfxuUiOverlay"
+            Tags { "LightMode"="FfxuUiOverlay" }
             Cull [_Cull]
             ZTest [_ZTest]
             ZWrite [_ZWrite]
