@@ -214,7 +214,7 @@ namespace FFXU.Runtime.SelfTests
 
             int saleRowA = nonWornRows[0];
             int saleRowB = nonWornRows[1];
-            int favRow = nonWornRows[nonWornRows.Count - 1]; // pick a later weapon to prove Favourite moves to top!
+            int favRow = nonWornRows[2]; // visible in the 7-row Equip window AND non-zero in Shop Sell!
 
             var saleIdA = GearIdentity.FromEquipment(page.State.Entries[saleRowA]);
             var saleIdB = GearIdentity.FromEquipment(page.State.Entries[saleRowB]);
@@ -348,8 +348,10 @@ namespace FFXU.Runtime.SelfTests
             if (shop.State.ListCursor != favGameIdx)
             {
                 shop.ClickRowForTest(0);
-                yield return WaitUntil(() => shop.State.ListCursor == favGameIdx && !shop.Driver.Busy && shop.State.InputReady,
-                    "select Favourite row in shop");
+                yield return WaitUntil(
+                    () => shop.State.ListCursor == favGameIdx && !shop.Driver.Busy && shop.State.InputReady,
+                    "select Favourite row in shop",
+                    progress: () => shop.State.ListCursor);
                 if (_done) yield break;
                 yield return WaitSeconds(0.15);
             }
@@ -381,8 +383,10 @@ namespace FFXU.Runtime.SelfTests
             yield return Capture($"{_prefix}06-shop-sell-marked-confirm.png");
 
             shop.ConfirmOwnModalForTest(true);
-            yield return WaitUntil(() => !shop.Driver.SellingBatch && !shop.Driver.Busy && shop.State.Page == ShopPage.SellList && shop.State.InputReady,
-                "sell-all marked batch complete", maxSeconds: 20.0);
+            yield return WaitUntil(
+                () => !shop.Driver.SellingBatch && !shop.Driver.Busy && shop.State.Page == ShopPage.SellList && shop.State.InputReady,
+                "sell-all marked batch complete",
+                progress: () => shop.State.ListCursor + (int)shop.State.Page * 1000 + shop.Driver.BatchSoldCount * 10000);
             if (_done) yield break;
             yield return WaitSeconds(0.35);
 
@@ -842,13 +846,14 @@ namespace FFXU.Runtime.SelfTests
             }
         }
 
-        private IEnumerator WaitUntil(Func<bool> predicate, string step, double maxSeconds = StallSeconds)
+        private IEnumerator WaitUntil(Func<bool> predicate, string step, double maxSeconds = StallSeconds, Func<int>? progress = null)
         {
             int serial = ++_waitSerial;
             while (!predicate())
             {
                 double now = Time.realtimeSinceStartupAsDouble;
-                if (_stall.Check(now, step, serial, maxSeconds, step))
+                int p = progress != null ? progress() : serial;
+                if (_stall.Check(now, step, p, maxSeconds, step))
                 { Finish(false, _stall.Message); yield break; }
                 yield return null;
             }

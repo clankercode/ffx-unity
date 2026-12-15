@@ -42,6 +42,9 @@ namespace FFXU.Runtime.UI.Shop
         private int _singleScan;
         private int _attempts;
         private double _startedAt;
+        private double _lastProgressAt;
+        private int _lastProgressCursor;
+        private ShopPage _lastProgressPage;
         private uint _sentAt;
         private bool _waiting;
         private Func<ShopState, int>? _batchPicker;
@@ -168,6 +171,9 @@ namespace FFXU.Runtime.UI.Shop
             _singleScan = 0;
             _attempts = 0;
             _startedAt = now;
+            _lastProgressAt = now;
+            _lastProgressCursor = state.ListCursor;
+            _lastProgressPage = state.Page;
             _waiting = false;
         }
 
@@ -185,9 +191,17 @@ namespace FFXU.Runtime.UI.Shop
                 Clear();
                 return 0;
             }
-            int maxAttempts = _goal == GoalKind.SellBatch ? 250 : 80;
-            double maxSeconds = _goal == GoalKind.SellBatch ? 20.0 : 4.0;
-            if (now - _startedAt > maxSeconds || _attempts > maxAttempts)
+            if (state.ListCursor != _lastProgressCursor || state.Page != _lastProgressPage)
+            {
+                _lastProgressCursor = state.ListCursor;
+                _lastProgressPage = state.Page;
+                _lastProgressAt = now;
+            }
+            bool longWalk = _goal == GoalKind.SellBatch || _goal == GoalKind.SelectRow;
+            int maxAttempts = longWalk ? 250 : 80;
+            double refTime = longWalk ? _lastProgressAt : _startedAt;
+            double maxSeconds = _goal == GoalKind.SellBatch ? 6.0 : 4.0;
+            if (now - refTime > maxSeconds || _attempts > maxAttempts)
             {
                 Clear();
                 return 0;
