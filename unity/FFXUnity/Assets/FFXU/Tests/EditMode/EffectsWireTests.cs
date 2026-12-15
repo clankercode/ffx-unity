@@ -72,9 +72,10 @@ public sealed class EffectsWireTests
         Assert.That(fbBlock, Does.Contain("GetNormalizedScreenSpaceUV(i.p)"));
         Assert.That(fbBlock, Does.Contain("_ffx_fb_params"));
         Assert.That(fbBlock, Does.Contain("_ffx_fb_texel"));
-        Assert.That(fbBlock, Does.Contain("#if UNITY_UV_STARTS_AT_TOP"));
-        Assert.That(fbBlock, Does.Contain("-deltaUp.y*scale.y"));
+        Assert.That(fbBlock, Does.Contain("copyBottomLeft"));
+        Assert.That(fbBlock, Does.Contain("deltaUp.y*scale.y*vSign"));
         Assert.That(fbBlock, Does.Contain("uv.y=1-uv.y"));
+        Assert.That(fbBlock, Does.Not.Contain("#if UNITY_UV_STARTS_AT_TOP"), "FrameBuffer V orientation follows bound copy TextureUVOrigin, not UNITY_UV_STARTS_AT_TOP");
         Assert.That(fbBlock, Does.Not.Contain("#if !UNITY_UV_STARTS_AT_TOP"), "y-up FrameBuffer UVs must not invert OpenGL");
 
         // Copy and ScreenPass.Overlay must resolve MSAA so TEXTURE2D_X reads cleanly under MSAA 2x/4x.
@@ -93,17 +94,71 @@ public sealed class EffectsWireTests
     }
 
     [Test]
+    public void FrameBufferShaderUsesCopyOriginAndDirectYDownForModelReflections()
+    {
+        // Lane B383 (owner reports 1604/1605/1606):
+        // 1) RenderGraph intermediate color textures on Vulkan (and OpenGL) have TextureUVOrigin.BottomLeft
+        //    (v = 1 at visual top, v = 0 at visual bottom). Binding GetTextureUVOrigin(copy) == BottomLeft into
+        //    _ffx_fb_params.w avoids the broken UNITY_UV_STARTS_AT_TOP inversion on Vulkan intermediate RTs.
+        // 2) Model-segment FrameBuffer reflections (h4_m8 0xd00/0x1a00, e.g. Shiva's ice shards _Form == 0,
+        //    flags 0x208) carry direct y-down authored UVs (v = 0 top, v = 0.811 bottom), not y-up KeDttSpr
+        //    deltas (_Form == 11). Anchoring them as y-up deltas drew Shiva's face upside down on OpenGL and
+        //    clamped/squished 2.8x on Vulkan.
+        string passes = File.ReadAllText(Path.Combine(Application.dataPath, "FFXU/Runtime/Effects/EffectRenderPasses.cs"));
+        int geomStart = passes.IndexOf("private sealed class GeometryPass", System.StringComparison.Ordinal);
+        int geomEnd = passes.IndexOf("private sealed class CopyDepthData", geomStart, System.StringComparison.Ordinal);
+        string geomBlock = passes.Substring(geomStart, geomEnd - geomStart);
+        Assert.That(geomBlock, Does.Contain("GetTextureUVOrigin("),
+            "GeometryPass must query RenderGraph GetTextureUVOrigin(copy) instead of assuming UNITY_UV_STARTS_AT_TOP means TopLeft");
+
+        string effect = File.ReadAllText(Path.Combine(Application.dataPath, "FFXU/Runtime/Shaders/Resources/ClassicEffect.shader"));
+        int block = effect.IndexOf("#if FFX_FRAME_BUFFER", System.StringComparison.Ordinal);
+        int end = effect.IndexOf("#elif FFX_TEXTURE", System.StringComparison.Ordinal);
+        string fbBlock = StripComments(effect.Substring(block, end - block));
+        Assert.That(fbBlock, Does.Contain("_Form==11"),
+            "anchored y-up DTT delta mapping must apply only to VSP_DTT_SPECIAL (_Form == 11), not model reflections");
+        Assert.That(fbBlock, Does.Contain("_ffx_fb_params.w"),
+            "FrameBuffer V orientation must follow the bound copy TextureUVOrigin (_ffx_fb_params.w)");
+        Assert.That(fbBlock, Does.Not.Contain("#if UNITY_UV_STARTS_AT_TOP"),
+            "FrameBuffer V orientation must not hardcode UNITY_UV_STARTS_AT_TOP (wrong for Vulkan intermediate RTs)");
+    }
+
+    [Test]
+    public void FrameBufferTopLeftCopyFlipsNormalizedScreenSpaceUv()
+    {
+        // Lane B383 review: URP's GetNormalizedScreenSpaceUV(i.p) always outputs BottomLeft coordinates
+        // (v = 1 visual top, v = 0 visual bottom) via TransformNormalizedScreenUV/_ScaleBiasRt, even when
+        // rendering to a TopLeft target. When _ffx_fb_params.w indicates a TopLeft copy (!copyBottomLeft),
+        // Form 11's screenUv base and Form 5's flat-ground scene copy UV must flip V to match the copy's origin.
+        string effect = File.ReadAllText(Path.Combine(Application.dataPath, "FFXU/Runtime/Shaders/Resources/ClassicEffect.shader"));
+        int fbStart = effect.IndexOf("#if FFX_FRAME_BUFFER", System.StringComparison.Ordinal);
+        int fbEnd = effect.IndexOf("#elif FFX_TEXTURE", System.StringComparison.Ordinal);
+        string fbBlock = StripComments(effect.Substring(fbStart, fbEnd - fbStart));
+        Assert.That(fbBlock, Does.Contain("if (!copyBottomLeft) screenUv.y=1-screenUv.y;"),
+            "Form 11 must convert BottomLeft GetNormalizedScreenSpaceUV to TopLeft when !copyBottomLeft");
+
+        int form5Start = effect.IndexOf("if (_Form==5)", System.StringComparison.Ordinal);
+        int form5End = effect.IndexOf("float4 c=t*i.c*2;", form5Start, System.StringComparison.Ordinal);
+        string form5Block = StripComments(effect.Substring(form5Start, form5End - form5Start));
+        Assert.That(form5Block, Does.Contain("_ffx_fb_params.w<-0.5"),
+            "Form 5 scene copy must flip GetNormalizedScreenSpaceUV.y when the bound copy is TopLeft");
+    }
+
+    [Test]
     public void FrameBufferParamsAndTexelBoundsAndWorldToCameraMatchContracts()
     {
         var f21 = FFXU.Runtime.Viewport.For(21f / 9f);
-        var pDirect = FrameBufferSample.ParamsFor(f21, hasGameVp: false, isGameCamera: true);
-        var pGame = FrameBufferSample.ParamsFor(f21, hasGameVp: true, isGameCamera: true);
-        var pOwn = FrameBufferSample.ParamsFor(f21, hasGameVp: true, isGameCamera: false);
+        var pDirect = FrameBufferSample.ParamsFor(f21, hasGameVp: false, isGameCamera: true, copyBottomLeft: true);
+        var pGame = FrameBufferSample.ParamsFor(f21, hasGameVp: true, isGameCamera: true, copyBottomLeft: true);
+        var pOwn = FrameBufferSample.ParamsFor(f21, hasGameVp: true, isGameCamera: false, copyBottomLeft: false);
         Assert.That(pDirect.x, Is.EqualTo(FFXU.Runtime.Viewport.LayerScaleX(f21)).Within(1e-5f));
         Assert.That(pDirect.y, Is.EqualTo(FFXU.Runtime.Viewport.LayerScaleY(f21)).Within(1e-5f));
         Assert.That(pDirect.z, Is.EqualTo(FrameBufferSample.ModeDirect));
+        Assert.That(pDirect.w, Is.EqualTo(1f));
         Assert.That(pGame.z, Is.EqualTo(FrameBufferSample.ModeGameCamera));
+        Assert.That(pGame.w, Is.EqualTo(1f));
         Assert.That(pOwn.z, Is.EqualTo(FrameBufferSample.ModeOwnCamera));
+        Assert.That(pOwn.w, Is.EqualTo(-1f));
 
         Assert.That(FrameBufferSample.TexelBounds(0, 0), Is.EqualTo(new Vector4(0f, 0f, 1f, 1f)));
         Assert.That(FrameBufferSample.TexelBounds(-4, 100), Is.EqualTo(new Vector4(0f, 0f, 1f, 1f)));
@@ -140,31 +195,45 @@ public sealed class EffectsWireTests
         var f43 = FFXU.Runtime.Viewport.For(4f / 3f);
         var fPort = FFXU.Runtime.Viewport.For(9f / 16f);
 
-        // 16:9 Vulkan (top-origin): v = 1 - 0.25 = 0.75 (bottom quarter of screen).
-        var v16 = FrameBufferSample.MapDirectUv(uvUp, f16, uvStartsAtTop: true);
+        // TopLeft copy (v = 0 at visual top): v = 1 - 0.25 = 0.75 (bottom quarter of screen).
+        var v16 = FrameBufferSample.MapDirectUv(uvUp, f16, copyBottomLeft: false);
         Assert.That(v16.x, Is.EqualTo(0.2f).Within(1e-5f));
         Assert.That(v16.y, Is.EqualTo(0.75f).Within(1e-5f));
 
-        // 16:9 OpenGL (bottom-origin): v = 0.25 (bottom quarter of screen).
-        var g16 = FrameBufferSample.MapDirectUv(uvUp, f16, uvStartsAtTop: false);
+        // BottomLeft copy (OpenGL and Vulkan intermediate RT; v = 0 at visual bottom): v = 0.25.
+        var g16 = FrameBufferSample.MapDirectUv(uvUp, f16, copyBottomLeft: true);
         Assert.That(g16.x, Is.EqualTo(0.2f).Within(1e-5f));
         Assert.That(g16.y, Is.EqualTo(0.25f).Within(1e-5f));
 
         // 21:9 Hor+: X compresses by (16/9)/(21/9) = 16/21 toward center 0.5; Y stays unchanged.
-        var v21 = FrameBufferSample.MapDirectUv(uvUp, f21, uvStartsAtTop: true);
+        var v21 = FrameBufferSample.MapDirectUv(uvUp, f21, copyBottomLeft: false);
         Assert.That(v21.x, Is.EqualTo(0.5f + (0.2f - 0.5f) * (16f / 21f)).Within(1e-5f));
         Assert.That(v21.y, Is.EqualTo(0.75f).Within(1e-5f));
 
         // 4:3 crop: X expands by (16/9)/(4/3) = 4/3 from center 0.5.
-        var v43 = FrameBufferSample.MapDirectUv(uvUp, f43, uvStartsAtTop: true);
+        var v43 = FrameBufferSample.MapDirectUv(uvUp, f43, copyBottomLeft: false);
         Assert.That(v43.x, Is.EqualTo(0.5f + (0.2f - 0.5f) * (4f / 3f)).Within(1e-5f));
         Assert.That(v43.y, Is.EqualTo(0.75f).Within(1e-5f));
 
         // Portrait 9:16 (Vert-): ScaleY = (4/3)/(9/16) = 64/27, LayerScaleY = 27/64, LayerScaleX = 4/3.
-        var vPort = FrameBufferSample.MapDirectUv(uvUp, fPort, uvStartsAtTop: true);
+        var vPort = FrameBufferSample.MapDirectUv(uvUp, fPort, copyBottomLeft: false);
         Assert.That(vPort.x, Is.EqualTo(0.5f + (0.2f - 0.5f) * FFXU.Runtime.Viewport.LayerScaleX(fPort)).Within(1e-5f));
         float expectedVUp = 0.5f + (0.25f - 0.5f) * FFXU.Runtime.Viewport.LayerScaleY(fPort);
         Assert.That(vPort.y, Is.EqualTo(1f - expectedVUp).Within(1e-5f));
+
+        // Model-segment FrameBuffer reflections (Shiva's ice shards: y-down UVs v = 0.022 top .. 0.811 bottom):
+        // on BottomLeft copies (OpenGL + Vulkan intermediate RT), top of shard (v=0.022) samples visual top (v=0.978)
+        // and bottom of shard (v=0.811) samples visual bottom (v=0.189), keeping Shiva's face upright!
+        var bounds = FrameBufferSample.TexelBounds(1280, 720);
+        var shardTopBl = FrameBufferSample.MapModelUv(new Vector2(0.479f, 0.022f), f16, copyBottomLeft: true, bounds);
+        var shardBotBl = FrameBufferSample.MapModelUv(new Vector2(0.422f, 0.811f), f16, copyBottomLeft: true, bounds);
+        Assert.That(shardTopBl.y, Is.EqualTo(0.978f).Within(1e-5f));
+        Assert.That(shardBotBl.y, Is.EqualTo(0.189f).Within(1e-5f));
+        var shardTopTl = FrameBufferSample.MapModelUv(new Vector2(0.479f, 0.022f), f16, copyBottomLeft: false, bounds);
+        Assert.That(shardTopTl.y, Is.EqualTo(0.022f).Within(1e-5f));
+        var shard21 = FrameBufferSample.MapModelUv(new Vector2(0.20f, 0.10f), f21, copyBottomLeft: true, bounds);
+        Assert.That(shard21.x, Is.EqualTo(0.5f + (0.20f - 0.5f) * (16f / 21f)).Within(1e-5f));
+        Assert.That(shard21.y, Is.EqualTo(0.90f).Within(1e-5f));
     }
 
     [Test]
@@ -176,43 +245,43 @@ public sealed class EffectsWireTests
         var clip = new Vector4(-0.6f * 10f, -0.4f * 10f, 0f, 10f);
         // Heat-shimmer offset deltaUp = (+0.02 right, +0.03 up).
         var gameUvUp = new Vector2(0.22f, 0.33f);
-        var screenUvVulkan = new Vector2(0.27f, 0.70f);
-        var screenUvGl = new Vector2(0.27f, 0.30f);
+        var screenUvTopLeft = new Vector2(0.27f, 0.70f);
+        var screenUvBottomLeft = new Vector2(0.27f, 0.30f);
 
         float sx = FFXU.Runtime.Viewport.LayerScaleX(f21);
         float sy = FFXU.Runtime.Viewport.LayerScaleY(f21);
 
-        // Vulkan (v = 0 top): positive deltaUp.y shifts v DOWNWARD (-deltaUp.y * sy).
-        var vk = FrameBufferSample.MapAnchoredUv(screenUvVulkan, gameUvUp, clip, f21, true, true, true, bounds);
-        Assert.That(vk.x, Is.EqualTo(screenUvVulkan.x + 0.02f * sx).Within(1e-5f));
-        Assert.That(vk.y, Is.EqualTo(screenUvVulkan.y - 0.03f * sy).Within(1e-5f));
+        // TopLeft copy (v = 0 top): positive deltaUp.y shifts v DOWNWARD (-deltaUp.y * sy).
+        var tl = FrameBufferSample.MapAnchoredUv(screenUvTopLeft, gameUvUp, clip, f21, copyBottomLeft: false, true, true, bounds);
+        Assert.That(tl.x, Is.EqualTo(screenUvTopLeft.x + 0.02f * sx).Within(1e-5f));
+        Assert.That(tl.y, Is.EqualTo(screenUvTopLeft.y - 0.03f * sy).Within(1e-5f));
 
-        // OpenGL (v = 0 bottom): positive deltaUp.y shifts v UPWARD (+deltaUp.y * sy).
-        var gl = FrameBufferSample.MapAnchoredUv(screenUvGl, gameUvUp, clip, f21, false, true, true, bounds);
-        Assert.That(gl.x, Is.EqualTo(screenUvGl.x + 0.02f * sx).Within(1e-5f));
-        Assert.That(gl.y, Is.EqualTo(screenUvGl.y + 0.03f * sy).Within(1e-5f));
+        // BottomLeft copy (OpenGL and Vulkan intermediate RT; v = 0 bottom): positive deltaUp.y shifts v UPWARD (+deltaUp.y * sy).
+        var bl = FrameBufferSample.MapAnchoredUv(screenUvBottomLeft, gameUvUp, clip, f21, copyBottomLeft: true, true, true, bounds);
+        Assert.That(bl.x, Is.EqualTo(screenUvBottomLeft.x + 0.02f * sx).Within(1e-5f));
+        Assert.That(bl.y, Is.EqualTo(screenUvBottomLeft.y + 0.03f * sy).Within(1e-5f));
 
         // Behind-camera vertex (gameClip.w <= 0 or tiny positive near-zero w): falls back to local screenUv.
-        var behind = FrameBufferSample.MapAnchoredUv(screenUvVulkan, gameUvUp, new Vector4(1f, 1f, 0f, -2f), f21, true, true, true, bounds);
-        Assert.That(behind, Is.EqualTo(screenUvVulkan));
-        var nearZero = FrameBufferSample.MapAnchoredUv(screenUvVulkan, gameUvUp, new Vector4(1f, 1f, 0f, 1e-4f), f21, true, true, true, bounds);
-        Assert.That(nearZero, Is.EqualTo(screenUvVulkan));
+        var behind = FrameBufferSample.MapAnchoredUv(screenUvTopLeft, gameUvUp, new Vector4(1f, 1f, 0f, -2f), f21, copyBottomLeft: false, true, true, bounds);
+        Assert.That(behind, Is.EqualTo(screenUvTopLeft));
+        var nearZero = FrameBufferSample.MapAnchoredUv(screenUvTopLeft, gameUvUp, new Vector4(1f, 1f, 0f, 1e-4f), f21, copyBottomLeft: false, true, true, bounds);
+        Assert.That(nearZero, Is.EqualTo(screenUvTopLeft));
 
         // Invalid NaN or extreme out-of-range delta in game camera: falls back to local screenUv.
-        var nanUv = FrameBufferSample.MapAnchoredUv(screenUvVulkan, new Vector2(float.NaN, 0.5f), clip, f21, true, true, true, bounds);
-        Assert.That(nanUv, Is.EqualTo(screenUvVulkan));
-        var hugeDelta = FrameBufferSample.MapAnchoredUv(screenUvVulkan, new Vector2(5f, 0.3f), clip, f21, true, true, true, bounds);
-        Assert.That(hugeDelta, Is.EqualTo(screenUvVulkan));
+        var nanUv = FrameBufferSample.MapAnchoredUv(screenUvTopLeft, new Vector2(float.NaN, 0.5f), clip, f21, copyBottomLeft: false, true, true, bounds);
+        Assert.That(nanUv, Is.EqualTo(screenUvTopLeft));
+        var hugeDelta = FrameBufferSample.MapAnchoredUv(screenUvTopLeft, new Vector2(5f, 0.3f), clip, f21, copyBottomLeft: false, true, true, bounds);
+        Assert.That(hugeDelta, Is.EqualTo(screenUvTopLeft));
 
         // Own camera (third-person / free): moderate delta clamped to +/-0.25; large delta (> 0.5) falls back to screenUv.
-        var ownClamped = FrameBufferSample.MapAnchoredUv(screenUvVulkan, new Vector2(0.55f, 0.30f), clip, f21, true, true, false, bounds);
-        Assert.That(ownClamped.x, Is.EqualTo(screenUvVulkan.x + 0.25f * sx).Within(1e-5f));
-        Assert.That(ownClamped.y, Is.EqualTo(screenUvVulkan.y).Within(1e-5f));
-        var ownReject = FrameBufferSample.MapAnchoredUv(screenUvVulkan, new Vector2(0.90f, 0.30f), clip, f21, true, true, false, bounds);
-        Assert.That(ownReject, Is.EqualTo(screenUvVulkan));
+        var ownClamped = FrameBufferSample.MapAnchoredUv(screenUvTopLeft, new Vector2(0.55f, 0.30f), clip, f21, copyBottomLeft: false, true, false, bounds);
+        Assert.That(ownClamped.x, Is.EqualTo(screenUvTopLeft.x + 0.25f * sx).Within(1e-5f));
+        Assert.That(ownClamped.y, Is.EqualTo(screenUvTopLeft.y).Within(1e-5f));
+        var ownReject = FrameBufferSample.MapAnchoredUv(screenUvTopLeft, new Vector2(0.90f, 0.30f), clip, f21, copyBottomLeft: false, true, false, bounds);
+        Assert.That(ownReject, Is.EqualTo(screenUvTopLeft));
 
         // Half-texel clamping prevents sampling outside [0.5/W, 1 - 0.5/W].
-        var clampedEdge = FrameBufferSample.MapAnchoredUv(new Vector2(0.0001f, 0.9999f), new Vector2(0.18f, 0.28f), clip, f21, true, true, true, bounds);
+        var clampedEdge = FrameBufferSample.MapAnchoredUv(new Vector2(0.0001f, 0.9999f), new Vector2(0.18f, 0.28f), clip, f21, copyBottomLeft: false, true, true, bounds);
         Assert.That(clampedEdge.x, Is.EqualTo(bounds.x).Within(1e-6f));
         Assert.That(clampedEdge.y, Is.EqualTo(bounds.w).Within(1e-6f));
     }
