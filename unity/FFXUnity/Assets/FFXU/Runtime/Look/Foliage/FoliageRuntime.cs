@@ -99,6 +99,71 @@ namespace FFXU.Runtime.Looks.Foliage
             public bool HasPlants, HasMoss, HasPath;
         }
 
+        // ---- the plants' shadows (lane B401) ---------------------------------------------------------------------------
+
+        /// <summary>Lane B401: how many plant submeshes cast through <see cref="DrawPlantShadows"/> in this room.</summary>
+        internal int PlantShadowDraws { get; private set; }
+
+        /// <summary>Lane B401: how many plant submeshes cast with their own (prop-sized) part.</summary>
+        internal int PlantShadowParts { get; private set; }
+
+        private RenderParams _shadowParams;
+        private bool _shadowParamsReady;
+
+        /// <summary>
+        /// Lane B401: a plant whose part is not a prop (the tufts across the Calm Lands are one 260-unit mesh with the
+        /// ground's layers) casts nothing through the map's rule, which keeps whole room-sized parts off. Its plant
+        /// submeshes alone are drawn into the shadow map here (shadows only, the part's own placement and layer), so the
+        /// grass casts while the ground and walls around it don't. Parts that cast already (prop-sized) are left to it.
+        /// </summary>
+        private void DrawPlantShadows()
+        {
+            if (!_on || !Looks.ShadowSettings.On || LiveLook.Classic || Looks.ShadowView.FallbackActive) return;
+            if (!_shadowParamsReady)
+            {
+                _shadowParams = new RenderParams { shadowCastingMode = ShadowCastingMode.ShadowsOnly, receiveShadows = false };
+                _shadowParamsReady = true;
+            }
+            for (int i = 0; i < _swaps.Count; i++)
+            {
+                var s = _swaps[i];
+                var r = s.Renderer;
+                if (!s.HasPlants || s.Foliage == null || s.FoliageMesh == null || r == null) continue;
+                if (r.shadowCastingMode != ShadowCastingMode.Off || !r.enabled || r.forceRenderingOff || !r.gameObject.activeInHierarchy) continue;
+                _shadowParams.layer = r.gameObject.layer;
+                _shadowParams.renderingLayerMask = r.renderingLayerMask;
+                _shadowParams.worldBounds = r.bounds;
+                var l2w = r.transform.localToWorldMatrix;
+                for (int k = 0; k < s.Submeshes.Count; k++)
+                {
+                    int sub = s.Submeshes[k];
+                    if (sub >= s.Foliage.Length || sub >= s.FoliageMesh.subMeshCount) continue;
+                    var m = s.Foliage[sub];
+                    if (m == null || !m.GetShaderPassEnabled("ShadowCaster")) continue;
+                    _shadowParams.material = m;
+                    Graphics.RenderMesh(_shadowParams, s.FoliageMesh, sub, l2w);
+                }
+            }
+        }
+
+        private void CountPlantShadows()
+        {
+            PlantShadowDraws = 0;
+            PlantShadowParts = 0;
+            for (int i = 0; i < _swaps.Count; i++)
+            {
+                var s = _swaps[i];
+                if (!s.HasPlants || s.Foliage == null || s.Renderer == null) continue;
+                for (int k = 0; k < s.Submeshes.Count; k++)
+                {
+                    int sub = s.Submeshes[k];
+                    if (sub >= s.Foliage.Length || s.Foliage[sub] == null || !s.Foliage[sub]!.GetShaderPassEnabled("ShadowCaster")) continue;
+                    if (s.Renderer.shadowCastingMode == ShadowCastingMode.Off) PlantShadowDraws++;
+                    else PlantShadowParts++;
+                }
+            }
+        }
+
         private readonly Dictionary<Material, (FoliageKind Kind, Material? Look, FoliageMeasures Measures, float MinY, float MaxY)> _materials = new();
         private readonly Dictionary<Material, Material> _mossMaterials = new();
         private readonly List<string> _waterLog = new();
@@ -743,6 +808,7 @@ namespace FFXU.Runtime.Looks.Foliage
             if (_on || _pathActive) FollowTextures();
             _moss?.UpdateGlobals(_on && MossOn, _applied);
             _pathDetail?.UpdateGlobals(_pathActive);
+            DrawPlantShadows();
             if (StateView3D.ClassicCamera is { } camera)
             {
                 if (_grass != null && (_on || _grassSolo) && GrassOn) _grass.Draw(camera);
@@ -2525,7 +2591,9 @@ namespace FFXU.Runtime.Looks.Foliage
                     look.CopyPropertiesFromMaterial(m);
                     look.shaderKeywords = m.shaderKeywords;
                     look.renderQueue = m.renderQueue;
-                    look.SetShaderPassEnabled("ShadowCaster", m.GetShaderPassEnabled("ShadowCaster"));
+                    // lane B401: a plant casts (and swayed, from both faces) whenever its game material is a solid or cut
+                    // surface, whatever the map's rule did with the classic material (blended cut cards cast nothing there)
+                    look.SetShaderPassEnabled("ShadowCaster", m.GetShaderPassEnabled("ShadowCaster") || Looks.ShadowSettings.PlantCasts(m));
                     setup.CreatedPlantMats![mi] = look;
                     setup.OwnedMaterials.Add(look);
                 }
@@ -2793,6 +2861,8 @@ namespace FFXU.Runtime.Looks.Foliage
 
             double walkMs = _moss?.WalkFieldUploadMs ?? 0;
             setup.EndGcWatch();
+            CountPlantShadows();
+            Debug.Log($"ffx foliage: {_room}: plant shadows: {PlantShadowDraws} submesh(es) cast alone, {PlantShadowParts} with their part");
             Debug.Log($"ffx foliage: {_room} ({_applied}, {RoomBiome}): {Plants} plant part(s), {PlantTriangles} triangles [{Census}]; "
                 + $"{_ground.Count} grassy ground part(s), {Blades} blade(s), "
                 + $"{(_cover?.Ferns ?? 0)} fern(s) + {(_cover?.TallTufts ?? 0)} tall-tuft(s) + {(_cover?.Clovers ?? 0)} clover(s), "
