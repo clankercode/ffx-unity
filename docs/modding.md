@@ -203,6 +203,8 @@ ffxu.ui.window("counter", {
   follow = nil,              -- a battler's index: the window floats over its drawn head instead, each frame (area "full" suits it)
   avoid_hud = nil,           -- smooth HUD keep-out avoidance: defaults to false for fixed anchors, true for follow windows
   on_key = function(key) end, -- keys pressed while the pointer is over the window ("H", "Digit1", "Space")
+  collapsible = false,       -- lane B395: the title bar folds the body (a click toggles it). Needs a title; ignored on a bare window
+  collapsed = false,         -- start folded. A title click holds until the mod passes a different value
   items = {
     {"text", "Hello", size = 18, color = "gold", bold = true, align = "center"},
     {"row", "Battles", "3", id = "battles"},                 -- a label left, a value right
@@ -222,6 +224,8 @@ Colours are `#rgb`, `#rrggbb`, `#rrggbbaa` or a name from FFXU's palette: `text`
 Every window hides under the Esc menu and FFXU's PC menu, in movies, and while the map, the developer panel, a save
 screen or the name entry is up. Windows sit over the HUD and under every FFXU screen. A window with a button, a list
 or `on_key` takes the mouse where it is drawn: a click on it never walks the party (click-to-move) or reaches the game.
+A `collapsible` window takes the mouse on its title too (lane B395). The title shows `v` while open and `>` while folded,
+and the body hides. Passing the same `collapsed` again does not undo the player's click; passing the other value does.
 
 **Cost.** The view rebuilds only what changed: a window's layout when its place, its size or its elements' kinds
 changed, an element's content when its text or value changed. Calling `ffxu.ui.window` each update with the same spec

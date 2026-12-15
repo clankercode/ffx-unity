@@ -186,15 +186,20 @@ namespace FFXU.Modding
             bool avoidHud = avoidVal.IsNil() ? follow >= 0 : avoidVal.CastToBool();
             bool bare = m.Manifest.Api >= 10 && spec.Get("bare").CastToBool();
             string title = Clip(Text(spec, "title", ""), TitleLength);
+            // Lane B395: collapsible is additive. Older mods never pass it, so they stay as they were.
+            bool collapsible = !bare && title.Length > 0 && spec.Get("collapsible").CastToBool();
+            bool collapsed = collapsible && spec.Get("collapsed").CastToBool();
             var onKey = spec.Get("on_key");
             if (!onKey.IsNil() && onKey.Type != DataType.Function && onKey.Type != DataType.ClrFunction)
                 throw new ScriptRuntimeException("ffxu.ui.window: on_key must be a function");
             if (w.Anchor != anchor || w.Full != (area == "full") || w.X != x || w.Y != y || w.Width != width || w.Height != height
-                || w.Show != show || w.Follow != follow || w.AvoidHud != avoidHud || w.Bare != bare || w.Title != title)
+                || w.Show != show || w.Follow != follow || w.AvoidHud != avoidHud || w.Bare != bare || w.Title != title
+                || w.Collapsible != collapsible)
             {
                 bool bareChanged = w.Bare != bare;
                 w.Anchor = anchor; w.Full = area == "full"; w.X = x; w.Y = y; w.Width = width; w.Height = height;
                 w.Show = show; w.Follow = follow; w.AvoidHud = avoidHud; w.Bare = bare; w.Title = title;
+                w.Collapsible = collapsible;
                 w.LayoutDirty = true;
                 if (bareChanged)
                 {
@@ -203,6 +208,13 @@ namespace FFXU.Modding
                 }
             }
             w.OnKey = onKey.IsNil() ? null : onKey;
+            if (!collapsible) { if (w.Collapsed) { w.Collapsed = false; w.LayoutDirty = true; } w.CollapsedSeen = false; }
+            else if (!w.CollapsedSeen || collapsed != w.CollapsedAsked)
+            {
+                w.CollapsedSeen = true;
+                w.CollapsedAsked = collapsed;
+                if (w.Collapsed != collapsed) { w.Collapsed = collapsed; w.LayoutDirty = true; }
+            }
 
             var items = spec.Get("items");
             if (!items.IsNil() && items.Type != DataType.Table) throw new ScriptRuntimeException("ffxu.ui.window: items must be a table");
