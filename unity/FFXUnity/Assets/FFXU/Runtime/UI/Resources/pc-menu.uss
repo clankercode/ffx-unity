@@ -137,6 +137,10 @@ Button.pc-report-btn:active { background-color: #346a72; }
 .pc-mod-section:hover, .pc-mod-section.ui-row-selected { background-color: #214c56; border-color: #f3c787; border-left-color: #f3c787; }
 .pc-mod-section-title { color: #f1e9cd; font-size: 18px; -unity-font-style: bold; flex-shrink: 1; white-space: normal; }
 .pc-mod-section-count { color: #87cec0; font-size: 14px; flex-shrink: 0; margin-left: 10px; }
+.pc-mod-section-locked { background-color: #162930; border-color: #364e52; border-left-color: #4f6a6d; opacity: 0.72; }
+.pc-mod-section-locked:hover, .pc-mod-section-locked.ui-row-selected { background-color: #1d353d; border-color: #6b888c; border-left-color: #6b888c; }
+.pc-mod-section-locked .pc-mod-section-title { color: #9db2b3; }
+.pc-mod-section-locked .pc-mod-section-count { color: #7b9698; }
 .pc-mod-in-section { margin-left: 14px; }
 .pc-mod-action-row {
     flex-direction: row; align-items: center; margin: 2px 0; padding: 7px 12px; min-height: 38px; flex-shrink: 0;
