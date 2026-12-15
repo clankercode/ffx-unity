@@ -328,5 +328,39 @@ namespace FFXU.Tests
             Assert.That(FFXU.Runtime.DebugTools.EnemyModelPreview.FitView(new List<UnityEngine.Vector3>(), dir, fov, 0f, fill, false, out _, out _, out _), Is.False);
             Assert.That(FFXU.Runtime.DebugTools.EnemyModelPreview.FitView(new List<UnityEngine.Vector3> { UnityEngine.Vector3.zero }, UnityEngine.Vector3.up, fov, 0f, fill, false, out _, out _, out _), Is.False, "straight down has no up");
         }
+
+        // ---- review of lane B435: the Sisters card's cost ----
+
+        [Test]
+        public void TheAeonPreviewSistersPicturesAllocateNothingAnUpdate()
+        {
+            var safe = new VisualElement();
+            var pane = new AeonPreviewPane(safe, new VisualElement());
+            try
+            {
+                var aeons = new AeonPreviewModel();
+                byte[] buffer = Encode(1, Labels, Valefor(), Sister(15, 0x1010), Sister(16, 0x1011), Sister(17, 0x1012));
+                Assert.That(aeons.Parse(buffer, buffer.Length), Is.True);
+                pane.DrawSistersForTest(aeons);
+                pane.DrawSistersForTest(aeons); // the pictures and their previews exist now
+                int blocks = Allocations.Least(() => { for (int i = 0; i < 20; i++) pane.DrawSistersForTest(aeons); });
+                Assert.That(blocks, Is.Zero, "the three pictures' update allocates nothing (it made an int[3] for their model ids)");
+            }
+            finally { pane.Dispose(); }
+        }
+
+        [Test]
+        public void TheAeonPreviewDoesNotTurnALiveSistersModel()
+        {
+            Assert.That(AeonPreviewPane.SistersModelTicks(live: true, shown: true, ready: false), Is.False,
+                "a sister on the field shows her portrait: her model is neither made nor shown under it");
+            Assert.That(AeonPreviewPane.SistersModelTicks(live: false, shown: true, ready: false), Is.True, "off the field: her model turns");
+            Assert.That(AeonPreviewPane.SistersModelTicks(live: false, shown: true, ready: true), Is.True);
+            Assert.That(AeonPreviewPane.SistersModelTicks(live: false, shown: false, ready: true), Is.False,
+                "a ready model is not rendered while the card is hidden");
+            Assert.That(AeonPreviewPane.SistersModelTicks(live: false, shown: false, ready: false), Is.True,
+                "one not ready yet still is (the card may open on it)");
+        }
+
     }
 }
