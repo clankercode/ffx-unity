@@ -2534,6 +2534,12 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      alone. Open Triangle › Aeons right after loading a save and scroll fast: any letter? Does one Back leave?
      Result:
 
+359. **Equipment marks: sell and favourite marks, Sell Marked** (B391 equip-marks, ac19f1522). In Equip and the
+     weapon shop, mark gear as "sell" ($) or "favourite" (★); marks stay with each save, favourites sort first, and
+     the shop's Sell Marked sells only $-marked pieces after one confirm (never a favourite or its duplicate). Mods
+     read marks through Lua API 22 (`ffxu.equip_marks`). Mark two pieces, Sell Marked, then reload: right ones gone?
+     Result:
+
 ## Done
 
 291. **Zanarkand cloister skip lands you at Spectral Keeper** (B321 zanarkand-cloister, 0c1f5f322). Enter the Zanarkand
