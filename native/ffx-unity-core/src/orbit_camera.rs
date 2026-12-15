@@ -15,7 +15,7 @@
 //
 // Seam:
 // - Detects ambient polar orbit loops from script bytecode (zero per-room hardcoding).
-// - At ×1 (`speed <= 1.01`): zero guest-memory writes (sweep bit-exact).
+// - At ×1 (`speed <= 1.01`): zero guest-memory writes (sweep bit-exact); the game ends every lane itself.
 // - Above ×1: scales each active orbit lane's `(total, frame)` (`mv + 0xc`, `+0xe`)
 //   by `speed` before `MsCameraProcess` runs, advancing logical progress by `1 / speed`
 //   per update so `MsCameraProcess` itself interpolates smoothly at exact ×1 angular
@@ -103,21 +103,12 @@ impl TrackedOrbit {
         }
     }
 
-    /// Advances logical 1× progress after `MsCameraProcess` runs.
-    /// Returns `Some(0)` when the orbit finished (caller writes `total = 0` and removes),
-    /// `Some(st)` when `speed > 1.01` to guarantee `total` stays non-zero until `progress >= base_total`,
-    /// or `None` at ×1 (leaving completion to the game).
-    pub fn advance_after_process(&mut self, speed: f64) -> Option<i16> {
-        let step = if speed > 1.01 { 1.0 / speed } else { 1.0 };
-        self.progress += step;
-        if self.progress + 1e-6 >= f64::from(self.base_total) {
-            return Some(0);
-        }
-        if speed > 1.01 {
-            Some(scaled_total(self.base_total, speed))
-        } else {
-            None
-        }
+    /// Advances logical 1× progress after `MsCameraProcess` runs (`1 / speed` base frames above ×1, 1 at ×1).
+    /// Never asks for a write: the game ends the lane itself (`MsCameraMoveCalc` zeroes the total once the
+    /// frame passes it), on the update that draws the last frame, at ×1 (frame `base`) and above ×1 (the
+    /// pre-process frame `round(progress * speed)` reaching the scaled total).
+    pub fn advance_after_process(&mut self, speed: f64) {
+        self.progress += if speed > 1.01 { 1.0 / speed } else { 1.0 };
     }
 }
 
@@ -453,28 +444,11 @@ fn on_ms_camera_process(e: &mut Exec, args: &Args, next: Next) -> Ret {
 
     if has_orbits {
         let arena = e.shared().arena();
-        let mut mem = e.mem();
+        let mem = e.mem();
         let mut st = lock();
         st.orbits.retain_mut(|o| {
-            match o.advance_after_process(speed) {
-                Some(0) => {
-                    for &lane in o.active_lanes() {
-                        if arena.is_mapped(lane, 16) && mem.read::<u16>(lane) == CURVE_LINEAR {
-                            mem.write(lane + 0xc, 0u16);
-                        }
-                    }
-                    false
-                }
-                Some(st_total) => {
-                    for &lane in o.active_lanes() {
-                        if arena.is_mapped(lane, 16) && mem.read::<u16>(lane) == CURVE_LINEAR {
-                            mem.write(lane + 0xc, st_total);
-                        }
-                    }
-                    true
-                }
-                None => o.active_lanes().iter().any(|&l| lane_still_running(&mem, arena, l)),
-            }
+            o.advance_after_process(speed);
+            o.active_lanes().iter().any(|&l| lane_still_running(&mem, arena, l))
         });
     }
     ret
@@ -491,7 +465,7 @@ mod tests {
         let mut x1 = TrackedOrbit::new(&[0x1000], 360);
         for _ in 0..30 {
             assert_eq!(x1.prepare_before_process(1.0), None);
-            assert_eq!(x1.advance_after_process(1.0), None);
+            x1.advance_after_process(1.0);
         }
         assert!((x1.progress - 30.0).abs() < 1e-9);
 
@@ -501,37 +475,86 @@ mod tests {
             let (tot, fr) = x3.prepare_before_process(3.0).expect("scales at x3");
             assert_eq!(tot, 1080);
             assert_eq!(fr, tick);
-            assert_eq!(x3.advance_after_process(3.0), Some(1080));
+            x3.advance_after_process(3.0);
         }
         assert!((x3.progress - 30.0).abs() < 1e-6, "90 ticks at x3 = 30 base frames (1 s of x1)");
 
-        // Completes at exact tick 1080 (12 real seconds at 90 ticks/s).
-        let mut done_tick = None;
-        for tick in 90..1200 {
+        // Tick 1080 (12 real seconds at 90 ticks/s) is handed the scaled total's last frame.
+        for _ in 90..1080 {
             let _ = x3.prepare_before_process(3.0);
-            if x3.advance_after_process(3.0) == Some(0) {
-                done_tick = Some(tick + 1);
-                break;
-            }
+            x3.advance_after_process(3.0);
         }
-        assert_eq!(done_tick, Some(1080));
+        assert_eq!(x3.prepare_before_process(3.0), Some((1080, 1080)));
 
         // Live toggle x3 -> x1 -> x2 mid-orbit preserves exact angle without jump.
         let mut live = TrackedOrbit::new(&[0x1000], 360);
         for _ in 0..180 {
             let _ = live.prepare_before_process(3.0);
-            let _ = live.advance_after_process(3.0);
+            live.advance_after_process(3.0);
         }
         // 180 ticks at x3 = 60 base frames (30 deg).
         assert!((live.progress - 60.0).abs() < 1e-6);
         // Switch to x1: restores unscaled (360, 60) once, then zero writes on subsequent x1 ticks.
         assert_eq!(live.prepare_before_process(1.0), Some((360, 60)));
-        assert_eq!(live.advance_after_process(1.0), None);
+        live.advance_after_process(1.0);
         assert_eq!(live.prepare_before_process(1.0), None);
-        assert_eq!(live.advance_after_process(1.0), None);
+        live.advance_after_process(1.0);
         assert!((live.progress - 62.0).abs() < 1e-6);
         // Switch to x2: continues seamlessly from frame 62 / 360 -> 124 / 720.
         assert_eq!(live.prepare_before_process(2.0), Some((720, 124)));
+    }
+
+    /// One game update of a tracked lane through the hook's protocol around `MsCameraProcess`:
+    /// the hook's pre-process write, the game's `MsCameraMoveCalc` step (computes at `frame / total`,
+    /// then `frame += 1` and `total = 0` once `frame > total`), the hook's post-process write.
+    /// Returns `(fraction drawn this update, hook writes)`.
+    fn game_tick(o: &mut TrackedOrbit, lane: &mut [i16; 2], speed: f64) -> (f64, u32) {
+        let mut writes = 0;
+        if lane[0] > 0 && let Some((t, f)) = o.prepare_before_process(speed) {
+            *lane = [t, f];
+            writes += 1;
+        }
+        let drawn = f64::from(lane[1]) / f64::from(lane[0]);
+        lane[1] += 1;
+        if lane[1] > lane[0] {
+            lane[0] = 0;
+        }
+        o.advance_after_process(speed);
+        (drawn, writes)
+    }
+
+    #[test]
+    fn orbit_never_writes_at_x1_and_finishes_on_the_games_own_last_frame() {
+        // The game at x1: `Cam_6011(360)` runs 361 updates (frames 0..=360, the last one draws the full
+        // turn) and CamWait sees the lane idle after update 361. The hook must not write at x1, and above
+        // x1 must still draw the full turn and end after 361 x1-updates' worth of time.
+        let mut o = TrackedOrbit::new(&[0x1000], 360);
+        let mut lane = [360i16, 0];
+        let mut updates = 0;
+        let mut last = 0.0;
+        while lane[0] > 0 {
+            let (drawn, writes) = game_tick(&mut o, &mut lane, 1.0);
+            assert_eq!(writes, 0, "no guest write at x1 (update {updates})");
+            last = drawn;
+            updates += 1;
+        }
+        assert_eq!(updates, 361);
+        assert!((last - 1.0).abs() < 1e-9, "x1 draws the full turn");
+
+        for speed in [2.0, 3.0, 1.5] {
+            let mut o = TrackedOrbit::new(&[0x1000], 360);
+            let mut lane = [360i16, 0];
+            let mut updates = 0u32;
+            let mut last = 0.0;
+            while lane[0] > 0 && updates < 5000 {
+                last = game_tick(&mut o, &mut lane, speed).0;
+                updates += 1;
+            }
+            assert!((last - 1.0).abs() < 1e-9, "x{speed} draws the full turn (last {last})");
+            // The game's own rule on the scaled lane: frames 0..=360*speed, the same turn time as x1.
+            let expect = u32::try_from(scaled_total(360, speed)).unwrap_or(0) + 1;
+            assert_eq!(updates, expect, "x{speed} updates");
+        }
     }
 
     #[test]
