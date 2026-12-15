@@ -28,6 +28,8 @@ namespace FFXU.Modding
             internal readonly List<ModTask> Tasks = new List<ModTask>();
             /// <summary>The tasks running now (for the tests).</summary>
             public int TaskCount => Tasks.Count;
+            /// <summary>How often task <paramref name="i"/> was resumed (the tests).</summary>
+            public int TaskResumes(int i) => Tasks[i].Resumes;
             /// <summary>Lane B396: the mod was stopped for its time budget (the page and toast say it plainly).</summary>
             public bool StoppedForBudget;
         }
@@ -74,27 +76,56 @@ namespace FFXU.Modding
             }
         }
 
+        /// <summary>Review B396: the most time all mods' tasks together may take in one frame, in milliseconds. Each
+        /// resume still has its own event budget; once the tasks of a frame have used this much, the rest wait for the
+        /// next frame (8 tasks a mod, each up to its 4 ms, would otherwise cost a frame tens of milliseconds every frame).
+        /// A field so the tests can make it small.</summary>
+        public static double TaskFrameBudgetMs = 4;
+
+        /// <summary>The (mod, task) the next frame's round starts at, so a frame's cap never starves the same tasks.</summary>
+        private int _taskTurnMod, _taskTurn;
+        /// <summary>The tasks resumed in the last frame (the tests).</summary>
+        public int TasksResumedLastFrame { get; private set; }
+
         /// <summary>
-        /// Lane B396: the runtime calls this once a frame. Each task of each running mod is resumed once, on its own
-        /// budget (<see cref="EventBudgetMs"/>): a task that yields goes on next frame, one that returns is done, one
-        /// that errs or runs past its budget stops its mod as any handler does.
+        /// Lane B396: the runtime calls this once a frame. Each task of each running mod is resumed at most once, on its
+        /// own budget (<see cref="EventBudgetMs"/>): a task that yields goes on next frame, one that returns is done, one
+        /// that errs or runs past its budget stops its mod as any handler does. Review B396: all tasks together stop for
+        /// the frame once they have used <see cref="TaskFrameBudgetMs"/>; the next frame starts where this one stopped.
         /// </summary>
         public void ResumeTasks()
         {
-            for (int i = 0; i < _mods.Count; i++)
+            TasksResumedLastFrame = 0;
+            int mods = _mods.Count;
+            if (mods == 0) return;
+            long start = System.Diagnostics.Stopwatch.GetTimestamp();
+            long most = (long)(TaskFrameBudgetMs * System.Diagnostics.Stopwatch.Frequency / 1000.0);
+            // a round goes from the turn to the last mod's last task; a frame whose cap ends the round early leaves the
+            // turn where it stopped, and the round after a finished one starts again from the first mod
+            int firstMod = _taskTurnMod < mods ? _taskTurnMod : 0;
+            for (int i = firstMod; i < mods; i++)
             {
                 var m = _mods[i];
                 if (!m.Running || m.Tasks.Count == 0) continue;
                 PushState(m);
-                for (int t = 0; t < m.Tasks.Count && m.Running; t++)
+                for (int t = i == firstMod ? _taskTurn : 0; t < m.Tasks.Count && m.Running; t++)
                 {
+                    if (TasksResumedLastFrame > 0 && System.Diagnostics.Stopwatch.GetTimestamp() - start >= most)
+                    {
+                        _taskTurnMod = i;
+                        _taskTurn = t;
+                        return;
+                    }
                     var task = m.Tasks[t];
                     task.Resumes++;
+                    TasksResumedLastFrame++;
                     bool done = ResumeTask(m, task);
                     if (!m.Running) break;
                     if (done) { m.Tasks.RemoveAt(t); t--; }
                 }
             }
+            _taskTurnMod = 0;
+            _taskTurn = 0;
         }
 
         private bool ResumeTask(Mod m, ModTask task)

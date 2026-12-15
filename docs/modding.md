@@ -1140,7 +1140,8 @@ own event budget (4 ms), so work that would never fit one call fits when it yiel
 (the same function as `coroutine.yield()`). Lua stays on the main thread; a task is not a thread. A task that
 returns is done; one that errs, or runs past its budget without yielding, stops its mod like any handler. A mod's tasks
 stop with it (stop, reload, turned off). Returns `true`, or `nil, reason` (`"8 tasks are already running"`); `fn`
-must be a function. At most 8 tasks a mod.
+must be a function. At most 8 tasks a mod. All mods' tasks together get about 4 ms a frame: once a frame's tasks have
+used that, the rest wait for the next frame, which starts where this one stopped, so every task gets its turn.
 
 ```lua
 -- count the primers every scanned save holds, 200 saves a frame
