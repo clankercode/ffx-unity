@@ -36,6 +36,14 @@ so Classic draws exactly what it drew before.
   - Horizontal double-sided floors with inverted downward normals viewed from above (`dot(n, view) < 0`) flip upward to
     receive downward shadows; ceilings, undersides viewed from below, and vertical back-facing walls keep their baked
     shade.
+- **Cut surfaces drawn blended** (lane B401, `ShadowSettings.IsCutSurface`): a map material the game draws blended
+  over (SrcAlpha, OneMinusSrcAlpha) with an alpha cut above 0 and the depth write receives too: grass tufts, leaf
+  cards and most of the ground's layers (2,108 such materials in 276 maps; before B401 only One/Zero materials
+  received, so the Calm Lands tufts stayed lit in the chocobo's shadow). Additive, premultiplied, uncut and
+  non-depth-writing materials (glows, shafts, films) still don't. Every grass and plant kind receives: the plant
+  copies (`FFXU/Foliage/Map`) take the shadow with an up normal (as the ground under them and the generated grass
+  and flora do), their backlit glow goes out in shadow (`FfxuSunVisible`), and the sea flora receives as well.
+  `--shadows-legacy-plants` (dev) keeps the old rule for before pictures.
 - **Characters** (`ClassicCharacter.shader`, `ClassicCloth.shader`): the same sample scales only the key light's
   term (`_ffx_light_colours[0]`), so a character in shade keeps the ambient and the two fill lights and never goes
   darker than the game's own unlit side.
@@ -61,6 +69,12 @@ so Classic draws exactly what it drew before.
   switching Shadows on inside a planted room keeps those props (lane B65: `bsvr00` had dropped from 21 casters to 6).
 - **No:** effects and UI (they are not `ClassicLibrary` renderers); water and 2D layers (no `ShadowCaster`
   pass); blended or additive map materials (glows, shafts, the baked shadow films).
+- **Yes: the game's plant cards** (lane B401). The foliage look's copy of a plant material (grass tuft, leaf card,
+  frond, sea plant) casts whenever the game's material is solid or a cut surface (`ShadowSettings.PlantCasts`), from
+  both faces and swaying with the wind (`FoliageVert` in the caster pass). A plant in a part too big to cast (the
+  Calm Lands tufts share one 260-unit mesh with the ground's layers) has its plant submeshes alone drawn into the
+  shadow map (`FoliageRuntime.DrawPlantShadows`, shadows only), so the grass casts while the ground and walls don't.
+  The room's log line: `plant shadows: N submesh(es) cast alone, M with their part`.
 - **No: flat cards** (lane B165). A prop-sized map part whose thinnest side, along its own axes once placed, is at
   most 2 units and at most a tenth of its longest (`ShadowSettings.IsFlatCard`): door leaves, posters, banners,
   flags, signs, rugs and floor decals. The painting already shades them, and a sheet with no depth throws a long hard
