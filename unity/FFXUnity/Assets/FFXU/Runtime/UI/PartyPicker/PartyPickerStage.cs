@@ -27,9 +27,9 @@ namespace FFXU.Runtime.UI.PartyPicker
     internal sealed class PartyPickerStage : IDisposable
     {
         internal const int MaxCells = PartyPickerState.MaxRows;
-        private const int Columns = 4;
-        private const int RowsOfCells = (MaxCells + Columns - 1) / Columns;
-        private const int Gutter = 2;
+        internal const int Columns = 4;
+        internal const int RowsOfCells = (MaxCells + Columns - 1) / Columns;
+        internal const int Gutter = 2;
         private const int ShowcaseLayer = 31;
         private const float Fov = 18f;
         /// <summary>A cell's width over its height: wide enough for standing poses plus equipped swords, staves and lances.</summary>
@@ -150,7 +150,8 @@ namespace FFXU.Runtime.UI.PartyPicker
         private static readonly int PoSource = Shader.PropertyToID("_PoSource"), PoRect = Shader.PropertyToID("_PoRect"),
             PoTexel = Shader.PropertyToID("_PoTexel"), PoBack = Shader.PropertyToID("_PoBack"),
             PoColour = Shader.PropertyToID("_PoColour"), PoParams = Shader.PropertyToID("_PoParams"),
-            PoState = Shader.PropertyToID("_PoState"), PoFloor = Shader.PropertyToID("_PoFloor");
+            PoState = Shader.PropertyToID("_PoState"), PoFloor = Shader.PropertyToID("_PoFloor"),
+            PoBodyScale = Shader.PropertyToID("_PoBodyScale");
 
         private static readonly Vector4 NoFog = new(65536f, 65537f, 1f, 0f);
         // Chiaroscuro 3-point studio lighting: sculptural warm key, cool slate-indigo rim, subtle warm bounce fill.
@@ -216,8 +217,6 @@ namespace FFXU.Runtime.UI.PartyPicker
         private readonly float[] _cellPMax = new float[MaxCells];
         private readonly float[] _cellCamShift = new float[MaxCells];
         private readonly float[] _cellGearScale = new float[MaxCells];
-        private readonly float[] _cellYawTarget = new float[MaxCells];
-        private readonly bool[] _cellHasYawOverride = new bool[MaxCells];
         private readonly float[] _cellSafePMin = new float[MaxCells];
         private readonly float[] _cellSafePMax = new float[MaxCells];
         private readonly float[] _cellMaxShiftP = new float[MaxCells];
@@ -256,6 +255,7 @@ namespace FFXU.Runtime.UI.PartyPicker
         private CancellationTokenSource _cancel = new();
         private ReserveIdle.Clock _clock;
         private int _cellCount, _cellW, _cellH, _use;
+        private float _desiredCellHeightPx;
         private bool _open, _renderRequested, _disposed, _compositeTried, _outlinePipelineWarmed;
         private bool _atlasNeedsClear = true, _animateOnlyMarked, _allLoaded, _classicLook;
         private int _drawnFrame = -1, _rpFrame = -1, _requestedFrame = -1;
@@ -266,6 +266,8 @@ namespace FFXU.Runtime.UI.PartyPicker
         internal bool Open => _open;
         internal RenderTexture? Atlas => _atlas;
         internal int CellCount => _cellCount;
+        internal int CellWidth => _cellW;
+        internal int CellHeight => _cellH;
         internal int KeptCount => _kept.Count;
         internal int KeptGearCount => _keptGear.Count;
         internal int LiveInstances
@@ -333,6 +335,23 @@ namespace FFXU.Runtime.UI.PartyPicker
             framingVersion = _cellFramingVersion[cell];
         }
 
+        /// <summary>
+        /// Review B426: cell <paramref name="cell"/>'s measured body+gear span before any pull-back (half-height units
+        /// of the member's own framing, so independent of the drawn size); false until the cell has been measured.
+        /// </summary>
+        internal bool RawExtent(int cell, out float pMin, out float pMax)
+        {
+            pMin = pMax = 0f;
+            if ((uint)cell >= MaxCells || _cellFramedMember[cell] == null || _cellFramedStrip[cell]) return false;
+            float s = _cellGearScale[cell] > 0f ? _cellGearScale[cell] : 1f;
+            pMin = _cellPMin[cell] * s;
+            pMax = _cellPMax[cell] * s;
+            return pMax > pMin;
+        }
+
+        /// <summary>Review B426: bumped whenever any cell's measured span changes (the lineup height follows it).</summary>
+        internal int ExtentRevision { get; private set; }
+
         /// <summary>Lane B260: framing version for <paramref name="cell"/> (bumped when gear extent or frustum shift changes).</summary>
         internal int CellFramingVersion(int cell) => (uint)cell < MaxCells ? _cellFramingVersion[cell] : 0;
 
@@ -345,13 +364,38 @@ namespace FFXU.Runtime.UI.PartyPicker
             (uint)cell < (uint)_cellCount && _cells[cell] is { Framed: true } m && m.Draws.Count > 0
             && _atlas != null && (_cellDrawn[cell] || _drawnFrame >= 0);
 
-        /// <summary>The atlas rectangle of <paramref name="cell"/> (v up).</summary>
+        /// <summary>
+        /// Lane B426: records the largest drawn physical pixel height of a chooser cell (cursor-focused card) so
+        /// <see cref="EnsureTargets"/> renders at screen pixel size instead of bilinearly upscaling.
+        /// </summary>
+        internal void SetDesiredCellHeight(float drawnHeightPx)
+        {
+            if (!(drawnHeightPx > 1f) || !float.IsFinite(drawnHeightPx)) return;
+            _desiredCellHeightPx = drawnHeightPx;
+            if (_canvas == null || _atlas == null) return;
+            int want = PickerFraming.CellHeight(Screen.height, _desiredCellHeightPx, SystemInfo.maxTextureSize);
+            if (want > _cellH || _cellH - want > 64)
+            {
+                _atlasNeedsClear = true;
+                for (int i = 0; i < _cellCount; i++)
+                {
+                    if (_cells[i] != null)
+                    {
+                        _cellCanvasDirty[i] = true;
+                        _cellAtlasDirty[i] = true;
+                        _cellDrawn[i] = false;
+                    }
+                }
+            }
+        }
+
+        /// <summary>The atlas rectangle of <paramref name="cell"/> (v up), exact cell edges for 1:1 texel-to-pixel alignment.</summary>
         internal Rect Uv(int cell)
         {
             if (_atlas == null || _cellW <= 0 || (uint)cell >= MaxCells) return new Rect(0, 0, 1, 1);
             float w = _atlas.width, h = _atlas.height;
             int x = cell % Columns * (_cellW + Gutter), y = cell / Columns * (_cellH + Gutter);
-            return new Rect((x + .5f) / w, (y + .5f) / h, (_cellW - 1f) / w, (_cellH - 1f) / h);
+            return new Rect(x / w, y / h, _cellW / w, _cellH / h);
         }
 
         /// <summary>
@@ -398,6 +442,7 @@ namespace FFXU.Runtime.UI.PartyPicker
                 _props.SetVector(PoParams, new Vector4(PortraitOutlineMask.CoverageBoost, PortraitOutlineMask.InsideDivisor, 0f, 0.5f));
                 _props.SetVector(PoState, new Vector4(1f, 1f, 0f, 0.45f));
                 _props.SetVector(PoFloor, new Vector4(0.08f, 0.30f * (CellAspect / StageAspect), 0.045f, 0.22f));
+                _props.SetFloat(PoBodyScale, 1f);
                 cmd.SetViewport(new Rect(0, 0, 4, 4));
                 cmd.DrawProcedural(Matrix4x4.identity, _composite, 0, MeshTopology.Triangles, 3, 1, _props);
                 var prev = RenderTexture.active;
@@ -492,7 +537,8 @@ namespace FFXU.Runtime.UI.PartyPicker
             }
             if (anyPendingWarm || _prefetchCount <= 0) return;
 
-            if (_canvas == null || _atlas == null)
+            int wantH = PickerFraming.CellHeight(Screen.height, _desiredCellHeightPx, SystemInfo.maxTextureSize);
+            if (_canvas == null || _atlas == null || wantH > _cellH || _cellH - wantH > 64)
             {
                 EnsureTargets();
                 return;
@@ -2108,8 +2154,6 @@ namespace FFXU.Runtime.UI.PartyPicker
             _cellPMax[cell] = 0f;
             _cellCamShift[cell] = 0f;
             _cellGearScale[cell] = 1f;
-            _cellYawTarget[cell] = 0f;
-            _cellHasYawOverride[cell] = false;
             _cellFramedMember[cell] = null;
             _cellFramedWeapon[cell] = null;
             _cellFramedArmour[cell] = null;
@@ -2146,11 +2190,11 @@ namespace FFXU.Runtime.UI.PartyPicker
         }
 
         /// <summary>
-        /// Lane B260: projects <paramref name="m"/>'s body bones and equipped gear hull points once per open/gear/layout
-        /// change across unfocused and focused cell views (and across the idle cycle whenever near a screen edge).
-        /// When held gear would cross a safe screen edge by more than the card's clean plinth shift, searches inward
-        /// 3/4 camera yaw turns first so the companion faces heroically toward the lineup while foreshortening the
-        /// protruding gear without shrinking the body or pushing onto a neighbour's plinth.
+        /// Lane B260 / B426: projects <paramref name="m"/>'s body bones and equipped gear hull points once per
+        /// open/gear/layout change across unfocused and focused cell views (and across the idle cycle whenever near a
+        /// screen edge). Every member keeps its camera-facing yaw; long weapons that would cross a safe screen edge
+        /// beyond the card's clean plinth shift fit by camera pull-back (<see cref="PickerFraming.FitScreenScale"/>)
+        /// and off-axis frustum shift rather than turning the character sideways.
         /// </summary>
         private bool EnsureCellExtent(int cell, Member m, int count, bool strip, float poseSeconds)
         {
@@ -2174,7 +2218,7 @@ namespace FFXU.Runtime.UI.PartyPicker
             ScratchBodyPts.Clear();
             ScratchGearPts.Clear();
             CollectCurrentPoints(m, ScratchBodyPts, ScratchGearPts);
-            MeasureCachedExtent(cell, m, count, strip, hasYawOverride: false, yawTarget: 0f, out float bestMin, out float bestMax);
+            MeasureCachedExtent(cell, m, count, strip, out float bestMin, out float bestMax);
 
             // If body+gear approaches a screen edge (or cell edge), sample evenly across the idle clip once so
             // animation sway never pushes a weapon tip past the screen edge mid-idle.
@@ -2191,58 +2235,20 @@ namespace FFXU.Runtime.UI.PartyPicker
                     CollectCurrentPoints(m, ScratchBodyPts, ScratchGearPts);
                 }
                 PlayPose(m, poseSeconds);
-                MeasureCachedExtent(cell, m, count, strip, hasYawOverride: false, yawTarget: 0f, out bestMin, out bestMax);
-            }
-
-            bool bestOverride = false;
-            float bestYaw = 0f;
-            float bestOverflow = strip ? 0f : PickerFraming.ScreenOverflow(bestMin, bestMax, safeMin, safeMax, maxShift);
-
-            if (!strip && bestOverflow > 1e-4f)
-            {
-                // Search inward toward the centre of the party first (left-edge overflow -> +yaw, right-edge -> -yaw)
-                // so the companion faces heroically toward the lineup rather than away toward the screen border.
-                // Soft-cap Tidus (c001) at 48 deg whenever that already keeps his body over his own plinth (e.g. wide
-                // 21:9), and only relax past 48 deg up to 72 deg when narrower aspects (16:9) would otherwise shove him
-                // onto Wakka's card.
-                float overLeft = float.IsFinite(safeMin) ? Math.Max(0f, (safeMin - maxShift) - bestMin) : 0f;
-                float overRight = float.IsFinite(safeMax) ? Math.Max(0f, bestMax - (safeMax + maxShift)) : 0f;
-                int preferDir = overLeft >= overRight ? 1 : -1;
-                int softMax = Mathf.RoundToInt(PickerFraming.MaxInwardYawFor(m.GameModel));
-                int hardMax = Mathf.RoundToInt(PickerFraming.HardMaxInwardYaw);
-                float plinthRelaxThreshold = 0.70f * Math.Max(0f, maxShift);
-                for (int step = 6; step <= hardMax; step += 6)
-                {
-                    if (step > softMax && bestOverflow <= plinthRelaxThreshold + 1e-4f) break;
-                    float target = preferDir * step;
-                    MeasureCachedExtent(cell, m, count, strip: false, hasYawOverride: true, yawTarget: target, out float cMin, out float cMax);
-                    float ov = PickerFraming.ScreenOverflow(cMin, cMax, safeMin, safeMax, maxShift);
-                    if (ov + 1e-4f < bestOverflow)
-                    {
-                        bestOverflow = ov;
-                        bestOverride = true;
-                        bestYaw = target;
-                        bestMin = cMin;
-                        bestMax = cMax;
-                        if (bestOverflow <= 1e-4f) break;
-                    }
-                }
-                // No outward fallback (review): turning away from the party showed the member's back with the gear across
-                // its neighbour; what inward turns can't bring inside, the card shift in PlaceOverflowQuad does.
+                MeasureCachedExtent(cell, m, count, strip, out bestMin, out bestMax);
             }
 
             ScratchBodyPts.Clear();
             ScratchGearPts.Clear();
 
-            // Never shrink a member's body relative to neighbours for screen-edge clamping: yaw foreshortening +
-            // PlaceOverflowQuad clamping bring gear inside the safe screen while keeping every body at full size.
-            var (camShift, totalScale) = PickerFraming.FitCellHorizontal(bestMin, bestMax, StageAspect, CellEdgeMargin);
+            float screenScale = strip ? 1f : PickerFraming.FitScreenScale(bestMin, bestMax, safeMin, safeMax, maxShift);
+            var (camShift, cellScale) = PickerFraming.FitCellHorizontal(
+                bestMin / screenScale, bestMax / screenScale, StageAspect, CellEdgeMargin);
+            float totalScale = screenScale * cellScale;
             float scaledMin = bestMin / totalScale;
             float scaledMax = bestMax / totalScale;
             bool cameraChanged = Mathf.Abs(camShift - _cellCamShift[cell]) > 1e-4f
-                || Mathf.Abs(totalScale - _cellGearScale[cell]) > 1e-4f
-                || bestOverride != _cellHasYawOverride[cell]
-                || Mathf.Abs(bestYaw - _cellYawTarget[cell]) > 1e-3f;
+                || Mathf.Abs(totalScale - _cellGearScale[cell]) > 1e-4f;
             bool extentChanged = cameraChanged
                 || Mathf.Abs(scaledMin - _cellPMin[cell]) > 1e-4f
                 || Mathf.Abs(scaledMax - _cellPMax[cell]) > 1e-4f;
@@ -2250,12 +2256,11 @@ namespace FFXU.Runtime.UI.PartyPicker
             _cellPMax[cell] = scaledMax;
             _cellCamShift[cell] = camShift;
             _cellGearScale[cell] = totalScale;
-            _cellHasYawOverride[cell] = bestOverride;
-            _cellYawTarget[cell] = bestYaw;
             if (extentChanged)
             {
                 _cellFramingVersion[cell]++;
                 Version++;
+                ExtentRevision++;
             }
             return cameraChanged;
         }
@@ -2305,19 +2310,18 @@ namespace FFXU.Runtime.UI.PartyPicker
                 into.Add(xform.MultiplyPoint3x4(hull[i]));
         }
 
-        private void MeasureCachedExtent(int cell, Member m, int count, bool strip, bool hasYawOverride, float yawTarget,
-            out float pMin, out float pMax)
+        private void MeasureCachedExtent(int cell, Member m, int count, bool strip, out float pMin, out float pMax)
         {
             pMin = float.MaxValue;
             pMax = float.MinValue;
             if (strip)
             {
-                AccumulateCachedExtent(cell, m, count, focus: 0f, strip: true, hasYawOverride: false, yawTarget: 0f, ref pMin, ref pMax);
+                AccumulateCachedExtent(cell, m, count, focus: 0f, strip: true, ref pMin, ref pMax);
             }
             else
             {
-                AccumulateCachedExtent(cell, m, count, focus: 0f, strip: false, hasYawOverride, yawTarget, ref pMin, ref pMax);
-                AccumulateCachedExtent(cell, m, count, focus: 1f, strip: false, hasYawOverride, yawTarget, ref pMin, ref pMax);
+                AccumulateCachedExtent(cell, m, count, focus: 0f, strip: false, ref pMin, ref pMax);
+                AccumulateCachedExtent(cell, m, count, focus: 1f, strip: false, ref pMin, ref pMax);
             }
             if (!(pMax >= pMin))
             {
@@ -2326,10 +2330,9 @@ namespace FFXU.Runtime.UI.PartyPicker
             }
         }
 
-        private void AccumulateCachedExtent(int cell, Member m, int count, float focus, bool strip, bool hasYawOverride,
-            float yawTarget, ref float pMin, ref float pMax)
+        private void AccumulateCachedExtent(int cell, Member m, int count, float focus, bool strip, ref float pMin, ref float pMax)
         {
-            var viewDir = CellViewDir(cell, count, focus, strip, hasYawOverride, yawTarget, m.GameModel, m.Model);
+            var viewDir = CellViewDir(cell, count, focus, strip, m.GameModel, m.Model);
             float dolly = strip ? 1f : Mathf.Lerp(1.04f, 0.92f, focus);
             float tanHalf = Mathf.Tan(Fov * 0.5f * Mathf.Deg2Rad);
             float distance = m.HalfHeight * dolly / tanHalf;
@@ -2448,18 +2451,30 @@ namespace FFXU.Runtime.UI.PartyPicker
             }
         }
 
+        private static GraphicsFormat ResolveTransparentAtlasFormat()
+        {
+            if (SystemInfo.IsFormatSupported(GraphicsFormat.R8G8B8A8_SRGB, GraphicsFormatUsage.Render)
+                && SystemInfo.IsFormatSupported(GraphicsFormat.R8G8B8A8_SRGB, GraphicsFormatUsage.Sample))
+                return GraphicsFormat.R8G8B8A8_SRGB;
+            return PortraitOutlineMask.ResolveCanvasFormat();
+        }
+
         private void EnsureTargets()
         {
-            int h = Mathf.Clamp(Mathf.RoundToInt(Screen.height * 0.48f), 220, 520);
+            int h = PickerFraming.CellHeight(Screen.height, _desiredCellHeightPx, SystemInfo.maxTextureSize);
+            if (_canvas != null && _atlas != null && _cellH >= h && _cellH - h <= 64) return;
             int w = Mathf.RoundToInt(h * StageAspect);
-            int cw = Columns * (w + Gutter), ch = RowsOfCells * (h + Gutter);
-            if (_canvas != null && _atlas != null && _canvas.width == cw && _canvas.height == ch) return;
+            int aw = Columns * (w + Gutter), ah = RowsOfCells * (h + Gutter);
+            if (_canvas != null && _atlas != null && _canvas.width == w && _canvas.height == h
+                && _atlas.width == aw && _atlas.height == ah) return;
             ReleaseTargets();
             _cellW = w; _cellH = h;
             EnsureOutline();
             var canvasFmt = PortraitOutlineMask.ResolveCanvasFormat();
-            var atlasFmt = _compositeIsTransparent ? canvasFmt : PortraitOutlineMask.ResolveAtlasFormat();
-            var desc = new RenderTextureDescriptor(cw, ch, canvasFmt, PortraitOutlineMask.ResolveDepthFormat())
+            var atlasFmt = _compositeIsTransparent ? ResolveTransparentAtlasFormat() : PortraitOutlineMask.ResolveAtlasFormat();
+            // Lane B426: single-cell 4x MSAA canvas (8x less MSAA VRAM than an 8-cell canvas) resolved cell-by-cell
+            // into the single-sampled atlas at native screen pixel size.
+            var desc = new RenderTextureDescriptor(w, h, canvasFmt, PortraitOutlineMask.ResolveDepthFormat())
             {
                 msaaSamples = PortraitOutlineMask.TargetMsaa,
                 bindMS = false,
@@ -2469,7 +2484,7 @@ namespace FFXU.Runtime.UI.PartyPicker
             desc.msaaSamples = PortraitOutlineMask.ResolveMsaa(SystemInfo.GetRenderTextureSupportedMSAASampleCount(desc), PortraitOutlineMask.TargetMsaa);
             _canvas = new RenderTexture(desc) { name = CanvasName, filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp, hideFlags = HideFlags.HideAndDontSave };
             _canvas.Create();
-            _atlas = new RenderTexture(cw, ch, 0, atlasFmt)
+            _atlas = new RenderTexture(aw, ah, 0, atlasFmt)
             { name = AtlasName, antiAliasing = 1, useMipMap = false, filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp, hideFlags = HideFlags.HideAndDontSave };
             _atlas.Create();
             _commands ??= new CommandBuffer { name = "FFXU party picker" };
@@ -2522,21 +2537,6 @@ namespace FFXU.Runtime.UI.PartyPicker
             var clearColor = _compositeIsTransparent ? Color.clear : PortraitOutlineMask.BackdropClearColor(back);
             var atlasClear = _compositeIsTransparent ? Color.clear : back;
             var store = _canvas.antiAliasing > 1 ? RenderBufferStoreAction.StoreAndResolve : RenderBufferStoreAction.Store;
-            cmd.SetRenderTarget(_canvas, RenderBufferLoadAction.DontCare, store, RenderBufferLoadAction.DontCare, RenderBufferStoreAction.DontCare);
-            cmd.ClearRenderTarget(true, true, clearColor);
-
-            BeginStudioGlobals(cmd, out var fog, out var ambient, out var scale, out var shadow, out var roomClip);
-
-            int drawn = 0;
-            for (int i = 0; i < _cellCount; i++)
-            {
-                if (!_cellCanvasDirty[i]) continue;
-                var m = _cells[i];
-                if (m == null || !m.Framed || m.Draws.Count == 0) continue;
-                DrawMemberToCanvas(cmd, i, m, _focus[i], _cellCount);
-                drawn++;
-            }
-            cmd.DisableScissorRect();
 
             if (clearAtlas)
             {
@@ -2547,42 +2547,35 @@ namespace FFXU.Runtime.UI.PartyPicker
                 _atlasNeedsClear = false;
                 _atlasBackdrop = _backdrop;
             }
-            else
+
+            BeginStudioGlobals(cmd, out var fog, out var ambient, out var scale, out var shadow, out var roomClip);
+
+            int drawn = 0;
+            for (int i = 0; i < _cellCount; i++)
             {
+                if (!_cellCanvasDirty[i] && !_cellAtlasDirty[i]) continue;
+                var m = _cells[i];
+                if (m == null || !m.Framed || m.Draws.Count == 0) continue;
+
+                cmd.SetRenderTarget(_canvas, RenderBufferLoadAction.DontCare, store, RenderBufferLoadAction.DontCare, RenderBufferStoreAction.DontCare);
+                cmd.ClearRenderTarget(true, true, clearColor);
+                DrawMemberToCanvas(cmd, i, m, _focus[i], _cellCount);
+                cmd.DisableScissorRect();
+
                 cmd.SetRenderTarget(_atlas, RenderBufferLoadAction.Load, RenderBufferStoreAction.Store,
                     RenderBufferLoadAction.DontCare, RenderBufferStoreAction.DontCare);
-            }
-
-            if (_composite != null && _props != null)
-            {
-                cmd.SetViewProjectionMatrices(Matrix4x4.identity, Matrix4x4.identity);
-                for (int i = 0; i < _cellCount; i++)
+                if (_composite != null && _props != null)
                 {
-                    if (!_cellAtlasDirty[i]) continue;
-                    var m = _cells[i];
-                    if (m == null || !m.Framed || m.Draws.Count == 0) continue;
+                    cmd.SetViewProjectionMatrices(Matrix4x4.identity, Matrix4x4.identity);
                     ResolveCellToAtlas(cmd, i, m, _marks[i], _greyed[i], _focus[i], back);
-                    _cellCanvasDirty[i] = false;
-                    _cellAtlasDirty[i] = false;
-                    _cellDrawn[i] = true;
-                    _atlasCellMember[i] = m;
-                    _atlasCellMark[i] = _marks[i];
-                    _atlasCellGreyed[i] = _greyed[i];
                 }
-            }
-            else
-            {
-                cmd.Blit(_canvas, _atlas);
-                for (int i = 0; i < _cellCount; i++)
-                {
-                    if (_cells[i] == null) continue;
-                    _cellCanvasDirty[i] = false;
-                    _cellAtlasDirty[i] = false;
-                    _cellDrawn[i] = true;
-                    _atlasCellMember[i] = _cells[i];
-                    _atlasCellMark[i] = _marks[i];
-                    _atlasCellGreyed[i] = _greyed[i];
-                }
+                _cellCanvasDirty[i] = false;
+                _cellAtlasDirty[i] = false;
+                _cellDrawn[i] = true;
+                _atlasCellMember[i] = m;
+                _atlasCellMark[i] = _marks[i];
+                _atlasCellGreyed[i] = _greyed[i];
+                drawn++;
             }
 
             EndStudioGlobals(cmd, fog, ambient, scale, shadow, in roomClip);
@@ -2640,36 +2633,27 @@ namespace FFXU.Runtime.UI.PartyPicker
             return hasRetarget && !string.IsNullOrEmpty(gameModel) ? weaponModel : "";
         }
 
-        /// <summary>Lane B382: test seam exposing <see cref="CellViewDir"/> with per-character yaw/pitch.</summary>
-        internal static Vector3 CellViewDirForTest(int cell, int count, float focus, bool strip, string? gameModel = null, string? visualModel = null,
-            bool hasYawOverride = false, float yawTarget = 0f) =>
-            CellViewDir(cell, count, focus, strip, hasYawOverride, yawTarget, gameModel, visualModel);
+        /// <summary>Lane B382 / B426: test seam exposing <see cref="CellViewDir"/> with per-character yaw/pitch.</summary>
+        internal static Vector3 CellViewDirForTest(int cell, int count, float focus, bool strip, string? gameModel = null, string? visualModel = null) =>
+            CellViewDir(cell, count, focus, strip, gameModel, visualModel);
 
         /// <summary>Ensemble arc yaw &amp; heroic pitch for cell <paramref name="cell"/> of <paramref name="count"/>.</summary>
-        private Vector3 CellViewDir(int cell, int count, float focus, bool hasYawOverride = false, float yawTarget = 0f,
-            string? gameModel = null, string? visualModel = null) =>
-            CellViewDir(cell, count, focus, _animateOnlyMarked, hasYawOverride, yawTarget, gameModel, visualModel);
+        private Vector3 CellViewDir(int cell, int count, float focus, string? gameModel = null, string? visualModel = null) =>
+            CellViewDir(cell, count, focus, _animateOnlyMarked, gameModel, visualModel);
 
-        private static Vector3 CellViewDir(int cell, int count, float focus, bool strip, bool hasYawOverride = false, float yawTarget = 0f,
-            string? gameModel = null, string? visualModel = null)
+        private static Vector3 CellViewDir(int cell, int count, float focus, bool strip, string? gameModel = null, string? visualModel = null)
         {
             float yaw;
             if (strip || count <= 1)
             {
                 yaw = Mathf.Lerp(14f, 6f, focus) + PickerFraming.CharacterYawOffset(gameModel);
             }
-            else if (hasYawOverride)
-            {
-                // Keep overridden edge cards near their foreshortened 3/4 angle, turning 4 deg closer to the camera on focus.
-                float focusYaw = yawTarget + (yawTarget >= 0f ? -4f : 4f);
-                yaw = Mathf.Lerp(yawTarget, focusYaw, focus);
-            }
             else
             {
                 // Left-of-center companions angle slightly right; right-of-center angle slightly left (E33 semicircle).
                 float u = 2f * cell / (count - 1) - 1f;
                 float baseYaw = 12f - u * 13f;
-                yaw = Mathf.Lerp(baseYaw, 6f, focus) + PickerFraming.CharacterYawOffset(gameModel);
+                yaw = Mathf.Lerp(baseYaw, 6f, focus * 0.45f) + PickerFraming.CharacterYawOffset(gameModel);
             }
             float pitch = (strip ? 0.06f : Mathf.Lerp(0.08f, 0.025f, focus)) + PickerFraming.CharacterPitchOffset(gameModel, visualModel);
             return (Quaternion.AngleAxis(yaw, Vector3.up) * new Vector3(0f, pitch, -1f)).normalized;
@@ -2696,12 +2680,12 @@ namespace FFXU.Runtime.UI.PartyPicker
 
         private void DrawMemberToCanvas(CommandBuffer cmd, int cell, Member m, float focus, int count)
         {
-            var rect = new Rect(cell % Columns * (_cellW + Gutter), cell / Columns * (_cellH + Gutter), _cellW, _cellH);
+            var rect = new Rect(0f, 0f, _cellW, _cellH);
             cmd.SetViewport(rect);
             cmd.EnableScissorRect(rect);
 
             bool close = CloseUpForTest != null && string.Equals(CloseUpForTest, m.Model, StringComparison.OrdinalIgnoreCase);
-            var viewDir = CellViewDir(cell, count, focus, !close && _cellHasYawOverride[cell], _cellYawTarget[cell], m.GameModel, m.Model);
+            var viewDir = CellViewDir(cell, count, focus, m.GameModel, m.Model);
             ApplyCellLighting(cmd, viewDir, focus);
 
             float dolly = _animateOnlyMarked ? 1f : Mathf.Lerp(1.04f, 0.92f, focus);
@@ -2763,7 +2747,6 @@ namespace FFXU.Runtime.UI.PartyPicker
         private void ResolveCellToAtlas(CommandBuffer cmd, int cell, Member m, Mark mark, bool greyed, float focus, Color back)
         {
             if (_canvas == null || _composite == null || _props == null) return;
-            float cw = _canvas.width, ch = _canvas.height;
             float width = Mathf.Max(1.1f, OutlineWidth * (_cellH * CellAspect) / 200f);
             float x = cell % Columns * (_cellW + Gutter), y = cell / Columns * (_cellH + Gutter);
             Color rimColor = mark switch
@@ -2810,13 +2793,14 @@ namespace FFXU.Runtime.UI.PartyPicker
             float gearScale = _cellGearScale[cell] > 1f ? _cellGearScale[cell] : 1f;
             _props.Clear();
             _props.SetTexture(PoSource, _canvas);
-            _props.SetVector(PoRect, new Vector4(x / cw, y / ch, _cellW / cw, _cellH / ch));
-            _props.SetVector(PoTexel, new Vector4(1f / _cellW, 1f / _cellH, width, PortraitOutlineMask.ClampPad(Mathf.Min(_cellW, _cellH))));
+            _props.SetVector(PoRect, new Vector4(0f, 0f, 1f, 1f));
+            _props.SetVector(PoTexel, new Vector4(1f / _cellW, 1f / _cellH, width, 0.5f / Mathf.Max(1, _cellW)));
             _props.SetVector(PoBack, back);
             _props.SetVector(PoColour, linear);
             _props.SetVector(PoParams, new Vector4(PortraitOutlineMask.CoverageBoost, PortraitOutlineMask.InsideDivisor, 0f, bodyU));
             _props.SetVector(PoState, new Vector4(focus, dim, desat, shadowStr));
-            _props.SetVector(PoFloor, new Vector4(m.FloorV / gearScale, 0.30f * aspectScale, 0.045f, auraStr));
+            _props.SetVector(PoFloor, new Vector4(m.FloorV / gearScale, 0.30f * aspectScale / gearScale, 0.045f / gearScale, auraStr));
+            _props.SetFloat(PoBodyScale, 1f / gearScale);
             var rect = new Rect(x, y, _cellW, _cellH);
             cmd.SetViewport(rect);
             cmd.EnableScissorRect(rect);
@@ -2956,6 +2940,33 @@ namespace FFXU.Runtime.UI.PartyPicker
     {
         /// <summary>Head room above the top bone (hair, raised hands, tall weapons like Brotherhood), as a share of the bones' height.</summary>
         public const float Top = 0.34f;
+        /// <summary>Minimum offscreen cell height (pixels) for tiny windows and strip thumbnails.</summary>
+        public const int MinCellHeight = 220;
+        /// <summary>Upper cell height bound (pixels) covering 4K+ screens without runaway allocations.</summary>
+        public const int MaxCellHeight = 1600;
+        /// <summary>Fallback share of screen height before layout measures the exact drawn quad height.</summary>
+        public const float DefaultCellHeightShare = 0.60f;
+
+        /// <summary>
+        /// Lane B426: atlas cell height in physical pixels for the party picker. Meets or exceeds the largest drawn
+        /// physical height (<paramref name="drawnHeightPx"/>, cursor-focused card) so chooser models render at native
+        /// screen resolution instead of bilinearly upscaling, bounded by <paramref name="maxTextureSize"/> across the
+        /// 4×2 atlas grid.
+        /// </summary>
+        public static int CellHeight(int screenHeight, float drawnHeightPx, int maxTextureSize = 8192)
+        {
+            int want = drawnHeightPx > 1f
+                ? Mathf.CeilToInt(drawnHeightPx)
+                : Mathf.CeilToInt(Mathf.Max(0, screenHeight) * DefaultCellHeightShare);
+            int maxByWidth = maxTextureSize > 0
+                ? Mathf.FloorToInt((maxTextureSize / (float)PartyPickerStage.Columns - PartyPickerStage.Gutter) / PartyPickerStage.StageAspect)
+                : MaxCellHeight;
+            int maxByHeight = maxTextureSize > 0
+                ? maxTextureSize / PartyPickerStage.RowsOfCells - PartyPickerStage.Gutter
+                : MaxCellHeight;
+            int hi = Mathf.Max(MinCellHeight, Mathf.Min(MaxCellHeight, Mathf.Min(maxByWidth, maxByHeight)));
+            return Mathf.Clamp(want, MinCellHeight, hi);
+        }
         /// <summary>Room below the lowest bone (the soles &amp; ground contact shadow).</summary>
         public const float Bottom = 0.08f;
         /// <summary>Room each side of the widest bones (hands, equipped gear), as a share of the bones' height.</summary>
@@ -3029,27 +3040,39 @@ namespace FFXU.Runtime.UI.PartyPicker
         }
 
         /// <summary>
-        /// Lane B382: per-character camera yaw offset (degrees around +Y) in the party picker stage for un-overridden
-        /// views. Tidus's FFX battle idle turns his head slightly viewer-right; -8 deg faces him cleanly toward the lens
-        /// without swinging his torso sideways or altering any model. Other party members already face the camera well.
+        /// Lane B426: minimum camera pull-back scale (&gt;= 1) so a member's horizontal body+gear span
+        /// [<paramref name="pMin"/>, <paramref name="pMax"/>] fits inside the safe screen edges
+        /// [<paramref name="safePMin"/>, <paramref name="safePMax"/>] within a clean plinth shift of
+        /// <paramref name="maxShiftP"/>, without turning the member away from the camera.
         /// </summary>
-        public static float CharacterYawOffset(string? gameModel) =>
-            string.Equals(gameModel, "c001", StringComparison.OrdinalIgnoreCase) ? -8f : 0f;
+        public static float FitScreenScale(float pMin, float pMax, float safePMin, float safePMax, float maxShiftP)
+        {
+            if (!(pMax > pMin) || !(safePMax > safePMin)) return 1f;
+            float shift = Math.Max(0f, maxShiftP);
+            float scale = 1f;
+            if (float.IsFinite(safePMin) && pMin < safePMin - shift)
+            {
+                float allow = shift - safePMin;
+                if (allow > 1e-3f) scale = Math.Max(scale, -pMin / allow);
+            }
+            if (float.IsFinite(safePMax) && pMax > safePMax + shift)
+            {
+                float allow = safePMax + shift;
+                if (allow > 1e-3f) scale = Math.Max(scale, pMax / allow);
+            }
+            if (float.IsFinite(safePMin) && float.IsFinite(safePMax))
+            {
+                float safeSpan = safePMax - safePMin;
+                if (safeSpan > 1e-3f) scale = Math.Max(scale, (pMax - pMin) / safeSpan);
+            }
+            return scale;
+        }
 
         /// <summary>
-        /// Lane B382 / review: hard ceiling for inward edge-foreshortening yaw (degrees) when a narrower aspect (e.g.
-        /// 16:9) still leaves overflow past the card's plinth budget at <see cref="MaxInwardYawFor"/>.
+        /// Lane B426: per-character camera yaw offset (degrees around +Y) in the party picker stage. Every party
+        /// member uses the same camera-facing semicircle arc with no character-specific turn away from the lens.
         /// </summary>
-        public const float HardMaxInwardYaw = 72f;
-
-        /// <summary>
-        /// Lane B382 / review: preferred soft cap for inward edge-foreshortening yaw (degrees) in
-        /// <see cref="PartyPickerStage"/>. Tidus (<c>c001</c>) stops at 48 deg (44 deg focused) whenever that keeps his
-        /// body over his own plinth, and relaxes up to <see cref="HardMaxInwardYaw"/> only when a narrower aspect would
-        /// otherwise shove him onto his neighbour's card.
-        /// </summary>
-        public static float MaxInwardYawFor(string? gameModel) =>
-            string.Equals(gameModel, "c001", StringComparison.OrdinalIgnoreCase) ? 48f : HardMaxInwardYaw;
+        public static float CharacterYawOffset(string? gameModel) => 0f;
 
         /// <summary>
         /// Lane B382: per-character camera pitch offset in the party picker stage. Elevates the camera slightly (+0.10,
