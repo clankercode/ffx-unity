@@ -2719,6 +2719,23 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      it off.
      Result:
 
+388. **Smarter Autobattle replaces F4 auto battle** (B432 smart-autobattle, 525a650eb). Any battle with Rikku,
+     Wakka and Auron: press F4. A draggable "Smarter Autobattle" window opens top right with Pause/Step, the
+     profile and the rules (toggle with 1-9 or a click). Rikku Mugs once she has Mug, Wakka hits flyers first, Auron
+     armoured fiends first. Turn every rule off (or pick the `plain` profile) and the picks match the game's own auto
+     battle. F4 off mid-battle hands the turn straight back to you. Esc › Mods › Smarter Autobattle shows battle
+     stats and suggestions; logs go to the data folder's `mod-data/smart-autobattle/logs/`. Check whether the Next
+     row says why a rule was skipped (e.g. "[skipped: rikku_mug: no Mug command]"); the review pictures didn't show it.
+     Result:
+
+389. **Small UI fixes 3** (B435 small-ui-fixes-3, c7353f496). (1) Esc › Mods: every Mods page ends in a
+     Back · Resume bar that stays put while the list scrolls; keys, pad, pointer and mouse button 4 all reach it, and
+     the legend reads "[↓] Back · Resume". (2) Theater: Skip FMV is hidden and "X / B cancels" shows instead.
+     (3) Triangle › Equipment: gear-card abilities sit in two fixed rows at every UI scale, long French names
+     included. (4) Aeons: the Magus Sisters card shows all three sisters. (5) Route maps and the airship NavMap: place
+     names and the HELP line sit on the art, not 1.44× off.
+     Result:
+
 ## Done
 
 291. **Zanarkand cloister skip lands you at Spectral Keeper** (B321 zanarkand-cloister, 0c1f5f322). Enter the Zanarkand

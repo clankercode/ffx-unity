@@ -34,13 +34,31 @@ namespace FFXU.Interop
         [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         private static extern int ffxu_battle_stolen(IntPtr g, [Out] byte[] buffer, uint cap);
 
-        private bool _noBattleView, _noSpoilModels, _noBattleAeons, _noEndGear, _noEndHeldGear, _noReserveGear, _noBattleScene, _noGilInput, _noStolen;
 
         /// <summary>Lane B430: the bytes of one steal record (<see cref="BattleStolen"/>): u8 thief, u8 count, u16 item, u32 gil.</summary>
         public const int StolenRecord = 8;
 
         /// <summary>Lane B430: the most steal records one battle keeps (the native side keeps the same number).</summary>
         public const int StolenMost = 32;
+        private static extern int ffxu_autobattle_state(IntPtr g, out NativeMethods.Buffer view);
+
+        [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        private static extern int ffxu_autobattle_set_override(IntPtr g, int on);
+
+        /// <summary>Lane B432 (review): the owner holds the open turn itself (Pause).</summary>
+        [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        private static extern int ffxu_autobattle_set_hold(IntPtr g, int on);
+
+        /// <summary>Lane B432 (review): an API 31 mod is running, so the native record is refreshed.</summary>
+        [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        private static extern int ffxu_autobattle_set_wanted(IntPtr g, int on);
+
+        [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        private static extern int ffxu_autobattle_submit(
+            IntPtr g, uint turnSeq, uint actor, uint mode, uint parentId, uint cmdId, uint targetActor);
+
+        private bool _noBattleView, _noSpoilModels, _noBattleAeons, _noEndGear, _noEndHeldGear, _noReserveGear,
+            _noBattleScene, _noGilInput, _noAutoBattle, _noStolen;
 
         /// <summary>Lane B374: the ints <see cref="BattleGilInput"/> fills.</summary>
         public const int GilInputLength = 8;
@@ -221,6 +239,90 @@ namespace FFXU.Interop
             {
                 _noStolen = true;
                 return 0;
+            }
+        }
+        /// <summary>Lane B432 (API 31): copies the newest Smarter Autobattle native record ("FXAB") into <paramref name="buffer"/>.</summary>
+        public int BattleAutoBattleState(ref byte[] buffer)
+        {
+            if (_game == IntPtr.Zero || _noAutoBattle) return 0;
+            try
+            {
+                return ffxu_autobattle_state(_game, out var held) <= 0 ? 0 : CopyInto(held, ref buffer);
+            }
+            catch (EntryPointNotFoundException)
+            {
+                _noAutoBattle = true;
+                return 0;
+            }
+        }
+
+        /// <summary>Lane B432 (API 31): enables or disables native battle-pad takeover while F4 auto-battle is on.</summary>
+        public bool SetAutoBattleOverride(bool on)
+        {
+            if (_noAutoBattle) return false;
+            if (on && _game == IntPtr.Zero) return false;
+            try
+            {
+                return ffxu_autobattle_set_override(_game, on ? 1 : 0) == 1;
+            }
+            catch (EntryPointNotFoundException)
+            {
+                _noAutoBattle = true;
+                return false;
+            }
+        }
+
+        /// <summary>Lane B432 (review): the owner holds the open turn itself (Pause): suspends the native
+        /// decision watchdog (otherwise a turn nobody decides goes to the game after 300 updates).</summary>
+        public bool SetAutoBattleHold(bool on)
+        {
+            if (_noAutoBattle) return false;
+            try
+            {
+                return ffxu_autobattle_set_hold(_game, on ? 1 : 0) == 1;
+            }
+            catch (EntryPointNotFoundException)
+            {
+                _noAutoBattle = true;
+                return false;
+            }
+        }
+
+        /// <summary>Lane B432 (review): an API 31 mod is running, so the native record is refreshed.
+        /// With none the frame observer does nothing and any takeover is released.</summary>
+        public bool SetAutoBattleWanted(bool on)
+        {
+            if (_noAutoBattle) return false;
+            try
+            {
+                return ffxu_autobattle_set_wanted(_game, on ? 1 : 0) == 1;
+            }
+            catch (EntryPointNotFoundException)
+            {
+                _noAutoBattle = true;
+                return false;
+            }
+        }
+
+        /// <summary>Lane B432 (API 31): submits one turn decision for <paramref name="turnSeq"/> (mode: 0 fallback, 1 defend, 2 command, 3 swap).</summary>
+        public bool SubmitAutoBattle(uint turnSeq, int actor, int mode, int parentId, int cmdId, int targetActor)
+        {
+            if (_game == IntPtr.Zero || _noAutoBattle) return false;
+            try
+            {
+                return ffxu_autobattle_submit(
+                    _game,
+                    turnSeq,
+                    actor < 0 ? 0xffu : (uint)actor,
+                    (uint)Math.Max(0, mode),
+                    (uint)Math.Max(0, parentId),
+                    (uint)Math.Max(0, cmdId),
+                    targetActor < 0 ? 0xffu : (uint)targetActor) == 1;
+            }
+            catch (EntryPointNotFoundException)
+            {
+                _noAutoBattle = true;
+                return false;
             }
         }
     }
