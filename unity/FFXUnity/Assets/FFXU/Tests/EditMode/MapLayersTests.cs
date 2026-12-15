@@ -455,5 +455,111 @@ namespace FFXU.Tests
             Assert.That(states.UiDrawn(battle: true), Is.False);
             Assert.That(states.Update, Is.EqualTo(0u));
         }
+
+        [Test]
+        public void LayerPassRoutesUiPrerenderOverlaysToDedicatedPostVfxPass()
+        {
+            // Lane B380: UI prerender overlays must render in ClassicPost.UiOverlayPass (after 3D main/DTT VFX)
+            // rather than UniversalForward (where 3D clouds in hiku21 drew over the UI), and restore passes
+            // when switched back to normal 2D room rendering.
+            var shader = Resources.Load<Shader>("ClassicLayer");
+            Assert.That(shader, Is.Not.Null);
+            var m = new Material(shader);
+            try
+            {
+                ClassicMaterials.LayerPass(m, atc: false, queue: 3900, uiOverlay: true);
+                Assert.That(m.GetShaderPassEnabled("UniversalForward"), Is.False, "overlay must not draw before VFX");
+                Assert.That(m.GetShaderPassEnabled("DepthOnly"), Is.False);
+                Assert.That(m.GetShaderPassEnabled("DepthNormals"), Is.False);
+                Assert.That(m.GetShaderPassEnabled(ClassicMaterials.UiOverlayPassName), Is.True, "overlay draws in post-VFX pass");
+
+                ClassicMaterials.LayerPass(m, atc: true, queue: 2501, uiOverlay: false);
+                Assert.That(m.GetShaderPassEnabled("UniversalForward"), Is.True, "normal 2D room draws in UniversalForward");
+                Assert.That(m.GetShaderPassEnabled("DepthOnly"), Is.True);
+                Assert.That(m.GetShaderPassEnabled("DepthNormals"), Is.True);
+                Assert.That(m.GetShaderPassEnabled(ClassicMaterials.UiOverlayPassName), Is.False);
+
+                // UiOverlayEvent must run strictly after EffectRenderPasses PassDtt (+2) and before DecodePass.
+                Assert.That((int)ClassicPost.UiOverlayEvent, Is.GreaterThan((int)UnityEngine.Rendering.Universal.RenderPassEvent.AfterRenderingTransparents + 2));
+                Assert.That((int)ClassicPost.UiOverlayEvent, Is.LessThan((int)UnityEngine.Rendering.Universal.RenderPassEvent.BeforeRenderingPostProcessing));
+            }
+            finally { UnityEngine.Object.DestroyImmediate(m); }
+        }
+
+        [Test]
+        public void LeftDockedUiOverlayShiftsLeftHudFlushAndKeepsCenterControlsCenteredAtUltrawide()
+        {
+            // Lane B380: hiku21 layer 1 is the full-height left sidebar [0..126.6] x [-5.8..448.0];
+            // swin02/slik00 route map layers [0..512] x [0..448] are not sidebars.
+            Assert.That(MapLayers.IsLeftSidebarLayer(0f, 126.6f, -5.8f, 448f), Is.True);
+            Assert.That(MapLayers.IsLeftSidebarLayer(0f, 512f, 0f, 448f), Is.False, "full-width route map is not a sidebar");
+            Assert.That(MapLayers.IsLeftSidebarLayer(160.3f, 475.7f, 381.1f, 409.9f), Is.False, "bottom ticker bar is not a sidebar");
+
+            float scale43 = MapLayers.HorizontalScale(4f / 3f);
+            float scale16 = MapLayers.HorizontalScale(16f / 9f);
+            float scale21 = MapLayers.HorizontalScale(21f / 9f);
+            float scaleOwner = MapLayers.HorizontalScale(2810f / 1347f);
+
+            // 4:3 and 16:9 keep zero offset everywhere.
+            Assert.That(MapLayers.UiOverlayLayerOffsetX(true, true, 0f, scale43), Is.EqualTo(0f));
+            Assert.That(MapLayers.UiOverlayLayerOffsetX(true, true, 0f, scale16), Is.EqualTo(0f));
+
+            // At 21:9 and owner's 2810x1347: left-group layers (L0 HELP bar pxMin=0, L1 sidebar pxMin=0,
+            // L4 buttons pxMin=-3.6, L10 list pxMin=20.1, L11 rows pxMin=47.3) shift by (scaleX - 1) so px=0 lands at NDC -1.
+            foreach (float scale in new[] { scale21, scaleOwner })
+            {
+                float expected = scale - 1f;
+                Assert.That(MapLayers.UiOverlayLayerOffsetX(true, true, 0f, scale), Is.EqualTo(expected).Within(1e-6f));
+                Assert.That(MapLayers.UiOverlayLayerOffsetX(true, true, -3.6f, scale), Is.EqualTo(expected).Within(1e-6f));
+                Assert.That(MapLayers.UiOverlayLayerOffsetX(true, true, 47.3f, scale), Is.EqualTo(expected).Within(1e-6f));
+                // px=0 maps to NDC -scale + (scale - 1) == -1 (flush left, zero stretching).
+                float leftEdgeNdc = (0f - 256f) / 256f * scale + expected;
+                Assert.That(leftEdgeNdc, Is.EqualTo(-1f).Within(1e-6f));
+
+                // Open-viewport controls (L2 bottom bar pxMin=160.3, L28/L29 popups pxMin=189/261.3) stay unshifted.
+                Assert.That(MapLayers.UiOverlayLayerOffsetX(true, true, 160.3f, scale), Is.EqualTo(0f));
+                Assert.That(MapLayers.UiOverlayLayerOffsetX(true, true, 189f, scale), Is.EqualTo(0f));
+                Assert.That(MapLayers.UiOverlayLayerOffsetX(true, true, 261.3f, scale), Is.EqualTo(0f));
+
+                // Non-sidebar route maps (swin02/slik00) and normal 2D rooms stay unshifted.
+                Assert.That(MapLayers.UiOverlayLayerOffsetX(true, false, 0f, scale), Is.EqualTo(0f));
+                Assert.That(MapLayers.UiOverlayLayerOffsetX(false, true, 0f, scale), Is.EqualTo(0f));
+            }
+        }
+
+        [Test]
+        public void FullScreenSingleLayerUiOverlayFillsUltrawideViewportWithoutSideBars()
+        {
+            Assert.That(MapLayers.IsFullScreenOverlayLayer(0f, 512f, 0f, 448f), Is.True);
+            Assert.That(MapLayers.IsFullScreenOverlayLayer(0f, 126.6f, -5.8f, 448f), Is.False);
+            float scale16 = MapLayers.HorizontalScale(16f / 9f);
+            float scale21 = MapLayers.HorizontalScale(21f / 9f);
+            float scale43 = MapLayers.HorizontalScale(4f / 3f);
+
+            Assert.That(MapLayers.UiOverlayEffectiveScaleX(true, true, scale21), Is.EqualTo(1f), "single fullscreen overlay fills 21:9");
+            Assert.That(MapLayers.UiOverlayEffectiveScaleX(true, true, scale16), Is.EqualTo(scale16).Within(1e-6f));
+            Assert.That(MapLayers.UiOverlayEffectiveScaleX(true, true, scale43), Is.EqualTo(scale43).Within(1e-6f));
+            Assert.That(MapLayers.UiOverlayEffectiveScaleX(true, false, scale21), Is.EqualTo(scale21).Within(1e-6f), "multi-layer overlay keeps square pixels");
+        }
+
+        [Test]
+        public void AnchorBorderlessShiftsHelpTextWithLeftDockedUiOverlay()
+        {
+            // Lane B380: hiku21 Window 1 (Help bar at x=40, y=30, anchor=0) shifts left by -paint.x when
+            // leftDocked is true at 21:9, matching the 2D HELP bar's (scaleX - 1) NDC shift.
+            var view16 = new Vector2(1280f, 720f);
+            var view21 = new Vector2(1680f, 720f);
+            var size = new Vector2(240f, 28f);
+            var pos16 = MessageView.AnchorBorderless(view16, size, 40, 30, 0, 16f / 9f, leftDocked: true);
+            var pos21Centered = MessageView.AnchorBorderless(view21, size, 40, 30, 0, 1680f / 720f, leftDocked: false);
+            var pos21Docked = MessageView.AnchorBorderless(view21, size, 40, 30, 0, 1680f / 720f, leftDocked: true);
+
+            // At 16:9 paint.x == 0, so docked == centered.
+            Assert.That(pos16.x, Is.EqualTo(MessageView.AnchorBorderless(view16, size, 40, 30, 0, 16f / 9f, leftDocked: false).x).Within(1e-3f));
+            // At 21:9 (1680x720, paint.x = 200), docked shifts left by exactly 200 px, matching 16:9's pixel X from left edge.
+            Assert.That(pos21Docked.x, Is.EqualTo(pos16.x).Within(1e-2f));
+            Assert.That(pos21Centered.x - pos21Docked.x, Is.EqualTo(200f).Within(1e-2f));
+            Assert.That(pos21Docked.y, Is.EqualTo(pos16.y).Within(1e-2f));
+        }
     }
 }

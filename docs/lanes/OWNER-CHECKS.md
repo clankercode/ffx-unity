@@ -2435,6 +2435,31 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      The badge stays still while the battler idles and follows real moves. Try a Doom fight (e.g. Ghosts or Nagi
      Plains; bug 0030 nagi00_a said no counter showed), at ×1 and ×3, with Lua mods on and off, 16:9 and 4:3.
      Result:
+344. **Mod toasts fit their row** (B379 mod-toast-fit, 165955f91).
+     Every mod toast (cheats, Grant AP & Spheres, refusals, reloads) now goes one way and is cut to the toast row with
+     "…" instead of running past it; the whole text stays in the Mods page note. Turn a few mods on and off, use a
+     cheat with cheats off, and grant AP: does every toast fit, and is the cut in a sensible place?
+     Result:
+345. **Airship NavMap above the clouds; airship camera at ×1** (B380 airship-navmap, f091b059b).
+     On the airship's NavMap (hiku21) the HELP bar, buttons and sidebar draw above the clouds, and at 21:9/32:9 the
+     sidebar sits flush left. The airship's slow camera orbits turn at ×1 speed whatever the game speed, and after
+     Cid's "here we go" at ×3 the new map comes in under a second. Open the NavMap at 16:9 and your wide size in both
+     looks, and fly somewhere at ×3: does it read right, and is there a grey wedge at the right edge at 32:9?
+     Result:
+346. **Baaj Temple: the underwater look stays under the water** (B381 baaj-underwater, fc16a1541).
+     In Baaj Temple's pool room (bjyt02) the Remastered underwater look (caustics, teal fog, motes) now stops at the
+     water surface, so the dry stone platform, walls and Tidus stay dry; on OpenGL too. The bjyt08 passage's flashes
+     are the game's own (Classic flashes more). Stand on the platform and swim in the pool in both looks: is the dry
+     part clean, and does the surface break look right?
+     Result:
+
+347. **Battle end gear exchange: held rows fit, no hover flicker** (B386 gear-exchange, caa4be7a9).
+     When a battle ends with a full gear list, the exchange screen's held column now fits its rows (scroll bar and
+     "more" arrows), each held row shows its facts with inline details, hovering no longer flickers, and the 3D
+     mirror models are culled behind spoils/reserve/loading. Win a battle with full equipment and swap a few
+     pieces with mouse, keys and pad: do the rows fit, and does anything flicker or jump?
+     Result:
+
 ## Done
 
 291. **Zanarkand cloister skip lands you at Spectral Keeper** (B321 zanarkand-cloister, 0c1f5f322). Enter the Zanarkand

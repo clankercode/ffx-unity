@@ -3,6 +3,7 @@
 using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
+using FFXU.Interop;
 using FFXU.Runtime.Operations;
 using FFXU.Runtime.RoomMap;
 using UnityEngine;
@@ -794,12 +795,20 @@ namespace FFXU.Runtime.Cameras
             }
             _walkLevel = level; _walkMap = map; _walk = null; _exits = Array.Empty<MapExit>();
             if (GameHost.Instance?.Game is not { } game || level.Length == 0) return;
-            _walkLoading = FrameWorkers.Run(() =>
-            {
-                var data = MapData.Parse(game.ClassicMapGameData(level), map);
-                return (data?.Walk != null ? WalkGeometry.Build(data.Walk, null, WallFieldSize) : null, data?.Exits ?? Array.Empty<MapExit>());
-            });
+            _walkLoading = ReadWalls(game, level, map);
         }
+
+        /// <summary>
+        /// The room's walls and exits, read on a frame worker. A method of its own, called only when a room is first
+        /// seen: the lambda takes the room with it, and C# makes a method's closure on entering the method that holds
+        /// the lambda. In <see cref="EnsureWalk"/>, on every frame of the first and third person views, that was every
+        /// frame (48 B a frame; lane B378).
+        /// </summary>
+        private Task<(WalkGeometry?, MapExit[])> ReadWalls(FfxGame game, string level, int map) => FrameWorkers.Run(() =>
+        {
+            var data = MapData.Parse(game.ClassicMapGameData(level), map);
+            return (data?.Walk != null ? WalkGeometry.Build(data.Walk, null, WallFieldSize) : null, data?.Exits ?? Array.Empty<MapExit>());
+        });
 
         // ---- the leader hidden in first person ------------------------------------------------------------------------
 

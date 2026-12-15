@@ -3637,6 +3637,23 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   sweep 3/3, Gemini cost flat. Owner check 337. Follow-ups: (a) `BattlePortraits.Render` allocates 48 + 96 B per
   non-party avatar per frame (older than B372); (b) `LoadingView`, `SpoilsModelStage`, `ReserveGearStage` aren't
   wired to `SkinMirrorCull` (no mirrored assets today); (c) a submesh mixing bone parities would need a split.
+- **B381 baaj-underwater landed fc16a1541** (dbc6b35a6; Opus-high lane + agy Neon review: land with follow-ups, 3
+  fixes: OpenGL depth remap + sky fallback + derivative-safe early-out, UnderwaterRuntime after FoliageRuntime and
+  surface cleared on room/battle change + a fallback when foliage is off, census paths confined and 2-frame drops
+  detected). bjyt02: the look is gated per pixel by the water surface (dry_mean 0.444 → 0); bjyt08's flashes are
+  the game's (Remastered 9 vs Classic 21). Cost: gate on is ~0.19 ms faster at steady clocks; the 1× p95/p99 rise
+  is the RX 5700 XT dropping its clock. Underwater filter 236/236, sweep 3/3. POSTLAND OK. Owner check 346.
+  Follow-ups: (a) a one-frame step as the eye breaks the bjyt02 surface (shift the ease band above the surface);
+  (b) bjyt08 fp0/fp1 un-hide while the look is held for 0.35 s on surfacing; (c) bsil00 water flicker while wading;
+  (d) a Via Purifico devsave for the census; (e) unpause before census warps (bsil03, lchb13).
+- **B378 tick-closures landed b43183bce** (06549cb5e; lane + glm54-medium review: land with follow-ups, 1 fix
+  625df65de: a room with no walk mesh is asked again a second later, not every frame). Eight per-frame methods that
+  allocated 48-176 B a frame now allocate 0 (IL census of 28453 methods; closes B377's `AutosaveKeeper` follow-up).
+  POSTLAND OK (compile, filtered EditMode 300/303/0/3). Follow-ups: (a) `GameHost.Update` allocates 64 B a frame at
+  `GameHost.cs:382` (the `GuardGilInput` method group, from B374); (b) `AutosaveKeeper.Tick` makes two `FileInfo` a
+  second; (c) `CutsceneSkip.Tick` makes a delegate on its tutorial-stall path; (d) `MessageView.Separate` makes two
+  arrays a frame (96 B) and its tie order changed (the old sort was unstable); (e) the census tool lives only in the
+  lane's `.scratch`; (f) a CtbBar click-stop test needs a panel.
 - **B377 maproom-alloc landed 31d6962d5** (4ed69449e; glm54 lane + glm54-medium review: land with follow-ups, no
   fixes). `MapView.LoadRoom`'s two frame-worker lambdas are now state objects made only when a load starts: 64 → 0 B
   a frame in every room (bench, 8 phases). B371 follow-ups (a) and (c) closed (`FogOfWar` save/load test). Batch 14
@@ -3696,3 +3713,25 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   x-left 16:9 + x-boss 4:3: idle jitter 0.34 → 0.008 px mean, Doom 7 → 6; mods +0.1 ms; sweep 3/3. POSTLAND OK
   (native 845/0/4, compile, 501/504/0/3). Owner check 343 (also bug 0030, task #338). Follow-up: boss-bars MoonSharp
   proxy allocation (~125 KB p95) already listed.
+- **B379 mod-toast-fit landed 165955f91** (1fbc07cf6; glm54 lane, glm54-medium review: land with follow-ups, 3 fixes:
+  9c08ccc13 per-glyph bold width table, bbca4bfd9 a toast starting with a line break shows its words, a868d90e7 the
+  120-sign clip never leaves half a sign; c51508b63 tests; b79417bd8 mod-actions self-test logs row widths). One toast
+  path (`ModHost.Toast`, 6 callers). `--selftest-mod-actions` + `--selftest-mods-ui` PASS on x-left (rows 327.5 /
+  341.3 px of 380). POSTLAND OK (compile, `Modding|Toast|Pickup|Cheat|Primer|ModsUi|Anim` 288/289/0/1). Owner check
+  344. Follow-ups: (a) non-ASCII signs (→) count about twice their drawn width, so that row cuts a word early; (b) a
+  refused clip's row shows the mod name twice; (c) a refused cheat's Mods note shows the cut row, not the whole reason;
+  (d) pictures and UI scale ≠ 1 not checked.
+- **B380 airship-navmap landed f091b059b** (fe15dbad4; agy Neon lane, Opus-high review: land with follow-ups, 1 fix
+  16f015e04: the camera-orbit hook never writes the game's memory at ×1, so camera waits no longer end one update
+  early; the game ends each orbit itself). UI layers draw after 3D effects and before the screen fade (the game's
+  order); only hiku21-30 dock left (36 rooms × 10 languages census). Orbit 14.97°/s at ×1, 14.98°/s at ×3; Cid's
+  line at ×3 0.945 s to the new map. Native 751/0, clippy clean, EditMode filter 112/112, sweep 3/3 exact, x-boss
+  NavMap 32:9 both looks + warps 107/110 PASS. Owner check 345. Follow-ups: (a) grey wedge at the NavMap's right edge
+  at 32:9 (older than B380); (b) the 3 corner HUD labels (hiku2100 w1, znkd1000 w1/w3) lose the page lock for
+  unvoiced text; (c) battle or save/load during an orbit checked in code only; (d) route-map travel overlay not
+  captured live.
+- B386 gear-exchange LANDED caa4be7a9 (lane 694f9f348; agy Neon review: land with follow-ups, 2 fix commits: input
+  conflicts/stuck hover/won cursor, `.br-short` leak, inline-detail flap, scrollbar writes; 247/247, sweep 3/3).
+  Owner check 347. Follow-ups: (a) `spoil_gear.rs` tests: drop unused `save_bag0`, add `read_held` edge asserts
+  (BATTLE_END_BIT 0, END_GEAR_LIST 0, count outside 0..=200); (b) 9 translucent Yuna/Lulu rings/bangles (w073-w075,
+  w090-w094, w103) fall below `CardCoreCut` 0.9 on `TwoPassCard` (shader/material lane).

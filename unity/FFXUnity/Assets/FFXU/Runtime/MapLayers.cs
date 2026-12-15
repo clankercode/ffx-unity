@@ -34,11 +34,14 @@ namespace FFXU.Runtime
             public Renderer? Renderer;
             public int Scene, Id;
             public float Depth;
+            /// <summary>Lane B380: PS2 pixel bounds (0..512, 0..448) from mesh local bounds (<c>px = -x</c>, <c>py = y</c>).</summary>
+            public float PxMin, PxMax, PyMin, PyMax;
             /// <summary><c>enabled</c> as last set: -1 not yet, 0 off, 1 on (a fresh model's are the import's).</summary>
             public int Enabled = -1;
-            /// <summary>A property block was applied, holding <see cref="HasState"/> and <see cref="State"/>.</summary>
+            /// <summary>A property block was applied, holding <see cref="HasState"/>, <see cref="State"/> and <see cref="AppliedOffsetX"/>.</summary>
             public bool BlockApplied, HasState;
             public LayerRuntimeState State;
+            public float AppliedOffsetX;
         }
         private readonly List<Layer> _layers = new();
         private readonly List<Renderer> _visible = new();
@@ -57,6 +60,8 @@ namespace FFXU.Runtime
         private RoomSideFill? _sideFill;
         private int _map = -1;
         private bool _lastUiOverlay;
+        // lane B380: structural overlay layout detected from the shown room's layer bounds
+        private bool _hasLeftSidebar, _isFullScreenSingleOverlay;
         // lane R13: the room rebuilt in 3D (Remastered; never made in a Classic-only run, so the sweep's frames are untouched)
         private RebuiltRoom? _rebuilt;
         private bool _rebuiltOrdered, _hasRoomPainting, _hasSceneryBounds;
@@ -66,9 +71,12 @@ namespace FFXU.Runtime
         private static readonly int SceneryBoundsId = Shader.PropertyToID("_FfxuSceneryBounds");
         private static readonly int LayerTransformId = Shader.PropertyToID("_LayerTransform");
         private static readonly int LayerAlphaId = Shader.PropertyToID("_LayerAlpha");
+        private static readonly int LayerOffsetXId = Shader.PropertyToID("_LayerOffsetX");
         private static readonly Vector4 IdentityTransform = new Vector4(1f, 1f, 0f, 0f);
-        /// <summary>Lane B164: true while a UI prerender overlay (e.g. S.S. Winno / S.S. Liki travel map) is drawing.</summary>
+        /// <summary>Lane B164: true while a UI prerender overlay (e.g. S.S. Winno / S.S. Liki travel map, Airship NavMap) is drawing.</summary>
         internal static bool UiOverlayActive { get; private set; }
+        /// <summary>Lane B380: true while a left-docked UI prerender overlay (e.g. Airship NavMap <c>hiku21</c>) is docked flush left at ultrawide (&gt; 16:9).</summary>
+        internal static bool UiOverlayLeftDocked { get; private set; }
         /// <summary>Lane R13: the room is drawn rebuilt in 3D this frame (planes and a walk-mesh floor, not flat layers).</summary>
         internal bool RebuiltDrawing => _rebuilt?.Drawing == true;
         /// <summary>Lane R13: the rebuild of the shown room (null: none, Classic-only, or not a 2D room).</summary>
@@ -227,11 +235,50 @@ namespace FFXU.Runtime
             _hasSceneryBounds = true;
             Shader.SetGlobalVector(SceneryBoundsId, bounds);
         }
+        /// <summary>
+        /// Lane B380: true when a 2D overlay layer is a full-height left-edge sidebar (touches <c>px &lt;= 2</c>,
+        /// narrower than half the 512 px frame, and spans at least 400 of 448 vertical px — across all 27 overlay rooms,
+        /// uniquely identifies the Airship NavMap <c>hiku21..hiku30</c> without per-room hardcoding).
+        /// </summary>
+        internal static bool IsLeftSidebarLayer(float pxMin, float pxMax, float pyMin, float pyMax) =>
+            pxMin <= 2f && pxMax > 10f && pxMax < 256f && (pyMax - pyMin) >= 400f;
+
+        /// <summary>
+        /// Lane B380: true for left-docked HUD layers in a sidebar overlay (<c>pxMin &lt; 150</c>: sidebar, top HELP bar,
+        /// main buttons, radar, list panel/rows, search coords). Layers with <c>pxMin &gt;= 150</c> (bottom ticker bar,
+        /// center popups) stay unshifted so they center in the open viewport to the right of the docked sidebar.
+        /// </summary>
+        internal static bool IsLeftDockedGroupLayer(float pxMin) => pxMin < 150f;
+
+        /// <summary>
+        /// Lane B380: true for a full-frame screen overlay layer covering the entire 512×448 canvas (used to expand
+        /// single-layer uniform screen overlays such as <c>bjyt05</c>/<c>bsil00</c>/<c>znkd03..07</c> across ultrawide).
+        /// </summary>
+        internal static bool IsFullScreenOverlayLayer(float pxMin, float pxMax, float pyMin, float pyMax) =>
+            pxMin <= 2f && pxMax >= 510f && pyMin <= 2f && pyMax >= 446f;
+
+        /// <summary>
+        /// Lane B380: per-layer NDC horizontal shift (<c>_LayerOffsetX</c>) for UI prerender overlays at ultrawide
+        /// (<paramref name="scaleX"/> &lt; 1). Docks left-group HUD layers flush to <c>NDC x = -1</c> with zero stretching
+        /// while keeping 4:3, 16:9, centered route maps, and open-viewport controls unshifted.
+        /// </summary>
+        internal static float UiOverlayLayerOffsetX(bool uiOverlay, bool hasLeftSidebar, float pxMin, float scaleX) =>
+            uiOverlay && hasLeftSidebar && scaleX < 1f - 1e-4f && IsLeftDockedGroupLayer(pxMin) ? scaleX - 1f : 0f;
+
+        /// <summary>
+        /// Lane B380: effective horizontal clip-space scale for UI prerender overlays. Single-layer full-screen overlays
+        /// expand to full viewport width (<c>1</c>) above 16:9 so no side strips leak; all other overlays and 4:3/16:9
+        /// keep <paramref name="scaleX"/> unchanged.
+        /// </summary>
+        internal static float UiOverlayEffectiveScaleX(bool uiOverlay, bool fullScreenSingle, float scaleX) =>
+            uiOverlay && fullScreenSingle && scaleX < 1f - 1e-4f ? 1f : scaleX;
+
         private void ClearSideFill()
         {
             _sideFill?.SetInactive();
             SetSceneryBounds(Vector4.zero);
             UiOverlayActive = false;
+            UiOverlayLeftDocked = false;
         }
         /// <summary>
         /// Maps a 2D layer PS2 pixel (<paramref name="px"/> in 0..512, <paramref name="py"/> in 0..448) to logical
@@ -326,6 +373,7 @@ namespace FFXU.Runtime
             // the materials are the import's and outlive the model: they get their own textures back
             _animations?.Dispose(); _animations = null;
             _shown = level; _logicalLevel = logical; _layers.Clear(); _meshes.Clear(); _map = -1; _noCameraFrames = 0; _overlaySaid = false;
+            _hasLeftSidebar = false; _isFullScreenSingleOverlay = false;
             _model = level == _ready ? _readyModel : null;
             if (_model == null) { ClearSideFill(); return; }
             _model.Root.SetActive(true);
@@ -337,12 +385,21 @@ namespace FFXU.Runtime
                 // each layer's blend and depth write by its effect variant (gd-ffx's FixLayers)
                 foreach (var mat in part.Renderer.sharedMaterials)
                     if (mat != null) ClassicMaterials.LayerVariant(mat, mat.name, GameHost.Instance?.Game);
+                var mb = part.Mesh.bounds;
+                float pxMin = -mb.max.x, pxMax = -mb.min.x, pyMin = mb.min.y, pyMax = mb.max.y;
+                if (IsLeftSidebarLayer(pxMin, pxMax, pyMin, pyMax)) _hasLeftSidebar = true;
                 _layers.Add(new Layer
                 {
                     Renderer = part.Renderer, Scene = int.Parse(match.Groups[1].Value), Id = int.Parse(match.Groups[2].Value),
-                    Depth = part.Mesh.bounds.center.z,
+                    Depth = mb.center.z,
+                    PxMin = pxMin, PxMax = pxMax, PyMin = pyMin, PyMax = pyMax,
                 });
                 _meshes[part.Renderer] = part.Mesh;
+            }
+            if (_layers.Count == 1)
+            {
+                var single = _layers[0];
+                _isFullScreenSingleOverlay = IsFullScreenOverlayLayer(single.PxMin, single.PxMax, single.PyMin, single.PyMax);
             }
             _layers.Sort((a, b) =>
             {
@@ -417,12 +474,13 @@ namespace FFXU.Runtime
             _statesVersion = _layerStates.Version;
             return true;
         }
-        private void ApplyBlock(Layer l, bool has, LayerRuntimeState state)
+        private void ApplyBlock(Layer l, bool has, LayerRuntimeState state, float offsetX)
         {
             _layerBlock.SetVector(LayerTransformId, has ? new Vector4(state.Sx, state.Sy, state.Tx, state.Ty) : IdentityTransform);
             _layerBlock.SetFloat(LayerAlphaId, has ? state.Alpha : 1f);
+            _layerBlock.SetFloat(LayerOffsetXId, offsetX);
             l.Renderer!.SetPropertyBlock(_layerBlock);
-            l.BlockApplied = true; l.HasState = has; l.State = state;
+            l.BlockApplied = true; l.HasState = has; l.State = state; l.AppliedOffsetX = offsetX;
         }
         /// <summary>
         /// The layers of the shown room as of <paramref name="s"/>: which draw, their pass, their window, their runtime
@@ -451,9 +509,10 @@ namespace FFXU.Runtime
             }
             float aspect = CurrentAspect();
             float scaleX = HorizontalScale(aspect);
+            float effectiveScaleX = UiOverlayEffectiveScaleX(uiOverlay, _isFullScreenSingleOverlay, scaleX);
             var window = uiOverlay ? LayerWindowUiOverlay(aspect) : LayerWindow(c, aspect);
             Shader.SetGlobalFloat("_ffx_layer_far", far * .99f);
-            Shader.SetGlobalFloat("_ffx_layer_scale_x", scaleX);
+            Shader.SetGlobalFloat("_ffx_layer_scale_x", effectiveScaleX);
             Shader.SetGlobalVector("_ffx_layer_window", window);
             long statesProbe = BenchProbe.Begin();
             bool statesChanged = RefreshStates(s, out bool hasStates);
@@ -489,13 +548,15 @@ namespace FFXU.Runtime
                 bool turnsOn = on && l.Enabled != 1;
                 if (l.Enabled != (on ? 1 : 0)) { r.enabled = on; l.Enabled = on ? 1 : 0; }
                 // lane B214: a block only for a state the renderer was not given (the material's own is the identity at
-                // alpha 1); the state is looked for when the states were read this call, and when the layer turns on
-                // (review: it may have been off while its state moved)
-                if (BlockLookedFor(on, turnsOn, statesChanged, l.BlockApplied))
+                // alpha 1); the state is looked for when the states were read this call, when the layer turns on, and
+                // when its ultrawide dock offset changes on window resize (lane B380).
+                float offsetX = UiOverlayLayerOffsetX(uiOverlay, _hasLeftSidebar, l.PxMin, scaleX);
+                bool offsetChanged = l.BlockApplied && Mathf.Abs(offsetX - l.AppliedOffsetX) > 1e-5f;
+                if (BlockLookedFor(on, turnsOn || offsetChanged, statesChanged, l.BlockApplied))
                 {
                     long blockStart = blockProbe ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
                     bool found = _layerStates.TryGet(scene, id, out var st), has = hasStates && found;
-                    if (BlockNeeded(l.BlockApplied, has, l.HasState, st, l.State)) ApplyBlock(l, has, st);
+                    if (offsetChanged || BlockNeeded(l.BlockApplied, has, l.HasState, st, l.State)) ApplyBlock(l, has, st, offsetX);
                     if (blockProbe) BenchProbe.AddTicks("layers/blocks", System.Diagnostics.Stopwatch.GetTimestamp() - blockStart);
                 }
                 // lane R13: the rebuilt plane of this layer follows it (shown, picture); the flat one is then out of sight
@@ -536,12 +597,14 @@ namespace FFXU.Runtime
                 _sideFill?.SetActive(_visible, scaleX, window, bottomY, topY);
                 SetSceneryBounds(SceneryClipBounds(true, uiOverlay, aspect, window));
                 UiOverlayActive = false;
+                UiOverlayLeftDocked = false;
             }
             else
             {
                 _sideFill?.SetInactive();
                 SetSceneryBounds(Vector4.zero);
                 UiOverlayActive = uiOverlay && _visible.Count > 0;
+                UiOverlayLeftDocked = UiOverlayActive && _hasLeftSidebar && scaleX < 1f - 1e-4f;
             }
         }
     }

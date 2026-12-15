@@ -184,7 +184,8 @@ namespace FFXU.Tests
             Assert.That(logs, Does.Contain("done:true:0:1000:3>5"), "the callback gets the result");
             Assert.That(logs, Does.Contain("cheat grant AP: Tidus S.Lv 3 → 5 (+1,000 AP)"));
             Assert.That(logs, Does.Contain("cheat grant AP: refused: not in battle (the results pay AP there)"));
-            Assert.That(cheats.Calls, Does.Contain("toast ok: Mod ok: grant AP Tidus S.Lv 3 → 5 (+1,000 AP)"));
+            // The toast is cut to the pickup feed's one row at a word's end (lane B379)
+            Assert.That(cheats.Calls, Does.Contain("toast ok: Mod ok: grant AP Tidus S.Lv 3 → 5…"));
         }
 
         [Test]

@@ -493,6 +493,7 @@ impl Game {
         crate::cloister::reset();
         crate::map_jump::reset();
         crate::msg_skip::reset();
+        crate::orbit_camera::reset();
         crate::cutscene_skip::reset();
         crate::hidden::reset();
         crate::vfx_cull::reset();
@@ -1169,6 +1170,7 @@ fn run_game(
     census.track("input_timing", &mut table, crate::input_timing::register); // lane B333: real-time input repeat clock & edge continuity
     census.track("input_trace", &mut table, crate::input_trace::register); // lane B333: opt-in per-pad-tick trace (FFXU_INPUT_TRACE=1 only)
     census.track("msg_skip", &mut table, crate::msg_skip::register); // lane B98: message lock diagnostics and fast dismiss
+    census.track("orbit_camera", &mut table, crate::orbit_camera::register); // lane B380: ambient polar camera orbits at x1 speed
     census.track("ap_share", &mut table, crate::ap_share::register); // optional full-party AP share at battle end
     census.track("speed_up", &mut table, crate::speed_up::register); // lane B351: speed above x1 folds ticks in every room (before host_cost, which counts its answer)
     census.track("host_cost", &mut table, crate::host_cost::register); // lane N3: only with FFXU_HOST_COST=1

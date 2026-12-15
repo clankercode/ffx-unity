@@ -23,12 +23,15 @@ namespace FFXU.Interop
         private static extern int ffxu_battle_end_gear(IntPtr g, [Out] byte[] buffer, uint cap);
 
         [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        private static extern int ffxu_battle_end_held_gear(IntPtr g, [Out] byte[] buffer, uint cap);
+
+        [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         private static extern uint ffxu_battle_scene(IntPtr g);
 
         [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         private static extern int ffxu_battle_gil_input(IntPtr g, [Out] int[] buffer, uint cap);
 
-        private bool _noBattleView, _noSpoilModels, _noBattleAeons, _noEndGear, _noReserveGear, _noBattleScene, _noGilInput;
+        private bool _noBattleView, _noSpoilModels, _noBattleAeons, _noEndGear, _noEndHeldGear, _noReserveGear, _noBattleScene, _noGilInput;
 
         /// <summary>Lane B374: the ints <see cref="BattleGilInput"/> fills.</summary>
         public const int GilInputLength = 8;
@@ -134,6 +137,25 @@ namespace FFXU.Interop
             catch (EntryPointNotFoundException)
             {
                 _noEndGear = true;
+                return 0;
+            }
+        }
+
+        /// <summary>
+        /// Lane B386: the held equipment listed by the results screen's gear exchange, in the same
+        /// <see cref="EndGearRecord"/>-byte record layout as <see cref="BattleEndGear"/> (up to 200 records).
+        /// Returns how many records were written, 0 while closed or not full, or with an older native library.
+        /// </summary>
+        public int BattleEndHeldGear(byte[] buffer)
+        {
+            if (_game == IntPtr.Zero || _noEndHeldGear || buffer == null || buffer.Length < EndGearRecord) return 0;
+            try
+            {
+                return Math.Max(0, ffxu_battle_end_held_gear(_game, buffer, (uint)buffer.Length));
+            }
+            catch (EntryPointNotFoundException)
+            {
+                _noEndHeldGear = true;
                 return 0;
             }
         }
