@@ -309,6 +309,33 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void ShopDriverLongWalkToPinnedFavouriteDoesNotTimeOutWhileProgressing()
+        {
+            var s = new ShopState
+            {
+                Flags = ShopState.FlagOpen | ShopState.FlagWeaponShop | ShopState.FlagReady | ShopState.FlagInputReady,
+                Update = 10,
+                Page = ShopPage.SellList,
+                ActiveTab = 1,
+                ListCursor = 0,
+                ListCount = 80,
+                ListColumns = 1,
+            };
+            var d = new ShopDriver();
+            d.ClickRow(60, allowConfirm: false, s, now: 1.0);
+            double now = 1.0;
+            for (int tick = 0; tick < 120 && d.Busy; tick++)
+            {
+                s.Update += 6;
+                now += 0.18; // > 10 s total wall time for 60 rows
+                int scan = d.NextScan(s, shopMaskUp: true, blocked: false, playerActed: false, now);
+                if (scan == ShopDriver.ScanDown) s.ListCursor++;
+            }
+            Assert.That(d.Busy, Is.False);
+            Assert.That(s.ListCursor, Is.EqualTo(60), "reached row 60 without timing out");
+        }
+
+        [Test]
         public void BattleGearListPinsFavouritesFirstAndKeepsCursorMapping()
         {
             var store = EquipmentMarksStore.Current;
