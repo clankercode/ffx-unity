@@ -461,7 +461,10 @@ namespace FFXU.Runtime.UI
                     case Level.Filter:
                         ModActions.FilterItems(groups, _filterText, _found);
                         foreach (var m in _found) { _rows.Add(m.DisplayLabel); _counts.Add(""); }
-                        if (_found.Count == 0) empty = "No action matches \"" + _filterText.Trim() + "\".";
+                        if (_found.Count == 0)
+                            empty = ModActions.HasLockedMatch(groups, _filterText)
+                                ? "No unlocked action matches \"" + _filterText.Trim() + "\" (cheat mods are off in Settings › Mods)."
+                                : "No action matches \"" + _filterText.Trim() + "\".";
                         break;
                 }
             }
