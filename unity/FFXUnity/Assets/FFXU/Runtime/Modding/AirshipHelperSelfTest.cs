@@ -24,11 +24,14 @@ namespace FFXU.Modding
     /// <c>full</c> mode checks: cheat-mods-off refusal, unlock one (bit 2, Omega Ruins), unlock all (all 9 discoverable
     /// bits <c>0x07f5</c>), helper window visibility beside the airship password screen (with localized passwords),
     /// and flying to an unlocked destination (Omega Ruins, map 258).
+    /// Lane B399: <c>--airship-helper-primers</c> also bundles <c>primer-helper</c> and checks its NavMap window: folded
+    /// on arrival, beside the Airship Helper and clear of the game's list, folded and unfolded (pictures 01b and 01c).
     /// </summary>
     [DefaultExecutionOrder(210)]
     internal sealed class AirshipHelperSelfTest : MonoBehaviour
     {
         private const string ModId = "airship-helper";
+        private const string PrimerModId = "primer-helper";
         private const int ConfirmScan = 0x1c;
         private const int FieldTalkScan = 0x2e; // C
         private const int UpScan = 0xc8;
@@ -37,7 +40,7 @@ namespace FFXU.Modding
         private static readonly Key[] Arrows = { Key.UpArrow, Key.DownArrow, Key.LeftArrow, Key.RightArrow };
 
         private string _folder = "", _bundled = "", _shotsDir = "", _prefix = "airship-helper";
-        private bool _shotOnly, _done, _walking, _loggedActors, _navRoutineStarted, _clearedForTest;
+        private bool _shotOnly, _withPrimers, _done, _walking, _loggedActors, _navRoutineStarted, _clearedForTest;
         private double _started, _nextTap;
         private int _lastLoggedMap = -1, _stopIndex, _navStep;
         private readonly bool[] _arrows = new bool[4];
@@ -53,6 +56,8 @@ namespace FFXU.Modding
             DontDestroyOnLoad(test.gameObject);
             string mode = GameSettings.Arg("selftest-airship-helper");
             test._shotOnly = string.Equals(mode, "shot-only", StringComparison.OrdinalIgnoreCase);
+            // B399: --airship-helper-primers also bundles primer-helper and checks its NavMap window
+            test._withPrimers = GameSettings.Flag("airship-helper-primers");
             test._folder = Path.Combine(Paths.Data, "selftest-airship-helper-mods");
             test._bundled = Path.Combine(Paths.Data, "selftest-airship-helper-bundled");
             string shots = GameSettings.Arg("airship-helper-shots");
@@ -77,12 +82,18 @@ namespace FFXU.Modding
                 if (Directory.Exists(dir)) Directory.Delete(dir, true);
             Directory.CreateDirectory(_folder);
             Directory.CreateDirectory(_shotsDir);
-            string src = Path.Combine(Application.streamingAssetsPath, "mods", ModId);
-            if (!Directory.Exists(src)) throw new IOException("missing bundled mod folder " + src);
-            string dst = Path.Combine(_bundled, ModId);
-            Directory.CreateDirectory(dst);
             // The copy is the bundled mod as shipped: it is on from the start (mod.toml `enabled = true`), so a data
             // folder with no saved choice for it exercises that default.
+            CopyBundled(ModId);
+            if (_withPrimers) CopyBundled(PrimerModId);
+        }
+
+        private void CopyBundled(string id)
+        {
+            string src = Path.Combine(Application.streamingAssetsPath, "mods", id);
+            if (!Directory.Exists(src)) throw new IOException("missing bundled mod folder " + src);
+            string dst = Path.Combine(_bundled, id);
+            Directory.CreateDirectory(dst);
             foreach (var file in Directory.GetFiles(src))
                 if (!file.EndsWith(".meta", StringComparison.Ordinal))
                     File.Copy(file, Path.Combine(dst, Path.GetFileName(file)));
@@ -173,6 +184,13 @@ namespace FFXU.Modding
             }
             Debug.Log($"ffx selftest airship-helper: navmap ready screen={Screen.width}x{Screen.height} look={(Runtime.Looks.LiveLook.Classic ? "classic" : "remastered")} title='{rt.DrawnTitle(ModId, ModId)}' mask=0x{game.AirshipDestinations():x3}");
             yield return CaptureShot(Path.Combine(_shotsDir, $"{_prefix}-01-navmap-helper.png"));
+
+            if (_withPrimers)
+            {
+                bool primersOk = false;
+                yield return CheckPrimerWindow(rt, ok => primersOk = ok);
+                if (!primersOk) yield break;
+            }
 
             if (_shotOnly)
             {
@@ -634,6 +652,61 @@ namespace FFXU.Modding
             if (!_stall.Check(now, $"airship-helper map {s.World.Map}", unchecked((long)h), () => $"map={s.World.Map} level={s.World.Level} ctrl={s.World.PlayerControl}"))
                 return false;
             Finish(false, _stall.Message);
+            return true;
+        }
+
+        /// <summary>B399: the Primer Helper's NavMap window shows folded beside the Airship Helper, clear of the game's
+        /// destination list on the left; unfolding it keeps both clear.</summary>
+        private IEnumerator CheckPrimerWindow(ModRuntime rt, Action<bool> done)
+        {
+            double until = Time.realtimeSinceStartupAsDouble + 10.0;
+            while (Time.realtimeSinceStartupAsDouble < until && !rt.IsWindowShown(PrimerModId, PrimerModId)) yield return null;
+            var pw = rt.Window(PrimerModId, PrimerModId);
+            if (pw == null || !rt.IsWindowShown(PrimerModId, PrimerModId))
+            {
+                Finish(false, "primer-helper window missing on NavMap");
+                done(false);
+                yield break;
+            }
+            if (!pw.Collapsed) { Finish(false, "primer-helper window is not folded on arrival"); done(false); yield break; }
+            string foldTitle = rt.DrawnTitle(PrimerModId, PrimerModId) ?? "";
+            if (!foldTitle.StartsWith("> ", StringComparison.Ordinal))
+            {
+                Finish(false, $"primer-helper window folded but is drawn as '{foldTitle}'");
+                done(false);
+                yield break;
+            }
+            yield return new WaitForSecondsRealtime(0.5f);
+            if (!PrimerClear(rt, "folded")) { done(false); yield break; }
+            yield return CaptureShot(Path.Combine(_shotsDir, $"{_prefix}-01b-primers-folded.png"));
+
+            rt.Host.ToggleFold(pw);
+            yield return new WaitForSecondsRealtime(0.7f);
+            if (pw.Collapsed) { Finish(false, "primer-helper window did not unfold"); done(false); yield break; }
+            string openTitle = rt.DrawnTitle(PrimerModId, PrimerModId) ?? "";
+            if (!openTitle.StartsWith("v ", StringComparison.Ordinal))
+            {
+                Finish(false, $"primer-helper window unfolded but is drawn as '{openTitle}'");
+                done(false);
+                yield break;
+            }
+            if (!PrimerClear(rt, "open")) { done(false); yield break; }
+            yield return CaptureShot(Path.Combine(_shotsDir, $"{_prefix}-01c-primers-open.png"));
+            done(true);
+        }
+
+        private bool PrimerClear(ModRuntime rt, string state)
+        {
+            var p = rt.DrawnWorldBound(PrimerModId, PrimerModId);
+            var a = rt.DrawnWorldBound(ModId, ModId);
+            string title = rt.DrawnTitle(PrimerModId, PrimerModId);
+            Debug.Log($"ffx selftest airship-helper: primers {state} title='{title}' bound={p} airship={a} screen={Screen.width}x{Screen.height}");
+            if (p is not { } pb || a is not { } ab) { Finish(false, $"primer or airship window not drawn ({state})"); return false; }
+            if (pb.Overlaps(ab)) { Finish(false, $"primer window {pb} overlaps the airship window {ab} ({state})"); return false; }
+            // The game's destination list sits in the left part of the screen; UI Toolkit panel units differ from
+            // pixels, so compare against the panel width the airship window's right edge implies.
+            float panelWidth = Mathf.Max(ab.xMax, 1f);
+            if (pb.xMin < panelWidth * 0.42f) { Finish(false, $"primer window {pb} reaches the game's list ({state})"); return false; }
             return true;
         }
 

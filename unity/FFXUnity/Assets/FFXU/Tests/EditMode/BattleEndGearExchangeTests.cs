@@ -87,7 +87,7 @@ namespace FFXU.Tests.EditMode
             {
                 if (_uiGo != null) UnityEngine.Object.DestroyImmediate(_uiGo);
                 if (_panel is IDisposable d) d.Dispose();
-                if (_font != null) UnityEngine.Object.DestroyImmediate(_font);
+                TextCoreTestFonts.Destroy(_font);
                 UnityEngine.Object.DestroyImmediate(_owner);
             }
         }

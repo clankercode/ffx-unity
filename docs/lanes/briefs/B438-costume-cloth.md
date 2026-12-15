@@ -1,0 +1,37 @@
+# B438 costume-cloth: Kimahri's beard seam, FFX-2 Rikku's scarf and FFX-2 Yuna's skirt
+
+Owner reports, build 201, Remastered. Read only their text, screenshots, `map.png` and `snapshot.txt`; never load or
+copy a report's saves.
+
+1. `.scratch/owner-2026-12-16b/reports/2026-12-16_0406_azit03/` (Home corridor, a cutscene): "in remastered lighting,
+   kimahri's beard has a visible seam (probably because of hair stuff). We should be careful with all the hair and
+   fabric stuff to make sure we don't have any lighting issues like this."
+2. `.scratch/owner-2026-12-16b/reports/2026-12-16_0413_hiku08/` and `..._0414_hiku08/` (Airship bridge, a menu):
+   "when using the ffx-2 rikku model, her scarf flips sides of her leg back and forth."
+3. `.scratch/owner-2026-12-16b/reports/2026-12-16_0444_hiku15/`: "Reminder: we still need to add fabric physics to
+   ffx-2 yuna's skirt/dress thing." (task #302, also battle hands.)
+
+## What is known
+
+- Hair and cloth: `Runtime/Look/Hair/`, `ClassicLibrary.Hair.cs` (B198, B225, B245), `Runtime/Effects/ClothView.cs`,
+  `ClothFallback*.cs`, `Animation/ClothChains.cs`, `Look/ModelDetail/HighDetailClothDrape.cs` (B208). FFX-2
+  costumes: `Look/ModelDetail/ModelDetailSettings.cs`.
+- 1 is likely split normals/tangents where hair cards meet the face mesh, or the hair shader's lighting differing from
+  the body's: check every party hair/beard/fur edge, not Kimahri alone.
+- 2 is a cloth chain choosing a side of a leg collider each update (no stable side, or the collider passes through
+  the chain).
+
+## Do
+
+1. A seam census of every hair/fur/cloth edge in Remastered lighting (party, both costume sets); fix the shared cause.
+2. Rikku's scarf keeps its side: a fix in the chain/collider rule that holds for every chain near a leg.
+3. FFX-2 Yuna's skirt gets cloth chains like the other drapes (and note battle hands if in reach).
+4. Tests that fail first for 2's rule; pictures for 1 and 3.
+
+## Checks
+
+- `tools/unity.sh check`; `tools/unity.sh test EditMode "Hair|Cloth|ModelDetail|Drape|QuitCodes|SelfTestRetapGuard|FloatSortGuard|AllocationWindowsRuleTests|UiOrderTests"`.
+- Live with `FFXU_XLEFT_DIR=/data/shared/ffxu-runs/costume-cloth`, developer saves only: Kimahri close-ups in two rooms,
+  FFX-2 Rikku walking (clip, 60 fps), FFX-2 Yuna walking and in battle; cost; sweep `7 15 27`.
+
+Runner: Opus high (pictures, cloth).

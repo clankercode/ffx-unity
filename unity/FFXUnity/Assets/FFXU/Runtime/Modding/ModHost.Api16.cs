@@ -20,7 +20,9 @@ namespace FFXU.Modding
         long GrantItems(uint[] itemIds, uint[] amounts, out string error);
         /// <summary>The ticket's answer: 0 pending, 1 done (<paramref name="json"/> is the native result), -1 unknown.</summary>
         int GrantItemsResult(long ticket, out string json);
-        /// <summary>Display name for item <paramref name="itemId"/>, or empty/null to fall back to the host default.</summary>
+        /// <summary>Display name for item <paramref name="itemId"/> in the game's text, or empty/null when there is
+        /// none (no game running, no such item): the caller falls back to the host default. Also the lookup behind
+        /// <c>ffxu.data.item_name</c> (API 29).</summary>
         string ItemName(uint itemId);
     }
 

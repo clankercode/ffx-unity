@@ -1055,8 +1055,8 @@ namespace FFXU.Tests
             {
                 FFXU.Runtime.Looks.LiveLook.ForgetForTest();
                 if (host != null) UnityEngine.Object.DestroyImmediate(host);
-                if (semi != null) UnityEngine.Object.DestroyImmediate(semi);
-                if (bold != null) UnityEngine.Object.DestroyImmediate(bold);
+                TextCoreTestFonts.Destroy(semi);
+                TextCoreTestFonts.Destroy(bold);
             }
         }
 
