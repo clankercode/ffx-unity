@@ -564,6 +564,49 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void StatusPanelKeepsItsSizeOnEveryFrameAcrossNextPage()
+        {
+            // lane B373 (owner report 2249): the panel's laid-out height on each update of Next Page, from the game's
+            // control states 4 (main) → 5 → 6 (page 0) → 7 → 8 (page 1) → 9 → 10 (page 2). A state between two pages may
+            // not lay out a size no page has; the first frame after Next Page is the page before's size or the new one's.
+            using var host = new LayoutHost();
+            var status = new StatusPage(host.Safe, null);
+            var st = new StatusPageState
+            {
+                Flags = StatusPageState.FlagOpen | StatusPageState.FlagInputReady | StatusPageState.FlagHasWeapon,
+                ChrId = 0, SubPage = -1, CtrlState = 4, MemberCount = 3,
+                Hp = 520, MaxHp = 572, Mp = 12, MaxMp = 12,
+            };
+            var log = new StringBuilder();
+            float Frame(uint ctrl, int page)
+            {
+                st.CtrlState = ctrl;
+                st.SubPage = (sbyte)page;
+                if (page >= 0) st.Flags |= StatusPageState.FlagInSubPage;
+                else st.Flags &= unchecked((ushort)~StatusPageState.FlagInSubPage);
+                status.RenderStagedForTest(st, null, new FakeSoText(), classic: false);
+                host.LayoutAt(1920, 1080, 1f);
+                float h = status.PanelBounds.height;
+                log.Append(ctrl).Append(':').Append(h.ToString("0.0")).Append(' ');
+                return h;
+            }
+
+            float main = Frame(4, -1);
+            Frame(5, -1);
+            float page0 = Frame(6, 0);
+            float between1 = Frame(7, -1);
+            float page1 = Frame(8, 1);
+            float between2 = Frame(9, -1);
+            float page2 = Frame(10, 2);
+            TestContext.WriteLine("panel height per update: " + log);
+            Assert.That(main, Is.GreaterThan(10f), "laid out");
+            Assert.That(between1, Is.EqualTo(page0).Within(0.5f).Or.EqualTo(page1).Within(0.5f),
+                $"ctrl 7 drew a size neither page has ({log})");
+            Assert.That(between2, Is.EqualTo(page1).Within(0.5f).Or.EqualTo(page2).Within(0.5f),
+                $"ctrl 9 drew a size neither page has ({log})");
+        }
+
+        [Test]
         public void TriangleMenuHeaderStyleRulesForbidWrapping()
         {
             (string File, string[] Selectors)[] headerRules =
