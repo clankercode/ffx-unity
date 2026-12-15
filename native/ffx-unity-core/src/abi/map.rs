@@ -827,6 +827,20 @@ mod tests {
     }
 
     #[test]
+    fn fog_info_layout_matches_header() {
+        // `ffxu_map_fog_info` in `ffx_unity_map.h` and `FfxGame.MapFogInfo`: eight 4-byte fields, 32 bytes.
+        assert_eq!(std::mem::size_of::<FfxuMapFogInfo>(), 32);
+        assert_eq!(std::mem::offset_of!(FfxuMapFogInfo, generation), 0);
+        assert_eq!(std::mem::offset_of!(FfxuMapFogInfo, active), 4);
+        assert_eq!(std::mem::offset_of!(FfxuMapFogInfo, changed), 8);
+        assert_eq!(std::mem::offset_of!(FfxuMapFogInfo, revealed_bits), 12);
+        assert_eq!(std::mem::offset_of!(FfxuMapFogInfo, origin_x), 16);
+        assert_eq!(std::mem::offset_of!(FfxuMapFogInfo, origin_z), 20);
+        assert_eq!(std::mem::offset_of!(FfxuMapFogInfo, cell_size), 24);
+        assert_eq!(std::mem::offset_of!(FfxuMapFogInfo, grid_size), 28);
+    }
+
+    #[test]
     fn fog_read_null_game_or_info_refused() {
         let mut info = FfxuMapFogInfo::default();
         let mut buf = [0xAAu8; FOG_BITMAP_BYTES];
