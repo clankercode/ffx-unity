@@ -14,7 +14,9 @@ namespace FFXU.Runtime
         public const int Capacity = FrameHistory.Capacity;
         /// <summary>Each plot bar is the rate over this much real time.</summary>
         public const float WindowSeconds = .25f;
-        private readonly float[] _samples = new float[Capacity]; // ticks per second, oldest first
+        // A ring of the last 240 closed windows; _next is where the next one goes.
+        private readonly float[] _samples = new float[Capacity]; // ticks per second
+        private readonly float[] _expecteds = new float[Capacity]; // the ticks/s each window was expected to run at
         private float _expected; // the expected ticks/s of the latest reading
         private int _count, _next;
         private long _lastTicks;
@@ -54,6 +56,7 @@ namespace FFXU.Runtime
             float rate = dt > 0 ? (float)((ticks - _lastTicks) / dt) : 0f;
             if (rate < 0 || float.IsNaN(rate) || float.IsInfinity(rate)) rate = 0f;
             _samples[_next] = Mathf.Clamp(rate, 0f, 999f);
+            _expecteds[_next] = _expected;
             _next = (_next + 1) % Capacity;
             if (_count < Capacity) _count++;
             _lastTicks = ticks;
@@ -73,14 +76,17 @@ namespace FFXU.Runtime
         /// <summary>Ends the open window where it is: the next reading starts a fresh one.</summary>
         public void RestartWindow() => _has = false;
 
+        /// <summary>Where sample <paramref name="i"/> (oldest first) sits in the ring.</summary>
+        private int Slot(int i) => (Capacity + _next - _count + i) % Capacity;
+
         /// <summary>The ticks/s that sample <paramref name="i"/> was expected to run at.</summary>
         public float ExpectedAt(int i) => (uint)i < (uint)_count
-            ? _expected
+            ? _expecteds[Slot(i)]
             : throw new ArgumentOutOfRangeException(nameof(i));
 
         /// <summary>Sample <paramref name="i"/> ticks/s, oldest first.</summary>
         public float this[int i] => (uint)i < (uint)_count
-            ? _samples[i]
+            ? _samples[Slot(i)]
             : throw new ArgumentOutOfRangeException(nameof(i));
 
         /// <summary>Mean ticks/s over the last <paramref name="seconds"/> (the HUD's ~0.5 s, like FPS).</summary>
@@ -90,7 +96,7 @@ namespace FFXU.Runtime
             int n = Math.Min(want, _count);
             if (n == 0) return 0f;
             double sum = 0;
-            for (int i = _count - n; i < _count; i++) sum += _samples[i];
+            for (int i = _count - n; i < _count; i++) sum += _samples[Slot(i)];
             return (float)(sum / n);
         }
     }
