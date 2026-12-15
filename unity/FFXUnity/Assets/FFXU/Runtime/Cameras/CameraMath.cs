@@ -84,6 +84,43 @@ namespace FFXU.Runtime.Cameras
         public static bool BypassVfxCull(CameraMode drawn, bool disabled) => !disabled && drawn != CameraMode.Game;
 
         /// <summary>
+        /// Lane B393 (desert-sand): builds the 4x4 row-vector view matrix (<c>g_pppCameraMatrix</c>, <c>0x0230ff60</c>,
+        /// matching <c>MsCameraMatrix</c>) in FFX field coordinates (<c>(x, -y, z)</c> from Unity world space) for a
+        /// drawn Unity camera at <paramref name="unityEye"/> looking along <paramref name="unityForward"/> with up
+        /// <paramref name="unityUp"/>. Written into <paramref name="dst"/> (16 floats, row-major); returns false if any
+        /// input is non-finite or degenerate.
+        /// </summary>
+        public static bool BuildFieldViewMatrix(Vector3 unityEye, Vector3 unityForward, Vector3 unityUp, float[] dst)
+        {
+            if (dst == null || dst.Length < 16) return false;
+            if (!Finite(unityEye) || !Finite(unityForward) || !Finite(unityUp)) return false;
+            var eye = new Vector3(unityEye.x, -unityEye.y, unityEye.z);
+            var d = new Vector3(unityForward.x, -unityForward.y, unityForward.z);
+            float dLenSq = d.sqrMagnitude;
+            if (!(dLenSq > 1e-8f)) return false;
+            d /= Mathf.Sqrt(dLenSq);
+            var up = new Vector3(unityUp.x, -unityUp.y, unityUp.z);
+            var c = Vector3.Cross(d, up);
+            float cLenSq = c.sqrMagnitude;
+            if (!(cLenSq > 1e-8f)) return false;
+            c /= Mathf.Sqrt(cLenSq);
+            var e = Vector3.Cross(d, c);
+            float eLenSq = e.sqrMagnitude;
+            if (!(eLenSq > 1e-8f)) return false;
+            e /= Mathf.Sqrt(eLenSq);
+            dst[0] = c.x; dst[1] = e.x; dst[2] = d.x; dst[3] = 0f;
+            dst[4] = c.y; dst[5] = e.y; dst[6] = d.y; dst[7] = 0f;
+            dst[8] = c.z; dst[9] = e.z; dst[10] = d.z; dst[11] = 0f;
+            dst[12] = -Vector3.Dot(eye, c);
+            dst[13] = -Vector3.Dot(eye, e);
+            dst[14] = -Vector3.Dot(eye, d);
+            dst[15] = 1f;
+            return true;
+        }
+
+        private static bool Finite(Vector3 v) => float.IsFinite(v.x) && float.IsFinite(v.y) && float.IsFinite(v.z);
+
+        /// <summary>
         /// Whether the cursor is locked to the view (the mouse turns the camera) in Third and First person (lane B41):
         /// only while the mode has the input, and, with the camera lock off, not while something on the screen takes
         /// a click (a choice window, the cloister skip's offer, an input dialog). With the lock on the cursor stays
