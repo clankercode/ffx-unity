@@ -641,6 +641,135 @@ namespace FFXU.Tests
             Assert.That(recreated.WarnClip.style.display.value, Is.EqualTo(DisplayStyle.None), "off-mod warning must stay hidden when there is no drawer");
         }
 
+        [Test]
+        public void VersionTagsStayInlineOnNameLineAcrossAllModRowsAndScales()
+        {
+            // Owner report 2026-12-16_0125_lchb08 (2643x1347, UI scale 85% / panel 0.68):
+            // .pc-mod-title-left had flex-wrap: wrap without flex-grow: 1, so fractional scaling dropped
+            // 1.0.0 onto a second line below the mod name on many rows.
+            const System.Reflection.BindingFlags Any = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic;
+            var owner = ScriptableObject.CreateInstance<PanelSettings>();
+            object panel = null;
+            UnityEngine.TextCore.Text.FontAsset fontAsset = null;
+            var hostGo = new GameObject("mods-version-layout-test");
+            PauseView pause = null;
+            try
+            {
+                var uiAsm = typeof(VisualElement).Assembly;
+                var panelType = uiAsm.GetType("UnityEngine.UIElements.Panel");
+                var create = panelType.GetMethod("CreateEditorPanel", Any, null, new[] { typeof(ScriptableObject) }, null);
+                panel = create.Invoke(null, new object[] { owner });
+                var basePanelType = panel.GetType();
+                var phaseType = uiAsm.GetType("UnityEngine.UIElements.VisualTreeUpdatePhase");
+                var updater = basePanelType.GetField("m_VisualTreeUpdater", Any).GetValue(panel);
+                var updatePhase = updater.GetType().GetMethod("UpdateVisualTreePhase", Any, null, new[] { phaseType }, null);
+                var phaseStyles = Enum.Parse(phaseType, "Styles");
+                var phaseLayout = Enum.Parse(phaseType, "Layout");
+                var phaseTransform = Enum.Parse(phaseType, "TransformClip");
+                var dispatcher = basePanelType.GetProperty("dispatcher", Any)?.GetValue(panel);
+                var processEvents = dispatcher?.GetType().GetMethod("ProcessEventQueue", Any, null, Type.EmptyTypes, null);
+                var scaleProp = basePanelType.GetProperty("scale", Any);
+                var pixelsPerPointProp = basePanelType.GetProperty("pixelsPerPoint", Any);
+
+                var root = (VisualElement)basePanelType.GetProperty("visualTree", Any).GetValue(panel);
+                root.AddToClassList("ui-game");
+                var theme = Resources.Load<ThemeStyleSheet>("GameUiTheme");
+                if (theme != null) root.styleSheets.Add(theme);
+                var ffxu = Resources.Load<StyleSheet>("ffxu");
+                if (ffxu != null) root.styleSheets.Add(ffxu);
+                var pcMenu = Resources.Load<StyleSheet>("pc-menu");
+                if (pcMenu != null) root.styleSheets.Add(pcMenu);
+                var font = Resources.Load<Font>("Lato-Regular");
+                if (font != null)
+                {
+                    fontAsset = UnityEngine.TextCore.Text.FontAsset.CreateFontAsset(font);
+                    if (fontAsset != null)
+                        root.style.unityFontDefinition = new StyleFontDefinition(FontDefinition.FromSDFFont(fontAsset));
+                }
+
+                var ui = hostGo.AddComponent<Ui>();
+                pause = new PauseView(root, ui);
+                pause.OpenForTest();
+                pause.Options.SuppressSaveForTest = true;
+
+                ModsPage.SetCards(new[]
+                {
+                    new ModsPage.ModCard { Id = "airship-helper", Name = "Airship Helper", Version = "1.0.0", Description = "", IsEnabled = () => true, IsRunning = () => true, Settings = new[] { new ModsPage.ModSetting { Key = "k", Label = "S", Kind = ModsPage.SettingKind.Bool, Labels = new[] { "Off", "On" } } } },
+                    new ModsPage.ModCard { Id = "blitz-scorers", Name = "Blitzball top scorers", Version = "1.0.0", Description = "Shows current League or Tournament top scorers on the half-time card and in a compact bottom-right match window.", IsEnabled = () => true, IsRunning = () => true },
+                    new ModsPage.ModCard { Id = "blitz-editor", Name = "Blitz Scorers Editor", Version = "1.0.0", Description = "View and edit Spira League or Yevon Cup top scorers under Esc > Mods.", IsEnabled = () => true, IsRunning = () => true },
+                    new ModsPage.ModCard { Id = "blitz-menu", Name = "Blitzball top scorers (menu)", Version = "1.0.0", Description = "Shows the current League or Tournament top scorers table under Esc > Mods (read-only on API 21).", IsEnabled = () => false, IsRunning = () => false },
+                    new ModsPage.ModCard { Id = "boss-bars", Name = "Boss bars", Version = "1.0.0", Description = "Herald boss HP bars, phase transitions, Overdrive gauges, helper plates, and anchored fiend plates.", IsEnabled = () => true, IsRunning = () => true, Settings = new[] { new ModsPage.ModSetting { Key = "k", Label = "S", Kind = ModsPage.SettingKind.Bool, Labels = new[] { "Off", "On" } } } },
+                    new ModsPage.ModCard { Id = "capture-helper", Name = "Capture helper", Version = "1.0.0", Description = "", IsEnabled = () => true, IsRunning = () => true },
+                    new ModsPage.ModCard { Id = "encounters", Name = "Encounter counter", Version = "1.0.0", Description = "", IsEnabled = () => true, IsRunning = () => true },
+                }, Array.Empty<ModsPage.Row>(), "6 running");
+
+                pause.Options.SetCategory(OptionsPanel.ModsPageIndex);
+                pause.Options.Tick(true, 1.0);
+
+                var cases = new[]
+                {
+                    (2643, 1347, 0.85f),
+                    (1920, 1080, 0.85f),
+                    (1920, 1080, 1.00f),
+                    (1920, 1080, 1.50f),
+                    (1440, 1080, 0.85f),
+                    (1440, 1080, 1.00f),
+                    (1440, 1080, 1.50f),
+                };
+
+                foreach (var (w, h, uiScale) in cases)
+                {
+                    var reference = SafeArea.Reference(w, h);
+                    float k = Mathf.Min(w / (float)reference.x, h / (float)reference.y);
+                    float panelScale = InterfaceScale.Panel(uiScale, w, h);
+                    float pixelsPerUnit = k * panelScale;
+                    if (scaleProp != null && scaleProp.CanWrite) scaleProp.SetValue(panel, panelScale);
+                    if (pixelsPerPointProp != null && pixelsPerPointProp.CanWrite) pixelsPerPointProp.SetValue(panel, k);
+                    root.style.width = w / pixelsPerUnit;
+                    root.style.height = h / pixelsPerUnit;
+
+                    for (int pass = 0; pass < 3; pass++)
+                    {
+                        updatePhase.Invoke(updater, new[] { phaseStyles });
+                        updatePhase.Invoke(updater, new[] { phaseLayout });
+                        updatePhase.Invoke(updater, new[] { phaseTransform });
+                        processEvents?.Invoke(dispatcher, null);
+                    }
+
+                    foreach (var card in pause.Options.ModCardsForTest)
+                    {
+                        var nameLabel = card.Header.Q<Label>(className: "pc-mod-name");
+                        var verLabel = card.Header.Q<Label>(className: "pc-mod-version");
+                        var descLabel = card.Header.Q<Label>(className: "pc-mod-desc");
+                        Assert.That(nameLabel, Is.Not.Null);
+                        Assert.That(verLabel, Is.Not.Null);
+                        Rect nr = nameLabel.worldBound;
+                        Rect vr = verLabel.worldBound;
+                        Assert.That(nr.width, Is.GreaterThan(10f), $"{card.Id} name not laid out at {w}x{h} {uiScale}");
+                        Assert.That(vr.width, Is.GreaterThan(10f), $"{card.Id} version not laid out at {w}x{h} {uiScale}");
+                        Assert.That(Mathf.Abs(vr.center.y - nr.center.y), Is.LessThan(6f),
+                            $"{card.Id} version tag dropped off name line at {w}x{h} {uiScale}: name.y={nr.center.y:F1}, ver.y={vr.center.y:F1}");
+                        Assert.That(vr.xMin, Is.GreaterThanOrEqualTo(nr.xMax - 1f),
+                            $"{card.Id} version tag must sit to the right of name at {w}x{h} {uiScale}: name.xMax={nr.xMax:F1}, ver.xMin={vr.xMin:F1}");
+                        if (descLabel != null && descLabel.resolvedStyle.display != DisplayStyle.None)
+                        {
+                            Rect dr = descLabel.worldBound;
+                            Assert.That(vr.yMax, Is.LessThanOrEqualTo(dr.yMin + 1f),
+                                $"{card.Id} version tag must sit above description at {w}x{h} {uiScale}: ver.yMax={vr.yMax:F1}, desc.yMin={dr.yMin:F1}");
+                        }
+                    }
+                }
+            }
+            finally
+            {
+                pause?.Dispose();
+                if (panel is IDisposable d) d.Dispose();
+                TextCoreTestFonts.Destroy(fontAsset);
+                UnityEngine.Object.DestroyImmediate(owner);
+                UnityEngine.Object.DestroyImmediate(hostGo);
+            }
+        }
+
         private sealed class StubServices : IModServices
         {
             public void Log(string modId, string text, bool error) { }
