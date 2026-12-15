@@ -2630,6 +2630,12 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      resize or another UI scale with it moved.
      Result:
 
+373. **Save details list the whole party** (B420 save-party-all, 1ec81b992). Open a save list (Esc › Saves, the Save
+     game screen, or Load) and pick a late save (e.g. 638 in the Classic book, Gagazet): the details table lists
+     every character who has joined, the front line first, a thin rule, then the reserve; aeons never. An early
+     save lists only who had joined then. Try 85% and 150% UI scale, and a 21:9 window.
+     Result:
+
 ## Done
 
 291. **Zanarkand cloister skip lands you at Spectral Keeper** (B321 zanarkand-cloister, 0c1f5f322). Enter the Zanarkand
