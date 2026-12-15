@@ -3615,3 +3615,9 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   window. POSTLAND OK. Follow-ups: (a) LookTests' three `Is.Not.AllocatingGCMemory()` tests are the same class
   (skipped in batch); (b) notes still call the editor counter "this thread only"; (c) LeastBytes leaves the GC.Alloc
   recorder disabled and filtered after it returns.
+- **B369 gagazet-trial landed 00b1d5499** (86cd23953; agy Neon lane + agy Neon review: land, 2 fixes: underwater solid
+  occluder setup 5.4x faster on dense rooms (`bjyt02` 2.6 s → 0.48 s worker), hidden dynamic objects no longer count
+  as ceilings). Bug 1034: dry-floor occluder keeps sea flora off floors above the water; Gagazet caves indoors (only
+  `mtgz06`/`mtgz07` change class in the corpus census). Bug 1035: drawn rings = game within 0.011°; bounces are the
+  game's `mtgz0700.ebp` w22/w7 check. 142/142, sweep 3/3. POSTLAND OK. Owner checks 334-335. Follow-up: `cdsp07`
+  sits at indoor 0.84, just under the 0.85 sea-flora cutoff; watch it if the cutoff moves.
