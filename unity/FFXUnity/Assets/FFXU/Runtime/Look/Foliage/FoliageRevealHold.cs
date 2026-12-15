@@ -245,5 +245,13 @@ namespace FFXU.Runtime.Looks.Foliage
         /// </summary>
         public static bool ShouldContinueWaitBlackCover(bool waitHeldBlack, string waitHeldRoom, string currentRoom, bool foliageShown) =>
             waitHeldBlack && foliageShown && currentRoom.Length > 0 && waitHeldRoom == currentRoom;
+
+        /// <summary>
+        /// Lane B427 review: reset <see cref="FoliageRevealHold"/> before starting a fresh build when either the room
+        /// matches the previous room (same-room reload) or <see cref="FoliageRevealHold"/> already decided on
+        /// <paramref name="nextRoom"/> (e.g. a transient room frame seen while leaving battle for a same-room load).
+        /// </summary>
+        public static bool ShouldResetRevealHoldOnBuild(string previousRoom, string revealHoldRoom, string nextRoom) =>
+            nextRoom.Length > 0 && (nextRoom == previousRoom || nextRoom == revealHoldRoom);
     }
 }
