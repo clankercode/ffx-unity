@@ -878,7 +878,9 @@ namespace FFXU.Runtime.UI
             bool left = (stepped & 4) != 0;
             bool right = (stepped & 8) != 0;
             bool confirm = k?.cKey.wasPressedThisFrame == true;
-            if (up || down || left || right || confirm) _saves.Navigate(up, down, left, right, confirm);
+            bool toggle = k?.tabKey.wasPressedThisFrame == true || p?.buttonNorth.wasPressedThisFrame == true;
+            if (toggle && _saves.Confirming && !_saves.Renaming) _saves.ToggleConfirm();
+            else if (up || down || left || right || confirm) _saves.Navigate(up, down, left, right, confirm);
         }
 
         private void CloseOwnedSave()
@@ -934,7 +936,7 @@ namespace FFXU.Runtime.UI
                 if (_saves.Renaming)
                 {
                     var k = Keyboard.current;
-                    if (i.Escape || i.Pad == 8192) _saves.Cancel();
+                    if (i.Escape || i.Pad == 8192 || PcMenuRouting.MouseBack) _saves.Cancel();
                     else if (i.Pad == 4096 || k?.enterKey.wasPressedThisFrame == true || k?.numpadEnterKey.wasPressedThisFrame == true) _saves.Accept();
                     return;
                 }
@@ -1258,7 +1260,7 @@ namespace FFXU.Runtime.UI
                 if (_saves.Renaming)
                 {
                     var k = Keyboard.current;
-                    if (keys.Escape || keys.Pad == 8192) _saves.Cancel();
+                    if (keys.Escape || keys.Pad == 8192 || PcMenuRouting.MouseBack) _saves.Cancel();
                     else if (keys.Pad == 4096 || k?.enterKey.wasPressedThisFrame == true || k?.numpadEnterKey.wasPressedThisFrame == true) _saves.Accept();
                     return;
                 }
