@@ -122,6 +122,7 @@ Shader "FFXU/Classic/Effect"
                     if (_Form==11) {
                         float mode=_ffx_fb_params.z;
                         float2 screenUv=GetNormalizedScreenSpaceUV(i.p);
+                        if (!copyBottomLeft) screenUv.y=1-screenUv.y;
                         if (mode>0.5) {
                             if (i.gameClip.w>1e-2) {
                                 float2 expectedUp=(i.gameClip.xy/i.gameClip.w)*0.5+0.5;
@@ -184,8 +185,10 @@ Shader "FFXU/Classic/Effect"
                 // Lane B354: VfxGroundSpecialShader (0x80000000): RWTT where |worldY| > 0.1, scene colour copy otherwise.
                 if (_Form==5) {
                     bool raised=abs(i.worldY)>0.1;
+                    float2 gUv=GetNormalizedScreenSpaceUV(i.p);
+                    if (_ffx_fb_params.w<-0.5) gUv.y=1-gUv.y;
                     float3 rgb=raised ? t.rgb
-                        : SAMPLE_TEXTURE2D_X(_ffx_effect_copy,sampler_LinearClamp,GetNormalizedScreenSpaceUV(i.p)).rgb;
+                        : SAMPLE_TEXTURE2D_X(_ffx_effect_copy,sampler_LinearClamp,gUv).rgb;
                     float4 gc=float4(saturate(rgb),1);
                     #if FFX_AFTER_POST
                         if (raised) gc.rgb=SRGBToLinear(gc.rgb);
