@@ -1,5 +1,6 @@
 // FFXU (lane B319, sensor-overkill): real UI Toolkit Yoga layout tests: the aiming Sensor box keeps its size
 // from fiend to fiend whether or not the overkill line carries a number, and Scan's stat row stays in its column.
+// Lane B387 adds the Scan window's X: a 28 px square at the top right of the window, in both looks.
 #nullable enable
 using System;
 using System.Reflection;
@@ -212,6 +213,58 @@ namespace FFXU.Tests
             Assert.That(statBoxes[1].worldBound.xMax, Is.LessThanOrEqualTo(leftInnerRight + 0.5f), "without the stat the row fits cleanly");
             Assert.AreEqual("", view.ShownScanOverkill);
             Assert.AreEqual("", label.text, "the Scan popup never writes into the aiming box's label");
+        }
+
+        /// <summary>
+        /// Lane B387 (owner report 1204): the Scan window's X, laid out with the battle sheet as the player reads it.
+        /// It is a 28 px square, the size of the other windows' X (B31), at the right end of the head row, the window's
+        /// top row, in both looks, with its look's own rule applied; the name gives it room.
+        /// </summary>
+        [Test]
+        public void ScanXIsA28PixelSquareAtTheTopRightOfTheWindowInBothLooks()
+        {
+            var text = new UiText { DecodeOverrideForTest = (_, _) => "Dingo" };
+            foreach (bool classic in new[] { false, true })
+            {
+                using var panel = new BattlePanel(1280, 720);
+                var (_, _, view) = HelpBox(panel);
+                view.SetClassic(classic);
+                var s = new Snapshot { World = new World { Battle = true } };
+                var st = new SensorState
+                {
+                    Flags = SensorState.FlagInBattle | SensorState.FlagScanOpen,
+                    ScanActor = 20,
+                    ScanState = 4,
+                    ScanName = new byte[] { (byte)'D' },
+                };
+                view.RenderScan(s, text, st);
+                panel.Layout();
+                var win = view.ScanPanel;
+                var head = win.Q(className: "scan-head");
+                // Ui.Label's second argument is a style class, so the name is looked up by its class
+                var name = win.Q<Label>(className: "scan-name");
+                var x = win.Q<Button>("scan-close");
+                Assert.IsNotNull(head, "the head row");
+                Assert.IsNotNull(name, "the name");
+                Assert.IsNotNull(x, "the window has an X");
+                Assert.AreEqual(classic, win.ClassListContains("scan-classic"), "the look asked for");
+
+                // the sheet's rules reached the button (Unity's own parser read the sheet): its size, its corners
+                Assert.AreEqual(28f, x.resolvedStyle.width, 0.01f, "28 px wide, a fair target for the mouse");
+                Assert.AreEqual(28f, x.resolvedStyle.height, 0.01f, "28 px high");
+                Assert.AreEqual(1f, x.resolvedStyle.borderTopWidth, 0.01f, "the X's own rule is applied");
+                Assert.AreEqual(classic ? 0f : 4f, x.resolvedStyle.borderTopLeftRadius, 0.01f, "the rule of its look");
+
+                // the last thing on the head row, flush with the row's right end: the top right of the window
+                float winRight = win.worldBound.xMax - win.resolvedStyle.borderRightWidth - win.resolvedStyle.paddingRight;
+                Assert.AreEqual(winRight, x.worldBound.xMax, 0.5f, "ends at the window's right edge, its padding aside");
+                Assert.AreEqual(winRight - 28f, x.worldBound.xMin, 0.5f, "and takes the last 28 px of it");
+                Assert.GreaterOrEqual(x.worldBound.yMin + 0.01f, head.worldBound.yMin, "inside the head row");
+                Assert.LessOrEqual(x.worldBound.yMax, head.worldBound.yMax + 0.01f);
+                Assert.Less(head.worldBound.yMin - win.worldBound.yMin, 40f, "the head row is the top of the window");
+                Assert.Greater(name.worldBound.width, 200f, "the name keeps its room");
+                Assert.LessOrEqual(name.worldBound.xMax, x.worldBound.xMin - 12f + 0.5f, "the name ends before the X");
+            }
         }
     }
 }
