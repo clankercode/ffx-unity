@@ -2760,6 +2760,13 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      known, the destination screen shows no Primer Helper window. Load a save with fewer: the folded window comes back.
      Result:
 
+394. **Evrae summon and Load during a stuck battle** (B434 evrae-summon-stuck, 84068bea8). On the airship deck
+     (Evrae), summon an aeon: it walks in and the battle goes on, at ×1 and at speed. In a battle that hangs, press
+     Load: after about 1 s the loading screen says what it waits for, and after 3 s the battle ends and the load goes
+     ahead. Try Cancel while "The battle is ending…" shows: you should not be left stuck. A long Overdrive or summon
+     with Load pressed mid-animation should finish on its own first.
+     Result:
+
 ## Done
 
 291. **Zanarkand cloister skip lands you at Spectral Keeper** (B321 zanarkand-cloister, 0c1f5f322). Enter the Zanarkand
