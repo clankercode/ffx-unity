@@ -329,7 +329,17 @@ end
 
 refresh()
 
--- Refresh when a save loads or room changes; no per-frame update listener.
+-- Refresh when a save loads, a room changes, a battle ends (e.g. Lancet), or Esc opens; no per-frame listener.
 ffxu.on("map_loaded", function()
   refresh()
+end)
+
+ffxu.on("battle_end", function()
+  refresh()
+end)
+
+ffxu.on("menu_open", function(kind)
+  if kind == "pc" then
+    refresh()
+  end
 end)

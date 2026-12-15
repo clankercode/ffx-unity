@@ -451,6 +451,8 @@ namespace FFXU.Modding
                 CopyIfPresent(result, t, "unlocked_after", DataType.Boolean);
                 CopyIfPresent(result, t, "save_offset", DataType.Number);
                 CopyIfPresent(result, t, "bit_mask", DataType.Number);
+                if (result["chr"] != null && result["chr"].Type == JTokenType.Integer)
+                    t.Set("name", DynValue.NewString(LivePartyName((int)result["chr"], (string)result["name"] ?? "")));
                 if (result["cmd"] != null && result["cmd"].Type == JTokenType.Integer)
                     t.Set("name", DynValue.NewString(ResolveCommandName((uint)(int)result["cmd"])));
                 if (result["front"] is JArray front)
