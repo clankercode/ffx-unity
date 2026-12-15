@@ -1301,6 +1301,11 @@ desert, sea-flora and camera-view-fade rules off, so one player gives the before
 (Via Purifico); the pictures then come from the game's own camera or `--foliage-cam` views.
 A `--foliage-cam` view whose tag starts with `@` (lane B401, `@near:0,6,-30,0,0,0,40`) takes its eye and target as
 offsets from the party leader, so a picture can frame the leader's shadow on the plants.
+Lane B427: `--foliage-after-battle=win|flee|auto|retry|all` (with optional `--foliage-jump=MAP[,ENT]`,
+`--battle=F,G,N`, `--foliage-speed=S`, `--foliage-battle-cost=S`) tests every battle-return path frame-by-frame,
+writing per-frame CSVs and frame-strip PNGs and verifying that kept field foliage, grass, flora, and moss resume on
+frame 0 without pop-in or rebuild (and rebuild cleanly under cover on game-over retry); `--foliage-legacy-battle-rebuild`
+(dev builds) restores pre-B427 teardown on battle entry for before/after and battle-cost comparisons.
 The census measures each texture's `sand_share` and `mean_lum` and each material's level `floor_area` for the same rules.
 
 ## Build speed and the build locks

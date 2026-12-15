@@ -96,6 +96,14 @@ namespace FFXU.Runtime.Looks.Foliage
                 Finish(cutOk, cutOk ? "cutscene flora drawn and preserved" : "see the report");
                 yield break;
             }
+            if (GameSettings.Arg("foliage-after-battle") is { Length: > 0 } afterBattleArg || GameSettings.Flag("foliage-after-battle"))
+            {
+                string modesSpec = GameSettings.Arg("foliage-after-battle") ?? "win";
+                bool abOk = false;
+                yield return AfterBattleCheck(host, foliage, modesSpec, Late, r => abOk = r);
+                Finish(abOk, abOk ? "foliage preserved across battle returns" : "see the report");
+                yield break;
+            }
             bool ok = true;
             // a step may name several maps (/) when the story picks the room: 17/83 from the lodge
             var rooms = new List<List<int>>();
@@ -1696,6 +1704,548 @@ namespace FFXU.Runtime.Looks.Foliage
                 _report.AppendLine("  FAIL: FloraDrawPass did not draw after returning from cutscene");
             }
             verdict(ok);
+        }
+
+        /// <summary>
+        /// Lane B427 (<c>--foliage-after-battle=win|flee|auto|retry|all</c>, optional <c>--foliage-jump=MAP[,ENT]</c>,
+        /// <c>--battle=F,G,N</c>, <c>--foliage-speed=S</c>, <c>--foliage-battle-cost=S</c>): verifies that returning
+        /// from a battle shows the same Remastered foliage, grass, flora and moss from the very first uncovered frame,
+        /// with zero pop-in and zero late visibility rebuilds. Fails on pre-B427 code.
+        /// </summary>
+        private IEnumerator AfterBattleCheck(GameHost host, FoliageRuntime foliage, string modesSpec, Func<bool> late, Action<bool> verdict)
+        {
+            const int confirmKey = 0x1c, rightKey = 0xcd, downKey = 0xd0, startKey = 0x30, powerupKey = 0x3c, autoBattleKey = 0x3e;
+            const int titleMap = 0x17, openingMap = 0x15d;
+            var inv = CultureInfo.InvariantCulture;
+            bool ok = true;
+            var stall = new SelfTestProgress("FoliageAfterBattle");
+
+            // Optional direct map jump (--foliage-jump=MAP[,ENT], e.g. 69,2 for bsil07 from devsave=10).
+            if (GameSettings.Arg("foliage-jump") is { Length: > 0 } jumpSpec)
+            {
+                while (!late() && (!Settled(host) || !foliage.Ready)) yield return null;
+                if (late()) { _report.AppendLine($"  FAIL: timed out before jump ({Where(host)})"); verdict(false); yield break; }
+                long u0 = host.View.Current?.Update ?? 0;
+                while (!late() && (host.View.Current?.Update ?? 0) < u0 + 6) yield return null;
+                var jParts = jumpSpec.Split(',');
+                int targetMap = 0, entrance = 0;
+                bool okMap = ParseMapNum(jParts[0], out targetMap);
+                bool okEnt = jParts.Length < 2 || ParseMapNum(jParts[1], out entrance);
+                if (!okMap || !okEnt) { _report.AppendLine("  FAIL: --foliage-jump takes MAP[,ENTRANCE]"); verdict(false); yield break; }
+                double jumpReadyLimit = Time.realtimeSinceStartupAsDouble + 12.0;
+                while (!late() && Time.realtimeSinceStartupAsDouble < jumpReadyLimit
+                    && host.Game!.MapJumpRefusal(targetMap, entrance) != null)
+                    yield return null;
+                if (!host.Game!.RequestMapJump(targetMap, entrance))
+                { _report.AppendLine($"  FAIL: jump to map 0x{targetMap:x} refused: {host.Game.LastError}"); verdict(false); yield break; }
+                var jumpGate = new WarpWait.ControlOrGrace();
+                while (!late() && !(jumpGate.Step(host, targetMap, Time.realtimeSinceStartupAsDouble) && StateView3D.Instance is { ModelsPending: 0 }))
+                    yield return null;
+                if (late()) { _report.AppendLine($"  FAIL: timed out waiting for map 0x{targetMap:x} ({Where(host)})"); verdict(false); yield break; }
+            }
+
+            while (!late() && (!Settled(host) || !foliage.Ready)) yield return null;
+            if (late()) { _report.AppendLine($"  FAIL: timed out before initial settle ({Where(host)})"); verdict(false); yield break; }
+            for (int i = 0; i < 10; i++) yield return null;
+
+            string startLevel = StateView3D.Instance!.MapLevel;
+            int startMap = host.View.Current!.World.Map;
+            int bf = 3, bg = 0, bn = 0;
+            if (GameSettings.Arg("battle") is { Length: > 0 } bArg)
+            {
+                var bp = bArg.Split(',');
+                if (bp.Length == 3 && int.TryParse(bp[0], out int f) && int.TryParse(bp[1], out int g) && int.TryParse(bp[2], out int n))
+                { bf = f; bg = g; bn = n; }
+            }
+            double explicitSpeed = 0;
+            if (GameSettings.Arg("foliage-speed") is { Length: > 0 } spArg
+                && double.TryParse(spArg, NumberStyles.Float, inv, out double sp) && sp > 0)
+                explicitSpeed = sp;
+            int battleCostSeconds = GameSettings.Int("foliage-battle-cost", 0);
+            int stripTarget = Math.Max(12, GameSettings.Int("foliage-strip-frames", 48));
+
+            var modes = new List<string>();
+            foreach (var raw in modesSpec.Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                string m = raw.Trim().ToLowerInvariant();
+                if (m == "all") { modes.Add("win"); modes.Add("flee"); modes.Add("auto"); modes.Add("retry"); }
+                else if (m.Length > 0) modes.Add(m);
+            }
+            if (modes.Count == 0) modes.Add("win");
+
+            _report.AppendLine(FormattableString.Invariant(
+                $"after-battle start: room={startLevel} (map {startMap}, biome {foliage.RoomBiome}), battle={bf},{bg},{bn}, modes={string.Join(",", modes)}"));
+
+            bool costMeasured = false;
+            for (int mi = 0; mi < modes.Count && !late(); mi++)
+            {
+                string mode = modes[mi];
+                string tag = $"{mi:00}-{mode}";
+                while (!late() && (!Settled(host) || !foliage.Ready)) yield return null;
+                if (late() || StateView3D.Instance?.MapLevel != startLevel)
+                { ok = false; _report.AppendLine($"  FAIL [{tag}]: did not settle on {startLevel} before battle ({Where(host)})"); break; }
+                for (int i = 0; i < 8; i++) yield return null;
+
+                int prePlants = foliage.Plants;
+                int preGround = foliage.GroundParts;
+                int preBlades = foliage.Blades;
+                int preCover = foliage.CoverCount;
+                int preBushes = foliage.BushCount;
+                int preMoss = foliage.MossMaterials;
+                int preDetail = foliage.DetailCount;
+                int preJoints = foliage.JointPlantCount;
+                int preVines = foliage.VineCount;
+                int preUnderwater = foliage.UnderwaterCount;
+                int preGenerated = preCover + preBushes + preDetail + preJoints + preVines + preUnderwater;
+                _report.AppendLine(FormattableString.Invariant(
+                    $"  [{tag}] pre ({startLevel}): plants={prePlants}, ground={preGround}, blades={preBlades}, cover={preCover}, bushes={preBushes}, moss={preMoss}, detail={preDetail}, joints={preJoints}, vines={preVines}, uw={preUnderwater}"));
+                if (prePlants + preBlades + preCover + preBushes + preMoss == 0)
+                { ok = false; _report.AppendLine($"  FAIL [{tag}]: starting room {startLevel} has no foliage/flora"); continue; }
+
+                yield return Shot(Path.Combine(_dir, $"{tag}-pre-remastered.png"), t => Destroy(t));
+
+                // For game-over retry, write a fresh Anywhere quick save on this room, then trigger AtelJumpGameOver
+                // (SavesTestHook(1), which runs from field free control) -> Opening -> Title -> Load quick save.
+                bool sawParkedInBattle = false;
+                if (mode == "retry")
+                {
+                    var ui = UI.Ui.Instance;
+                    if (ui == null) { ok = false; _report.AppendLine($"  FAIL [{tag}]: Ui.Instance is null"); continue; }
+                    double saveWait = Time.realtimeSinceStartupAsDouble + 10.0;
+                    while (!late() && Time.realtimeSinceStartupAsDouble < saveWait && (ui.SaveBusy || host.Game!.SaveAvailability != 1))
+                        yield return null;
+                    ui.SaveHere(host.Game!);
+                    if (!ui.SaveBusy)
+                    { ok = false; _report.AppendLine($"  FAIL [{tag}]: quick save refused ({host.Game!.LastError})"); continue; }
+                    double savingLimit = Time.realtimeSinceStartupAsDouble + 15.0;
+                    while (!late() && Time.realtimeSinceStartupAsDouble < savingLimit && ui.SaveBusy) yield return null;
+                    if (ui.SaveBusy || ui.SaveLibrary.Read().FindAll(e => !e.Stock).Count == 0)
+                    { ok = false; _report.AppendLine($"  FAIL [{tag}]: quick save did not complete"); continue; }
+                    for (int i = 0; i < 6; i++) yield return null;
+                    if (!host.Game!.SavesTestHook(1))
+                    { ok = false; _report.AppendLine($"  FAIL [{tag}]: AtelJumpGameOver refused: {host.Game.LastError}"); continue; }
+                    double leaveLimit = Time.realtimeSinceStartupAsDouble + 30.0;
+                    while (!late() && Time.realtimeSinceStartupAsDouble < leaveLimit && StateView3D.Instance?.MapLevel == startLevel)
+                        yield return null;
+                    if (StateView3D.Instance?.MapLevel == startLevel)
+                    { ok = false; _report.AppendLine($"  FAIL [{tag}]: AtelJumpGameOver did not leave {startLevel}"); continue; }
+                }
+                else
+                {
+                    // Configure speed and boosters for battle modes.
+                    double runSpeed = explicitSpeed > 0 ? explicitSpeed : (mode == "auto" ? 3.0 : 1.0);
+                    host.Game!.SetSpeed(runSpeed);
+                    if (mode == "auto")
+                    {
+                        if (host.View.Current is { Boosters: { Powerup: false } }) { host.Tap(powerupKey); for (int i = 0; i < 6; i++) yield return null; }
+                        if (host.View.Current is { Boosters: { AutoBattle: false } }) { host.Tap(autoBattleKey); for (int i = 0; i < 6; i++) yield return null; }
+                    }
+                    else
+                    {
+                        if (host.View.Current is { Boosters: { AutoBattle: true } }) { host.Tap(autoBattleKey); for (int i = 0; i < 6; i++) yield return null; }
+                    }
+
+                    if (!host.Game.RequestBattle(bf, bg, bn))
+                    { ok = false; _report.AppendLine($"  FAIL [{tag}]: RequestBattle({bf},{bg},{bn}) refused: {host.Game.LastError}"); continue; }
+
+                    double battleStartLimit = Time.realtimeSinceStartupAsDouble + 30.0;
+                    while (!late() && Time.realtimeSinceStartupAsDouble < battleStartLimit
+                        && !(host.View.Current is { World: { Battle: true } } && StateView3D.Instance is { MapLevel: var ml } && ml.StartsWith("/btlmap/", StringComparison.Ordinal)))
+                        yield return null;
+                    if (host.View.Current?.World.Battle != true || StateView3D.Instance?.MapLevel.StartsWith("/btlmap/", StringComparison.Ordinal) != true)
+                    { ok = false; _report.AppendLine($"  FAIL [{tag}]: timed out entering battle ({Where(host)})"); continue; }
+                    for (int i = 0; i < 3; i++) yield return null;
+                    sawParkedInBattle = foliage.ParkedForBattle;
+
+                    // Optional battle cost measurement (measures CPU main-work, render, GPU, memory and RTs while in battle).
+                    if (battleCostSeconds > 0 && !costMeasured)
+                    {
+                        costMeasured = true;
+                        double bSettle = Time.realtimeSinceStartupAsDouble + 1.0;
+                        while (!late() && Time.realtimeSinceStartupAsDouble < bSettle && host.View.Current?.World.Battle == true) yield return null;
+                        yield return MeasureBattleCost(host, tag, battleCostSeconds);
+                    }
+                }
+
+                // Drive the requested exit from battle / game-over until StateView3D switches back to startLevel.
+                bool leftStartRoom = true;
+                double driveStart = Time.realtimeSinceStartupAsDouble;
+                double driveLimit = driveStart + (mode == "retry" ? 90.0 : 50.0);
+                double nextTap = driveStart + 0.35;
+                double winSentAt = -10.0;
+                bool loadAccepted = false;
+                uint fleeTapAt = 0;
+                double enterBattleAt = driveStart;
+
+                while (!late() && Time.realtimeSinceStartupAsDouble < driveLimit)
+                {
+                    var cur = host.View.Current;
+                    var world = StateView3D.Instance;
+                    double now = Time.realtimeSinceStartupAsDouble;
+                    if (cur != null && stall.Check(now, $"after-battle {tag} drive", cur.Update, 15.0, $"battle exit ({mode})"))
+                    { ok = false; _report.AppendLine($"  FAIL [{tag}]: {stall.Message}"); break; }
+
+                    if (world != null && leftStartRoom && world.MapLevel == startLevel)
+                        break;
+
+                    if (mode == "win")
+                    {
+                        if (cur != null && cur.World.Battle && cur.Menus.BattleWindow != 0 && !cur.Menus.BattleEnd.Open && now - winSentAt > 3.0)
+                        {
+                            host.Game.RequestBattleWin();
+                            winSentAt = now;
+                        }
+                        else if (cur != null && now >= nextTap && (cur.Menus.BattleEnd.Open || !cur.World.Battle || (now - enterBattleAt > 1.5 && winSentAt > 0)))
+                        {
+                            if (SelfTestInput.TapIfIdle(host, confirmKey, 2)) nextTap = now + 0.35;
+                        }
+                    }
+                    else if (mode == "auto")
+                    {
+                        if (cur != null && now >= nextTap)
+                        {
+                            if (cur.World.Battle && !cur.Menus.BattleEnd.Open && !cur.Boosters.AutoBattle)
+                            {
+                                host.Tap(autoBattleKey);
+                                nextTap = now + 0.35;
+                            }
+                            else if (cur.Menus.BattleEnd.Open && SelfTestInput.TapIfIdle(host, confirmKey, 2))
+                            {
+                                nextTap = now + 0.35;
+                            }
+                        }
+                    }
+                    else if (mode == "flee")
+                    {
+                        if (cur != null && cur.Menus.BattleEnd.Open && now >= nextTap)
+                        {
+                            if (SelfTestInput.TapIfIdle(host, confirmKey, 2)) nextTap = now + 0.35;
+                        }
+                        else if (cur != null && cur.World.Battle && !cur.Menus.BattleEnd.Open && now >= nextTap && unchecked(cur.Update - fleeTapAt) >= 6)
+                        {
+                            var m = cur.Menus;
+                            var bdata = UI.Battle.BattleData.Shared;
+                            var blist = bdata.View.List;
+                            int press = 0;
+                            if (cur.Boosters.AutoBattle) { host.Tap(autoBattleKey); nextTap = now + 0.3; }
+                            else if (m.BattleTarget.Open) press = confirmKey;
+                            else if (m.BattleWindow != 0 && bdata.View.ActingActor == UI.Battle.BattleView.NoActor)
+                            {
+                                bool onRight = blist.Open && UI.BattleMenuView.TabFor(m.BattleDepth, blist.Page) == UI.BattleMenuView.PageTab.Right;
+                                if (!onRight) press = rightKey;
+                                else if (blist.Count > 0)
+                                {
+                                    int want = -1;
+                                    for (int i = 0; i < blist.Count; i++)
+                                    {
+                                        if (blist.Cells[i].Blank || blist.Cells[i].Locked) continue;
+                                        string label = bdata.Text?.Kernel(blist.Cells[i].Id) ?? "";
+                                        if (label.IndexOf("Escape", StringComparison.OrdinalIgnoreCase) >= 0) { want = i; break; }
+                                    }
+                                    if (want < 0) want = Math.Min(2, blist.Count - 1);
+                                    int step = UI.Battle.CommandList.Step(blist.Cursor, want, blist.Columns, blist.Count);
+                                    press = step != 0 ? step : confirmKey;
+                                }
+                                else press = rightKey;
+                            }
+                            if (press != 0 && SelfTestInput.TapIfIdle(host, press, 2))
+                            {
+                                fleeTapAt = cur.Update;
+                                nextTap = now + 0.25;
+                            }
+                        }
+                    }
+                    else if (mode == "retry")
+                    {
+                        var ui = UI.Ui.Instance;
+                        if (cur != null && ui != null && !loadAccepted)
+                        {
+                            if (cur.World.Map == openingMap && now >= nextTap)
+                            {
+                                if (SelfTestInput.TapIfIdle(host, startKey, 4)) nextTap = now + 0.7;
+                            }
+                            else if (ui.OwnedSaveKind == 1)
+                            {
+                                if (ui.OwnedSaves.SelectForTest(classic: false, stock: false, id: ""))
+                                {
+                                    ui.OwnedSaves.Submit();
+                                    if (ui.OwnedSaves.Confirming)
+                                    {
+                                        ui.OwnedSaves.Accept();
+                                        loadAccepted = true;
+                                    }
+                                }
+                            }
+                            else if (cur.World.Map == titleMap && host.Game.LoadAvailability == 1 && now >= nextTap)
+                            {
+                                int cursor = ui.Messages.TitleChoices.Cursor;
+                                if (cursor >= 0)
+                                {
+                                    int key = cursor != 1 ? downKey : confirmKey;
+                                    if (SelfTestInput.TapIfIdle(host, key, 4)) nextTap = now + 0.6;
+                                }
+                            }
+                        }
+                    }
+                    yield return null;
+                }
+
+                if (StateView3D.Instance?.MapLevel != startLevel)
+                {
+                    ok = false;
+                    _report.AppendLine($"  FAIL [{tag}]: did not return to {startLevel} ({Where(host)})");
+                    continue;
+                }
+
+                // Frame-by-frame observation starting on the VERY FIRST frame startLevel is shown.
+                var csvPath = Path.Combine(_dir, $"{tag}-frames.csv");
+                var captures = new List<(int UncovIdx, int FrameIdx, float Fade, Texture2D Tex)>();
+                Texture2D? firstBrightTex = null;
+                int firstBrightUncov = -1, firstBrightFrame = -1;
+                int uncoveredCount = 0;
+                int uncoveredNotReady = 0;
+                int uncoveredMissingFlora = 0;
+                int returnNotReadyFrames = 0;
+                int returnMissingFloraFrames = 0;
+                int returnRevealHoldFrames = 0;
+                int visRebuildsBeforeUncov = foliage.VisibilityRebuilds;
+                int visRebuildsDuringUncov = 0;
+                int passBeforeFirstUncov = foliage.FloraPassFrames;
+                int passAfterFirstFewUncov = passBeforeFirstUncov;
+                int totalFrames = 0;
+                double returnT0 = Time.realtimeSinceStartupAsDouble;
+                double nextConfirmTap = returnT0 + 0.25;
+                int minUncovBlades = int.MaxValue, minUncovCover = int.MaxValue, minUncovMoss = int.MaxValue, minUncovPlants = int.MaxValue;
+
+                using (var csv = new StreamWriter(csvPath) { AutoFlush = true })
+                {
+                    csv.WriteLine("frame,t_ms,update,fade,hold_black,results_open,load_shown,ctrl,ready,reveal_hold,vis_rebuilds,plants,ground,blades,cover,bushes,moss,joints,vines,pass_frames,vis_parts,tot_parts,uncovered");
+                    while (!late() && (uncoveredCount < stripTarget || (firstBrightTex == null && uncoveredCount < 160)) && totalFrames < 520)
+                    {
+                        yield return new WaitForEndOfFrame();
+                        var cur = host.View.Current;
+                        var world = StateView3D.Instance;
+                        if (world == null || world.MapLevel != startLevel) break;
+                        double now = Time.realtimeSinceStartupAsDouble;
+                        float fade = FoliageRuntime.FadeFilterAlpha(cur);
+                        if (Effects.EffectsRuntime.Instance is { } fx)
+                            fade = Mathf.Max(fade, FoliageRuntime.ScreenFadeCoverAlpha(fx.Fade.OverlayBlackAlpha, fx.Fade.Visible, fx.Fade.Blend, fx.Fade.Colour.a));
+                        bool resultsOpen = (cur?.Menus.BattleEnd.Open == true) || (UI.Ui.Instance?.Battle?.End?.Covering == true);
+                        bool loadShown = Setup.LoadingScreen.Instance is { Shown: true };
+                        bool holdBlack = Effects.ScreenFilterView.HoldBlack;
+                        bool covered = holdBlack || loadShown || resultsOpen || fade >= 0.90f;
+                        bool uncovered = !covered;
+
+                        if (resultsOpen && now >= nextConfirmTap && SelfTestInput.TapIfIdle(host, confirmKey, 2))
+                            nextConfirmTap = now + 0.30;
+
+                        int visParts = 0, totParts = world.MapParts.Count;
+                        for (int pi = 0; pi < totParts; pi++)
+                        {
+                            var r = world.MapParts[pi].Renderer;
+                            if (r != null && r.enabled && r.gameObject.activeInHierarchy) visParts++;
+                        }
+
+                        csv.WriteLine(string.Format(inv,
+                            "{0},{1:F1},{2},{3:F3},{4},{5},{6},{7},{8},{9},{10},{11},{12},{13},{14},{15},{16},{17},{18},{19},{20},{21},{22}",
+                            totalFrames, (now - returnT0) * 1000.0, cur?.Update ?? 0, fade,
+                            holdBlack ? 1 : 0, resultsOpen ? 1 : 0, loadShown ? 1 : 0,
+                            cur?.World.PlayerControl == true ? 1 : 0,
+                            foliage.Ready ? 1 : 0, foliage.RevealHolding ? 1 : 0, foliage.VisibilityRebuilds,
+                            foliage.Plants, foliage.GroundParts, foliage.Blades, foliage.CoverCount, foliage.BushCount,
+                            foliage.MossMaterials, foliage.JointPlantCount, foliage.VineCount, foliage.FloraPassFrames,
+                            visParts, totParts, uncovered ? 1 : 0));
+
+                        bool missingNow = (prePlants > 0 && foliage.Plants < prePlants * 0.9)
+                            || (preBlades > 0 && foliage.Blades < preBlades * 0.9)
+                            || (preCover > 0 && foliage.CoverCount < preCover * 0.9)
+                            || (preBushes > 0 && foliage.BushCount < preBushes * 0.9)
+                            || (preMoss > 0 && foliage.MossMaterials < preMoss * 0.9)
+                            || (preJoints > 0 && foliage.JointPlantCount < preJoints * 0.9)
+                            || (preVines > 0 && foliage.VineCount < preVines * 0.9);
+                        if (!foliage.Ready) returnNotReadyFrames++;
+                        if (missingNow) returnMissingFloraFrames++;
+                        if (foliage.RevealHolding) returnRevealHoldFrames++;
+
+                        if (!uncovered)
+                        {
+                            visRebuildsBeforeUncov = foliage.VisibilityRebuilds;
+                            passBeforeFirstUncov = foliage.FloraPassFrames;
+                        }
+                        else
+                        {
+                            if (!foliage.Ready) uncoveredNotReady++;
+                            if (missingNow) uncoveredMissingFlora++;
+                            if (foliage.Blades < minUncovBlades) minUncovBlades = foliage.Blades;
+                            if (foliage.CoverCount < minUncovCover) minUncovCover = foliage.CoverCount;
+                            if (foliage.MossMaterials < minUncovMoss) minUncovMoss = foliage.MossMaterials;
+                            if (foliage.Plants < minUncovPlants) minUncovPlants = foliage.Plants;
+                            if (foliage.VisibilityRebuilds > visRebuildsBeforeUncov)
+                                visRebuildsDuringUncov = foliage.VisibilityRebuilds - visRebuildsBeforeUncov;
+                            if (uncoveredCount == 2) passAfterFirstFewUncov = foliage.FloraPassFrames;
+
+                            bool wantStrip = uncoveredCount == 0 || uncoveredCount == 1 || uncoveredCount == 2
+                                || uncoveredCount == 4 || uncoveredCount == 8 || uncoveredCount == 16
+                                || uncoveredCount == 32 || uncoveredCount == stripTarget - 1;
+                            bool isFirstBright = firstBrightTex == null && fade < 0.08f;
+                            if (wantStrip || isFirstBright)
+                            {
+                                var shot = CaptureRgb24();
+                                if (wantStrip) captures.Add((uncoveredCount, totalFrames, fade, shot));
+                                if (isFirstBright)
+                                {
+                                    firstBrightUncov = uncoveredCount;
+                                    firstBrightFrame = totalFrames;
+                                    if (wantStrip)
+                                    {
+                                        firstBrightTex = new Texture2D(shot.width, shot.height, TextureFormat.RGB24, false);
+                                        firstBrightTex.SetPixels32(shot.GetPixels32());
+                                        firstBrightTex.Apply();
+                                    }
+                                    else firstBrightTex = shot;
+                                }
+                            }
+                            uncoveredCount++;
+                        }
+                        totalFrames++;
+                    }
+                }
+
+                // Write captured frame strip PNGs now that timing-sensitive window has finished.
+                for (int ci = 0; ci < captures.Count; ci++)
+                {
+                    var c = captures[ci];
+                    string p = Path.Combine(_dir, $"{tag}-strip-u{c.UncovIdx:00}-f{c.FrameIdx:000}.png");
+                    try { File.WriteAllBytes(p, c.Tex.EncodeToPNG()); }
+                    catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+                    { Debug.LogError($"ffx foliage check: strip {p} not written: {e.Message}"); }
+                    Destroy(c.Tex);
+                }
+                if (firstBrightTex != null)
+                {
+                    string bp = Path.Combine(_dir, $"{tag}-first-bright-u{firstBrightUncov:00}-f{firstBrightFrame:000}.png");
+                    try { File.WriteAllBytes(bp, firstBrightTex.EncodeToPNG()); }
+                    catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+                    { Debug.LogError($"ffx foliage check: first-bright {bp} not written: {e.Message}"); }
+                }
+
+                // Wait for any late rebuild to settle, then shoot frozen Remastered vs Classic references.
+                while (!late() && !foliage.Ready) yield return null;
+                for (int i = 0; i < 6; i++) yield return null;
+                host.HoldPause(this, true);
+                GameStateView.Frozen = true;
+                for (int i = 0; i < 4; i++) yield return null;
+                Texture2D? postRem = null, postCls = null;
+                foliage.Apply(true, true, true);
+                yield return null;
+                yield return Shot(Path.Combine(_dir, $"{tag}-post-remastered.png"), t => postRem = t);
+                foliage.Apply(false, false, false);
+                yield return null;
+                yield return Shot(Path.Combine(_dir, $"{tag}-post-classic.png"), t => postCls = t);
+                foliage.Apply(true, true, true);
+                GameStateView.Frozen = false;
+                host.HoldPause(this, false);
+
+                long settledRemVsClassic = DiffPixels(postRem, postCls);
+                long firstBrightVsClassic = firstBrightTex != null ? DiffPixels(firstBrightTex, postCls) : -1;
+                long firstBrightVsRem = firstBrightTex != null ? DiffPixels(firstBrightTex, postRem) : -1;
+                if (postRem != null) Destroy(postRem);
+                if (postCls != null) Destroy(postCls);
+                if (firstBrightTex != null) Destroy(firstBrightTex);
+
+                int passDelta = passAfterFirstFewUncov - passBeforeFirstUncov;
+                bool expectKept = mode != "retry";
+                _report.AppendLine(FormattableString.Invariant(
+                    $"  [{tag}] post ({startLevel}): parkedInBattle={sawParkedInBattle}, returnNotReady={returnNotReadyFrames}f, returnMissing={returnMissingFloraFrames}f, returnHold={returnRevealHoldFrames}f, setupFrames={foliage.SetupFrames}, ")
+                    + FormattableString.Invariant($"uncov={uncoveredCount}f, uncovNotReady={uncoveredNotReady}f, uncovMissing={uncoveredMissingFlora}f, uncovBeforeReveal={foliage.UncoveredFramesBeforeReveal}f, visRebuildsUncov={visRebuildsDuringUncov}, ")
+                    + FormattableString.Invariant($"minUncov(plants={minUncovPlants}, blades={minUncovBlades}, cover={minUncovCover}, moss={minUncovMoss}), ")
+                    + FormattableString.Invariant($"first3PassDelta={passDelta}, settledRemVsCls={settledRemVsClassic}px, firstBright(u{firstBrightUncov})VsCls={firstBrightVsClassic}px, firstBrightVsRem={firstBrightVsRem}px"));
+
+                if (expectKept)
+                {
+                    if (!sawParkedInBattle) { ok = false; _report.AppendLine($"  FAIL [{tag}]: field foliage was not parked during battle"); }
+                    if (returnNotReadyFrames > 0) { ok = false; _report.AppendLine($"  FAIL [{tag}]: kept foliage was not Ready on {returnNotReadyFrames} return frame(s)"); }
+                    if (returnMissingFloraFrames > 0) { ok = false; _report.AppendLine($"  FAIL [{tag}]: kept foliage/grass/flora/moss was missing on {returnMissingFloraFrames} return frame(s)"); }
+                    if (returnRevealHoldFrames > 0 || foliage.SetupFrames > 0) { ok = false; _report.AppendLine($"  FAIL [{tag}]: foliage rebuilt/held after parked battle return (holdFrames={returnRevealHoldFrames}, setupFrames={foliage.SetupFrames})"); }
+                }
+                if (uncoveredCount == 0) { ok = false; _report.AppendLine($"  FAIL [{tag}]: screen never became uncovered after battle return"); }
+                if (uncoveredNotReady > 0) { ok = false; _report.AppendLine($"  FAIL [{tag}]: foliage was not Ready on {uncoveredNotReady} uncovered frame(s)"); }
+                if (uncoveredMissingFlora > 0) { ok = false; _report.AppendLine($"  FAIL [{tag}]: foliage/grass/flora/moss missing on {uncoveredMissingFlora} uncovered frame(s)"); }
+                if (foliage.UncoveredFramesBeforeReveal > 0) { ok = false; _report.AppendLine($"  FAIL [{tag}]: UncoveredFramesBeforeReveal={foliage.UncoveredFramesBeforeReveal}"); }
+                if (visRebuildsDuringUncov > 0) { ok = false; _report.AppendLine($"  FAIL [{tag}]: {visRebuildsDuringUncov} late visibility rebuild(s) after uncover"); }
+                if (preGenerated > 0 && uncoveredCount >= 3 && passDelta <= 0) { ok = false; _report.AppendLine($"  FAIL [{tag}]: FloraDrawPass did not draw on first uncovered frames (delta={passDelta})"); }
+                if (settledRemVsClassic > 2000 && firstBrightVsClassic < 0)
+                { ok = false; _report.AppendLine($"  FAIL [{tag}]: no bright uncovered frame was captured after battle return"); }
+                if (settledRemVsClassic > 2000 && firstBrightVsClassic >= 0 && firstBrightVsClassic < settledRemVsClassic / 2)
+                { ok = false; _report.AppendLine($"  FAIL [{tag}]: first bright frame matches Classic too closely ({firstBrightVsClassic}px vs settled {settledRemVsClassic}px)"); }
+
+                // Restore normal speed / off auto-battle between modes.
+                host.Game.SetSpeed(1.0);
+                if (host.View.Current is { Boosters: { AutoBattle: true } }) { host.Tap(autoBattleKey); for (int i = 0; i < 6; i++) yield return null; }
+            }
+
+            verdict(ok);
+        }
+
+        private static Texture2D CaptureRgb24()
+        {
+            var texture = ScreenCapture.CaptureScreenshotAsTexture();
+            var rgb = new Texture2D(texture.width, texture.height, TextureFormat.RGB24, false);
+            rgb.SetPixels32(texture.GetPixels32());
+            rgb.Apply();
+            Destroy(texture);
+            return rgb;
+        }
+
+        private IEnumerator MeasureBattleCost(GameHost host, string tag, int seconds)
+        {
+            int was = Application.targetFrameRate, vsync = QualitySettings.vSyncCount;
+            QualitySettings.vSyncCount = 0;
+            Application.targetFrameRate = -1;
+            ProfilerRecorder gpu = StartRecorder(ProfilerCategory.Render, "GPU Frame Time"),
+                main = StartRecorder(ProfilerCategory.Render, "CPU Main Thread Frame Time"),
+                render = StartRecorder(ProfilerCategory.Render, "CPU Render Thread Frame Time"),
+                wait = StartRecorder(ProfilerCategory.Render, "CPU Main Thread Present Wait Time"),
+                gfxWait = StartRecorder(ProfilerCategory.Render, "Gfx.WaitForPresentOnGfxThread");
+            var mainS = new List<double>();
+            var renderS = new List<double>();
+            var gpuS = new List<double>();
+            var gapS = new List<double>();
+            double until = Time.realtimeSinceStartupAsDouble + seconds;
+            int n = -30;
+            while (Time.realtimeSinceStartupAsDouble < until && host.View.Current?.World.Battle == true)
+            {
+                yield return null;
+                if (++n <= 0) continue;
+                double m = main.Valid && main.Count > 0 ? main.LastValue * 1e-6 : 0;
+                double w = wait.Valid && wait.Count > 0 ? wait.LastValue * 1e-6 : 0;
+                double gw = gfxWait.Valid && gfxWait.Count > 0 ? gfxWait.LastValue * 1e-6 : 0;
+                double r = render.Valid && render.Count > 0 ? render.LastValue * 1e-6 : 0;
+                double g = gpu.Valid && gpu.Count > 0 && gpu.LastValue > 0 ? gpu.LastValue * 1e-6 : 0;
+                if (m > 0) mainS.Add(Math.Max(0, m - Math.Max(w, gw)));
+                if (r > 0) renderS.Add(r);
+                if (g > 0) gpuS.Add(g);
+                gapS.Add(Time.unscaledDeltaTime * 1000.0);
+            }
+            if (gpu.Valid) gpu.Dispose();
+            if (main.Valid) main.Dispose();
+            if (render.Valid) render.Dispose();
+            if (wait.Valid) wait.Dispose();
+            if (gfxWait.Valid) gfxWait.Dispose();
+            Application.targetFrameRate = was;
+            QualitySettings.vSyncCount = vsync;
+            mainS.Sort(); renderS.Sort(); gpuS.Sort(); gapS.Sort();
+            long natMem = UnityEngine.Profiling.Profiler.GetTotalAllocatedMemoryLong();
+            long manMem = GC.GetTotalMemory(false);
+            CountPathRenderTextures(out int totRt, out int pathRt, out int tmpRt);
+            _report.AppendLine(string.Format(CultureInfo.InvariantCulture,
+                "  [{0}] battle-cost ({1}s, {2}x{3}, n={4}): main-work {5:F3} ms (p95 {6:F3}, p99 {7:F3}), render {8:F3} ms (p95 {9:F3}, p99 {10:F3}), GPU {11:F3} ms (p95 {12:F3}, p99 {13:F3}), gap {14:F2} ms (p95 {15:F2}), alloc={16:F1}MB, gc={17:F1}MB, RTs={18} (path={19})",
+                tag, seconds, Screen.width, Screen.height, gapS.Count,
+                Mean(mainS), Percentile(mainS, .95), Percentile(mainS, .99),
+                Mean(renderS), Percentile(renderS, .95), Percentile(renderS, .99),
+                Mean(gpuS), Percentile(gpuS, .95), Percentile(gpuS, .99),
+                Mean(gapS), Percentile(gapS, .95),
+                natMem / (1024.0 * 1024.0), manMem / (1024.0 * 1024.0), totRt, pathRt));
         }
 
         private void Finish(bool pass, string why)

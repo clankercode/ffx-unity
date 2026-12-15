@@ -241,5 +241,67 @@ namespace FFXU.Tests
             Assert.That(FoliageDistances.ParseScale("20"), Is.EqualTo(FoliageDistances.MaxScale));
             Assert.That(FoliageDistances.ParseScale("1.5"), Is.EqualTo(1.5f));
         }
+
+        [Test]
+        public void BattleParkKeepsFieldFoliageAcrossBattleAndResumesOnSameParts()
+        {
+            const string field = "/map/bsil/bsil07/";
+            const string otherField = "/map/bsil/bsil06/";
+            const string battle = "/btlmap/bsil/bsil07_a/";
+            const string battle2 = "/btlmap/bsil/bsil07_b/";
+
+            // Entering battle from a ready field room with matching parked map -> Park
+            Assert.That(FoliageBattlePark.ShouldPark(
+                legacyRebuild: false, activeRoom: field, activeReady: true, hasBuiltLayer: true,
+                settingUp: false, waitingForVisible: false, nextRoom: battle,
+                worldParkedRoom: field, worldParkedPartsMatch: true, buildConfigMatches: true), Is.True);
+
+            // Legacy flag, mid-setup, waiting for visibility, nothing built, non-battle room, or mismatched park -> do not park
+            Assert.That(FoliageBattlePark.ShouldPark(true, field, true, true, false, false, battle, field, true, true), Is.False);
+            Assert.That(FoliageBattlePark.ShouldPark(false, field, false, true, false, false, battle, field, true, true), Is.False);
+            Assert.That(FoliageBattlePark.ShouldPark(false, field, true, false, false, false, battle, field, true, true), Is.False);
+            Assert.That(FoliageBattlePark.ShouldPark(false, field, true, true, true, false, battle, field, true, true), Is.False);
+            Assert.That(FoliageBattlePark.ShouldPark(false, field, true, true, false, true, battle, field, true, true), Is.False);
+            Assert.That(FoliageBattlePark.ShouldPark(false, field, true, true, false, false, otherField, field, true, true), Is.False);
+            Assert.That(FoliageBattlePark.ShouldPark(false, field, true, true, false, false, battle, otherField, true, true), Is.False);
+            Assert.That(FoliageBattlePark.ShouldPark(false, field, true, true, false, false, battle, field, false, true), Is.False);
+            Assert.That(FoliageBattlePark.ShouldPark(false, field, true, true, false, false, battle, field, true, false), Is.False);
+
+            // While in battle and StateView3D still holds the parked field map -> StayParked
+            Assert.That(FoliageBattlePark.StepParked(field, battle, false, field, true, true), Is.EqualTo(FoliageParkAction.StayParked));
+
+            // Returning to the exact parked field map (win, flee, auto battle, same-room load) -> Resume immediately
+            Assert.That(FoliageBattlePark.StepParked(field, field, true, battle, false, true), Is.EqualTo(FoliageParkAction.Resume));
+
+            // Fresh reload of same room (new parts reference, e.g. cold load) -> Evict so it rebuilds cleanly
+            Assert.That(FoliageBattlePark.StepParked(field, field, false, battle, false, true), Is.EqualTo(FoliageParkAction.Evict));
+
+            // Second battle arena evicts parked map in StateView3D -> Evict immediately (no orphaned GPU buffers)
+            Assert.That(FoliageBattlePark.StepParked(field, battle2, false, battle, false, true), Is.EqualTo(FoliageParkAction.Evict));
+
+            // Story battle ending in another field room or Game Over going to Opening/Title -> Evict
+            Assert.That(FoliageBattlePark.StepParked(field, otherField, false, battle, false, true), Is.EqualTo(FoliageParkAction.Evict));
+            Assert.That(FoliageBattlePark.StepParked(field, "/map/znkd/znkd00/", false, battle, false, true), Is.EqualTo(FoliageParkAction.Evict));
+
+            // Foliage quality / build config changed during battle -> Evict
+            Assert.That(FoliageBattlePark.StepParked(field, battle, false, field, true, buildConfigMatches: false), Is.EqualTo(FoliageParkAction.Evict));
+        }
+
+        [Test]
+        public void RevealHoldResetAllowsSameRoomReloadAndCoveredRebuildToHold()
+        {
+            var hold = new FoliageRevealHold();
+            Assert.That(hold.Step(Bsil02, settingUp: true, covered: true, allowed: true, now: 1.0), Is.EqualTo(Decision.Hold));
+            Assert.That(hold.Step(Bsil02, settingUp: false, covered: true, allowed: true, now: 1.2), Is.EqualTo(Decision.Release));
+            // Without Reset, same room stays decided and cannot hold again
+            Assert.That(hold.Step(Bsil02, settingUp: true, covered: true, allowed: true, now: 1.3), Is.EqualTo(Decision.None));
+            // After Reset (same-room reload or covered visibility rebuild), it engages a fresh hold cleanly
+            hold.Reset();
+            Assert.That(hold.Step(Bsil02, settingUp: true, covered: true, allowed: true, now: 1.4), Is.EqualTo(Decision.Hold));
+            // Calling Reset while actively holding does not drop an active hold
+            hold.Reset();
+            Assert.That(hold.Holding, Is.True);
+            Assert.That(hold.Step(Bsil02, settingUp: false, covered: true, allowed: true, now: 1.5), Is.EqualTo(Decision.Release));
+        }
     }
 }
