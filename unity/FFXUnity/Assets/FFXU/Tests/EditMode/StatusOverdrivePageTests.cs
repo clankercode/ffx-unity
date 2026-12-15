@@ -348,6 +348,93 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void NextPageKeepsTheSubPageOnTheGamesInBetweenStates()
+        {
+            // lane B373 (owner report 2249, hiku19 ×3): Next Page walks TkMenuCtrlStatus 6 → 7 (opens page 1) → 8. The
+            // record says "not in a sub-page" at 7, and the page drew the taller main body for that update: a bigger box
+            // for a frame. The states between two pages (7/9/11/13, 15, 3 and back) keep the page last drawn.
+            var root = new VisualElement();
+            var status = new StatusPage(root, null);
+            var st = MakeStatusState();
+            st.CtrlState = 6; st.SubPage = 0; st.Flags |= StatusPageState.FlagInSubPage;
+            status.RenderStagedForTest(st, null, new FakeText(), classic: false);
+            var main = root.Q("status-main-body");
+            var sub = root.Q("status-subpage-body");
+            Assert.That(sub.style.display.value, Is.EqualTo(DisplayStyle.Flex), "page 0 is drawn");
+            Assert.That(main.style.display.value, Is.EqualTo(DisplayStyle.None));
+
+            foreach (uint between in new uint[] { 7, 15, 3 })
+            {
+                st.CtrlState = between; st.SubPage = -1;
+                st.Flags &= unchecked((ushort)~(StatusPageState.FlagInSubPage | StatusPageState.FlagInputReady));
+                status.RenderStagedForTest(st, null, new FakeText(), classic: false);
+                Assert.That(main.style.display.value, Is.EqualTo(DisplayStyle.None), $"ctrl {between}: no main body");
+                Assert.That(sub.style.display.value, Is.EqualTo(DisplayStyle.Flex), $"ctrl {between}: the sub-page stays");
+            }
+
+            st.CtrlState = 8; st.SubPage = 1; st.Flags |= StatusPageState.FlagInSubPage | StatusPageState.FlagInputReady;
+            status.RenderStagedForTest(st, null, new FakeText(), classic: false);
+            Assert.That(sub.style.display.value, Is.EqualTo(DisplayStyle.Flex), "page 1");
+
+            // the game's main page (4) and a closed sub-page draw at once
+            st.CtrlState = 4; st.SubPage = -1; st.Flags &= unchecked((ushort)~StatusPageState.FlagInSubPage);
+            status.RenderStagedForTest(st, null, new FakeText(), classic: false);
+            Assert.That(main.style.display.value, Is.EqualTo(DisplayStyle.Flex), "the main page at 4");
+            Assert.That(sub.style.display.value, Is.EqualTo(DisplayStyle.None));
+        }
+
+        [Test]
+        public void OverdriveKeepsItsBodyOnTheGamesInBetweenStates()
+        {
+            // lane B373 census: TkMenuCtrlLimit passes 4/5 → 6 (mode list) and 7/8 → 9 (overdrive list), 0-2 → 3 (bar)
+            // with the sub-command bar's cursor still on the row picked, so the Transition focus keeps the same body.
+            var root = new VisualElement();
+            var page = new OverdrivePage(root, null);
+            var modes = root.Q("overdrive-modes-grid");
+            var techs = root.Q("overdrive-techs-grid");
+            foreach (var (bar, steps, list, wantModes) in new[]
+            {
+                ((sbyte)1, new uint[] { 3, 4, 5 }, OverdriveFocus.ModesList, true),
+                ((sbyte)0, new uint[] { 3, 7, 8 }, OverdriveFocus.OverdrivesList, false),
+            })
+            {
+                var st = MakeOverdriveState(OverdriveFocus.Bar);
+                st.BarCursor = bar;
+                foreach (uint ctrl in steps)
+                {
+                    st.CtrlState = ctrl;
+                    st.Focus = ctrl == 3 ? OverdriveFocus.Bar : OverdriveFocus.Transition;
+                    page.RenderStagedForTest(st, null, new FakeText(), classic: false);
+                    Assert.That(modes.style.display.value == DisplayStyle.Flex, Is.EqualTo(wantModes), $"bar {bar} ctrl {ctrl}");
+                    Assert.That(techs.style.display.value == DisplayStyle.Flex, Is.EqualTo(!wantModes), $"bar {bar} ctrl {ctrl}");
+                }
+                st.CtrlState = wantModes ? 6u : 9u; st.Focus = list;
+                page.RenderStagedForTest(st, null, new FakeText(), classic: false);
+                Assert.That(modes.style.display.value == DisplayStyle.Flex, Is.EqualTo(wantModes), $"bar {bar} list");
+                // cancel from the list: 2 (restart the bar window) → 3
+                st.CtrlState = 2; st.Focus = OverdriveFocus.Transition;
+                page.RenderStagedForTest(st, null, new FakeText(), classic: false);
+                Assert.That(modes.style.display.value == DisplayStyle.Flex, Is.EqualTo(wantModes), $"bar {bar} ctrl 2");
+            }
+        }
+
+        [Test]
+        public void TheStatusPagesSettledStatesAreTheGamesWaits()
+        {
+            var st = MakeStatusState();
+            foreach (uint c in new uint[] { 4, 6, 8, 10, 12, 14, 16 })
+            {
+                st.CtrlState = c;
+                Assert.That(st.Settled, Is.True, $"TkMenuCtrlStatus waits at {c}");
+            }
+            foreach (uint c in new uint[] { 0, 1, 2, 3, 5, 7, 9, 11, 13, 15, 17, 18, 19 })
+            {
+                st.CtrlState = c;
+                Assert.That(st.Settled, Is.False, $"TkMenuCtrlStatus passes through {c}");
+            }
+        }
+
+        [Test]
         public void StatusPageHasNoFocusableControlUnderItsRightColumnOrAnywhereElse()
         {
             // The page is built once and afterwards only hidden (display: none), never removed. A ScrollView's own
