@@ -691,7 +691,7 @@ mod tests {
         m.u8(SAVE_DATA + off::TOURNEY_STATE, 21);
         m.u16(SAVE_DATA + off::LEAGUE_GOALS, 23); // Tidus
         m.u16(SAVE_DATA + off::LEAGUE_GOALS + 10 * 2, 18); // Bickson
-        m.u16(SAVE_DATA + off::TOURNEY_GOALS + 1 * 2, 6); // Wakka
+        m.u16(SAVE_DATA + off::TOURNEY_GOALS + 2, 6); // Wakka
         m.u8(SAVE_DATA + off::GOAL_LOG, 0); // Tidus live goal 1
         m.u8(SAVE_DATA + off::GOAL_LOG + 1, 100); // Tidus live goal 2
 
