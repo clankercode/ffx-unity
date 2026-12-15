@@ -267,7 +267,7 @@ namespace FFXU.Runtime.Setup
         {
             _chosen = true;
             // Only what the library already holds: the showcase never adds to the load it waits for.
-            if (memory.Pick(model => library.Held("chr", model) != null) is not { } pick) return;
+            if (memory.PickHeld(library) is not { } pick) return;
             if (library.Held("chr", pick.Model) is not { } asset) return;
             (_modelName, _modelLabel) = (pick.Model, pick.Name);
             EnsureStage();
@@ -281,16 +281,17 @@ namespace FFXU.Runtime.Setup
 
         /// <summary>
         /// The model to hold in advance: the one the screen would turn, or the next one once that is on screen.
-        /// Null when the screen is already turning it and no other held model is known.
+        /// Null when the screen is already turning it and no other held model is known. Asked on every frame of the
+        /// screen: the picks are <see cref="ShowcaseMemory.PickHeld"/>, which makes nothing on a call.
         /// </summary>
         private string? WantSpare(ClassicLibrary library, ShowcaseMemory memory, out string label)
         {
             label = "";
-            var best = memory.Pick(model => library.Held("chr", model) != null);
+            var best = memory.PickHeld(library);
             if (best == null) return null;
             if (ShowcaseShown.Length > 0 && best.Model == _modelName)
             {
-                var next = memory.Pick(model => library.Held("chr", model) != null, _modelName);
+                var next = memory.PickHeld(library, _modelName);
                 if (next == null) return null;
                 label = next.Name;
                 return next.Model;

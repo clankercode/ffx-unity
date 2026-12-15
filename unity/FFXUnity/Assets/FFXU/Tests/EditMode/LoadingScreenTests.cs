@@ -1,5 +1,8 @@
+using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.Serialization;
+using System.Threading.Tasks;
 using FFXU.Api;
 using FFXU.Runtime;
 using FFXU.Runtime.Saves;
@@ -190,6 +193,27 @@ namespace FFXU.Tests
             memory.Note(new[] { Actor(0, "w041", 1), Actor(1, "c002"), Actor(2, "f002") }, _ => "Brotherhood");
             Assert.That(memory.Pick(_ => true, "w041")!.Model, Is.EqualTo("f002"), "the next held model, not the one showing");
             Assert.That(memory.Pick(_ => true)!.Model, Is.EqualTo("w041"), "without a skip, the named weapon");
+        }
+
+        [Test]
+        public void PickHeldIsPickOverWhatTheLibraryHolds()
+        {
+            // Lane B378: the loading screen asks every frame, so it hands the memory the library itself and not a
+            // lambda over it (a closure on every call). The pick must be the lambda's.
+            var memory = new ShowcaseMemory();
+            memory.Note(new[] { Actor(0, "w041", 1), Actor(1, "c002"), Actor(2, "f002"), Actor(3, "w042", 1) }, _ => "Brotherhood");
+            var held = new HashSet<string> { "w042", "f002" };
+            // a library that is only its table of loaded models: nothing here asks the game for anything
+            const BindingFlags fields = BindingFlags.Instance | BindingFlags.NonPublic;
+            var library = (ClassicLibrary)FormatterServices.GetUninitializedObject(typeof(ClassicLibrary));
+            var assets = new Dictionary<(string, string), Task<ClassicLibrary.Asset?>>();
+            foreach (string model in held)
+                assets[("chr", model)] = Task.FromResult<ClassicLibrary.Asset?>(
+                    (ClassicLibrary.Asset)FormatterServices.GetUninitializedObject(typeof(ClassicLibrary.Asset)));
+            typeof(ClassicLibrary).GetField("_assets", fields)!.SetValue(library, assets);
+            foreach (string? except in new string?[] { null, "w042", "f002" })
+                Assert.That(memory.PickHeld(library, except), Is.SameAs(memory.Pick(held.Contains, except)),
+                    "PickHeld against Pick, skipping " + (except ?? "nothing"));
         }
 
         [Test]
