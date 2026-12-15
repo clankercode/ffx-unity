@@ -1,0 +1,343 @@
+// FFXU (lane B424, battle-ui-small): shared 2-saturated-rows battle status chip strip with hover tooltips on
+// every chip and on the "+N" overflow chip. Used by both BattleMenuView target rows and SensorView aiming pills.
+#nullable enable
+using System;
+using System.Collections.Generic;
+using System.Text;
+using UnityEngine;
+using UnityEngine.UIElements;
+
+namespace FFXU.Runtime.UI.Battle
+{
+    internal sealed class BattleStatusChipStrip
+    {
+        public const int MaxRows = 2;
+
+        private readonly VisualElement _root;
+        private readonly string _chipClass;
+        private readonly bool _shortLabels;
+        private readonly float _gap;
+        private readonly float _hPad;
+        private readonly float _charWidth;
+        private readonly float _fallbackWidth;
+        private readonly BattleStatusTooltip? _tooltip;
+
+        private readonly List<Label> _chips = new(8);
+        private readonly List<BattleStatusDef> _active = new(16);
+        private readonly List<float> _widths = new(16);
+        private readonly StringBuilder _moreSb = new(64);
+
+        private ulong _mask = ulong.MaxValue;
+        private bool _classic;
+        private int _doom = -1;
+        private bool _shown;
+        private float _measuredWidth = -1f;
+        private int _shownCount;
+        private string _moreTooltip = "";
+        private bool _moreTooltipDirty = true;
+
+        internal VisualElement Root => _root;
+        internal ulong ShownMask => _shown ? _mask : 0UL;
+        internal int ShownChipCount => _shown ? _shownCount : 0;
+        internal int HiddenCount => _shown ? Math.Max(0, _active.Count - _shownCount) : 0;
+
+        internal BattleStatusChipStrip(
+            VisualElement root,
+            string chipClass,
+            bool shortLabels,
+            float gap,
+            float hPad,
+            float charWidth,
+            float fallbackWidth,
+            BattleStatusTooltip? tooltip)
+        {
+            _root = root;
+            _chipClass = chipClass;
+            _shortLabels = shortLabels;
+            _gap = gap;
+            _hPad = hPad;
+            _charWidth = charWidth;
+            _fallbackWidth = fallbackWidth;
+            _tooltip = tooltip;
+
+            _root.RegisterCallback<GeometryChangedEvent>(OnGeometryChanged);
+        }
+
+        private void OnGeometryChanged(GeometryChangedEvent e)
+        {
+            float w = e.newRect.width;
+            if (!float.IsFinite(w) || w <= 1f) return;
+            if (Mathf.Abs(w - _measuredWidth) <= 0.5f) return;
+            _measuredWidth = w;
+            if (_shown && _active.Count > 0) ApplyLayout();
+        }
+
+        internal void Hide()
+        {
+            if (!_shown) return;
+            _shown = false;
+            ClearOwnedTooltip();
+            Ui.Show(_root, false);
+        }
+
+        internal void Render(ulong mask, int doomCount, bool classic)
+        {
+            if (_shown == (mask != 0) && _mask == mask && _classic == classic && _doom == doomCount) return;
+            _mask = mask;
+            _classic = classic;
+            _doom = doomCount;
+            _shown = mask != 0;
+            _root.EnableInClassList("status-classic", classic);
+            Ui.Show(_root, _shown);
+            if (!_shown)
+            {
+                _active.Clear();
+                _shownCount = 0;
+                ClearOwnedTooltip();
+                return;
+            }
+            BattleStatuses.Collect(mask, _active);
+            ApplyLayout();
+        }
+
+        private void ApplyLayout()
+        {
+            int count = _active.Count;
+            if (count == 0)
+            {
+                _shownCount = 0;
+                for (int i = 0; i < _chips.Count; i++) Ui.Show(_chips[i], false);
+                ClearOwnedTooltip();
+                return;
+            }
+
+            float avail = _measuredWidth > 1f ? _measuredWidth : _fallbackWidth;
+            // Small conservative margin so fractional panel scaling never spills "+N" onto a 3rd row.
+            float budget = Math.Max(1f, avail - 2f);
+
+            // Ensure at least one chip exists for MeasureTextSize when attached to a live panel.
+            Label sample = EnsureChip(0);
+            _widths.Clear();
+            for (int i = 0; i < count; i++)
+            {
+                var def = _active[i];
+                string text = BattleStatuses.ChipText(def, _shortLabels ? def.ShortLabel : def.Label, _doom);
+                _widths.Add(MeasureChipWidth(sample, text));
+            }
+            float moreWidth = MeasureChipWidth(sample, count >= 10 ? "+10" : "+9");
+            int shown = PackRows(_widths, count, budget, _gap, moreWidth, MaxRows);
+            _shownCount = shown;
+            _moreTooltipDirty = true;
+
+            for (int i = 0; i < shown; i++)
+            {
+                var def = _active[i];
+                var chip = EnsureChip(i);
+                Ui.Show(chip, true);
+                Ui.Text(chip, BattleStatuses.ChipText(def, _shortLabels ? def.ShortLabel : def.Label, _doom));
+                string wantCss = def.CssClass;
+                for (int c = 0; c < BattleStatuses.AllCssClasses.Length; c++)
+                    chip.EnableInClassList(BattleStatuses.AllCssClasses[c], BattleStatuses.AllCssClasses[c] == wantCss);
+                chip.EnableInClassList("status-pill-more", false);
+            }
+
+            int used = shown;
+            if (count > shown)
+            {
+                var more = EnsureChip(used++);
+                Ui.Show(more, true);
+                Ui.Text(more, MoreLabel(count - shown));
+                for (int c = 0; c < BattleStatuses.AllCssClasses.Length; c++)
+                    more.EnableInClassList(BattleStatuses.AllCssClasses[c], false);
+                more.EnableInClassList("status-pill-more", true);
+            }
+
+            for (int i = used; i < _chips.Count; i++)
+            {
+                Ui.Show(_chips[i], false);
+                _tooltip?.Hide(_chips[i]);
+            }
+
+            // If the user is currently hovering one of our visible chips, keep its tooltip text in sync (e.g. Doom tick).
+            if (_tooltip != null && _tooltip.IsShown)
+            {
+                for (int i = 0; i < used; i++)
+                {
+                    if (_tooltip.IsOwnedBy(_chips[i]))
+                    {
+                        _tooltip.RefreshText(_chips[i], TooltipTextForChipIndex(i));
+                        break;
+                    }
+                }
+            }
+        }
+
+        private float MeasureChipWidth(Label sample, string text)
+        {
+            if (sample.panel != null)
+            {
+                float w = sample.MeasureTextSize(text, 0f, VisualElement.MeasureMode.Undefined, 0f, VisualElement.MeasureMode.Undefined).x;
+                if (float.IsFinite(w) && w > 0.1f) return w + _hPad;
+            }
+            return text.Length * _charWidth + _hPad;
+        }
+
+        private Label EnsureChip(int index)
+        {
+            while (_chips.Count <= index)
+            {
+                int slot = _chips.Count;
+                var chip = Ui.Label(_root, _chipClass);
+                chip.pickingMode = PickingMode.Position;
+                chip.userData = slot;
+                chip.RegisterCallback<PointerEnterEvent>(OnChipEnter);
+                chip.RegisterCallback<PointerMoveEvent>(OnChipMove);
+                chip.RegisterCallback<PointerLeaveEvent>(OnChipLeave);
+                Ui.Show(chip, false);
+                _chips.Add(chip);
+            }
+            return _chips[index];
+        }
+
+        private void OnChipEnter(PointerEnterEvent e)
+        {
+            if (_tooltip == null || e.currentTarget is not Label chip || chip.userData is not int idx) return;
+            string tip = TooltipTextForChipIndex(idx);
+            if (tip.Length > 0) _tooltip.Show(chip, tip, e.position);
+        }
+
+        private void OnChipMove(PointerMoveEvent e)
+        {
+            if (_tooltip == null || e.currentTarget is not Label chip || chip.userData is not int idx) return;
+            if (_tooltip.IsOwnedBy(chip))
+            {
+                _tooltip.Move(chip, e.position);
+            }
+            else
+            {
+                string tip = TooltipTextForChipIndex(idx);
+                if (tip.Length > 0) _tooltip.Show(chip, tip, e.position);
+            }
+        }
+
+        private void OnChipLeave(PointerLeaveEvent e)
+        {
+            if (_tooltip == null || e.currentTarget is not Label chip) return;
+            _tooltip.Hide(chip);
+        }
+
+        internal string TooltipTextForChipIndex(int index)
+        {
+            if (!_shown || _active.Count == 0) return "";
+            if ((uint)index < (uint)_shownCount)
+                return BattleStatuses.TooltipName(_active[index], _doom);
+            if (index == _shownCount && _active.Count > _shownCount)
+                return BuildMoreTooltip();
+            return "";
+        }
+
+        /// <summary>For EditMode and live self-tests: triggers hover tooltip on visible chip <paramref name="index"/> at local pointer <paramref name="pointerLocal"/>.</summary>
+        internal bool HoverChipForTest(int index, Vector2 pointerLocal)
+        {
+            if (_tooltip == null || !_shown) return false;
+            int totalVisible = _shownCount + (_active.Count > _shownCount ? 1 : 0);
+            if ((uint)index >= (uint)totalVisible || index >= _chips.Count) return false;
+            string tip = TooltipTextForChipIndex(index);
+            if (tip.Length == 0) return false;
+            _tooltip.ShowAtLocal(_chips[index], tip, pointerLocal);
+            return true;
+        }
+
+        private string BuildMoreTooltip()
+        {
+            if (!_moreTooltipDirty) return _moreTooltip;
+            _moreTooltipDirty = false;
+            _moreSb.Clear();
+            for (int i = _shownCount; i < _active.Count; i++)
+            {
+                if (_moreSb.Length > 0) _moreSb.Append('\n');
+                _moreSb.Append(BattleStatuses.TooltipName(_active[i], _doom));
+            }
+            _moreTooltip = _moreSb.ToString();
+            return _moreTooltip;
+        }
+
+        private void ClearOwnedTooltip()
+        {
+            if (_tooltip == null || !_tooltip.IsShown) return;
+            for (int i = 0; i < _chips.Count; i++)
+                _tooltip.Hide(_chips[i]);
+        }
+
+        /// <summary>
+        /// Pure 2-row greedy packer: fits all <paramref name="count"/> chips within <paramref name="maxRows"/> rows
+        /// when possible (no "+N" chip), otherwise returns the largest prefix K such that chips [0..K) plus the "+N"
+        /// chip (of width <paramref name="moreWidth"/>) saturate up to <paramref name="maxRows"/> rows.
+        /// </summary>
+        public static int PackRows(
+            IReadOnlyList<float> chipWidths,
+            int count,
+            float availableWidth,
+            float gap,
+            float moreWidth,
+            int maxRows = MaxRows)
+        {
+            if (count <= 0) return 0;
+            if (availableWidth <= 1f || maxRows <= 0) return count;
+            if (FitsInRows(chipWidths, count, false, availableWidth, gap, moreWidth, maxRows))
+                return count;
+            for (int k = count - 1; k >= 0; k--)
+            {
+                if (FitsInRows(chipWidths, k, true, availableWidth, gap, moreWidth, maxRows))
+                    return k;
+            }
+            return 0;
+        }
+
+        private static bool FitsInRows(
+            IReadOnlyList<float> chipWidths,
+            int take,
+            bool addMore,
+            float availableWidth,
+            float gap,
+            float moreWidth,
+            int maxRows)
+        {
+            int row = 0;
+            float x = 0f;
+            for (int i = 0; i < take; i++)
+            {
+                float w = chipWidths[i];
+                if (x > 0f && x + gap + w > availableWidth)
+                {
+                    row++;
+                    if (row >= maxRows) return false;
+                    x = w;
+                }
+                else
+                {
+                    x = x > 0f ? x + gap + w : w;
+                }
+            }
+            if (addMore)
+            {
+                if (x > 0f && x + gap + moreWidth > availableWidth)
+                {
+                    row++;
+                    if (row >= maxRows) return false;
+                }
+            }
+            return true;
+        }
+
+        private static readonly string[] MoreLabels = MakeMore();
+        private static string[] MakeMore()
+        {
+            var a = new string[40];
+            for (int i = 0; i < a.Length; i++) a[i] = "+" + i;
+            return a;
+        }
+        private static string MoreLabel(int extra) =>
+            (uint)extra < (uint)MoreLabels.Length ? MoreLabels[extra] : "+";
+    }
+}

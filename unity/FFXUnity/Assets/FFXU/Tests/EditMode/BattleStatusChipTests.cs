@@ -262,5 +262,156 @@ namespace FFXU.Tests
             Allocations.None("target list status strips, the frame the Doom count ticks", pass);
             Assert.That(menu.RowTags(), Is.EqualTo(new[] { "Doom (4)" }));
         }
+
+        // ---- lane B424: 2 saturated rows before "+N" and hover tooltips (bottom-left at mouse) ---------------------
+
+        [Test]
+        public void TargetListFiveStatusesShowAllWithoutPlusOne()
+        {
+            // Owner report 2026-12-16_0015_nagi00_a: Pro, Shl, Ref, Hst, Rgn showed "+1" even though there was plenty of room.
+            using var menu = new Menu();
+            menu.Battler.StatusMask = Mask(
+                BattleStatuses.BitProtect,
+                BattleStatuses.BitShell,
+                BattleStatuses.BitReflect,
+                BattleStatuses.BitHaste,
+                BattleStatuses.BitRegen);
+            menu.Battler.DoomCounter = 0;
+
+            menu.MenuView.Render(menu.Snap, menu.Text);
+            Assert.That(menu.RowTags(), Is.EqualTo(new[] { "Pro", "Shl", "Ref", "Hst", "Rgn" }),
+                "5 statuses must all show directly with no +1 overflow chip");
+        }
+
+        [Test]
+        public void TargetListWrapsTwoRowsBeforeOverflowChipAndExposesHoverTooltips()
+        {
+            using var menu = new Menu();
+            // 10 statuses: must fit across 2 rows with no "+N" chip.
+            menu.Battler.StatusMask = Mask(
+                BattleStatuses.BitProtect,
+                BattleStatuses.BitShell,
+                BattleStatuses.BitReflect,
+                BattleStatuses.BitHaste,
+                BattleStatuses.BitRegen,
+                BattleStatuses.BitAutoLife,
+                BattleStatuses.BitNulBlaze,
+                BattleStatuses.BitNulTide,
+                BattleStatuses.BitNulShock,
+                BattleStatuses.BitNulFrost);
+            menu.Battler.DoomCounter = 0;
+
+            menu.MenuView.Render(menu.Snap, menu.Text);
+            var tenTags = menu.RowTags();
+            Assert.That(tenTags.Count, Is.EqualTo(10), "10 statuses fit in 2 rows without +N");
+            Assert.That(tenTags[tenTags.Count - 1], Does.Not.StartWith("+"));
+
+            // 18 statuses: saturates 2 rows, then appends "+X" for the remaining hidden statuses.
+            menu.Battler.StatusMask |= Mask(
+                BattleStatuses.BitShield,
+                BattleStatuses.BitBoost,
+                BattleStatuses.BitDefend,
+                BattleStatuses.BitGuard,
+                BattleStatuses.BitSentinel,
+                BattleStatuses.BitPowerBreak,
+                BattleStatuses.BitMagicBreak,
+                BattleStatuses.BitArmorBreak);
+
+            menu.MenuView.Render(menu.Snap, menu.Text);
+            var manyTags = menu.RowTags();
+            Assert.That(manyTags.Count, Is.GreaterThan(5), "2 saturated rows must display well more than 4 chips before +X");
+            Assert.That(manyTags[manyTags.Count - 1], Does.StartWith("+"), "overflow past 2 rows ends with +X chip");
+
+            // Status chips must be hoverable (PickingMode.Position) so mouse hover can drive the status tooltip.
+            var strip = menu.MenuView.Targets.RowElement(0)!.Q(className: "target-statuses")!;
+            for (int i = 0; i < strip.childCount; i++)
+            {
+                if (strip[i].style.display.value == DisplayStyle.None) continue;
+                Assert.That(strip[i].pickingMode, Is.EqualTo(PickingMode.Position),
+                    $"visible status chip {i} must accept pointer hover");
+            }
+
+            // Hovering the first chip ("Pro") shows full name "Protect"; hovering "+N" lists all hidden statuses.
+            var targetStrip = menu.MenuView.TargetStatusStripAt(0);
+            Assert.That(targetStrip, Is.Not.Null);
+            Assert.That(targetStrip!.HiddenCount, Is.GreaterThan(0));
+            Assert.That(targetStrip.HoverChipForTest(0, new Vector2(120f, 500f)), Is.True);
+            Assert.That(menu.MenuView.StatusTooltip.IsShown, Is.True);
+            Assert.That(menu.MenuView.StatusTooltip.CurrentText, Is.EqualTo("Protect"));
+
+            // Hovering "+N" shows every hidden status by full name (including unabbreviated "Power Break" / "Armor Break").
+            int moreIdx = targetStrip.ShownChipCount;
+            Assert.That(targetStrip.HoverChipForTest(moreIdx, new Vector2(240f, 500f)), Is.True);
+            string moreTip = menu.MenuView.StatusTooltip.CurrentText;
+            Assert.That(moreTip, Does.Contain("Armor Break"), "hidden Break status must appear by full name in +N tooltip");
+            Assert.That(moreTip.Split('\n').Length, Is.EqualTo(targetStrip.HiddenCount),
+                "+N tooltip must list every hidden status");
+        }
+
+        [Test]
+        public void StatusChipPackRowsSaturatesTwoRowsBeforeOverflowAndTooltipAnchorsBottomLeftAtMouse()
+        {
+            // Width 100, chip width 30, gap 3: 3 chips per row (30+3+30+3+30 = 96 <= 100) -> 6 chips fit in 2 rows.
+            var w6 = new float[] { 30, 30, 30, 30, 30, 30 };
+            Assert.That(BattleStatusChipStrip.PackRows(w6, 6, 100f, 3f, 28f, maxRows: 2), Is.EqualTo(6),
+                "6 chips saturate 2 rows cleanly with no +N");
+
+            // 7 chips: 3 on row 1, 2 on row 2 + "+2" (28px) -> 5 chips shown directly + "+2" on row 2.
+            var w7 = new float[] { 30, 30, 30, 30, 30, 30, 30 };
+            Assert.That(BattleStatusChipStrip.PackRows(w7, 7, 100f, 3f, 28f, maxRows: 2), Is.EqualTo(5),
+                "7th chip overflows row 2, so 5 chips + +2 saturate both rows");
+
+            // Tooltip placement: bottom-left corner (x, y + h) equals pointer (mouse overlaps ~0% of tooltip).
+            var pointer = new Vector2(320f, 640f);
+            var tipSize = new Vector2(110f, 44f);
+            var screen = new Vector2(1280f, 720f);
+            var pos = BattleStatusTooltip.PlaceBottomLeftAtPointer(pointer, tipSize, screen);
+            Assert.That(pos.x, Is.EqualTo(pointer.x).Within(0.01f), "tooltip left edge sits at mouse X");
+            Assert.That(pos.y + tipSize.y, Is.EqualTo(pointer.y).Within(0.01f), "tooltip bottom edge sits at mouse Y");
+
+            // Edge clamping near top-right keeps tooltip on screen.
+            var topRight = BattleStatusTooltip.PlaceBottomLeftAtPointer(new Vector2(1250f, 20f), tipSize, screen);
+            Assert.That(topRight.x + tipSize.x, Is.LessThanOrEqualTo(screen.x - 5.9f));
+            Assert.That(topRight.y, Is.GreaterThanOrEqualTo(5.9f));
+        }
+
+        [Test]
+        public void SensorAimingBoxPillsWrapTwoRowsAndShowTooltipOnHover()
+        {
+            var root = new VisualElement();
+            var helpBox = new VisualElement();
+            var helpLabel = new Label();
+            helpBox.Add(helpLabel);
+            root.Add(helpBox);
+            var tooltip = new BattleStatusTooltip(root, false);
+            try
+            {
+                var view = new SensorView(root, helpBox, helpLabel, false, null, tooltip);
+                var text = new UiText();
+                var sensor = NoSensor();
+                var target = new BattlerInfo
+                {
+                    Index = 0,
+                    HasStatusMask = true,
+                    HasStatusCounters = true,
+                    DoomCounter = 4,
+                    StatusMask = Mask(
+                        BattleStatuses.BitProtect,
+                        BattleStatuses.BitShell,
+                        BattleStatuses.BitPowerBreak,
+                        BattleStatuses.BitDoom),
+                };
+
+                Assert.That(view.RenderTargetHelp(text, sensor, target, battleActive: true, magicId: 0), Is.True);
+                Assert.That(view.StatusStrip.HoverChipForTest(2, new Vector2(200f, 400f)), Is.True);
+                Assert.That(tooltip.CurrentText, Is.EqualTo("Power Break"));
+                Assert.That(view.StatusStrip.HoverChipForTest(3, new Vector2(220f, 400f)), Is.True);
+                Assert.That(tooltip.CurrentText, Is.EqualTo("Doom (4)"));
+            }
+            finally
+            {
+                tooltip.Dispose();
+            }
+        }
     }
 }
