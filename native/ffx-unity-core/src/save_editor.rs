@@ -63,6 +63,18 @@ const SAVE_SCREEN_STATE: u32 = 0x00cc_b994;
 const SAVE_SCREEN_IS_SAVE: u32 = 0x00cc_b99c;
 /// `GetU32_00c5a084` (`0x008be320`, `TOMenuTryOpen`): nonzero while the field Triangle menu is enabled.
 pub const MENU_ENABLED_GLOBAL: u32 = 0x00c5_a084;
+
+/// True when the player was started with `--selftest-save-editor` (whole, or
+/// with `=`). Used to allow `ffxu_selfcheck_full_gauge` during the lane B416
+/// live Ronso Rage battle verification without widening it to normal play.
+#[must_use]
+pub fn self_check_running<A: AsRef<std::ffi::OsStr>>(args: impl IntoIterator<Item = A>) -> bool {
+    args.into_iter().any(|a| {
+        a.as_ref().to_str().is_some_and(|a| {
+            a == "--selftest-save-editor" || a.starts_with("--selftest-save-editor=")
+        })
+    })
+}
 /// Field event control work 0 (`g_AtelCtrlWorks[0]`, `AtelGetHyoukaMenuEnable` `0x0086bae0`).
 pub const CTRL_WORKS: u32 = 0x0132_5ba0;
 
@@ -72,6 +84,37 @@ pub const OMEGA_CHESTS_01_OFFSET: u32 = 0x03bf; // storage 0 +0x01d2[1]
 pub const LAST_SAVE_SPHERE_MAP_OFFSET: u32 = 0x0c54; // storage 0 +0x0a68 (u32)
 pub const AIRSHIP_DEST_OFFSET: u32 = 0x0c81; // storage 0 +0x0a95 (u8[2])
 pub const PRIMER_KNOWN_OFFSET: u32 = 0x3d10; // u32 bitmask of 26 primers
+
+/// `g_SaveSharedCommands` (`0x011307fc` = `g_SaveData + 0x3d6c`, 16 `u16` words; commands `>= 0x3060` in
+/// `MsGetSaveCommand` / `MsSetSaveCommand` `0x00785c50`). Kimahri's 12 Ronso Rages (`0x3068..=0x3073`) live across
+/// `g_SaveData + 0x3d6d` (bits `0..=7` for `0x3068..=0x306f`) and `g_SaveData + 0x3d6e` (bits `0..=3` for
+/// `0x3070..=0x3073`); Kimahri's `g_PlySave[3]` record is untouched.
+pub const SHARED_COMMANDS_OFFSET: u32 = 0x3d6c;
+pub const KIMAHRI_CHR: u8 = 3;
+pub const RONSO_RAGE_FIRST: u16 = 0x3068;
+pub const RONSO_RAGE_LAST: u16 = 0x3073;
+pub const RONSO_RAGE_COUNT: usize = 12;
+
+/// Starting Ronso Rages (`0x3068`, `0x3069`): locking them is refused so Kimahri always keeps at least one learned
+/// Overdrive (`MsSetRamChrAbility` disables Overdrive group `0xe` if zero Rages are learned, and `0x3068` cannot be
+/// re-learned via Lancet from any monster).
+#[must_use]
+pub const fn is_starting_ronso_rage(cmd: u16) -> bool {
+    cmd == RONSO_RAGE_FIRST || cmd == RONSO_RAGE_FIRST + 1
+}
+
+/// Maps a Ronso Rage command ID (`0x3068..=0x3073`) to its exact `(save_offset, bit_mask)` byte inside `g_SaveData`,
+/// matching `MsGetSaveCommand` / `MsSetSaveCommand` (`ffx_battle::save::command_flag`).
+#[must_use]
+pub const fn ronso_rage_byte_bit(cmd: u16) -> Option<(u32, u8)> {
+    if cmd < RONSO_RAGE_FIRST || cmd > RONSO_RAGE_LAST {
+        return None;
+    }
+    let idx = (cmd - 0x3060) as u32;
+    let byte_off = SHARED_COMMANDS_OFFSET + (idx / 8);
+    let bit_mask = 1u8 << (idx % 8);
+    Some((byte_off, bit_mask))
+}
 
 /// Bitmask of all 4 minigame chest clusters in `g_SaveData + 0x03be` (bits 3..=6).
 pub const OMEGA_MINIGAME_CLUSTER_MASK: u8 = 0x08 | 0x10 | 0x20 | 0x40;
@@ -524,12 +567,48 @@ pub fn read_omega_json(src: &impl Source) -> Option<Value> {
     }))
 }
 
-/// Reads a named section (`"party"` or `"omega"`).
+/// Reads Kimahri's 12 Ronso Rages (`0x3068..=0x3073`) from `g_SaveSharedCommands` (`g_SaveData + 0x3d6d..=0x3d6e`),
+/// or `None` when no game is loaded. Command display names are resolved by the host from the game's own command text at
+/// run time and are never hardcoded here.
+#[must_use]
+pub fn read_ronso_json(src: &impl Source) -> Option<Value> {
+    if !game_loaded(src) {
+        return None;
+    }
+    let kimahri_flags = read_u8(src, ply(KIMAHRI_CHR) + PLY_FLAGS)?;
+    let kimahri_joined = (kimahri_flags & PLY_FLAG_JOIN) != 0;
+    let mut rages = Vec::with_capacity(RONSO_RAGE_COUNT);
+    let mut unlocked_count = 0u32;
+    for cmd in RONSO_RAGE_FIRST..=RONSO_RAGE_LAST {
+        let (save_offset, bit_mask) = ronso_rage_byte_bit(cmd)?;
+        let byte = read_u8(src, SAVE_DATA_BASE + save_offset)?;
+        let unlocked = (byte & bit_mask) != 0;
+        if unlocked {
+            unlocked_count += 1;
+        }
+        rages.push(json!({
+            "cmd": cmd,
+            "unlocked": unlocked,
+            "starting": is_starting_ronso_rage(cmd),
+            "save_offset": save_offset,
+            "bit_mask": bit_mask,
+        }));
+    }
+    Some(json!({
+        "kimahri_joined": kimahri_joined,
+        "unlocked_count": unlocked_count,
+        "total": RONSO_RAGE_COUNT,
+        "rages": rages,
+    }))
+}
+
+/// Reads a named section (`"party"`, `"omega"`, or `"ronso"`).
 /// Returns `Ok(Some(json))` when loaded, `Ok(None)` when no game is loaded, or `Err` for an unknown section.
 pub fn read_section(src: &impl Source, section: &str) -> Result<Option<Value>, String> {
     match section {
         "party" => Ok(read_party_json(src)),
         "omega" => Ok(read_omega_json(src)),
+        "ronso" => Ok(read_ronso_json(src)),
         _ => Err(format!("unknown save editor section '{section}'")),
     }
 }
@@ -547,6 +626,8 @@ pub enum SaveEdit {
     SetChestFlag { id: String, opened: bool },
     /// Clear all 4 Omega Ruins minigame chest cluster bits (`0x08|0x10|0x20|0x40`) in `g_SaveData + 0x03be`.
     ResetOmegaMinigame,
+    /// Unlock or lock one of Kimahri's Ronso Rages (`0x3068..=0x3073`) in `g_SaveSharedCommands`.
+    SetRonsoRage { cmd: u16, unlocked: bool },
 }
 
 /// Parses and validates a JSON edit request before queuing it.
@@ -588,6 +669,23 @@ pub fn parse_edit(request_json: &str) -> Result<SaveEdit, String> {
             Ok(SaveEdit::SetChestFlag { id: id.to_string(), opened })
         }
         "reset_omega_minigame" => Ok(SaveEdit::ResetOmegaMinigame),
+        "set_ronso_rage" => {
+            let cmd_u64 = v
+                .get("cmd")
+                .and_then(Value::as_u64)
+                .ok_or_else(|| "set_ronso_rage: 'cmd' must be a command id in 0x3068..=0x3073".to_string())?;
+            let Ok(cmd) = u16::try_from(cmd_u64) else {
+                return Err(format!("set_ronso_rage: command id {cmd_u64} out of range (0x3068..=0x3073)"));
+            };
+            if ronso_rage_byte_bit(cmd).is_none() {
+                return Err(format!("set_ronso_rage: command id 0x{cmd:04x} is not a Ronso Rage (0x3068..=0x3073)"));
+            }
+            let unlocked = v
+                .get("unlocked")
+                .and_then(Value::as_bool)
+                .ok_or_else(|| "set_ronso_rage: 'unlocked' must be a boolean".to_string())?;
+            Ok(SaveEdit::SetRonsoRage { cmd, unlocked })
+        }
         _ => Err(format!("unknown save edit op '{op}'")),
     }
 }
@@ -696,6 +794,7 @@ pub fn apply_edit(save: &mut impl SaveBackend, edit: &SaveEdit) -> Result<Value,
         SaveEdit::SetPartySlot { chr, slot } => apply_party_slot(save, *chr, *slot),
         SaveEdit::SetChestFlag { id, opened } => apply_chest_flag(save, id, *opened),
         SaveEdit::ResetOmegaMinigame => apply_reset_omega_minigame(save),
+        SaveEdit::SetRonsoRage { cmd, unlocked } => apply_ronso_rage(save, *cmd, *unlocked),
     }
 }
 
@@ -866,6 +965,34 @@ fn apply_reset_omega_minigame(save: &mut impl SaveBackend) -> Result<Value, Stri
         "bits_after": bits_after,
         "changed": bits_before != bits_after,
         "reload_needed": reload_needed,
+    }))
+}
+
+fn apply_ronso_rage(save: &mut impl SaveBackend, cmd: u16, unlocked: bool) -> Result<Value, String> {
+    let Some((save_offset, bit_mask)) = ronso_rage_byte_bit(cmd) else {
+        return Err(format!("command id 0x{cmd:04x} is not a Ronso Rage (0x3068..=0x3073)"));
+    };
+    if !unlocked && is_starting_ronso_rage(cmd) {
+        return Err("starting Ronso Rages cannot be locked".into());
+    }
+    let addr = SAVE_DATA_BASE + save_offset;
+    let old = save.read_byte(addr);
+    let unlocked_before = (old & bit_mask) != 0;
+    let new = if unlocked { old | bit_mask } else { old & !bit_mask };
+    if new != old {
+        save.write_byte(addr, new);
+    }
+    let unlocked_after = (save.read_byte(addr) & bit_mask) != 0;
+    Ok(json!({
+        "ok": true,
+        "op": "set_ronso_rage",
+        "cmd": cmd,
+        "starting": is_starting_ronso_rage(cmd),
+        "unlocked_before": unlocked_before,
+        "unlocked_after": unlocked_after,
+        "changed": unlocked_before != unlocked_after,
+        "save_offset": save_offset,
+        "bit_mask": bit_mask,
     }))
 }
 
@@ -1312,5 +1439,101 @@ mod tests {
             assert_eq!(entry.bit_mask, mask, "bit_mask mismatch for {}", entry.id);
             assert_eq!(entry.takara, takara.as_slice(), "takara mismatch for {}", entry.id);
         }
+    }
+
+    #[test]
+    fn ronso_rage_unlock_and_lock_write_only_the_single_named_bit() {
+        let mut save = MemBackend::new(u32::from(OMEG00_MAP));
+        // Sentinel bytes around g_SaveSharedCommands (0x3d6c..0x3d8c) and in Kimahri's ply_save[3]
+        save.mem.write(SAVE_DATA_BASE + SHARED_COMMANDS_OFFSET, 0x55u8);
+        save.mem.write(SAVE_DATA_BASE + SHARED_COMMANDS_OFFSET + 1, 0x03u8); // starting 0x3068, 0x3069 set
+        save.mem.write(SAVE_DATA_BASE + SHARED_COMMANDS_OFFSET + 2, 0xa0u8); // high nibble unrelated commands
+        save.mem.write(SAVE_DATA_BASE + SHARED_COMMANDS_OFFSET + 3, 0x77u8);
+        let kimahri_before: Vec<u8> = (0..PLY_SAVE_SIZE).map(|o| save.mem.read::<u8>(ply(KIMAHRI_CHR) + o)).collect();
+
+        // Check every non-starting Ronso Rage (0x306a..=0x3073) across both bytes (0x3d6d and 0x3d6e)
+        for cmd in (RONSO_RAGE_FIRST + 2)..=RONSO_RAGE_LAST {
+            let (off, mask) = ronso_rage_byte_bit(cmd).expect("valid rage");
+            let addr = SAVE_DATA_BASE + off;
+            let before_region: Vec<u8> = (0..16u32).map(|o| save.mem.read::<u8>(SAVE_DATA_BASE + SHARED_COMMANDS_OFFSET + o)).collect();
+
+            let res = apply_edit(&mut save, &SaveEdit::SetRonsoRage { cmd, unlocked: true }).expect("unlock rage");
+            assert_eq!(res["unlocked_before"], false);
+            assert_eq!(res["unlocked_after"], true);
+            assert_eq!(res["changed"], true);
+            assert_eq!(ffx_battle::save::bridge::ms_get_save_command(&mut save.mem, i32::from(KIMAHRI_CHR), u32::from(cmd)), 1);
+
+            for (i, &b) in before_region.iter().enumerate() {
+                let cur = save.mem.read::<u8>(SAVE_DATA_BASE + SHARED_COMMANDS_OFFSET + i as u32);
+                if SAVE_DATA_BASE + SHARED_COMMANDS_OFFSET + i as u32 == addr {
+                    assert_eq!(cur, b | mask, "cmd 0x{cmd:04x} must set only bit 0x{mask:02x}");
+                } else {
+                    assert_eq!(cur, b, "cmd 0x{cmd:04x} modified unrelated shared command byte +{i}");
+                }
+            }
+
+            let res2 = apply_edit(&mut save, &SaveEdit::SetRonsoRage { cmd, unlocked: false }).expect("lock rage");
+            assert_eq!(res2["unlocked_before"], true);
+            assert_eq!(res2["unlocked_after"], false);
+            assert_eq!(res2["changed"], true);
+            assert_eq!(ffx_battle::save::bridge::ms_get_save_command(&mut save.mem, i32::from(KIMAHRI_CHR), u32::from(cmd)), 0);
+            for (i, &b) in before_region.iter().enumerate() {
+                assert_eq!(save.mem.read::<u8>(SAVE_DATA_BASE + SHARED_COMMANDS_OFFSET + i as u32), b);
+            }
+        }
+
+        // Kimahri's ply_save[3] must be completely untouched
+        let kimahri_after: Vec<u8> = (0..PLY_SAVE_SIZE).map(|o| save.mem.read::<u8>(ply(KIMAHRI_CHR) + o)).collect();
+        assert_eq!(kimahri_before, kimahri_after, "ply_save[3] must not be modified by Ronso Rage edits");
+    }
+
+    #[test]
+    fn ronso_rage_refuses_locking_starting_rages_and_invalid_ids() {
+        assert!(parse_edit(r#"{"op":"set_ronso_rage","cmd":12391,"unlocked":true}"#).is_err()); // 0x3067
+        assert!(parse_edit(r#"{"op":"set_ronso_rage","cmd":12404,"unlocked":true}"#).is_err()); // 0x3074
+        assert!(parse_edit(r#"{"op":"set_ronso_rage","cmd":12392,"unlocked":"yes"}"#).is_err());
+        assert_eq!(
+            parse_edit(r#"{"op":"set_ronso_rage","cmd":12403,"unlocked":true}"#).unwrap(),
+            SaveEdit::SetRonsoRage { cmd: 0x3073, unlocked: true }
+        );
+
+        let mut save = MemBackend::new(u32::from(OMEG00_MAP));
+        // Locking either starting Rage (0x3068, 0x3069) is refused without modifying any byte
+        save.mem.write(SAVE_DATA_BASE + SHARED_COMMANDS_OFFSET + 1, 0x03u8);
+        for cmd in [RONSO_RAGE_FIRST, RONSO_RAGE_FIRST + 1] {
+            let err = apply_edit(&mut save, &SaveEdit::SetRonsoRage { cmd, unlocked: false }).unwrap_err();
+            assert!(err.contains("starting Ronso Rages cannot be locked"), "got: {err}");
+        }
+        assert_eq!(save.mem.read::<u8>(SAVE_DATA_BASE + SHARED_COMMANDS_OFFSET + 1), 0x03u8);
+
+        // Unlocking a starting Rage (e.g. repairing a save that cleared it) is allowed
+        save.mem.write(SAVE_DATA_BASE + SHARED_COMMANDS_OFFSET + 1, 0x00u8);
+        let ok = apply_edit(&mut save, &SaveEdit::SetRonsoRage { cmd: RONSO_RAGE_FIRST, unlocked: true }).unwrap();
+        assert_eq!(ok["unlocked_after"], true);
+        assert_eq!(save.mem.read::<u8>(SAVE_DATA_BASE + SHARED_COMMANDS_OFFSET + 1), 0x01u8);
+    }
+
+    #[test]
+    fn ronso_rage_ids_match_shipped_status_rom() {
+        let Some(dir) = crate::test_support::game_dir("save_editor::ronso_rage_ids_match_shipped_status_rom") else {
+            return;
+        };
+        let importer = ffx_import::Importer::open(&dir).expect("open game archive");
+        let bytes = importer
+            .read("ffx_ps2/ffx/master/jppc/battle/kernel/st_number.bin")
+            .expect("read st_number.bin");
+        let table = ffx_kernel::Table::parse(&bytes).expect("parse st_number.bin");
+        let mut ids = Vec::new();
+        for id in table.ids() {
+            if let Some(rec) = table.record(id)
+                && rec.len() >= 4
+                && rec[0] == KIMAHRI_CHR
+                && rec[1] == 0
+            {
+                ids.push(u16::from_le_bytes([rec[2], rec[3]]));
+            }
+        }
+        let expected: Vec<u16> = (RONSO_RAGE_FIRST..=RONSO_RAGE_LAST).collect();
+        assert_eq!(ids, expected, "st_number.bin Kimahri Ronso Rages must be 0x3068..=0x3073");
     }
 }
