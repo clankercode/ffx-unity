@@ -103,9 +103,11 @@ impl Boundary {
         let mut state = self.state();
         let mut held_at = None;
         let mut wall_hold = None;
+        let mut pause_wall_start = None;
         while state.requested && !state.stopping && state.steps == 0 && state.pending.is_empty() {
             state.parked = true;
             held_at.get_or_insert_with(|| shared.clock.now());
+            pause_wall_start.get_or_insert_with(Instant::now);
             if shared.clock.is_real() {
                 wall_hold.get_or_insert_with(crate::input_timing::begin_wall_hold);
             }
@@ -121,6 +123,10 @@ impl Boundary {
         }
         state.parked = false;
         drop(wall_hold);
+        if let Some(started) = pause_wall_start {
+            #[allow(clippy::cast_possible_truncation)]
+            crate::host_cost::note_pause_hold(started.elapsed().as_nanos() as u64);
+        }
         if !state.stopping {
             // A job batch gets one update of its own only if no explicit step
             // already permits this update. Jobs arriving later wait for the next boundary.
@@ -1189,7 +1195,7 @@ fn run_game(
     census.track("orbit_camera", &mut table, crate::orbit_camera::register); // lane B380: ambient polar camera orbits at x1 speed
     census.track("ap_share", &mut table, crate::ap_share::register); // optional full-party AP share at battle end
     census.track("speed_up", &mut table, crate::speed_up::register); // lane B351: speed above x1 folds ticks in every room (before host_cost, which counts its answer)
-    census.track("host_cost", &mut table, crate::host_cost::register); // lane N3: only with FFXU_HOST_COST=1
+    census.track("host_cost", &mut table, crate::host_cost::register); // lane N3 + B433: always chained, atomic-gated (off = no recording)
     census.track("load_stalls", &mut table, crate::load_stalls::register); // lane B206: load-stall diagnostics & fixes
     census.track("world_skip", &mut table, crate::world_skip::register); // lane N3: the game's world draw, which FFXU never shows
     census.track("skeleton_bounds", &mut table, crate::skeleton_bounds::register); // lane B195: native fast path for updateBoundsFromSkeleton
