@@ -3838,6 +3838,15 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   (d) Game › KO'd fighters line not traced in depth; (e) three stale FXXM "v2" doc comments (extra_menus.rs,
   ExtraMenusState.cs, ExtraStyledPage.cs); (f) `with_gear_prices` taken per row in read_customize, once per call
   would do.
+- B401 calm-lands-grass-shadows LANDED c8ef1932a (lane 04bd15496; agy Neon review: land, 5 fixes: BlendOp.Add cut
+  surfaces, back-facing caster normal, DrawPlantShadows guard, morph-only plants cast, far sky/emissive skipped).
+  Batch 37 POSTLAND OK (compile + 431/431). Owner check 369. mihn04 cost +0.149 ms main / +0.156 ms GPU. No follow-ups.
+- B402 battle-ui-polish LANDED a8d93bca7 (lane 02ddb4430; Opus review: land with follow-ups, 1 docs fix e925023cb).
+  Batch 37 POSTLAND OK. Owner check 370. Follow-ups: (a) Magic Urn B-E get no colour read-back (predates B402);
+  (b) boss-bar glass 20-battle leak check + p95 cost not run; (c) B411 reuses EmptyResultsSkip (brief updated
+  0d39d5735); (d) a steal of an item held at 99 is not a gain; (e) Mimic portrait live (sent to B419);
+  (f) `--portrait-until` timeout names its target; (g) ~625 command-line flags undocumented in dev-tools.md;
+  (h) results shown only for a steal read "No items" (owner's call, check 370).
 - B407 blitz-xp LANDED 8da65f968 (lane a4bfc6659; glm54 review: land with follow-ups, document only:
   `docs/blitzball-xp.md`). Batch 36 POSTLAND OK (compile + 158/158). 754 award stores censused, level curve
   recomputed at 15 levels. Nothing run in the game; the doc lists its unverified items (action durations, the
