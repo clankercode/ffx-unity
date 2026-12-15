@@ -78,6 +78,7 @@ namespace FFXU.Runtime.UI.Battle
             }
             _started = Time.realtimeSinceStartupAsDouble;
             BattlePortraits.ToneLog = Debug.Log;
+            BattlePortraits.CropLog = Debug.Log;
             BattlePortraits.AllLarge = GameSettings.Flag("portrait-large");
             _seqFrames = GameSettings.Int("portrait-frames", 0);
             if (_seqFrames > 0) BattlePortraits.KeepDiagnostics = true;
