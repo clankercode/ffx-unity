@@ -217,10 +217,12 @@ public sealed class RealDataIsolation
         ButtonGlyphs.UseForTest(PromptDevice.Keyboard);
         BattleCameraBar.ResetForTest();
         PartyPickerStage.ResetModelBasesCacheForTest();
+        FFXU.Runtime.DebugTools.AeonModelCache.ResetForTests();
         ClassicLibrary.Asset.HairWorkerHookForTest = null;
         GameHost.FocusSentForTest = null; // lane B322
         GameHost.PlantNoAutoInput = false;
         BackgroundPower.PlantNoLift = false;
+        FFXU.Runtime.EquipmentMarks.EquipmentMarksStore.ResetForTest();
     }
 }
 

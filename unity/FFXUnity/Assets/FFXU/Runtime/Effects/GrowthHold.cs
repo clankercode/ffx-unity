@@ -50,11 +50,33 @@ namespace FFXU.Runtime.Effects
         /// <summary>Out-of-range sentinel position (fails <see cref="EffectDrawView.ValidPoint"/>) for withheld blend slots.</summary>
         internal static readonly Vector3 NeverBlend = new Vector3(float.MaxValue, float.MaxValue, float.MaxValue);
 
+        /// <summary>Lane B393: maximum relative size change for a tail quad carried over from the update before.</summary>
+        internal const float CarriedSizeShare = .08f;
+
+        /// <summary>Lane B393: maximum per-axis centre step (share of quad size, with a 1.5 u floor) for a carried tail quad.</summary>
+        internal const float CarriedMoveShare = .12f;
+
+        /// <summary>Lane B393: minimum per-axis centre step tolerance (units) for small carried quads.</summary>
+        internal const float CarriedMoveFloor = 1.5f;
+
+        /// <summary>Lane B393: maximum per-channel RGB and alpha change for a carried tail quad.</summary>
+        internal const float CarriedRgbDelta = .025f, CarriedAlphaDelta = .12f;
+
+        private struct QuadSummary
+        {
+            public Vector3 Center;
+            public float Size;
+            public Color C0, C1, C2, C3;
+        }
+
         // the sizes of the capture before the last one built (what that one was compared with), of the last one built,
         // and of the one being built
         // High/HighAt (B271): the most vertices the draw was drawn whole with lately, and the last update it was
-        private Dictionary<(ulong Key, int Nth), (int Vertices, string Texture, int High, uint HighAt)> _older = new(256),
+        // QuadStart/QuadCount (B393): slice of the corresponding *_Quads array holding summaries of this draw's drawn quads
+        private Dictionary<(ulong Key, int Nth), (int Vertices, string Texture, int High, uint HighAt, int QuadStart, int QuadCount)> _older = new(256),
             _last = new(256), _now = new(256);
+        private QuadSummary[] _olderQuads = new QuadSummary[1024], _lastQuads = new QuadSummary[1024], _nowQuads = new QuadSummary[1024];
+        private int _olderQuadCount, _lastQuadCount, _nowQuadCount;
         private readonly Dictionary<ulong, int> _nth = new(256);
         private uint _olderUpdate, _lastUpdate, _update;
         private bool _hasOlder, _hasLast, _compare;
@@ -69,6 +91,13 @@ namespace FFXU.Runtime.Effects
         internal List<int> PairedDraws { get; } = new(16);
         /// <summary>Lane B296: whether the last <see cref="Visible"/> call was drawn whole by the quad-by-quad exception.</summary>
         internal bool LastPaired { get; private set; }
+        /// <summary>
+        /// Lane B393: the indices (in <see cref="Apply"/>'s frame) of the draws the carried-quad exception drew whole in
+        /// the last capture gone through (ring-buffer particle pools whose insertion shifted live quads into the tail).
+        /// </summary>
+        internal List<int> CarriedDraws { get; } = new(16);
+        /// <summary>Lane B393: whether the last <see cref="Visible"/> call was drawn whole by the carried-quad exception.</summary>
+        internal bool LastCarried { get; private set; }
 
         /// <summary>Starts a capture (update <paramref name="update"/>): its draws are then given in order to <see cref="Visible"/>.</summary>
         internal void Begin(uint update)
@@ -78,12 +107,14 @@ namespace FFXU.Runtime.Effects
             if (!_hasLast || update != _lastUpdate)
             {
                 (_older, _last) = (_last, _older);
+                (_olderQuads, _lastQuads) = (_lastQuads, _olderQuads);
+                _olderQuadCount = _lastQuadCount;
                 _olderUpdate = _lastUpdate; _hasOlder = _hasLast;
                 _hasLast = false;
             }
             _compare = _hasOlder && update > _olderUpdate && update - _olderUpdate <= MostApart;
             _update = update;
-            _now.Clear(); _nth.Clear(); Held = 0; PairedDraws.Clear();
+            _now.Clear(); _nowQuadCount = 0; _nth.Clear(); Held = 0; PairedDraws.Clear(); CarriedDraws.Clear();
         }
 
         /// <summary>
@@ -91,17 +122,21 @@ namespace FFXU.Runtime.Effects
         /// ones): all, or, when it has grown since the update compared, only the vertices it had then. The draw's points
         /// (<paramref name="positions"/> from <paramref name="first"/>) are needed for the B271 cross-fade exception;
         /// without them every growth is held. The draw's colours (<paramref name="colours"/>, the same indices) are needed for
-        /// the B296 quad-by-quad exception (<see cref="PairedQuads"/>).
+        /// the B296 quad-by-quad exception (<see cref="PairedQuads"/>) and the B393 carried-quad exception
+        /// (<see cref="CarriedQuads"/>).
         /// </summary>
-        internal int Visible(ulong key, string? texture, int vertices, Vector3[]? positions = null, int first = 0, Color[]? colours = null)
+        internal int Visible(ulong key, string? texture, int vertices, Vector3[]? positions = null, int first = 0, Color[]? colours = null, bool isQuads = true)
         {
             LastPaired = false;
+            LastCarried = false;
             _nth.TryGetValue(key, out int n); _nth[key] = n + 1;
             string tex = texture ?? "";
             var id = (key, n);
             if (!_compare || key == 0 || !_older.TryGetValue(id, out var was) || was.Texture != tex)
             {
-                _now[id] = (vertices, tex, vertices, _update);
+                int qs = _nowQuadCount, qc = 0;
+                if (isQuads) RecordQuads(positions, colours, first, vertices, out qs, out qc);
+                _now[id] = (vertices, tex, vertices, _update, qs, qc);
                 return vertices;
             }
             int had = was.Vertices;
@@ -111,13 +146,22 @@ namespace FFXU.Runtime.Effects
             if (visible < vertices && !LastOnly && recentWhole && vertices == was.High && Overlaps(positions, first, had, vertices))
                 visible = vertices;
             // B296: a flipbook sprite batch cross-fading quad by quad (every new quad on its neighbour) is drawn whole
-            if (visible < vertices && !LastOnly && PairedQuads(positions, colours, first, had, vertices))
+            if (visible < vertices && !LastOnly && isQuads && PairedQuads(positions, colours, first, had, vertices))
             { visible = vertices; LastPaired = true; }
+            // B393: a ring-buffer particle emitter inserting into an earlier free slot shifts already-live quads into
+            // the tail; when every tail quad matches a drawn quad from the previous capture, draw whole
+            if (visible < vertices && !LastOnly && isQuads && was.QuadCount > 0
+                && CarriedQuads(_olderQuads, was.QuadStart, was.QuadCount, positions, colours, first, had, vertices,
+                    Math.Clamp(_update - _olderUpdate, 1u, MostApart)))
+            { visible = vertices; LastCarried = true; }
             if (visible < vertices) Held++;
             // only a count drawn whole counts: a held growth that shrinks and grows again is held again
             (int high, uint at) = recentWhole ? (was.High, was.HighAt) : (0, 0u);
             if (visible == vertices && vertices >= high) (high, at) = (vertices, _update);
-            _now[id] = (vertices, tex, high, at);
+            // Record only visible (drawn) quads so held tail slots can never chain-carry on the next update.
+            int quadStart = _nowQuadCount, quadCount = 0;
+            if (isQuads) RecordQuads(positions, colours, first, visible, out quadStart, out quadCount);
+            _now[id] = (vertices, tex, high, at, quadStart, quadCount);
             return visible;
         }
 
@@ -201,10 +245,145 @@ namespace FFXU.Runtime.Effects
             return true;
         }
 
+        private void RecordQuads(Vector3[]? positions, Color[]? colours, int first, int vertices, out int start, out int count)
+        {
+            start = _nowQuadCount;
+            count = 0;
+            if (positions == null || colours == null || vertices < 4 || vertices % 4 != 0
+                || first < 0 || first + vertices > positions.Length || first + vertices > colours.Length)
+                return;
+            int quads = vertices / 4;
+            int need = _nowQuadCount + quads;
+            if (need > _nowQuads.Length)
+            {
+                int cap = _nowQuads.Length;
+                while (cap < need) cap *= 2;
+                Array.Resize(ref _nowQuads, cap);
+            }
+            for (int q = 0; q < quads; q++)
+            {
+                if (TrySummarizeQuad(positions, colours, first + 4 * q, out var summary))
+                    _nowQuads[_nowQuadCount++] = summary;
+            }
+            count = _nowQuadCount - start;
+        }
+
+        private static bool TrySummarizeQuad(Vector3[] positions, Color[] colours, int at, out QuadSummary summary)
+        {
+            summary = default;
+            Vector3 p0 = positions[at], p1 = positions[at + 1], p2 = positions[at + 2], p3 = positions[at + 3];
+            if (!EffectDrawView.ValidPoint(p0) || !EffectDrawView.ValidPoint(p1)
+                || !EffectDrawView.ValidPoint(p2) || !EffectDrawView.ValidPoint(p3))
+                return false;
+            Color c0 = colours[at], c1 = colours[at + 1], c2 = colours[at + 2], c3 = colours[at + 3];
+            if (EffectDrawView.Unset(c0) || EffectDrawView.Unset(c1) || EffectDrawView.Unset(c2) || EffectDrawView.Unset(c3))
+                return false;
+            if (!(c0.a > 0f || c1.a > 0f || c2.a > 0f || c3.a > 0f))
+                return false;
+            float size = 0;
+            for (int k = 0; k < 4; k++)
+            {
+                Vector3 pk = positions[at + k];
+                for (int j = k + 1; j < 4; j++)
+                {
+                    Vector3 d = pk - positions[at + j];
+                    size = Math.Max(size, Math.Max(Math.Abs(d.x), Math.Max(Math.Abs(d.y), Math.Abs(d.z))));
+                }
+            }
+            if (!(size >= SmallestQuad)) return false;
+            summary = new QuadSummary
+            {
+                Center = (p0 + p1 + p2 + p3) * 0.25f,
+                Size = size,
+                C0 = c0,
+                C1 = c1,
+                C2 = c2,
+                C3 = c3,
+            };
+            return true;
+        }
+
+        /// <summary>
+        /// Lane B393: whether every newly grown tail quad (<paramref name="had"/>..<paramref name="vertices"/>) is an
+        /// already-live quad carried over from the same draw's previous capture (<paramref name="prevQuads"/>), as happens
+        /// when a ring-buffer particle emitter (<c>pppDrawShapeField*</c>, <c>pppDrawShapeCamera*</c>) inserts a newborn
+        /// particle into an earlier free ring slot before an expired slot retires, shifting live quads up by +4 vertices.
+        /// Stale unwritten tail slots (B248 <c>kami00</c> mist sheets, <c>azit03</c>) hold leftover colours and/or new
+        /// geometry not present in the previous capture and stay held.
+        /// </summary>
+        private const int MaxCarriedPrevQuads = 16384;
+
+        private static bool CarriedQuads(QuadSummary[] prevQuads, int prevStart, int prevCount,
+            Vector3[]? positions, Color[]? colours, int first, int had, int vertices, uint updateSpan)
+        {
+            if (positions == null || colours == null || prevCount <= 0 || had <= 0 || vertices <= had
+                || had % 4 != 0 || vertices % 4 != 0 || first < 0
+                || first + vertices > positions.Length || first + vertices > colours.Length)
+                return false;
+            int prevEnd = Math.Min(prevStart + prevCount, prevQuads.Length);
+            int prevLen = prevEnd - prevStart;
+            int quads = vertices / 4;
+            int addedQuads = (vertices - had) / 4;
+            if (prevLen <= 0 || addedQuads > prevLen || prevLen > MaxCarriedPrevQuads)
+                return false;
+            float span = Math.Clamp(updateSpan, 1u, MostApart);
+            float sizeShare = Math.Min(CarriedSizeShare * span, 0.25f);
+            float moveShare = Math.Min(CarriedMoveShare * span, 0.36f);
+            float moveFloor = CarriedMoveFloor * span;
+            float alphaDelta = Math.Min(CarriedAlphaDelta * span, 0.35f);
+            Span<ulong> used = stackalloc ulong[(prevLen + 63) >> 6];
+            for (int q = had / 4; q < quads; q++)
+            {
+                if (!TrySummarizeQuad(positions, colours, first + 4 * q, out var cur)) return false;
+                int best = -1;
+                float bestDistSq = float.PositiveInfinity;
+                for (int i = 0; i < prevLen; i++)
+                {
+                    if ((used[i >> 6] & (1UL << (i & 63))) != 0) continue;
+                    ref readonly var prev = ref prevQuads[prevStart + i];
+                    if (!MatchesCarried(in prev, in cur, sizeShare, moveShare, moveFloor, alphaDelta)) continue;
+                    float dx = cur.Center.x - prev.Center.x;
+                    float dy = cur.Center.y - prev.Center.y;
+                    float dz = cur.Center.z - prev.Center.z;
+                    float distSq = dx * dx + dy * dy + dz * dz;
+                    if (distSq < bestDistSq)
+                    {
+                        bestDistSq = distSq;
+                        best = i;
+                    }
+                }
+                if (best < 0) return false;
+                used[best >> 6] |= 1UL << (best & 63);
+            }
+            return true;
+        }
+
+        private static bool MatchesCarried(in QuadSummary prev, in QuadSummary cur,
+            float sizeShare, float moveShare, float moveFloor, float alphaDelta)
+        {
+            if (!(Math.Abs(cur.Size - prev.Size) <= prev.Size * sizeShare)) return false;
+            float move = Math.Max(prev.Size * moveShare, moveFloor);
+            if (!(Math.Abs(cur.Center.x - prev.Center.x) <= move
+                && Math.Abs(cur.Center.y - prev.Center.y) <= move
+                && Math.Abs(cur.Center.z - prev.Center.z) <= move))
+                return false;
+            return SameCarriedColour(prev.C0, cur.C0, alphaDelta) && SameCarriedColour(prev.C1, cur.C1, alphaDelta)
+                && SameCarriedColour(prev.C2, cur.C2, alphaDelta) && SameCarriedColour(prev.C3, cur.C3, alphaDelta);
+        }
+
+        private static bool SameCarriedColour(Color prev, Color cur, float alphaDelta) =>
+            prev.a >= 0f && cur.a >= 0f
+            && Math.Abs(cur.r - prev.r) <= CarriedRgbDelta
+            && Math.Abs(cur.g - prev.g) <= CarriedRgbDelta
+            && Math.Abs(cur.b - prev.b) <= CarriedRgbDelta
+            && Math.Abs(cur.a - prev.a) <= alphaDelta;
+
         /// <summary>Ends the capture: its draw sizes are what the next capture is compared with.</summary>
         internal void End()
         {
             (_last, _now) = (_now, _last);
+            (_lastQuads, _nowQuads) = (_nowQuads, _lastQuads);
+            _lastQuadCount = _nowQuadCount;
             _lastUpdate = _update; _hasLast = true;
         }
 
@@ -221,9 +400,11 @@ namespace FFXU.Runtime.Effects
             {
                 var d = draws[i];
                 int whole = d.Vertices;
-                int visible = Visible(d.Key, d.Texture, whole, frame.Positions, d.First, frame.Colours);
+                bool isQuads = !d.LineList && (d.IndexCount == 0 || whole * 3 == d.IndexCount * 2);
+                int visible = Visible(d.Key, d.Texture, whole, frame.Positions, d.First, frame.Colours, isQuads);
                 d.HeldVertices = whole - visible;
                 if (LastPaired) PairedDraws.Add(i);
+                if (LastCarried) CarriedDraws.Add(i);
                 draws[i] = d;
             }
             End();
@@ -265,6 +446,11 @@ namespace FFXU.Runtime.Effects
         }
 
         /// <summary>Forgets every draw (a room change, the look switched off): the next capture is drawn whole.</summary>
-        internal void Reset() { _older.Clear(); _last.Clear(); _now.Clear(); _hasOlder = _hasLast = false; Held = 0; PairedDraws.Clear(); }
+        internal void Reset()
+        {
+            _older.Clear(); _last.Clear(); _now.Clear();
+            _olderQuadCount = _lastQuadCount = _nowQuadCount = 0;
+            _hasOlder = _hasLast = false; Held = 0; PairedDraws.Clear(); CarriedDraws.Clear();
+        }
     }
 }

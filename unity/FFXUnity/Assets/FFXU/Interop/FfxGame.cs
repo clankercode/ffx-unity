@@ -322,6 +322,17 @@ namespace FFXU.Interop
             try { return ffxu_selfcheck_unlock_wakka_reels(_game) != 0; }
             catch (EntryPointNotFoundException) { return false; }
         }
+
+        [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        private static extern int ffxu_selfcheck_full_summons(IntPtr g);
+
+        /// <summary>Lane B383 (self-checks only): sets SAVE_MENU bit 0x800 (Aeons: Normal) for --bench-full-summons.</summary>
+        public bool SelfCheckFullSummons()
+        {
+            if (_game == IntPtr.Zero) return false;
+            try { return ffxu_selfcheck_full_summons(_game) != 0; }
+            catch (EntryPointNotFoundException) { return false; }
+        }
         /// <summary>
         /// Lane B178, weapon-fire self-check only: Firestrike on these characters' (save indices) equipped weapons,
         /// before a battle is asked for. The lines come back in <see cref="RequestResults"/>.

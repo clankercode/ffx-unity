@@ -27,7 +27,7 @@ for n = 1, 8 do
     end
   end)
 end
-", Api22Toml("busy" + k));
+", Api23Toml("busy" + k));
             }
             var host = Load();
             Assert.That(host.TasksRunning, Is.EqualTo(24));
@@ -55,7 +55,7 @@ end
         {
             Write("reloader", @"
 for n = 1, 8 do ffxu.task(function() while true do ffxu.yield() end end) end
-", Api22Toml("reloader"));
+", Api23Toml("reloader"));
             var host = Load();
             Assert.That(host.TasksRunning, Is.EqualTo(8));
             var old = new List<WeakReference>();
@@ -84,7 +84,7 @@ for n = 1, 8 do ffxu.task(function() while true do ffxu.yield() end end) end
             Write("oops", @"
 ffxu.task(function() ffxu.yield(); error('broken slice') end)
 ffxu.task(function() while true do ffxu.yield() end end)
-", Api22Toml("oops"));
+", Api23Toml("oops"));
             var host = Load();
             var m = host.Find("oops");
             for (int frame = 0; frame < 5; frame++) host.ResumeTasks();

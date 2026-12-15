@@ -88,13 +88,13 @@ Changed from plain Lua:
 **Time budgets.** Each call into a mod has a budget of real time: loading (the entry script) 100 ms, a `frame`
 handler 2 ms, any other handler 4 ms. A hook counts the interpreter's instructions and reads the clock every 256 of
 them. Over the budget, the call is stopped with an error that `pcall` cannot catch, and the mod stops. The Mods page
-and the toast say "<mod> took too long and was stopped; see Mods › Logs" (API 22 wording, every mod), and the log keeps
+and the toast say "<mod> took too long and was stopped; see Mods › Logs" (API 23 wording, every mod), and the log keeps
 the detail ("update: over its 4 ms budget"). Turning the mod on again from its row on the Mods page restarts it at once.
 A `while true do end` costs the frame its budget and no more. Work FFXU does for a mod inside one of its calls (building
 a result table, a read-only wrapper, a lazy list's row) is host work: it is not counted against the mod's budget (up
 to 50 ms of credit a call). Each host call still counts a few steps of the mod's own, so a loop that only calls host
 functions passes the free work and is stopped at its deadline like any other. Long work of the mod's own goes in
-`ffxu.task` (API 22) in slices.
+`ffxu.task` (API 23) in slices.
 A mod's first three calls after it loads or reloads get the loading budget, since they also pay one-time warm-up
 (the runtime compiling the paths they take, a first window build) that a busy machine can stretch past 4 ms.
 A call over its time that has done little work (under 20,000 steps) is not stopped: the time went to the host (a
@@ -1034,7 +1034,7 @@ compilation sphere's own screen are allowed.
 
 ### The bundled mod: Primer Helper
 
-`StreamingAssets/mods/primer-helper` (`api = 22`, `enabled = true` since B396, `cheats = true`) shows on the compilation sphere's
+`StreamingAssets/mods/primer-helper` (`api = 23`, `enabled = true` since B396, `cheats = true`) shows on the compilation sphere's
 own screen and when toggled from Esc › Mods: the primers known, the missing ones by number (Primer I..XXVI) or
 **All 26 primers known.**, and after **Scan all my saves** the 8 saves holding the most missing primers ("Save 200 (5)",
 ranked on the host with `ffxu.primers.holding`), then "... N more saves"; selecting a row lists that save's primers.
@@ -1057,7 +1057,7 @@ and revealed share (read-only, no cheat gate, cached per mod until the fog gener
 
 | Name | What it does |
 | --- | --- |
-| `ffxu.map.fog()` | Read-only table `{ active, enabled, revealed_share, revealed_cells, total_cells, walkable_revealed, walkable_total }`, or `nil, reason` when no game is loaded. `active` is `true` when the room's guide keeps fog (`guide + 0x70 != 0`); `enabled` is FFXU's Settings › Interface › Map › Fog of war toggle; `revealed_share` is in `0..1` (`walkable_revealed / walkable_total` when the walk mesh is loaded, else `revealed_cells / total_cells`; `1` on rooms without fog). |
+| `ffxu.map.fog()` | Read-only table `{ active, enabled, revealed_share, revealed_cells, total_cells, walkable_revealed, walkable_total }`, or `nil, reason` when no game is loaded. `active` is `true` when the room's guide keeps fog (`guide + 0x70 != 0`); `enabled` is FFXU's Settings › Interface › Minimap: fog of war toggle; `revealed_share` is in `0..1` (`walkable_revealed / walkable_total` when the walk mesh is loaded, else `revealed_cells / total_cells`; `1` on rooms without fog). |
 | `ffxu.map.revealed_share()` | Shortcut returning just `revealed_share` (`0..1`), or `nil, reason` when no game is loaded. |
 
 ## API version 20
@@ -1130,8 +1130,24 @@ matches.
 
 ## API version 22
 
-`api = 22` in `mod.toml` (lane B396, primer-scan-budget). Everything in API 1 to 21 stays; older mods (`api <= 21`) see
-none of the API 22 additions. The host-work rule and the budget-stop wording (see **Time budgets**) apply to every mod.
+`api = 22` in `mod.toml` (lane B391, equip-marks). Everything in API 1 to 21 stays; older mods (`api <= 21`) see none of
+the API 22 additions.
+
+### Read-only equipment marks (`ffxu.equip_marks`)
+
+Exposes the current save's player-assigned equipment marks (stored by FFXU beside the save, never written into the
+game's save) read-only to mods, cached per store version with zero steady-state allocations.
+
+| Name | What it does |
+| --- | --- |
+| `ffxu.equip_marks.get(slot)` | Returns `"sale"`, `"favourite"`, or `nil` for `g_Equipment` slot `0..199` (or gear ID `0x5000..0x50c7`). |
+| `ffxu.equip_marks.all()` | Read-only array of marked gear entries `{ slot, mark, name_id, owner, is_armor, slots, abilities }` (`abilities` is a read-only array of non-empty `0x8000+` ability IDs). |
+| `ffxu.equip_marks.counts()` | Read-only table `{ sale, favourite, total }`. |
+
+## API version 23
+
+`api = 23` in `mod.toml` (lane B396, primer-scan-budget). Everything in API 1 to 22 stays; older mods (`api <= 22`) see
+none of the API 23 additions. The host-work rule and the budget-stop wording (see **Time budgets**) apply to every mod.
 
 ### `ffxu.task(fn)`: long work, a slice a frame
 

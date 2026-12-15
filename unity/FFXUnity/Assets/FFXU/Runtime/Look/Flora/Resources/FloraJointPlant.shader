@@ -28,8 +28,8 @@ Shader "Hidden/FFXU/Look/FloraJointPlant"
     {
         JointVaryings o;
         JointPlantItem b = _FloraJointItems[_InstanceBase + (int)svInstanceID];
-        float h1 = FoliageHash(b.seed * 23.7 + 1.9);
-        float h2 = FoliageHash(b.seed * 47.3 + 6.1);
+        float h1 = FoliageHash2(b.seed, 5.0);
+        float h2 = FoliageHash2(b.seed, 7.0);
 
         float far = length(b.position - GetCameraPositionWS());
         float fade = saturate((_MaxDistance - far) / (.28 * _MaxDistance));
@@ -38,7 +38,7 @@ Shader "Hidden/FFXU/Look/FloraJointPlant"
         float alive = step(FoliageUnderwater(b.position), .5);
         float sc = b.scale * fade * alive;
 
-        float ang = b.seed * 6.2831853;
+        float ang = FoliageHash2(b.seed, 1.0) * 6.2831853;
         float ca = cos(ang), sa = sin(ang);
         float3 lp = float3(i.p.x * ca - i.p.z * sa, i.p.y, i.p.x * sa + i.p.z * ca) * sc;
         float3 ln = float3(i.n.x * ca - i.n.z * sa, i.n.y, i.n.x * sa + i.n.z * ca);

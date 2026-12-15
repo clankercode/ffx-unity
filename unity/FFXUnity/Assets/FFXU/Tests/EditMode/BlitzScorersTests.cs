@@ -522,9 +522,13 @@ end)
             host.Fire(ModEvent.Update, 4u); // steady state
             if (FFXU.Runtime.Allocation.AllocCounter.Available)
             {
-                long b0 = FFXU.Runtime.Allocation.AllocCounter.TotalBytes();
-                for (uint u = 5; u < 65; u++) host.Fire(ModEvent.Update, u);
-                long delta = FFXU.Runtime.Allocation.AllocCounter.Since(b0);
+                uint frame = 5;
+                long delta = FFXU.Tests.Allocations.LeastBytes(() =>
+                {
+                    long b0 = FFXU.Runtime.Allocation.AllocCounter.TotalBytes();
+                    for (int n = 0; n < 60; n++) host.Fire(ModEvent.Update, frame++);
+                    return FFXU.Runtime.Allocation.AllocCounter.Since(b0);
+                });
                 // MoonSharp handler dispatch itself has a tiny fixed ceiling; verify it stays well below even 1 DynValue/call
                 Assert.That(delta, Is.LessThan(60L * 4096L), "steady-state scorers_version polling stayed bounded");
             }

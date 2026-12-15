@@ -94,6 +94,55 @@ Button.field-back-btn.field-back-classic:active { background-color: rgba(56, 68,
 .ui-cursor { min-width: 22px; }
 /* lane B121: 2D game item icon (15:18 cell aspect from icon.dds.phyre) beside item names */
 .ui-item-icon { width: 17px; height: 20px; margin-right: 7px; flex-shrink: 0; }
+/* lane B391 (equip-marks): compact equipment mark glyph ($ for sale, ★ favourite) on gear rows */
+.ui-gear-mark {
+    min-width: 19px;
+    height: 19px;
+    margin: 0 6px 0 0;
+    padding: 0 4px;
+    font-size: 12px;
+    -unity-font-style: bold;
+    -unity-text-align: middle-center;
+    border-radius: 3px;
+    border-width: 1px;
+    flex-shrink: 0;
+}
+.ui-gear-mark-sale,
+.ui-row-selected > Label.ui-gear-mark-sale,
+.ui-row-disabled.ui-row-selected > Label.ui-gear-mark-sale {
+    color: #201204;
+    background-color: #f3a86b;
+    border-color: #ffd3a8;
+}
+.ui-gear-mark-fav,
+.ui-row-selected > Label.ui-gear-mark-fav,
+.ui-row-disabled.ui-row-selected > Label.ui-gear-mark-fav {
+    color: #1c1404;
+    background-color: #ffd875;
+    border-color: #fff2b8;
+}
+.ui-classic .ui-gear-mark,
+.shop-classic .ui-gear-mark,
+.battle-classic .ui-gear-mark,
+.br-classic .ui-gear-mark {
+    border-radius: 0;
+}
+.ui-classic .ui-gear-mark-fav,
+.shop-classic .ui-gear-mark-fav,
+.battle-classic .ui-gear-mark-fav,
+.br-classic .ui-gear-mark-fav {
+    color: #0a0e28;
+    background-color: #fff27a;
+    border-color: #ffffff;
+}
+.ui-classic .ui-gear-mark-sale,
+.shop-classic .ui-gear-mark-sale,
+.battle-classic .ui-gear-mark-sale,
+.br-classic .ui-gear-mark-sale {
+    color: #0a0e28;
+    background-color: #ffab66;
+    border-color: #ffe0b5;
+}
 .ui-dimmer { position: absolute; top: 0; left: 0; right: 0; bottom: 0; background-color: rgba(6,21,28,0.68); }
 .ui-pop { position: absolute; color: #f8e2ac; font-size: 30px; -unity-font-style: bold; -unity-text-outline-width: 1.5px; -unity-text-outline-color: #14272a; }
 /* Lane B154: blitzball player name tags (a3, kind 1/2) draw as free text over the pool, no box or border. */
@@ -441,6 +490,157 @@ Button.field-back-btn.field-back-classic:active { background-color: rgba(56, 68,
 .blitz-card-classic .blitz-card-sep { background-color: rgba(255, 255, 255, 0.35); }
 .blitz-card-classic .blitz-card-subhead { color: rgb(255, 255, 255); }
 .blitz-card-classic .blitz-card-on { border-left-color: #fff27a; background-color: rgba(42, 52, 120, 0.78); }
+/* lane B389 (blitz-tech-menu): redesigned Remastered Set Techs menu + HP/Key/Set footer (Remastered & Classic) */
+.blitz-tech-card {
+    padding: 10px 14px 10px 14px;
+    background-color: rgba(7, 20, 34, 0.94);
+    border-color: rgba(132, 200, 186, 0.68);
+    border-top-width: 2px;
+    border-top-color: #84c8ba;
+    border-radius: 8px;
+}
+.blitz-tech-header {
+    flex-direction: row;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 6px;
+    padding-bottom: 4px;
+    border-bottom-width: 1px;
+    border-bottom-color: rgba(150, 210, 255, 0.28);
+}
+.blitz-tech-title {
+    color: #f4f5ec;
+    font-size: 18px;
+    -unity-font-style: bold;
+    margin: 0;
+    padding: 0;
+    white-space: nowrap;
+}
+.blitz-tech-meta {
+    color: #ffe085;
+    font-size: 15px;
+    -unity-font-style: bold;
+    margin: 0;
+    padding: 0;
+    white-space: nowrap;
+}
+.blitz-tech-grid-wrap {
+    flex-shrink: 0;
+}
+.blitz-tech-cell {
+    min-height: 20px;
+    padding-left: 6px;
+    padding-right: 8px;
+    border-bottom-width: 1px;
+    border-bottom-color: rgba(52, 89, 96, 0.45);
+    border-radius: 3px;
+}
+.blitz-tech-cell > Label {
+    font-size: 15px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.blitz-tech-cell > .ui-cursor {
+    min-width: 16px;
+    color: #f3c787;
+}
+.blitz-tech-cell > .ui-count {
+    font-size: 14px;
+    color: #ffe085;
+    padding-left: 6px;
+}
+.blitz-tech-cell-avail > Label { color: #eef5fc; }
+.blitz-tech-cell-set {
+    background-color: rgba(20, 62, 74, 0.45);
+}
+.blitz-tech-cell-set > Label { color: #8de2f0; }
+.blitz-tech-cell-set > .ui-count { color: #79d2c4; -unity-font-style: bold; }
+.blitz-tech-cell-unlearned > Label { color: #637985; }
+.blitz-tech-cell-empty > Label { color: #3c5360; }
+.blitz-tech-cell-action {
+    background-color: rgba(16, 44, 56, 0.65);
+    border-top-width: 1px;
+    border-top-color: rgba(132, 200, 186, 0.35);
+}
+.blitz-tech-cell-action > Label { color: #d6f0e6; -unity-font-style: bold; }
+.blitz-tech-cell-action > .ui-count { color: #9fc3c8; font-size: 13px; }
+.blitz-tech-cell.ui-row-selected {
+    border-left-color: #f3c787;
+    background-color: rgba(33, 76, 86, 0.94);
+}
+.blitz-tech-cell.ui-row-selected > Label { color: #ffe1aa; }
+.blitz-tech-cell.ui-row-selected > .ui-count { color: #ffe1aa; }
+.blitz-tech-sep { margin: 6px 0 6px 0; }
+.blitz-tech-footer {
+    flex-direction: column;
+}
+.blitz-tech-footer-row {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: nowrap;
+    margin-bottom: 3px;
+}
+.blitz-tech-set-row {
+    justify-content: flex-start;
+    align-items: flex-start;
+    margin-bottom: 0;
+}
+.blitz-tech-hp-wrap, .blitz-tech-keys-wrap {
+    flex-direction: row;
+    align-items: center;
+}
+.blitz-tech-footer-label {
+    color: #9fc3c8;
+    font-size: 14px;
+    -unity-font-style: bold;
+    margin: 0 8px 0 0;
+    padding: 0;
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+.blitz-tech-hp-value {
+    color: #ffe085;
+    font-size: 16px;
+    -unity-font-style: bold;
+    margin: 0 18px 0 0;
+    padding: 0;
+    white-space: nowrap;
+}
+.blitz-tech-key-label {
+    color: #9cf6fb;
+    font-size: 14px;
+    -unity-font-style: bold;
+    margin: 0 8px 0 0;
+    padding: 0;
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+.blitz-tech-key-list {
+    color: #e6eef5;
+    font-size: 14px;
+    margin: 0;
+    padding: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    flex-shrink: 1;
+}
+.blitz-tech-set-list {
+    color: #e6eef5;
+    font-size: 14px;
+    margin: 0;
+    padding: 0;
+    white-space: normal;
+    flex-shrink: 1;
+}
+.blitz-tech-classic-card {
+    padding: 8px 14px 8px 14px;
+    background-color: rgba(0, 0, 0, 0.84);
+}
+.blitz-tech-classic-card .blitz-tech-footer-label { color: #d6e2f5; }
+.blitz-tech-classic-card .blitz-tech-hp-value { color: #fff27a; }
 /* lane B180: lines a game window marks past its rows (shown, never picked) keep the game's colours */
 .message-row-extra { opacity: 1; border-left-color: rgba(0, 0, 0, 0); }
 .message-row-extra:hover, .message-row-extra:active { background-color: rgba(0, 0, 0, 0); }

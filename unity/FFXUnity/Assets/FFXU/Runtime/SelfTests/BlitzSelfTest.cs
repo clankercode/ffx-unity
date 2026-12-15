@@ -76,6 +76,7 @@ namespace FFXU.Runtime.SelfTests
         private bool _kickoffLogged;
         private bool _sleep, _sleepDone, _realSleepShot; // lane B362: --blitz-sleep and whether its drill ran
         private bool _diagonals, _diagonalsDone; // lane B366: --blitz-diagonals 8-direction probe
+        private bool _techMenuProbe, _techMenuDone; // lane B389: --blitz-tech-menu live Set Techs verification
         private int _exhibition = -1; // lane B362: --blitz-exhibition=TEAM (0..4 in bltz0200 msg 8)
         private string _asleepKey = "";
         private long _matchKey = -1;
@@ -195,6 +196,7 @@ namespace FFXU.Runtime.SelfTests
             _sleep = GameSettings.Flag("blitz-sleep"); // lane B362: the sleep marker's drill, which ends the run
             _diagonals = GameSettings.Flag("blitz-diagonals"); // lane B366: 8-direction keyboard/pad probe
             _skipButton = GameSettings.Flag("blitz-skip-button"); // lane B385: hold the half-time screens for the Skip button
+            _techMenuProbe = GameSettings.Flag("blitz-tech-menu"); // lane B389: Set Techs UI & cost verification
             _exhibition = GameSettings.Int("blitz-exhibition", -1);
             if (GameSettings.Arg("blitz-test-line") is { Length: > 0 } testLine) _testLine = testLine;
             if (GameSettings.Arg("blitz-battle") is { Length: > 0 } battleArg)
@@ -454,12 +456,23 @@ namespace FFXU.Runtime.SelfTests
                     nextShot = now + _shotEvery;
                     yield return Capture("t");
                 }
+                // lane B389: Set Techs menu probe (--blitz-tech-menu) once window 4 opens on msg 33/34
+                if (_techMenuProbe && !_techMenuDone && ui != null && s.World.Map == HalftimeRoom
+                    && (Showing(s, ui.Blitz.State, TechGrid) ?? Showing(s, ui.Blitz.State, TechGridNext)) != null
+                    && ui.Blitz.TechMenu.GridOpen && openFor >= ChoiceHoldUpdates / 2)
+                {
+                    _techMenuDone = true;
+                    yield return TechMenuDrill(host, ui);
+                    yield break;
+                }
                 // answer the game's windows: a choice or a plain waiting window, one Confirm tap at a time
                 if (unchecked(s.Update - lastTapUpdate) >= 20 && (openFor < 0 || openFor >= ChoiceHoldUpdates) && !Holding(s, now))
                 {
                     // lane B180: the tour's own key in the team menus first (it walks the game's cursor), its pictures
                     int tour = 0;
-                    if (_menus && ui != null && s.World.Map == HalftimeRoom && _halftimeVisits == 1)
+                    if (_techMenuProbe && !_techMenuDone && ui != null && s.World.Map == HalftimeRoom)
+                        tour = TechMenuNavKey(s, ui);
+                    else if (_menus && ui != null && s.World.Map == HalftimeRoom && _halftimeVisits == 1)
                     {
                         tour = MenuKey(s, ui, out string? tourShot, out string? tourSized);
                         if (tourShot != null || tourSized != null)

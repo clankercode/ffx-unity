@@ -515,7 +515,7 @@ end)
             Assert.That(File.Exists(tomlPath), Is.True, "bundled primer-helper/mod.toml must exist");
             var manifest = ModManifest.Parse(File.ReadAllText(tomlPath), "primer-helper", out string parseErr);
             Assert.That(manifest, Is.Not.Null, parseErr);
-            Assert.That(manifest.Api, Is.EqualTo(22), "lane B396: the saves are ranked by ffxu.primers.holding");
+            Assert.That(manifest.Api, Is.EqualTo(23), "lane B396: the saves are ranked by ffxu.primers.holding");
             Assert.That(manifest.Enabled, Is.True, "lane B396: on by default (its learning still needs Allow cheat mods)");
             Assert.That(manifest.Cheats, Is.True);
 

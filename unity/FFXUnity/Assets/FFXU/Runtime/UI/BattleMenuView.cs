@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
 using FFXU.Api;
+using FFXU.Runtime.EquipmentMarks;
 using FFXU.Runtime.UI.Battle;
+using FFXU.Runtime.UI.FieldMenu;
 using UnityEngine;
 using UnityEngine.UIElements;
 
@@ -172,6 +174,16 @@ namespace FFXU.Runtime.UI
         private readonly List<(int Actor, Rect Box)> _otherBodies = new();
         private readonly List<(int Actor, Rect Box)> _otherWeaponBodies = new();
         private readonly List<int> _pickActors = new();
+        // Lane B391: equipment marks & favourites-first order on battle Weapon/Armor lists.
+        internal bool GearListActive => _gearListActive;
+        internal IReadOnlyList<EquipmentMark> GearRowMarks => _rowMarks;
+        private readonly List<EquipmentMark> _rowMarks = new();
+        private readonly List<int> _gearDisplayToGame = new();
+        private readonly List<int> _gearGameToDisplay = new();
+        private int[] _gearVisibleGameRows = Array.Empty<int>();
+        private bool _gearListActive, _gearListReordered;
+        private MenuNavRepeat _gearNavRepeat;
+        private bool _gearNavActive, _gearNavWaitRelease;
         private int _currentTarget = -1, _ctbHovered = -1, _listHovered = -1;
         /// <summary>For the checks: the battler under the mouse (-1 none), the highlighted target from body/list/CTB, and the bodies' screen boxes (panel points).</summary>
         internal int BodyHovered { get; private set; } = -1;
@@ -348,7 +360,7 @@ namespace FFXU.Runtime.UI
             Ui.Show(_panel, open);
             Ui.Show(_helpBox, open);
             _handsOpen = 0;
-            if (!open) { _gear.Hide(); _aeon.Hide(); CloseReserve(); _gil.Hide(); _wasGilOpen = false; _gilHelpWaitLayout = false; return; }
+            if (!open) { _gear.Hide(); _aeon.Hide(); CloseReserve(); _gil.Hide(); _wasGilOpen = false; _gilHelpWaitLayout = false; ClearGearListNav(); return; }
             string who = m.BattleCharacter < 0 ? "" : BattleHudView.Name(s, text, m.BattleCharacter);
             Ui.Show(_who, who.Length > 0);
             Ui.Text(_who, who);
@@ -381,6 +393,7 @@ namespace FFXU.Runtime.UI
             }
             if (reserveOpen)
             {
+                ClearGearListNav();
                 RenderReserveList(s, text, list, cursor, m.BattleDepth * 32 + m.BattleCharacter);
                 Ui.Show(_commands.Root, false);
                 Ui.Show(_above, false);
@@ -400,6 +413,7 @@ namespace FFXU.Runtime.UI
             CloseReserve();
             if (gilOpen)
             {
+                ClearGearListNav();
                 bool opening = !_wasGilOpen;
                 _wasGilOpen = true;
                 _gil.Render(BattleData.Shared.Gil, list.Count > 0 ? RowName(s, text, list.Cells[0].Id) : "Gil");
@@ -434,17 +448,44 @@ namespace FFXU.Runtime.UI
             Ui.Show(_commands.Root, true);
             // A window of the list around the game's cursor, whole lines at a time, so a long list never grows off the
             // screen. The window is part of the list's scope: a row asked for with the pointer is forgotten when the
-            // list scrolls.
+            // list scrolls. Lane B391: on battle Weapon/Armor lists, pin Favourites to the top while keeping the game's
+            // cursor in step.
+            bool isGearList = !targeting && known && HasAnyGearCell(list, total);
+            int displayCursor = cursor;
+            int visualDisplayCursor = cursor;
+            _gearListActive = isGearList;
+            _gearListReordered = false;
+            if (isGearList)
+            {
+                _gearListReordered = OrderGearList(list, total, EquipmentMarksStore.Current, _gearDisplayToGame, _gearGameToDisplay);
+                displayCursor = cursor >= 0 && cursor < _gearGameToDisplay.Count ? _gearGameToDisplay[cursor] : -1;
+                visualDisplayCursor = _gearListReordered && _commands.Pending >= 0 && _commands.Pending < _gearGameToDisplay.Count
+                    ? _gearGameToDisplay[_commands.Pending]
+                    : displayCursor;
+            }
+            else
+            {
+                ClearGearListNav();
+            }
+
             int lines = (total + columns - 1) / columns, shown = columns > 1 ? MaxGridLines : MaxRows;
-            int topLine = ListWindow.Top(_top / columns, cursor < 0 ? -1 : cursor / columns, lines, shown);
+            int topLine = Battle.ListWindow.Top(_top / columns, visualDisplayCursor < 0 ? -1 : visualDisplayCursor / columns, lines, shown);
             _top = topLine * columns;
-            _rows.Clear(); _enabled.Clear(); _counts.Clear(); _greyed.Clear(); _rowIcons.Clear();
-            bool anyIcon = false;
+            _rows.Clear(); _enabled.Clear(); _counts.Clear(); _greyed.Clear(); _rowIcons.Clear(); _rowMarks.Clear();
+            bool anyIcon = false, anyMark = false;
             int cells = Math.Min(lines, shown) * columns;
-            for (int i = _top; i < _top + cells; i++)
+            if (isGearList && _gearVisibleGameRows.Length != cells) _gearVisibleGameRows = new int[cells];
+            for (int d = _top; d < _top + cells; d++)
             {
                 // a grid keeps every cell of its last line (blank past the list's end), so the box keeps its size
-                if (i >= total) { _rows.Add(""); _enabled.Add(false); _counts.Add(""); _greyed.Add(false); _rowIcons.Add(-1); continue; }
+                if (d >= total)
+                {
+                    if (isGearList) _gearVisibleGameRows[d - _top] = -1;
+                    _rows.Add(""); _enabled.Add(false); _counts.Add(""); _greyed.Add(false); _rowIcons.Add(-1); _rowMarks.Add(EquipmentMark.None);
+                    continue;
+                }
+                int i = isGearList && d < _gearDisplayToGame.Count ? _gearDisplayToGame[d] : d;
+                if (isGearList) _gearVisibleGameRows[d - _top] = i;
                 int id = StagedIds != null ? StagedIds[2 * i] | StagedIds[2 * i + 1] << 8
                     : known ? list.Cells[i].Id : m.BattleIds[2 * i] | m.BattleIds[2 * i + 1] << 8;
                 bool blank = id == ListCell.Empty || known && list.Cells[i].Blank;
@@ -463,17 +504,37 @@ namespace FFXU.Runtime.UI
                 int icon = !blank && !isGear && (id >> 12) == 2 ? ItemIcons.IconOf(id) : -1;
                 _rowIcons.Add(icon);
                 if (icon >= 0) anyIcon = true;
+                var mark = !blank && isGear ? GearCellMark(list.Cells[i], EquipmentMarksStore.Current) : EquipmentMark.None;
+                _rowMarks.Add(mark);
+                if (mark != EquipmentMark.None) anyMark = true;
             }
-            _commands.Base = _top; _commands.Total = total;
-            _commands.Present(_rows, cursor < 0 ? -1 : cursor - _top, m.BattleDepth * 32 + m.BattleCharacter + _top * 4096, _enabled, null, _counts, _greyed, anyIcon ? _rowIcons : null);
+            if (isGearList)
+            {
+                _commands.Base = 0;
+                _commands.AbsoluteCursor = cursor;
+                _commands.GameRows = _gearVisibleGameRows;
+            }
+            else
+            {
+                _commands.Base = _top;
+                _commands.AbsoluteCursor = -1;
+                _commands.GameRows = null;
+            }
+            _commands.Total = total;
+            int scope = isGearList && _gearListReordered
+                ? m.BattleDepth * 32 + m.BattleCharacter
+                : m.BattleDepth * 32 + m.BattleCharacter + _top * 4096;
+            _commands.Present(_rows, visualDisplayCursor < 0 ? -1 : visualDisplayCursor - _top, scope,
+                _enabled, null, _counts, _greyed, anyIcon ? _rowIcons : null, anyMark ? _rowMarks : null);
             // what is above and below the window: entries that show something (the game's grids pad with empty cells)
             int above = 0, below = 0;
-            for (int i = 0; i < total; i++)
+            for (int d = 0; d < total; d++)
             {
-                if (i >= _top && i < _top + cells) continue;
+                if (d >= _top && d < _top + cells) continue;
+                int i = isGearList && d < _gearDisplayToGame.Count ? _gearDisplayToGame[d] : d;
                 bool shownCell = StagedIds != null || (known ? !list.Cells[i].Blank : !UiText.Empty(m.BattleIds[2 * i] | m.BattleIds[2 * i + 1] << 8));
                 if (!shownCell) continue;
-                if (i < _top) above++; else below++;
+                if (d < _top) above++; else below++;
             }
             // a list that scrolls keeps both lines' height (one is hidden at each end), so its rows never jump
             Ui.Show(_above, lines > shown); Ui.Show(_below, lines > shown);
@@ -587,7 +648,8 @@ namespace FFXU.Runtime.UI
                 strip.Attach(rowEl);
                 var info = view.Find(_targetIds[i]);
                 ulong mask = info is { HasStatusMask: true } ? (info.StatusMask & BattleStatuses.DisplayMask) : 0UL;
-                strip.Render(mask, classic, _targetStatusScratch);
+                // lane B387: with Doom, the tag carries its countdown (the count B375's over-head badge reads)
+                strip.Render(mask, BattleStatuses.DoomChipCount(info), classic, _targetStatusScratch);
             }
             for (int i = _targetIds.Count; i < _targetStrips.Count; i++)
                 _targetStrips[i].Hide();
@@ -600,6 +662,7 @@ namespace FFXU.Runtime.UI
             private readonly Label[] _tags = new Label[MaxRowStatusBadges + 1];
             private ulong _mask = ulong.MaxValue;
             private bool _classic;
+            private int _doom = -1;
             private bool _shown;
             internal ulong ShownMask => _shown ? _mask : 0UL;
 
@@ -651,12 +714,18 @@ namespace FFXU.Runtime.UI
                 if (_root != null) Ui.Show(_root, false);
             }
 
-            internal void Render(ulong mask, bool classic, List<BattleStatusDef> scratch)
+            /// <summary>
+            /// The row's tags. <paramref name="doomCount"/> (lane B387) is the battler's Doom countdown: the Doom tag then
+            /// reads "Doom (N)"; it is part of the key, so a tick redraws the tags under the same mask. Nothing changes,
+            /// nothing is done.
+            /// </summary>
+            internal void Render(ulong mask, int doomCount, bool classic, List<BattleStatusDef> scratch)
             {
                 if (_root == null) return;
-                if (_shown == (mask != 0) && _mask == mask && _classic == classic) return;
+                if (_shown == (mask != 0) && _mask == mask && _classic == classic && _doom == doomCount) return;
                 _mask = mask;
                 _classic = classic;
+                _doom = doomCount;
                 _shown = mask != 0;
                 _root.EnableInClassList("status-classic", classic);
                 Ui.Show(_root, _shown);
@@ -668,7 +737,7 @@ namespace FFXU.Runtime.UI
                     var def = scratch[i];
                     var tag = _tags[i];
                     Ui.Show(tag, true);
-                    Ui.Text(tag, def.ShortLabel);
+                    Ui.Text(tag, BattleStatuses.ChipText(def, def.ShortLabel, doomCount));
                     string wantCss = def.CssClass;
                     for (int c = 0; c < BattleStatuses.AllCssClasses.Length; c++)
                         tag.EnableInClassList(BattleStatuses.AllCssClasses[c], BattleStatuses.AllCssClasses[c] == wantCss);
@@ -938,6 +1007,115 @@ namespace FFXU.Runtime.UI
         }
         /// <summary>For the checks: player Confirms held back at 0 gil.</summary>
         internal static int GilConfirmsHeld;
+
+        /// <summary>Lane B391: whether any non-blank cell in <paramref name="list"/> is a piece of gear (Weapon/Armor list).</summary>
+        internal static bool HasAnyGearCell(CommandList list, int total)
+        {
+            int n = Math.Min(total, list.Cells.Length);
+            for (int i = 0; i < n; i++)
+                if (!list.Cells[i].Blank && list.Cells[i].Gear >= 0) return true;
+            return false;
+        }
+
+        internal static EquipmentMark GearCellMark(in ListCell cell, EquipmentMarksStore store)
+        {
+            if (cell.Blank || cell.Gear < 0) return EquipmentMark.None;
+            ushort nameId = (ushort)(cell.Gear & 0xffffL);
+            byte owner = (byte)((cell.Gear >> 16) & 0xffL);
+            return store.GetMarkBySlotAndName(cell.Id, nameId, owner);
+        }
+
+        /// <summary>
+        /// Lane B391: builds a stable Favourites-first order (<paramref name="displayToGame"/> and
+        /// <paramref name="gameToDisplay"/>) for a battle Weapon/Armor list. Returns true when order changed.
+        /// </summary>
+        internal static bool OrderGearList(CommandList list, int total, EquipmentMarksStore store,
+            List<int> displayToGame, List<int> gameToDisplay)
+        {
+            displayToGame.Clear();
+            gameToDisplay.Clear();
+            int n = Math.Min(total, list.Cells.Length);
+            for (int i = 0; i < n; i++) gameToDisplay.Add(i);
+            for (int i = 0; i < n; i++)
+                if (GearCellMark(list.Cells[i], store) == EquipmentMark.Favourite) displayToGame.Add(i);
+            for (int i = 0; i < n; i++)
+                if (GearCellMark(list.Cells[i], store) != EquipmentMark.Favourite) displayToGame.Add(i);
+            bool reordered = false;
+            for (int d = 0; d < displayToGame.Count; d++)
+            {
+                int g = displayToGame[d];
+                gameToDisplay[g] = d;
+                if (g != d) reordered = true;
+            }
+            return reordered;
+        }
+
+        private void ClearGearListNav()
+        {
+            _gearListActive = false;
+            _gearListReordered = false;
+            _gearNavActive = false;
+            _gearNavWaitRelease = false;
+            _gearNavRepeat.Reset();
+        }
+
+        /// <summary>
+        /// Lane B391: called right before <see cref="GameInput.Poll"/> while a battle Weapon/Armor list has Favourites
+        /// pinned to the top, routing directional keys/D-pad/stick in displayed order and keeping the game's cursor in step.
+        /// </summary>
+        internal bool SyncGearNav(Snapshot? s, bool blocked)
+        {
+            if (blocked || !PanelOpen || _targeting || !_gearListActive || !_gearListReordered
+                || s == null || !s.World.Battle || s.Menus.EscMenu || s.Menus.BattleEnd.Open
+                || _gearDisplayToGame.Count <= 1)
+            {
+                _gearNavActive = false;
+                _gearNavWaitRelease = false;
+                _gearNavRepeat.Reset();
+                return false;
+            }
+
+            if (_commands.Pending >= 0 && GameInput.ConfirmPressedThisFrame())
+            {
+                GameInput.WithholdConfirmPress();
+                _commands.SelectGameRow(_commands.Pending, confirm: true);
+                return true;
+            }
+
+            var held = GameInput.ReadHeldDirection();
+            double now = Time.realtimeSinceStartupAsDouble;
+            if (!_gearNavActive)
+            {
+                _gearNavActive = true;
+                _gearNavRepeat.Reset();
+                _gearNavWaitRelease = held != MenuNavDirection.None;
+            }
+            if (_gearNavWaitRelease)
+            {
+                if (held == MenuNavDirection.None) _gearNavWaitRelease = false;
+                return true;
+            }
+
+            var step = MenuLayoutNav.StepRepeat(ref _gearNavRepeat, held, now);
+            if (step != MenuNavDirection.None)
+            {
+                int curGame = _commands.Pending >= 0 ? _commands.Pending : _commands.AbsoluteCursor;
+                int curDisp = (curGame >= 0 && curGame < _gearGameToDisplay.Count) ? _gearGameToDisplay[curGame] : 0;
+                int cols = Math.Max(1, _columnsShown);
+                int delta = step switch
+                {
+                    MenuNavDirection.Up => -cols,
+                    MenuNavDirection.Down => cols,
+                    MenuNavDirection.Left => cols > 1 ? -1 : 0,
+                    MenuNavDirection.Right => cols > 1 ? 1 : 0,
+                    _ => 0,
+                };
+                int nextDisp = Math.Clamp(curDisp + delta, 0, _gearDisplayToGame.Count - 1);
+                if (nextDisp != curDisp)
+                    _commands.SelectGameRow(_gearDisplayToGame[nextDisp], confirm: false);
+            }
+            return true;
+        }
 
         private void CloseReserve()
         {
