@@ -64,6 +64,8 @@ namespace FFXU.Runtime.UI.Battle
         private readonly Image[] _sisterImages = new Image[SisterCount];
         private readonly PortraitElement?[] _sisterPortraits = new PortraitElement?[SisterCount];
         private readonly EnemyModelPreview?[] _sisterPreviews = new EnemyModelPreview?[SisterCount];
+        /// <summary>Review of lane B435: the sister is on the field and her live portrait shows (every update sets it).</summary>
+        private readonly bool[] _sisterLive = new bool[SisterCount];
         private readonly int[] _sisterModelIds = { -1, -1, -1 };
         private readonly string?[] _sisterModels = new string?[SisterCount];
         private readonly StringBuilder _sb = new();
@@ -464,14 +466,15 @@ namespace FFXU.Runtime.UI.Battle
         private void SistersAvatar(AeonPreviewModel aeons)
         {
             bool anyModel = false, anyLive = false, allModels = true, anyFailed = false;
-            int[] models = SisterModelsOf(aeons);
             for (int i = 0; i < SisterCount; i++)
             {
                 var sister = aeons.Find(FirstSister + i);
+                _sisterLive[i] = false;
                 Ui.Show(_sisterBoxes[i], sister != null);
                 if (sister == null) { allModels = false; continue; }
                 int cell = _portraits != null && sister.Slot >= 0 ? _portraits.CellOf(sister.Index) : -1;
                 bool live = _sisterPortraits[i] != null && _sisterPortraits[i].Show(cell);
+                _sisterLive[i] = live;
                 if (_sisterPortraits[i] != null) Ui.Show(_sisterPortraits[i], live);
                 anyLive |= live;
                 if (!live)
@@ -479,7 +482,8 @@ namespace FFXU.Runtime.UI.Battle
                     anyModel = true;
                     _sisterPreviews[i] ??= new EnemyModelPreview(SisterPicture, idle: true, round: true);
                     // set only when the sister changes: SetModel makes a new string each call
-                    int model = models[i];
+                    // review of lane B435: read here; the int[3] SisterModelsOf made allocated on every update
+                    int model = sister.Model;
                     if (model != _sisterModelIds[i])
                     {
                         _sisterModelIds[i] = model;
@@ -498,7 +502,7 @@ namespace FFXU.Runtime.UI.Battle
         }
 
         /// <summary>Lane B435: the model each sister asks for, in picture order (Cindy, Sandy, Mindy); -1 where the game
-        /// lists no such sister.</summary>
+        /// lists no such sister. Tests only: it makes an array (the update reads <c>Model</c> itself).</summary>
         internal static int[] SisterModelsOf(AeonPreviewModel aeons)
         {
             var ids = new int[SisterCount];
@@ -518,6 +522,13 @@ namespace FFXU.Runtime.UI.Battle
             return live || model ? 1 : failed ? 2 : 0;
         }
 
+        /// <summary>Review of lane B435: whether the model of a sister (<paramref name="live"/>: she is on the field and
+        /// her portrait shows) turns while the card is <paramref name="shown"/> and her model is <paramref name="ready"/>.</summary>
+        internal static bool SistersModelTicks(bool live, bool shown, bool ready) => !live && (shown || !ready);
+
+        /// <summary>Tests (review of lane B435): the pictures' update for <paramref name="aeons"/>, as every game update runs it.</summary>
+        internal void DrawSistersForTest(AeonPreviewModel aeons) => SistersAvatar(aeons);
+
         /// <summary>Lane B435: the sisters' models turn, each as one aeon's does (see <see cref="Tick"/>).</summary>
         private void TickSisters()
         {
@@ -526,7 +537,7 @@ namespace FFXU.Runtime.UI.Battle
                 var preview = _sisterPreviews[i];
                 if (preview == null) continue;
                 // once the model is ready, do not keep rendering offscreen while the card is hidden (nothing fits)
-                if (!_shown && preview.Ready) continue;
+                if (!SistersModelTicks(_sisterLive[i], _shown, preview.Ready)) continue;
                 long t0 = Measure ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
                 preview.Tick(Time.unscaledDeltaTime, StateView3D.Instance?.Library, true);
                 ShowSisterAvatar(i, false);
@@ -540,6 +551,7 @@ namespace FFXU.Runtime.UI.Battle
             for (int i = 0; i < SisterCount; i++)
             {
                 _sisterPreviews[i]?.Release();
+                _sisterLive[i] = false;
                 _sisterModelIds[i] = -1;
                 _sisterImages[i].image = null;
             }
