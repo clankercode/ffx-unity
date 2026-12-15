@@ -2,6 +2,8 @@
 // and Unity-to-field view matrix conversion for own-camera VFX (bika03-fp14 sand sphere).
 #nullable enable
 using System;
+using System.IO;
+using System.Text;
 using FFXU.Runtime.Cameras;
 using FFXU.Runtime.Effects;
 using NUnit.Framework;
@@ -230,6 +232,90 @@ namespace FFXU.Tests.EditMode
                 Assert.IsTrue(g.LastCarried, "two distinct prior quads shifted into tail match 1-to-1");
                 Assert.AreEqual(16, vis2);
                 g.End();
+            }
+            finally { GrowthHold.LastOnly = was; }
+        }
+
+        private static byte[] MakeFrameBytes(uint update, ulong key, string tex, Vector3[] pos, Color[] col, ushort[] idx)
+        {
+            byte[] texBytes = Encoding.ASCII.GetBytes(tex);
+            using var ms = new MemoryStream();
+            using var w = new BinaryWriter(ms);
+            w.Write(0x52445846u); // "FXDR"
+            w.Write((ushort)5);
+            w.Write((ushort)0);
+            w.Write(update);
+            w.Write(0u);
+            w.Write(0u);
+            w.Write(1u); // drawCount
+            w.Write(0u);
+            w.Write((uint)key);
+            w.Write((uint)(key >> 32));
+            w.Write(0u);
+            w.Write(texBytes.Length > 0 ? 8u : 0u);
+            w.Write((ushort)0);
+            w.Write((byte)0);
+            w.Write((byte)0);
+            w.Write((byte)0);
+            w.Write((byte)0);
+            w.Write((byte)0);
+            w.Write(new byte[48]);
+            w.Write((ushort)texBytes.Length);
+            if (texBytes.Length > 0) w.Write(texBytes);
+            w.Write((uint)pos.Length);
+            w.Write((uint)idx.Length);
+            for (int v = 0; v < pos.Length; v++) { w.Write(pos[v].x); w.Write(pos[v].y); w.Write(pos[v].z); }
+            for (int v = 0; v < col.Length; v++) { w.Write(col[v].r); w.Write(col[v].g); w.Write(col[v].b); w.Write(col[v].a); }
+            for (int v = 0; v < pos.Length; v++) { w.Write((float)(v & 1)); w.Write((float)((v >> 1) & 1)); }
+            for (int i = 0; i < idx.Length; i++) w.Write(idx[i]);
+            w.Write(0u); w.Write(0f); w.Write(0u); w.Write(0u);
+            return ms.ToArray();
+        }
+
+        [Test]
+        public void GrowthHoldSkipsQuadExceptionsForNonQuadMeshesAndLines()
+        {
+            // Review B393: a LineList (e.g. Thunder Plains rain) or non-quad triangle mesh whose vertex count
+            // happens to be a multiple of 4 (IndexCount != Vertices * 3 / 2) must not be treated as quads by
+            // CarriedQuads or PairedQuads when it grows.
+            bool was = GrowthHold.LastOnly;
+            try
+            {
+                GrowthHold.LastOnly = false;
+                var prev = SandBatch(2, 0f, 0f, insertAtHead: false); // 8 verts
+                var curr = SandBatch(2, 0.5f, 0.01f, insertAtHead: true); // 12 verts (shifted live tail)
+
+                // 1. Non-quad triangle mesh: 8 verts -> 6 indices (2 triangles), growing to 12 verts -> 9 indices (3 triangles).
+                ushort[] prevTriIdx = { 0, 1, 2, 3, 4, 5 };
+                ushort[] currTriIdx = { 0, 1, 2, 3, 4, 5, 6, 7, 8 };
+                var f1 = new EffectDrawView.Frame();
+                var f2 = new EffectDrawView.Frame();
+                byte[] b1 = MakeFrameBytes(600, 0xABC100000001UL, "mesh_tex", prev.Pos, prev.Col, prevTriIdx);
+                byte[] b2 = MakeFrameBytes(601, 0xABC100000001UL, "mesh_tex", curr.Pos, curr.Col, currTriIdx);
+                Assert.IsTrue(f1.Decode(b1, b1.Length));
+                Assert.IsTrue(f2.Decode(b2, b2.Length));
+
+                var hold = new GrowthHold();
+                hold.Apply(f1);
+                hold.Apply(f2);
+                Assert.AreEqual(4, f2.Draws[0].HeldVertices, "non-quad triangle mesh growth must stay held");
+                Assert.AreEqual(0, hold.CarriedDraws.Count);
+
+                // 2. LineList draw: 8 verts -> 12 verts with topology = 1 (LineList).
+                ushort[] prevLineIdx = { 0, 1, 2, 3, 4, 5, 6, 7 };
+                ushort[] currLineIdx = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11 };
+                byte[] l1 = MakeFrameBytes(610, 0xABC200000001UL, "", prev.Pos, prev.Col, prevLineIdx);
+                byte[] l2 = MakeFrameBytes(611, 0xABC200000001UL, "", curr.Pos, curr.Col, currLineIdx);
+                Assert.IsTrue(f1.Decode(l1, l1.Length));
+                Assert.IsTrue(f1.ApplyTopologies(new byte[] { 1 }, 1));
+                Assert.IsTrue(f2.Decode(l2, l2.Length));
+                Assert.IsTrue(f2.ApplyTopologies(new byte[] { 1 }, 1));
+
+                hold.Reset();
+                hold.Apply(f1);
+                hold.Apply(f2);
+                Assert.AreEqual(4, f2.Draws[0].HeldVertices, "LineList growth must stay held");
+                Assert.AreEqual(0, hold.CarriedDraws.Count);
             }
             finally { GrowthHold.LastOnly = was; }
         }

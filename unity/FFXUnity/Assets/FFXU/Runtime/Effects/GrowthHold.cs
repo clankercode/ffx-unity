@@ -125,7 +125,7 @@ namespace FFXU.Runtime.Effects
         /// the B296 quad-by-quad exception (<see cref="PairedQuads"/>) and the B393 carried-quad exception
         /// (<see cref="CarriedQuads"/>).
         /// </summary>
-        internal int Visible(ulong key, string? texture, int vertices, Vector3[]? positions = null, int first = 0, Color[]? colours = null)
+        internal int Visible(ulong key, string? texture, int vertices, Vector3[]? positions = null, int first = 0, Color[]? colours = null, bool isQuads = true)
         {
             LastPaired = false;
             LastCarried = false;
@@ -134,7 +134,8 @@ namespace FFXU.Runtime.Effects
             var id = (key, n);
             if (!_compare || key == 0 || !_older.TryGetValue(id, out var was) || was.Texture != tex)
             {
-                RecordQuads(positions, colours, first, vertices, out int qs, out int qc);
+                int qs = _nowQuadCount, qc = 0;
+                if (isQuads) RecordQuads(positions, colours, first, vertices, out qs, out qc);
                 _now[id] = (vertices, tex, vertices, _update, qs, qc);
                 return vertices;
             }
@@ -145,11 +146,11 @@ namespace FFXU.Runtime.Effects
             if (visible < vertices && !LastOnly && recentWhole && vertices == was.High && Overlaps(positions, first, had, vertices))
                 visible = vertices;
             // B296: a flipbook sprite batch cross-fading quad by quad (every new quad on its neighbour) is drawn whole
-            if (visible < vertices && !LastOnly && PairedQuads(positions, colours, first, had, vertices))
+            if (visible < vertices && !LastOnly && isQuads && PairedQuads(positions, colours, first, had, vertices))
             { visible = vertices; LastPaired = true; }
             // B393: a ring-buffer particle emitter inserting into an earlier free slot shifts already-live quads into
             // the tail; when every tail quad matches a drawn quad from the previous capture, draw whole
-            if (visible < vertices && !LastOnly && was.QuadCount > 0
+            if (visible < vertices && !LastOnly && isQuads && was.QuadCount > 0
                 && CarriedQuads(_olderQuads, was.QuadStart, was.QuadCount, positions, colours, first, had, vertices))
             { visible = vertices; LastCarried = true; }
             if (visible < vertices) Held++;
@@ -157,7 +158,8 @@ namespace FFXU.Runtime.Effects
             (int high, uint at) = recentWhole ? (was.High, was.HighAt) : (0, 0u);
             if (visible == vertices && vertices >= high) (high, at) = (vertices, _update);
             // Record only visible (drawn) quads so held tail slots can never chain-carry on the next update.
-            RecordQuads(positions, colours, first, visible, out int quadStart, out int quadCount);
+            int quadStart = _nowQuadCount, quadCount = 0;
+            if (isQuads) RecordQuads(positions, colours, first, visible, out quadStart, out quadCount);
             _now[id] = (vertices, tex, high, at, quadStart, quadCount);
             return visible;
         }
@@ -391,7 +393,8 @@ namespace FFXU.Runtime.Effects
             {
                 var d = draws[i];
                 int whole = d.Vertices;
-                int visible = Visible(d.Key, d.Texture, whole, frame.Positions, d.First, frame.Colours);
+                bool isQuads = !d.LineList && (d.IndexCount == 0 || whole * 3 == d.IndexCount * 2);
+                int visible = Visible(d.Key, d.Texture, whole, frame.Positions, d.First, frame.Colours, isQuads);
                 d.HeldVertices = whole - visible;
                 if (LastPaired) PairedDraws.Add(i);
                 if (LastCarried) CarriedDraws.Add(i);
