@@ -1030,6 +1030,10 @@ namespace FFXU.Tests
             /// <summary>Direction-tap numbers the game never answers (the step lands short); <see cref="DropAllDirectionTaps"/> for all of them.</summary>
             internal HashSet<int>? DroppedTaps;
             internal bool DropAllDirectionTaps;
+            /// <summary>The game takes no notice of a Cancel press on any screen (a dialog that swallows it).</summary>
+            internal bool SwallowCancel;
+            /// <summary>Cancel presses the game took no notice of.</summary>
+            internal int SwallowedCancels;
             internal double SecondsPerFrame = 1.0 / 60.0;
             /// <summary>The cursor node at every Confirm tapped while the game asked for a move target.</summary>
             internal readonly List<int> ConfirmNodes = new List<int>();
@@ -1198,6 +1202,11 @@ namespace FFXU.Tests
                 else if (_movingFrames == 0 && _activatingFrames == 0)
                 {
                     // Any other button acts on its press, as in the plain fake (a move or an activation swallows it).
+                    if (SwallowCancel && _heldScans[0] == SphereGridDriver.ScanCancel)
+                    {
+                        SwallowedCancels++;
+                        return;
+                    }
                     if (mode == SphereGridMode.ChooseMoveTarget && _heldScans[0] == SphereGridDriver.ScanConfirm)
                         ConfirmNodes.Add(Board.CursorNode);
                     Dispatch(_heldScans[0], _heldScans.Count > 1 ? _heldScans[1] : 0);
@@ -1341,6 +1350,11 @@ namespace FFXU.Tests
                 SphereGridMode mode = Board.ClassifyMode(Panel);
                 int primary = _frameTaps[0];
                 int secondary = _frameTaps.Count > 1 ? _frameTaps[1] : 0;
+                if (SwallowCancel && primary == SphereGridDriver.ScanCancel)
+                {
+                    SwallowedCancels++;
+                    return;
+                }
 
                 Dispatch(primary, secondary);
             }
@@ -2847,6 +2861,40 @@ namespace FFXU.Tests
             board.CamY = 0f;
             machine.SimulateLoad = true;
             return board;
+        }
+
+        [Test]
+        public void DriverSweepEndsWithOneNoticeWhenTheGameIgnoresTheBackOut()
+        {
+            // Lane B417 (review): a goal that gives up while the game asks for a move target backs the grid out with
+            // Cancel taps before its one notice, so the screen's card for the node under the cursor is not left open.
+            // When the game takes no notice of those taps either, the back-out must still end: bounded, then the goal
+            // ends where it is with the one notice. Before this fix the Cancel taps went on for as long as the goal
+            // was alive, which was for ever (a stop is never timed out), with the sweep's input hold never let go.
+            var machine = new FakeSphereGridMachine { DropAllDirectionTaps = true, SwallowCancel = true };
+            BuildLoadBoard(machine);
+            // The same plan the load board's sweep uses (the target with work to do).
+            SweepPlan plan = SphereGridPlanner.PlanSweep(machine.Board, chr: 0, target: 6);
+            Assert.That(plan.Reachable, Is.True, plan.Refusal);
+
+            var driver = new SphereGridDriver();
+            var trace = new List<string>();
+            driver.Tracer = trace.Add;
+            Assert.That(driver.StartSweep(plan), Is.True);
+            machine.Run(driver, maxFrames: 600);
+
+            string why = "notice: " + driver.LastNotice + " | " + string.Join(" | ", trace);
+            Assert.That(driver.Active, Is.False, "the goal must end when the game ignores the back-out; " + why);
+            Assert.That(driver.LastNoticeIsError, Is.True, why);
+            Assert.That(driver.LastNotice, Does.Contain("Game did not respond to input"), why);
+            Assert.That(driver.LastNotice, Does.Contain("Sweep failed"), why);
+            Assert.That(machine.ConfirmNodes, Is.Empty, "no confirm for an intermediate node; " + why);
+            Assert.That(machine.Board.Characters[0].Node, Is.EqualTo(0), "nothing may move; " + why);
+            Assert.That(machine.Board.Characters[0].SlvAvail, Is.EqualTo(30), "no S.Lv may be spent; " + why);
+            Assert.That(machine.SwallowedCancels, Is.GreaterThan(0), "the grid was backed out first; " + why);
+            Assert.That(machine.SwallowedCancels, Is.LessThanOrEqualTo(SphereGridDriver.MaxBackOutTaps),
+                "the back-out is bounded; " + why);
+            Assert.That(TraceHas(trace, "ending where it is"), Is.True, why);
         }
 
         [Test]
