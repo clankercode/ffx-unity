@@ -288,6 +288,47 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void BattleParkEvictsOnLookSwitchQuitLoadAndAllLayersOff()
+        {
+            const string field = "/map/bsil/bsil07/";
+            const string battle = "/btlmap/bsil/bsil07_a/";
+
+            // F7 look switch during battle -> Evict immediately
+            Assert.That(FoliageBattlePark.StepParked(
+                field, battle, false, field, true, buildConfigMatches: true,
+                lookMatches: false, gameRunning: true, loadOrTitleActive: false, anyLayerWanted: true),
+                Is.EqualTo(FoliageParkAction.Evict));
+
+            // Game quit / stopped while in battle -> Evict immediately
+            Assert.That(FoliageBattlePark.StepParked(
+                field, battle, false, field, true, buildConfigMatches: true,
+                lookMatches: true, gameRunning: false, loadOrTitleActive: false, anyLayerWanted: true),
+                Is.EqualTo(FoliageParkAction.Evict));
+
+            // Save load or Quit-to-Start-Screen during battle -> Evict immediately (even if same room returns transiently)
+            Assert.That(FoliageBattlePark.StepParked(
+                field, battle, false, field, true, buildConfigMatches: true,
+                lookMatches: true, gameRunning: true, loadOrTitleActive: true, anyLayerWanted: true),
+                Is.EqualTo(FoliageParkAction.Evict));
+            Assert.That(FoliageBattlePark.StepParked(
+                field, field, true, battle, false, buildConfigMatches: true,
+                lookMatches: true, gameRunning: true, loadOrTitleActive: true, anyLayerWanted: true),
+                Is.EqualTo(FoliageParkAction.Evict));
+
+            // All layers turned Off during battle (e.g. PathDetail Off when Foliage was already Off) -> Evict
+            Assert.That(FoliageBattlePark.StepParked(
+                field, battle, false, field, true, buildConfigMatches: true,
+                lookMatches: true, gameRunning: true, loadOrTitleActive: false, anyLayerWanted: false),
+                Is.EqualTo(FoliageParkAction.Evict));
+
+            // Transient field frame while leaving battle for a load or mid-load map change defers building foliage
+            Assert.That(FoliageBattlePark.ShouldDeferBuildForLoad(loadAsked: true, loadActive: true, mapLoading: false), Is.True);
+            Assert.That(FoliageBattlePark.ShouldDeferBuildForLoad(loadAsked: false, loadActive: true, mapLoading: true), Is.True);
+            Assert.That(FoliageBattlePark.ShouldDeferBuildForLoad(loadAsked: false, loadActive: true, mapLoading: false), Is.False);
+            Assert.That(FoliageBattlePark.ShouldDeferBuildForLoad(loadAsked: false, loadActive: false, mapLoading: true), Is.False);
+        }
+
+        [Test]
         public void RevealHoldResetAllowsSameRoomReloadAndCoveredRebuildToHold()
         {
             var hold = new FoliageRevealHold();
