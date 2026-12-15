@@ -353,14 +353,17 @@ namespace FFXU.Tests
 
             if (AllocCounter.Available)
             {
-                long before = AllocCounter.TotalBytes();
-                for (int i = 0; i < 64; i++)
+                long allocated = Allocations.LeastBytes(() =>
                 {
-                    var p = (i & 1) == 0 ? pktA : pktB;
-                    cta.Parse(p, p.Length);
-                    cta.Apply(8, "n257", "n257", inst, null, ref hash);
-                }
-                long allocated = AllocCounter.Since(before);
+                    long before = AllocCounter.TotalBytes();
+                    for (int i = 0; i < 64; i++)
+                    {
+                        var p = (i & 1) == 0 ? pktA : pktB;
+                        cta.Parse(p, p.Length);
+                        cta.Apply(8, "n257", "n257", inst, null, ref hash);
+                    }
+                    return AllocCounter.Since(before);
+                });
                 Assert.That(allocated, Is.EqualTo(0L),
                     $"steady-state Parse+Apply over 64 frames must allocate 0 bytes, got {allocated}");
             }

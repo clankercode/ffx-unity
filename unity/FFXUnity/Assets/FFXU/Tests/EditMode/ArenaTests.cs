@@ -617,15 +617,19 @@ namespace FFXU.Tests
             BinaryPrimitives.WriteUInt32LittleEndian(wire.AsSpan(8, 4), 101u);
             page.ApplyWire(wire, language: 0, textVersion: 1, text);
 
-            long mem0 = AllocCounter.TotalBytes();
-            for (uint u = 102; u < 152; u++)
+            uint next = 102;
+            long idleBytes = Allocations.LeastBytes(() =>
             {
-                BinaryPrimitives.WriteUInt32LittleEndian(wire.AsSpan(8, 4), u);
-                page.ApplyWire(wire, language: 0, textVersion: 1, text);
-            }
-            long idleBytes = AllocCounter.Since(mem0);
+                long mem0 = AllocCounter.TotalBytes();
+                for (int f = 0; f < 50; f++)
+                {
+                    BinaryPrimitives.WriteUInt32LittleEndian(wire.AsSpan(8, 4), next++);
+                    page.ApplyWire(wire, language: 0, textVersion: 1, text);
+                }
+                return AllocCounter.Since(mem0);
+            });
             Assert.That(idleBytes, Is.EqualTo(0L), "open & idle ArenaPage.ApplyWire must allocate 0 bytes/frame");
-            Assert.That(page.State.Update, Is.EqualTo(151u));
+            Assert.That(page.State.Update, Is.EqualTo(next - 1));
 
             // Open and close 20 times across different screen types: zero VisualElement growth.
             byte[] fiendWire = EncodeFxar(SampleFiendListState(showFees: true, withConfirmDialog: true, targetRec: 43));

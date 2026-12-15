@@ -197,6 +197,7 @@ public sealed class RealDataIsolation
         OptionsPanel.AlwaysSensorFlagForTest = false;
         OptionsPanel.BlitzAutoTechCopyArgForTest = null;
         OptionsPanel.BlitzAutoTechCopyFlagForTest = false;
+        OptionsPanel.MapFogArgForTest = null;
         OptionsPanel.ResetDisplayForTest();
         BackgroundPower.TestUnityFocus = null;
         BackgroundPower.TestProbe = null;

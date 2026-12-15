@@ -186,9 +186,12 @@ namespace FFXU.Modding
             uint total0 = TotalAp(host), ap0 = Ap(host);
             byte level0 = Level(host);
             int logs0 = CountLogs(mods, "cheat grant");
+            // The toast says the reason short (it has one line); the note under the list wraps and says it whole
+            string refusedNote = $"Grant AP & Spheres: Tidus: +1 S.Lv: {ModHost.CheatsOff}";
             yield return _input.Tap(Key.Enter);
-            yield return Wait(() => ModActions.Note.Contains("Allow cheat mods"), 3.0);
-            if (!ModActions.Note.Contains("Allow cheat mods")) { Finish(false, "no refusal under the list: '" + ModActions.Note + "'"); yield break; }
+            yield return Wait(() => ModActions.Note == refusedNote, 3.0);
+            if (ModActions.Note != refusedNote)
+            { Finish(false, $"the refusal's note under the list is '{ModActions.Note}', wanted '{refusedNote}'"); yield break; }
             Log("refused: " + ModActions.Note);
             yield return Shot("04-refused");
 
