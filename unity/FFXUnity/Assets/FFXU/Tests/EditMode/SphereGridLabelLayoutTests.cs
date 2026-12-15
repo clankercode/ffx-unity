@@ -1497,5 +1497,113 @@ namespace FFXU.Tests
                 }
             }
         }
+
+        [Test]
+        public void StopBeforeSkipLabelStaysOnOneLineInsideTheInspectorInBothLooksAtEveryScale()
+        {
+            // Lane B398 (review): "Stop before a skipped node (missing sphere)" is 12 px text with white-space: nowrap
+            // in a box that hides its overflow, so a label wider than the inspector would be cut off, not wrapped. The
+            // inspector's width is capped (620 at most, less beside a wide panel), so the real layout is laid out at
+            // both ends of the Interface scale on four window shapes, in both looks, with the right panel narrow and
+            // wide: the label stays one line and ends inside the inspector's padding.
+            using var host = new LayoutHost();
+            using var view = new SphereGridView(host.Root);
+            var type = typeof(SphereGridView);
+            var sgRoot = host.Root.Q<VisualElement>("sphere-grid")!;
+            Ui.Show(sgRoot, true);
+
+            // 0 (Empty) -> 1 (Strength +4, one Power held: lit) -> 2 (Strength +4, short) -> 3 (Magic +3): a sweep
+            // to #3 skips or halts at #2, so the inspector shows the checkbox.
+            var board = (SphereGridBoard)type.GetField("_board", Any)!.GetValue(view)!;
+            board.ResetSynthetic(gridKind: 1, joinedMask: 0x01);
+            board.SetKind(0, bits: 0x0000, amount: 0, glyph: 0x01); // Empty
+            board.SetKind(1, bits: 0x0001, amount: 4, glyph: 0x02); // Strength +4 (Power)
+            board.SetKind(2, bits: 0x0004, amount: 3, glyph: 0x03); // Magic +3 (Mana)
+            board.AddNode(0, 0, kind: 0);
+            board.AddNode(40, 0, kind: 1);
+            board.AddNode(80, 0, kind: 1);
+            board.AddNode(120, 0, kind: 2);
+            board.AddLink(0, 1);
+            board.AddLink(1, 2);
+            board.AddLink(2, 3);
+            board.SetCharacter(0, node: 0, slvAvail: 10);
+            board.AddSphere(0x2046, sphereId: 0, count: 1, behaviour: 1, activates: 0x0103, range: 1, special: 0);
+            board.AddSphere(0x2047, sphereId: 1, count: 5, behaviour: 1, activates: 0x020c, range: 1, special: 0);
+            board.RebuildAdjacencyIfNeeded();
+
+            var text = BuildUiText("en", "Strength +4", "Magic +3");
+            type.GetField("_lastText", Any)!.SetValue(view, text);
+            type.GetField("_open", Any)!.SetValue(view, true);
+
+            var inspector = host.Root.Q<VisualElement>("sphere-inspector")!;
+            var panelBox = host.Root.Q<VisualElement>("sphere-panel")!;
+            Ui.Show(panelBox, true);
+            view.InspectNodeForTest(3);
+
+            var toggle = inspector.Q<Toggle>("sphere-stop-before-skip")!;
+            var label = toggle.Q<Label>(className: "unity-toggle__text")!;
+            var syncInspector = type.GetMethod("SyncInspectorMaxWidth", Any)!;
+
+            var viewports = new (string Name, int W, int H)[]
+            {
+                ("1280x720", 1280, 720),
+                ("1920x1080", 1920, 1080),
+                ("1024x768", 1024, 768),
+                ("3440x1440", 3440, 1440),
+            };
+            foreach (bool classic in new[] { false, true })
+            {
+                sgRoot.EnableInClassList("sg-classic", classic);
+                foreach (bool wide in new[] { false, true })
+                {
+                    panelBox.EnableInClassList("sg-panel-wide", wide);
+                    foreach (var vp in viewports)
+                    {
+                        foreach (float scale in new[] { 1.0f, InterfaceScale.Max })
+                        {
+                            string tag = $"{(classic ? "Classic" : "Remastered")} {vp.Name}@{Mathf.RoundToInt(scale * 100)}%"
+                                + $" panel {(wide ? "wide" : "narrow")}";
+                            host.LayoutAt(vp.W, vp.H, scale, view);
+                            // The view re-caps the inspector when the panel's width changes; a class alone lays out
+                            // without that, so ask for the cap here, then lay out with it.
+                            syncInspector.Invoke(view, new object[] { -1f });
+                            host.LayoutAt(vp.W, vp.H, scale, view);
+
+                            Rect ir = inspector.worldBound;
+                            Rect tr = toggle.worldBound;
+                            Rect lr = label.worldBound;
+                            float innerRight = ir.xMax - inspector.resolvedStyle.paddingRight
+                                - inspector.resolvedStyle.borderRightWidth;
+                            TestContext.WriteLine(
+                                $"{tag}: label '{label.text}' {lr.width:0.#} x {lr.height:0.#}, checkbox {tr.width:0.#}, "
+                                + $"inspector {ir.width:0.#}, {innerRight - lr.xMax:0.#} short of its inner edge");
+
+                            Assert.That(toggle.resolvedStyle.display, Is.Not.EqualTo(DisplayStyle.None), $"{tag}: the checkbox is shown");
+                            Assert.That(lr.width, Is.GreaterThan(50f), $"{tag}: the label was not laid out ({lr})");
+                            Assert.That(lr.height, Is.LessThan(20f), $"{tag}: the label wrapped onto a second line ({lr})");
+                            Assert.That(lr.xMax, Is.LessThanOrEqualTo(innerRight + 0.5f),
+                                $"{tag}: the label runs past the inspector's padding and is cut off (label={lr}, inspector={ir})");
+                            Assert.That(tr.xMax, Is.LessThanOrEqualTo(ir.xMax + 0.5f), $"{tag}: the checkbox overflows the inspector ({tr})");
+                        }
+                    }
+                }
+            }
+
+            // Control: the same measurement sees a label too long for the box (eight copies stay one line and run
+            // past its edge), so the checks above cannot pass on a label the inspector cuts off.
+            string realLabel = toggle.text;
+            string longLabel = realLabel;
+            for (int i = 0; i < 3; i++) longLabel = longLabel + " " + longLabel;
+            toggle.text = longLabel;
+            host.LayoutAt(1024, 768, InterfaceScale.Max, view);
+            Rect longRect = label.worldBound;
+            Rect controlBox = inspector.worldBound;
+            float controlRight = controlBox.xMax - inspector.resolvedStyle.paddingRight
+                - inspector.resolvedStyle.borderRightWidth;
+            Assert.That(longRect.height, Is.LessThan(20f), $"control: the long label stays one line ({longRect})");
+            Assert.That(longRect.xMax, Is.GreaterThan(controlRight + 1f),
+                $"control: eight labels must run past the inspector's edge (label={longRect}, inspector={controlBox})");
+            toggle.text = realLabel;
+        }
     }
 }

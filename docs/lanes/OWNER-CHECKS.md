@@ -2463,8 +2463,8 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
 348. **Sphere Grid with the mouse** (B388 sphere-grid-mouse, 9f33a6579).
      On the Sphere Grid, a locked node's inspector has an Activate button for the right Key Sphere; an empty node
      lists the spheres that can fill it; a Command button and the mouse wheel over the command panel work like the
-     pad; a grouped sweep shows its stat sums and, with "Stop before a skipped node" on, stops before the first node
-     it can't pay for. Try each with the mouse only: does anything fire twice or move the canvas by itself?
+     pad; a grouped sweep shows its stat sums and, with "Stop before a skipped node (missing sphere)" on (the
+     default since B398, check 356), stops before the first node it can't pay for. Try each with the mouse only: does anything fire twice or move the canvas by itself?
      Result:
 
 349. **Underwater look: "Off (the game's)" is the default** (underwater-default-off, 31a375433).
@@ -2493,6 +2493,78 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      Bevelle conveyor no longer show the Skip cutscene button or take the skip chord; the story scenes around the
      Luca match still can be skipped. Play to half-time and open the airship map: is the button gone there, and still
      there in a normal cutscene?
+     Result:
+
+353. **Blitzball top scorers: half-time card and an in-match window** (B384 blitz-top-scorers, fbb218ba1).
+     A bundled Lua mod (on by default, Esc › Mods) reads the game's own league / tournament goal tallies. In a Spira
+     League or Yevon Cup match, a small "Top scorers" window sits at the bottom right (hidden in exhibition, the Luca
+     story match and the tutorial), and the half-time card lists the current top scorers. Score a goal: does the count
+     go up at once? Does the window keep clear of the radar and the score? Try both looks (F7).
+     Result:
+
+354. **Battle: Scan window X, Doom (N) chips, bug report Save/Cancel** (B387 close-buttons-doom-chip).
+     The Scan window has an X that closes it with one click (also while it is still sliding in; a double-click closes
+     it once and picks no command). A unit under Doom shows a "Doom (N)" chip with the count. The bug report (Insert)
+     has Save and Cancel buttons. Do all three work with the mouse, and does nothing carry over to the next window?
+     Result:
+
+355. **Summon effects: Shiva's face, Anima and Yojimbo shards** (B383 summon-fx, 5bd86a2be).
+     Screen-copy effects now read the frame the right way up on Vulkan and OpenGL: Shiva's face in her ice shards is
+     upright, Anima's shockwave has no holes, and Yojimbo's and Anima's shards show the field cleanly. Summon Shiva,
+     Anima and Yojimbo in both looks (F7): is every face upright and every shard clean, with no flicker at ×2?
+     Result:
+
+356. **Sphere Grid: "Stop before a skipped node (missing sphere)" is on by default** (B398 sphere-stop-default,
+     4ed0877b3). The checkbox now starts checked; a sweep stops before the first node you can't pay for. If you
+     picked Off in build 195, it moves to On once; later picks stay. Open the Sphere Grid: is the box checked, does
+     the label fit, and does an Off pick survive a restart?
+     Result:
+
+357. **Minimap fog of war reveals smoothly** (B397 fog-reveal, 2239fdce0).
+     In the rooms that keep fog (inside Sin: sins02, sins04; Omega Ruins: omeg00, omeg01) newly explored cells now
+     fade in on the minimap and the Esc map instead of popping; a room or save load shows the fog at once. Classic
+     stays instant like the game. Settings › Interface rows now read "Minimap: fog of war" and "Minimap: room
+     number". Walk into fog in the Omega Ruins: does it clear smoothly, at ×1 and ×4?
+     Result:
+
+358. **Aeons page: models ready at once, one Back, every device** (B392 aeons-page-ux, 23285a30e).
+     All 10 aeon models load in the background from start-up, so scrolling never shows a placeholder letter; one
+     Back leaves the Aeons page from the roster or status; Yojimbo and the Magus Sisters' Abilities tab says they
+     can't learn abilities; Left/Right switch tabs and L1/R1 switch aeon from every view, with pad, keyboard or mouse
+     alone. Open Triangle › Aeons right after loading a save and scroll fast: any letter? Does one Back leave?
+     Result:
+
+359. **Equipment marks: sell and favourite marks, Sell Marked** (B391 equip-marks, ac19f1522). In Equip and the
+     weapon shop, mark gear as "sell" ($) or "favourite" (★); marks stay with each save, favourites sort first, and
+     the shop's Sell Marked sells only $-marked pieces after one confirm (never a favourite or its duplicate). Mods
+     read marks through Lua API 22 (`ffxu.equip_marks`). Mark two pieces, Sell Marked, then reload: right ones gone?
+     Result:
+
+360. **Sanubia sand: no floating sand sphere, no sand flash** (B393 desert-sand, 5a27aea5c). In Sanubia Desert
+     (bika03) the sand shell now surrounds the camera you see in Third, First and Free person (it hung in mid-air at
+     the game's camera with half its faces missing), and the big sand clouds no longer vanish for a frame about three
+     times a second. Both looks, every room with these effects. Walk Sanubia West in Third person at ×1 and ×4: any
+     floating faceted sphere, any sand cloud blinking?
+     Result:
+
+361. **Baaj seagrass: no diagonal stripes** (B394 seagrass-pattern, f80b0e014). Underwater in Baaj Temple (bjyt02) the seagrass
+     beds and kelp no longer show the ~30° dark/bright zebra stripes; blades vary in angle, height and green, and
+     the current still sways them as one field. Land grass (Besaid, Kilika, Mi'ihen) and Classic are unchanged.
+     Swim through bjyt02 in Remastered: any stripes or rows?
+     Result:
+
+362. **Blitzball Set Techs: HP and key techs under the menu, new tech grid** (B389 blitz-tech-menu, cbd57f068). On
+     the team set-up Set Techs screen (halftime or before a match), Remastered shows an FFXU tech grid (learned vs set,
+     HP cost, Drop Tech / Next Page) with the player's current HP, set techs and key techniques under it; Classic keeps
+     the game's menu with the same HP/techs strip lined up under it. Keys, pad and mouse still work; a click on a far
+     cell walks the short way round. Open Set Techs in both looks (F7): anything overlapping or a wrong count?
+     Result:
+
+363. **Click the minimap to open the room map** (minimap-mouse, c2b7711e6). Click the minimap (or its name): the
+     map opens once. The Close button or a still click on the dimmed room closes it; a drag there still orbits. A
+     click in the square's corner beside the circle walks (click-to-move) and leaves the map shut; with F12's
+     launcher or the operations menu up, a minimap click does nothing. Anything open twice, stuck, or a walk you
+     didn't ask for?
      Result:
 
 ## Done

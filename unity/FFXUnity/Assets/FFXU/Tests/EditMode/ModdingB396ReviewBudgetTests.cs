@@ -25,7 +25,7 @@ ffxu.on('primers_changed', function()
   for i = 1, 1000 do ffxu.primers.holding(0x03fffffc, 64) end
   ffxu.log('finished')
 end)
-", Api22Toml("hostloop"));
+", Api23Toml("hostloop"));
             var host = Load();
             var m = host.Find("hostloop");
             Assert.That(m.Running, Is.True, m.Error);
@@ -53,7 +53,7 @@ ffxu.on('primers_changed', function()
   local h = ffxu.primers.holding(0x03fffffc, 64)
   ffxu.log('rows ' .. #h.rows)
 end)
-", Api22Toml("onecall"));
+", Api23Toml("onecall"));
             var host = Load();
             var m = host.Find("onecall");
             for (int i = 0; i < ModHost.WarmUpCalls; i++) host.Fire(ModEvent.Update);
@@ -85,7 +85,7 @@ for _, f in ipairs(tries) do if not pcall(f) then refused = refused + 1 end end
 ffxu.log('refused ' .. refused .. ' of ' .. #tries)
 ffxu.log('after ' .. r.saves[1].count .. ' ' .. #r.holders[1] .. ' ' .. r.holders[1][1])
 first = r
-", Api22Toml("poke"));
+", Api23Toml("poke"));
             var host = Load();
             var m = host.Find("poke");
             Assert.That(m.Running, Is.True, m.Error);
@@ -101,7 +101,7 @@ ffxu.on('update', function()
   local r = ffxu.primers.last()
   ffxu.log('new ' .. #r.saves .. ' ' .. r.saves[1].name)
 end)
-", Api22Toml("poke"));
+", Api23Toml("poke"));
             host.Reload("poke");
             host.Fire(ModEvent.Update);
             Assert.That(svc.Logs("poke"), Does.Contain("new 1 Save 9"));

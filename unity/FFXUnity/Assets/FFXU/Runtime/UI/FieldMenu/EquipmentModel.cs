@@ -1,6 +1,7 @@
 #nullable enable
 using System;
 using System.Collections.Generic;
+using FFXU.Runtime.EquipmentMarks;
 using FFXU.Runtime.UI.Battle;
 
 namespace FFXU.Runtime.UI.FieldMenu
@@ -95,6 +96,7 @@ namespace FFXU.Runtime.UI.FieldMenu
         public readonly bool IsEquippedByOther;
         public readonly bool IsUnequip;
         public readonly bool IsCelestial;
+        public readonly EquipmentMark Mark;
 
         public EquipmentListRow(
             int gameIndex,
@@ -107,7 +109,8 @@ namespace FFXU.Runtime.UI.FieldMenu
             bool isEquippedByCurrent,
             bool isEquippedByOther,
             bool isUnequip,
-            bool isCelestial)
+            bool isCelestial,
+            EquipmentMark mark = EquipmentMark.None)
         {
             GameIndex = gameIndex;
             Name = name;
@@ -120,6 +123,7 @@ namespace FFXU.Runtime.UI.FieldMenu
             IsEquippedByOther = isEquippedByOther;
             IsUnequip = isUnequip;
             IsCelestial = isCelestial;
+            Mark = mark;
         }
     }
 
@@ -227,6 +231,8 @@ namespace FFXU.Runtime.UI.FieldMenu
                 Mix((ulong)(uint)scrollOffset);
                 Mix(classic ? 1UL : 0UL);
                 Mix((ulong)Text.ButtonGlyphs.Version);
+                Mix((ulong)EquipmentMarksStore.Current.Version);
+                Mix((ulong)FfxuKeys.Version);
                 return h;
             }
         }
@@ -257,7 +263,8 @@ namespace FFXU.Runtime.UI.FieldMenu
         }
 
         /// <summary>Builds all display data from <paramref name="state"/>, optional hover index, and scroll offset.</summary>
-        public void Build(EquipmentState state, IEquipmentTextResolver text, int hoveredIndex = -1, int scrollOffset = -1)
+        public void Build(EquipmentState state, IEquipmentTextResolver text, int hoveredIndex = -1, int scrollOffset = -1,
+            EquipmentMarksStore? marks = null)
         {
             Visible = state != null && state.Open && state.CurrentPlayer < 8;
             if (!Visible)
@@ -314,6 +321,7 @@ namespace FFXU.Runtime.UI.FieldMenu
             int visibleCount = ListWindow.ItemCount;
             BelowCount = Math.Max(0, TotalEntries - (baseRow + visibleCount));
 
+            var markStore = marks ?? EquipmentMarksStore.Current;
             VisibleRows.Clear();
             for (int i = 0; i < visibleCount; i++)
             {
@@ -322,6 +330,7 @@ namespace FFXU.Runtime.UI.FieldMenu
                 string name = FormatGearName(in g, text);
                 string dots = g.IsUnequip ? "" : FormatSlotDots(in g);
                 FormatBadge(in g, text, out string badge, out EquipmentBadgeKind badgeKind);
+                var rowMark = g.IsUnequip ? EquipmentMark.None : markStore.GetMark(GearIdentity.FromEquipment(in g));
                 VisibleRows.Add(new EquipmentListRow(
                     idx, name, dots, badge, badgeKind,
                     isCursor: ListOpen && idx == validCursor,
@@ -329,7 +338,8 @@ namespace FFXU.Runtime.UI.FieldMenu
                     isEquippedByCurrent: g.EquippedByCurrent,
                     isEquippedByOther: g.EquippedByOther,
                     isUnequip: g.IsUnequip,
-                    isCelestial: g.IsCelestial));
+                    isCelestial: g.IsCelestial,
+                    mark: rowMark));
             }
 
             // Lane B80 Comparison Pane + Stat Preview Deltas.
@@ -342,10 +352,11 @@ namespace FFXU.Runtime.UI.FieldMenu
                     ? (AltMode == 0 ? "Choose a weapon to equip." : "Choose armour to equip, or unequip.")
                     : "Choose Weapon or Armour to change equipment.";
 
+            string markKey = FfxuKeys.KeyName(FfxuKeys.KeyOf(FfxuAction.EquipMark));
             HintText = state.DialogOpen
                 ? "↑/↓ Select  ·  Enter Confirm  ·  Esc Cancel"
                 : ListOpen
-                    ? "↑/↓ Browse  ·  Hover Compare  ·  Click/Enter Equip  ·  Wheel Scroll  ·  Esc Back"
+                    ? $"↑/↓ Browse  ·  {markKey} Mark (Sale/Fav)  ·  Hover Compare  ·  Click/Enter Equip  ·  Esc Back"
                     : state.PlayerCount > 1
                         ? "↑/↓ Slot  ·  Click/Enter Open  ·  " + Text.ButtonGlyphs.Label(Text.GameButton.L1) + "/"
                             + Text.ButtonGlyphs.Label(Text.GameButton.R1) + " Member  ·  Esc Back"

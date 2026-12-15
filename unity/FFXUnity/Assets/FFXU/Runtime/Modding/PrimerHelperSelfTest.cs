@@ -95,7 +95,7 @@ namespace FFXU.Modding
                 string slow = Path.Combine(_folder, SlowId);
                 Directory.CreateDirectory(slow);
                 File.WriteAllText(Path.Combine(slow, "mod.toml"),
-                    "id = \"" + SlowId + "\"\nname = \"Slow Poke\"\nversion = \"1.0\"\napi = 22\n");
+                    "id = \"" + SlowId + "\"\nname = \"Slow Poke\"\nversion = \"1.0\"\napi = 23\n");
                 File.WriteAllText(Path.Combine(slow, "main.lua"),
                     "ffxu.log('ready: its action loops past its budget')\n"
                     + "ffxu.menu.action('loop', 'Loop forever', function() while true do end end)\n");

@@ -30,7 +30,7 @@ Shader "Hidden/FFXU/Look/FloraBush"
         fade *= fade * (3.0 - 2.0 * fade);
         fade *= FloraViewFade(b.position, b.scale.y); // lane B295: never fills the camera's view
 
-        float ang = b.seed * 6.2831853;
+        float ang = FoliageHash2(b.seed, 1.0) * 6.2831853;
         float ca = cos(ang), sa = sin(ang);
         float3 scaled = float3(i.p.x * b.scale.x, i.p.y * b.scale.y, i.p.z * b.scale.x) * fade;
         float3 lp = float3(scaled.x * ca - scaled.z * sa, scaled.y, scaled.x * sa + scaled.z * ca);

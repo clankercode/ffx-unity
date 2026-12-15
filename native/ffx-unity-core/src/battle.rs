@@ -1810,6 +1810,38 @@ pub fn fill_gauge_for_self_check(
     Ok(format!("full Overdrive gauge for the self-check: actor {actor} gauge {gauge} -> {full} (full mark {full})"))
 }
 
+/// Lane B383: whether a summon benchmark/self-check requests full summon intros (`--bench` / `--bench=...` with `--bench-full-summons`).
+#[must_use]
+pub fn full_summons_check_running<A: AsRef<std::ffi::OsStr>>(args: impl IntoIterator<Item = A>) -> bool {
+    let (mut bench, mut full) = (false, false);
+    for a in args {
+        if let Some(s) = a.as_ref().to_str() {
+            if s == "--bench" || s.starts_with("--bench=") {
+                bench = true;
+            } else if s == "--bench-full-summons" {
+                full = true;
+            }
+        }
+    }
+    bench && full
+}
+
+/// Lane B383 (self-checks only): sets `SAVE_MENU` bit `0x800` (Config -> Aeons -> Normal)
+/// so developer saves that ship with Short summons play full summon intros (`magic_0162` Shiva,
+/// `magic_0533` Anima, etc.). Refused outside `--bench-full-summons`.
+pub fn enable_full_summons_for_self_check(
+    mem: &mut impl Mem,
+    running: bool,
+) -> Result<String, String> {
+    if !running {
+        return Err("full summons refused: --bench-full-summons is not active".into());
+    }
+    let before = mem.read::<u32>(SAVE_MENU);
+    let after = before | 0x800;
+    mem.write(SAVE_MENU, after);
+    Ok(format!("full summons for the self-check: SAVE_MENU {before:#x} -> {after:#x}"))
+}
+
 /// Whether lane B178's weapon-fire self-check runs: one of the process's
 /// arguments is `--selftest-torch-bob` or `--selftest-overdrive` (whole, or
 /// with `=`). Only they may give gear Firestrike (no developer save has a
@@ -3244,5 +3276,26 @@ mod tests {
         let v2 = read(&m, 301, &mut Overkills::default());
         let b20_2 = v2.battlers.iter().find(|x| x.index == 20).unwrap();
         assert_eq!((b20_2.doom_counter, b20_2.doom_counter_init), (6, 7));
+    }
+
+    #[test]
+    fn full_summons_flag_sets_save_menu_bit_without_clobbering_other_bits() {
+        assert!(!full_summons_check_running(["ffxu", "--bench=summon"]));
+        assert!(
+            !full_summons_check_running(["ffxu", "--bench-full-summons"]),
+            "--bench-full-summons alone without an active --bench self-check run must be refused"
+        );
+        assert!(full_summons_check_running(["ffxu", "--bench=summon", "--bench-full-summons"]));
+        assert!(full_summons_check_running(["ffxu", "--bench", "summon", "--bench-full-summons"]));
+
+        let m = battle();
+        m.put(SAVE_MENU, &0x0000_0008u32.to_le_bytes()); // hiragana bit set, aeons short (0x800 clear)
+        let mut ov = Overlay::new(&m);
+        assert!(enable_full_summons_for_self_check(&mut ov, false).is_err());
+        assert_eq!(Mem::read::<u32>(&ov, SAVE_MENU), 0x0000_0008);
+
+        let msg = enable_full_summons_for_self_check(&mut ov, true).unwrap();
+        assert!(msg.contains("0x8 -> 0x808"), "{msg}");
+        assert_eq!(Mem::read::<u32>(&ov, SAVE_MENU), 0x0000_0808);
     }
 }

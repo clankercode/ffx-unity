@@ -1,4 +1,4 @@
-// FFXU (lane B396, primer-scan-budget): ffxu.task (mod API 22) runs long work a slice a frame, each slice on its own
+// FFXU (lane B396, primer-scan-budget): ffxu.task (mod API 23) runs long work a slice a frame, each slice on its own
 // budget; the lazy lists of ffxu.primers.last(); the mods' log ring that Esc › Mods › Logs shows.
 using System;
 using System.Collections.Generic;
@@ -11,7 +11,7 @@ namespace FFXU.Tests
 {
     public sealed partial class ModdingTests
     {
-        private static string Api22Toml(string id) => Toml(id, 22);
+        private static string Api23Toml(string id) => Toml(id, 23);
 
         [Test]
         public void ATaskDoesTenBudgetsOfWorkInYieldedSlicesAndFinishes()
@@ -28,7 +28,7 @@ ffxu.task(function()
   end
   ffxu.log('done ' .. done)
 end)
-", Api22Toml("worker"));
+", Api23Toml("worker"));
             var host = Load();
             var m = host.Find("worker");
             Assert.That(m.Running, Is.True, m.Error);
@@ -54,7 +54,7 @@ end)
             Write("hog", @"
 ffxu.task(function() coroutine.yield() end)
 ffxu.task(function() while true do end end)
-", Api22Toml("hog"));
+", Api23Toml("hog"));
             var host = Load();
             var m = host.Find("hog");
             Assert.That(m.Running, Is.True, m.Error);
@@ -69,7 +69,7 @@ ffxu.task(function() while true do end end)
         }
 
         [Test]
-        public void TasksAreCappedAndNeedAFunctionAndAreAnApi22Call()
+        public void TasksAreCappedAndNeedAFunctionAndAreAnApi23Call()
         {
             Write("many", @"
 for i = 1, 8 do assert(ffxu.task(function() coroutine.yield() end) == true) end
@@ -78,14 +78,14 @@ ffxu.log('ninth ' .. tostring(ok) .. ' ' .. tostring(why))
 local bad = pcall(ffxu.task, 'not a function')
 ffxu.log('string ' .. tostring(bad))
 ffxu.log('yield ' .. tostring(ffxu.yield == coroutine.yield))
-", Api22Toml("many"));
+", Api23Toml("many"));
             Write("old", "ffxu.log('task ' .. type(ffxu.task) .. ' holding ' .. type(ffxu.primers.holding))", Api18Toml("old", false));
             var host = Load();
             Assert.That(host.Find("many").Running, Is.True, host.Find("many").Error);
             Assert.That(_services.Logs("many"), Does.Contain("ninth nil " + ModHost.MaxTasksPerMod + " tasks are already running"));
             Assert.That(_services.Logs("many"), Does.Contain("string false"));
             Assert.That(_services.Logs("many"), Does.Contain("yield true"), "ffxu.yield is coroutine.yield");
-            Assert.That(_services.Logs("old"), Does.Contain("task nil holding nil"), "API 22 calls are not there for older mods");
+            Assert.That(_services.Logs("old"), Does.Contain("task nil holding nil"), "API 23 calls are not there for older mods");
         }
 
         [Test]
@@ -109,7 +109,7 @@ ffxu.log('meta ' .. tostring(getmetatable(r.saves)))
 local h = ffxu.primers.holding(0x03fffffc, 2)
 ffxu.log('holding ' .. h.total .. ' ' .. #h.rows .. ' ' .. h.rows[1].name .. ':' .. h.rows[1].count .. ':' .. h.rows[1].index
   .. ' ' .. h.rows[2].name .. ':' .. h.rows[2].count .. ':' .. string.format('%x', h.rows[2].mask))
-", Api22Toml("lazy"));
+", Api23Toml("lazy"));
             var host = Load();
             var m = host.Find("lazy");
             Assert.That(m.Running, Is.True, m.Error);

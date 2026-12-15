@@ -231,7 +231,8 @@ namespace FFXU.Tests
             new object[] { OptionsPanel.InterfacePage, "Show FPS", 2 },
             new object[] { OptionsPanel.InterfacePage, "Menu background", 3 },
             new object[] { OptionsPanel.InterfacePage, "3D spoils", 2 },
-            new object[] { OptionsPanel.InterfacePage, "Show room number", 2 },
+            new object[] { OptionsPanel.InterfacePage, "Minimap: fog of war", 2 },
+            new object[] { OptionsPanel.InterfacePage, "Minimap: room number", 2 },
             new object[] { OptionsPanel.InterfacePage, "Vanilla sphere grid bg", 2 },
             new object[] { OptionsPanel.InterfacePage, "Subtitle background", 2 },
             new object[] { OptionsPanel.InterfacePage, "Subtitle speaker", 4 },
@@ -496,6 +497,206 @@ namespace FFXU.Tests
                 view?.Dispose();
                 UnityEngine.Object.DestroyImmediate(go);
             }
+        }
+
+        [TestCase(1920, 1080, 1.0f, false)]
+        [TestCase(1920, 1080, 2.0f, false)]
+        [TestCase(1280, 720, 2.0f, true)]
+        public void FogOfWarDescriptionWrapsAtUiScale2AndSelectionMoveDoesNotShiftRows(int width, int height, float uiScale, bool forceRawScale2)
+        {
+            // Lane B397: "Minimap: fog of war" has a wrapped description line under it in smaller, dimmer text,
+            // fits inside the page at UI scale 2 (both clamped top scale 162% and raw panel scale 2.0), and moving
+            // the cursor across Interface rows does not change any row's position or size.
+            InterfaceScale.WindowForTest = new Vector2Int(width, height);
+            UserSettings.Current.UiScale = uiScale;
+            float panelScale = forceRawScale2 ? 2.0f : InterfaceScale.Panel(uiScale, width, height);
+            float ppu = InterfaceScale.PixelsPerUnit(width, height);
+            int logicalW = Mathf.RoundToInt(width / (ppu * panelScale));
+            int logicalH = Mathf.RoundToInt(height / (ppu * panelScale));
+
+            using var panel = new MenuPanel(logicalW, logicalH);
+            var go = new GameObject("fog description layout test");
+            PauseView view = null;
+            try
+            {
+                var ui = go.AddComponent<Ui>();
+                view = new PauseView(panel.Root, ui);
+                view.OpenForTest();
+                var options = view.Options;
+                options.SuppressSaveForTest = true;
+                options.Show(null, null);
+                options.SetCategory(OptionsPanel.InterfacePage);
+                view.FitShell();
+                panel.Layout();
+
+                Assert.That(options.TryRowDescriptionForTest(OptionsPanel.InterfacePage, "Minimap: fog of war", out string descText, out Label desc), Is.True);
+                Assert.That(descText, Is.EqualTo("Only inside Sin and the Omega Ruins: hides the parts of the map you haven't walked yet."));
+                Assert.That(desc, Is.Not.Null);
+                Assert.That(desc.ClassListContains("pc-setting-desc"), Is.True);
+
+                var fogRow = panel.Root.Q<VisualElement>("choice-minimap:-fog-of-war");
+                var roomNumRow = panel.Root.Q<VisualElement>("choice-minimap:-room-number");
+                Assert.That(fogRow, Is.Not.Null);
+                Assert.That(roomNumRow, Is.Not.Null);
+                var page = fogRow.parent;
+                Assert.That(page, Is.Not.Null);
+
+                // Drawn under the row, above the next row, and inside the page's horizontal bounds.
+                var rowRect = fogRow.worldBound;
+                var descRect = desc.worldBound;
+                var nextRect = roomNumRow.worldBound;
+                var pageRect = page.worldBound;
+                Assert.That(descRect.yMin, Is.GreaterThanOrEqualTo(rowRect.yMax - 1f), "description must sit under the fog row");
+                Assert.That(descRect.yMax, Is.LessThanOrEqualTo(nextRect.yMin + 1f), "description must stay above the next row");
+                Assert.That(descRect.xMin, Is.GreaterThanOrEqualTo(pageRect.xMin - 0.5f), "description left inside page");
+                Assert.That(descRect.xMax, Is.LessThanOrEqualTo(pageRect.xMax + 0.5f), "description right inside page");
+                Assert.That(descRect.width, Is.GreaterThan(40f));
+                Assert.That(descRect.height, Is.GreaterThan(10f));
+
+                // Smaller font and wrapped text.
+                var nameLabel = fogRow.Q<Label>(className: "pc-choice-name");
+                Assert.That(nameLabel, Is.Not.Null);
+                Assert.That(desc.resolvedStyle.whiteSpace, Is.EqualTo(WhiteSpace.Normal), "description must wrap");
+                Assert.That(desc.resolvedStyle.fontSize, Is.LessThan(nameLabel.resolvedStyle.fontSize), "description font must be smaller than the row label");
+
+                if (forceRawScale2 || uiScale >= 1.6f)
+                {
+                    // At narrow/UI-scale-2 widths, the full sentence exceeds one line and must wrap to >= 2 lines.
+                    Vector2 singleLine = desc.MeasureTextSize(desc.text, 0f, VisualElement.MeasureMode.Undefined, 0f, VisualElement.MeasureMode.Undefined);
+                    if (singleLine.x > descRect.width + 1f)
+                        Assert.That(descRect.height, Is.GreaterThan(singleLine.y * 1.4f), $"description should wrap onto multiple lines (singleLine={singleLine}, laidOut={descRect.size})");
+                }
+
+                // Moving selection and scrolling across Interface rows must not shift any row's or description's local
+                // layout inside the ScrollView content container.
+                var rowsBefore = new List<Rect>();
+                foreach (var r in options.ChoiceRowsOnPageForTest(OptionsPanel.InterfacePage))
+                    rowsBefore.Add(r.Root.layout);
+                var descBefore = desc.layout;
+
+                options.Navigate(false, false, false, true, false); // enter rows
+                for (int step = 0; step < 6; step++)
+                {
+                    options.Navigate(false, true, false, false, false);
+                    panel.Layout();
+                    var choiceRows = options.ChoiceRowsOnPageForTest(OptionsPanel.InterfacePage);
+                    for (int i = 0; i < choiceRows.Count; i++)
+                    {
+                        var after = choiceRows[i].Root.layout;
+                        Assert.That(after.y, Is.EqualTo(rowsBefore[i].y).Within(0.5f), $"row '{choiceRows[i].Name}' shifted in layout on selection step {step}");
+                        Assert.That(after.height, Is.EqualTo(rowsBefore[i].height).Within(0.5f), $"row '{choiceRows[i].Name}' changed height on selection step {step}");
+                    }
+                    Assert.That(desc.layout.y, Is.EqualTo(descBefore.y).Within(0.5f), $"description shifted in layout on selection step {step}");
+                    Assert.That(desc.layout.height, Is.EqualTo(descBefore.height).Within(0.5f), $"description height changed on selection step {step}");
+                }
+            }
+            finally
+            {
+                InterfaceScale.WindowForTest = default;
+                view?.Dispose();
+                UnityEngine.Object.DestroyImmediate(go);
+            }
+        }
+
+        [TestCase(1920, 1080, 0.85f)]
+        [TestCase(1920, 1080, 1.00f)]
+        [TestCase(1920, 1080, 1.25f)]
+        [TestCase(1920, 1080, 2.00f)]
+        [TestCase(2560, 1080, 0.85f)]
+        [TestCase(2560, 1080, 1.00f)]
+        [TestCase(2560, 1080, 1.25f)]
+        [TestCase(2560, 1080, 2.00f)]
+        public void LongRowDescriptionWrapsCleanlyAcrossScalesAndAspectsWithoutAffectingEmptyRowsOrFocus(int width, int height, float uiScale)
+        {
+            // Review B397: verify empty rows take no height (only 1 .pc-setting-desc on Interface, no Map header),
+            // long text wraps cleanly inside page bounds at 85/100/125/200% on 16:9 and 21:9, and focus / hit area
+            // of the row itself are unchanged.
+            InterfaceScale.WindowForTest = new Vector2Int(width, height);
+            UserSettings.Current.UiScale = uiScale;
+            float panelScale = InterfaceScale.Panel(uiScale, width, height);
+            float ppu = InterfaceScale.PixelsPerUnit(width, height);
+            int logicalW = Mathf.RoundToInt(width / (ppu * panelScale));
+            int logicalH = Mathf.RoundToInt(height / (ppu * panelScale));
+
+            using var panel = new MenuPanel(logicalW, logicalH);
+            var go = new GameObject("long description layout test");
+            PauseView view = null;
+            try
+            {
+                var ui = go.AddComponent<Ui>();
+                view = new PauseView(panel.Root, ui);
+                view.OpenForTest();
+                var options = view.Options;
+                options.SuppressSaveForTest = true;
+                options.Show(null, null);
+                options.SetCategory(OptionsPanel.InterfacePage);
+                view.FitShell();
+                panel.Layout();
+
+                // Empty rows take no height: only "Minimap: fog of war" has a .pc-setting-desc label, and no "Map" header exists.
+                var fogRow = panel.Root.Q<VisualElement>("choice-minimap:-fog-of-war");
+                var roomNumRow = panel.Root.Q<VisualElement>("choice-minimap:-room-number");
+                var sphereBgRow = panel.Root.Q<VisualElement>("choice-vanilla-sphere-grid-bg");
+                var autoHideRow = panel.Root.Q<VisualElement>("choice-auto-hide-cursor");
+                var showFpsRow = panel.Root.Q<VisualElement>("choice-show-fps");
+                Assert.That(fogRow, Is.Not.Null);
+                Assert.That(roomNumRow, Is.Not.Null);
+                var page = fogRow.parent;
+                var allDescs = page.Query<Label>(className: "pc-setting-desc").ToList();
+                Assert.That(allDescs.Count, Is.EqualTo(1), "rows without descriptions must not create .pc-setting-desc elements");
+                foreach (var lbl in page.Query<Label>().ToList())
+                    Assert.That(lbl.text, Is.Not.EqualTo("Map"), "standalone Map section header must remain removed");
+
+                // Empty row gap matches non-described neighbour pair, and described row keeps identical hit-area height.
+                float emptyGap = sphereBgRow.layout.yMin - roomNumRow.layout.yMax;
+                float baselineGap = showFpsRow.layout.yMin - autoHideRow.layout.yMax;
+                Assert.That(emptyGap, Is.EqualTo(baselineGap).Within(0.5f), "empty row must add zero extra vertical space");
+                Assert.That(fogRow.layout.height, Is.EqualTo(roomNumRow.layout.height).Within(0.5f), "row hit-area height must be unchanged");
+
+                // Focus / input invariants: description is non-focusable and ignores pointer picking; keyboard navigation
+                // steps directly across the described row without landing on the description.
+                Assert.That(options.TryRowDescriptionForTest(OptionsPanel.InterfacePage, "Minimap: fog of war", out _, out Label desc), Is.True);
+                Assert.That(desc.focusable, Is.False);
+                Assert.That(desc.pickingMode, Is.EqualTo(PickingMode.Ignore));
+
+                // Long text (~240 chars) wraps cleanly onto multiple lines inside page bounds without horizontal overflow.
+                desc.text = "Only inside Sin (Sea of Sorrow and City of Dying Dreams) and the Omega Ruins: hides the parts of the room you have not walked yet and reveals them softly as you explore, while leaving the story objective arrow and your own marker visible at all times.";
+                panel.Layout();
+
+                var descRect = desc.worldBound;
+                var pageRect = page.worldBound;
+                Vector2 singleLine = desc.MeasureTextSize(desc.text, 0f, VisualElement.MeasureMode.Undefined, 0f, VisualElement.MeasureMode.Undefined);
+                Assert.That(descRect.xMin, Is.GreaterThanOrEqualTo(pageRect.xMin - 0.5f), "long desc left inside page");
+                Assert.That(descRect.xMax, Is.LessThanOrEqualTo(pageRect.xMax + 0.5f), "long desc right inside page");
+                Assert.That(descRect.yMin, Is.GreaterThanOrEqualTo(fogRow.worldBound.yMax - 1f), "long desc starts under fog row");
+                Assert.That(descRect.yMax, Is.LessThanOrEqualTo(roomNumRow.worldBound.yMin + 1f), "long desc stays above next row");
+                Assert.That(descRect.height, Is.GreaterThan(singleLine.y * 1.4f),
+                    $"long description must wrap onto >= 2 lines at {width}x{height}@{uiScale:0.##} (singleLine={singleLine}, laidOut={descRect.size})");
+            }
+            finally
+            {
+                InterfaceScale.WindowForTest = default;
+                view?.Dispose();
+                UnityEngine.Object.DestroyImmediate(go);
+            }
+        }
+
+        [Test]
+        public void WhitespaceOnlyDescriptionCreatesNoDescriptionElement()
+        {
+            // Review B397: AttachDescription must ignore whitespace-only strings just like null/empty so a blank
+            // description never inserts an empty line into the Settings page.
+            var options = _view.Options;
+            var attach = typeof(OptionsPanel).GetMethod("AttachDescription", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+            var rowsField = typeof(OptionsPanel).GetField("_rows", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+            Assert.That(attach, Is.Not.Null);
+            var pages = (System.Collections.IList[])rowsField!.GetValue(options);
+            var roomNumRow = pages[OptionsPanel.InterfacePage][6]; // "Minimap: room number"
+            attach!.Invoke(options, new object[] { OptionsPanel.InterfacePage, roomNumRow, "   \t  " });
+
+            Assert.That(options.TryRowDescriptionForTest(OptionsPanel.InterfacePage, "Minimap: room number", out string desc, out Label label), Is.True);
+            Assert.That(desc, Is.Null, "whitespace-only description must be ignored");
+            Assert.That(label, Is.Null, "whitespace-only description must not create a Label");
         }
 
         private sealed class MenuPanel : IDisposable

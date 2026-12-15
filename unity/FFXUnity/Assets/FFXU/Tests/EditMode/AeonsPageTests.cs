@@ -267,9 +267,14 @@ namespace FFXU.Tests
         public void ATabConfirmGivesUpAfterAFewWhenTheGameNeverOpens()
         {
             var d = new ExtraMenusDriver();
-            var s = new ExtraSituation { Where = ExtraWhere.AeonList, Ready = true, TabCursor = 0, TabCount = 3, AeonCount = 2 };
-            d.ClickTab(0, s, 0);
+            // Tab 1 (Abilities) opens via Confirm; if the game never answers, it gives up after MaxConfirms.
+            var s = new ExtraSituation { Where = ExtraWhere.AeonList, Ready = true, TabCursor = 1, TabCount = 3, AeonCount = 2, Aeon = 8 };
+            d.ClickTab(1, s, 0);
             Assert.That(Walk(d, s, (x, _) => x), Is.EqualTo("Confirm Confirm Confirm"));
+            Assert.That(d.Busy, Is.False);
+            // Status tab (0) maps to AeonList (never dead 0xf): already on AeonList sends zero taps.
+            d.ClickTab(0, s, 0);
+            Assert.That(Walk(d, s, (x, _) => x), Is.EqualTo(""));
             Assert.That(d.Busy, Is.False);
             // a row click stays one Confirm: a refused row would otherwise buzz again
             d.ClickRow(2, List(ExtraWhere.Stats, 2, 10), 0);
@@ -277,7 +282,7 @@ namespace FFXU.Tests
         }
 
         [Test]
-        public void AbilitiesIsGreyedAndUnclickableForAnAeonTheGameRefuses()
+        public void AbilitiesTabForRefusedAeonShowsMessageWithoutBuzzingGame()
         {
             // the game refuses the growth row for an aeon past id 13 (Yojimbo 14, the Magus Sisters 15-17)
             Assert.That(ExtraMenusState.CommandRefused(ExtraMenusState.CommandGrowth, 13), Is.False);
@@ -290,11 +295,12 @@ namespace FFXU.Tests
             var root = new VisualElement();
             using var page = new AeonsPage(root, null);
             page.RenderStaged(st, Snap(1u << 7), new Text(), classic: false);
-            Assert.That(page.Model.TabRefused[1], Is.True, "Abilities (kind 1) greyed for aeon 17");
+            Assert.That(page.Model.TabRefused[1], Is.True, "Abilities (kind 1) flagged refused for aeon 17");
             Assert.That(page.Model.TabRefused[0] || page.Model.TabRefused[2], Is.False);
             var tabs = root.Query<Button>(className: "xm-tab-refused").ToList();
-            Assert.That(tabs.Count, Is.EqualTo(1), "one tab drawn greyed");
+            Assert.That(tabs.Count, Is.EqualTo(1), "one tab carries refused style");
 
+            // The driver itself still never sends a refused Confirm for Abilities to the game.
             var d = new ExtraMenusDriver();
             var s = new ExtraSituation { Where = ExtraWhere.AeonList, Ready = true, TabCursor = 0, TabCount = 3, AeonCount = 2, Aeon = 17 };
             Assert.That(d.ClickTab(1, s, 0), Is.False, "no Confirm the game would refuse");
@@ -302,6 +308,14 @@ namespace FFXU.Tests
             Assert.That(d.ClickTab(2, s, 0), Is.True, "Attributes still opens");
             s.Aeon = 8;
             Assert.That(d.ClickTab(1, s, 0), Is.True, "Valefor can learn");
+
+            // On the page itself, clicking Abilities for aeon 17 switches cleanly to the local message view and backs out of Attributes.
+            page.ClickTabForTest(1);
+            Assert.That(page.RefusedAbilitiesShown, Is.False, "before re-render");
+            st.Focus = ExtraMenusState.FocusAeonList; st.Ctrl = 0xd; st.Window[3] = default;
+            page.RenderStaged(st, Snap(1u << 7), new Text(), classic: false);
+            Assert.That(page.RefusedAbilitiesShown, Is.True, "Abilities tab reachable for Magus Sisters too");
+            Assert.That(page.Model.EmptyMessage, Does.Contain("can't learn abilities"));
         }
 
         [Test]
@@ -778,6 +792,405 @@ namespace FFXU.Tests
             st.Window[3] = new ExtraMenusWindow { Present = true, Rows = 10, Cursor = 3, State = 2 };
             st.Encode(b);
             Assert.That(ExtraStyledPage.Key(b, b.Length, null, -1, 0, false, "en"), Is.Not.EqualTo(k1), "the game's cursor redraws");
+        }
+
+        // ---- lane B392 (aeons-page-ux): one-Back, no letter while loading, Yojimbo abilities, tab highlight ----
+
+        [Test]
+        public void OneBackFromRosterOrStatusLeavesAeonsCompletely()
+        {
+            // From AeonList (0xd) with 3 tabs: one Back must tap through the useless intermediate Tabs (6) state and exit Aeons.
+            foreach (uint startCtrl in new uint[] { 0xd, 0xf, 6 })
+            {
+                var game = new SummonGame(lag: 2) { Ctrl = startCtrl, TabCursor = 0 };
+                var d = new ExtraMenusDriver();
+                double now = 0;
+                var initial = ExtraSituation.From(game.Record());
+                Assert.That(d.Back(initial, now), Is.True, $"Back accepted at ctrl 0x{startCtrl:x}");
+                for (int f = 0; f < 240 && game.MainMenuExits == 0; f++)
+                {
+                    now += 1.0 / 60;
+                    var s = ExtraSituation.From(game.Record());
+                    int scan = d.NextScan(s, open: true, blocked: false, playerActed: false, now);
+                    game.Step(scan);
+                }
+                Assert.That(game.MainMenuExits, Is.EqualTo(1), $"one Back from 0x{startCtrl:x} leaves Aeons ({game.Log})");
+                Assert.That(game.Ctrl, Is.EqualTo(0x22u), $"ctrl reached exit from 0x{startCtrl:x}");
+                Assert.That(game.StrayConfirms + game.StrayCancels + game.StrayMoves, Is.EqualTo(0), $"no stray taps from 0x{startCtrl:x}");
+            }
+
+            // From Attributes (0x1a) or Abilities (0x12): one Back returns to Roster (0xd, visible change), not out of Aeons.
+            foreach (uint viewCtrl in new uint[] { 0x12, 0x1a })
+            {
+                var game = new SummonGame(lag: 2) { Ctrl = viewCtrl, TabCursor = viewCtrl == 0x12 ? 1 : 2 };
+                var d = new ExtraMenusDriver();
+                double now = 0;
+                Assert.That(d.Back(ExtraSituation.From(game.Record()), now), Is.True);
+                for (int f = 0; f < 120; f++)
+                {
+                    now += 1.0 / 60;
+                    var s = ExtraSituation.From(game.Record());
+                    int scan = d.NextScan(s, open: true, blocked: false, playerActed: false, now);
+                    game.Step(scan);
+                }
+                Assert.That(game.MainMenuExits, Is.EqualTo(0), $"Back from view 0x{viewCtrl:x} stays in Aeons");
+                Assert.That(game.Ctrl, Is.EqualTo(0xdu), $"Back from view 0x{viewCtrl:x} returns to Roster (0xd)");
+            }
+        }
+
+        [Test]
+        public void LetterIsNeverShownWhileLoadingAndOnlyShownOnFailure()
+        {
+            var st = AeonStats();
+            st.Focus = ExtraMenusState.FocusAeonList;
+            st.Ctrl = 0xd;
+            st.AeonModel = 0x3001; // Valefor (s001): loading, not failed
+            var root = new VisualElement();
+            using var page = new AeonsPage(root, null);
+            page.RenderStaged(st, Snap(1u << 7), new Text(), classic: false);
+            var initialLabel = root.Q<Label>(className: "xm-initial");
+            Assert.That(page.TileKind, Is.Not.EqualTo("initial"), "never draw the letter while a model is loading");
+            Assert.That(initialLabel.style.display.value, Is.EqualTo(DisplayStyle.None), "initial label hidden while loading");
+
+            // When no model id exists (or load fails), the letter is allowed
+            st.AeonModel = 0;
+            page.RenderStaged(st, Snap(1u << 7), new Text(), classic: false);
+            Assert.That(page.TileKind, Is.EqualTo("initial"), "letter shown when model is missing/failed");
+            Assert.That(initialLabel.style.display.value, Is.Not.EqualTo(DisplayStyle.None));
+        }
+
+        [Test]
+        public void YojimboAbilitiesTabIsReachableShowsMessageAndLeavesCleanly()
+        {
+            var st = AeonStats();
+            st.Focus = ExtraMenusState.FocusAeonList;
+            st.Ctrl = 0xd;
+            st.Aeon = 14; // Yojimbo
+            st.Roster[0] = 14;
+            st.Window[0] = new ExtraMenusWindow { Present = true, Rows = 3, Cursor = 0, State = 5 };
+            var root = new VisualElement();
+            using var page = new AeonsPage(root, null);
+            page.RenderStaged(st, Snap(1u << 7), new Text(), classic: false);
+
+            // Clicking Abilities on Yojimbo reaches the tab without sending a refused Confirm to the game
+            page.ClickTabForTest(1);
+            page.RenderStaged(st, Snap(1u << 7), new Text(), classic: false);
+            Assert.That(page.Driver.Busy, Is.False, "no refused Confirm sent to the game");
+            Assert.That(page.TabButton(1).ClassListContains("equip-member-pill-active"), Is.True, "Abilities tab active");
+            Assert.That(page.List.VisibleCount, Is.EqualTo(0), "no ability rows for Yojimbo");
+            var emptyLabel = root.Q<Label>(className: "equip-empty");
+            Assert.That(emptyLabel.style.display.value, Is.Not.EqualTo(DisplayStyle.None), "message shown in place of empty list");
+            Assert.That(emptyLabel.text, Does.Contain("can't learn abilities").IgnoreCase);
+
+            // Back leaves the refused-abilities view cleanly back to Roster
+            page.BackForTest();
+            page.RenderStaged(st, Snap(1u << 7), new Text(), classic: false);
+            Assert.That(page.Driver.Busy, Is.False, "no stray Cancel sent to leave local refused view");
+            Assert.That(page.TabButton(0).ClassListContains("equip-member-pill-active"), Is.True, "back to Status/Roster");
+            Assert.That(page.List.VisibleCount, Is.EqualTo(2), "roster visible again");
+        }
+
+        [Test]
+        public void RosterViewHighlightsStatusTabNotStaleTabCursor()
+        {
+            var st = AeonStats();
+            st.Focus = ExtraMenusState.FocusAeonList;
+            st.Ctrl = 0xd;
+            st.Window[0] = new ExtraMenusWindow { Present = true, Rows = 3, Cursor = 1, State = 5 }; // stale Abilities cursor
+            var root = new VisualElement();
+            using var page = new AeonsPage(root, null);
+            page.RenderStaged(st, Snap(1u << 7), new Text(), classic: false);
+            Assert.That(page.TabButton(0).ClassListContains("equip-member-pill-active"), Is.True, "Status tab active when roster is shown");
+            Assert.That(page.TabButton(1).ClassListContains("equip-member-pill-active"), Is.False, "stale Abilities cursor must not light Abilities tab");
+        }
+
+        [Test]
+        public void PreloadedAeonModelsShowZeroLetterFramesOnFastScroll()
+        {
+            Assert.That(FFXU.Runtime.DebugTools.AeonModelCache.AllModels,
+                Is.EqualTo(new[] { "s001", "s002", "s003", "s004", "s006", "s007", "s008", "s009", "s010", "s011" }),
+                "all ten playable aeons preloaded");
+
+            var shader = UnityEngine.Shader.Find("Universal Render Pipeline/Unlit") ?? UnityEngine.Shader.Find("Sprites/Default");
+            var mat = new UnityEngine.Material(shader);
+            var mesh = new UnityEngine.Mesh
+            {
+                vertices = new[] { new UnityEngine.Vector3(-0.5f, 0, 0), new UnityEngine.Vector3(0.5f, 0, 0), new UnityEngine.Vector3(0, 1, 0) },
+                triangles = new[] { 0, 1, 2 },
+            };
+            mesh.RecalculateBounds();
+
+            ClassicLibrary.Instance MakeSynth(string name)
+            {
+                var go = new UnityEngine.GameObject(name);
+                var mf = go.AddComponent<UnityEngine.MeshFilter>();
+                mf.sharedMesh = mesh;
+                var mr = go.AddComponent<UnityEngine.MeshRenderer>();
+                mr.sharedMaterial = mat;
+                var inst = new ClassicLibrary.Instance(go);
+                inst.Parts.Add(new ClassicLibrary.Part(mr, mesh, default, 0, 0));
+                return inst;
+            }
+
+            try
+            {
+                Assert.That(FFXU.Runtime.DebugTools.AeonModelCache.RegisterForTest("s001", MakeSynth("s001")), Is.True);
+                Assert.That(FFXU.Runtime.DebugTools.AeonModelCache.RegisterForTest("s002", MakeSynth("s002")), Is.True);
+
+                var st = AeonStats();
+                st.Focus = ExtraMenusState.FocusAeonList;
+                st.Ctrl = 0xd;
+                var root = new VisualElement();
+                using var page = new AeonsPage(root, null);
+                var initialLabel = root.Q<Label>(className: "xm-initial");
+                int letterFrames = 0;
+                for (int k = 0; k < 20; k++)
+                {
+                    bool first = (k & 1) == 0;
+                    st.AeonPos = (byte)(first ? 0 : 1);
+                    st.Aeon = (byte)(first ? 8 : 9);
+                    st.AeonModel = (ushort)(first ? 0x3001 : 0x3002);
+                    page.RenderStaged(st, Snap(1u << 7), new Text(), classic: false);
+                    if (page.TileKind == "initial" || initialLabel.style.display.value != DisplayStyle.None)
+                        letterFrames++;
+                    Assert.That(page.TileKind, Is.EqualTo("model"), $"switch {k}: model ready immediately");
+                }
+                Assert.That(letterFrames, Is.EqualTo(0), "zero letter frames across 20 fast aeon switches");
+            }
+            finally
+            {
+                FFXU.Runtime.DebugTools.AeonModelCache.ResetForTests();
+                UnityEngine.Object.DestroyImmediate(mat);
+                UnityEngine.Object.DestroyImmediate(mesh);
+            }
+        }
+
+        [Test]
+        public void DeviceParityCensusCoversPadKeyboardAndMouse()
+        {
+            // Census verification: every action on AeonsPage is reachable via mouse, keyboard, and gamepad paths.
+            var st = AeonStats();
+            st.Focus = ExtraMenusState.FocusAeonList;
+            st.Ctrl = 0xd;
+            st.Aeon = 8; st.AeonPos = 0; st.AeonCount = 3;
+            st.Roster[0] = 8; st.Roster[1] = 9; st.Roster[2] = 14; // Valefor, Ifrit, Yojimbo
+            st.Window[0] = new ExtraMenusWindow { Present = true, Rows = 3, Cursor = 0, State = 5 };
+            var root = new VisualElement();
+            using var page = new AeonsPage(root, null);
+            page.RenderStaged(st, Snap(1u << 7), new Text(), classic: false);
+
+            // 1. Prev/Next mouse buttons visible when AeonCount > 1
+            Assert.That(page.PrevAeonButton.style.display.value, Is.Not.EqualTo(DisplayStyle.None));
+            Assert.That(page.NextAeonButton.style.display.value, Is.Not.EqualTo(DisplayStyle.None));
+
+            // 2. Pad/Keyboard Left/Right tab stepping from Roster: Status (0) -> Right -> Abilities (1)
+            page.StepTabForTest(+1);
+            Assert.That(page.Driver.Busy, Is.True, "Right from Status starts opening Abilities");
+            page.Driver.Clear();
+
+            // 3. Pad/Keyboard Left from Status (0) wraps to Attributes (2)
+            page.StepTabForTest(-1);
+            Assert.That(page.Driver.Busy, Is.True, "Left from Status wraps to Attributes");
+            page.Driver.Clear();
+
+            // 4. Switching aeon while inside Attributes keeps Attributes tab (reopens Attributes after R1)
+            var attr = AeonStats();
+            attr.Aeon = 8; attr.AeonPos = 0; attr.AeonCount = 3;
+            attr.Roster[0] = 8; attr.Roster[1] = 9; attr.Roster[2] = 14;
+            page.RenderStaged(attr, Snap(1u << 7), new Text(), classic: false);
+            page.StepAeonForTest(+1);
+            var sim = new ExtraSituation { Where = ExtraWhere.Stats, Ready = true, TabCursor = 2, TabCount = 3, AeonPos = 0, AeonCount = 3, Aeon = 8 };
+            string seq = Walk(page.Driver, sim, (x, scan) =>
+            {
+                if (scan == ExtraMenusDriver.ScanCancel) x.Where = ExtraWhere.AeonList;
+                else if (scan == ExtraMenusDriver.ScanR1) { x.AeonPos = (x.AeonPos + 1) % x.AeonCount; x.Aeon = 9; }
+                else if (scan == ExtraMenusDriver.ScanConfirm) x.Where = ExtraWhere.Stats;
+                return x;
+            });
+            Assert.That(seq, Is.EqualTo("Cancel R1 Confirm"), "switching aeon inside Attributes cancels, flips aeon, and reopens Attributes");
+
+            // 5. Switching from Valefor's Abilities to Yojimbo (pos 2, id 14) shows Yojimbo's refused-abilities message cleanly
+            var grow = AeonStats();
+            grow.Focus = ExtraMenusState.FocusAeonGrowth;
+            grow.Ctrl = 0x12;
+            grow.Window[0] = new ExtraMenusWindow { Present = true, Rows = 3, Cursor = 1, State = 5 };
+            grow.Window[2] = new ExtraMenusWindow { Present = true, Rows = 4, Cursor = 0, State = 2 };
+            grow.Aeon = 8; grow.AeonPos = 0; grow.AeonCount = 3;
+            grow.Roster[0] = 8; grow.Roster[1] = 9; grow.Roster[2] = 14;
+            page.RenderStaged(grow, Snap(1u << 7), new Text(), classic: false);
+            page.StepAeonForTest(-1); // wraps 0 -> 2 (Yojimbo)
+            // Intermediate frame while still in FocusAeonGrowth and Driver.Busy: must keep _pendingRefusedAeon intact!
+            page.RenderStaged(grow, Snap(1u << 7), new Text(), classic: false);
+            var simG = new ExtraSituation { Where = ExtraWhere.Growth, Ready = true, TabCursor = 1, TabCount = 3, AeonPos = 0, AeonCount = 3, Aeon = 8 };
+            string seqG = Walk(page.Driver, simG, (x, scan) =>
+            {
+                if (scan == ExtraMenusDriver.ScanCancel) x.Where = ExtraWhere.AeonList;
+                else if (scan == ExtraMenusDriver.ScanL1) { x.AeonPos = 2; x.Aeon = 14; }
+                return x;
+            });
+            Assert.That(seqG, Is.EqualTo("Cancel L1"), "no refused Confirm sent for Yojimbo");
+            grow.Focus = ExtraMenusState.FocusAeonList; grow.Ctrl = 0xd; grow.AeonPos = 2; grow.Aeon = 14; grow.Window[2] = default;
+            page.RenderStaged(grow, Snap(1u << 7), new Text(), classic: false);
+            Assert.That(page.RefusedAbilitiesShown, Is.True, "Yojimbo automatically shows can't-learn-abilities view");
+            Assert.That(page.TabButton(1).ClassListContains("equip-member-pill-active"), Is.True);
+        }
+
+        [Test]
+        public void GoalLeaveAtX1AndX4WithFastDoublePressAndCtrl0xdTabsLagLeavesCleanly(
+            [Values(1, 4)] int speed, [Values(0, 2, 4)] int lag)
+        {
+            // Lane B392 review: Goal.Leave at x1 and x4 with a fast double-press of Back mid-leave must exit Aeons
+            // cleanly with zero stray taps and never enter a dialog or sub-menu.
+            foreach (uint startCtrl in new uint[] { 0xd, 0xf, 6 })
+            {
+                var game = new SummonGame(lag) { Ctrl = startCtrl, TabCursor = 1 };
+                var d = new ExtraMenusDriver();
+                double now = 0;
+                Assert.That(d.Back(ExtraSituation.From(game.Record()), now), Is.True);
+                for (int f = 0; f < 240 && game.MainMenuExits == 0; f++)
+                {
+                    now += 1.0 / 60;
+                    var s = ExtraSituation.From(game.Record());
+                    if (f == 3) d.Back(s, now); // fast double-press mid-leave
+                    int scan = d.NextScan(s, open: true, blocked: false, playerActed: false, now);
+                    game.Step(scan);
+                    for (int k = 1; k < speed; k++) game.Step(0);
+                }
+                Assert.That(game.MainMenuExits, Is.EqualTo(1), $"speed x{speed} lag {lag} start 0x{startCtrl:x}: {game.Log}");
+                Assert.That(game.Ctrl, Is.EqualTo(0x22u));
+                Assert.That(game.NotEnough, Is.EqualTo(0));
+                Assert.That(game.StrayConfirms + game.StrayCancels + game.StrayMoves, Is.EqualTo(0),
+                    $"no stray taps at x{speed} lag {lag}: {game.Log}");
+            }
+
+            // If FocusAeonCommands (Where.Tabs) lags into ctrl 0xd with 3 tabs, PlanLeave must NOT clear after the
+            // first Cancel (which only steps 0xd -> 6); it must stay in Goal.Leave to cancel 6 -> 0x22 too.
+            var dLag = new ExtraMenusDriver();
+            var sit0xd = new ExtraSituation { Where = ExtraWhere.Tabs, Ready = true, TabCount = 3, Ctrl = 0xd, Update = 10 };
+            Assert.That(dLag.Back(sit0xd, 0.0), Is.True);
+            Assert.That(dLag.NextScan(sit0xd, open: true, blocked: false, playerActed: false, 0.0),
+                Is.EqualTo(ExtraMenusDriver.ScanCancel));
+            Assert.That(dLag.Leaving, Is.True, "Cancel at ctrl 0xd with 3 tabs only steps to 6; Goal.Leave must continue");
+        }
+
+        [Test]
+        public void BackClearsPendingNavTapsBeforeStartingLeave()
+        {
+            // Lane B392 review: if an in-flight tab/row goal queued ScanConfirm and the player immediately presses Back,
+            // Back must clear pending nav taps so the stale Confirm cannot fire into FFX during Goal.Leave.
+            var st = AeonStats();
+            st.Focus = ExtraMenusState.FocusAeonList;
+            st.Ctrl = 0xd;
+            var root = new VisualElement();
+            using var page = new AeonsPage(root, null);
+            page.RenderStaged(st, Snap(1u << 7), new Text(), classic: false);
+
+            var cleared = new System.Collections.Generic.List<int>();
+            page.ClearTapForTest = scan => cleared.Add(scan);
+            page.RecordOwnedScanForTest(ExtraMenusDriver.ScanConfirm);
+            page.RecordOwnedScanForTest(ExtraMenusDriver.ScanCancel);
+            page.BackForTest();
+
+            Assert.That(cleared, Has.Member(ExtraMenusDriver.ScanConfirm),
+                "Back must clear any pending ScanConfirm tap from an interrupted goal");
+            Assert.That(cleared, Has.No.Member(ExtraMenusDriver.ScanCancel),
+                "Back must not clear Cancel taps");
+        }
+
+        [Test]
+        public void AeonPreloadYieldsDuringCharacterLoadsAndLoadHold()
+        {
+            var settled = new Snapshot { World = new World { Level = "/map/sins/sins02/", CharactersLoading = 0 } };
+            Assert.That(FFXU.Runtime.DebugTools.AeonModelCache.ShouldYield(settled, "/map/sins/sins02/", loadHoldActive: false),
+                Is.False, "settled room allows preload");
+
+            var charLoading = new Snapshot { World = new World { Level = "/map/titl/titl02/", CharactersLoading = 5 } };
+            Assert.That(FFXU.Runtime.DebugTools.AeonModelCache.ShouldYield(charLoading, "/map/titl/titl02/", loadHoldActive: false),
+                Is.True, "must yield while native is loading room characters");
+
+            Assert.That(FFXU.Runtime.DebugTools.AeonModelCache.ShouldYield(settled, "/map/sins/sins02/", loadHoldActive: true),
+                Is.True, "must yield while StateView3D room load hold is active");
+        }
+
+        [Test]
+        public void TryAttachCachedCleansUpPendingFallbackInstantiate()
+        {
+            var shader = UnityEngine.Shader.Find("Universal Render Pipeline/Unlit") ?? UnityEngine.Shader.Find("Sprites/Default");
+            var mat = new UnityEngine.Material(shader);
+            var mesh = new UnityEngine.Mesh
+            {
+                vertices = new[] { new UnityEngine.Vector3(-0.5f, 0, 0), new UnityEngine.Vector3(0.5f, 0, 0), new UnityEngine.Vector3(0, 1, 0) },
+                triangles = new[] { 0, 1, 2 },
+            };
+            mesh.RecalculateBounds();
+            try
+            {
+                var go = new UnityEngine.GameObject("s001");
+                go.AddComponent<UnityEngine.MeshFilter>().sharedMesh = mesh;
+                var mr = go.AddComponent<UnityEngine.MeshRenderer>();
+                mr.sharedMaterial = mat;
+                var inst = new ClassicLibrary.Instance(go);
+                inst.Parts.Add(new ClassicLibrary.Part(mr, mesh, default, 0, 0));
+                Assert.That(FFXU.Runtime.DebugTools.AeonModelCache.RegisterForTest("s001", inst), Is.True);
+
+                using var preview = new FFXU.Runtime.DebugTools.EnemyModelPreview(64, idle: true);
+                var pending = new System.Threading.Tasks.TaskCompletionSource<ClassicLibrary.Instance?>();
+                preview.SetPendingInstantiateForTest(pending.Task);
+                Assert.That(preview.HasPendingInstantiateForTest, Is.True);
+
+                Assert.That(preview.TryAttachCachedForTest("s001"), Is.True);
+                Assert.That(preview.HasPendingInstantiateForTest, Is.False,
+                    "borrowing a cached entry must detach any in-flight fallback instantiation task");
+                pending.SetResult(null);
+            }
+            finally
+            {
+                FFXU.Runtime.DebugTools.AeonModelCache.ResetForTests();
+                UnityEngine.Object.DestroyImmediate(mat);
+                UnityEngine.Object.DestroyImmediate(mesh);
+            }
+        }
+
+        [Test]
+        public void AeonPreloadSlicesIdleFramingAcrossMultipleFrames()
+        {
+            // Lane B392 review: running all 8 BakeMesh framing samples in one frame caused a 42-63 ms main-thread
+            // stall during startup preload. Framing an aeon with an idle clip must spread across >= IdleSamples ticks.
+            var shader = UnityEngine.Shader.Find("Universal Render Pipeline/Unlit") ?? UnityEngine.Shader.Find("Sprites/Default");
+            var mat = new UnityEngine.Material(shader);
+            var mesh = new UnityEngine.Mesh
+            {
+                vertices = new[] { new UnityEngine.Vector3(-0.5f, 0, 0), new UnityEngine.Vector3(0.5f, 0, 0), new UnityEngine.Vector3(0, 1, 0) },
+                triangles = new[] { 0, 1, 2 },
+            };
+            mesh.RecalculateBounds();
+            try
+            {
+                var go = new UnityEngine.GameObject("s001");
+                go.AddComponent<UnityEngine.MeshFilter>().sharedMesh = mesh;
+                var mr = go.AddComponent<UnityEngine.MeshRenderer>();
+                mr.sharedMaterial = mat;
+                var inst = new ClassicLibrary.Instance(go);
+                inst.Parts.Add(new ClassicLibrary.Part(mr, mesh, default, 0, 0));
+                var clip = new ReserveIdle.Clip(frames: 8, bones: 0, fps: 30f, values: System.Array.Empty<float>());
+
+                FFXU.Runtime.DebugTools.AeonModelCache.BeginBuildForTest("s001", inst, clip);
+                int ticks = 0;
+                while (ticks < 32)
+                {
+                    ticks++;
+                    if (FFXU.Runtime.DebugTools.AeonModelCache.StepBuildForTest()) break;
+                }
+                Assert.That(FFXU.Runtime.DebugTools.AeonModelCache.HasReady("s001"), Is.True, "model staged cleanly");
+                Assert.That(ticks, Is.GreaterThanOrEqualTo(FFXU.Runtime.DebugTools.EnemyModelPreview.IdleSamples + 1),
+                    "idle framing must be sliced across separate frames (1 sample per tick), not run synchronously in 1 frame");
+            }
+            finally
+            {
+                FFXU.Runtime.DebugTools.AeonModelCache.ResetForTests();
+                UnityEngine.Object.DestroyImmediate(mat);
+                UnityEngine.Object.DestroyImmediate(mesh);
+            }
         }
     }
 }

@@ -387,10 +387,11 @@ namespace FFXU.Runtime.UI.Battle
         private void ShowAvatar(bool live)
         {
             bool model = !live && _preview != null && _preview.Ready && _preview.Texture != null;
+            bool failed = !live && (_modelId <= 0 || (_preview != null && _preview.Failed));
             if (model && !ReferenceEquals(_model.image, _preview!.Texture)) _model.image = _preview.Texture;
             Ui.Show(_model, model);
-            Ui.Show(_initial, !live && !model);
-            PortraitKind = live ? "live" : model ? "model" : "initial";
+            Ui.Show(_initial, !live && !model && failed);
+            PortraitKind = live ? "live" : model ? "model" : failed ? "initial" : "loading";
         }
 
         private VisualElement? _party, _ctb;

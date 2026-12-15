@@ -1,4 +1,4 @@
--- Primer Helper (FFXU's own Lua mod, API 22): scans every save FFXU can see (both books' slots, whatever their number,
+-- Primer Helper (FFXU's own Lua mod, API 23): scans every save FFXU can see (both books' slots, whatever their number,
 -- the autosaves and the quick saves) for the 26 Al Bhed primers, shows the primers known now, the missing ones (Primer
 -- I..XXVI) and which save holds each, and with cheat mods allowed learns them the way picking a primer up does. The
 -- window shows on the compilation sphere's own screen (the game's list stops at slot 199) and can be toggled from
