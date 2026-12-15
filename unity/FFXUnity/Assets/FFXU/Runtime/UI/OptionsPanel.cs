@@ -438,7 +438,7 @@ namespace FFXU.Runtime.UI
             Audio("Sound effects", () => _prefs.Effects, () => _prefs.MuteEffects, (v, m) => { _prefs.Effects = v; _prefs.MuteEffects = m; });
             Audio("Voice", () => _prefs.Voice, () => _prefs.MuteVoice, (v, m) => { _prefs.Voice = v; _prefs.MuteVoice = m; });
             Audio("Movies", () => _prefs.Movies, () => _prefs.MuteMovies, (v, m) => { _prefs.Movies = v; _prefs.MuteMovies = m; },
-                description: "The sound of the full-screen movies (FMVs), their music included.");
+                description: "The soundtrack of a replacement movie from a pack or mod. The game's own movies ignore it.");
             Audio("Background volume", () => _prefs.Background, () => _prefs.MuteBackground, (v, m) => { _prefs.Background = v; _prefs.MuteBackground = m; },
                 description: "How loud everything is while another window is in front of the game.");
             // lane B24 (audio-buses): music and ambience in real time (Normal) or at the game's speed; live
