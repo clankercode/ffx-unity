@@ -324,7 +324,7 @@ end)
             Assert.That(File.Exists(tomlPath), Is.True, "bundled airship-helper/mod.toml must exist");
             var manifest = ModManifest.Parse(File.ReadAllText(tomlPath), "airship-helper", out string parseErr);
             Assert.That(manifest, Is.Not.Null, parseErr);
-            Assert.That(manifest.Api, Is.EqualTo(17));
+            Assert.That(manifest.Api, Is.EqualTo(24), "the helper folds its window, so it asks for mod API 24");
             Assert.That(manifest.Enabled, Is.True, "the bundled helper is on from the start (mod.toml enabled = true); its readout needs no cheat");
             Assert.That(manifest.Cheats, Is.True);
 
@@ -595,5 +595,56 @@ end)
                     return i;
             return -1;
         }
+
+        private const string FoldScript =
+            "ffxu.store.n = 0\n" +
+            "ffxu.on('update', function()\n" +
+            "  ffxu.store.n = ffxu.store.n + 1\n" +
+            "  local ask = ffxu.store.n ~= 3\n" +
+            "  ffxu.ui.window('w', { title = 'Airship Destinations (9/9)', collapsible = true, collapsed = ask,\n" +
+            "    items = { {'text', 'row'} } })\n" +
+            "  ffxu.ui.window('plain', { title = 'Plain', items = { {'text', 'x'} } })\n" +
+            "  ffxu.ui.window('bare', { title = 'Bare', bare = true, collapsible = true, collapsed = true,\n" +
+            "    items = { {'text', 'x'} } })\n" +
+            "end)\n";
+
+        // Lane B395: ffxu.ui.window collapsible/collapsed is additive (mod API 24). A window that never asks is not
+        // collapsible.
+        // A repeated ask does not undo a player click. A different ask does. A bare window cannot fold.
+        [Test]
+        public void ACollapsibleWindowFoldsWhenAskedAndAClickHoldsUntilTheAskChanges()
+        {
+            Write("fold", FoldScript, Toml("fold", 24));
+            var host = Load();
+            host.Fire(ModEvent.Update);
+            ModWindow Win(string id)
+            {
+                foreach (var w in host.Windows) if (w.Id == id) return w;
+                return null;
+            }
+            var folded = Win("w");
+            Assert.That(folded, Is.Not.Null);
+            Assert.That(folded.Collapsible, Is.True);
+            Assert.That(folded.Collapsed, Is.True, "the mod asked for it folded");
+            var plain = Win("plain");
+            Assert.That(plain.Collapsible, Is.False, "a window that does not ask is unchanged");
+            Assert.That(plain.Collapsed, Is.False);
+            var bare = Win("bare");
+            Assert.That(bare.Collapsible, Is.False, "a bare window takes no title click");
+            Assert.That(bare.Collapsed, Is.False);
+
+            // the player opens it; the mod asks for the same value again
+            folded.Collapsed = false;
+            host.Fire(ModEvent.Update);
+            Assert.That(Win("w").Collapsed, Is.False, "the same ask does not undo the click");
+
+            // the third update asks for the other value: the click's hold ends
+            host.Fire(ModEvent.Update);
+            Assert.That(Win("w").Collapsed, Is.False, "a different ask is taken");
+            host.Fire(ModEvent.Update);
+            Assert.That(Win("w").Collapsed, Is.True, "asking for folded again folds it");
+            Assert.That(Win("plain").Collapsed, Is.False);
+        }
+
     }
 }

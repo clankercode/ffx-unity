@@ -39,6 +39,12 @@ namespace FFXU.Interop
         private static extern int ffxu_learn_primers_result(IntPtr g, long ticket, [Out] byte[] buf, uint cap);
 
         [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        private static extern long ffxu_set_blitz_goals(IntPtr g, uint comp, uint player, uint goals);
+
+        [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        private static extern int ffxu_set_blitz_goals_result(IntPtr g, long ticket, [Out] byte[] buf, uint cap);
+
+        [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         private static extern long ffxu_dev_clear_airship_destinations(IntPtr g);
 
         /// <summary>The most one grant may give a member.</summary>
@@ -50,6 +56,8 @@ namespace FFXU.Interop
         public const uint AirshipDiscoverableMask = 0x07f5;
         /// <summary>The 26 known Al Bhed letter bits (g_SaveData + 0x3d10, save file +0x3d50; lane B365).</summary>
         public const uint PrimerAllMask = 0x03ff_ffff;
+        /// <summary>Blitzball player count (0..59) and maximum editable saved goals per player (API 25).</summary>
+        public const uint BlitzPlayerCount = 60, BlitzGoalMax = 9999;
 
         /// <summary>The answer to a <see cref="GrantAp"/> or <see cref="GrantItems"/> ticket.</summary>
         public enum GrantState { Pending, Done, Unknown }
@@ -140,6 +148,23 @@ namespace FFXU.Interop
         /// <summary>The ticket's JSON once the game thread ran it (see the header for its fields).</summary>
         public GrantState LearnPrimersResult(long ticket, out string json) =>
             ReadCheatResult(ticket, ffxu_learn_primers_result, out json);
+
+        /// <summary>
+        /// API 25: queues setting blitzball player <paramref name="player"/> (0..59)'s saved goals in
+        /// <paramref name="comp"/> (<see cref="BlitzCompLeague"/> or <see cref="BlitzCompTournament"/>) to
+        /// <paramref name="goals"/> (0..<see cref="BlitzGoalMax"/>) on the game thread at the next frame boundary.
+        /// Returns a ticket (&gt; 0), or 0 with <see cref="LastError"/> set when refused at once.
+        /// </summary>
+        public long SetBlitzGoals(uint comp, uint player, uint goals)
+        {
+            if (_game == IntPtr.Zero) return 0;
+            try { return ffxu_set_blitz_goals(_game, comp, player, goals); }
+            catch (EntryPointNotFoundException) { return 0; }
+        }
+
+        /// <summary>The ticket's JSON once the game thread ran it (see the header for its fields).</summary>
+        public GrantState SetBlitzGoalsResult(long ticket, out string json) =>
+            ReadCheatResult(ticket, ffxu_set_blitz_goals_result, out json);
 
         /// <summary>Dev-only self-test seam (not exposed to Lua mods): clears only the 9 discoverable airship bits.</summary>
         public long DevClearAirshipDestinations()

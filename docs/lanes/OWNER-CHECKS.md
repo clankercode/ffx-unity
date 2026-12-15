@@ -2553,6 +2553,69 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      Swim through bjyt02 in Remastered: any stripes or rows?
      Result:
 
+362. **Blitzball Set Techs: HP and key techs under the menu, new tech grid** (B389 blitz-tech-menu, cbd57f068). On
+     the team set-up Set Techs screen (halftime or before a match), Remastered shows an FFXU tech grid (learned vs set,
+     HP cost, Drop Tech / Next Page) with the player's current HP, set techs and key techniques under it; Classic keeps
+     the game's menu with the same HP/techs strip lined up under it. Keys, pad and mouse still work; a click on a far
+     cell walks the short way round. Open Set Techs in both looks (F7): anything overlapping or a wrong count?
+     Result:
+
+363. **Click the minimap to open the room map** (minimap-mouse, c2b7711e6). Click the minimap (or its name): the
+     map opens once. The Close button or a still click on the dimmed room closes it; a drag there still orbits. A
+     click in the square's corner beside the circle walks (click-to-move) and leaves the map shut; with F12's
+     launcher or the operations menu up, a minimap click does nothing. Anything open twice, stuck, or a walk you
+     didn't ask for?
+     Result:
+
+364. **Primer Helper scans all your saves without stopping** (B396 primer-scan-budget, ec66eda72). Esc › Mods: turn
+     Primer Helper on, then "Scan all my saves". The scan should finish (a toast says how many) and the mod stay on,
+     even with many saves; the game should not hitch while it runs. Then open Esc › Mods › Logs and pick Primer Helper:
+     its log lines show there. Anything stopped, slow, or a toast twice?
+     Result:
+
+365. **Interface scale applies when you let go, airship list folds, 2D rooms stay sharp** (B395 small-ui-fixes,
+     cabf42845). (a) Esc › Settings › Interface: drag the Interface scale slider; the menus resize once, when you let
+     go of the button, not while dragging. (b) With Airship Helper on and all nine destinations found, its window
+     folds to "> Airship Destinations (9/9)"; a click on the title opens it. (c) With game upscaling on, a room
+     without a 3D model (a painted 2D room) stays sharp. Anything resizing mid-drag, not folding, or blurry?
+     Result:
+
+366. **Blitzball scorers mod: league/tournament top scorers and a goal editor** (blitz-scorers-cheat, 8e718cb0a,
+     mod API 25). Esc › Mods › Blitz Scorers (enable it): (a) with a league or tournament under way, the table lists
+     that competition's top scorers by name and team (Auto picks the active competition; League/Tournament switch
+     it); (b) with cheats on, the +/− buttons change a player's goals and the table follows; with cheats off they
+     refuse with a toast. Check Auto at the Luca stadium menu with a league running. Wrong names, wrong
+     competition, or goals that don't stick after a save and reload?
+     Result:
+
+367. **Settings rows say what they do** (B406 settings-descriptions, edca685ad). Esc › Settings: move through the rows
+     of each page; the line under the list explains the row in plain words (68 rows; a few, like the volume sliders,
+     stay blank on purpose). Audio › Movies now says it only sets the sound of replacement movies, since the game's
+     own movies follow Music, Sound effects and Voice. Any line wrong, unclear or clipped at your interface scale?
+     Result:
+
+368. **Customize shows who owns each piece, what is worn, and its sell price** (B410 customize-gear-info,
+     2c15f9c33). Main menu › Customize: each weapon/armour row names its owner, marks pieces being worn, and shows
+     its Gil sell price (the same as the Weapon Shop's Sell); the slot card shows "Cannot be sold" for Celestial
+     weapons and Brotherhood. Change equipment and come back: the marks follow. Wrong owner, missing mark or a price
+     that differs from the shop?
+     Result:
+
+369. **Calm Lands grass tufts take and cast shadows** (B401 calm-lands-grass-shadows, c8ef1932a). Remastered, Calm
+     Lands (nagi00) on a sunny slope: each tuft now sits in its own soft shadow, tufts inside the party's or the
+     chocobo's shadow darken, and posts' shadows cross blended ground. In Mi'ihen (mihn00) the swaying plants cast
+     too. Classic looks the same as before. Tufts still look pasted on, shadow acne, or a cost you can feel?
+     Result:
+
+370. **Battle UI polish** (B402 battle-ui-polish, a8d93bca7). (a) Dark Element (Cavern of the Stolen Fayth) at ×3:
+     the HP plate and badges stay steady while its parts float, and still follow it when it moves. (b) Flee a
+     battle with nothing gained: the empty results screen is skipped; with a level-up, items or gil it shows as
+     before. (c) A boss bar (e.g. Anima at Remiem) uses the same soft glass blur as the menu background. (d) The
+     CTB bar: small or dark fiends (Mimic in Omega Ruins) fill their portrait and are lit up. Note: after a steal
+     the results still show and read "No items" (stolen items go straight to the bag); say if you want those
+     skipped too or listed.
+     Result:
+
 ## Done
 
 291. **Zanarkand cloister skip lands you at Spectral Keeper** (B321 zanarkand-cloister, 0c1f5f322). Enter the Zanarkand

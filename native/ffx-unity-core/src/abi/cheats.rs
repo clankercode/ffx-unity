@@ -222,6 +222,48 @@ pub unsafe extern "C" fn ffxu_learn_primers_result(g: *mut Game, ticket: i64, bu
     unsafe { ffxu_grant_ap_result(g, ticket, buf, cap) }
 }
 
+/// Queues setting blitzball player `player` (`0..=59`)'s saved goals in competition `comp` (`1` league, `2` tournament)
+/// to `goals` (`0..=9999`), applied on the game thread at the next frame boundary. Returns a ticket (> 0), or 0 with
+/// `ffxu_last_error` set when refused at once (invalid arguments, no game loaded, too many pending grants).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_set_blitz_goals(g: *mut Game, comp: u32, player: u32, goals: u32) -> i64 {
+    unsafe {
+        with_game(g, |g| {
+            if let Err(e) = cheats::check_blitz_goals_request(comp, player, goals) {
+                g.fail(&e);
+                return 0;
+            }
+            let loaded = g.shared().is_some_and(|shared| cheats::is_game_loaded(shared.arena()));
+            if !loaded {
+                g.fail("no game is loaded");
+                return 0;
+            }
+            let Some(ticket) = cheats::open_ticket() else {
+                g.fail("too many grants are waiting for the game");
+                return 0;
+            };
+            let queued = g.enqueue_boundary_job(move |exec| {
+                let out = cheats::run_set_blitz_goals(exec, comp, player, goals);
+                cheats::close_ticket(ticket, out.clone());
+                Ok(format!("set blitz goals: {out}"))
+            });
+            if !queued {
+                cheats::close_ticket(ticket, r#"{"ok":false,"error":"the game is not running"}"#.into());
+                return 0;
+            }
+            ticket
+        })
+    }
+}
+
+/// The answer for a `ffxu_set_blitz_goals` ticket: -2 while pending, -1 for an unknown ticket, else the length of its
+/// JSON (`{"ok":bool,"error"?:text,"competition":"league"|"tournament","player":u32,"goals_before":u16,"goals_after":u16}`),
+/// written into `buf` when it fits `cap` with its NUL.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_set_blitz_goals_result(g: *mut Game, ticket: i64, buf: *mut c_char, cap: u32) -> i32 {
+    unsafe { ffxu_grant_ap_result(g, ticket, buf, cap) }
+}
+
 /// Dev-only test seam (not exposed to Lua mods): queues clearing the 9 discoverable airship bits so self-tests on
 /// pre-unlocked developer saves (e.g. devsave 108) can test `0x000 -> 0x004 -> 0x7f5` live.
 #[unsafe(no_mangle)]

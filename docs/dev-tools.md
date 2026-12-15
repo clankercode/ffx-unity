@@ -259,7 +259,7 @@ A live resize used to show black frames on Linux. Unity's X11 window keeps Forge
 
 Player check: `--selftest-resize --devsave=7 --assume-focus [--resize-count=100] [--resize-via=wm|unity] [--resize-drag] [--resize-guard=off] [--resize-strict] [--resize-shots=DIR]`. It waits for a lit scene, then resizes the window N times, either jumping through six sizes or dragging in 33 ms steps. It watches two things. Unity's own frame: each end-of-frame capture is read back at 64×36. The X window: the middle row is read every 1 ms through xcb. It fails on any black frame on either. A dark strip at a growing edge (the area the window gains, until Unity draws at the new size) is counted and logged; `--resize-strict` fails it too. Removing it would need `_NET_WM_SYNC_REQUEST`, which Unity's X11 window doesn't implement. It works only on an X11/XWayland window (x-boss hidden runs, or `--api glcore`), not under `-force-wayland`.
 
-Pictures at every shape: `--selftest-aspects --assume-focus --aspect-scene=field|battle|esc|movie|cutscene|overlays|devpanel|devpanel-compact [--devsave=N] [--battle=F,G,N] [--aspect-sizes=WxH,...] [--aspect-shots=DIR]`. It waits for the scene, then sets each size in turn and saves `SCENE-WxH.png` (in DIR, which is relative to the data folder unless absolute; `aspect-shots` by default). The default sizes are 4:3, 16:9, 21:9, 32:9, 1:2 and 9:16, at most 1920×1080. Each size logs an `ffx aspects:` line with the viewport frame, the safe area and the cutscene cap's strength (`devpanel` also logs the panel scale, checks B11 safe-area containment, and clicks the panel's Snapshot and Actors buttons through a virtual mouse at scaled screen coordinates). Field, battle and Esc pictures hold the game, so every shape shows the same moment; with `esc`, `--battle=F,G,N` opens the menu in that battle. For the welcome screen, use `--selftest-firstrun=shots` with `--size`.
+Pictures at every shape: `--selftest-aspects --assume-focus --aspect-scene=field|battle|esc|movie|cutscene|overlays|devpanel|devpanel-compact [--devsave=N] [--battle=F,G,N] [--aspect-sizes=WxH,...] [--aspect-shots=DIR]`. It waits for the scene, then sets each size in turn and saves `SCENE-WxH.png` (in DIR, which is relative to the data folder unless absolute; `aspect-shots` by default). The default sizes are 4:3, 16:9, 21:9, 32:9, 1:2 and 9:16, at most 1920×1080. Each size logs an `ffx aspects:` line with the viewport frame, the safe area and the cutscene cap's strength (`devpanel` also logs the panel scale, checks B11 safe-area containment, and clicks the panel's Snapshot and Actors buttons through a virtual mouse at scaled screen coordinates). Field, battle and Esc pictures hold the game, so every shape shows the same moment; with `esc`, `--battle=F,G,N` opens the menu in that battle. For the welcome screen, use `--selftest-firstrun=shots` with `--size`. With `settings`, `--settings-page=N` reopens Settings on page N, and `--settings-pages=A,B,...` shoots every listed page at every size (`settings-PAGE-WxH.png`) and logs an `ffx aspects: settings layout` line per page and size (rows, described, the most lines a description wraps to, and any that overlaps or is clipped; a bad one fails the run; lane B406 review).
 
 ## Character pose check
 
@@ -387,7 +387,14 @@ to `34,0,7` hold Melusine, Kusariqqu, Aerouge, Buer and Qactuars. For comparing:
 - `--no-party-outline` outlines the fiends only, and `--no-portrait-outline` nobody;
 - `--portrait-frames=N [--portrait-actor=NAME]` captures N consecutive idle frames of one avatar (post-outline PNG and
   linear pre-outline canvas dump) to check temporal stability;
-- `--portrait-cost=SECONDS` measures per-frame work (main, render thread, GPU) with avatars off, no-outline, and on.
+- `--portrait-cost=SECONDS` measures per-frame work (main, render thread, GPU) with avatars off, no-outline, and on;
+- `--portrait-until=NAME` (lane B402) waits until a battler whose name contains NAME is in the turn bar with its
+  picture ready (one who joins later, the Mimic); the party attacks its first target meanwhile. The run times out
+  (`--selftest-timeout`, 150 s) in phase 1 if NAME never joins;
+- `--no-portrait-crop` (lane B402) leaves out the crop to the drawn pixels and the dark fiend's extra light, for
+  before pictures. Without it each fiend's read-back logs `battler N's drawn pixels ... crop ..., light xL`: the
+  drawn share and box (in disc radii), `at the edge` when the box touches the slot's edge (no crop then), and the
+  crop and light chosen.
 
 ## Ragdoll check
 
@@ -422,6 +429,12 @@ Real-time shadows in the Remastered look (lane R7, `unity/FFXUnity/Assets/FFXU/R
 `--shadows-classic-map-only` (dev builds) counts only `FFXU/Classic/Map` materials as map casters, as before lane
 B65, so a planted room's props drop out after Shadows Off then On (`bsvr00`: 6 casters instead of 21). It exists
 for before-and-after pictures.
+
+`--shadows-legacy-plants` (dev builds) keeps the pre-B401 plant rule: cut grass and leaf cards drawn blended don't
+receive the room's shadow, the foliage copies of them don't cast, and plants inside room-sized parts aren't drawn
+into the shadow map. It exists for before-and-after pictures (Calm Lands `nagi00`).
+`--shadows-sun=DEG` (dev builds) holds the shadow light at that elevation (5-85°, the room's bearing kept), for
+pictures with the sun low and high.
 
 ## Opening campfire check
 
@@ -943,6 +956,18 @@ through loading screens and transitions, as in the base game. Only owner-initiat
 minimized") hold `AudioPause`. `--selftest-results-load-flash --rlf-music-gaps` counts the mix's pauses and underruns
 across battle start, battle end/results (`startPauses`, `endPauses`, `startUnderruns`) and cold room changes
 (`--rlf-mode=room`), and fails on any.
+
+Empty results after a flee are skipped (lane B402, `Runtime/UI/Battle/EmptyResultsSkip.cs`): when the game's results
+have nothing on them (no AP, gil, items, gear or level-up) and nothing was gained in the battle (a steal), FFXU hides
+its results view and taps Confirm only where the game's own results states wait for it (`0x13`, `0x1a`), never
+writing game memory. `--selftest-results-load-flash --rlf-mode=flee` checks it: each battle's line adds `view=` (FFXU's
+results view opened) and `skipped=` (the empty results were skipped); a flee gains nothing, so `view=0,skipped=1`.
+`--selftest-battle-ui` with `--battle-ui-command=NAME` and `--battle-ui-then-flee` (e.g. `--devsave=82
+--battle=6,0,0 --party=00060301020405ff --battle-ui-command=Steal`, Rikku in the party) uses that top command on its
+first target (characters without it Attack), then flees,
+and passes only when the battle was fled, not won, and the results were shown exactly when the battle gained
+something (`results shown True, skipped 0` after a steal; `results shown False, skipped 1` when nothing was gained).
+It saves `flee-results.png` while the results show.
 `--rlf-census=DIR` (lane B248 review, the colour-bar flashes after battles) adds a texture census: from the battle's
 end until 3 s after the field is back it logs, each frame, every texture created since the end began and every render
 texture whose surface was re-made, reads each new 2D colour render texture back at the end of that frame and saves it
@@ -1086,7 +1111,7 @@ The game's message windows fade by the game's own opening and closing: the drawn
 - `--selftest-albhed --devsave=N --language=en --assume-focus [--albhed-lines=K] [--albhed-seconds=S] [--albhed-watch] [--albhed-shots=DIR]` logs every window the game marks Al Bhed with the letters known, the drawn text and the stored text. It passes after K Al Bhed lines (2 by default), with a picture of each. It fails when a line is drawn as stored while letters are unknown. `--albhed-watch` only watches, for when another check drives the scene.
   `--albhed-test-mask=HEX` (with `--selftest-albhed` only) draws the text as if the letters in HEX were known (bit n the nth letter; `--albhed-test-switch=-1|0|1` sets the game's force switch too), read-only: the game's own letters are not changed. Known letters and names are drawn in colour 6 (pink), the others in the window's plain colour (lane B47).
 - `--selftest-swim-hint --devsave=104 --language=en --assume-focus [--swim-hint-seconds=S] [--swim-hint-dump] [--swim-hint-shots=DIR]`: lane B361. Swims on from a developer save in water (104: Baaj's hall, where the game's swim hint, Square: Surface and Cross: Dive, opens in its bottom-right window about 14 s on; developer save 1 showed none in two runs) and logs each message window (fields, frame, drawn rect, raw codes, plain text). Once a window whose text names buttons is open, it switches keyboard, Xbox and PlayStation (`ButtonGlyphs.UseForTest`), plus Classic look, logs the key block (badge and word rects, fill visibility and corner margins) and takes `swim-hint-<device>.png` plus `swim-hint-classic.png`. Passes when every device's badges are its keys, the block is left-aligned with a visible white `.message-fill` overlay and 20–40 pt bottom-right edge margins; fails when no such window opens in S seconds (60) or the hint closes before the pictures. `--swim-hint-dump` also logs the lower half's texts when they change and the scene (control, battle, place) every 2 s.
-- `--selftest-primer-helper --devsave=32 --language=en --mods --assume-focus [--primer-lines=K] [--primer-seconds=S] [--primer-shots=DIR] [--primer-prefix=PREFIX]`: lane B365. On a developer save that knows some primers it writes four saves made from the game's own packed save of it with other primer words (Anywhere slots 200 and 250, Classic slot 472 and the Classic autosave: beyond the game's own compilation-sphere list), scans through the mod API and logs the time, checks the bundled Primer Helper window (title, the rows of saves holding a missing primer), the cheat-mods-off refusal (one toast, the letters unchanged), **Learn all primers from my saves**, **Learn all 26** (the window then says all 26 are known), and that a quick save and reload keeps all 26. With `--primer-lines=K` it then plays the reloaded scene, confirming what the game waits on, and wants K Al Bhed lines drawn in full (`letters 0x3ffffff`, drawn as stored); without it that part is skipped. Pictures `primer-helper-01-window` .. `-05-albhed-N` go to `primer-helper-shots/` in the data folder. It fails when a step does not hold or within its time limit (60 s to the field, 120 s for the reload).
+- `--selftest-primer-helper --devsave=32 --language=en --mods --assume-focus [--primer-lines=K] [--primer-seconds=S] [--primer-shots=DIR] [--primer-prefix=PREFIX]`: lane B365. On a developer save that knows some primers it writes four saves made from the game's own packed save of it with other primer words (Anywhere slots 200 and 250, Classic slot 472 and the Classic autosave: beyond the game's own compilation-sphere list), scans through the mod API and logs the time, checks the bundled Primer Helper window (title, the rows of saves holding a missing primer), the cheat-mods-off refusal (one toast, the letters unchanged), **Learn all primers from my saves**, **Learn all 26** (the window then says all 26 are known), and that a quick save and reload keeps all 26. With `--primer-lines=K` it then plays the reloaded scene, confirming what the game waits on, and wants K Al Bhed lines drawn in full (`letters 0x3ffffff`, drawn as stored); without it that part is skipped. Pictures `primer-helper-01-window` .. `-05-albhed-N` go to `primer-helper-shots/` in the data folder. It fails when a step does not hold or within its time limit (60 s to the field, 120 s for the reload). With `--primer-copies=N` (lane B396) it then writes N copies of the save (Anywhere slots 1000 and up), scans them from Esc › Mods and from the window (Primer Helper must keep running; at most 8 rows plus `... N more saves`), runs `slow-poke`, a test mod it writes into the mods folder, until its time budget stops it (the toast must read "Slow Poke took too long and was stopped; see Mods › Logs"), shows its error in Esc › Mods › Logs and turns it on again; pictures `-05-many-window` and `-06-logs`.
 - `--selftest-tutorial-text --loadpack=<copy of an owner save> --assume-focus [--tutorial-battles=N] [--tutorial-seconds=S] [--tutorial-max-shots=K] [--tutorial-shots=DIR]` logs every message window (id, state, mode, flags, captured X/Y, the game's TO frame: anchor, position, rect) with its drawn box, and takes a picture of each. On Besaid road (`bsil07`, the owner's save 47) it walks to the Wakka and Lulu battle tutorials and plays them; it passes after N battles (2). `--tutorial-watch=S` only watches (and confirms) for S seconds, for a field scene. `--oaka-check` picks Lend at O'aka (owner's save 58) and passes after pictures of the number entry's digit mark on two digits. It fails after 5 s without progress. `--old-message-place` draws battle message windows at the script's point as before lane B47 (for before and after pictures).
 - `--selftest-tutorial=play|skip|auto --devsave=47 --battle-win [--tutorial-skip=on] [--look=classic|remastered] [--tutorial-shots=DIR] [--tutorial-cost=S]` (lane B196) checks a story tutorial (the game's tutorial controller, menu slot 0x16). From developer save 47 it jumps to Calm Lands' Belgemine (`--tutorial-map=0x4b --tutorial-entrance=0 --tutorial-worker=11`, the defaults), talks to her, takes her duel (`--battle-win` wins it), confirms the results screen, and waits for the aeon-skill tutorial. `play` answers each step, `skip` presses "Skip tutorial", `auto` presses nothing and needs `--tutorial-skip=on`. It fails on any frame over 1 s where no FFXU page draws the step (a blank tutorial), takes a picture per step (up to 60), and logs `ffx selftest tutorial: STATE ...` (story, map, gil, items, key items, AP, commands): the hash must match across the three modes. `--tutorial-cost=S` logs main/render/GPU for S seconds on the field and again inside the tutorial. It fails after 60 s without progress. Guadosalam's Customize tutorial: `--devsave=49 --tutorial-map=0x87 --tutorial-worker=29` (the event plays on entering `guad00`; no duel).
 - `--selftest-aeon-pages --devsave=N [--aeon-shots=DIR] [--aeon-cost=S] [--customize-id=N] [--aeon-need=aeons,customize]` (lane B211, `AeonPagesSelfTest`) checks the styled Triangle › Aeons and Customize pages (`AeonsPage`, `CustomizePage`). From the field it opens Aeons by the game's own cursor and confirm, checks the panel lies inside the screen and both looks (pictures `aeons-remastered.png` / `-classic.png`), clicks every aeon in the roster (the game's L1/R1) and logs what the model tile shows (`tile=model`, or `initial` when the export is missing), checks that hover only highlights, opens Attributes and Abilities by their tabs (a tab the game refuses, Abilities for Yojimbo and the Magus Sisters, must be greyed and its click send nothing; the test then shows an aeon that can learn), hovers a row (its sphere and count), steps the list with the wheel and the game's own Down/Up, clicks a stat the party can afford and answers the game's yes/no with No (the stat must not change), and leaves with Back. Customize (found by name, else option id `--customize-id`, 7): a piece the game won't customise (flags 2/4/8 or no empty slot) is greyed and its click brings the game's own notice, answered No; a customisable gear row's click opens its abilities (cost card, the B80 compare pane), a usable ability's click is answered No (the piece must not change), Back. After the menu shuts, the save's HP/MP and eight stats of every aeon must equal what the page drew. `--aeon-cost=S` logs main-thread work less waits, render, GPU, the pages' own ticks, the whole frame's GC and the bytes the pages' own render calls allocated (`pages-gc`) for S seconds shut and S open: the pages must not run at all while shut. `--aeon-need` fails a run where that section is missing (else it is a note). Every step fails after 5 s without progress; a driven click logs each change of the game's place, cursors and the taps sent (`<step>: Tabs tab 1/3 … tap 0x1c`).
@@ -1101,6 +1126,8 @@ The game's message windows fade by the game's own opening and closing: the drawn
   two fast-scroll laps, verifies Yojimbo / Magus Sisters' reachable Abilities tab ("can't learn abilities")
   and clean Back, verifies mouse-only prev/next aeon switching inside Attributes, and checks keyboard-only
   and gamepad-only tab switching, roster scrolling, and 1-Back exit from the Status/Roster view.
+  Lane B410 adds `--aeon-skip-aeons` (runs Customize only) and checks that every Customize gear row names its
+  owner character, marks worn pieces, and carries sell prices from `arms_rate.bin`.
   The tutorial pages: Triangle › Aeons (slot 7) and Customize (slot 9) are drawn from the game's state (`ffxu_extra_menus_state`), and any other tutorial step gets a frame with its help line. "Skip tutorial" (lower left, End, pad L3) ends the tutorial through the cutscene skip's tutorial path. Settings › Game › "Story tutorials: Skip" (default) skips each one as it opens; command line `--tutorial-skip=on|off` (automated runs default to off).
 - `--selftest-button-prompt --language=en --assume-focus [--prompt-line=TEXT] [--prompt-shots=DIR]` takes pictures of a button prompt for the keyboard, an Xbox pad and a PlayStation pad, and fails when a label is missing. Use `--prompt-line='{09:30}{0b:32}: Go down.'`, which draws that line in the check's own window at the title. Without it, the check plays from New Game until a prompt appears, which the opening does not reach within its time limit.
 
@@ -1251,6 +1278,8 @@ that is sand) and `sea allowed/refused` (the seabed flora gate). `--flora-legacy
 desert, sea-flora and camera-view-fade rules off, so one player gives the before and after pictures.
 `--foliage-any-state` lets the self-test settle without player control, for rooms the game enters in a cutscene
 (Via Purifico); the pictures then come from the game's own camera or `--foliage-cam` views.
+A `--foliage-cam` view whose tag starts with `@` (lane B401, `@near:0,6,-30,0,0,0,40`) takes its eye and target as
+offsets from the party leader, so a picture can frame the leader's shadow on the plants.
 The census measures each texture's `sand_share` and `mean_lum` and each material's level `floor_area` for the same rules.
 
 ## Build speed and the build locks
@@ -1536,6 +1565,13 @@ inflict Doom on the Ronso-teachable fiend, verifies the shared badge row (`DOOM 
 overlaps against fiend bars/badges in Remastered, Classic (bare pulsing Doom digits only), after Doom ticks down, and at
 1.5× UI scale, measures fiend-bar jitter before (raw head) vs after (smoothed head), and logs A/B/A/B 3-enemy battle cost.
 
+`--selftest-blitz-scorers-editor --devsave=82 --mods --assume-focus [--scorers-editor-shots=DIR]` (review of
+blitz-scorers-cheat, Mod API 25) switches on a copy of the bundled `blitz-scorers-editor`, reads
+`ffxu_blitz_competition_scorers` for auto, Spira League and Yevon Cup on the field, sets the top league scorer's saved
+goals +7 through `ffxu_set_blitz_goals` and reads them back, presses the mod's +1 on Esc › Mods with "Allow cheat mods"
+off (refused toast, unchanged) and on (one more), writes the first value back, and saves `01-mods-table.png`,
+`02-refused.png` and `03-plus-one.png`.
+
 `--selftest-boss-bars=boss|fiends|classic|cost|shot --devsave=N --battle=F,G,N --mods --assume-focus [--boss-bars-shots=DIR]
 [--boss-bars-shot-tag=NAME] [--boss-bars-attack] [--boss-bars-sensor] [--boss-bars-peers] [--boss-bars-clip=S]
 [--boss-bars-cost=S]` (lane B320) runs the bundled `boss-bars` mod (API 14) alongside `encounters` in an isolated folder
@@ -1702,10 +1738,10 @@ The lead's listing: `tools/bug-reports.py --data DIR` prints the reports not lis
   player-loop systems over 0.5 ms in each open frame (`ffx pc-menu slow:`). `--pc-menu-ui-scale=S` or
   `--pc-menu-window=WxH` changes the UI scale or the window before the cold open, which is then the first open after
   that change. Judge it on x-left `--exclusive`.
-  Lane B280: last, it reopens the menu on Settings › Interface and drags the Interface scale slider one stop per frame
-  from the floor to the top and back with the press held (`drag_each_frame`), rests 90 frames on four stops so each
-  applies (`drag_rest`, one relayout per rest), then holds it within one stop (`drag_hold`). It leaves the saved
-  setting alone. Each logs
+  Lane B280, lane B395: last, it reopens the menu on Settings › Interface and drags the Interface scale slider one
+  stop per frame from the floor to the top and back with the press held (`drag_each_frame`). The knob and the value
+  follow; the size itself waits for the release, so a rest on a stop (`drag_rest`, 90 frames on four stops) does not
+  relayout. It then holds the pointer within one stop (`drag_hold`). It leaves the saved setting alone. Each logs
   `ffx pc-menu drag_...: work_ms render_ms gpu_ms` (mean/p95/p99/max), heap growth and collections; reported, not gated.
   Lane B140: these times are the main thread's work, not the box's. A hidden run sits in a control group with a CPU
   quota of 4 cores (`tmc launch` on x-boss, `systemd-run` for x-left's headless runs) while the player asks for 5-7,
@@ -1991,6 +2027,15 @@ through the game's Set Mark menu, and the second half can then show Tech Copy wi
   Set Mark (`menu-setmark-hover-c1`) and his "Mark:" list after one Down (sizes `-mark`, then "No Mark"). In the match
   it pictures the technique card (`techcard`) and the pass ring (`passring`) once each, logs the kickoff facings, and
   once a second `facing: ... arrow lag max X° ...` (the arrows against the game's facing).
+- `--blitz-tech-menu` (B389): navigates `bltz0200` straight into the first player's Set Techs grid (`msg 33`), checks
+  keyboard (1×, 4×, fast double-press), virtual gamepad D-pad, mouse hover and ring-wrap click (`Next Page` / `Previous
+  Page` / `Drop Tech` / exact tech pick), Confirm on an unlearned cell, hidden-window cleanup on leaving, and Classic
+  footer alignment against Window 4; captures pictures in both Remastered and Classic looks at 16:9 and 21:9 (or
+  `--blitz-sizes`) for Page 1 (1-slot and 5-slot drill) and Page 2; logs card/footer bounds and HP/Key/Set Techs text;
+  and with `--blitz-cost=S` measures steady-state 1× frame cost in both looks. Recipe from developer save 24 (half-time
+  of the Luca match, where Tidus unlocks Slot 1): `--devsave=24 --assume-focus --mute --selftest-blitz --blitz-tech-menu
+  --blitz-speed=8 --blitz-match-speed=8 --blitz-shot-every=999 --blitz-drill=0 --blitz-warp=62,0 --blitz-warp-story=440
+  --blitz-cost=6 --blitz-shots=techmenu`.
   B376: walking the "Mark:" list down, each hovered opponent's card is logged once (`mark colours: row R card N`,
   then every line as `[game row or -|colour tag or -|text]`; N is one of the game's messages 102-133, the learnable
   techniques `#9cf6fb`), and the first opponent with a technique to learn and one not to is pictured

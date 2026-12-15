@@ -1,6 +1,7 @@
 /* FFXU (lane B211, aeon-pages): what Triangle › Aeons and Customize add to the equipment page's sheet. */
 
 .xm-left-col { width: 44%; }
+.xm-customize-gear .xm-left-col { width: 56%; }
 
 .xm-aeon-card { flex-shrink: 0; }
 .xm-aeon-top { flex-direction: row; align-items: center; margin-bottom: 6px; }
@@ -35,6 +36,10 @@ Button.xm-aeon-nav-btn:hover { color: #ffe1aa; background-color: #214a52; border
 .xm-stat-fixed { color: #6f8f8a; }
 
 .xm-row-detail { letter-spacing: 0; font-size: 14px; color: #b1dccc; }
+.xm-row-price { margin: 0 8px 0 0; padding: 0; font-size: 13px; color: #ffe1aa; white-space: nowrap; flex-shrink: 0; }
+.xm-row-equipped { margin: 0 6px 0 0; }
+.xm-slot-equipped { margin: 0 6px 0 0; }
+.xm-board-price { margin: 0 0 2px 0; padding: 0; font-size: 13px; color: #f3c787; white-space: nowrap; }
 .xm-row-disabled > .equip-row-name { color: #7d8f8c; }
 .xm-row-short > .xm-row-detail { color: #ff9d8a; }
 
@@ -79,6 +84,8 @@ Button.equip-member-pill-active.xm-tab-refused:hover { color: #102026; }
 .equip-classic .xm-initial { color: #5a5f88; }
 .equip-classic .xm-gauge { color: #fff27a; }
 .equip-classic .xm-row-detail { color: #c9cde8; }
+.equip-classic .xm-row-price,
+.equip-classic .xm-board-price { color: #fff27a; }
 .equip-classic .xm-row-disabled > .equip-row-name,
 .equip-classic .xm-stat-fixed { color: #6a6f99; }
 .equip-classic .xm-cost-line { color: #ffffff; }
