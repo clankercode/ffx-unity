@@ -1195,6 +1195,7 @@ fn run_game(
     census.track("msg_skip", &mut table, crate::msg_skip::register); // lane B98: message lock diagnostics and fast dismiss
     census.track("orbit_camera", &mut table, crate::orbit_camera::register); // lane B380: ambient polar camera orbits at x1 speed
     census.track("ap_share", &mut table, crate::ap_share::register); // optional full-party AP share at battle end
+    census.track("autobattle", &mut table, crate::autobattle::register); // lane B432: Smarter Autobattle pad hooks
     census.track("speed_up", &mut table, crate::speed_up::register); // lane B351: speed above x1 folds ticks in every room (before host_cost, which counts its answer)
     census.track("host_cost", &mut table, crate::host_cost::register); // lane N3 + B433: always chained, atomic-gated (off = no recording)
     census.track("load_stalls", &mut table, crate::load_stalls::register); // lane B206: load-stall diagnostics & fixes
@@ -1277,6 +1278,7 @@ fn run_game(
     crate::layer_state::observe(s);
     crate::snapshots::observe(s);
     crate::battle::observe(s);
+    crate::autobattle::observe(s); // lane B432: Smarter Autobattle turn/enemy/command state
     crate::texanim::observe(s); // lane B19: the frame each texture animation shows
     crate::char_texanim::observe(s); // lane B324: active character texture animation layers
     crate::dream::observe(s); // lane B23: files each update's flashback filter quads
