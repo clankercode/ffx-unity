@@ -29,6 +29,8 @@ namespace FFXU.Modding
         AirshipChanged,
         // API 18 (lane B365)
         PrimersScanned, PrimersChanged,
+        // API 28 (lane B421)
+        MixUsed, MixChanged,
     }
 
     /// <summary>What a mod can ask of FFXU. The runtime implements it on the game; the tests record the calls.</summary>
@@ -122,6 +124,7 @@ namespace FFXU.Modding
             "captures_changed",
             "airship_changed",
             "primers_scanned", "primers_changed",
+            "mix_used", "mix_changed",
         };
         /// <summary>The first event of API 2: an API 1 mod can't handle it or any after it.</summary>
         private const int FirstApi2Event = (int)ModEvent.Turn;
@@ -137,6 +140,8 @@ namespace FFXU.Modding
         private const int FirstApi17Event = (int)ModEvent.AirshipChanged;
         /// <summary>The first event of API 18 (lane B365).</summary>
         private const int FirstApi18Event = (int)ModEvent.PrimersScanned;
+        /// <summary>The first event of API 28 (lane B421).</summary>
+        private const int FirstApi28Event = (int)ModEvent.MixUsed;
         private const CoreModules Modules = CoreModules.GlobalConsts | CoreModules.TableIterators | CoreModules.Metatables
             | CoreModules.String | CoreModules.Table | CoreModules.Basic | CoreModules.ErrorHandling | CoreModules.Math
             | CoreModules.Bit32 | CoreModules.Coroutine | CoreModules.OS_Time;
@@ -189,6 +194,8 @@ end";
             internal bool PushedOnce, PauseHeld, HandlersDirty;
             internal DynValue ReadOnly;
             internal int LogSecond = -1, LogLines, SortDepth;
+            /// <summary>Lane B433 (frame-telemetry): Stopwatch ticks spent in this mod's Lua handlers/tasks during the current frame (only populated when <c>TelemetryProbe.Active</c>).</summary>
+            public long FrameTicks { get; internal set; }
             internal readonly DynValue[] Args0 = new DynValue[0], Args1 = new DynValue[1], Args2 = new DynValue[2], Args3 = new DynValue[3];
             /// <summary>The number of handlers registered now, all events (for the tests).</summary>
             public int HandlerCount { get { int n = 0; foreach (var h in Handlers) if (h != null) foreach (var f in h) if (f != null) n++; return n; } }
@@ -597,6 +604,9 @@ end";
             if (m.Manifest.Api >= 20) Api20(m, ffxu); // lane B375
             if (m.Manifest.Api >= 22) Api22(m, ffxu); // lane B391
             if (m.Manifest.Api >= 23) Api23(m, ffxu); // lane B396
+            if (m.Manifest.Api >= 26) Api26(m, ffxu); // lane B416
+            if (m.Manifest.Api >= 27) Api27(m, ffxu); // lane B399 (25 blitz-scorers-cheat, 26 save-editor-1)
+            if (m.Manifest.Api >= 28) Api28(m, ffxu, ui); // lane B421
             ffxu.Set("ui", ReadOnly(m, ui, "ffxu.ui"));
 
             var request = new Table(script);
@@ -800,6 +810,7 @@ end";
             int e = EventIndex(name);
             if (e < 0) throw new ScriptRuntimeException($"ffxu.on: no event '{name}' (events: {string.Join(", ", EventNames)})");
             // the newest gate first, so the message names the API the event came in
+            if (e >= FirstApi28Event && m.Manifest.Api < 28) throw new ScriptRuntimeException($"ffxu.on: '{name}' is mod API 28 (mod.toml says api = {m.Manifest.Api})");
             if (e >= FirstApi18Event && m.Manifest.Api < 18) throw new ScriptRuntimeException($"ffxu.on: '{name}' is mod API 18 (mod.toml says api = {m.Manifest.Api})");
             if (e >= FirstApi17Event && m.Manifest.Api < 17) throw new ScriptRuntimeException($"ffxu.on: '{name}' is mod API 17 (mod.toml says api = {m.Manifest.Api})");
             if (e >= FirstApi13Event && m.Manifest.Api < 13) throw new ScriptRuntimeException($"ffxu.on: '{name}' is mod API 13 (mod.toml says api = {m.Manifest.Api})");
@@ -944,6 +955,7 @@ end";
         private void Invoke(Mod m, DynValue fn, DynValue[] args, double budgetMs, string what)
         {
             if (m.WarmCalls > 0) { m.WarmCalls--; budgetMs = Math.Max(budgetMs, LoadBudgetMs); }
+            long telemetryStart = FFXU.Runtime.TelemetryProbe.Begin();
             m.Budget.Begin(budgetMs);
             try
             {
@@ -954,7 +966,15 @@ end";
             }
             catch (InterpreterException e) { Fail(m, Describe(m, e, what)); }
             catch (Exception e) { Fail(m, $"{what}: {e.GetType().Name}: {e.Message}"); }
-            finally { m.Budget.End(); }
+            finally
+            {
+                m.Budget.End();
+                if (telemetryStart != 0L)
+                {
+                    long dt = System.Diagnostics.Stopwatch.GetTimestamp() - telemetryStart;
+                    if (dt > 0L) m.FrameTicks += dt;
+                }
+            }
         }
 
         /// <summary>Why a call failed. Lane B396: a call stopped for its time budget says so plainly (the page, the toast
@@ -997,6 +1017,7 @@ end";
             StopApi21(m); // lane B384
             StopApi22(m); // lane B391
             StopApi23(m); // lane B396
+            StopApi28(m); // lane B421
             m.Running = false;
             for (int i = 0; i < m.Handlers.Length; i++) m.Handlers[i] = null;
             m.Required.Clear();
@@ -1089,6 +1110,7 @@ end";
             if (m.Manifest.Api >= 15) PushState15(m, all);
             if (m.Manifest.Api >= 17) PushState17(m, all);
             if (m.Manifest.Api >= 18) PushState18(m, all);
+            if (m.Manifest.Api >= 28) Flag(m, all, ref p.MixMenu, s.MixMenu, "mix_menu");
             if (m.Manifest.Api >= 6) PushMotions(m, all);
         }
 

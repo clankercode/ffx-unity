@@ -91,7 +91,11 @@ Button.field-back-btn.field-back-classic:active { background-color: rgba(56, 68,
 .ui-row-disabled:hover, .ui-row-disabled:active { background-color: rgba(70, 84, 88, 0.35); }
 .ui-row-disabled:focus, .ui-row-disabled.ui-row-selected { border-left-color: #6f8285; background-color: rgba(70, 84, 88, 0.45); }
 .ui-row-disabled.ui-row-selected > Label, .ui-row-disabled.ui-row-selected > .ui-count { color: #a3adae; }
-.ui-cursor { min-width: 22px; }
+.ui-cursor { min-width: 22px; flex-shrink: 0; white-space: nowrap; overflow: visible; text-overflow: clip; }
+.ui-row-label-fit-1 { font-size: 20px; letter-spacing: -0.3px; }
+.ui-row-label-fit-2 { font-size: 18px; letter-spacing: -0.4px; }
+.ui-row-label-fit-3 { font-size: 16px; letter-spacing: -0.4px; }
+.ui-row-label-fit-wrap { font-size: 13.5px; letter-spacing: -0.2px; white-space: normal; -unity-text-align: middle-left; max-height: 36px; }
 /* lane B121: 2D game item icon (15:18 cell aspect from icon.dds.phyre) beside item names */
 .ui-item-icon { width: 17px; height: 20px; margin-right: 7px; flex-shrink: 0; }
 /* lane B391 (equip-marks): compact equipment mark glyph ($ for sale, ★ favourite) on gear rows */
@@ -308,7 +312,10 @@ Button.field-back-btn.field-back-classic:active { background-color: rgba(56, 68,
 .save-tab { min-height: 36px; border-bottom-width: 3px; border-bottom-left-radius: 0; border-bottom-right-radius: 0; border-top-left-radius: 6px; border-top-right-radius: 6px; margin-bottom: 0; }
 .save-tab-selected, .save-tab-selected:disabled, .save-tab-selected:disabled:hover { color: #ffe1aa; background-color: #21464d; border-color: #5b8d92; border-bottom-color: #f3c787; opacity: 1; }
 /* a number at a row's right: an item's count, a spell's MP (lane B21) */
-.ui-count { margin-left: auto; padding-left: 10px; -unity-text-align: middle-right; color: #e4d6f5; flex-shrink: 0; }
+.ui-count {
+    margin-left: auto; padding-left: 10px; -unity-text-align: middle-right; color: #e4d6f5;
+    flex-shrink: 0; white-space: nowrap; overflow: visible; text-overflow: clip;
+}
 .ui-row-selected > .ui-count { color: #ffe1aa; }
 
 /* Name-entry modal over the scene (Tidus, aeons, airship password). */
@@ -495,7 +502,9 @@ Button.field-back-btn.field-back-classic:active { background-color: rgba(56, 68,
 .blitz-card-sep { height: 1px; margin: 6px 0 5px 0; background-color: rgba(150, 210, 255, 0.32); }
 .blitz-card-subhead { color: rgb(177, 220, 204); font-size: 15px; -unity-font-style: bold; margin-bottom: 3px; }
 .blitz-card-empty { color: rgb(163, 173, 174); font-size: 14px; padding: 1px 6px; }
-.blitz-card-mod-row > Label { font-size: 14px; }
+/* lane B413: a mod section's rows are the card's own rows: they keep .blitz-card-row's padding and
+   .blitz-card-name/.blitz-card-value's columns and text size, so the section lines up with the card's rows
+   (no font-size rule of its own any more: it used to shrink the section's text to 14px) */
 /* Classic: square look matching .blitz-radar-classic */
 .blitz-card-classic {
     border-radius: 0;

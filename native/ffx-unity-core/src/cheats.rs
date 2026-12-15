@@ -1534,6 +1534,281 @@ mod tests {
         assert_eq!(gate_airship(&nav_pw), None);
     }
 
+    /// Lane B415: the grant-ap mod's sphere list, pinned against the game's kernel item table. The mod
+    /// grants every sphere by its numeric ID (`0x2000` + kernel item index) and writes no name: the
+    /// names on its buttons come from the game at run time (`ffxu.data.item_name`, served by
+    /// `classic().kernel_name`). It does not scan the table in Lua because a measured scan is ~2.9 ms
+    /// per record over 112 records — about 330 ms, three times the mod's 100 ms load budget — so the
+    /// mod carries a list of IDs and this test is what keeps every ID honest. It reads the IDs out of
+    /// the mod's `main.lua`, reads the kernel item table (English), collects every item whose name ends
+    /// in "Sphere" over the grant range `0x2000 + 0..=0x6f`, and demands the two match exactly (a
+    /// wrong, stale or missing ID in either place fails); that the mod writes none of the game's
+    /// names; and that in every language the game folder has, each sphere has a name that fits what
+    /// the mod writes it on: a button (the host cuts a label at 32 characters) and the descriptions
+    /// (160). A row's label joins its spheres' names, and the host cuts that at 64: the mod splits a
+    /// group's rows by that width as well as by count (the review found French reading 66 on four),
+    /// so here the rows are built again for each language the way the mod builds them, and each one
+    /// fits and they all stay inside the host's 32 entries a mod may add. The split itself, on the
+    /// real Lua, is EditMode's (`BundledGrantApRowsSplitByLabelWidthSoNoRowLabelIsCut`).
+    #[test]
+    fn grant_ap_sphere_list_matches_the_kernel() {
+        const GRANT_AP_LUA: &str =
+            "../../unity/FFXUnity/Assets/StreamingAssets/mods/grant-ap/main.lua";
+        /// `ModHost.ButtonLabelLength`
+        const BUTTON_LABEL: usize = 32;
+        /// `ModHost.ActionLabelLength`
+        const ROW_LABEL: usize = 64;
+        /// `ModHost.ActionDescriptionLength`
+        const DESCRIPTION: usize = 160;
+        /// `ModHost.MaxActions`: the rows a mod may add, this mod's other ones included (the party row, seven
+        /// member rows and All 4)
+        const MAX_ACTIONS: usize = 32;
+        const OTHER_ROWS: usize = 9;
+        /// how the mod joins a row's spheres on its label (`ROW_LABEL_SEP` in its main.lua)
+        const ROW_SEP: &str = " · ";
+        let lua =
+            std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(GRANT_AP_LUA))
+                .expect("the bundled grant-ap's main.lua");
+        let ids = grant_ap_lua_table(&lua, "SPHERE_IDS");
+        let all4 = grant_ap_lua_table(&lua, "BASIC_ALL4");
+        let groups = grant_ap_sphere_groups(&lua);
+        assert_eq!(ids.len(), 30, "the kernel item table's spheres");
+        assert!(
+            ids.iter().all(|id| (0x2000..=0x206f).contains(id)),
+            "every ID is inside the grant range"
+        );
+        assert!(ids.windows(2).all(|w| w[0] < w[1]), "kernel table order, no ID twice");
+        let mut grouped = groups.iter().flat_map(|g| g.1.iter().copied()).collect::<Vec<_>>();
+        grouped.sort_unstable();
+        assert_eq!(grouped, ids, "every sphere is in exactly one of the mod's groups");
+        assert!(
+            groups.iter().all(|g| (1..=4).contains(&g.0)),
+            "a row holds at most 4 spheres (8 buttons)"
+        );
+        assert_eq!(
+            grant_ap_lua_number(&lua, "ROW_LABEL_MAX"),
+            ROW_LABEL as u64,
+            "the mod splits its rows by the host's label width (ModHost.ActionLabelLength)"
+        );
+        assert_eq!(all4, vec![0x2046, 0x2047, 0x2048, 0x2049], "the All 4 button's spheres");
+        assert!(
+            lua.contains("ffxu.data.item_name("),
+            "the names come from the game at run time"
+        );
+
+        let Some(dir) = crate::test_support::game_dir("cheats::grant_ap_sphere_list_matches_the_kernel")
+        else {
+            return;
+        };
+        let g = crate::editor_mod::game(&dir).expect("open game");
+        let mut spheres = Vec::new();
+        for id in 0..=0x6fu64 {
+            let rec = crate::kernel_editor::values(&g, None, "en", "item", id)
+                .unwrap_or_else(|e| panic!("item {id}: {e}"));
+            let name = rec
+                .get("name")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            if name.ends_with("Sphere") {
+                spheres.push((0x2000 + id, name));
+            }
+        }
+        assert_eq!(
+            ids,
+            spheres.iter().map(|(id, _)| *id).collect::<Vec<_>>(),
+            "the mod's IDs are the kernel item table's spheres (grant id = 0x2000 + table index)"
+        );
+        for (_, name) in &spheres {
+            assert!(
+                !writes_name_whole(&lua, name),
+                "main.lua writes the game's name '{name}': the mod carries IDs, the names come from the game"
+            );
+        }
+
+        // every language the game folder has, through the lookup the mod uses at run time: each sphere
+        // is named, and its name fits everywhere the mod writes it: a button (an English name without
+        // its " Sphere" suffix), its row's label (the row's spheres joined with " · "), and the
+        // descriptions (the game's whole name). The codes are the ones FFXU passes
+        // (MessageView.LanguageCode)
+        let imp = ffx_import::Importer::open(&dir).expect("open importer");
+        let mut languages = Vec::new();
+        for code in ["us", "jp", "fr", "sp", "de", "it", "kr", "ch"] {
+            let Ok(charset) = imp.charset(code) else {
+                continue;
+            };
+            if imp.kernel_name(code, 0x2046).is_none() {
+                continue; // this game folder has no kernel of that language
+            }
+            languages.push(code);
+            let mut names = std::collections::BTreeMap::new();
+            for (id, _) in &spheres {
+                let grant = u16::try_from(*id).expect("a grant id");
+                let raw = imp
+                    .kernel_name(code, grant)
+                    .unwrap_or_else(|| panic!("{code}: item 0x{id:x} has no name"));
+                let name = charset.decode(&raw);
+                assert!(!name.trim().is_empty(), "{code}: item 0x{id:x} has an empty name");
+                names.insert(*id, name.trim().to_string());
+            }
+            // the mod's `sphere_label`: in English a trailing "Sphere" goes
+            let label = |id: u64| -> String {
+                let name = &names[&id];
+                if code == "us" {
+                    name.strip_suffix("Sphere").unwrap_or(name).trim_end().to_string()
+                } else {
+                    name.clone()
+                }
+            };
+            let fits = |what: &str, text: &str, most: usize| {
+                let units = text.encode_utf16().count();
+                assert!(
+                    units <= most,
+                    "{code}: {what} reads '{text}': {units} characters, the host cuts at {most}"
+                );
+            };
+            for (id, name) in &names {
+                fits(
+                    &format!("item 0x{id:x} on a button"),
+                    &format!("{} ×99", label(*id)),
+                    BUTTON_LABEL,
+                );
+                fits(
+                    &format!("item 0x{id:x}'s button description"),
+                    &format!("Add 99 {name} to the inventory (capped at 99 each)."),
+                    DESCRIPTION,
+                );
+            }
+            // the rows the mod builds in this language (its `sphere_rows`: spheres in order, a row taking one
+            // more while it holds fewer than the group's `per_row` and its label stays within 64): every row's
+            // label fits, and with the mod's other rows they stay inside what the host takes from a mod (over
+            // that, `ffxu.menu.row` refuses and the mod stops)
+            let mut rows = Vec::new();
+            let mut widest = 0usize;
+            for (per_row, items) in &groups {
+                let widths = items.iter().map(|id| label(*id).encode_utf16().count()).collect::<Vec<_>>();
+                for row in grant_ap_pack_rows(&widths, *per_row, ROW_LABEL) {
+                    let text = row.iter().map(|i| label(items[*i])).collect::<Vec<_>>().join(ROW_SEP);
+                    fits(&format!("a row's label ({} spheres)", row.len()), &text, ROW_LABEL);
+                    widest = widest.max(text.encode_utf16().count());
+                    rows.push(row);
+                }
+            }
+            let sphere_rows = rows.len();
+            assert!(
+                OTHER_ROWS + rows.len() <= MAX_ACTIONS,
+                "{code}: the mod's sphere rows come to {}, {} with its other rows: the host takes {MAX_ACTIONS}",
+                rows.len(),
+                OTHER_ROWS + rows.len()
+            );
+            eprintln!("{code}: {sphere_rows} sphere rows, the widest {widest} of {ROW_LABEL}");
+            let four = all4.iter().map(|id| names[id].as_str()).collect::<Vec<_>>();
+            fits(
+                "the All 4 button's description",
+                &format!(
+                    "Add 99 {} and {} to the inventory.",
+                    four[..four.len() - 1].join(", "),
+                    four[four.len() - 1]
+                ),
+                DESCRIPTION,
+            );
+        }
+        assert!(
+            languages.contains(&"us"),
+            "the game folder has the English kernel the list above was read from (found {languages:?})"
+        );
+    }
+
+    /// Whether `text` writes the game's item `name` whole: not as part of a longer word ("Skill Sphere" inside
+    /// the mod's own heading "Magic & Skill Spheres" is no item's name).
+    fn writes_name_whole(text: &str, name: &str) -> bool {
+        let mut rest = text;
+        while let Some(i) = rest.find(name) {
+            let word_char = |c: Option<char>| c.is_some_and(char::is_alphanumeric);
+            if !word_char(rest[i + name.len()..].chars().next()) && !word_char(rest[..i].chars().next_back()) {
+                return true;
+            }
+            rest = &rest[i + name.len()..];
+        }
+        false
+    }
+
+    /// The IDs of the grant-ap mod's `local <name> = { ... }` table of hexadecimal IDs, in file order.
+    fn grant_ap_lua_table(lua: &str, name: &str) -> Vec<u64> {
+        let head = format!("local {name} = {{");
+        let Some(at) = lua.find(&head) else {
+            panic!("the bundled grant-ap's {name} table");
+        };
+        let start = at + head.len();
+        let end = start + lua[start..].find('}').expect("the table's end");
+        hex_ids(&lua[start..end])
+    }
+
+    /// The hexadecimal IDs of a comma-separated list (`0x2046, 0x2047, ...`).
+    fn hex_ids(text: &str) -> Vec<u64> {
+        text.split(',')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| {
+                u64::from_str_radix(s.strip_prefix("0x").expect("a hexadecimal ID"), 16)
+                    .expect("an ID")
+            })
+            .collect()
+    }
+
+    /// The grant-ap mod's sphere groups: its `GROUPS` table as `(per_row, items)`, in file order.
+    fn grant_ap_sphere_groups(lua: &str) -> Vec<(usize, Vec<u64>)> {
+        let head = "local GROUPS = {";
+        let start = lua.find(head).expect("the mod's GROUPS table") + head.len();
+        let end = start + lua[start..].find("\n}").expect("the table's end");
+        let mut groups = Vec::new();
+        let mut rest = &lua[start..end];
+        while let Some(i) = rest.find("per_row = ") {
+            let after = &rest[i + "per_row = ".len()..];
+            let digits: String = after.chars().take_while(char::is_ascii_digit).collect();
+            let per_row: usize = digits.parse().expect("per_row");
+            let items = after.find("items = {").expect("items after per_row") + "items = {".len();
+            let close = items + after[items..].find('}').expect("the items' end");
+            groups.push((per_row, hex_ids(&after[items..close])));
+            rest = &after[close..];
+        }
+        groups
+    }
+
+    /// The grant-ap mod's `local <name> = <number>` (a whole number).
+    fn grant_ap_lua_number(lua: &str, name: &str) -> u64 {
+        let head = format!("local {name} = ");
+        let start = lua.find(&head).unwrap_or_else(|| panic!("the mod's {name}")) + head.len();
+        let digits: String = lua[start..].chars().take_while(char::is_ascii_digit).collect();
+        digits.parse().unwrap_or_else(|e| panic!("{name} = '{digits}': {e}"))
+    }
+
+    /// The grant-ap mod's row split (its `sphere_rows` in main.lua), on labels of `widths` UTF-16 units, in
+    /// order: a row takes one more while it holds fewer than `per_row` and the label (the widths joined by
+    /// ` · `) stays within `most`. A label too wide for a row of its own has one anyway.
+    fn grant_ap_pack_rows(widths: &[usize], per_row: usize, most: usize) -> Vec<Vec<usize>> {
+        let sep = " · ".encode_utf16().count();
+        let (mut rows, mut row, mut width) = (Vec::new(), Vec::new(), 0usize);
+        for (i, w) in widths.iter().enumerate() {
+            let mut added = *w;
+            if !row.is_empty() {
+                added += sep;
+            }
+            if row.len() >= per_row || width + added > most {
+                rows.push(std::mem::take(&mut row));
+                width = 0;
+                added = *w;
+            }
+            row.push(i);
+            width += added;
+        }
+        if !row.is_empty() {
+            rows.push(row);
+        }
+        rows
+    }
+
     #[test]
     fn hiku2100_script_variables_match_airship_save_offsets() {
         let Some(dir) = crate::test_support::game_dir("cheats::hiku2100_script_variables_match_airship_save_offsets") else {

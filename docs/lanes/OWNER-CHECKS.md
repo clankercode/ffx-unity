@@ -2630,6 +2630,79 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      resize or another UI scale with it moved.
      Result:
 
+373. **Save details list the whole party** (B420 save-party-all, 1ec81b992). Open a save list (Esc › Saves, the Save
+     game screen, or Load) and pick a late save (e.g. 638 in the Classic book, Gagazet): the details table lists
+     every character who has joined, the front line first, a thin rule, then the reserve; aeons never. An early
+     save lists only who had joined then. Try 85% and 150% UI scale, and a 21:9 window.
+     Result:
+
+374. **Ticks/s on the FPS card** (B408 fps-ticks, 65356e976). Press `-` for the FPS card: two tabs, FPS and TK/S.
+     TK/S shows the game's own ticks per second against what the speed asks (30 at ×1, 60 at ×2): green bars when
+     it keeps up, amber or red when it falls behind. Click the graph to swap rate and time (`144 FPS` ↔ `6.9 MS`,
+     `30 TK/S` ↔ `33 MS/TK`); clicks on the tabs or graph never reach the game. Try ×2 and ×4, a pause (bars stay
+     green) and a room load (reads red for a moment).
+     Result:
+
+375. **Save editor mod** (B416 save-editor-1, f9daf1332). Settings › Mods › Allow cheat mods on, then Esc › Mods ›
+     Save Editor: change who is in the party (join, front line, reserve; the Triangle menu follows at once), unlock
+     or lock Kimahri's Ronso Rages (the two starting ones stay), and set or reset the Omega Ruins chests and the
+     12-chest minigame. Save, reload: the changes stay. In battle it refuses ("not in battle"); with cheats off its
+     sections fold and grey out.
+     Result:
+
+376. **Quit to the start screen and menu polish** (B418 pause-menu-polish, 47785e1b0). Esc › Quit…: "Quit to Start
+     Screen" returns to the title from the field, a battle or a cutscene; greyed with a reason when it can't (game
+     paused with Start: "Resume the game first"; already quitting; save or load under way; at the start screen).
+     Move & Sweep: menus that hold ×1 (config, shops, name entry, save/load, Triangle) give the speed back on close,
+     and the sphere grid no longer drops to ×1 for a moment.
+     Result:
+
+377. **Blitzball scorers card on Assign Positions** (B413 blitz-setup-scorers, 88dadef9d). Before a match, open
+     Assign Positions: the Top Scorers card sits below the game's Positions list, never over it, at UI sizes
+     85/100/150% and at 16:9 and 4:3.
+     Result:
+
+378. **Loading screens show aeons and party** (B414 loading-showcase-models, db71ffeb5). Load a save or change
+     rooms a few times: besides gear, the loading screen shows aeons and party members, each in a random battle
+     pose; nothing extra loads. Party menus (Triangle) open their models at once. `--no-party-preload` turns that off.
+     Result:
+
+379. **Primer guide** (B399 primer-guide, 368f05101). Primer Helper window: every primer listed by region in the
+     game's place names, missing ones in their own sections. The same guide in the airship destinations (NavMap).
+     Result:
+
+380. **Mix tracker mod** (B421 mix-tracker, 54105dcbf). Make a few Mixes with Rikku: the window (`K` shows it, `O`
+     folds, `I` switches tab, draggable) learns which two items gave which Mix. With Allow cheat mods on it shows all
+     64 Mixes by tier and the best ones you can make now.
+     Result:
+
+381. **Foliage after battle** (B427 foliage-after-battle, bda7544ac). Remastered, a grassy room (Besaid, Kilika,
+     Calm Lands): win or flee a battle; grass, flora and moss are there at once, no pop-in.
+     Result:
+
+382. **Move & Sweep never re-asks "Confirm Move?"** (B417 sweep-midway-confirm, 0ddd23be5). Sphere Grid, Move &
+     Sweep a long route at ×1, ×2 and ×4: one confirm, no second "Confirm Move?" partway. A route the game refuses
+     ends once, with one notice, back in Browse.
+     Result:
+
+383. **Grant spheres** (B415 grant-spheres, 6a3560fad). Allow cheat mods on, Esc › Mods › Grant AP & Spheres: grant
+     1 or 99 of each sphere (Warp, Teleport, Friend, magic spheres and the rest), names in your language; the items
+     appear in the inventory. With cheats off the section is folded and greyed.
+     Result:
+
+384. **Battle UI small fixes** (B424 battle-ui-small, a4f0683e7). In battle at UI 85%, 100% and 150%, 16:9 and 4:3:
+     long item and ability names fit and every count stays whole; status chips fill at most two rows, then "+N";
+     hovering a chip or "+N" shows a tooltip that never covers the chips. Scan text opens quotes the right way
+     (“Yunie”). Sphere Grid White/Black Magic headers and the Status screen learned counts match their lists.
+     Esc › Mods shows each version on the name line.
+     Result:
+
+385. **Magus Sisters deaths** (B428 magus-sisters-deaths, a1b990232). Remastered, Remiem temple: beat the Magus
+     Sisters (and any fight where enemies die together). Each body keeps showing until the game itself dissolves it,
+     and the pyreflies rise at that moment: once per death, never a burst twice when a monster is revived and falls
+     again. Belgemine's farewell (Remiem, lmyt01) has more pyreflies.
+     Result:
+
 ## Done
 
 291. **Zanarkand cloister skip lands you at Spectral Keeper** (B321 zanarkand-cloister, 0c1f5f322). Enter the Zanarkand

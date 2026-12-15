@@ -216,7 +216,7 @@ pub unsafe extern "C" fn ffxu_decode_text(
         let result = (|| {
             Ok::<_, &'static str>(
                 classic()
-                    .decode(unsafe { string(language)? }, unsafe { input(text, len)? })
+                    .decode_for_display(unsafe { string(language)? }, unsafe { input(text, len)? })
                     .unwrap_or_default(),
             )
         })();
@@ -925,6 +925,21 @@ mod tests {
         assert!(klen > 0, "Key item 0xa000 name empty");
         let khlen = unsafe { ffxu_kernel_help(null_mut(), 0xa000, lang_us, hbuf.as_mut_ptr(), hbuf.len() as u32) };
         assert!(khlen > 0, "Key item 0xa000 help empty");
+        // Lane B424: ffxu_decode_text uses display quote rule (0x0c opens by context; explicit 0x65 stays U+201D).
+        let quote_bytes: &[u8] = &[0x68, 0x84, 0x7d, 0x70, 0x3a, 0x3c, 0x68, 0x84, 0x7d, 0x78, 0x74, 0x3c];
+        let qlen = unsafe {
+            ffxu_decode_text(null_mut(), quote_bytes.as_ptr(), quote_bytes.len() as u32, lang_us, hbuf.as_mut_ptr(), hbuf.len() as u32)
+        };
+        assert!(qlen > 0, "ffxu_decode_text returned {qlen}");
+        let qdecoded = unsafe { std::ffi::CStr::from_ptr(hbuf.as_ptr()) }.to_str().unwrap();
+        assert_eq!(qdecoded, "Yuna \u{201c}Yunie\u{201d}", "ffxu_decode_text must turn opening 0x0c quotes into U+201C");
+        let curly_bytes: &[u8] = &[0x30 + 0x65, 0x3a, 0x30 + 0x64];
+        let clen = unsafe {
+            ffxu_decode_text(null_mut(), curly_bytes.as_ptr(), curly_bytes.len() as u32, lang_us, hbuf.as_mut_ptr(), hbuf.len() as u32)
+        };
+        assert!(clen > 0, "ffxu_decode_text returned {clen}");
+        let cdecoded = unsafe { std::ffi::CStr::from_ptr(hbuf.as_ptr()) }.to_str().unwrap();
+        assert_eq!(cdecoded, "\u{201d} \u{201c}", "explicit curly closing slot 0x65 must remain U+201D");
         let sheet = importer
             .runtime_texture_rgba("ffx_data/gamedata/ps3data/menu_us/d3d11/icon.dds.phyre")
             .expect("menu_us/d3d11/icon.dds.phyre decodes");
@@ -1028,5 +1043,45 @@ mod tests {
             assert_eq!(ffxu_classic_model_bases(std::ptr::null(), std::ptr::null_mut(), 0), -1);
             assert_eq!(ffxu_classic_model_bases(c"no-such-model".as_ptr(), std::ptr::null_mut(), 0), -1);
         }
+    }
+
+    #[test]
+    fn decode_text_turns_opening_double_quotes_by_context() {
+        let Some(game) = crate::test_support::game_dir("abi::classic::decode_text_turns_opening_double_quotes_by_context") else {
+            return;
+        };
+        // Use a local Classic instance so this test never races with archive_abi_reads_besaid_and_tidus
+        // on the process-global classic() singleton.
+        let cache = std::env::temp_dir().join(format!("ffxu-quote-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&cache);
+        std::fs::create_dir_all(&cache).unwrap();
+        let local = crate::classic::Classic::default();
+        local.open(&game, cache.clone()).expect("open classic archive");
+
+        // Western game bytes for: Yuna "Yunie"
+        // Table slots: Y=0x38(0x68), u=0x54(0x84), n=0x4d(0x7d), a=0x40(0x70), space=0x0a(0x3a),
+        // straight quote=0x0c(0x3c), i=0x48(0x78), e=0x44(0x74)
+        let bytes: &[u8] = &[0x68, 0x84, 0x7d, 0x70, 0x3a, 0x3c, 0x68, 0x84, 0x7d, 0x78, 0x74, 0x3c];
+        assert_eq!(
+            local.decode_for_display("us", bytes).as_deref(),
+            Some("Yuna \u{201c}Yunie\u{201d}"),
+            "Classic::decode_for_display must turn opening straight quotes (0x0c) into U+201C"
+        );
+
+        // Explicit curly slots (0x65 = U+201D, 0x64 = U+201C) are preserved verbatim by display decoding.
+        let explicit_curly: &[u8] = &[0x30 + 0x65, 0x3a, 0x30 + 0x64];
+        assert_eq!(
+            local.decode_for_display("us", explicit_curly).as_deref(),
+            Some("\u{201d} \u{201c}"),
+            "explicit curly closing quote slot 0x65 must remain U+201D"
+        );
+
+        // Lossless Classic::decode stays unchanged for editors / round-trips.
+        assert_eq!(
+            local.decode("us", bytes).as_deref(),
+            Some("Yuna \u{201d}Yunie\u{201d}"),
+            "lossless Classic::decode must keep raw table glyph U+201D for slot 0x0c"
+        );
+        let _ = std::fs::remove_dir_all(&cache);
     }
 }

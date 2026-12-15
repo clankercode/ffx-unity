@@ -306,9 +306,13 @@ namespace FFXU.Runtime
         public bool BlitzAutoTechCopy;
 
         // lane B101 (dev-panel-scale): Settings › Developer › "Developer panel size" (0.75, 1.0, 1.25, 1.5; default 1.0).
-        // Scales the F12 / Shift+F12 developer panel and F9 frame-time panel on top of DevPanelScale.BaseScale.
+        // Scales the F12 / Shift+F12 developer panel, F9 frame-time panel, and Shift+F9 frame-telemetry panel.
         // Command line: --dev-panel-scale=75%|100%|125%|150% (or 0.75..1.5).
         public float DeveloperPanelScale = DevPanelScale.DefaultMultiplier;
+
+        // lane B433 (frame-telemetry): dragged top-left position of the Frame Telemetry panel (panel px; < 0 = default).
+        public float TelemetryPanelX = -1f;
+        public float TelemetryPanelY = -1f;
 
         // lane B107 / B121 (drops-3d / spoils-classic): Settings › Interface › "3D spoils". True (the default): battle
         // results show slowly turning 3D models for dropped equipment (weapons and armour) in both Remastered and
@@ -601,6 +605,8 @@ namespace FFXU.Runtime
             UiScale = UI.InterfaceScale.Clamp(UiScale); // lane B280: 5%-162% kept; each window draws its own range
             SubtitleScale = UI.SubtitleScale.Clamp(SubtitleScale); // lane B282: 50%-200%
             DeveloperPanelScale = DevPanelScale.ClampMultiplier(DeveloperPanelScale);
+            if (!float.IsFinite(TelemetryPanelX)) TelemetryPanelX = -1f;
+            if (!float.IsFinite(TelemetryPanelY)) TelemetryPanelY = -1f;
             QuickSlots = Mathf.Clamp(QuickSlots, 1, 99);
             Shadows = Mathf.Clamp(Shadows, 0, 2);
             if (Underwater < Looks.Underwater.UnderwaterLook.Off || Underwater > Looks.Underwater.UnderwaterLook.Atmospheric)

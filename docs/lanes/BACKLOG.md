@@ -3847,6 +3847,22 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   0d39d5735); (d) a steal of an item held at 99 is not a gain; (e) Mimic portrait live (sent to B419);
   (f) `--portrait-until` timeout names its target; (g) ~625 command-line flags undocumented in dev-tools.md;
   (h) results shown only for a steal read "No items" (owner's call, check 370).
+- B418 pause-menu-polish LANDED 47785e1b0 (lane c919571c2; Opus review: land with follow-ups, 4 fixes: no Quit to
+  Start Screen under the game's own pause (native title_rule + greyed row), the sphere grid keeps Move & Sweep speed,
+  Esc Home row reads "Quit…", a repeat quit reads "Already going to the start screen"). Owner check 376.
+  Follow-ups: (a) a Lua hook for the card titles and Quit rows; (b) the reset follows the game's start-up route.
+- B416 save-editor-1 LANDED f9daf1332 (lane 744f9dd48; agy Neon review: land with follow-ups, Mod API 26, 4 fix
+  commits: party slot/no-op moves, stale last_error, cheats-off lock in the Mods filter, short refusal toasts).
+  Owner check 375. Follow-ups: (a) the "Key bindings are corrupt" notice pokes out behind the Esc menu; (b) later
+  slices 2-5 (aeon attributes/join flags, gear, items/primers, blitzball); (c) census the 3 read-only OMEGA_FLAGS bits.
+- B408 fps-ticks LANDED 65356e976 (lane eb9613772; glm54 review: land with follow-ups, 5 fixes + 1 screenshot flag).
+  Owner check 374. Follow-ups: (a) paused time view reads "99 MS/TK" over full bars; (b) a room load reads red;
+  (c) presses on the card's number/unit reach the game; (d) whole-ms tick time; (e) GameInput claim lines per overlay.
+- B420 save-party-all LANDED 1ec81b992 (lane cd5ac62be; agy Neon review: land with follow-ups, 5 fixes: ReadParty
+  from the save body with join-flag + aeon guards (110/110 developer saves match), SavePartyTest no longer hijacks
+  SaveTest's flag, SaveHeader.Party removed, compact-layout caps for narrow/21:9, test fixtures fixed + fit/alloc
+  tests). Owner check 373. Follow-ups: (a) roomy mode with 1-4 members leaves spare space above the table (cosmetic);
+  (b) stock MenuSave_PackSave still writes front-line-only headers (FFXU no longer reads them).
 - B409 report-drag LANDED 0c785541f (lane 214b1581a; glm54 review: land with follow-ups, 2 fixes: 2f6b89327 five
   pointer-id/cancel/mid-drag tests, 645c76d2a a cancelled pointer ends the drag + DragNoPointer instead of the panel's
   invalid id -1). Batch 39 POSTLAND OK (91/91). Owner check 372. Follow-ups: (a) no check drives a real OS mouse,
@@ -3869,3 +3885,25 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   turns Primer Helper on for players who chose Off while Off was the default (no record of that choice); "Open log
   folder" passes an unescaped `file://` path (`#` or `%` in a folder name breaks it); `TaskFrameBudgetMs` is static,
   a Settings row could come later.
+- Release 202 batch (B413, B414, B399, B421, B427, B417, B415) shipped in build 202 (6a3560fad). Owner checks 377-383.
+  Review follow-ups: B413 (a) the card may sit over the game's "Proceed?" prompt on the same page (not photographed).
+  B414 (a) 20-load leak census not run live; (b) like-for-like `--no-showcase` timing before calling it free;
+  (c) first-draw spikes (s003 58 ms max, c001 48.5 ms). B399 (a) `macrodic.dcp` decoded per first name read: a shared
+  native dictionary; (b) worst redraw 16,311 of 17,000 steps; (c) compilation-sphere screen only covered by tests.
+  B421 (a) share WindowDrag with B409; (b) title-bar collapse vs `O` resync. B427 (a) free `FloraPathDetail._bakeTemp`
+  after BakeRelief. B417 (a) root fix: a tap should last one game update (FFX repeats keys held 6+ updates; ×3/×4
+  under long frames gives up cleanly); (b) only Tidus live-tested, 3-node routes at most; (c) the Stop path. B415
+  (a) other cheat mods should use `cheats=true` sections the same way.
+- Flaky EditMode test: `ModdingTests.TasksGoWithTheirModOverAHundredReloads` ("no reloaded mod kept alive, expected 0
+  but was 1") failed release 202 try 4 (1 of 5011) and passed alone and in the next full run: a reload/GC timing
+  flake. Make it deterministic (force a full collect + finalizers before the count, or count live mods by weak ref
+  after N collects). Owner 12-16: flaky tests never block releases; tools/release.sh should rerun only the failed
+  tests once and pass on a clean rerun.
+- B424 battle-ui-small LANDED a4f0683e7 (agy Neon review: land, 8 fixes incl. the Status screen's swapped
+  White/Black learned counts, double quote conversion, tooltip over chips at 4:3; batch 52 POSTLAND OK 320/321, 1 skip).
+  Owner check 384. No follow-ups.
+- B428 magus-sisters-deaths LANDED a1b990232 (Opus-high review: land with follow-ups, fix 7b50303cd: a held death the
+  game revives is dropped; batch 53 POSTLAND OK 132/132; sweep 3/3). Owner check 385. Follow-ups: (a) body sampling
+  for Tros/Echuilles and a root the game just made inactive (the "bodies" check sees 0 points, also before this lane);
+  (b) lmyt01 boost not seen live (no developer save reaches it); (c) Dark Magus Sisters and Sin's Magus not run live;
+  (d) magic 516 draws its own pyreflies beside ours at the last death.

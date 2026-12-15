@@ -7,6 +7,37 @@ namespace FFXU.Tests
     public sealed class SphereGridViewTests
     {
         [Test]
+        public void PickStaysMutedAfterAFailedGoalUntilTheCursorMovesOn()
+        {
+            // Lane B417: a goal that gave up while the game still asks for a move target must not have the node under the
+            // cursor shown as a fresh pick (Confirm Move, Move & Sweep). The card stays off until the cursor moves, the
+            // screen changes or the player picks a node; a goal that ended well mutes nothing.
+            const FFXU.Runtime.UI.SphereGrid.SphereGridMode Pick = FFXU.Runtime.UI.SphereGrid.SphereGridMode.ChooseMoveTarget;
+            const FFXU.Runtime.UI.SphereGrid.SphereGridMode Browse = FFXU.Runtime.UI.SphereGrid.SphereGridMode.Browse;
+            var root = new UnityEngine.UIElements.VisualElement();
+            using var view = new SphereGridView(root);
+            Assert.That(view.PickMuted, Is.False);
+            view.NoteGoalEnded(error: false, Pick, 7);
+            Assert.That(view.PickMuted, Is.False, "a goal that ended well leaves the card alone");
+            view.NoteGoalEnded(error: true, Browse, 7);
+            Assert.That(view.PickMuted, Is.False, "nothing to mute outside the move-target screen");
+
+            view.NoteGoalEnded(error: true, Pick, 7);
+            Assert.That(view.PickMuted, Is.True, "the node a failed goal left the cursor on is not a pick");
+            view.NoteCursor(Pick, 7);
+            Assert.That(view.PickMuted, Is.True, "the same node on the same screen stays muted");
+            view.NoteCursor(Pick, 8);
+            Assert.That(view.PickMuted, Is.False, "a moved cursor is the player's pick again");
+
+            view.NoteGoalEnded(error: true, Pick, 7);
+            view.InspectNodeForTest(3);
+            Assert.That(view.PickMuted, Is.False, "a clicked node is a fresh pick");
+            view.NoteGoalEnded(error: true, Pick, 7);
+            view.NoteCursor(Browse, 7);
+            Assert.That(view.PickMuted, Is.False, "another screen lifts it");
+        }
+
+        [Test]
         public void StatsFollowSelectedCharacterAndInPlaceSnapshotUpdates()
         {
             var root = new UnityEngine.UIElements.VisualElement();
@@ -138,6 +169,43 @@ namespace FFXU.Tests
             // No guessed labels for other panels.
             Assert.That(SphereGridView.RowName(1, 0, 9, "", "", ""), Is.EqualTo("#9"));
             Assert.That(SphereGridView.RowName(1, 0, 0, "", "", ""), Is.EqualTo(""));
+        }
+
+        [Test]
+        public void EverySphereGridPanelHeaderMatchesItsGameList()
+        {
+            // eiAbmStart (upstream/ffx-rust crates/ffx-sg/src/abmap.rs:2280-2285):
+            //   panel 1 -> stat panel (STATUS)
+            //   panel 2 -> kind 0x41 (SPECIAL)
+            //   panel 3 -> kind 0x40 (SKILL)
+            //   panel 4 -> kind 0x45 (WHITE MAGIC)
+            //   panel 5 -> kind 0x44 (BLACK MAGIC)
+            //   panel 6 -> compact hint ("")
+            //   panel 7 -> COMMAND (Move / Use)
+            //   panel 8 -> USE SPHERE (item list)
+            //   panel 11 -> CONFIRM MOVE? / EXIT SPHERE GRID?
+            const System.Reflection.BindingFlags Any = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public;
+            var panelHeader = typeof(SphereGridView).GetMethod("PanelHeaderText", Any);
+            Assert.That(panelHeader, Is.Not.Null, "SphereGridView.PanelHeaderText");
+
+            var root = new UnityEngine.UIElements.VisualElement();
+            using var view = new SphereGridView(root);
+            string HeaderFor(short panel, uint handler = 0)
+            {
+                var p = new FFXU.Runtime.UI.SphereGrid.SphereGridPanel { Panel = panel, Handler = handler };
+                return (string)panelHeader!.Invoke(panelHeader.IsStatic ? null : view, new object[] { p });
+            }
+
+            Assert.That(HeaderFor(1), Is.EqualTo("STATUS"));
+            Assert.That(HeaderFor(2), Is.EqualTo("SPECIAL"));
+            Assert.That(HeaderFor(3), Is.EqualTo("SKILL"));
+            Assert.That(HeaderFor(4), Is.EqualTo("WHITE MAGIC"), "panel 4 is filled with kind 0x45 (White Magic)");
+            Assert.That(HeaderFor(5), Is.EqualTo("BLACK MAGIC"), "panel 5 is filled with kind 0x44 (Black Magic)");
+            Assert.That(HeaderFor(6), Is.EqualTo(""));
+            Assert.That(HeaderFor(FFXU.Runtime.UI.SphereGrid.SphereGridPanel.CommandPanel), Is.EqualTo("COMMAND"));
+            Assert.That(HeaderFor(FFXU.Runtime.UI.SphereGrid.SphereGridPanel.ItemsPanel), Is.EqualTo("USE SPHERE"));
+            Assert.That(HeaderFor(FFXU.Runtime.UI.SphereGrid.SphereGridPanel.ConfirmPanel, 0), Is.EqualTo("CONFIRM MOVE?"));
+            Assert.That(HeaderFor(FFXU.Runtime.UI.SphereGrid.SphereGridPanel.ConfirmPanel, FFXU.Runtime.UI.SphereGrid.SphereGridBoard.HandlerQuit), Is.EqualTo("EXIT SPHERE GRID?"));
         }
 
         [Test]

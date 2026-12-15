@@ -338,7 +338,9 @@ namespace FFXU.Runtime.Cameras
             GameInput.Turn = effective is CameraMode.Third or CameraMode.First && s.World.PlayerControl
                 ? CameraMath.TurnFor(CameraMath.Flat(camera.transform.forward), CameraMath.Flat(camera.transform.right), GameForward, GameRight)
                 : GameInput.TurnIdentity;
-            double ms = (System.Diagnostics.Stopwatch.GetTimestamp() - began) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+            long camTicks = System.Diagnostics.Stopwatch.GetTimestamp() - began;
+            TelemetryProbe.AddTicks(TelemetryPart.Cameras, camTicks);
+            double ms = camTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
             CostMs = CostMs <= 0 ? ms : CostMs + (ms - CostMs) * .05;
         }
 

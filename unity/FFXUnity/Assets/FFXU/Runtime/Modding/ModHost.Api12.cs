@@ -84,6 +84,7 @@ namespace FFXU.Modding
             internal bool IsItems;
             internal bool IsAirship;
             internal bool IsPrimers;
+            internal bool IsSaveEditor;
             internal bool IsBlitzGoals;
         }
 
@@ -110,6 +111,7 @@ namespace FFXU.Modding
             if (m.Manifest.Api >= 17) Api17Cheats(m, cheats);
             if (m.Manifest.Api >= 18) Api18Cheats(m, cheats);
             if (m.Manifest.Api >= 25) Api25Cheats(m, cheats);
+            if (m.Manifest.Api >= 26) Api26Cheats(m, cheats);
             ffxu.Set("cheats", ReadOnly(m, cheats, "ffxu.cheats"));
         }
 
@@ -249,6 +251,7 @@ namespace FFXU.Modding
             [NoPrimersReason] = "no primers in saves",
             [NothingNewReason] = "nothing new in saves",
             [DroppedRequest] = "game dropped it",
+            ["too many grants are waiting for the game"] = "too many grants waiting",
             ["no game is loaded"] = "no game loaded",
             // the game's gates
             ["the game is not running"] = "game not running",
@@ -257,7 +260,13 @@ namespace FFXU.Modding
             ["not while the save screen is open or a save is written or loaded"] = "save in progress",
             ["not while a save is written or loaded"] = "save in progress",
             ["not during a room change"] = "room is changing",
+            ["not during a cutscene or while the menu is locked"] = "cutscene / menu locked",
             // the game's jobs
+            ["the front line must keep at least one member"] = "front line needs 1+",
+            ["the game refused the party swap"] = "party swap refused",
+            ["the game refused moving to reserve"] = "reserve move refused",
+            ["no free reserve slot"] = "reserve full",
+            ["starting Ronso Rages cannot be locked"] = "starting Rage stays on",
             ["no party member could take AP"] = "no AP was given",
             ["no item could be added"] = "no item added",
             ["inventory is full"] = "inventory full",
@@ -435,6 +444,14 @@ namespace FFXU.Modding
             if (refused == $"{MaxPendingGrants} grants are already waiting for the game")
                 return $"{MaxPendingGrants} grants waiting";
             if (refused.StartsWith("the scan failed: ", StringComparison.Ordinal)) return "the scan failed";
+            if (refused.EndsWith(" is fixed in the party", StringComparison.Ordinal))
+                return refused.Substring(0, refused.Length - " is fixed in the party".Length) + " is fixed";
+            if (refused.EndsWith(" is fixed in that slot", StringComparison.Ordinal))
+                return refused.Substring(0, refused.Length - " is fixed in that slot".Length) + " is fixed";
+            if (refused.EndsWith(" cannot leave during this event", StringComparison.Ordinal))
+                return refused.Substring(0, refused.Length - " cannot leave during this event".Length) + " locked by event";
+            if (refused.EndsWith(" is not available to join the party", StringComparison.Ordinal))
+                return refused.Substring(0, refused.Length - " is not available to join the party".Length) + " not joined";
             return refused;
         }
 
@@ -563,11 +580,20 @@ namespace FFXU.Modding
             var itemCheats = _services as IModItemCheats;
             var airshipCheats = _services as IModAirshipCheats;
             var primerCheats = _services as IModPrimerCheats;
+            var saveEditor = _services as IModSaveEditor;
             var blitzCheats = _services as IModBlitzScorersCheats;
             for (int i = 0; i < _grants.Count; i++)
             {
                 var g = _grants[i];
-                if (g.IsBlitzGoals)
+                if (g.IsSaveEditor)
+                {
+                    if (saveEditor == null) { _grants.RemoveAt(i--); AnsweredSaveEditor(g, null); continue; }
+                    int state = saveEditor.SaveEditorResult(g.Ticket, out string json);
+                    if (state == 0) continue;
+                    _grants.RemoveAt(i--);
+                    AnsweredSaveEditor(g, state > 0 ? json : null);
+                }
+                else if (g.IsBlitzGoals)
                 {
                     if (blitzCheats == null) { _grants.RemoveAt(i--); AnsweredBlitzGoals(g, null); continue; }
                     int state = blitzCheats.SetBlitzGoalsResult(g.Ticket, out string json);
