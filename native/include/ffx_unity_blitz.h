@@ -123,6 +123,35 @@ int32_t ffxu_blitz_scorers(ffxu_game *g, uint8_t *out, uint32_t cap);
  * on success, or 0 without a game, pre-Luca, no active competition, or short cap. */
 int32_t ffxu_blitz_competition_scorers(ffxu_game *g, uint32_t comp, uint8_t *out, uint32_t cap);
 
+/* ffxu_blitz_tech_menu (lane B389): copies the newest update's Set Techs menu
+ * record ("FXBT", version 1, 172 bytes, little-endian) into out (cap >= 172)
+ * while bltz0200's Set Techs screens run, returning 172; returns 0 outside
+ * Set Techs, without a game, or without enough room.
+ *
+ * Layout (172 bytes, little-endian; variable numbers are bltz0200's):
+ *    0 u32 magic "FXBT"        4 u16 version (1)        6 u16 bytes (172)
+ *    8 u32 update             12 u8  flags (0x01 active, 0x02 grid_open msg 33/34,
+ *                                           0x04 slots_open msg 22..26, 0x08 page2)
+ *   13 u8  slot (v74: 0..5, 0xff none)
+ *   14 u8  player (v85[slot]: 0..59, 0xff none)
+ *   15 u8  edit_slot (v75: 0..4, 0xff none)
+ *   16 u8  page (0 = techs 1..30, 1 = techs 31..60)
+ *   17 u8  slot_count (v16[player]: 0..5)
+ *   18 i8  cursor (window 4 choice row 0..31, -1 none)
+ *   19 u8  reserved (0)
+ *   20 i16 base_hp (v60[slot])
+ *   22 i16 current_hp (v61[slot]: base_hp minus equipped passive tech costs)
+ *   24 u8[3] key_techs (v118[player*3 + 0..3]: 1..60, 0 none)
+ *   27 u8[5] equipped (v15[player*5 + 0..5]: 1..60, 0 empty)
+ *   32 u32 learned_p1 (v10[player]: bit id for tech 1..30)
+ *   36 u32 learned_p2 (v11[player]: bit id-30 for tech 31..60)
+ *   40 u32 uncovered_p1 (v86[slot]: bit id for tech 1..30)
+ *   44 u32 uncovered_p2 (v87[slot]: bit id-30 for tech 31..60)
+ *   48 i16[61] tech_costs (v120[0..60]: HP cost per technique)
+ *  170 u16 reserved (0)
+ */
+int32_t ffxu_blitz_tech_menu(ffxu_game *g, uint8_t *out, uint32_t cap);
+
 /* ffxu_blitz_name (lane B180; team names 70..76 lane B384): entry `entry` of the
  * game's macro dictionary `dict` (26 the blitzball players, 27 the techniques 0..60
  * and team names 70..75 plus "Free" 76), read once at an update boundary of a match

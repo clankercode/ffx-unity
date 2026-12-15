@@ -12,22 +12,24 @@ own shader.
 - **The minimap** (a circle, top right): the room around the player from an angled camera, turned so that where the
   game's camera looks is up. The walkable floor glows, with a bright rim along its edges and a gate on each exit.
   The room's real geometry sits under it, darkened and outlined, with everything above head height removed so
-  interiors open up. The place's name hangs just under the circle.
+  interiors open up. The place's name hangs just under the circle. A left click on the circle, or on its name, opens the
+  room map.
 - **Markers:** the player (gold arrow showing facing), the party, people, creatures (field monsters/aeons),
   the red destination arrow (story objective from `AtelGetGuideMapActorInfo` flag `0x2000`), save spheres, treasure
   chests (closed and opened), untaken Al Bhed primers (a pink book) and exits. Save spheres, unopened chests, untaken
   primers, exits and the red destination arrow beyond the circle's edge are pinned to the rim; every marker kind drawn on the map appears in the room map's legend.
-- **The room map** (`M`, or the pad's right stick button): the minimap grows into a centred panel in about a third
-  of a second while its camera pulls out to frame the whole room in the part of the panel that the title and the
-  legend leave free: the floor and the walls the map draws around it, but the floor never fills less than about
-  70% of that area (walls beyond that run off the panel's edge). The view also turns, as little as it takes, so
+- **The room map** (`M`, a left click on the minimap, or the pad's right stick button): the minimap grows into a centred
+  panel in about a third of a second while its camera pulls out to frame the whole room in the part of the panel that the
+  title and the legend leave free: the floor and the walls the map draws around it, but the floor never fills less than
+  about 70% of that area (walls beyond that run off the panel's edge). The view also turns, as little as it takes, so
   that the room's long side lies across the panel (`MapPose.YawToFill`; not when that gains under 8%). A compass
   under the "game held" badge shows where the minimap's up is, also while the map is dragged round. The game is
   held while it is open. Each exit is labelled with the place it leads to.
   - Orbit: drag with the left button, the pad's right stick, or the arrow keys.
   - Zoom: the wheel, the pad's triggers, or a pinch.
   - Pan: drag with the right button, the pad's left stick, or two fingers.
-  - Close: `M`, Esc, Backspace, `X`, or the pad's B or Start.
+  - Close: `M`, Esc, Backspace, `X`, the foot's `M Close` button, or the pad's B or Start; also a left click that does
+    not drag on the dimmed room outside the panel.
   - **Scene blur** (lane B96): while the room map opens, `MapBackdrop` blurs the scene behind the panel using the same
     pass and strength as the Esc menu (`CausticGlass` / `MaskedBlurPass` via `LookPasses`), growing in with the
     opening animation and gone when closed or when only the minimap circle is shown.
@@ -41,6 +43,18 @@ Whether it may show is asked again of every frame's snapshot (`MapView.FieldAllo
 the next room. A save, load or compilation-sphere screen hides it, but the save machine's idle states do not: the
 compilation sphere leaves it at `0x14` (merge done, no screen) until the next save or load, and before lane B297
 any nonzero state hid the map in every room after it (`SaveLoadView.MachineShowsScreen`).
+
+**With the mouse** (owner, 2026-12-15): a left click on the minimap's circle or on its name opens the room map. The open
+map's `M Close` button closes it, and so does a left click on the dimmed room outside the panel that does not drag (a
+drag orbits). The minimap takes a click only while it is shown at rest, the room map is closed, the player is in control
+and nothing else owns the input, which is the map key's own rule (`FfxuKeys.HotkeysFree`: no menu or view captures the
+input, no text field has the keys, the window is focused). That is `MapView.MinimapClickable`, asked afresh every frame
+and put into the elements' `pickingMode` only when it changes (`SyncPicking`). Anywhere else (hidden, fading out, under
+a menu, a text field focused) and in the four corners of its square beside the circle, a click goes on to the game and
+to click-to-move: the hit area is the circle itself (`MinimapTarget`, as the composite draws it). A click the minimap
+takes never reaches either: the UI's press handler withholds button 0 from the game, and the game's own mouse poll,
+which runs before the UI's events, holds it back on the press frame too (`MapView.ClaimsPress`). Tests:
+`Tests/EditMode/MinimapMouseTests.cs`.
 
 ## Settings
 
@@ -295,6 +309,8 @@ again after it closes. It ends with `ffx map: PASS` or `FAIL` in the log and the
 `MapView.Corner` is the minimap's container: an absolutely placed element, 22 units from the top-right corner of
 the game UI's root. Move or re-parent it into the safe area; the map follows its `worldBound`. The place's name
 hangs under it (5 units below, about 30 high, up to 60 wider on each side), so leave that much room below.
+It is also the minimap's click target (2026-12-15): its hit area is the circle inscribed in its own bounds, wherever
+it is moved to.
 
 ## A still for the Esc menu (lane B111)
 
