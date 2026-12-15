@@ -126,6 +126,28 @@ namespace FFXU.Runtime.UI.SphereGrid
         }
 
         /// <summary>
+        /// Maps an empty-node fill sphere's <c>sphere.bin</c> <see cref="BoardSphere.Special"/> code (5..7, 16..22)
+        /// to its deterministic HUD display order and matching board node glyph colour.
+        /// </summary>
+        internal static bool TryGetEmptyFillVisual(byte special, out byte order, out Color color)
+        {
+            switch (special)
+            {
+                case 6:  order = 0; color = SphereGridIconAtlas.GlyphColor(0x0a); return true; // HP
+                case 7:  order = 1; color = SphereGridIconAtlas.GlyphColor(0x0b); return true; // MP
+                case 16: order = 2; color = SphereGridIconAtlas.GlyphColor(0x02); return true; // Strength
+                case 17: order = 3; color = SphereGridIconAtlas.GlyphColor(0x04); return true; // Defense
+                case 18: order = 4; color = SphereGridIconAtlas.GlyphColor(0x03); return true; // Magic
+                case 19: order = 5; color = SphereGridIconAtlas.GlyphColor(0x05); return true; // Magic Def
+                case 20: order = 6; color = SphereGridIconAtlas.GlyphColor(0x09); return true; // Agility
+                case 21: order = 7; color = SphereGridIconAtlas.GlyphColor(0x07); return true; // Evasion
+                case 22: order = 8; color = SphereGridIconAtlas.GlyphColor(0x06); return true; // Accuracy
+                case 5:  order = 9; color = SphereGridIconAtlas.GlyphColor(0x08); return true; // Luck
+                default: order = 255; color = s_otherColor; return false;
+            }
+        }
+
+        /// <summary>
         /// Collects all held (<c>Count &gt; 0</c>) non-basic spheres from <paramref name="board"/> into
         /// <paramref name="dst"/> and sorts them stably by (Group, GroupOrder, ItemId). Zero allocations.
         /// </summary>
