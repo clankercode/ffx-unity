@@ -1040,6 +1040,57 @@ namespace FFXU.Runtime.UI.Battle
             return _airshipDraws;
         }
 
+        private readonly List<(Renderer Renderer, Mesh Mesh)> _offWorldPieces = new(128);
+        private readonly List<Draw> _offWorldDraws = new(128);
+
+        /// <summary>
+        /// Review (B419): the draws of the <c>graphicAddMeshMatrix</c> pieces of an off-world fiend (an Omega Ruins Mimic,
+        /// whose base parts are hidden as the game keeps them off-world) and their combined world bounds; false for any
+        /// other battler, which keeps its own parts' picture.
+        /// </summary>
+        private bool OffWorldPieceDraws(StateView3D world, ushort slot, out Bounds box)
+        {
+            box = default;
+            _offWorldPieces.Clear();
+            _offWorldDraws.Clear();
+            if (!world.OffWorldMeshMatrixDraws(slot, _offWorldPieces)) return false;
+            bool any = false;
+            for (int p = 0; p < _offWorldPieces.Count; p++)
+            {
+                var (renderer, mesh) = _offWorldPieces[p];
+                var b = renderer.bounds;
+                if (!float.IsFinite(b.size.x + b.size.y + b.size.z)) continue;
+                if (any) box.Encapsulate(b); else { box = b; any = true; }
+                renderer.GetSharedMaterials(_materials);
+                int count = Mathf.Min(_materials.Count, mesh.subMeshCount);
+                for (int i = 0; i < count; i++)
+                {
+                    var material = _materials[i];
+                    if (material == null) continue;
+                    int pass = material.FindPass("UniversalForward");
+                    if (ClassicMaterials.TryGetCardCorePass(material, out int corePass))
+                        _offWorldDraws.Add(new Draw { Renderer = renderer, Material = material, Submesh = i, Pass = corePass, Queue = ClassicMaterials.CardCoreQueue });
+                    _offWorldDraws.Add(new Draw { Renderer = renderer, Material = material, Submesh = i, Pass = pass < 0 ? 0 : pass, Queue = material.renderQueue });
+                }
+            }
+            _materials.Clear();
+            _offWorldPieces.Clear();
+            SortDrawsByQueue(_offWorldDraws);
+            return any && _offWorldDraws.Count > 0;
+        }
+
+        /// <summary>
+        /// Review (B419): frames all of an off-world fiend's pieces (their combined box) from <paramref name="facing"/>, as
+        /// <see cref="Aim"/> frames all of a fiend with no head to frame on.
+        /// </summary>
+        internal static bool AimPieces(Bounds box, Vector3 facing, out Vector3 centre, out Vector3 direction, out float radius)
+        {
+            centre = box.center;
+            direction = facing;
+            radius = .30f * box.size.magnitude;
+            return radius > 1e-3f && float.IsFinite(radius) && !float.IsNaN(centre.x + centre.y + centre.z);
+        }
+
         private static bool AirshipBounds(List<Draw> draws, out Bounds combined)
         {
             combined = default;
@@ -1144,9 +1195,25 @@ namespace FFXU.Runtime.UI.Battle
                     if (BlockReason(b, hasModel, modelActive, actor != null, actorVisible, true, 1.0) is { } preWhy)
                         return Skip(ref c, preWhy);
                     culled = !GameStateView.Drawn(actor!);
+                    // review (B419): a fiend the game keeps off-world (Omega Ruins Mimics) shows only the pieces it submits
+                    // through graphicAddMeshMatrix; its base parts are hidden, so its picture is those pieces, all of them
+                    if (isMonster && OffWorldPieceDraws(world, (ushort)b.Slot, out var piecesBox))
+                    {
+                        list = ListOf(model!, now);
+                        if (BlockReason(b, true, true, true, true, true, now - list.First) is { } piecesWhy)
+                            return Skip(ref c, piecesWhy);
+                        overrideDraws = _offWorldDraws;
+                        if (!AimPieces(piecesBox, Facing(b, GameStateView.FieldPoint(actor!.Position)), out centre, out direction, out radius))
+                            return Skip(ref c, "no framing");
+                        close = 0;
+                        holderSlot = -1;
+                        _path = "mesh-matrix pieces";
+                        _box = piecesBox.size;
+                        _headIn = new Vector3(float.NaN, 0, 0);
+                    }
                     // lane B191: a part of a bigger monster (Sinspawn Gui's head) whose own model is only an anchor on the
                     // body it is bound to: its picture is that body, framed on the part's place
-                    if (isMonster && BoundBody(world, s, v, actor!, model!) is { } body)
+                    else if (isMonster && BoundBody(world, s, v, actor!, model!) is { } body)
                     {
                         list = ListOf(body.Model, now);
                         SyncListMapped(list, world.RigView((ushort)body.Slot));
