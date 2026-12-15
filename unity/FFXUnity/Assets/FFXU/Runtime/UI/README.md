@@ -1050,7 +1050,9 @@ Player check: `--selftest-equipment-page --devsave=N [--party=HEX]
 [--equipment-shots=DIR] [--equipment-cost=S]`.
 
 The slot cards' ability cells (lane B435, the owner's "Victorious" report) are two fixed rows (`equip-slot-row`) of two
-19 px cells (`equip-slot-ab`: one line of 13 px text each, cut with an ellipsis; empty ones hidden) inside the card's
+19 px cells (`equip-slot-ab`: one line of 13 px text each, cut with an ellipsis; a name of 20 letters or more, which
+does not fit half a card at UI 150 %, takes 11 px instead, `equip-slot-ab-long` (the review of the lane); empty ones
+hidden) inside the card's
 fixed height, for weapons and armour alike. Before, one wrapping row laid each line 36 px tall and, in the player, one
 cell a line, so a third name fell off the card.
 `EquipmentMarksSteadySizeTests.GearSlotCardsKeepTheirAbilitiesInTwoColumnsInsideTheCard` lays the cards out from

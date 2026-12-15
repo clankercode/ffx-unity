@@ -636,5 +636,105 @@ namespace FFXU.Tests
             public string Member(int index) => $"M{index}";
             public string Raw(byte[] bytes, int length) => Encoding.UTF8.GetString(bytes, 0, Math.Min(bytes.Length, length));
         }
+
+        // ---- review of lane B435: the game's longest ability names fit their cells ----
+
+        /// <summary>Text with the game's longest auto-ability names (a_ability.bin, read with ffx-import cat): English first,
+        /// then the longest of French, Spanish, German and Italian. Ids 0x100 up name them in turn.</summary>
+        private sealed class LongNamesText : IEquipmentTextResolver
+        {
+            internal static readonly string[] Names =
+            {
+                "Break Damage Limit", "Triple Overdrive", "Evade & Counter", "Lightningstrike", "Break MP Limit",
+                "Déf physique/magique +10/20 %", "Atq physique +10 %", "Defensa Maldición +", "AntiFuego en apuros",
+                "Raritätensammler", "Riserva Parathund",
+            };
+            public string Kernel(int id) => Names[(id - 0x100) % Names.Length];
+            public string GearName(long record) => $"Gear {record}";
+            public string Member(int index) => index switch { 0 => "Tidus", 1 => "Yuna", 2 => "Auron", _ => $"M{index}" };
+            public string Raw(byte[] bytes) => Encoding.UTF8.GetString(bytes);
+        }
+
+        /// <summary>The shown cells of <paramref name="card"/> that cut their name: each cell's text measured by a probe of
+        /// its own class sized by the text, beside the cell's width. Null when every name fits.</summary>
+        private static string ClippedNames(PanelHarness harness, VisualElement card)
+        {
+            string worst = null;
+            float worstShort = 0.75f;
+            foreach (var label in card.Query<Label>(className: "equip-slot-ab").ToList())
+            {
+                if (label.resolvedStyle.display == DisplayStyle.None) continue;
+                var probe = new Label(label.text) { enableRichText = false, pickingMode = PickingMode.Ignore };
+                foreach (string c in label.GetClasses()) probe.AddToClassList(c); // the cell's own classes: the long name's too
+                probe.style.position = Position.Absolute;
+                probe.style.flexBasis = StyleKeyword.Auto;
+                probe.style.flexShrink = 0;
+                probe.style.minWidth = StyleKeyword.Auto;
+                probe.style.whiteSpace = WhiteSpace.NoWrap;
+                probe.style.overflow = Overflow.Visible;
+                card.Add(probe);
+                harness.Layout();
+                float need = probe.layout.width, have = label.layout.width;
+                probe.RemoveFromHierarchy();
+                if (need - have > worstShort)
+                {
+                    worstShort = need - have;
+                    worst = $"'{label.text}' needs {need:0.#} px, its cell has {have:0.#}";
+                }
+            }
+            harness.Layout();
+            return worst;
+        }
+
+        [TestCase(1920, 1080, 0.85f)]
+        [TestCase(1920, 1080, 1.00f)]
+        [TestCase(1920, 1080, 1.50f)]
+        [TestCase(2460, 1343, 0.85f)]
+        [TestCase(1280, 720, 1.50f)]
+        [TestCase(1024, 768, 1.00f)]
+        [TestCase(1024, 768, 1.50f)]
+        [TestCase(1280, 960, 1.50f)]
+        public void GearSlotCardsFitTheLongestAbilityNames(int screenW, int screenH, float uiScale)
+        {
+            var (pw, ph) = LogicalPanelSize(screenW, screenH, uiScale);
+            using var harness = new PanelHarness(pw, ph, screenW / (float)pw);
+            string tag = $"{screenW}x{screenH}@{Mathf.RoundToInt(uiScale * 100)}% (panel {pw}x{ph})";
+            using var page = new EquipmentPage(harness.Root, null);
+            var text = new LongNamesText();
+            var s = MakeEquipState(altMode: 0, listOpen: false, entryCount: 2, cursor: -1, first: 0, wornSlots: 4);
+            foreach (bool classic in new[] { false, true })
+                foreach (int first in new[] { 0x100, 0x104, 0x107 })
+                {
+                    s.WornWeapon = MakeGear(0x5000, 100, false, 4, 0, (ushort)first, (ushort)(first + 1), (ushort)(first + 2), (ushort)(first + 3));
+                    s.WornArmour = MakeGear(0x5010, 200, true, 4, 0, (ushort)first, (ushort)(first + 1), (ushort)(first + 2), 0xff);
+                    page.RenderStagedForTest(s, text, classic);
+                    harness.Layout();
+                    string look = classic ? "Classic" : "Remastered";
+                    AssertGridOfTwo(page.SlotElement(0), 2, $"a weapon of four long names at {tag}");
+                    Assert.That(ClippedNames(harness, page.SlotElement(0)), Is.Null, $"{look} weapon, names from {first:x}, {tag}");
+                    Assert.That(ClippedNames(harness, page.SlotElement(1)), Is.Null, $"{look} armour, names from {first:x}, {tag}");
+                }
+        }
+
+        [Test]
+        public void GearSlotCardsSetAVeryLongAbilityNameSmaller()
+        {
+            using var harness = new PanelHarness(1280, 720);
+            using var page = new EquipmentPage(harness.Root, null);
+            string uss = System.IO.File.ReadAllText("Assets/FFXU/Runtime/UI/Resources/ffxu-equipment.uss");
+            string small = System.Text.RegularExpressions.Regex.Match(uss, @"(?m)^\.equip-slot-ab-long\s*\{([^}]*)\}").Groups[1].Value;
+            Assert.That(small, Does.Contain("font-size: 11px"), "a long name has a smaller type to take");
+            Assert.That(EquipmentPage.LongAbilityName, Is.EqualTo(20));
+            var s = MakeEquipState(altMode: 0, listOpen: false, entryCount: 1, cursor: -1, first: 0, wornSlots: 4);
+            s.WornWeapon = MakeGear(0x5000, 100, false, 4, 0, 0x100, 0x105, 0x106, 0x107);
+            page.RenderStagedForTest(s, text: new LongNamesText(), classic: false);
+            harness.Layout();
+            var cells = page.SlotElement(0).Query<Label>(className: "equip-slot-ab").ToList();
+            Assert.That(cells[0].ClassListContains("equip-slot-ab-long"), Is.False, cells[0].text + " (18 letters) keeps the type");
+            Assert.That(cells[1].ClassListContains("equip-slot-ab-long"), Is.True, cells[1].text + " (28 letters) takes the smaller type");
+            Assert.That(cells[1].resolvedStyle.fontSize, Is.EqualTo(11f));
+            Assert.That(cells[0].resolvedStyle.fontSize, Is.EqualTo(13f));
+        }
+
     }
 }
