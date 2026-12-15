@@ -3932,3 +3932,10 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   `ffxu.autobattle.hold(true)` or the game takes the turn after 300 updates; (e) `ffxu.files` reads cap at 256 KiB
   while logs grow to 2 MiB; (f) B431 (API 30) must order its events before AutoBattleTurn/AutoBattleChanged and
   update ModdingTests' CurrentApi; (g) not run live: Step, Yojimbo gil prompt under takeover, chest with no thief.
+- B435 small-ui-fixes-3 LANDED c7353f496 (glm54-medium review: land with follow-ups, 10 fixes: doubled legend
+  arrow, pointer/Logs/empty-page reach to the bar, mouse 4 read twice, overlay label box, Sisters card alloc, NavMap
+  HELP 1.44x, French gear names 11 px; batch 57 POSTLAND OK 496/496). Owner check 389. Follow-ups: (a) Theater
+  "X / B cancels" is fixed text, not built from bindings (circle on PlayStation); (b) it hides when Skip FMV is off;
+  (c) no live still of the Theater hint or the 11 px names; (d) overlay name y still `y * hs`; sidebar-overlay labels
+  seen live at 16:9 only; (e) the Aeons page shows one model for the Magus Sisters; (f) an uncapped note could push
+  the Mods bar off screen.
