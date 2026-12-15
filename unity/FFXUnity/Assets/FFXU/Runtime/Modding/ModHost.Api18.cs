@@ -181,7 +181,10 @@ namespace FFXU.Modding
             if (result == null) return DynValue.Nil;
             if (m.PrimerScanValue != null && ReferenceEquals(m.PrimerScanSeen, result)) return m.PrimerScanValue;
             m.PrimerScanSeen = result;
-            m.PrimerScanValue = PrimerResultTable(m, result);
+            // review B396: the whole build is one host call (one charge), not one a row (API 18 builds every row now)
+            if (m.Budget.Active) m.Budget.BeginHost();
+            try { m.PrimerScanValue = PrimerResultTable(m, result); }
+            finally { if (m.Budget.Active) m.Budget.EndHost(); }
             return m.PrimerScanValue;
         }
 

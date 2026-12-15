@@ -92,7 +92,9 @@ and the toast say "<mod> took too long and was stopped; see Mods › Logs" (API 
 the detail ("update: over its 4 ms budget"). Turning the mod on again from its row on the Mods page restarts it at once.
 A `while true do end` costs the frame its budget and no more. Work FFXU does for a mod inside one of its calls (building
 a result table, a read-only wrapper, a lazy list's row) is host work: it is not counted against the mod's budget (up
-to 50 ms of credit a call). Long work of the mod's own goes in `ffxu.task` (API 22) in slices.
+to 50 ms of credit a call). Each host call still counts a few steps of the mod's own, so a loop that only calls host
+functions passes the free work and is stopped at its deadline like any other. Long work of the mod's own goes in
+`ffxu.task` (API 22) in slices.
 A mod's first three calls after it loads or reloads get the loading budget, since they also pay one-time warm-up
 (the runtime compiling the paths they take, a first window build) that a busy machine can stretch past 4 ms.
 A call over its time that has done little work (under 20,000 steps) is not stopped: the time went to the host (a
