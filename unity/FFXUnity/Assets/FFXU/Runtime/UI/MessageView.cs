@@ -1873,6 +1873,25 @@ namespace FFXU.Runtime.UI
         /// be, through the same layout and markup, at a place on the PS2 screen; null hides it.
         /// </summary>
         /// <summary>
+        /// Lane B389: returns the laid-out box of window <paramref name="id"/> in <c>_root</c> coordinates when shown,
+        /// so overlays anchored relative to a game window (e.g. the Classic blitz tech footer under window 4) never overlap it.
+        /// </summary>
+        internal bool TryWindowRect(int id, out Rect rect)
+        {
+            if (_windows.TryGetValue(id, out var w) && w.Shown && w.Seen)
+            {
+                var r = w.PlacedBox;
+                if (r.width > 1f && r.height > 1f && float.IsFinite(r.x + r.y + r.width + r.height))
+                {
+                    rect = r;
+                    return true;
+                }
+            }
+            rect = default;
+            return false;
+        }
+
+        /// <summary>
         /// What FFXU draws for window <paramref name="id"/> (checks): "no" or the opacity and the first words.
         /// </summary>
         internal string DrawnForTest(int id)

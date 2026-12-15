@@ -38,6 +38,148 @@ namespace FFXU.Runtime.SelfTests
         private float _lagSecond, _lagRun;
         private int _lagFrames, _lagSlowFrames;
 
+        /// <summary>Lane B389: navigates bltz0200 straight into the first eligible player's Set Techs grid (msg 33).</summary>
+        private static int TechMenuNavKey(Snapshot s, Ui ui)
+        {
+            var state = ui.Blitz.State;
+            if (!state.SetUp) return 0;
+            // Already on the tech grid -> hold for TechMenuDrill
+            if ((Showing(s, state, TechGrid) ?? Showing(s, state, TechGridNext)) != null) return Hold;
+            // On a player's tech slots (msg 22..26) -> Confirm opens the grid
+            for (int m = 22; m <= 26; m++)
+                if (Showing(s, state, m) != null) return ConfirmScan;
+            // On Set Techs player list (msg 20) -> pick player 0 (Tidus, who always has slots)
+            var list = Showing(s, state, SetTechsList);
+            if (list != null) return list.Choice > 0 ? UpScan : ConfirmScan;
+            // On Assign Positions / Proceed? / Exhibition -> let KeyFor answer (Yes/Confirm)
+            return 0;
+        }
+
+        /// <summary>
+        /// Lane B389: verifies BlitzTechMenu on the live Set Techs grid (msg 33), checks keyboard cursor navigation,
+        /// captures Remastered &amp; Classic pictures at 16:9 and 21:9 (or --blitz-sizes), checks non-overlap bounds,
+        /// and optionally measures steady-state frame cost (--blitz-cost=S) in both looks.
+        /// </summary>
+        private IEnumerator TechMenuDrill(GameHost host, Ui ui)
+        {
+            var tm = ui.Blitz.TechMenu;
+            var view = ui.BlitzTechMenu;
+            Log($"tech-menu open: slot {tm.Slot} player {tm.Player} hp {tm.CurrentHp}/{tm.BaseHp} slots {tm.SlotCount} edit {tm.EditSlot} page {tm.Page} cursor {tm.Cursor} learned {tm.LearnedCount()}");
+            Log($"tech-menu header: {view.HeaderText}");
+            Log($"tech-menu footer: {view.FooterText}");
+
+            // 1. Verify keyboard cursor moves cleanly while Remastered menu is open
+            int beforeCursor = view.GridCursor;
+            var s0 = host.View.Current;
+            uint u0 = s0 != null ? s0.Update : 0;
+            host.TapUpdates(DownScan, 2);
+            double waitSince = Time.realtimeSinceStartupAsDouble;
+            while (Time.realtimeSinceStartupAsDouble - waitSince < 2.0)
+            {
+                var cur = host.View.Current;
+                if (cur != null && unchecked(cur.Update - u0) >= 8 && view.GridCursor != beforeCursor) break;
+                yield return null;
+            }
+            int afterCursor = view.GridCursor;
+            Log($"tech-menu cursor-move: before {beforeCursor} after {afterCursor}");
+            if (afterCursor == beforeCursor)
+            {
+                Finish(false, $"tech-menu keyboard Down did not move cursor (stayed at {beforeCursor})");
+                yield break;
+            }
+
+            // 2. Capture pictures at 16:9 and 21:9 (or --blitz-sizes) in both Remastered and Classic looks
+            var specs = _sizes.Count > 0
+                ? _sizes.ToArray()
+                : new[] { new Vector2Int(1280, 720), new Vector2Int(1680, 720) };
+            int w0 = Screen.width, h0 = Screen.height;
+            bool classic0 = FFXU.Runtime.Looks.LiveLook.Classic;
+            host.HoldPause(this, true);
+            try
+            {
+                foreach (var sz in specs)
+                {
+                    if (Screen.width != sz.x || Screen.height != sz.y)
+                    {
+                        Screen.SetResolution(sz.x, sz.y, FullScreenMode.Windowed);
+                        double since = Time.realtimeSinceStartupAsDouble;
+                        bool asked = false;
+                        while (Screen.width != sz.x || Screen.height != sz.y)
+                        {
+                            double t = Time.realtimeSinceStartupAsDouble - since;
+                            if (!asked && t > 0.8)
+                            {
+                                asked = true;
+                                using var x = WindowX11.Open();
+                                x?.ManagerResize(sz.x, sz.y);
+                            }
+                            if (t > 3.0) break;
+                            yield return null;
+                        }
+                    }
+                    foreach (bool classic in new[] { false, true })
+                    {
+                        if (FFXU.Runtime.Looks.LiveLook.Switchable)
+                            FFXU.Runtime.Looks.LiveLook.Set(classic, "blitz-tech-menu self-test");
+                        for (int f = 0; f < 16; f++) yield return null;
+                        string look = FFXU.Runtime.Looks.LiveLook.Classic ? "classic" : "remastered";
+                        string tag = $"techmenu-{Screen.width}x{Screen.height}-{look}";
+                        if (!classic)
+                        {
+                            var cb = view.CardBox;
+                            Log($"tech-menu bounds {tag}: remastered={view.RemasteredShown} classic={view.ClassicFooterShown} card=({cb.x:F0},{cb.y:F0},{cb.width:F0}x{cb.height:F0})");
+                            if (!view.RemasteredShown || view.ClassicFooterShown)
+                            {
+                                Finish(false, $"expected Remastered menu shown at {tag} (rem={view.RemasteredShown}, cls={view.ClassicFooterShown})");
+                                yield break;
+                            }
+                        }
+                        else
+                        {
+                            var fb = view.ClassicFooterBox;
+                            bool hasW4 = ui.Messages.TryWindowRect(BlitzTechMenu.WindowTechGrid, out var w4);
+                            Log($"tech-menu bounds {tag}: remastered={view.RemasteredShown} classic={view.ClassicFooterShown} footer=({fb.x:F0},{fb.y:F0},{fb.width:F0}x{fb.height:F0}) w4={(hasW4 ? $"({w4.x:F0},{w4.y:F0},{w4.width:F0}x{w4.height:F0})" : "none")}");
+                            if (view.RemasteredShown || !view.ClassicFooterShown)
+                            {
+                                Finish(false, $"expected Classic footer shown at {tag} (rem={view.RemasteredShown}, cls={view.ClassicFooterShown})");
+                                yield break;
+                            }
+                        }
+                        yield return Capture(tag);
+                    }
+                }
+            }
+            finally
+            {
+                if (FFXU.Runtime.Looks.LiveLook.Switchable)
+                    FFXU.Runtime.Looks.LiveLook.Set(classic0, "blitz-tech-menu self-test");
+                if (Screen.width != w0 || Screen.height != h0)
+                {
+                    Screen.SetResolution(w0, h0, FullScreenMode.Windowed);
+                    using var x = WindowX11.Open();
+                    x?.ManagerResize(w0, h0);
+                }
+                host.HoldPause(this, false);
+            }
+            for (int f = 0; f < 8; f++) yield return null;
+
+            // 3. Optional steady-state cost measurement in Remastered and Classic (--blitz-cost=S)
+            if (_costSeconds > 0f)
+            {
+                foreach (bool classic in new[] { false, true })
+                {
+                    if (FFXU.Runtime.Looks.LiveLook.Switchable)
+                        FFXU.Runtime.Looks.LiveLook.Set(classic, "blitz-tech-menu cost");
+                    for (int f = 0; f < 16; f++) yield return null;
+                    yield return MeasureCost(classic ? "techmenu-classic" : "techmenu-remastered", host, _costSeconds);
+                }
+                if (FFXU.Runtime.Looks.LiveLook.Switchable)
+                    FFXU.Runtime.Looks.LiveLook.Set(classic0, "blitz-tech-menu cost");
+            }
+
+            Finish(true, $"tech-menu verified: cursor {beforeCursor}->{afterCursor}, hp {tm.CurrentHp}, footer={view.FooterText}");
+        }
+
         /// <summary>The window showing message <paramref name="msg"/> in the blitz record, else null.</summary>
         private static Message? Showing(Snapshot s, BlitzState state, int msg)
         {

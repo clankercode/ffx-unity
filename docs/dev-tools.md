@@ -1963,6 +1963,11 @@ through the game's Set Mark menu, and the second half can then show Tech Copy wi
   Set Mark (`menu-setmark-hover-c1`) and his "Mark:" list after one Down (sizes `-mark`, then "No Mark"). In the match
   it pictures the technique card (`techcard`) and the pass ring (`passring`) once each, logs the kickoff facings, and
   once a second `facing: ... arrow lag max X° ...` (the arrows against the game's facing).
+- `--blitz-tech-menu` (B389): navigates `bltz0200` straight into the first player's Set Techs grid (`msg 33`), checks
+  keyboard cursor movement, captures pictures in both Remastered and Classic looks at 16:9 and 21:9 (or
+  `--blitz-sizes`), logs card/footer bounds and HP/Key/Set Techs text, and with `--blitz-cost=S` measures steady-state
+  frame cost in both looks. Recipe from developer save 24: `--devsave=24 --assume-focus --mute --selftest-blitz
+  --blitz-tech-menu --blitz-warp=347,0 --blitz-warp-story=440 --blitz-shots=techmenu`.
   B376: walking the "Mark:" list down, each hovered opponent's card is logged once (`mark colours: row R card N`,
   then every line as `[game row or -|colour tag or -|text]`; N is one of the game's messages 102-133, the learnable
   techniques `#9cf6fb`), and the first opponent with a technique to learn and one not to is pictured
