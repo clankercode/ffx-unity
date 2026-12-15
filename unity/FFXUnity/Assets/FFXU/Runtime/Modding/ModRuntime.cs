@@ -26,7 +26,7 @@ namespace FFXU.Modding
     /// </summary>
     [DefaultExecutionOrder(150)] // after the game UI (100) has read the snapshot
     public sealed class ModRuntime : MonoBehaviour, IModServices, IModCheats, IModItemCheats, IModAirship, IModAirshipCheats,
-        IModPrimers, IModPrimerCheats, IModMap
+        IModPrimers, IModPrimerCheats, IModMap, IModBlitzScorers
     {
         public static ModRuntime Instance { get; private set; }
         /// <summary>Seconds a changed file waits for more changes before its mod reloads (editors save in steps).</summary>
@@ -104,6 +104,9 @@ namespace FFXU.Modding
         /// self-test).</summary>
         public string DrawnTitle(string modId, string windowId) =>
             _windows != null && Window(modId, windowId) is { } w ? _windows.Drawn(w) : null;
+        /// <summary>Live panel worldBound of a shown mod window, or null when hidden (for self-tests).</summary>
+        internal Rect? DrawnWorldBound(string modId, string windowId) =>
+            _windows != null && Window(modId, windowId) is { } w ? _windows.WorldBoundOf(w) : null;
         /// <summary>Where an element of a window is drawn, in Input System screen pixels (for the self-test's clicks).</summary>
         public bool ScreenPoint(ModWindow w, int index, int row, out Vector2 at)
         {
@@ -1481,6 +1484,63 @@ namespace FFXU.Modding
         // ---- API 7 (lane B180): the blitzball record behind the radar ----------------------------------------------
 
         public FFXU.Runtime.UI.Blitz.BlitzState ReadBlitzState() => Ui.Instance?.Blitz?.State;
+
+        // ---- API 21 (lane B384): blitzball competition top scorers and half-time card sections ---------------------
+
+        private string _blitzNameLang;
+        private readonly string[] _blitzPlayerNames = new string[64];
+        private readonly string[] _blitzTeamNames = new string[8];
+
+        public FFXU.Runtime.UI.Blitz.BlitzScorers ReadBlitzScorers() => Ui.Instance?.Blitz?.Scorers;
+
+        public string ResolveBlitzPlayerName(int playerId)
+        {
+            if (playerId < 0 || playerId >= _blitzPlayerNames.Length) return "#" + playerId;
+            var text = Ui.Instance?.GameText;
+            if (text?.Game == null) return "#" + playerId;
+            SyncBlitzNameCache(text.Language);
+            if (_blitzPlayerNames[playerId] is { Length: > 0 } cached) return cached;
+            var bytes = text.Game.BlitzName(Interop.FfxGame.BlitzPlayers, playerId);
+            if (bytes == null) return "#" + playerId;
+            string name = MessageView.Clean(text.Raw(bytes));
+            if (name.Length > 0) _blitzPlayerNames[playerId] = name;
+            return name.Length > 0 ? name : "#" + playerId;
+        }
+
+        public string ResolveBlitzTeamName(int teamId)
+        {
+            int slot = teamId == FFXU.Runtime.UI.Blitz.BlitzScorers.FreeAgentTeam ? 6 : teamId;
+            if (slot < 0 || slot >= 7) return "";
+            var text = Ui.Instance?.GameText;
+            if (text?.Game == null) return "";
+            SyncBlitzNameCache(text.Language);
+            if (_blitzTeamNames[slot] is { Length: > 0 } cached) return cached;
+            int entry = slot == 6 ? Interop.FfxGame.BlitzTeamFree : Interop.FfxGame.BlitzTeamBase + slot;
+            var bytes = text.Game.BlitzName(Interop.FfxGame.BlitzTechs, entry);
+            if (bytes == null) return "";
+            string name = MessageView.Clean(text.Raw(bytes));
+            if (name.Length > 0) _blitzTeamNames[slot] = name;
+            return name;
+        }
+
+        private void SyncBlitzNameCache(string lang)
+        {
+            if (string.Equals(_blitzNameLang, lang, StringComparison.Ordinal)) return;
+            _blitzNameLang = lang;
+            Array.Clear(_blitzPlayerNames, 0, _blitzPlayerNames.Length);
+            Array.Clear(_blitzTeamNames, 0, _blitzTeamNames.Length);
+        }
+
+        public void SetBlitzCardSection(string modId, string sectionId, string title, string emptyText, bool standalone,
+            IReadOnlyList<FFXU.Runtime.UI.Blitz.BlitzCardRow> rows)
+        {
+            Ui.Instance?.BlitzCards?.SetModSection(modId, sectionId, title, emptyText, standalone, rows);
+        }
+
+        public bool ClearBlitzCardSection(string modId, string sectionId)
+        {
+            return Ui.Instance?.BlitzCards?.ClearModSection(modId, sectionId) == true;
+        }
 
         // ---- API 8 (lane B211): Triangle › Aeons, Customize and their tutorial ------------------------------------
 

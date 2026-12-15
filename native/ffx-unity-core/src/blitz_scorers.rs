@@ -1,0 +1,568 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// FFXU (lane B384, blitz-top-scorers): read-only reader for blitzball league & tournament top scorers.
+
+//! Reads the running blitzball competition (Spira League or Yevon Cup tournament) and its top
+//! scorers directly from `g_SaveData` (`0x0112_ca90`), combining the saved cumulative competition
+//! tally with the live in-match goal log (`bltz0000`/`bltz0002` write each goal live to storage 0
+//! `+0x14b6`, `g_SaveData + 0x16a2`, before `bltz0201` commits them at full-time).
+//!
+//! All offsets were verified against `upstream/ffx-rust/docs/formats/save.md` and the shipped
+//! `bltz0000.ebp`, `bltz0002.ebp`, `bltz0200.ebp`, and `bltz0201.ebp` scripts. Read-only, fixed
+//! size, zero heap allocations per update, zero cost outside `bltz*` events.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, OnceLock, PoisonError};
+
+use crate::battle::Source;
+use crate::blitz::{BlitzState, FLAG_ACTIVE, FLAG_SETUP, FLAG_TUTORIAL};
+
+/// `g_SaveData` (`upstream/ffx-rust/crates/ffx-state/src/read.rs`).
+pub const SAVE_DATA: u32 = 0x0112_ca90;
+
+/// Offsets inside `g_SaveData` (storage 0 starts at `+0x1ec`).
+pub mod off {
+    /// `u16`: story progress (`st0 0x0a00`); `> 582` is post-Luca free blitzball (`bltz0000`/`bltz0201`).
+    pub const STORY_PROGRESS: u32 = 0x0bec;
+    /// `u8[6]`: `BlitzballTeamSizes` (`st0 0x0a88`); team 5 is Besaid Aurochs.
+    pub const TEAM_SIZES: u32 = 0x0c74;
+    /// `u8[48]` (`6 * 8`): `BlitzballTeamRosters` (`st0 0x141a`), player ids `0..60`.
+    pub const TEAM_ROSTERS: u32 = 0x1606;
+    /// `u8`: match half flag (`st0 0x1454`): 0 pre-match/1st half, 1 half-time/2nd half/overtime.
+    pub const MATCH_HALF: u32 = 0x1640;
+    /// `u8`: Spira League round (`st0 0x1486`): 1..=10 while a league is running.
+    pub const LEAGUE_ROUND: u32 = 0x1672;
+    /// `u8`: main stadium menu choice (`st0 0x148e`): 0 League, 1 Tournament, 2 Exhibition, 3 Tutorial.
+    pub const COMPETITION_MODE: u32 = 0x167a;
+    /// `u8`: Yevon Cup state (`st0 0x14b3`): 20 Round 1, 21 Semifinals, 22 Finals.
+    pub const TOURNEY_STATE: u32 = 0x169f;
+    /// `u8[100]`: in-match goal log (`st0 0x14b6`), filled with sentinel `92` by `bltz0200` before kickoff;
+    /// each goal writes `player_id` or `player_id + 100` (`entry % 100` is the scorer `0..60`).
+    pub const GOAL_LOG: u32 = 0x16a2;
+    /// `u16[60]`: cumulative Spira League goals per player (`st0 0x16a8`, `bltz0201` v37).
+    pub const LEAGUE_GOALS: u32 = 0x1894;
+    /// `u16[60]`: cumulative Yevon Cup (Tournament) goals per player (`st0 0x1720`, `bltz0201` v38).
+    pub const TOURNEY_GOALS: u32 = 0x190c;
+}
+
+/// Story progress threshold: `<= 582` is the Luca story match, `> 582` is free post-Luca blitzball.
+pub const STORY_AFTER_LUCA: u16 = 582;
+pub const PLAYERS: usize = 60;
+pub const TEAMS: usize = 6;
+pub const ROSTER_SLOTS: usize = 8;
+pub const GOAL_LOG_LEN: usize = 100;
+/// Sentinel written by `bltz0200` to unused `goal_log` slots before kickoff (`bltz0201` skips `== 92`).
+pub const GOAL_LOG_SENTINEL: u8 = 92;
+/// Team index of the Besaid Aurochs (the player's team).
+pub const AUROCHS_TEAM: u8 = 5;
+/// Team id for a free agent (not on any of the 6 rosters).
+pub const FREE_AGENT_TEAM: u8 = 0xff;
+
+/// Wire format constants (`native/include/ffx_unity_blitz.h`, `ffxu_blitz_scorers`).
+pub const MAGIC: [u8; 4] = *b"FXBS";
+pub const VERSION: u16 = 1;
+pub const MAX_ROWS: usize = 10;
+pub const BYTES: usize = 16 + MAX_ROWS * 8; // 96 bytes
+
+/// Competition kinds in the wire record.
+pub const COMP_NONE: u8 = 0;
+pub const COMP_LEAGUE: u8 = 1;
+pub const COMP_TOURNAMENT: u8 = 2;
+
+/// Record flags in the wire record.
+pub const FLAG_IN_MATCH: u8 = 0x01;
+pub const FLAG_IN_SETUP: u8 = 0x02;
+pub const FLAG_HALF_TIME: u8 = 0x04;
+pub const FLAG_LIVE_GOALS: u8 = 0x08;
+
+/// Row flags in the wire record.
+pub const ROW_OURS: u8 = 0x01;
+
+/// One ranked scorer row (8 bytes on the wire).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ScorerRow {
+    pub player: u8,
+    pub team: u8,
+    pub rank: u8,
+    pub flags: u8,
+    pub goals: u16,
+    pub match_goals: u16,
+}
+
+/// Read-only snapshot of the active competition's top scorers (fixed size, zero heap allocations).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct BlitzScorers {
+    pub update: u32,
+    pub competition: u8,
+    pub round: u8,
+    pub flags: u8,
+    pub count: u8,
+    pub rows: [ScorerRow; MAX_ROWS],
+}
+
+static ACTIVE: AtomicBool = AtomicBool::new(false);
+
+fn newest() -> &'static Mutex<BlitzScorers> {
+    static STATE: OnceLock<Mutex<BlitzScorers>> = OnceLock::new();
+    STATE.get_or_init(|| Mutex::new(BlitzScorers::default()))
+}
+
+pub fn store(s: BlitzScorers) {
+    let active = s.competition != COMP_NONE;
+    *newest().lock().unwrap_or_else(PoisonError::into_inner) = s;
+    ACTIVE.store(active, Ordering::Release);
+}
+
+pub fn clear(update: u32) {
+    if ACTIVE.swap(false, Ordering::AcqRel) {
+        *newest().lock().unwrap_or_else(PoisonError::into_inner) =
+            BlitzScorers { update, ..BlitzScorers::default() };
+    }
+}
+
+pub fn reset() {
+    ACTIVE.store(false, Ordering::Release);
+    *newest().lock().unwrap_or_else(PoisonError::into_inner) = BlitzScorers::default();
+}
+
+#[must_use]
+pub fn is_active() -> bool {
+    ACTIVE.load(Ordering::Acquire)
+}
+
+#[must_use]
+pub fn state() -> BlitzScorers {
+    *newest().lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn read_u8<S: Source>(src: &S, addr: u32) -> Option<u8> {
+    let mut b = [0u8; 1];
+    src.read(addr, &mut b).then_some(b[0])
+}
+
+fn read_u16<S: Source>(src: &S, addr: u32) -> Option<u16> {
+    let mut b = [0u8; 2];
+    src.read(addr, &mut b).then(|| u16::from_le_bytes(b))
+}
+
+/// True when any open `bltz0200` window is showing a team-setup screen (Assign Positions 16..18,
+/// Set Techs 19..35, Set Mark / Mark: / Proceed 36..40, tech/opponent cards 41..134) rather than
+/// the main stadium menu (`0..=15`, `135`).
+fn has_setup_window(blitz: &BlitzState) -> bool {
+    blitz.window_msg.iter().any(|&m| (16..=134).contains(&m))
+}
+
+/// Reads the running competition's top scorers from guest memory (read-only, zero heap allocation).
+#[must_use]
+pub fn read<S: Source>(src: &S, blitz: &BlitzState) -> BlitzScorers {
+    let mut out = BlitzScorers { update: blitz.update, ..BlitzScorers::default() };
+    let in_match = (blitz.flags & FLAG_ACTIVE) != 0 && (blitz.flags & FLAG_TUTORIAL) == 0;
+    let in_setup_event = (blitz.flags & FLAG_SETUP) != 0;
+    if !in_match && !in_setup_event {
+        return out;
+    }
+
+    // Luca story match has story_progress <= 582 (560..=575) with competition_mode == 0: not a league.
+    let Some(story) = read_u16(src, SAVE_DATA + off::STORY_PROGRESS) else { return out };
+    if story <= STORY_AFTER_LUCA {
+        return out;
+    }
+
+    let Some(match_half) = read_u8(src, SAVE_DATA + off::MATCH_HALF) else { return out };
+    let half_time = match_half != 0;
+
+    // On the main stadium menu (`bltz0200`, match_half == 0, messages 0..=15 or 135), no competition
+    // match is in progress yet (`bltz0200` zeroes competition_mode before showing the main menu).
+    if in_setup_event && !half_time && !has_setup_window(blitz) {
+        return out;
+    }
+
+    let Some(mode) = read_u8(src, SAVE_DATA + off::COMPETITION_MODE) else { return out };
+    let (competition, round, goals_off) = match mode {
+        0 => {
+            let r = read_u8(src, SAVE_DATA + off::LEAGUE_ROUND).unwrap_or(0);
+            if !(1..=10).contains(&r) {
+                return out;
+            }
+            (COMP_LEAGUE, r, off::LEAGUE_GOALS)
+        }
+        1 => {
+            let st = read_u8(src, SAVE_DATA + off::TOURNEY_STATE).unwrap_or(0);
+            if !(20..=22).contains(&st) {
+                return out;
+            }
+            (COMP_TOURNAMENT, st - 19, off::TOURNEY_GOALS)
+        }
+        _ => return out,
+    };
+
+    // Map each player 0..60 to his current team (0..6, or FREE_AGENT_TEAM).
+    let mut team_of = [FREE_AGENT_TEAM; PLAYERS];
+    let mut sizes = [0u8; TEAMS];
+    let mut rosters = [0xffu8; TEAMS * ROSTER_SLOTS];
+    if src.read(SAVE_DATA + off::TEAM_SIZES, &mut sizes)
+        && src.read(SAVE_DATA + off::TEAM_ROSTERS, &mut rosters)
+    {
+        for t in 0..TEAMS {
+            let count = usize::from(sizes[t]).min(ROSTER_SLOTS);
+            #[allow(clippy::cast_possible_truncation)] // t < 6
+            let team_id = t as u8;
+            for s in 0..count {
+                let pid = usize::from(rosters[t * ROSTER_SLOTS + s]);
+                if pid < PLAYERS {
+                    team_of[pid] = team_id;
+                }
+            }
+        }
+    }
+
+    // Saved cumulative goals for the active competition (`u16[60]`).
+    let mut raw_goals = [0u8; PLAYERS * 2];
+    if !src.read(SAVE_DATA + goals_off, &mut raw_goals) {
+        return out;
+    }
+    let mut total_goals = [0u16; PLAYERS];
+    for p in 0..PLAYERS {
+        total_goals[p] = u16::from_le_bytes([raw_goals[p * 2], raw_goals[p * 2 + 1]]);
+    }
+
+    // Live in-match goals from `goal_log` (`bltz0000` writes each goal live here; `bltz0201` commits
+    // them at full-time; `bltz0200` pre-fills all 100 slots with sentinel `92` before kickoff).
+    let mut live_goals = [0u16; PLAYERS];
+    let mut live_included = false;
+    let include_live = in_match || (in_setup_event && half_time);
+    if include_live {
+        let mut log = [GOAL_LOG_SENTINEL; GOAL_LOG_LEN];
+        if src.read(SAVE_DATA + off::GOAL_LOG, &mut log) {
+            live_included = true;
+            for &entry in &log {
+                if entry == GOAL_LOG_SENTINEL {
+                    continue;
+                }
+                let pid = usize::from(entry % 100);
+                if pid < PLAYERS {
+                    live_goals[pid] = live_goals[pid].saturating_add(1);
+                    total_goals[pid] = total_goals[pid].saturating_add(1);
+                }
+            }
+        }
+    }
+
+    // Collect all players with goals > 0 and sort descending by goals, then ours first, then player id.
+    let mut cand = [ScorerRow::default(); PLAYERS];
+    let mut cand_n = 0usize;
+    for p in 0..PLAYERS {
+        let g = total_goals[p];
+        if g == 0 {
+            continue;
+        }
+        let team = team_of[p];
+        #[allow(clippy::cast_possible_truncation)] // p < 60
+        let row = ScorerRow {
+            player: p as u8,
+            team,
+            rank: 0,
+            flags: if team == AUROCHS_TEAM { ROW_OURS } else { 0 },
+            goals: g,
+            match_goals: live_goals[p],
+        };
+        cand[cand_n] = row;
+        cand_n += 1;
+    }
+
+    cand[..cand_n].sort_unstable_by(|a, b| {
+        b.goals
+            .cmp(&a.goals)
+            .then_with(|| (b.flags & ROW_OURS).cmp(&(a.flags & ROW_OURS)))
+            .then_with(|| a.player.cmp(&b.player))
+    });
+
+    let take = cand_n.min(MAX_ROWS);
+    let mut cur_rank = 1u8;
+    for i in 0..take {
+        if i > 0 && cand[i].goals != cand[i - 1].goals {
+            #[allow(clippy::cast_possible_truncation)] // i < MAX_ROWS (10)
+            {
+                cur_rank = (i + 1) as u8;
+            }
+        }
+        let mut row = cand[i];
+        row.rank = cur_rank;
+        out.rows[i] = row;
+    }
+
+    out.competition = competition;
+    out.round = round;
+    let mut flags = 0u8;
+    if in_match {
+        flags |= FLAG_IN_MATCH;
+    }
+    if in_setup_event {
+        flags |= FLAG_IN_SETUP;
+    }
+    if half_time {
+        flags |= FLAG_HALF_TIME;
+    }
+    if live_included {
+        flags |= FLAG_LIVE_GOALS;
+    }
+    out.flags = flags;
+    #[allow(clippy::cast_possible_truncation)] // take <= MAX_ROWS (10)
+    {
+        out.count = take as u8;
+    }
+    out
+}
+
+/// Encodes `s` into the fixed 96-byte `"FXBS"` v1 wire record.
+#[must_use]
+pub fn encode(s: &BlitzScorers) -> [u8; BYTES] {
+    let mut b = [0u8; BYTES];
+    b[0..4].copy_from_slice(&MAGIC);
+    b[4..6].copy_from_slice(&VERSION.to_le_bytes());
+    #[allow(clippy::cast_possible_truncation)] // 96
+    b[6..8].copy_from_slice(&(BYTES as u16).to_le_bytes());
+    b[8..12].copy_from_slice(&s.update.to_le_bytes());
+    b[12] = s.competition;
+    b[13] = s.round;
+    b[14] = s.flags;
+    b[15] = s.count;
+    for (i, r) in s.rows.iter().enumerate() {
+        let at = 16 + i * 8;
+        b[at] = r.player;
+        b[at + 1] = r.team;
+        b[at + 2] = r.rank;
+        b[at + 3] = r.flags;
+        b[at + 4..at + 6].copy_from_slice(&r.goals.to_le_bytes());
+        b[at + 6..at + 8].copy_from_slice(&r.match_goals.to_le_bytes());
+    }
+    b
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+
+    #[derive(Default)]
+    struct FakeMem(RefCell<HashMap<u32, u8>>);
+
+    impl FakeMem {
+        fn put(&self, at: u32, bytes: &[u8]) {
+            let mut m = self.0.borrow_mut();
+            for (i, b) in (0u32..).zip(bytes) {
+                m.insert(at + i, *b);
+            }
+        }
+        fn u8(&self, at: u32, v: u8) {
+            self.put(at, &[v]);
+        }
+        fn u16(&self, at: u32, v: u16) {
+            self.put(at, &v.to_le_bytes());
+        }
+    }
+
+    impl Source for FakeMem {
+        fn read(&self, addr: u32, out: &mut [u8]) -> bool {
+            let m = self.0.borrow();
+            for (i, slot) in out.iter_mut().enumerate() {
+                match m.get(&addr.wrapping_add(i as u32)) {
+                    Some(b) => *slot = *b,
+                    None => return false,
+                }
+            }
+            true
+        }
+    }
+
+    /// Builds a known `g_SaveData` buffer with populated rosters, zeroed goals, and empty goal log (`92`).
+    fn known_save() -> FakeMem {
+        let m = FakeMem::default();
+        m.put(SAVE_DATA, &vec![0u8; 0x2000]);
+        m.u16(SAVE_DATA + off::STORY_PROGRESS, 600); // post-Luca
+        // 6 teams, 6 players each: team t holds players t*6..t*6+6 (so team 5 = Aurochs holds 30..36,
+        // and let's put Tidus (0) and Wakka (1) on Aurochs slot 0..1 to be realistic)
+        let sizes = [6u8; TEAMS];
+        m.put(SAVE_DATA + off::TEAM_SIZES, &sizes);
+        let mut rosters = [0xffu8; TEAMS * ROSTER_SLOTS];
+        // Team 0 (Luca Goers): players 10..16
+        for (s, slot) in rosters.iter_mut().take(6).enumerate() {
+            *slot = 10 + s as u8;
+        }
+        // Team 2 (Al Bhed Psyches): players 20..26
+        for (s, slot) in rosters[2 * ROSTER_SLOTS..].iter_mut().take(6).enumerate() {
+            *slot = 20 + s as u8;
+        }
+        // Team 5 (Besaid Aurochs): Tidus(0), Wakka(1), Datto(2), Letty(3), Jassu(4), Keepa(5)
+        for (s, slot) in rosters[5 * ROSTER_SLOTS..].iter_mut().take(6).enumerate() {
+            *slot = s as u8;
+        }
+        m.put(SAVE_DATA + off::TEAM_ROSTERS, &rosters);
+        // Empty in-match goal log: 100 entries of sentinel 92
+        m.put(SAVE_DATA + off::GOAL_LOG, &[GOAL_LOG_SENTINEL; GOAL_LOG_LEN]);
+        m
+    }
+
+    fn match_state(update: u32) -> BlitzState {
+        BlitzState { update, flags: FLAG_ACTIVE, ..BlitzState::default() }
+    }
+
+    fn setup_state(update: u32, msg0: u8) -> BlitzState {
+        let mut s = BlitzState { update, flags: FLAG_SETUP, ..BlitzState::default() };
+        s.window_msg[0] = msg0;
+        s
+    }
+
+    #[test]
+    fn league_match_reads_saved_plus_live_goals_ranks_ties_and_marks_ours() {
+        let m = known_save();
+        m.u8(SAVE_DATA + off::COMPETITION_MODE, 0); // Spira League
+        m.u8(SAVE_DATA + off::LEAGUE_ROUND, 4);
+        m.u8(SAVE_DATA + off::MATCH_HALF, 0);
+        // Saved league goals:
+        // player 10 (Luca Goers, team 0): 5 goals
+        // player 0  (Tidus, Aurochs, team 5): 3 goals
+        // player 20 (Al Bhed, team 2): 4 goals
+        // player 50 (Free agent, not on any roster): 2 goals
+        // player 1  (Wakka, Aurochs, team 5): 1 goal
+        m.u16(SAVE_DATA + off::LEAGUE_GOALS + 10 * 2, 5);
+        m.u16(SAVE_DATA + off::LEAGUE_GOALS, 3);
+        m.u16(SAVE_DATA + off::LEAGUE_GOALS + 20 * 2, 4);
+        m.u16(SAVE_DATA + off::LEAGUE_GOALS + 50 * 2, 2);
+        m.u16(SAVE_DATA + off::LEAGUE_GOALS + 2, 1);
+
+        // Live in-match goal log: Tidus (0) scored twice (once +0, once +100 side bit),
+        // and Wakka (1) scored once in overtime (after a gap sentinel 92).
+        m.u8(SAVE_DATA + off::GOAL_LOG, 0);
+        m.u8(SAVE_DATA + off::GOAL_LOG + 1, 100); // 100 % 100 == 0 (Tidus)
+        m.u8(SAVE_DATA + off::GOAL_LOG + 3, 1); // after sentinel gap at index 2 (Wakka)
+
+        let sc = read(&m, &match_state(77));
+        assert_eq!(sc.update, 77);
+        assert_eq!(sc.competition, COMP_LEAGUE);
+        assert_eq!(sc.round, 4);
+        assert_eq!(sc.flags, FLAG_IN_MATCH | FLAG_LIVE_GOALS);
+        assert_eq!(sc.count, 5);
+
+        // Tied at 5 goals: Tidus (ours) sorts before Luca Goers #10, both rank 1!
+        assert_eq!(
+            sc.rows[0],
+            ScorerRow { player: 0, team: AUROCHS_TEAM, rank: 1, flags: ROW_OURS, goals: 5, match_goals: 2 }
+        );
+        assert_eq!(
+            sc.rows[1],
+            ScorerRow { player: 10, team: 0, rank: 1, flags: 0, goals: 5, match_goals: 0 }
+        );
+        // Next rank is 3 (standard competition ranking matching bltz0201: 1, 1, 3, 4, 4)
+        assert_eq!(
+            sc.rows[2],
+            ScorerRow { player: 20, team: 2, rank: 3, flags: 0, goals: 4, match_goals: 0 }
+        );
+        assert_eq!(
+            sc.rows[3],
+            ScorerRow { player: 1, team: AUROCHS_TEAM, rank: 4, flags: ROW_OURS, goals: 2, match_goals: 1 }
+        );
+        assert_eq!(
+            sc.rows[4],
+            ScorerRow { player: 50, team: FREE_AGENT_TEAM, rank: 4, flags: 0, goals: 2, match_goals: 0 }
+        );
+    }
+
+    #[test]
+    fn tournament_halftime_reads_tourney_table_and_live_first_half_goals() {
+        let m = known_save();
+        m.u8(SAVE_DATA + off::COMPETITION_MODE, 1); // Yevon Cup (Tournament)
+        m.u8(SAVE_DATA + off::TOURNEY_STATE, 22); // Finals (round 3)
+        m.u8(SAVE_DATA + off::MATCH_HALF, 1); // Half-time
+        // Put different numbers in league vs tournament to prove we read TOURNEY_GOALS!
+        m.u16(SAVE_DATA + off::LEAGUE_GOALS + 10 * 2, 99);
+        m.u16(SAVE_DATA + off::TOURNEY_GOALS + 20 * 2, 3);
+        m.u8(SAVE_DATA + off::GOAL_LOG, 2); // Datto (Aurochs) scored in 1st half
+
+        let sc = read(&m, &setup_state(12, 37)); // Set Mark in bltz0200
+        assert_eq!(sc.competition, COMP_TOURNAMENT);
+        assert_eq!(sc.round, 3);
+        assert_eq!(sc.flags, FLAG_IN_SETUP | FLAG_HALF_TIME | FLAG_LIVE_GOALS);
+        assert_eq!(sc.count, 2);
+        assert_eq!(sc.rows[0].player, 20);
+        assert_eq!(sc.rows[0].goals, 3);
+        assert_eq!(sc.rows[1].player, 2);
+        assert_eq!(sc.rows[1].goals, 1);
+        assert_eq!(sc.rows[1].match_goals, 1);
+        assert_eq!(sc.rows[1].flags, ROW_OURS);
+    }
+
+    #[test]
+    fn exhibition_tutorial_story_and_main_menu_return_none() {
+        let m = known_save();
+        m.u8(SAVE_DATA + off::LEAGUE_ROUND, 2);
+        m.u16(SAVE_DATA + off::LEAGUE_GOALS, 7);
+
+        // Exhibition (mode 2)
+        m.u8(SAVE_DATA + off::COMPETITION_MODE, 2);
+        assert_eq!(read(&m, &match_state(1)).competition, COMP_NONE);
+
+        // Tutorial flag
+        m.u8(SAVE_DATA + off::COMPETITION_MODE, 0);
+        let tut = BlitzState { update: 2, flags: FLAG_ACTIVE | FLAG_TUTORIAL, ..BlitzState::default() };
+        assert_eq!(read(&m, &tut).competition, COMP_NONE);
+
+        // Luca story match (story_progress <= 582 even though competition_mode == 0)
+        m.u16(SAVE_DATA + off::STORY_PROGRESS, 575);
+        assert_eq!(read(&m, &match_state(3)).competition, COMP_NONE);
+
+        // Main stadium menu (bltz0200, match_half == 0, window 0 shows msg 0)
+        m.u16(SAVE_DATA + off::STORY_PROGRESS, 600);
+        m.u8(SAVE_DATA + off::MATCH_HALF, 0);
+        assert_eq!(read(&m, &setup_state(4, 0)).competition, COMP_NONE);
+        assert_eq!(read(&m, &setup_state(5, 1)).competition, COMP_NONE);
+
+        // Pre-match team setup (bltz0200, match_half == 0, window 0 shows msg 37 Set Mark)
+        let pre = read(&m, &setup_state(6, 37));
+        assert_eq!(pre.competition, COMP_LEAGUE);
+        assert_eq!(pre.flags & FLAG_IN_SETUP, FLAG_IN_SETUP);
+        assert_eq!(pre.flags & FLAG_HALF_TIME, 0);
+    }
+
+    #[test]
+    fn encodes_96_byte_wire_record() {
+        let mut s = BlitzScorers { update: 42, competition: COMP_LEAGUE, round: 5, flags: FLAG_IN_MATCH, count: 1, rows: [ScorerRow::default(); MAX_ROWS] };
+        s.rows[0] = ScorerRow { player: 7, team: 5, rank: 1, flags: ROW_OURS, goals: 11, match_goals: 3 };
+        let b = encode(&s);
+        assert_eq!(b.len(), 96);
+        assert_eq!(&b[0..4], b"FXBS");
+        assert_eq!(u16::from_le_bytes([b[4], b[5]]), VERSION);
+        assert_eq!(u16::from_le_bytes([b[6], b[7]]), 96);
+        assert_eq!(u32::from_le_bytes([b[8], b[9], b[10], b[11]]), 42);
+        assert_eq!((b[12], b[13], b[14], b[15]), (COMP_LEAGUE, 5, FLAG_IN_MATCH, 1));
+        assert_eq!((b[16], b[17], b[18], b[19]), (7, 5, 1, ROW_OURS));
+        assert_eq!(u16::from_le_bytes([b[20], b[21]]), 11);
+        assert_eq!(u16::from_le_bytes([b[22], b[23]]), 3);
+    }
+
+    #[test]
+    fn zero_goal_kickoff_and_top_ten_cap_and_corrupt_entries_stay_safe() {
+        let m = known_save();
+        m.u8(SAVE_DATA + off::COMPETITION_MODE, 0);
+        m.u8(SAVE_DATA + off::LEAGUE_ROUND, 1);
+
+        // Kickoff with zero goals: competition is active, count is 0
+        let empty = read(&m, &match_state(10));
+        assert_eq!(empty.competition, COMP_LEAGUE);
+        assert_eq!(empty.count, 0);
+
+        // 15 players with goals -> capped at MAX_ROWS (10), top 10 in descending order
+        for p in 0..15u32 {
+            m.u16(SAVE_DATA + off::LEAGUE_GOALS + p * 2, (p as u16) + 1);
+        }
+        // Corrupt goal_log entry >= 60 (e.g., 75, 199) is ignored safely
+        m.u8(SAVE_DATA + off::GOAL_LOG, 75);
+        m.u8(SAVE_DATA + off::GOAL_LOG + 1, 199);
+        let top = read(&m, &match_state(11));
+        assert_eq!(top.count as usize, MAX_ROWS);
+        assert_eq!(top.rows[0].player, 14);
+        assert_eq!(top.rows[0].goals, 15);
+        assert_eq!(top.rows[9].player, 5);
+        assert_eq!(top.rows[9].goals, 6);
+    }
+}
