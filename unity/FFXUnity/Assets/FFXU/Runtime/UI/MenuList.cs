@@ -628,7 +628,8 @@ namespace FFXU.Runtime.UI
                 Element.AddToClassList("ui-row");
                 parent.Add(Element);
                 Mark = Ui.Label(Element, "ui-cursor");
-                Text = Ui.Label(Element, "ui-row-label");
+                Text = Ui.Label(Element);
+                Text.AddToClassList("ui-row-label");
             }
         }
     }
