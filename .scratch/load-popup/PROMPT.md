@@ -1,7 +1,7 @@
 # B390 load-popup (agy Gemini 4 Neon, high)
 
-You own lane B386 in `/data/projects/ffx-unity-wt/load-popup` (branch `lane/load-popup`). The brief is
-`docs/lanes/briefs/B386-load-popup.md`: read it first, then `docs/lanes/RULES.md` and
+You own lane B390 in `/data/projects/ffx-unity-wt/load-popup` (branch `lane/load-popup`). The brief is
+`docs/lanes/briefs/B390-load-popup.md`: read it first, then `docs/lanes/RULES.md` and
 `/data/projects/ffx-unity/.scratch/crash-continue.md`. Do everything the brief asks, including its checks, a census
 for the class, and pictures you look at yourself.
 
