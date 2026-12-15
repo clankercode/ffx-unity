@@ -119,6 +119,7 @@ namespace FFXU.Runtime.UI.Blitz
         private BlitzTechRemasteredLayout _layout;
         private ulong _lastRenderKey;
         private int _lastCursor = int.MinValue;
+        private int _lastScope = int.MinValue;
         private int _lastLang = -1;
         private int _lastOpenId = int.MinValue;
         private string _openKey = "";
@@ -197,6 +198,8 @@ namespace FFXU.Runtime.UI.Blitz
             _grid = ui.Menu(_gridWrap, "blitz-tech-grid");
             _grid.RichText = true;
             _grid.HoverSelects = true;
+            _grid.RingWrap = true;
+            _grid.Total = BlitzTechMenuState.GridChoiceCount;
             _grid.GameMenuOpen = () => _remasteredShown && !_blocked && _window4Open && _pick.Armed(_grid.Confirms);
 
             var sep = new VisualElement { pickingMode = PickingMode.Ignore };
@@ -243,6 +246,8 @@ namespace FFXU.Runtime.UI.Blitz
         }
         internal int GridCursor => _grid.Cursor;
         internal int GridShownRows => _grid.ShownRows;
+        internal bool GridWraps => _grid.RingWrap;
+        internal int GridTotal => _grid.Total;
 
         internal static BlitzTechCellInfo ClassifyCell(BlitzTechMenuState state, int cellIndex)
         {
@@ -437,6 +442,7 @@ namespace FFXU.Runtime.UI.Blitz
             _pick.Reset(_grid.Confirms);
             _lastRenderKey = 0;
             _lastCursor = int.MinValue;
+            _lastScope = int.MinValue;
         }
 
         internal void Cover(bool blocked)
@@ -536,7 +542,8 @@ namespace FFXU.Runtime.UI.Blitz
             }
             ApplyRemasteredLayout();
 
-            if (contentChanged || !_remasteredShown || cursor != _lastCursor)
+            int scope = (menu.Slot << 16) ^ (menu.EditSlot << 8) ^ (menu.IsPage2 ? 1 : 0) ^ (_pick.Opening << 20);
+            if (contentChanged || !_remasteredShown || cursor != _lastCursor || scope != _lastScope)
             {
                 if (contentChanged || !_remasteredShown)
                 {
@@ -547,7 +554,7 @@ namespace FFXU.Runtime.UI.Blitz
                     _lastLang = lang;
                 }
                 _lastCursor = cursor;
-                int scope = (menu.Slot << 16) ^ (menu.EditSlot << 8) ^ (menu.IsPage2 ? 1 : 0) ^ (_pick.Opening << 20);
+                _lastScope = scope;
                 _grid.Present(_rowNames, cursor, scope, null, null, _rowCosts, null);
                 ApplyCellClasses();
             }

@@ -22,6 +22,27 @@ namespace FFXU.Runtime.UI
             return _confirm ? 0x1c : 0;
         }
 
+        /// <summary>Shortest-path step on a wrapping 1D ring of <paramref name="wrapCount"/> items.</summary>
+        public int NextWrap(int current, int wrapCount, bool horizontal = false)
+        {
+            if (_target < 0 || current < 0) return 0;
+            if (current == _target) { _target = -1; return _confirm ? 0x1c : 0; }
+            if (wrapCount <= 1 || current >= wrapCount || _target >= wrapCount) return Next(current, horizontal);
+            int fwd = (_target - current + wrapCount) % wrapCount;
+            int bwd = (current - _target + wrapCount) % wrapCount;
+            return fwd <= bwd ? (horizontal ? 0xcd : 0xd0) : (horizontal ? 0xcb : 0xc8);
+        }
+
+        /// <summary>Shortest ring distance between <paramref name="current"/> and target on a ring of <paramref name="wrapCount"/> items.</summary>
+        public int WrapDistance(int current, int wrapCount)
+        {
+            if (_target < 0 || current < 0) return 0;
+            if (wrapCount <= 1 || current >= wrapCount || _target >= wrapCount) return Math.Abs(_target - current);
+            int fwd = (_target - current + wrapCount) % wrapCount;
+            int bwd = (current - _target + wrapCount) % wrapCount;
+            return Math.Min(fwd, bwd);
+        }
+
         /// <summary>
         /// The next tap toward the target in a list the game lays out in <paramref name="columns"/> columns (lane
         /// B21): Down moves the game's cursor a whole row of entries and Right one, so the column is reached with
@@ -49,7 +70,7 @@ namespace FFXU.Runtime.UI
         private readonly CursorIntent _intent = new();
         private readonly bool _horizontal;
         private int _cursor = -1, _scope, _attempts, _shownRows, _columns, _hovered = -1, _pointerRow = -1, _distance = -1, _stalls;
-        private double _lastRequest;
+        private double _lastRequest, _lastProgress;
         private uint _sentAt;
         private bool _waiting;
         private Action<int, bool> _local;
@@ -123,6 +144,11 @@ namespace FFXU.Runtime.UI
 
         /// <summary>The game's entries in the list (its last line may be short).</summary>
         internal int Total { get; set; } = int.MaxValue;
+        /// <summary>Whether the game's 1D list wraps 0 &lt;-&gt; Total-1 so mouse walks take the shorter ring path.</summary>
+        internal bool RingWrap { get; set; }
+        /// <summary>Whether an in-progress mouse walk has timed out.</summary>
+        internal static bool WalkTimedOut(double now, double lastRequest, double lastProgress, bool ringWrap) =>
+            ringWrap ? (now - lastProgress > 2.0 || now - lastRequest > 8.0) : (now - lastRequest > 2.0);
         /// <summary>The columns the game lays the list out in (0: a plain list walked one row a tap).</summary>
         internal int Columns => _columns;
         /// <summary>The walks that gave up because a tap took the game's cursor away from the row asked for.</summary>
@@ -341,7 +367,7 @@ namespace FFXU.Runtime.UI
             int current = AbsoluteCursor >= 0 ? AbsoluteCursor : (_cursor < 0 ? -1 : Base + _cursor);
             if (current < 0 || !confirm && _intent.ConfirmPending || !Drives) return;
             _attempts = 0; _stalls = 0; _distance = -1;
-            _lastRequest = UnityEngine.Time.realtimeSinceStartupAsDouble;
+            _lastRequest = _lastProgress = UnityEngine.Time.realtimeSinceStartupAsDouble;
             int target = GameRows != null ? (row < GameRows.Length ? GameRows[row] : -1) : row;
             if (target < 0) return;
             _intent.Set(Base + target, confirm);
@@ -387,8 +413,9 @@ namespace FFXU.Runtime.UI
 
         internal void Pump(GameHost host, double now, bool blocked)
         {
-            if (blocked || !Root.visible || Root.panel == null || now - _lastRequest > 2 || _attempts > Math.Max(16, 2 * _shownRows)
-                || !Drives)
+            if (blocked || !Root.visible || Root.panel == null
+                || WalkTimedOut(now, _lastRequest, _lastProgress, RingWrap)
+                || _attempts > Math.Max(16, 2 * _shownRows) || !Drives)
             { _intent.Clear(); return; }
             for (var ancestor = Root; ancestor != null; ancestor = ancestor.parent)
                 if (ancestor.style.display.value == DisplayStyle.None) { _intent.Clear(); return; }
@@ -408,7 +435,20 @@ namespace FFXU.Runtime.UI
                 if (_distance >= 0 && distance == _distance && distance > 0 && ++_stalls > 6) { _intent.Clear(); _distance = -1; return; }
                 _distance = distance;
             }
-            int scan = _columns > 0 ? _intent.Next(current, _columns, Total) : _intent.Next(current, _horizontal);
+            else if (RingWrap && _intent.Target >= 0 && current >= 0)
+            {
+                int wrapCount = Total < int.MaxValue ? Total : _shownRows;
+                int distance = _intent.WrapDistance(current, wrapCount);
+                if (_distance >= 0 && distance < _distance) { _lastProgress = now; _stalls = 0; }
+                if (_distance >= 0 && distance > _distance) { WrongWays++; _intent.Clear(); _distance = -1; return; }
+                if (_distance >= 0 && distance == _distance && distance > 0 && ++_stalls > 6) { _intent.Clear(); _distance = -1; return; }
+                _distance = distance;
+            }
+            int scan = _columns > 0
+                ? _intent.Next(current, _columns, Total)
+                : RingWrap
+                    ? _intent.NextWrap(current, Total < int.MaxValue ? Total : _shownRows, _horizontal)
+                    : _intent.Next(current, _horizontal);
             if (scan == 0) { _distance = -1; return; }
             if (scan == 0x1c) Confirms++;
             _attempts++;

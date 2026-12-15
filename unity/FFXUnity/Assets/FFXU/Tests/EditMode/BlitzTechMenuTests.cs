@@ -301,5 +301,56 @@ namespace FFXU.Tests.EditMode
                 UnityEngine.Object.DestroyImmediate(host);
             }
         }
+
+        [Test]
+        public void WrapWalkTakesShortestRingPathAndAllowsProgressPastTwoSeconds()
+        {
+            var intent = new CursorIntent();
+            // From 0 to Next Page (31) on a 32-item wrapping ring: 1 tap Up (0xc8), not 31 taps Down.
+            intent.Set(31, confirm: true);
+            Assert.That(intent.WrapDistance(0, 32), Is.EqualTo(1));
+            Assert.That(intent.NextWrap(0, 32), Is.EqualTo(0xc8), "0 -> 31 wraps Up");
+            Assert.That(intent.NextWrap(31, 32), Is.EqualTo(0x1c), "confirms on arrival");
+            Assert.That(intent.NextWrap(31, 32), Is.EqualTo(0), "cleared after confirm");
+
+            // From 31 to 0: 1 tap Down (0xd0).
+            intent.Set(0, confirm: false);
+            Assert.That(intent.WrapDistance(31, 32), Is.EqualTo(1));
+            Assert.That(intent.NextWrap(31, 32), Is.EqualTo(0xd0), "31 -> 0 wraps Down");
+
+            // From 0 to Drop Tech (30): 2 taps Up (0xc8).
+            intent.Set(30, confirm: true);
+            Assert.That(intent.WrapDistance(0, 32), Is.EqualTo(2));
+            Assert.That(intent.NextWrap(0, 32), Is.EqualTo(0xc8), "0 -> 30 wraps Up");
+
+            // From 0 to 15: forward (Down); from 0 to 17: backward (Up).
+            intent.Set(15, confirm: false);
+            Assert.That(intent.NextWrap(0, 32), Is.EqualTo(0xd0));
+            intent.Set(17, confirm: false);
+            Assert.That(intent.NextWrap(0, 32), Is.EqualTo(0xc8));
+
+            // A 16-step walk at 1x speed (~2.7s) making progress every ~0.17s must NOT time out;
+            // a stalled walk with > 2s since last progress MUST time out.
+            Assert.That(MenuList.WalkTimedOut(now: 2.7, lastRequest: 0.0, lastProgress: 2.55, ringWrap: true), Is.False,
+                "active progress on a 32-cell ring must not abort at 2s");
+            Assert.That(MenuList.WalkTimedOut(now: 3.0, lastRequest: 0.0, lastProgress: 0.9, ringWrap: true), Is.True,
+                "stalled walk > 2s without progress must abort");
+            Assert.That(MenuList.WalkTimedOut(now: 8.5, lastRequest: 0.0, lastProgress: 8.4, ringWrap: true), Is.True,
+                "hard cap prevents runaway walks");
+
+            // BlitzTechMenu configures its 32-cell MenuList for wrapping ring navigation.
+            var host = new GameObject("BlitzTechMenu wrap config test");
+            try
+            {
+                var ui = host.AddComponent<Ui>();
+                var view = new BlitzTechMenu(new VisualElement(), ui);
+                Assert.That(view.GridWraps, Is.True);
+                Assert.That(view.GridTotal, Is.EqualTo(BlitzTechMenuState.GridChoiceCount));
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(host);
+            }
+        }
     }
 }
