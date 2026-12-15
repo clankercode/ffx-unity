@@ -45,42 +45,61 @@ function M.actor_name(idx, battlers)
 end
 
 -- Parse a plain-text profile file into an ordered list of rule tables.
+local KNOWN_ACTIONS = { fallback = true, defend = true, ["swap:thief"] = true, steal_chest = true, steal_prefer_mug = true }
+
+-- Parses a profile. Returns the rules and, second, the lines that were dropped and why
+-- ("line 12 unknown action \"xyz\""): a typo must be told, never silently ignored.
 function M.parse_profile(text)
-  local rules = {}
-  if type(text) ~= "string" then return rules end
+  local rules, problems = {}, {}
+  if type(text) ~= "string" then return rules, problems end
+  local lineno = 0
   for raw in (text .. "\n"):gmatch("([^\r\n]*)\r?\n") do
+    lineno = lineno + 1
     local line = trim(raw)
     if #line > 0 and line:sub(1, 1) ~= "#" then
       local state, rest = line:match("^(on)%s+(.+)$")
       if not state then
         state, rest = line:match("^(off)%s+(.+)$")
       end
-      if state and rest then
-        local parts = {}
+      local bad = nil
+      local parts = {}
+      if not state then
+        bad = 'must start with "on " or "off "'
+      else
         for part in (rest .. "|"):gmatch("([^|]*)|") do
           parts[#parts + 1] = trim(part)
         end
-        if #parts >= 4 then
-          local id = parts[1]
-          local character = lower(parts[2])
-          local when_expr = parts[3]
-          local action = parts[4]
-          local target = parts[5] and #parts[5] > 0 and parts[5] or "default"
-          if #id > 0 and #action > 0 then
-            rules[#rules + 1] = {
-              enabled = (state == "on"),
-              id = id,
-              character = character,
-              when = when_expr,
-              action = action,
-              target = target,
-            }
-          end
-        end
+        if #parts < 4 then bad = "needs at least: id | character | when | action" end
+      end
+      local id = parts[1] or ""
+      local character = lower(parts[2] or "")
+      local when_expr = parts[3]
+      local action = parts[4]
+      local target = parts[5] and #parts[5] > 0 and parts[5] or "default"
+      if not bad and (#id == 0 or #action == 0) then bad = "id and action must not be empty" end
+      if not bad and character ~= "" and character ~= "any" and character ~= "*"
+          and not tonumber(character) and not M.CHARACTER_IDS[character] then
+        bad = 'unknown character "' .. character .. '"'
+      end
+      if not bad then
+        local act_l = lower(trim(action))
+        if not KNOWN_ACTIONS[act_l] and act_l:sub(1, 4) ~= "cmd:" then bad = 'unknown action "' .. action .. '"' end
+      end
+      if bad then
+        problems[#problems + 1] = "line " .. lineno .. " " .. bad
+      else
+        rules[#rules + 1] = {
+          enabled = (state == "on"),
+          id = id,
+          character = character,
+          when = when_expr,
+          action = action,
+          target = target,
+        }
       end
     end
   end
-  return rules
+  return rules, problems
 end
 
 function M.serialize_profile(name, rules)
@@ -215,15 +234,20 @@ function M.estimate_max_damage(actor_str, actor_mag, cmd)
   local mag = actor_mag or 20
   local power = (cmd.power and cmd.power > 0) and cmd.power or 16
   local formula = cmd.formula or 1
-  if formula == 1 or cmd.id == 0x3000 then
-    -- FFX physical base: (str^3 / 32 + 32) * power / 16; x2.0 covers critical + variance
-    local base = ((str * str * str) / 32.0 + 32.0) * (power / 16.0)
-    return math.max(100, math.ceil(base * 2.0))
-  elseif formula == 2 or formula == 3 then
-    -- FFX magical base: power * (mag^2 / 6 + power) / 4; x1.5 covers weakness + variance
-    local base = power * ((mag * mag) / 6.0 + power) / 4.0
-    return math.max(100, math.ceil(base * 1.5))
+  -- Err high, never low. The game (ffx-battle damage.rs): formulas 1-2 physical with the user's strength,
+  -- 3-4 magical with magic; a command carrying the weapon's stats (Attack) gets the weapon's attack as its
+  -- power. On top of the base go the most the roll can add: variance 271/256, a critical hit x2 (physical),
+  -- an elemental weakness x1.5, and five steps of Cheer or Focus (+5).
+  if formula == 1 or formula == 2 or cmd.id == 0x3000 then
+    local s = str + 5
+    local base = ((s * s * s) / 32.0 + 30) * (power / 16.0)
+    return math.max(100, math.ceil(base * 2.0 * (271.0 / 256.0) * 1.5))
+  elseif formula == 3 or formula == 4 then
+    local g = mag + 5
+    local base = power * ((g * g) / 6.0 + power) / 4.0
+    return math.max(100, math.ceil(base * (271.0 / 256.0) * 1.5))
   end
+  -- Anything else (overdrives, mixes, special formulas): assume it can kill.
   return 9999
 end
 
@@ -302,6 +326,8 @@ local function eval_single_term(term, ctx)
   end
   if tl == "chest_last_fiend" then
     if ctx.stealable_chest == nil then return false end
+    -- The wait for a steal was given up: fight on, the last non-chest fiend is fair game.
+    if ctx.chest_given_up then return false end
     if ctx.non_chest_count == 0 then return true end
     if ctx.non_chest_count == 1 then
       local atk = M.find_command(ctx.commands, 0x3000) or M.find_command(ctx.commands, "Attack")
@@ -387,6 +413,46 @@ local function eval_single_term(term, ctx)
   end
 
   return false
+end
+
+-- Turns the chest rules hold back without any steal coming before they give up and fight on: a party
+-- with nobody who can Steal or Mug must not defend forever in front of a chest.
+M.CHEST_WAIT_TURNS = 8
+-- "Why skipped" lines kept for one decision (shown in the window and the log).
+M.MAX_SKIPPED = 2
+
+function M.chest_wait_exhausted(memo, stealable_chest)
+  if not memo or not stealable_chest then return false end
+  return memo.chest_index == stealable_chest.index and (memo.chest_wait or 0) > M.CHEST_WAIT_TURNS
+end
+
+-- The first clause of an ANDed `when` that is false for `ctx`, or nil when the whole `when` holds.
+function M.first_failed_term(expr, ctx)
+  if expr == nil or trim(expr) == "" then return nil end
+  for term in (expr .. "+"):gmatch("([^+]*)%+") do
+    if not eval_single_term(trim(term), ctx) then return trim(term) end
+  end
+  return nil
+end
+
+local last_skipped
+local function note_skip(ctx, id, why)
+  local list = ctx.skipped
+  if #list < M.MAX_SKIPPED then list[#list + 1] = { id = tostring(id), why = tostring(why) } end
+  last_skipped = list
+end
+
+-- A short reason for the first `when` term that failed. Nil when the rule is merely out of place: a chest
+-- term in a battle with no chest to steal from, or after the chest wait was given up.
+local function skip_reason(term, ctx)
+  term = term or "when is false"
+  if term:sub(1, 6) == "chest_" and (ctx.stealable_chest == nil or ctx.chest_given_up) then return nil end
+  if term == "chest_stealable" then return "no chest to steal or no Steal" end
+  if term == "chest_needs_thief" then return "no reserve thief" end
+  if term == "chest_last_fiend" then return "a non-chest fiend is still up" end
+  if term:sub(1, 6) == "enemy_" then return "no such enemy" end
+  if term:sub(1, 14) == "cmd_available:" then return "no " .. term:sub(15) .. " command" end
+  return term .. " is false"
 end
 
 function M.eval_when(expr, ctx)
@@ -481,13 +547,13 @@ end
 
 -- Decide the action for the current party turn.
 -- Returns `{ mode, command?, parent?, target?, member?, rule_id, label }`.
-function M.decide(rules, ab_state, state_battlers, state_enemies, actor_turn, battle_turn)
+local function decide_inner(rules, ab_state, state_battlers, state_enemies, actor_turn, battle_turn, memo)
   local actor = ab_state.actor
   local commands = ab_state.commands or {}
   local enemies = M.collect_enemies(ab_state, state_enemies)
   local allies = M.collect_allies(state_battlers)
   local stealable_chest, non_chest_count, sole_non_chest = count_chest_state(enemies)
-  local protect_chest = M.chest_guard_enabled(rules)
+  local protect_chest = M.chest_guard_enabled(rules) and not M.chest_wait_exhausted(memo, stealable_chest)
 
   local ctx = {
     actor = actor,
@@ -503,6 +569,8 @@ function M.decide(rules, ab_state, state_battlers, state_enemies, actor_turn, ba
     sole_non_chest = sole_non_chest,
     actor_steal_cmd = M.find_steal_command(commands, false),
     reserve_thief = M.find_healthy_reserve_thief(ab_state),
+    skipped = {},
+    chest_given_up = M.chest_wait_exhausted(memo, stealable_chest),
   }
 
   for i = 1, #rules do
@@ -519,6 +587,9 @@ function M.decide(rules, ab_state, state_battlers, state_enemies, actor_turn, ba
           return { mode = "defend", rule_id = r.id, label = "Defend" }
         elseif act_l == "swap:thief" then
           local thief = ctx.reserve_thief
+          if thief == nil then
+            note_skip(ctx, r.id, ab_state.swap_allowed and "no reserve member can act and Steal" or "party swap not allowed now")
+          end
           if thief ~= nil then
             return {
               mode = "swap",
@@ -529,6 +600,7 @@ function M.decide(rules, ab_state, state_battlers, state_enemies, actor_turn, ba
           end
         elseif act_l == "steal_chest" or act_l == "steal_prefer_mug" then
           local cmd = M.find_steal_command(commands, act_l == "steal_prefer_mug")
+          if not cmd then note_skip(ctx, r.id, act_l == "steal_prefer_mug" and "no usable Mug or Steal" or "no usable Steal") end
           if cmd then
             local tgt = M.pick_target(r.target, ctx, cmd, protect_chest)
             if tgt ~= nil then
@@ -539,15 +611,18 @@ function M.decide(rules, ab_state, state_battlers, state_enemies, actor_turn, ba
                 target = tgt,
                 rule_id = r.id,
                 label = cmd.name,
+                is_steal = cmd.is_steal == true,
               }
             end
           end
         elseif act_l:sub(1, 4) == "cmd:" then
           local want = trim(act:sub(5))
           local cmd = M.find_command(commands, want)
+          if not cmd then note_skip(ctx, r.id, tostring(want) .. " not usable") end
           if cmd then
             -- Chest guard: never use an AoE/multi-target damaging move while a chest can still be stolen from.
             local skip_aoe = protect_chest and stealable_chest ~= nil and cmd.is_multi and cmd.is_damaging and not cmd.is_steal
+            if skip_aoe then note_skip(ctx, r.id, "hits several targets while a chest is unspoiled") end
             if not skip_aoe then
               local tgt = M.pick_target(r.target, ctx, cmd, protect_chest)
               -- If chest guard requires avoiding the chest and no non-chest enemy exists, Defend instead of attacking chest!
@@ -567,10 +642,14 @@ function M.decide(rules, ab_state, state_battlers, state_enemies, actor_turn, ba
                 target = tgt,
                 rule_id = r.id,
                 label = cmd.name,
+                is_steal = cmd.is_steal == true,
               }
             end
           end
         end
+      else
+        local why = skip_reason(M.first_failed_term(r.when, ctx), ctx)
+        if why then note_skip(ctx, r.id, why) end
       end
     end
   end
@@ -604,6 +683,26 @@ function M.decide(rules, ab_state, state_battlers, state_enemies, actor_turn, ba
 
   -- No rules matched (or all rules disabled): exact vanilla F4 auto-battle fallback.
   return { mode = "fallback", rule_id = "fallback", label = "Fallback (vanilla)" }
+end
+
+--- One turn's decision. `memo` (optional, one per battle) carries the chest wait: the chest rules hold
+--- back only while a steal can still come (CHEST_WAIT_TURNS turns without one), then fight on.
+function M.decide(rules, ab_state, state_battlers, state_enemies, actor_turn, battle_turn, memo)
+  local chest = count_chest_state(M.collect_enemies(ab_state, state_enemies))
+  local given_up = M.chest_wait_exhausted(memo, chest)
+  last_skipped = nil
+  local d = decide_inner(rules, ab_state, state_battlers, state_enemies, actor_turn, battle_turn, memo)
+  d.skipped = last_skipped or {}
+  if given_up then d.given_up = true end
+  if memo then
+    if not chest then
+      memo.chest_index, memo.chest_wait = nil, 0
+    else
+      if memo.chest_index ~= chest.index then memo.chest_index, memo.chest_wait = chest.index, 0 end
+      if d.is_steal then memo.chest_wait = 0 else memo.chest_wait = (memo.chest_wait or 0) + 1 end
+    end
+  end
+  return d
 end
 
 return M

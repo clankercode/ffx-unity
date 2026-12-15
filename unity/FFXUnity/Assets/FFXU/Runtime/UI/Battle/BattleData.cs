@@ -14,6 +14,21 @@ namespace FFXU.Runtime.UI.Battle
     {
         internal static BattleData Shared { get; } = new();
 
+        /// <summary>
+        /// Lane B432: set by the mod runtime for a frame whose auto-battle record someone reads (the game's auto
+        /// battle is on, or a mod holds the takeover). Other frames neither call native nor touch the record
+        /// after clearing it once; a mod that asks for the state with F4 off fetches it itself
+        /// (<see cref="RefreshAutoBattleState"/>).
+        /// </summary>
+        internal static bool AutoBattleWanted;
+
+        /// <summary>Lane B432: one fetch and parse of the native auto-battle record ("FXAB").</summary>
+        internal void RefreshAutoBattleState(FfxGame game)
+        {
+            int abLen = game == null ? 0 : game.BattleAutoBattleState(ref _autoBattleBytes);
+            if (abLen <= 0 || !AutoBattle.Parse(_autoBattleBytes, abLen)) AutoBattle.Clear();
+        }
+
         internal readonly BattleView View = new();
         internal readonly SensorState Sensor = new();
         internal readonly AutoBattleState AutoBattle = new();
@@ -73,8 +88,8 @@ namespace FFXU.Runtime.UI.Battle
             if (!GilOpen) Gil = default;
             int sensorLen = game == null ? 0 : game.BattleSensor(ref _sensorBytes);
             if (sensorLen <= 0 || !Sensor.Parse(_sensorBytes, sensorLen)) Sensor.Clear();
-            int abLen = game == null ? 0 : game.BattleAutoBattleState(ref _autoBattleBytes);
-            if (abLen <= 0 || !AutoBattle.Parse(_autoBattleBytes, abLen)) AutoBattle.Clear();
+            if (AutoBattleWanted) RefreshAutoBattleState(game);
+            else if (AutoBattle.Fetched) AutoBattle.Clear();
             if (!ReferenceEquals(_language, text.Language)) { _language = text.Language; Forget(); }
             if (View.InBattle)
             {

@@ -1905,9 +1905,12 @@ namespace FFXU.Modding
 
         private bool? _lastAutoBattleOn;
         private uint _lastAutoBattleTurnSeq;
+        private bool? _autoBattleWanted;
+        private int _abFetchFrame = -1;
 
         private void AutoBattleEvents()
         {
+            SyncAutoBattleWanted();
             if (!RunningApi(31)) return;
             bool on = _state.AutoBattle;
             if (_lastAutoBattleOn != on)
@@ -1921,7 +1924,14 @@ namespace FFXU.Modding
                 _lastAutoBattleTurnSeq = 0;
                 return;
             }
+            // BattleData fetches the record only in frames that need it: with F4 off and nobody holding the
+            // takeover that is one static bool check (no native call, no bytes).
+            BattleData.AutoBattleWanted = on || _host.AutoBattleOwner != null;
             var ab = BattleData.Shared.AutoBattle;
+            // The owner's takeover was lost natively (a new game core after a Load): take it again.
+            if (_host.AutoBattleOwner != null && ab.Fetched && !ab.OverrideActive
+                && GameHost.Instance is { Started: true, Game: { } again } && again.SetAutoBattleOverride(true))
+                _lastAutoBattleTurnSeq = 0;
             if (on && ab.InBattle && ab.TurnReady && ab.TurnSeq != 0 && ab.TurnSeq != _lastAutoBattleTurnSeq)
             {
                 _lastAutoBattleTurnSeq = ab.TurnSeq;
@@ -1929,8 +1939,17 @@ namespace FFXU.Modding
             }
         }
 
-        public AutoBattleState ReadAutoBattleState() =>
-            GameHost.Instance is { Started: true } ? BattleData.Shared.AutoBattle : null;
+        public AutoBattleState ReadAutoBattleState()
+        {
+            if (GameHost.Instance is not { Started: true }) return null;
+            // F4 off and nobody took over: no frame fetches the record, so fetch it here (once a frame at most).
+            if (!_state.AutoBattle && _host.AutoBattleOwner == null && _abFetchFrame != Time.frameCount)
+            {
+                _abFetchFrame = Time.frameCount;
+                BattleData.Shared.RefreshAutoBattleState(GameHost.Instance.Game);
+            }
+            return BattleData.Shared.AutoBattle;
+        }
 
         public string ResolveCommandName(int id)
         {
@@ -1956,6 +1975,29 @@ namespace FFXU.Modding
         {
             if (GameHost.Instance is not { Started: true, Game: { } game }) return false;
             return game.SubmitAutoBattle(turnSeq, actor, mode, parentId, cmdId, targetActor);
+        }
+
+        /// <summary>API 31: the takeover changed hands (taken, released, reloaded, stopped): a turn that is open
+        /// now is announced again, so a new owner is never left with a battle waiting on nobody.</summary>
+        public void AutoBattleOwnerChanged() => _lastAutoBattleTurnSeq = 0;
+
+        public bool SetAutoBattleHold(bool on)
+        {
+            if (GameHost.Instance is not { Started: true, Game: { } game }) return false;
+            return game.SetAutoBattleHold(on);
+        }
+
+        /// <summary>API 31: tells native whether any mod can read the record; only then is it refreshed.</summary>
+        private void SyncAutoBattleWanted()
+        {
+            bool wanted = RunningApi(31);
+            if (_autoBattleWanted == wanted) return;
+            if (GameHost.Instance is { Started: true, Game: { } game })
+            {
+                game.SetAutoBattleWanted(wanted);
+                _autoBattleWanted = wanted;
+                _lastAutoBattleTurnSeq = 0;
+            }
         }
 
         /// <summary>Live self-test helper: drags an open API 31 draggable window by <paramref name="dx"/>, <paramref name="dy"/>.</summary>

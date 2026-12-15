@@ -37,6 +37,13 @@ function M.close_window(self)
 end
 
 -- Update the draggable in-battle window (only while mod override + F4 auto-battle are active in battle).
+-- "Why was a rule skipped" (at most a few words) beside the next pick, when there is one.
+local function skipped_suffix(app)
+  local s = app.last_skipped_short
+  if not s or s == "" then return "" end
+  return "   [skipped: " .. s .. "]"
+end
+
 function M.refresh_window(self, force)
   local app = self.app
   local show = ffxu.state.battle and ffxu.state.auto_battle and app.override_enabled
@@ -71,7 +78,7 @@ function M.refresh_window(self, force)
   local items = {
     { "row", "State", state_text, id = "state", color = state_color, bold = true },
     { "row", "Last", last_text, id = "last" },
-    { "row", "Next", next_text, id = "next", color = "accent" },
+    { "row", "Next", next_text .. skipped_suffix(app), id = "next", color = "accent" },
     { "button", app.paused and "Resume [P]" or "Pause [P]", color = app.paused and "good" or "gold",
       on_click = function() app:toggle_pause() end },
     { "button", "Step 1 Turn [O]", color = "accent",

@@ -37,6 +37,14 @@ namespace FFXU.Interop
         [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         private static extern int ffxu_autobattle_set_override(IntPtr g, int on);
 
+        /// <summary>Lane B432 (review): the owner holds the open turn itself (Pause).</summary>
+        [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        private static extern int ffxu_autobattle_set_hold(IntPtr g, int on);
+
+        /// <summary>Lane B432 (review): an API 31 mod is running, so the native record is refreshed.</summary>
+        [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        private static extern int ffxu_autobattle_set_wanted(IntPtr g, int on);
+
         [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         private static extern int ffxu_autobattle_submit(
             IntPtr g, uint turnSeq, uint actor, uint mode, uint parentId, uint cmdId, uint targetActor);
@@ -235,7 +243,39 @@ namespace FFXU.Interop
             }
         }
 
-        /// <summary>Lane B432 (API 31): submits one turn decision for <paramref name="turnSeq"/> (mode: 0 fallback, 1 defend, 2 command).</summary>
+        /// <summary>Lane B432 (review): the owner holds the open turn itself (Pause): suspends the native
+        /// decision watchdog (otherwise a turn nobody decides goes to the game after 300 updates).</summary>
+        public bool SetAutoBattleHold(bool on)
+        {
+            if (_noAutoBattle) return false;
+            try
+            {
+                return ffxu_autobattle_set_hold(_game, on ? 1 : 0) == 1;
+            }
+            catch (EntryPointNotFoundException)
+            {
+                _noAutoBattle = true;
+                return false;
+            }
+        }
+
+        /// <summary>Lane B432 (review): an API 31 mod is running, so the native record is refreshed.
+        /// With none the frame observer does nothing and any takeover is released.</summary>
+        public bool SetAutoBattleWanted(bool on)
+        {
+            if (_noAutoBattle) return false;
+            try
+            {
+                return ffxu_autobattle_set_wanted(_game, on ? 1 : 0) == 1;
+            }
+            catch (EntryPointNotFoundException)
+            {
+                _noAutoBattle = true;
+                return false;
+            }
+        }
+
+        /// <summary>Lane B432 (API 31): submits one turn decision for <paramref name="turnSeq"/> (mode: 0 fallback, 1 defend, 2 command, 3 swap).</summary>
         public bool SubmitAutoBattle(uint turnSeq, int actor, int mode, int parentId, int cmdId, int targetActor)
         {
             if (_game == IntPtr.Zero || _noAutoBattle) return false;

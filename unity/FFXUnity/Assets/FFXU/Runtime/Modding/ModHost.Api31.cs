@@ -23,8 +23,12 @@ namespace FFXU.Modding
         string ResolveCommandName(int id);
         /// <summary>Enables or disables native battle-pad takeover while F4 auto-battle is on.</summary>
         bool SetAutoBattleOverride(bool on);
-        /// <summary>Submits one decision for <paramref name="turnSeq"/> (mode: 0 fallback, 1 defend, 2 command).</summary>
+        /// <summary>Submits one decision for <paramref name="turnSeq"/> (mode: 0 fallback, 1 defend, 2 command, 3 swap).</summary>
         bool SubmitAutoBattle(uint turnSeq, int actor, int mode, int parentId, int cmdId, int targetActor);
+        /// <summary>The takeover changed hands (taken, released, reloaded, stopped): a turn open now is announced again.</summary>
+        void AutoBattleOwnerChanged();
+        /// <summary>The owner holds the open turn itself (its Pause): suspends the native decision watchdog.</summary>
+        bool SetAutoBattleHold(bool on);
     }
 
     public sealed partial class ModHost
@@ -54,6 +58,7 @@ namespace FFXU.Modding
         }
 
         private string _autoBattleOwner;
+        private bool _autoBattleHold;
         private readonly Dictionary<string, CustomCondition> _customConditions =
             new Dictionary<string, CustomCondition>(StringComparer.Ordinal);
 
@@ -82,6 +87,12 @@ namespace FFXU.Modding
             }, "owner"));
             ab.Set("state", DynValue.NewCallback((c, a) => AutoBattleReadState(m), "state"));
             ab.Set("choose", DynValue.NewCallback((c, a) => AutoBattleChoose(m, a), "choose"));
+            ab.Set("hold", DynValue.NewCallback((c, a) => AutoBattleHold(m, a), "hold"));
+            ab.Set("held", DynValue.NewCallback((c, a) =>
+            {
+                m.Budget.Charge(2);
+                return _autoBattleHold ? DynValue.True : DynValue.False;
+            }, "held"));
             ab.Set("register_condition", DynValue.NewCallback((c, a) => RegisterCondition(m, a), "register_condition"));
             ab.Set("unregister_condition", DynValue.NewCallback((c, a) => UnregisterCondition(m, a), "unregister_condition"));
             ab.Set("conditions", DynValue.NewCallback((c, a) => ListConditions(m), "conditions"));
@@ -103,7 +114,13 @@ namespace FFXU.Modding
             if (string.Equals(_autoBattleOwner, m.Id, StringComparison.Ordinal))
             {
                 _autoBattleOwner = null;
-                if (_services is IModAutoBattle svc) svc.SetAutoBattleOverride(false);
+                _autoBattleHold = false;
+                if (_services is IModAutoBattle svc)
+                {
+                    svc.SetAutoBattleHold(false);
+                    svc.SetAutoBattleOverride(false);
+                    svc.AutoBattleOwnerChanged();
+                }
             }
             if (m.RegisteredConditions.Count > 0)
             {
@@ -166,16 +183,37 @@ namespace FFXU.Modding
                 if (!svc.SetAutoBattleOverride(true))
                     return DynValue.NewTuple(DynValue.False, DynValue.NewString("failed to enable native auto-battle override"));
                 _autoBattleOwner = m.Id;
+                svc.AutoBattleOwnerChanged();
                 m.AbCacheStamp = long.MinValue;
                 return DynValue.True;
             }
             if (string.Equals(_autoBattleOwner, m.Id, StringComparison.Ordinal))
             {
                 _autoBattleOwner = null;
+                _autoBattleHold = false;
+                svc.SetAutoBattleHold(false);
                 svc.SetAutoBattleOverride(false);
+                svc.AutoBattleOwnerChanged();
                 m.AbCacheStamp = long.MinValue;
             }
             return DynValue.True;
+        }
+
+        /// <summary>API 31: <c>ffxu.autobattle.hold(on)</c>. Only the owner: it holds the open turn itself (its
+        /// Pause), which suspends native's decision watchdog. Released with the takeover.</summary>
+        private DynValue AutoBattleHold(Mod m, CallbackArguments a)
+        {
+            m.Budget.Charge(8);
+            if (!string.Equals(_autoBattleOwner, m.Id, StringComparison.Ordinal))
+                return DynValue.NewTuple(DynValue.False, DynValue.NewString("this mod does not hold ffxu.autobattle.take_over(true)"));
+            if (_services is not IModAutoBattle svc)
+                return DynValue.NewTuple(DynValue.False, DynValue.NewString("auto-battle API is not available"));
+            bool on = a.AsType(0, "hold", DataType.Boolean).Boolean;
+            _autoBattleHold = on && svc.SetAutoBattleHold(true);
+            if (!on) svc.SetAutoBattleHold(false);
+            return DynValue.NewTuple(
+                _autoBattleHold == on ? DynValue.True : DynValue.False,
+                DynValue.NewString(_autoBattleHold == on ? "" : "native hold refused"));
         }
 
         private DynValue AutoBattleReadState(Mod m)
@@ -193,7 +231,8 @@ namespace FFXU.Modding
                 ^ (ab.OverrideActive ? 8L : 0L)
                 ^ ((long)(ab.Actor & 0xff) << 4)
                 ^ ((long)(ab.CommandCount & 0xfff) << 16)
-                ^ ((long)(ab.EnemyCount & 0xf) << 28);
+                ^ ((long)(ab.EnemyCount & 0xf) << 28)
+                ^ ((long)(ab.PartyThief & 3) << 36);
             if (m.AbCacheStamp == stamp && m.AbCacheValue != null) return m.AbCacheValue;
 
             if (m.Budget.Active) m.Budget.BeginHost();
@@ -213,6 +252,9 @@ namespace FFXU.Modding
                 t.Set("actor", ab.Actor == AutoBattleState.NoActor ? DynValue.Nil : Num(ab.Actor));
                 t.Set("actor_str", Num(ab.ActorStr));
                 t.Set("actor_mag", Num(ab.ActorMag));
+                // Bit 0: an active member who can act now has Steal or Mug; bit 1: any active member has one.
+                t.Set("party_thief", ab.PartyThiefCanAct ? DynValue.True : DynValue.False);
+                t.Set("party_thief_knows", ab.PartyThiefKnows ? DynValue.True : DynValue.False);
                 t.Set("depth", DynValue.NewNumber(ab.Depth));
                 t.Set("window_kind", Num(ab.WindowKind));
 
@@ -593,6 +635,7 @@ namespace FFXU.Modding
             {
                 string p = parts[i];
                 if (p.Length == 0 || p == "." || p == "..") { error = "invalid path segment"; return false; }
+                if (IsWindowsDeviceName(p)) { error = "path segment is a reserved device name"; return false; }
                 for (int k = 0; k < p.Length; k++)
                 {
                     char c = p[k];
@@ -611,6 +654,15 @@ namespace FFXU.Modding
             }
             normalized = raw;
             return true;
+        }
+
+        /// <summary>Names Windows resolves to devices whatever the extension (<c>NUL.txt</c>, <c>CON.json</c>).</summary>
+        public static bool IsWindowsDeviceName(string segment)
+        {
+            string stem = segment.Split('.')[0].ToUpperInvariant();
+            if (stem == "CON" || stem == "PRN" || stem == "AUX" || stem == "NUL") return true;
+            return stem.Length == 4 && (stem.StartsWith("COM", StringComparison.Ordinal) || stem.StartsWith("LPT", StringComparison.Ordinal))
+                && stem[3] >= '0' && stem[3] <= '9';
         }
 
         private static bool TryResolveDataPath(string root, string rel, bool ensureParents, out string fullPath, out string error)
@@ -716,7 +768,14 @@ namespace FFXU.Modding
                 long cap = norm.EndsWith(".jsonl", StringComparison.OrdinalIgnoreCase) ? MaxLogFileBytes : MaxFileBytes;
                 long len = new FileInfo(full).Length;
                 if (len > cap) return DynValue.NewTuple(DynValue.Nil, DynValue.NewString("file exceeds size limit"));
-                return DynValue.NewString(File.ReadAllText(full, Encoding.UTF8));
+                // Bounded read: at most one byte past what the length check allowed, whatever the file does
+                // meanwhile (no check-then-read race past the cap).
+                byte[] data = new byte[(int)Math.Min(len, cap) + 1];
+                int read;
+                using (var fs = new FileStream(full, FileMode.Open, FileAccess.Read, FileShare.Read))
+                    read = fs.Read(data, 0, data.Length);
+                if (read > cap) return DynValue.NewTuple(DynValue.Nil, DynValue.NewString("file exceeds size limit"));
+                return DynValue.NewString(DecodeText(data, read));
             }
             catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
             {
@@ -726,6 +785,16 @@ namespace FFXU.Modding
             {
                 if (m.Budget.Active) m.Budget.EndHost();
             }
+        }
+
+        /// <summary>UTF-8 text without its byte-order mark; a UTF-16 mark selects that encoding (as
+        /// <see cref="File.ReadAllText(string, Encoding)"/> would).</summary>
+        public static string DecodeText(byte[] data, int count)
+        {
+            if (count >= 2 && data[0] == 0xFF && data[1] == 0xFE) return Encoding.Unicode.GetString(data, 2, count - 2);
+            if (count >= 2 && data[0] == 0xFE && data[1] == 0xFF) return Encoding.BigEndianUnicode.GetString(data, 2, count - 2);
+            int start = count >= 3 && data[0] == 0xEF && data[1] == 0xBB && data[2] == 0xBF ? 3 : 0;
+            return Encoding.UTF8.GetString(data, start, count - start);
         }
 
         private DynValue FilesReadBundled(Mod m, CallbackArguments a)
@@ -776,10 +845,20 @@ namespace FFXU.Modding
             if (m.Budget.Active) m.Budget.BeginHost();
             try
             {
-                string tmp = full + ".tmp";
-                File.WriteAllBytes(tmp, bytes);
-                if (File.Exists(full)) File.Delete(full);
-                File.Move(tmp, full);
+                // Atomic: a unique temporary beside the target, renamed over it in one step. Never a moment
+                // without the file or with half of it, and two writers cannot share a temporary.
+                string tmp = full + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                try
+                {
+                    File.WriteAllBytes(tmp, bytes);
+                    if (File.Exists(full)) File.Replace(tmp, full, null);
+                    else File.Move(tmp, full);
+                }
+                finally
+                {
+                    try { if (File.Exists(tmp)) File.Delete(tmp); }
+                    catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { }
+                }
                 return DynValue.True;
             }
             catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)

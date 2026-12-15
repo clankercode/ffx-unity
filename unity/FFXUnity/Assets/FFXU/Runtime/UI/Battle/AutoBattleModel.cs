@@ -100,6 +100,12 @@ namespace FFXU.Runtime.UI.Battle
         public bool CommandMissed;
         public bool InFlight;
         public bool SwapAllowed;
+        /// <summary>Header byte 27: bit 0 an active member who can act now has Steal/Mug, bit 1 any active member has one.</summary>
+        public int PartyThief;
+        public bool PartyThiefCanAct => (PartyThief & 1) != 0;
+        public bool PartyThiefKnows => (PartyThief & 2) != 0;
+        /// <summary>False when nothing was fetched for this frame (or the record was cleared).</summary>
+        public bool Fetched;
         public int Actor = NoActor;
         public int Depth = -1;
         public int WindowKind;
@@ -127,6 +133,8 @@ namespace FFXU.Runtime.UI.Battle
             CommandMissed = false;
             InFlight = false;
             SwapAllowed = false;
+            PartyThief = 0;
+            Fetched = false;
             Actor = NoActor;
             Depth = -1;
             WindowKind = 0;
@@ -184,6 +192,8 @@ namespace FFXU.Runtime.UI.Battle
             int ctbCount = bytes[21];
             int cmdCount = ReadU16(bytes, 22);
             int resCount = bytes[24];
+            PartyThief = hdr >= 28 ? bytes[27] : 0;
+            Fetched = true;
             ActorStr = bytes[25];
             ActorMag = bytes[26];
 

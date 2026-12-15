@@ -66,14 +66,28 @@ function app:load_profile(name)
   end
   self.profile_name = name
   self.store.profile = name
-  self.rules = Rules.parse_profile(text)
+  local problems
+  self.rules, problems = Rules.parse_profile(text)
+  if problems and #problems > 0 then
+    -- A typo in a profile is told, never silently ignored (details go to the log).
+    for i = 1, #problems do ffxu.log("profile " .. tostring(name) .. ": " .. problems[i]) end
+    ffxu.ui.toast("Smarter Autobattle: profile has " .. #problems .. (#problems == 1 and " bad line" or " bad lines"))
+    self.profile_problems = problems
+  else
+    self.profile_problems = nil
+  end
   self.ui:refresh_menu()
   self.ui:refresh_window(true)
 end
 
 function app:save_profile()
   local text = Rules.serialize_profile(self.profile_name, self.rules)
-  ffxu.files.write(profile_path(self.profile_name), text)
+  local ok, why = ffxu.files.write(profile_path(self.profile_name), text)
+  if not ok then
+    ffxu.log("could not save profile " .. tostring(self.profile_name) .. ": " .. tostring(why or "unknown error"))
+    ffxu.ui.toast("Smarter Autobattle: profile not saved")
+  end
+  return ok == true, why
 end
 
 function app:select_profile(name)
@@ -189,6 +203,49 @@ local function format_pick(actor, decision)
   return string.format("%s: %s%s [%s]", aname, decision.label or tostring(decision.command), tgt, decision.rule_id or "")
 end
 
+-- Pause holds the open turn natively: without the hold the game's own auto-battle takes a turn that
+-- nobody decides (see native MAX_WAIT_UPDATES).
+local function sync_hold()
+  if app.paused and app.override_enabled then
+    local ok, why = ffxu.autobattle.hold(true)
+    if not ok and app.hold_refused ~= why then
+      app.hold_refused = why
+      ffxu.log("autobattle hold refused: " .. tostring(why))
+    end
+  else
+    ffxu.autobattle.hold(false)
+    app.hold_refused = nil
+  end
+end
+
+-- The copy of the chest wait a preview may count on without changing the real one.
+local function preview_memo()
+  local m = app.chest_memo
+  if not m then return nil end
+  return { chest_index = m.chest_index, chest_wait = m.chest_wait }
+end
+
+local function skipped_text(d)
+  if not d or not d.skipped or #d.skipped == 0 then return nil end
+  local parts = {}
+  for i = 1, #d.skipped do
+    parts[#parts + 1] = tostring(d.skipped[i].id) .. " (" .. tostring(d.skipped[i].why) .. ")"
+  end
+  return table.concat(parts, "; ")
+end
+
+-- The window keeps to the first reason and how many more there are; the log has them all.
+local function skipped_short(d)
+  if not d or not d.skipped or #d.skipped == 0 then return nil end
+  local first = d.skipped[1]
+  local s = tostring(first.id) .. ": " .. tostring(first.why)
+  local cut = 44
+  while cut > 0 and s:byte(cut + 1) ~= nil and s:byte(cut + 1) >= 0x80 and s:byte(cut + 1) < 0xC0 do cut = cut - 1 end
+  if s:len() > cut then s = s:sub(1, cut) .. "…" end
+  if #d.skipped > 1 then s = s .. " +" .. (#d.skipped - 1) end
+  return s
+end
+
 function app:execute_turn(turn_seq, actor)
   local ab = ffxu.autobattle.state()
   if not ab or not ab.in_battle or not ab.auto_battle or not ab.turn_ready or ab.turn_seq ~= turn_seq then
@@ -198,7 +255,17 @@ function app:execute_turn(turn_seq, actor)
 
   self.battle_turn = self.battle_turn + 1
   local aturn = (self.actor_turns[actor] or 0) + 1
-  local decision = Rules.decide(self.rules, ab, ffxu.state.battlers, ffxu.state.enemies, aturn, self.battle_turn)
+  self.chest_memo = self.chest_memo or {}
+  local decision = Rules.decide(self.rules, ab, ffxu.state.battlers, ffxu.state.enemies, aturn, self.battle_turn, self.chest_memo)
+  self.last_skipped = skipped_text(decision)
+  self.last_skipped_short = skipped_short(decision)
+  if self.last_skipped and self.last_skipped ~= self.last_skipped_logged then
+    self.last_skipped_logged = self.last_skipped
+    ffxu.log("skipped: " .. self.last_skipped)
+  end
+  if decision.given_up then
+    ffxu.log("chest: no steal came for " .. tostring(Rules.CHEST_WAIT_TURNS) .. " turns, fighting on")
+  end
 
   -- Submit decision (strictly once per turn_seq; fallback if command rejected).
   local ok, why = ffxu.autobattle.choose(turn_seq, {
@@ -249,6 +316,7 @@ end
 
 function app:toggle_pause()
   self.paused = not self.paused
+  sync_hold()
   self.ui:refresh_menu()
   if not self.paused and self.held_turn_seq then
     self:execute_turn(self.held_turn_seq, self.held_actor)
@@ -261,6 +329,7 @@ function app:step_once()
   if not self.paused then
     self.paused = true
   end
+  sync_hold()
   if self.held_turn_seq then
     self:execute_turn(self.held_turn_seq, self.held_actor)
   else
@@ -274,6 +343,7 @@ local function sync_takeover()
   if not ok then
     ffxu.log("take_over(" .. tostring(want) .. ") refused: " .. tostring(why))
   end
+  sync_hold()
 end
 
 -- Settings › Mods declarative rows (API 14).
@@ -304,7 +374,10 @@ ffxu.ui.settings({
     kind = "bool",
     default = false,
     description = "Hold the first auto-battle pick each battle until Resume or Step.",
-    on_change = function(_, v) app.paused = v == true end,
+    on_change = function(_, v)
+      app.paused = v == true
+      sync_hold()
+    end,
   },
 })
 
@@ -340,7 +413,8 @@ ffxu.on("autobattle_turn", function(turn_seq, actor)
     app.held_turn_seq = turn_seq
     app.held_actor = actor
     local aturn = (app.actor_turns[actor] or 0) + 1
-    local preview = Rules.decide(app.rules, ab, ffxu.state.battlers, ffxu.state.enemies, aturn, app.battle_turn + 1)
+    local preview = Rules.decide(app.rules, ab, ffxu.state.battlers, ffxu.state.enemies, aturn, app.battle_turn + 1, preview_memo())
+    app.last_skipped = skipped_text(preview)
     app.next_preview = format_pick(actor, preview)
     app.ui:refresh_window(true)
     return
@@ -355,7 +429,10 @@ ffxu.on("battle_start", function()
   app.held_actor = nil
   app.last_action = nil
   app.next_preview = nil
+  app.last_skipped = nil
+  app.chest_memo = {}
   app.paused = ffxu.settings.start_paused == true
+  sync_hold()
   app.battle_logging = false
   if ffxu.state.auto_battle and (app.override_enabled or app.log_vanilla) then
     app.battle_logging = true
