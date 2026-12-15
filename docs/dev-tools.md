@@ -423,6 +423,12 @@ Real-time shadows in the Remastered look (lane R7, `unity/FFXUnity/Assets/FFXU/R
 B65, so a planted room's props drop out after Shadows Off then On (`bsvr00`: 6 casters instead of 21). It exists
 for before-and-after pictures.
 
+`--shadows-legacy-plants` (dev builds) keeps the pre-B401 plant rule: cut grass and leaf cards drawn blended don't
+receive the room's shadow, the foliage copies of them don't cast, and plants inside room-sized parts aren't drawn
+into the shadow map. It exists for before-and-after pictures (Calm Lands `nagi00`).
+`--shadows-sun=DEG` (dev builds) holds the shadow light at that elevation (5-85°, the room's bearing kept), for
+pictures with the sun low and high.
+
 ## Opening campfire check
 
 `--selftest-intro-fire=DIR` (dev builds) starts a New Game, waits for the opening campfire and keeps four pictures
@@ -1253,6 +1259,8 @@ that is sand) and `sea allowed/refused` (the seabed flora gate). `--flora-legacy
 desert, sea-flora and camera-view-fade rules off, so one player gives the before and after pictures.
 `--foliage-any-state` lets the self-test settle without player control, for rooms the game enters in a cutscene
 (Via Purifico); the pictures then come from the game's own camera or `--foliage-cam` views.
+A `--foliage-cam` view whose tag starts with `@` (lane B401, `@near:0,6,-30,0,0,0,40`) takes its eye and target as
+offsets from the party leader, so a picture can frame the leader's shadow on the plants.
 The census measures each texture's `sand_share` and `mean_lum` and each material's level `floor_area` for the same rules.
 
 ## Build speed and the build locks
