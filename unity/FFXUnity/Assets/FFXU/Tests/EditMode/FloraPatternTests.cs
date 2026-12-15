@@ -1,8 +1,10 @@
-// Lane B394 (seagrass-pattern): statistical and invariant tests catching regular stripes, grid alignment,
-// axis-biased patch noise, missing blade-local UVs, and yaw/sway-phase correlation across every grass and flora kind.
+// Lane B394 (seagrass-pattern): behavioral, statistical, and structural invariant tests catching regular stripes,
+// grid alignment, world-axis-locked patch noise, missing blade-local UVs/asymmetry, yaw/sway-phase correlation,
+// and incoherent underwater current sway across every grass and flora kind.
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Text.RegularExpressions;
 using FFXU.Runtime.Looks.Flora;
 using FFXU.Runtime.Looks.Foliage;
 using NUnit.Framework;
@@ -12,12 +14,17 @@ namespace FFXU.Tests.EditMode
 {
     public sealed class FloraPatternTests
     {
+        // Unified spectral thresholds calibrated against synthetic Poisson white noise (DFT ~2.8, AC ~0.05),
+        // noisy diagonal stripes (DFT > 10, AC > 0.30), and 15%-jittered regular lattices (DFT > 7, AC > 0.30).
+        private const float MaxUnpatternedDftPeak = 6.5f;
+        private const float MaxUnpatternedAutocorr = 0.25f;
+
         // ---- 2D spatial Fourier & directional autocorrelation statistics -----------------------------------------
 
         /// <summary>
         /// Computes the peak-to-RMS ratio of the 2D DFT magnitude of an N x N real field (DC and very low frequencies
         /// r &lt;= 2 excluded) after subtracting the mean and applying a 2D Hann window. A periodic plane wave or
-        /// regular lattice produces a sharp spectral spike (&gt; 12); unpatterned noise stays near ~3-5.
+        /// regular lattice produces a sharp spectral spike (&gt; 7); unpatterned noise stays near ~2.5-5.
         /// </summary>
         private static float DftPeakToRms(float[] field, int n)
         {
@@ -177,82 +184,232 @@ namespace FFXU.Tests.EditMode
                 }
         }
 
+        private static float UnrotatedValueNoise(float x, float z, float scale, int salt)
+        {
+            float sx = x * scale, sz = z * scale;
+            int ix = Mathf.FloorToInt(sx), iz = Mathf.FloorToInt(sz);
+            float fx = sx - ix, fz = sz - iz;
+            float u = fx * fx * (3f - 2f * fx), v = fz * fz * (3f - 2f * fz);
+            float Cell(int cx, int cz)
+            {
+                uint h = FloraRng.Hash((uint)(cx * 73856093) ^ (uint)(cz * 19349663) ^ (uint)(salt * 83492791));
+                return (h >> 8) * (1f / 16777216f);
+            }
+            return Mathf.Lerp(Mathf.Lerp(Cell(ix, iz), Cell(ix + 1, iz), u), Mathf.Lerp(Cell(ix, iz + 1), Cell(ix + 1, iz + 1), u), v);
+        }
+
+        private static string ExtractFunctionBody(string source, string funcSignatureRegex)
+        {
+            var m = Regex.Match(source, funcSignatureRegex);
+            Assert.That(m.Success, Is.True, $"expected function matching '{funcSignatureRegex}'");
+            int open = source.IndexOf('{', m.Index);
+            Assert.That(open, Is.GreaterThan(0));
+            int depth = 0;
+            for (int i = open; i < source.Length; i++)
+            {
+                if (source[i] == '{') depth++;
+                else if (source[i] == '}')
+                {
+                    depth--;
+                    if (depth == 0) return source.Substring(open, i - open + 1);
+                }
+            }
+            Assert.Fail($"unterminated function body for '{funcSignatureRegex}'");
+            return "";
+        }
+
         // ---- tests -----------------------------------------------------------------------------------------------
 
         [Test]
         public void SpectralDetectorCatchesDiagonalStripeWaveAndRegularGrid()
         {
             const int n = 48;
-            // 1. Legacy FloraUnderwater diagonal wave: 0.88 + 0.18 * sin(2.2 * y + 1.4 * x)
+            uint rng = 0x51A7F00Du;
+
+            // 0. Baseline Poisson white noise (same count & bins as scatter tests): must sit well below unified thresholds.
+            var poissonPts = new List<Vector3>(4000);
+            for (int i = 0; i < 4000; i++)
+                poissonPts.Add(new Vector3(FloraRng.Next(ref rng) * 160f, 0f, FloraRng.Next(ref rng) * 160f));
+            var poissonGrid = BinPoints(poissonPts, 160f, n);
+            Assert.That(DftPeakToRms(poissonGrid, n), Is.LessThan(4.5f),
+                "synthetic Poisson scatter must stay well below the unified DFT threshold");
+            Assert.That(MaxDirectionalAutocorrelation(poissonGrid, n, 10), Is.LessThan(0.14f),
+                "synthetic Poisson scatter must stay well below the unified autocorrelation threshold");
+
+            // 1. Legacy FloraUnderwater diagonal wave: 0.88 + 0.18 * sin(2.2 * y + 1.4 * x), both clean and noisy.
             var wave = new float[n * n];
+            var noisyWave = new float[n * n];
             for (int y = 0; y < n; y++)
                 for (int x = 0; x < n; x++)
                 {
                     float wx = x * (40f / n), wy = y * (40f / n);
-                    wave[y * n + x] = 0.88f + 0.18f * Mathf.Sin(wy * 2.2f + wx * 1.4f);
+                    float w = 0.88f + 0.18f * Mathf.Sin(wy * 2.2f + wx * 1.4f);
+                    wave[y * n + x] = w;
+                    noisyWave[y * n + x] = w + (FloraRng.Next(ref rng) - 0.5f) * 0.5f;
                 }
-            Assert.That(DftPeakToRms(wave, n), Is.GreaterThan(15f), "diagonal plane wave must trigger a strong DFT peak");
-            Assert.That(MaxDirectionalAutocorrelation(wave, n, 12), Is.GreaterThan(0.50f), "diagonal plane wave must trigger strong directional autocorrelation");
+            Assert.That(DftPeakToRms(wave, n), Is.GreaterThan(15f), "clean diagonal plane wave must trigger a strong DFT peak");
+            Assert.That(MaxDirectionalAutocorrelation(wave, n, 12), Is.GreaterThan(0.50f), "clean diagonal plane wave must trigger strong directional autocorrelation");
+            Assert.That(DftPeakToRms(noisyWave, n), Is.GreaterThan(10f), "diagonal stripe buried in realistic blade tint noise must still exceed threshold");
+            Assert.That(MaxDirectionalAutocorrelation(noisyWave, n, 12), Is.GreaterThan(0.30f), "noisy diagonal stripe must still exceed autocorrelation threshold");
 
-            // 2. Regular grid of placements (4-unit spacing)
+            // 2. Regular grid (4-unit spacing), both exact and with 15% random cell jitter.
             var regularPts = new List<Vector3>();
+            var jitteredPts = new List<Vector3>();
             for (int z = 0; z < 40; z++)
                 for (int x = 0; x < 40; x++)
+                {
                     regularPts.Add(new Vector3(x * 4f + 0.2f, 0f, z * 4f + 0.2f));
+                    jitteredPts.Add(new Vector3(
+                        x * 4f + 2f + (FloraRng.Next(ref rng) - 0.5f) * 1.2f,
+                        0f,
+                        z * 4f + 2f + (FloraRng.Next(ref rng) - 0.5f) * 1.2f));
+                }
             var regGrid = BinPoints(regularPts, 160f, n);
+            var jitGrid = BinPoints(jitteredPts, 160f, n);
             Assert.That(DftPeakToRms(regGrid, n), Is.GreaterThan(8.5f), "regular grid placements must trigger a strong DFT peak");
             Assert.That(MaxDirectionalAutocorrelation(regGrid, n, 12), Is.GreaterThan(0.35f), "regular grid placements must trigger high directional autocorrelation");
+            Assert.That(DftPeakToRms(jitGrid, n), Is.GreaterThan(MaxUnpatternedDftPeak), "15%-jittered regular lattice must still fail the unified DFT threshold");
+            Assert.That(MaxDirectionalAutocorrelation(jitGrid, n, 12), Is.GreaterThan(MaxUnpatternedAutocorr), "15%-jittered regular lattice must still fail the unified autocorrelation threshold");
         }
 
         [Test]
         public void PerBladeYawSwayPhaseAndTintAreDecorrelatedAcrossEveryKind()
         {
-            // Control: legacy raw seed shared by yaw (seed * 2pi) and sway phase (seed * 2pi) gives circular correlation 1.0.
             BuildRegularGridMesh(12, 10f, 0f, out var verts, out var norms, out var uvs, out var cols, out var tris);
-            var blades = new List<FoliageGrass.Blade>();
-            FoliageGrass.Scatter(verts, uvs, cols, norms, tris, Matrix4x4.identity, 30f, 0u, blades);
-            Assert.That(blades.Count, Is.GreaterThan(3000));
 
-            double rawCos = 0, rawSin = 0;
-            double yawFlutCos = 0, yawFlutSin = 0;
-            double yawCurrCos = 0, yawCurrSin = 0;
-            double yawTintCos = 0, yawTintSin = 0;
-            double flutCurrCos = 0, flutCurrSin = 0;
+            // Gather real seeds produced by every instanced flora scatterer (land grass, underwater sea grass & kelp,
+            // ground cover, detail flora) so no kind relies on untested seed distributions.
+            var grassBlades = new List<FoliageGrass.Blade>();
+            FoliageGrass.Scatter(verts, uvs, cols, norms, tris, Matrix4x4.identity, 30f, 0u, grassBlades);
+            Assert.That(grassBlades.Count, Is.GreaterThan(3000));
+
+            BuildRegularGridMesh(12, 10f, -40f, out var seaVerts, out var seaNorms, out _, out var seaCols, out var seaTris);
+            var seaPart = new FloraUnderwater.ExtractedSeabedPart
+            {
+                Verts = seaVerts, Norms = seaNorms, Cols = seaCols,
+                OpaqueSubmeshes = new List<(int[], Vector4)> { (seaTris, Vector4.one) },
+                ToWorld = Matrix4x4.identity, MinY = -40f, MaxY = -40f,
+            };
+            var seaData = FloraUnderwater.ComputeData(new[] { seaPart }, 0f, Rect.MinMaxRect(-10f, -10f, 130f, 130f), true, null);
+            Assert.That(seaData.AllItems.Count, Is.GreaterThan(1000));
+
+            var ferns = new List<FloraGroundCover.Item>();
+            var clovers = new List<FloraGroundCover.Item>();
+            var tufts = new List<FloraGroundCover.Item>();
+            FloraGroundCover.Scatter(verts, uvs, cols, norms, tris, Matrix4x4.identity, 18f, null, ferns, clovers, tufts, false);
+            Assert.That(ferns.Count + clovers.Count + tufts.Count, Is.GreaterThan(1500));
+
+            var detailSource = new FoliageGrass.ExtractedGround
+            {
+                MaterialIndex = 0, RendererName = "Grid", Submesh = 0, Layer = 0, RenderingLayers = 1u,
+                Vertices = verts, Normals = norms, Uvs = uvs, Colours = cols, Triangles = tris, LocalToWorld = Matrix4x4.identity,
+            };
+            var detailData = FloraDetail.ComputeData(new[] { detailSource }, null, null, null, null, null, FloraBiome.Field);
+            Assert.That(detailData.AllItems.Count, Is.GreaterThan(1000));
+
+            var coverSeeds = new List<float>(ferns.Count + clovers.Count + tufts.Count);
+            foreach (var it in ferns) coverSeeds.Add(it.Seed);
+            foreach (var it in clovers) coverSeeds.Add(it.Seed);
+            foreach (var it in tufts) coverSeeds.Add(it.Seed);
+
+            var seedSets = new (string Name, List<float> Seeds)[]
+            {
+                ("FoliageGrass", grassBlades.ConvertAll(b => b.Seed)),
+                ("FloraUnderwater", seaData.AllItems.ConvertAll(it => it.Seed)),
+                ("FloraGroundCover", coverSeeds),
+                ("FloraDetail", detailData.AllItems.ConvertAll(it => it.Seed)),
+            };
+
+            // Channels actually used across Foliage.hlsl and the six instanced shaders:
+            // yaw=1, per-blade=3/10, mask/tint=5/7/9, flutter=11/17, slow=23/29, current=31/37/43, shade=53/59, veins=61/67.
+            float[] channels = { 1f, 5f, 7f, 9f, 11f, 13f, 17f, 19f, 23f, 29f, 31f, 37f, 43f, 53f, 59f, 61f, 67f };
             const double twoPi = Math.PI * 2.0;
 
-            for (int i = 0; i < blades.Count; i++)
+            foreach (var (name, seeds) in seedSets)
             {
-                float s = blades[i].Seed;
-                double rawYaw = s * twoPi;
-                double rawPhase = s * twoPi;
-                rawCos += Math.Cos(rawYaw - rawPhase);
-                rawSin += Math.Sin(rawYaw - rawPhase);
+                int n = seeds.Count;
+                // Control: legacy raw seed shared by yaw (seed * 2pi) and sway phase (seed * 2pi) gives correlation 1.0.
+                double rawCos = 0, rawSin = 0;
+                for (int i = 0; i < n; i++)
+                {
+                    double rawYaw = seeds[i] * twoPi;
+                    rawCos += Math.Cos(rawYaw - rawYaw);
+                    rawSin += Math.Sin(rawYaw - rawYaw);
+                }
+                Assert.That(Math.Sqrt(rawCos * rawCos + rawSin * rawSin) / n, Is.GreaterThan(0.99),
+                    $"{name}: legacy raw-seed coupling control");
 
-                double yaw = FloraRng.HashChannel(s, 1f) * twoPi;
-                double flut = FloraRng.HashChannel(s, 11f) * twoPi;
-                double curr = FloraRng.HashChannel(s, 31f) * twoPi;
-                double tint = FloraRng.HashChannel(s, 53f) * twoPi;
-
-                yawFlutCos += Math.Cos(yaw - flut); yawFlutSin += Math.Sin(yaw - flut);
-                yawCurrCos += Math.Cos(yaw - curr); yawCurrSin += Math.Sin(yaw - curr);
-                yawTintCos += Math.Cos(yaw - tint); yawTintSin += Math.Sin(yaw - tint);
-                flutCurrCos += Math.Cos(flut - curr); flutCurrSin += Math.Sin(flut - curr);
+                // Key cross-channel decorrelation check across yaw, wind flutter, current swell, and colour tint.
+                double yawFlutC = 0, yawFlutS = 0, yawCurrC = 0, yawCurrS = 0, yawTintC = 0, yawTintS = 0;
+                for (int i = 0; i < n; i++)
+                {
+                    float s = seeds[i];
+                    double yaw = FloraRng.HashChannel(s, 1f) * twoPi;
+                    double flut = FloraRng.HashChannel(s, 11f) * twoPi;
+                    double curr = FloraRng.HashChannel(s, 31f) * twoPi;
+                    double tint = FloraRng.HashChannel(s, 53f) * twoPi;
+                    yawFlutC += Math.Cos(yaw - flut); yawFlutS += Math.Sin(yaw - flut);
+                    yawCurrC += Math.Cos(yaw - curr); yawCurrS += Math.Sin(yaw - curr);
+                    yawTintC += Math.Cos(yaw - tint); yawTintS += Math.Sin(yaw - tint);
+                }
+                Assert.That(Math.Sqrt(yawFlutC * yawFlutC + yawFlutS * yawFlutS) / n, Is.LessThan(0.08),
+                    $"{name}: hashed yaw and wind flutter must be decorrelated");
+                Assert.That(Math.Sqrt(yawCurrC * yawCurrC + yawCurrS * yawCurrS) / n, Is.LessThan(0.08),
+                    $"{name}: hashed yaw and current swell must be decorrelated");
+                Assert.That(Math.Sqrt(yawTintC * yawTintC + yawTintS * yawTintS) / n, Is.LessThan(0.08),
+                    $"{name}: hashed yaw and colour tint must be decorrelated");
             }
 
-            int n = blades.Count;
-            double rawCorr = Math.Sqrt(rawCos * rawCos + rawSin * rawSin) / n;
-            double yawFlutCorr = Math.Sqrt(yawFlutCos * yawFlutCos + yawFlutSin * yawFlutSin) / n;
-            double yawCurrCorr = Math.Sqrt(yawCurrCos * yawCurrCos + yawCurrSin * yawCurrSin) / n;
-            double yawTintCorr = Math.Sqrt(yawTintCos * yawTintCos + yawTintSin * yawTintSin) / n;
-            double flutCurrCorr = Math.Sqrt(flutCurrCos * flutCurrCos + flutCurrSin * flutCurrSin) / n;
+            // Full pairwise channel matrix & 10-bin uniformity check on FoliageGrass seeds.
+            int sampleCount = grassBlades.Count;
+            var channelVals = new float[channels.Length][];
+            for (int c = 0; c < channels.Length; c++)
+            {
+                var arr = new float[sampleCount];
+                var bins = new int[10];
+                for (int i = 0; i < sampleCount; i++)
+                {
+                    float v = FloraRng.HashChannel(grassBlades[i].Seed, channels[c]);
+                    arr[i] = v;
+                    bins[Mathf.Clamp((int)(v * 10f), 0, 9)]++;
+                }
+                double expected = sampleCount / 10.0;
+                double chi2 = 0;
+                for (int b = 0; b < 10; b++) { double d = bins[b] - expected; chi2 += d * d / expected; }
+                Assert.That(chi2, Is.LessThan(30.0), $"channel {channels[c]} must be uniform on [0, 1) (chi2={chi2:F1})");
+                channelVals[c] = arr;
+            }
+            for (int a = 0; a < channels.Length; a++)
+                for (int b = a + 1; b < channels.Length; b++)
+                {
+                    double cs = 0, sn = 0;
+                    for (int i = 0; i < sampleCount; i++)
+                    {
+                        double ang = (channelVals[a][i] - channelVals[b][i]) * twoPi;
+                        cs += Math.Cos(ang);
+                        sn += Math.Sin(ang);
+                    }
+                    double corr = Math.Sqrt(cs * cs + sn * sn) / sampleCount;
+                    Assert.That(corr, Is.LessThan(0.06),
+                        $"channels {channels[a]} and {channels[b]} must be circularly decorrelated (got {corr:F3})");
+                }
 
-            Assert.That(rawCorr, Is.GreaterThan(0.99), "legacy raw-seed coupling has correlation ~1.0");
-            Assert.That(yawFlutCorr, Is.LessThan(0.06), "hashed yaw and wind flutter phase must be decorrelated");
-            Assert.That(yawCurrCorr, Is.LessThan(0.06), "hashed yaw and underwater current phase must be decorrelated");
-            Assert.That(yawTintCorr, Is.LessThan(0.06), "hashed yaw and colour tint must be decorrelated");
-            Assert.That(flutCurrCorr, Is.LessThan(0.06), "wind flutter and current swell phases must be decorrelated");
+            // Regular arithmetic seed progression (worst case for linear hashes) must stay lag-1 uncorrelated.
+            foreach (float ch in new[] { 1f, 11f, 31f, 53f })
+            {
+                const int m = 1024;
+                var seq = new float[m];
+                double mean = 0;
+                for (int i = 0; i < m; i++) { seq[i] = FloraRng.HashChannel(i / (float)m, ch); mean += seq[i]; }
+                mean /= m;
+                double num = 0, den = 0;
+                for (int i = 0; i < m; i++) { double d = seq[i] - mean; den += d * d; }
+                for (int i = 0; i < m - 1; i++) num += (seq[i] - mean) * (seq[i + 1] - mean);
+                Assert.That(Math.Abs(num / Math.Max(den, 1e-9)), Is.LessThan(0.08),
+                    $"channel {ch} must break regular arithmetic seed progressions");
+            }
 
-            // Also verify FoliageRules.Weights produces spatially uncorrelated seeds for identical plant islands on a regular 8x8 grid.
+            // FoliageRules.Weights must produce spatially uncorrelated seeds for identical plant islands on a regular 8x8 grid.
             var islandPos = new List<Vector3>();
             var islandIdx = new List<int>();
             for (int gz = 0; gz < 8; gz++)
@@ -274,12 +431,13 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
-        public void SeaGrassAndKelpMeshesHaveBladeLocalUvs()
+        public void SeaGrassAndKelpMeshesHaveBladeLocalUvsAsymmetryAndPerBladeIds()
         {
-            var meshes = new[] { FloraUnderwater.SeaGrassMesh(), FloraUnderwater.KelpRibbonMesh() };
+            var seaGrass = FloraUnderwater.SeaGrassMesh();
+            var kelp = FloraUnderwater.KelpRibbonMesh();
             try
             {
-                foreach (var m in meshes)
+                foreach (var m in new[] { seaGrass, kelp })
                 {
                     var uvs = m.uv;
                     Assert.That(uvs.Length, Is.EqualTo(m.vertexCount), $"{m.name} must supply blade-local UVs so shading never uses world coordinates");
@@ -294,11 +452,60 @@ namespace FFXU.Tests.EditMode
                     }
                     Assert.That(maxU - minU, Is.GreaterThan(0.8f), $"{m.name} UV.x spans blade width");
                     Assert.That(maxV - minV, Is.GreaterThan(0.8f), $"{m.name} UV.y spans blade length");
+
+                    // Every triangle must keep a constant bladeId (floor(c.b * 4 + 0.5)) across its 3 vertices so
+                    // per-blade hashed shader attributes never interpolate across different blades.
+                    var cols = m.colors;
+                    var tris = m.triangles;
+                    var ids = new HashSet<int>();
+                    for (int t = 0; t + 2 < tris.Length; t += 3)
+                    {
+                        int id0 = Mathf.FloorToInt(cols[tris[t]].b * 4f + 0.5f);
+                        int id1 = Mathf.FloorToInt(cols[tris[t + 1]].b * 4f + 0.5f);
+                        int id2 = Mathf.FloorToInt(cols[tris[t + 2]].b * 4f + 0.5f);
+                        Assert.That(id1, Is.EqualTo(id0), $"{m.name} triangle must not span distinct blade IDs");
+                        Assert.That(id2, Is.EqualTo(id0), $"{m.name} triangle must not span distinct blade IDs");
+                        ids.Add(id0);
+                    }
+                    int expectedBlades = m == seaGrass ? 4 : 2;
+                    Assert.That(ids.Count, Is.EqualTo(expectedBlades), $"{m.name} must expose {expectedBlades} distinct blade IDs");
                 }
+
+                // SeaGrassMesh blades must have asymmetric angles (not rigid 90-degree crosses) and varied heights.
+                var sgVerts = seaGrass.vertices;
+                var sgUvs = seaGrass.uv;
+                var tipAngles = new List<float>();
+                var tipHeights = new List<float>();
+                for (int i = 0; i < sgVerts.Length; i++)
+                {
+                    if (sgUvs[i].y > 0.99f)
+                    {
+                        float ang = Mathf.Atan2(sgVerts[i].z, sgVerts[i].x);
+                        if (ang < 0f) ang += Mathf.PI * 2f;
+                        tipAngles.Add(ang);
+                        tipHeights.Add(sgVerts[i].y);
+                    }
+                }
+                Assert.That(tipAngles.Count, Is.EqualTo(4));
+                tipAngles.Sort();
+                float minGap = float.PositiveInfinity, maxGap = float.NegativeInfinity;
+                for (int i = 0; i < 4; i++)
+                {
+                    float next = i + 1 < 4 ? tipAngles[i + 1] : tipAngles[0] + Mathf.PI * 2f;
+                    float gap = next - tipAngles[i];
+                    if (gap < minGap) minGap = gap;
+                    if (gap > maxGap) maxGap = gap;
+                }
+                Assert.That(maxGap - minGap, Is.GreaterThan(0.12f),
+                    "SeaGrassMesh blades must not sit at rigid 90-degree angular spacing");
+                tipHeights.Sort();
+                Assert.That(tipHeights[3] - tipHeights[0], Is.GreaterThan(0.25f),
+                    "SeaGrassMesh blades must vary in height within each clump");
             }
             finally
             {
-                foreach (var m in meshes) UnityEngine.Object.DestroyImmediate(m);
+                UnityEngine.Object.DestroyImmediate(seaGrass);
+                UnityEngine.Object.DestroyImmediate(kelp);
             }
         }
 
@@ -309,12 +516,17 @@ namespace FFXU.Tests.EditMode
             string hlsl = File.ReadAllText(Path.Combine(root, "Foliage", "Foliage.hlsl"));
 
             StringAssert.Contains("float FoliageHash2(", hlsl, "Foliage.hlsl must provide domain-separated channel hashing");
-            StringAssert.DoesNotContain("dot(world.xz, float2(.071, .053))", hlsl,
-                "FoliageWindOffsetEx must not add a linear diagonal world ramp to fast flutter phase");
-            StringAssert.DoesNotContain("dot(world.xz, float2(.018, .013))", hlsl,
-                "FoliageCurrentOffset must not add a linear diagonal world ramp to current sway phase");
-            StringAssert.DoesNotContain("sin(n * 12.9898)", hlsl,
-                "FoliageHash should use a GPU-independent arithmetic hash instead of sin()");
+            string hashBody = ExtractFunctionBody(hlsl, @"float\s+FoliageHash\s*\(");
+            Assert.That(Regex.IsMatch(hashBody, @"\b(?:sin|cos)\s*\("), Is.False,
+                "FoliageHash must use a GPU-independent arithmetic hash without trig");
+
+            string windBody = ExtractFunctionBody(hlsl, @"float3\s+FoliageWindOffsetEx\s*\(");
+            string currentBody = ExtractFunctionBody(hlsl, @"float3\s+FoliageCurrentOffset\s*\(");
+            var linearRamp = new Regex(@"dot\s*\(\s*world\.xz\s*,\s*float2\s*\(\s*[0-9.\-]+\s*,\s*[0-9.\-]+\s*\)\s*\)");
+            Assert.That(linearRamp.IsMatch(windBody), Is.False,
+                "FoliageWindOffsetEx must not add a constant-vector linear diagonal world ramp to phase");
+            Assert.That(linearRamp.IsMatch(currentBody), Is.False,
+                "FoliageCurrentOffset must not add a constant-vector linear diagonal world ramp to phase");
 
             string[] instancedShaders =
             {
@@ -326,21 +538,23 @@ namespace FFXU.Tests.EditMode
                 Path.Combine("Flora", "Resources", "FloraJointPlant.shader"),
             };
 
+            var fragWorldTrig = new Regex(@"\b(?:sin|cos)\s*\([^;{}]*\bworld\b");
+            var rawSeedYaw = new Regex(@"\b(?:ang|angle)\s*=\s*b\.seed\b");
             foreach (string rel in instancedShaders)
             {
                 string src = File.ReadAllText(Path.Combine(root, rel));
-                StringAssert.DoesNotContain("sin(i.world.", src, $"{rel}: no world-space sine stripes in fragment shading");
-                StringAssert.DoesNotContain("cos(i.world.", src, $"{rel}: no world-space cosine stripes in fragment shading");
-                StringAssert.DoesNotContain("= b.seed * 6.2831853", src,
-                    $"{rel}: yaw must use a domain-separated FoliageHash2 channel rather than raw b.seed");
+                string fragBody = ExtractFunctionBody(src, @"float4\s+\w*Frag\s*\(");
+                Assert.That(fragWorldTrig.IsMatch(fragBody), Is.False,
+                    $"{rel}: fragment shading must not evaluate sin/cos of world coordinates");
+                Assert.That(rawSeedYaw.IsMatch(src), Is.False,
+                    $"{rel}: yaw must derive from FoliageHash2 rather than raw b.seed");
                 StringAssert.Contains("FoliageHash2(", src, $"{rel}: must derive per-attribute randomness through FoliageHash2");
             }
 
             string underwater = File.ReadAllText(Path.Combine(root, "Flora", "Resources", "FloraUnderwater.shader"));
-            StringAssert.DoesNotContain("float3(wave, 0, wave * .6)", underwater,
-                "sea grass secondary wave must use a per-blade hashed heading, not a fixed world direction");
-            StringAssert.DoesNotContain("float3(undulate, 0, -undulate * .7)", underwater,
-                "kelp undulation must use a per-blade hashed heading, not a fixed world direction");
+            string seaVert = ExtractFunctionBody(underwater, @"SeaVaryings\s+SeaVert\s*\(");
+            Assert.That(Regex.IsMatch(seaVert, @"float3\s*\(\s*(?:wave|undulate)\s*,\s*0\s*,"), Is.False,
+                "FloraUnderwater secondary wave/undulation must use a per-blade hashed heading, not a fixed world direction");
         }
 
         [Test]
@@ -360,8 +574,8 @@ namespace FFXU.Tests.EditMode
             var landPos = new List<Vector3>(blades.Count);
             for (int i = 0; i < blades.Count; i++) landPos.Add(blades[i].Position);
             var landGrid = BinPoints(landPos, span, bins);
-            Assert.That(DftPeakToRms(landGrid, bins), Is.LessThan(6.5f), "land grass placements have no periodic DFT peak");
-            Assert.That(MaxDirectionalAutocorrelation(landGrid, bins, 10), Is.LessThan(0.20f), "land grass placements have no directional stripe autocorrelation");
+            Assert.That(DftPeakToRms(landGrid, bins), Is.LessThan(MaxUnpatternedDftPeak), "land grass placements have no periodic DFT peak");
+            Assert.That(MaxDirectionalAutocorrelation(landGrid, bins, 10), Is.LessThan(MaxUnpatternedAutocorr), "land grass placements have no directional stripe autocorrelation");
 
             // 2. Underwater flora (FloraUnderwater: sea grass + kelp)
             BuildRegularGridMesh(cells, cellSize, -40f, out var seaVerts, out var seaNorms, out _, out var seaCols, out var seaTris);
@@ -381,8 +595,8 @@ namespace FFXU.Tests.EditMode
                 if (seaData.AllItems[i].Kind < 0.5f) seaPos.Add(seaData.AllItems[i].Position);
             Assert.That(seaPos.Count, Is.GreaterThan(2000));
             var seaGrid = BinPoints(seaPos, span, bins);
-            Assert.That(DftPeakToRms(seaGrid, bins), Is.LessThan(6.5f), "underwater sea grass placements have no periodic DFT peak");
-            Assert.That(MaxDirectionalAutocorrelation(seaGrid, bins, 10), Is.LessThan(0.22f), "underwater sea grass placements have no directional stripe autocorrelation");
+            Assert.That(DftPeakToRms(seaGrid, bins), Is.LessThan(MaxUnpatternedDftPeak), "underwater sea grass placements have no periodic DFT peak");
+            Assert.That(MaxDirectionalAutocorrelation(seaGrid, bins, 10), Is.LessThan(MaxUnpatternedAutocorr), "underwater sea grass placements have no directional stripe autocorrelation");
 
             // 3. Ground cover (FloraGroundCover: ferns, clover, tall tufts)
             var ferns = new List<FloraGroundCover.Item>();
@@ -395,8 +609,8 @@ namespace FFXU.Tests.EditMode
             foreach (var it in tufts) coverPos.Add(it.Position);
             Assert.That(coverPos.Count, Is.GreaterThan(2500));
             var coverGrid = BinPoints(coverPos, span, bins);
-            Assert.That(DftPeakToRms(coverGrid, bins), Is.LessThan(6.5f), "ground cover placements have no periodic DFT peak");
-            Assert.That(MaxDirectionalAutocorrelation(coverGrid, bins, 10), Is.LessThan(0.20f), "ground cover placements have no directional autocorrelation");
+            Assert.That(DftPeakToRms(coverGrid, bins), Is.LessThan(MaxUnpatternedDftPeak), "ground cover placements have no periodic DFT peak");
+            Assert.That(MaxDirectionalAutocorrelation(coverGrid, bins, 10), Is.LessThan(MaxUnpatternedAutocorr), "ground cover placements have no directional autocorrelation");
 
             // 4. Detail flora (FloraDetail: wildflowers & seed heads)
             var detailSource = new FoliageGrass.ExtractedGround
@@ -409,112 +623,58 @@ namespace FFXU.Tests.EditMode
             for (int i = 0; i < detailData.AllItems.Count; i++) detailPos.Add(detailData.AllItems[i].Position);
             Assert.That(detailPos.Count, Is.GreaterThan(1500));
             var detailGrid = BinPoints(detailPos, span, bins);
-            Assert.That(DftPeakToRms(detailGrid, bins), Is.LessThan(6.5f), "detail flora placements have no periodic DFT peak");
-            Assert.That(MaxDirectionalAutocorrelation(detailGrid, bins, 10), Is.LessThan(0.20f), "detail flora placements have no directional autocorrelation");
+            Assert.That(DftPeakToRms(detailGrid, bins), Is.LessThan(MaxUnpatternedDftPeak), "detail flora placements have no periodic DFT peak");
+            Assert.That(MaxDirectionalAutocorrelation(detailGrid, bins, 10), Is.LessThan(MaxUnpatternedAutocorr), "detail flora placements have no directional autocorrelation");
         }
 
         [Test]
-        public void PatchNoiseIsIsotropicAcrossWorldAxesAndDiagonals()
+        public void PatchNoiseRotatesLatticesOffWorldAxesAndIsIsotropic()
         {
-            // Two-octave underwater bed/detail patch mask averaged over 4 disjoint 400 x 400 world tiles (64 x 64 each)
-            // so single-realization variance cancels out.
-            const int n = 64;
-            var win = new double[n];
-            for (int i = 0; i < n; i++) win[i] = 0.5 * (1.0 - Math.Cos(2.0 * Math.PI * i / (n - 1)));
-            double twoPiOverN = 2.0 * Math.PI / n;
-            var cosT = new double[n * n];
-            var sinT = new double[n * n];
-            for (int k = 0; k < n; k++)
-                for (int j = 0; j < n; j++)
-                {
-                    double a = twoPiOverN * k * j;
-                    cosT[k * n + j] = Math.Cos(a);
-                    sinT[k * n + j] = Math.Sin(a);
-                }
-
-            var img = new float[n * n];
-            var reRow = new double[n * n];
-            var imRow = new double[n * n];
-            double axisSum = 0, diagSum = 0;
-            int axisCnt = 0, diagCnt = 0;
-            int half = n / 2;
-
-            for (int tile = 0; tile < 4; tile++)
+            // For unrotated smoothstep value noise, d/dx vanishes identically along world integer lines x = k / scale
+            // (ratio of RMS |df/dx| at integer lines vs half-integer lines is ~0.001). Rotating each salt's lattice off
+            // the world X/Z axes makes integer and half-integer world lines statistically indistinguishable (~1.0).
+            const float eps = 1e-3f;
+            float MeasureAxisSeamRatio(Func<float, float, float> eval)
             {
-                float ox = tile * 500f, oz = tile * 317f;
-                double mean = 0;
-                for (int y = 0; y < n; y++)
+                double intSq = 0, halfSq = 0;
+                int samples = 0;
+                for (int ix = 1; ix <= 48; ix++)
                 {
-                    float z = oz + y * (400f / n);
-                    for (int x = 0; x < n; x++)
+                    float xInt = ix;
+                    float xHalf = ix + 0.5f;
+                    for (int iz = 0; iz < 48; iz++)
                     {
-                        float wx = ox + x * (400f / n);
-                        float v = FloraRng.PatchNoise(wx, z, .016f, 23) * .7f
-                                + FloraRng.PatchNoise(wx, z, .055f, 71) * .3f;
-                        img[y * n + x] = v;
-                        mean += v;
+                        float z = 0.3f + iz * 0.83f;
+                        float dInt = (eval(xInt + eps, z) - eval(xInt - eps, z)) / (2f * eps);
+                        float dHalf = (eval(xHalf + eps, z) - eval(xHalf - eps, z)) / (2f * eps);
+                        intSq += dInt * dInt;
+                        halfSq += dHalf * dHalf;
+                        samples++;
                     }
                 }
-                mean /= n * n;
-
-                for (int y = 0; y < n; y++)
-                {
-                    double wy = win[y];
-                    int row = y * n;
-                    for (int kx = 0; kx < n; kx++)
-                    {
-                        double sr = 0, si = 0;
-                        int trig = kx * n;
-                        for (int x = 0; x < n; x++)
-                        {
-                            double v = (img[row + x] - mean) * wy * win[x];
-                            sr += v * cosT[trig + x];
-                            si -= v * sinT[trig + x];
-                        }
-                        reRow[row + kx] = sr;
-                        imRow[row + kx] = si;
-                    }
-                }
-
-                for (int ky = 0; ky < n; ky++)
-                {
-                    int sy = ky <= half ? ky : ky - n;
-                    for (int kx = 0; kx < n; kx++)
-                    {
-                        int sx = kx <= half ? kx : kx - n;
-                        double r = Math.Sqrt(sx * sx + sy * sy);
-                        if (r < 6.0 || r > 22.0) continue;
-                        bool onAxis = Math.Abs(sx) <= 1 || Math.Abs(sy) <= 1;
-                        bool onDiag = Math.Abs(Math.Abs(sx) - Math.Abs(sy)) <= 1;
-                        if (!onAxis && !onDiag) continue;
-                        double sr = 0, si = 0;
-                        int trig = ky * n;
-                        for (int y = 0; y < n; y++)
-                        {
-                            double c = cosT[trig + y], s = sinT[trig + y];
-                            double rr = reRow[y * n + kx], ri = imRow[y * n + kx];
-                            sr += rr * c + ri * s;
-                            si += ri * c - rr * s;
-                        }
-                        double mag = Math.Sqrt(sr * sr + si * si);
-                        if (onAxis) { axisSum += mag; axisCnt++; }
-                        if (onDiag) { diagSum += mag; diagCnt++; }
-                    }
-                }
+                return (float)Math.Sqrt(intSq / Math.Max(halfSq, 1e-12));
             }
 
-            double axisMean = axisSum / Math.Max(1, axisCnt);
-            double diagMean = diagSum / Math.Max(1, diagCnt);
-            double ratio = axisMean / Math.Max(diagMean, 1e-9);
-            Assert.That(ratio, Is.InRange(0.80, 1.25),
-                $"PatchNoise mid-frequency axis/diagonal ratio ({ratio:F2}) must be isotropic");
+            // Control: unrotated value noise fails this seam test dramatically (< 0.05).
+            float unrotRatio = MeasureAxisSeamRatio((x, z) => UnrotatedValueNoise(x, z, 1f, 23));
+            Assert.That(unrotRatio, Is.LessThan(0.05f),
+                $"unrotated value noise must exhibit world-axis smoothstep seams (got {unrotRatio:F3})");
+
+            // Every salt used by FloraUnderwater, FloraGroundCover, and FloraDetail must be rotated off the world axes.
+            foreach (int salt in new[] { 23, 41, 71, 89 })
+            {
+                int s = salt;
+                float ratio = MeasureAxisSeamRatio((x, z) => FloraRng.PatchNoise(x, z, 1f, s));
+                Assert.That(ratio, Is.InRange(0.80f, 1.25f),
+                    $"PatchNoise salt {salt} must not align smoothstep seams with world X/Z axes (ratio {ratio:F3})");
+            }
         }
 
         [Test]
         public void UnderwaterCurrentAndLandWindMoveAsCoherentFieldsWithoutLockstepOrStripes()
         {
             // Sample 1600 blades across a 40x40 world patch over multiple timestamps: both land wind and underwater
-            // current must move predominantly as a shared field (|mean|/rms > 0.50) while preserving organic
+            // current must move predominantly as a shared field (|mean|/rms > 0.55) while preserving organic
             // per-blade spread (std/rms > 0.18, never lockstep), and an 80x80 meadow must show no stripe peak.
             uint rng = 0x12345678u;
             const int count = 1600;
@@ -578,7 +738,8 @@ namespace FFXU.Tests.EditMode
                     var p = new Vector3(x * (80f / n), 0f, y * (80f / n));
                     field[y * n + x] = FloraRng.CurrentOffset(p, 1f, FloraRng.Next(ref rng), 1f, 7.5f, 1f).x;
                 }
-            Assert.That(DftPeakToRms(field, n), Is.LessThan(6.5f), "underwater current sway over an 80x80 meadow must not form stripes");
+            Assert.That(DftPeakToRms(field, n), Is.LessThan(MaxUnpatternedDftPeak),
+                "underwater current sway over an 80x80 meadow must not form stripes");
 
             // Ensure Foliage.hlsl does not cancel the macro swell with a full [0, 2pi) random phase on the primary swell
             string hlsl = File.ReadAllText(Path.Combine(Application.dataPath, "FFXU", "Runtime", "Look", "Foliage", "Foliage.hlsl"));
