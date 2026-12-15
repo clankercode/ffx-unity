@@ -248,6 +248,44 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void EveryHeldMenuGivesTheSpeedBackOnEveryWayOut()
+        {
+            // Triangle, config, the two shops, name entry, save and load (review of B418, the lead's list)
+            foreach (uint menu in new uint[] { 0x2, 0x400, 0x1000, 0x2000, 0x4000, 0x8000, 0x10000 })
+            {
+                // closed: back after the short release
+                var g = new Fake { Speed = 3 };
+                Assert.AreEqual(MinigameSpeed.Action.Drop, g.Frame(MinigameSpeed.MenuReasonOf(menu, false)), $"0x{menu:x} drops");
+                Assert.AreEqual(1, g.Speed);
+                g.Quiet(MinigameSpeed.MenuReleaseSeconds + 0.15);
+                Assert.AreEqual(3, g.Speed, $"0x{menu:x} closed: x3 back");
+
+                // handed to another held menu (Triangle -> save menu): x1 throughout, x3 once at the end
+                g = new Fake { Speed = 3 };
+                g.Frame(MinigameSpeed.MenuReasonOf(0x2, false));
+                for (int i = 0; i < 30; i++) g.Frame(MinigameSpeed.MenuReasonOf(menu, false));
+                Assert.AreEqual(1, g.Speed, $"Triangle then 0x{menu:x}: still x1");
+                g.Quiet(MinigameSpeed.MenuReleaseSeconds + 0.15);
+                Assert.AreEqual(3, g.Speed, $"Triangle then 0x{menu:x} closed: x3 back");
+
+                // a battle starts with the menu's bit still set: never held in a battle, so the speed comes back
+                g = new Fake { Speed = 3 };
+                g.Frame(MinigameSpeed.MenuReasonOf(menu, false));
+                for (int i = 0; i < 60; i++) g.Frame(MinigameSpeed.MenuReasonOf(menu, battle: true));
+                Assert.AreEqual(3, g.Speed, $"0x{menu:x} into a battle: x3 back, never stuck at x1");
+            }
+        }
+
+        [Test]
+        public void ASlotThatKeepsTheSpeedWinsOverTheMainMenuBit()
+        {
+            // the sphere grid opens and closes with 0x80002 (board slot over the main menu, FieldMenuBackdropTests):
+            // Move & Sweep must not drop to x1 for those frames and come back 0.3 s later
+            foreach (uint kept in new uint[] { 0x20000, 0x80000, 0x400000 })
+                Assert.AreEqual(0, MinigameSpeed.MenuReasonOf(kept | 0x2, false), $"0x{kept | 0x2:x} keeps the player's speed");
+        }
+
+        [Test]
         public void AMenuChangeOfSpeedIsThePlayersToKeep()
         {
             var g = new Fake { Speed = 2 };

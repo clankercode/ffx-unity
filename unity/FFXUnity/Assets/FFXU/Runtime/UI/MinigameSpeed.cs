@@ -40,8 +40,14 @@ namespace FFXU.Runtime.UI
         /// </summary>
         internal const uint MenuMask = 0x2 | 0x400 | 0x1000 | 0x2000 | 0x4000 | 0x8000 | 0x10000;
 
-        /// <summary><see cref="MenuReason"/> while one of <see cref="MenuMask"/>'s menus is open outside a battle, else 0.</summary>
-        internal static int MenuReasonOf(uint mainMask, bool battle) => !battle && (mainMask & MenuMask) != 0 ? MenuReason : 0;
+        /// <summary>The slots that keep the player's speed (results, the sphere grid's board, blitzball's): while one is
+        /// open the menu is not held, even with the main menu's bit still set (the sphere grid's open and close hand
+        /// off with 0x80002).</summary>
+        internal const uint KeepSpeedMask = 0x20000 | 0x80000 | 0x400000;
+        /// <summary><see cref="MenuReason"/> while one of <see cref="MenuMask"/>'s menus is open outside a battle and
+        /// none of <see cref="KeepSpeedMask"/>'s is, else 0.</summary>
+        internal static int MenuReasonOf(uint mainMask, bool battle) =>
+            !battle && (mainMask & MenuMask) != 0 && (mainMask & KeepSpeedMask) == 0 ? MenuReason : 0;
 
         /// <summary>How long a reason must be gone before the speed comes back.</summary>
         internal static double ReleaseFor(int reason) => reason == MenuReason ? MenuReleaseSeconds : ReleaseSeconds;
