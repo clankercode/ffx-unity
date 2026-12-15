@@ -15,6 +15,7 @@ namespace FFXU.Runtime
         /// <summary>Each plot bar is the rate over this much real time.</summary>
         public const float WindowSeconds = .25f;
         private readonly float[] _samples = new float[Capacity]; // ticks per second, oldest first
+        private float _expected; // the expected ticks/s of the latest reading
         private int _count, _next;
         private long _lastTicks;
         private double _lastTime;
@@ -58,6 +59,24 @@ namespace FFXU.Runtime
             _lastTicks = ticks;
             _lastTime = time;
         }
+
+        /// <summary>
+        /// One display frame's counter reading with the ticks/s the game was expected to run at while it was taken
+        /// (0 while paused). Review seam (FpsTicksTests) for the expected rate each window is judged against.
+        /// </summary>
+        public void Sample(long ticks, double time, float expectedRate)
+        {
+            _expected = expectedRate;
+            Sample(ticks, time);
+        }
+
+        /// <summary>Ends the open window where it is: the next reading starts a fresh one.</summary>
+        public void RestartWindow() => _has = false;
+
+        /// <summary>The ticks/s that sample <paramref name="i"/> was expected to run at.</summary>
+        public float ExpectedAt(int i) => (uint)i < (uint)_count
+            ? _expected
+            : throw new ArgumentOutOfRangeException(nameof(i));
 
         /// <summary>Sample <paramref name="i"/> ticks/s, oldest first.</summary>
         public float this[int i] => (uint)i < (uint)_count

@@ -42,6 +42,8 @@ namespace FFXU.Runtime
         private static int _choiceVersion;
         internal static HudTab Tab => _tab;
         internal static HudView ViewOf(HudTab tab) => _views[(int)tab];
+        /// <summary>Rises at every click the card takes: the header redraws when it changes.</summary>
+        internal static int ChoiceVersion => _choiceVersion;
         /// <summary>Switches what the card measures; the header picks it up on its next text refresh.</summary>
         internal static void SelectTab(HudTab tab)
         {
@@ -88,6 +90,8 @@ namespace FFXU.Runtime
         private Label? _readout, _unit, _tabFps, _tabTicks;
         private readonly TickMeter _tickMeter = new();
         private float _expectedTicks; // the running speed's expected ticks/s, for the plot's guide and colours
+        // Whether the last reading found the game paused: a pause or a resume restarts the open window.
+        private bool _wasPaused;
         private double _nextPlot, _nextText;
         private int _lastChoiceVersion = -1;
         private int _lastKey = -1;
@@ -242,7 +246,7 @@ namespace FFXU.Runtime
         {
             double now = Time.realtimeSinceStartupAsDouble;
             var game = GameHost.Instance?.Game;
-            if (game != null) _tickMeter.Sample(game.SnapshotTick, now); // a cheap counter read, no parse
+            if (game != null) Feed(_tickMeter, game.SnapshotTick, now, game.IsPaused, _expectedTicks, ref _wasPaused);
             // The plot is only ~145 px wide at 1080p. Keep all 240 samples,
             // but don't rebuild the mesh on every high-refresh display frame.
             if (now >= _nextPlot)
@@ -256,12 +260,28 @@ namespace FFXU.Runtime
             UpdateHeader(_overlay.History.FpsOver(.5f));
         }
 
+        /// <summary>
+        /// One display frame's reading for the tick plot: the counter (a cheap read, no parse). Review seam for
+        /// FpsTicksTests; the HUD's only path into its <see cref="TickMeter"/>.
+        /// </summary>
+        internal static void Feed(TickMeter meter, long ticks, double time, bool paused, float expectedRunning,
+            ref bool wasPaused)
+        {
+            meter.Sample(ticks, time, expectedRunning);
+            wasPaused = paused;
+        }
+
+        /// <summary>The colour of the meter's sample <paramref name="i"/>: its rate against the ticks/s it was
+        /// expected to run at.</summary>
+        internal static Color32 BarColorFor(TickMeter meter, int i) =>
+            TickMath.BarColor(meter[i], meter.ExpectedAt(i));
+
         private void UpdateHeader(float fps)
         {
             if (_lastChoiceVersion != _choiceVersion)
             {
                 _lastChoiceVersion = _choiceVersion;
-                SyncTabColors();
+                SyncTabColors(_tabFps, _tabTicks);
                 _lastKey = -1;
             }
             bool tickTab = _tab == HudTab.Ticks, rate = ViewOf(_tab) == HudView.Rate;
@@ -289,11 +309,10 @@ namespace FFXU.Runtime
             _unit!.text = unit;
         }
 
-        private void SyncTabColors()
+        private static void SyncTabColors(Label tabFps, Label tabTicks)
         {
-            if (_tabFps == null || _tabTicks == null) return;
-            _tabFps.style.color = (Color)(_tab == HudTab.Fps ? TabActive : TabIdle);
-            _tabTicks.style.color = (Color)(_tab == HudTab.Ticks ? TabActive : TabIdle);
+            tabFps.style.color = (Color)(_tab == HudTab.Fps ? TabActive : TabIdle);
+            tabTicks.style.color = (Color)(_tab == HudTab.Ticks ? TabActive : TabIdle);
         }
 
         private void CreatePanel()
@@ -314,42 +333,16 @@ namespace FFXU.Runtime
             var root = document.rootVisualElement;
             root.pickingMode = PickingMode.Ignore;
             var safe = UI.SafeArea.Create(root); // lane B11
-            var card = _card = _cardInstance = new VisualElement { pickingMode = PickingMode.Ignore };
-            card.style.position = Position.Absolute;
-            card.style.left = Left;
-            card.style.top = Top;
-            card.style.width = Width;
-            card.style.height = Height;
-            card.style.paddingLeft = card.style.paddingRight = 5;
-            card.style.backgroundColor = (Color)new Color32(18, 22, 29, 226);
-            card.style.color = (Color)new Color32(241, 245, 250, 255);
-            safe.Add(card);
-
-            // The theme's default label margins and padding pushed the digits below the row and into
-            // the plot. Without them the text fits, and the fixed, clipped row keeps it above the plot.
-            var row = new VisualElement { pickingMode = PickingMode.Ignore };
-            row.style.height = RowHeight;
-            row.style.flexShrink = 0;
-            row.style.overflow = Overflow.Hidden;
-            row.style.flexDirection = FlexDirection.Row;
-            row.style.alignItems = Align.FlexEnd;
-            _readout = HeaderLabel(row, string.Empty, 14);
-            _readout.style.unityFontStyleAndWeight = FontStyle.Bold;
-            _unit = HeaderLabel(row, "FPS", 8);
-            _unit.style.marginLeft = 3;
-            _unit.style.color = (Color)new Color32(177, 187, 199, 255);
-            var spacer = new VisualElement { pickingMode = PickingMode.Ignore };
-            spacer.style.flexGrow = 1f;
-            row.Add(spacer);
-            // The tabs (B408): minimal text, the active one bright; a click switches what the card measures.
-            _tabFps = HeaderLabel(row, "FPS", 8);
-            _tabFps.style.marginLeft = 4;
-            MakeClickable(_tabFps, () => SelectTab(HudTab.Fps));
-            _tabTicks = HeaderLabel(row, "TK/S", 8);
-            _tabTicks.style.marginLeft = 4;
-            MakeClickable(_tabTicks, () => SelectTab(HudTab.Ticks));
-            SyncTabColors();
-            card.Add(row);
+            var parts = BuildCard();
+            _card = _cardInstance = parts.Root;
+            _plot = _plotInstance = parts.Plot;
+            _readout = parts.Readout;
+            _unit = parts.Unit;
+            _tabFpsInstance = parts.TabFps;
+            _tabTicksInstance = parts.TabTicks;
+            _tabFps = parts.TabFps;
+            _tabTicks = parts.TabTicks;
+            safe.Add(parts.Root);
 
             _vertices = new Vertex[Quads * 4];
             _indices = new ushort[Quads * 6];
@@ -363,15 +356,65 @@ namespace FFXU.Runtime
                 _indices[i + 4] = (ushort)(v + 3);
                 _indices[i + 5] = v;
             }
-            _plot = new VisualElement { pickingMode = PickingMode.Ignore };
-            _plot.style.height = PlotHeight;
             _plot.generateVisualContent += Draw;
+        }
+
+        /// <summary>The card's elements, as <see cref="BuildCard"/> makes them (for the HUD, or for a test).</summary>
+        internal sealed class CardParts
+        {
+            internal VisualElement Root = null!, Row = null!, Plot = null!;
+            internal Label Readout = null!, Unit = null!, TabFps = null!, TabTicks = null!;
+        }
+
+        /// <summary>
+        /// Builds the card, unattached: 107×32 reference units, a 17-high header row (the readout, its unit, then the
+        /// two tabs at its right) over the 12-high plot. Everything is non-pickable but the tabs and the plot.
+        /// </summary>
+        internal static CardParts BuildCard()
+        {
+            var parts = new CardParts();
+            var card = parts.Root = new VisualElement { pickingMode = PickingMode.Ignore };
+            card.style.position = Position.Absolute;
+            card.style.left = Left;
+            card.style.top = Top;
+            card.style.width = Width;
+            card.style.height = Height;
+            card.style.paddingLeft = card.style.paddingRight = 5;
+            card.style.backgroundColor = (Color)new Color32(18, 22, 29, 226);
+            card.style.color = (Color)new Color32(241, 245, 250, 255);
+
+            // The theme's default label margins and padding pushed the digits below the row and into the
+            // plot. Without them the text fits, and the fixed, clipped row keeps it above the plot.
+            var row = parts.Row = new VisualElement { pickingMode = PickingMode.Ignore };
+            row.style.height = RowHeight;
+            row.style.flexShrink = 0;
+            row.style.overflow = Overflow.Hidden;
+            row.style.flexDirection = FlexDirection.Row;
+            row.style.alignItems = Align.FlexEnd;
+            parts.Readout = HeaderLabel(row, string.Empty, 14);
+            parts.Readout.style.unityFontStyleAndWeight = FontStyle.Bold;
+            parts.Unit = HeaderLabel(row, "FPS", 8);
+            parts.Unit.style.marginLeft = 3;
+            parts.Unit.style.color = (Color)new Color32(177, 187, 199, 255);
+            var spacer = new VisualElement { pickingMode = PickingMode.Ignore };
+            spacer.style.flexGrow = 1f;
+            row.Add(spacer);
+            // The tabs (B408): minimal text, the active one bright; a click switches what the card measures.
+            parts.TabFps = HeaderLabel(row, "FPS", 8);
+            parts.TabFps.style.marginLeft = 4;
+            MakeClickable(parts.TabFps, () => SelectTab(HudTab.Fps));
+            parts.TabTicks = HeaderLabel(row, "TK/S", 8);
+            parts.TabTicks.style.marginLeft = 4;
+            MakeClickable(parts.TabTicks, () => SelectTab(HudTab.Ticks));
+            SyncTabColors(parts.TabFps, parts.TabTicks);
+            card.Add(row);
+
+            parts.Plot = new VisualElement { pickingMode = PickingMode.Ignore };
+            parts.Plot.style.height = PlotHeight;
             // B408: the plot takes a left click to swap the active tab's view (rate ↔ time).
-            MakeClickable(_plot, SwapView);
-            _plotInstance = _plot;
-            _tabFpsInstance = _tabFps;
-            _tabTicksInstance = _tabTicks;
-            card.Add(_plot);
+            MakeClickable(parts.Plot, SwapView);
+            card.Add(parts.Plot);
+            return parts;
         }
 
         /// <summary>
@@ -383,9 +426,24 @@ namespace FFXU.Runtime
         {
             if (!IsShowing || _plotInstance == null || _plotInstance.panel is not { } panel) return false;
             var at = RuntimePanelUtils.ScreenToPanel(panel, new Vector2(screenPos.x, Screen.height - screenPos.y));
-            return _plotInstance.worldBound.Contains(at)
-                || (_tabFpsInstance?.worldBound.Contains(at) ?? false)
-                || (_tabTicksInstance?.worldBound.Contains(at) ?? false);
+            return ClaimsAt(at);
+        }
+
+        /// <summary>
+        /// Whether a point of the card's panel space is on its tabs or plot, whichever card is attached (the pickable
+        /// parts; the readout and the unit are not, so a press there stays the game's, as the whole card was).
+        /// </summary>
+        internal static bool ClaimsAt(Vector2 panelPoint) =>
+            _plotInstance?.worldBound.Contains(panelPoint) == true
+            || _tabFpsInstance?.worldBound.Contains(panelPoint) == true
+            || _tabTicksInstance?.worldBound.Contains(panelPoint) == true;
+
+        /// <summary>Tests: the card whose tabs and plot <see cref="ClaimsAt"/> answers for (null: none).</summary>
+        internal static void AttachForTest(FpsHud.CardParts? parts)
+        {
+            _plotInstance = parts?.Plot;
+            _tabFpsInstance = parts?.TabFps;
+            _tabTicksInstance = parts?.TabTicks;
         }
 
         private static Label HeaderLabel(VisualElement row, string text, float size)
@@ -456,7 +514,7 @@ namespace FFXU.Runtime
                 if (tickTab)
                 {
                     float r = _tickMeter[i];
-                    color = TickMath.BarColor(r, _expectedTicks);
+                    color = BarColorFor(_tickMeter, i);
                     height = rate
                         ? Mathf.Clamp(r / PlotMaxTicks * rect.height, 0.5f, rect.height)
                         : Mathf.Clamp(r > 0.01f ? 1000f / r / (2f * ExpectedTickMs()) * rect.height : rect.height,
