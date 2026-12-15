@@ -1299,7 +1299,7 @@ writes.
 | `ffxu.cheats.save_set_party_join(chr, can_join[, done])` | Turns `can_join` (`ply_save +0x2c` bit 0) on or off for character `chr` (`0..6` or `"tidus"`..`"rikku"`) via `MsSetSavePlyJoin`, compacts `IN_PARTY`, and refreshes the Triangle menu party list (`TkMenuRefreshPartyList`). Refused if fixed (`bit 2`), locked by an event (`bit 1`), or removing the last front-line member. |
 | `ffxu.cheats.save_set_party_slot(chr, slot[, done])` | Moves joined character `chr` to front slot (`0..2` or `"front1"`..`"front3"`) or reserve (`3` or `"reserve"`) via `MsExchangeSaveParty`, compacts `IN_PARTY`, and refreshes `g_TkMenuPlayers`. Refused if not available to join, fixed, swapping onto a fixed character, or moving the last front-line member to reserve. |
 | `ffxu.cheats.save_set_chest(id, opened[, done])` | Sets or clears one Omega Ruins chest's opened bit (`id` from `ffxu.save.omega().chests`, e.g. `"omeg00_south"`, `"omeg00_center"`, `"omeg01_lower"`). Writes only that single bit in `g_SaveData`. Takes effect in the room on next room load / save. |
-| `ffxu.cheats.save_reset_omega_minigame([done])` | Clears all 4 Omega Ruins 12-chest minigame cluster bits (`save+0x03be` bits `0x08 | 0x10 | 0x20 | 0x40`) without touching intro/boss/center-chest bits. |
+| `ffxu.cheats.save_reset_omega_minigame([done])` | Clears all 4 Omega Ruins 12-chest minigame cluster bits (`save+0x03be` bits `0x08 \| 0x10 \| 0x20 \| 0x40`) without touching intro/boss/center-chest bits. |
 | `ffxu.cheats.save_set_ronso_rage(cmd, unlocked[, done])` | Unlocks or locks one of Kimahri's 12 Ronso Rages (`cmd` `0x3068..0x3073`) in `g_SaveSharedCommands` (`save+0x3d6d..0x3d6e`). Refuses locking the two starting Rages (`0x3068`, `0x3069`) so Kimahri's Overdrive menu never empties. Visible in Triangle › Overdrive and the next battle. |
 
 ### Cheats-off section locking (`ffxu.menu.section`)
@@ -1335,6 +1335,46 @@ for (256 at most, then `nil, why`) until the language changes; an answer costs a
 folds (`true`) or unfolds (`false`) it by its title, under the event budget. Pass the state back as `collapsed` the next
 time the window opens and the player's fold lasts as long as the mod wants (Primer Helper keeps its NavMap window's
 for the session). A value that is not a function is an error.
+
+## API version 28
+
+`api = 28` in `mod.toml` (lane B421, mix-tracker). Everything in API 1 to 27 stays; older mods (`api <= 27`) see none of
+the API 28 additions.
+
+### Draggable & rich windows (`ffxu.ui.window`, `ffxu.ui.scroll`)
+
+- Window options: `draggable = true` (left-drag title bar moves and clamps inside the layer via shared `WindowDrag`,
+  while a short click `< 4 px` still toggles `collapsible`), `drag_x` / `drag_y` (remembered top-left position in
+  layer-local UI pixels), `on_move = function(x, y) end` (fired on drop), and `max_height` (capped to viewport).
+- Rich item kinds: `"tabs"` (horizontal button strip with `active`, `disabled`, `color`, `on_click(id)`), `"section"`
+  (collapsible header with `collapsed`, `disabled`, `hint`, `on_toggle(collapsed)`), and `"cards"` (scrollable list of
+  up to 128 compact rows with `badge`, `badge_color`, `title`, `mark`, `mark_color`, `chips`, `sub`, `muted`,
+  `highlight`, `max_height`, `selected`, `on_select(row)`).
+- `ffxu.ui.scroll(window_id, item_id, delta)`: scrolls a `"cards"` item vertically by `delta` UI pixels (for keyboard
+  binds); gamepad Right Stick Y and L2/R2 also scroll/collapse visible `"cards"` windows without interfering with battle
+  menus.
+
+### Rikku's Mix observation, inventory & cheat-gated catalog (`ffxu.mix`)
+
+| Name | What it does |
+| --- | --- |
+| `ffxu.state.mix_menu` | `true` while Rikku's Mix item-pick battle list (window kind `0x14`) is open, `false` otherwise. |
+| Event `mix_used(ev)` | Fires once per executed Mix (`MsCheckRikkuLimit` + `MsCommandCueProcess`/`MsSetRikkuLimit`): read-only `{ item_a, item_a_name, item_b, item_b_name, result, result_name, actor, actor_name, update, game_time }`. |
+| Event `mix_changed()` | Fires when `mix_menu`, the party's item inventory hash, or cheat-mod allowance changes (so tracker mods need no `update`/`frame` handler). |
+| `ffxu.mix.inventory()` | Cached read-only `{ version, counts = { [item_id] = count }, items = { { id, count, name }, ... } }`, or `nil, reason` when no game is loaded. |
+| `ffxu.mix.item_name(id)` / `ffxu.mix.command_name(id)` | Localized runtime item or command name from the game's kernel text. |
+| `ffxu.mix.catalog()` | **Cheat-gated** (`cheats = true` + Settings › Mods › Allow cheat mods). Cached read-only array of all 64 Mix results from `battle/kernel/prepare.bin` pre-sorted by localized name and evaluated against live inventory (`{ result, name, available, pair_count, available_count, best_pair, sample_pair }`, each pair carrying `a`, `a_name`, `a_count`, `a_label`, `b`, `b_name`, `b_count`, `b_label`, `available`). |
+| `ffxu.mix.pairs_for(result_id)` | **Cheat-gated**. Read-only array of up to 256 `{ a, a_name, a_count, a_label, b, b_name, b_count, b_label, available }` pairs producing `result_id` (available pairs first). |
+
+### The bundled mod: Mix Tracker
+
+`StreamingAssets/mods/mix-tracker` (`api = 28`, `enabled = true`, `keep_store = true`, `cheats = true`) observes every
+Mix you make in battle, stores discovered pairs in `ffxu.store`, and opens a draggable, collapsible tracker window on
+Rikku's Mix menu (or on toggle with `K` in battle). Available mixes appear first with `READY` badges and live item-count
+chips; unavailable ones appear muted below, sorted by tier (`S`..`E` in `tiers.lua`, pure numeric IDs, no game text)
+then name. While Settings › Mods › **Allow cheat mods** is off, its Esc › Mods cheat section (`cheats = true`) and
+in-window cheat catalog section stay folded and greyed out; when on, it unlocks the **All Mixes (64)** tab with a
+**"You can make now"** callout singling out top craftable S/A Mixes and tier filter pills.
 
 ## Live reload
 
