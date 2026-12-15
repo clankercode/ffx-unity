@@ -451,12 +451,36 @@ namespace FFXU.Tests.EditMode
                 Is.EqualTo(0f));
 
             // ClassicEffect.shader: clip-space Y uses _ProjectionParams.x, clip-space Form 9/10 skips 16:9 scale on 21:9,
-            // and Form 11 matches VfxDttSpecialShader (premultiplied 4*vc.a, 2*vc.a alpha, clip(1 - 2*vc.a)).
+            // and Form 11 clamps 2*vc.a to [0, 1] without discarding PS2 0x80 full opacity.
             string shaderPath = Path.Combine(Application.dataPath, "FFXU/Runtime/Shaders/Resources/ClassicEffect.shader");
             string src = File.ReadAllText(shaderPath);
             Assert.That(src, Does.Contain("p.y*_ProjectionParams.x"), "clip-space Y uses _ProjectionParams.x for RT/backbuffer parity");
-            Assert.That(src, Does.Contain("(_Form==9 || _Form==10) ? i.uv"), "clip-space screen effects keep 1:1 UVs on 21:9");
-            Assert.That(src, Does.Contain("if (1.0-a<0.0) discard;"), "VfxDttSpecialShader Form 11 clip(1 - 2*vc.a)");
+            Assert.That(src, Does.Contain("else if (_Form==9) {"), "clip-space Form 9 keeps 1:1 UVs on 21:9");
+            Assert.That(src, Does.Contain("else if (_Form==10) {"), "clip-space Form 10 keeps 1:1 UVs on 21:9");
+            Assert.That(src, Does.Contain("saturate(i.c.a*2.0)"), "VfxDttSpecialShader Form 11 clamps 2*vc.a");
+        }
+
+        [Test]
+        public void DttSpecialFormPreservesFullOpacityPs2Alpha0x80()
+        {
+            // Lane B383 (owner report 1606): PS2 full-opacity alpha 0x80 arrives as 128/255 = 0.50196 (2*a = 1.00392).
+            // In D3D11 VfxDttSpecialShader runs two complementary passes (clip(1-2a) then 2a>1); in our single-pass
+            // ClassicEffect.shader, discarding 1 - 2*a < 0 punched a razor-sharp horizontal cut across Anima's
+            // KeDttMdl shockwave ring. Form 11 must saturate(i.c.a * 2.0) without discarding 0x80.
+            string shaderPath = Path.Combine(Application.dataPath, "FFXU/Runtime/Shaders/Resources/ClassicEffect.shader");
+            string src = File.ReadAllText(shaderPath);
+            int form11 = src.IndexOf("else if (_Form==11)", StringComparison.Ordinal);
+            Assert.That(form11, Is.GreaterThan(0));
+            int form1 = src.IndexOf("else if (_Form==1)", form11, StringComparison.Ordinal);
+            var code = new System.Text.StringBuilder();
+            foreach (string line in src.Substring(form11, form1 - form11).Split('\n'))
+            {
+                int slash = line.IndexOf("//", StringComparison.Ordinal);
+                code.AppendLine(slash < 0 ? line : line.Substring(0, slash));
+            }
+            string block = code.ToString();
+            Assert.That(block, Does.Contain("saturate(i.c.a*2.0)"), "Form 11 must clamp 2*a to [0,1] for 0x80 full opacity");
+            Assert.That(block, Does.Not.Contain("discard"), "single-pass Form 11 must not discard PS2 0x80 (128/255 -> 2*a = 1.0039)");
         }
 
         [Test]
