@@ -70,6 +70,29 @@ pub extern "C" fn ffxu_fx_cull_bypassed() -> u64 {
     crate::vfx_cull::bypassed()
 }
 
+/// Lane B393 (desert-sand): sets or clears FFXU's drawn camera view matrix (16
+/// `f32` elements in FFX field-space `g_pppCameraMatrix` layout) used inside
+/// `pppFpLoop` while own-camera bypass is active. Passing `valid == 0` or a
+/// null pointer clears the override so Game camera mode is untouched.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_fx_set_own_camera(valid: i32, view_matrix_16: *const f32) {
+    if valid == 0 || view_matrix_16.is_null() {
+        crate::vfx_cull::set_own_camera(None);
+        return;
+    }
+    // SAFETY: caller guarantees `view_matrix_16` points to 16 readable `f32` values when `valid != 0`.
+    let slice = unsafe { std::slice::from_raw_parts(view_matrix_16, 16) };
+    let mut m = [0f32; 16];
+    m.copy_from_slice(slice);
+    crate::vfx_cull::set_own_camera(Some(m));
+}
+
+/// Lane B393: how many `pppFpLoop` camera copies used FFXU's drawn camera since boot.
+#[unsafe(no_mangle)]
+pub extern "C" fn ffxu_fx_own_camera_applied() -> u64 {
+    crate::vfx_cull::own_camera_applied()
+}
+
 /// Lane B110: the active map's field-program table (`g_FpData`) at `update`
 /// (or the newest stored update when `update < 0`), carrying each entry's
 /// source program index, live state flags, world position, and scale.

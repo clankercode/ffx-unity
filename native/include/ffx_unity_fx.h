@@ -55,6 +55,14 @@ void ffxu_fx_set_cull_bypass(int32_t on);
 /* Lane B110: number of pppCheckViewCylinder checks bypassed since boot. */
 uint64_t ffxu_fx_cull_bypassed(void);
 
+/* Lane B393 (desert-sand): supply FFXU's drawn camera view matrix (16 floats,
+ * FFX field-space g_pppCameraMatrix layout) to pppFpLoop while an own camera
+ * draws (valid != 0 and view_matrix_16 non-NULL), or clear it (valid == 0). */
+void ffxu_fx_set_own_camera(int32_t valid, const float *view_matrix_16);
+
+/* Lane B393: number of pppFpLoop camera copies that used FFXU's drawn camera. */
+uint64_t ffxu_fx_own_camera_applied(void);
+
 /* Lane B110: the active map's field-program table (g_FpData) at update (or
  * newest stored update when update < 0): an LE32 count, then count 32-byte
  * records: [u16 entry_index, u16 prog_index, u16 entry_id, u16 state_flags,
