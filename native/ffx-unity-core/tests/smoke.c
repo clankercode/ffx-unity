@@ -13,6 +13,8 @@ int ffxu_c_smoke(void) {
     ffxu_buf held = { (const uint8_t *)buf, 1 };
     if (ffxu_fx_hooks() != 0 || ffxu_fx_events(NULL, &held) != 0) return 5;
     if (ffxu_fx_owned_update() != -1) return 7;
+    /* lane B408: the FPS HUD's ticks counter refuses a null game like its update twin */
+    if (ffxu_snapshot_tick(NULL) != -1) return 38;
     if (ffxu_fx_draw_owners(NULL, 1, &held) != 0 || ffxu_fx_events(NULL, NULL) != 0) return 6;
     /* lane B110: field-effect cull bypass starts at 0 and toggles safely */
     ffxu_fx_set_cull_bypass(1);
@@ -94,5 +96,9 @@ int ffxu_c_smoke(void) {
     if (ffxu_extra_menus_state(NULL, extra_menus, sizeof extra_menus) != 0) return 38;
     if (ffxu_extra_menus_state(NULL, NULL, sizeof extra_menus) != 0) return 39;
     if (ffxu_extra_menus_state(NULL, extra_menus, sizeof extra_menus - 1) != 0) return 40;
+    /* lane B416: save editor refuses NULL game without writing */
+    if (ffxu_save_editor_state(NULL, "party", buf, sizeof buf) != -1) return 45;
+    if (ffxu_save_editor_apply(NULL, "{\"op\":\"set_party_join\",\"chr\":0,\"can_join\":true}") != 0) return 46;
+    if (ffxu_save_editor_result(NULL, 1, buf, sizeof buf) != -1) return 47;
     return 0;
 }

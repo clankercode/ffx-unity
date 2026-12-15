@@ -206,6 +206,7 @@ fn run_frame_jobs(exec: &mut Exec, args: &Args, next: Next) -> Ret {
             }
         };
         crate::abi::saves::observe(exec);
+        crate::abi::pause::observe(exec);
         crate::abi::name_entry::observe(exec);
         crate::map_jump::observe(exec);
         for job in jobs {
@@ -241,6 +242,8 @@ pub(crate) struct Game {
     pub(crate) parts: Vec<u8>,
     /// Lane B181: `ffxu_vfx_actor_draws`' result (VFX-drawn / mesh-alpha characters).
     pub(crate) vfx_actors: Vec<u8>,
+    /// Lane B419: `ffxu_mesh_matrices`' result (off-world character slots and `graphicAddMeshMatrix` draws).
+    pub(crate) mesh_matrices: Vec<u8>,
     /// Lane B193: `ffxu_actor_hsv`'s result (per-character HSV pass and stone status).
     pub(crate) actor_hsv: Vec<u8>,
     /// Lane B68: `ffxu_atel_workers`' held binary buffer (only filled while Atel view is open).
@@ -420,6 +423,7 @@ impl Game {
             shatter: Vec::new(),
             parts: Vec::new(),
             vfx_actors: Vec::new(),
+            mesh_matrices: Vec::new(),
             actor_hsv: Vec::new(),
             atel_workers: Vec::new(),
             shop: Vec::new(),
@@ -917,6 +921,7 @@ impl Game {
 fn self_check_with_gauge() -> bool {
     crate::battle::self_check_running(std::env::args_os())
         || crate::overdrive::self_check_running(std::env::args_os())
+        || crate::save_editor::self_check_running(std::env::args_os())
 }
 
 /// Why the game failed to boot or ended with an error, else the last rejected
@@ -1180,6 +1185,7 @@ fn run_game(
     census.track("calc_element", &mut table, crate::calc_element::register); // lane B195: native fast path for Ch_CalcElement
     census.track("vfx_cull", &mut table, crate::vfx_cull::register); // lane B110: field-effect camera cull bypass for own cameras
     census.track("vfx_actors", &mut table, crate::vfx_actors::register); // lane B181: VFX-drawn / mesh-alpha characters (aeon KO/dismiss/summon)
+    census.track("mesh_matrices", &mut table, crate::mesh_matrices::register); // lane B419: off-world character slots and graphicAddMeshMatrix draws
     census.track("rwtt", &mut table, crate::rwtt::register); // lane B354: Render World To Texture camera state observer
     census.track("actor_hsv", &mut table, crate::actor_hsv::register); // lane B193: per-character HSV pass state and Petrify (stone) status
     census.track("hidden", &mut table, crate::hidden::register); // lane B69: the draw's leaves skipped while minimized
@@ -1206,6 +1212,8 @@ fn run_game(
     crate::fxevents::observe(s);
     // lane B181: VFX-drawn / mesh-alpha characters, stored before the snapshot it goes with is published
     crate::vfx_actors::observe(s);
+    // lane B419: off-world character slots and graphicAddMeshMatrix draws, stored before the snapshot it goes with is published
+    crate::mesh_matrices::observe(s);
     // lane B193: per-character HSV pass state and stone status, stored before the snapshot it goes with is published
     crate::actor_hsv::observe(s);
     // before the snapshot is published: the windows it hides are known when Unity reads it (lane B16)
@@ -1338,6 +1346,7 @@ mod tests {
             shatter: Vec::new(),
             parts: Vec::new(),
             vfx_actors: Vec::new(),
+            mesh_matrices: Vec::new(),
             actor_hsv: Vec::new(),
             atel_workers: Vec::new(),
             shop: Vec::new(),
@@ -1407,6 +1416,7 @@ mod tests {
             shatter: Vec::new(),
             parts: Vec::new(),
             vfx_actors: Vec::new(),
+            mesh_matrices: Vec::new(),
             actor_hsv: Vec::new(),
             atel_workers: Vec::new(),
             shop: Vec::new(),
@@ -1475,6 +1485,7 @@ mod tests {
             shatter: Vec::new(),
             parts: Vec::new(),
             vfx_actors: Vec::new(),
+            mesh_matrices: Vec::new(),
             actor_hsv: Vec::new(),
             atel_workers: Vec::new(),
             shop: Vec::new(),

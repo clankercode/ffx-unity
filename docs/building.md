@@ -19,7 +19,8 @@ Builds are dev by default (including progress builds), with the compact FPS HUD 
 Use `FFXU_RELEASE=1 tools/unity.sh build linux64` (or `win64`) to compile a
 release-flavor player with the HUD off by default. This does not change project
 settings or Unity's Development Build setting. While playing, `-` toggles the HUD;
-`--fps` and `--no-fps` override the default for one run. F9's detailed frame panel
+`--fps` and `--no-fps` override the default for one run; `--fps-card=ticks,time` opens the card on a
+tab and view (see [dev tools](dev-tools.md)). F9's detailed frame panel
 supersedes the compact HUD. Automated and reference screenshot runs never show it.
 
 The headless boot check needs no game files:

@@ -24,7 +24,12 @@ namespace FFXU.Runtime.UI
         private const double ScrollSuppressSeconds = 0.25;
         private const float DoubleClickRadius = 10f;
         private const float PopupMargin = 8f;
-        private const float DetailsPictureFullHeight = 176f;
+        /// <summary>The save picture: at most this tall in a roomy pane, and its floor, which is also its height when it
+        /// sits beside the head of a save (lane B420).</summary>
+        private const float DetailsPictureHeight = 200f, DetailsPictureMinHeight = 84f;
+        /// <summary>A details pane shorter than this (the body's height) is compact: tighter party rows and the picture
+        /// beside the head. A party of seven under a full picture needs 377 px (lane B420).</summary>
+        private const float DetailsCompactBelow = 385f;
 
         private readonly Label _title;
         private readonly VisualElement _panel, _body;
@@ -34,7 +39,7 @@ namespace FFXU.Runtime.UI
         private readonly VisualElement _detailContent, _detailMeta, _detailEmpty, _detailDamaged;
         private readonly Label _detailPlace, _detailSub, _detailNote, _metaPlayValue, _metaGilValue;
         private readonly Label _emptyTitle, _emptySub, _damagedTitle, _damagedSub, _damagedBody;
-        private readonly VisualElement _partyTable, _partyRowsHost;
+        private readonly VisualElement _partyTable, _partyRowsHost, _partyDivider;
         private readonly Label _partyHeadMp, _partyError;
         private readonly List<PartyRow> _partyRows = new();
         private readonly List<string> _partyNames = new();
@@ -108,6 +113,10 @@ namespace FFXU.Runtime.UI
         internal bool Renaming => _renaming;
         /// <summary>Self-checks: names of party members currently shown in the details table.</summary>
         internal IReadOnlyList<string> PartyNamesForTest => _partyNames;
+        /// <summary>Self-checks: how many of the rows shown are the front line (0 with no table).</summary>
+        internal int PartyFrontLineForTest { get; private set; }
+        /// <summary>Tests: how many times the details panel started reading a save's party.</summary>
+        internal int PartyReadCountForTest { get; private set; }
         internal string ConfirmHeading => _confirmHeading.text;
         internal string ConfirmNote => _confirmNote.text;
 
@@ -152,29 +161,41 @@ namespace FFXU.Runtime.UI
             _detailsScroll.horizontalScrollerVisibility = ScrollerVisibility.Hidden;
             _body.Add(_detailsScroll);
             FfxuKeys.DisableFocusRecursive(_detailsScroll);
+            // Its content is as tall as the pane when it fits (Unity leaves it as short as its content), so the picture
+            // can take the height the details under it leave (lane B420).
+            _detailsScroll.contentContainer.style.flexGrow = 1f;
+
+            // A save's details (lane B420): the picture and the head side by side in one intro block (stacked in a roomy
+            // pane, the picture beside the head in a compact one), then the party table.
+            _detailContent = new VisualElement { name = "save-detail-content" };
+            _detailContent.AddToClassList("save-detail-content");
+            _detailsScroll.Add(_detailContent);
+            var detailIntro = new VisualElement { name = "save-detail-intro" };
+            detailIntro.AddToClassList("save-detail-intro");
+            _detailContent.Add(detailIntro);
+            var detailText = new VisualElement { name = "save-detail-text" };
+            detailText.AddToClassList("save-detail-text");
 
             // Picture frame (keeps aspect ratio; fills available width cleanly, larger for Anywhere & Classic saves).
+            // It comes first in the intro block: above the head in a column, beside it from the right in a compact row.
             _pictureFrame = new VisualElement { name = "save-picture-frame" };
             _pictureFrame.AddToClassList("save-picture-frame");
             _picture.AddToClassList("save-picture");
             _pictureFrame.Add(_picture);
             _pictureFrame.style.display = DisplayStyle.None;
-            _detailsScroll.Add(_pictureFrame);
+            detailIntro.Add(_pictureFrame);
+            detailIntro.Add(detailText);
 
-            // Normal save details: header block, Play time / Gil pairs, party table.
-            _detailContent = new VisualElement { name = "save-detail-content" };
-            _detailContent.AddToClassList("save-detail-content");
-            _detailsScroll.Add(_detailContent);
-
+            // Header block, Play time / Gil pairs, party table.
             var detailHead = new VisualElement(); detailHead.AddToClassList("save-detail-head");
-            _detailContent.Add(detailHead);
+            detailText.Add(detailHead);
             _detailPlace = Ui.Label(detailHead, "save-detail-place");
             _detailSub = Ui.Label(detailHead, "save-detail-sub");
             _detailNote = Ui.Label(detailHead, "save-detail-note");
             _detailNote.style.display = DisplayStyle.None;
 
             _detailMeta = new VisualElement(); _detailMeta.AddToClassList("save-meta-row");
-            _detailContent.Add(_detailMeta);
+            detailText.Add(_detailMeta);
             _metaPlayValue = AddMetaPair(_detailMeta, "Play time", "save-meta-val");
             _metaGilValue = AddMetaPair(_detailMeta, "Gil", "save-meta-gil");
 
@@ -189,6 +210,10 @@ namespace FFXU.Runtime.UI
             _partyHeadMp = Ui.Label(partyHead, "save-party-mp", "MP");
             _partyRowsHost = new VisualElement();
             _partyTable.Add(_partyRowsHost);
+            // Lane B420: a thin rule under the front line's rows, above the reserve's. Not a row itself.
+            _partyDivider = new VisualElement { name = "save-party-divider", pickingMode = PickingMode.Ignore };
+            _partyDivider.AddToClassList("save-party-divider");
+            _partyDivider.style.display = DisplayStyle.None;
             _partyTable.style.display = DisplayStyle.None;
 
             _partyError = Ui.Label(_detailContent, "save-party-error");
@@ -408,23 +433,28 @@ namespace FFXU.Runtime.UI
 
         private void UpdatePictureSize()
         {
-            float bodyHeight = _body.layout.height;
-            bool compact = bodyHeight > 10f && bodyHeight < 340f;
+            float paneHeight = _detailsScroll.layout.height > 10f ? _detailsScroll.layout.height : _body.layout.height;
+            bool compact = paneHeight > 10f && paneHeight < DetailsCompactBelow;
             _detailsScroll.EnableInClassList("save-details-compact", compact);
-            float maxH = bodyHeight > 10f
-                ? (compact ? Mathf.Clamp(bodyHeight * 0.34f, 84f, 118f) : 200f)
-                : DetailsPictureFullHeight;
             float availW = _detailsScroll.layout.width - 24f;
             if (availW <= 10f) availW = 400f;
             float aspect = _picture.image is { width: > 0, height: > 0 } img
                 ? (float)img.width / img.height
                 : 16f / 9f;
-            float h = Mathf.Min(maxH, availW / aspect);
-            float w = h * aspect;
-            if (_pictureFrame.style.width.keyword == StyleKeyword.Null || Mathf.Abs(_pictureFrame.style.width.value.value - w) > 0.5f)
-                _pictureFrame.style.width = w;
-            if (_pictureFrame.style.height.keyword == StyleKeyword.Null || Mathf.Abs(_pictureFrame.style.height.value.value - h) > 0.5f)
-                _pictureFrame.style.height = h;
+            // The frame takes the height the details under it leave (its USS flex rule), up to this cap (the width a
+            // picture of this shape can have); its width follows from the aspect ratio. So a table of seven is whole
+            // in the pane (lane B420). In a compact pane the picture sits beside the head, up to 84 px tall and capped
+            // at 36% of the pane's width so wide (21:9) thumbnails never crush the head and Play time / Gil row.
+            float compactW = Mathf.Min(DetailsPictureMinHeight * aspect, Mathf.Max(80f, availW * 0.36f));
+            float compactH = Mathf.Min(DetailsPictureMinHeight, compactW / aspect);
+            var maxHeight = new StyleLength(compact ? compactH : Mathf.Min(DetailsPictureHeight, availW / aspect));
+            if (_pictureFrame.style.maxHeight != maxHeight) _pictureFrame.style.maxHeight = maxHeight;
+            var height = compact ? new StyleLength(compactH) : new StyleLength(StyleKeyword.Null);
+            if (_pictureFrame.style.height != height) _pictureFrame.style.height = height;
+            var ratio = new StyleRatio(aspect);
+            if (_pictureFrame.style.aspectRatio != ratio) _pictureFrame.style.aspectRatio = ratio;
+            var width = compact ? new StyleLength(compactW) : new StyleLength(StyleKeyword.Auto);
+            if (_pictureFrame.style.width != width) _pictureFrame.style.width = width;
         }
 
         private static VisualElement Bar() => new() { style = { flexDirection = FlexDirection.Row, flexWrap = Wrap.Wrap } };
@@ -461,12 +491,14 @@ namespace FFXU.Runtime.UI
             SwitchBook(classic);
         }
 
-        // Synthetic fixtures use the same recycled rows without filesystem IO.
-        internal void Present(IReadOnlyList<SaveEntry> rows, Func<SaveEntry, Texture2D?>? thumbnail = null, bool menu = false)
+        // Synthetic fixtures use the same recycled rows without filesystem IO. With <paramref name="saving"/> the page
+        // is laid out as the save sphere's Save screen on its own (lane B420's fit test covers it beside the others).
+        internal void Present(IReadOnlyList<SaveEntry> rows, Func<SaveEntry, Texture2D?>? thumbnail = null, bool menu = false,
+            bool saving = false)
         {
             _library = null;
             _thumbnail = thumbnail;
-            _saving = false;
+            _saving = saving;
             _book = false;
             _menu = menu;
             _zone = Zone.List; _zoneIndex = 0;
@@ -853,6 +885,7 @@ namespace FFXU.Runtime.UI
             if (_library is not { } library) return;
             _busy = true; UpdateActions();
             int generation = _generation;
+            PartyReadCountForTest++;
             try
             {
                 var copy = await Task.Run(() => library.KeepAsSave(entry));
@@ -1094,6 +1127,7 @@ namespace FFXU.Runtime.UI
             _partyTable.style.display = DisplayStyle.None;
             _partyError.style.display = DisplayStyle.None;
             _partyNames.Clear();
+            PartyFrontLineForTest = 0;
 
             if (entry == null)
             {
@@ -1140,6 +1174,7 @@ namespace FFXU.Runtime.UI
             if (_library is not { } library) return;
             FillSelectedPicture(entry);
             int generation = _generation;
+            PartyReadCountForTest++;
             try
             {
                 var party = await Task.Run(() => library.ReadParty(entry));
@@ -1182,6 +1217,7 @@ namespace FFXU.Runtime.UI
         private void PopulatePartyTable(IReadOnlyList<SavedPartyMember> party)
         {
             _partyNames.Clear();
+            PartyFrontLineForTest = 0;
             if (party.Count == 0)
             {
                 _partyTable.style.display = DisplayStyle.None;
@@ -1197,6 +1233,7 @@ namespace FFXU.Runtime.UI
                 _partyRows.Add(row);
                 _partyRowsHost.Add(row);
             }
+            int frontLine = 0;   // the front line's rows come first: where the reserve's begin
             for (int i = 0; i < _partyRows.Count; i++)
             {
                 if (i >= party.Count) { _partyRows[i].style.display = DisplayStyle.None; continue; }
@@ -1204,9 +1241,20 @@ namespace FFXU.Runtime.UI
                 var memberName = _decode?.Invoke(member);
                 if (string.IsNullOrEmpty(memberName)) memberName = $"Party member {member.Id + 1}";
                 _partyNames.Add(memberName);
+                if (member.FrontLine) frontLine = i + 1;
                 _partyRows[i].style.display = DisplayStyle.Flex;
                 _partyRows[i].Bind(memberName, member, (i & 1) == 1, hasMp);
             }
+            PartyFrontLineForTest = frontLine;
+            // Lane B420: the front line and the reserve apart. The rule sits in the rows host after the last front-line
+            // row (the rows are recycled in order), and is shown only when both sides have a row.
+            bool apart = frontLine > 0 && frontLine < party.Count;
+            if (apart)
+            {
+                if (_partyDivider.parent == _partyRowsHost) _partyRowsHost.Remove(_partyDivider);
+                _partyRowsHost.Insert(frontLine, _partyDivider);
+            }
+            Show(_partyDivider, apart);
             _partyTable.style.display = DisplayStyle.Flex;
         }
 

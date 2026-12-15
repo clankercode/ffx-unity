@@ -5,6 +5,7 @@ mod atel; // lane B68 (atel-view)
 mod battle;
 mod battle_cameras; // lane B52 (battle-cameras)
 mod cheats; // lane B290 (mod-actions): grant AP for mods and menus
+mod save_editor; // lane B416 (save-editor-1): live save-block editor ABI
 mod classic;
 mod cloister; // lane B33 (cloister-skip)
 mod core;
@@ -36,6 +37,7 @@ mod import_recent; // lane B8 (loading screens)
 pub(crate) mod map; // lane B12 (map)
 mod media;
 mod minigame; // lane B163 (small-fixes)
+pub(crate) mod pause; // lane B418 (pause-menu-polish)
 mod lightning; // lane B248 (thunder-plains)
 mod ronso; // lane B270 (ronso-hint)
 mod capture; // lane B291 (capture-helper)
@@ -54,6 +56,7 @@ mod talk; // lane B70 (click-to-move)
 mod layer_state; // lane B164 (water-edges)
 mod texanim; // lane B19 (room-animations)
 mod vfx_actors; // lane B181 (battle-visuals-2)
+mod mesh_matrices; // lane B419 (mimic-look)
 mod actor_hsv; // lane B193 (petrify-look)
 
 use std::ffi::{CStr, c_char};
