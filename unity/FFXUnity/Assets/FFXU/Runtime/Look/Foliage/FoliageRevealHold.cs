@@ -229,5 +229,21 @@ namespace FFXU.Runtime.Looks.Foliage
         /// </summary>
         public static bool ShouldDeferBuildForLoad(bool loadAsked, bool loadActive, bool mapLoading) =>
             loadAsked || (loadActive && mapLoading);
+
+        /// <summary>
+        /// Lane B427 review: true only while Battle Results is actively open and awaiting player input (never during its
+        /// closing states or translucent <c>GlassFade</c> tail). Only interactive results may defer <see cref="FoliageRevealHold"/>;
+        /// once Results starts closing, reveal-hold and black-cover latching run normally so cold returns cannot pop in late.
+        /// </summary>
+        public static bool IsInteractiveResults(bool battleEndOpen, bool battleEndClosing, bool viewBackdropOpen, bool viewCovering = false) =>
+            (battleEndOpen && !battleEndClosing) || viewBackdropOpen;
+
+        /// <summary>
+        /// Lane B427 review: when visibility-settle wait held <c>ScreenFilterView.HoldBlack</c> over a cold return,
+        /// hand that opaque black cover straight into <see cref="FoliageRevealHold"/> on the frame setup begins so a
+        /// fast fade (e.g. at 3x speed) cannot uncover the room before foliage is ready.
+        /// </summary>
+        public static bool ShouldContinueWaitBlackCover(bool waitHeldBlack, string waitHeldRoom, string currentRoom, bool foliageShown) =>
+            waitHeldBlack && foliageShown && currentRoom.Length > 0 && waitHeldRoom == currentRoom;
     }
 }

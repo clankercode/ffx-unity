@@ -413,6 +413,8 @@ namespace FFXU.Runtime.Looks.Foliage
             _holdBlack = false;
             _pendingRoom = "";
             _pendingCovered = false;
+            _waitHeldBlack = false;
+            _waitHeldBlackRoom = "";
             Effects.ScreenFilterView.HoldBlack = false;
         }
 
@@ -740,7 +742,8 @@ namespace FFXU.Runtime.Looks.Foliage
             if (FloraVisibilityGate.ShouldWaitForVisibleParts(totalNonSky, visibleNonSky, waitedSeconds))
                 return true;
             var snap = host?.View.Current;
-            bool covered = (_pendingCovered && world.MapLevel == _pendingRoom) || ScreenCovered(snap) || BlackFadeDrawn(snap);
+            bool waitBlack = _waitHeldBlack && world.MapLevel == _waitHeldBlackRoom;
+            bool covered = waitBlack || (_pendingCovered && world.MapLevel == _pendingRoom) || ScreenCovered(snap) || BlackFadeDrawn(snap);
             return FloraVisibilityGate.ShouldSettlePartialVisibility(totalNonSky, visibleNonSky, covered, waitedSeconds);
         }
 
@@ -894,21 +897,44 @@ namespace FFXU.Runtime.Looks.Foliage
             {
                 if (_revealHold.Holding) ReleaseRevealHold(_revealHold.ForceRelease(now));
                 bool waitPendingBlack = _pendingCovered && room == _pendingRoom;
-                bool waitCovered = waitPendingBlack || ScreenCovered(snapshot) || BlackFadeDrawn(snapshot);
-                Effects.ScreenFilterView.HoldBlack = foliageShown && waitCovered && (waitPendingBlack || CoverIsBlack(snapshot) || BlackFadeDrawn(snapshot));
+                bool alreadyHeldBlack = FoliageBattlePark.ShouldContinueWaitBlackCover(_waitHeldBlack, _waitHeldBlackRoom, room, foliageShown);
+                bool waitCovered = alreadyHeldBlack || waitPendingBlack || ScreenCovered(snapshot) || BlackFadeDrawn(snapshot);
+                bool holdBlackNow = foliageShown && waitCovered && (alreadyHeldBlack || waitPendingBlack || CoverIsBlack(snapshot) || BlackFadeDrawn(snapshot));
+                Effects.ScreenFilterView.HoldBlack = holdBlackNow;
+                if (holdBlackNow && room.Length > 0)
+                {
+                    _waitHeldBlack = true;
+                    _waitHeldBlackRoom = room;
+                }
+                else if (room != _waitHeldBlackRoom || !foliageShown)
+                {
+                    _waitHeldBlack = false;
+                    _waitHeldBlackRoom = "";
+                }
                 return;
             }
-            // Lane B427: while Battle Results covers the world on a non-parked return, let setup run in the background
-            // without pause-locking results input, counting uncovered frames, or locking out a reveal hold when results close.
-            bool resultsCovering = snapshot?.Menus.BattleEnd.Open == true || UI.Ui.Instance?.Battle?.End?.Covering == true;
+            // Lane B427: while interactive Battle Results covers the world on a non-parked return, let setup run in
+            // the background without pause-locking results input, counting uncovered frames, or locking out a reveal
+            // hold when results closes. Once Results enters its closing states or translucent GlassFade tail, resume
+            // normal cover latching and reveal-hold so cold returns cannot pop in late.
+            bool battleEndOpen = snapshot?.Menus.BattleEnd.Open == true;
+            bool battleEndClosing = battleEndOpen && UI.ResultsBackdropCapture.IsClosingState(snapshot!.Menus.BattleEnd.State);
+            bool viewBackdropOpen = UI.Ui.Instance?.Battle?.End?.BackdropOpen == true;
+            bool resultsCovering = FoliageBattlePark.IsInteractiveResults(
+                battleEndOpen, battleEndClosing, viewBackdropOpen, UI.Ui.Instance?.Battle?.End?.Covering == true);
             if (resultsCovering)
             {
                 if (_revealHold.Holding) ReleaseRevealHold(_revealHold.ForceRelease(now));
+                _waitHeldBlack = false;
+                _waitHeldBlackRoom = "";
                 Effects.ScreenFilterView.HoldBlack = false;
                 return;
             }
             bool settingUp = _setup != null && !Ready && _setup.Room == room;
-            bool covered = ScreenCovered(snapshot);
+            bool waitHeldBlackHandoff = FoliageBattlePark.ShouldContinueWaitBlackCover(_waitHeldBlack, _waitHeldBlackRoom, room, foliageShown);
+            _waitHeldBlack = false;
+            _waitHeldBlackRoom = "";
+            bool covered = waitHeldBlackHandoff || ScreenCovered(snapshot);
             bool running = !NoRevealHold && host != null && host.Game is { IsRunning: true } && world != null
                 && Setup.SetupFlow.Instance is not { Covering: true }
                 && Media.MovieView.Instance is not { IsActive: true };
@@ -936,7 +962,7 @@ namespace FFXU.Runtime.Looks.Foliage
             // from the title: the fade-in ran on during the load) is held under full black too: its first picture is ours
             bool fadeInBlack = !covered && allowed && settingUp && room != _revealHold.Room && BlackFadeDrawn(snapshot);
             if (fadeInBlack) covered = true;
-            bool blackCover = pendingBlack || fadeInBlack || (covered && CoverIsBlack(snapshot));
+            bool blackCover = waitHeldBlackHandoff || pendingBlack || fadeInBlack || (covered && CoverIsBlack(snapshot));
             // the measure behind the check: frames the room is drawn, uncovered, before its foliage is revealed
             if (room != _uncoveredRoom) { _uncoveredRoom = room; UncoveredFramesBeforeReveal = 0; }
             // a held room is drawn under the game's cover, so it counts as covered
@@ -978,6 +1004,8 @@ namespace FFXU.Runtime.Looks.Foliage
         private bool _pendingCovered;
         private double _pendingSince;
         private bool _holdBlack;
+        private bool _waitHeldBlack;
+        private string _waitHeldBlackRoom = "";
 
         private void ReleaseRevealHold(FoliageRevealHold.Decision decision)
         {
@@ -3475,6 +3503,8 @@ namespace FFXU.Runtime.Looks.Foliage
             _parkedSandMossRefused = 0;
             _parkedJointPlantsComputeMs = 0;
             _parkedCensus = "";
+            _waitHeldBlack = false;
+            _waitHeldBlackRoom = "";
             Ready = false;
         }
 

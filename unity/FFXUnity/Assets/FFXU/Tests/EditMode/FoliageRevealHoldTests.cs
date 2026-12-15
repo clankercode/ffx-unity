@@ -329,6 +329,35 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void ColdReturnCoverDoesNotDropDuringResultsClosingFadeOrVisibilityWaitHandoff()
+        {
+            // Interactive results (open and not closing, or opaque backdrop open) defers hold
+            Assert.That(FoliageBattlePark.IsInteractiveResults(battleEndOpen: true, battleEndClosing: false, viewBackdropOpen: true, viewCovering: true), Is.True);
+            Assert.That(FoliageBattlePark.IsInteractiveResults(battleEndOpen: true, battleEndClosing: false, viewBackdropOpen: false, viewCovering: true), Is.True);
+            Assert.That(FoliageBattlePark.IsInteractiveResults(battleEndOpen: false, battleEndClosing: false, viewBackdropOpen: true, viewCovering: true), Is.True);
+
+            // Closing states (0x1b/0x2b/6/7/8) and translucent GlassFade tail (viewCovering=true, backdropOpen=false) must NOT defer reveal hold
+            Assert.That(FoliageBattlePark.IsInteractiveResults(battleEndOpen: true, battleEndClosing: true, viewBackdropOpen: false, viewCovering: true), Is.False);
+            Assert.That(FoliageBattlePark.IsInteractiveResults(battleEndOpen: false, battleEndClosing: false, viewBackdropOpen: false, viewCovering: true), Is.False);
+            Assert.That(FoliageBattlePark.IsInteractiveResults(battleEndOpen: false, battleEndClosing: false, viewBackdropOpen: false, viewCovering: false), Is.False);
+
+            // Black cover held during visibility settle hands off seamlessly to FoliageRevealHold for the same room
+            Assert.That(FoliageBattlePark.ShouldContinueWaitBlackCover(true, Bsil02, Bsil02, foliageShown: true), Is.True);
+            // Never leaks across rooms, when not held, or in Classic / Foliage Off
+            Assert.That(FoliageBattlePark.ShouldContinueWaitBlackCover(false, Bsil02, Bsil02, foliageShown: true), Is.False);
+            Assert.That(FoliageBattlePark.ShouldContinueWaitBlackCover(true, Bsil02, Bsil00, foliageShown: true), Is.False);
+            Assert.That(FoliageBattlePark.ShouldContinueWaitBlackCover(true, Bsil02, Bsil02, foliageShown: false), Is.False);
+            Assert.That(FoliageBattlePark.ShouldContinueWaitBlackCover(true, "", "", foliageShown: true), Is.False);
+
+            // End-to-end: after waitHeldBlack hands off covered=true (even though game fade ended at 3x), RevealHold engages
+            var hold = new FoliageRevealHold();
+            bool handoffCovered = FoliageBattlePark.ShouldContinueWaitBlackCover(true, Bsil02, Bsil02, foliageShown: true);
+            Assert.That(hold.Step(Bsil02, settingUp: true, covered: handoffCovered, allowed: true, now: 2.0), Is.EqualTo(Decision.Hold));
+            Assert.That(hold.Holding, Is.True);
+            Assert.That(hold.Step(Bsil02, settingUp: false, covered: false, allowed: true, now: 2.3), Is.EqualTo(Decision.Release));
+        }
+
+        [Test]
         public void RevealHoldResetAllowsSameRoomReloadAndCoveredRebuildToHold()
         {
             var hold = new FoliageRevealHold();

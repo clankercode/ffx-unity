@@ -2030,7 +2030,10 @@ namespace FFXU.Runtime.Looks.Foliage
                         float fade = FoliageRuntime.FadeFilterAlpha(cur);
                         if (Effects.EffectsRuntime.Instance is { } fx)
                             fade = Mathf.Max(fade, FoliageRuntime.ScreenFadeCoverAlpha(fx.Fade.OverlayBlackAlpha, fx.Fade.Visible, fx.Fade.Blend, fx.Fade.Colour.a));
-                        bool resultsOpen = (cur?.Menus.BattleEnd.Open == true) || (UI.Ui.Instance?.Battle?.End?.Covering == true);
+                        bool bEndOpen = cur?.Menus.BattleEnd.Open == true;
+                        bool bEndClosing = bEndOpen && UI.ResultsBackdropCapture.IsClosingState(cur!.Menus.BattleEnd.State);
+                        bool resultsOpen = FoliageBattlePark.IsInteractiveResults(
+                            bEndOpen, bEndClosing, UI.Ui.Instance?.Battle?.End?.BackdropOpen == true, UI.Ui.Instance?.Battle?.End?.Covering == true);
                         bool loadShown = Setup.LoadingScreen.Instance is { Shown: true };
                         bool holdBlack = Effects.ScreenFilterView.HoldBlack;
                         bool covered = holdBlack || loadShown || resultsOpen || fade >= 0.90f;
