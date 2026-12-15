@@ -38,7 +38,7 @@ tables, multi-line strings or `[[arrays of tables]]`.
 id = "hello-ffxu"        # required: lowercase letters, digits, - and _ (64 at most), and the folder's name
 name = "Hello FFXU"      # required: shown on the Mods page
 version = "1.0.0"        # required: any text
-api = 1                  # required: the mod API it needs (this FFXU runs 24; a higher number is refused)
+api = 1                  # required: the mod API it needs (this FFXU runs 27; a higher number is refused)
 description = "..."      # optional: one-line description shown on the mod's card in Settings › Mods
 entry = "main.lua"       # optional, main.lua by default: a .lua file inside the folder
 enabled = true           # optional, true by default: on until the player switches it
@@ -114,7 +114,7 @@ Everything is in the global table `ffxu`, which is read-only, as are its tables.
 
 | Name | Since | What it does |
 | --- | --- | --- |
-| `ffxu.api` | 1 | the API version this FFXU runs (24) |
+| `ffxu.api` | 1 | the API version this FFXU runs (27) |
 | `ffxu.id`, `ffxu.name`, `ffxu.version` | 1 | the mod's own, from `mod.toml` |
 | `ffxu.log(...)` | 1 | a line in the player log, `[mod <id>] text` (arguments joined by tabs) |
 | `ffxu.on(event, fn)` | 1 | calls `fn` on each `event` (below); several handlers run in the order added |
@@ -211,6 +211,7 @@ ffxu.ui.window("counter", {
   on_key = function(key) end, -- keys pressed while the pointer is over the window ("H", "Digit1", "Space")
   collapsible = false,       -- (API 24) the title bar folds the body (a left click on it toggles it). Needs a title; ignored on a bare window
   collapsed = false,         -- (API 24) ask it folded. A title click holds until the mod passes a different value
+  on_fold = function(folded) end, -- (API 27) the player folded (true) or unfolded (false) it by its title
   items = {
     {"text", "Hello", size = 18, color = "gold", bold = true, align = "center"},
     {"row", "Battles", "3", id = "battles"},                 -- a label left, a value right
@@ -1038,7 +1039,7 @@ compilation sphere's own screen are allowed.
 
 ### The bundled mod: Primer Helper
 
-`StreamingAssets/mods/primer-helper` (`api = 23`, `enabled = true` since B396, `cheats = true`) shows on the compilation sphere's
+`StreamingAssets/mods/primer-helper` (`api = 27` since B399, `enabled = true` since B396, `cheats = true`) shows on the compilation sphere's
 own screen and when toggled from Esc › Mods: the primers known, the missing ones by number (Primer I..XXVI) or
 **All 26 primers known.**, and after **Scan all my saves** the 8 saves holding the most missing primers ("Save 200 (5)",
 ranked on the host with `ffxu.primers.holding`), then "... N more saves"; selecting a row lists that save's primers.
@@ -1047,6 +1048,22 @@ Thousands of saves stay within its budget (5,000 in the tests). Settings from be
 **Learn all 26**. Its toasts lead with what happened or why not (`Primer Helper: cheats are off`,
 `Primer Helper: no saves scanned yet`, `Primer Helper: not in battle`, `Primer Helper: learned 23 primers (III, IV, …)`), and a count in one is the number
 the button shows: the primers not known yet, not all the saves hold.
+
+Under the readout, the **guide** (lane B399, [API 27](#api-version-27)) says where each missing primer is: one line
+`Known: N/26`, then one row a region that still holds a missing primer, in story order (`> Area (2 missing)`, with
+`· missable` when a spot can be lost). A click on a row opens that region (one at a time): right under its row, each
+missing primer with its spot, and `missable: gone once the story leaves <region>` (the region's name read from the
+game) or the second place the game puts it while it is missing; the regions after it follow (a second list,
+`guide-rest`). With all 26 known the guide is the one line. The names are read
+once a language and an Esc › Mods row is sent again only when its label changed, so a redraw stays well inside the
+event budget. The table is `guide.lua` (primer, region, the game's place index, notes); the place and region names come
+from the game in the player's language (`ffxu.places.name`), so the mod carries no game text. The window lists the
+first 8 regions; **Esc › Mods › Primer Guide** has a row for every region (pad and keyboard open them there) and
+**Open / fold the window on the airship screen**.
+
+On the airship's destination screen (the NavMap, map 382) the window shows by itself, guide only, 300 wide, left of the
+Airship Helper's window, folded to its title (`> Al Bhed Primers 19/26`). A click on the title (or the Esc › Mods row)
+opens it; the mod keeps the player's fold for the session through `on_fold`.
 
 ## API version 19
 
@@ -1298,10 +1315,31 @@ Mods** with sections for **Save Block**, **Party Members**, **Kimahri: Ronso Rag
 Minigame**, **Omega Ruins: Fixed Chests**, and **Omega Ruins: Progress (Read-Only)**. Its edit sections stay collapsed
 and greyed while **Allow cheat mods** is off.
 
+## API version 27
+
+`api = 27` in `mod.toml` (lane B399, primer-guide; 25 is blitz-scorers-cheat's, 26 is lane B416 save-editor-1's).
+Everything before stays; older mods (`api <= 26`) see neither addition: no `ffxu.places`, and `on_fold` is not read.
+
+### The game's place names (`ffxu.places.name`)
+
+| Name | What it does |
+| --- | --- |
+| `ffxu.places.name(index)` | The game's own name for place `index` (1..1023; the numbers its save screens and map name rooms by, e.g. 112), in the game's current text language, cleaned of text tags: `"Area - Room"`. `""` when the game has no name for it. `nil, why` with no game loaded or in an FFXU without the dictionary. A bad index is an error. |
+
+A mod can name any room in the player's language without carrying the game's text. Each mod keeps the names it asked
+for (256 at most, then `nil, why`) until the language changes; an answer costs a table lookup after the first.
+
+### Fold callback (`on_fold`)
+
+`on_fold = function(folded) ... end` on a `collapsible` window ([API 24](#api-version-24)) is called after the player
+folds (`true`) or unfolds (`false`) it by its title, under the event budget. Pass the state back as `collapsed` the next
+time the window opens and the player's fold lasts as long as the mod wants (Primer Helper keeps its NavMap window's
+for the session). A value that is not a function is an error.
+
 ## API version 28
 
-`api = 28` in `mod.toml` (lane B421, mix-tracker; API 27 is reserved for lane B399 primer-guide). Everything in API 1 to
-26 stays; older mods (`api <= 27`) see none of the API 28 additions.
+`api = 28` in `mod.toml` (lane B421, mix-tracker). Everything in API 1 to 27 stays; older mods (`api <= 27`) see none of
+the API 28 additions.
 
 ### Draggable & rich windows (`ffxu.ui.window`, `ffxu.ui.scroll`)
 
@@ -1406,6 +1444,17 @@ end)
   `ffxu.state.compilation_sphere` (API 17 isolation, only sphere windows on that screen, the layer's place), and the
   bundled `primer-helper` (window, scan, rows, refusals, both learn buttons, nothing allocated between events);
   `FFXU_PRIMER_SCAN_DIR=<folder of developer saves>` adds the scan's time on them.
+- EditMode `ModdingTests` (API 27, `ModdingApi27Tests.cs`, lane B399): `ffxu.places.name` (API 26 isolation, the
+  game's name, "" for none, kept per mod and asked again when the language changes, bad indices, no game, no service,
+  the 256-name cap, read-only), `on_fold` (called with the new state on each title click, not for an API 26 mod, a
+  non-function refused), and the bundled `primer-helper` guide: `guide.lua`'s 26 primers once each in order with their
+  numerals and known regions, the four missable ones; the grouping for primers I and II known (Known 2/26, the first 8
+  regions in story order with counts, the rest as one line, a click opening one region's spots right under its row
+  with the later regions after them (a click there opens one too), another closing it, an
+  Esc › Mods row opening a region beyond the 8, a region gone when learnt, one line at 26/26, a place without a name);
+  and the NavMap (map 382) window: field only, folded by default, the player's unfold kept across leaving and coming
+  back, Esc › Mods folding it, left of the Airship Helper's window with a gap and clear of the game's list at 16:9 and
+  21:9.
 - EditMode `ModdingTests` (`ModdingCheatToastTests.cs`): a pickup feed in a laid-out panel measures every Primer
   Helper toast and every cheat's refusal (before the grant is queued and when the game thread says no): the toast is
   the mod's name and the reason first, every reason the host and the game can give is said short and shows whole

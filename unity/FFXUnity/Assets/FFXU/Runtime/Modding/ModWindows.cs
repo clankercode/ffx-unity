@@ -398,13 +398,15 @@ namespace FFXU.Modding
                     v.Title.AddToClassList("ui-title");
                     v.Title.style.fontSize = 16; v.Title.style.marginBottom = 4;
                     v.Root.Add(v.Title);
-                    // Lane B395 + B421: non-draggable collapsible windows fold immediately on PointerDown (preserving
-                    // B395 behavior); draggable windows use WindowDrag (drag >= 4px moves, click < 4px folds).
-                    v.Title.RegisterCallback<PointerDownEvent>(e =>
+                    // Lane B395 + B399 + B421: non-draggable collapsible windows fold immediately on PointerDown
+                    // (through _host.ToggleFold for API 27 on_fold); draggable windows use WindowDrag (drag >= 4px
+                    // moves, click < 4px folds via _host.ToggleFold).
+                    var title = v.Title;
+                    title.RegisterCallback<PointerDownEvent>(e =>
                     {
                         if (e.button != 0 || v.Window == null || !v.Window.Collapsible || v.Window.Draggable) return;
                         e.StopPropagation();
-                        v.Window.Collapsed = !v.Window.Collapsed;
+                        _host.ToggleFold(v.Window);
                         ApplyFold(v);
                     });
                     v.Drag = WindowDrag.Attach(
@@ -434,7 +436,7 @@ namespace FFXU.Modding
                         () =>
                         {
                             if (v.Window == null || !v.Window.Collapsible || !v.Window.Draggable) return;
-                            v.Window.Collapsed = !v.Window.Collapsed;
+                            _host.ToggleFold(v.Window);
                             ApplyFold(v);
                         });
                     v.Body = new VisualElement { pickingMode = PickingMode.Ignore };
@@ -1195,7 +1197,7 @@ namespace FFXU.Modding
             if (target == null) return;
             if (l2Edge && target.Window.Collapsible)
             {
-                target.Window.Collapsed = !target.Window.Collapsed;
+                _host.ToggleFold(target.Window);
                 ApplyFold(target);
             }
             if (!target.Window.Collapsed && targetScroll != null)
