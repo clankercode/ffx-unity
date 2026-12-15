@@ -46,3 +46,18 @@ bar up to a cap; never truncate. Tests that fail first for the anchor filter and
   an aeon attack and an aeon overdrive.
 
 Runner: agy Neon or glm54 for 1 (no pictures) + agy for 2; one lane.
+
+## Added 2026-12-16 08:5x (owner reports, builds 202-204, Remastered): the glass blur class
+
+4. `.scratch/owner-2026-12-16c/reports/2026-12-16_0632_mtgz01_a/` (Biran and Yenke Ronso): "the blur / glass behind Yenke here is acting like it's
+   reacting to one pixel or something, it's not blurring properly and is mostly all one color instead of being
+   tint+bg blur." Also `..._0632_mtgz01_a_2/` ("see how the bar looks weird?") and `..._0634_mtgz01_a/` (more).
+5. `.scratch/owner-2026-12-16c/reports/2026-12-16_0826_nagi00_a/` (Stratoavis): "it seems like it might be amplifying or magnifying when it
+   shouldn't. like the partial dark bg there i think is related to the wing." `..._0826_nagi00_a_2/`: "sometimes it
+   works fine though like now."
+6. `.scratch/owner-2026-12-16c/reports/2026-12-16_0727_dome06/` (Yunalesca): "The "Final Form" behind Yunalesca isn't blurry enough. It's soft but
+   not blurry. It should be much blurrier." (B340 final-form-blur drew the watermark.)
+
+Items 2, 4 and 5 are one class: the bar's blur samples a wrong, tiny or magnified source rect (perhaps the sub-bar's
+rect or UV, a mip, or a stale capture). Fix it for every bar and sub-bar, with a test on the sample rect that fails
+first. Item 6: blur the watermark much more.
