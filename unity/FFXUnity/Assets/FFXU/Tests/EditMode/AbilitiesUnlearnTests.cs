@@ -569,6 +569,37 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void TheActionAllocatesNothingPerFrameWhileThePageSitsStill()
+        {
+            // review of B431: SyncAction runs every frame the page is open; a still page (allowed row, refused row, armed
+            // confirm, cheats off) must build no strings.
+            var action = new AbilityPageAction
+            {
+                ModId = "m", ModName = "M", Label = "Unlearn", Cheats = true,
+                Check = (chr, cmd) => new AbilityPageSelection(chr, cmd, "Name" + cmd.ToString("x4"), cmd != Steal, cmd == Steal ? "the last learned ability in its tab" : ""),
+                Run = _ => null,
+            };
+            AbilityPageActions.Set(new[] { action }, cheatsAllowed: true);
+            var page = new AbilitiesPage(new VisualElement(), null);
+            void Still(string what)
+            {
+                page.SyncActionForTest(0); page.SyncActionForTest(0); // warm: the first sync after a change may build text
+                // GC.GetAllocatedBytesForCurrentThread reads 0 in the editor's Mono; the profiler's GC.Alloc count does not
+                int allocs = Allocations.Least(() => { for (int i = 0; i < 100; i++) page.SyncActionForTest(0); });
+                Assert.That(allocs, Is.EqualTo(0), what + ": 100 still frames allocate nothing");
+            }
+            page.RenderStagedForTest(TidusPage(cursorRow: 1), null, new PageText(), classic: false);
+            Still("an allowed row");
+            page.PressActionForTest();
+            Assert.That(page.ActionArmedForTest, Is.True);
+            Still("an armed confirm");
+            page.RenderStagedForTest(TidusPage(cursorRow: 0), null, new PageText(), classic: false);
+            Still("a refused row");
+            AbilityPageActions.Set(new[] { action }, cheatsAllowed: false);
+            Still("cheats off");
+        }
+
+        [Test]
         public void TheActionIsGreyedWithCheatsOffAndHiddenWithoutAModOrInTheTargetWindow()
         {
             var runs = 0;
