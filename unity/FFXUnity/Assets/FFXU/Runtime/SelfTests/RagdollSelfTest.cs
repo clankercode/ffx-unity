@@ -7,6 +7,7 @@ using System.IO;
 using System.Text;
 using FFXU.Api;
 using FFXU.Runtime.Battle.Ragdolls;
+using FFXU.Runtime.Cameras;
 using FFXU.Runtime.UI;
 using FFXU.Runtime.UI.Battle;
 using Unity.Collections;
@@ -84,6 +85,8 @@ namespace FFXU.Runtime
             // lane B345: --ragdoll-census (each front-line fighter KO'd in turn, in the drawing only) or =low (first brought
             // under half its HP by the party's own attacks, so it falls from its low-HP pose)
             _census = GameSettings.Arg("ragdoll-census") is { } census ? census : GameSettings.Flag("ragdoll-census") ? "ko" : null;
+            // lane B425: --ragdoll-shove=N throws each drawing-only KO sideways (N body sizes a second) out of the shot
+            RagdollDirector.SimulatedShove = GameSettings.Float("ragdoll-shove", 0);
             _started = Time.realtimeSinceStartupAsDouble;
             RagdollDirector.Forced = true;
             if (_clipDir != null || _costSeconds > 0) { QualitySettings.vSyncCount = 0; Application.targetFrameRate = FrameRate; }
@@ -552,11 +555,19 @@ namespace FFXU.Runtime
             }
             int hp = Hp(s, battler), max = MaxHp(s, battler);
             bool low = hp > 0 && max > 0 && 2 * hp < max;
+            // lane B425: every part's lowest point against the floor under it (a knee or ribbon held up), and whether
+            // every part of the body is in the drawn camera's frame (the KO framing keeps it there)
+            var (touch, raised) = RagdollDirector.AboveFloor(rig, body.Floor, director);
+            bool allInView = BodyInView(rig);
             Debug.Log($"ffx selftest ragdolls: census {body.Model.Name} battler {battler}: HP {hp}/{max}{(low ? " (low)" : "")}, joints about the "
                 + $"{(rig.FromRest ? "rest" : "fall")} pose, through {(rig.Medium.Water ? "water" : "air")}: most past its limits {over:F1}° ({rig.PartName(worst)}), trunk bend {trunk:F1}°, "
                 + $"mean {mean:F1}°, most {most:F1}°, "
                 + $"lying {spread:F2} of its length, hips {above:F1} above the floor, lowest {lowest:F1}, {inside:F1} inside the arena, "
-                + $"{(inView ? "in" : "OUT OF")} the camera's view, size {rig.Size:F1}");
+                + $"{(inView ? "in" : "OUT OF")} the camera's view, size {rig.Size:F1}; B425: lowest part {touch:F2} and highest part's "
+                + $"bottom {raised:F2} above the floor under them, asleep {Asleep(rig)}, woken {body.Wakes}, whole body "
+                + $"{(allInView ? "in" : "OUT OF")} the drawn frame, KO framing {(KoFraming.Enabled ? "on" : "off")} back {KoFraming.Back:F1} "
+                + $"wider x{KoFraming.Wider:F3} (needs back {KoFraming.NeedBack:F1} x{KoFraming.NeedWider:F3}, reachable {KoFraming.Reachable}, "
+                + $"frames adjusted {KoFraming.FramesAdjusted}, needed {KoFraming.FramesNeeded})");
             if (RagdollRig.LegacyFallRest) return;
             // without the rest pose the joints are about the pose it fell in, and "not curled" would hold by construction
             Verdict(rig.FromRest, $"census {body.Model.Name}: joints made about the rest pose (a rig without it can't be judged)");
@@ -568,7 +579,33 @@ namespace FFXU.Runtime
                 Verdict(lowest > .05f * rig.Size && above < 1.6f * rig.Size && inView && inside > 0,
                     $"census {body.Model.Name} under water: floats off the floor (lowest {lowest:F1}, hips {above:F1}), in view and in the arena");
             else
+            {
                 Verdict(Mathf.Abs(lowest) < 2.5f && inside > 0, $"census {body.Model.Name} in air: on the floor (lowest {lowest:F1}) inside the arena");
+                // lane B425: at rest it lies on the floor: no part held up by cloth, a fiend's body or a stiff knee
+                Verdict(touch <= RagdollDirector.TouchMargin * rig.Size + .25f && raised <= RagdollDirector.RaisedMargin * rig.Size,
+                    $"census {body.Model.Name} in air: lies on the floor (lowest part {touch:F2}, highest part's bottom {raised:F2} above it, "
+                    + $"under {RagdollDirector.TouchMargin * rig.Size + .25f:F2} and {RagdollDirector.RaisedMargin * rig.Size:F2})");
+            }
+        }
+
+        /// <summary>Lane B425: whether any part of the rig sleeps.</summary>
+        private static bool Asleep(RagdollRig rig)
+        {
+            foreach (var part in rig.Parts) if (part.Body != null && part.Body.IsSleeping()) return true;
+            return false;
+        }
+
+        /// <summary>Lane B425: every part's centre inside the drawn camera's frame.</summary>
+        private static bool BodyInView(RagdollRig rig)
+        {
+            if (StateView3D.ClassicCamera is not { } cam) return false;
+            foreach (var part in rig.Parts)
+            {
+                if (part.Body == null) continue;
+                var v = cam.WorldToViewportPoint(part.Body.position);
+                if (!(v.z > 0 && v.x > 0 && v.x < 1 && v.y > 0 && v.y < 1)) return false;
+            }
+            return true;
         }
 
         /// <summary>The census moves to its next fighter (=low: brought down first), or ends.</summary>
