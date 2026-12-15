@@ -1,5 +1,6 @@
-// FFXU (lane B379, mod-toast-fit): a toast a mod raises itself shows at most one row of the pickup feed, cut at a
-// word's end with an ellipsis, and the bundled mods' toast texts fit the row.
+// FFXU (lane B379, mod-toast-fit): every toast a mod can raise shows at most one row of the pickup feed, cut at a word's
+// end with an ellipsis: a mod's own ffxu.ui.toast, a mod that stopped, a refused clip registration, what a cheat did.
+// And every toast text of the bundled mods fits the row, or is listed with how it reads cut.
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -15,12 +16,17 @@ namespace FFXU.Tests
 {
     public sealed partial class ModdingTests
     {
-        /// <summary>grant-ap's name in its mod.toml: the longest of the bundled mods, and the one whose toast B370's
-        /// review saw cut mid-word by the feed's own clip.</summary>
         private const string GrantApName = "Grant AP & Spheres";
 
         /// <summary>grant-ap's toast for AP asked in battle, as its main.lua said it before this lane.</summary>
         private const string GrantApInBattle = GrantApName + ": not in battle (the results pay AP there)";
+
+        /// <summary>What the host keeps of a toast (<c>ModHost.Clip</c>): its first characters and an ellipsis.</summary>
+        private static string Clipped(string s, int most) => s == null ? "" : s.Length <= most ? s : s.Substring(0, most - 1) + "…";
+
+        /// <summary>A mod.toml whose mod has the name given (the tests' own <c>Toml</c> names a mod "Mod &lt;id&gt;").</summary>
+        private static string Named(string id, string name, int api) =>
+            $"id = \"{id}\"\nname = \"{name}\"\nversion = \"1.0\"\napi = {api}\n";
 
         // ---- A mod's own toast ------------------------------------------------------------------------------------
 
@@ -28,28 +34,34 @@ namespace FFXU.Tests
         /// B370's follow-up (a): the host cut its own refusal toasts to the pickup feed's row, but a mod's
         /// <c>ffxu.ui.toast</c> text went to the row as it was said, and grant-ap's "not in battle (the results pay AP
         /// there)" was cut mid-word by the feed's own clip. A long text is now shown at most one row wide: its first words
-        /// and "…", ending at a word's end. A text that leads with the mod's name keeps B370's name rule; a text that fits is
-        /// shown whole, as it was said.
+        /// and "…", ending at a word's end. A text that leads with the mod's name keeps B370's name rule; a text that fits
+        /// is shown whole, as it was said; and what was said is kept whole (<see cref="ModHost.ToastWhole"/>).
         /// </summary>
         [Test]
         public void AModsOwnLongToastIsCutToTheFeedsRowAtAWordsEnd()
         {
             const string id = "talker";
-            // what the mod says, each from its own Esc › Mods action
-            var said = new (string Where, string Text)[]
+            // what the mod says from an action, and how one row of the pickup feed (regular) shows it
+            var said = new (string Where, string Text, string Row)[]
             {
-                ("grant-ap's toast for AP asked in battle", GrantApInBattle),
-                ("a long text that names no mod", "Battle 1 over in 45 s; the party is at 520, 318, 933 and 704 HP, and 2 items dropped"),
-                ("one word too wide for the row", "SupercalifragilisticexpialidociousSupercalifragilisticexpialidocious"),
-                ("capitals", "A MOD WHOSE TOAST GOES ON AND ON AND ON AND ON AND ON"),
-                ("one that fits, the mod's name first", GrantApName + ": not in battle"),
-                ("one that fits, without a name", "Battle 1 starts"),
+                ("grant-ap's toast for AP asked in battle, as it was", GrantApInBattle, "Grant AP &…: not in battle (the results…"),
+                ("a long text that names no mod", "Battle 1 over in 45 s; the party is at 520, 318, 933 and 704 HP, and 2 items dropped",
+                    "Battle 1 over in 45 s; the party is at 520,…"),
+                ("one word too wide for the row", "SupercalifragilisticexpialidociousSupercalifragilisticexpialidocious",
+                    "SupercalifragilisticexpialidociousSupercali…"),
+                ("capitals", "A MOD WHOSE TOAST GOES ON AND ON AND ON AND ON AND ON", "A MOD WHOSE TOAST GOES ON AND…"),
+                ("one that fits, the mod's name first", GrantApName + ": not in battle", GrantApName + ": not in battle"),
+                ("one that fits, without a name", "Battle 1 starts", "Battle 1 starts"),
+                ("grant-ap's toast for AP asked in battle, as it says it now", "Grant AP & Spheres: not in battle (results pay AP)",
+                    "Grant AP &…: not in battle (results pay AP)"),
+                ("no text", "", ""),
+                ("a text past the 120 characters a toast keeps", new string('w', 130), null),   // by the rule only
             };
             var lua = new StringBuilder();
             for (int i = 0; i < said.Length; i++)
                 lua.Append("ffxu.menu.action('t").Append(i).Append("', 'Go', function() ffxu.ui.toast([==[").Append(said[i].Text)
                     .Append("]==]) end)\n");
-            Write(id, lua.ToString(), $"id = \"{id}\"\nname = \"{GrantApName}\"\nversion = \"1.0\"\napi = 12\n");
+            Write(id, lua.ToString(), Named(id, GrantApName, 12));
             var host = Load();
             Assert.That(host.Find(id).Running, Is.True, host.Find(id).Error);
 
@@ -59,7 +71,12 @@ namespace FFXU.Tests
                 for (int i = 0; i < said.Length; i++)
                 {
                     Assert.That(host.RunAction(id, "t" + i), Is.Null, said[i].Where);
-                    string toast = LastToast(_services, id);
+                    string toast = LastToast(_services, id) ?? "";
+                    if (said[i].Row != null && toast != said[i].Row)
+                        problems.Add($"{said[i].Where}: the toast is '{toast}', and one row shows '{said[i].Row}'");
+                    string kept = Clipped(said[i].Text, ModHost.ToastLength);
+                    if (host.ToastWhole(id) != kept)
+                        problems.Add($"{said[i].Where}: the toast kept whole is '{host.ToastWhole(id)}', wanted '{kept}'");
                     if (said[i].Text.StartsWith(GrantApName + ": ", StringComparison.Ordinal))
                         JudgeNameLed(said[i].Where, GrantApName, said[i].Text.Substring(GrantApName.Length + 2), toast, feed, problems, bold: false);
                     else JudgeOnce(said[i].Where, said[i].Text, toast, feed, problems, bold: false);
@@ -116,17 +133,19 @@ namespace FFXU.Tests
             if (kept.Length >= text.Length || !text.StartsWith(kept, StringComparison.Ordinal))
             { problems.Add($"{where}: '{said}' is not the start of '{text}'"); return; }
             int at = kept.Length;
-            while (at < text.Length && text[at] == ' ') at++;
             if (at >= text.Length) { problems.Add($"{where}: '{said}' cuts '{text}' though what is left fits"); return; }
-            if (text[at] == ' ') return;   // a word's end
+            if (text[at] == ' ' || text[at] == '\n' || text[at] == '\r') return;   // a word's end, or a line's
             int space = text.LastIndexOf(' ', at - 1);
             if (space <= 0) return;   // one word, too wide for the row
-            if (Estimate(text.Substring(0, space), bold) >= Estimate(text.Substring(0, at), bold) * 0.6f)
+            if (Estimate(text.Substring(0, space), bold) >= Estimate(text.Substring(0, at), bold) * WordKeep)
                 problems.Add($"{where}: '{said}' is cut inside a word, though '{text.Substring(0, space)}…' would show most of what fits");
         }
 
+        /// <summary>How much of what fits a cut at a word's end keeps at least, as the host's rule has it.</summary>
+        private const float WordKeep = 0.6f;
+
         /// <summary>The host's estimate of a toast's width (<see cref="ModHost.ToastWidth"/>), for the row's weight.</summary>
-        private static float Estimate(string text, bool bold) => ModHost.ToastWidth(text);
+        private static float Estimate(string text, bool bold) => ModHost.ToastWidth(text, bold);
 
         /// <summary>A toast no wider than a pickup feed's row, as its own font draws it.</summary>
         private static void JudgeRowWidth(string where, string toast, FeedMeasure feed, List<string> problems, bool bold)
@@ -134,6 +153,277 @@ namespace FFXU.Tests
             float width = feed.Width(toast, bold);
             if (width > PickupFeed.TextMaxWidth)
                 problems.Add($"{where}: '{toast}' is {width:0} px wide, and a pickup feed row shows {PickupFeed.TextMaxWidth:0} px");
+        }
+
+        // ---- The toasts the host raises for a mod -----------------------------------------------------------------
+
+        /// <summary>
+        /// The other toasts a mod can raise, each through the host as a mod meets it: a mod that stops in its update
+        /// handler, a clip registration the host refuses, and what the game thread did with a cheat the mod asked for.
+        /// Each is cut by the host's rule, fits the pickup feed's row as its own font draws it, and what was said is kept
+        /// whole for the Esc › Mods page's note (<see cref="ModHost.ToastWhole"/>).
+        /// </summary>
+        [Test]
+        public void TheToastsTheHostRaisesForAModAreCutToTheFeedsRowToo()
+        {
+            const string stops = "ffxu.on('update', function() error([==[the update handler could not find the party table it saved at start-up]==]) end)\n";
+            // A short name and the longest name of the bundled mods, for each kind of toast
+            Write("boss", stops, Named("boss", "boss", 1));
+            Write("stoppard", stops, Named("stoppard", GrantApName, 1));
+            const string refuses = "ffxu.menu.action('x', 'Go', function() ffxu.anim.override(true, {}) end)\n";
+            Write("cap", refuses, Named("cap", "cap", 12));
+            Write("clipper", refuses, Named("clipper", GrantApName, 12));
+            var svc = new CheatServices { Allowed = true };
+            _services = svc;
+            Write("ok", "ffxu.log('q:' .. tostring(ffxu.cheats.grant_ap(0, 1000)))", Api12Toml("ok", true));
+            var host = Load();
+            foreach (string id in new[] { "boss", "stoppard", "cap", "clipper", "ok" })
+                Assert.That(host.Find(id).Running, Is.True, id + ": " + host.Find(id).Error);
+
+            var problems = new List<string>();
+            using (var feed = new FeedMeasure())
+            {
+                // Stopped (bold): the mod's name and "stopped", then the error from its start, cut where the row ends.
+                // What the host says is "Mod <name> stopped: " and the error's first 120 characters. Lua's error starts
+                // with its place ("update: boss/main.lua:(1,34-114): …"), one word too wide for what is left of the row
+                host.Fire(ModEvent.Update);
+                foreach (var (id, name, row) in new[] { ("boss", "boss", "Mod boss stopped: update:…"), ("stoppard", GrantApName, "Mod Grant AP & Spheres stopped:…") })
+                {
+                    var m = host.Find(id);
+                    Assert.That(m.Running, Is.False, id + " stopped");
+                    Assert.That(m.Error, Is.Not.Empty, id + ": why it stopped");
+                    string whole = "Mod " + name + " stopped: " + Clipped(m.Error, ModHost.ToastLength);
+                    string toast = LastToast(svc, id) ?? "";
+                    if (toast != row) problems.Add($"{id} stopped: the toast is '{toast}', and one row shows '{row}'");
+                    string kept = Clipped(whole, ModHost.ToastLength);
+                    if (host.ToastWhole(id) != kept)
+                        problems.Add($"{id} stopped: the toast kept whole is '{host.ToastWhole(id)}', wanted '{kept}'");
+                    JudgeOnce(id + " stopped", whole, toast, feed, problems, bold: true);
+                }
+
+                // A refused clip registration (bold): the name, the call, then as much of the reason as fits
+                const string reason = "ffxu.anim.override: motion must be 'model:number' such as 'c001:0x1040' or a number";
+                foreach (var (id, who, row) in new[] { ("cap", "Mod cap", "Mod cap: ffxu.anim.override: motion…"), ("clipper", "Mod " + GrantApName, "Mod Grant…: ffxu.anim.override:…") })
+                {
+                    Assert.That(host.RunAction(id, "x"), Is.Null, id);
+                    string toast = LastToast(svc, id);
+                    if (toast != row) problems.Add($"{id}: the toast is '{toast}', and one row shows '{row}'");
+                    if (host.ToastWhole(id) != who + ": " + reason)
+                        problems.Add($"{id}: the toast kept whole is '{host.ToastWhole(id)}', wanted '{who}: {reason}'");
+                    JudgeNameLed(id + " refused clip", who, reason, toast, feed, problems, bold: true);
+                }
+
+                // What the game thread did with a cheat (regular): what was done, under the mod's name
+                host.PollCheats();
+                svc.Answers[1] = "{\"ok\":true,\"members\":[{\"chr\":0,\"added\":1000,\"dropped\":0,\"level_before\":3,\"level_after\":5," +
+                    "\"ap_before\":10,\"ap_after\":30}]}";
+                host.PollCheats();
+                const string done = "grant AP Tidus S.Lv 3 → 5 (+1,000 AP)";
+                string answer = LastToast(svc, "ok");
+                if (answer != "Mod ok: grant AP Tidus S.Lv 3 → 5…") problems.Add($"the grant's toast is '{answer}', and one row shows 'Mod ok: grant AP Tidus S.Lv 3 → 5…'");
+                if (host.ToastWhole("ok") != "Mod ok: " + done) problems.Add($"the grant's toast kept whole is '{host.ToastWhole("ok")}', wanted 'Mod ok: {done}'");
+                JudgeNameLed("the grant that went through", "Mod ok", done, answer, feed, problems, bold: false);
+            }
+            Assert.That(problems, Is.Empty);
+        }
+
+        /// <summary>
+        /// The census of the class, read from the sources: every toast the host shows for a mod comes from one place,
+        /// <c>ModHost.Toast(mod, row, error, whole)</c>, and every text it is given was cut by the host first; and the
+        /// mod runtime has one way into the pickup feed. A new call that goes past either fails here.
+        /// </summary>
+        [Test]
+        public void EveryToastTheHostShowsForAModGoesThroughTheHostsCut()
+        {
+            string folder = Path.Combine(Application.dataPath, "FFXU", "Runtime", "Modding");
+            const string helper = "private void Toast(Mod m, string row, bool error, string whole = null)";
+            const string feedCall = "_services.Toast(";
+            var call = new Regex(@"(?<![\w.])Toast\(m,\s*(?<first>\w+)", RegexOptions.CultureInvariant);
+            var cutBy = new HashSet<string>(StringComparer.Ordinal) { "ModToast", "FitToast", "CheatRefusalToast", "CutTo" };
+            int shown = 0, calls = 0, rows = 0;
+            var problems = new List<string>();
+            foreach (string file in Directory.GetFiles(folder, "*.cs", SearchOption.AllDirectories))
+            {
+                string src = File.ReadAllText(file);
+                string name = Path.GetFileName(file);
+                if (Path.GetDirectoryName(file) == folder && name.StartsWith("ModHost", StringComparison.Ordinal))
+                {
+                    int at = src.IndexOf(helper, StringComparison.Ordinal);
+                    foreach (Match m in Regex.Matches(src, @"_services\.Toast\("))
+                    {
+                        shown++;
+                        if (at < 0 || m.Index != src.IndexOf(feedCall, at, StringComparison.Ordinal))
+                            problems.Add($"{name}: a toast is shown from outside {helper}");
+                    }
+                    foreach (Match m in call.Matches(src))
+                    {
+                        if (!cutBy.Contains(m.Groups["first"].Value)) problems.Add($"{name}: '{m.Value}' shows a toast the host has not cut");
+                        calls++;
+                    }
+                }
+                foreach (Match m in Regex.Matches(src, @"\b(?:feed|Pickups)\.Add\("))
+                {
+                    rows++;
+                    if (name != "ModRuntime.cs" || src.IndexOf("public void Toast(string modId, string text, bool error)", StringComparison.Ordinal) < 0
+                        || !src.Substring(m.Index, Math.Min(64, src.Length - m.Index)).StartsWith("feed.Add(error ? (byte)10 : (byte)1, 0, 1, text", StringComparison.Ordinal))
+                        problems.Add($"{name}: a row of the pickup feed is added outside ModRuntime.Toast");
+                }
+            }
+            TestContext.Out.WriteLine($"{shown} place shows a toast, {calls} calls of it, {rows} way into the feed");
+            Assert.That(shown, Is.EqualTo(1), "one place shows a toast: the helper");
+            Assert.That(calls, Is.EqualTo(6), "a mod's own toast, a stopped mod, a refused clip, a refused cheat, and a cheat's two answers");
+            Assert.That(rows, Is.EqualTo(1), "the mod runtime's one way into the pickup feed");
+            Assert.That(problems, Is.Empty);
+        }
+
+        // ---- "who: what" on one row -------------------------------------------------------------------------------
+
+        /// <summary>
+        /// How a "who: what" toast reads on one row, pinned (<see cref="ModHost.FitToast"/>). B370's rule beside a name
+        /// at least <c>NameLeast</c> wide: what is cut first and shows whole when it can, and who is cut to what is left
+        /// (a refusal's reason matters more than the mod's name). Lane B379 beside a narrower name, as most mods' are:
+        /// the name takes only what it is, and the rest of the row goes to what: B370's rule kept 110 px for it
+        /// although it is narrower than that.
+        /// </summary>
+        [Test]
+        public void AWhoWhatToastKeepsTheNameRuleAndLeavesTheRowToWhatBesideANarrowName()
+        {
+            const string anim = "ffxu.anim.override: motion must be 'model:number' such as 'c001:0x1040' or a number";
+            var read = new (string Who, string What, bool Bold, string Row)[]
+            {
+                // B370's rule
+                ("Mod plain-cprim", "not a cheat mod", true, "Mod plain-cprim: not a cheat mod"),
+                (GrantApName, "nothing new in saves", true, "Grant AP &…: nothing new in saves"),
+                ("Mod " + GrantApName, anim, true, "Mod Grant…: ffxu.anim.override:…"),
+                ("Mod cap", "no such party member (mask 0x80; members are 0 Tidus .. 6 Rikku)", true, "Mod cap: no such party member…"),
+                // B379: the same call refused for a narrow name, and a grant's answer under one
+                ("Mod cap", anim, true, "Mod cap: ffxu.anim.override: motion…"),
+                ("Mod ok", "grant AP Tidus S.Lv 3 → 5 (+1,000 AP)", false, "Mod ok: grant AP Tidus S.Lv 3 → 5…"),
+                (GrantApName, "not in battle", false, "Grant AP & Spheres: not in battle"),
+                (GrantApName, "grant 99 Power Spheres", false, "Grant AP &…: grant 99 Power Spheres"),
+            };
+            var problems = new List<string>();
+            using (var feed = new FeedMeasure())
+            {
+                foreach (var (who, what, bold, row) in read)
+                {
+                    string toast = ModHost.FitToast(who, what, bold);
+                    if (toast != row) problems.Add($"'{who}: {what}': the toast is '{toast}', and one row shows '{row}'");
+                    JudgeNameLed($"'{who}: {what}'", who, what, toast, feed, problems, bold);
+                }
+                // The refusals B370 builds are the same toasts
+                if (ModHost.CheatRefusalToast("plain-cprim", ModHost.CheatsNotAsked) != "plain-cprim: not a cheat mod")
+                    problems.Add("CheatRefusalToast no longer fits its toast");
+                if (ModHost.CheatRefusalToast(GrantApName, ModHost.NothingNewReason) != "Grant AP &…: nothing new in saves")
+                    problems.Add("CheatRefusalToast no longer fits its toast");
+
+                // A mod's own toast (<see cref="ModHost.ModToast"/>): the name rule when it leads with the mod's own name,
+                // the row's cut when it leads with another mod's, or with none; and where a line break or a tab is in it
+                var own = new (string Name, string Text, string Row)[]
+                {
+                    (GrantApName, GrantApInBattle, "Grant AP &…: not in battle (the results…"),
+                    ("Mod talker", GrantApInBattle, "Grant AP & Spheres: not in battle (the…"),
+                    (GrantApName, GrantApName + ":", GrantApName + ":"),
+                    (GrantApName, null, ""),
+                    (GrantApName, "   ", "   "),
+                    // A pickup feed row is one line: a first line that fits ends in an ellipsis where the second begins
+                    (GrantApName, "Saved the game now, autosave 14.\nSupercalifragilisticexpialidociousSupercalifragilisticexpialidocious",
+                        "Saved the game now, autosave 14.…"),
+                    (GrantApName, "A first line that goes on and on and on and on and on and on\nsecond line",
+                        "A first line that goes on and on and on…"),
+                    // A tab is wider than a letter: it is counted, and stays in the text
+                    (GrantApName, "Tabs\there\tand\tthere keep going on and on past the row's end, surely they do",
+                        "Tabs\there\tand\tthere keep going…"),
+                };
+                foreach (var (name, text, row) in own)
+                {
+                    string toast = ModHost.ModToast(name, text);
+                    if (toast != row) problems.Add($"'{name}' saying '{text}': the toast is '{toast}', and one row shows '{row}'");
+                }
+            }
+            Assert.That(problems, Is.Empty);
+        }
+
+        // ---- The width of a regular row ---------------------------------------------------------------------------
+
+        /// <summary>
+        /// The host estimates a toast's width instead of measuring it (<see cref="ModHost.ToastWidth"/>: it has no
+        /// font). A mod's own toast and a grant's answer are drawn regular, each letter 1.25 px narrower than the bold
+        /// table of B370 says (lane B379 has a regular table for them). The estimate must never be under what the pickup
+        /// feed's row draws, or a toast it lets through would be cut by the row; and not far over, or toasts are cut for
+        /// nothing. Held to the feed's own font on every ASCII character and on words of every letter.
+        /// </summary>
+        [Test]
+        public void TheHostsRegularToastWidthIsNeverUnderWhatTheFeedDraws()
+        {
+            var under = new List<string>();
+            var over = new List<string>();
+            var wider = new List<string>();
+            const float slack = 0.26f;   // the table rounds each character up to a quarter pixel
+            using (var feed = new FeedMeasure())
+            {
+                // every ASCII character from '!' to '~', twenty times over
+                for (int c = 33; c < 127; c++)
+                {
+                    string twenty = new string((char)c, 20);
+                    JudgeGlyph(((char)c).ToString(), feed.Width(twenty, false) / 20, ModHost.ToastWidth(twenty, false) / 20, slack, under, over);
+                }
+                // The space: a row collapses a run of spaces, so it is measured between letters
+                const string spaced = "n n n n n n n n n n", plain = "nnnnnnnnnn";
+                JudgeGlyph("space", (feed.Width(spaced, false) - feed.Width(plain, false)) / 9, ModHost.ToastWidth(" ", false), slack, under, over);
+
+                // Words of every letter (B370's alphabet, another seed), with B370's tolerances
+                var random = new System.Random(379);
+                const string letters = "abcdefghij klmnopqrstuvwxyzABC DEFGHIJKLMNOPQRSTUVWXYZ0123456789&.,'-";
+                for (int i = 0; i < 240; i++)
+                {
+                    int length = 4 + random.Next(40);
+                    var chars = new char[length];
+                    for (int j = 0; j < length; j++) chars[j] = letters[random.Next(letters.Length)];
+                    string text = new string(chars).Trim();
+                    if (text.Length == 0) continue;
+                    float real = feed.Width(text, false), estimate = ModHost.ToastWidth(text, false);
+                    if (estimate < real - 1f) under.Add($"'{text}': estimated {estimate:0.0} px, drawn {real:0} px");
+                    else if (estimate > real * 1.1f + 6f) over.Add($"'{text}': estimated {estimate:0.0} px, drawn {real:0} px");
+                }
+
+                // Outside ASCII every character counts as a wide capital's (B370's rule), the ellipsis the cut adds too.
+                // Pinned for the signs a toast meets; the rest are printed to be asked about.
+                const string signs = "…éö×→–\u2019テ🎉ｱ";   // the ellipsis, accents, a times sign, an arrow, a dash, a right quote
+                for (int i = 0; i < signs.Length; i += char.IsSurrogatePair(signs, i) ? 2 : 1)
+                {
+                    string sign = char.IsSurrogatePair(signs, i) ? signs.Substring(i, 2) : signs[i].ToString();
+                    float real = feed.Width("ab" + sign + "cd", false) - feed.Width("abcd", false);
+                    float estimate = ModHost.ToastWidth(sign, false);
+                    TestContext.Out.WriteLine($"sign U+{char.ConvertToUtf32(signs, i):X4} drawn {real:0.00} px, counted {estimate:0.00} px");
+                    if (!char.IsSurrogatePair(signs, i) && i < 6 && real > estimate + 1f)
+                        wider.Add($"U+{char.ConvertToUtf32(signs, i):X4}: drawn {real:0.00} px, counted {estimate:0.00} px");
+                }
+                // A tab is drawn wider than any letter, so the host counts it as one. A line break counts as a space's
+                // width: the row is one line, and a toast too wide for it ends at a line break before it goes past one
+                // (pinned by AWhoWhatToastKeepsTheNameRuleAndLeavesTheRowToWhatBesideANarrowName)
+                string broken = "ab\ncd", tabbed = "ab\tcd", withSpace = "ab cd", none = "abcd";
+                foreach (bool weight in new[] { false, true })
+                {
+                    float tabReal = feed.Width(tabbed, weight) - feed.Width(none, weight);
+                    float tabCounted = ModHost.ToastWidth(tabbed, weight) - ModHost.ToastWidth(none, weight);
+                    if (tabCounted < tabReal - 0.02f)
+                        wider.Add($"a tab, {(weight ? "bold" : "regular")}: drawn {tabReal:0.00} px, counted {tabCounted:0.00} px");
+                }
+                TestContext.Out.WriteLine($"a line break: '{broken}' drawn {feed.Width(broken, false):0.00} px, counted {ModHost.ToastWidth(broken, false):0.00} px; "
+                    + $"a tab: drawn {feed.Width(tabbed, false):0.00} px, counted {ModHost.ToastWidth(tabbed, false):0.00} px; a space: drawn {feed.Width(withSpace, false):0.00} px; "
+                    + $"none: {feed.Width(none, false):0.00} px");
+            }
+            Assert.That(under, Is.Empty, "the estimate is under what the row draws");
+            Assert.That(over, Is.Empty, "the estimate is far over what the row draws");
+            Assert.That(wider, Is.Empty, "a sign is drawn wider than the host counts it");
+        }
+
+        /// <summary>One character's advance: the host's estimate against the row's, to a quarter pixel.</summary>
+        private static void JudgeGlyph(string what, float real, float estimate, float slack, List<string> under, List<string> over)
+        {
+            if (estimate < real - 0.02f) under.Add($"'{what}': estimated {estimate:0.000} px, drawn {real:0.000} px");
+            else if (estimate > real + slack) over.Add($"'{what}': estimated {estimate:0.000} px, drawn {real:0.000} px");
         }
 
         // ---- The bundled mods -------------------------------------------------------------------------------------
@@ -149,7 +439,19 @@ namespace FFXU.Tests
                     { "a scan is already running", "primer data is not available in this FFXU", "the scan was refused" },
             };
 
+        /// <summary>
+        /// The bundled toast texts that are cut, with how the row shows them. Each reads well enough to stay as it is:
+        /// the first's reason shows whole beside the start of the mod's name; the second cannot be said in this FFXU (its
+        /// reason is the host's for a runtime without primer data, and <c>ModRuntime</c> has them).
+        /// </summary>
+        private static readonly Dictionary<string, string> CutAndListed = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["Grant AP & Spheres: not in battle (results pay AP)"] = "Grant AP &…: not in battle (results pay AP)",
+            ["Primer Helper: primer data is not available in this FFXU"] = "Primer…: primer data is not available…",
+        };
+
         private static readonly Regex ToastCall = new Regex(@"ffxu\.ui\.toast\s*\(", RegexOptions.CultureInvariant);
+        private static readonly Regex TomlName = new Regex(@"^name\s*=\s*""(?<name>[^""]*)""", RegexOptions.Multiline | RegexOptions.CultureInvariant);
 
         /// <summary>
         /// Every <c>ffxu.ui.toast</c> call in the bundled mods' Lua, as (mod id, text): a literal as it is written, and for
@@ -238,33 +540,51 @@ namespace FFXU.Tests
         }
 
         /// <summary>
-        /// B370's follow-up (a), the bundled mods: every toast their Lua can raise shows whole on the pickup feed's row, as
-        /// the feed's own font draws it (a mod's toast is drawn regular), or is one this test has listed with how it reads
-        /// when cut. Prints each one's width; and every ASCII character's advance as the row draws it, for the host's width
-        /// table (<c>ModdingToastWidthTests</c>).
+        /// B370's follow-up (a), the bundled mods: every toast their Lua can raise shows whole on the pickup feed's row,
+        /// as the feed's own font draws it (a mod's toast is drawn regular), or is one this test has listed with how it
+        /// reads when cut (<see cref="CutAndListed"/>), and that reading fits the row. A text cut any other way fails
+        /// here: it is shortened where it reads badly, or listed.
         /// </summary>
         [Test]
-        public void EveryBundledToastFitsTheFeedsRow()
+        public void EveryBundledToastFitsTheFeedsRowOrIsListedWithHowItReadsCut()
         {
             var problems = new List<string>();
-            int calls = 0, cut = 0;
+            string mods = Path.Combine(Application.streamingAssetsPath, "mods");
+            var names = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (string toml in Directory.GetFiles(mods, "mod.toml", SearchOption.AllDirectories))
+            {
+                Match m = TomlName.Match(File.ReadAllText(toml));
+                if (m.Success) names[Path.GetFileName(Path.GetDirectoryName(toml))] = m.Groups["name"].Value;
+            }
+            int texts = 0, cut = 0, listed = 0;
             using (var feed = new FeedMeasure())
             {
                 foreach (var (mod, text, where) in BundledToasts(problems))
                 {
-                    calls++;
-                    if (feed.Fits(text, false)) continue;
+                    texts++;
+                    if (!names.TryGetValue(mod, out string name)) { problems.Add($"{where}: no name in the mod.toml of '{mod}'"); continue; }
+                    string row = ModHost.ModToast(name, text);
+                    float width = feed.Width(text, false);
+                    string px = $"{width:0} px";
+                    if (row == text)
+                    {
+                        if (width > PickupFeed.TextMaxWidth)
+                            problems.Add($"{where} ({name}): '{text}' is {px} wide, and the host did not cut it");
+                        continue;
+                    }
                     cut++;
-                    problems.Add($"{where} ({mod}): '{text}' is {feed.Width(text, false):0} px wide, and a pickup feed row shows {PickupFeed.TextMaxWidth:0} px");
-                }
-                for (int c = 32; c < 127; c++)
-                {
-                    string twenty = new string((char)c, 20);
-                    TestContext.Out.WriteLine($"glyph U+{c:X4} {(char)c} regular {feed.Width(twenty, false) / 20:0.000} bold {feed.Width(twenty, true) / 20:0.000}");
+                    if (!CutAndListed.TryGetValue(text, out string reads))
+                    { problems.Add($"{where} ({name}): '{text}' is {px} wide and is cut to '{row}': not listed"); continue; }
+                    listed++;
+                    TestContext.Out.WriteLine($"cut: '{text}' reads '{row}' ({feed.Width(row, false):0} px)");
+                    if (row != reads) problems.Add($"{where} ({name}): '{text}' now reads '{row}', and is listed as '{reads}'");
+                    if (text.StartsWith(name + ": ", StringComparison.Ordinal))
+                        JudgeNameLed(where, name, text.Substring(name.Length + 2), row, feed, problems, bold: false);
+                    else JudgeOnce(where, text, row, feed, problems, bold: false);
                 }
             }
-            TestContext.Out.WriteLine($"{calls} toast texts, {cut} cut");
-            Assert.That(calls, Is.GreaterThanOrEqualTo(6), "the bundled toast texts this test reads");
+            TestContext.Out.WriteLine($"{texts} toast texts, {cut} cut, {listed} listed");
+            Assert.That(texts, Is.EqualTo(6), "the bundled toast texts this test reads");
             Assert.That(problems, Is.Empty);
         }
     }

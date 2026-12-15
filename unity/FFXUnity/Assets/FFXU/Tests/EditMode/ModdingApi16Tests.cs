@@ -299,7 +299,8 @@ ffxu.cheats.grant_item({'power_sphere', 'mana_sphere'}, 99, function() ffxu.log(
             host.PollCheats();
             Assert.That(cheats.Logs("edge"), Does.Not.Contain("cb-should-not-run"));
             Assert.That(cheats.Logs("edge"), Does.Contain("cheat grant item: Power Sphere 2 → 99 (+97, 2 past 99 dropped); Mana Sphere 0 → 99 (+99)"));
-            Assert.That(cheats.Calls, Has.Some.Contains("Power Sphere →99 (+97), Mana Sphere →99 (+99)"));
+            // The toast is cut to the pickup feed's one row at a word's end (lane B379); the log line keeps the whole
+            Assert.That(cheats.Calls, Has.Some.EqualTo("toast edge: Mod edge: Power Sphere →99 (+97),…"));
         }
 
         [Test]
@@ -353,7 +354,8 @@ ffxu.cheats.grant_item('power_sphere', 1, function() ffxu.log('cb:' .. tostring(
             Assert.That(host.RunActionButton("grant-ap", "party-ap-row", "100"), Is.Null);
             Assert.That(cheats.ItemGrants.Count, Is.EqualTo(grantsAtLoad), "grant-ap must refuse spheres synchronously in battle");
             Assert.That(cheats.ApGrants, Is.Empty, "grant-ap must refuse AP synchronously in battle");
-            Assert.That(cheats.Calls, Has.Some.Contains("toast grant-ap: Grant AP & Spheres: not in battle"));
+            // Its text leads with the mod's name, so the host keeps the reason whole and cuts the name (lane B379)
+            Assert.That(cheats.Calls, Has.Some.Contains("toast grant-ap: Grant AP &…: not in battle (results pay AP)"));
 
             // Pending grant callback also sees fresh state
             _state.Map = 225;
