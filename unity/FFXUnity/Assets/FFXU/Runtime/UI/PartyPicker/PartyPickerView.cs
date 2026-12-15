@@ -1038,9 +1038,9 @@ namespace FFXU.Runtime.UI.PartyPicker
 
         /// <summary>
         /// Review B426: the most a single member is pulled back (drawn smaller than the lineup) before the whole
-        /// single-row lineup is made shorter instead, so bodies stay within ~13% of each other's size.
+        /// single-row lineup is made shorter instead, so a pulled-back member is drawn at no less than 80% of the others' size.
         /// </summary>
-        internal const float MaxLineupPullBack = 1.15f;
+        internal const float MaxLineupPullBack = 1.25f;
 
         /// <summary>
         /// Review B426: the tallest model height (panel px) at which a member whose measured body+gear span is
