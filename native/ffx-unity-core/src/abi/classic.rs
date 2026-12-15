@@ -216,7 +216,7 @@ pub unsafe extern "C" fn ffxu_decode_text(
         let result = (|| {
             Ok::<_, &'static str>(
                 classic()
-                    .decode(unsafe { string(language)? }, unsafe { input(text, len)? })
+                    .decode_for_display(unsafe { string(language)? }, unsafe { input(text, len)? })
                     .unwrap_or_default(),
             )
         })();
@@ -1028,5 +1028,42 @@ mod tests {
             assert_eq!(ffxu_classic_model_bases(std::ptr::null(), std::ptr::null_mut(), 0), -1);
             assert_eq!(ffxu_classic_model_bases(c"no-such-model".as_ptr(), std::ptr::null_mut(), 0), -1);
         }
+    }
+
+    #[test]
+    fn decode_text_turns_opening_double_quotes_by_context() {
+        let Some(game) = crate::test_support::game_dir("abi::classic::decode_text_turns_opening_double_quotes_by_context") else {
+            return;
+        };
+        let cache = std::env::temp_dir().join(format!("ffxu-quote-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&cache);
+        std::fs::create_dir_all(&cache).unwrap();
+        let dir_c = std::ffi::CString::new(game.to_str().unwrap()).unwrap();
+        let cache_c = std::ffi::CString::new(cache.to_str().unwrap()).unwrap();
+        assert_eq!(unsafe { ffxu_classic_open(null_mut(), dir_c.as_ptr(), cache_c.as_ptr()) }, 1);
+
+        // Western game bytes for: Yuna "Yunie"
+        // Table slots: Y=0x38(0x68), u=0x54(0x84), n=0x4d(0x7d), a=0x40(0x70), space=0x0a(0x3a),
+        // straight quote=0x0c(0x3c), i=0x48(0x78), e=0x44(0x74)
+        let bytes: &[u8] = &[0x68, 0x84, 0x7d, 0x70, 0x3a, 0x3c, 0x68, 0x84, 0x7d, 0x78, 0x74, 0x3c];
+        let mut out = [0 as c_char; 128];
+        let n = unsafe {
+            ffxu_decode_text(
+                null_mut(),
+                bytes.as_ptr(),
+                bytes.len() as u32,
+                c"us".as_ptr(),
+                out.as_mut_ptr(),
+                out.len() as u32,
+            )
+        };
+        assert!(n > 0, "ffxu_decode_text returned {n}");
+        let decoded = unsafe { std::ffi::CStr::from_ptr(out.as_ptr()) }.to_str().unwrap();
+        assert_eq!(
+            decoded,
+            "Yuna \u{201c}Yunie\u{201d}",
+            "ffxu_decode_text must turn opening straight quotes (0x0c) into U+201C"
+        );
+        let _ = std::fs::remove_dir_all(&cache);
     }
 }
