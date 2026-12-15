@@ -26,9 +26,23 @@
 //! Each change of the game's refusal (its reason and level) is logged once: `ffxu speed-up: ...`.
 //! `FFXU_SPEED_UP_REFUSALS=1` (the player's `--speed-up-refusals`) keeps the game's answer at every speed (the "before"
 //! of an A/B).
+//!
+//! **The fold's size** (lane B443, the owner's dome06 report: "when running through yunalesca fight at high speed, some
+//! of the animations look much framier instead of smooth and sped up"). `Sg_FrameSync` folds the frames due since the
+//! last update, up to its own cap of 0.3 s (9 ticks). In a heavy battle the host's time for one update grows with the
+//! ticks folded into it (test-box, Yunalesca: about 11-16 ms a tick), so a slow update leaves more ticks due for the next:
+//! at ×2 and ×4 every update ran 7-9 ticks and only 7-9 updates came a second. FFXU draws the moments between two
+//! updates by blending them, and 0.25 s apart a blend is a straight line where the game moved in an arc or turned back:
+//! the poses look stepped even though nothing holds still. Folding more ticks into one update buys almost no speed
+//! there (the box ran about 61 ticks a second at ×2 and at ×4 alike). So above ×1 the frame's `dt` is capped
+//! ([`fold_cap`]) so one update's predicted host work stays within [`FOLD_BUDGET`]: the per-tick cost is learned from
+//! the updates that folded ([`Fold`]), never fewer than 2 ticks, never more than the game's 9. A light room never
+//! reaches the cap (Garuda at ×4: 1.4 ticks an update). `FFXU_SPEED_FOLD` (the player's `--speed-fold=`) is `auto`
+//! (the default), `off` (the game's 9, the "before"), or a fixed number of ticks.
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Instant;
 
 use ffx_bridge::Mem;
 use ffx_host::exec::{Exec, Next};
@@ -220,6 +234,221 @@ pub fn register(table: &mut Table) {
         *l = None;
     }
     assert!(table.chain(CAN_SPEED_UP, Link::Rust(can_speed_up)));
+    let mode = FoldMode::parse(std::env::var("FFXU_SPEED_FOLD").ok().as_deref());
+    if let Ok(mut f) = FOLD.lock() {
+        let mut fold = Fold::new(mode);
+        fold.report = std::env::var_os("FFXU_SPEED_FOLD").is_some();
+        *f = Some(fold);
+    }
+    assert!(table.chain(FRAME_SYNC, Link::Rust(frame_sync)));
+}
+
+/// `Sg_FrameSync(dt)` (`0x00821e80`, cdecl; `dt` the frame's seconds as `f32`, capped there at 0.3 s = 9 ticks).
+pub const FRAME_SYNC: u32 = 0x0082_1e80;
+/// `g_VoiceHold`: the ticks left in this frame's fold (0 at a frame's first `Sg_FrameSync`).
+const FS_VOICE_HOLD: u32 = 0x012f_b808;
+/// `g_SyncOn`: a voice-synced cut scene (its ticks follow the sync clock, never capped here).
+const FS_SYNC_ON: u32 = 0x012f_b8a0;
+/// The game's own cap on one fold, in ticks (0.3 s at 30 ticks a second).
+pub const MOST_TICKS: f64 = 9.0;
+/// The fewest ticks a capped fold keeps: at ×2 a host that keeps up folds 2.
+pub const LEAST_TICKS: f64 = 2.0;
+/// One update's host time the fold aims to stay within, in seconds (20 updates a second).
+pub const FOLD_BUDGET: f64 = 0.05;
+
+/// How the fold is sized above ×1 (`FFXU_SPEED_FOLD`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum FoldMode {
+    /// The game's own cap (9 ticks): the "before".
+    Off,
+    /// A fixed cap in ticks (2 to 9).
+    Fixed(f64),
+    /// Learned from the host's time per tick ([`fold_cap`]).
+    Auto,
+}
+
+impl FoldMode {
+    /// `off`, a number of ticks (clamped to 2..=9) or anything else: `Auto`.
+    #[must_use]
+    pub fn parse(v: Option<&str>) -> Self {
+        match v.map(str::trim) {
+            Some("off" | "0") => Self::Off,
+            Some(n) => n
+                .parse::<f64>()
+                .ok()
+                .filter(|t| t.is_finite())
+                .map_or(Self::Auto, |t| Self::Fixed(t.clamp(LEAST_TICKS, MOST_TICKS))),
+            None => Self::Auto,
+        }
+    }
+}
+
+/// The most ticks one update may fold when a tick costs `per_tick` seconds of host time: as many as fit in `budget`,
+/// 2 to 9 (9 while the cost is not known).
+#[must_use]
+pub fn fold_cap(per_tick: f64, budget: f64) -> f64 {
+    if !per_tick.is_finite() || per_tick <= 0.0 {
+        return MOST_TICKS;
+    }
+    (budget / per_tick).floor().clamp(LEAST_TICKS, MOST_TICKS)
+}
+
+/// The frame's `dt` with the fold capped at `cap` ticks above ×1 (unchanged at ×1 and below, and when smaller).
+#[must_use]
+pub fn capped_dt(dt: f32, speed: f64, cap: f64) -> f32 {
+    if speed <= 1.0 || !dt.is_finite() {
+        return dt;
+    }
+    #[allow(clippy::cast_possible_truncation)] // 2/30 to 9/30
+    let most = (cap / 30.0) as f32;
+    dt.min(most)
+}
+
+/// The host's time per folded tick, learned from the updates that folded 2 or more.
+#[derive(Debug, Clone)]
+pub struct Fold {
+    mode: FoldMode,
+    /// Host seconds per tick (an average that forgets: a quarter of each new update).
+    per_tick: f64,
+    last: Option<Instant>,
+    last_ticks: f64,
+    cap: f64,
+    /// `FFXU_SPEED_FOLD` was given: log a tally every [`TALLY_SECONDS`] (the A/B's measure).
+    report: bool,
+    tally: Tally,
+}
+
+/// Seconds between the A/B tally lines.
+pub const TALLY_SECONDS: f64 = 5.0;
+
+/// Updates and ticks the game ran since the last tally line, above ×1.
+#[derive(Debug, Clone, Default)]
+pub struct Tally {
+    start: Option<Instant>,
+    updates: u32,
+    ticks: u32,
+    most: u32,
+}
+
+impl Fold {
+    #[must_use]
+    pub fn new(mode: FoldMode) -> Self {
+        Self {
+            mode,
+            per_tick: 0.0,
+            last: None,
+            last_ticks: 0.0,
+            cap: MOST_TICKS,
+            report: false,
+            tally: Tally::default(),
+        }
+    }
+
+    /// The game folded `ticks` into this update (its `g_VoiceHold` after `Sg_FrameSync`): kept for the next
+    /// update's [`Fold::learn`], and counted for the tally line when reporting.
+    fn folded(&mut self, ticks: u32, now: Instant, speed: f64) {
+        self.last_ticks = f64::from(ticks);
+        if !self.report || speed <= 1.0 {
+            self.tally = Tally::default();
+            return;
+        }
+        let t = &mut self.tally;
+        let start = *t.start.get_or_insert(now);
+        t.updates += 1;
+        t.ticks += ticks;
+        t.most = t.most.max(ticks);
+        let secs = now.duration_since(start).as_secs_f64();
+        if secs >= TALLY_SECONDS {
+            eprintln!(
+                "ffxu speed-fold: tally x{speed:.2} {:?}: {:.1} updates/s, {:.1} ticks/s, {:.2} ticks an update \
+                 (most {}), cap {:.0}, {:.1} ms a tick",
+                self.mode,
+                f64::from(t.updates) / secs,
+                f64::from(t.ticks) / secs,
+                f64::from(t.ticks) / f64::from(t.updates.max(1)),
+                t.most,
+                self.cap,
+                self.per_tick * 1e3
+            );
+            *t = Tally::default();
+        }
+    }
+
+    /// One update took `seconds` of host time and folded `ticks`: learns from it (updates over a second are holds:
+    /// a pause, a load, a minimized window, not work).
+    pub fn learn(&mut self, seconds: f64, ticks: f64) {
+        if !(LEAST_TICKS..=MOST_TICKS + 0.5).contains(&ticks) || !(f64::EPSILON..1.0).contains(&seconds) {
+            return;
+        }
+        let t = seconds / ticks;
+        self.per_tick = if self.per_tick > 0.0 {
+            self.per_tick * 0.75 + t * 0.25
+        } else {
+            t
+        };
+    }
+
+    /// The cap for the next update.
+    #[must_use]
+    pub fn cap(&self) -> f64 {
+        match self.mode {
+            FoldMode::Off => MOST_TICKS,
+            FoldMode::Fixed(t) => t,
+            FoldMode::Auto => fold_cap(self.per_tick, FOLD_BUDGET),
+        }
+    }
+}
+
+static FOLD: Mutex<Option<Fold>> = Mutex::new(None);
+
+/// Caps the frame's `dt` above ×1 so one update folds no more ticks than the host can run in [`FOLD_BUDGET`].
+fn frame_sync(e: &mut Exec, args: &Args, next: Next) -> Ret {
+    let speed = e.shared().clock.speed();
+    let Some(&raw) = args.stack.first() else {
+        return next.call(e, args);
+    };
+    // `updateFFX` calls `Sg_MainLoop` (and this) once per tick of the fold; only the first call of a frame (hold
+    // 0) counts the ticks, and a voice-synced cut scene counts from its own clock
+    let mem = e.mem();
+    if mem.read::<u32>(FS_VOICE_HOLD) != 0 || mem.read::<u32>(FS_SYNC_ON) == 1 {
+        return next.call(e, args);
+    }
+    let dt = f32::from_bits(raw);
+    let now = Instant::now();
+    let cap = FOLD.lock().ok().and_then(|mut f| {
+        let f = f.as_mut()?;
+        if let Some(last) = f.last {
+            f.learn(now.duration_since(last).as_secs_f64(), f.last_ticks);
+        }
+        f.last = Some(now);
+        let cap = f.cap();
+        let used = capped_dt(dt, speed, cap);
+        if (cap - f.cap).abs() >= 1.0 && speed > 1.0 {
+            eprintln!(
+                "ffxu speed-fold: x{speed:.2} folds at most {cap:.0} ticks an update ({:.1} ms a tick, {:?})",
+                f.per_tick * 1e3,
+                f.mode
+            );
+        }
+        f.cap = cap;
+        Some(used)
+    });
+    let r = match cap {
+        Some(used) if used.to_bits() != raw => {
+            let mut a = args.clone();
+            a.stack[0] = used.to_bits();
+            next.call(e, &a)
+        }
+        _ => next.call(e, args),
+    };
+    // the game's own count of this frame's fold: `Sg_MainLoop` runs (and takes one off) after this returns
+    let ticks = e.mem().read::<u32>(FS_VOICE_HOLD).max(1);
+    if let Ok(mut f) = FOLD.lock()
+        && let Some(f) = f.as_mut()
+    {
+        f.folded(ticks, now, speed);
+    }
+    r
 }
 
 fn can_speed_up(e: &mut Exec, args: &Args, next: Next) -> Ret {
@@ -292,6 +521,73 @@ fn inputs(e: &mut Exec) -> Inputs {
         map: mem.read(CURRENT_MAP),
         movie_fading: mem.read(MOVIE_FADING),
         blocks: SPEED_UP_BLOCKS.map(|g| mem.read(g)),
+    }
+}
+
+#[cfg(test)]
+mod fold_tests {
+    use super::*;
+
+    #[test]
+    fn the_cap_keeps_a_heavy_update_within_the_budget() {
+        // test-box, Yunalesca: about 12.5 ms of host time a tick; uncapped every update folded 7-9 ticks
+        assert_eq!(fold_cap(0.0125, FOLD_BUDGET), 4.0);
+        assert_eq!(fold_cap(0.016, FOLD_BUDGET), 3.0);
+        // a slower host still folds 2 (×2's own), never 1
+        assert_eq!(fold_cap(0.05, FOLD_BUDGET), LEAST_TICKS);
+        // a light room never reaches the game's 9
+        assert_eq!(fold_cap(0.002, FOLD_BUDGET), MOST_TICKS);
+        // nothing learned yet: the game's cap
+        assert_eq!(fold_cap(0.0, FOLD_BUDGET), MOST_TICKS);
+        assert_eq!(fold_cap(f64::NAN, FOLD_BUDGET), MOST_TICKS);
+    }
+
+    #[test]
+    fn dt_is_capped_only_above_x1_and_only_downwards() {
+        assert!((capped_dt(0.3, 4.0, 3.0) - 0.1).abs() < 1e-6, "9 ticks due, 3 kept");
+        assert_eq!(capped_dt(0.05, 4.0, 3.0), 0.05, "a fold under the cap is the game's");
+        assert_eq!(capped_dt(0.3, 1.0, 3.0), 0.3, "×1 is never touched");
+        assert_eq!(capped_dt(0.3, 0.5, 3.0), 0.3);
+        assert_eq!(capped_dt(0.3, 4.0, MOST_TICKS), 0.3, "off / unknown: the game's own 0.3");
+    }
+
+    #[test]
+    fn the_cost_is_learned_from_folding_updates_and_holds_are_ignored() {
+        let mut f = Fold::new(FoldMode::Auto);
+        assert_eq!(f.cap(), MOST_TICKS);
+        f.learn(0.117, 9.0); // ×4 before: 117 ms for 9 ticks
+        assert_eq!(f.cap(), 3.0, "13 ms a tick fits 3 in 50 ms");
+        f.learn(5.0, 3.0); // a pause or a load
+        f.learn(0.02, 1.0); // one tick: the limiter's sleep, not work
+        assert_eq!(f.cap(), 3.0);
+        for _ in 0..40 {
+            f.learn(0.012, 3.0); // the box frees up: 4 ms a tick
+        }
+        assert_eq!(f.cap(), MOST_TICKS, "back to the game's cap once the host keeps up");
+    }
+
+    #[test]
+    fn the_cost_is_learned_from_the_ticks_the_game_folded() {
+        let mut f = Fold::new(FoldMode::Auto);
+        let t0 = Instant::now();
+        f.folded(9, t0, 4.0);
+        f.learn(0.117, f.last_ticks); // what frame_sync does on the next update
+        assert_eq!(f.cap(), 3.0);
+        f.folded(1, t0, 4.0); // a refused fold (one tick): the limiter's sleep, nothing learned
+        f.learn(0.033, f.last_ticks);
+        assert_eq!(f.cap(), 3.0);
+    }
+
+    #[test]
+    fn the_mode_comes_from_the_environment() {
+        assert_eq!(FoldMode::parse(None), FoldMode::Auto);
+        assert_eq!(FoldMode::parse(Some("auto")), FoldMode::Auto);
+        assert_eq!(FoldMode::parse(Some("off")), FoldMode::Off);
+        assert_eq!(FoldMode::parse(Some("3")), FoldMode::Fixed(3.0));
+        assert_eq!(FoldMode::parse(Some("1")), FoldMode::Fixed(LEAST_TICKS));
+        assert_eq!(FoldMode::parse(Some("40")), FoldMode::Fixed(MOST_TICKS));
+        assert_eq!(Fold::new(FoldMode::Off).cap(), MOST_TICKS);
+        assert_eq!(Fold::new(FoldMode::Fixed(4.0)).cap(), 4.0);
     }
 }
 

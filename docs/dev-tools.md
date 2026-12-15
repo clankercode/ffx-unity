@@ -1849,6 +1849,19 @@ and `ffxu speed-up: the game allows catch-up again`.
 keeps the game's answer at every speed (the before of an A/B). Measure a room with
 `--selftest-host-cost=SAVE@1,SAVE@2,SAVE@4` (`speed_up_yes` / `speed_up_no` count the answers the game's sync got).
 
+**The fold's size above x1** (lane B443, the owner's dome06 report: Yunalesca at ×2 "much framier instead of smooth
+and sped up"). `Sg_FrameSync` folds every tick due since the last update, up to its own 0.3 s (9 ticks). In a heavy
+battle one update's host time grows with its ticks (test-box, Yunalesca: about 12 ms a tick), so a slow update leaves
+more due for the next and every update folds 7-9: 7-9 updates a second, a quarter second apart, which FFXU's blend
+draws as straight lines between poses (arcs flattened, turns cut). The same chain (`speed_up.rs`, `frame_sync`) caps
+the frame's `dt` above x1, outside voice-synced cut scenes and only on the frame's first `Sg_FrameSync`, so one
+update's predicted host work stays within 50 ms (`FOLD_BUDGET`): the cost per tick is learned from the ticks the game
+really folded (`g_VoiceHold` after the call), 2 to 9 ticks. A light room never reaches the cap. A capped battle runs
+below the set speed while the host can't keep up (it never could: the extra ticks of the 9-fold cost as much again).
+`--speed-fold=off|auto|N` (sets `FFXU_SPEED_FOLD`): `off` the game's 9 (the before), `N` a fixed cap in ticks (2-9),
+`auto` the default. With the flag given, `ffxu speed-fold: tally xS MODE: U updates/s, T ticks/s, ...` is logged
+every 5 s above x1, and a change of the cap as `ffxu speed-fold: xS folds at most N ticks an update`.
+
 ## Mini-games at x1 (lanes B163, B170, B177; blitzball out since B190)
 
 Blitzball runs at the player's speed (lane B190, the owner, 2026-12-10: "the player probably wants it fast"): while
