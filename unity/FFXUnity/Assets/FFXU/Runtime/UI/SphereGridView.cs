@@ -594,7 +594,7 @@ namespace FFXU.Runtime.UI
             _stopBeforeSkipToggle = new Toggle
             {
                 name = "sphere-stop-before-skip",
-                text = "Stop before a skipped node",
+                text = "Stop before a skipped node (missing sphere)",
                 value = StopBeforeSkipSetting(),
                 focusable = false,
                 delegatesFocus = false,
