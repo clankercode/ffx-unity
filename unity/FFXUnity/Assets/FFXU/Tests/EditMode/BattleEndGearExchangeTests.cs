@@ -9,6 +9,7 @@ using System.Reflection;
 using FFXU.Api;
 using FFXU.Interop;
 using FFXU.Runtime;
+using FFXU.Runtime.Allocation;
 using FFXU.Runtime.Setup;
 using FFXU.Runtime.UI;
 using FFXU.Runtime.UI.Battle;
@@ -864,6 +865,257 @@ namespace FFXU.Tests.EditMode
                 BattleEndView.SuppressBackdrop = false;
                 SpoilsModelStage.SuppressRender = false;
             }
+        }
+
+        [Test]
+        public void ShortViewportClassClearsWhenLeavingExchangeOrReopeningNormalResults()
+        {
+            using var host = new EditorPanelHost(800, 450);
+            BattleEndView.SuppressBackdrop = true;
+            SpoilsModelStage.SuppressRender = true;
+            using var view = new BattleEndView(host.Root, host.Ui);
+            try
+            {
+                var s = MakeExchangeSnapshot(out var end, out var bv, heldCount: 154, wonCount: 1, top: 0, cursor: 0);
+                view.Staged = end;
+                view.StagedView = bv;
+                view.StagedHeldGearRecords = MakeHeldRecords(bv);
+                var text = MakeText(end, bv);
+                view.Render(s, text);
+                for (int f = 0; f < 5; f++) { view.Tick(1f / 30f); host.Layout(); }
+
+                var rootEl = host.Root.Q("battle-results");
+                Assert.That(rootEl.ClassListContains("br-short"), Is.True, "short exchange enables .br-short");
+                Assert.That(rootEl.style.paddingTop.value.value, Is.EqualTo(8f));
+
+                // Close exchange, resize back to 1600x900, and reopen normal (non-exchange) results: .br-short must clear.
+                view.Staged = null;
+                s.Menus.MainMask = 0;
+                view.Render(s, text);
+
+                host.Root.style.width = 1600;
+                host.Root.style.height = 900;
+                host.Layout();
+                end.GearFull = false;
+                end.State = 0x1a;
+                s.Menus.MainMask = 0x20000;
+                view.Staged = end;
+                view.Render(s, text);
+                for (int f = 0; f < 5; f++) { view.Tick(1f / 30f); host.Layout(); }
+
+                Assert.That(rootEl.ClassListContains("br-short"), Is.False,
+                    ".br-short must not leak from a short-viewport exchange into normal results");
+                Assert.That(rootEl.style.paddingTop.value.value, Is.EqualTo(BattleLayout.Margin),
+                    "normal results must restore BattleLayout.Margin padding");
+            }
+            finally
+            {
+                BattleEndView.SuppressBackdrop = false;
+                SpoilsModelStage.SuppressRender = false;
+            }
+        }
+
+        [Test]
+        public void BorderlineInlineDetailHeightDoesNotOscillateBetweenInlineAndFloatingCard()
+        {
+            using var host = new EditorPanelHost(1600, 610);
+            BattleEndView.SuppressBackdrop = true;
+            SpoilsModelStage.SuppressRender = true;
+            using var view = new BattleEndView(host.Root, host.Ui);
+            try
+            {
+                var s = MakeExchangeSnapshot(out var end, out var bv, heldCount: 154, wonCount: 1, top: 0, cursor: 0);
+                // 7 members -> tight = true (rowH = 32 px).
+                for (short c = 0; c < 7; c++)
+                    end.Rows.Add(new BattleEndRow { Character = c, Kind = 2, InParty = c < 3 });
+                view.Staged = end;
+                view.StagedView = bv;
+                view.StagedGearRecords = MakeRecord(0x7000, 100, 4, false, 2, 16, 3, 4, 2718, 0x8001, 0x8002, 0x8003, 0x8004);
+                view.StagedHeldGearRecords = MakeHeldRecords(bv);
+                var text = MakeText(end, bv);
+
+                // Make the inline detail box slightly taller than InlineDetailEstH (126 px) as a wrapped/scaled detail can be.
+                var heldDetail = typeof(BattleEndView).GetField("_heldDetail", Any)!.GetValue(view)!;
+                var heldDetailRoot = (VisualElement)heldDetail.GetType().GetField("Root", Any)!.GetValue(heldDetail)!;
+                heldDetailRoot.style.minHeight = 148f;
+
+                view.Render(s, text);
+                for (int f = 0; f < 5; f++) { view.Tick(1f / 30f); host.Layout(); }
+
+                // Place the viewport at the exact borderline where InlineDetailEstH (126) fits 3 rows (inline=true),
+                // but actual detail height (148+6=154) fits only 2 rows (inline=false).
+                var computeAvail = typeof(BattleEndView).GetMethod("ComputeAvailableSpoilsHeight", Any)!;
+                var computeChrome = typeof(BattleEndView).GetMethod("ComputeHeldChromeHeight", Any)!;
+                float fullH = 31f;
+                float availNow = (float)computeAvail.Invoke(view, new object[] { true, true, fullH })!
+                    - (float)computeChrome.Invoke(view, Array.Empty<object>())!;
+                float targetAvail = 126f + 3f * 32f + 10f; // 232 px: fits 3 rows at est 126, only 2 rows at 154
+                float deltaH = targetAvail - availNow;
+                host.Root.style.height = Mathf.Clamp(610f + deltaH, 585f, 900f);
+                host.Layout();
+
+                int transitions = 0;
+                bool last = view.InlineDetailsShown;
+                for (int step = 0; step < 20; step++)
+                {
+                    view.Render(s, text);
+                    view.Tick(1f / 30f);
+                    host.Layout();
+                    if (view.InlineDetailsShown != last)
+                    {
+                        transitions++;
+                        last = view.InlineDetailsShown;
+                    }
+                }
+                Assert.That(transitions, Is.LessThanOrEqualTo(1),
+                    $"borderline viewport must settle without oscillating (saw {transitions} inline<->floating flips in 20 steps)");
+            }
+            finally
+            {
+                BattleEndView.SuppressBackdrop = false;
+                SpoilsModelStage.SuppressRender = false;
+            }
+        }
+
+        [Test]
+        public void SteadyStateExchangeAllocatesZeroBytesPerFrameAndMirrorCullHasNoLeaksOver20Battles()
+        {
+            // 1. Steady-state allocation check on exchange with 154 held items (idle, hovered, and scrolled).
+            if (AllocCounter.Available)
+            {
+                using var host = new EditorPanelHost(1600, 900);
+                BattleEndView.SuppressBackdrop = true;
+                SpoilsModelStage.SuppressRender = true;
+                using var view = new BattleEndView(host.Root, host.Ui);
+                try
+                {
+                    var s = MakeExchangeSnapshot(out var end, out var bv, heldCount: 154, wonCount: 2, top: 0, cursor: 0);
+                    view.Staged = end;
+                    view.StagedView = bv;
+                    var wonBuf = new byte[2 * WonGearCard.RecordBytes];
+                    Array.Copy(MakeRecord(0x7000, 100, 4, true, 0, 0, 0, 4, 2718, 0x8001, 0x8002), 0, wonBuf, 0, WonGearCard.RecordBytes);
+                    Array.Copy(MakeRecord(0x7001, 101, 0, false, 1, 16, 3, 3, 9450, 0x8005), 0, wonBuf, WonGearCard.RecordBytes, WonGearCard.RecordBytes);
+                    view.StagedGearRecords = wonBuf;
+                    view.StagedHeldGearRecords = MakeHeldRecords(bv);
+                    var text = MakeText(end, bv);
+
+                    view.Render(s, text);
+                    for (int f = 0; f < 30; f++) { view.Render(s, text); view.Tick(1f / 30f); host.Layout(); }
+
+                    view.SeekHeldTopForTest(14);
+                    view.HoverHeldRowForTest(2);
+                    for (int f = 0; f < 5; f++) { view.Render(s, text); view.Tick(1f / 60f); host.Layout(); }
+
+                    long bytes = Allocations.LeastBytes(() =>
+                    {
+                        long before = AllocCounter.TotalBytes();
+                        for (int f = 0; f < 60; f++)
+                        {
+                            view.Render(s, text);
+                            view.Tick(1f / 60f);
+                        }
+                        return AllocCounter.Since(before);
+                    });
+                    Assert.That(bytes, Is.EqualTo(0L),
+                        "steady-state exchange Render+Tick with 154 held items (scrolled + hovered) must allocate 0 bytes/frame");
+                }
+                finally
+                {
+                    BattleEndView.SuppressBackdrop = false;
+                    SpoilsModelStage.SuppressRender = false;
+                }
+            }
+
+            // 2. Dynamic mirror revision resync + 20-battle disposal soak across SpoilsModelStage, ReserveGearStage, LoadingView.
+            static int CountMirrorClones()
+            {
+                int n = 0;
+                foreach (var m in Resources.FindObjectsOfTypeAll<Material>())
+                    if (m != null && m.name.EndsWith(" (MirrorCull)", StringComparison.Ordinal)) n++;
+                return n;
+            }
+
+            int clonesBefore = CountMirrorClones();
+            using (var spoilsStage = new SpoilsModelStage())
+            {
+                for (int battle = 0; battle < 20; battle++)
+                {
+                    var (inst, smr, mesh, single, dbl) = MakeMirroredSkinnedGear("w080-soak-" + battle);
+                    try
+                    {
+                        // Start unmirrored, stage, then dynamically flip root negative -> Tick must resync cached draws.
+                        smr.rootBone.localScale = Vector3.one;
+                        spoilsStage.StageSlotForTest(inst, "w080");
+                        Assert.That(spoilsStage.DrawsForTest(inst)[0].Material.GetFloat("_Cull"), Is.EqualTo((float)CullMode.Back));
+                        inst.Root.transform.localScale = new Vector3(-1f, 1f, 1f);
+                        spoilsStage.Tick(1f / 60f, null, open: true);
+                        Assert.That(spoilsStage.DrawsForTest(inst)[0].Material.GetFloat("_Cull"), Is.EqualTo((float)CullMode.Front),
+                            "SpoilsModelStage.Tick must resync cached draws when mirror revision bumps");
+                        spoilsStage.Release();
+                    }
+                    finally
+                    {
+                        if (inst.Root != null) UnityEngine.Object.DestroyImmediate(inst.Root);
+                        UnityEngine.Object.DestroyImmediate(mesh);
+                        UnityEngine.Object.DestroyImmediate(single);
+                        UnityEngine.Object.DestroyImmediate(dbl);
+                    }
+                }
+            }
+            Assert.That(CountMirrorClones(), Is.EqualTo(clonesBefore), "SpoilsModelStage leaked MirrorCull materials over 20 battles");
+
+            var reserveStage = new ReserveGearStage();
+            for (int battle = 0; battle < 20; battle++)
+            {
+                var (inst, smr, mesh, single, dbl) = MakeMirroredSkinnedGear("w080-reserve-soak-" + battle);
+                try
+                {
+                    var piece = reserveStage.StageForTest(1, "w080", true, inst, 0);
+                    Assert.That(smr.sharedMaterials[0].GetFloat("_Cull"), Is.EqualTo((float)CullMode.Front));
+                    smr.rootBone.localScale = Vector3.one;
+                    piece.Follow.Add((smr.rootBone, smr.rootBone));
+                    reserveStage.SyncDetail();
+                    Assert.That(smr.sharedMaterials[0].GetFloat("_Cull"), Is.EqualTo((float)CullMode.Back),
+                        "ReserveGearStage.SyncDetail must restore CullMode.Back when mirrored bone un-flips");
+                    reserveStage.Clear();
+                }
+                finally
+                {
+                    if (inst.Root != null) UnityEngine.Object.DestroyImmediate(inst.Root);
+                    UnityEngine.Object.DestroyImmediate(mesh);
+                    UnityEngine.Object.DestroyImmediate(single);
+                    UnityEngine.Object.DestroyImmediate(dbl);
+                }
+            }
+            Assert.That(CountMirrorClones(), Is.EqualTo(clonesBefore), "ReserveGearStage leaked MirrorCull materials over 20 battles");
+
+            var loadingRoot = new VisualElement();
+            var loadingView = new LoadingView(loadingRoot);
+            var loadingMem = new ShowcaseMemory();
+            for (int battle = 0; battle < 20; battle++)
+            {
+                var (inst, smr, mesh, single, dbl) = MakeMirroredSkinnedGear("m006-loading-soak-" + battle);
+                try
+                {
+                    smr.rootBone.localScale = Vector3.one;
+                    loadingView.StageForTest(inst, 100.0 + battle);
+                    Assert.That(loadingView.DrawsForTest(inst)[0].Material.GetFloat("_Cull"), Is.EqualTo((float)CullMode.Back));
+                    inst.Root.transform.localScale = new Vector3(-1f, 1f, 1f);
+                    loadingView.Tick(waiting: true, now: 100.0 + battle + 0.02, library: null, memory: loadingMem, immediate: true, deltaTime: 0.02f);
+                    Assert.That(loadingView.DrawsForTest(inst)[0].Material.GetFloat("_Cull"), Is.EqualTo((float)CullMode.Front),
+                        "LoadingView.Tick must resync cached draws when mirror revision bumps");
+                    loadingView.Clear();
+                }
+                finally
+                {
+                    if (inst.Root != null) UnityEngine.Object.DestroyImmediate(inst.Root);
+                    UnityEngine.Object.DestroyImmediate(mesh);
+                    UnityEngine.Object.DestroyImmediate(single);
+                    UnityEngine.Object.DestroyImmediate(dbl);
+                }
+            }
+            loadingView.Dispose();
+            Assert.That(CountMirrorClones(), Is.EqualTo(clonesBefore), "LoadingView leaked MirrorCull materials over 20 battles");
         }
     }
 }

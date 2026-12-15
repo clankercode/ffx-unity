@@ -131,6 +131,7 @@ namespace FFXU.Runtime.UI
         internal Action<int> ClearTapOverride;
         internal Func<bool> PlayerActedOverride;
         private float _appliedHeldBoxH = -1f, _lastFitRootH = -1f, _lastFitHeldRowH = -1f, _lastFitFullH = -1f;
+        private float _measuredInlineDetailH = InlineDetailEstH;
         private bool _lastFitTight;
         private long _bonusKey = -1, _partyGil = -1, _countedKey = -1;
         private float _fadeOut = 1;
@@ -859,6 +860,7 @@ namespace FFXU.Runtime.UI
                 ClearHeldWalkTaps();
                 _lastGameHeldAbs = -1;
                 _lastCursorWon = -1;
+                _measuredInlineDetailH = InlineDetailEstH;
             }
             else if (!_exchange && _wasExchange)
             {
@@ -867,9 +869,11 @@ namespace FFXU.Runtime.UI
                 ClearHeldWalkTaps();
                 _gear.ClearIntent();
                 _lastCursorWon = -1;
+                _measuredInlineDetailH = InlineDetailEstH;
                 _heldDetail.Hide();
                 _wonDetail.Hide();
             }
+            if (!_exchange) SyncShortViewport(0f);
             _wasExchange = _exchange;
             _panel.EnableInClassList("br-exchange", _exchange);
 
@@ -1069,6 +1073,7 @@ namespace FFXU.Runtime.UI
         {
             if (classic == _classicLook) return;
             _classicLook = classic;
+            _measuredInlineDetailH = InlineDetailEstH;
             _root.EnableInClassList("br-classic", classic);
         }
 
@@ -1164,16 +1169,18 @@ namespace FFXU.Runtime.UI
         private bool RefreshHeldFit(bool tight, float fullTargetH, bool snap)
         {
             float rootOuterH = _root.layout.height > 1f ? _root.layout.height : 900f;
+            if (_lastFitRootH > 1f && Math.Abs(rootOuterH - _lastFitRootH) > 1f)
+                _measuredInlineDetailH = InlineDetailEstH;
             SyncShortViewport(rootOuterH);
             float heldRowH = HeldRowHeight(tight);
             SetAnim(ref _heldRowHeightAnim, heldRowH, snap || !Shown(_heldColumn));
             float maxSpoils = ComputeAvailableSpoilsHeight(true, tight, fullTargetH);
             float chromeH = ComputeHeldChromeHeight();
-            float detailH = InlineDetailEstH;
             if (_heldDetail.IsShown && _heldDetail.Root.layout.height > 1f)
-                detailH = Math.Max(detailH, _heldDetail.Root.layout.height + 6f);
+                _measuredInlineDetailH = Math.Max(_measuredInlineDetailH, _heldDetail.Root.layout.height + 6f);
             if (_wonDetail.IsShown && _wonDetail.Root.layout.height > 1f)
-                detailH = Math.Max(detailH, _wonDetail.Root.layout.height + 6f);
+                _measuredInlineDetailH = Math.Max(_measuredInlineDetailH, _wonDetail.Root.layout.height + 6f);
+            float detailH = _measuredInlineDetailH;
 
             int prevRows = _heldVisibleRows;
             bool prevInline = _inlineDetails;
@@ -2383,6 +2390,8 @@ namespace FFXU.Runtime.UI
             _gear.ClearIntent();
             _heldRecordCount = 0;
             _appliedHeldBoxH = _lastFitRootH = _lastFitHeldRowH = _lastFitFullH = -1f;
+            _measuredInlineDetailH = InlineDetailEstH;
+            SyncShortViewport(0f);
             _apColsTarget = _apColsShown = 1;
             _apHeightLocked = _spoilsHeightLocked = false;
             _apCompactSwapped = true;
