@@ -244,7 +244,7 @@ namespace FFXU.Tests
                 AssertHeader(parts, "0", "TK/S", parts.TabTicks);
                 FpsHud.SwapView();
                 refresh.Invoke(hud, null);
-                AssertHeader(parts, "99.9", "MS/TK", parts.TabTicks); // no rate yet: the clamped time (tenths)
+                AssertHeader(parts, "99", "MS/TK", parts.TabTicks); // no rate yet: the clamped time
                 FpsHud.SelectTab(FpsHud.HudTab.Fps); // that tab kept its own view, the rate
                 refresh.Invoke(hud, null);
                 AssertHeader(parts, "0", "FPS", parts.TabFps);

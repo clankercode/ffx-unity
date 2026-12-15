@@ -308,6 +308,16 @@ namespace FFXU.Tests
             Assert.That(FpsHud.MsText(tenths), Is.SameAs(text));
         }
 
+        [TestCase(30f, 33)]
+        [TestCase(60f, 17)]
+        [TestCase(120f, 8)]
+        [TestCase(0f, 99)]
+        [TestCase(.02f, 99)]
+        public void TickTimeIsWholeMsPerTick(float ticksPerSecond, int expected)
+        {
+            Assert.That(FpsHud.TickMsKey(ticksPerSecond), Is.EqualTo(expected));
+        }
+
         [Test]
         public void UnitLabelsFollowTheFourViews()
         {

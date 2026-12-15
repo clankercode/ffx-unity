@@ -188,6 +188,13 @@ namespace FFXU.Runtime
 
         public static Color32 BarColor(float ms) => ms <= FastMs ? Fast : ms <= GoodMs ? Good : Slow;
 
+        /// <summary>
+        /// Ticks per second as whole ms per tick, two digits at most (review of B408): tenths ("33.3") push the
+        /// TK/S tab off the 107-wide card. No rate reads as the clamp, 99.
+        /// </summary>
+        internal static int TickMsKey(float ticksPerSecond) =>
+            Mathf.Clamp(Mathf.RoundToInt(ticksPerSecond > 0.01f ? 1000f / ticksPerSecond : 999.9f), 0, 99);
+
         private void Update()
         {
             var host = GameHost.Instance;
@@ -299,7 +306,7 @@ namespace FFXU.Runtime
                 if (rate) { key = Mathf.RoundToInt(Mathf.Min(999f, rateOver)); unit = UnitTicks; }
                 else
                 {
-                    key = MsKey(rateOver > 0.01f ? 1000f / rateOver : 999.9f);
+                    key = TickMsKey(rateOver);
                     unit = UnitMsPerTick;
                 }
             }
@@ -311,7 +318,7 @@ namespace FFXU.Runtime
             if (key == _lastKey && unit == _lastUnit) return;
             _lastKey = key;
             _lastUnit = unit;
-            _readout!.text = rate ? FpsText(key) : MsText(key);
+            _readout!.text = rate || tickTab ? FpsText(key) : MsText(key); // whole tick time, tenths of frame time
             _unit!.text = unit;
         }
 
