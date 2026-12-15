@@ -371,12 +371,13 @@ namespace FFXU.Modding
                     v.Title.style.fontSize = 16; v.Title.style.marginBottom = 4;
                     v.Root.Add(v.Title);
                     // Lane B395: a collapsible window's title takes the click and folds the body. ">" / "v" are in Lato.
+                    // Lane B399: through the host, which tells the mod (on_fold, API 27).
                     var title = v.Title;
                     title.RegisterCallback<PointerDownEvent>(e =>
                     {
                         if (e.button != 0 || v.Window == null || !v.Window.Collapsible) return;
                         e.StopPropagation();
-                        v.Window.Collapsed = !v.Window.Collapsed;
+                        _host.ToggleFold(v.Window);
                         ApplyFold(v);
                     });
                     v.Body = new VisualElement { pickingMode = PickingMode.Ignore };

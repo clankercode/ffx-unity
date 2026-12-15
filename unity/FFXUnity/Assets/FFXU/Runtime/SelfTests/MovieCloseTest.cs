@@ -661,20 +661,24 @@ namespace FFXU.Runtime
             ui.Pause.Open(host, game, false);
             yield return new WaitForSecondsRealtime(wait);
             if (!ui.Pause.Blocking) { Say("the pause menu did not open: quitting directly"); MovieView.Quit(0); yield break; }
-            // Home: one row up from its first is its last, "Quit to desktop", whatever rows are off in between
+            // Home: one row up from its first is its last, "Quit…" (the Quit page), whatever rows are off in between
             ui.Pause.HandleOpenInput(new PauseView.MenuKeys { Up = true, AnyKey = true });
             yield return null;
             if (ui.Pause.Cursor != (int)PauseView.HomeRow.Quit)
             {
-                Say($"the pause menu's walk lost its way (its cursor on row {ui.Pause.Cursor} of Home, not Quit to desktop): quitting directly");
+                Say($"the pause menu's walk lost its way (its cursor on row {ui.Pause.Cursor} of Home, not Quit…): quitting directly");
                 MovieView.Quit(0);
                 yield break;
             }
             ui.Pause.HandleOpenInput(new PauseView.MenuKeys { Confirm = true, AnyKey = true });
             yield return null;
-            ui.Pause.HandleOpenInput(new PauseView.MenuKeys { Down = true, AnyKey = true });
-            yield return null;
-            if (ui.Pause.Cursor != 1)
+            // lane B418: "Quit to Start Screen" sits between (greyed rows are skipped): Down until Quit to desktop
+            for (int down = 0; down < 3 && ui.Pause.Cursor != PauseView.QuitDesktopRow; down++)
+            {
+                ui.Pause.HandleOpenInput(new PauseView.MenuKeys { Down = true, AnyKey = true });
+                yield return null;
+            }
+            if (ui.Pause.Cursor != PauseView.QuitDesktopRow)
             {
                 Say($"the pause menu's walk lost its way (its cursor on row {ui.Pause.Cursor} of the Quit page, not Quit to desktop): quitting directly");
                 MovieView.Quit(0);

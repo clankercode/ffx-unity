@@ -197,6 +197,10 @@ namespace FFXU.Modding
             var onKey = spec.Get("on_key");
             if (!onKey.IsNil() && onKey.Type != DataType.Function && onKey.Type != DataType.ClrFunction)
                 throw new ScriptRuntimeException("ffxu.ui.window: on_key must be a function");
+            // Lane B399: on_fold is mod API 27 (25 is blitz-scorers-cheat's, 26 is save-editor-1's).
+            var onFold = m.Manifest.Api >= 27 ? spec.Get("on_fold") : DynValue.Nil;
+            if (!onFold.IsNil() && onFold.Type != DataType.Function && onFold.Type != DataType.ClrFunction)
+                throw new ScriptRuntimeException("ffxu.ui.window: on_fold must be a function");
             if (w.Anchor != anchor || w.Full != (area == "full") || w.X != x || w.Y != y || w.Width != width || w.Height != height
                 || w.Show != show || w.Follow != follow || w.AvoidHud != avoidHud || w.Bare != bare || w.Style != style
                 || w.Title != title || w.Collapsible != collapsible)
@@ -213,6 +217,7 @@ namespace FFXU.Modding
                 }
             }
             w.OnKey = onKey.IsNil() ? null : onKey;
+            w.OnFold = onFold.IsNil() || !collapsible ? null : onFold;
             if (!collapsible) { if (w.Collapsed) { w.Collapsed = false; w.LayoutDirty = true; } w.CollapsedSeen = false; }
             else if (!w.CollapsedSeen || collapsed != w.CollapsedAsked)
             {
