@@ -160,11 +160,16 @@ namespace FFXU.Runtime
         // forces URP's SSAO feature off whatever this says). Command line: --ao=on|off (alias --ssao=on|off).
         public bool AmbientOcclusion = Looks.AmbientOcclusion.AmbientOcclusionSettings.DefaultEnabled;
 
-        // Lanes R8 and B93 (underwater): "Underwater: Clear / Atmospheric / Off" on the Graphics page. Clear (On, the
-        // default): under water the Remastered look leaves out the game's underwater overlay and draws FFXU's own, clear
-        // in battle (Looks.Underwater); Atmospheric: a moodier one; Off keeps the game's overlay. --look=classic keeps the
-        // game's overlay whatever this says. Command line: --underwater=off|clear|atmospheric (on = clear).
-        public Looks.Underwater.UnderwaterLook Underwater = Looks.Underwater.UnderwaterLook.On;
+        // Lanes R8 and B93 (underwater): "Underwater: Clear / Atmospheric / Off" on the Graphics page. Off (the game's,
+        // the default — the owner, 2026-12-15): under water the game's own overlay stays; Clear (On): the Remastered
+        // look leaves it out and draws FFXU's own, clear in battle (Looks.Underwater) — opt-in; Atmospheric: a moodier
+        // one, opt-in too. --look=classic keeps the game's overlay whatever this says. Command line:
+        // --underwater=off|clear|atmospheric (on = clear).
+        public Looks.Underwater.UnderwaterLook Underwater = Looks.Underwater.UnderwaterLook.Off;
+        // 1 once Underwater defaulted to Off (the owner, 2026-12-15). A settings.json saved before it has no such field
+        // (JsonUtility writes every field, so those files all hold the old default On) and gets Off once on load, like
+        // MovieFrameGenVersion; Atmospheric was a real pick and stays.
+        public int UnderwaterVersion = 1;
 
         // Lane R10 (falling-water): "Falling water: Classic / Remastered" on the Graphics page. Remastered (the default):
         // the Remastered look draws the game's falls smoothed (Looks.FallingWater); Classic keeps the game's own.
@@ -314,6 +319,11 @@ namespace FFXU.Runtime
         // Command line: --vanilla-sphere-grid-bg=on|off.
         public bool VanillaSphereGridBackground;
 
+        // lane B388 (sphere-grid-mouse): Sphere Grid Move & Sweep checkbox "Stop before a skipped node".
+        // False (the default): sweep skips nodes short of spheres and continues; true: sweep stops before the first
+        // skipped node. Command line: --sphere-grid-stop-before-skip=on|off.
+        public bool SphereGridStopBeforeSkip;
+
         // lane B184 (subtitle-look): Settings › Interface › "Subtitle background". False (the default): subtitles and the
         // game's other plateless lines are bold text with the stroke outside the glyph (lane B200), nothing behind them
         // (the owner, 2026-12-09). True: B154's soft dark band is drawn behind them again. The same in both looks
@@ -359,6 +369,7 @@ namespace FFXU.Runtime
                     settings.AntiAliasingVersion = 0;
                     settings.MovieFrameGenVersion = 0;
                     settings.SubtitleScaleVersion = 0;
+                    settings.UnderwaterVersion = 0;
                     JsonUtility.FromJsonOverwrite(File.ReadAllText(path), settings);
                     if (settings.AntiAliasingVersion < 1)
                     {
@@ -379,6 +390,14 @@ namespace FFXU.Runtime
                         if (Math.Abs(settings.SubtitleScale - UI.SubtitleScale.Unscaled) <= 1e-4f)
                             settings.SubtitleScale = UI.SubtitleScale.Default;
                         settings.SubtitleScaleVersion = 1;
+                    }
+                    if (settings.UnderwaterVersion < 1)
+                    {
+                        // A file from before the default changed (the owner, 2026-12-15): On (Clear) was the old default,
+                        // so a file that still holds it gets the new one once. Atmospheric was a real pick and stays.
+                        if (settings.Underwater == Looks.Underwater.UnderwaterLook.On)
+                            settings.Underwater = Looks.Underwater.UnderwaterLook.Off;
+                        settings.UnderwaterVersion = 1;
                     }
                 }
                 else if (File.Exists(legacyPath))
@@ -485,6 +504,7 @@ namespace FFXU.Runtime
             if (MenuRepeat.Parse(arg("menu-repeat")) is { } repeatSpeed) run.MenuRepeatSpeed = (int)repeatSpeed;
             run.Spoils3D = Switch(arg("spoils-3d"), Spoils3D);
             run.VanillaSphereGridBackground = Switch(arg("vanilla-sphere-grid-bg"), VanillaSphereGridBackground);
+            run.SphereGridStopBeforeSkip = Switch(arg("sphere-grid-stop-before-skip"), SphereGridStopBeforeSkip);
             if (Looks.FrameGen.MovieFrameGenSettings.ParseOverride(arg("movie-fg")) is { } movieFg)
                 run.MovieFrameGen = movieFg != Looks.FrameGen.MovieFrameGenMode.Off;
             run.MenuBackground = MenuBackground.WithOverrides(arg);
@@ -547,7 +567,7 @@ namespace FFXU.Runtime
             QuickSlots = Mathf.Clamp(QuickSlots, 1, 99);
             Shadows = Mathf.Clamp(Shadows, 0, 2);
             if (Underwater < Looks.Underwater.UnderwaterLook.Off || Underwater > Looks.Underwater.UnderwaterLook.Atmospheric)
-                Underwater = Looks.Underwater.UnderwaterLook.On;
+                Underwater = Looks.Underwater.UnderwaterLook.Off;
             if (Water < Looks.Water.WaterLook.Classic || Water > Looks.Water.WaterLook.ClearReflections)
                 Water = Looks.Water.WaterLook.ClearReflections;
             CutsceneWidth = Mathf.Clamp(CutsceneWidth, 0, 2);

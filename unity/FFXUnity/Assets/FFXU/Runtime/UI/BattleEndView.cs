@@ -5,6 +5,7 @@ using FFXU.Api;
 using FFXU.Runtime.UI.Battle;
 using FFXU.Runtime.UI.FieldMenu;
 using UnityEngine;
+using UnityEngine.InputSystem;
 using UnityEngine.UIElements;
 
 namespace FFXU.Runtime.UI
@@ -38,20 +39,22 @@ namespace FFXU.Runtime.UI
         /// keys for Cancel and Select, which is how FFXU names those two actions (the exchange's Select leaves it).
         /// </summary>
         private const int ConfirmKey = 0x1c, UpKey = 0xc8, DownKey = 0xd0, LeftKey = 0xcb, RightKey = 0xcd;
+        private const int L2Key = 0xc9, R2Key = 0xd1;
         private const int CancelAction = 0x2d, SelectAction = 0x31;
-        private const int MaxItems = 8, MaxPips = 4, HeldRows = 6, ScrollStep = 5;
+        private const int MaxItems = 8, MaxPips = 4, HeldRows = 6, MaxHeldGear = 200, InlineDetailMinRows = 3;
         private const float PanelIn = 0.26f, PipPop = 0.2f, PipStagger = 0.07f;
         private const float FlashTime = 0.45f, LandPop = 0.22f;
         private const float NormalMemberH = 46f, DenseMemberH = 32f;
         private const float NormalItemH = 36f, TightItemH = 28f, ExchangeTightRowH = 32f;
         private const float EmptyLineH = 24f, CountedLineH = 38f, ExchangeGearTop = 24f;
+        private const float InlineDetailEstH = 126f, ShortViewportH = 580f;
         private static readonly Translate OnScreen = new Translate(0, 0), OffScreen = new Translate(-100000, 0);
         private const string Active = "br-section-active", TitleActive = "br-col-title-active";
         private static readonly CultureInfo Numbers = CultureInfo.InvariantCulture;
         private static readonly string[] Plus = Series("+", 100), Times = Series("×", 256), SphereLevels = Series("S.Lv ", 100);
 
         private readonly Backdrop _root;
-        private readonly VisualElement _backdropLayer, _panel, _head, _apSection, _apRows, _spoils, _leftPane, _normalCols, _gilSection, _countedBox, _itemsColumn, _gearColumn, _gearBox, _heldColumn, _fullBox, _hintRow;
+        private readonly VisualElement _backdropLayer, _panel, _head, _apSection, _apRows, _spoils, _leftPane, _normalCols, _gilSection, _countedBox, _itemsColumn, _gearColumn, _gearBox, _heldColumn, _heldListRow, _heldBox, _fullBox, _hintRow;
         private readonly PcMenuBackdrop _backdrop;
         private readonly ResultsBackdropCapture _capture;
         private readonly Label _phase, _bonus, _party, _counted, _noItems, _noGear, _wonTitle, _heldTitle, _full;
@@ -61,6 +64,7 @@ namespace FFXU.Runtime.UI
         private readonly MemberRow[] _rows = new MemberRow[ResultsModel.MaxMembers];
         private readonly ItemRow[] _items = new ItemRow[MaxItems];
         private readonly MenuList _gear, _held;
+        private readonly MenuScrollBar _heldScrollBar;
         private readonly List<string> _gearNames = new(), _heldNames = new();
         // Lane B182 (owner report 2026-12-09 22:00): whom each piece won is for, right-aligned in its row, and a card
         // with the hovered piece's kind, stats and abilities from the native records (ffxu_battle_end_gear).
@@ -77,19 +81,25 @@ namespace FFXU.Runtime.UI
         private readonly List<WonGearCard.Record> _partsRecord = new();
         /// <summary>For the checks with staged results (<see cref="Staged"/>): the native records the rows read.</summary>
         internal byte[] StagedGearRecords;
-        private readonly VisualElement _card;
-        private readonly Label _cardName, _cardKind, _cardStats, _cardFormula, _cardSell;
-        private readonly Label[] _cardRows = new Label[WonGearCard.Rows];
+        /// <summary>Lane B386: staged held-gear records (same 24-byte layout as <see cref="StagedGearRecords"/>).</summary>
+        internal byte[] StagedHeldGearRecords;
+        // Lane B386: held-gear rows carry the same slot dots, sell price and character as Equipment won.
+        private readonly List<string> _heldOwners = new(), _heldWornBy = new();
+        private readonly List<ushort> _heldIds = new();
+        private readonly byte[] _heldRecords = new byte[WonGearCard.RecordBytes * MaxHeldGear];
+        private int _heldRecordCount;
+        private readonly GearRowParts _heldParts;
+        private readonly List<string> _heldDots = new(), _heldValues = new(), _heldDotsShown = new(), _heldValuesShown = new();
+        private readonly List<bool> _heldPartsValid = new();
+        private readonly List<WonGearCard.Record> _heldPartsRecord = new();
+        private readonly string[] _wornOwnerKey = new string[7], _wornOwnerTag = new string[7];
+        private readonly GearDetailPanel _card, _heldDetail, _wonDetail;
         private readonly List<string> _cardLines = new();
         private readonly Func<int, string> _abilityName;
-        private int _hoverRow = -1, _cardRow = -1;
-        private bool _cardValid;
-        private WonGearCard.Record _cardRecord;
-        private string _cardLanguage, _cardNameKey, _cardOwnerKey;
+        private int _hoverRow = -1, _heldHoverRow = -1, _cardRow = -1;
         private readonly List<bool> _heldEnabled = new();
         private readonly GearSpoil _named = new() { Used = true };
-        private readonly string[] _wornName = new string[HeldRows], _wornBy = new string[HeldRows], _wornText = new string[HeldRows];
-        private readonly Action<int, bool> _otherSide;
+        private readonly Action<int, bool> _otherSide, _onHeldRowClick;
         // Lane B107: slowly turning 3D models for dropped equipment (weapons and armour) inside Equipment won.
         private readonly SpoilsModelStage _modelsStage = new();
         private readonly VisualElement _modelsTray, _modelsGrid;
@@ -100,14 +110,29 @@ namespace FFXU.Runtime.UI
         private readonly Func<long, int> _weaponModelLookup;
         private readonly Func<GearSpoil, string> _spoilLabelOf;
         private UiText _lastText;
+        private Snapshot _lastSnapshot;
+        private BattleView _lastView;
+        private BattleEnd _lastEnd;
         private SpoilsModelLayout.Plan _lastPlan;
         private bool _modelsEnabledLast;
         private int _modelsExtraShown = -1;
         private int _itemIconAtlasVersion = -1;
         private int _itemCountShown;
-        private bool _open, _closing, _backdropOpen, _hadBackdropThisOpen, _exchange, _picked, _heldActive;
-        private int _count, _side, _top, _lastTop, _aboveKey = -1, _belowKey = -1, _scrollTo = -1, _scrollTries;
-        private uint _scrollSent;
+        private bool _open, _closing, _backdropOpen, _hadBackdropThisOpen, _exchange, _wasExchange, _picked, _heldActive;
+        private bool _firstExchangeRender = true, _inlineDetails, _shortViewport, _classicLook;
+        private int _count, _side, _top, _heldViewTop, _heldVisibleRows = HeldRows, _lastHeldTotal, _lastGameHeldAbs = -1;
+        private int _heldCursorVis = -1, _wonCursorRow = -1, _lastCursorWon = -1, _lastScope;
+        private int _aboveKey = -1, _belowKey = -1;
+        private int _heldWalkTarget = -1, _heldWalkTries, _heldWalkStalls, _heldWalkLastDist = -1;
+        private uint _heldWalkSent, _lastSnapshotUpdate;
+        private bool _sentWalkTap;
+        /// <summary>Test seams for verifying click/walk/key conflict rules in EditMode without a native GameHost.</summary>
+        internal Func<int, bool> TapOverride;
+        internal Action<int> ClearTapOverride;
+        internal Func<bool> PlayerActedOverride;
+        private float _appliedHeldBoxH = -1f, _lastFitRootH = -1f, _lastFitHeldRowH = -1f, _lastFitFullH = -1f;
+        private float _measuredInlineDetailH = InlineDetailEstH;
+        private bool _lastFitTight;
         private long _bonusKey = -1, _partyGil = -1, _countedKey = -1;
         private float _fadeOut = 1;
         // Lane B314: smooth single-curve animators (all structs, zero per-frame garbage, zero layout writes once settled).
@@ -382,11 +407,14 @@ namespace FFXU.Runtime.UI
                 if (col.width < 1f || col.height < 1f) return false;
                 if (_modelsTray.worldBound.yMax > col.yMax + 0.5f) return false;
                 if (gearRows.height > 0f && _modelsTray.worldBound.yMin < gearRows.yMax - 0.5f) return false;
+                if (Shown(_wonDetail.Root) && _wonDetail.Root.worldBound.height > 0f
+                    && _modelsTray.worldBound.yMin < _wonDetail.Root.worldBound.yMax - 0.5f) return false;
                 for (int i = 0; i < _lastPlan.VisibleCount; i++)
                 {
                     var r = _modelTiles[i].Root.worldBound;
                     if (r.xMin < col.xMin - 0.5f || r.xMax > col.xMax + 0.5f || r.yMax > col.yMax + 0.5f) return false;
                     if (gearRows.height > 0f && r.Overlaps(gearRows)) return false;
+                    if (Shown(_wonDetail.Root) && _wonDetail.Root.worldBound.height > 0f && r.Overlaps(_wonDetail.Root.worldBound)) return false;
                     if (Shown(_itemsColumn) && itemsCol.width > 0f && r.Overlaps(itemsCol)) return false;
                     if (Shown(_gilSection) && gilCol.width > 0f && r.Overlaps(gilCol)) return false;
                 }
@@ -400,8 +428,20 @@ namespace FFXU.Runtime.UI
             {
                 foreach (var item in _items)
                     if (Shown(item.Root) && item.Root.worldBound.yMax > _itemsColumn.worldBound.yMax + .5f) return false;
-                if (Shown(_heldColumn) && _below.worldBound.yMax > _heldColumn.worldBound.yMax + .5f) return false;
-                if (Shown(_gearColumn) && _gear.Root.worldBound.yMax > _gearColumn.worldBound.yMax + .5f) return false;
+                if (Shown(_heldColumn))
+                {
+                    var heldCol = _heldColumn.worldBound;
+                    if (_heldBox.worldBound.yMax > heldCol.yMax + .5f) return false;
+                    if (_below.worldBound.yMin < _heldBox.worldBound.yMax - .5f) return false;
+                    if (_below.worldBound.yMax > heldCol.yMax + .5f) return false;
+                    if (Shown(_heldDetail.Root) && _heldDetail.Root.worldBound.yMax > heldCol.yMax + .5f) return false;
+                }
+                if (Shown(_gearColumn))
+                {
+                    var gearCol = _gearColumn.worldBound;
+                    if (_gear.Root.worldBound.yMax > gearCol.yMax + .5f) return false;
+                    if (Shown(_wonDetail.Root) && _wonDetail.Root.worldBound.yMax > gearCol.yMax + .5f) return false;
+                }
                 return !Shown(_modelsTray) || _modelsTray.worldBound.yMax <= _gearColumn.worldBound.yMax + .5f;
             }
         }
@@ -479,27 +519,47 @@ namespace FFXU.Runtime.UI
             _heldColumn = Column(_leftPane, "Equipment held", out _heldTitle);
             _heldColumn.AddToClassList("br-col-held");
             _heldColumn.usageHints = UsageHints.DynamicTransform;
-            _above = More(_heldColumn, -ScrollStep);
-            _held = ui.Menu(_heldColumn, "spoils-held");
-            _below = More(_heldColumn, ScrollStep);
+            _above = More(_heldColumn, -1);
+            _heldListRow = Box(_heldColumn, "br-held-list-row");
+            _heldBox = Box(_heldListRow, "br-held-box");
+            _held = ui.Menu(_heldBox, "spoils-held");
+            // Lane B386: hover previews details only and never walks the game cursor (competing hover taps against
+            // wheel scrolling caused rapid flicker between adjacent rows).
+            _held.HoverSelects = false;
+            _held.HoverChanged = row => _heldHoverRow = row;
+            _held.Root.RegisterCallback<PointerLeaveEvent>(_ => _heldHoverRow = -1);
+            _heldParts = new GearRowParts(_held);
+            _heldScrollBar = new MenuScrollBar(_heldListRow, "spoils-held-scroll", "br-scroll-track", "br-scroll-thumb", SeekHeldTop);
+            _below = More(_heldColumn, 1);
+            _heldDetail = new GearDetailPanel(_heldColumn, inline: true);
             _heldColumn.RegisterCallback<WheelEvent>(e =>
             {
-                if (_heldActive && e.delta.y != 0) { Scroll(e.delta.y > 0 ? 1 : -1); e.StopPropagation(); }
+                if (_exchange && _lastHeldTotal > _heldVisibleRows && e.delta.y != 0)
+                {
+                    if (Ui.Instance is not { Pause: { Blocking: true } } && !_heldScrollBar.IsDragging)
+                        StepHeldView(e.delta.y > 0 ? 1 : -1);
+                    e.StopPropagation();
+                }
             });
             // a row of the side the game's cursor is not on does nothing by itself: the click on its column moves there
             _otherSide = (_, _) => { };
+            _onHeldRowClick = OnHeldRowClick;
 
             _gearColumn = Column(_spoils, "Equipment won", out _wonTitle);
             _gearColumn.AddToClassList(GearColumnClass);
             _gearBox = Box(_gearColumn, "br-gear-box");
             _gear = ui.Menu(_gearBox, "spoils-gear");
+            _gear.HoverSelects = false;
+            _gear.HoverChanged = row => _hoverRow = row;
+            _gear.GameMenuOpen = () => _open && _exchange && (_picked ? _side == 0 : _side == 1);
             _gearParts = new GearRowParts(_gear);
             _noGear = Ui.Label(_gearColumn, "br-empty", "No equipment");
-            // the pointer over a row of the gear won shows its card (the rows' own hover only moves the game's cursor)
+            // the pointer over a row of the gear won shows its card / details without sending game taps
             _gear.Root.RegisterCallback<PointerMoveEvent>(e => _hoverRow = GearRowAt(e.position));
             _gear.Root.RegisterCallback<PointerLeaveEvent>(_ => _hoverRow = -1);
+            _wonDetail = new GearDetailPanel(_gearColumn, inline: true);
 
-            // Lane B107: 3D spoil preview tray strictly below the equipment text rows.
+            // Lane B107: 3D spoil preview tray strictly below the equipment text rows (and inline won detail).
             _weaponModelLookup = LookupWeaponModel;
             _spoilLabelOf = g => _lastText != null ? _lastText.Gear(g) : "";
             _modelsTray = Box(_gearColumn, "br-models");
@@ -513,6 +573,7 @@ namespace FFXU.Runtime.UI
                 if (!_open) return;
                 _lastTrayKey = int.MinValue;
                 float fullH = _lastGearFull ? _fullHeightAnim.Target : 0f;
+                RefreshHeldFitAndLayout(_appearAnim.Value < 0.05f, fullH);
                 ApplySpoilModelsLayout(_appearAnim.Value < 0.05f, _lastGearFull, fullH);
                 if (_spoilsHeightLocked)
                 {
@@ -527,15 +588,7 @@ namespace FFXU.Runtime.UI
             Ui.Show(_fullBox, false);
 
             _abilityName = id => _lastText != null ? _lastText.Kernel(id) : "";
-            _card = Box(_root, "br-gear-card");
-            _card.style.position = Position.Absolute;
-            _cardName = Ui.Label(_card, "br-card-name");
-            _cardKind = Ui.Label(_card, "br-card-kind");
-            _cardStats = Ui.Label(_card, "br-card-stats");
-            _cardSell = Ui.Label(_card, "br-card-sell");
-            _cardFormula = Ui.Label(_card, "br-card-formula");
-            for (int i = 0; i < _cardRows.Length; i++) _cardRows[i] = Ui.Label(_card, "br-card-ability");
-            Ui.Show(_card, false);
+            _card = new GearDetailPanel(_root, inline: false);
 
             _hintRow = Box(_panel, "br-hint");
             _hint = Ui.Label(_hintRow, "br-hint-key");
@@ -549,26 +602,59 @@ namespace FFXU.Runtime.UI
             Ui.Show(_root, false);
         }
 
-        /// <summary>A row above or below the gear held saying how much more there is; a click scrolls that way.</summary>
-        private Label More(VisualElement parent, int rows)
+        /// <summary>A row above or below the gear held saying how much more there is; a click scrolls a page that way.</summary>
+        private Label More(VisualElement parent, int direction)
         {
             var more = Ui.Label(parent, "br-more-rows");
             more.pickingMode = PickingMode.Position;
             more.RegisterCallback<ClickEvent>(e =>
             {
-                if (e.button != 0 || !_heldActive) return;
-                Scroll(rows);
+                if (e.button != 0 || !_exchange || _lastHeldTotal <= _heldVisibleRows) return;
+                StepHeldView(direction * _heldVisibleRows);
                 e.StopPropagation();
             });
             return more;
         }
 
-        /// <summary>Asks for the gear held to scroll by <paramref name="rows"/>; <see cref="Render"/> sends the game's Up and Down.</summary>
-        private void Scroll(int rows)
+        /// <summary>Steps the held list visual window by <paramref name="delta"/> rows without sending game taps.</summary>
+        private void StepHeldView(int delta)
         {
-            int from = _scrollTo >= 0 ? _scrollTo : _top;
-            _scrollTo = Math.Clamp(from + rows, 0, _lastTop);
-            _scrollTries = 0;
+            if (_lastHeldTotal <= 0 || delta == 0) return;
+            _heldWalkTarget = -1;
+            int next = FieldMenu.ListWindow.Step(_heldViewTop, delta, _lastHeldTotal, _heldVisibleRows);
+            if (next != _heldViewTop)
+            {
+                _heldViewTop = next;
+                RefreshHeldListIfReady();
+            }
+        }
+
+        /// <summary>Jumps the held list visual window to <paramref name="firstLine"/> (scrollbar click/drag).</summary>
+        private void SeekHeldTop(int firstLine)
+        {
+            if (_lastHeldTotal <= 0) return;
+            _heldWalkTarget = -1;
+            int maxFirst = Math.Max(0, _lastHeldTotal - Math.Max(1, _heldVisibleRows));
+            int next = Math.Clamp(firstLine, 0, maxFirst);
+            if (next != _heldViewTop)
+            {
+                _heldViewTop = next;
+                RefreshHeldListIfReady();
+            }
+        }
+
+        /// <summary>Starts walking the game's held cursor to the clicked row and confirming it.</summary>
+        private void OnHeldRowClick(int visibleRow, bool confirm)
+        {
+            if (!confirm || !_exchange || !_heldActive || PlayerActedThisFrame()) return;
+            int abs = _heldViewTop + visibleRow;
+            if ((uint)abs >= (uint)_lastHeldTotal) return;
+            if (_lastView != null && _lastView.Gear[abs].Worn) return;
+            if (_picked && _side == 0) return;
+            _heldWalkTarget = abs;
+            _heldWalkTries = 0;
+            _heldWalkStalls = 0;
+            _heldWalkLastDist = -1;
         }
 
         internal void Render(Snapshot s, UiText text)
@@ -597,7 +683,12 @@ namespace FFXU.Runtime.UI
                 else
                 {
                     _closing = false; _hadBackdropThisOpen = false; ReleaseSpoilModels();
-                    _hoverRow = _cursorRow = _cardRow = -1; _cardValid = false; _gearRecordCount = 0; Ui.Show(_card, false);
+                    _hoverRow = _heldHoverRow = _wonCursorRow = _lastCursorWon = _cardRow = -1;
+                    _gearRecordCount = _heldRecordCount = 0;
+                    _heldWalkTarget = -1;
+                    ClearHeldWalkTaps();
+                    _gear.ClearIntent();
+                    _card.Hide(); _heldDetail.Hide(); _wonDetail.Hide();
                 }
             }
             if (!open)
@@ -607,6 +698,11 @@ namespace FFXU.Runtime.UI
                     _modelsStage.Prefetch(StateView3D.Instance?.Library, view);
                 return;
             }
+            SyncLookClass(Looks.LiveLook.Classic);
+            _lastSnapshot = s;
+            _lastView = view;
+            _lastEnd = e;
+            _lastSnapshotUpdate = s.Update;
             if (Staged == null && ResultsBackdropCapture.IsClosingState(e.State))
             {
                 if (!_closing)
@@ -756,83 +852,32 @@ namespace FFXU.Runtime.UI
             // the phases run in the game's order: rows and level-ups, the AP count, the gil count, the spoils
             uint state = e.State;
             _exchange = e.GearFull && state >= 0x1c && state <= 0x29;
+            if (_exchange && !_wasExchange)
+            {
+                _firstExchangeRender = true;
+                _heldHoverRow = -1;
+                _heldWalkTarget = -1;
+                ClearHeldWalkTaps();
+                _lastGameHeldAbs = -1;
+                _lastCursorWon = -1;
+                _measuredInlineDetailH = InlineDetailEstH;
+            }
+            else if (!_exchange && _wasExchange)
+            {
+                _heldHoverRow = -1;
+                _heldWalkTarget = -1;
+                ClearHeldWalkTaps();
+                _gear.ClearIntent();
+                _lastCursorWon = -1;
+                _measuredInlineDetailH = InlineDetailEstH;
+                _heldDetail.Hide();
+                _wonDetail.Hide();
+            }
+            if (!_exchange) SyncShortViewport(0f);
+            _wasExchange = _exchange;
             _panel.EnableInClassList("br-exchange", _exchange);
 
-            // The exchange (TkBtlEndCtrl 0x20 and 0x25): up and down move the list of the side the cursor is on; once
-            // a piece is picked they move the other list instead, and both cursors show. A list the keys do not move
-            // takes no clicks of its own.
-            _side = (int)e.Side; _picked = _exchange && e.Picked;
-            _heldActive = _exchange && (_picked ? _side == 1 : _side == 0);
-            bool wonActive = _exchange && (_picked ? _side == 0 : _side == 1);
-            int scope = (int)state << 2 | _side << 1 | (_picked ? 1 : 0);
-            _gearNames.Clear(); _gearOwners.Clear(); _gearIds.Clear();
-            foreach (var g in e.GearSpoils)
-            {
-                if (!g.Used) continue;
-                _gearNames.Add(text.Gear(g));
-                // (the battle's names are cached: this allocates nothing per update)
-                _gearOwners.Add(OwnerName(s, text, g.Character));
-                _gearIds.Add(g.Id);
-            }
-            float gearRowH = GearRowHeight(_exchange, tight);
-            float heldRowH = tight ? ExchangeTightRowH : NormalItemH;
-            SetAnim(ref _gearRowHeightAnim, gearRowH, snapInitial || _gearNames.Count == 0);
-            SetAnim(ref _gearBoxHeightAnim, _gearNames.Count * gearRowH, snapInitial);
-            SetAnim(ref _gearTopAnim, _exchange ? ExchangeGearTop : 0f, snapInitial);
-            SetAnim(ref _noGearHeightAnim, _gearNames.Count == 0 ? EmptyLineH : 0f, snapInitial);
-            SetAnim(ref _noGearOpacityAnim, _gearNames.Count == 0 ? 1f : 0f, snapInitial);
-            SetAnim(ref _heldRowHeightAnim, heldRowH, snapInitial || !Shown(_heldColumn));
-
-            _gear.Present(_gearNames, _exchange && (_side == 1 || _picked) ? e.CursorWon : -1, scope, null,
-                !_exchange || wonActive ? null : _otherSide, _gearOwners, null);
-            _gearRecordCount = _gearNames.Count == 0 ? 0 : Staged != null ? ReadStagedGear()
-                : (GameHost.Instance?.Game?.BattleEndGear(_gearRecords) ?? 0);
-            ShowGearParts();
-            _cursorRow = wonActive && e.CursorWon >= 0 ? e.CursorWon : -1;
-            _lastGearCount = _gearNames.Count;
-            _lastText = text;
-
-            // the gear held: the six rows the game shows from its list's top (keep last names while fading out)
-            _top = Math.Max(0, e.Top);
-            int total = view.GearCount;
-            _lastTop = Math.Max(0, total - HeldRows);
-            bool held = false;
-            if (_exchange)
-            {
-                _heldNames.Clear(); _heldEnabled.Clear();
-                for (int i = 0; i < HeldRows && _top + i < total; i++)
-                {
-                    var g = view.Gear[_top + i];
-                    if (!g.InUse) { _heldNames.Add("Empty slot"); _heldEnabled.Add(true); continue; }
-                    _named.NameId = (ushort)g.NameRecord; _named.Character = (byte)g.Character; _named.Kana = view.GearKana;
-                    string name = text.Gear(_named);
-                    // the game refuses to swap out what somebody wears
-                    if (g.Worn)
-                    {
-                        string wearer = text.Member(s, g.WornBy);
-                        if (!ReferenceEquals(name, _wornName[i]) || wearer != _wornBy[i])
-                        {
-                            _wornName[i] = name; _wornBy[i] = wearer;
-                            _wornText[i] = name + "  (worn by " + wearer + ")";
-                        }
-                        name = _wornText[i];
-                    }
-                    _heldNames.Add(name);
-                    _heldEnabled.Add(!g.Worn);
-                }
-                held = _heldNames.Count > 0;
-                _lastHeldCount = _heldNames.Count;
-                _held.Present(_heldNames, (_side == 0 || _picked) ? e.Cursor : -1, scope, _heldEnabled,
-                    _heldActive ? null : _otherSide);
-                int above = held ? _top : 0, below = held ? Math.Max(0, total - _top - HeldRows) : 0;
-                // hidden, they keep their height: the rows do not jump when the list reaches its end
-                Visible(_above, above > 0); Visible(_below, below > 0);
-                if (above != _aboveKey) { _aboveKey = above; _above.text = "↑  " + above.ToString(Numbers) + " more"; }
-                if (below != _belowKey) { _belowKey = below; _below.text = "↓  " + below.ToString(Numbers) + " more"; }
-            }
-            Pump(s, state);
-
-            // Gear full banner (smooth height + opacity; keep last text while collapsing out).
+            // Gear full banner text & target height computed before exchange row-fit so available height is exact.
             _lastGearFull = e.GearFull;
             string fullText = !_exchange ? "Your equipment is full: next, choose what to keep."
                 : state is 0x22 or 0x23 or 0x28 or 0x29 ? "The spoils include a weapon that cannot be left behind. Make room for it."
@@ -845,10 +890,85 @@ namespace FFXU.Runtime.UI
             }
             float fullTargetH = e.GearFull ? EstimateFullHeight(fullText) : 0f;
             SetAnim(ref _fullHeightAnim, fullTargetH, snapInitial);
-            SetAnim(ref _fullMarginAnim, e.GearFull ? 8f : 0f, snapInitial);
+            SetAnim(ref _fullMarginAnim, e.GearFull ? (_shortViewport ? 4f : 8f) : 0f, snapInitial);
             SetAnim(ref _fullOpacityAnim, e.GearFull ? 1f : 0f, snapInitial);
 
-            // Sync 3D spoils tray after target counts/exchange/full are known so it computes from final target bounds.
+            // The exchange (TkBtlEndCtrl 0x20 and 0x25): up and down move the list of the side the cursor is on; once
+            // a piece is picked they move the other list instead, and both cursors show. A list the keys do not move
+            // takes no clicks of its own.
+            _side = (int)e.Side; _picked = _exchange && e.Picked;
+            _heldActive = _exchange && (_picked ? _side == 1 : _side == 0);
+            bool wonActive = _exchange && (_picked ? _side == 0 : _side == 1);
+            int scope = (int)state << 2 | _side << 1 | (_picked ? 1 : 0);
+            _lastScope = scope;
+            _gearNames.Clear(); _gearOwners.Clear(); _gearIds.Clear();
+            foreach (var g in e.GearSpoils)
+            {
+                if (!g.Used)
+                {
+                    if (_exchange)
+                    {
+                        _gearNames.Add("Empty slot");
+                        _gearOwners.Add("");
+                        _gearIds.Add(0);
+                    }
+                    continue;
+                }
+                _gearNames.Add(text.Gear(g));
+                // (the battle's names are cached: this allocates nothing per update)
+                _gearOwners.Add(OwnerName(s, text, g.Character));
+                _gearIds.Add(g.Id);
+            }
+            if (_exchange)
+            {
+                if (_lastCursorWon >= 0 && e.CursorWon != _lastCursorWon) _hoverRow = -1;
+                _lastCursorWon = e.CursorWon;
+            }
+            float gearRowH = GearRowHeight(_exchange, tight);
+            SetAnim(ref _gearRowHeightAnim, gearRowH, snapInitial || _gearNames.Count == 0);
+            SetAnim(ref _gearBoxHeightAnim, _gearNames.Count * gearRowH, snapInitial);
+            SetAnim(ref _gearTopAnim, _exchange ? (_shortViewport ? 18f : ExchangeGearTop) : 0f, snapInitial);
+            SetAnim(ref _noGearHeightAnim, _gearNames.Count == 0 ? EmptyLineH : 0f, snapInitial);
+            SetAnim(ref _noGearOpacityAnim, _gearNames.Count == 0 ? 1f : 0f, snapInitial);
+
+            _gear.Present(_gearNames, _exchange && (_side == 1 || _picked) ? e.CursorWon : -1, scope, null,
+                !_exchange || wonActive ? null : _otherSide, _gearOwners, null);
+            _gearRecordCount = _gearNames.Count == 0 ? 0 : Staged != null ? ReadStagedGear()
+                : (GameHost.Instance?.Game?.BattleEndGear(_gearRecords) ?? 0);
+            ShowGearParts();
+            _wonCursorRow = _exchange && e.CursorWon >= 0 ? e.CursorWon : (_gearNames.Count > 0 ? 0 : -1);
+            _lastGearCount = _gearNames.Count;
+            _lastText = text;
+
+            // Lane B386: the gear held shows only whole rows that fit inside the column, with ↑/↓ N more on their own
+            // lines, proportional scrollbar, matching slot dots / sell price / owner, and zero-flicker visual scrolling.
+            _top = Math.Max(0, e.Top);
+            int total = view.GearCount;
+            _lastHeldTotal = total;
+            bool held = false;
+            if (_exchange)
+            {
+                _heldRecordCount = total == 0 ? 0 : Staged != null ? ReadStagedHeldGear()
+                    : (GameHost.Instance?.Game?.BattleEndHeldGear(_heldRecords) ?? 0);
+                RefreshHeldFit(tight, fullTargetH, snapInitial);
+                int gameAbs = total > 0 ? Math.Clamp(_top + Math.Max(0, e.Cursor), 0, total - 1) : -1;
+                if (_firstExchangeRender) _heldViewTop = _top;
+                bool cursorMoved = gameAbs != _lastGameHeldAbs;
+                if (cursorMoved && !_firstExchangeRender) _heldHoverRow = -1;
+                _lastGameHeldAbs = gameAbs;
+                PresentHeldWindow(s, text, e, view, scope, gameAbs, pinCursor: _firstExchangeRender || cursorMoved);
+                _firstExchangeRender = false;
+                held = _heldNames.Count > 0;
+            }
+            else
+            {
+                float heldRowH = HeldRowHeight(tight);
+                SetAnim(ref _heldRowHeightAnim, heldRowH, snapInitial || !Shown(_heldColumn));
+            }
+            PumpHeldWalk(s, state, e, total);
+            SyncDetails();
+
+            // Sync 3D spoils tray after target counts/exchange/full/details are known so it computes from final target bounds.
             long spoilsStart = openingStart != 0 ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
             SyncSpoilModels(e.GearSpoils, snapInitial, e.GearFull, fullTargetH);
             if (spoilsStart != 0)
@@ -925,7 +1045,6 @@ namespace FFXU.Runtime.UI
                 FirstOpenMs = (System.Diagnostics.Stopwatch.GetTimestamp() - openingStart) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
         }
 
-        private int _cursorRow = -1;
         private readonly string[] _ownerNames = new string[7];
         private int _ownerNamesVersion = -1;
         private string _ownerLanguage;
@@ -950,73 +1069,390 @@ namespace FFXU.Runtime.UI
             return -1;
         }
 
-        /// <summary>For the checks: the row whose card shows (-1 none), and its lines.</summary>
-        internal int CardRow => _card.style.display.value == DisplayStyle.Flex ? _cardRow : -1;
-        internal string CardText => _cardName.text + "|" + _cardKind.text + "|" + _cardStats.text + "|" + _cardFormula.text
-            + "|" + _cardRows[0].text + "|" + _cardRows[1].text + "|" + _cardRows[2].text + "|" + _cardRows[3].text;
+        private void SyncLookClass(bool classic)
+        {
+            if (classic == _classicLook) return;
+            _classicLook = classic;
+            _measuredInlineDetailH = InlineDetailEstH;
+            _root.EnableInClassList("br-classic", classic);
+        }
+
+        private void SyncShortViewport(float rootOuterH)
+        {
+            bool shortVp = rootOuterH > 1f && rootOuterH < ShortViewportH;
+            if (shortVp == _shortViewport) return;
+            _shortViewport = shortVp;
+            _root.EnableInClassList("br-short", shortVp);
+            float padV = shortVp ? 8f : BattleLayout.Margin;
+            _root.style.paddingTop = padV;
+            _root.style.paddingBottom = padV;
+        }
+
+        private string WornOwnerTag(Snapshot s, UiText text, int character, int wornBy)
+        {
+            string baseName = OwnerName(s, text, character);
+            if (string.IsNullOrEmpty(baseName)) baseName = text.Member(s, wornBy);
+            if ((uint)character < (uint)_wornOwnerKey.Length)
+            {
+                if (!ReferenceEquals(baseName, _wornOwnerKey[character]))
+                {
+                    _wornOwnerKey[character] = baseName;
+                    _wornOwnerTag[character] = string.IsNullOrEmpty(baseName) ? "(E)" : baseName + " (E)";
+                }
+                return _wornOwnerTag[character];
+            }
+            return string.IsNullOrEmpty(baseName) ? "(E)" : baseName + " (E)";
+        }
+
+        private float HeldRowHeight(bool tight) =>
+            _heldParts.RowHeight(tight ? ExchangeTightRowH : NormalItemH);
+
+        private float ComputeHeldChromeHeight()
+        {
+            float colChrome = _heldColumn.layout.height > 1f
+                ? _heldColumn.resolvedStyle.paddingTop + _heldColumn.resolvedStyle.paddingBottom
+                  + _heldColumn.resolvedStyle.borderTopWidth + _heldColumn.resolvedStyle.borderBottomWidth
+                : (_shortViewport ? 13f : 17f);
+            float titleH = _heldTitle.layout.height > 1f
+                ? _heldTitle.layout.height + _heldTitle.resolvedStyle.marginBottom
+                : (_shortViewport ? 22f : 30f);
+            float moreH = _shortViewport ? 18f : 24f;
+            return colChrome + titleH + 2f * moreH + 2f;
+        }
+
+        /// <summary>
+        /// Lane B386: how many whole held rows fit inside the exchange column without clipping or overlapping the
+        /// ↑/↓ more labels, and whether there is also room for inline detail panels below both lists.
+        /// </summary>
+        internal static void ComputeHeldFit(float maxSpoilsH, float heldChromeH, float rowH, float detailH,
+            int maxRows, out int visibleRows, out bool inlineDetails)
+        {
+            float avail = Math.Max(0f, maxSpoilsH - heldChromeH);
+            float safeRowH = Math.Max(1f, rowH);
+            int withDetail = (int)Math.Floor((avail - detailH + 0.5f) / safeRowH);
+            if (withDetail >= InlineDetailMinRows)
+            {
+                inlineDetails = true;
+                visibleRows = Math.Clamp(withDetail, 1, maxRows);
+                return;
+            }
+            inlineDetails = false;
+            int withoutDetail = (int)Math.Floor((avail + 0.5f) / safeRowH);
+            visibleRows = Math.Clamp(withoutDetail, 1, maxRows);
+        }
+
+        private float ComputeAvailableSpoilsHeight(bool exchangeCols, bool tight, float fullTargetH)
+        {
+            float rootOuterH = _root.layout.height > 1f ? _root.layout.height : 900f;
+            float rootPadV = _shortViewport ? 16f : BattleLayout.Margin * 2f;
+            float rootContentH = _root.contentRect.height > 1f
+                ? _root.contentRect.height
+                : Math.Max(80f, rootOuterH - rootPadV);
+            float panelChromeV = _panel.layout.height > 1f
+                ? _panel.resolvedStyle.paddingTop + _panel.resolvedStyle.paddingBottom
+                  + _panel.resolvedStyle.borderTopWidth + _panel.resolvedStyle.borderBottomWidth
+                : (_shortViewport ? 20f : 30f);
+            float headH = _head.layout.height > 1f
+                ? _head.layout.height + (tight ? 0f : 6f)
+                : (tight ? 0f : 6f) + 30f;
+            float apH = _apSection.layout.height > 1f && !_apHeightLocked
+                ? _apSection.layout.height
+                : 26f + ComputeApTargetHeight(exchangeCols, _count);
+            float spoilsMargin = _shortViewport ? 6f : 10f;
+            float fullBlockH = fullTargetH > 1f ? (_shortViewport ? 4f : 8f) + fullTargetH : 0f;
+            float hintH = _hintRow.layout.height > 1f
+                ? _hintRow.layout.height + _hintRow.resolvedStyle.marginTop
+                : (_shortViewport ? 38f : 54f);
+            return Math.Max(80f, rootContentH - panelChromeV - headH - apH - spoilsMargin - fullBlockH - hintH - 2f);
+        }
+
+        private bool RefreshHeldFit(bool tight, float fullTargetH, bool snap)
+        {
+            float rootOuterH = _root.layout.height > 1f ? _root.layout.height : 900f;
+            if (_lastFitRootH > 1f && Math.Abs(rootOuterH - _lastFitRootH) > 1f)
+                _measuredInlineDetailH = InlineDetailEstH;
+            SyncShortViewport(rootOuterH);
+            float heldRowH = HeldRowHeight(tight);
+            SetAnim(ref _heldRowHeightAnim, heldRowH, snap || !Shown(_heldColumn));
+            float maxSpoils = ComputeAvailableSpoilsHeight(true, tight, fullTargetH);
+            float chromeH = ComputeHeldChromeHeight();
+            if (_heldDetail.IsShown && _heldDetail.Root.layout.height > 1f)
+                _measuredInlineDetailH = Math.Max(_measuredInlineDetailH, _heldDetail.Root.layout.height + 6f);
+            if (_wonDetail.IsShown && _wonDetail.Root.layout.height > 1f)
+                _measuredInlineDetailH = Math.Max(_measuredInlineDetailH, _wonDetail.Root.layout.height + 6f);
+            float detailH = _measuredInlineDetailH;
+
+            int prevRows = _heldVisibleRows;
+            bool prevInline = _inlineDetails;
+            ComputeHeldFit(maxSpoils, chromeH, heldRowH, detailH, HeldRows, out int visRows, out bool inline);
+            _heldVisibleRows = visRows;
+            _inlineDetails = inline;
+            _lastFitRootH = rootOuterH;
+            _lastFitHeldRowH = heldRowH;
+            _lastFitFullH = fullTargetH;
+            _lastFitTight = tight;
+
+            float boxH = visRows * heldRowH;
+            if (Math.Abs(boxH - _appliedHeldBoxH) > 0.01f)
+            {
+                _appliedHeldBoxH = boxH;
+                _heldBox.style.height = boxH;
+                _heldListRow.style.height = boxH;
+            }
+            return visRows != prevRows || inline != prevInline;
+        }
+
+        private void RefreshHeldFitAndLayout(bool snap, float fullTargetH)
+        {
+            if (!_exchange) return;
+            bool changed = RefreshHeldFit(_count > 4, fullTargetH, snap);
+            if (changed) RefreshHeldListIfReady();
+        }
+
+        private void RefreshHeldListIfReady()
+        {
+            if (!_exchange || _lastSnapshot == null || _lastText == null || _lastEnd == null || _lastView == null) return;
+            int total = _lastView.GearCount;
+            int gameAbs = total > 0 ? Math.Clamp(_top + Math.Max(0, _lastEnd.Cursor), 0, total - 1) : -1;
+            PresentHeldWindow(_lastSnapshot, _lastText, _lastEnd, _lastView, _lastScope, gameAbs, pinCursor: false);
+            SyncDetails();
+        }
+
+        private void PresentHeldWindow(Snapshot s, UiText text, BattleEnd e, BattleView view, int scope, int gameAbs, bool pinCursor)
+        {
+            int total = view.GearCount;
+            int visRows = Math.Max(1, _heldVisibleRows);
+            var win = FieldMenu.ListWindow.Compute(total, 1, visRows, _heldViewTop, gameAbs, pinCursor);
+            _heldViewTop = win.FirstLine;
+
+            _heldNames.Clear();
+            _heldOwners.Clear();
+            _heldWornBy.Clear();
+            _heldIds.Clear();
+            _heldEnabled.Clear();
+            for (int i = 0; i < win.ItemCount && _heldViewTop + i < total; i++)
+            {
+                var g = view.Gear[_heldViewTop + i];
+                if (!g.InUse)
+                {
+                    _heldNames.Add("Empty slot");
+                    _heldOwners.Add("");
+                    _heldWornBy.Add("");
+                    _heldIds.Add(0);
+                    _heldEnabled.Add(true);
+                    continue;
+                }
+                _named.NameId = (ushort)g.NameRecord;
+                _named.Character = (byte)g.Character;
+                _named.Kana = view.GearKana;
+                string name = text.Gear(_named);
+                string owner = g.Worn ? WornOwnerTag(s, text, g.Character, g.WornBy) : OwnerName(s, text, g.Character);
+                string wornBy = g.Worn ? text.Member(s, g.WornBy) : "";
+                _heldNames.Add(name);
+                _heldOwners.Add(owner);
+                _heldWornBy.Add(wornBy);
+                _heldIds.Add((ushort)g.Id);
+                // the game refuses to swap out what somebody wears
+                _heldEnabled.Add(!g.Worn);
+            }
+            _lastHeldCount = _heldNames.Count;
+            int visCursor = (_side == 0 || _picked) && gameAbs >= _heldViewTop && gameAbs < _heldViewTop + _heldNames.Count
+                ? gameAbs - _heldViewTop : -1;
+            _heldCursorVis = visCursor;
+            _held.Present(_heldNames, visCursor, scope, _heldEnabled, _heldActive ? _onHeldRowClick : _otherSide, _heldOwners, null);
+            ShowHeldParts();
+
+            bool held = _heldNames.Count > 0;
+            int above = held ? win.AboveLines : 0;
+            int below = held ? win.BelowLines : 0;
+            // hidden, they keep their height: the rows do not jump when the list reaches its end
+            Visible(_above, above > 0);
+            Visible(_below, below > 0);
+            if (above != _aboveKey) { _aboveKey = above; _above.text = "↑  " + above.ToString(Numbers) + " more"; }
+            if (below != _belowKey) { _belowKey = below; _below.text = "↓  " + below.ToString(Numbers) + " more"; }
+            _heldScrollBar.Apply(in win);
+        }
+
+        /// <summary>For the checks: the row whose floating card shows (-1 none), and its lines.</summary>
+        internal int CardRow => _card.IsShown ? _cardRow : -1;
+        internal string CardText => _card.SummaryText;
         internal int GearRecordCount => _gearRecordCount;
+        internal int HeldRecordCount => _heldRecordCount;
         /// <summary>For the checks: as if the pointer were over gear row <paramref name="row"/> (-1 off).</summary>
-        internal void HoverGearRowForTest(int row) => _hoverRow = row;
+        internal void HoverGearRowForTest(int row) { _hoverRow = row; SyncDetails(); }
+        /// <summary>Lane B386, for the checks: as if the pointer were over visible held row <paramref name="row"/> (-1 off).</summary>
+        internal void HoverHeldRowForTest(int row) { _heldHoverRow = row; SyncDetails(); }
         internal string GearOwnerText(int row) => _gear.RowCount(row);
         /// <summary>Lane B360, for the checks: gear row <paramref name="row"/>'s slot dots and sell value as shown ("" none).</summary>
         internal string GearDotsText(int row) => (uint)row < (uint)_gearDots.Count ? _gearDots[row] : "";
         internal string GearValueText(int row) => (uint)row < (uint)_gearValues.Count ? _gearValues[row] : "";
         /// <summary>For the checks: whether gear row <paramref name="row"/> runs on two lines, and its card's price line.</summary>
         internal bool GearRowTwoLine(int row) => _gearParts.IsTwoLine(row);
-        internal string CardSellText => _cardSell.text;
+        internal string CardSellText => _card.SellText;
+        /// <summary>Lane B386, for the checks: held row facts, inline detail panels, and visual scroll window.</summary>
+        internal string HeldOwnerText(int row) => _held.RowCount(row);
+        internal string HeldDotsText(int row) => (uint)row < (uint)_heldDots.Count ? _heldDots[row] : "";
+        internal string HeldValueText(int row) => (uint)row < (uint)_heldValues.Count ? _heldValues[row] : "";
+        internal bool HeldRowTwoLine(int row) => _heldParts.IsTwoLine(row);
+        internal bool HeldDetailShown => _heldDetail.IsShown;
+        internal string HeldDetailText => _heldDetail.SummaryText;
+        internal string HeldDetailSellText => _heldDetail.SellText;
+        internal bool WonDetailShown => _wonDetail.IsShown;
+        internal string WonDetailText => _wonDetail.SummaryText;
+        internal string WonDetailSellText => _wonDetail.SellText;
+        internal int HeldViewTop => _heldViewTop;
+        internal int HeldVisibleRows => _heldVisibleRows;
+        internal bool InlineDetailsShown => _inlineDetails;
+        internal bool ClassicLookActive => _classicLook;
+        internal void SeekHeldTopForTest(int firstLine) => SeekHeldTop(firstLine);
 
         /// <summary>
-        /// Shows the card of the gear row under the pointer (or, in the exchange, under the game's cursor on the gear
-        /// won) beside the column, its text rebuilt only when the row or its record changes.
+        /// Lane B182 / B386: synchronizes the floating hover card (normal spoils and short-viewport exchange fallback)
+        /// and the inline held/won detail panels (gear exchange). Rebuilds text only when the shown record changes.
         /// </summary>
-        private void SyncCard()
+        private void SyncDetails()
         {
-            int row = _hoverRow >= 0 && _hoverRow < _gearIds.Count ? _hoverRow
-                : _cursorRow >= 0 && _cursorRow < _gearIds.Count ? _cursorRow : -1;
-            int index = row >= 0 ? WonGearCard.Find(_gearRecords, _gearRecordCount, _gearIds[row]) : -1;
-            if (index < 0) { Ui.Show(_card, false); _cardRow = -1; _cardValid = false; return; }
-            var r = WonGearCard.Read(_gearRecords, index);
             string lang = _lastText?.Language;
-            string name = _gearNames[row], owner = _gearOwners[row];
-            bool same = _cardValid && row == _cardRow && WonGearCard.Same(in r, in _cardRecord)
-                && ReferenceEquals(lang, _cardLanguage) && name == _cardNameKey && owner == _cardOwnerKey;
-            if (!same)
+            if (!_exchange)
             {
-                _cardValid = true; _cardRow = row; _cardRecord = r;
-                _cardLanguage = lang; _cardNameKey = name; _cardOwnerKey = owner;
-                Ui.Text(_cardName, name);
-                Ui.Text(_cardKind, WonGearCard.KindLine(in r, owner));
-                string stats = WonGearCard.StatsLine(in r), formula = WonGearCard.FormulaLine(in r);
-                Ui.Text(_cardStats, stats); Ui.Show(_cardStats, stats.Length > 0);
-                Ui.Text(_cardFormula, formula); Ui.Show(_cardFormula, formula.Length > 0);
-                // Lane B360: what the piece sells for, exact (the row's value is abbreviated)
-                string sell = SellValue.CardText(in r);
-                Ui.Text(_cardSell, sell); Ui.Show(_cardSell, sell.Length > 0);
-                WonGearCard.AbilityLines(in r, _abilityName, _cardLines);
-                for (int i = 0; i < _cardRows.Length; i++)
+                _heldDetail.Hide();
+                _wonDetail.Hide();
+                int row = _hoverRow >= 0 && _hoverRow < _gearIds.Count ? _hoverRow : -1;
+                int index = row >= 0 ? WonGearCard.Find(_gearRecords, _gearRecordCount, _gearIds[row]) : -1;
+                if (index < 0) { _card.Hide(); _cardRow = -1; return; }
+                var r = WonGearCard.Read(_gearRecords, index);
+                _cardRow = row;
+                _card.Show(in r, _gearNames[row], _gearOwners[row], null, lang, _abilityName, _cardLines);
+                PositionFloatingCard(_gear.RowBound(row), _gearColumn.worldBound, preferLeft: true);
+                return;
+            }
+
+            bool hasHeld = ResolveHeldDetail(out var heldRec, out string heldName, out string heldOwner, out string heldWorn, out int heldVisRow);
+            bool hasWon = ResolveWonDetail(out var wonRec, out string wonName, out string wonOwner, out int wonRow);
+
+            if (_inlineDetails)
+            {
+                _card.Hide();
+                _cardRow = -1;
+                if (hasHeld) _heldDetail.Show(in heldRec, heldName, heldOwner, heldWorn, lang, _abilityName, _cardLines);
+                else _heldDetail.Hide();
+                if (hasWon) _wonDetail.Show(in wonRec, wonName, wonOwner, null, lang, _abilityName, _cardLines);
+                else _wonDetail.Hide();
+                return;
+            }
+
+            // Extreme short viewport (e.g. UI scale 162%-200%): hide inline detail boxes so the held list gets full
+            // height for whole rows, and show the single floating card for the hovered (or active-side cursor) piece.
+            _heldDetail.Hide();
+            _wonDetail.Hide();
+            bool preferHeld = _heldHoverRow >= 0 ? hasHeld
+                : _hoverRow >= 0 ? !hasWon && hasHeld
+                : _heldActive ? hasHeld : !hasWon && hasHeld;
+            if (preferHeld && hasHeld)
+            {
+                _cardRow = -1;
+                _card.Show(in heldRec, heldName, heldOwner, heldWorn, lang, _abilityName, _cardLines);
+                var rowBox = heldVisRow >= 0 ? _held.RowBound(heldVisRow) : _heldBox.worldBound;
+                PositionFloatingCard(rowBox, _heldColumn.worldBound, preferLeft: false);
+            }
+            else if (hasWon)
+            {
+                _cardRow = wonRow;
+                _card.Show(in wonRec, wonName, wonOwner, null, lang, _abilityName, _cardLines);
+                PositionFloatingCard(_gear.RowBound(wonRow), _gearColumn.worldBound, preferLeft: true);
+            }
+            else
+            {
+                _card.Hide();
+                _cardRow = -1;
+            }
+        }
+
+        private bool ResolveHeldDetail(out WonGearCard.Record rec, out string name, out string owner, out string wornBy, out int visRow)
+        {
+            rec = default; name = ""; owner = ""; wornBy = ""; visRow = -1;
+            if (_heldRecordCount <= 0) return false;
+            int row = _heldHoverRow >= 0 && _heldHoverRow < _heldIds.Count ? _heldHoverRow
+                : _heldCursorVis >= 0 && _heldCursorVis < _heldIds.Count ? _heldCursorVis : -1;
+            if (row >= 0)
+            {
+                ushort id = _heldIds[row];
+                int idx = id != 0 ? WonGearCard.Find(_heldRecords, _heldRecordCount, id) : -1;
+                if (idx >= 0)
                 {
-                    bool shown = i < _cardLines.Count;
-                    Ui.Show(_cardRows[i], shown);
-                    if (shown)
+                    rec = WonGearCard.Read(_heldRecords, idx);
+                    name = _heldNames[row];
+                    owner = _heldOwners[row];
+                    wornBy = _heldWornBy[row];
+                    visRow = row;
+                    return true;
+                }
+            }
+            // If the game's held cursor was scrolled out of the visual window and nothing is hovered, still detail it.
+            if (_lastView != null && _lastText != null && _lastSnapshot != null
+                && _lastGameHeldAbs >= 0 && _lastGameHeldAbs < _lastView.GearCount)
+            {
+                var g = _lastView.Gear[_lastGameHeldAbs];
+                if (g.InUse)
+                {
+                    int idx = WonGearCard.Find(_heldRecords, _heldRecordCount, (ushort)g.Id);
+                    if (idx >= 0)
                     {
-                        Ui.Text(_cardRows[i], _cardLines[i]);
-                        _cardRows[i].EnableInClassList("br-card-empty", _cardLines[i].StartsWith("·", StringComparison.Ordinal));
+                        rec = WonGearCard.Read(_heldRecords, idx);
+                        _named.NameId = (ushort)g.NameRecord;
+                        _named.Character = (byte)g.Character;
+                        _named.Kana = _lastView.GearKana;
+                        name = _lastText.Gear(_named);
+                        owner = OwnerName(_lastSnapshot, _lastText, g.Character);
+                        wornBy = g.Worn ? _lastText.Member(_lastSnapshot, g.WornBy) : "";
+                        return true;
                     }
                 }
             }
-            Ui.Show(_card, true);
-            // beside the gear won, level with the row; inside the screen whatever the column's place
-            var rowBox = _gear.RowBound(row);
-            var col = _gearColumn.worldBound;
-            float w = _card.layout.width > 1f ? _card.layout.width : 300f, h = _card.layout.height > 1f ? _card.layout.height : 160f;
+            if (_heldIds.Count > 0 && _heldIds[0] != 0)
+            {
+                int idx = WonGearCard.Find(_heldRecords, _heldRecordCount, _heldIds[0]);
+                if (idx >= 0)
+                {
+                    rec = WonGearCard.Read(_heldRecords, idx);
+                    name = _heldNames[0];
+                    owner = _heldOwners[0];
+                    wornBy = _heldWornBy[0];
+                    visRow = 0;
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private bool ResolveWonDetail(out WonGearCard.Record rec, out string name, out string owner, out int row)
+        {
+            rec = default; name = ""; owner = ""; row = -1;
+            if (_gearRecordCount <= 0 || _gearIds.Count <= 0) return false;
+            int r = _hoverRow >= 0 && _hoverRow < _gearIds.Count ? _hoverRow
+                : _wonCursorRow >= 0 && _wonCursorRow < _gearIds.Count ? _wonCursorRow : 0;
+            int idx = WonGearCard.Find(_gearRecords, _gearRecordCount, _gearIds[r]);
+            if (idx < 0) return false;
+            rec = WonGearCard.Read(_gearRecords, idx);
+            name = _gearNames[r];
+            owner = _gearOwners[r];
+            row = r;
+            return true;
+        }
+
+        private void PositionFloatingCard(Rect rowBox, Rect col, bool preferLeft)
+        {
+            float w = _card.Root.layout.width > 1f ? _card.Root.layout.width : 300f;
+            float h = _card.Root.layout.height > 1f ? _card.Root.layout.height : 160f;
             var screen = _root.worldBound;
-            float x = col.xMin - w - 10f;
-            if (x < screen.xMin + 4f) x = col.xMax + 10f;
+            float x = preferLeft ? col.xMin - w - 10f : col.xMax + 10f;
+            if (preferLeft && x < screen.xMin + 4f) x = col.xMax + 10f;
+            else if (!preferLeft && x + w > screen.xMax - 4f) x = col.xMin - w - 10f;
             x = Mathf.Clamp(x, screen.xMin + 4f, Mathf.Max(screen.xMin + 4f, screen.xMax - w - 4f));
             float y = Mathf.Clamp(rowBox.yMin, screen.yMin + 4f, Mathf.Max(screen.yMin + 4f, screen.yMax - h - 4f));
             var local = _root.WorldToLocal(new Vector2(x, y));
-            if (Math.Abs(_card.style.left.value.value - local.x) > 0.5f) _card.style.left = local.x;
-            if (Math.Abs(_card.style.top.value.value - local.y) > 0.5f) _card.style.top = local.y;
+            if (Math.Abs(_card.Root.style.left.value.value - local.x) > 0.5f) _card.Root.style.left = local.x;
+            if (Math.Abs(_card.Root.style.top.value.value - local.y) > 0.5f) _card.Root.style.top = local.y;
         }
 
         /// <summary>Lane B360: the records the staged results' rows read (the checks), as the game's call would fill them.</summary>
@@ -1030,39 +1466,70 @@ namespace FFXU.Runtime.UI
             return count;
         }
 
+        /// <summary>Lane B386: staged held-gear records for tests and staged screenshots.</summary>
+        private int ReadStagedHeldGear()
+        {
+            byte[] staged = StagedHeldGearRecords;
+            if (staged == null || staged.Length < WonGearCard.RecordBytes) return 0;
+            int count = Math.Min(staged.Length, _heldRecords.Length) / WonGearCard.RecordBytes;
+            Array.Clear(_heldRecords, 0, _heldRecords.Length);
+            Array.Copy(staged, _heldRecords, count * WonGearCard.RecordBytes);
+            return count;
+        }
+
         /// <summary>
         /// Lane B360: each gear row's slot dots and sell value from its record, both kept from the update before unless
         /// the record changed (the rows' text is only written on a change, as the rest of this screen).
         /// </summary>
-        private void ShowGearParts()
+        private void ShowGearParts() =>
+            SyncRowParts(_gearNames.Count, _gearIds, _gearRecords, _gearRecordCount,
+                _gearDots, _gearValues, _dotsShown, _valuesShown, _partsValid, _partsRecord, _gearParts);
+
+        /// <summary>Lane B386: same slot dots and sell value for the held equipment rows.</summary>
+        private void ShowHeldParts() =>
+            SyncRowParts(_heldNames.Count, _heldIds, _heldRecords, _heldRecordCount,
+                _heldDots, _heldValues, _heldDotsShown, _heldValuesShown, _heldPartsValid, _heldPartsRecord, _heldParts);
+
+        private static void SyncRowParts(
+            int rows,
+            List<ushort> ids,
+            byte[] records,
+            int recordCount,
+            List<string> dotsOut,
+            List<string> valuesOut,
+            List<string> dotsShown,
+            List<string> valuesShown,
+            List<bool> valid,
+            List<WonGearCard.Record> cached,
+            GearRowParts parts)
         {
-            int rows = _gearNames.Count;
-            while (_dotsShown.Count < rows)
+            while (dotsShown.Count < rows)
             {
-                _dotsShown.Add("");
-                _valuesShown.Add("");
-                _partsValid.Add(false);
-                _partsRecord.Add(default);
+                dotsShown.Add("");
+                valuesShown.Add("");
+                valid.Add(false);
+                cached.Add(default);
             }
-            _gearDots.Clear();
-            _gearValues.Clear();
+            dotsOut.Clear();
+            valuesOut.Clear();
             for (int row = 0; row < rows; row++)
             {
-                int index = WonGearCard.Find(_gearRecords, _gearRecordCount, _gearIds[row]);
-                var r = index >= 0 ? WonGearCard.Read(_gearRecords, index) : default;
-                var shown = _partsRecord[row];
-                bool same = (index >= 0) == _partsValid[row] && (index < 0 || WonGearCard.Same(in r, in shown));
+                ushort id = row < ids.Count ? ids[row] : (ushort)0;
+                int index = id != 0 ? WonGearCard.Find(records, recordCount, id) : -1;
+                var r = index >= 0 ? WonGearCard.Read(records, index) : default;
+                var shown = cached[row];
+                bool same = (index >= 0) == valid[row] && (index < 0 || WonGearCard.Same(in r, in shown));
                 if (!same)
                 {
-                    _partsValid[row] = index >= 0;
-                    _partsRecord[row] = r;
-                    _dotsShown[row] = index >= 0 ? WonGearCard.SlotDots(in r) : "";
-                    _valuesShown[row] = index >= 0 ? SellValue.RowText(in r) : "";
+                    valid[row] = index >= 0;
+                    cached[row] = r;
+                    dotsShown[row] = index >= 0 ? WonGearCard.SlotDots(in r) : "";
+                    valuesShown[row] = index >= 0 ? SellValue.RowText(in r) : "";
                 }
-                _gearDots.Add(_dotsShown[row]);
-                _gearValues.Add(_valuesShown[row]);
+                dotsOut.Add(dotsShown[row]);
+                valuesOut.Add(valuesShown[row]);
             }
-            _gearParts.Sync(_gearDots, _gearValues);
+            parts.Sync(dotsOut, valuesOut);
         }
 
         /// <summary>A gear row's height for the mode: its one-line height, or the two-line height while any row runs on two.</summary>
@@ -1094,8 +1561,10 @@ namespace FFXU.Runtime.UI
 
             float rootW = _root.contentRect.width;
             float rootH = _root.contentRect.height;
+            bool wonDetailActive = _exchange && _inlineDetails && _wonDetail.IsShown;
             int hash = HashCode.Combine(active, _spoilModels.Count, _count, _exchange, _lastGearCount, gearFull,
                 (int)Math.Round(rootW), (int)Math.Round(rootH));
+            hash = HashCode.Combine(hash, wonDetailActive);
             for (int i = 0; i < _spoilModels.Count; i++)
                 hash = HashCode.Combine(hash, _spoilModels[i].ModelId, _spoilModels[i].SpoilIndex);
             if (!snap && hash == _lastTrayKey) return;
@@ -1125,17 +1594,15 @@ namespace FFXU.Runtime.UI
             float availW = (innerW + 12f) / cols - 12f - 20f;
 
             bool tight = _count > 4;
-            float headH = (tight ? 0f : 6f) + 30f;
-            float apHeadH = 24f;
-            float targetApH = ComputeApTargetHeight(_exchange, _count);
-            float fullBlockH = gearFull ? (8f + (fullTargetH > 1f ? fullTargetH : 34f)) : 0f;
-            float hintH = 54f;
-            float availPanelH = rootH > 1f ? rootH : 900f;
-            float spoilsH = availPanelH - 26f - headH - apHeadH - targetApH - 10f - fullBlockH - hintH;
-            float colInnerH = spoilsH - 17f;
+            float spoilsH = ComputeAvailableSpoilsHeight(_exchange, tight, gearFull ? (fullTargetH > 1f ? fullTargetH : 34f) : 0f);
+            float colInnerH = spoilsH - (_shortViewport ? 13f : 17f);
             float titleH = _wonTitle.layout.height > 1f ? _wonTitle.layout.height + 6f : 36.8f;
             float gearRowH = GearRowHeight(_exchange, tight);
-            float textRowsBottom = titleH + (_exchange ? ExchangeGearTop : 0f) + _lastGearCount * gearRowH;
+            float wonDetailH = wonDetailActive
+                ? (_wonDetail.Root.layout.height > 1f ? _wonDetail.Root.layout.height + 6f : InlineDetailEstH)
+                : 0f;
+            float textRowsBottom = titleH + (_exchange ? (_shortViewport ? 18f : ExchangeGearTop) : 0f)
+                + _lastGearCount * gearRowH + wonDetailH;
             float availH = colInnerH - textRowsBottom;
 
             var plan = SpoilsModelLayout.Compute(_spoilModels.Count, Math.Max(0f, availW - 1f), availH);
@@ -1209,18 +1676,91 @@ namespace FFXU.Runtime.UI
         }
 
         /// <summary>
-        /// Scrolls the gear held toward the row asked for with the game's own Up and Down: at the window's edge they
-        /// scroll the list one row. One press per answer from the game, and none while its scroll runs (0x21, 0x26).
+        /// Lane B386: next tap to walk the game's held-gear cursor from <paramref name="current"/> to
+        /// <paramref name="target"/> (uses L2/R2 6-row jumps supported by <c>tk_btl_end_ctrl</c> when faster,
+        /// otherwise Up/Down; returns Confirm when on target).
         /// </summary>
-        private void Pump(Snapshot s, uint state)
+        internal static int ExchangeHeldStep(int current, int target, int total, int top)
         {
-            if (_scrollTo < 0) return;
-            if (!_heldActive || _top == _scrollTo || _scrollTries > 6 * HeldRows) { _scrollTo = -1; return; }
-            if (state != 0x20 && state != 0x25 || unchecked(s.Update - _scrollSent) < 5) return;
-            if (GameHost.Instance is not { } host || Ui.Instance is { Pause: { Blocking: true } }) return;
-            host.TapUpdates(_top < _scrollTo ? DownKey : UpKey);
-            _scrollSent = s.Update;
-            _scrollTries++;
+            if (total <= 0 || (uint)current >= (uint)total || (uint)target >= (uint)total) return 0;
+            if (current == target) return ConfirmKey;
+            return EquipmentDriver.ListStep(current, target, total, top, HeldRows);
+        }
+
+        /// <summary>
+        /// Walks the game's held-gear cursor to a row the player clicked (only on explicit clicks; wheel and scrollbar
+        /// browsing never send game taps). Uses L2/R2 6-row jumps and Up/Down, paced to the game's idle states (0x20, 0x25).
+        /// </summary>
+        private void PumpHeldWalk(Snapshot s, uint state, BattleEnd e, int total)
+        {
+            if (PlayerActedThisFrame())
+            {
+                _heldWalkTarget = -1;
+                ClearHeldWalkTaps();
+                _gear.ClearIntent();
+                return;
+            }
+            if (_heldWalkTarget < 0) return;
+            if (!_exchange || total <= 0 || !_heldActive || (_picked && _side == 0) || _heldWalkTries > 240)
+            {
+                _heldWalkTarget = -1;
+                ClearHeldWalkTaps();
+                return;
+            }
+            if ((state != 0x20 && state != 0x25) || unchecked(s.Update - _heldWalkSent) < 5) return;
+            if ((TapOverride == null && GameHost.Instance == null) || Ui.Instance is { Pause: { Blocking: true } }) return;
+            int current = Math.Clamp(_top + Math.Max(0, e.Cursor), 0, total - 1);
+            int dist = Math.Abs(_heldWalkTarget - current);
+            if (_heldWalkLastDist >= 0 && dist >= _heldWalkLastDist)
+            {
+                if (++_heldWalkStalls >= 6) { _heldWalkTarget = -1; ClearHeldWalkTaps(); return; }
+            }
+            else _heldWalkStalls = 0;
+            _heldWalkLastDist = dist;
+
+            int tap = ExchangeHeldStep(current, _heldWalkTarget, total, _top);
+            if (tap == 0) { _heldWalkTarget = -1; return; }
+            if (SendTap(tap))
+            {
+                _sentWalkTap = true;
+                _heldWalkSent = s.Update;
+                _heldWalkTries++;
+                if (tap == ConfirmKey) _heldWalkTarget = -1;
+            }
+        }
+
+        private bool PlayerActedThisFrame()
+        {
+            if (PlayerActedOverride != null) return PlayerActedOverride();
+            if (EquipmentPage.PlayerActedThisFrame()) return true;
+            var kb = Keyboard.current;
+            if (kb != null && kb.nKey.wasPressedThisFrame) return true;
+            var pad = Gamepad.current;
+            if (pad != null && (pad.selectButton.wasPressedThisFrame || Math.Abs(pad.leftStick.x.ReadValue()) > 0.55f)) return true;
+            return false;
+        }
+
+        private bool SendTap(int scan)
+        {
+            if (TapOverride != null) return TapOverride(scan);
+            return GameHost.Instance is { } host && host.TapUpdatesIfIdle(scan);
+        }
+
+        private void ClearHeldWalkTaps()
+        {
+            if (!_sentWalkTap) return;
+            _sentWalkTap = false;
+            if (ClearTapOverride != null)
+            {
+                ClearTapOverride(UpKey); ClearTapOverride(DownKey);
+                ClearTapOverride(L2Key); ClearTapOverride(R2Key);
+                ClearTapOverride(LeftKey); ClearTapOverride(ConfirmKey);
+                return;
+            }
+            if (GameHost.Instance is not { } host) return;
+            host.ClearTap(UpKey); host.ClearTap(DownKey);
+            host.ClearTap(L2Key); host.ClearTap(R2Key);
+            host.ClearTap(LeftKey); host.ClearTap(ConfirmKey);
         }
 
         /// <summary>The full-screen layer the results' <see cref="PcMenuBackdrop"/> dims (no stylesheet dim of its own).</summary>
@@ -1258,6 +1798,7 @@ namespace FFXU.Runtime.UI
         /// </summary>
         internal void TickBackdrop(Snapshot s, bool warm, bool classic, bool overlayBlocking)
         {
+            SyncLookClass(classic);
             // (Classic never shows a capture: no pass, no blit, no render texture)
             if (s != null && !classic) _capture.Tick(s, overlayBlocking, Time.realtimeSinceStartupAsDouble);
             bool want = UsesBackdrop(_open, _closing, warm, classic, overlayBlocking, SuppressBackdrop,
@@ -1315,6 +1856,12 @@ namespace FFXU.Runtime.UI
 
         private void TickOpen(float dt)
         {
+            if (_exchange && PlayerActedThisFrame())
+            {
+                _heldWalkTarget = -1;
+                ClearHeldWalkTaps();
+                _gear.ClearIntent();
+            }
             // Real-time dt clamped so a frame-rate drop never leaps across an animation curve.
             float rawDt = Mathf.Clamp(dt, 0f, 0.1f);
             float stepDt = ResultsSizeAnimator.ClampDt(dt);
@@ -1342,14 +1889,15 @@ namespace FFXU.Runtime.UI
             }
 
             // Refine _full banner target height once UI Toolkit measures its unconstrained wrapped text height.
-            // Guard >= 24px (padding 11 + >=1 line) so a pre-text empty-label measurement (~11px) never crushes the banner.
-            if (_fullOpacityAnim.Target > 0.5f && _full.layout.height >= 24f)
+            // Guard >= 20px so a pre-text empty-label measurement never crushes the banner.
+            if (_fullOpacityAnim.Target > 0.5f && _full.layout.height >= 20f)
             {
                 float measuredFull = _full.layout.height;
                 if (Math.Abs(measuredFull - _fullHeightAnim.Target) > 1.0f)
                 {
                     _fullHeightAnim.SetTarget(measuredFull);
                     _lastTrayKey = int.MinValue;
+                    RefreshHeldFitAndLayout(false, measuredFull);
                     ApplySpoilModelsLayout(false, _lastGearFull, measuredFull);
                 }
             }
@@ -1375,6 +1923,35 @@ namespace FFXU.Runtime.UI
                     _spoilsHeightAnim.SetTarget(tgtSpoilsH);
                 }
                 layoutChanged = true;
+            }
+            if (_exchange)
+            {
+                bool heldSnap = !_heldParts.LaidOut;
+                bool heldPartsChanged = _heldParts.RefreshLayout();
+                float curRootH = _root.layout.height > 1f ? _root.layout.height : 900f;
+                float curFullH = _lastGearFull ? _fullHeightAnim.Target : 0f;
+                float curHeldRowH = HeldRowHeight(_count > 4);
+                if (heldPartsChanged
+                    || Math.Abs(curRootH - _lastFitRootH) > 0.5f
+                    || Math.Abs(curHeldRowH - _lastFitHeldRowH) > 0.5f
+                    || Math.Abs(curFullH - _lastFitFullH) > 0.5f
+                    || (_count > 4) != _lastFitTight)
+                {
+                    bool fitChanged = RefreshHeldFit(_count > 4, curFullH, heldSnap || _appearAnim.Value < 0.05f);
+                    if (fitChanged) RefreshHeldListIfReady();
+                    if (heldPartsChanged || fitChanged)
+                    {
+                        _lastTrayKey = int.MinValue;
+                        ApplySpoilModelsLayout(heldSnap, _lastGearFull, curFullH);
+                        if (_spoilsHeightLocked)
+                        {
+                            float tgtSpoilsH = ComputeSpoilsTargetHeight(_lastExchangeForAnim, _count > 4, _lastItemCount,
+                                _lastGearCount, _lastHeldCount, _countedOpacityAnim.Target > 0.5f, curFullH);
+                            _spoilsHeightAnim.SetTarget(tgtSpoilsH);
+                        }
+                        layoutChanged = true;
+                    }
+                }
             }
             layoutChanged |= _headMarginAnim.Step(stepDt);
             layoutChanged |= _apHeightAnim.Step(stepDt);
@@ -1440,7 +2017,7 @@ namespace FFXU.Runtime.UI
             _gil.Tick(rawDt, ref motion, ref behind);
             LastMotion = motion; LastBehind = behind;
 
-            SyncCard();
+            SyncDetails();
             bool wantModels = SpoilsModelRules.Active() && !SpoilsModelStage.SuppressRender;
             if (wantModels != _modelsEnabledLast)
             {
@@ -1740,35 +2317,37 @@ namespace FFXU.Runtime.UI
 
         private float ComputeSpoilsTargetHeight(bool exchangeCols, bool tight, int items, int gearCount, int heldCount, bool gilCounting, float fullTargetH)
         {
-            float rootH = _root.contentRect.height > 1f ? _root.contentRect.height : 900f;
-            float headH = (tight ? 0f : 6f) + 30f;
-            float apHeadH = 24f;
-            float apH = ComputeApTargetHeight(exchangeCols, _count);
-            float fullBlockH = fullTargetH > 1f ? 8f + fullTargetH : 0f;
-            float hintH = 54f;
-            float maxSpoils = Math.Max(80f, rootH - 26f - headH - apHeadH - apH - 10f - fullBlockH - hintH);
+            float maxSpoils = ComputeAvailableSpoilsHeight(exchangeCols, tight, fullTargetH);
 
             // Measure the actual rendered column title height (font + bottom padding + border + 6px margin-bottom ≈ 36.8px)
             // so releasing _spoils.style.height to auto after the exchange transition moves by 0 px.
             float titleH = _wonTitle.layout.height > 1f ? _wonTitle.layout.height + 6f : 36.8f;
+            float colChrome = _shortViewport ? 13f : 17f;
             float gearRowH = GearRowHeight(exchangeCols, tight);
             float trayH = _trayWantEmpty ? 0f : (_trayHeightAnim.Target + _trayMarginAnim.Target);
-            float gearColH = 17f + titleH + (exchangeCols ? ExchangeGearTop : 0f)
-                + (gearCount > 0 ? gearCount * gearRowH : EmptyLineH) + trayH;
+            float wonDetailH = exchangeCols && _inlineDetails && _wonDetail.IsShown
+                ? (_wonDetail.Root.layout.height > 1f ? _wonDetail.Root.layout.height + 6f : InlineDetailEstH)
+                : 0f;
+            float gearColH = colChrome + titleH + (exchangeCols ? (_shortViewport ? 18f : ExchangeGearTop) : 0f)
+                + (gearCount > 0 ? gearCount * gearRowH : EmptyLineH) + wonDetailH + trayH;
 
             float want;
             if (exchangeCols)
             {
-                float heldRowH = tight ? ExchangeTightRowH : NormalItemH;
-                int hRows = heldCount > 0 ? heldCount : HeldRows;
-                float heldColH = 17f + titleH + 24f + hRows * heldRowH + 24f;
+                float heldRowH = HeldRowHeight(tight);
+                int hRows = heldCount > 0 ? Math.Min(heldCount, _heldVisibleRows) : _heldVisibleRows;
+                float heldDetailH = _inlineDetails && _heldDetail.IsShown
+                    ? (_heldDetail.Root.layout.height > 1f ? _heldDetail.Root.layout.height + 6f : InlineDetailEstH)
+                    : 0f;
+                float moreH = _shortViewport ? 18f : 24f;
+                float heldColH = colChrome + titleH + moreH + hRows * heldRowH + moreH + heldDetailH;
                 want = Math.Max(heldColH, gearColH);
             }
             else
             {
                 float itemRowH = tight ? TightItemH : NormalItemH;
-                float itemsColH = 17f + titleH + (items > 0 ? items * itemRowH : EmptyLineH);
-                float gilColH = 17f + titleH + 46f + 36f + (gilCounting ? CountedLineH + 4f : 0f);
+                float itemsColH = colChrome + titleH + (items > 0 ? items * itemRowH : EmptyLineH);
+                float gilColH = colChrome + titleH + 46f + 36f + (gilCounting ? CountedLineH + 4f : 0f);
                 want = Math.Max(gilColH, Math.Max(itemsColH, gearColH));
             }
             return Math.Min(want, maxSpoils);
@@ -1793,12 +2372,26 @@ namespace FFXU.Runtime.UI
             _fadeOut = 1f;
             _closing = false;
             _hadBackdropThisOpen = false;
-            _hoverRow = _cursorRow = _cardRow = -1;
-            _cardValid = false;
+            _hoverRow = _heldHoverRow = _wonCursorRow = _lastCursorWon = _cardRow = -1;
             _ownerNamesVersion = -1;
             _lastTrayKey = int.MinValue;
             _trayWantEmpty = true;
             _fullTextKey = "";
+            _wasExchange = false;
+            _firstExchangeRender = true;
+            _inlineDetails = false;
+            _heldVisibleRows = HeldRows;
+            _heldViewTop = 0;
+            _lastHeldTotal = 0;
+            _lastGameHeldAbs = -1;
+            _heldCursorVis = -1;
+            _heldWalkTarget = -1;
+            ClearHeldWalkTaps();
+            _gear.ClearIntent();
+            _heldRecordCount = 0;
+            _appliedHeldBoxH = _lastFitRootH = _lastFitHeldRowH = _lastFitFullH = -1f;
+            _measuredInlineDetailH = InlineDetailEstH;
+            SyncShortViewport(0f);
             _apColsTarget = _apColsShown = 1;
             _apHeightLocked = _spoilsHeightLocked = false;
             _apCompactSwapped = true;
@@ -1808,6 +2401,7 @@ namespace FFXU.Runtime.UI
             _lastFrameCurveStep = 0f;
             _lastHeldCount = _lastGearCount = _lastItemCount = 0;
             _gearParts.Reset();
+            _heldParts.Reset();
             _appliedHeadMargin = _appliedApHeight = _appliedApOpacity = -1f;
             _appliedCountedH = _appliedCountedM = _appliedCountedO = -1f;
             _appliedNoItemsH = _appliedNoItemsO = -1f;
@@ -1832,7 +2426,9 @@ namespace FFXU.Runtime.UI
             _fullHeightAnim.Reset(); _fullMarginAnim.Reset(); _fullOpacityAnim.Reset();
             _doneOpacityAnim.Reset(); _backOpacityAnim.Reset();
 
-            Ui.Show(_card, false);
+            _card.Hide();
+            _heldDetail.Hide();
+            _wonDetail.Hide();
             _root.style.opacity = 0f;
             _panel.style.translate = new StyleTranslate(new Translate(new Length(0f), new Length(16f)));
             _apRows.style.height = StyleKeyword.Null;
@@ -1850,15 +2446,20 @@ namespace FFXU.Runtime.UI
         /// </summary>
         private void OnClick(ClickEvent evt)
         {
-            if (!_open || GameHost.Instance is not { } host) return;
+            if (!_open || (TapOverride == null && GameHost.Instance == null)) return;
             if (evt.pointerType == UnityEngine.UIElements.PointerType.mouse && evt.button != 0) return;
-            if (Ui.Instance is { Pause: { Blocking: true } }) return;
-            if (!_exchange) { host.TapUpdates(ConfirmKey); return; }
+            if (Ui.Instance is { Pause: { Blocking: true } } || PlayerActedThisFrame()) return;
+            if (!_exchange) { SendTap(ConfirmKey); return; }
             Vector2 at = evt.position;
-            if (_picked) { if (_back.worldBound.Contains(at)) host.TapUpdates(CancelAction); return; }
-            if (_done.worldBound.Contains(at)) host.TapUpdates(SelectAction);
-            else if (_heldColumn.worldBound.Contains(at)) { if (_side != 0) host.TapUpdates(LeftKey); }
-            else if (_gearColumn.worldBound.Contains(at) && _side != 1) host.TapUpdates(RightKey);
+            if (_picked)
+            {
+                if (_back.worldBound.Contains(at)) { _heldWalkTarget = -1; ClearHeldWalkTaps(); SendTap(CancelAction); }
+                return;
+            }
+            if (_done.worldBound.Contains(at)) { _heldWalkTarget = -1; ClearHeldWalkTaps(); SendTap(SelectAction); }
+            else if (_above.worldBound.Contains(at) || _below.worldBound.Contains(at) || _heldScrollBar.Track.worldBound.Contains(at)) return;
+            else if (_heldColumn.worldBound.Contains(at)) { if (_side != 0) SendTap(LeftKey); }
+            else if (_gearColumn.worldBound.Contains(at) && _side != 1) { _heldWalkTarget = -1; ClearHeldWalkTaps(); SendTap(RightKey); }
         }
 
         private static VisualElement Column(VisualElement parent, string title, out Label heading)
@@ -2442,6 +3043,110 @@ namespace FFXU.Runtime.UI
                     _appliedBodyY = bodyY;
                     _body.style.translate = new StyleTranslate(new Translate(new Length(0f), new Length(bodyY)));
                 }
+            }
+        }
+
+        /// <summary>
+        /// Lane B182 / B386: shared gear detail presentation built from <see cref="WonGearCard"/> and
+        /// <see cref="SellValue"/>, reused for both the floating hover card and the inline held/won detail panels
+        /// during Gear exchange so both sides and both looks (Remastered and Classic) stay identical.
+        /// </summary>
+        private sealed class GearDetailPanel
+        {
+            internal readonly VisualElement Root;
+            private readonly VisualElement _abRow0, _abRow1;
+            private readonly Label _name, _kind, _stats, _formula, _sell;
+            private readonly Label[] _rows = new Label[WonGearCard.Rows];
+            private bool _valid;
+            private WonGearCard.Record _record;
+            private string _language, _nameKey, _ownerKey, _wornKey;
+
+            internal bool IsShown => Root.style.display.value == DisplayStyle.Flex;
+            internal string SellText => _sell.text;
+            internal string SummaryText => _name.text + "|" + _kind.text + "|" + _stats.text + "|" + _formula.text
+                + "|" + _rows[0].text + "|" + _rows[1].text + "|" + _rows[2].text + "|" + _rows[3].text;
+
+            internal GearDetailPanel(VisualElement parent, bool inline)
+            {
+                Root = Box(parent, inline ? "br-gear-detail" : "br-gear-card");
+                if (inline)
+                {
+                    var head = Box(Root, "br-detail-head");
+                    _name = Ui.Label(head, "br-card-name");
+                    _sell = Ui.Label(head, "br-card-sell");
+                    var meta = Box(Root, "br-detail-meta");
+                    _kind = Ui.Label(meta, "br-card-kind");
+                    _stats = Ui.Label(meta, "br-card-stats");
+                    _formula = Ui.Label(Root, "br-card-formula");
+                    var abilities = Box(Root, "br-detail-abilities");
+                    _abRow0 = Box(abilities, "br-detail-ab-row");
+                    _abRow1 = Box(abilities, "br-detail-ab-row");
+                    _rows[0] = Ui.Label(_abRow0, "br-card-ability");
+                    _rows[1] = Ui.Label(_abRow0, "br-card-ability");
+                    _rows[2] = Ui.Label(_abRow1, "br-card-ability");
+                    _rows[3] = Ui.Label(_abRow1, "br-card-ability");
+                }
+                else
+                {
+                    Root.style.position = Position.Absolute;
+                    _name = Ui.Label(Root, "br-card-name");
+                    _kind = Ui.Label(Root, "br-card-kind");
+                    _stats = Ui.Label(Root, "br-card-stats");
+                    _sell = Ui.Label(Root, "br-card-sell");
+                    _formula = Ui.Label(Root, "br-card-formula");
+                    for (int i = 0; i < _rows.Length; i++) _rows[i] = Ui.Label(Root, "br-card-ability");
+                }
+                Ui.Show(Root, false);
+            }
+
+            internal void Show(in WonGearCard.Record r, string name, string owner, string wornBy, string lang,
+                Func<int, string> abilityName, List<string> scratchLines)
+            {
+                bool same = _valid && WonGearCard.Same(in r, in _record)
+                    && ReferenceEquals(lang, _language)
+                    && name == _nameKey && owner == _ownerKey && wornBy == _wornKey;
+                if (!same)
+                {
+                    _valid = true;
+                    _record = r;
+                    _language = lang;
+                    _nameKey = name;
+                    _ownerKey = owner;
+                    _wornKey = wornBy;
+                    Ui.Text(_name, name);
+                    Ui.Text(_kind, WonGearCard.KindLine(in r, owner, wornBy));
+                    string stats = WonGearCard.StatsLine(in r);
+                    string formula = WonGearCard.FormulaLine(in r);
+                    string sell = SellValue.CardText(in r);
+                    Ui.Text(_stats, stats); Ui.Show(_stats, stats.Length > 0);
+                    Ui.Text(_formula, formula); Ui.Show(_formula, formula.Length > 0);
+                    Ui.Text(_sell, sell); Ui.Show(_sell, sell.Length > 0);
+                    WonGearCard.AbilityLines(in r, abilityName, scratchLines);
+                    if (_abRow0 != null) Ui.Show(_abRow0, scratchLines.Count > 0);
+                    if (_abRow1 != null) Ui.Show(_abRow1, scratchLines.Count > 2);
+                    for (int i = 0; i < _rows.Length; i++)
+                    {
+                        bool shown = i < scratchLines.Count;
+                        Ui.Show(_rows[i], shown || _abRow0 != null);
+                        if (shown)
+                        {
+                            Ui.Text(_rows[i], scratchLines[i]);
+                            _rows[i].EnableInClassList("br-card-empty", scratchLines[i].StartsWith("·", StringComparison.Ordinal));
+                        }
+                        else
+                        {
+                            Ui.Text(_rows[i], "");
+                            _rows[i].EnableInClassList("br-card-empty", false);
+                        }
+                    }
+                }
+                Ui.Show(Root, true);
+            }
+
+            internal void Hide()
+            {
+                _valid = false;
+                Ui.Show(Root, false);
             }
         }
 
