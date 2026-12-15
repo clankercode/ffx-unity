@@ -34,6 +34,8 @@ namespace FFXU.Runtime.UI
             GameStopped,
             Stalled,
             TutorialEnd,
+        /// <summary>Lane B385: a mini-game's own loop began while the skip ran (see <see cref="MinigameLoop"/>).</summary>
+        Minigame,
         }
 
         internal enum TriggerResult
@@ -67,8 +69,85 @@ namespace FFXU.Runtime.UI
         internal const uint NameEntryMask = 0x4000;
         /// <summary>Message mode bit indicating the window is waiting for Confirm (<c>GameStateApi.g.cs</c>).</summary>
         internal const byte WaitingModeBit = 0x10;
-        /// <summary>Blitzball match pool room (HUD windows read as open messages; never auto-confirm).</summary>
+        /// <summary>
+        /// Blitzball match pool room (HUD windows read as open messages; never auto-confirm). One of
+        /// <see cref="NoCutsceneRooms"/>, which the skip reads; kept for the rules that name the pool alone.
+        /// </summary>
         internal const ushort BlitzMatchMap = 62;
+
+        /// <summary>
+        /// Lane B385: every room that is never a story cutscene, in map order, each with the reason a running skip
+        /// ends with when the game comes into it. The button, the chord and the stop reason all read this one set.
+        /// A room belongs here only when none of its pages is a story scene.
+        /// <list type="bullet">
+        /// <item>Blitzball: a room is one when its event is <c>bltz*</c> (the map catalogue: the matches and the
+        /// tutorial in level <c>lchb08</c>, the half-time screens in <c>bltz02</c>): the match pool (62), the half-time
+        /// score card and the results (212), another match script (340), the team menus (347), the later matches (352),
+        /// a third match script (354), the Luca tutorial (355), its drills (356) and a short screen with three windows
+        /// (359). The player has no control on the half-time screens and nothing is asked there, which is all a
+        /// cutscene is to the scene rule, so the owner saw the Skip cutscene button on the half-time card
+        /// (2026-12-15). The story scenes around Luca's match are the stadium's own events (<c>lchb08</c>'s rooms
+        /// 121 and 124-126, <c>lchb13</c>, <c>lchb06</c>, <c>lchb00</c>), which are not in the set. The rule is read
+        /// as well as the list (<see cref="NotCutsceneReason(Snapshot)"/>): the lane's review found 354 missing from
+        /// the list, though the team menus end into it (<c>bltz0200</c>: <c>v127 == 2</c> sends <c>MapChange(354)</c>).</item>
+        /// <item>The airship's menu: room 382 (<c>hi/hiku2100</c>, the NavMap), the game's own Flash menu: its three
+        /// options (List, Input, Search), the destination list, the password and search entry, and the airship
+        /// helper's windows over it (B355). Its script holds control off from the menu's first update and reads the
+        /// pad itself, with no choice, so each page looked like a cutscene (owner report 2026-12-15: "skip cutscene
+        /// can show up in the airship menu too"). Cid's talk on the bridge (<c>hiku0800</c>, 194) and the rides
+        /// (<c>hiku1900</c>, <c>hiku2000</c>) are scenes and stay ones.</item>
+        /// </list>
+        /// </summary>
+        internal static readonly (ushort Map, StopReason Reason)[] NoCutsceneRooms =
+        {
+            (62, StopReason.Blitzball), (212, StopReason.Blitzball), (340, StopReason.Blitzball), (347, StopReason.Blitzball),
+            (352, StopReason.Blitzball), (354, StopReason.Blitzball), (355, StopReason.Blitzball), (356, StopReason.Blitzball),
+            (359, StopReason.Blitzball), (382, StopReason.Menu),
+        };
+
+        /// <summary>
+        /// Lane B385: the set's reason for <paramref name="map"/> (<see cref="NoCutsceneRooms"/>), or
+        /// <see cref="StopReason.None"/> when the room is not in it.
+        /// </summary>
+        internal static StopReason NotCutsceneReason(ushort map)
+        {
+            var rooms = NoCutsceneRooms;
+            for (int i = 0; i < rooms.Length; i++)
+                if (rooms[i].Map == map) return rooms[i].Reason;
+            return StopReason.None;
+        }
+
+        /// <summary>
+        /// Lane B385 review: the snapshot's reason, which the button, the chord and the stop reason read:
+        /// <see cref="NotCutsceneReason(ushort)"/> for its room, and else <see cref="StopReason.Blitzball"/> when its
+        /// running event is a blitzball script (<see cref="MessageView.IsBlitzEvent"/>, <c>bl/bltz*</c>). The room list
+        /// was read from that rule by hand and one room was missed (354, a match the team menus end into), so the rule
+        /// itself is read as well: a <c>bltz</c> event is never a cutscene in whatever room it runs.
+        /// </summary>
+        internal static StopReason NotCutsceneReason(Snapshot s)
+        {
+            StopReason room = NotCutsceneReason(s.World.Map);
+            return room != StopReason.None ? room
+                : MessageView.IsBlitzEvent(s.World.Event) ? StopReason.Blitzball
+                : StopReason.None;
+        }
+
+        /// <summary>
+        /// Lane B385: whether the native mini-game marker's reason says a worker is inside a game's own loop this
+        /// update (<c>native/ffx-unity-core/src/minigame.rs</c>): 1 a raw-pad loop (the Jecht Shot), 5 a game clock (the
+        /// chocobo races, the butterfly hunt, the cactuar hunt), 6 a blitzball event, 7 a challenge loop, 8 a patrol, 9
+        /// the Bevelle conveyor. The booster's map and battle tables (3, 4) are not loops and stay out. Such a moment is
+        /// not a cutscene even where the player has no control and nothing is asked: the Bevelle conveyor (room 306)
+        /// holds control off and reads the pad itself, so the scene rule took it for a cutscene and the button came up
+        /// there for half a minute (live log, 2026-12-15). A skip never starts in a loop and ends when one begins.
+        /// Review of lane B385: the lightning dodge (10) is left out. Its reason is not a moment but a worker that
+        /// reads the raw pad once a frame for the rest of the room (<c>ka/kami0000</c> worker 30; live on developer
+        /// save 51 the marker read 10 for every logged second, with control and without), so counting it made every
+        /// later scene of the Thunder Plains unskippable. The dodge itself is free roam, control on, where the skip
+        /// never starts.
+        /// </summary>
+        internal static bool MinigameLoop(int reason) => reason == 1 || (reason >= 5 && reason <= 9);
+
         /// <summary>Game updates of sustained player control before ending fast-forward (~0.5 s game time, ~30 ms wall at ×16).</summary>
         internal const uint ControlHoldUpdates = 15;
         /// <summary>Minimum game updates between Confirm taps on plain waiting dialogue boxes.</summary>
@@ -282,7 +361,7 @@ namespace FFXU.Runtime.UI
             return -1;
         }
 
-        internal static bool CanStartInEngine(Snapshot? s, bool movieActive, bool uiBlocked) =>
+        internal static bool CanStartInEngine(Snapshot? s, bool movieActive, bool uiBlocked, int minigame = 0) =>
             s != null
             && !movieActive
             && !uiBlocked
@@ -290,7 +369,8 @@ namespace FFXU.Runtime.UI
             && !s.World.Battle
             && !s.World.Paused
             && !IsTitleOrBootMap(s.World.Map)
-            && s.World.Map != BlitzMatchMap
+            && NotCutsceneReason(s) == StopReason.None
+            && !MinigameLoop(minigame)
             && !HasBlockingMenu(s)
             && !HasChoice(s);
 
@@ -305,7 +385,8 @@ namespace FFXU.Runtime.UI
             Func<double>? clock = null,
             bool tutorialOnly = false,
             bool fromButton = false,
-            int frame = -1)
+            int frame = -1,
+            int minigame = 0)
         {
             if (Active)
             {
@@ -318,7 +399,7 @@ namespace FFXU.Runtime.UI
             if (uiBlocked) return TriggerResult.Ignored;
             if (movieActive)
                 return skipMovie != null && skipMovie() ? TriggerResult.SkippedMovie : TriggerResult.Ignored;
-            if (!CanStartInEngine(s, false, false)) return TriggerResult.Ignored;
+            if (!CanStartInEngine(s, false, false, minigame)) return TriggerResult.Ignored;
             Active = true;
             _buttonStartFrame = fromButton && frame >= 0 ? frame : -1;
             _tutorialOnly = tutorialOnly;
@@ -530,7 +611,8 @@ namespace FFXU.Runtime.UI
             double? currentSpeed = null,
             Func<double>? clock = null,
             long nativePresses = -1,
-            bool nativeChoice = false)
+            bool nativeChoice = false,
+            int minigame = 0)
         {
             if (!Active) return StopReason.None;
             if (nativePresses >= 0 && s != null && nativePresses != _nativePresses)
@@ -562,8 +644,10 @@ namespace FFXU.Runtime.UI
             }
             _skippedMidMovie = false;
 
+            StopReason notScene = NotCutsceneReason(s);
             StopReason stop = IsTitleOrBootMap(s.World.Map) ? StopReason.Title
-                : s.World.Map == BlitzMatchMap ? StopReason.Blitzball
+                : notScene != StopReason.None ? notScene
+                : MinigameLoop(minigame) ? StopReason.Minigame
                 : s.World.Battle ? StopReason.Battle
                 : s.World.Paused ? StopReason.Paused
                 : HasNameEntry(s) ? StopReason.NameEntry
