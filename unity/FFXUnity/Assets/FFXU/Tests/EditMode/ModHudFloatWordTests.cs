@@ -410,22 +410,18 @@ namespace FFXU.Tests.EditMode
             // (2 s) of a 6 s word from its first frame: the ring closing, the seal, the motes, the word condensing, its hold.
             string body = "if n % 2 == 1 then ffxu.float_word(20, 'CAPTURED', " + Hold + ") end";
             using var play = new Rig(this, body);
-            void Window()
+            long playAlloc = Allocations.LeastBytes(() =>
             {
                 play.Update();
                 play.Update();
                 long before = AllocCounter.TotalBytes();
                 for (int f = 0; f < 120; f++) play.Tick();
-                _windowBytes = AllocCounter.Since(before);
-            }
-            for (int round = 0; round < 3; round++) Window();
+                return AllocCounter.Since(before);
+            });
             Assert.That(play.View.LiveFloatWordCount, Is.EqualTo(1));
-            long playAlloc = Allocations.LeastBytes(() => { Window(); return _windowBytes; });
             Assert.That(playAlloc, Is.EqualTo(0), $"120 frames with a word playing must allocate 0 bytes (allocated {playAlloc} B)");
             Assert.That(play.View.LiveFloatWordCount, Is.EqualTo(1), "the word is still playing after the window");
         }
-
-        [System.NonSerialized] private long _windowBytes;
 
         // ---- the pieces ----------------------------------------------------------------------------------------------
 
