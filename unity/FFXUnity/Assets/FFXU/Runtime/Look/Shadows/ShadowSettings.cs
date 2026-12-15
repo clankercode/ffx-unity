@@ -141,7 +141,10 @@ namespace FFXU.Runtime.Looks
         /// blended with the depth write) is one of the casters and receivers too, as it was while it was drawn opaque:
         /// <paramref name="card"/> says so (ClassicLibrary knows the material's passes; the state alone cannot tell a
         /// card from a lens). Without it a card took the shadow but cast none, and the 142 models made of cards only
-        /// (Tidus's arms and legs among them) lost their shadow on the ground. Classic: nothing.
+        /// (Tidus's arms and legs among them) lost their shadow on the ground. Lane B401: a map surface the game draws
+        /// blended over with a cut and the depth write (<see cref="IsCutSurface"/>: grass tufts, leaf cards, most of
+        /// the ground's layers; 2,108 materials in 276 maps) is a solid surface with soft edges, so it takes the shadow
+        /// too; it casts only through the foliage look, which knows which of them are plants. Classic: nothing.
         /// </summary>
         public static void Material(Material m, string kind, bool card = false)
         {
@@ -151,8 +154,51 @@ namespace FFXU.Runtime.Looks
             bool writes = (m.HasProperty(DepthWrite) && m.GetFloat(DepthWrite) > .5f)
                 || (card && m.FindPass(ClassicMaterials.CardCorePassName) >= 0 && m.GetShaderPassEnabled(ClassicMaterials.CardCorePassName));
             bool used = shadowed && (solid || card && kind == "chr" && writes);
-            if (m.HasProperty(Receive)) m.SetFloat(Receive, used ? 1 : 0);
+            bool receives = used || shadowed && kind == "map" && !LegacyPlants && IsCutSurface(m);
+            if (m.HasProperty(Receive)) m.SetFloat(Receive, receives ? 1 : 0);
             m.SetShaderPassEnabled("ShadowCaster", used);
+        }
+
+        /// <summary>Dev builds: <c>--shadows-legacy-plants</c> keeps the rule before lane B401 (blended plant cards and
+        /// ground neither receive nor cast; before pictures).</summary>
+        internal static readonly bool LegacyPlants = BuildFlavor.IsDev && GameSettings.Flag("shadows-legacy-plants");
+
+        /// <summary>
+        /// Lane B401: whether the foliage look's copy of a plant material (grass tuft, leaf card, frond, sea plant) casts:
+        /// in the Remastered look, when the game's material is a cut surface or a solid one (<see cref="IsCutSurface"/>;
+        /// never a glow or a film). The copy receives as the game's material does.
+        /// </summary>
+        internal static bool PlantCasts(Material classic)
+        {
+            if (LiveLook.ClassicOnly || LegacyPlants) return false;
+            bool solid = Mathf.Approximately(classic.GetFloat("_SrcBlend"), (float)BlendMode.One)
+                && Mathf.Approximately(classic.GetFloat("_DstBlend"), (float)BlendMode.Zero);
+            return solid || IsCutSurface(classic);
+        }
+
+        private static readonly int Cut = Shader.PropertyToID("_AlphaThreshold"), BlendOpId = Shader.PropertyToID("_BlendOp"),
+            EmissivenessId = Shader.PropertyToID("_Emissiveness");
+
+        /// <summary>
+        /// Lane B401: drawn blended over what is behind (SrcAlpha, OneMinusSrcAlpha, BlendOp.Add) with an alpha cut
+        /// above 0 and the depth write: the pixels kept are the surface's own, so a shadow on them is a shadow on the
+        /// surface. Additive, subtractive and premultiplied materials (glows, shafts, darkeners), those that leave the
+        /// depth alone (films), far/sky-class backdrops (<c>renderQueue</c> 2600..3099 or post-transparent &gt;= 3790),
+        /// and self-lit emissive signs/lights (<c>_Emissiveness</c> &gt; 0.25) are not.
+        /// </summary>
+        internal static bool IsCutSurface(Material m)
+        {
+            if ((m.renderQueue >= 2600 && m.renderQueue < 3100) || m.renderQueue >= 3790) return false;
+            if (m.HasProperty(EmissivenessId))
+            {
+                var em = m.GetVector(EmissivenessId);
+                if (Mathf.Max(em.x, Mathf.Max(em.y, em.z)) > .25f) return false;
+            }
+            return Mathf.Approximately(m.GetFloat("_SrcBlend"), (float)BlendMode.SrcAlpha)
+                && Mathf.Approximately(m.GetFloat("_DstBlend"), (float)BlendMode.OneMinusSrcAlpha)
+                && (!m.HasProperty(BlendOpId) || Mathf.Approximately(m.GetFloat(BlendOpId), (float)BlendOp.Add))
+                && m.HasProperty(DepthWrite) && m.GetFloat(DepthWrite) > .5f
+                && m.IsKeywordEnabled("FFX_ALPHA_TEST") && m.HasProperty(Cut) && m.GetFloat(Cut) > 0;
         }
 
         /// <summary>

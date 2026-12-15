@@ -711,6 +711,102 @@ namespace FFXU.Modding
             return slot.WorldAnchor;
         }
 
+        /// <summary>Lane B402: samples kept per battler for the head's offset over its body.</summary>
+        public const int RingSize = 64;
+        /// <summary>Lane B402: the game seconds of head offsets the anchor looks back over.</summary>
+        public const double EnvelopeWindow = 1.5;
+        private const double SampleSpacing = EnvelopeWindow / 48.0;
+        private const float OffsetTau = 0.15f;
+
+        private struct BodySlot
+        {
+            public bool Has;
+            public int IdentityHash;
+            public Vector3 Body;
+            public Vector3 Offset;
+            public bool Moving;
+            public double LastTime;
+            public double LastSample;
+            public int Head;
+            public int Count;
+        }
+
+        private readonly BodySlot[] _bodySlots = new BodySlot[MaxBattlers];
+        private readonly Vector3[] _ringOffset = new Vector3[MaxBattlers * RingSize];
+        private readonly double[] _ringTime = new double[MaxBattlers * RingSize];
+
+        /// <summary>
+        /// Lane B402: the anchor for a battler whose head bone swings over a still body (floating parts, elements,
+        /// bobbing fliers). The anchor is the drawn <paramref name="body"/> point plus a steady head offset: over the last
+        /// <see cref="EnvelopeWindow"/> game seconds, the middle of the offset's sideways range and the top of its
+        /// height range, eased toward in game time with a dead zone of a few percent of the battler's height. Whatever the
+        /// body does is followed at once (runs, knock-backs), the swing is not, and everything runs on
+        /// <paramref name="gameTime"/> (the drawn moment, seconds), so ×4 is no jumpier than ×1 and a paused game holds
+        /// still. Identity changes, a game-time jump back or over a second, a body jump over twice the height, and
+        /// <paramref name="snap"/> start again on the raw head. Zero allocations.
+        /// </summary>
+        public Vector3 StepWorld(int battler, int identityHash, Vector3 rawHead, Vector3 body, float battlerHeight,
+            double gameTime, bool snap)
+        {
+            if ((uint)battler >= MaxBattlers || !IsFinite(rawHead)) return rawHead;
+            if (!IsFinite(body) || !double.IsFinite(gameTime)) return rawHead;
+            ref var slot = ref _bodySlots[battler];
+            float h = Mathf.Clamp(battlerHeight > 1f ? battlerHeight : 16f, 8f, 45f);
+            Vector3 offset = rawHead - body;
+            double dt = gameTime - slot.LastTime;
+            if (snap || !slot.Has || slot.IdentityHash != identityHash || dt < 0.0 || dt > 1.0
+                || (body - slot.Body).magnitude > h * 2f)
+            {
+                slot.Has = true;
+                slot.IdentityHash = identityHash;
+                slot.Body = body;
+                slot.Offset = offset;
+                slot.Moving = false;
+                slot.LastTime = gameTime;
+                slot.LastSample = gameTime;
+                slot.Head = 0;
+                slot.Count = 1;
+                _ringOffset[battler * RingSize] = offset;
+                _ringTime[battler * RingSize] = gameTime;
+                return rawHead;
+            }
+            slot.Body = body;
+            if (dt <= 0.0) return body + slot.Offset;
+            slot.LastTime = gameTime;
+
+            int baseIndex = battler * RingSize;
+            if (gameTime - slot.LastSample >= SampleSpacing)
+            {
+                slot.Head = (slot.Head + 1) % RingSize;
+                _ringOffset[baseIndex + slot.Head] = offset;
+                _ringTime[baseIndex + slot.Head] = gameTime;
+                if (slot.Count < RingSize) slot.Count++;
+                slot.LastSample = gameTime;
+            }
+
+            Vector3 lo = offset, hi = offset;
+            for (int k = 0; k < slot.Count; k++)
+            {
+                int j = baseIndex + (slot.Head - k + RingSize) % RingSize;
+                if (gameTime - _ringTime[j] > EnvelopeWindow) break;
+                var o = _ringOffset[j];
+                lo = Vector3.Min(lo, o);
+                hi = Vector3.Max(hi, o);
+            }
+            var target = new Vector3((lo.x + hi.x) * 0.5f, hi.y, (lo.z + hi.z) * 0.5f);
+
+            float deadZone = Mathf.Max(0.3f, h * 0.03f);
+            float gap = (target - slot.Offset).magnitude;
+            if (!slot.Moving && gap > deadZone) slot.Moving = true;
+            if (slot.Moving)
+            {
+                float a = 1f - Mathf.Exp(-(float)Math.Min(dt, 0.25) / OffsetTau);
+                slot.Offset += (target - slot.Offset) * a;
+                if ((target - slot.Offset).magnitude < deadZone * 0.25f) slot.Moving = false;
+            }
+            return body + slot.Offset;
+        }
+
         /// <summary>
         /// Steps battler <paramref name="battler"/>'s 2D screen anchor with a small sub-pixel deadzone
         /// (<see cref="ScreenDeadzonePx"/>) that absorbs tiny camera shimmer while snapping instantly on camera cuts.
@@ -740,12 +836,13 @@ namespace FFXU.Modding
 
         public void ResetBattler(int battler)
         {
-            if ((uint)battler < MaxBattlers) _slots[battler] = default;
+            if ((uint)battler < MaxBattlers) { _slots[battler] = default; _bodySlots[battler] = default; }
         }
 
         public void Clear()
         {
             Array.Clear(_slots, 0, _slots.Length);
+            Array.Clear(_bodySlots, 0, _bodySlots.Length);
         }
 
         private static bool IsFinite(Vector3 v) =>

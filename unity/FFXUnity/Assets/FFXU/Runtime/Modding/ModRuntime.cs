@@ -943,8 +943,13 @@ namespace FFXU.Modding
             var cam = Ui.Camera;
             bool ownCamera = GameStateView.OwnCamera;
             int magic = s.Effects.Magic;
-            bool cut = GameHost.Instance?.View.Cut ?? false;
-            float dt = Time.unscaledDeltaTime;
+            var hostView = GameHost.Instance?.View;
+            bool cut = hostView?.Cut ?? false;
+            // Lane B402: the anchor runs on the drawn moment's game time, so ×4 is no jumpier than ×1 and a paused
+            // game holds still (the head swing of a floating-part monster is a game-time motion).
+            double drawnTime = hostView?.Previous is { } prevSnap && !cut
+                ? prevSnap.GameTime + (s.GameTime - prevSnap.GameTime) * hostView.Alpha
+                : s.GameTime;
             var battleView = BattleData.Shared.View;
             float pxW = cam != null ? Mathf.Max(1f, cam.pixelWidth) : 1920f;
             float pxH = cam != null ? Mathf.Max(1f, cam.pixelHeight) : 1080f;
@@ -964,9 +969,10 @@ namespace FFXU.Modding
                         depth = headVp.z;
                         bool hasBody = actor != null;
                         Vector3 bodyVp = default;
+                        Vector3 bodyAt = default;
                         if (hasBody)
                         {
-                            var bodyAt = BattlerPoints.Legacy ? GameStateView.FieldPoint(actor.Position) : StateView3D.BodyPoint(actor);
+                            bodyAt = BattlerPoints.Legacy ? GameStateView.FieldPoint(actor.Position) : StateView3D.BodyPoint(actor);
                             if (BattlerPoints.Finite(bodyAt)) bodyVp = cam.WorldToViewportPoint(bodyAt);
                             else hasBody = false;
                         }
@@ -978,7 +984,11 @@ namespace FFXU.Modding
                             var bInfo = battleView.Find(mb.Index);
                             float h = (bInfo != null && bInfo.HasHead) ? Mathf.Abs(bInfo.Feet - bInfo.HeadY) : 16f;
                             int idHash = (actor != null ? (actor.Slot << 16) ^ actor.Id : mb.Index) ^ (mb.MonsterId << 8);
-                            var smoothWorld = _anchorSmoother.StepWorld(mb.Index, idHash, headAt, h, dt, snap: false);
+                            // Lane B402: the body carries the anchor; the head's swing over it is held to a steady
+                            // game-time envelope (floating parts, elements, bobbing fliers).
+                            var smoothWorld = hasBody
+                                ? _anchorSmoother.StepWorld(mb.Index, idHash, headAt, bodyAt, h, drawnTime, snap: false)
+                                : _anchorSmoother.StepWorld(mb.Index, idHash, headAt, h, Time.unscaledDeltaTime, snap: false);
                             var smoothVp = cam.WorldToViewportPoint(smoothWorld);
                             if (smoothVp.z > 0f && float.IsFinite(smoothVp.x) && float.IsFinite(smoothVp.y))
                             {

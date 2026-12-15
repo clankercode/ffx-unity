@@ -191,6 +191,8 @@ namespace FFXU.Runtime.SelfTests
                 bool clipForThis = _clipDir != null && b == 0;
                 string fleeMenuSeen = "";
                 uint fleeTapAt = 0;
+                bool sawView = false;
+                int skipped0 = BattleData.Shared.EmptySkip.SkippedCount;
 
                 while (!Late())
                 {
@@ -322,7 +324,10 @@ namespace FFXU.Runtime.SelfTests
                     }
                     else if (_mode == "flee")
                     {
-                        if (end.Open && !ResultsBackdropCapture.IsClosingState(end.State) && now >= nextTap
+                        // lane B402: Confirm only while the results are on the screen, as a player would; empty results
+                        // stay hidden and the game is walked through them by EmptyResultsSkip alone
+                        if (viewOpen) sawView = true;
+                        if (viewOpen && end.Open && !ResultsBackdropCapture.IsClosingState(end.State) && now >= nextTap
                             && SelfTestInput.TapIfIdle(host, ConfirmKey, 2))
                         {
                             nextTap = now + 0.35;
@@ -412,7 +417,7 @@ namespace FFXU.Runtime.SelfTests
                 _totalShownFrames += shownFrames;
                 _totalFlashEvents += flashEvents;
                 if (maxAlpha > _overallMaxAlpha) _overallMaxAlpha = maxAlpha;
-                string line = $"#{b + 1}(x{speed:F0},a1x={(always1x ? 1 : 0)},res={(sawResults ? 1 : 0)}):waitF={waitingFrames},maxWait={maxWaitMs:F0}ms,shownF={shownFrames},flashes={flashEvents},maxA={maxAlpha:F3},startPauses={startPauses},endPauses={endPauses},startUnderruns={startUnderruns}";
+                string line = $"#{b + 1}(x{speed:F0},a1x={(always1x ? 1 : 0)},res={(sawResults ? 1 : 0)},view={(sawView ? 1 : 0)},skipped={BattleData.Shared.EmptySkip.SkippedCount - skipped0}):waitF={waitingFrames},maxWait={maxWaitMs:F0}ms,shownF={shownFrames},flashes={flashEvents},maxA={maxAlpha:F3},startPauses={startPauses},endPauses={endPauses},startUnderruns={startUnderruns}";
                 perBattle.Add(line);
                 Debug.Log("ffx rlf: battle " + line);
 

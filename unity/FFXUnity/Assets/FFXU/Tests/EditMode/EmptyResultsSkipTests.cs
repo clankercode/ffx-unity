@@ -1,0 +1,191 @@
+// FFXU (lane B402, battle-ui-polish): the battle results are skipped only when they are fully empty (no gil, no AP, no
+// items, no equipment, no level-up, nothing gained in the battle such as a steal), and the skip goes through the
+// game's own results states by tapping Confirm where the game waits for it, never writing game memory.
+// Made-up values only.
+#nullable enable
+using System;
+using System.Collections.Generic;
+using FFXU.Api;
+using FFXU.Runtime.UI.Battle;
+using NUnit.Framework;
+
+namespace FFXU.Tests.EditMode
+{
+    public sealed class EmptyResultsSkipTests
+    {
+        private const int Confirm = 0x1c;
+
+        /// <summary>The shape of the owner's Calm Lands flee: open, nothing won, three rows, no level-up.</summary>
+        private static BattleEnd EmptyFlee(uint state = 0x13)
+        {
+            var e = new BattleEnd { Open = true, State = state, GilWon = 0, GilLeft = 0, GilStep = 1, Ap = new byte[72] };
+            for (short c = 0; c < 3; c++) e.Rows.Add(new BattleEndRow { Character = c, Kind = 2, InParty = true });
+            return e;
+        }
+
+        private static Snapshot Snap(bool battle, uint gil, BattleEnd? end = null, uint update = 0, params (ushort id, byte n)[] items)
+        {
+            var s = new Snapshot { Save = new Save { Valid = true, Gil = gil } };
+            s.Update = update;
+            s.World.Battle = battle;
+            byte slot = 0;
+            foreach (var (id, n) in items) s.Save.Items.Add(new ItemStack { Slot = slot++, Id = id, Count = n });
+            if (end != null) { s.Menus.BattleEnd = end; s.Menus.MainMask = 0x20000; }
+            return s;
+        }
+
+        [Test]
+        public void OnlyFullyEmptyResultsAreSkipped()
+        {
+            Assert.That(EmptyResultsSkip.IsEmpty(EmptyFlee(), false), Is.True, "the owner's flee: nothing on the screen");
+            Assert.That(EmptyResultsSkip.IsEmpty(EmptyFlee(), true), Is.False, "something gained in the battle (a steal)");
+
+            var gil = EmptyFlee(); gil.GilWon = 1;
+            Assert.That(EmptyResultsSkip.IsEmpty(gil, false), Is.False, "gil");
+            var ap = EmptyFlee(); ap.Ap[4 * 2] = 1;
+            Assert.That(EmptyResultsSkip.IsEmpty(ap, false), Is.False, "AP for one character");
+            var item = EmptyFlee(); item.Items.Add(new ItemStack { Id = 0x2000, Count = 1 });
+            Assert.That(EmptyResultsSkip.IsEmpty(item, false), Is.False, "an item");
+            var gear = EmptyFlee(); gear.Gear = new byte[] { 0x01, 0x70 };
+            Assert.That(EmptyResultsSkip.IsEmpty(gear, false), Is.False, "equipment");
+            var spoil = EmptyFlee(); spoil.GearSpoils.Add(new GearSpoil { Used = true, Id = 0x7000 });
+            Assert.That(EmptyResultsSkip.IsEmpty(spoil, false), Is.False, "named equipment");
+            var full = EmptyFlee(); full.GearFull = true;
+            Assert.That(EmptyResultsSkip.IsEmpty(full, false), Is.False, "the equipment exchange");
+            var level = EmptyFlee(); level.Rows[1].Flash = 20;
+            Assert.That(EmptyResultsSkip.IsEmpty(level, false), Is.False, "a level-up");
+            var shut = EmptyFlee(); shut.Open = false;
+            Assert.That(EmptyResultsSkip.IsEmpty(shut, false), Is.False, "closed results are never 'skipped'");
+        }
+
+        [Test]
+        public void StealsAndMugDuringTheBattleCountAsGains()
+        {
+            var potion = ((ushort)0x2000, (byte)3);
+            // a steal: an item count rises while the battle runs
+            var skip = new EmptyResultsSkip();
+            skip.Observe(Snap(false, 100, null, 1, potion));
+            skip.Observe(Snap(true, 100, null, 2, potion));
+            Assert.That(skip.Gained, Is.False, "battle start is the baseline");
+            skip.Observe(Snap(true, 100, null, 3, ((ushort)0x2000, (byte)2)));
+            Assert.That(skip.Gained, Is.False, "an item used is no gain");
+            skip.Observe(Snap(true, 100, null, 4, ((ushort)0x2000, (byte)3)));
+            Assert.That(skip.Gained, Is.True, "the same item back up (a steal after a use)");
+
+            // a new item kind appears
+            skip = new EmptyResultsSkip();
+            skip.Observe(Snap(true, 100, null, 1, potion));
+            skip.Observe(Snap(true, 100, null, 2, potion, ((ushort)0x2001, (byte)1)));
+            Assert.That(skip.Gained, Is.True, "a new item kind");
+
+            // an item used up (gone from the list) and stolen back
+            skip = new EmptyResultsSkip();
+            skip.Observe(Snap(true, 100, null, 1, ((ushort)0x2005, (byte)1)));
+            skip.Observe(Snap(true, 100, null, 2));
+            skip.Observe(Snap(true, 100, null, 3, ((ushort)0x2005, (byte)1)));
+            Assert.That(skip.Gained, Is.True, "an item used up and then stolen back");
+
+            // Mug: gil rises during the battle, even after paying some away
+            skip = new EmptyResultsSkip();
+            skip.Observe(Snap(true, 500, null, 1));
+            skip.Observe(Snap(true, 300, null, 2));
+            Assert.That(skip.Gained, Is.False, "gil paid (Bribe, Pay) is no gain");
+            skip.Observe(Snap(true, 350, null, 3));
+            Assert.That(skip.Gained, Is.True, "gil stolen");
+
+            // the next battle starts clean; the results' own payouts are not "gains in the battle"
+            skip.Observe(Snap(false, 350, null, 4));
+            skip.Observe(Snap(true, 350, null, 5));
+            Assert.That(skip.Gained, Is.False, "a new battle forgets the last one's gains");
+            var end = EmptyFlee(0x9);
+            skip.Observe(Snap(false, 900, end, 6, ((ushort)0x2009, (byte)9)));
+            Assert.That(skip.Gained, Is.False, "changes once the battle has ended are not counted");
+        }
+
+        [Test]
+        public void EmptyResultsTapConfirmOnlyWhereTheGameWaitsForIt()
+        {
+            var skip = new EmptyResultsSkip();
+            skip.Observe(Snap(true, 100, null, 1));
+            var taps = new List<int>();
+            Func<int, bool> tap = scan => { taps.Add(scan); return true; };
+            uint update = 10;
+            // every results state a flee walks through, a few frames each (several frames may show the same update)
+            uint[] path = { 0, 9, 0x10, 0x11, 0x12, 0x13, 0x13, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1a, 0x1a, 0x1b, 6, 7, 8 };
+            int tapsAt13 = 0, tapsAt1a = 0;
+            foreach (uint state in path)
+            {
+                for (int frame = 0; frame < 3; frame++)
+                {
+                    var e = EmptyFlee(state);
+                    int before = taps.Count;
+                    bool hide = skip.Step(e, update, tap);
+                    Assert.That(hide, Is.True, $"state 0x{state:x}: empty results stay hidden");
+                    if (taps.Count > before)
+                    {
+                        Assert.That(EmptyResultsSkip.WaitsForConfirm(state), Is.True, $"a tap at 0x{state:x}, which doesn't wait for Confirm");
+                        if (state == 0x13) tapsAt13++; else tapsAt1a++;
+                    }
+                    if (frame == 1) update++;
+                }
+            }
+            Assert.That(taps, Is.All.EqualTo(Confirm), "only Confirm is pressed");
+            Assert.That(tapsAt13, Is.GreaterThanOrEqualTo(1), "the gil panel's wait is tapped through");
+            Assert.That(tapsAt1a, Is.GreaterThanOrEqualTo(1), "the closing wait is tapped through");
+            Assert.That(tapsAt13 + tapsAt1a, Is.LessThanOrEqualTo(5), "one tap per few updates, not one per frame");
+
+            // closed: the skip lets go
+            var shut = EmptyFlee(8); shut.Open = false;
+            Assert.That(skip.Step(shut, update, tap), Is.False);
+            Assert.That(skip.Skipping, Is.False);
+        }
+
+        [Test]
+        public void AnythingOnTheResultsShowsThemAsBeforeForTheWholeOpen()
+        {
+            var taps = new List<int>();
+            Func<int, bool> tap = scan => { taps.Add(scan); return true; };
+
+            // AP is counted down to 0 before the gil panel: seen once, the screen shows to the end
+            var skip = new EmptyResultsSkip();
+            skip.Observe(Snap(true, 100, null, 1));
+            var ap = EmptyFlee(0x9); ap.Ap[0] = 12;
+            Assert.That(skip.Step(ap, 10, tap), Is.False, "AP: the screen shows");
+            Assert.That(skip.Step(EmptyFlee(0x13), 20, tap), Is.False, "still shown once the AP has been counted");
+            Assert.That(skip.Step(EmptyFlee(0x1a), 30, tap), Is.False);
+            Assert.That(taps, Is.Empty, "a shown screen is never tapped by the skip");
+
+            // a steal in the battle: shown
+            skip = new EmptyResultsSkip();
+            skip.Observe(Snap(true, 100, null, 1, ((ushort)0x2000, (byte)1)));
+            skip.Observe(Snap(true, 100, null, 2, ((ushort)0x2000, (byte)2)));
+            Assert.That(skip.Step(EmptyFlee(0x13), 10, tap), Is.False, "a steal: the screen shows");
+            Assert.That(taps, Is.Empty);
+
+            // the next results open is judged afresh
+            var shut = EmptyFlee(8); shut.Open = false;
+            skip.Step(shut, 11, tap);
+            skip.Observe(Snap(true, 100, null, 12, ((ushort)0x2000, (byte)2)));
+            Assert.That(skip.Step(EmptyFlee(0x13), 20, tap), Is.True, "a later empty flee is skipped");
+        }
+
+        [Test]
+        public void NoTapWhileTheGameIsPausedOrTheSameUpdateIsDrawnAgain()
+        {
+            var skip = new EmptyResultsSkip();
+            skip.Observe(Snap(true, 100, null, 1));
+            int taps = 0;
+            Func<int, bool> tap = _ => { taps++; return true; };
+            for (int frame = 0; frame < 50; frame++) skip.Step(EmptyFlee(0x13), 40, tap);
+            Assert.That(taps, Is.EqualTo(1), "one tap while the game shows the same update (paused, Esc menu, slow frame)");
+            // a refused tap (one still pending) is retried on a later update
+            skip = new EmptyResultsSkip();
+            skip.Observe(Snap(true, 100, null, 1));
+            int tries = 0;
+            Func<int, bool> busy = _ => { tries++; return tries > 1; };
+            skip.Step(EmptyFlee(0x13), 50, busy);
+            skip.Step(EmptyFlee(0x13), 51, busy);
+            Assert.That(tries, Is.EqualTo(2), "a busy tap is tried again on the next update");
+        }
+    }
+}

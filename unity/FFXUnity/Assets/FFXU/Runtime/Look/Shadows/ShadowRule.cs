@@ -86,6 +86,14 @@ namespace FFXU.Runtime.Looks
             return new Vector3(Mathf.Cos(e) * Mathf.Sin(b), -Mathf.Sin(e), Mathf.Cos(e) * Mathf.Cos(b)).normalized;
         }
 
+        /// <summary>The same travel direction at another elevation (degrees), its bearing kept.</summary>
+        public static Vector3 WithElevation(Vector3 travel, float elevation)
+        {
+            var flat = new Vector3(travel.x, 0, travel.z);
+            float bearing = flat.sqrMagnitude < 1e-6f ? DefaultBearing : Mathf.Atan2(flat.x, flat.z) * Mathf.Rad2Deg;
+            return FromAngles(elevation, bearing);
+        }
+
         /// <summary>
         /// The travel direction from the shader's key-light vector <paramref name="towardLight"/>: the character shader
         /// lights a normal n by dot(L, n), so L points towards the light and the light travels along -L. Its height is
