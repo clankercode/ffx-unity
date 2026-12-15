@@ -119,6 +119,7 @@ namespace FFXU.Runtime.Saves
         /// Esc menu closes.</summary>
         internal event Action? WaitingOnGame;
         private bool _toldWaiting;
+        private static readonly bool NoForceEnd = GameSettings.Flag("load-no-force-end");
         /// <summary>Lane B148: Cancel (X / Esc to the game) closes the game's main menu before a load, a level a tap.</summary>
         private const double MenuTapSeconds = 0.5;
         /// <summary>Lane B332: while a load waits for its moment (a battle being left, the game's menus closed a tap at a
@@ -299,7 +300,32 @@ namespace FFXU.Runtime.Saves
             var host = GameHost.Instance;
             bool menuOpen = host?.View.Current is { } snap && snap.Menus.MainMask != 0;
             double now = Time.realtimeSinceStartupAsDouble;
-            var act = wait.Tick(code, now, movie != null && movie.Playing, menuOpen);
+            // lane B434 review: whether the battle still runs (status 1), so a Cancel never strands the player past a
+            // battle the load's leave or forced end already set ending
+            var battle = UI.Battle.BattleData.Shared;
+            bool battleActive = code != 3 || !battle.Available || !battle.View.InBattle || battle.View.BattleActive;
+            var act = wait.Tick(code, now, movie != null && movie.Playing, menuOpen, battleActive);
+            LoadCover.Note = wait.Note;
+            LoadCover.CanCancel = wait.CanCancel;
+            // lane B434: once the loading screen says what the load waits on, Cancel stays here instead
+            if (wait.Note.Length != 0 && act is not (LoadWait.Act.Fire or LoadWait.Act.Cancelled)
+                && GameInput.CancelPressedThisFrame())
+            {
+                switch (wait.AskCancel(now))
+                {
+                    case LoadWait.CancelAnswer.Drop:
+                        Debug.Log($"ffx: saves: load: cancelled by the player at {wait.Elapsed(now):0.0} s (code {code}, {wait.Note})");
+                        Drop(_pendingTitle ? "Quit to Start Screen cancelled." : "Loading cancelled.");
+                        return;
+                    case LoadWait.CancelAnswer.Pending:
+                        Debug.Log($"ffx: saves: load: cancel asked at {wait.Elapsed(now):0.0} s; nothing more asked of the battle");
+                        TellWaiting();
+                        return;
+                    default:
+                        Debug.Log($"ffx: saves: load: cancel refused at {wait.Elapsed(now):0.0} s: the battle is already ending");
+                        break;
+                }
+            }
             if (wait.CodeChanged)
             {
                 wait.CodeChanged = false;
@@ -335,6 +361,16 @@ namespace FFXU.Runtime.Saves
                     if (!game.RequestBattleLeave()) Drop(game.LastError.Length != 0 ? game.LastError : "The battle could not be left.");
                     else { if (!wait.LeaveLogged) Debug.Log("ffx: saves: load: leaving the battle first"); wait.LeaveLogged = true; TellWaiting(); }
                     return;
+                case LoadWait.Act.ForceEnd:
+                    // lane B434: the battle stayed busy past the bound (a command that never ends): the game's own
+                    // soft-reset end back to the field, asked again while its gates refuse. --load-no-force-end (checks
+                    // only) keeps the old wait, which fails at LoadWait.LimitSeconds.
+                    if (NoForceEnd) { TellWaiting(); return; }
+                    if (!wait.ForceLogged) Debug.Log($"ffx: saves: load: the battle stayed busy {LoadWait.ForceEndSeconds:0} s after the leave; ending it");
+                    wait.ForceLogged = true;
+                    if (!game.RequestBattleForceEnd()) Drop(game.LastError.Length != 0 ? game.LastError : "The battle could not be left.");
+                    else TellWaiting();
+                    return;
                 case LoadWait.Act.None:
                     TellWaiting();
                     return;
@@ -363,6 +399,10 @@ namespace FFXU.Runtime.Saves
                     return;
                 case LoadWait.Act.Fail:
                     Drop(wait.Reason);
+                    return;
+                case LoadWait.Act.Cancelled:
+                    Debug.Log($"ffx: saves: load: cancelled by the player; the battle still runs as it was ({wait.Elapsed(now):0.0} s)");
+                    Drop(_pendingTitle ? "Quit to Start Screen cancelled." : "Loading cancelled.");
                     return;
             }
         }

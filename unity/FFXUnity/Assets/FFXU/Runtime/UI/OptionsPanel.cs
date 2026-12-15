@@ -503,6 +503,10 @@ namespace FFXU.Runtime.UI
                 i => { if (AlwaysSensorOverridden) return; _prefs.AlwaysSensor = i != 0; },
                 commandLine: AlwaysSensorOverridden);
             SettingNote(GamePage, "Shows fiend HP, elements, statuses, and Sensor hints while aiming without a Sensor weapon. Fiends hidden from Sensor still need Scan.");
+            // lane B411 (auto-battle-results): with auto battle on, the battle results go on by themselves (default On)
+            ChoiceRow(GamePage, FFXU.Runtime.UI.Battle.AutoBattleResultsSkip.RowName, OffOnLabels, () => AutoBattleResultsEffective() ? 1 : 0,
+                i => { if (AutoBattleResultsOverridden) return; _prefs.SkipResultsInAutoBattle = i != 0; },
+                commandLine: AutoBattleResultsOverridden, description: FFXU.Runtime.UI.Battle.AutoBattleResultsSkip.Description);
             // lane B16 / B75: Classic turns pickup toasts off (unless --pickups=toast forces them), greyed and unchangeable while Classic is on
             ChoiceRow(GamePage, "Item pickups", PickupsLabels,
                 () => (Looks.LiveLook.Classic && PickupToasts.Forced != true) ? 0 : ((PickupToasts.Forced ?? !_prefs.ClassicPickups) ? 1 : 0),
@@ -745,6 +749,13 @@ namespace FFXU.Runtime.UI
             _prefs.BlitzAutoTechCopy,
             BlitzAutoTechCopyArgForTest ?? GameSettings.Arg(Blitz.BlitzAutoTechCopy.ArgName),
             BlitzAutoTechCopyFlagForTest || GameSettings.Flag(Blitz.BlitzAutoTechCopy.ArgName));
+
+        internal static string AutoBattleResultsArgForTest;
+        private static bool AutoBattleResultsOverridden => FFXU.Runtime.UI.Battle.AutoBattleResultsSkip.ResolveOverride(
+            AutoBattleResultsArgForTest ?? GameSettings.Arg(FFXU.Runtime.UI.Battle.AutoBattleResultsSkip.ArgName)).HasValue;
+        private bool AutoBattleResultsEffective() => FFXU.Runtime.UI.Battle.AutoBattleResultsSkip.IsEnabled(
+            _prefs.SkipResultsInAutoBattle,
+            AutoBattleResultsArgForTest ?? GameSettings.Arg(FFXU.Runtime.UI.Battle.AutoBattleResultsSkip.ArgName));
 
         private string RenderScaleText()
         {

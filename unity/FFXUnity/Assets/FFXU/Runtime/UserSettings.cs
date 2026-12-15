@@ -260,6 +260,12 @@ namespace FFXU.Runtime
         // Automated runs show them unless asked. Command line: --tutorial-skip=on|off.
         public bool AutoSkipTutorials = true;
 
+        // lane B411 (auto-battle-results): "Skip battle results in auto battle: Off / On" on the Game page. True (the default):
+        // while auto battle (F4) is on, the battle results go on by themselves (Confirm is tapped where the game waits for it);
+        // a choice is never taken for the player. A run that ends itself or loads a developer save has it Off unless asked.
+        // Command line: --auto-battle-results=on|off.
+        public bool SkipResultsInAutoBattle = true;
+
         // lane B61 (background-power): "In the background: Full speed / Save power" on the Display page. False (the
         // default, Save power): minimized or hidden, Unity's frame runs at 10 Hz and draws one picture a second, and behind
         // another window it is capped at UnfocusedFrameLimit (BackgroundPower); the game, its sound and its clock never
@@ -540,6 +546,7 @@ namespace FFXU.Runtime
             run.SkipFmvButton = Switch(arg("skip-fmv"), SkipFmvButton);
             run.SkipCutsceneButton = Switch(arg("skip-cutscene-button"), SkipCutsceneButton);
             run.AutoSkipTutorials = Switch(arg("tutorial-skip"), !automated && AutoSkipTutorials);
+            run.SkipResultsInAutoBattle = Switch(arg("auto-battle-results"), !automated && SkipResultsInAutoBattle);
             run.BackgroundFullSpeed = BackgroundPolicy.ParseFullSpeed(arg("background")) ?? BackgroundFullSpeed;
             run.PauseWhileMinimized = BackgroundPolicy.ParsePauseMinimized(arg("minimized")) ?? PauseWhileMinimized;
             run.UnfocusedFrameLimit = BackgroundPolicy.ParseUnfocusedFps(arg("unfocused-fps")) ?? UnfocusedFrameLimit;

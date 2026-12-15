@@ -3939,3 +3939,24 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   (c) no live still of the Theater hint or the 11 px names; (d) overlay name y still `y * hs`; sidebar-overlay labels
   seen live at 16:9 only; (e) the Aeons page shows one model for the Magus Sisters; (f) an uncapped note could push
   the Mods bar off screen.
+- B426 menu-models-sharp LANDED 7763d7782 (Opus-high review: land with follow-ups; party-picker models drawn at
+  their on-screen size, Tidus faces the camera, weapons kept on screen, render targets 164 -> 22 MB; batch 58 POSTLAND
+  OK). Owner check 390. Follow-ups: (a) the Status-page strip keeps the picker-sized atlas (up to 64 MB) for ~90 px
+  thumbnails; (b) the seven per-cell resolve passes could be batched (~0.1 ms GPU); (c) Tidus first at 16:9 is drawn
+  at ~80% and the lineup ~30% shorter: owner's choice (390); (d) `focus * 0.45` slows every member's focus turn.
+- B431 ability-unlearn LANDED 2b547323e (Opus-high review: land with follow-ups, fixes 7c604fa1e cheats-off/mod-off
+  still edited the game, 77a471530 grid_taught from panel.bin, 0e9d09aee 0 B/frame, self-test stills; API 30 beside
+  API 31). Owner check 391. Follow-ups: (a) a cheat refusal in battle shows only on the Esc › Mods note: mod toasts
+  need a battle-safe spot; (b) no live run moves the cursor between the two presses (EditMode covers it); (c) live
+  cost lines are process-wide: a per-system GC counter would give a real number.
+- B411 auto-battle-results LANDED 38534c4dc (glm54-medium review: land with follow-ups, fix d62dae5a2 no Confirm
+  while a script page is up, also for B402's empty-results skip, + 7 tests; batch 60 POSTLAND OK 225/225). Owner check
+  392. Follow-ups: (a) story battle, equipment-full stop and unfocused window are test-only; (b) help/tutorial windows
+  are not seen by the page wait; (c) a message window that stays open holds both skips.
+- B440 primer-navmap-complete (glm53-flash lane, glm53-flash review: land, no fixes; batch 61 POSTLAND OK 57/58, 1 skip) LANDED f9cac23fb. Owner check 393.
+- B434 evrae-summon-stuck LANDED 84068bea8 (Opus-high review: land with follow-ups, 3 fixes f3878a480 summon wait ends
+  when its asks stop, f84ddcb7b END_KIND 5 only after 120 still updates, 859b75584 Cancel never strands; native
+  939/0/4; live 6/6; sweep 3/3; batch 62 POSTLAND OK 534/537, 3 skipped). Owner check 394. Follow-ups: (a) Cancel
+  during "The battle is ending…" has no live run; (b) END_KIND 5 leaves +0xd0 = 5 for the field (harmless before a
+  load); (c) trace Aeon Overdrives / Grand Summons at ×1 with --summon-trace to confirm the 120-update margin;
+  (d) mirror the native forced-end line into the Unity log.
