@@ -2573,6 +2573,13 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      its log lines show there. Anything stopped, slow, or a toast twice?
      Result:
 
+365. **Interface scale applies when you let go, airship list folds, 2D rooms stay sharp** (B395 small-ui-fixes,
+     cabf42845). (a) Esc › Settings › Interface: drag the Interface scale slider; the menus resize once, when you let
+     go of the button, not while dragging. (b) With Airship Helper on and all nine destinations found, its window
+     folds to "> Airship Destinations (9/9)"; a click on the title opens it. (c) With game upscaling on, a room
+     without a 3D model (a painted 2D room) stays sharp. Anything resizing mid-drag, not folding, or blurry?
+     Result:
+
 ## Done
 
 291. **Zanarkand cloister skip lands you at Spectral Keeper** (B321 zanarkand-cloister, 0c1f5f322). Enter the Zanarkand
