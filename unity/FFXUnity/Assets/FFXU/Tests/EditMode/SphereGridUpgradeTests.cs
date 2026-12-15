@@ -2697,20 +2697,156 @@ namespace FFXU.Tests
         }
 
         [Test]
-        public void DriverSweepStopsInBrowseWhenEveryFrameRepeatsTheCursorStep()
+        public void DriverSweepComesOffWhenEveryFrameRepeatsTheCursorStep()
         {
-            // A machine so loaded that every tap double-steps: the cursor can only ever land on every other node, so the
-            // stop at node 5 can't be reached. The walk spends its budget, then the sweep stops cleanly (Browse, one
-            // notice) instead of ending on the screen with the confirm card.
+            // A machine so loaded that every tap double-steps: on the 8-node line the cursor lands on every other node,
+            // and the stop (node 6) is one of them. The walk plans two nodes a tap after the first repeat and the sweep
+            // comes off with its one Confirm on the stop. (The driver that planned one node a tap for every step spent
+            // its whole budget going past the stop and back, and stopped with "Sweep failed: ... would not follow a
+            // route".)
             var machine = new FakeSphereGridMachine { AllTapsLong = true, LongFrameUpdates = 8 };
             SweepPlan plan = BuildLoadBoard(machine);
 
             var driver = new SphereGridDriver();
+            var trace = new List<string>();
+            driver.Tracer = trace.Add;
             Assert.That(driver.StartSweep(plan), Is.True);
             machine.Run(driver, maxFrames: 4000);
 
-            AssertSweepStoppedInBrowse(machine, driver, "Sweep failed");
-            Assert.That(driver.LastNotice, Does.Contain("would not follow a route"));
+            AssertSweepCameOffCleanly(machine, driver, plan);
+            string why = string.Join(" | ", trace);
+            Assert.That(TraceHas(trace, "planned for a repeated key"), Is.True,
+                "the walk must have planned a tap two nodes long; " + why);
+        }
+
+        [Test]
+        public void DriverMoveStopsWithOneNoticeWhenTheRepeatedKeysOnlyBounceTheCursor()
+        {
+            // Three nodes in a line and a target the repeated keys can only pass (node 1, next to home, with node 2
+            // beyond it): every tap brings the cursor back on the node the last one left, and no two-node route
+            // exists. Four bounces in a row end the move, out of the screen that asks for a move target (Browse),
+            // with one notice that names the cause. No Confirm for a node the move did not mean.
+            var machine = new FakeSphereGridMachine { AllTapsLong = true, LongFrameUpdates = 8 };
+            BuildGridBoard(machine, cols: 3, rows: 1);
+            var driver = new SphereGridDriver();
+            var trace = new List<string>();
+            driver.Tracer = trace.Add;
+            Assert.That(driver.StartMove(chr: 0, targetNode: 1), Is.True);
+            machine.Run(driver, maxFrames: 4000);
+            string why = string.Join(" | ", trace);
+            Assert.That(driver.Active, Is.False, why);
+            Assert.That(driver.LastNoticeIsError, Is.True, why);
+            Assert.That(driver.LastNotice, Does.Contain("repeats every cursor key"), why);
+            Assert.That(machine.ConfirmNodes.Count, Is.EqualTo(0), why);
+            Assert.That(machine.Board.Characters[0].Node, Is.EqualTo(0), why);
+            Assert.That(machine.ModeLog[machine.ModeLog.Count - 1], Is.EqualTo(SphereGridMode.Browse), why);
+            Assert.That(TraceCount(trace, "step #", "off the route"), Is.GreaterThanOrEqualTo(4),
+                "the cursor must have been seen coming back off the route each time; " + why);
+        }
+
+        [Test]
+        public void DriverMoveKeepsPlanningTwoNodesATapPastTheEndOfTheLine()
+        {
+            // Node 5 on the line can only be reached by a walk that goes on to the end (7) and comes back two nodes.
+            // The step onto the end node moves one node because nothing lies beyond it; that is not the game going
+            // back to one node a key, so the next tap is still planned two nodes long and the move ends on the target.
+            var machine = new FakeSphereGridMachine { AllTapsLong = true, LongFrameUpdates = 8 };
+            BuildLoadBoard(machine);
+            var driver = new SphereGridDriver();
+            var trace = new List<string>();
+            driver.Tracer = trace.Add;
+            Assert.That(driver.StartMove(chr: 0, targetNode: 5), Is.True);
+            machine.Run(driver, maxFrames: 4000);
+            string why = string.Join(" | ", trace);
+            Assert.That(driver.Active, Is.False, why);
+            Assert.That(driver.LastNoticeIsError, Is.False, why);
+            Assert.That(machine.Board.Characters[0].Node, Is.EqualTo(5), why);
+            Assert.That(machine.ConfirmNodes, Is.EqualTo(new[] { 5 }), "one confirm, on the target; " + why);
+            Assert.That(machine.ModeLog[machine.ModeLog.Count - 1], Is.EqualTo(SphereGridMode.Browse), why);
+            Assert.That(TraceHas(trace, "step #6 -> #7 ("), Is.True, "the end of the line is one node; " + why);
+            Assert.That(TraceHas(trace, "step #7 -> #5 ("), Is.True,
+                "the tap after it must still be planned two nodes long; " + why);
+            Assert.That(TraceHas(trace, "via #6 (planned for a repeated key)"), Is.True, why);
+        }
+
+        [Test]
+        public void RepeatedKeyRouteLandsTwoNodesATapAndEndsOnTheTarget()
+        {
+            // The route for a game that repeats every key: each step is the game's own rule applied twice (the same
+            // direction looked up again from the node just reached), and the last step still ends on the target.
+            var machine = new FakeSphereGridMachine();
+            SphereGridBoard board = BuildGridBoard(machine, cols: 5, rows: 3);
+            List<CursorTapStep> plain = SphereGridPlanner.TapGraphRoute(board, 0, 14, null)!;
+            List<CursorTapStep> repeated = SphereGridPlanner.TapGraphRoute(board, 0, 14, null, repeated: true)!;
+            int at = 0, two = 0;
+            for (int i = 0; i < repeated.Count; i++)
+            {
+                CursorTapStep step = repeated[i];
+                string why = "step " + i;
+                Assert.That(step.From, Is.EqualTo(at), why);
+                Assert.That(SphereGridPlanner.KeyLanding(board, at, step.Scan1, step.Scan2, repeated: true),
+                    Is.EqualTo(step.To), why + " must land where the game's repeat puts the cursor");
+                if (step.Mid >= 0)
+                {
+                    two++;
+                    Assert.That(SphereGridPlanner.KeyLanding(board, at, step.Scan1, step.Scan2, repeated: false),
+                        Is.EqualTo(step.Mid), why);
+                }
+                at = step.To;
+            }
+            Assert.That(at, Is.EqualTo(14));
+            Assert.That(two, Is.GreaterThanOrEqualTo(1), "the repeated route must have a two-node step");
+            Assert.That(repeated.Count, Is.LessThan(plain.Count), "two nodes a tap is fewer taps");
+        }
+
+        [Test]
+        public void DriverMovePlansTwoNodesATapWhenEveryFrameRepeatsTheKey()
+        {
+            // 5 by 3 nodes and a machine so loaded that every tap moves the cursor two nodes. The first repeat is seen
+            // for what it is, and from there the walk plans two nodes a tap: the move ends on the target with one
+            // Confirm on it.
+            var machine = new FakeSphereGridMachine { AllTapsLong = true, LongFrameUpdates = 8 };
+            BuildGridBoard(machine, cols: 5, rows: 3);
+            var driver = new SphereGridDriver();
+            var trace = new List<string>();
+            driver.Tracer = trace.Add;
+            Assert.That(driver.StartMove(chr: 0, targetNode: 14), Is.True);
+            machine.Run(driver, maxFrames: 4000);
+            string why = string.Join(" | ", trace);
+            Assert.That(driver.Active, Is.False, why);
+            Assert.That(driver.LastNoticeIsError, Is.False, why);
+            Assert.That(machine.Board.Characters[0].Node, Is.EqualTo(14), why);
+            Assert.That(machine.ConfirmNodes, Is.EqualTo(new[] { 14 }), "one confirm, on the target; " + why);
+            Assert.That(machine.ModeLog[machine.ModeLog.Count - 1], Is.EqualTo(SphereGridMode.Browse), why);
+            Assert.That(TraceHas(trace, "planned for a repeated key"), Is.True,
+                "at least one tap must have been planned for the repeat and landed as planned; " + why);
+        }
+
+        /// <summary>A grid of nodes 40 apart, linked to its right and lower neighbours, the character on node 0.</summary>
+        private static SphereGridBoard BuildGridBoard(FakeSphereGridMachine machine, int cols, int rows)
+        {
+            SphereGridBoard board = machine.Board;
+            board.ResetSynthetic(gridKind: 0, joinedMask: 0x01);
+            board.Update = 10;
+            PopulateStandardKinds(board);
+            PopulateOrdinarySpheres(board, power: 9, mana: 9, speed: 9, ability: 9, fortune: 9);
+            ushort[] kinds = { KindStr4, KindDef2, KindMag3, KindAgi2, KindLuck1, KindHp200 };
+            int at = 0;
+            for (int row = 0; row < rows; row++)
+                for (int col = 0; col < cols; col++, at++)
+                    board.AddNode((short)(40 * col), (short)(40 * row), kinds[at % kinds.Length]);
+            for (int row = 0; row < rows; row++)
+                for (int col = 0; col < cols; col++)
+                {
+                    if (col + 1 < cols) board.AddLink((ushort)(row * cols + col), (ushort)(row * cols + col + 1));
+                    if (row + 1 < rows) board.AddLink((ushort)(row * cols + col), (ushort)((row + 1) * cols + col));
+                }
+            board.SetCharacter(0, node: 0, slvAvail: 90);
+            board.CursorNode = 0;
+            board.CamX = 0f;
+            board.CamY = 0f;
+            machine.SimulateLoad = true;
+            return board;
         }
 
         [Test]
