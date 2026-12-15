@@ -940,6 +940,7 @@ namespace FFXU.Runtime.UI
                 }
                 if (i.Pad != 0) _saves.SetPad(true); else if (i.AnyKey) _saves.SetPad(false);
                 if (i.Back) _saves.GoBack();
+                else if (i.Toggle && _saves.Confirming) _saves.ToggleConfirm();
                 else if (i.Up || i.Down || i.Left || i.Right || i.Confirm) _saves.Navigate(i.Up, i.Down, i.Left, i.Right, i.Confirm);
             };
             Pause.CanQuickSave = () => UserSettings.Current.AnywhereSaves && GameHost.Instance?.Game is { IsRunning: true } game && game.SaveAvailability == 1;
@@ -1263,6 +1264,7 @@ namespace FFXU.Runtime.UI
                 }
                 if (keys.Pad != 0) _saves.SetPad(true); else if (keys.AnyKey) _saves.SetPad(false);
                 if (keys.Back) _saves.GoBack();
+                else if (keys.Toggle && _saves.Confirming) _saves.ToggleConfirm();
                 else if (keys.Up || keys.Down || keys.Left || keys.Right || keys.Confirm)
                     _saves.Navigate(keys.Up, keys.Down, keys.Left, keys.Right, keys.Confirm);
                 return;
@@ -1424,8 +1426,9 @@ namespace FFXU.Runtime.UI
                 return;
             }
             var at = panel!.Value;
-            _saveNoticeBox.style.top = at.yMin - root!.worldBound.yMin + 15;
-            _saveNoticeBox.style.right = root.worldBound.xMax - at.xMax + 21;
+            _saveNoticeBox.style.top = at.yMin - root!.worldBound.yMin + 12;
+            // Clear of the top-right [X] close button (right: 16, width: 34) while staying inside PanelBounds.
+            _saveNoticeBox.style.right = root.worldBound.xMax - at.xMax + 60;
         }
 
         private void OnRepaired(IReadOnlyList<SaveRepair> repairs)

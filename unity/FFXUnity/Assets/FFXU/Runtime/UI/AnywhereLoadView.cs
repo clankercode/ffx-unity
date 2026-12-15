@@ -12,27 +12,53 @@ namespace FFXU.Runtime.UI
 {
     // Shared save-screen presentation. The host owns the game's open/close handshake.
     //
-    // Three uses: the game's Load screen (the title's Load), its Save screen (a save sphere), and the Esc menu's
-    // Saves page (OpenMenu: "menu mode"). In menu mode the page has an action bar above the list (Quick save, Load
-    // the latest quick save, when the game was last saved) and per-save actions below it (Load, Keep as a save,
-    // Rename, Pin, Delete), and every key and pad press comes from the owner through Navigate: nothing on the page
-    // takes UI Toolkit's focus, so one press never acts twice.
+    // Four uses: the game's Load screen (the title's Load), its Save screen (a save sphere), the Esc menu's
+    // Saves page (OpenMenu: "menu mode"), and the game-stopped recovery Saves screen. In menu mode the page has an
+    // action bar above the list (Quick save, Load the latest quick save, when the game was last saved) and per-save
+    // actions below it (Load, Keep as a save, Rename, Pin, Delete), and every key and pad press comes from the owner
+    // through Navigate: nothing on the page takes UI Toolkit's focus, so one press never acts twice.
     internal sealed class AnywhereLoadView : VisualElement
     {
-        private const int PageSize = 24, RowHeight = 68;
+        private const int PageSize = 24, RowHeight = 80;
+        private const double DoubleClickSeconds = 0.45;
+        private const float DoubleClickRadius = 10f;
+        private const float PopupMargin = 8f;
+        private const float DetailsPictureFullHeight = 176f;
+
         private readonly Label _title;
         private readonly VisualElement _panel, _body;
+        private readonly ScrollView _detailsScroll;
+        private readonly VisualElement _pictureFrame;
         private readonly Image _picture = new() { scaleMode = ScaleMode.ScaleToFit };
-        private readonly Label _details, _party;
+        private readonly VisualElement _detailContent, _detailMeta, _detailEmpty, _detailDamaged;
+        private readonly Label _detailPlace, _detailSub, _detailNote, _metaPlayValue, _metaGilValue;
+        private readonly Label _emptyTitle, _emptySub, _damagedTitle, _damagedSub, _damagedBody;
+        private readonly VisualElement _partyTable, _partyRowsHost;
+        private readonly Label _partyError;
+        private readonly List<PartyRow> _partyRows = new();
+        private readonly List<string> _partyNames = new();
+
         private Func<int, string>? _placeName;
         private Func<SavedPartyMember, string>? _decode;
         private SaveEntry? _shown;
         private readonly ListView _list = new() { fixedItemHeight = RowHeight, virtualizationMethod = CollectionVirtualizationMethod.FixedHeight };
         private readonly Label _status = new();
-        private readonly Button _classic, _anywhere, _primary, _copy, _keep, _delete, _back;
-        private readonly VisualElement _confirmation = new();
-        private readonly Label _prompt = new();
+        private readonly Button _classic, _anywhere, _primary, _copy, _keep, _delete, _close;
+
+        // Popup confirmation overlay (lane B390): drawn over the page so nothing shifts or changes size.
+        private readonly VisualElement _confirmScrim, _confirmCard, _confirmButtons;
+        private readonly Label _confirmHeading, _confirmNote;
         private readonly Button _cancel, _accept;
+        private string _fullPrompt = "";
+        private Vector2? _popupPointer;
+        private bool _guardOpeningRelease;
+        private Vector2? _mouseButtonPointer;
+        private int _mouseButtonFrame = -1;
+        private int _lastRowClickIndex = -1;
+        private double _lastRowClickTime = -10;
+        private Vector2 _lastRowClickPos;
+        private double _suppressItemsChosenUntil = -10;
+
         private readonly Dictionary<int, SaveEntry> _entries = new();
         private readonly HashSet<int> _pages = new(), _loadedPages = new();
         private readonly List<int> _slots = new();
@@ -73,6 +99,10 @@ namespace FFXU.Runtime.UI
         internal Rect PanelBounds => _panel.worldBound;
         /// <summary>The rename box is open: letters belong to it, not to the page's controls.</summary>
         internal bool Renaming => _renaming;
+        /// <summary>Self-checks: names of party members currently shown in the details table.</summary>
+        internal IReadOnlyList<string> PartyNamesForTest => _partyNames;
+        internal string ConfirmHeading => _confirmHeading.text;
+        internal string ConfirmNote => _confirmNote.text;
 
         internal AnywhereLoadView()
         {
@@ -84,8 +114,14 @@ namespace FFXU.Runtime.UI
             _panel = Ui.Panel(area, "save-screen", 990);
             _panel.style.position = Position.Relative;
             _panel.style.maxHeight = Length.Percent(95);
+
+            // Title + top-right [X] close button (leaves the page directly; never dual-use for cancelling a confirm).
             _title = Ui.Label(_panel, "ui-title");
-            _title.style.fontSize = 26;
+            _title.AddToClassList("save-title");
+            _close = new Button(ClosePage) { name = "save-close", text = "×", focusable = false };
+            _close.AddToClassList("save-close");
+            _panel.Add(_close);
+
             _menuBar = Bar(); _menuBar.AddToClassList("save-menu-bar"); _panel.Add(_menuBar);
             Action quickSave = () => { if (Idle) QuickSave?.Invoke(); };
             Action loadLatest = () => { if (Idle && _latest != null) TryLoad(_latest); };
@@ -94,23 +130,85 @@ namespace FFXU.Runtime.UI
             _barItems.Add((_quickSave, quickSave));
             _barItems.Add((_loadLatest, loadLatest));
             _lastSaved = Ui.Label(_menuBar, "save-last");
-            var books = Bar(); _panel.Add(books);
+
+            var books = Bar(); books.AddToClassList("save-tabs"); _panel.Add(books);
             _anywhere = ActionButton(books, "Anywhere", () => { if (_book) SwitchBook(false); });
             _classic = ActionButton(books, "Classic", () => { if (!_book) SwitchBook(true); });
             _classic.AddToClassList("save-tab"); _anywhere.AddToClassList("save-tab");
+
             _body = new VisualElement(); _body.AddToClassList("save-body"); _panel.Add(_body);
             _body.Add(_list); _list.AddToClassList("save-list");
-            var details = new ScrollView(); details.AddToClassList("save-details"); _body.Add(details);
-            // no key or pad moves this column: where a question shortens it, it clips rather than show a dead scroll bar
-            details.verticalScrollerVisibility = ScrollerVisibility.Hidden;
-            FfxuKeys.DisableFocusRecursive(details);
-            _picture.AddToClassList("save-picture"); details.Add(_picture);
-            _picture.style.display = DisplayStyle.None;
-            _details = Ui.Label(details, "ui-copy");
-            _party = Ui.Label(details, "ui-copy");
-            _party.AddToClassList("save-party");
+
+            _detailsScroll = new ScrollView();
+            _detailsScroll.AddToClassList("save-details");
+            _detailsScroll.verticalScrollerVisibility = ScrollerVisibility.Auto;
+            _detailsScroll.horizontalScrollerVisibility = ScrollerVisibility.Hidden;
+            _body.Add(_detailsScroll);
+            FfxuKeys.DisableFocusRecursive(_detailsScroll);
+
+            // Picture frame (keeps aspect ratio; fills available width cleanly, larger for Anywhere & Classic saves).
+            _pictureFrame = new VisualElement { name = "save-picture-frame" };
+            _pictureFrame.AddToClassList("save-picture-frame");
+            _picture.AddToClassList("save-picture");
+            _pictureFrame.Add(_picture);
+            _pictureFrame.style.display = DisplayStyle.None;
+            _detailsScroll.Add(_pictureFrame);
+
+            // Normal save details: header block, Play time / Gil pairs, party table.
+            _detailContent = new VisualElement { name = "save-detail-content" };
+            _detailContent.AddToClassList("save-detail-content");
+            _detailsScroll.Add(_detailContent);
+
+            var detailHead = new VisualElement(); detailHead.AddToClassList("save-detail-head");
+            _detailContent.Add(detailHead);
+            _detailPlace = Ui.Label(detailHead, "save-detail-place");
+            _detailSub = Ui.Label(detailHead, "save-detail-sub");
+            _detailNote = Ui.Label(detailHead, "save-detail-note");
+            _detailNote.style.display = DisplayStyle.None;
+
+            _detailMeta = new VisualElement(); _detailMeta.AddToClassList("save-meta-row");
+            _detailContent.Add(_detailMeta);
+            _metaPlayValue = AddMetaPair(_detailMeta, "Play time", "save-meta-val");
+            _metaGilValue = AddMetaPair(_detailMeta, "Gil", "save-meta-gil");
+
+            _partyTable = new VisualElement { name = "save-party-table" };
+            _partyTable.AddToClassList("save-party-table");
+            _detailContent.Add(_partyTable);
+            var partyHead = new VisualElement(); partyHead.AddToClassList("save-party-row"); partyHead.AddToClassList("save-party-head");
+            _partyTable.Add(partyHead);
+            Ui.Label(partyHead, "save-party-name", "Name");
+            Ui.Label(partyHead, "save-party-slv", "S.Lv");
+            Ui.Label(partyHead, "save-party-hp", "HP");
+            Ui.Label(partyHead, "save-party-mp", "MP");
+            _partyRowsHost = new VisualElement();
+            _partyTable.Add(_partyRowsHost);
+            _partyTable.style.display = DisplayStyle.None;
+
+            _partyError = Ui.Label(_detailContent, "save-party-error");
+            _partyError.style.display = DisplayStyle.None;
+
+            // Empty / "New save" details state.
+            _detailEmpty = new VisualElement { name = "save-detail-empty" };
+            _detailEmpty.AddToClassList("save-detail-card");
+            _emptyTitle = Ui.Label(_detailEmpty, "save-detail-place");
+            _emptySub = Ui.Label(_detailEmpty, "save-detail-sub");
+            _detailEmpty.style.display = DisplayStyle.None;
+            _detailsScroll.Add(_detailEmpty);
+
+            // Damaged save details state.
+            _detailDamaged = new VisualElement { name = "save-detail-damaged" };
+            _detailDamaged.AddToClassList("save-detail-card");
+            _detailDamaged.AddToClassList("save-detail-damaged");
+            _damagedTitle = Ui.Label(_detailDamaged, "save-detail-place");
+            _damagedSub = Ui.Label(_detailDamaged, "save-detail-sub");
+            _damagedBody = Ui.Label(_detailDamaged, "save-damaged-body");
+            _detailDamaged.style.display = DisplayStyle.None;
+            _detailsScroll.Add(_detailDamaged);
+
             _panel.RegisterCallback<GeometryChangedEvent>(e =>
                 _body.EnableInClassList("save-body-narrow", e.newRect.width < 600));
+            _body.RegisterCallback<GeometryChangedEvent>(e => UpdatePictureHeight(e.newRect.height));
+
             _list.style.flexShrink = 1;
             _list.focusable = true;
             _list.style.minHeight = 0;
@@ -124,44 +222,119 @@ namespace FFXU.Runtime.UI
                 if (_menu && _zone == Zone.Actions) SetZone(Zone.List, 0);
                 UpdateActions();
             };
-            _list.itemsChosen += _ => Submit();
-            var actions = _actionBar = Bar(); _panel.Add(actions);
+            _list.itemsChosen += _ =>
+            {
+                if (Time.realtimeSinceStartupAsDouble < _suppressItemsChosenUntil) return;
+                Submit();
+            };
+
+            var actions = _actionBar = Bar(); _actionBar.AddToClassList("save-action-bar"); _panel.Add(actions);
             Action load = () => { if (_menu) TryLoad(Entry(_list.selectedIndex)); else Submit(); };
             Action pin = () => ChangeManaged(false), delete = () => ChangeManaged(true);
             _primary = ActionButton(actions, "Load", load);
+            _primary.AddToClassList("save-button-primary");
             _copy = ActionButton(actions, "Copy autosave to a new slot", Copy);
             _keepAs = ActionButton(actions, "Keep as a save", KeepSelected);
             _rename = ActionButton(actions, "Rename", RenameSelected);
             _keep = ActionButton(actions, "Pin", pin);
             _delete = ActionButton(actions, "Delete", delete);
-            _back = ActionButton(actions, "Back", CloseOrCancel);
+            _delete.AddToClassList("save-button-danger");
             _actionItems.Add((_primary, load));
             _actionItems.Add((_keepAs, KeepSelected));
             _actionItems.Add((_rename, RenameSelected));
             _actionItems.Add((_keep, pin));
             _actionItems.Add((_delete, delete));
-            // one line is always kept for the status, so the list does not jump as messages come and go
+
+            // One line is always kept for the status, so the list does not jump as messages come and go.
             _panel.Add(_status); _status.AddToClassList("save-status");
-            _panel.Add(_confirmation);
-            _prompt.AddToClassList("save-prompt");
-            _confirmation.Add(_prompt);
-            _name.AddToClassList("save-name"); _confirmation.Add(_name);
+            _hint = Ui.Label(_panel, "save-hint", KeyHints[0]);
+
+            // ---- Popup confirmation overlay (lane B390) ----
+            _confirmScrim = new VisualElement { name = "save-confirm-scrim", pickingMode = PickingMode.Position };
+            _confirmScrim.AddToClassList("save-confirm-scrim");
+            _confirmScrim.style.display = DisplayStyle.None;
+            _confirmScrim.RegisterCallback<WheelEvent>(e => e.StopPropagation());
+            _confirmScrim.RegisterCallback<PointerDownEvent>(e =>
+            {
+                if (e.target == _confirmScrim && e.button == 0 && !_guardOpeningRelease)
+                {
+                    if (_close.enabledSelf && _close.worldBound.Contains(e.position)) ClosePage();
+                    else Cancel();
+                    e.StopPropagation();
+                }
+            });
+            Add(_confirmScrim);
+
+            _confirmCard = new VisualElement { name = "save-confirm-card", pickingMode = PickingMode.Position };
+            _confirmCard.AddToClassList("ui-panel");
+            _confirmCard.AddToClassList("save-confirm-card");
+            _confirmScrim.Add(_confirmCard);
+
+            _confirmHeading = Ui.Label(_confirmCard, "save-confirm-heading");
+            _confirmHeading.name = "save-confirm-heading";
+            _confirmNote = Ui.Label(_confirmCard, "save-confirm-note");
+            _confirmNote.name = "save-confirm-note";
+            _confirmNote.style.display = DisplayStyle.None;
+
+            _name.AddToClassList("save-name");
+            _confirmCard.Add(_name);
             _name.style.display = DisplayStyle.None;
             FfxuKeys.SetInputFocusable(_name, false);
-            var confirmActions = Bar(); _confirmation.Add(confirmActions);
-            _cancel = ActionButton(confirmActions, "Cancel", Cancel);
-            _accept = ActionButton(confirmActions, "Confirm", Accept);
-            _confirmation.style.display = DisplayStyle.None;
-            _hint = Ui.Label(_panel, "save-hint", KeyHints[0]);
+
+            _confirmButtons = new VisualElement { name = "save-confirm-buttons" };
+            _confirmButtons.AddToClassList("save-confirm-buttons");
+            _confirmCard.Add(_confirmButtons);
+            _cancel = ActionButton(_confirmButtons, "Cancel", Cancel);
+            _cancel.name = "save-confirm-cancel";
+            _cancel.AddToClassList("save-confirm-btn");
+            _accept = ActionButton(_confirmButtons, "Confirm", Accept);
+            _accept.name = "save-confirm-accept";
+            _accept.AddToClassList("save-confirm-btn");
+
+            _confirmCard.RegisterCallback<GeometryChangedEvent>(_ => LayoutPopup());
+            _confirmHeading.RegisterCallback<GeometryChangedEvent>(_ => LayoutPopup());
+            _confirmButtons.RegisterCallback<GeometryChangedEvent>(_ => LayoutPopup());
+            _confirmScrim.RegisterCallback<GeometryChangedEvent>(_ => LayoutPopup());
+
+            // Track pointer presses/releases so action-bar mouse clicks position the popup under the cursor
+            // and the release of a row double-click that opened the popup never triggers a popup button.
+            RegisterCallback<PointerUpEvent>(e =>
+            {
+                if (_guardOpeningRelease && e.button == 0)
+                {
+                    _guardOpeningRelease = false;
+                    e.StopImmediatePropagation();
+                    return;
+                }
+                if (e.button == 0 && !Confirming && IsActionBarTarget(e.target as VisualElement))
+                {
+                    _mouseButtonPointer = e.position;
+                    _mouseButtonFrame = Time.frameCount;
+                }
+            }, TrickleDown.TrickleDown);
+
             // The owner consumes Back independently of UI Toolkit focus.
             RegisterCallback<NavigationCancelEvent>(e => e.StopPropagation());
             // Moves come from Navigate (the game's controls, read by the owner), so UI Toolkit's own arrow and stick
-            // navigation must not move the list a second step. Tab still moves between the buttons.
+            // navigation must not move the list a second step. Tab toggles popup buttons while confirming.
             RegisterCallback<NavigationMoveEvent>(e =>
             {
                 if (e.direction is NavigationMoveEvent.Direction.Up or NavigationMoveEvent.Direction.Down
                     or NavigationMoveEvent.Direction.Left or NavigationMoveEvent.Direction.Right)
                     e.StopPropagation();
+                else if (Confirming && !_renaming && e.direction is NavigationMoveEvent.Direction.Next or NavigationMoveEvent.Direction.Previous)
+                {
+                    ToggleConfirm();
+                    e.StopPropagation();
+                }
+            }, TrickleDown.TrickleDown);
+            RegisterCallback<KeyDownEvent>(e =>
+            {
+                if (Confirming && !_renaming && e.keyCode == KeyCode.Tab)
+                {
+                    ToggleConfirm();
+                    e.StopPropagation();
+                }
             }, TrickleDown.TrickleDown);
             // In menu mode the owner's Confirm is the only submit (the rename box takes Enter through the owner too).
             RegisterCallback<NavigationSubmitEvent>(e => { if (_menu) e.StopPropagation(); }, TrickleDown.TrickleDown);
@@ -175,10 +348,35 @@ namespace FFXU.Runtime.UI
             style.display = DisplayStyle.None;
         }
 
+        private bool IsActionBarTarget(VisualElement? target)
+        {
+            for (var v = target; v != null; v = v.parent)
+                if (v == _actionBar || v == _menuBar) return true;
+            return false;
+        }
+
+        private static Label AddMetaPair(VisualElement parent, string label, string valueClass)
+        {
+            var pair = new VisualElement();
+            pair.AddToClassList("save-meta-pair");
+            Ui.Label(pair, "save-meta-label", label);
+            var val = Ui.Label(pair, valueClass, "—");
+            parent.Add(pair);
+            return val;
+        }
+
+        private void UpdatePictureHeight(float bodyHeight)
+        {
+            if (bodyHeight <= 10f) return;
+            float h = bodyHeight < 360f ? Mathf.Clamp(bodyHeight * 0.36f, 88f, 150f) : DetailsPictureFullHeight;
+            if (Mathf.Abs(_pictureFrame.style.height.value.value - h) > 0.5f)
+                _pictureFrame.style.height = h;
+        }
+
         private static VisualElement Bar() => new() { style = { flexDirection = FlexDirection.Row, flexWrap = Wrap.Wrap } };
         private static Button ActionButton(VisualElement parent, string text, Action action)
         {
-            var button = new Button(action) { text = text, style = { minHeight = 44 } };
+            var button = new Button(action) { text = text };
             button.AddToClassList("ui-row");
             button.AddToClassList("save-button");
             parent.Add(button);
@@ -238,10 +436,20 @@ namespace FFXU.Runtime.UI
             Show(_menuBar, _menu); Show(_hint, _menu);
             Show(_copy, !_saving && !_menu);
             Show(_keepAs, _menu); Show(_rename, _menu);
-            // Menu mode: nothing takes UI Toolkit's focus (the owner sends every press); the rename box is the exception.
-            _list.focusable = !_menu;
-            foreach (var button in this.Query<Button>().ToList()) button.focusable = !_menu;
+            SyncFocusable();
             _status.text = "";
+        }
+
+        private void SyncFocusable()
+        {
+            bool allowFocus = !_menu;
+            _list.focusable = allowFocus && !Confirming;
+            foreach (var button in this.Query<Button>().ToList())
+            {
+                if (button == _close) button.focusable = false;
+                else if (button == _cancel || button == _accept) button.focusable = allowFocus && Confirming && !_renaming;
+                else button.focusable = allowFocus && !Confirming;
+            }
         }
 
         private static void Show(VisualElement element, bool show)
@@ -305,7 +513,7 @@ namespace FFXU.Runtime.UI
         {
             "[↑↓] Select a save    [←→] Book    [C / Enter] Actions    [X / Esc] Back",
             "[←→] Select    [C / Enter] Choose    [↑↓] Back to the list    [X / Esc] Back",
-            "[←→] Select    [C / Enter] Choose    [X / Esc] Cancel",
+            "[←→ / Tab] Select    [C / Enter] Choose    [X / Esc] Cancel",
             "[Enter] Rename    [Esc] Cancel",
         };
         private static readonly string[] PadHints =
@@ -343,6 +551,7 @@ namespace FFXU.Runtime.UI
             ++_generation;
             _slots.Clear(); _quick.Clear(); _order.Clear(); _entries.Clear(); _pages.Clear(); _loadedPages.Clear();
             _latest = null;
+            _lastRowClickIndex = -1;
             _list.itemsSource = null;
             Cancel();
         }
@@ -354,7 +563,48 @@ namespace FFXU.Runtime.UI
             : row < 0 ? _quick[~row]
             : _entries.TryGetValue(row, out var entry) ? entry : null;
 
-        private static VisualElement MakeRow() => new Row();
+        private VisualElement MakeRow()
+        {
+            var row = new Row();
+            row.RegisterCallback<PointerDownEvent>(e => OnRowPointerDown(row, e));
+            return row;
+        }
+
+        private void OnRowPointerDown(Row row, PointerDownEvent e)
+        {
+            if (e.button != 0 || !Idle || row.Index < 0) return;
+            double now = Time.realtimeSinceStartupAsDouble;
+            bool isDouble = e.clickCount >= 2 || (row.Index == _lastRowClickIndex
+                && now - _lastRowClickTime <= DoubleClickSeconds
+                && Vector2.Distance(e.position, _lastRowClickPos) <= DoubleClickRadius);
+            if (!isDouble)
+            {
+                _lastRowClickIndex = row.Index;
+                _lastRowClickTime = now;
+                _lastRowClickPos = e.position;
+                return;
+            }
+            _lastRowClickIndex = -1;
+            if (_list.selectedIndex != row.Index) _list.selectedIndex = row.Index;
+            _suppressItemsChosenUntil = now + 0.35;
+            e.StopImmediatePropagation();
+            ActivateRowByMouse(row.Index, e.position);
+        }
+
+        private void ActivateRowByMouse(int index, Vector2 pointer)
+        {
+            if (!Idle) return;
+            var entry = Entry(index);
+            if (_saving)
+            {
+                if (index == 0) Save?.Invoke(null);
+                else if (entry != null && entry.Id != "0")
+                    Ask("Overwrite this save?", "Overwrite", () => Save?.Invoke(entry), acceptFirst: false, pointer: pointer, openedOnPointerDown: true);
+                return;
+            }
+            TryLoad(entry, pointer: pointer, doubleClick: true, openedOnPointerDown: true);
+        }
+
         private void BindRow(VisualElement element, int index)
         {
             var row = (Row)element;
@@ -362,9 +612,16 @@ namespace FFXU.Runtime.UI
             row.Index = index;
             row.SetSelected(_list.selectedIndex);
             var entry = Entry(index);
-            if (_saving && index == 0) { row.Heading.text = "New save"; return; }
+            if (_saving && index == 0)
+            {
+                row.Picture.style.display = DisplayStyle.None;
+                row.Heading.text = "New save";
+                row.Subtitle.text = _book ? "Create a new Classic save slot" : "Create a new Anywhere save slot";
+                return;
+            }
             if (entry == null)
             {
+                row.Picture.style.display = DisplayStyle.Flex;
                 if (RowAt(index) is not { } slotIndex || slotIndex < 0) return;
                 row.Heading.text = _loadedPages.Contains(slotIndex / PageSize)
                     ? "Save unavailable" : $"Save {_slots[slotIndex]}";
@@ -373,17 +630,18 @@ namespace FFXU.Runtime.UI
             }
             if (entry.Damaged)
             {
+                row.Picture.style.display = DisplayStyle.None;
                 row.Heading.text = SaveRules.RowHeading(entry, "");
                 row.Subtitle.text = $"Cannot be loaded  ·  {SavedAt(entry)}";
                 return;
             }
+            row.Picture.style.display = DisplayStyle.Flex;
             row.Heading.text = SaveRules.RowHeading(entry, Location(entry));
             // a renamed numbered save (or a legacy quick save with no Q number) still says what it is
             string kind = SaveRules.RowKindPrefix(entry);
             row.Subtitle.text = $"{kind}{PlayTime(entry)}  ·  {SavedAt(entry)}{(entry is { Stock: false, Kept: true } ? "  ·  Pinned" : "")}";
             if (_thumbnail?.Invoke(entry) is { } image) row.Picture.image = image;
             else if (_library != null) FillRowPicture(row, entry);
-
         }
 
         private async void FillRowPicture(Row row, SaveEntry entry)
@@ -419,7 +677,7 @@ namespace FFXU.Runtime.UI
             if (DecodePicture(bytes) is not { } image) return;
             if (_picture.image != null) UnityEngine.Object.Destroy(_picture.image);
             _picture.image = image;
-            _picture.style.display = DisplayStyle.Flex;
+            _pictureFrame.style.display = DisplayStyle.Flex;
         }
 
         private async void FetchPage(int page)
@@ -462,7 +720,7 @@ namespace FFXU.Runtime.UI
             else TryLoad(entry);
         }
 
-        private void TryLoad(SaveEntry? entry)
+        private void TryLoad(SaveEntry? entry, Vector2? pointer = null, bool doubleClick = false, bool openedOnPointerDown = false)
         {
             if (entry == null || !Idle) return;
             if (entry.Damaged) { _status.text = DamagedText + ". It cannot be loaded."; return; }
@@ -470,7 +728,12 @@ namespace FFXU.Runtime.UI
             string prompt = _menu && LoadPrompt != null ? LoadPrompt(entry)
                 : entry.ShortName.Length != 0 ? $"Load {SaveRules.DisplayName(entry)}? Unsaved progress will be lost."
                 : "Load this save? Unsaved progress will be lost.";
-            Ask(prompt, "Load", () => Load?.Invoke(entry), acceptFirst: true);
+            if (doubleClick && SaveRules.InstantDoubleClickLoad(_menu, _saving, prompt))
+            {
+                Load?.Invoke(entry);
+                return;
+            }
+            Ask(prompt, "Load", () => Load?.Invoke(entry), acceptFirst: true, pointer: pointer, openedOnPointerDown: openedOnPointerDown);
         }
 
         internal const string DamagedText = "The file is empty or cut short, and there is no backup";
@@ -530,10 +793,13 @@ namespace FFXU.Runtime.UI
                 string name = _name.value; // read here, on the main thread: the write runs on a worker
                 Write(entry, library => library.Rename(entry, name), done);
             });
-            _renaming = true; Highlight();
+            _renaming = true;
             _name.SetValueWithoutNotify(entry.Stock && !entry.Named || entry.Label == SaveLibrary.QuickLabel ? "" : entry.Label);
             _name.style.display = DisplayStyle.Flex;
             FfxuKeys.SetInputFocusable(_name, true);
+            SyncFocusable();
+            Highlight();
+            LayoutPopup();
             // a moment later: the key that chose Rename (C) must not be typed into the box as its first letter
             _name.schedule.Execute(() => { if (_renaming) _name.Focus(); }).StartingIn(80);
         }
@@ -587,6 +853,7 @@ namespace FFXU.Runtime.UI
             var entry = Entry(_list.selectedIndex);
             ShowDetails(entry);
             bool idle = !_externalBusy && !_busy && !Confirming;
+            _close.SetEnabled(!_externalBusy && !_busy);
             UpdateTabs();
             bool managed = !_saving && idle && _library != null && entry is { Stock: false };
             if (_menu)
@@ -668,7 +935,7 @@ namespace FFXU.Runtime.UI
         internal bool TabsEnabled => _anywhere.enabledSelf && _classic.enabledSelf;
         internal int QuickCount => _quick.Count;
         internal int SlotCount => _slots.Count;
-        internal string Prompt => _prompt.text;
+        internal string Prompt => _fullPrompt;
         /// <summary>The confirmation's selected button is the action (Load), not Cancel.</summary>
         internal bool ConfirmAccepts => _confirmAccept;
         internal string ConfirmVerb => _accept.text;
@@ -729,26 +996,60 @@ namespace FFXU.Runtime.UI
 
         private async void ShowDetails(SaveEntry? entry)
         {
-            if (ReferenceEquals(entry, _shown)) return;
+            if (ReferenceEquals(entry, _shown))
+            {
+                if (entry == null) ShowEmptyDetails();
+                return;
+            }
             _shown = entry;
             if (_picture.image != null) UnityEngine.Object.Destroy(_picture.image);
             _picture.image = null;
-            _picture.style.display = DisplayStyle.None;
-            _party.text = "";
-            if (entry == null) { _details.text = ""; return; }
-            if (entry.Damaged)
+            _pictureFrame.style.display = DisplayStyle.None;
+            _partyTable.style.display = DisplayStyle.None;
+            _partyError.style.display = DisplayStyle.None;
+            _partyNames.Clear();
+
+            if (entry == null)
             {
-                _details.text = $"{SaveRules.DisplayName(entry)}\n{(entry.Classic ? "Classic" : "Anywhere")} · {SavedAt(entry)}\n{DamagedText}."
-                    + (entry.Id == "0" ? "\nThe game writes a new autosave when you enter the next area." : "\nSaving over it replaces it.");
+                ShowEmptyDetails();
                 return;
             }
+            if (entry.Damaged)
+            {
+                Show(_detailContent, false);
+                Show(_detailEmpty, false);
+                Show(_detailDamaged, true);
+                _damagedTitle.text = SaveRules.DisplayName(entry);
+                _damagedSub.text = $"{(entry.Classic ? "Classic" : "Anywhere")}  ·  {SavedAt(entry)}";
+                _damagedBody.text = DamagedText + ".\n"
+                    + (entry.Id == "0"
+                        ? "The game writes a new autosave when you enter the next area."
+                        : "Saving over it replaces it.");
+                return;
+            }
+
+            Show(_detailEmpty, false);
+            Show(_detailDamaged, false);
+            Show(_detailContent, true);
+
             if (_thumbnail?.Invoke(entry) is { } image)
             {
                 _picture.image = image;
-                _picture.style.display = DisplayStyle.Flex;
+                _pictureFrame.style.display = DisplayStyle.Flex;
             }
-            _details.text = $"{Location(entry)}\n{Kind(entry)} · {SavedAt(entry)}\nPlay time: {PlayTime(entry)}    Gil: {entry.Header?.Gil.ToString("N0") ?? "—"}";
-            if (!entry.Classic) _details.text += "\nLoads at the room’s entrance.";
+
+            _detailPlace.text = Location(entry);
+            _detailSub.text = $"{Kind(entry)}  ·  {SavedAt(entry)}";
+            if (!entry.Classic)
+            {
+                _detailNote.text = "Loads at the room’s entrance.";
+                Show(_detailNote, true);
+            }
+            else Show(_detailNote, false);
+
+            _metaPlayValue.text = PlayTime(entry);
+            _metaGilValue.text = entry.Header is { } header ? header.Gil.ToString("N0") : "—";
+
             if (_library is not { } library) return;
             FillSelectedPicture(entry);
             int generation = _generation;
@@ -756,50 +1057,219 @@ namespace FFXU.Runtime.UI
             {
                 var party = await Task.Run(() => library.ReadParty(entry));
                 if (generation != _generation || !ReferenceEquals(entry, _shown)) return;
-                var lines = new List<string>(party.Count);
-                foreach (var member in party)
-                {
-                    var name = _decode?.Invoke(member);
-                    if (string.IsNullOrEmpty(name)) name = $"Party member {member.Id + 1}";
-                    lines.Add($"{name}   S.Lv {member.SphereLevels}   HP {member.Hp:N0}/{member.MaxHp:N0}");
-                }
-                _party.text = string.Join("\n", lines);
+                PopulatePartyTable(party);
             }
             catch (Exception e)
             {
-                if (generation == _generation && ReferenceEquals(entry, _shown)) _party.text = $"Party details unavailable: {e.Message}";
+                if (generation == _generation && ReferenceEquals(entry, _shown))
+                {
+                    _partyTable.style.display = DisplayStyle.None;
+                    _partyError.text = $"Party details unavailable: {e.Message}";
+                    _partyError.style.display = DisplayStyle.Flex;
+                }
             }
         }
 
-        private void Ask(string text, string verb, Action action, bool acceptFirst = false)
+        private void ShowEmptyDetails()
         {
-            _confirm = action; _prompt.text = text; _accept.text = verb;
+            Show(_detailContent, false);
+            Show(_detailDamaged, false);
+            Show(_detailEmpty, true);
+            if (_saving && _list.selectedIndex == 0)
+            {
+                _emptyTitle.text = "New save";
+                _emptySub.text = _book
+                    ? "Creates a new numbered save in the Classic book."
+                    : "Creates a new numbered save in the Anywhere book.";
+            }
+            else
+            {
+                _emptyTitle.text = _slots.Count + _quick.Count == 0 ? "No saves in this book" : "No save selected";
+                _emptySub.text = _slots.Count + _quick.Count == 0
+                    ? (_book ? "Saves made at a save sphere in the Classic book appear here."
+                             : "Quick saves and saves made in the Anywhere book appear here.")
+                    : "Select a save from the list to inspect its details.";
+            }
+        }
+
+        private void PopulatePartyTable(IReadOnlyList<SavedPartyMember> party)
+        {
+            _partyNames.Clear();
+            if (party.Count == 0)
+            {
+                _partyTable.style.display = DisplayStyle.None;
+                return;
+            }
+            while (_partyRows.Count < party.Count)
+            {
+                var row = new PartyRow();
+                _partyRows.Add(row);
+                _partyRowsHost.Add(row);
+            }
+            for (int i = 0; i < _partyRows.Count; i++)
+            {
+                if (i >= party.Count) { _partyRows[i].style.display = DisplayStyle.None; continue; }
+                var member = party[i];
+                var memberName = _decode?.Invoke(member);
+                if (string.IsNullOrEmpty(memberName)) memberName = $"Party member {member.Id + 1}";
+                _partyNames.Add(memberName);
+                _partyRows[i].style.display = DisplayStyle.Flex;
+                _partyRows[i].Bind(memberName, member, (i & 1) == 1);
+            }
+            _partyTable.style.display = DisplayStyle.Flex;
+        }
+
+        // ---- Pure popup placement & note-wrapping rules (unit-tested in AnywhereLoadPopupTests) ----
+
+        /// <summary>Maximum width for the popup's smaller note line: no wider than either the heading or the button row.</summary>
+        internal static float PopupNoteMaxWidth(float headingWidth, float buttonsWidth) =>
+            Mathf.Max(1f, Mathf.Min(headingWidth, buttonsWidth));
+
+        /// <summary>Computes the popup card's top-left inside <paramref name="bounds"/> so the default button's centre
+        /// (<paramref name="buttonCenterLocal"/>) lands on <paramref name="pointer"/>, clamped inside bounds.</summary>
+        internal static Vector2 PlacePopupAtPointer(Rect bounds, Vector2 popupSize, Vector2 buttonCenterLocal, Vector2 pointer, float margin = PopupMargin)
+        {
+            float desiredX = pointer.x - buttonCenterLocal.x;
+            float desiredY = pointer.y - buttonCenterLocal.y;
+            float minX = bounds.xMin + margin;
+            float maxX = Mathf.Max(minX, bounds.xMax - margin - popupSize.x);
+            float minY = bounds.yMin + margin;
+            float maxY = Mathf.Max(minY, bounds.yMax - margin - popupSize.y);
+            return new Vector2(Mathf.Clamp(desiredX, minX, maxX), Mathf.Clamp(desiredY, minY, maxY));
+        }
+
+        /// <summary>Computes the popup card's top-left centred over <paramref name="target"/>, clamped inside <paramref name="bounds"/>.</summary>
+        internal static Vector2 PlacePopupCentered(Rect bounds, Vector2 popupSize, Rect target, float margin = PopupMargin)
+        {
+            float desiredX = target.center.x - popupSize.x * 0.5f;
+            float desiredY = target.center.y - popupSize.y * 0.5f;
+            float minX = bounds.xMin + margin;
+            float maxX = Mathf.Max(minX, bounds.xMax - margin - popupSize.x);
+            float minY = bounds.yMin + margin;
+            float maxY = Mathf.Max(minY, bounds.yMax - margin - popupSize.y);
+            return new Vector2(Mathf.Clamp(desiredX, minX, maxX), Mathf.Clamp(desiredY, minY, maxY));
+        }
+
+        private void Ask(string text, string verb, Action action, bool acceptFirst = false, Vector2? pointer = null, bool openedOnPointerDown = false)
+        {
+            if (pointer == null && _mouseButtonPointer.HasValue && _mouseButtonFrame == Time.frameCount)
+                pointer = _mouseButtonPointer;
+            _mouseButtonPointer = null;
+
+            _confirm = action;
+            _fullPrompt = text;
+            var (heading, note) = SaveRules.SplitPrompt(text);
+            _confirmHeading.text = heading;
+            _confirmHeading.EnableInClassList("save-confirm-heading-wrap", heading.Length > 34);
+            _confirmNote.text = note;
+            bool hasNote = note.Length != 0;
+            Show(_confirmNote, hasNote);
+            // Conservative initial max-width so the note never widens the card before GeometryChangedEvent refines it.
+            _confirmNote.style.maxWidth = hasNote ? 140f : StyleKeyword.None;
+
+            _accept.text = verb;
+            bool danger = verb.StartsWith("Delete", StringComparison.OrdinalIgnoreCase)
+                || verb.StartsWith("Overwrite", StringComparison.OrdinalIgnoreCase);
+            _accept.EnableInClassList("save-button-danger", danger);
+            _accept.EnableInClassList("save-button-primary", !danger);
+
             // A load starts on Load, on keyboard, mouse and pad. Delete, overwrite and rename stay on Cancel.
             _confirmAccept = acceptFirst;
-            _confirmation.style.display = DisplayStyle.Flex;
-            // on the Saves page the question takes the place of the save's actions and the status line
-            if (_menu) { Show(_actionBar, false); Show(_status, false); }
-            _list.SetEnabled(false); UpdateActions();
+            _popupPointer = pointer;
+            _guardOpeningRelease = openedOnPointerDown;
+
+            _confirmCard.style.visibility = Visibility.Hidden;
+            _confirmScrim.style.display = DisplayStyle.Flex;
+            _body.AddToClassList("save-body-dimmed");
+            _list.SetEnabled(false);
+            SyncFocusable();
+            UpdateActions();
             if (!_menu) (_confirmAccept ? _accept : _cancel).Focus();
-            // A click on the selected button does what it says. The list's own double-click never reaches these.
+
+            // Fresh clickables so a previous list gesture never leaks into the popup.
             _cancel.clickable = new Clickable(Cancel);
             _accept.clickable = new Clickable(Accept);
             Highlight();
+            LayoutPopup();
         }
+
+        private void LayoutPopup()
+        {
+            if (!Confirming || _confirmScrim.style.display.value == DisplayStyle.None) return;
+
+            if (_confirmNote.style.display.value != DisplayStyle.None)
+            {
+                float hw = _confirmHeading.layout.width;
+                float bw = _confirmButtons.layout.width;
+                if (hw > 1f && bw > 1f)
+                {
+                    float cap = PopupNoteMaxWidth(hw, bw);
+                    float current = _confirmNote.style.maxWidth.keyword == StyleKeyword.Null
+                        ? -1f : _confirmNote.style.maxWidth.value.value;
+                    if (Mathf.Abs(current - cap) > 0.5f)
+                        _confirmNote.style.maxWidth = cap;
+                }
+            }
+
+            var scrimBounds = _confirmScrim.worldBound;
+            var cardBounds = _confirmCard.worldBound;
+            if (scrimBounds.width <= 1f || scrimBounds.height <= 1f || cardBounds.width <= 1f || cardBounds.height <= 1f) return;
+
+            var defaultButton = _confirmAccept ? _accept : _cancel;
+            var btnBounds = defaultButton.worldBound;
+            if (btnBounds.width <= 1f || btnBounds.height <= 1f) return;
+
+            var localBounds = new Rect(0f, 0f, scrimBounds.width, scrimBounds.height);
+            Vector2 pos;
+            if (_popupPointer is { } pointer)
+            {
+                Vector2 btnCenterLocal = btnBounds.center - cardBounds.position;
+                Vector2 localPointer = pointer - scrimBounds.position;
+                pos = PlacePopupAtPointer(localBounds, cardBounds.size, btnCenterLocal, localPointer, PopupMargin);
+            }
+            else
+            {
+                var listBounds = _list.worldBound;
+                var target = listBounds.width > 1f && listBounds.height > 1f
+                    ? new Rect(listBounds.position - scrimBounds.position, listBounds.size)
+                    : localBounds;
+                pos = PlacePopupCentered(localBounds, cardBounds.size, target, PopupMargin);
+            }
+
+            if (_confirmCard.style.left.keyword == StyleKeyword.Null || Mathf.Abs(_confirmCard.style.left.value.value - pos.x) > 0.5f)
+                _confirmCard.style.left = pos.x;
+            if (_confirmCard.style.top.keyword == StyleKeyword.Null || Mathf.Abs(_confirmCard.style.top.value.value - pos.y) > 0.5f)
+                _confirmCard.style.top = pos.y;
+            _confirmCard.style.visibility = Visibility.Visible;
+        }
+
+        internal void ToggleConfirm()
+        {
+            if (!Confirming || _renaming) return;
+            _confirmAccept = !_confirmAccept;
+            if (!_menu) (_confirmAccept ? _accept : _cancel).Focus();
+            Highlight();
+        }
+
         internal void Accept() { var action = _confirm; Cancel(); action?.Invoke(); }
         internal void Cancel()
         {
             bool wasConfirming = Confirming;
             _confirm = null;
-            _confirmation.style.display = DisplayStyle.None;
+            _fullPrompt = "";
+            _popupPointer = null;
+            _guardOpeningRelease = false;
+            _confirmScrim.style.display = DisplayStyle.None;
+            _body.RemoveFromClassList("save-body-dimmed");
             _cancel.clickable = null;
             _accept.clickable = null;
             if (_renaming) { _renaming = false; _name.style.display = DisplayStyle.None; FfxuKeys.SetInputFocusable(_name, false); }
-            Show(_actionBar, true); Show(_status, true);
             _list.SetEnabled(true);
+            SyncFocusable();
             UpdateActions();
             if (wasConfirming && !_menu) _list.Focus();
         }
+
         internal void Operation(bool busy, string? status = null)
         {
             _externalBusy = busy;
@@ -900,11 +1370,12 @@ namespace FFXU.Runtime.UI
             if (_hint.text != hint) _hint.text = hint;
         }
 
-        /// <summary>The Back button: a confirmation is cancelled, otherwise the screen closes.</summary>
-        private void CloseOrCancel()
+        /// <summary>The top-right [X] button: leaves the page directly (never dual-use for cancelling a confirm).</summary>
+        internal void ClosePage()
         {
+            if (_externalBusy || _busy) return;
             if (Confirming) Cancel();
-            else if (!_externalBusy && !_busy) { if (Closed == null) Hide(); else Closed(); }
+            if (Closed == null) Hide(); else Closed();
         }
 
         internal void GoBack()
@@ -913,6 +1384,7 @@ namespace FFXU.Runtime.UI
             else if (_menu && _zone != Zone.List) SetZone(Zone.List, 0);
             else if (!_externalBusy && !_busy) { if (Closed == null) Hide(); else Closed(); }
         }
+
         internal void Hide()
         {
             _active = false; _busy = false; _externalBusy = false; ResetRows();
@@ -923,6 +1395,28 @@ namespace FFXU.Runtime.UI
             FfxuKeys.SetInputFocusable(_name, false);
             foreach (var button in this.Query<Button>().ToList()) button.focusable = false;
             style.display = DisplayStyle.None;
+        }
+
+        private sealed class PartyRow : VisualElement
+        {
+            private readonly Label _name, _slv, _hp, _mp;
+            internal PartyRow()
+            {
+                AddToClassList("save-party-row");
+                _name = Ui.Label(this, "save-party-name");
+                _slv = Ui.Label(this, "save-party-slv");
+                _hp = Ui.Label(this, "save-party-hp");
+                _mp = Ui.Label(this, "save-party-mp");
+            }
+            internal void Bind(string memberName, SavedPartyMember member, bool alt)
+            {
+                EnableInClassList("save-party-row-alt", alt);
+                _name.text = memberName;
+                _slv.text = member.SphereLevels.ToString(CultureInfo.InvariantCulture);
+                _hp.text = $"{member.Hp:N0}/{member.MaxHp:N0}";
+                _hp.EnableInClassList("save-party-ko", member.Hp == 0);
+                _mp.text = $"{member.Mp:N0}/{member.MaxMp:N0}";
+            }
         }
 
         private sealed class Row : VisualElement
@@ -936,7 +1430,8 @@ namespace FFXU.Runtime.UI
                 AddToClassList("ui-row");
                 AddToClassList("save-row");
                 style.height = RowHeight - 2;
-                Picture.style.width = 96; Picture.style.height = 54; Picture.style.flexShrink = 0;
+                Picture.AddToClassList("save-row-picture");
+                Picture.style.width = 120; Picture.style.height = 68; Picture.style.flexShrink = 0;
                 Add(Picture);
                 var text = new VisualElement { pickingMode = PickingMode.Ignore };
                 text.AddToClassList("save-row-text");

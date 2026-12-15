@@ -424,10 +424,26 @@ page. While a save or load from the page is on its way the menu stays open
   removes the save just written.
 - **Controls** are the save screen's: arrows or the d-pad move, C / Enter / pad
   South choose, Left and Right switch the book (and pick Cancel or the action
-  in a confirmation), X / Esc / pad East go back one step. Up from the first
-  save reaches the bar; Confirm on a save reaches its actions. In menu mode
-  nothing on the page takes UI Toolkit's focus (every press comes from the
+  in a confirmation, along with Tab), X / Esc / pad East go back one step
+  (cancelling an open confirmation popup first, then leaving the page). Up from
+  the first save reaches the bar; Confirm on a save reaches its actions. In menu
+  mode nothing on the page takes UI Toolkit's focus (every press comes from the
   menu), except the rename box: there Enter renames and Esc cancels.
+- **Confirm popup, double-click load, `[×]` close, and details polish** (lane B390):
+  every confirmation in `AnywhereLoadView` (load, overwrite, delete, rename)
+  draws as an overlaid popup card (`#save-confirm-card`) over a dimmed scrim so
+  the page keeps its exact size and nothing shifts under the cursor. Mouse
+  clicks place the popup with its default button (Load for loads; Cancel for
+  delete/overwrite) centred under the pointer, clamped inside the viewport, and
+  ignore the release of the click that opened it. Double-clicking a save row
+  opens the load popup under the cursor (so one more click in the same spot
+  loads), or loads immediately when nothing can be lost (title Load screen, or
+  when the prompt says nothing has changed since the last save); refusals and
+  damaged saves still refuse. Keyboard/pad opens the popup centred on the list.
+  A top-right `[×]` button (`#save-close`) leaves the page directly without dual
+  use. The details panel draws larger 16:9 pictures, a header + Play time / Gil
+  bar, and a right-aligned party table (Name, S.Lv, HP, MP). Verified live by
+  `LoadPopupSelfTest` (`--selftest-load-popup=shots|mouse|keyboard --devsave=7`).
 - **Settings › Controls** (lane B54) has two columns: **Gameplay**, the game's keyboard and pad actions, and **FFXU**, FFXU's own keys (`FfxuKeys.Table`: quick save, Settings, game speed, FPS display, room map, sound replacements, movie skip, click to move / talk, the bug report, and the camera keys), each row with its key and pad button and each column with its Reset to defaults. Above the columns sit **First person turns the leader** (lane B39) and **Click to move** (lane B70, on by default; `--click-to-move=on|off`). Enter or a click on a row takes the next key; one the other column holds is refused with the action holding it (a game action never lands on a key FFXU keeps from the game, and the reverse). Esc, `\` (the operations menu), the Ctrl+Shift chords, Click to move / talk (`Left click · Tap`) and F9/F12 are fixed (greyed). Left and right move between the columns. The keys named in this README are the defaults.
 - **F6 is the quick save key** during play by default (`FfxuAction.QuickSave`, rebindable; `GameInput.OwnKey` keeps it from the game; the game's
   default tables bind nothing to it, and F5 stays the game's HUD toggle). The
