@@ -401,6 +401,24 @@ namespace FFXU.Tests
             _host.PollCheats();
             Settle();
 
+            // A press before the window has redrawn steps from what the last press asked for (the answer is in, the
+            // redraw is still a task): 7,120 → 7,119, then 7,118, not 7,119 twice. The live check met this window
+            // on its second press.
+            Click(win, "hp");
+            Click(win, "hp:-1");
+            Assert.That(_services.Applied.Count, Is.EqualTo(2), "the first HP press");
+            Assert.That(_services.Applied[1], Is.EqualTo("{\"op\":\"set_stat\",\"chr\":0,\"stat\":\"hp\",\"value\":7119}"));
+            _services.Answers[2] = "{\"ok\":true,\"op\":\"set_stat\",\"chr\":0,\"name\":\"Tidus\",\"stat\":\"hp\",\"value\":7119,\"value_before\":7120,\"value_after\":7119,"
+                + "\"hp_before\":7120,\"hp_after\":7119,\"mp_before\":41,\"mp_after\":41,\"max_hp_before\":12140,\"max_hp_after\":12140,\"max_mp_before\":120,\"max_mp_after\":120,\"changed\":true}";
+            _host.PollCheats();
+            _host.ClickTab(win, FindStrip(win, "hp:-1"), "hp:-1"); // no Settle: the press comes before the redraw
+            Assert.That(_services.Applied.Count, Is.EqualTo(3), "a press before the redraw is a step of its own");
+            Assert.That(_services.Applied[2], Is.EqualTo("{\"op\":\"set_stat\",\"chr\":0,\"stat\":\"hp\",\"value\":7118}"));
+            _services.Answers[3] = "{\"ok\":true,\"op\":\"set_stat\",\"chr\":0,\"name\":\"Tidus\",\"stat\":\"hp\",\"value\":7118,\"value_before\":7119,\"value_after\":7118,"
+                + "\"hp_before\":7119,\"hp_after\":7118,\"mp_before\":41,\"mp_after\":41,\"max_hp_before\":12140,\"max_hp_after\":12140,\"max_mp_before\":120,\"max_mp_after\":120,\"changed\":true}";
+            _host.PollCheats();
+            Settle();
+
             // An aeon has kills but no AP, S.Lv or Overdrive of its own.
             Click(win, "c8");
             Assert.That(FindStrip(win, "ap"), Is.EqualTo(-1));
@@ -432,7 +450,7 @@ namespace FFXU.Tests
 
             // The answer redraws the window from the save block; an empty page has no cards.
             _services.AbilitiesJson = Abilities(secondLearned: false);
-            _services.Answers[2] = "{\"ok\":true,\"op\":\"set_learned\",\"chr\":0,\"name\":\"Tidus\",\"cmd\":12298,\"tab\":\"skill\",\"learned\":false,\"learned_before\":true,"
+            _services.Answers[before + 1] = "{\"ok\":true,\"op\":\"set_learned\",\"chr\":0,\"name\":\"Tidus\",\"cmd\":12298,\"tab\":\"skill\",\"learned\":false,\"learned_before\":true,"
                 + "\"learned_in_tab\":1,\"changed\":true}";
             _host.PollCheats();
             Settle();

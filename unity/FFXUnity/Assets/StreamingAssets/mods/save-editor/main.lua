@@ -613,6 +613,7 @@ local STEPS = {
 local STAT_STEP = { "-50", "-10", "-1", "+1", "+10", "+50", "min", "max" }
 local attr = { open = false, chr = 0, view = "stats", stat = "hp", tab = 1, od = "learn", stats = nil, gen = 0 }
 local attr_busy = false -- one edit at a time: the next press waits for the edit's answer
+local attr_pending = {} -- what the last queued step asked for, by key: a press before the window redraws steps from it
 local attr_edited -- set below refresh(): re-reads every section and draws the window
 local draw_attr
 
@@ -640,7 +641,8 @@ local function edit(fn)
   end
 end
 
-local function attr_answered()
+local function attr_answered(result)
+  if result == nil or not result.ok then attr_pending = {} end -- refused: the next press steps from what the game holds
   attr_busy = false
   attr_edited()
 end
@@ -684,9 +686,14 @@ local function step_stat(id)
     now, lo, hi = s["base_" .. key], s["min_" .. key], 255
   end
   if now == nil then return end
+  now = attr_pending[key] or now -- a press before the window has redrawn steps from what the last one asked for
   local target = what == "max" and hi or what == "min" and lo or clamp(now + tonumber(what), lo, hi)
   if target == now then return end
-  edit(function() return ffxu.cheats.save_set_stat(attr.chr, key, target, attr_answered) end)
+  edit(function()
+    if not ffxu.cheats.save_set_stat(attr.chr, key, target, attr_answered) then return false end
+    attr_pending[key] = target
+    return true
+  end)
 end
 
 local function toggle_ability(a)
@@ -718,6 +725,7 @@ draw_attr = function()
     if view == "abilities" then list = ffxu.save.abilities(chr) end
     if who then pt = ffxu.save.party() end -- the party's own names
     attr.stats = who
+    if not attr_busy then attr_pending = {} end -- a fresh read with no edit in flight shows what the game holds
     ffxu.yield()
     if attr.gen ~= gen then return end
     local party = chr < AEON_FIRST

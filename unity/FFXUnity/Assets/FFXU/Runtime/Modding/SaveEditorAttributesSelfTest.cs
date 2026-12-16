@@ -197,9 +197,11 @@ namespace FFXU.Modding
             yield return Wait(() => Row(win, "value") == Comma(hp0) + " of " + Comma(hpMax0), 6.0);
             lua.ClickTab(win, Strip(win, "hp:-1"), "hp:-1");
             yield return Wait(() => Hp(host) == hp0 - 1, 6.0);
+            yield return Wait(() => Row(win, "value") == Comma(hp0 - 1) + " of " + Comma(hpMax0), 6.0); // the window has redrawn
             int hp1 = Hp(host);
             lua.ClickTab(win, Strip(win, "hp:+1"), "hp:+1");
             yield return Wait(() => Hp(host) == hp0, 6.0);
+            yield return Wait(() => Row(win, "value") == Comma(hp0) + " of " + Comma(hpMax0), 6.0);
             Log($"Tidus HP: {hp0} -> {hp1} -> {Hp(host)}");
             if (hp1 != hp0 - 1 || Hp(host) != hp0) { Finish(false, $"HP -1/+1: {hp0} -> {hp1} -> {Hp(host)}"); yield break; }
             lua.ClickTab(win, Strip(win, "max_hp"), "max_hp");
