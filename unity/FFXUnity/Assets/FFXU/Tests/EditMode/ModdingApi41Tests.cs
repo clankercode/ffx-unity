@@ -1,14 +1,17 @@
 // FFXU (lane B473, mods-requests-2): mod API 41 tests: the region a room lies in (its random encounters, as the enemy
 // editor reads the game's battle fields), the arena list's monster per row, ffxu.state.arena_region and
-// ffxu.state.arena.monsters from Lua, the event's gate, and the bundled Capture helper's region window.
+// ffxu.state.arena.monsters from Lua, the event's gate, the bundled Capture helper's region window, and a window's
+// close_setting (review B473: the window's [×] turns its setting off).
 using System;
 using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.IO;
 using System.Threading.Tasks;
+using FFXU.Api;
 using FFXU.Modding;
 using FFXU.Runtime.UI.Arena;
 using NUnit.Framework;
+using UnityEngine.UIElements;
 
 namespace FFXU.Tests
 {
@@ -422,6 +425,150 @@ namespace FFXU.Tests
             host.Fire(ModEvent.ArenaRegionChanged);
             Assert.That(mod.OpenWindows.Count, Is.EqualTo(1));
             Assert.That(mod.OpenWindows[0].Items.Count, Is.EqualTo(2));
+            host.UnloadAll();
+        }
+
+        private static ModWindow Window41(ModHost.Mod m, string id)
+        {
+            foreach (var w in m.OpenWindows) if (w.Id == id) return w;
+            return null;
+        }
+
+        // Review B473: the region window's [×] turns its setting off, as the review asked ("the setting reflects that"),
+        // so the window stays away (a capture, the next room, the next start) until Settings › Mods turns it on again.
+        // The click is a real one, on the view's [×].
+        [Test]
+        public void Api41TheBundledCaptureHelpersCrossTurnsItsSettingOff()
+        {
+            _state = Api41ArenaState();
+            Api41Region(_state);
+            ModState s = _state;
+            string settings = Path.Combine(_dir, "mod-settings"); // where Settings › Mods saves a change
+
+            var host = LoadCaptureHelper41(true);
+            host.SettingsFolder = settings;
+            var mod = host.Find("capture-helper");
+            host.Fire(ModEvent.ArenaRegionChanged);
+            Assert.That(mod.OpenWindows.Count, Is.EqualTo(1));
+            ModWindow win = mod.OpenWindows[0];
+            Assert.That(win.CloseSetting, Is.EqualTo("window"));
+            Assert.That(host.FormatModSetting("capture-helper", "window"), Is.EqualTo("On"));
+            using (var panel = new ToastPanel())
+            {
+                var views = new ModWindows(host);
+                views.AttachForTest(panel.Root);
+                var snap = new Snapshot();
+                views.TickAnchored(snap, hidden: false, battle: false, gameMenu: false, now: 1.0, paused: false);
+                var cross = views.RootOfForTest(win)?.Q<Button>("mod-window-close");
+                Assert.That(cross, Is.Not.Null, "the region window has its [×]");
+                using (var click = ClickEvent.GetPooled()) { click.target = cross; cross.SendEvent(click); }
+                views.TickAnchored(snap, hidden: false, battle: false, gameMenu: false, now: 1.1, paused: false);
+            }
+            Assert.That(mod.OpenWindows, Is.Empty, "closed by the player");
+            Assert.That(host.FormatModSetting("capture-helper", "window"), Is.EqualTo("Off"), "the setting the card shows");
+            Assert.That(File.ReadAllText(Path.Combine(settings, "capture-helper.toml")), Does.Contain("window = false"), "saved");
+
+            // it stays away: a capture, the next room and an update bring nothing back
+            s.ArenaCaptures[31] = 5;
+            s.ArenaVersion++;
+            host.Fire(ModEvent.CapturesChanged);
+            s.ArenaRegionKnown = false;
+            s.ArenaRegionVersion++;
+            host.Fire(ModEvent.ArenaRegionChanged);
+            Api41Region(s);
+            host.Fire(ModEvent.ArenaRegionChanged);
+            host.Fire(ModEvent.Update);
+            Assert.That(mod.OpenWindows, Is.Empty);
+            host.UnloadAll();
+
+            // the next start finds it off (no hand-written settings.toml over the saved value)
+            File.Delete(Path.Combine(_dir, "capture-helper", ModHost.SettingsFile));
+            var again = new ModHost(_services, _state, id => true, () => 0) { SettingsFolder = settings };
+            again.LoadAll(_dir);
+            var reloaded = again.Find("capture-helper");
+            Assert.That(reloaded.Running, Is.True, reloaded.Error);
+            again.Fire(ModEvent.ArenaRegionChanged);
+            Assert.That(reloaded.OpenWindows, Is.Empty, "still off after a restart");
+
+            // Settings › Mods turns it on: the window is back with its rows
+            Assert.That(again.SetModSettingValue("capture-helper", "window", true), Is.True);
+            Assert.That(reloaded.OpenWindows.Count, Is.EqualTo(1));
+            Assert.That(reloaded.OpenWindows[0].Items.Count, Is.EqualTo(2));
+            Assert.That(again.FormatModSetting("capture-helper", "window"), Is.EqualTo("On"));
+            again.UnloadAll();
+        }
+
+        // Review B473: close_setting takes a setting key and a window that has a [×]; a mod at API 40 does not get it;
+        // a key that is not one of the mod's On/Off settings is said in the log and left (the click still closes).
+        [Test]
+        public void Api41ACloseSettingNeedsTheKeyOfABoolSettingAndAClosableWindow()
+        {
+            Write("cross41", @"
+                ffxu.ui.settings({
+                  { key = 'show', label = 'Show', default = true, on_change = function(_, v) ffxu.log('show ' .. tostring(v)) end },
+                  { key = 'mode', label = 'Mode', kind = 'choice', choices = { 'a', 'b' } } })
+                ffxu.ui.window('w', { title = 'W', closable = true, close_setting = 'show', items = { {'text', 'row'} },
+                  on_close = function() ffxu.log('closed w') end })
+                ffxu.ui.window('c', { title = 'C', closable = true, close_setting = 'mode', items = { {'text', 'row'} },
+                  on_close = function() ffxu.log('closed c') end })
+                local function refused(id, spec)
+                  local ok, err = pcall(ffxu.ui.window, id, spec)
+                  ffxu.log(id .. ' ' .. tostring(ok) .. ' ' .. tostring(tostring(err):find('close_setting', 1, true) ~= nil))
+                end
+                refused('n', { title = 'N', closable = true, close_setting = 'no such key!' })
+                refused('k', { title = 'K', closable = true, close_setting = 5 })
+                refused('t', { title = 'T', close_setting = 'show' })
+                refused('b', { title = 'B', bare = true, closable = true, close_setting = 'show' })
+            ", Toml("cross41", 41));
+            var host = Load();
+            var m = host.Find("cross41");
+            Assert.That(m.Running, Is.True, m.Error);
+            Assert.That(Window41(m, "w").CloseSetting, Is.EqualTo("show"));
+            Assert.That(Window41(m, "c").CloseSetting, Is.EqualTo("mode"));
+            var own = Own41("cross41");
+            Assert.That(own.Count, Is.GreaterThanOrEqualTo(4), string.Join(" | ", own));
+            Assert.That(own.GetRange(own.Count - 4, 4),
+                Is.EqualTo(new[] { "n false true", "k false true", "t false true", "b false true" }),
+                "a bad key, a number, a window without a [×] and a bare window are refused when the window is made");
+
+            // the [×] on 'w': the setting is off (its on_change ran first), then on_close
+            host.CloseByPlayer(Window41(m, "w"));
+            Assert.That(Window41(m, "w"), Is.Null);
+            Assert.That(host.FormatModSetting("cross41", "show"), Is.EqualTo("Off"));
+            var after = Own41("cross41");
+            Assert.That(after.GetRange(after.Count - 2, 2), Is.EqualTo(new[] { "show false", "closed w" }));
+
+            // a key that is no On/Off setting of the mod: the click closes, nothing is changed, the log says why
+            host.CloseByPlayer(Window41(m, "c"));
+            Assert.That(Window41(m, "c"), Is.Null, "closed all the same");
+            Assert.That(host.GetModSettingIndex("cross41", "mode"), Is.Zero, "the choice setting is left as it was");
+            Assert.That(m.Running, Is.True, "a late mistake in a spec does not stop a mod");
+            bool said = false;
+            foreach (string line in _services.Logs("cross41")) if (line.Contains("close_setting 'mode'") && line.Contains("bool")) said = true;
+            Assert.That(said, Is.True, "the log names the key: " + string.Join(" | ", _services.Logs("cross41")));
+            host.UnloadAll();
+        }
+
+        // Review B473: a mod at API 40 that passes close_setting gets the window it always had: the [×] only closes it.
+        [Test]
+        public void Api41ACloseSettingIsIgnoredBelowApi41()
+        {
+            Write("cross40", @"
+                ffxu.ui.settings({ { key = 'show', label = 'Show', default = true,
+                  on_change = function(_, v) ffxu.log('show ' .. tostring(v)) end } })
+                ffxu.ui.window('w', { title = 'W', closable = true, close_setting = 'show', items = { {'text', 'row'} },
+                  on_close = function() ffxu.log('closed') end })
+            ", Toml("cross40", 40));
+            var host = Load();
+            var m = host.Find("cross40");
+            Assert.That(m.Running, Is.True, m.Error);
+            ModWindow w = Window41(m, "w");
+            Assert.That(w.Closable, Is.True);
+            Assert.That(w.CloseSetting, Is.Null, "API 40's window is made without the field");
+            host.CloseByPlayer(w);
+            Assert.That(m.OpenWindows, Is.Empty);
+            Assert.That(host.FormatModSetting("cross40", "show"), Is.EqualTo("On"), "the setting is not touched");
+            Assert.That(Own41("cross40"), Is.EqualTo(new[] { "closed" }));
             host.UnloadAll();
         }
     }
