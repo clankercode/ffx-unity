@@ -27,6 +27,26 @@ namespace FFXU.Tests
             Assert.That(Env("--speed-up-refusals"), Is.EqualTo(new[] { "FFXU_SPEED_UP_REFUSALS=1" }));
         }
 
+        // lane B443 item 3 (dome06): --speed-fold= sizes the fold above x1 (speed_up.rs FoldMode)
+        [Test]
+        public void SpeedFoldReachesTheNativeFoldCap()
+        {
+            Assert.That(Env("--speed-fold=off"), Is.EqualTo(new[] { "FFXU_SPEED_FOLD=off" }));
+            Assert.That(Env("--speed-fold=4"), Is.EqualTo(new[] { "FFXU_SPEED_FOLD=4" }));
+            Assert.That(Env("--speed-fold=auto"), Is.EqualTo(new[] { "FFXU_SPEED_FOLD=auto" }));
+            Assert.That(Env("--speed-up-refusals", "--speed-fold=off"),
+                Is.EqualTo(new[] { "FFXU_SPEED_UP_REFUSALS=1", "FFXU_SPEED_FOLD=off" }));
+        }
+
+        [Test]
+        public void SpeedFoldTakesOnlyOffAutoOrANumber()
+        {
+            Assert.That(Env("--speed-fold="), Is.Empty);
+            Assert.That(Env("--speed-fold=fast"), Is.Empty);
+            Assert.That(Env("--speed-fold=4;rm"), Is.Empty);
+            Assert.That(Env("--speed-fold"), Is.Empty);
+        }
+
         [Test]
         public void LookAlikeFlagsDoNothing()
         {
