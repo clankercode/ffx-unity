@@ -4341,3 +4341,9 @@ hook reset at `Game::stop`, StaticTablesGuard). Owner check 431. Follow-ups:
 4. `tools/xleft.sh sync` prints the worktree's build stamp when another player was synced (label only).
 5. A pad/key press within ~2 updates of a quiet tap's edge can be lost in `GameInput`'s hold/gap (older rule).
 6. No test stops a whole game to pin the reset end to end.
+
+## B480 picker-feet-to-head: LANDED 36bfda482 (lane 0588e2d6c)
+Sonnet-medium review: land, no code fixes (171/171). Menu figures fit by the rig map's body bones (cloth chains from
+the cloth code's own list); weapon extent unchanged. Owner check 432. Follow-ups:
+1. `ResidentModelCache` (loading showcase) still frames by mesh points, so Lulu's skirt counts: own small lane.
+2. The two new tests were not re-run on the old framing by the review (lane: half-height 2.84 vs 1.42).

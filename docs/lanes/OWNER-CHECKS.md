@@ -3015,6 +3015,12 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      sound once, also right after such a move. No other menu sound changed.
      Result:
 
+432. **Menu figures sized feet to head** (B480 picker-feet-to-head, 36bfda482). Wear the wedding dress (Settings ›
+     Yuna outfit) and open Triangle › Status, Abilities and Equipment, and the party picker. Before: wedding Yuna was
+     shrunk (the dress counted as height). Now: she is as tall as the others with her feet on the card line, and the
+     hem stops at the card. Lulu is slightly taller than before. Long weapons (Tidus, Auron) still stay in their cell.
+     Result:
+
 ## Done
 
 291. **Zanarkand cloister skip lands you at Spectral Keeper** (B321 zanarkand-cloister, 0c1f5f322). Enter the Zanarkand
