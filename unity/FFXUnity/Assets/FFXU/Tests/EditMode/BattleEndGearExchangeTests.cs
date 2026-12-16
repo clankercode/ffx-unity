@@ -1124,6 +1124,132 @@ namespace FFXU.Tests.EditMode
             }
         }
 
+
+        /// <summary>Lane B476: the scan codes of the taps.</summary>
+        private static int[] Scans(List<(int Scan, bool Quiet)> taps)
+        {
+            var scans = new int[taps.Count];
+            for (int i = 0; i < taps.Count; i++) scans[i] = taps[i].Scan;
+            return scans;
+        }
+
+        /// <summary>Lane B476: the taps as "0xd0 quiet, 0x1c sounding", for an assertion's message.</summary>
+        private static string Describe(List<(int Scan, bool Quiet)> taps)
+        {
+            var text = new System.Text.StringBuilder();
+            foreach (var tap in taps)
+                text.Append(text.Length == 0 ? "" : ", ").Append("0x").Append(tap.Scan.ToString("x")).Append(tap.Quiet ? " quiet" : " sounding");
+            return text.ToString();
+        }
+
+        /// <summary>
+        /// Lane B476: clicks held row <paramref name="row"/> of the held list shown from <paramref name="viewTop"/> (the game's
+        /// cursor is on row 10) and renders until the walk to it has confirmed. The game answers each tap the way its key moves
+        /// a cursor (Up and Down one row, L2 and R2 one held page of six). Returns the walk's taps with whether each was fed
+        /// quiet.
+        /// </summary>
+        private static List<(int Scan, bool Quiet)> WalkToClickedRow(EditorPanelHost host, BattleEndView view, Snapshot s, BattleEnd end, UiText text,
+            int viewTop, int row)
+        {
+            var taps = new List<(int Scan, bool Quiet)>();
+            view.TapQuietOverride = (scan, quiet) => { taps.Add((scan, quiet)); return true; };
+            view.PlayerActedOverride = () => false;
+            view.Render(s, text);
+            for (int f = 0; f < 5; f++) { view.Tick(1f / 30f); host.Layout(); }
+            view.SeekHeldTopForTest(viewTop);
+            var element = host.Root.Q("spoils-held").Q("row-" + row);
+            using (var click = ClickEvent.GetPooled(new Event
+            {
+                type = EventType.MouseUp,
+                button = 0,
+                mousePosition = element.worldBound.center,
+            }))
+            {
+                click.target = element;
+                element.SendEvent(click);
+            }
+            uint update = 110;
+            for (int step = 0; step < 20; step++)
+            {
+                s.Update = update;
+                update += 6;
+                view.Render(s, text);
+                host.Layout();
+                if (taps.Count == 0) continue;
+                int scan = taps[^1].Scan;
+                if (scan == 0x1c) break; // on the row: confirmed, the walk is over
+                end.Cursor += scan == 0xd0 ? 1 : scan == 0xc8 ? -1 : scan == 0xd1 ? 6 : scan == 0xc9 ? -6 : 0;
+            }
+            return taps;
+        }
+
+        [Test]
+        public void AClickedHeldRowWalk_OneCursorSoundPerWalk()
+        {
+            using var host = new EditorPanelHost(1600, 900);
+            BattleEndView.SuppressBackdrop = true;
+            SpoilsModelStage.SuppressRender = true;
+            using var view = new BattleEndView(host.Root, host.Ui);
+            try
+            {
+                var rule = new CursorSoundWalkRule();
+                var s = MakeExchangeSnapshot(out var end, out var bv, heldCount: 154, wonCount: 1, top: 10, cursor: 0);
+                view.Staged = end;
+                view.StagedView = bv;
+                view.StagedHeldGearRecords = MakeHeldRecords(bv);
+
+                // The player clicks the third row below the game's cursor: the walk is Down, Down, Down, Confirm.
+                var taps = WalkToClickedRow(host, view, s, end, MakeText(end, bv), viewTop: 10, row: 3);
+                Assert.That(Scans(taps), Is.EqualTo(new[] { 0xd0, 0xd0, 0xd0, 0x1c }), "three rows down, then Confirm");
+                rule.Begin();
+                foreach (var tap in taps) rule.Tap(tap.Scan, tap.Quiet);
+                rule.AssertOneCursorSoundPerWalk("the results gear exchange: a clicked held row three rows down");
+            }
+            finally
+            {
+                BattleEndView.SuppressBackdrop = false;
+                SpoilsModelStage.SuppressRender = false;
+            }
+        }
+
+        [Test]
+        public void AFarClickedHeldRowWalk_OneCursorSoundPerWalk()
+        {
+            using var host = new EditorPanelHost(1600, 900);
+            BattleEndView.SuppressBackdrop = true;
+            SpoilsModelStage.SuppressRender = true;
+            using var view = new BattleEndView(host.Root, host.Ui);
+            try
+            {
+                // The list was browsed with the wheel (no game taps), so the clicked row is 23 rows from the game's cursor:
+                // the walk is R2, R2, R2, Down x5, Confirm.
+                var s = MakeExchangeSnapshot(out var end, out var bv, heldCount: 154, wonCount: 1, top: 10, cursor: 0);
+                view.Staged = end;
+                view.StagedView = bv;
+                view.StagedHeldGearRecords = MakeHeldRecords(bv);
+                var taps = WalkToClickedRow(host, view, s, end, MakeText(end, bv), viewTop: 30, row: 3);
+                Assert.That(Scans(taps), Is.EqualTo(new[] { 0xd1, 0xd1, 0xd1, 0xd0, 0xd0, 0xd0, 0xd0, 0xd0, 0x1c }),
+                    "three pages down, five rows, then Confirm");
+
+                int moves = 0, sounding = 0;
+                foreach (var tap in taps)
+                {
+                    if (tap.Scan is not (0xc8 or 0xd0 or 0xc9 or 0xd1)) continue; // Up, Down, L2, R2
+                    moves++;
+                    if (!tap.Quiet) sounding++;
+                }
+                Assert.That(moves, Is.EqualTo(8), "every tap that moves the game's cursor is counted");
+                Assert.That(sounding, Is.EqualTo(1), "one cursor sound for the walk, however many taps it needs: " + Describe(taps));
+                Assert.That(taps[0].Quiet, Is.False, "the walk's first tap is the player's move and sounds");
+                Assert.That(taps[^1].Quiet, Is.False, "Confirm is never quiet");
+            }
+            finally
+            {
+                BattleEndView.SuppressBackdrop = false;
+                SpoilsModelStage.SuppressRender = false;
+            }
+        }
+
         [Test]
         public void ShortViewportClassClearsWhenLeavingExchangeOrReopeningNormalResults()
         {

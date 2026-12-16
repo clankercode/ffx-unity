@@ -172,6 +172,7 @@ namespace FFXU.Runtime.UI.FieldMenu
         private void StartGoal(GoalKind kind, int target, EquipmentState state, double now)
         {
             _goal = kind;
+            _walk.Begin(); // lane B476: a new walk, for one move of the player's
             _target = target;
             _originListOpen = state.ListOpen;
             _originDialogOpen = state.DialogOpen;
@@ -199,8 +200,20 @@ namespace FFXU.Runtime.UI.FieldMenu
         /// Computes the next scan code to tap for <paramref name="state"/> (0: wait or finished).
         /// Enforces lane B29: clears and returns 0 whenever the Equipment page is not open, blocked, or player acted.
         /// </summary>
-        public int NextScan(EquipmentState state, bool equipMenuOpen, bool blocked, bool playerActed, double now)
+        private CursorWalk _walk; // lane B476: this goal's walk of the game's cursor, for one move of the player's
+
+        /// <summary>The same walk without its quiet flag (lane B476).</summary>
+        public int NextScan(EquipmentState state, bool equipMenuOpen, bool blocked, bool playerActed, double now) =>
+            NextScan(state, equipMenuOpen, blocked, playerActed, now, out _);
+
+        /// <summary>
+        /// Lane B476 (menu-cursor-sound): <paramref name="quiet"/> is true when this tap is an extra one of the walk
+        /// FFXU makes of the game's cursor for the player, to be fed quiet so the game's cursor sound is not started
+        /// for it: the first direction tap the game answers keeps the sound, every later one of the walk is quiet.
+        /// </summary>
+        public int NextScan(EquipmentState state, bool equipMenuOpen, bool blocked, bool playerActed, double now, out bool quiet)
         {
+            quiet = false;
             Observe(state);
             if (_goal == GoalKind.None) return 0;
             if (blocked || playerActed || !equipMenuOpen || state == null || !state.Open
@@ -210,6 +223,7 @@ namespace FFXU.Runtime.UI.FieldMenu
                 return 0;
             }
 
+            _walk.Observe(state.ListCursor, state.PlayerPos, state.AltMode); // lane B476
             if (_waiting && unchecked(state.Update - _sentAt) < SettleUpdates) return 0;
             _waiting = false;
 
@@ -243,6 +257,7 @@ namespace FFXU.Runtime.UI.FieldMenu
             _commitListOpen = state.ListOpen;
             _commitDialogOpen = state.DialogOpen;
             _commitAt = now;
+            quiet = _walk.Quiet(CursorWalk.MovesCursor(scan));
             return scan;
         }
 

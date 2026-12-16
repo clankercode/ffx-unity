@@ -482,11 +482,11 @@ namespace FFXU.Runtime.UI.FieldMenu
             if (!menuOpen || effectiveBlocked) _taps.ClearAll(host);
             else if (acted) _taps.ClearAll(host);
 
-            int scan = _driver.NextScan(_state, menuOpen, effectiveBlocked, acted, now);
+            int scan = _driver.NextScan(_state, menuOpen, effectiveBlocked, acted, now, out bool quiet);
             if (scan != 0)
             {
                 _taps.Record(host, scan);
-                host.TapUpdates(scan);
+                host.TapUpdates(scan, 2, quiet);
             }
         }
 
