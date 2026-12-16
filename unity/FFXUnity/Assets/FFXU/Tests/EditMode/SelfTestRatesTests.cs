@@ -3,11 +3,15 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Text.RegularExpressions;
 using System.Threading;
 using FFXU.Runtime;
 using FFXU.Runtime.Media;
 using NUnit.Framework;
 using UnityEngine;
+using UnityEngine.TestTools;
 
 namespace FFXU.Tests.EditMode
 {
@@ -202,6 +206,117 @@ namespace FFXU.Tests.EditMode
             Assert.That(SelfTestRates.IsCheckRun(new[] { "--shot=shot.png" }), Is.True);
             Assert.That(SelfTestRates.IsCheckRun(Array.Empty<string>()), Is.False, "a player's own launch measures nothing");
             Assert.That(SelfTestRates.IsCheckRun(new[] { "--look=classic", "--language=en" }), Is.False);
+        }
+
+        // ---- the review (lane B467 review): checks that start with a flag of their own, and the meter's edges ----
+
+        [Test]
+        public void ChecksThatStartWithAFlagOfTheirOwnKeepReadingsToo()
+        {
+            // Checks that end the player themselves (through SelfTestExit.Quit) but are not in Boot.SelfEndingFlags: before the
+            // review each of these kept no readings, and a failing run said "not measured".
+            foreach (string check in new[]
+            {
+                "--look-test", "--fx-sandbox", "--screen-bench=5", "--setup-sea-stills=out", "--look-bench=out",
+                "--farplane-probe=out", "--falling-water-probe=out", "--shadow", "--loading-check=out",
+            })
+                Assert.That(SelfTestRates.IsCheckRun(new[] { "--devsave=7", check }), Is.True, check);
+
+            // Not a check: a player's launch with a tool flag, a probe that only watches, a value only a check reads.
+            foreach (string arg in new[] { "--no-game", "--look=classic", "--underwater-probe", "--fps-cap=2", "--assume-focus" })
+                Assert.That(SelfTestRates.IsCheckRun(new[] { arg }), Is.False, arg);
+        }
+
+        private static readonly Regex QuitCall = new(@"\bSelfTestExit\s*\.\s*Quit\s*\(", RegexOptions.Compiled);
+        private static readonly Regex ClassDeclared = new(@"\bclass\s+([A-Za-z_]\w*)", RegexOptions.Compiled);
+        private static readonly Regex ComponentAdded = new(@"\bAddComponent\s*<\s*([A-Za-z_]\w*)\s*>", RegexOptions.Compiled);
+        private static readonly Regex SettingRead = new(
+            @"\bGameSettings\s*\.\s*(?:Flag|Arg|Int|Float)\s*\(\s*(?:""([^""]+)""|([A-Za-z_]\w*))\s*\)", RegexOptions.Compiled);
+        private static readonly Regex ConstString = new(@"\bconst\s+string\s+([A-Za-z_]\w*)\s*=\s*""([^""]*)""", RegexOptions.Compiled);
+
+        // The command-line flags one file reads (a const name stands for its string).
+        private static List<string> FlagsRead(string code)
+        {
+            var consts = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (Match m in ConstString.Matches(code)) consts[m.Groups[1].Value] = m.Groups[2].Value;
+            var flags = new List<string>();
+            foreach (Match m in SettingRead.Matches(code))
+                flags.Add(m.Groups[1].Success ? m.Groups[1].Value
+                    : consts.TryGetValue(m.Groups[2].Value, out string? value) ? value : m.Groups[2].Value);
+            return flags;
+        }
+
+        // The [RuntimeInitializeOnLoadMethod] methods of one file: their line and their body (to the semicolon, when expression-bodied).
+        private static IEnumerable<(int Line, string Body)> StartUpHooks(string code)
+        {
+            int at = 0;
+            while ((at = code.IndexOf("RuntimeInitializeOnLoadMethod", at, StringComparison.Ordinal)) >= 0)
+            {
+                int line = 1;
+                for (int i = 0; i < at; i++) if (code[i] == '\n') line++;
+                int open = code.IndexOf('{', at), semi = code.IndexOf(';', at);
+                if (open < 0 && semi < 0) yield break;
+                int end;
+                if (semi >= 0 && semi < open) end = semi;
+                else
+                {
+                    int depth = 0;
+                    for (end = open; end < code.Length; end++)
+                    {
+                        if (code[end] == '{') depth++;
+                        else if (code[end] == '}' && --depth == 0) break;
+                    }
+                }
+                yield return (line, code.Substring(at, end - at + 1));
+                at = end + 1;
+            }
+        }
+
+        [Test]
+        public void EveryCheckAStartUpHookStartsIsMeasured()
+        {
+            // A check is started by a start-up hook that adds its component, and ends through SelfTestExit.Quit, so its file (or the
+            // file of the component added) says that call. Its failing run must have readings, so the meter must know the flag that
+            // started it (SelfTestRates.IsCheckRun); the lane's first rule knew Boot's list only, and seven checks said "not measured".
+            string runtimeRoot = Path.GetFullPath(Path.Combine(Application.dataPath, "FFXU", "Runtime"));
+            var codes = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (string file in Directory.GetFiles(runtimeRoot, "*.cs", SearchOption.AllDirectories))
+                codes[Path.GetRelativePath(runtimeRoot, file).Replace('\\', '/')] = File.ReadAllText(file);
+            var quitting = new HashSet<string>(StringComparer.Ordinal); // the files that end through SelfTestExit.Quit
+            var home = new Dictionary<string, string>(StringComparer.Ordinal); // a class declared in one of them -> that file
+            foreach (var pair in codes)
+            {
+                if (!QuitCall.IsMatch(pair.Value)) continue;
+                quitting.Add(pair.Key);
+                foreach (Match m in ClassDeclared.Matches(pair.Value)) home[m.Groups[1].Value] = pair.Key;
+            }
+
+            var unmeasured = new List<string>();
+            int hooks = 0;
+            foreach (var pair in codes)
+            {
+                foreach (var hook in StartUpHooks(pair.Value))
+                {
+                    Match[] added = ComponentAdded.Matches(hook.Body).Cast<Match>().ToArray();
+                    if (added.Length == 0) continue;
+                    bool quits = quitting.Contains(pair.Key);
+                    var files = new List<string> { pair.Key };
+                    foreach (Match m in added)
+                        if (home.TryGetValue(m.Groups[1].Value, out string? declared) && !files.Contains(declared)) { files.Add(declared); quits = true; }
+                    if (!quits) continue;
+                    hooks++;
+                    var flags = FlagsRead(hook.Body);
+                    foreach (string file in files) flags.AddRange(FlagsRead(codes[file]));
+                    bool known = flags.Any(flag => SelfTestRates.IsCheckRun(new[] { "--" + flag }) || SelfTestRates.IsCheckRun(new[] { "--" + flag + "=1" }));
+                    if (!known)
+                        unmeasured.Add($"{pair.Key}:{hook.Line} adds {string.Join(", ", added.Select(m => m.Groups[1].Value))}; flags read: {string.Join(", ", flags)}");
+                }
+            }
+
+            Assert.That(hooks, Is.GreaterThan(150), "start-up hooks that start something that can end through SelfTestExit.Quit (the scan saw them)");
+            Assert.That(unmeasured, Is.Empty,
+                "a check the meter does not know: its failing run says \"not measured\". Add its flag to SelfTestRates.IsCheckRun:\n  "
+                + string.Join("\n  ", unmeasured));
         }
     }
 }

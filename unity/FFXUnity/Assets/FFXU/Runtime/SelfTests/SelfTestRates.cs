@@ -203,17 +203,30 @@ namespace FFXU.Runtime
             $" (and since start: updates/s {whole.UpdatesPerSecond:F1}, fps {whole.FramesPerSecond:F1} over {whole.Seconds:F1} s)");
 
         /// <summary>
-        /// Whether a command line runs a check: a self-test, a bench or a shot, the runs that end through
-        /// <see cref="SelfTestExit.Quit"/>. Boot's one list of them, and <c>--selftest-firstrun</c>, the self-test
-        /// left out of it because it drives the real setup flow (GameHost.IsToolRun says the same).
+        /// Whether a command line runs a check: a run that ends the player itself, through <see cref="SelfTestExit.Quit"/>.
+        /// Boot's one list of them and the picture and timing checks <see cref="BackgroundPolicy.IsCheckRun"/> names with it
+        /// (<see cref="BackgroundPolicy.CheckFlags"/>, <see cref="Setup.LoadingScreen.PictureFlags"/>), and
+        /// <see cref="OwnFlagChecks"/>: the checks that end the player but start with a flag of their own. A player's own
+        /// launch has none of these, and keeps no readings.
         /// </summary>
         internal static bool IsCheckRun(string[] args)
         {
+            if (BackgroundPolicy.IsCheckRun(args)) return true;
             foreach (string arg in args)
-                if (Boot.IsSelfEndingArg(arg) || arg.StartsWith("--selftest-firstrun", StringComparison.Ordinal))
-                    return true;
+                foreach (string flag in OwnFlagChecks)
+                    if (arg.StartsWith(flag, StringComparison.Ordinal)) return true;
             return false;
         }
+
+        /// <summary>
+        /// Checks that end the player themselves, through <see cref="SelfTestExit.Quit"/>, but start with a flag of their own:
+        /// <c>--selftest-firstrun</c>, left out of Boot's list because it drives the real setup flow (GameHost.IsToolRun says the
+        /// same), and four that are in none of the three lists. Before the review of lane B467 the meter knew Boot's list only,
+        /// so a failing run of one of these said "not measured". A source test keeps the class whole: a start-up hook that
+        /// starts a check with a flag the meter does not know fails it.
+        /// </summary>
+        private static readonly string[] OwnFlagChecks =
+            { "--selftest-firstrun", "--farplane-probe", "--falling-water-probe", "--shadow", "--loading-check" };
 
         internal static void Start(double now, long frames, long updates)
         {
