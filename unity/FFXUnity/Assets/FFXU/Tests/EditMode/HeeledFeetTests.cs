@@ -69,19 +69,28 @@ namespace FFXU.Tests.EditMode
         }
 
         /// <summary>The shown skeleton at <paramref name="at"/> (game space) under a root turned half about z, with a
-        /// sole point (heel and toe tip) under each foot as the mesh's lowest points would be.</summary>
-        private static (ClassicLibrary.Instance Inst, GameObject Node, Transform[] Bones) Shown(Vector3[] at)
+        /// sole point (heel and toe tip) under each foot as the mesh's lowest points would be. Review (B481):
+        /// <paramref name="turned"/> gives every bone its own rest frame and the root a yaw on top of the half turn
+        /// (its points pre-turned back, so the node sees the same skeleton): the alignment is then not its own inverse
+        /// and the bones' rest frames are not the root's, so a foot aim with the wrong side of a multiplication fails.</summary>
+        private static (ClassicLibrary.Instance Inst, GameObject Node, Transform[] Bones) Shown(Vector3[] at, bool turned = false)
         {
             var node = new GameObject("heeled");
             var rootGo = new GameObject("model");
             rootGo.transform.SetParent(node.transform, false);
-            rootGo.transform.localRotation = Quaternion.Euler(0f, 0f, 180f);
+            Quaternion yaw = turned ? Quaternion.Euler(0f, 90f, 0f) : Quaternion.identity;
+            rootGo.transform.localRotation = Quaternion.Euler(0f, 0f, 180f) * yaw;
             var bones = new Transform[at.Length];
+            var rot = new Quaternion[at.Length];
             for (int i = 0; i < at.Length; i++)
             {
                 var t = new GameObject("SkeletonNode_" + i).transform;
+                rot[i] = turned ? Quaternion.Euler(11f * i, 23f * i + 5f, 7f * i) : Quaternion.identity;
+                Quaternion pr = Parents[i] < 0 ? Quaternion.identity : rot[Parents[i]];
+                Vector3 pp = Parents[i] < 0 ? Vector3.zero : Quaternion.Inverse(yaw) * at[Parents[i]];
                 t.SetParent(Parents[i] < 0 ? rootGo.transform : bones[Parents[i]], false);
-                t.localPosition = Parents[i] < 0 ? at[i] : at[i] - at[Parents[i]];
+                t.localPosition = Quaternion.Inverse(pr) * (Quaternion.Inverse(yaw) * at[i] - pp);
+                t.localRotation = Quaternion.Inverse(pr) * rot[i];
                 bones[i] = t;
             }
             var skin = rootGo.AddComponent<SkinnedMeshRenderer>();
@@ -130,11 +139,12 @@ namespace FFXU.Tests.EditMode
         private static readonly Vector3[] FlatGame = Person(0.87f, 0.50f, 0.95f);
         private static readonly Vector3[] HeelShown = Person(1.07f, 0.39f, 0.77f);
 
-        [Test]
-        public void AHeeledSwapKeepsItsShoesPitchAtTheGamesRest()
+        [TestCase(false)]
+        [TestCase(true)]
+        public void AHeeledSwapKeepsItsShoesPitchAtTheGamesRest(bool turned)
         {
             var game = Map("c902", FlatGame);
-            var (inst, node, bones) = Shown(HeelShown);
+            var (inst, node, bones) = Shown(HeelShown, turned);
             var batch = new PoseBatch();
             try
             {
@@ -152,11 +162,12 @@ namespace FFXU.Tests.EditMode
             finally { batch.Dispose(); Object.DestroyImmediate(node); }
         }
 
-        [Test]
-        public void AHeeledSwapsFootStillFollowsTheGamesFoot()
+        [TestCase(false)]
+        [TestCase(true)]
+        public void AHeeledSwapsFootStillFollowsTheGamesFoot(bool turned)
         {
             var game = Map("c902", FlatGame);
-            var (inst, node, bones) = Shown(HeelShown);
+            var (inst, node, bones) = Shown(HeelShown, turned);
             var batch = new PoseBatch();
             try
             {
@@ -176,11 +187,12 @@ namespace FFXU.Tests.EditMode
             finally { batch.Dispose(); Object.DestroyImmediate(node); }
         }
 
-        [Test]
-        public void AFlatFootedSwapIsUnchanged()
+        [TestCase(false)]
+        [TestCase(true)]
+        public void AFlatFootedSwapIsUnchanged(bool turned)
         {
             var game = Map("c902", FlatGame);
-            var (inst, node, bones) = Shown(FlatGame);
+            var (inst, node, bones) = Shown(FlatGame, turned);
             var batch = new PoseBatch();
             try
             {
