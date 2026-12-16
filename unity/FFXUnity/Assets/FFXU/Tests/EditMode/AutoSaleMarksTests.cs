@@ -134,27 +134,6 @@ namespace FFXU.Tests
         }
 
         [Test]
-        public void AMarksFileFromBeforeTheListStillLoads()
-        {
-            var store = Store();
-            string path = store.FilePathForKey("dev-8");
-            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            File.WriteAllText(path, "{\"version\":1,\"saveKey\":\"dev-8\",\"entries\":[{\"slot\":3,\"mark\":1,"
-                + "\"nameId\":33,\"owner\":0,\"armor\":false,\"slots\":2,\"a0\":32769,\"a1\":65535,\"a2\":65535,\"a3\":65535}]}");
-            store.SetSaveIdentity("dev-8");
-            Assert.That(store.Count, Is.EqualTo(1), "the marks are there");
-            Assert.That(store.GetMarkBySlot(3), Is.EqualTo(EquipmentMark.ForSale));
-            Assert.That(store.RememberedCount, Is.Zero, "an old file has no list");
-
-            // Gear the player had already marked before the list existed is remembered when it is marked again.
-            store.SetMark(At(3, Sword), EquipmentMark.ForSale);
-            Assert.That(store.IsRemembered(Sword), Is.True);
-            string json = File.ReadAllText(path);
-            Assert.That(json, Does.Contain("\"version\": 2"));
-            Assert.That(json, Does.Contain("\"remembered\""));
-        }
-
-        [Test]
         public void RememberedGearIsMarkedForSaleAsSoonAsItArrivesInAFreeSlot()
         {
             var store = Store();

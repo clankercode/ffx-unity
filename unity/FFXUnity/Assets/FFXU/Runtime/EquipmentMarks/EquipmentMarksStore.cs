@@ -896,6 +896,7 @@ namespace FFXU.Runtime.EquipmentMarks
             _entries.Clear();
             _remembered.Clear();
             _changes.Clear();
+            bool rewrite = false;
             if (_saveKey.Length > 0)
             {
                 string path = FilePathForKey(_saveKey);
@@ -905,44 +906,65 @@ namespace FFXU.Runtime.EquipmentMarks
                     {
                         string json = File.ReadAllText(path, Encoding.UTF8);
                         var dto = JsonUtility.FromJson<FileDto>(json);
-                        if (dto?.entries != null)
+                        // Nothing loads (null, or an exception below): an empty store, and the next write replaces
+                        // the file. A file from a newer FFXU loads what it can; its own fields are kept until then.
+                        if (dto != null)
                         {
-                            for (int i = 0; i < dto.entries.Length; i++)
+                            if (dto.entries != null)
                             {
-                                var e = dto.entries[i];
-                                if (e == null) continue;
-                                var mark = (EquipmentMark)e.mark;
-                                if (mark != EquipmentMark.ForSale && mark != EquipmentMark.Favourite) continue;
-                                ushort slot = GearIdentity.NormalizeSlot(e.slot);
-                                if (slot >= GearIdentity.MaxSlots || e.nameId <= 0) continue;
-                                var fp = new GearFingerprint(
-                                    (ushort)e.nameId,
-                                    (byte)Math.Clamp(e.owner, 0, 255),
-                                    e.armor,
-                                    (byte)Math.Clamp(e.slots, 0, 4),
-                                    GearFingerprint.NormalizeAbility(e.a0),
-                                    GearFingerprint.NormalizeAbility(e.a1),
-                                    GearFingerprint.NormalizeAbility(e.a2),
-                                    GearFingerprint.NormalizeAbility(e.a3));
-                                _entries.Add(new EquipmentMarkRecord(slot, mark, fp));
+                                for (int i = 0; i < dto.entries.Length; i++)
+                                {
+                                    var e = dto.entries[i];
+                                    if (e == null) continue;
+                                    var mark = (EquipmentMark)e.mark;
+                                    if (mark != EquipmentMark.ForSale && mark != EquipmentMark.Favourite) continue;
+                                    ushort slot = GearIdentity.NormalizeSlot(e.slot);
+                                    if (slot >= GearIdentity.MaxSlots || e.nameId <= 0) continue;
+                                    var fp = new GearFingerprint(
+                                        (ushort)e.nameId,
+                                        (byte)Math.Clamp(e.owner, 0, 255),
+                                        e.armor,
+                                        (byte)Math.Clamp(e.slots, 0, 4),
+                                        GearFingerprint.NormalizeAbility(e.a0),
+                                        GearFingerprint.NormalizeAbility(e.a1),
+                                        GearFingerprint.NormalizeAbility(e.a2),
+                                        GearFingerprint.NormalizeAbility(e.a3));
+                                    _entries.Add(new EquipmentMarkRecord(slot, mark, fp));
+                                }
                             }
-                        }
-                        if (dto.remembered != null)
-                        {
-                            for (int i = 0; i < dto.remembered.Length && _remembered.Count < MaxRemembered; i++)
+                            if (dto.remembered != null)
                             {
-                                var r = dto.remembered[i];
-                                if (r == null || r.nameId <= 0) continue;
-                                var fp = new GearFingerprint(
-                                    (ushort)r.nameId,
-                                    (byte)Math.Clamp(r.owner, 0, 255),
-                                    r.armor,
-                                    (byte)Math.Clamp(r.slots, 0, 4),
-                                    GearFingerprint.NormalizeAbility(r.a0),
-                                    GearFingerprint.NormalizeAbility(r.a1),
-                                    GearFingerprint.NormalizeAbility(r.a2),
-                                    GearFingerprint.NormalizeAbility(r.a3));
-                                if (fp.Valid && !_remembered.Contains(fp)) _remembered.Add(fp);
+                                for (int i = 0; i < dto.remembered.Length && _remembered.Count < MaxRemembered; i++)
+                                {
+                                    var r = dto.remembered[i];
+                                    if (r == null || r.nameId <= 0) continue;
+                                    var fp = new GearFingerprint(
+                                        (ushort)r.nameId,
+                                        (byte)Math.Clamp(r.owner, 0, 255),
+                                        r.armor,
+                                        (byte)Math.Clamp(r.slots, 0, 4),
+                                        GearFingerprint.NormalizeAbility(r.a0),
+                                        GearFingerprint.NormalizeAbility(r.a1),
+                                        GearFingerprint.NormalizeAbility(r.a2),
+                                        GearFingerprint.NormalizeAbility(r.a3));
+                                    if (fp.Valid && !_remembered.Contains(fp)) _remembered.Add(fp);
+                                }
+                            }
+                            // A file from before the list (version 1) has no remembered kinds. What the player had marked
+                            // for sale is the list: marking a piece is what puts its kind on it. Only a version 1 file
+                            // is seeded; a version 2 file keeps the list it was written with.
+                            if (dto.version < 2 && _remembered.Count < MaxRemembered)
+                            {
+                                for (int i = 0; i < _entries.Count && _remembered.Count < MaxRemembered; i++)
+                                {
+                                    var e = _entries[i];
+                                    if (e.Mark != EquipmentMark.ForSale) continue;
+                                    if (!_remembered.Contains(e.Fingerprint))
+                                    {
+                                        _remembered.Add(e.Fingerprint);
+                                        rewrite = true;
+                                    }
+                                }
                             }
                         }
                     }
@@ -951,6 +973,8 @@ namespace FFXU.Runtime.EquipmentMarks
                 {
                     Debug.LogWarning($"ffx equip-marks: could not read '{Path.GetFileName(path)}' ({ex.GetType().Name})");
                 }
+                // The step up from version 1 is written at once, so the next load does not seed the list again.
+                if (rewrite) WriteToDisk(_saveKey);
             }
             _version++;
             _epoch++;
