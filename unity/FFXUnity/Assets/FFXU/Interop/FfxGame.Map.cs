@@ -8,6 +8,12 @@ namespace FFXU.Interop
     public sealed partial class FfxGame
     {
         [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        private static extern int ffxu_map_place(IntPtr g, uint room, int triangle, float x, float z);
+
+        public bool PlaceOnMap(int room, int triangle, float x, float z) =>
+            IsDevBuild && _game != IntPtr.Zero && ffxu_map_place(_game, (uint)room, triangle, x, z) == 1;
+
+        [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         private static extern int ffxu_save_place(IntPtr g);
 
         /// <summary>

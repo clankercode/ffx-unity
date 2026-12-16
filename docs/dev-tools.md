@@ -1230,6 +1230,21 @@ The game's message windows fade by the game's own opening and closing: the drawn
   owner character, marks worn pieces, and carries sell prices from `arms_rate.bin`.
   The tutorial pages: Triangle › Aeons (slot 7) and Customize (slot 9) are drawn from the game's state (`ffxu_extra_menus_state`), and any other tutorial step gets a frame with its help line. "Skip tutorial" (lower left, End, pad L3) ends the tutorial through the cutscene skip's tutorial path. Settings › Game › "Story tutorials: Skip" (default) skips each one as it opens; command line `--tutorial-skip=on|off` (automated runs default to off).
 - `--selftest-button-prompt --language=en --assume-focus [--prompt-line=TEXT] [--prompt-shots=DIR]` takes pictures of a button prompt for the keyboard, an Xbox pad and a PlayStation pad, and fails when a label is missing. Use `--prompt-line='{09:30}{0b:32}: Go down.'`, which draws that line in the check's own window at the title. Without it, the check plays from New Game until a prompt appears, which the opening does not reach within its time limit.
+  Lane B403: add `--prompt-bare` to draw `--prompt-line` as a plateless heavy line instead (a line whose text
+  names keys among its words is then drawn with a badge behind each key, on the line's baseline), and
+  `--prompt-line` may hold several lines (a real newline between them): the Zanarkand Dome's warp list,
+  `{09:30}`, a blank line, then `{07:e4}{0b:41}: Chamber of the Fayth` and more such lines, is drawn as the key
+  hint's block (lane B361's, as the swim hint is). Still names stay `prompt-{keyboard,xbox,playstation}.png`;
+  `--look=classic|remastered` picks the look. Add `--prompt-pitched` to draw the line in a window laid out at the
+  game's line pitch, as a blitzball list's window is.
+- **Button code census (lane B403): `tools/button-codes.py`.** Run it as
+  `tools/button-codes.py --game-dir "$(tools/find-game.sh)" [--check] [--shapes] [--json PATH]`: it reads
+  every shipped text table straight from the game's archive (read-only: the event and battle message tables
+  and the kernel string areas, 8 languages) and counts each button icon code (`{0b:c}`: 2622 in 18 arguments,
+  all one FFXU draws an icon for). `--check` exits 1 when the game uses a code FFXU does not know
+  (`ButtonCodes.cs`), so a new table can never add one unseen; `--shapes` counts the codes by how their line's
+  keys sit (a key-hint block, a list in columns, a sentence). Nothing is written outside `--json`.
+
 
 ## Battle results backdrop check
 
@@ -1733,9 +1748,11 @@ tools/native.sh install-unity" (the player also logs that warning once per run).
 - `--capture-kill` (lane B412, either mode): after the badge checks it switches Supercharge on (F2, so the hit is 9,999) and
   presses Confirm at each command window (Attack, then its target) until a fiend dies; an attack that misses is tried
   again. In `capture` exactly one `CAPTURED` float word (`ffxu.float_word`, mod API 32) must start over the fiend that
-  died (none dropped) and its arena row's count must go up by one; in `no-capture` no word may start and no count may
-  move. The log says where the word started against the fiend's head and the middle of its body (canvas pixels), which
-  arena rows moved, and, with `--capture-with-boss-bars`, when the OVERKILL float was seen. Stills: `TAG-captured-1.png`
+  died (none dropped), it must read `CAPTURED n/10` with n the row's new count (lane B452), and its arena row's count
+  must go up by one; in `no-capture` no word may start and no count may move. The log says where the word started
+  against the fiend's head and the middle of its body (canvas pixels), or, for a fiend already gone from the screen,
+  where it was last drawn and how long before (lane B452: such a word still starts); then which arena rows moved,
+  and, with `--capture-with-boss-bars`, when the OVERKILL float was seen. Stills: `TAG-captured-1.png`
   (the ring or the net closing in, 0.15 s into the word), `-2` (the seal landed, 0.36 s), `-3` (the word held, 0.80 s),
   `-4` (the word rising away, 1.70 s); with boss-bars `TAG-overkill-1.png` (its peak) and `TAG-overkill-2.png` (burning
   away).
@@ -2474,7 +2491,8 @@ disabled (`SelfTestInput.DevicesIgnoreFocus` sets `IgnoreFocus` once for a run w
 - With `--msg-trace` the native side adds `PAGE` (a new page's own lock), `PAGE_TURN` (Confirm on a finished page with another after it: the game turns one page) and `HOLD_LOCK` lines.
 - Voiced lines: the game closes one when its voice ends (`SndGetStreamState` 0), after the same game updates at any speed. Above ×1 `msg_skip` keeps reading the voice as playing on eligible field dialogue windows (sharing the per-page lock's battle, `MENU_MAIN_MASK`, tutorial/dummy-controller, movie-subtitle, choice/number, bank, and borderless corner-HUD-label predicate, lanes B307/B380; never while FFXU's cutscene skip runs, and ignoring windows open >30 ticks before an uncaptioned voice clip starts) until the line has been up as long as at ×1 (its updates over 30, at most 4 s) or Confirm is pressed while the line is up, during its voice too, so one press closes one line (`VOICE_HOLD` trace line); at ×1 nothing changes.
 - Continuous script polar camera orbits (lane B380, `native/ffx-unity-core/src/orbit_camera.rs`): bytecode-detected `{0x6011, 0x6005, 0x601a}` loops (Airship NavMap `hiku2100`, `hiku0800`, `lchb0806`, and Blitzball stadium pans `bltz0000`–`0006`) keep ×1 angular velocity above ×1 by scaling `MsCameraProcess` step counts; zero writes at ×1.
-- `--selftest-airship-lang --devsave=108 --assume-focus [--airship-shots=DIR] [--airship-prefix=P] [--airship-navmap-probe] [--airship-travel-speed=1|3] [--airship-skip-orbit]`: boards the Airship from Save 108, captures `P-main.png` and `P-list.png`, and with `--airship-navmap-probe` measures the terrain orbit turn rate at ×1 and ×3 (deg/real-s) and the time from confirming a destination (`L29` hidden) through Cid's voice line (`L0`/`L1` hidden) to the new map loading.
+- `--selftest-airship-lang --devsave=108 --assume-focus [--airship-shots=DIR] [--airship-prefix=P] [--airship-navmap-probe] [--airship-clip] [--airship-travel-speed=1|3] [--airship-skip-orbit]`: boards the Airship from Save 108, captures `P-main.png` and `P-list.png`, and with `--airship-navmap-probe` measures the terrain orbit turn rate at ×1 and ×3 (deg/real-s) and the time from confirming a destination (`L29` hidden) through Cid's voice line (`L0`/`L1` hidden) to the new map loading. With `--airship-clip` (lane B451; needs `--airship-shots=DIR`) each radar window is also recorded as a 60 fps clip, `clip-radar-x1` and `clip-radar-x3` in that folder.
+- Clips record the drawn frame (lane B455, `Runtime/UI/Battle/Overdrive/FrameClip.cs`, the shared recorder behind the `--…-clip=DIR` flags): a picture is taken only from a coroutine after `yield return new WaitForEndOfFrame()`. A frame asked for at any other moment (Update, LateUpdate, after `yield return null`) is not taken: `Refused` counts it, `frames.csv` gets a `refused,update,time` row and ends with `# frames=N skipped=S refused=R`, and one warning per clip names the folder (the airship and follow-smooth log lines print the count too). `FrameClipTests` scans every source for a `FrameClip.Frame` call off that path. A clip holds one picture per drawn frame, uncapped where a check does not cap its frame rate (120-133 a second on x-left), so a 60 fps encode can play slower than real time; `real_time_s` gives each frame's time. Encode with `ffmpeg -framerate 60`, `-vf vflip` when the CSV's first line says the rows are bottom first.
 - Radar smooth loop (lane B451, `Assets/FFXU/Runtime/TextureAnimations.cs`): cyclic texture animations — a row seen wrapping (frame 0 after the last) while it has been stepping within the last 8 updates, whichever driver sets it (the game's timer, or the field code that sets every 2D layer's frame each update, which is why the live Airship NavMap radar `0_7_98_144` on hiku21/hiku22 layer 7 reports playing 0) — get a real-time fractional playhead at the measured ×1 rate (`FramesPerUpdate` frames per update × 30 updates/s, measured at ×1 and below only — above ×1 the field code steps the row every update, the game's sped cap, so that cadence never feeds the EMA) with cyclic frame blending, so it draws at display rate with no 30 Hz steps and runs at the same speed at ×1/×3/×4 (like B380's orbits). A stale one-off wrap never loops and a script step after a long quiet retires the loop. Held (Esc menu), a stopped game, or `--no-ui-loop-smooth` fall back to the game's exact frames. The probe also samples the radar during its ×1/×3 orbit windows (`radar x1/x3: rate=… frames/s` log lines, `radar-x1.csv`/`radar-x3.csv` per drawn frame in `--airship-shots=DIR`) and fails when the ×3 rate differs from ×1 by more than 15%.
 
 ## Character rename and glyph warm-up checks (lane B263)
