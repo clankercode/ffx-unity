@@ -3102,6 +3102,14 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      were never taken, so look at their faces especially.
      Result:
 
+443. **Save Editor: party and aeon attributes** (B484 save-editor-2, 993a072ad). Allow cheat mods. Esc › Mods › Save
+     Editor › Party & Aeons: Attributes. Pick Tidus. Strength +1: only Strength moves, HP and its maximum stay. HP −1
+     and +1. Max HP +100. Abilities: click a learned one to forget it, click again to learn it. Save in game, then
+     load that save: every edit is as you left it (Strength one higher, the maximum 100 higher), in the window and on
+     Triangle › Status. Try HP 0, or a max HP above 9,999 without Break HP Limit: a short toast says why and nothing
+     changes.
+     Result:
+
 ## Done
 
 291. **Zanarkand cloister skip lands you at Spectral Keeper** (B321 zanarkand-cloister, 0c1f5f322). Enter the Zanarkand

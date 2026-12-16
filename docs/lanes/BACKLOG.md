@@ -4485,3 +4485,17 @@ Review 428/432 (4 census skips), x-left census PASS default + wedding. Owner che
    shows the back of the head on them (still 41); derive the face front from eye/nose bones and retake.
 7. A pink disc in the Tidus close-ups: which mesh it is was never named.
 8. The lane used `pgrep -f` once (rule slip; no harm found).
+
+## B484 save-editor-2: LANDED 993a072ad (lane 53b0b6759)
+glm54-high review: land with follow-ups at 8855904c1 (fixes 131c8f4dd keep-rule notes + native test, 91c1fc2b9 C#
+tidy, 87766d645 self-test devsave guard + second reload, 8855904c1 docs). The report's "in-game load rewrites
+values" was a misdiagnosis: the developers' boot loader skips the sphere grid totals. Native save_editor 51/51,
+EditMode 440/440; live x-boss devsave 108 PASS (Strength 56 after a second save + reload). Merged to API 42
+(53b0b6759; API 39 = save stats/abilities + seven cheats.save_set_*). Owner check 443. Follow-ups:
+1. The developers' boot loader leaves the sphere grid totals out (pre-existing, dev saves only): values before gear
+   read as the bonus alone until the first in-game load. Run `eiAbmParaGet` after the copy.
+2. The Mods page is full: Save Editor at 32 of 32 actions. Slices 3 (gear) and 5 (blitzball) need the cap raised or
+   a sub-page of the editor's own.
+3. The self-check opens no Status page; Overdrive mode names are a fallback list.
+4. Notes, no action: an edit to Yuna reaches her aeons' records at the next load or battle end (the game's way); a
+   stat whose bonus is 0 reads 1 from the game's floor in the developers' state.
