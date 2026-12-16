@@ -1666,6 +1666,24 @@ or by the results gear exchange, when a piece won takes a held piece's place wit
 where it lies at any other time is the player's own piece (customized, renamed, an ability taken off): never new gear.
 A list rebuilt or sorted, which writes a held piece where nothing stood, gains no copy: not new gear either.
 
+## API version 34
+
+`api = 34` in `mod.toml` (lane B445, room-flags). Everything in API 1 to 33 stays; a mod at `api = 33` or lower sees
+none of the API 34 additions.
+
+A room's event script decides whether a door, gate or lift is open by testing a byte of the save block. Some of those
+bytes are one-way: the room sets them (a gate slams behind the player in Via Purifico, map 198) and nothing in the room
+ever clears them, so the room places the object closed on every later visit. API 34 lists the running room's flags as
+FFXU reads them from the room's own script, and lets a cheat mod set one.
+
+| Name | What it does |
+| --- | --- |
+| `ffxu.save.room_flags()` | Read-only table, or `nil` with no game loaded: `{ ready, map, event, entrance, reason, flags }`. `ready` is false (with `reason`) when no field event script is running or it can't be read. `flags[i]` is `{ save_offset, var_offset, label, value, one_way, values, readers, writers }`: `save_offset` is the byte's offset in the save block (`g_SaveData`), `label` names the map groups it moves (`"Map group 8"`: the group a worker binds with `WorkerSetType4`, the meshes' `m_groupID`, not their object id) or the workers that test it, `values` the values the script compares it with, `one_way` is true when the room sets it and never clears it. `readers[j]` is `{ worker, kind, object, when, effects }` (`object` is the worker's map group, `nil` for a worker with none; `effects` names the door calls in the guarded code, such as `"SetPos"` or `"IdSetMapTable 48=1"`); `writers[j]` is `{ worker, kind, value }` (`value` is `nil` for a computed value). Only flags that guard a door, gate, lift or map-table call are listed, and only the room's own: a story counter or story flag another room's script also reads or writes (Mi'ihen's save + 0x285, Bikanel's + 0xc83, ...) is left out, since setting it could break the story there. |
+| `ffxu.cheats.save_set_room_flag(map, save_offset, value [, reload] [, done])` | Cheat (`cheats = true`, Allow cheat mods on). Writes `value` (`-128..255`) to one listed flag of room `map` at the next frame boundary. Refused when the game is in another room, `save_offset` is not one of the room's listed flags, or it is a story byte other rooms share. With `reload = true` the room is re-entered by the entrance in the save block, so its scripts place the object anew (when the room cannot reload now, during a fade, a dialog or an effect, nothing is written and `done` gets the error); otherwise the change shows the next time the room loads. `done(r)` gets `{ ok, op = "set_room_flag", map, save_offset, label, value_before, value_after, changed, reloaded, reload_needed }` or `{ ok = false, error }`. Like every save edit, it changes the running game; the next in-game save keeps it. |
+
+The bundled mod *Room Flags* (`StreamingAssets/mods/room-flags`, off until enabled, `cheats = true`) shows these on the
+Esc › Mods page: one row a flag with *Set v* and *Set v & reload* buttons for the values the script tests.
+
 ## Live reload
 
 A file watcher notes a change to any file in a mod's folder (the player's and the bundled one); a poll of each mod folder every 2 s stands behind it,
