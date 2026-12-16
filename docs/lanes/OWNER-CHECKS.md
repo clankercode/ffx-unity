@@ -2967,13 +2967,6 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      and comes back when raised or unmuted. Do the same in a cutscene (e.g. Mi'ihen) and in a battle, and try Voice
      and Sound effects: each changes only its own sounds, at once.
      Result:
-425. **CAPTURED stays over the battle's last fiend** (B478 captured-last-fiend, SHA). Settings › Mods: turn on
-     "capture-helper". Equip a Capture weapon and capture the only fiend of a battle (Garuda in `kino01_a`), at ×1 and
-     at ×4: `CAPTURED n/10` shows over the fiend and stays about two seconds, over the results once the battle has
-     ended; the battle's end does not take it off, whichever fiend of a longer battle was captured last. A capture
-     in the middle of a battle reads as before (owner checks 399 and 407).
-     Result:
-
 425. **Long target names fit their row** (B441 battle-small-4, b0ce424c9). In a battle with a long enemy name
      (Japanese: the longest your game shows), open the Target list at UI 100%, then 85% and 150%: the name is whole
      on one line (smaller than the other names if it must be), its HP is under it, its status chips are on the
@@ -3012,6 +3005,13 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      mods show "by FFXU" after the version, small and muted. In a test mod folder, `author = "XertroV"` in `mod.toml`
      shows "by XertroV"; `authors = ["Alice", "Bob"]` shows "by Alice, Bob"; no author shows nothing; a very long
      name is cut and ends in "…", and the on/off box stays on the card. Lua mods can read `ffxu.authors` (API 40).
+     Result:
+
+431. **CAPTURED stays over the battle's last fiend** (B478 captured-last-fiend, SHA). Settings › Mods: turn on
+     "capture-helper". Equip a Capture weapon and capture the only fiend of a battle (Garuda in `kino01_a`), at ×1 and
+     at ×4: `CAPTURED n/10` shows over the fiend and stays about two seconds, over the results once the battle has
+     ended; the battle's end does not take it off, whichever fiend of a longer battle was captured last. A capture
+     in the middle of a battle reads as before (owner checks 399 and 407).
      Result:
 
 ## Done
