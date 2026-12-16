@@ -84,6 +84,12 @@ namespace FFXU.Runtime.UI
             internal Anim Appear;
             internal float LastHeight;
             internal bool Leaving;
+            internal VisualElement? List; // a List row's lines (null for the other kinds; lane B485)
+            internal Label? ListSummary;
+            internal readonly List<VisualElement> ListBoxes = new List<VisualElement>();
+            internal readonly List<Label> ListTexts = new List<Label>();
+            internal string? ListStamp; // what the lines last showed
+            internal double ListReadAt = double.MinValue; // when the lines were read last
 
             internal VisualElement FocusElement => Choice?.Root ?? (VisualElement?)Button ?? Inner;
         }
@@ -123,6 +129,7 @@ namespace FFXU.Runtime.UI
         private readonly Label _settingsCountLabel;
         private readonly VisualElement _drawerInner;
         private readonly VisualElement _settingsHost;
+        private int _relayout; // frames left to measure the card again after a list row changed its lines
 
         private readonly Action<PcMenuModCard> _onToggle;
         private readonly Action<PcMenuModCard> _onExpandToggle;
@@ -460,14 +467,27 @@ namespace FFXU.Runtime.UI
                 ApplyDrawerClip();
             }
 
-            RefreshSettingValues(force: false);
+            RefreshSettingValues(false, now);
+            if (_relayout > 0)
+            {
+                _relayout--;
+                ApplyCardClip();
+            }
         }
 
-        internal void RefreshSettingValues(bool force)
+        private const double ListReadEveryMs = 500d; // a list row reads its lines again at most this often
+        private const int RelayoutFrames = 3; // the frame the lines take, and one either side
+
+        internal void RefreshSettingValues(bool force, double now = 0d)
         {
             for (int i = 0; i < _activeSettings.Count; i++)
             {
                 var entry = _activeSettings[i];
+                if (entry.List != null)
+                {
+                    RefreshList(entry, force, now);
+                    continue;
+                }
                 if (entry.Choice != null)
                 {
                     entry.Choice.Refresh();
@@ -587,7 +607,7 @@ namespace FFXU.Runtime.UI
                 }
             }
 
-            RefreshSettingValues(force: true);
+            RefreshSettingValues(true, now);
             return changed;
         }
 
@@ -641,6 +661,10 @@ namespace FFXU.Runtime.UI
                 entry.Choice = choice;
                 entry.Inner = choice.Root;
             }
+            else if (def.Kind == ModsPage.SettingKind.List)
+            {
+                clip.Add(BuildList(entry, def));
+            }
             else
             {
                 var button = new Button { name = "mod-setting-" + def.Key, enableRichText = false, focusable = false, usageHints = UsageHints.DynamicColor };
@@ -670,6 +694,118 @@ namespace FFXU.Runtime.UI
             }
             ApplySettingClip(entry);
             return entry;
+        }
+
+        /// <summary>
+        /// Lane B485 (mod API 42): a list row's lines. Its label with the summary at its right, then one line a row: a small
+        /// box, filled when found, and the row's text, dimmed when not. Nothing here takes the focus.
+        /// </summary>
+        private static VisualElement BuildList(SettingEntry entry, ModsPage.ModSetting def)
+        {
+            var box = new VisualElement { name = "mod-setting-list-" + def.Key, focusable = false, usageHints = UsageHints.DynamicColor };
+            box.AddToClassList("pc-mod-list");
+            box.style.paddingLeft = 12f;
+            box.style.paddingRight = 12f;
+            box.style.paddingTop = 6f;
+            box.style.paddingBottom = 8f;
+            var head = new VisualElement { focusable = false, usageHints = UsageHints.DynamicColor };
+            head.AddToClassList("pc-mod-list-head");
+            head.style.flexDirection = FlexDirection.Row;
+            head.style.marginBottom = 4f;
+            var label = new Label { focusable = false, enableRichText = false, text = def.Label ?? def.Key };
+            label.AddToClassList("pc-mod-list-label");
+            label.style.flexGrow = 1f;
+            label.style.flexShrink = 1f;
+            label.style.unityTextAlign = TextAnchor.UpperLeft;
+            var summary = new Label { focusable = false, enableRichText = false };
+            summary.name = "mod-list-summary";
+            summary.AddToClassList("pc-mod-list-summary");
+            summary.style.marginLeft = 12f;
+            summary.style.flexShrink = 0f;
+            summary.style.unityTextAlign = TextAnchor.UpperRight;
+            head.Add(label);
+            head.Add(summary);
+            var lines = new VisualElement { focusable = false, usageHints = UsageHints.DynamicColor };
+            lines.AddToClassList("pc-mod-list-rows");
+            box.Add(head);
+            box.Add(lines);
+            entry.Inner = box;
+            entry.List = lines;
+            entry.ListSummary = summary;
+            return box;
+        }
+
+        private static void AddListLine(SettingEntry e)
+        {
+            var line = new VisualElement { focusable = false, usageHints = UsageHints.DynamicColor };
+            line.AddToClassList("pc-mod-list-line");
+            line.style.flexDirection = FlexDirection.Row;
+            line.style.marginBottom = 2f;
+            var mark = new VisualElement { name = "mod-list-mark", usageHints = UsageHints.DynamicColor };
+            mark.AddToClassList("pc-mod-list-box");
+            mark.style.width = 12f;
+            mark.style.height = 12f;
+            mark.style.marginTop = 4f;
+            mark.style.marginRight = 10f;
+            mark.style.marginLeft = 2f;
+            mark.style.flexShrink = 0f;
+            line.Add(mark);
+            var ink = new UnityEngine.Color(1f, 1f, 1f, 0.8f);
+            mark.style.borderTopWidth = 1f;
+            mark.style.borderBottomWidth = 1f;
+            mark.style.borderLeftWidth = 1f;
+            mark.style.borderRightWidth = 1f;
+            mark.style.borderTopLeftRadius = 2f;
+            mark.style.borderTopRightRadius = 2f;
+            mark.style.borderBottomLeftRadius = 2f;
+            mark.style.borderBottomRightRadius = 2f;
+            mark.style.borderTopColor = ink;
+            mark.style.borderBottomColor = ink;
+            mark.style.borderLeftColor = ink;
+            mark.style.borderRightColor = ink;
+            var text = Ui.Label(line, "ui-copy", "");
+            text.name = "mod-list-text";
+            text.style.flexGrow = 1f;
+            text.style.flexShrink = 1f;
+            e.List!.Add(line);
+            e.ListBoxes.Add(mark);
+            e.ListTexts.Add(text);
+        }
+
+        /// <summary>
+        /// Lane B485: a list row reads its lines again at most every <see cref="ListReadEveryMs"/> while its card shows. The
+        /// same lines are left as they are, so a card at rest builds nothing.
+        /// </summary>
+        private void RefreshList(SettingEntry e, bool force, double now)
+        {
+            if (!force && now < e.ListReadAt) return;
+            e.ListReadAt = now + ListReadEveryMs;
+            var list = e.Model.ReadList != null ? e.Model.ReadList() : default;
+            var rows = list.Rows;
+            int n = rows?.Length ?? 0;
+            string note = n == 0 ? list.Note ?? "" : "";
+            var sb = new System.Text.StringBuilder(192);
+            sb.Append(list.Summary).Append('\n').Append(note).Append('\n');
+            for (int i = 0; i < n; i++) sb.Append(rows![i].Found ? '+' : '-').Append(rows[i].Text).Append('\n');
+            string stamp = sb.ToString();
+            if (stamp == e.ListStamp) return;
+            e.ListStamp = stamp;
+            Ui.Text(e.ListSummary!, list.Summary ?? "");
+            int lines = Math.Max(n, note.Length > 0 ? 1 : 0);
+            while (e.ListBoxes.Count < lines) AddListLine(e);
+            for (int i = 0; i < e.ListBoxes.Count; i++)
+            {
+                bool on = i < lines;
+                Ui.Show(e.ListBoxes[i].parent!, on);
+                if (!on) continue;
+                bool found = i < n && rows![i].Found;
+                e.ListBoxes[i].EnableInClassList("pc-mod-list-box-on", found);
+                e.ListBoxes[i].style.backgroundColor = found ? new UnityEngine.Color(1f, 1f, 1f, 0.85f) : UnityEngine.Color.clear;
+                e.ListTexts[i].EnableInClassList("pc-mod-list-missing", !found);
+                e.ListTexts[i].style.opacity = found ? 1f : 0.55f;
+                Ui.Text(e.ListTexts[i], i < n ? rows![i].Text : note);
+            }
+            _relayout = RelayoutFrames; // the card is as tall as its lines
         }
 
         private static void CaptureHeight(VisualElement inner, ref float cached)

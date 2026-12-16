@@ -148,6 +148,6 @@ namespace FFXU.Modding
         /// (<paramref name="total"/>) and which (bit n of <paramref name="mask"/> is sphere n's flag), else 0 with no
         /// game running.
         /// </summary>
-        int JechtSphereProgress(out int taken, out int total, out int mask);
+        int JechtSphereProgress(out int taken, out int total, out int mask, out int tenth);
     }
 }

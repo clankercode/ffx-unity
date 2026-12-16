@@ -2584,14 +2584,14 @@ namespace FFXU.Modding
             return n;
         }
 
-        public int JechtSphereProgress(out int taken, out int total, out int mask)
+        public int JechtSphereProgress(out int taken, out int total, out int mask, out int tenth)
         {
             if (GameHost.Instance is not { Started: true, Game: { } game })
             {
-                taken = total = mask = 0;
+                taken = total = mask = tenth = 0;
                 return 0;
             }
-            return game.ReadJechtSphereProgress(out taken, out total, out mask);
+            return game.ReadJechtSphereProgress(out taken, out total, out mask, out tenth);
         }
 
         // ---- API 19 (lane B371): map fog-of-war state ----------------------------------------------------------------
@@ -2849,6 +2849,7 @@ namespace FFXU.Modding
                 {
                     ModSettingKind.Bool => ModsPage.SettingKind.Bool,
                     ModSettingKind.Choice => ModsPage.SettingKind.Choice,
+                    ModSettingKind.List => ModsPage.SettingKind.List,
                     _ => ModsPage.SettingKind.Int,
                 };
                 string[] labels = def.Kind == ModSettingKind.Bool
@@ -2865,6 +2866,7 @@ namespace FFXU.Modding
                     WriteIndex = idx => _host.SetModSettingIndex(modId, key, idx),
                     ReadText = () => _host.FormatModSetting(modId, key),
                     Step = dir => _host.StepModSetting(modId, key, dir),
+                    ReadList = def.Kind == ModSettingKind.List ? () => _host.ReadModSettingList(modId, key) : null,
                 };
             }
             return list;

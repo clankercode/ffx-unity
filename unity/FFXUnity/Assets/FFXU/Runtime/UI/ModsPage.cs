@@ -13,7 +13,26 @@ namespace FFXU.Runtime.UI
     /// </summary>
     public static class ModsPage
     {
-        public enum SettingKind : byte { Bool, Choice, Int }
+        public enum SettingKind : byte { Bool, Choice, Int, List }
+
+        /// <summary>One line of a List setting (lane B485, mod API 42): its text, and whether it is found.</summary>
+        public struct ModSettingRow
+        {
+            public string Text;
+            public bool Found;
+        }
+
+        /// <summary>
+        /// What a List setting's <see cref="ModSetting.ReadList"/> last gave: its lines (<see cref="Rows"/>; empty when
+        /// there are none, and then <see cref="Note"/> says why, as the row's own line) and its <see cref="Summary"/>, the
+        /// short text at the right of the label ("" for none).
+        /// </summary>
+        public struct ModSettingList
+        {
+            public ModSettingRow[] Rows;
+            public string Note;
+            public string Summary;
+        }
 
         public sealed class ModSetting
         {
@@ -31,6 +50,11 @@ namespace FFXU.Runtime.UI
             public Func<string> ReadText = () => "";
             /// <summary>Steps by -1 or +1.</summary>
             public Action<int> Step = _ => { };
+            /// <summary>
+            /// Lane B485 (mod API 42), a List row: reads its lines, its note and its summary together. Nothing is chosen on
+            /// it, so <see cref="ReadIndex"/>, <see cref="WriteIndex"/> and <see cref="Step"/> are never called.
+            /// </summary>
+            public Func<ModSettingList> ReadList;
         }
 
         public sealed class ModCard
