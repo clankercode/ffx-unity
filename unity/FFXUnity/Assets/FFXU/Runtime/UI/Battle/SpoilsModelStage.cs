@@ -748,6 +748,7 @@ namespace FFXU.Runtime.UI.Battle
                 _slot = slot;
                 _ready = ready;
                 _boundTexture = tex;
+                LivePicture.Watch(this, ready ? tex : null); // lane B471: through the one door
                 MarkDirtyRepaint();
             }
             float fade = ready ? _stage.Fade(slot) : 0f;
@@ -757,7 +758,7 @@ namespace FFXU.Runtime.UI.Battle
 
         private void Generate(MeshGenerationContext context)
         {
-            if (!_ready || _boundTexture == null) return;
+            if (!_ready || !LivePicture.Live(_boundTexture)) return; // lane B471: through the one door
             var r = contentRect;
             if (r.width < 1f || r.height < 1f) return;
             var uv = _stage.Uv(_slot);
