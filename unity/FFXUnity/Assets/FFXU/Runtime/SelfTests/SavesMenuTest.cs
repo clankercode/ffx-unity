@@ -25,6 +25,8 @@ namespace FFXU.Runtime
     /// <c>--selftest-saves-menu=quit --devsave=7</c>: the Quit page's "Quick save and quit" row writes a quick save and
     /// ends the run.
     ///
+    /// <c>--selftest-saves-menu=note --devsave=7</c> (lane B473) stops after Keep as a save, gives the kept save a note
+    /// and takes pictures of the box and of the note under the name and in the details.
     /// Pictures go to <c>selftest-shots/</c> in the data folder (a fresh one: the run refuses a folder with saves).
     /// </summary>
     [DefaultExecutionOrder(1100)]
@@ -36,6 +38,7 @@ namespace FFXU.Runtime
             BattleAsk, BattleWait, BattleHome, BattlePage, BattleShot, BattleKeep, BattleKeeping, BattleRename, BattleRenameAccept, BattleRenaming,
             Pure, BattleDelete, BattleDeleting, BattleQuit,
             QuitHome, QuitPage, QuitAsked,
+            Note, NoteAccept, Noted, NoteShot,
         }
         private const int Limit = 420;
 
@@ -47,17 +50,17 @@ namespace FFXU.Runtime
         {
             Phase.Field => 150,                         // the boot and the developer save's map load
             Phase.KeySaving or Phase.MenuSaving or Phase.Keeping or Phase.BattleKeeping or Phase.BattleRenaming
-                or Phase.BattleDeleting => 8,           // a write on a worker and the list read again
+                or Phase.BattleDeleting or Phase.Noted => 8,  // a write on a worker and the list read again
             Phase.Play or Phase.Play2 => 25,            // seconds of play (Play2: up to 20 s for it to count)
             Phase.Loading or Phase.Loading2 => 60,      // a load: the map, then control
             Phase.BattleAsk => 30,                      // settled control before the battle is asked
             Phase.BattleWait => 45,                     // the battle's map and its commands
-            Phase.Prompt2 or Phase.BattleRenameAccept => 56,  // a 50 s picture hold, then the press
+            Phase.Prompt2 or Phase.BattleRenameAccept or Phase.NoteAccept => 56,  // a 50 s picture hold, then the press
             Phase.QuitAsked => 135,                     // the save, then the quit (its own 130 s check)
             _ => 5,
         };
         private Phase _phase;
-        private bool _done, _quit, _battle;
+        private bool _done, _quit, _battle, _note;
         private int _notices;
         private double _started, _at, _controlSince;
         private float _slowestFrame, _slowestBefore;
@@ -80,10 +83,11 @@ namespace FFXU.Runtime
             string mode = GameSettings.Arg("selftest-saves-menu") ?? "";
             _quit = mode == "quit";
             _battle = GameSettings.Arg("battle") != null;
+            _note = mode == "note";
             _anywhere = Path.Combine(Paths.Data, "anywhere");
             _classic = Path.Combine(Paths.Documents, "Square Enix", "FINAL FANTASY X&X-2 HD Remaster", "FINAL FANTASY X");
             Application.quitting += OnQuitting;
-            if (mode.Length != 0 && !_quit) Finish(false, "use --selftest-saves-menu or --selftest-saves-menu=quit");
+            if (mode.Length != 0 && !_quit && !_note) Finish(false, "use --selftest-saves-menu, --selftest-saves-menu=quit or --selftest-saves-menu=note");
             else if (GameSettings.Arg("data-dir") == null) Finish(false, "an explicit --data-dir is required");
             else if (GameSettings.Arg("devsave") == null) Finish(false, "pass --devsave=N (a save that starts in the field)");
             else if (Directory.Exists(_anywhere) || File.Exists(Path.Combine(_classic, "ffx_001")))
@@ -200,7 +204,7 @@ namespace FFXU.Runtime
                 case Phase.Keeping when page.Listed && elapsed > 1 && page.Selected != null:
                     if (!Kept(page, 1, _quickId, "Save 1", "Q-2")) break;
                     Shot("saves-menu-kept");
-                    Next(Phase.LoadKept, now); break;
+                    Next(_note ? Phase.Note : Phase.LoadKept, now); break;
                 case Phase.LoadKept when elapsed > .7:
                     Keys(ui, confirm: true); Keys(ui, confirm: true);
                     if (!page.Confirming || page.Prompt != "Load “Save 1”? Nothing has changed since your last save.")
@@ -328,6 +332,33 @@ namespace FFXU.Runtime
                     ui.Pause.Resume();
                     Finish(true, FieldSummary + "; in battle (" + s.World.Level + "): Load enabled (B148), Quick save disabled with 'Not in battle', "
                         + "Keep as a save, Rename and Delete worked, and the pure-run setting hid Quick save and Keep only");
+                    break;
+
+                // ---- a note (lane B473): the kept save gets one; it is shown under the name and in the details ----
+                case Phase.Note when elapsed > .7:
+                    if (!Button(page, 7, "Note", true)) break;
+                    page.PressForTest(7);
+                    if (!page.Renaming) { Fail($"Note did not open its box: prompt '{page.Prompt}'"); break; }
+                    page.RenameForTest("Before Evrae, Yuna in party");
+                    Next(Phase.NoteAccept, now); break;
+                case Phase.NoteAccept when elapsed > .7 && elapsed < 50:
+                    Shot("saves-menu-note-typing");
+                    _at = now - 50; break;
+                case Phase.NoteAccept when elapsed > 50.7:
+                    page.Accept();
+                    Next(Phase.Noted, now); break;
+                case Phase.Noted when page.Listed && elapsed > 1 && page.Selected != null:
+                    string sidecar = Path.Combine(_anywhere, "ffx_001.json");
+                    if (page.Selected.Note != "Before Evrae, Yuna in party" || page.Status != "Save 1: noted.")
+                    { Fail($"after Note: note '{page.Selected.Note}', status '{page.Status}'"); break; }
+                    if (!File.Exists(sidecar) || !File.ReadAllText(sidecar).Contains("Before Evrae, Yuna in party"))
+                    { Fail($"the kept save's sidecar does not hold the note: {Length(sidecar)} bytes"); break; }
+                    Debug.Log($"ffx selftest: ok   Note: 'Before Evrae, Yuna in party' is in the kept save's sidecar ({Length(sidecar)} bytes), "
+                        + $"shown under the name and in the details; {page.Status}");
+                    Shot("saves-menu-note");
+                    Next(Phase.NoteShot, now); break;
+                case Phase.NoteShot when elapsed > .7:
+                    Finish(true, "note: Note on the kept save wrote the note to its sidecar (status 'Save 1: noted.'), and the list and the details show it");
                     break;
 
                 // ---- Quick save and quit ----

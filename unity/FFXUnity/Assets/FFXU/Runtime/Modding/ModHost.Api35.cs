@@ -334,16 +334,41 @@ namespace FFXU.Modding
 
         // ---- the [×] and the remembered place --------------------------------------------------------------------------
 
-        /// <summary>Lane B422: the player clicked the window's [×]: it closes, then the mod's <c>on_close</c> runs under the event budget.</summary>
+        /// <summary>
+        /// Lane B422: the player clicked the window's [×]: it closes, then the mod's <c>on_close</c> runs under the event
+        /// budget. Review B473 (API 41): a window with <c>close_setting</c> first has that setting turned off, as
+        /// Settings › Mods does it (saved; <c>ffxu.settings</c> follows; its <c>on_change</c> runs), so the card shows it.
+        /// </summary>
         public void CloseByPlayer(ModWindow w)
         {
             var m = Find(w.ModId);
             if (m == null || !m.Running || !m.Windows.Contains(w) || !w.Closable) return;
             var onClose = w.OnClose;
+            string closeSetting = w.CloseSetting;
             Close(m, w.Id);
-            if (onClose == null) return;
+            if (closeSetting != null) TurnSettingOff(m, closeSetting, w.Id);
+            if (onClose == null || !m.Running) return; // a setting's on_change may have stopped the mod
             PushState(m);
             Invoke(m, onClose, m.Args0, EventBudgetMs, "on_close");
+        }
+
+        /// <summary>
+        /// Review B473: the <c>close_setting</c> of a window the player closed (<paramref name="windowId"/>, for the log)
+        /// is turned off through <see cref="SetModSetting"/>, only when it names one of the mod's declared bool settings:
+        /// the key's shape was checked when the window was made, but a mod may declare its settings after that, so a key
+        /// that is not one is said in the log and left. The click still closed the window: a late mistake in a spec does
+        /// not stop a mod.
+        /// </summary>
+        private void TurnSettingOff(Mod m, string key, string windowId)
+        {
+            ModSettingDef def = null;
+            for (int i = 0; i < m.SettingDefs.Count; i++) if (m.SettingDefs[i].Key == key) { def = m.SettingDefs[i]; break; }
+            if (def == null || def.Kind != ModSettingKind.Bool)
+            {
+                _services.Log(m.Id, $"window '{windowId}': close_setting '{key}' is not one of the mod's bool settings (ffxu.ui.settings); it was left as it was", true);
+                return;
+            }
+            SetModSetting(m, def, false);
         }
 
         private void RememberPlace(string modId, string id, float x, float y)

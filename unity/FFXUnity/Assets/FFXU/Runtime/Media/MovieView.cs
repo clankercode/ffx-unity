@@ -14,6 +14,7 @@ using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.UIElements;
 using UnityEngine.Video;
+using FFXU.Runtime.UI;
 
 namespace FFXU.Runtime.Media
 {
@@ -413,7 +414,7 @@ namespace FFXU.Runtime.Media
                     || _image.image == _frameGen.CurrentFrame
                     || _image.image == _frameGen.InterpolatedFrame))
             {
-                _image.image = _video != null && _video.isPrepared ? _video.texture : null;
+                LivePicture.Show(_image, _video != null && _video.isPrepared ? _video.texture : null); // lane B471: through the one door
             }
             _frameGen?.ReleaseWorkingRts();
             _midpoint.Reset();
@@ -447,7 +448,7 @@ namespace FFXU.Runtime.Media
             _fill.style.display = showFill ? DisplayStyle.Flex : DisplayStyle.None;
             if (!showFill)
             {
-                _fill.image = null;
+                LivePicture.Show(_fill, null);
                 _sideFill?.ReleaseWorkingRts();
             }
             else
@@ -871,13 +872,13 @@ namespace FFXU.Runtime.Media
                 LastShownSourceFrame = sourceFrame;
                 ShownLead = _video.frame >= 0 && _video.frameRate > 0 ? Wrap(shownTime - time) : 0;
 
-                _image.image = Upscaler.Present(presentSource, presentKey, _active.seq, Screen.width, Screen.height, UpscalerRuntime.Effective);
+                LivePicture.Show(_image, Upscaler.Present(presentSource, presentKey, _active.seq, Screen.width, Screen.height, UpscalerRuntime.Effective)); // lane B471: through the one door
                 if (_fill.style.display == DisplayStyle.Flex)
                 {
                     int fw = _panelW > 0 ? _panelW : Screen.width;
                     int fh = _panelH > 0 ? _panelH : Screen.height;
                     _fill.tintColor = FillMode == MovieFillMode.Legacy || !MovieSideFill.BlurShaderSupported ? FillTint : Color.white;
-                    _fill.image = SideFill.Present(presentSource, presentKey, fw, fh, FillMode, FillTint);
+                    LivePicture.Show(_fill, SideFill.Present(presentSource, presentKey, fw, fh, FillMode, FillTint));
                 }
                 if (!string.IsNullOrEmpty(_clipDir) && _image.image != null)
                 {
@@ -1801,7 +1802,7 @@ namespace FFXU.Runtime.Media
                 _stillRt = new RenderTexture(new RenderTextureDescriptor(frame.width, frame.height, frame.graphicsFormat, 0))
                     { name = "Movie still" };
                 _stillRt.Create();
-                _stillImage.image = _stillRt;
+                LivePicture.Show(_stillImage, _stillRt);
             }
             Graphics.Blit(frame, _stillRt);
             _stillKeptAt = _watch.Into;
@@ -1810,7 +1811,7 @@ namespace FFXU.Runtime.Media
         private void ReleaseStill()
         {
             if (_stillRt == null) return;
-            _stillImage.image = null;
+            LivePicture.Show(_stillImage, null);
             _stillRt.Release();
             Destroy(_stillRt);
             _stillRt = null;
@@ -1879,8 +1880,8 @@ namespace FFXU.Runtime.Media
             _watch.NotStarted();
             _stall.Reset();
             _prepareDeadline = 0;
-            _image.image = null;
-            _fill.image = null;
+            LivePicture.Show(_image, null);
+            LivePicture.Show(_fill, null);
             _sideFill?.ReleaseWorkingRts();
             _upscaler?.ReleaseWorkingRts(); // the upscaled frame's targets go with the movie (made again at the next one)
             ReleaseFrameGen();

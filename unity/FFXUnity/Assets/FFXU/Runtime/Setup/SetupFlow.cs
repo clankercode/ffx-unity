@@ -32,6 +32,9 @@ namespace FFXU.Runtime.Setup
         private VisualElement _footer = null!;
         private Material? _sea;
         private RenderTexture? _seaTexture;
+        /// <summary>Lane B471: the sea as the horizon's background, for <see cref="LivePicture"/> (null: none).</summary>
+        private void PutHorizon(Texture? texture) =>
+            _horizon.style.backgroundImage = texture != null ? Background.FromRenderTexture((RenderTexture)texture) : new StyleBackground(StyleKeyword.None);
         private Texture2D? _seaStill;
         private VisualElement _horizon = null!, _horizonStill = null!;
         // the live sea's own clock (it starts where the still was taken) and the still's fade over it
@@ -209,7 +212,7 @@ namespace FFXU.Runtime.Setup
             {
                 if (_seaTexture != null) Destroy(_seaTexture);
                 _seaTexture = new RenderTexture(width, SetupSea.Height, 0, RenderTextureFormat.ARGB32) { name = "FFXU setup sea", wrapMode = TextureWrapMode.Clamp };
-                _horizon.style.backgroundImage = Background.FromRenderTexture(_seaTexture);
+                LivePicture.Show(_horizon, _seaTexture, PutHorizon); // lane B471: through the one door
             }
             double now = Time.realtimeSinceStartupAsDouble;
             if (_seaStart < 0) _seaStart = now;
@@ -894,6 +897,7 @@ namespace FFXU.Runtime.Setup
             if (Instance == this) Instance = null;
             if (_host != null) _host.Capture(this, false);
             if (_sea != null) Destroy(_sea);
+            LivePicture.Show(_horizon, null, PutHorizon); // lane B471: the sea goes, its picture first
             if (_seaTexture != null) Destroy(_seaTexture);
             if (_settings != null) Destroy(_settings);
         }
