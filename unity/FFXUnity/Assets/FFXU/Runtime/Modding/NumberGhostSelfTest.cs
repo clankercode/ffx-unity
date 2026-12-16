@@ -201,7 +201,7 @@ namespace FFXU.Modding
                     // at once, while the number is young: a battle ended by its script or a flee leaves it on screen
                     if (k == 0 && sawBig && winAt < 0)
                     {
-                        bool won = host.Game.RequestBattleWin();
+                        bool won = SelfTestInput.RequestBattleWinForSelfTest(host, Environment.GetCommandLineArgs());
                         Debug.Log($"ffx selftest number-ghost: forced win {(won ? "requested" : "refused: " + host.Game.LastError)} at update {s.Update}");
                         if (won) winAt = now; else hitAt = now - 0.1;   // refused: ask again shortly
                     }
