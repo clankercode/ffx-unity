@@ -1839,8 +1839,11 @@ table above says which room each is in.
 
 `StreamingAssets/mods/jecht-spheres` (`api = 36`, on by default) marks with a star every sphere the current room's
 event script places and the game shows now, on the minimap and in the room map, labelled `Jecht Sphere n/9` (`n`: the
-placed spheres the save holds). A sphere the save holds stays on the map, dimmed, or leaves it, as *Settings › Mods ›
-Jecht Spheres › Collected spheres* says (*Dimmed*, the default; *Hidden*).
+placed spheres the save holds). A sphere still to take stays on the minimap's rim when it lies beyond the edge, as a
+chest does. A sphere the save holds stays on the map, dimmed, or leaves it, as *Settings › Mods › Jecht Spheres ›
+Collected spheres* says (*Dimmed*, the default; *Hidden*); a dimmed one is drawn only while it is inside the minimap's
+edge (an opened chest is not pinned either), and always in the room map. Every marker follows the game's own
+*Minimap markers* setting: off hides them.
 
 It runs on events: `map_loaded`, the first update after the mod loads or reloads, and a change of its setting. Two
 update handlers exist only while they have something to wait for, and go when it is over: while the room's script is
