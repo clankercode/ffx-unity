@@ -81,6 +81,7 @@ namespace FFXU.Modding
         private readonly SmoothHeadCache[] _smoothHeads = new SmoothHeadCache[OverheadAnchorSmoother.MaxBattlers];
         /// <summary>Lane B452: where each battler was last drawn, for a word over one that has just left the screen.</summary>
         private readonly LastDrawnHeads _lastHeads = new LastDrawnHeads();
+        private HitchFreeClock _placeClock = new HitchFreeClock(); // lane B478: the kept places are timed without hitches (its calls move it on: not readonly)
         private ModHudView.SmoothedHeadProvider _smoothHeadDelegate;
         private ModHudView.BattlerPointsProvider _smoothPointsDelegate;
         /// <summary>Lane B412: the HUD view exists only while a float word plays (no mod has a HUD group or a badge).</summary>
@@ -189,7 +190,7 @@ namespace FFXU.Modding
                 pt.Reach = 0f;
                 return true;
             }
-            if (!DisableAnchorSmootherForTest && _lastHeads.TryGet(battler, now, ListedMonsterId(battler), out var last))
+            if (!DisableAnchorSmootherForTest && _lastHeads.TryGet(battler, _placeClock.At(now), ListedMonsterId(battler), out var last))
             {
                 last.Points(canvasW, canvasH, out pt);
                 return true;
@@ -219,26 +220,21 @@ namespace FFXU.Modding
         public bool TryGetBattlerPointsForTest(int battler, float canvasW, float canvasH, double now, out HudBattlerPoints pt) =>
             TryGetBattlerPoints(battler, canvasW, canvasH, now, out pt);
         public void RememberDrawnHeadForTest(int battler, double now, in SmoothHeadCache head) =>
-            _lastHeads.Remember(battler, now, head, ListedMonsterId(battler));
+            _lastHeads.Remember(battler, _placeClock.At(now), head, ListedMonsterId(battler));
 
         /// <summary>
-        /// Lane B452: the frame's battle flag and room, before any battler place is kept for the frame. When the
-        /// battle flag changed since the last frame, or the room changed after the first frame, every kept place and
-        /// smoothed anchor is forgotten: battler numbers start over with a battle, and a room change leaves a battle
-        /// (or loads a save in one). The first frame only notes them.
+        /// Lane B452: the frame's battle flag and room, before any battler place is kept for the frame. When a
+        /// battle begins, or the room changes after the first frame, every kept place and smoothed anchor is
+        /// forgotten: battler numbers start over with a battle, and a room change leaves a battle (or loads a save
+        /// in one). Lane B478: a battle that ends keeps them; its last captures are worded as it ends, over where its
+        /// fiends were last drawn. The first frame only notes them.
         /// </summary>
         private void BattlePlaceFrame(bool inBattle, int map)
         {
-            if (_smoothBattle != inBattle || (_smoothMap >= 0 && map != _smoothMap))
-            {
-                _smoothBattle = inBattle;
-                _smoothMap = map;
-                ForgetBattlerPlaces();
-            }
-            else if (_smoothMap < 0)
-            {
-                _smoothMap = map;
-            }
+            bool roomChanged = _smoothMap >= 0 && map != _smoothMap;
+            if (roomChanged || (inBattle && !_smoothBattle)) ForgetBattlerPlaces();
+            _smoothBattle = inBattle;
+            if (_smoothMap < 0 || roomChanged) _smoothMap = map;
         }
 
         /// <summary>Every smoothed anchor and every kept last drawn place (the battle or the room changed).</summary>
@@ -253,7 +249,7 @@ namespace FFXU.Modding
         public void BattlePlaceFrameForTest(bool inBattle, int map) => BattlePlaceFrame(inBattle, map);
 
         /// <summary>Lane B452, for the live check's log line: how long ago <paramref name="battler"/> was last drawn (NaN: never in this battle).</summary>
-        internal double LastDrawnAgo(int battler) => _lastHeads.Age(battler, Time.realtimeSinceStartupAsDouble);
+        internal double LastDrawnAgo(int battler) => _lastHeads.Age(battler, _placeClock.At(Time.realtimeSinceStartupAsDouble));
 
         /// <summary>
         /// The middle of a battler from its head and its root (feet) on screen: a little below half way down (a body's
@@ -1269,6 +1265,9 @@ namespace FFXU.Modding
         /// hidden battle-camera actors and off-screen enemies report <see cref="ModBattler.OnScreen"/> false).</summary>
         private void Screen2(Snapshot s)
         {
+            // Lane B478: the kept places' clock, by real time (a long frame counts for a quarter second at most)
+            if (_state.Paused) _placeClock.Hold(Time.realtimeSinceStartupAsDouble);
+            else _placeClock.At(Time.realtimeSinceStartupAsDouble);
             BattlePlaceFrame(s.World.Battle, s.World.Map);
             var list = _state.Battlers;
             if (list.Count == 0) return;
@@ -1339,7 +1338,7 @@ namespace FFXU.Modding
                                     BodyY = bodyVp.y,
                                 };
                                 _smoothHeads[mb.Index] = head;
-                                _lastHeads.Remember(mb.Index, now, head, mb.MonsterId);
+                                _lastHeads.Remember(mb.Index, _placeClock.At(now), head, mb.MonsterId);
                             }
                         }
                     }

@@ -7,8 +7,8 @@ namespace FFXU.Modding
     /// Lane B452: each battler's last drawn place, kept for <see cref="GraceSeconds"/> after it leaves the screen. A
     /// fiend that dies while one long frame runs (the hit's sound banks load) is gone from the battler list by the next
     /// frame, and a float word asked over it then has nothing to float over: within the grace it starts where the fiend
-    /// was last drawn. The runtime forgets every place when the battle or the room changes (battler numbers start
-    /// over). A place belongs to the battler drawn there: it is not given to a fiend of another kind listed under the
+    /// was last drawn. The runtime forgets every place when a battle begins or the room changes (battler numbers start
+    /// over; a battle that ends keeps them, lane B478). A place belongs to the battler drawn there: it is not given to a fiend of another kind listed under the
     /// same number since (the review of lane B452 found a word for such a fiend starting where the last one stood).
     /// Fixed storage: nothing is allocated after it is made. Public for the EditMode tests: the modding assembly
     /// shares no internals with them.
@@ -21,7 +21,7 @@ namespace FFXU.Modding
         private struct Entry
         {
             public bool Valid;
-            /// <summary>When its battler was last drawn (real time since start-up).</summary>
+            /// <summary>When its battler was last drawn (real time since start-up, with hitches taken out: <c>HitchFreeClock</c>).</summary>
             public double At;
             /// <summary>The kind of fiend drawn there (<see cref="ModBattler.MonsterId"/>): 0 for a party member or an aeon, or when no kind was read.</summary>
             public int MonsterId;
@@ -77,7 +77,7 @@ namespace FFXU.Modding
         public double Age(int battler, double now) =>
             (uint)battler < (uint)_entries.Length && _entries[battler].Valid ? now - _entries[battler].At : double.NaN;
 
-        /// <summary>Forgets every place (the battle or the room changed).</summary>
+        /// <summary>Forgets every place (a battle began, or the room changed).</summary>
         public void Clear() => Array.Clear(_entries, 0, _entries.Length);
     }
 }

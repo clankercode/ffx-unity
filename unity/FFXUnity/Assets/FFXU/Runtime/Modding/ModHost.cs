@@ -970,6 +970,10 @@ end";
         {
             int index = (int)e;
             double budget = e == ModEvent.Frame ? FrameBudgetMs : EventBudgetMs;
+            // Lane B478: the tail opens before any handler runs: a mod words the battle's last capture in battle_end,
+            // when the battle's flag is already down
+            if (e == ModEvent.BattleEnd) BeginBattleTail();
+            else if (e == ModEvent.BattleStart || e == ModEvent.RoomEnter) EndBattleTail();
             string what = EventNames[index];
             for (int i = 0; i < _mods.Count; i++)
             {
