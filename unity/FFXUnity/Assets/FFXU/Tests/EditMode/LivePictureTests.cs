@@ -359,6 +359,40 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void APictureShownAgainAfterItsDozenAsksIsAskedForAgainWhenItGoesOnceMore()
+        {
+            // its dozen ran out while it was gone; then its maker made the same texture live again (released, made anew)
+            LivePicture.ResourceLive = _ => false;
+            var released = new RenderTexture(4, 4, 0);
+            try
+            {
+                var image = On(new Image());
+                int asks = 0;
+                Assert.That(LivePicture.Show(image, released, () => { asks++; return null; }), Is.False);
+                for (int i = 0; i <= 60; i++) LivePicture.Tick(T0 + i * .1);
+                Assert.That(asks, Is.EqualTo(LivePicture.Retries), "the dozen, then no more while it stayed gone");
+                LivePicture.ResourceLive = _ => true;
+                LivePicture.Tick(T0 + 7);
+                Assert.That(Drawn(image), Is.SameAs(released), "shown again, unasked");
+                LivePicture.ResourceLive = _ => false;
+                LivePicture.Tick(T0 + 8);
+                Assert.That(image.style.visibility.value, Is.EqualTo(Visibility.Hidden), "hidden again at once");
+                Assert.That(asks, Is.EqualTo(LivePicture.Retries + 1), "asked again at once: the dozen is for each time it is lost");
+                // live again and gone again inside the same half second: one ask in that half second, as ever
+                LivePicture.ResourceLive = _ => true;
+                LivePicture.Tick(T0 + 8.1);
+                LivePicture.ResourceLive = _ => false;
+                LivePicture.Tick(T0 + 8.2);
+                Assert.That(asks, Is.EqualTo(LivePicture.Retries + 1), "no second ask inside the half second");
+                LivePicture.Tick(T0 + 8.6);
+                Assert.That(asks, Is.EqualTo(LivePicture.Retries + 2), "the next one, half a second after the last");
+                Assert.That(LivePicture.Show(image, released, () => { asks++; return null; }), Is.False, "the same dead texture each frame: no new start");
+                Assert.That(asks, Is.EqualTo(LivePicture.Retries + 2));
+            }
+            finally { Object.DestroyImmediate(released); }
+        }
+
+        [Test]
         public void AnOwnersEachFrameCallWithTheSamePictureAllocatesNothing()
         {
             // the movie's picture each frame, the model previews while they are shown: Show with an Image, with an owner's

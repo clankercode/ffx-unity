@@ -190,10 +190,14 @@ namespace FFXU.Runtime.UI
             return true;
         }
 
+        /// <summary>A texture on the element again after the last look: what it shows from now on.</summary>
         private static void Put(Slot slot, Texture? texture)
         {
             slot.Texture = texture;
             slot.KnownLive = texture != null;
+            // shown again after its texture went (made live once more by its maker): its dozen asks start anew, the
+            // half-second pace kept (review: they stayed used up when the same texture went once more)
+            slot.Tries = 0;
             slot.Put(texture);
             if (slot.Hidden)
             {
