@@ -172,33 +172,38 @@ namespace FFXU.Tests.EditMode
                 shoulderRadius: profile.ShoulderColliderRadius);
 
             // First frame snaps to zero displacement
-            Vector3 dInit = PartyHairSolver.StepChain(ref st, back, root, restTip, Vector3.zero, colliders, 1f / 60f, 0.0, 0, snap: true);
+            Vector3 dInit = PartyHairSolver.StepChain(ref st, back, root, restTip, colliders, 1f / 60f, 0.0, 0, snap: true);
             Assert.That(dInit, Is.EqualTo(Vector3.zero));
 
-            // Walk forward along -Z -> back hair trails opposite (+Z) smoothly
+            // Setting off forward along -Z -> back hair trails opposite (+Z) while the body speeds up
             Vector3 walkVel = new Vector3(0f, 0f, -12f);
             Vector3 dWalk = Vector3.zero;
-            for (int f = 0; f < 20; f++)
-                dWalk = PartyHairSolver.StepChain(ref st, back, root, restTip, walkVel, colliders, 1f / 60f, f / 60.0, 0, snap: false);
-            Assert.That(dWalk.z, Is.GreaterThan(0.05f), "Yuna back hair should trail behind forward movement");
+            Vector3 offset = Vector3.zero;
+            for (int f = 1; f <= 8; f++)
+            {
+                offset = walkVel * (f / 60f) * Mathf.Min(1f, f / 8f);
+                dWalk = PartyHairSolver.StepChain(ref st, back, root + offset, restTip + offset, colliders, 1f / 60f, f / 60.0, 0, snap: false);
+            }
+            Assert.That(dWalk.z, Is.GreaterThan(0.05f), "Yuna back hair should trail behind a start");
             Assert.That(dWalk.magnitude, Is.LessThanOrEqualTo(back.MaxDisplacement + 0.05f));
 
             // Paused (gameDt == 0) holds state without drifting
-            Vector3 dPaused = PartyHairSolver.StepChain(ref st, back, root, restTip, walkVel, colliders, 0f, 1.0, 0, snap: false);
+            Vector3 dPaused = PartyHairSolver.StepChain(ref st, back, root + offset, restTip + offset, colliders, 0f, 1.0, 0, snap: false);
             Assert.That(Vector3.Distance(dPaused, dWalk), Is.LessThan(1e-4f), "paused game clock must freeze hair motion");
 
-            // High speed x4 (gameDt = 4/30s = 0.133s) stays finite and bounded
+            // High speed x4 (gameDt = 4/30s = 0.133s) with a zig-zag stride stays finite and bounded
             for (int f = 0; f < 30; f++)
             {
-                Vector3 dFast = PartyHairSolver.StepChain(ref st, back, root, restTip, new Vector3(15f, 0f, -15f), colliders, 4f / 30f, 2.0 + f * (4.0 / 30.0), 0, snap: false);
+                offset += new Vector3((f & 1) == 0 ? 2f : -2f, 0f, -2f);
+                Vector3 dFast = PartyHairSolver.StepChain(ref st, back, root + offset, restTip + offset, colliders, 4f / 30f, 2.0 + f * (4.0 / 30.0), 0, snap: false);
                 Assert.IsTrue(float.IsFinite(dFast.x) && float.IsFinite(dFast.y) && float.IsFinite(dFast.z));
                 Assert.That(dFast.magnitude, Is.LessThanOrEqualTo(back.MaxDisplacement + 0.25f));
             }
 
             // Camera cut / teleport (> 10 units) snaps immediately to zero
-            Vector3 teleportedRoot = root + new Vector3(50f, 0f, 0f);
-            Vector3 teleportedTip = restTip + new Vector3(50f, 0f, 0f);
-            Vector3 dCut = PartyHairSolver.StepChain(ref st, back, teleportedRoot, teleportedTip, Vector3.zero, colliders, 1f / 60f, 10.0, 0, snap: false);
+            Vector3 teleportedRoot = root + offset + new Vector3(50f, 0f, 0f);
+            Vector3 teleportedTip = restTip + offset + new Vector3(50f, 0f, 0f);
+            Vector3 dCut = PartyHairSolver.StepChain(ref st, back, teleportedRoot, teleportedTip, colliders, 1f / 60f, 10.0, 0, snap: false);
             Assert.That(dCut, Is.EqualTo(Vector3.zero), "teleport/cut must snap hair cleanly to rest");
 
             // Head & shoulder collision pushes penetrating points strictly outside
@@ -211,34 +216,84 @@ namespace FFXU.Tests.EditMode
             Assert.That(Vector3.Distance(insideShoulder, new Vector3(-1.5f, 12.8f, 0f)), Is.GreaterThanOrEqualTo(colliders.ShoulderRadius - 1e-4f));
         }
 
+        /// <summary>Lane B442: a walk along -Z at <paramref name="speed"/> units/s with a 2 Hz head bob, stopping
+        /// over 0.15 s at <paramref name="stopAt"/> (never when negative). Returns the back chain's offset per frame.</summary>
+        private static Vector3[] WalkBackChain(PartyHairProfile profile, int fps, float seconds, float speed, float stopAt)
+        {
+            var back = profile.Chains[0];
+            var st = default(HairChainState);
+            var colliders = new HairColliders(Vector3.zero, 0f, false, Vector3.zero, Vector3.zero, Vector3.zero, 0f);
+            float dt = 1f / fps;
+            int frames = Mathf.RoundToInt(seconds * fps);
+            var outDisp = new Vector3[frames + 1];
+            for (int f = 0; f <= frames; f++)
+            {
+                float t = f * dt;
+                float z, moving;
+                if (stopAt < 0f || t < stopAt) { z = -speed * t; moving = 1f; }
+                else
+                {
+                    float since = Mathf.Min(t - stopAt, 0.15f);
+                    z = -speed * stopAt - speed * (since - since * since / 0.3f);
+                    moving = Mathf.Max(0f, 1f - (t - stopAt) / 0.15f);
+                }
+                var head = new Vector3(0.1f * Mathf.Sin(2f * Mathf.PI * t) * moving,
+                    15f + 0.15f * Mathf.Sin(4f * Mathf.PI * t) * moving, z);
+                outDisp[f] = PartyHairSolver.StepChain(ref st, back, head + new Vector3(0f, 0.7f, 0.55f),
+                    head + new Vector3(0f, -1.3f, 0.9f), colliders, dt, t, 0, snap: f == 0);
+            }
+            return outDisp;
+        }
+
+        [Test]
+        public void PartyHairSolverKeepsTheAuthoredShapeWhileWalkingAtASteadySpeed()
+        {
+            // Owner report (bvyt09): Yuna's hair "goes a bit wild" and "wooooo" when she walks. The old rule pushed
+            // the hair against head velocity, so at walk speed her back chain sat at its 0.72 arc limit the whole walk.
+            foreach (var profile in new[] { PartyHairProfile.Yuna, PartyHairProfile.Rikku, PartyHairProfile.Tidus,
+                PartyHairProfile.Lulu, PartyHairProfile.Auron, PartyHairProfile.Kimahri, PartyHairProfile.Wakka })
+            {
+                Vector3[] d = WalkBackChain(profile, 60, 3f, 12f, -1f);
+                Vector3 mean = Vector3.zero;
+                int n = 0;
+                for (int f = 90; f < d.Length; f++) { mean += d[f]; n++; }
+                mean /= n;
+                Vector3[] still = WalkBackChain(profile, 60, 3f, 0f, -1f);
+                Assert.That(mean.z - still[still.Length - 1].z, Is.InRange(-0.08f, 0.08f),
+                    profile.Key + ": walking at a steady speed must not push the hair back");
+                for (int f = 90; f < d.Length; f++)
+                    Assert.That(Vector3.Distance(d[f], mean), Is.LessThan(0.12f * profile.Chains[0].MaxDisplacement / 0.72f + 0.03f),
+                        profile.Key + ": the stride bob moves the hair gently, not wildly");
+            }
+        }
+
+        [Test]
+        public void PartyHairSolverSwingsForwardWhenAWalkStopsAndSettles()
+        {
+            Vector3[] d = WalkBackChain(PartyHairProfile.Yuna, 60, 4f, 12f, 1.5f);
+            float minZ = float.MaxValue;
+            for (int f = 90; f < 150; f++) minZ = Mathf.Min(minZ, d[f].z);
+            Assert.That(minZ, Is.LessThan(d[89].z - 0.1f), "the hair swings on past the head when she stops");
+            Vector3[] still = WalkBackChain(PartyHairProfile.Yuna, 60, 4f, 0f, -1f);
+            Assert.That(Vector3.Distance(d[d.Length - 1], still[still.Length - 1]), Is.LessThan(0.08f),
+                "and settles back to the standing shape");
+        }
+
         [Test]
         public void PartyHairSolverIsFramerateIndependentAcross30_60_144Fps()
         {
-            static Vector3 SimulateFor(int fps)
+            // A walk that stops: the swing at the stop must look the same at every frame rate.
+            Vector3[] d30 = WalkBackChain(PartyHairProfile.Yuna, 30, 2f, 12f, 1.5f);
+            Vector3[] d60 = WalkBackChain(PartyHairProfile.Yuna, 60, 2f, 12f, 1.5f);
+            Vector3[] d144 = WalkBackChain(PartyHairProfile.Yuna, 144, 2f, 12f, 1.5f);
+            for (int i = 47; i <= 60; i++)
             {
-                var profile = PartyHairProfile.Yuna;
-                var back = profile.Chains[0];
-                var st = default(HairChainState);
-                var headCenter = new Vector3(0f, 15.0f, 0f);
-                var root = new Vector3(0f, 15.7f, 0.55f);
-                var restTip = new Vector3(0f, 13.7f, 0.90f);
-                var colliders = new HairColliders(headCenter, profile.HeadColliderRadius, false, Vector3.zero, Vector3.zero, Vector3.zero, 0f);
-                float dt = 1f / fps;
-                PartyHairSolver.StepChain(ref st, back, root, restTip, Vector3.zero, colliders, dt, 0.0, 0, snap: true);
-                Vector3 d = Vector3.zero;
-                int frames = Mathf.RoundToInt(0.5f * fps);
-                for (int i = 1; i <= frames; i++)
-                    d = PartyHairSolver.StepChain(ref st, back, root, restTip, new Vector3(0f, 0f, -10f), colliders, dt, i * (double)dt, 0, snap: false);
-                return d;
+                Vector3 a = d30[i];
+                Vector3 b = d60[i * 2];
+                Vector3 c = d144[Mathf.RoundToInt(i * 4.8f)];
+                Assert.That(Vector3.Distance(a, b), Is.LessThan(0.06f), "30 fps and 60 fps trajectories must match at frame " + i);
+                Assert.That(Vector3.Distance(b, c), Is.LessThan(0.06f), "60 fps and 144 fps trajectories must match at frame " + i);
             }
-
-            Vector3 d30 = SimulateFor(30);
-            Vector3 d60 = SimulateFor(60);
-            Vector3 d144 = SimulateFor(144);
-
-            Assert.That(d60.z, Is.GreaterThan(0.15f), "spring swing should accumulate substantial lag under motion");
-            Assert.That(Vector3.Distance(d30, d60), Is.LessThan(0.05f), "30 fps and 60 fps trajectories must match");
-            Assert.That(Vector3.Distance(d60, d144), Is.LessThan(0.05f), "60 fps and 144 fps trajectories must match");
         }
 
         [Test]
@@ -252,8 +307,8 @@ namespace FFXU.Tests.EditMode
             // Tip centroid sits inside head collider radius at rest
             var restTip = headCenter + new Vector3(0f, 0.1f, 0.5f);
             var colliders = new HairColliders(headCenter, 1.0f, false, Vector3.zero, Vector3.zero, Vector3.zero, 0f);
-            PartyHairSolver.StepChain(ref st, back, root, restTip, Vector3.zero, colliders, 1f / 60f, 0.0, 0, snap: true);
-            Vector3 d = PartyHairSolver.StepChain(ref st, back, root, restTip, Vector3.zero, colliders, 1f / 60f, 1.0 / 60.0, 0, snap: false);
+            PartyHairSolver.StepChain(ref st, back, root, restTip, colliders, 1f / 60f, 0.0, 0, snap: true);
+            Vector3 d = PartyHairSolver.StepChain(ref st, back, root, restTip, colliders, 1f / 60f, 1.0 / 60.0, 0, snap: false);
             Assert.That(d.magnitude, Is.LessThan(0.15f), "rest tip inside collider must not pop outward at rest");
         }
 
@@ -1142,6 +1197,45 @@ namespace FFXU.Tests.EditMode
                 mats[i].SetFloat("_AlphaThreshold", alphaMasked[i] ? 0.5f : 0f);
             }
             return mats;
+        }
+        /// <summary>Review B442: the game moves the body in 30 Hz updates and draws frames in between, so the drawn rest
+        /// tip's velocity changes in steps. A stop must swing the hair the same at every draw rate: the rest tip's
+        /// acceleration has to be read over the game's step, not one drawn frame (a 144 fps spike was clamped away).</summary>
+        private static float StopSwingStepped(int fps)
+        {
+            var back = PartyHairProfile.Yuna.Chains[0];
+            var st = default(HairChainState);
+            var colliders = new HairColliders(Vector3.zero, 0f, false, Vector3.zero, Vector3.zero, Vector3.zero, 0f);
+            static float GameZ(float t)
+            {
+                if (t < 1.5f) return -12f * t;
+                float s = Mathf.Min(t - 1.5f, 0.15f);
+                return -12f * 1.5f - 12f * (s - s * s / 0.3f);
+            }
+            float dt = 1f / fps, before = 0f, min = float.MaxValue;
+            int frames = Mathf.RoundToInt(3f * fps);
+            for (int f = 0; f <= frames; f++)
+            {
+                float t = f * dt;
+                int k = Mathf.FloorToInt(t * 30f + 1e-4f);
+                float a = t * 30f - k;
+                float z = Mathf.Lerp(GameZ(k / 30f), GameZ((k + 1) / 30f), a);
+                var head = new Vector3(0f, 15f, z);
+                Vector3 d = PartyHairSolver.StepChain(ref st, back, head + new Vector3(0f, 0.7f, 0.55f),
+                    head + new Vector3(0f, -1.3f, 0.9f), colliders, dt, t, 0, snap: f == 0);
+                if (t < 1.5f) before = d.z;
+                else if (t < 2.3f) min = Mathf.Min(min, d.z);
+            }
+            return min - before;
+        }
+
+        [Test]
+        public void PartyHairStopSwingsTheSameAt30_60_144FpsWhenTheGameMovesIn30HzSteps()
+        {
+            float s30 = StopSwingStepped(30), s60 = StopSwingStepped(60), s144 = StopSwingStepped(144);
+            Assert.Less(s30, -0.1f, "the hair swings forward when she stops");
+            Assert.That(s60, Is.EqualTo(s30).Within(0.05f), $"60 fps swing {s60:F3} vs 30 fps {s30:F3}");
+            Assert.That(s144, Is.EqualTo(s30).Within(0.05f), $"144 fps swing {s144:F3} vs 30 fps {s30:F3}");
         }
     }
 }

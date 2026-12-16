@@ -232,13 +232,11 @@ namespace FFXU.Runtime.Looks.Hair
                     Vector3 headCenterWS = bindToWorld.MultiplyPoint3x4(st.Info.HeadCenterBind);
                     float worldScale = ExtractScale(bindToWorld);
 
-                    Vector3 headVel = Vector3.zero;
-                    if (!snapActor && st.HasPrevHead && gameDt > 1e-5f)
-                    {
-                        Vector3 dHead = headCenterWS - st.PrevHeadWorld;
-                        if (dHead.sqrMagnitude > 100f) snapActor = true;
-                        else headVel = dHead / gameDt;
-                    }
+                    // A head jump of more than 10 units is a cut or teleport: snap. The solver reads the head's
+                    // motion from each chain's rest tip (lane B442), so no head velocity is passed on.
+                    if (!snapActor && st.HasPrevHead && gameDt > 1e-5f
+                        && (headCenterWS - st.PrevHeadWorld).sqrMagnitude > 100f)
+                        snapActor = true;
                     st.PrevHeadWorld = headCenterWS;
                     st.HasPrevHead = true;
 
@@ -252,10 +250,10 @@ namespace FFXU.Runtime.Looks.Hair
                         hasShoulders ? st.RightShoulderBone!.position : Vector3.zero,
                         st.Info.Profile.ShoulderColliderRadius * worldScale);
 
-                    Vector3 d0 = StepOne(st, 0, bindToWorld, headVel, colliders, gameDt, gameTime, snapActor, worldScale);
-                    Vector3 d1 = StepOne(st, 1, bindToWorld, headVel, colliders, gameDt, gameTime, snapActor, worldScale);
-                    Vector3 d2 = StepOne(st, 2, bindToWorld, headVel, colliders, gameDt, gameTime, snapActor, worldScale);
-                    Vector3 d3 = StepOne(st, 3, bindToWorld, headVel, colliders, gameDt, gameTime, snapActor, worldScale);
+                    Vector3 d0 = StepOne(st, 0, bindToWorld, colliders, gameDt, gameTime, snapActor, worldScale);
+                    Vector3 d1 = StepOne(st, 1, bindToWorld, colliders, gameDt, gameTime, snapActor, worldScale);
+                    Vector3 d2 = StepOne(st, 2, bindToWorld, colliders, gameDt, gameTime, snapActor, worldScale);
+                    Vector3 d3 = StepOne(st, 3, bindToWorld, colliders, gameDt, gameTime, snapActor, worldScale);
 
                     float m = Mathf.Max(Mathf.Max(d0.magnitude, d1.magnitude), Mathf.Max(d2.magnitude, d3.magnitude));
                     if (m > maxDisp) maxDisp = m;
@@ -361,7 +359,6 @@ namespace FFXU.Runtime.Looks.Hair
                 ActorHairState st,
                 int idx,
                 in Matrix4x4 bindToWorld,
-                Vector3 headVel,
                 in HairColliders colliders,
                 float gameDt,
                 double gameTime,
@@ -376,7 +373,6 @@ namespace FFXU.Runtime.Looks.Hair
                     info.Profile.Chains[idx],
                     rootWS,
                     tipWS,
-                    headVel,
                     colliders,
                     gameDt,
                     gameTime,

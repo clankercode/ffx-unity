@@ -90,6 +90,16 @@ namespace FFXU.Runtime.Animation
         public bool DrapeWithGravity;
         /// <summary>Horizontal outward bias away from the torso axis when <see cref="DrapeWithGravity"/> is true.</summary>
         public float OutwardBias = 0.08f;
+        /// <summary>
+        /// Lane B442: hair (FFX-2 Rikku's ponytail, Yuna's back hair, pack hair chains) springs like the party's own
+        /// hair: a second-order spring with <see cref="Stiffness"/> in (rad/s)^2 (softer towards the tip) and
+        /// <see cref="DampingRatio"/>, damped against the moving rest tip, and pushed only by the rest tip's acceleration
+        /// times <see cref="Inertia"/>. A steady walk keeps the authored shape; starts, stops and turns swing it with
+        /// follow-through. Cloth keeps the first-order Verlet pull (lane B438 owns it).
+        /// </summary>
+        public bool HairSpring;
+        public float DampingRatio = 0.5f;
+        public float Inertia = 0.5f;
     }
 
     /// <summary>
@@ -111,6 +121,12 @@ namespace FFXU.Runtime.Animation
             public readonly Vector3[] CurTip;
             public readonly Vector3[] PrevTip;
             public readonly Quaternion[] SkinnedRot;
+            // Lane B442 hair spring: tip offset from the rest tip, its velocity, and the rest tip's last place and speed.
+            public readonly Vector3[] Offset;
+            public readonly Vector3[] Vel;
+            public readonly Vector3[] PrevRest;
+            public readonly Vector3[] PrevRestVel;
+            public readonly bool[] RestPrimed;
             public bool Initialized;
 
             public ChainState(ClothChainSpec spec, StateView3D.BoneDriver driver)
@@ -126,6 +142,11 @@ namespace FFXU.Runtime.Animation
                 CurTip = new Vector3[LinkCount];
                 PrevTip = new Vector3[LinkCount];
                 SkinnedRot = new Quaternion[LinkCount];
+                Offset = new Vector3[LinkCount];
+                Vel = new Vector3[LinkCount];
+                PrevRest = new Vector3[LinkCount];
+                PrevRestVel = new Vector3[LinkCount];
+                RestPrimed = new bool[LinkCount];
                 var descs = driver.Descs;
                 for (int i = 0; i < LinkCount; i++)
                 {
@@ -233,6 +254,7 @@ namespace FFXU.Runtime.Animation
                 int elem = driver.Descs[i].Element;
                 if (elem >= 0 && !elemToBone.ContainsKey(elem)) elemToBone[elem] = i;
             }
+            int[]? childCount = null;
             for (int ci = 0; ci < shownMap.Chains.Length; ci++)
             {
                 var chain = shownMap.Chains[ci];
@@ -242,14 +264,8 @@ namespace FFXU.Runtime.Animation
                 if (!isCloth && !isHair) continue;
                 var elems = chain.Elements;
                 if (elems == null || elems.Length < 2) continue;
-                var bones = new List<int>(elems.Length);
-                for (int k = 0; k < elems.Length; k++)
-                {
-                    if (!elemToBone.TryGetValue(elems[k], out int bi)) break;
-                    if (bi < rig.Bones.Length && rig.Bones[bi].Slot >= 0) break;
-                    if (bones.Count > 0 && driver.Descs[bi].Parent != bones[bones.Count - 1]) break;
-                    bones.Add(bi);
-                }
+                childCount ??= ChildCounts(driver);
+                var bones = ChainBones(driver, rig, elemToBone, childCount, elems);
                 if (bones.Count < 2) continue;
                 result.Add(new ClothChainSpec
                 {
@@ -258,13 +274,72 @@ namespace FFXU.Runtime.Animation
                     Mode = ClothMode.Physics,
                     DrapeWithGravity = drapeWithGravity && isCloth,
                     OutwardBias = 0.12f,
-                    Gravity = gravity,
-                    Stiffness = isCloth ? 5.5f : 11.0f,
+                    Gravity = isHair ? HairGravity : gravity,
+                    Stiffness = isCloth ? 5.5f : HairStiffness,
                     Drag = isCloth ? 0.25f : 0.28f,
                     MaxAngleDeg = isCloth ? 75f : 45f,
+                    HairSpring = isHair,
+                    DampingRatio = HairDampingRatio,
+                    Inertia = HairInertia,
                 });
             }
             return result;
+        }
+
+        /// <summary>Lane B442: hair spring settings for replacement models, in model units (FFX-2 Rikku is about 14 tall,
+        /// like the party; her HD hair profile's back chain is 40 / .70 / 5.5).</summary>
+        internal const float HairStiffness = 40f, HairDampingRatio = .6f, HairGravity = 5.5f, HairInertia = .3f;
+
+        private static int[] ChildCounts(StateView3D.BoneDriver driver)
+        {
+            var counts = new int[driver.BoneCount];
+            for (int i = 0; i < driver.BoneCount; i++)
+            {
+                int p = driver.Descs[i].Parent;
+                if (p >= 0 && p < counts.Length) counts[p]++;
+            }
+            return counts;
+        }
+
+        /// <summary>
+        /// Lane B442: the driver bones of one rig-map chain, root first. A chain stops at an element the model lacks, at a
+        /// mapped canonical bone, or at an element that does not hang below the one before. Unlisted unmapped joints in
+        /// between (FFX-2 Rikku's ponytail pivot 94 between 75 and 95; 110 between 91 and 111) join the chain; when the
+        /// chain's root is a branching joint (75 carries five locks), the chain starts at the pivot instead, so the other
+        /// locks stay still. Without this the whole ponytail was dropped (chain of one bone).
+        /// </summary>
+        internal static List<int> ChainBones(StateView3D.BoneDriver driver, RetargetRig rig,
+            Dictionary<int, int> elemToBone, int[] childCount, int[] elems)
+        {
+            var bones = new List<int>(elems.Length + 2);
+            var path = new List<int>(4);
+            for (int k = 0; k < elems.Length; k++)
+            {
+                if (!elemToBone.TryGetValue(elems[k], out int bi)) break;
+                if (bi < rig.Bones.Length && rig.Bones[bi].Slot >= 0) break;
+                if (bones.Count > 0)
+                {
+                    int last = bones[bones.Count - 1];
+                    int p = driver.Descs[bi].Parent;
+                    path.Clear();
+                    while (p >= 0 && p != last && path.Count < 4
+                        && !(p < rig.Bones.Length && rig.Bones[p].Slot >= 0)
+                        && Array.IndexOf(elems, driver.Descs[p].Element) < 0)
+                    {
+                        path.Add(p);
+                        p = driver.Descs[p].Parent;
+                    }
+                    if (p != last) break;
+                    if (path.Count > 0)
+                    {
+                        path.Reverse();
+                        if (bones.Count == 1 && last < childCount.Length && childCount[last] > 1) bones.Clear();
+                        bones.AddRange(path);
+                    }
+                }
+                bones.Add(bi);
+            }
+            return bones;
         }
 
         /// <summary>
@@ -474,8 +549,14 @@ namespace FFXU.Runtime.Animation
                 }
                 Vector3 restTip = origin + targetDir * len;
 
-                if (cut || !st.Initialized || (st.CurTip[i] - origin).sqrMagnitude > len * len * 100f)
+                if (cut || !st.Initialized || (st.CurTip[i] - origin).sqrMagnitude > len * len * 100f
+                    || (spec.HairSpring && st.RestPrimed[i] && (restTip - st.PrevRest[i]).sqrMagnitude > len * len * 100f))
                 {
+                    st.Offset[i] = Vector3.zero;
+                    st.Vel[i] = Vector3.zero;
+                    st.PrevRest[i] = restTip;
+                    st.PrevRestVel[i] = Vector3.zero;
+                    st.RestPrimed[i] = false;
                     Vector3 initTip = restTip;
                     if (spec.DrapeWithGravity && ResolveBodyCapsules(ref initTip, origin, worldScale))
                     {
@@ -491,12 +572,18 @@ namespace FFXU.Runtime.Animation
 
                 if (dt > 1e-6f)
                 {
-                    float damp = Mathf.Pow(Mathf.Clamp01(1f - spec.Drag), dt * 60f);
-                    Vector3 vel = (st.CurTip[i] - st.PrevTip[i]) * damp;
-                    Vector3 accel = Vector3.down * (spec.Gravity * worldScale) + externalAccel * worldScale;
-                    Vector3 nextTip = st.CurTip[i] + vel + accel * (dt * dt);
-                    float stiffAlpha = 1f - Mathf.Exp(-spec.Stiffness * dt);
-                    nextTip = Vector3.Lerp(nextTip, restTip, stiffAlpha);
+                    Vector3 nextTip;
+                    if (spec.HairSpring)
+                        nextTip = StepHairSpring(st, i, origin, restTip, len, dt, worldScale, externalAccel * worldScale);
+                    else
+                    {
+                        float damp = Mathf.Pow(Mathf.Clamp01(1f - spec.Drag), dt * 60f);
+                        Vector3 vel = (st.CurTip[i] - st.PrevTip[i]) * damp;
+                        Vector3 accel = Vector3.down * (spec.Gravity * worldScale) + externalAccel * worldScale;
+                        nextTip = st.CurTip[i] + vel + accel * (dt * dt);
+                        float stiffAlpha = 1f - Mathf.Exp(-spec.Stiffness * dt);
+                        nextTip = Vector3.Lerp(nextTip, restTip, stiffAlpha);
+                    }
 
                     Vector3 dir = nextTip - origin;
                     dir = dir.sqrMagnitude > 1e-10f ? dir.normalized : targetDir;
@@ -564,6 +651,13 @@ namespace FFXU.Runtime.Animation
 
                     st.PrevTip[i] = st.CurTip[i];
                     st.CurTip[i] = resolvedTip;
+                    if (spec.HairSpring)
+                    {
+                        // What the cone limit and the colliders took off becomes velocity (position-based).
+                        Vector3 kept = resolvedTip - restTip;
+                        st.Vel[i] += (kept - st.Offset[i]) / dt;
+                        st.Offset[i] = kept;
+                    }
 
                     float deflected = Vector3.Angle(targetDir, dir);
                     if (deflected > LastMaxAngleDeg) LastMaxAngleDeg = deflected;
@@ -571,7 +665,15 @@ namespace FFXU.Runtime.Animation
                 }
                 else
                 {
-                    // Paused (dt == 0): hold current direction relative to origin without stepping physics
+                    // Paused (dt == 0): hold current direction relative to origin without stepping physics. A hair
+                    // spring holds its offset from the rest tip (it moves with the head) and restarts its inertia history,
+                    // so resuming after the body moved during the pause does not kick.
+                    if (spec.HairSpring)
+                    {
+                        st.CurTip[i] = restTip + st.Offset[i];
+                        st.PrevRest[i] = restTip;
+                        st.RestPrimed[i] = false;
+                    }
                     Vector3 dir = st.CurTip[i] - origin;
                     dir = dir.sqrMagnitude > 1e-10f ? dir.normalized : targetDir;
                     float deflected = Vector3.Angle(targetDir, dir);
@@ -581,6 +683,54 @@ namespace FFXU.Runtime.Animation
             }
             st.Initialized = true;
         }
+
+        /// <summary>
+        /// Lane B442: one link of a hair chain, the party hair rule (<see cref="Looks.Hair.PartyHairSolver"/>): a
+        /// second-order spring on the tip's offset from its moving rest tip, damped against the rest tip's own velocity,
+        /// pushed by gravity and by the rest tip's acceleration, substepped at 60 Hz or finer, the link kept at its length.
+        /// </summary>
+        private static Vector3 StepHairSpring(ChainState st, int i, Vector3 origin, Vector3 restTip, float len, float dt,
+            float worldScale, Vector3 externalAccel)
+        {
+            var spec = st.Spec;
+            Vector3 restVel = Vector3.ClampMagnitude((restTip - st.PrevRest[i]) / dt, 100f * worldScale);
+            // Review B442: smooth over one 30 Hz game update, as the party solver does, so a stop swings the same at
+            // every draw rate (drawn frames interpolate game updates, so the raw velocity changes in steps).
+            if (st.RestPrimed[i]) restVel = Looks.Hair.PartyHairSolver.SmoothRestVelocity(st.PrevRestVel[i], restVel, dt);
+            Vector3 restAcc = st.RestPrimed[i] ? (restVel - st.PrevRestVel[i]) / dt : Vector3.zero;
+            st.PrevRest[i] = restTip;
+            st.PrevRestVel[i] = restVel;
+            st.RestPrimed[i] = true;
+            Vector3 push = Vector3.down * (spec.Gravity * worldScale) + externalAccel
+                - Vector3.ClampMagnitude(restAcc, 45f * worldScale) * spec.Inertia;
+            // Softer towards the tip (the strand solver's root-to-tip falloff): the end trails and swings on.
+            float t = st.LinkCount > 1 ? i / (st.LinkCount - 1f) : 0f;
+            float k = Mathf.Max(1f, spec.Stiffness * Mathf.Lerp(1f, .6f, t));
+            float c = 2f * Mathf.Clamp(spec.DampingRatio, .2f, 1.5f) * Mathf.Sqrt(k);
+            int steps = Mathf.Clamp(Mathf.CeilToInt(dt * 60f - 1e-4f), 1, 8);
+            float h = dt / steps;
+            Vector3 x = st.Offset[i], v = st.Vel[i];
+            Vector3 rootFromRest = origin - restTip;
+            for (int s = 0; s < steps; s++)
+            {
+                v += (push - x * k - v * c) * h;
+                x += v * h;
+                Vector3 fromRoot = x - rootFromRest;
+                float l = fromRoot.magnitude;
+                if (l > 1e-6f)
+                {
+                    Vector3 onLink = rootFromRest + fromRoot * (len / l);
+                    v += (onLink - x) / h;
+                    x = onLink;
+                }
+            }
+            if (!IsFinite(x) || !IsFinite(v)) { x = Vector3.zero; v = Vector3.zero; }
+            st.Offset[i] = x;
+            st.Vel[i] = v;
+            return restTip + x;
+        }
+
+        private static bool IsFinite(Vector3 v) => float.IsFinite(v.x) && float.IsFinite(v.y) && float.IsFinite(v.z);
 
         private Vector3 ComputeOutwardHorizontal(ChainState st, Vector3 linkOrigin, Vector3 chainRoot)
         {

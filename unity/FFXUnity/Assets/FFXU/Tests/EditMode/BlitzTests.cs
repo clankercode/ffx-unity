@@ -382,7 +382,9 @@ namespace FFXU.Tests
             Assert.That(BitConverter.ToUInt16(b, 6), Is.EqualTo((ushort)BlitzState.WireBytes), "the record says its own size");
         }
 
-        /// <summary>A v2 record with the pass menu, facings, techniques, the team menus' block and the windows.</summary>
+        /// <summary>
+        /// A v2 record with the pass menu, facings, techniques, the team menus' block and the windows.
+        /// </summary>
         private static byte[] RecordV2()
         {
             var b = Record();
@@ -803,7 +805,9 @@ namespace FFXU.Tests
         }
     }
 
-    /// <summary>Lane B154: windows the game draws without a plate (its TO window kinds 1 and 2), for every room.</summary>
+    /// <summary>
+    /// Lane B154: windows the game draws without a plate (its TO window kinds 1 and 2), for every room.
+    /// </summary>
     public sealed class MessageViewBareTests
     {
         private static FFXU.Interop.MessageWindowFrame Frame(short kind, bool known = true) =>
@@ -988,8 +992,10 @@ namespace FFXU.Tests
             // review of lane B200: button <mark> tags outlined on the dark stroke layer turned into an opaque grey slab
             string plain = "Kimahri <color=#ff8be0>Peyd</color> never fail.";
             Assert.That(FFXU.Runtime.UI.MessageView.StripMarks(plain), Is.SameAs(plain), "no allocation when no mark tag");
-            string marked = "Press <mark=#ffffff26 padding=\"4,4,0,0\"><b>S</b></mark> to confirm.";
-            Assert.That(FFXU.Runtime.UI.MessageView.StripMarks(marked), Is.EqualTo("Press <b>S</b> to confirm."));
+            string marked = "Press <mark=#2bb6c966 padding=\"4,4,1,1\"><color=#ffe085><b><u>5</u></b></color></mark>"
+                + " to confirm.";
+            Assert.That(FFXU.Runtime.UI.MessageView.StripMarks(marked),
+                Is.EqualTo("Press <color=#ffe085><b><u>5</u></b></color> to confirm."));
 
             UnityEngine.GameObject host = null;
             FFXU.Runtime.UI.MessageView view = null;
@@ -1001,13 +1007,21 @@ namespace FFXU.Tests
                 view = new FFXU.Runtime.UI.MessageView(new UnityEngine.UIElements.VisualElement(), ui);
                 view.ShowForTest("Press {0b:20} to confirm.", 256, 448, bare: true);
                 Assert.That(view.HeavyForTest(15, out string fill), Is.True);
-                Assert.That(fill, Does.Contain("<mark="), "fill keeps the button pill");
-                Assert.That(view.BodyTextForTest(15), Does.Not.Contain("<mark="), "heavy stroke drops mark so it is not outlined");
-                Assert.That(view.BodyTextForTest(15), Does.Contain("<b>"), "stroke keeps bold glyph styling");
+                // lane B403: a button is a glyph run (no mark tag: its badge is an element behind the text), and the
+                // heavy fill carries the run's colour
+                Assert.That(fill, Does.Contain("<color=" + FFXU.Runtime.UI.Text.KeyRunText.Remastered + "><b>S"
+                    + FFXU.Runtime.UI.Text.KeyRunText.Unbold),
+                    "fill keeps the button's glyph run");
+                Assert.That(view.BodyTextForTest(15), Does.Contain("<b>S</b>"), "the stroke keeps the bold glyph");
+                Assert.That(view.BodyTextForTest(15), Does.Not.Contain("<mark="), "nothing marked to outline");
                 FFXU.Runtime.Looks.LiveLook.Set(true, "test");
                 Assert.That(view.HeavyForTest(15, out fill), Is.True, "lane B216: Classic draws the same two layers");
-                Assert.That(view.BodyTextForTest(15), Does.Not.Contain("<mark="), "the stroke without the pill");
-                Assert.That(fill, Does.Contain("<mark="), "the fill with it");
+                Assert.That(view.BodyTextForTest(15), Does.Not.Contain("<mark="), "the stroke without a mark");
+                view.ShowForTest("Press {0b:20} to confirm.", 256, 448, bare: true);
+                Assert.That(view.HeavyForTest(15, out fill), Is.True);
+                Assert.That(fill, Does.Contain("<color=" + FFXU.Runtime.UI.Text.KeyRunText.Classic + "><b>S"
+                    + FFXU.Runtime.UI.Text.KeyRunText.Unbold),
+                    "the fill with the Classic run");
             }
             finally
             {

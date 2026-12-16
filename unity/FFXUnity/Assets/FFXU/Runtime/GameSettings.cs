@@ -76,10 +76,23 @@ namespace FFXU.Runtime
         /// it refuses, as before B351). A player can't be given environment variables through <c>tools/test-box.sh (not published)</c>,
         /// so <c>--speed-up-refusals</c> sets it (the "before" of the A/B). Empty without the flag.
         /// </summary>
-        internal static (string Name, string Value)[] SpeedUpEnv(string[] args) =>
-            HasFlag(args, "speed-up-refusals")
-                ? new[] { ("FFXU_SPEED_UP_REFUSALS", "1") }
-                : Array.Empty<(string, string)>();
+        /// <remarks>
+        /// Lane B443 item 3 (dome06): <c>--speed-fold=off|auto|N</c> sets <c>FFXU_SPEED_FOLD</c>, the size of
+        /// <c>Sg_FrameSync</c>'s fold above x1 (<c>speed_up.rs</c> FoldMode): <c>off</c> the game's own 9 ticks (the
+        /// "before"), <c>N</c> a fixed cap in ticks, <c>auto</c> (the default) learned from the host's time per tick.
+        /// Any other value is ignored.
+        /// </remarks>
+        internal static (string Name, string Value)[] SpeedUpEnv(string[] args)
+        {
+            bool refusals = HasFlag(args, "speed-up-refusals");
+            string? fold = FindArg(args, "speed-fold");
+            bool foldOk = fold == "off" || fold == "auto"
+                || (fold != null && fold.Length is > 0 and <= 2 && int.TryParse(fold, NumberStyles.None, CultureInfo.InvariantCulture, out _));
+            if (refusals && foldOk) return new[] { ("FFXU_SPEED_UP_REFUSALS", "1"), ("FFXU_SPEED_FOLD", fold!) };
+            if (refusals) return new[] { ("FFXU_SPEED_UP_REFUSALS", "1") };
+            if (foldOk) return new[] { ("FFXU_SPEED_FOLD", fold!) };
+            return Array.Empty<(string, string)>();
+        }
 
         /// <summary><see cref="SpeedUpEnv(string[])"/> for this process's command line.</summary>
         internal static (string Name, string Value)[] SpeedUpEnv() => SpeedUpEnv(Args);
