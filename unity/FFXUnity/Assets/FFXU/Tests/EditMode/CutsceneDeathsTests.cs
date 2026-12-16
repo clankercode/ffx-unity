@@ -102,5 +102,23 @@ namespace FFXU.Tests
             finally { smoke.Dispose(); }
         }
 
+        [Test]
+        public void ALoadInTheSameRoomEndsTheFadeUnderWay()
+        {
+            var smoke = new PyreSmoke(null);
+            try
+            {
+                var w = new CutsceneDeaths.Watcher();
+                w.Tick(Seymour(6474, 1f, drawn: true), 1f / 30, null, smoke);
+                w.Tick(Seymour(6475, 0.97f, drawn: true), 1f / 30, null, smoke);
+                Assert.That(w.Played, Is.EqualTo(1), "the fade's first burst");
+                // a save of the same room loaded: the updates go back, the body is whole
+                w.Tick(Seymour(5000, 1f, drawn: true), 1f, null, smoke);
+                w.Tick(Seymour(5001, 1f, drawn: true), 1f, null, smoke);
+                Assert.That(w.Played, Is.EqualTo(1), "no burst of the old fade after the load");
+            }
+            finally { smoke.Dispose(); }
+        }
+
     }
 }

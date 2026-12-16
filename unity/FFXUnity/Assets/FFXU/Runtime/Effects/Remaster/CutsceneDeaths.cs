@@ -78,7 +78,7 @@ namespace FFXU.Runtime.Effects.Remaster
             private int _row = -1, _slot = -1, _fired;
             private float _alpha = -1f, _since;
             private bool _fading, _done, _forget;
-            private uint _seed = 1u;
+            private uint _seed = 1u, _update;
 
             /// <summary>The bursts played since the start (for the checks and the log).</summary>
             public int Played { get; private set; }
@@ -96,6 +96,10 @@ namespace FFXU.Runtime.Effects.Remaster
                     if (_map != null) for (int i = 0; i < Rows.Length && !_mapHasRow; i++) _mapHasRow = Rows[i].Map == _map;
                     Kill();
                 }
+                // Review (B447): a save of the same room loaded sends the updates back; the level does not change,
+                // so the fade under way (and the body followed) belong to the game before the load.
+                if (s.Update < _update) Kill();
+                _update = s.Update;
                 if (!_mapHasRow || smoke == null) return;
                 if (!_fading) Follow(s);
                 if (!_fading || _row < 0) return;
