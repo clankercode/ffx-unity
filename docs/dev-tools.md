@@ -1794,7 +1794,7 @@ tools/test-box.sh (not published) run --timeout 300 -- --devsave=7 --language=en
 - `shot`: takes one still with the icon shown (for aspect / UI scale checks).
 
 `--selftest-capture-helper=capture|no-capture --devsave=N --battle=F,G,N --mods --assume-focus [--give-capture=CHR[,CHR...]]
-[--capture-shots=DIR] [--capture-shot-tag=NAME] [--capture-cost=S] [--capture-kill] [--capture-effect=ring|net]
+[--capture-shots=DIR] [--capture-shot-tag=NAME] [--capture-cost=S] [--capture-kill] [--capture-kill-all] [--capture-effect=ring|net]
 [--capture-clip=S] [--capture-with-boss-bars]` (lanes B291 and B412) isolates FFXU's bundled `capture-helper`
 mod (API 13's badges, API 32's CAPTURED word; copied with `enabled = true`). In the field it checks that the arena list was read; a plug-in without
 `ffxu_capture_record` or `ffxu_selfcheck_give_capture` fails it with "native plug-in lacks ...: rebuild with
@@ -1818,6 +1818,19 @@ tools/native.sh install-unity" (the player also logs that warning once per run).
   (the ring or the net closing in, 0.15 s into the word), `-2` (the seal landed, 0.36 s), `-3` (the word held, 0.80 s),
   `-4` (the word rising away, 1.70 s); with boss-bars `TAG-overkill-1.png` (its peak) and `TAG-overkill-2.png` (burning
   away).
+- `--capture-kill-all` (lane B478): as `--capture-kill`, and it fights on until every fiend that was alive at the start
+  is dead and the battle has ended (a one-fiend battle does: `--battle=3,0,1` on developer save 7). One `CAPTURED`
+  word per captured fiend must start, none dropped, and the word over the battle's last fiend must play to the
+  end of its time: the battle's end must not take it off (lane B478: at ×4 it cleared the word 1.5-1.8 s in,
+  before the word rose away). The log says, per death, which fiend died, how many of the battle's fiends are
+  dead and which arena row moved, and, at the battle's end, how long after the last death it came and how long
+  the last word lived. Stills of the last word: `TAG-last-1.png` to `-4` (0.15, 0.36, 0.80 and 1.70 s into
+  it), `TAG-last-end.png` (the battle has ended and the word is still playing) and `TAG-last-end2.png`
+  (0.6 s after the battle ended).
+- `--float-word-trace` (any run with mods): one `ffx words:` log line per frame while a float word is queued or
+  live, and for a short tail after: the frame's time, update, speed and battle flag, the events fired, each
+  live word (`'CAPTURED 2/10'@21 age=1.470 alpha=0.94 drawn`) and what the view did with a word that frame
+  (`did: cleared 1 live word(s)`).
 - `--capture-effect=ring|net`: the mod's *Captured effect* setting is written before the battle, as Settings › Mods writes
   it (`ring` is the default).
 - `--capture-clip=S`: S seconds of consecutive 60 fps frames from just before the first confirm, as
