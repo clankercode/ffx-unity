@@ -15,6 +15,11 @@ namespace FFXU.Runtime.UI.Cloister
     /// </summary>
     internal sealed class CloisterView
     {
+        /// <summary>Lane B453: the window's key help as key badges, built once.</summary>
+        private static readonly KeyHint[] Hints =
+        {
+            new KeyHint(KeyBadgeRow.UpDown, "Select"), new KeyHint(KeyBadgeRow.Enter, "Confirm"), new KeyHint(KeyBadgeRow.Esc, "Dismiss"),
+        };
         private const int ArrowUpScan = 0xc8, ArrowDownScan = 0xd0, EnterScan = 0x1c, ConfirmKeyScan = 0x2e, SpaceScan = 0x39;
 
         private readonly VisualElement _panel;
@@ -88,11 +93,10 @@ namespace FFXU.Runtime.UI.Cloister
             _reasonLabel.style.marginTop = 6;
             Ui.Show(_reasonLabel, false);
 
-            var hint = Ui.Label(_panel, "ui-copy", "[↑↓] Select    [Enter] Confirm    [Esc] Dismiss");
-            hint.style.fontSize = 14;
-            hint.style.color = new Color(0.675f, 0.878f, 0.831f, 1f);
-            hint.style.marginTop = 4;
-            hint.style.marginBottom = 0;
+            // lane B453: the key help as key badges (was "[↑↓] Select    [Enter] Confirm    [Esc] Dismiss" text)
+            var hint = new KeyBadgeRow(_panel, "cloister-keys", 3);
+            hint.Root.style.marginTop = 4;
+            hint.Show(Hints);
 
             Ui.Show(_panel, false);
 

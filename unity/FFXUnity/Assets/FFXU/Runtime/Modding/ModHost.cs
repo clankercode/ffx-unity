@@ -35,7 +35,7 @@ namespace FFXU.Modding
         AutoBattleTurn, AutoBattleChanged,
         // API 33 (lane B449; 32 is lane B412's)
         EquipMarkChanged,
-        // API 35 (lane B422; 34 is lane B436's)
+        // API 35 (lane B422; 34 is lane B445, room-flags)
         PartyChanged,
     }
 
@@ -632,7 +632,7 @@ end";
             if (m.Manifest.Api >= 30) Api30(m, ffxu); // lane B431 (29 grant-spheres)
             if (m.Manifest.Api >= 31) Api31(m, ffxu); // lane B432 (smart-autobattle)
             if (m.Manifest.Api >= 32) Api32(m, ffxu); // lane B412 (capture-float)
-            if (m.Manifest.Api >= 35) Api35(m, ffxu); // lane B422 (grant-party-window; 34 is lane B436's)
+            if (m.Manifest.Api >= 35) Api35(m, ffxu); // lane B422 (grant-party-window; 34 is B445 room-flags)
             ffxu.Set("ui", ReadOnly(m, ui, "ffxu.ui"));
 
             var request = new Table(script);

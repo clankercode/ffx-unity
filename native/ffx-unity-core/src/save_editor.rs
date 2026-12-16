@@ -602,13 +602,14 @@ pub fn read_ronso_json(src: &impl Source) -> Option<Value> {
     }))
 }
 
-/// Reads a named section (`"party"`, `"omega"`, or `"ronso"`).
+/// Reads a named section (`"party"`, `"omega"`, `"ronso"`, or `"room_flags"`).
 /// Returns `Ok(Some(json))` when loaded, `Ok(None)` when no game is loaded, or `Err` for an unknown section.
 pub fn read_section(src: &impl Source, section: &str) -> Result<Option<Value>, String> {
     match section {
         "party" => Ok(read_party_json(src)),
         "omega" => Ok(read_omega_json(src)),
         "ronso" => Ok(read_ronso_json(src)),
+        "room_flags" => Ok(crate::room_flags::read_json(src)),
         _ => Err(format!("unknown save editor section '{section}'")),
     }
 }
@@ -628,6 +629,11 @@ pub enum SaveEdit {
     ResetOmegaMinigame,
     /// Unlock or lock one of Kimahri's Ronso Rages (`0x3068..=0x3073`) in `g_SaveSharedCommands`.
     SetRonsoRage { cmd: u16, unlocked: bool },
+    /// Lane B445 (room-flags): write `value` to a room flag byte (`g_SaveData + save_offset`) that the running room's
+    /// script tests before a door, gate or lift effect ([`crate::room_flags`]). `map` is the room the page read; the
+    /// edit is refused when the game is in another room or the offset is not one of that room's listed flags.
+    /// `reload` re-enters the room by the entrance the player came in by, so the room's scripts place the object anew.
+    SetRoomFlag { map: u16, save_offset: u32, value: i32, reload: bool },
 }
 
 /// Parses and validates a JSON edit request before queuing it.
@@ -686,6 +692,28 @@ pub fn parse_edit(request_json: &str) -> Result<SaveEdit, String> {
                 .ok_or_else(|| "set_ronso_rage: 'unlocked' must be a boolean".to_string())?;
             Ok(SaveEdit::SetRonsoRage { cmd, unlocked })
         }
+        "set_room_flag" => {
+            let map = v
+                .get("map")
+                .and_then(Value::as_u64)
+                .and_then(|m| u16::try_from(m).ok())
+                .ok_or_else(|| "set_room_flag: 'map' must be the room id the flags were read in".to_string())?;
+            let save_offset = v
+                .get("save_offset")
+                .and_then(Value::as_u64)
+                .and_then(|o| u32::try_from(o).ok())
+                .ok_or_else(|| "set_room_flag: 'save_offset' must be a save block offset".to_string())?;
+            let value = v
+                .get("value")
+                .and_then(Value::as_i64)
+                .filter(|x| (-128..=255).contains(x))
+                .ok_or_else(|| "set_room_flag: 'value' must be a byte (-128..=255)".to_string())?;
+            let reload = match v.get("reload") {
+                None | Some(Value::Null) => false,
+                Some(r) => r.as_bool().ok_or_else(|| "set_room_flag: 'reload' must be a boolean".to_string())?,
+            };
+            Ok(SaveEdit::SetRoomFlag { map, save_offset, value: value as i32, reload })
+        }
         _ => Err(format!("unknown save edit op '{op}'")),
     }
 }
@@ -714,6 +742,10 @@ pub trait SaveBackend {
     fn exchange_party(&mut self, chr: u8, slot: i32) -> Result<u32, String>;
     /// `TkMenuRefreshPartyList()` (`0x008aae10`): rebuilds `g_TkMenuPlayers` so the field menu reflects the save block.
     fn refresh_menu_party(&mut self) -> Result<(), String>;
+    /// Lane B445: the running room's flags ([`crate::room_flags::current`]).
+    fn room_flags(&mut self) -> Result<Vec<crate::room_flags::RoomFlag>, String>;
+    /// Lane B445: re-enters the current room by `entrance` (B66 map jump at this frame boundary).
+    fn reload_room(&mut self, map: u16, entrance: u8) -> Result<String, String>;
 }
 
 struct ExecSave<'a>(&'a mut ffx_host::exec::Exec);
@@ -744,6 +776,12 @@ impl SaveBackend for ExecSave<'_> {
             .call_cdecl(TK_MENU_REFRESH_PARTY_LIST, &[])
             .map(|_| ())
             .map_err(|e| format!("TkMenuRefreshPartyList failed: {e}"))
+    }
+    fn room_flags(&mut self) -> Result<Vec<crate::room_flags::RoomFlag>, String> {
+        crate::room_flags::current(self.0.arena()).map(|(_, flags)| flags.as_ref().clone())
+    }
+    fn reload_room(&mut self, map: u16, entrance: u8) -> Result<String, String> {
+        crate::map_jump::execute_on_game_thread(self.0, map, entrance)
     }
 }
 
@@ -795,7 +833,72 @@ pub fn apply_edit(save: &mut impl SaveBackend, edit: &SaveEdit) -> Result<Value,
         SaveEdit::SetChestFlag { id, opened } => apply_chest_flag(save, id, *opened),
         SaveEdit::ResetOmegaMinigame => apply_reset_omega_minigame(save),
         SaveEdit::SetRonsoRage { cmd, unlocked } => apply_ronso_rage(save, *cmd, *unlocked),
+        SaveEdit::SetRoomFlag { map, save_offset, value, reload } => {
+            apply_room_flag(save, *map, *save_offset, *value, *reload)
+        }
     }
+}
+
+/// Lane B445: writes one listed room flag; refuses other rooms, unlisted offsets and out-of-range values. With
+/// `reload`, the write and the room reload happen together or not at all.
+fn apply_room_flag(
+    save: &mut impl SaveBackend,
+    map: u16,
+    save_offset: u32,
+    value: i32,
+    reload: bool,
+) -> Result<Value, String> {
+    let current = save.current_map();
+    if current != u32::from(map) {
+        return Err(format!("the game is in room {current}, not room {map}; read the room's flags again"));
+    }
+    if crate::room_flags::is_shared_story_byte(save_offset) {
+        return Err(format!("save+{save_offset:#x} is a story flag other rooms also use; it cannot be set here"));
+    }
+    let flags = save.room_flags()?;
+    let Some(flag) = crate::room_flags::find(&flags, save_offset) else {
+        return Err(format!("save+{save_offset:#x} is not a door, gate or lift flag of room {map}"));
+    };
+    let range = if flag.signed { -128..=127 } else { 0..=255 };
+    if !range.contains(&value) {
+        return Err(format!("value {value} does not fit save+{save_offset:#x} ({:?})", range));
+    }
+    let addr = SAVE_DATA_BASE + save_offset;
+    let before = save.read_byte(addr);
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let byte = value as u8;
+    if before != byte {
+        save.write_byte(addr, byte);
+    }
+    let after = save.read_byte(addr);
+    let as_value = |b: u8| if flag.signed { i32::from(b.cast_signed()) } else { i32::from(b) };
+    let reloaded = if reload {
+        let entrance = save.read_byte(SAVE_DATA_BASE + crate::room_flags::SAVE_ENTRANCE);
+        match save.reload_room(map, entrance) {
+            Ok(text) => Some(text),
+            Err(e) => {
+                // all or nothing: a refused reload (fade, dialog, effect, no field control) puts the byte back
+                if after != before {
+                    save.write_byte(addr, before);
+                }
+                return Err(format!("the room cannot reload now, so the flag was not changed: {e}"));
+            }
+        }
+    } else {
+        None
+    };
+    Ok(json!({
+        "ok": true,
+        "op": "set_room_flag",
+        "map": map,
+        "save_offset": save_offset,
+        "label": flag.label(),
+        "value_before": as_value(before),
+        "value_after": as_value(after),
+        "changed": before != after,
+        "reloaded": reloaded.is_some(),
+        "reload_needed": !reload,
+    }))
 }
 
 fn apply_party_join(save: &mut impl SaveBackend, chr: u8, can_join: bool) -> Result<Value, String> {
@@ -1081,6 +1184,10 @@ mod tests {
         mem: VecMem,
         map: u32,
         menu_refreshes: u32,
+        room_flags: Option<Vec<crate::room_flags::RoomFlag>>,
+        reloads: Vec<(u16, u8)>,
+        /// Lane B445 review: the map-jump gate's refusal (a fade, a dialog, no field control), if any.
+        reload_refusal: Option<String>,
     }
 
     impl MemBackend {
@@ -1097,7 +1204,7 @@ mod tests {
             for chr in [0u8, 1, 2, 4] {
                 mem.write(ply(chr) + PLY_FLAGS, PLY_FLAG_JOIN | PLY_FLAG_JOINED);
             }
-            Self { mem, map, menu_refreshes: 0 }
+            Self { mem, map, menu_refreshes: 0, room_flags: None, reloads: Vec::new(), reload_refusal: None }
         }
     }
 
@@ -1145,6 +1252,16 @@ mod tests {
             ffx_system::tolib::bridge::player_list_init(&mut self.mem, 0, count_scratch, &mut PL);
             self.menu_refreshes += 1;
             Ok(())
+        }
+        fn room_flags(&mut self) -> Result<Vec<crate::room_flags::RoomFlag>, String> {
+            self.room_flags.clone().ok_or_else(|| "no event script is running".to_string())
+        }
+        fn reload_room(&mut self, map: u16, entrance: u8) -> Result<String, String> {
+            if let Some(why) = &self.reload_refusal {
+                return Err(why.clone());
+            }
+            self.reloads.push((map, entrance));
+            Ok(format!("map jump queued: room {map} entrance {entrance}"))
         }
     }
 
@@ -1316,6 +1433,141 @@ mod tests {
             assert!(read_ronso_json(&s).is_none(), "ronso on map {map}");
         }
         assert!(read_section(&MapSource::field_ready(), "bogus").is_err());
+    }
+
+    /// Lane B445: a Via Purifico-like room with one gate flag at `save + 0x1f8` (unsigned, one-way).
+    fn purifico_flags() -> Vec<crate::room_flags::RoomFlag> {
+        use crate::room_flags::{Reader, RoomFlag, Writer};
+        vec![RoomFlag {
+            save_offset: 0x1f8,
+            var_offset: 0xc,
+            signed: false,
+            readers: vec![Reader {
+                worker: 21,
+                kind: 1,
+                object: Some(8),
+                equal: true,
+                value: 1,
+                effects: vec!["SetPos".into(), "IdSetMapTable 48=1".into()],
+            }],
+            writers: vec![Writer { worker: 65, kind: 5, value: Some(1) }],
+        }]
+    }
+
+    #[test]
+    fn room_flag_edit_writes_one_listed_byte_and_reports_it() {
+        let mut b = MemBackend::new(198);
+        b.room_flags = Some(purifico_flags());
+        b.mem.write(SAVE_DATA_BASE + 0x1f8, 1u8);
+        b.mem.write(SAVE_DATA_BASE + 0x1f7, 0x5au8);
+        b.mem.write(SAVE_DATA_BASE + 0x1f9, 0xa5u8);
+        let r = apply_edit(&mut b, &SaveEdit::SetRoomFlag { map: 198, save_offset: 0x1f8, value: 0, reload: false })
+            .expect("listed flag");
+        assert_eq!(r["op"], "set_room_flag");
+        assert_eq!(r["value_before"], 1);
+        assert_eq!(r["value_after"], 0);
+        assert_eq!(r["changed"], true);
+        assert_eq!(r["reload_needed"], true);
+        assert_eq!(r["reloaded"], false);
+        assert_eq!(r["label"], "Map group 8");
+        assert_eq!(b.mem.read::<u8>(SAVE_DATA_BASE + 0x1f8), 0);
+        assert_eq!(b.mem.read::<u8>(SAVE_DATA_BASE + 0x1f7), 0x5a, "neighbours untouched");
+        assert_eq!(b.mem.read::<u8>(SAVE_DATA_BASE + 0x1f9), 0xa5, "neighbours untouched");
+        assert!(b.reloads.is_empty());
+    }
+
+    #[test]
+    fn room_flag_edit_with_reload_reenters_by_the_save_entrance() {
+        let mut b = MemBackend::new(198);
+        b.room_flags = Some(purifico_flags());
+        b.mem.write(SAVE_DATA_BASE + 0x1f8, 1u8);
+        b.mem.write(SAVE_DATA_BASE + crate::room_flags::SAVE_ENTRANCE, 2u8);
+        let r = apply_edit(&mut b, &SaveEdit::SetRoomFlag { map: 198, save_offset: 0x1f8, value: 0, reload: true })
+            .expect("listed flag");
+        assert_eq!(r["reloaded"], true);
+        assert_eq!(r["reload_needed"], false);
+        assert_eq!(b.reloads, vec![(198, 2)]);
+    }
+
+    #[test]
+    fn room_flag_edit_with_a_refused_reload_writes_nothing() {
+        // Review B445: a reload the map-jump gate refuses (fade, dialog, effect, no field control) must not leave the
+        // flag changed behind an error.
+        let mut b = MemBackend::new(198);
+        b.room_flags = Some(purifico_flags());
+        b.mem.write(SAVE_DATA_BASE + 0x1f8, 1u8);
+        b.reload_refusal = Some("a screen fade is running".into());
+        let err = apply_edit(&mut b, &SaveEdit::SetRoomFlag { map: 198, save_offset: 0x1f8, value: 0, reload: true })
+            .expect_err("reload refused");
+        assert!(err.contains("fade"), "{err}");
+        assert_eq!(b.mem.read::<u8>(SAVE_DATA_BASE + 0x1f8), 1, "the flag stays as it was");
+        assert!(b.reloads.is_empty());
+    }
+
+    #[test]
+    fn room_flag_edit_refuses_other_rooms_unlisted_offsets_and_bad_values() {
+        let mut b = MemBackend::new(198);
+        // even if a list carried Mi'ihen's shared story counter (save + 0x285), the edit refuses it
+        let mut flags = purifico_flags();
+        let mut story = flags[0].clone();
+        story.save_offset = 0x285;
+        story.var_offset = 0x99;
+        flags.push(story);
+        b.room_flags = Some(flags);
+        let before: Vec<u8> = (0..0x1000u32).map(|i| b.mem.read::<u8>(SAVE_DATA_BASE + i)).collect();
+        for (edit, why) in [
+            (SaveEdit::SetRoomFlag { map: 197, save_offset: 0x1f8, value: 0, reload: false }, "room"),
+            (SaveEdit::SetRoomFlag { map: 198, save_offset: 0x1f7, value: 1, reload: false }, "not a door"),
+            (SaveEdit::SetRoomFlag { map: 198, save_offset: 0x1f8, value: -1, reload: false }, "does not fit"),
+            (SaveEdit::SetRoomFlag { map: 198, save_offset: 0x1f8, value: 256, reload: false }, "does not fit"),
+            (SaveEdit::SetRoomFlag { map: 198, save_offset: 0x285, value: 0, reload: false }, "story flag"),
+        ] {
+            let err = apply_edit(&mut b, &edit).expect_err("refused");
+            assert!(err.contains(why), "{edit:?}: {err}");
+        }
+        b.room_flags = None;
+        let err = apply_edit(&mut b, &SaveEdit::SetRoomFlag { map: 198, save_offset: 0x1f8, value: 0, reload: false })
+            .expect_err("no script");
+        assert!(err.contains("no event script"), "{err}");
+        let after: Vec<u8> = (0..0x1000u32).map(|i| b.mem.read::<u8>(SAVE_DATA_BASE + i)).collect();
+        assert_eq!(before, after, "a refused edit writes nothing");
+        assert!(b.reloads.is_empty());
+    }
+
+    #[test]
+    fn parse_set_room_flag_validates_fields() {
+        assert_eq!(
+            parse_edit(r#"{"op":"set_room_flag","map":198,"save_offset":504,"value":0}"#).unwrap(),
+            SaveEdit::SetRoomFlag { map: 198, save_offset: 0x1f8, value: 0, reload: false }
+        );
+        assert_eq!(
+            parse_edit(r#"{"op":"set_room_flag","map":198,"save_offset":504,"value":1,"reload":true}"#).unwrap(),
+            SaveEdit::SetRoomFlag { map: 198, save_offset: 0x1f8, value: 1, reload: true }
+        );
+        for bad in [
+            r#"{"op":"set_room_flag","save_offset":504,"value":0}"#,
+            r#"{"op":"set_room_flag","map":198,"value":0}"#,
+            r#"{"op":"set_room_flag","map":198,"save_offset":504}"#,
+            r#"{"op":"set_room_flag","map":198,"save_offset":504,"value":300}"#,
+            r#"{"op":"set_room_flag","map":70000,"save_offset":504,"value":0}"#,
+            r#"{"op":"set_room_flag","map":198,"save_offset":504,"value":0,"reload":"yes"}"#,
+        ] {
+            assert!(parse_edit(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn room_flags_section_is_none_without_game() {
+        use crate::map_jump::{CURRENT_MAP, TITLE_MAP};
+        assert!(read_section(&MapSource(HashMap::new()), "room_flags").unwrap().is_none());
+        let mut s = MapSource::field_ready();
+        s.u32(CURRENT_MAP, TITLE_MAP);
+        assert!(read_section(&s, "room_flags").unwrap().is_none());
+        // A field with no readable event script answers ready=false with the reason, not an error.
+        let v = read_section(&MapSource::field_ready(), "room_flags").unwrap().expect("loaded");
+        assert_eq!(v["ready"], false);
+        assert!(v["reason"].as_str().is_some_and(|r| !r.is_empty()), "{v}");
+        assert_eq!(v["flags"], json!([]));
     }
 
     #[test]
