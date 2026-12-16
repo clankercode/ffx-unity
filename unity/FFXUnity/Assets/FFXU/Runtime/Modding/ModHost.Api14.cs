@@ -22,7 +22,7 @@ namespace FFXU.Modding
             internal readonly List<ModHudPlate> HudPlates = new List<ModHudPlate>();
             internal readonly List<ModHudText> HudTexts = new List<ModHudText>();
             internal readonly HashSet<string> SettingsChosen = new HashSet<string>(StringComparer.Ordinal);
-        internal readonly List<ModSettingDef> SettingDefs = new List<ModSettingDef>();
+            internal readonly List<ModSettingDef> SettingDefs = new List<ModSettingDef>();
             internal Table SettingsData;
             internal int HudClearSeq;
             public IReadOnlyList<ModSettingDef> DeclaredSettings => SettingDefs;
