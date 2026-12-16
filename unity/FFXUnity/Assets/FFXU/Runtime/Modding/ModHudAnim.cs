@@ -253,6 +253,51 @@ namespace FFXU.Modding
     /// Host-driven bar fill, lagging chip, heal preview, smooth Overdrive ease, and form refill climb on real time
     /// (seconds). Zero allocations.
     /// </summary>
+    /// <summary>
+    /// Lane B429: how a plate's name fits its room. A name is never cut: it squeezes (narrower letters) and, on a plate
+    /// that follows a fiend and so has room to grow, the plate widens first. The owner's omeg00 report: ink plates cut
+    /// "BLACK ELEMENT…" at 720p because the name was measured with generic letter widths, not Cinzel's.
+    /// </summary>
+    public static class HudNameFit
+    {
+        /// <summary>A following plate squeezes its name this far before it widens.</summary>
+        public const float PreferredSqueeze = 0.85f;
+        /// <summary>No name is squeezed narrower than this against its height; past it, it shrinks whole.</summary>
+        public const float FloorSqueeze = 0.6f;
+        /// <summary>A following plate widens to at most this many times its own width.</summary>
+        public const float MaxGrow = 1.5f;
+
+        /// <summary>The horizontal squeeze for a name of <paramref name="nameW"/> pixels in <paramref name="room"/>.</summary>
+        public static float Squeeze(float nameW, float room) =>
+            nameW <= room || nameW <= 0f ? 1f : Mathf.Max(FloorSqueeze, room / nameW);
+
+        /// <summary>
+        /// The name's scale to fit <paramref name="room"/> whole: width first (down to <see cref="FloorSqueeze"/>), then
+        /// both ways, so the name's width x <paramref name="sx"/> never passes the room and it keeps its proportions past
+        /// the floor.
+        /// </summary>
+        public static void Fit(float nameW, float room, out float sx, out float sy)
+        {
+            sx = 1f; sy = 1f;
+            if (nameW <= 0f || nameW <= room) return;
+            float fit = Mathf.Max(0.05f, room / nameW);
+            sx = fit;
+            sy = fit >= FloorSqueeze ? 1f : fit / FloorSqueeze;
+        }
+
+        /// <summary>
+        /// The width a following plate needs so its name fits at <see cref="PreferredSqueeze"/>, between its own width and
+        /// <see cref="MaxGrow"/> times it. <paramref name="room"/> is the name's room at <paramref name="width"/>; the room
+        /// grows one for one with the plate.
+        /// </summary>
+        public static float GrownWidth(float width, float nameW, float room)
+        {
+            float need = nameW * PreferredSqueeze - room;
+            if (need <= 0f) return width;
+            return Mathf.Min(width + need, width * MaxGrow);
+        }
+    }
+
     public sealed class HudBarAnim
     {
         public const double DefaultChipHold = 0.60, DefaultChipDrain = 0.50, DefaultHealDur = 0.45;
