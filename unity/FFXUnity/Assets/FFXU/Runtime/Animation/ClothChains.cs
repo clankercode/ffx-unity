@@ -694,6 +694,9 @@ namespace FFXU.Runtime.Animation
         {
             var spec = st.Spec;
             Vector3 restVel = Vector3.ClampMagnitude((restTip - st.PrevRest[i]) / dt, 100f * worldScale);
+            // Review B442: smooth over one 30 Hz game update, as the party solver does, so a stop swings the same at
+            // every draw rate (drawn frames interpolate game updates, so the raw velocity changes in steps).
+            if (st.RestPrimed[i]) restVel = Looks.Hair.PartyHairSolver.SmoothRestVelocity(st.PrevRestVel[i], restVel, dt);
             Vector3 restAcc = st.RestPrimed[i] ? (restVel - st.PrevRestVel[i]) / dt : Vector3.zero;
             st.PrevRest[i] = restTip;
             st.PrevRestVel[i] = restVel;

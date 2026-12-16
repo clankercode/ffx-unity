@@ -1198,5 +1198,44 @@ namespace FFXU.Tests.EditMode
             }
             return mats;
         }
+        /// <summary>Review B442: the game moves the body in 30 Hz updates and draws frames in between, so the drawn rest
+        /// tip's velocity changes in steps. A stop must swing the hair the same at every draw rate: the rest tip's
+        /// acceleration has to be read over the game's step, not one drawn frame (a 144 fps spike was clamped away).</summary>
+        private static float StopSwingStepped(int fps)
+        {
+            var back = PartyHairProfile.Yuna.Chains[0];
+            var st = default(HairChainState);
+            var colliders = new HairColliders(Vector3.zero, 0f, false, Vector3.zero, Vector3.zero, Vector3.zero, 0f);
+            static float GameZ(float t)
+            {
+                if (t < 1.5f) return -12f * t;
+                float s = Mathf.Min(t - 1.5f, 0.15f);
+                return -12f * 1.5f - 12f * (s - s * s / 0.3f);
+            }
+            float dt = 1f / fps, before = 0f, min = float.MaxValue;
+            int frames = Mathf.RoundToInt(3f * fps);
+            for (int f = 0; f <= frames; f++)
+            {
+                float t = f * dt;
+                int k = Mathf.FloorToInt(t * 30f + 1e-4f);
+                float a = t * 30f - k;
+                float z = Mathf.Lerp(GameZ(k / 30f), GameZ((k + 1) / 30f), a);
+                var head = new Vector3(0f, 15f, z);
+                Vector3 d = PartyHairSolver.StepChain(ref st, back, head + new Vector3(0f, 0.7f, 0.55f),
+                    head + new Vector3(0f, -1.3f, 0.9f), colliders, dt, t, 0, snap: f == 0);
+                if (t < 1.5f) before = d.z;
+                else if (t < 2.3f) min = Mathf.Min(min, d.z);
+            }
+            return min - before;
+        }
+
+        [Test]
+        public void PartyHairStopSwingsTheSameAt30_60_144FpsWhenTheGameMovesIn30HzSteps()
+        {
+            float s30 = StopSwingStepped(30), s60 = StopSwingStepped(60), s144 = StopSwingStepped(144);
+            Assert.Less(s30, -0.1f, "the hair swings forward when she stops");
+            Assert.That(s60, Is.EqualTo(s30).Within(0.05f), $"60 fps swing {s60:F3} vs 30 fps {s30:F3}");
+            Assert.That(s144, Is.EqualTo(s30).Within(0.05f), $"144 fps swing {s144:F3} vs 30 fps {s30:F3}");
+        }
     }
 }
