@@ -139,9 +139,56 @@ namespace FFXU.Runtime
         internal const float CardCoreDisabled = 2f;
         internal static readonly int CardCoreCutId = Shader.PropertyToID("_CardCoreCut");
 
-        internal static bool UsesTwoPassCard(MaterialExtras x, bool character, State s) =>
+        /// <summary>
+        /// Lane B459: whether a card has a core at all: some texel whose alpha times <c>MaterialColour.a</c> reaches
+        /// <see cref="CardCoreCut"/>. A card with none (f176, the airship destination map's red route arrow, alpha 0.75
+        /// on every texel; s022 materials 0/4/5/6; w075: 6 of the 1,221 two-pass cards of 857 models) drew nothing in
+        /// <see cref="CardCorePassName"/> and only a fringe that writes no depth, so every blended draw after it (the
+        /// map's sheets at 3100+, the game's refraction water at 3790/3800, FFXU's Remastered water) painted over it
+        /// where the game's own pass, which writes depth, hides them. Such a card keeps the game's pass: one blended
+        /// draw with its depth write. <paramref name="textureMaxAlpha"/> below 0 is unknown: the card is taken to have
+        /// a core, as before.
+        /// </summary>
+        internal static bool HasCardCore(MaterialExtras x, float textureMaxAlpha) =>
+            textureMaxAlpha < 0f || textureMaxAlpha * x.Floats("MaterialColour", One)[3] >= CardCoreCut;
+
+        internal static bool UsesTwoPassCard(MaterialExtras x, bool character, State s, float textureMaxAlpha = -1f) =>
             character && IsOrderedCard(x) && !s.Post && s.Write
-            && s.Src == BlendMode.SrcAlpha && s.Dst == BlendMode.OneMinusSrcAlpha && s.Op == BlendOp.Add;
+            && s.Src == BlendMode.SrcAlpha && s.Dst == BlendMode.OneMinusSrcAlpha && s.Op == BlendOp.Add
+            && HasCardCore(x, textureMaxAlpha);
+
+        /// <summary>
+        /// Lane B459: the highest alpha of each texture the classic loader decoded (it reads every texel once, on the
+        /// decode worker). Textures it did not decode are looked up here as unknown, unless they are readable (tests).
+        /// </summary>
+        private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Texture2D, object> MaxAlphas = new();
+
+        internal static void NoteMaxAlpha(Texture2D texture, float maxAlpha)
+        {
+            MaxAlphas.Remove(texture);
+            MaxAlphas.Add(texture, maxAlpha);
+        }
+
+        /// <summary>Lane B459: the highest alpha of <paramref name="texture"/> (0..1), or −1 when it is not known.</summary>
+        internal static float MaxAlphaOf(Texture2D? texture)
+        {
+            if (texture == null) return -1f;
+            if (MaxAlphas.TryGetValue(texture, out var known)) return (float)known;
+            if (!texture.isReadable) return -1f;
+            byte max = 0;
+            foreach (var p in texture.GetPixels32()) if (p.a > max) { max = p.a; if (max == 255) break; }
+            float a = max / 255f;
+            MaxAlphas.Add(texture, a);
+            return a;
+        }
+
+        /// <summary>Lane B459: the highest alpha byte of an RGBA32 buffer, as 0..1.</summary>
+        internal static float MaxAlphaOf(byte[] rgba)
+        {
+            byte max = 0;
+            for (int i = 3; i < rgba.Length; i += 4) if (rgba[i] > max) { max = rgba[i]; if (max == 255) break; }
+            return max / 255f;
+        }
 
         internal static bool TryGetCardCorePass(Material? m, out int pass)
         {
@@ -272,7 +319,8 @@ namespace FFXU.Runtime
             if (blended) s = StateOf(x, false);
             else if (layer || character) s = StateOf(new MaterialExtras(), layer);
             if (coverage) { s.Blend = true; s.Src = BlendMode.SrcAlpha; s.Dst = BlendMode.OneMinusSrcAlpha; }
-            bool twoPassCard = UsesTwoPassCard(x, character, s);
+            // lane B459: a card with no texel at the core cut keeps the game's single blended pass with its depth write
+            bool twoPassCard = UsesTwoPassCard(x, character, s, character ? MaxAlphaOf(texture) : -1f);
             if (twoPassCard) s.Write = false;
             // lane B174: every other character material keeps FFXU's opaque, alpha-cut state but takes the game's own face
             // culling from its mapped pass (the game's DOUBLE_SIDED variant is "cull NONE": the flans' innards, robes, hair).
