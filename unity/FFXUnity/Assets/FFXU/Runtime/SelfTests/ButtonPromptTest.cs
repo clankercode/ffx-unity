@@ -19,7 +19,9 @@ namespace FFXU.Runtime.SelfTests
     /// button in each. It fails when nothing moves for 10 s, when its walk has not moved the player for 5 s, and after
     /// 400 s. <c>--prompt-line=TEXT</c> instead draws
     /// TEXT (the game's codes, e.g. <c>{09:30}{0b:32}: Go down.</c>) in a message window of the check's own at the
-    /// title, through the same layout, and takes the pictures of that.
+    /// title, through the same layout, and takes the pictures of that; with <c>--prompt-bare</c> as a plateless
+    /// line (lane B403: a line that names keys among its words is then pictured with their badges, both styles),
+    /// with <c>--prompt-pitched</c> in a window laid out at the game's line pitch (a blitzball list's).
     /// </summary>
     internal sealed class ButtonPromptTest : MonoBehaviour
     {
@@ -28,6 +30,7 @@ namespace FFXU.Runtime.SelfTests
         private readonly SelfTestProgress _stall = new("ButtonPrompt");
         private double _started, _nextPress, _nextTap;
         private int _shot = -1, _wait, _presses;
+        private bool _bare, _pitched;
         private double _titleAt, _nextLog;
         private string _dir = "", _line = "";
         private string? _inject;
@@ -46,7 +49,16 @@ namespace FFXU.Runtime.SelfTests
             _dir = Path.GetFullPath(Path.IsPathRooted(arg) ? arg : Path.Combine(Paths.Data, arg));
             Directory.CreateDirectory(_dir);
             _inject = GameSettings.Arg("prompt-line");
+            (_bare, _pitched) = StyleFor(Environment.GetCommandLineArgs());
         }
+
+        /// <summary>
+        /// The style <c>--prompt-line</c> is drawn in: both are flags that stand alone, so a value's reader never
+        /// finds them (they were read that way first: every "bare" and "pitched" still was a plate at the text's own
+        /// pitch).
+        /// </summary>
+        internal static (bool bare, bool pitched) StyleFor(string[] args) =>
+            (GameSettings.HasFlag(args, "prompt-bare"), GameSettings.HasFlag(args, "prompt-pitched"));
 
         private void LateUpdate()
         {
@@ -64,9 +76,11 @@ namespace FFXU.Runtime.SelfTests
             // of a check: the opening's stairs), once the title is up
             if (_inject != null && _shot < 0 && ui.Messages.TitleChoices.Cursor >= 0 && now - _titleAt > 1)
             {
-                ui.Messages.ShowForTest(_inject, 64, 300);
+                ui.Messages.TestPitched = _pitched;
+                ui.Messages.ShowForTest(_inject, 64, 300, bare: _bare);
                 _line = _inject; _shot = 0; _wait = 0;
-                Debug.Log($"ffx: button-prompt: drawn the line {_inject}");
+                Debug.Log($"ffx: button-prompt: drawn the line {_inject}{(_bare ? " (bare)" : "")}"
+                    + $"{(_pitched ? " (game pitch)" : "")}");
                 return;
             }
             if (!_pressed && _presses > 0 && ui.Messages.TitleChoices.Cursor < 0) { _pressed = true; _started = now; }

@@ -4005,3 +4005,56 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   Temple), Seymour Natus (Bevelle), Yunalesca (Zanarkand Dome), Jyscal's sending (Guadosalam); (c) the watcher fires
   on any drop of more than 0.01 in a row model's drawn alpha outside battle: a scene that dims a boss part-way would
   fire it (none known for mtgz02).
+- B443 speed-fixes LANDED 8fbdca981 (Opus-high review: land with follow-ups, 2 fixes: the cloister skip keeps a speed
+  picked by hand; the fold cap no longer flips 8/9 on a tick boundary; plus a skip-block census under the open-line
+  rule). Yunalesca ×4 13.0 vs 8.5 updates/s at −8% ticks/s, ×8 12.7 vs 9.2 at −11%; game clock unchanged. Owner check
+  403. Follow-ups: (a) dome04's voiced line held open at a wait has no developer save (owner check); (b) the `7b@N`
+  host-cost battle stalls at ×4 in both modes ("waiting for the battle to start"), a harness issue from before the
+  lane; (c) one cutscene-skip self-test cancel/restart flake in 3 runs (`TriggerCutsceneSkipForTest` returned Ignored
+  right after a cancel); (d) on the off run the tally's "game time" and the clip CSV disagree (the tally window holds
+  the battle start).
+- B454 scrollto-safe LANDED a8ffdd42d (65cf9e4c9; glm54-medium review: land with follow-ups, 2 fixes: ModActionsView.Tick
+  follows the cursor's row after a rebuild instead of dropping the re-scroll; the bare-ScrollTo scan reads all of
+  Assets/FFXU, skips comments, tests itself). From the owner's build 208 log (5 ArgumentExceptions). Batch 69 POSTLAND
+  OK. No owner check (log-only bug). Follow-ups: (a) Rebuild(false) keeps the cursor's index but never scrolls it into
+  view when a republish shifts rows above it; (b) the three shown-cursor list views could retry a skipped scroll on the
+  next frame.
+- B449 auto-sale-marks LANDED 8ca39ffe3 (6e3a4e0cb; glm54-high review: land with follow-ups, 6 fixes: arrival rule = free
+  slot taken or results-exchange swap only, never during loads/room changes/title/saves; a piece must be one the
+  table holds more of; one unmarked or favourite piece takes its kind off the remembered list (policy change, owner may
+  veto); v1 marks file seeds the list, corrupt/newer file never throws; Lua API 33 handler marks never dropped).
+  Native 956/0/2, EditMode 590/590, x-left devsave 79 PASS. Batch 70 POSTLAND OK. Follow-ups: (a) no live
+  full-inventory swap (gear-exchange self-test never swaps); (b) no shop purchase run (no devsave reaches a shop);
+  (c) a won piece identical to the held one swapped in with a full inventory is invisible to the watch; (d) a marks
+  file from a newer FFXU is rewritten as v2.
+- B451 navmap-radar-smooth LANDED d5eb34eff (609ae5b81; glm53-flash review: land with follow-ups, fix 30d21e7a1: a latched
+  cyclic loop stops drawing once the game stops stepping it). Cyclic 2D texture loops seen wrapping are drawn off a
+  real-time playhead at their ×1 rate with adjacent-frame blending (shared `TextureAnimations.cs`, map2d opt-in).
+  Retake CSVs: fixed ×1 blends on 359/365 frames, max step 0.33 frame; baseline sits on the 12° grid with 24° steps.
+  Probe ×1 0.51 / ×3 0.50 rev/s. Owner check 405. Follow-ups: (a) the `--airship-clip` capture records a dark frame
+  (mean ~8/255, only the probe HUD) for fixed and baseline alike, so the clips are unusable: fix the clip camera;
+  (b) Classic look not run live; (c) RULES: fetch runs into fresh dirs (`rsync -a` without `--delete` merged two runs
+  and made the first x1 clips byte-identical).
+
+- **B458 free-cam-pitch LANDED 185acee50** (glm53-flash lane, lead review: land, no fixes; 90/90). Free camera pitch
+  -89..89 via `CameraModes.PitchLimits(mode)`; First/Third keep -35..75. Owner check 406. No follow-ups.
+
+- **B446 mod-actions-scroll LANDED 09ed8f75b** (lead review: land with follow-ups, 1 fix 5c46b7a73: description 16 px
+  in a 44 px box, status 15 px in 22 px; 90/90). Rich rows and inline buttons pick on mouse PointerMove only, so a
+  scroll under a still pointer no longer moves the cursor back. Owner check 408. Follow-up: the lane's stills predate
+  the size fix.
+
+- **B452 capture-count LANDED 1eff56f82** (glm54 review: land with follow-ups, fix 8f9b23444: a kept place answers
+  only for the fiend kind drawn there; 321/321). `CAPTURED n/10` over the fiend. Owner check 407. Follow-ups:
+  (1) two fiends of one kind in one battler number inside the 1 s grace can't be told apart (needs a per-number
+  generation or identity hash); a capture the badge missed (mod reload) words one count low; (2) the frame allocates
+  ~0.7 KB/frame outside the mods' counter with capture-helper on (older than B452; candidates `ModHudView` badges);
+  (3) float words are not kept inside the canvas near side edges; (4) the grace is 1 s real time, a longer hitch
+  drops the word; (5) only 1/10 seen live; (6) `--capture-cost` prints mod windows as `labels`.
+
+- **B403 game-text-key-icons LANDED f404da311** (lead review: land with follow-ups, fix f34b2c33e: key badges placed
+  only when their inputs change, 4 → 0 allocations a game update; 268/269). A button code in a message window's text
+  is a glyph run with a badge on the baseline (`KeyRunText`, `MessageView.Rich`); 2622 codes in 8 languages
+  (`tools/button-codes.py`). Owner check 409. Follow-ups: (1) B465 plain labels still `[X]`; (2) no still from a real
+  game screen (the lane injected the exact texts at the title); (3) `PlaceRuns` still runs `Find` and the ink loop
+  before its skip (0 B, time only); (4) `<pos>`/`<line-height>` take screen pixels.

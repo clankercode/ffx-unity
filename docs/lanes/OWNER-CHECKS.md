@@ -2802,6 +2802,58 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      pyrefly bursts off his body as it fades. Classic shows nothing new.
      Result:
 
+403. **Back to ×1 is ×1; a cutscene skip taps through lines; heavy fights stay smooth** (B443 speed-fixes, 8fbdca981,
+     your 2026-12-16 reports on 202/203).
+     - In a cutscene at ×4 or ×8, set the speed back to ×1: it plays at ×1 (in 203 it dropped to about ×0.25).
+     - Skip the Zanarkand Dome cutscene (dome04) with Skip: the skip now presses through open dialogue lines as your
+       Confirm mashing did, and stops for real choices. No developer save reaches the voiced line you reported, so
+       please try that one.
+     - Run the Yunalesca fight at ×4 and ×8: animations move smoothly instead of in steps (the game clock still runs at
+       the speed you picked).
+     - In a cloister, pick ×8 by hand during a skip: it stays at ×8 afterwards.
+     Result:
+
+404. **Gear like gear you marked for sale is marked when you get it** (B449 auto-sale-marks, 8ca39ffe3, your 2026-12-16
+     request).
+     - Mark a piece for sale, then win, find or buy another just like it: it arrives marked, and the battle results
+       gear list shows the sale glyph on it. Settings has the switch (on by default).
+     - A piece you customize where it lies is not new gear and is never marked.
+     - Changed by the review, veto if you prefer the old rule: unmark (or favourite) any one piece of a kind and that
+       kind stops being auto-marked. Before, it only stopped once the last marked piece of the kind was unmarked.
+     Result:
+
+405. **The airship NavMap radar turns smoothly at its ×1 pace** (B451 navmap-radar-smooth, d5eb34eff, your 2026-12-16
+     screenshot).
+     - Open the airship destination screen at ×1, then at ×3: the radar sweep (bottom left) moves smoothly at your
+       frame rate, at the same speed both times (before, it stepped at ~15 frames a second and ran 3× faster at ×3).
+     - Please also look at it once in Classic (F7): the review could not run that view.
+     Result:
+
+406. **The free camera looks nearly straight up and down** (B458 free-cam-pitch, 185acee50, your 2026-12-16 request).
+     - Switch to the free camera and look up with the mouse or right stick: it now goes to 89° up (before it stopped
+       at 35°), and to 89° down. It should never flip over at the top.
+     - First- and third-person cameras keep their old limits.
+
+407. **CAPTURED says which capture it was** (B452 capture-count). Settings › Mods: turn on "capture-helper". Equip a
+     Capture weapon and capture a fiend: the word over the fiend reads `CAPTURED 7/10`, the fiend kind's count after
+     the capture over ten, and should sit well over the fiend with both effects (*Soft ring* and *Net*). Kill two of a
+     kind with one hit: one word says 6/10 and the other 7/10. The capture that fills a kind says 10/10.
+     Result:
+
+408. **Mod action lists scroll one row at a time** (B446 mod-actions-scroll, 09ed8f75b). Esc → Mods → a mod with many
+     actions (Save Editor › Ronso Rages): hold the pointer over the list and press Down several times. The cursor
+     moves one row each press and never jumps back. The description and status lines under the list keep their
+     height whatever they say, and their text is as easy to read as the rows.
+     Result:
+
+409. **Game texts show a key badge, not a grey box** (B403 game-text-key-icons, f404da311, your 2026-12-16 reports).
+     Play with a keyboard, then an Xbox and a PlayStation pad, at Interface scale 100 % and 150 %. Wherever a game
+     message, choice, tutorial or blitzball help names a button (the Via Purifico "C: Confirm direction" hint, the
+     blitzball "Press C to select.", the tutorials, the warp list), the button is a small key badge in your device's
+     label and the look's key colour, on the words' baseline, with no grey box and no square brackets. Battle and menu
+     help lines still show `[X]` (B465).
+     Result:
+
 ## Done
 
 291. **Zanarkand cloister skip lands you at Spectral Keeper** (B321 zanarkand-cloister, 0c1f5f322). Enter the Zanarkand
