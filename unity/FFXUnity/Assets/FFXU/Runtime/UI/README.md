@@ -792,7 +792,10 @@ the damage numbers, and `BattleMenuView.Cover` hides the target marks.
     one label of the list's, kept at the full size (`MenuList.BaseWidth`): measured on a row's own label at
     whatever size it showed, the estimate changed with the size it was asked from, and a row whose two answers
     differed changed shape on every layout pass for good (the lane's review). A size the layout finds too wide
-    for a name is not given to it again while the room is the same (`Row.FitFloor`). Checks:
+    for a name is not given to it again while the room is the same (`Row.FitFloor`). The check after a layout
+    is told by the size the label shows against its tier's, not by the size at its last applying (a list shown
+    twice over at one size was never checked again, and the game's longest Japanese name stayed one size too
+    large at UI 100 %). Checks:
     `BattleMenuTargetNameTests` (every fiend name of every language, UI 85/100/150 %, 16:9 and 4:3, the widest
     party names, and a row in the update its name and HP change); live: `--selftest-battle-ui-small` stages such
     rows (`BattleMenuView.StagedTargets`), asks each frame from the 8th to the 90th, fails with the rows as then
