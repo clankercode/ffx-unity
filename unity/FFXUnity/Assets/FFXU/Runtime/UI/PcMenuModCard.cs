@@ -88,8 +88,10 @@ namespace FFXU.Runtime.UI
             internal Label? ListSummary;
             internal readonly List<VisualElement> ListBoxes = new List<VisualElement>();
             internal readonly List<Label> ListTexts = new List<Label>();
-            internal string? ListStamp; // what the lines last showed
-            internal double ListReadAt = double.MinValue; // when the lines were read last
+            // Review B485: the list the lines last showed. A read that gives the same lines again
+            // (ModsPage.ModSettingList.SameLinesAs) changes nothing, so a sync at rest builds nothing.
+            internal bool ListShownOnce;
+            internal ModsPage.ModSettingList ListShown;
 
             internal VisualElement FocusElement => Choice?.Root ?? (VisualElement?)Button ?? Inner;
         }
@@ -475,7 +477,6 @@ namespace FFXU.Runtime.UI
             }
         }
 
-        private const double ListReadEveryMs = 500d; // a list row reads its lines again at most this often
         private const int RelayoutFrames = 3; // the frame the lines take, and one either side
 
         internal void RefreshSettingValues(bool force, double now = 0d)
@@ -485,7 +486,7 @@ namespace FFXU.Runtime.UI
                 var entry = _activeSettings[i];
                 if (entry.List != null)
                 {
-                    RefreshList(entry, force, now);
+                    RefreshList(entry);
                     continue;
                 }
                 if (entry.Choice != null)
@@ -773,24 +774,22 @@ namespace FFXU.Runtime.UI
         }
 
         /// <summary>
-        /// Lane B485: a list row reads its lines again at most every <see cref="ListReadEveryMs"/> while its card shows. The
-        /// same lines are left as they are, so a card at rest builds nothing.
+        /// Lane B485: a list row shows what its <see cref="ModsPage.ModSetting.ReadList"/> gives, each time the card is
+        /// synced (the page opens, a mod's state changes on it). Review B485: a read that shows the same lines as the
+        /// ones shown (<see cref="ModsPage.ModSettingList.SameLinesAs"/>) leaves them as they are, so a card at rest
+        /// builds nothing. There is no throttle: a sync a moment after a read is shown too.
         /// </summary>
-        private void RefreshList(SettingEntry e, bool force, double now)
+        private void RefreshList(SettingEntry e)
         {
-            if (!force && now < e.ListReadAt) return;
-            e.ListReadAt = now + ListReadEveryMs;
             var list = e.Model.ReadList != null ? e.Model.ReadList() : default;
+            if (e.ListShownOnce && e.ListShown.SameLinesAs(list)) return;
+            e.ListShownOnce = true;
+            e.ListShown = list;
             var rows = list.Rows;
             int n = rows?.Length ?? 0;
             string note = n == 0 ? list.Note ?? "" : "";
-            var sb = new System.Text.StringBuilder(192);
-            sb.Append(list.Summary).Append('\n').Append(note).Append('\n');
-            for (int i = 0; i < n; i++) sb.Append(rows![i].Found ? '+' : '-').Append(rows[i].Text).Append('\n');
-            string stamp = sb.ToString();
-            if (stamp == e.ListStamp) return;
-            e.ListStamp = stamp;
-            Ui.Text(e.ListSummary!, list.Summary ?? "");
+            string summary = list.Summary ?? "";
+            Ui.Text(e.ListSummary!, summary);
             int lines = Math.Max(n, note.Length > 0 ? 1 : 0);
             while (e.ListBoxes.Count < lines) AddListLine(e);
             for (int i = 0; i < e.ListBoxes.Count; i++)

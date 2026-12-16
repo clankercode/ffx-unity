@@ -177,6 +177,11 @@ namespace FFXU.Modding
         /// it has no rows (<c>empty</c>). Nothing of it is a choice, so it holds no value and nothing is saved.</summary>
         internal DynValue Rows, Summary;
         public string EmptyText = "";
+        /// <summary>
+        /// Review B485: what the row last gave, and the host run of its mod it was asked at
+        /// (<c>ModHost.ReadModSettingList</c>).
+        /// </summary>
+        internal ModListCache ListCache;
     }
 
     /// <summary>One RGB color triple (0xRRGGBB) for vertical 3-stop gradients.</summary>

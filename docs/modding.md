@@ -2115,8 +2115,14 @@ It holds no value, is not saved, and has no cursor row: nothing on it can be cho
 
 `rows()` and `summary()` run like the mod's other handlers: under its event budget, and the same failures stop it. A
 `rows()` that returns anything but a table of `{ text, found }` rows (or `nil`) stops the mod, and the card shows the
-reason where the list would be. Both are called when the card makes the row and then, while the card shows, at most
-twice a second: keep the work out of them. The bundled mod answers from its last `progress()` read.
+reason where the list would be. Both are called when the card makes the row, and again each time *Settings › Mods* syncs
+its cards: when it opens, and whenever a mod's state or settings change on it (a mod is loaded, switched on or off, or
+stops; a setting changes). The page does not poll a card that stays as it is, and the mod is asked again **only after
+its own code ran since the last call**: a handler, a task's slice, a menu action, a setting's `on_change`, another
+mod's `eval_condition` of its condition. So the list shows what the mod's code last made: keep what it needs in the
+mod's own variables, as the bundled mod keeps its last `progress()` read. A list that must follow something which
+changes without any of the mod's handlers running needs a handler for it (`update` runs once a game update). Keep the
+work out of both: a mod with an `update` handler is asked at every sync.
 
 `kind = "list"` in a mod below API 42 stops the mod when it loads: `ffxu.ui.settings: kind 'list' is mod API 42`.
 

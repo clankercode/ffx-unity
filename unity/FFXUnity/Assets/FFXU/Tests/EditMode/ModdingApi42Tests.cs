@@ -1,7 +1,7 @@
 // FFXU (lane B485, jecht-sphere-ten): mod API 42 tests. The list row of ffxu.ui.settings (its rows, summary and empty
-// line; a bad answer stops the mod as its other handlers' do; none of it below API 42), ffxu.jecht_spheres.progress's
-// fourth answer with what a mod of API 37 still gets, the settings file keeping only what the player set, and the
-// Settings › Mods card drawing a list row.
+// line; a bad answer stops the mod as its other handlers' do; asked again only after the mod's own code ran, review
+// B485; none of it below API 42), ffxu.jecht_spheres.progress's fourth answer with what a mod of API 37 still gets, the
+// settings file keeping only what the player set, and the Settings › Mods card drawing a list row.
 using System;
 using System.IO;
 using FFXU.Modding;
@@ -78,6 +78,90 @@ namespace FFXU.Tests
             host = Load();
             Assert.That(host.Find("m41").Running, Is.False, "kind 'list' is mod API 42");
             Assert.That(host.Find("m41").Error, Does.Contain("mod API 42"));
+            host.UnloadAll();
+        }
+
+        [Test]
+        public void Api42AListRowIsAskedAgainOnlyAfterTheModRan()
+        {
+            // Review B485: Settings › Mods reads a card's list row again each time it syncs the card (the page opened,
+            // a mod's state changed on it). A mod at rest is not asked again for it: the host gives what it last gave,
+            // the same rows (so the card builds nothing: ModsPageUiTests). It is asked once the mod's own code ran
+            // since: a handler, a task's slice, another mod's eval of its condition.
+            Write("lister", @"
+                local n, asks = 0, 0
+                local AREAS = { 'Besaid', 'S.S. Liki', 'Luca' }
+                ffxu.ui.settings({
+                    { key = 'things', label = 'Things', kind = 'list', empty = 'none',
+                      summary = function() return n .. ' / 3' end,
+                      rows = function()
+                        asks = asks + 1
+                        local rows = {}
+                        for i = 1, 3 do rows[i] = { text = AREAS[i], found = i <= n } end
+                        return rows
+                      end },
+                })
+                ffxu.on('battle_start', function() n = math.min(n + 1, 3) end)
+                ffxu.on('map_loaded', function() ffxu.log('asked ' .. asks) end)
+                ffxu.task(function() n = 3 end)
+                ffxu.autobattle.register_condition('forget', function(ctx) n = 0 return true end)
+            ", Toml("lister", 42));
+            Write("asker", "ffxu.on('update', function() ffxu.log('cond '\n"
+                + ".. tostring(ffxu.autobattle.eval_condition('forget', {}))) end)", Toml("asker", 42));
+            var host = Load();
+            Assert.That(host.Find("lister").Running, Is.True, host.Find("lister").Error);
+            Assert.That(host.Find("asker").Running, Is.True, host.Find("asker").Error);
+            // the mod says itself how often its rows() ran (a map_loaded handler runs Lua, so it counts as the mod
+            // running)
+            void Asked(int times)
+            {
+                host.Fire(ModEvent.MapLoaded);
+                Assert.That(_services.Logs("lister"), Does.Contain("asked " + times), "how often rows() ran");
+            }
+
+            var first = host.ReadModSettingList("lister", "things");
+            Assert.That(Texts(first), Is.EqualTo(new[] { "Besaid", "S.S. Liki", "Luca" }));
+            Assert.That(Found(first), Is.EqualTo(new[] { false, false, false }));
+            Assert.That(first.Summary, Is.EqualTo("0 / 3"));
+
+            // at rest: read after read gives what the first read gave, and Lua is not asked again
+            for (int i = 0; i < 5; i++)
+            {
+                var again = host.ReadModSettingList("lister", "things");
+                Assert.That(again.Rows, Is.SameAs(first.Rows), "the same rows: a card showing them builds nothing");
+                Assert.That(again.Summary, Is.SameAs(first.Summary));
+            }
+            Allocations.None("a list row read again while its mod is at rest",
+                () => host.ReadModSettingList("lister", "things"));
+            Asked(1);
+
+            // the mod ran and its list is the same: asked once more, and the card still gets the rows it has
+            var same = host.ReadModSettingList("lister", "things");
+            Assert.That(same.Rows, Is.SameAs(first.Rows), "the same lines are the same rows");
+            Asked(2);
+
+            // a handler found one: asked, and the rows are new ones
+            host.Fire(ModEvent.BattleStart);
+            var second = host.ReadModSettingList("lister", "things");
+            Assert.That(Found(second), Is.EqualTo(new[] { true, false, false }));
+            Assert.That(second.Summary, Is.EqualTo("1 / 3"));
+            Assert.That(second.Rows, Is.Not.SameAs(first.Rows));
+            Assert.That(host.ReadModSettingList("lister", "things").Rows, Is.SameAs(second.Rows), "at rest again");
+            Asked(3);
+
+            // a task's slice ran
+            host.ResumeTasks();
+            var third = host.ReadModSettingList("lister", "things");
+            Assert.That(Found(third), Is.EqualTo(new[] { true, true, true }));
+            Assert.That(third.Summary, Is.EqualTo("3 / 3"));
+
+            // another mod evaluated this mod's condition: its function ran too
+            host.Fire(ModEvent.Update);
+            Assert.That(_services.Logs("asker"), Does.Contain("cond true"));
+            var fourth = host.ReadModSettingList("lister", "things");
+            Assert.That(Found(fourth), Is.EqualTo(new[] { false, false, false }), "the condition forgot them all");
+            Assert.That(fourth.Summary, Is.EqualTo("0 / 3"));
+            Asked(5);
             host.UnloadAll();
         }
 
@@ -166,12 +250,12 @@ namespace FFXU.Tests
             };
             var ui = new PcMenuModCard(card, _ => { }, _ => { }, (c, e, d) => { }, (c, e, i) => { },
                 startExpanded: true, animateAppear: false, now: 0);
-            ui.SyncFromModel(card, 0, false); // the constructor made the rows from the card's first model
+            int made = reads;
+            Assert.That(made, Is.GreaterThanOrEqualTo(1), "read when the row was made");
             var entry = ui.ActiveSettings[0];
             Assert.That(entry.List, Is.Not.Null);
             Assert.That(entry.List!.childCount, Is.EqualTo(2), "a line a row");
             Assert.That(entry.ListSummary!.text, Is.EqualTo("1 / 2"), "the summary at the right of the label");
-            Assert.That(reads, Is.EqualTo(1), "read once when the row was made");
             Assert.That(entry.ListTexts[0].text, Is.EqualTo("One"));
             Assert.That(entry.ListBoxes[0].ClassListContains("pc-mod-list-box-on"), Is.True, "found: the box is filled");
             Assert.That(entry.ListBoxes[1].ClassListContains("pc-mod-list-box-on"), Is.False);
@@ -179,12 +263,15 @@ namespace FFXU.Tests
             Assert.That(entry.ListTexts[1].style.opacity.value, Is.EqualTo(0.55f).Within(0.001f), "not found: dimmed");
             Assert.That(entry.FocusElement.focusable, Is.False, "nothing on a list row takes the focus");
 
-            // at rest nothing is read again before half a second; then the rows are read, and changed in place
-            ui.SyncFromModel(card, 400, false);
-            Assert.That(reads, Is.EqualTo(1), "no read inside half a second");
+            // Review B485: every sync reads the rows again, however soon after the last one. The times are seconds, as
+            // the page's are (Time.realtimeSinceStartup): the lane's card held reads back for "500 ms" counted against
+            // them, so for 500 s after the first read a list row was never read again. Its test passed 400, 600 and
+            // 1200 here, and could not see it.
+            ui.SyncFromModel(card, 0.4, false);
+            Assert.That(reads, Is.EqualTo(made + 1), "read again at the next sync, soon after the first");
             second = true;
-            ui.SyncFromModel(card, 600, false);
-            Assert.That(reads, Is.EqualTo(2));
+            ui.SyncFromModel(card, 0.6, false);
+            Assert.That(reads, Is.EqualTo(made + 2));
             Assert.That(entry.ListTexts[1].text, Is.EqualTo("Two"));
             Assert.That(entry.ListBoxes[1].ClassListContains("pc-mod-list-box-on"), Is.True);
             Assert.That(entry.ListSummary!.text, Is.EqualTo("2 / 2"));
@@ -192,8 +279,8 @@ namespace FFXU.Tests
 
             // no rows: the note is the first line, the others are hidden
             none = true;
-            ui.SyncFromModel(card, 1200, false);
-            Assert.That(reads, Is.EqualTo(3));
+            ui.SyncFromModel(card, 0.7, false);
+            Assert.That(reads, Is.EqualTo(made + 3));
             Assert.That(entry.ListTexts[0].text, Is.EqualTo("no game"));
             Assert.That(entry.ListTexts[0].style.opacity.value, Is.EqualTo(0.55f).Within(0.001f));
             Assert.That(entry.ListBoxes[1].parent!.style.display.value, Is.EqualTo(DisplayStyle.None), "no line for a row that is not there");
