@@ -1,6 +1,7 @@
 // FFXU (lane B474, bridge-shadow): which room triangles over the walk mesh cast, and the cut map surfaces' caster pass.
 using System.Collections.Generic;
 using FFXU.Runtime;
+using FFXU.Runtime.Allocation;
 using FFXU.Runtime.Looks;
 using NUnit.Framework;
 using UnityEngine;
@@ -198,6 +199,36 @@ namespace FFXU.Tests.EditMode
                 Assert.IsFalse(deck.GetShaderPassEnabled("ShadowCaster"));
             }
             finally { Object.DestroyImmediate(deck); LiveLook.ResetForTest(classic: false, pinned: false); }
+        }
+
+        [Test]
+        public void DrawingTheCastersEachFrameAllocatesNothing()
+        {
+            // the x-left bench (mihn05, bvyt10) showed +0.6 KB a frame from Renderer.sharedMaterials, a new array per call
+            LiveLook.ResetForTest(classic: false, pinned: false);
+            var deck = MapMaterial(BlendMode.SrcAlpha, BlendMode.OneMinusSrcAlpha, .5f);
+            ShadowSettings.Material(deck, "map");
+            var go = new GameObject("bridge");
+            try
+            {
+                var r = go.AddComponent<MeshRenderer>();
+                r.sharedMaterials = new[] { deck, deck };
+                r.shadowCastingMode = ShadowCastingMode.Off;
+                var verts = new[] { Vector3.zero, Vector3.right, Vector3.forward, Vector3.one };
+                var data = OverheadCasters.Compact(new[] { new[] { 0, 1, 2 }, new[] { 1, 3, 2 } }, verts, null, null, null, null);
+                OverheadCasterView.AddForTest(r, data);
+                for (int i = 0; i < 4; i++) OverheadCasterView.DrawForTest();
+                Assert.That(OverheadCasterView.Draws, Is.EqualTo(2), "both submeshes go to the shadow map");
+                if (!AllocCounter.Available) Assert.Ignore("no allocation counter in this editor");
+                long bytes = FFXU.Tests.Allocations.LeastBytes(() =>
+                {
+                    long before = AllocCounter.TotalBytes();
+                    for (int i = 0; i < 64; i++) OverheadCasterView.DrawForTest();
+                    return AllocCounter.Since(before);
+                });
+                Assert.That(bytes, Is.EqualTo(0L), $"64 frames of caster draws allocated {bytes} bytes");
+            }
+            finally { OverheadCasterView.Clear(); Object.DestroyImmediate(go); Object.DestroyImmediate(deck); }
         }
 
         private static Material MapMaterial(BlendMode src, BlendMode dst, float cut)
