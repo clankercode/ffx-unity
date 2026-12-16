@@ -10,6 +10,7 @@ namespace FFXU.Runtime
     /// <see cref="Looks.ModelDetail.ProceduralBlink.Shut"/> for models with lids, the closed-eye frame through
     /// <see cref="CharacterTextureAnimations"/> for the game's own models). The same test as the KO bodies' (dead, or a
     /// self-test's simulated KO), so the eyes shut whether or not ragdolls are on. No allocation.
+    /// The Classic look keeps the game's own eyes (as it keeps the game's own KO poses): no one is shut there.
     /// </summary>
     internal static class KoEyes
     {
@@ -17,7 +18,7 @@ namespace FFXU.Runtime
         public static void Slots(Snapshot? s, HashSet<ushort> slots)
         {
             slots.Clear();
-            if (s == null || !s.World.Battle) return;
+            if (s == null || !s.World.Battle || Looks.LiveLook.Classic) return;
             foreach (var b in s.Battlers)
             {
                 if (b.Index >= UI.BattleHudView.FirstMonster) continue;
