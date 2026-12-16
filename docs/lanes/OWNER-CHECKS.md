@@ -3048,6 +3048,15 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      at most small shadows under overhangs. Classic is unchanged.
      Result:
 
+437. **The Esc menu's map preview is never a white box** (B471 pause-map-white, 22432c85d). During a cutscene, open
+     the Esc menu, go to Settings (or any sub-page), file two bug reports from there, then Back to Home: the room map
+     is drawn where it was, no white box. Do the same once after minimising and restoring the window while the menu is
+     open, and once on the field in any room with a map. Close and reopen the menu: the map is still there. File a bug
+     report from Home: the map in its screenshot is the one the page shows. Watch a movie and open the Aeons page: the
+     pictures draw as before, with no flash of an empty picture. If a map ever fails to come back, its frame is empty
+     after about 6 s, never white.
+     Result:
+
 ## Done
 
 291. **Zanarkand cloister skip lands you at Spectral Keeper** (B321 zanarkand-cloister, 0c1f5f322). Enter the Zanarkand
