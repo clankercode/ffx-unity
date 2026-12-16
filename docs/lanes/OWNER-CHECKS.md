@@ -3019,11 +3019,12 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      shrunk (the dress counted as height). Now: she is as tall as the others with her feet on the card line, and the
      hem stops at the card. Lulu is slightly taller than before. Long weapons (Tidus, Auron) still stay in their cell.
 
-433. **CAPTURED stays over the battle's last fiend** (B478 captured-last-fiend, SHA). Settings › Mods: turn on
+433. **CAPTURED stays over the battle's last fiend** (B478 captured-last-fiend, 0ca95e9dd). Settings › Mods: turn on
      "capture-helper". Equip a Capture weapon and capture the only fiend of a battle (Garuda in `kino01_a`), at ×1 and
      at ×4: `CAPTURED n/10` shows over the fiend and stays about two seconds, over the results once the battle has
      ended; the battle's end does not take it off, whichever fiend of a longer battle was captured last. A capture
-     in the middle of a battle reads as before (owner checks 399 and 407).
+     in the middle of a battle reads as before (owner checks 399 and 407). Known: the word draws under the results'
+     panels, so once the panel is fully up it is faint behind the glass (×4, two fiends); say if it should sit on top.
      Result:
 
 ## Done

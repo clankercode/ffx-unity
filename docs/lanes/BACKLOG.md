@@ -4347,3 +4347,14 @@ Sonnet-medium review: land, no code fixes (171/171). Menu figures fit by the rig
 the cloth code's own list); weapon extent unchanged. Owner check 432. Follow-ups:
 1. `ResidentModelCache` (loading showcase) still frames by mesh points, so Lulu's skirt counts: own small lane.
 2. The two new tests were not re-run on the old framing by the review (lane: half-height 2.84 vs 1.42).
+
+## B478 captured-last-fiend: LANDED 0ca95e9dd (lane b8db32556)
+glm54-high review: land with follow-ups (4 fixes: only words over the results, over-results flag reset on rebuild,
+`UnloadAll` ends the 2.5 s grace, self-test stills on the word's own clock); 376/376, post-land 383/383. Owner check
+433. Follow-ups (REVIEW.md a-j):
+1. The word draws under the results' panels: faint behind the glass once the panel is up (lead saw ×4 two fiends).
+2. At ×4 with one fiend the word is already fading (alpha 0.42-0.49) when the results come; shows from ×2 up only.
+3. Self-test clip path still mixes real and word clocks (`CaptureHelperSelfTest.cs` ~648-670).
+4. A load into the same map inside a word's 2.11 s does not clear it; per-mod `Reload(id)` keeps the grace.
+5. Fix B (flag reset on rebuild/dispose) has no test; the words-only rule has no live run with a second HUD mod.
+6. The owner's Garuda `25,0,6` in `kino01_a` not run live.
