@@ -318,5 +318,94 @@ namespace FFXU.Tests.EditMode
                 "a check the meter does not know: its failing run says \"not measured\". Add its flag to SelfTestRates.IsCheckRun:\n  "
                 + string.Join("\n  ", unmeasured));
         }
+
+        [Test]
+        public void AClockThatGoesBackwardsKeepsNothingAndNamesNoNegativeRate()
+        {
+            var meter = new RateMeter();
+            meter.Start(100.0, 1000, 500);
+            Assert.That(meter.Sample(99.0, 990, 495), Is.False, "a reading before the last one is not kept");
+            Assert.That(meter.Sample(100.5, 1030, 515), Is.False, "nor one less than a second after it");
+            Assert.That(meter.Count, Is.EqualTo(1));
+            Assert.That(meter.Sample(101.0, 1060, 530), Is.True);
+
+            // Asked at a time before its readings: nothing was measured over nothing, not a negative rate.
+            Assert.That(meter.Line(98.0, 980, 490), Is.EqualTo(Prefix
+                + "updates/s 0.0, fps 0.0, over the last 0.0 s (and since start: updates/s 0.0, fps 0.0 over 0.0 s)"));
+        }
+
+        [Test]
+        public void APausedGameShowsItsFramesAndNoUpdates()
+        {
+            var meter = new RateMeter();
+            meter.Start(0, 0, 900);
+            meter.Sample(1.0, 60, 900); // paused: the game stands still while the player draws on
+            meter.Sample(2.0, 120, 900);
+            meter.Sample(3.0, 180, 900);
+
+            Assert.That(meter.Line(3.5, 210, 900), Is.EqualTo(Prefix
+                + "updates/s 0.0, fps 60.0, over the last 3.5 s (and since start: updates/s 0.0, fps 60.0 over 3.5 s)"),
+                "real time keeps the readings coming under Time.timeScale 0, and the line tells a pause (frames, no updates) from a stall");
+        }
+
+        [Test]
+        public void OddReadingsThrowNothing()
+        {
+            var meter = new RateMeter();
+            meter.Start(double.NaN, 0, 0);
+            Assert.That(meter.Sample(double.NaN, 1, 1), Is.False);
+            Assert.That(meter.Line(double.NaN, 1, 1), Is.EqualTo(Prefix
+                + "updates/s 0.0, fps 0.0, over the last 0.0 s (and since start: updates/s 0.0, fps 0.0 over 0.0 s)"));
+
+            meter.Start(0, long.MinValue, long.MinValue);
+            Assert.That(meter.Sample(1.0, long.MaxValue, long.MaxValue), Is.True);
+            string? line = null;
+            Assert.DoesNotThrow(() => line = meter.Line(2.0, long.MinValue, long.MinValue), "counts past their range");
+            Assert.DoesNotThrow(() => line = meter.Line(double.PositiveInfinity, long.MaxValue, 0), "a time past all reading");
+            Assert.That(line, Does.StartWith(Prefix), "the meter still answers after all that");
+        }
+
+        [Test]
+        public void ASampleAndItsQueriesAllocateNothing()
+        {
+            var meter = new RateMeter();
+            meter.Start(0, 0, 0);
+            long updates = 0;
+            Allocations.None("the rates meter: a sample and its two queries", () =>
+            {
+                for (int second = 1; second <= 40; second++) // three turns of the ring
+                {
+                    updates += 30;
+                    meter.Sample(second, second * 60L, updates);
+                }
+                meter.Recent(40.5, 2500, updates);
+                meter.SinceStart(40.5, 2500, updates);
+            });
+        }
+
+        // The review's experiment (EditMode): an exception thrown by an Application.logMessageReceived handler does not come
+        // out of Debug.Log, so a handler that cannot read the line cannot keep SelfTestExit.Quit from quitting. This holds it.
+        [Test]
+        public void AHostileLogHandlerDoesNotKeepTheFailingLineFromBeingWritten()
+        {
+            SelfTestRates.Start(0, 0, 0);
+            Application.LogCallback bomb = (message, stack, type) =>
+            {
+                if (message.StartsWith("ffx selftest rates", StringComparison.Ordinal))
+                    throw new InvalidOperationException("a log handler that cannot read the line");
+            };
+            Application.logMessageReceived += bomb;
+#pragma warning disable CS0618
+            LogAssert.ignoreFailingMessages = true;
+#pragma warning restore CS0618
+            try { Assert.DoesNotThrow(() => SelfTestRates.LogFailingRun()); }
+            finally
+            {
+                Application.logMessageReceived -= bomb;
+#pragma warning disable CS0618
+                LogAssert.ignoreFailingMessages = false;
+#pragma warning restore CS0618
+            }
+        }
     }
 }
