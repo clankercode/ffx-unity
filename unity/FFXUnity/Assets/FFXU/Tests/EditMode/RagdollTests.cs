@@ -559,6 +559,33 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void OnLandAHitIsAKickAtOnceAsBeforeAndOnlyABodyInWaterMakesItAWave()
+        {
+            // B462 review: land is unchanged: with every limp body in air, Blast kicks at once (no wave), and air carries
+            // no current, turn or tether, so Float (only ever called for water) has nothing to add there either
+            using var scene = new Scene();
+            RagdollBody Made(in RagdollMedium medium)
+            {
+                var k = Humanoid();
+                var plan = RagdollPlan.Build(k.Parents.ToArray(), k.Bind, k.Skin, 18f);
+                var holder = new GameObject("holder"); scene.Owned.Add(holder);
+                var rig = new RagdollRig(plan, Bones(k, holder.transform, scene), holder.transform, false, 70);
+                rig.SetMedium(medium);
+                return new RagdollBody { Rig = rig };
+            }
+            var dry = new List<RagdollBody> { Made(RagdollMedium.Air), Made(RagdollMedium.Air) };
+            Assert.That(RagdollDirector.Travels(dry), Is.False, "on land a hit is a kick at once, as before");
+            Assert.That(RagdollDirector.Travels(new List<RagdollBody>()), Is.False);
+            var wet = Made(RagdollMedium.Under);
+            dry.Add(wet);
+            Assert.That(RagdollDirector.Travels(dry), Is.True, "a body in water: the push travels as a wave");
+            wet.Returning = true;
+            Assert.That(RagdollDirector.Travels(dry), Is.False, "a body standing up again is not lying in the water");
+            var air = RagdollMedium.Air;
+            Assert.That((air.Water, air.Flow, air.Turn, air.Tether), Is.EqualTo((false, 0f, 0f, 0f)), "air has no current");
+        }
+
+        [Test]
         public void ABigHitSendsAWaveThatReachesNearBodiesFirstAndFarOnesLater()
         {
             // lane B462: a disturbance travels: a body 20 units off feels it at 20/FrontSpeed s, one 60 off three times

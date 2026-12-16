@@ -1128,6 +1128,17 @@ namespace FFXU.Runtime.Battle.Ragdolls
         }
 
         /// <summary>Pushes the bodies within <paramref name="reach"/> of <paramref name="at"/> outward and a little up.</summary>
+        /// <summary>
+        /// Lane B462: a hit's push travels as a wave (<see cref="RagdollWaves"/>, only the body hit kicked at once) when any
+        /// limp body lies in water; otherwise every body in reach is kicked at once, as before B462 (land: no change).
+        /// </summary>
+        internal static bool Travels(IReadOnlyList<RagdollBody> bodies)
+        {
+            for (int i = 0; i < bodies.Count; i++)
+                if (bodies[i].Rig is { } r && !bodies[i].Returning && r.Broken == null && r.Medium.Water) return true;
+            return false;
+        }
+
         internal void Blast(Vector3 at, float reach, float speed, string why, int directBattler = -1, Vector3? attackerPos = null, float splashSpeed = -1f)
         {
             // lane B278: a push from a place, reach or speed PhysX can't take is not given (a NaN kick crashes the step)
@@ -1136,8 +1147,7 @@ namespace FFXU.Runtime.Battle.Ragdolls
             float loggedSpeed = 0f;
             // lane B462: under water the push of a hit or a landing travels through the water: a front spreads from where
             // it began and moves each body as it passes (nearer first); only the body hit directly is kicked at once
-            bool travels = false;
-            foreach (var body in _bodies) if (body.Rig is { } r && !body.Returning && r.Broken == null && r.Medium.Water) { travels = true; break; }
+            bool travels = Travels(_bodies);
             float waveSpeed = splashSpeed >= 0f ? splashSpeed : speed;
             if (travels && waveSpeed > 0f)
             {
