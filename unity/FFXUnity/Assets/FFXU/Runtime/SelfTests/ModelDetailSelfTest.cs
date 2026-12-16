@@ -977,7 +977,7 @@ namespace FFXU.Runtime
             double deadline = Time.realtimeSinceStartupAsDouble + 60.0;
             double nextTap = 0, targetOpenAt = -1, aimedAt = -10;
             bool sawLivingEnemy = false;
-            bool captured = false;
+            bool captured = false, idleShot = false;
             while (Time.realtimeSinceStartupAsDouble < deadline)
             {
                 yield return null;
@@ -1003,10 +1003,7 @@ namespace FFXU.Runtime
                         world.CloseUp = null;
                         yield return new WaitForEndOfFrame();
                         yield return SavePng(Path.Combine(Path.GetFullPath(_shotDir), $"{_prefix}-victory-x2-full.png"));
-                        if (FindActor(vs, "c002") is { } vy)
-                            yield return CaptureSingleActor(host, world, vs, vy, $"{_prefix}-victory-x2-c002-body.png", "victory");
-                        if (FindActor(vs, "c007") is { } vr)
-                            yield return CaptureSingleActor(host, world, vs, vr, $"{_prefix}-victory-x2-c007-body.png", "victory");
+                        yield return CaptureViews(host, world, vs, "victory-x2", "victory");
                     }
                     break;
                 }
@@ -1029,6 +1026,13 @@ namespace FFXU.Runtime
                 aimedAt = -10;
                 if (es.Menus.BattleWindow == 0 || es.Menus.BattleDepth != 0 || data.View.ActingActor != BattleView.NoActor || !ui.Battle.PanelOpen)
                     continue;
+                if (!idleShot && _shotDir.Length > 0)
+                {
+                    // Lane B482: the battle stance with weapons in hand, before the first command.
+                    idleShot = true;
+                    yield return CaptureViews(host, world, es, "idle", "idle");
+                    continue;
+                }
                 if (now >= nextTap)
                 {
                     if (ui.Battle.Commands.Cursor > 0) host.Tap(CommandList.Up);
@@ -1039,13 +1043,32 @@ namespace FFXU.Runtime
             Finish(captured, captured ? $"victory pose captured (prefix {_prefix})" : "did not reach victory pose");
         }
 
-        private IEnumerator CaptureSingleActor(GameHost host, StateView3D world, Snapshot snap, Actor actor, string fileName, string label)
+        /// <summary>
+        /// Lane B482: every requested close view (not "full") of each --md-actors actor found in battle, named
+        /// <c>{prefix}-{tag}-{actor}-{view}.png</c>.
+        /// </summary>
+        private IEnumerator CaptureViews(GameHost host, StateView3D world, Snapshot snap, string tag, string label)
+        {
+            var models = _actorFilter.Length > 0 ? _actorFilter : new[] { "c002", "c007" };
+            foreach (var model in models)
+            {
+                if (FindActor(snap, model) is not { } a) continue;
+                foreach (var v in _views)
+                {
+                    if (v == "full") continue;
+                    yield return CaptureSingleActor(host, world, snap, a, $"{_prefix}-{tag}-{model}-{v}.png", label, v);
+                }
+            }
+        }
+
+        private IEnumerator CaptureSingleActor(GameHost host, StateView3D world, Snapshot snap, Actor actor, string fileName, string label,
+            string view = "body")
         {
             if (_shotDir.Length == 0) yield break;
             bool paused = host.Game != null && host.Game.SetPaused(true);
             for (int i = 0; i < 2; i++) yield return null;
             HideUiForCloseups(true);
-            if (ComputeCamera(actor, world, "body", 0f, out var from, out var at, out float fov))
+            if (ComputeCamera(actor, world, view, 0f, out var from, out var at, out float fov))
             {
                 world.CloseUpFov = fov;
                 world.CloseUp = (from, at);
