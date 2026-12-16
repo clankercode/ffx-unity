@@ -8,6 +8,7 @@ using System.Text;
 using Unity.Profiling;
 using UnityEngine;
 using UnityEngine.InputSystem;
+using UnityEngine.InputSystem.LowLevel;
 
 namespace FFXU.Runtime.RoomMap
 {
@@ -97,12 +98,110 @@ namespace FFXU.Runtime.RoomMap
             // the room's people and props load a moment after the room
             double settle = Time.realtimeSinceStartupAsDouble + (double.TryParse(GameSettings.Arg("map-settle"), NumberStyles.Float, CultureInfo.InvariantCulture, out var seconds) ? seconds : 4);
             while (Time.realtimeSinceStartupAsDouble < settle) yield return null;
-            if (_bench != null) yield return Bench(map, host, _bench);
+            if (BuildFlavor.IsDev && GameSettings.Arg("selftest-minimap-dev") is { } dev) yield return CheckDrawer(map, host, dev, Late);
+            else if (_bench != null) yield return Bench(map, host, _bench);
             else if (_chestCheck != null) yield return ChestCheck(map, host, _chestCheck, Late);
             else if (_primerCheck != null) yield return PrimerCheck(map, host, _primerCheck, Late);
             else if (_fogCheck != null) yield return FogCheck(map, host, _fogCheck, Late);
             else if (_fogClip != null) yield return FogClip(map, host, _fogClip, Late);
             else yield return Shots(map, host, _shots!);
+        }
+
+        private IEnumerator CheckDrawer(MapView map, GameHost host, string dir, Func<bool> late)
+        {
+            var keys = InputSystem.AddDevice<Keyboard>();
+            var mouse = InputSystem.AddDevice<Mouse>();
+            void Press(Key key) => InputSystem.QueueStateEvent(keys, new KeyboardState(key));
+            void Release() => InputSystem.QueueStateEvent(keys, new KeyboardState());
+            void Point(Vector2 at, bool down) => InputSystem.QueueStateEvent(mouse,
+                new MouseState { position = map.DevScreen(at) }.WithButton(MouseButton.Left, down));
+            var end = new WaitForEndOfFrame();
+            IEnumerator Sample(string phase)
+            {
+                map.Cost = default; map.Measure = true;
+                for (int i = 0; i < 90; i++) yield return null;
+                map.Measure = false;
+                var c = map.Cost;
+                Debug.Log($"map tools {phase} {c.Frames} frames: {c.Ticks * 1e6 / System.Diagnostics.Stopwatch.Frequency / c.Frames:F2} us, {c.Bytes} B total");
+            }
+            Press(Key.M); yield return null; Release();
+            double until = Time.realtimeSinceStartupAsDouble + 5;
+            while (map.State.Current != MapOpenState.Phase.Open && Time.realtimeSinceStartupAsDouble < until) yield return null;
+            if (!map.HoldsPause || !map.ArrowOnPanel.HasValue) { Finish(false, "map failed to open"); yield break; }
+            yield return Sample("closed");
+            var clip = new UI.Battle.Overdrive.FrameClip(Path.Combine(Paths.Data, dir), 360);
+            IEnumerator Take(int n)
+            {
+                for (int i = 0; i < n; i++) { yield return end; clip.Frame(host.View.Current!.Update); }
+            }
+            Vector2 from = map.DevArrow, target = default, miss = default;
+            Vector3 expected = default;
+            bool moved = false, refused = false;
+            var room = host.View.Current!.World.Map;
+            try
+            {
+                yield return Take(12);
+                Press(Key.Backquote); yield return Take(1); Release(); yield return Take(36);
+                if (map.Drawer is not { } d || !d.Motion.HoldsGame || d.Enabled || d.Nav == null)
+                { Finish(false, $"drawer failed: held {map.HoldsPause}, paused {host.Game!.IsPaused}, messages {host.View.Current!.Messages.Count}"); yield break; }
+                Press(Key.Enter); yield return Take(1); Release(); yield return Take(23);
+                if (!d.Enabled) { Finish(false, "switch off"); yield break; }
+                yield return Sample("open");
+                float best = float.MaxValue, nearestMiss = float.MaxValue;
+                for (int y = 120; y < map.DevSize.y - 100; y += 14)
+                    for (int x = 130; x < map.DevSize.x - 130; x += 14)
+                    {
+                        var at = new Vector2(x,y);
+                        float score = Mathf.Abs(Vector2.Distance(from, at) - 180);
+                        if (score < best && map.DevHit(at, out var hit) && Vector3.Distance(map.PlayerAt, hit.Point) > 14 &&
+                            map.DevHit(at + Vector2.one * 3, out _) && map.DevHit(at - Vector2.one * 3, out _))
+                        { best = score; target = at; expected = hit.Point; }
+                    }
+                for (int y = 140; y < map.DevSize.y - 100; y += 18)
+                    for (int x = 290; x < map.DevSize.x - 290; x += 18)
+                    {
+                        var at = new Vector2(x,y);
+                        float score = Mathf.Abs(Vector2.Distance(target, at) - 210);
+                        if (score < nearestMiss && !map.DevHit(at, out _) && !map.DevHit(at + Vector2.one * 6, out _) && !map.DevHit(at - Vector2.one * 6, out _))
+                        { nearestMiss = score; miss = at; }
+                    }
+                if (target == default || miss == default) { Finish(false, "no test targets"); yield break; }
+                Debug.Log($"map tools {room} {Screen.width}x{Screen.height}: {from} -> {target} ({expected}), miss {miss}");
+                IEnumerator Drag(Vector2 a, Vector2 b)
+                {
+                    Point(a, false); yield return Take(12);
+                    for (int i = 0; i <= 48; i++)
+                    {
+                        Point(Vector2.Lerp(a, b, Mathf.SmoothStep(0, 1, i / 48f)), true);
+                        yield return end; clip.Frame(host.View.Current!.Update);
+                    }
+                    yield return Take(14);
+                    Debug.Log($"map tools dragging {d.Dragging} cursor {d.Cursor}, valid {d.Valid}, triangle {d.Hit.Triangle}, point {d.Hit.Point}");
+                    Point(b, false); yield return Take(18);
+                }
+                yield return Drag(from, target);
+                moved = d.Valid && !d.Dragging && Vector3.Distance(map.PlayerAt, expected) < 2;
+                if (moved) expected = map.PlayerAt;
+                yield return Drag(map.DevArrow, miss);
+                refused = !d.Valid && !d.Dragging && d.Pulse > 0 && map.PlayerAt == expected;
+                Press(Key.Backquote); yield return Take(1); Release(); yield return Take(40);
+                Debug.Log($"map tools closed {!d.Motion.Active}, map {map.State.Current}, moved {moved}, refused {refused}, clip {clip.Frames} skipped {clip.Skipped}");
+                while (clip.Pending > 0 && !late()) yield return null;
+                if (d.Motion.Active || !map.HoldsPause || !moved || !refused || late()) { Finish(false, "drawer sequence"); yield break; }
+            }
+            finally { clip.Close(); InputSystem.RemoveDevice(keys); InputSystem.RemoveDevice(mouse); }
+            uint update = host.View.Current!.Update;
+            map.State.Close();
+            while (!late() && (map.State.Active || host.View.Current!.Update < update + 5)) yield return null;
+            foreach (var actor in host.View.Current!.Actors)
+                if (actor.Player)
+                {
+                    var actual = GameStateView.FieldPoint(actor.Position);
+                    Finish(!late() && host.View.Current.World.Map == room && Vector3.Distance(actual, expected) < 2,
+                        $"map tools resumed: actual {actual}, expected {expected}");
+                    yield break;
+                }
+            Finish(false, "no resumed player");
         }
 
         private static bool Number(string text, out int value) => text.StartsWith("0x", StringComparison.OrdinalIgnoreCase)
