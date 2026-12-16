@@ -150,6 +150,11 @@ namespace FFXU.Runtime
         /// </summary>
         private readonly Dictionary<ushort, (uint Key, Layer Rect)> _eyes = new();
         private readonly TargetState _shut = new() { LayerCount = 1, Flags = FlagUvMode };
+        /// <summary>B462 review: the slots whose eye target showed the closed-eye frame at their last <see cref="Apply"/>.</summary>
+        private readonly HashSet<ushort> _shownShut = new();
+
+        /// <summary>B462 review (self-test eye lines): true when <paramref name="slot"/>'s closed-eye frame was drawn last.</summary>
+        internal bool ShowsClosedEye(ushort slot) => _shownShut.Contains(slot);
         private int _uploadRevision = 1;
 
         internal int ActiveSlotCount => _bySlot.Count;
@@ -318,6 +323,7 @@ namespace FFXU.Runtime
             ref ulong appliedHash,
             bool closed = false)
         {
+            _shownShut.Remove(slot);
             if (instance == null || instance.Parts.Count == 0) return;
 
             // Only apply when the visual model matches the game model whose Mat_CTA UV layout is running.
@@ -348,6 +354,7 @@ namespace FFXU.Runtime
                 _shut.Layers[0] = new Layer((ushort)bank.ClosedEye, r.Tx, r.Ty, r.Sx, r.Sy);
             }
             else shutMaterial = -1;
+            if (shutMaterial >= 0) _shownShut.Add(slot);
             if (!any && shutMaterial < 0)
             {
                 if (appliedHash != 0) ClearInstance(instance, ref appliedHash, bank);

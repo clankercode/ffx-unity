@@ -4037,6 +4037,18 @@ namespace FFXU.Runtime
 
         internal ClassicLibrary.Instance? ActorModel(ushort slot) => _actors.TryGetValue(slot, out var node) ? node.Instance : null;
 
+        /// <summary>
+        /// B462 review, for the ragdoll self-test's face stills only: what slot <paramref name="slot"/>'s eyes are doing
+        /// this frame (KO eyes on or off, how far its lids are closed and why, the game's own eye layers). Allocates.
+        /// </summary>
+        internal string EyeReport(ushort slot)
+        {
+            if (!_actors.TryGetValue(slot, out var n)) return "no actor";
+            string lids = n.Blink is { } b ? $"lid bones closed {b.LastWeight:F2} (KO shut part {b.ShutWeight:F2})" : "no lid bones";
+            return $"{n.Model} (game {n.GameModel}): KO eyes {(_koEyes.Contains(slot) ? "ON" : "off")}, {lids}, "
+                + $"closed-eye frame drawn {_charTexAnim.ShowsClosedEye(slot)}, game eye layers [{_charTexAnim.DescribeSlot(slot)}]";
+        }
+
         /// <summary>Lane B159: per-room geometry audit counts comparing game drawn state vs FFXU drawn state.</summary>
         internal readonly struct SceneGeometryAudit
         {

@@ -83,6 +83,11 @@ namespace FFXU.Runtime.Looks.ModelDetail
         /// </summary>
         internal bool Shut { get; set; }
 
+        /// <summary>B462 review (self-test eye lines): how far the lids were closed at the last tick (0 open, 1 the full
+        /// close angle), whether by a blink or by <see cref="Shut"/>; and the KO shut part alone.</summary>
+        internal float LastWeight { get; private set; }
+        internal float ShutWeight => _shutWeight;
+
         private ProceduralBlink(Transform[] lids, Quaternion[] rest, float closeAngleDeg, int seed)
         {
             _lids = lids;
@@ -188,6 +193,7 @@ namespace FFXU.Runtime.Looks.ModelDetail
 
             float shut = _shutWeight * _shutWeight * (3f - 2f * _shutWeight);
             float w = Mathf.Max(EvaluateWeight(_phase), shut);
+            LastWeight = w;
             if (w <= 1e-4f)
             {
                 if (_blinking)
