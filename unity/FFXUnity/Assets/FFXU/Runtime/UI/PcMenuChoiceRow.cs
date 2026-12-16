@@ -337,8 +337,9 @@ namespace FFXU.Runtime.UI
         /// <summary>
         /// The self-check's reading of the row as laid out now (in the player, after a layout pass). <paramref name="fits"/>
         /// is false, and the text says what is wrong, when a label is not whole inside its button or a button is not inside
-        /// its row, or the row not inside its page's width; the text also says how the row wrapped (the buttons beside the
-        /// name or under it, on how many lines).
+        /// its row, or the row not inside its page's width; when the row shows a chip (a note), the chip beside its name
+        /// on the name's line (lane B461); the text also says how the row wrapped (the buttons beside the name or under
+        /// it, on how many lines).
         /// </summary>
         internal string LayoutReport(out bool fits)
         {
@@ -379,6 +380,17 @@ namespace FFXU.Runtime.UI
             }
             if (lines > 2) { fits = false; text.Append($" the buttons take {lines} lines (at most 2 do)"); }
             var name = _name.worldBound;
+            // Lane B461: the chip (a note such as "Classic (Classic look)") is on the name's line, after the name, whole
+            // inside the row (the owner, 2026-12-16: chips "on the next line instead of same line")
+            var chip = _note.worldBound;
+            bool chipBeside = _note.resolvedStyle.display == DisplayStyle.None
+                || name.xMax <= chip.xMin + 0.5f && chip.yMin >= name.yMin - 0.5f && chip.yMax <= name.yMax + 0.5f;
+            if (!chipBeside || chip.xMax > row.xMax + 0.5f)
+            {
+                fits = false;
+                text.Append($" the chip '{_note.text}' {chip.xMin:0.0}..{chip.xMax:0.0} x {chip.yMin:0.0}..{chip.yMax:0.0} is not beside the name"
+                    + $" {name.xMin:0.0}..{name.xMax:0.0} x {name.yMin:0.0}..{name.yMax:0.0} in a header {_name.parent.layout.width:0.0} wide of the row {row.xMin:0.0}..{row.xMax:0.0};");
+            }
             var first = _buttons[0].worldBound;
             bool beside = name.xMax <= first.xMin + 0.5f && name.yMax >= first.yMin - 0.5f && name.yMin <= first.yMax + 0.5f;
             return text.Insert(0, $"{_buttons.Length} buttons {(beside ? "beside the name" : "under the name")} on {lines} line(s), "

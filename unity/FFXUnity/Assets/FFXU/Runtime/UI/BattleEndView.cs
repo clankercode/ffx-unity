@@ -188,7 +188,6 @@ namespace FFXU.Runtime.UI
         private ResultsSizeAnimator _trayHeightAnim, _trayMarginAnim, _trayOpacityAnim;
         private ResultsSizeAnimator _exchangeAnim, _spoilsHeightAnim;
         private ResultsSizeAnimator _fullHeightAnim, _fullMarginAnim, _fullOpacityAnim;
-        private ResultsSizeAnimator _stolenHeightAnim, _stolenMarginAnim, _stolenOpacityAnim;
         private ResultsSizeAnimator _doneOpacityAnim, _backOpacityAnim;
         private bool _firstOpenRender, _apHeightLocked, _spoilsHeightLocked;
         private int _apColsTarget = 1, _apColsShown = 1;
@@ -210,7 +209,6 @@ namespace FFXU.Runtime.UI
         private float _appliedTrayH = -1f, _appliedTrayM = -1f, _appliedTrayO = -1f, _appliedGridScale = -1f, _lastGridMaxW;
         private float _appliedExchange = -1f, _appliedSpoilsH = -1f;
         private float _appliedFullH = -1f, _appliedFullM = -1f, _appliedFullO = -1f, _appliedFullTextO = -1f;
-        private float _appliedStolenH = -1f, _appliedStolenM = -1f, _appliedStolenO = -1f;
         private float _appliedDoneO = -1f, _appliedBackO = -1f;
         private readonly bool[] _rowSeen = new bool[ResultsModel.MaxMembers];
         private readonly int[] _memberSlotOrder = new int[ResultsModel.MaxMembers];
@@ -351,7 +349,6 @@ namespace FFXU.Runtime.UI
                     || _trayHeightAnim.Active || _trayMarginAnim.Active || _trayOpacityAnim.Active
                     || _exchangeAnim.Active || _spoilsHeightAnim.Active
                     || _fullHeightAnim.Active || _fullMarginAnim.Active || _fullOpacityAnim.Active
-                    || _stolenHeightAnim.Active || _stolenMarginAnim.Active || _stolenOpacityAnim.Active
                     || _doneOpacityAnim.Active || _backOpacityAnim.Active)
                     return true;
                 for (int i = 0; i < _rows.Length; i++) if (_rows[i].IsAnimating) return true;
@@ -400,7 +397,7 @@ namespace FFXU.Runtime.UI
                 + _noGearHeightAnim.MaxCurveStep(stepDt) + trayStep;
             float spoilsStep = Math.Max(_spoilsHeightAnim.MaxCurveStep(stepDt), Math.Max(gilStep, Math.Max(itemsStep, gearStep)));
             float fullStep = _fullHeightAnim.MaxCurveStep(stepDt) + _fullMarginAnim.MaxCurveStep(stepDt);
-            float stolenStep = _stolenHeightAnim.MaxCurveStep(stepDt) + _stolenMarginAnim.MaxCurveStep(stepDt);
+            float stolenStep = 0f; // lane B461: the stolen card is a column of the spoils; it has no curve of its own
             float panelStep = _appearAnim.MaxCurveStep(stepDt) * 16f + _headMarginAnim.MaxCurveStep(stepDt)
                 + apStep + spoilsStep + fullStep + stolenStep;
             float spoilsW = _spoils.layout.width > 1f ? _spoils.layout.width : 1046f;
@@ -549,7 +546,7 @@ namespace FFXU.Runtime.UI
             // trickle-down: the gear rows stop their clicks, and the panel must still see the ones they don't use
             _panel.RegisterCallback<ClickEvent>(OnClick, TrickleDown.TrickleDown);
             _head = Box(_panel, "br-head");
-            Ui.Label(_head, "ui-title", "Battle results");
+            _title = Ui.Label(_head, "ui-title", "Battle results");
             _phase = Ui.Label(_head, "br-phase");
 
             _apSection = Box(_panel, "br-members");
@@ -649,12 +646,15 @@ namespace FFXU.Runtime.UI
                 }
             });
 
-            // Lane B430: what the party stole in the battle, apart from the spoils (the game pays a steal into the
-            // bag at once, so its own results never list it)
-            _stolenBox = Box(_panel, "br-stolen-box");
+            // Lane B430/B461: what the party stole in the battle, apart from the spoils (the game pays a steal into
+            // the bag at once, so its own results never list it): a card of the spoils row, made like its other cards
+            _stolenBox = Column(_spoils, "Stolen", out _stolenHead);
+            _stolenBox.AddToClassList("br-stolen-box");
+            _stolenHead.AddToClassList("br-stolen-head");
+            var stolenAt = _gearColumn.parent;
+            if (stolenAt != null) stolenAt.Insert(Math.Max(0, stolenAt.IndexOf(_gearColumn)), _stolenBox);
             _stolen = Box(_stolenBox, "br-stolen");
             _stolenHeadRow = Box(_stolen, "br-stolen-head-row");
-            _stolenHead = Ui.Label(_stolenHeadRow, "br-stolen-head", "Stolen");
             _stolenMore = Ui.Label(_stolenHeadRow, "br-stolen-more");
             _stolenRows = Box(_stolen, "br-stolen-rows");
             for (int i = 0; i < _stolenItems.Length; i++) _stolenItems[i] = new StolenRow(_stolenRows);
@@ -821,6 +821,10 @@ namespace FFXU.Runtime.UI
             var r = BattleData.Shared.Results;
             bool growth = BattleData.Shared.Available;
             if (Staged != null) { _stagedResults.Update(Staged, view, StagedAllowLeave); r = _stagedResults; growth = true; }
+            // Lane B461: a battle's results carry the party's rows. A chest's gear exchange opens the same screen with
+            // no battle behind it and none of a battle's own fields: no rows, so no steals, no AP heading, no overkills
+            // (the game clears its own: gil, drops, AP; the steals stayed on the native side until the next battle)
+            bool battle = e.Rows.Count > 0;
 
             _count = Math.Min(r.Count, _rows.Length);
             bool snapInitial = _firstOpenRender;
@@ -922,7 +926,7 @@ namespace FFXU.Runtime.UI
                 }
             }
             // overkills are the battle's, not a character's: said once, in the head, with what they were worth
-            Ui.Show(_bonus, r.Overkills > 0);
+            Ui.Show(_bonus, battle && r.Overkills > 0);
             long bonus = (long)r.Overkills << 32 | r.OverkillAp;
             if (r.Overkills > 0 && bonus != _bonusKey)
             {
@@ -974,7 +978,7 @@ namespace FFXU.Runtime.UI
             }
             float fullTargetH = e.GearFull ? EstimateFullHeight(fullText) : 0f;
 
-            RenderStolen(s, text, view, snapInitial, fullTargetH);
+            RenderStolen(view, battle);
             if (_exchange && !_wasExchange)
             {
                 _firstExchangeRender = true;
@@ -1067,7 +1071,13 @@ namespace FFXU.Runtime.UI
                 bool cursorMoved = gameAbs != _lastGameHeldAbs;
                 if (cursorMoved && !_firstExchangeRender) _heldHoverRow = -1;
                 _lastGameHeldAbs = gameAbs;
-                PresentHeldWindow(s, text, e, view, scope, gameAbs, pinCursor: _firstExchangeRender || cursorMoved);
+                // Lane B461: the first frame of an exchange (and the first of a reading the Tick asks for, once the
+                // column has grown narrower than the rows were read at) presents the whole list for one reading,
+                // which fixes its rows' one height
+                if (_firstExchangeRender) { _heldTwoLine = false; _heldParts.ForceLines = null; _heldMeasuring = true; }
+                if (_heldMeasureWanted) { _heldMeasureWanted = false; _heldMeasuring = true; }
+                if (_heldMeasuring) PresentHeldAll(s, text, view, scope);
+                else PresentHeldWindow(s, text, e, view, scope, gameAbs, pinCursor: cursorMoved);
                 _firstExchangeRender = false;
                 held = _heldNames.Count > 0;
             }
@@ -1116,12 +1126,21 @@ namespace FFXU.Runtime.UI
                 _spoilsHeightAnim.SetTarget(tgtSpoilsH);
             }
 
+            // Lane B461: the stolen card takes its rows from the spoils' height (it may have asked for more above)
+            LayoutStolen(s, text, ComputeSpoilsTargetHeight(wantExchangeCols, tight, items, _gearNames.Count, _lastHeldCount,
+                gilCounting, fullTargetH));
+
             // TkBtlEndCtrl: 0xb..0xd count the AP, 0x14..0x18 the gil; Confirm finishes a count at once
             bool apCounting = !r.ApDone && state >= 0xb && state <= 0xd;
             bool counting = apCounting || r.GilLeft > 0 && state >= 0x14 && state <= 0x18;
             int active = _exchange ? 3 : !r.ApDone ? 0 : r.GilLeft > 0 ? 1 : 2;
             Ui.Text(_phase, _exchange ? "Gear exchange" : apCounting ? "Counting AP" : counting ? "Counting gil"
                 : r.Done ? "All counted" : r.ApDone ? "AP counted" : "Results");
+            // Lane B461: a chest's gear exchange is no battle's results: its title says what it is, alone, and nothing
+            // of a battle's is on it
+            Ui.Text(_title, battle ? "Battle results" : "Gear exchange");
+            Ui.Show(_phase, battle);
+            Ui.Show(_apSection, battle);
             _phase.EnableInClassList("br-phase-busy", counting);
             _apSection.EnableInClassList(Active, active == 0);
             _gilSection.EnableInClassList(Active, active == 1);
@@ -1156,41 +1175,40 @@ namespace FFXU.Runtime.UI
                 FirstOpenMs = (System.Diagnostics.Stopwatch.GetTimestamp() - openingStart) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
         }
 
-        /// <summary>The most steal rows the STOLEN band lists (the rest are counted up in its heading).</summary>
+        /// <summary>The most steal rows the STOLEN card lists (the rest are counted up in its heading).</summary>
         internal const int MaxStolenRows = 8;
-        private const float StolenMargin = 10f, StolenMarginShort = 6f, StolenPadV = 10f, StolenHeadH = 22f;
-        private const float StolenRowNormalH = 32f, StolenRowTightH = 28f, StolenRowShortH = 26f;
-        /// <summary>What the spoils keep for themselves when the band picks how many rows fit below them.</summary>
-        private const float StolenSpareSpoilsH = 120f;
-        /// <summary>Whole rows the gear exchange's held list keeps under an open STOLEN band (lane B430's review).</summary>
-        private const int HeldRowsUnderBand = 2;
-        /// <summary>
-        /// Px the held list's chrome estimate and the spoils budget leave uncounted between them (the review of lane
-        /// B430 measured 2 px for the title's top margin and 2 px of the budget at 150%), kept free under the band.
-        /// </summary>
-        private const float HeldFitSlack = 4f;
+        /// <summary>A stolen row is two lines: the item with its count, and under it the thief behind a mark.</summary>
+        private const float StolenRowNormalH = 46f, StolenRowTightH = 42f, StolenRowShortH = 38f, StolenMoreH = 20f;
         private readonly VisualElement _stolenBox, _stolen, _stolenHeadRow, _stolenRows;
-        private readonly Label _stolenHead, _stolenMore;
+        private readonly Label _title, _stolenHead, _stolenMore;
         private readonly StolenRow[] _stolenItems = new StolenRow[MaxStolenRows];
         private List<StolenLine> _stolenLines = new(), _stolenOrder = new();
         private long _stolenKey = -1;
-        private int _stolenRowsShown;
+        private int _stolenRowsShown, _stolenTotal;
         private string _stolenLanguage;
         private readonly string[] _thiefNames = new string[BattleView.MaxBattlers];
         private int _thiefNamesVersion = -1;
         private string _thiefLanguage;
+        private bool _heldMeasuring, _heldMeasureWanted, _heldTwoLine;
+        private float _heldHave;
+        private float _heldWidthSeen;
+        private int _heldStill;
+        /// <summary>Lane B461, for the checks: the title as shown ("Battle results", or a chest exchange's own).</summary>
+        internal string TitleText => _title.text;
+        /// <summary>Lane B461, for the checks: the held list's rows run on two lines for this open.</summary>
+        internal bool HeldRowsTwoLine => _heldTwoLine;
 
-        /// <summary>One steal of the band: a thief's item with its added-up count, or the thief's added-up gil.</summary>
+        /// <summary>One steal of the card: a thief's item with its added-up count, or the thief's added-up gil.</summary>
         private struct StolenLine
         {
             internal int Actor, Item, Count, Gil;
         }
 
-        /// <summary>For the checks: the STOLEN band's element.</summary>
+        /// <summary>For the checks: the STOLEN card's element.</summary>
         internal VisualElement StolenElement => _stolenBox;
-        /// <summary>For the checks: how many rows the band shows.</summary>
+        /// <summary>For the checks: how many rows the card shows.</summary>
         internal int StolenRowsShown => _stolenRowsShown;
-        /// <summary>For the checks: the steals the band lists, <c>thief:0xITEM xN</c> or <c>thief:N gil</c>, joined by " | ".</summary>
+        /// <summary>For the checks: the steals the card lists, <c>thief:0xITEM xN</c> or <c>thief:N gil</c>, joined by " | ".</summary>
         internal string StolenText
         {
             get
@@ -1210,44 +1228,42 @@ namespace FFXU.Runtime.UI
 
         private float StolenRowHeight() => _shortViewport ? StolenRowShortH : _count > 4 ? StolenRowTightH : StolenRowNormalH;
 
+        /// <summary>The card's padding and border, and its title with its rule.</summary>
+        private float StolenCardChrome => (_shortViewport ? 13f : 17f) + WonTitleBlockHeight;
+
         /// <summary>
-        /// How many steal rows fit below the spoils. On the results page, once the band's own padding and heading
-        /// are paid for, the spoils keep <see cref="StolenSpareSpoilsH"/>; one row always fits. Read before the
-        /// spoils' 80 px floor, so a short panel never gets more rows than it has room for.
-        /// In the gear exchange (lane B386) the spoils are the held list, whose title and two "more" labels leave
-        /// less than that reserve at a large UI scale (the review of lane B430 found the list's one forced row cut
-        /// off at 150% under a long band): there the band is cut back to whole rows until the held list keeps its
-        /// chrome and <see cref="HeldRowsUnderBand"/> whole rows, counted from the same budget as the list's own fit.
+        /// Lane B461: the stolen card's height for <paramref name="rows"/> rows, its "+N more" line counted while
+        /// rows are left out (0 while the card is closed).
         /// </summary>
-        private int StolenMaxRows(float fullTargetH)
+        private float StolenCardHeight(int rows) => rows <= 0 ? 0f
+            : StolenCardChrome + rows * StolenRowHeight() + (rows < _stolenTotal ? StolenMoreH : 0f);
+
+        /// <summary>
+        /// Lane B461: how many of <paramref name="total"/> steals fit a spoils row <paramref name="spoilsH"/> high:
+        /// the card takes its rows from the spoils' height, and one row always fits.
+        /// </summary>
+        private int StolenRowsThatFit(float spoilsH, int total)
         {
-            bool tight = _count > 4;
-            if (!_exchange)
-            {
-                float spare = SpoilsBudget(false, tight, 0f) + StolenBlockHeight()
-                    - StolenSpareSpoilsH - StolenPadV - StolenHeadH;
-                return Math.Clamp(1 + (int)Math.Floor(spare / StolenRowHeight()), 1, MaxStolenRows);
-            }
-            float budget = SpoilsBudget(true, tight, fullTargetH) + StolenBlockHeight();
-            float margin = _shortViewport ? StolenMarginShort : StolenMargin;
-            float band = margin + StolenPadV + StolenHeadH;
-            float held = Math.Min(ComputeHeldChromeHeight() + HeldRowsUnderBand * HeldRowHeight(tight) + HeldFitSlack,
-                budget - band - StolenRowHeight());
-            int rows = (int)Math.Floor((budget - held - band) / StolenRowHeight());
-            return Math.Clamp(rows, 1, MaxStolenRows);
+            if (total <= 0) return 0;
+            float room = spoilsH - StolenCardChrome;
+            int rows = (int)Math.Floor(room / StolenRowHeight());
+            if (rows < total) rows = (int)Math.Floor((room - StolenMoreH) / StolenRowHeight());
+            return Math.Clamp(rows, 1, Math.Min(total, MaxStolenRows));
         }
 
         /// <summary>
         /// Lane B430: the battle's steals (<see cref="BattleView.Stolen"/>, read from the game's own hit records: a
-        /// Steal's or Mug's item with its count, Mug's gil) as the STOLEN band below the spoils: one row per thief
-        /// and item (counts added up), then each thief's gil. The game pays a steal into the bag at once, so the
-        /// spoils' own lists never show it: the band has its own accent and never feeds the 3D spoil tray. The spoils
-        /// keep their height first; rows that do not fit are counted up in the heading.
+        /// Steal's or Mug's item with its count, Mug's gil) as the STOLEN card of the spoils row (lane B461: a band
+        /// across the panel before, the owner: "much too wide ... it should integrate nicely with the existing
+        /// design"): one row per thief and item (counts added up), then each thief's gil. The game pays a steal into
+        /// the bag at once, so the spoils' own lists never show it: the card feeds nothing to the 3D spoil tray.
+        /// Lane B461: the steals belong to a battle's results (<paramref name="battle"/>): a chest's gear exchange
+        /// lists none, though the native side still holds the last battle's.
         /// </summary>
-        private void RenderStolen(Snapshot s, UiText text, BattleView view, bool snap, float fullTargetH)
+        private void RenderStolen(BattleView view, bool battle)
         {
             _stolenLines.Clear();
-            int n = Math.Min(view.StolenCount, view.Stolen.Length);
+            int n = battle ? Math.Min(view.StolenCount, view.Stolen.Length) : 0;
             for (int i = 0; i < n; i++)
             {
                 var st = view.Stolen[i];
@@ -1269,16 +1285,19 @@ namespace FFXU.Runtime.UI
             for (int i = 0; i < _stolenLines.Count; i++) if (_stolenLines[i].Item != 0) _stolenOrder.Add(_stolenLines[i]);
             for (int i = 0; i < _stolenLines.Count; i++) if (_stolenLines[i].Item == 0) _stolenOrder.Add(_stolenLines[i]);
             (_stolenLines, _stolenOrder) = (_stolenOrder, _stolenLines);
-            int total = _stolenLines.Count;
-            int shown = Math.Min(total, StolenMaxRows(fullTargetH));
-            bool any = total > 0;
-            float targetH = any ? StolenPadV + StolenHeadH + shown * StolenRowHeight() : 0f;
-            SetAnim(ref _stolenHeightAnim, targetH, snap);
-            SetAnim(ref _stolenMarginAnim, any ? (_shortViewport ? StolenMarginShort : StolenMargin) : 0f, snap);
-            SetAnim(ref _stolenOpacityAnim, any ? 1f : 0f, snap);
-            _stolenRowsShown = shown;
+            _stolenTotal = _stolenLines.Count;
+            Ui.Show(_stolenBox, _stolenTotal > 0);
+        }
 
-            // the labels change only when a steal, a name or the language does (nothing is built per frame)
+        /// <summary>
+        /// Lane B461: the card's rows in a spoils row <paramref name="spoilsH"/> high (read once the spoils' height
+        /// is known). The labels change only when a steal, a name, the language or the count of rows does.
+        /// </summary>
+        private void LayoutStolen(Snapshot s, UiText text, float spoilsH)
+        {
+            int total = _stolenTotal;
+            int shown = StolenRowsThatFit(spoilsH, total);
+            _stolenRowsShown = shown;
             long key = shown;
             for (int i = 0; i < total; i++)
             {
@@ -1301,6 +1320,7 @@ namespace FFXU.Runtime.UI
                 _stolenItems[i].Set(in line, ThiefName(s, text, line.Actor), text);
             }
             Ui.Text(_stolenMore, total > shown ? "+" + (total - shown).ToString(Numbers) + " more" : "");
+            Ui.Show(_stolenHeadRow, total > shown);
         }
 
         /// <summary>
@@ -1332,13 +1352,16 @@ namespace FFXU.Runtime.UI
             internal StolenRow(VisualElement parent)
             {
                 Root = Box(parent, "br-stolen-row");
-                Box(Root, "br-stolen-mark");
-                _thief = Ui.Label(Root, "br-stolen-thief");
-                _iconSlot = Box(Root, "br-stolen-icon");
+                // Lane B461: two lines in the card, the item on the first as the items column draws its rows
+                var main = Box(Root, "br-stolen-main");
+                _iconSlot = Box(main, "br-stolen-icon");
                 _icon = new ItemIconElement();
                 _iconSlot.Add(_icon);
-                _name = Ui.Label(Root, "br-stolen-name");
-                _count = Ui.Label(Root, "br-stolen-count");
+                _name = Ui.Label(main, "br-stolen-name");
+                _count = Ui.Label(main, "br-stolen-count");
+                var who = Box(Root, "br-stolen-who");
+                Box(who, "br-stolen-mark");
+                _thief = Ui.Label(who, "br-stolen-thief");
                 Ui.Show(Root, false);
             }
 
@@ -1489,16 +1512,11 @@ namespace FFXU.Runtime.UI
                 : 26f + ComputeApTargetHeight(exchangeCols, _count);
             float spoilsMargin = _shortViewport ? 6f : 10f;
             float fullBlockH = fullTargetH > 1f ? (_shortViewport ? 4f : 8f) + fullTargetH : 0f;
-            float stolenBlockH = StolenBlockHeight();
             float hintH = _hintRow.layout.height > 1f
                 ? _hintRow.layout.height + _hintRow.resolvedStyle.marginTop
                 : (_shortViewport ? 38f : 54f);
-            return rootContentH - panelChromeV - headH - apH - spoilsMargin - fullBlockH - stolenBlockH - hintH - 2f;
+            return rootContentH - panelChromeV - headH - apH - spoilsMargin - fullBlockH - hintH - 2f;
         }
-
-        /// <summary>Lane B430: the height the STOLEN band takes below the spoils (0 while it is closed).</summary>
-        private float StolenBlockHeight() =>
-            _stolenHeightAnim.Target > 1f ? (_shortViewport ? StolenMarginShort : StolenMargin) + _stolenHeightAnim.Target : 0f;
 
         private bool RefreshHeldFit(bool tight, float fullTargetH, bool snap)
         {
@@ -1546,6 +1564,9 @@ namespace FFXU.Runtime.UI
         private void RefreshHeldListIfReady()
         {
             if (!_exchange || _lastSnapshot == null || _lastText == null || _lastEnd == null || _lastView == null) return;
+            // lane B461: while the whole list is out for its reading it stays out; the window would take its rows in
+            // before they were laid out and read
+            if (_heldMeasuring) { PresentHeldAll(_lastSnapshot, _lastText, _lastView, _lastScope); return; }
             int total = _lastView.GearCount;
             int gameAbs = total > 0 ? Math.Clamp(_top + Math.Max(0, _lastEnd.Cursor), 0, total - 1) : -1;
             PresentHeldWindow(_lastSnapshot, _lastText, _lastEnd, _lastView, _lastScope, gameAbs, pinCursor: false);
@@ -1564,31 +1585,7 @@ namespace FFXU.Runtime.UI
             _heldWornBy.Clear();
             _heldIds.Clear();
             _heldEnabled.Clear();
-            for (int i = 0; i < win.ItemCount && _heldViewTop + i < total; i++)
-            {
-                var g = view.Gear[_heldViewTop + i];
-                if (!g.InUse)
-                {
-                    _heldNames.Add("Empty slot");
-                    _heldOwners.Add("");
-                    _heldWornBy.Add("");
-                    _heldIds.Add(0);
-                    _heldEnabled.Add(true);
-                    continue;
-                }
-                _named.NameId = (ushort)g.NameRecord;
-                _named.Character = (byte)g.Character;
-                _named.Kana = view.GearKana;
-                string name = text.Gear(_named);
-                string owner = g.Worn ? WornOwnerTag(s, text, g.Character, g.WornBy) : OwnerName(s, text, g.Character);
-                string wornBy = g.Worn ? text.Member(s, g.WornBy) : "";
-                _heldNames.Add(name);
-                _heldOwners.Add(owner);
-                _heldWornBy.Add(wornBy);
-                _heldIds.Add((ushort)g.Id);
-                // the game refuses to swap out what somebody wears
-                _heldEnabled.Add(!g.Worn);
-            }
+            for (int i = 0; i < win.ItemCount && _heldViewTop + i < total; i++) AddHeldRow(s, text, view, _heldViewTop + i);
             _lastHeldCount = _heldNames.Count;
             int visCursor = (_side == 0 || _picked) && gameAbs >= _heldViewTop && gameAbs < _heldViewTop + _heldNames.Count
                 ? gameAbs - _heldViewTop : -1;
@@ -1605,6 +1602,48 @@ namespace FFXU.Runtime.UI
             if (above != _aboveKey) { _aboveKey = above; _above.text = "↑  " + above.ToString(Numbers) + " more"; }
             if (below != _belowKey) { _belowKey = below; _below.text = "↓  " + below.ToString(Numbers) + " more"; }
             _heldScrollBar.Apply(in win);
+        }
+
+        /// <summary>One held record's row: its name, owner, id, and whether the game lets it go.</summary>
+        private void AddHeldRow(Snapshot s, UiText text, BattleView view, int index)
+        {
+            var g = view.Gear[index];
+            if (!g.InUse)
+            {
+                _heldNames.Add("Empty slot");
+                _heldOwners.Add("");
+                _heldWornBy.Add("");
+                _heldIds.Add(0);
+                _heldEnabled.Add(true);
+                return;
+            }
+            _named.NameId = (ushort)g.NameRecord;
+            _named.Character = (byte)g.Character;
+            _named.Kana = view.GearKana;
+            _heldNames.Add(text.Gear(_named));
+            _heldOwners.Add(g.Worn ? WornOwnerTag(s, text, g.Character, g.WornBy) : OwnerName(s, text, g.Character));
+            _heldWornBy.Add(g.Worn ? text.Member(s, g.WornBy) : "");
+            _heldIds.Add((ushort)g.Id);
+            // the game refuses to swap out what somebody wears
+            _heldEnabled.Add(!g.Worn);
+        }
+
+        /// <summary>
+        /// Lane B461: the whole held list for one reading: every record a row (the box shows the first and clips the
+        /// rest), so <see cref="GearRowParts.RefreshLayout"/> can tell whether any row of the list runs on two lines
+        /// before the list is given its height. The next Tick reads it and presents the window again.
+        /// </summary>
+        private void PresentHeldAll(Snapshot s, UiText text, BattleView view, int scope)
+        {
+            _heldNames.Clear();
+            _heldOwners.Clear();
+            _heldWornBy.Clear();
+            _heldIds.Clear();
+            _heldEnabled.Clear();
+            int total = view.GearCount;
+            for (int i = 0; i < total; i++) AddHeldRow(s, text, view, i);
+            _held.Present(_heldNames, -1, scope, _heldEnabled, _otherSide, _heldOwners, null);
+            ShowHeldParts();
         }
 
         /// <summary>For the checks: the row whose floating card shows (-1 none), and its lines.</summary>
@@ -2290,7 +2329,7 @@ namespace FFXU.Runtime.UI
 
             // Refine _full banner target height once UI Toolkit measures its unconstrained wrapped text height.
             // Guard >= 20px so a pre-text empty-label measurement never crushes the banner.
-            if (_fullOpacityAnim.Target > 0.5f && _full.layout.height >= 20f)
+            if (_fullOpacityAnim.Target > 0.5f && _full.layout.height >= FullMeasuredMinH)
             {
                 float measuredFull = _full.layout.height;
                 if (Math.Abs(measuredFull - _fullHeightAnim.Target) > 1.0f)
@@ -2326,7 +2365,42 @@ namespace FFXU.Runtime.UI
             }
             if (_exchange)
             {
+                // the first reading of the rows (lane B461's reading of the whole list included) snaps: the panel is
+                // still fading in
                 bool heldSnap = !_heldParts.LaidOut;
+                // Lane B461: one reading of every row of the held list (PresentHeldAll) fixes its height for this open:
+                // a row that runs on two lines anywhere in the list makes every row two-line, so the list, its column and
+                // the panel keep one height while it scrolls (the owner, 2026-12-16: the page "can change size")
+                if (_heldMeasuring)
+                {
+                    // read once every row has been laid out whole: a row shown again this frame has no layout yet
+                    _heldParts.RefreshLayout();
+                    float measuredW = _heldColumn.layout.width;
+                    if (_heldParts.ReadLast && _heldParts.ReadRows >= _heldParts.Rows && measuredW > 0f)
+                    {
+                        _heldMeasuring = false;
+                        _heldTwoLine = _heldParts.AnyTwoLine;
+                        _heldParts.ForceLines = _heldTwoLine;
+                        _heldHave = measuredW; // the column's width the rows were read at
+                        _heldStill = 0;
+                        RefreshHeldListIfReady();
+                    }
+                }
+                else if (_heldColumn.layout.width > 0f && _heldParts.ForceLines.HasValue)
+                {
+                    // The reading holds while the column is as wide as it was read at, or wider. One-line rows do not
+                    // fit a narrower column (the exchange's columns change width as the screen opens; a window is
+                    // resized): there the rows take their own lines again until the column's width has stood still
+                    // for three frames, and the list is read once more.
+                    float heldWidth = _heldColumn.layout.width;
+                    if (_heldParts.ForceLines == false && heldWidth < _heldHave - 0.5f) _heldParts.ForceLines = null;
+                    if (!_heldParts.ForceLines.HasValue)
+                    {
+                        _heldStill = Math.Abs(heldWidth - _heldWidthSeen) <= 0.5f ? _heldStill + 1 : 0;
+                        if (_heldStill >= 2) _heldMeasureWanted = true;
+                    }
+                    _heldWidthSeen = heldWidth;
+                }
                 bool heldPartsChanged = _heldParts.RefreshLayout();
                 float curRootH = _root.layout.height > 1f ? _root.layout.height : 900f;
                 float curFullH = _lastGearFull ? _fullHeightAnim.Target : 0f;
@@ -2403,9 +2477,6 @@ namespace FFXU.Runtime.UI
             layoutChanged |= _fullHeightAnim.Step(stepDt);
             layoutChanged |= _fullMarginAnim.Step(stepDt);
             layoutChanged |= _fullOpacityAnim.Step(stepDt);
-            layoutChanged |= _stolenHeightAnim.Step(stepDt);
-            layoutChanged |= _stolenMarginAnim.Step(stepDt);
-            layoutChanged |= _stolenOpacityAnim.Step(stepDt);
             layoutChanged |= _doneOpacityAnim.Step(stepDt);
             layoutChanged |= _backOpacityAnim.Step(stepDt);
 
@@ -2577,12 +2648,6 @@ namespace FFXU.Runtime.UI
                 !_fullHeightAnim.Active && _fullHeightAnim.Target <= 0.01f,
                 ref _appliedFullH, ref _appliedFullM, ref _appliedFullO);
             ApplyOpacity(_full, ResultsSizeAnimator.RowContentOpacity(fh, 12f, 24f), ref _appliedFullTextO);
-
-            // STOLEN band (lane B430)
-            float bandH = QuantizeLayout(_stolenHeightAnim.Value, _stolenHeightAnim.Active);
-            ApplyCollapsibleBox(_stolenBox, bandH, QuantizeLayout(_stolenMarginAnim.Value, _stolenMarginAnim.Active), _stolenOpacityAnim.Value,
-                !_stolenHeightAnim.Active && _stolenHeightAnim.Target <= 0.01f,
-                ref _appliedStolenH, ref _appliedStolenM, ref _appliedStolenO);
 
             // Done / Back buttons
             ApplyFadingButton(_done, _doneOpacityAnim.Value, !_doneOpacityAnim.Active && _doneOpacityAnim.Target <= 0.01f, ref _appliedDoneO);
@@ -2770,12 +2835,23 @@ namespace FFXU.Runtime.UI
                 float gilColH = colChrome + titleH + 46f + 36f + (gilCounting ? CountedLineH + 4f : 0f);
                 want = Math.Max(gilColH, Math.Max(itemsColH, gearColH));
             }
+            // Lane B461: the stolen card asks for its rows too (as many as it lists), like the other columns
+            want = Math.Max(want, StolenCardHeight(Math.Min(_stolenTotal, MaxStolenRows)));
             return Math.Min(want, maxSpoils);
         }
 
+        /// <summary>
+        /// Lane B461: the least height of the gear-full banner's label that is its text's own (an empty label measures
+        /// less). The estimate and the Tick's reading of the label go by the same line: the estimate used to take any
+        /// label under 24 px for unmeasured, so a one-line label at a small UI scale (23 px) was asked for at its
+        /// estimate by Render and at its own height by the Tick, each frame, and the banner, with the panel under it,
+        /// shrank for seconds after the exchange opened (the owner, 2026-12-16: the page "can change size").
+        /// </summary>
+        private const float FullMeasuredMinH = 20f;
+
         private float EstimateFullHeight(string text)
         {
-            if (_full.layout.height >= 24f && ReferenceEquals(text, _fullTextKey))
+            if (_full.layout.height >= FullMeasuredMinH && ReferenceEquals(text, _fullTextKey))
                 return _full.layout.height;
             float availW = _panel.contentRect.width > 1f ? _panel.contentRect.width - 23f : 1000f;
             float estCharsPerLine = Math.Max(30f, availW / 8.5f);
@@ -2831,9 +2907,12 @@ namespace FFXU.Runtime.UI
             _lastGridMaxW = 0f;
             _appliedExchange = _appliedSpoilsH = -1f;
             _appliedFullH = _appliedFullM = _appliedFullO = _appliedFullTextO = -1f;
-            _appliedStolenH = _appliedStolenM = _appliedStolenO = -1f;
             _stolenKey = -1;
             _stolenRowsShown = 0;
+            _stolenTotal = 0;
+            _heldMeasuring = _heldMeasureWanted = _heldTwoLine = false;
+            _heldHave = _heldWidthSeen = float.NaN; // lane B461: the column's width the held rows were read at
+            _heldStill = 0;
             _appliedDoneO = _appliedBackO = -1f;
 
             _headMarginAnim.Reset();
@@ -2847,7 +2926,6 @@ namespace FFXU.Runtime.UI
             _trayHeightAnim.Reset(); _trayMarginAnim.Reset(); _trayOpacityAnim.Reset();
             _exchangeAnim.Reset(); _spoilsHeightAnim.Reset();
             _fullHeightAnim.Reset(); _fullMarginAnim.Reset(); _fullOpacityAnim.Reset();
-            _stolenHeightAnim.Reset(); _stolenMarginAnim.Reset(); _stolenOpacityAnim.Reset();
             _doneOpacityAnim.Reset(); _backOpacityAnim.Reset();
 
             _card.Hide();
@@ -3705,6 +3783,18 @@ namespace FFXU.Runtime.UI
 
         /// <summary>True while any shown row runs on two lines (the rows' height follows).</summary>
         internal bool AnyTwoLine { get; private set; }
+        /// <summary>
+        /// Lane B461: a list whose rows keep one height for a whole screen (the gear exchange's held list) sets this:
+        /// every shown row runs on two lines (true) or on one (false), whatever the rows shown now would need.
+        /// </summary>
+        internal bool? ForceLines;
+        /// <summary>Lane B461: whether the last <see cref="RefreshLayout"/> read a laid-out row.</summary>
+        internal bool ReadLast { get; private set; }
+        /// <summary>Lane B461: how many rows the last <see cref="RefreshLayout"/> read, and how many there are.</summary>
+        internal int ReadRows { get; private set; }
+        internal int Rows => _parts.Count;
+        /// <summary>Lane B461: the room a row's content has (0 where no row is laid out).</summary>
+        internal float RowWidth => _parts.Count > 0 ? _parts[0].Row.contentRect.width : 0f;
 
         internal GearRowParts(MenuList list) => _list = list;
 
@@ -3762,13 +3852,16 @@ namespace FFXU.Runtime.UI
         internal bool RefreshLayout()
         {
             bool changed = false, any = false, read = false;
+            int readRows = 0;
             int shown = _list.ShownRows;
             for (int i = 0; i < _parts.Count && i < shown; i++)
             {
                 var p = _parts[i];
                 float have = p.Row.contentRect.width, name = p.Probe.layout.width;
-                if (have <= 0f || name <= 0f) continue;       // not laid out yet
+                // not laid out yet: before the first layout pass the rects are NaN, and "NaN <= 0" is false
+                if (!(have > 0f) || !(name > 0f)) continue;
                 read = true;
+                readRows++;
                 var owner = _list.RowCountElement(i);
                 var mark = _list.RowMarkElement(i);
                 float facts = (Width(p.Mark) > 0f ? Width(p.Mark) + p.Mark.resolvedStyle.marginRight : 0f)
@@ -3776,7 +3869,7 @@ namespace FFXU.Runtime.UI
                 float need = (Shown(mark) ? mark.layout.width + mark.resolvedStyle.marginLeft + mark.resolvedStyle.marginRight : 0f)
                     + name + NameMargins(p.Name) + (facts > 0f ? facts + DotsGap : 0f)
                     + (Shown(owner) ? owner.layout.width + OwnerGap : 0f);
-                bool twoLine = facts > 0f && need > have - Slack;
+                bool twoLine = ForceLines ?? (facts > 0f && need > have - Slack);
                 any |= twoLine;
                 if (twoLine == p.TwoLine) continue;
                 p.TwoLine = twoLine;
@@ -3785,6 +3878,8 @@ namespace FFXU.Runtime.UI
             }
             bool anyChanged = any != AnyTwoLine;
             if (anyChanged) AnyTwoLine = any;
+            ReadLast = read;
+            ReadRows = readRows;
             if (read) _laidOut = true;
             return changed || anyChanged;
         }

@@ -206,8 +206,12 @@ Button.pc-report-btn:active { background-color: #346a72; }
     background-color: #254f59; border-color: #f3c787;
     border-left-width: 3px; border-left-color: #f3c787; padding-left: 11px;
 }
+/* Lane B461: the name and its chip (a note such as "Classic (Classic look)") are measured together and never wrap
+   apart: the header is one line as wide as both; where the row is too narrow for both the chip gives way (it shrinks
+   and is cut with an ellipsis), and the buttons' line wraps under the header as before (the owner, 2026-12-16: chips
+   "on the next line instead of same line"). */
 .pc-choice-header {
-    flex-direction: row; align-items: center; flex-wrap: wrap;
+    flex-direction: row; align-items: center; flex-wrap: nowrap; max-width: 100%;
     flex-shrink: 0; min-width: 170px; margin: 0 10px 0 0;
 }
 .pc-choice-name { flex-shrink: 0; margin: 0; padding: 0; color: #f4f5ec; -unity-text-align: middle-left; }
@@ -215,6 +219,7 @@ Button.pc-report-btn:active { background-color: #346a72; }
     font-size: 13px; color: #a7c4c2; background-color: #112d36;
     border-width: 1px; border-color: #3d6367; border-radius: 3px;
     padding: 1px 6px; margin: 0 0 0 8px;
+    white-space: nowrap; flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis;
 }
 .pc-choice-line {
     position: relative; flex-direction: row; flex-wrap: wrap; align-items: center;

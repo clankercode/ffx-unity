@@ -234,10 +234,10 @@ namespace FFXU.Tests.EditMode
         [TestCase(1600, 900, TestName = "16:9 UI scale 100%")]
         [TestCase(1067, 600, TestName = "16:9 UI scale 150%")]
         [TestCase(1600, 1200, TestName = "4:3 UI scale 100%")]
-        public void TheStolenBandLeavesWholeHeldRowsAndStaysInsideThePanel(int width, int height)
+        public void TheStolenCardLeavesWholeHeldRowsAndStaysInsideThePanel(int width, int height)
         {
-            // lane B430's review: the STOLEN band takes its room below the spoils, so the exchange's held list must
-            // still be whole rows that fit (lane B386) with the band open under it
+            // lane B430's review, as lane B461 lays it out: the STOLEN card is one card of the spoils row, beside the
+            // held list, so the exchange's held list must still be whole rows that fit (lane B386)
             using var host = new EditorPanelHost(width, height);
             BattleEndView.SuppressBackdrop = true;
             SpoilsModelStage.SuppressRender = true;
@@ -248,6 +248,8 @@ namespace FFXU.Tests.EditMode
                 var s = MakeExchangeSnapshot(out var end, out var bv, heldCount: 200, wonCount: 1, top: 28, cursor: 0);
                 foreach (var name in new[] { "Tidus", "Yuna", "Auron", "Wakka" })
                     s.Save.Members.Add(new PartyMember { Name = System.Text.Encoding.ASCII.GetBytes(name) });
+                // lane B461: a battle's results carry the party's rows (a chest's exchange does not)
+                for (short c = 0; c < 3; c++) end.Rows.Add(new BattleEndRow { Character = c, Kind = 2, InParty = true });
                 // three steals of the battle by three thieves: two items and a mug
                 bv.Stolen[0] = new BattleView.StolenInfo { Actor = 0, Item = 0x2000, Count = 3 };
                 bv.Stolen[1] = new BattleView.StolenInfo { Actor = 1, Item = 0x2001, Count = 1 };
@@ -289,10 +291,11 @@ namespace FFXU.Tests.EditMode
                     Assert.That(r.worldBound.yMax, Is.LessThanOrEqualTo(below.worldBound.yMin + 0.5f), $"{where}: above the less label");
                 }
                 Assert.That(below.worldBound.yMax, Is.LessThanOrEqualTo(heldCol.worldBound.yMax + 0.5f), $"{where}: labels inside the column");
-                Assert.That(heldCol.worldBound.yMax, Is.LessThanOrEqualTo(band.worldBound.yMin + 0.5f), $"{where}: the held list ends above the band");
-                Assert.That(view.SpoilsElement.worldBound.yMax, Is.LessThanOrEqualTo(band.worldBound.yMin + 0.5f), $"{where}: the band is below the spoils");
+                Assert.That(band.worldBound.yMax, Is.LessThanOrEqualTo(view.SpoilsElement.worldBound.yMax + 0.5f), $"{where}: the stolen card is inside the spoils row");
+                Assert.That(band.worldBound.xMin, Is.GreaterThanOrEqualTo(heldCol.worldBound.xMax - 0.5f), $"{where}: beside the held list");
+                Assert.That(band.worldBound.xMax, Is.LessThanOrEqualTo(view.GearColumn.worldBound.xMin + 0.5f), $"{where}: before the equipment won");
 
-                // and the band ends above the hint row, inside the panel
+                // and the card ends above the hint row, inside the panel
                 Assert.That(band.worldBound.yMax, Is.LessThanOrEqualTo(view.HintElement.worldBound.yMin + 0.5f), $"{where}: above the hint row");
                 Assert.That(band.worldBound.yMax, Is.LessThanOrEqualTo(view.PanelElement.worldBound.yMax + 0.5f), $"{where}: inside the panel");
                 Assert.That(view.HintElement.worldBound.yMax, Is.LessThanOrEqualTo(view.PanelElement.worldBound.yMax + 0.5f), $"{where}: the hint row inside the panel");
@@ -319,6 +322,9 @@ namespace FFXU.Tests.EditMode
                 view.StagedView = bv;
                 var text = MakeText(end, bv);
                 view.Render(s, text);
+                host.Layout();
+                // lane B461: an exchange's first frame reads the whole held list for one height; the window follows
+                view.Tick(1f / 30f);
                 host.Layout();
 
                 var heldMenu = (MenuList)typeof(BattleEndView).GetField("_held", Any)!.GetValue(view)!;
@@ -666,8 +672,11 @@ namespace FFXU.Tests.EditMode
                         Check(bandShown, "the band shows");
                         Check(bandRows >= 1 && bandRows <= steals, $"{bandRows} band row(s) for {steals} steal(s)");
                         Check(withoutBand < 4 || view.HeldVisibleRows >= 2, $"only {view.HeldVisibleRows} held row(s) under the band, {withoutBand} without it");
-                        Check(heldColumn.yMax <= band.worldBound.yMin + 0.5f, $"the held column ends at {heldColumn.yMax:0}, the band starts at {band.worldBound.yMin:0}");
-                        Check(band.worldBound.yMax <= hint.yMin + 0.5f, $"the band ends at {band.worldBound.yMax:0}, the hint row starts at {hint.yMin:0}");
+                        var spoilsRow = view.SpoilsElement.worldBound;
+                        Check(band.worldBound.yMax <= spoilsRow.yMax + 0.5f && band.worldBound.yMin >= spoilsRow.yMin - 0.5f,
+                            $"the stolen card {band.worldBound.yMin:0}-{band.worldBound.yMax:0} is inside the spoils row {spoilsRow.yMin:0}-{spoilsRow.yMax:0}");
+                        Check(band.worldBound.xMin >= view.HeldColumnElement.worldBound.xMax - 0.5f
+                            && band.worldBound.xMax <= view.GearColumn.worldBound.xMin + 0.5f, "the stolen card sits between the two lists");
                         Check(hint.height > 20f, $"the hint row is {hint.height:0} px");
                     }
                     finally
@@ -1500,5 +1509,212 @@ namespace FFXU.Tests.EditMode
             loadingView.Dispose();
             Assert.That(CountMirrorClones(), Is.EqualTo(clonesBefore), "LoadingView leaked MirrorCull materials over 20 battles");
         }
+        [Test]
+        public void AChestsGearExchangeListsNothingOfAnEarlierBattle()
+        {
+            // The owner (2026-12-16): a chest opened after a battle showed "Stolen: Rikku, Soft x1" from that battle.
+            // The game's own results fields were already empty (no party rows, no gil, no drops): a chest's exchange is
+            // not a battle's results, so it shows none of a battle's: not the steals the native side keeps until the
+            // next battle, not the AP heading, and its title is the exchange's alone.
+            using var host = new EditorPanelHost(1600, 900);
+            BattleEndView.SuppressBackdrop = true;
+            SpoilsModelStage.SuppressRender = true;
+            using var view = new BattleEndView(host.Root, host.Ui);
+            try
+            {
+                typeof(BattleData).GetMethod("Forget", Any)!.Invoke(BattleData.Shared, null);
+                var s = MakeExchangeSnapshot(out var end, out var bv, heldCount: 200, wonCount: 1, top: 28, cursor: 0);
+                foreach (var name in new[] { "Tidus", "Yuna", "Rikku" })
+                    s.Save.Members.Add(new PartyMember { Name = System.Text.Encoding.ASCII.GetBytes(name) });
+                bv.Stolen[0] = new BattleView.StolenInfo { Actor = 2, Item = 0x2010, Count = 1 };
+                bv.StolenCount = 1;
+                view.Staged = end;
+                view.StagedView = bv;
+                view.StagedGearRecords = MakeRecord(0x7000, 100, 0, true, 0, 0, 0, 4, 2718, 0x8001, 0x8002);
+                view.StagedHeldGearRecords = MakeHeldRecords(bv);
+                var text = MakeText(end, bv);
+                var kernel = (Dictionary<int, string>)typeof(UiText).GetField("_kernel", Any)!.GetValue(text)!;
+                kernel[0x2010] = "Soft";
+                text.DecodeOverrideForTest = (bytes, _) => System.Text.Encoding.ASCII.GetString(bytes);
+                var phase = (VisualElement)typeof(BattleEndView).GetField("_phase", Any)!.GetValue(view)!;
+                var bonus = (VisualElement)typeof(BattleEndView).GetField("_bonus", Any)!.GetValue(view)!;
+                for (int f = 0; f < 40; f++) { view.Render(s, text); view.Tick(1f / 30f); host.Layout(); }
+
+                Assert.That(view.ExchangeOpen, Is.True, "the exchange shows");
+                Assert.That(view.StolenRowsShown, Is.EqualTo(0), "no steal of an earlier battle");
+                Assert.That(view.StolenElement.resolvedStyle.display, Is.EqualTo(DisplayStyle.None), "no stolen card");
+                Assert.That(view.StolenText, Is.EqualTo(""));
+                Assert.That(view.ApSectionElement.resolvedStyle.display, Is.EqualTo(DisplayStyle.None), "no AP section: nothing was earned");
+                Assert.That(bonus.resolvedStyle.display, Is.EqualTo(DisplayStyle.None), "no overkill bonus");
+                Assert.That(view.TitleText, Is.EqualTo("Gear exchange"), "the title names what is on screen");
+                Assert.That(phase.resolvedStyle.display, Is.EqualTo(DisplayStyle.None), "and no phase pill repeats it");
+                Assert.That(view.HeldVisibleRows, Is.GreaterThanOrEqualTo(1), "the exchange itself shows");
+
+                // the same exchange as the results of the battle that filled the bag (the party's rows are in them):
+                // a battle's results, with that battle's steal
+                for (short c = 0; c < 3; c++) end.Rows.Add(new BattleEndRow { Character = c, Kind = 2, InParty = true });
+                for (int f = 0; f < 30; f++) { view.Render(s, text); view.Tick(1f / 30f); host.Layout(); }
+                Assert.That(view.StolenRowsShown, Is.EqualTo(1), "a battle's results list its steals");
+                Assert.That(view.StolenElement.resolvedStyle.display, Is.Not.EqualTo(DisplayStyle.None));
+                Assert.That(view.ApSectionElement.resolvedStyle.display, Is.Not.EqualTo(DisplayStyle.None), "with its AP section");
+                Assert.That(view.TitleText, Is.EqualTo("Battle results"));
+            }
+            finally
+            {
+                BattleEndView.SuppressBackdrop = false;
+                SpoilsModelStage.SuppressRender = false;
+            }
+        }
+
+        [TestCase(1600, 900, TestName = "16:9 UI scale 100%")]
+        [TestCase(984, 554, TestName = "16:9 UI scale 162%")]
+        public void TheHeldListKeepsOneHeightFromTheTopOfTheListToItsBottom(int width, int height)
+        {
+            // The owner (2026-12-16): the exchange "can change size when scrolling". A gear row that does not fit on one
+            // line runs on two, and every row of its list took the two-line height while one was shown: the list, its
+            // column and the panel grew and shrank as such rows scrolled in and out. One reading of the whole list now
+            // decides the height, and it is kept for the whole time the list can be scrolled.
+            using var host = new EditorPanelHost(width, height);
+            BattleEndView.SuppressBackdrop = true;
+            SpoilsModelStage.SuppressRender = true;
+            using var view = new BattleEndView(host.Root, host.Ui);
+            try
+            {
+                typeof(BattleData).GetMethod("Forget", Any)!.Invoke(BattleData.Shared, null);
+                var s = MakeExchangeSnapshot(out var end, out var bv, heldCount: 200, wonCount: 1, top: 0, cursor: 0);
+                view.Staged = end;
+                view.StagedView = bv;
+                view.StagedGearRecords = MakeRecord(0x7000, 100, 0, true, 0, 0, 0, 4, 2718, 0x8001, 0x8002);
+                view.StagedHeldGearRecords = MakeHeldRecords(bv);
+                var text = MakeText(end, bv);
+                // rows 90 to 97 are the long ones: two lines wherever they show, one everywhere else
+                var gearDict = (Dictionary<long, string>)typeof(UiText).GetField("_gear", Any)!.GetValue(text)!;
+                var tmp = new GearSpoil { Used = true, Kana = bv.GearKana };
+                for (int i = 90; i < 98; i++)
+                {
+                    tmp.NameId = (ushort)bv.Gear[i].NameRecord;
+                    tmp.Character = (byte)bv.Gear[i].Character;
+                    gearDict[FfxGame.GearRecord(tmp)] = "Twin Lance of the Farplane, Moonlit over the Calm Lands, "
+                        + "the Monster Arena and the Omega Ruins, " + i;
+                }
+                for (int f = 0; f < 40; f++) { view.Render(s, text); view.Tick(1f / 30f); host.Layout(); }
+                string where = $"{width}x{height}";
+                Assert.That(view.ExchangeOpen, Is.True, where);
+                Assert.That(view.HeldRowsTwoLine, Is.True, $"{where}: the list has rows on two lines");
+
+                (float panel, float column, float list, float full) At(int first)
+                {
+                    view.SeekHeldTopForTest(first);
+                    // read once the panel's own animations (its opening, the gear-full banner) have ended
+                    int frames = 0;
+                    do { view.Render(s, text); view.Tick(1f / 30f); host.Layout(); }
+                    while (++frames < 400 && (frames < 20 || view.IsAnimatingForTest));
+                    var held = host.Root.Q("spoils-held");
+                    var full = host.Root.Q(className: "br-full-box");
+                    return (view.PanelElement.worldBound.height, view.HeldColumnElement.worldBound.height,
+                        held != null ? held.worldBound.height : 0f, full != null ? full.worldBound.height : 0f);
+                }
+                var top = At(0);
+                var middle = At(93);
+                var bottom = At(200);
+                var gapMiddle = Math.Abs(middle.panel - top.panel) + Math.Abs(middle.column - top.column)
+                    + Math.Abs(middle.list - top.list);
+                Assert.That(gapMiddle, Is.LessThan(0.5f), $"{where}: the middle of the list, where the long rows are,"
+                    + $" has the top's heights: panel {top.panel:0.0}/{middle.panel:0.0},"
+                    + $" column {top.column:0.0}/{middle.column:0.0}, list {top.list:0.0}/{middle.list:0.0},"
+                    + $" banner {top.full:0.0}/{middle.full:0.0}");
+                var gapEnd = Math.Abs(bottom.panel - top.panel) + Math.Abs(bottom.column - top.column)
+                    + Math.Abs(bottom.list - top.list);
+                Assert.That(gapEnd, Is.LessThan(0.5f), $"{where}: the end of the list has the top's heights");
+                Assert.That(view.HeldVisibleRows, Is.GreaterThanOrEqualTo(1), $"{where}: whole rows show");
+                Assert.That(view.IsAnimatingForTest, Is.False, $"{where}: the panel's animations end");
+                // the gear-full banner is as tall as its text at every UI scale: before lane B461 a label under 24 px
+                // was fought over by its estimate and its reading, and the panel shrank for seconds
+                var fullLabel = host.Root.Q<Label>(className: "br-full");
+                Assert.That(fullLabel, Is.Not.Null, $"{where}: the gear-full banner shows");
+                Assert.That(top.full, Is.EqualTo(fullLabel!.worldBound.height).Within(1f),
+                    $"{where}: the gear-full banner is as tall as its text ({top.full:0.0} / {fullLabel.worldBound.height:0.0})");
+            }
+            finally
+            {
+                BattleEndView.SuppressBackdrop = false;
+                SpoilsModelStage.SuppressRender = false;
+            }
+        }
+
+        [TestCase(1600, 900, TestName = "16:9 UI scale 100%")]
+        [TestCase(984, 554, TestName = "16:9 UI scale 162%")]
+        public void EveryShownHeldRowEndsWhereTheMoreLabelBeginsOnEveryFrameOfAScroll(int width, int height)
+        {
+            // Lane B461: the list of the test above (rows 90 to 97 run on two lines wherever they show), scrolled down row
+            // by row and back, a frame each. On every frame each row shown ends no lower than where "↓ N more" begins and
+            // starts no higher than where "↑ N more" ends. Before lane B461 the scroll back from the rows on two lines ran
+            // the rows' height from 48 px down to 36 while the box had already taken six rows' worth: for those frames the
+            // last rows ran under the label (the box clipped them). One height for the whole list leaves nothing to run.
+            using var host = new EditorPanelHost(width, height);
+            BattleEndView.SuppressBackdrop = true;
+            SpoilsModelStage.SuppressRender = true;
+            using var view = new BattleEndView(host.Root, host.Ui);
+            try
+            {
+                typeof(BattleData).GetMethod("Forget", Any)!.Invoke(BattleData.Shared, null);
+                var s = MakeExchangeSnapshot(out var end, out var bv, heldCount: 200, wonCount: 1, top: 0, cursor: 0);
+                view.Staged = end;
+                view.StagedView = bv;
+                view.StagedGearRecords = MakeRecord(0x7000, 100, 0, true, 0, 0, 0, 4, 2718, 0x8001, 0x8002);
+                view.StagedHeldGearRecords = MakeHeldRecords(bv);
+                var text = MakeText(end, bv);
+                var gearDict = (Dictionary<long, string>)typeof(UiText).GetField("_gear", Any)!.GetValue(text)!;
+                var tmp = new GearSpoil { Used = true, Kana = bv.GearKana };
+                for (int i = 90; i < 98; i++)
+                {
+                    tmp.NameId = (ushort)bv.Gear[i].NameRecord;
+                    tmp.Character = (byte)bv.Gear[i].Character;
+                    gearDict[FfxGame.GearRecord(tmp)] = "Twin Lance of the Farplane, Moonlit over the Calm Lands, "
+                        + "the Monster Arena and the Omega Ruins, " + i;
+                }
+                int frames = 0;
+                // the screen's opening, the gear-full banner: read and scroll once the panel's own animations have ended
+                do { view.Render(s, text); view.Tick(1f / 30f); host.Layout(); }
+                while (++frames < 400 && (frames < 40 || view.IsAnimatingForTest));
+                string where = $"{width}x{height}";
+                var above = (VisualElement)typeof(BattleEndView).GetField("_above", Any)!.GetValue(view)!;
+                var below = (VisualElement)typeof(BattleEndView).GetField("_below", Any)!.GetValue(view)!;
+                var list = host.Root.Q("spoils-held");
+                Assert.That(list, Is.Not.Null, where);
+                int frame = 0;
+                void ScrollTo(int first)
+                {
+                    view.SeekHeldTopForTest(first);
+                    view.Render(s, text); view.Tick(1f / 30f); host.Layout();
+                    frame++;
+                    int i = -1;
+                    foreach (VisualElement row in list.Query(className: "ui-row").Build())
+                    {
+                        i++;
+                        if (row.resolvedStyle.display == DisplayStyle.None) continue;
+                        Rect r = row.worldBound;
+                        if (r.height <= 0f) continue;
+                        string at = $"{where}: frame {frame} of the scroll, first row {first}, row {i}";
+                        Assert.That(r.yMin, Is.GreaterThanOrEqualTo(above.worldBound.yMax - 0.5f),
+                            $"{at} starts at {r.yMin:0.0} under ↑ more, which ends at {above.worldBound.yMax:0.0}");
+                        Assert.That(r.yMax, Is.LessThanOrEqualTo(below.worldBound.yMin + 0.5f),
+                            $"{at} ends at {r.yMax:0.0}, {r.yMax - below.worldBound.yMin:0.0} px under ↓ more,"
+                            + $" which begins at {below.worldBound.yMin:0.0}");
+                    }
+                }
+                for (int first = 0; first <= 110; first++) ScrollTo(first);
+                for (int first = 110; first >= 0; first--) ScrollTo(first);
+                TestContext.WriteLine($"{where}: {frame} frames of scrolling, every shown row between the two labels;"
+                    + $" two-line {view.HeldRowsTwoLine}, rows shown {view.HeldVisibleRows}");
+                Assert.That(frame, Is.EqualTo(222), $"{where}: the list was scrolled down to row 110 and back, a frame each");
+            }
+            finally
+            {
+                BattleEndView.SuppressBackdrop = false;
+                SpoilsModelStage.SuppressRender = false;
+            }
+        }
+
     }
 }

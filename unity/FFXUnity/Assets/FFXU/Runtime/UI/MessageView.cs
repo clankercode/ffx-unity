@@ -396,48 +396,110 @@ namespace FFXU.Runtime.UI
         /// </summary>
         internal static bool HasMorePages(string text) => text.EndsWith(PageBreak, StringComparison.Ordinal);
         private const string PageBreak = "{01}";
-        /// <summary>Lane B248: the game's mark that another page follows blinks: half this long on, half off.</summary>
-        internal const double MoreBlink = 0.8;
-        private const int MoreW = 10, MoreH = 6;
+        /// <summary>Lane B461: the mark's fade: up and down in this many seconds (it blinked before).</summary>
+        internal const double MoreFadePeriod = 1.4;
+        /// <summary>Lane B461: the mark never fades below this: the page's end stays readable.</summary>
+        internal const float MoreMinOpacity = 0.2f;
+        /// <summary>The mark's triangle beside a 22 pt body: its base and its height, in points.</summary>
+        private const float MoreW = 10f, MoreH = 6f;
         /// <summary>
         /// The mark's inset inside a plate's bottom right corner; how far it sits beside a bare line.
         /// </summary>
         private const float MoreInset = 8f, MoreOutset = 6f;
-        private static Texture2D _moreTexture;
 
         /// <summary>
-        /// The mark's triangle (white, its point down), built once. A texture, not a font's glyph: the UI's font has
-        /// no triangle of its own and a fallback is not the same on every machine.
+        /// Lane B461: the mark's opacity at <paramref name="seconds"/>: a raised cosine (eased at both ends) between
+        /// <see cref="MoreMinOpacity"/> and 1. Pure: the tests take the same fade as the game.
         /// </summary>
-        internal static Texture2D MoreTexture()
+        internal static double MoreOpacity(double seconds)
         {
-            if (_moreTexture != null) return _moreTexture;
-            var t = new Texture2D(MoreW, MoreH, TextureFormat.RGBA32, false)
-            {
-                wrapMode = TextureWrapMode.Clamp,
-                filterMode = FilterMode.Bilinear,
-                name = "ffxu-message-more",
-            };
-            var px = new Color32[MoreW * MoreH];
-            for (int y = 0; y < MoreH; y++)
-                for (int x = 0; x < MoreW; x++)
-                {
-                    px[y * MoreW + x] = new Color32(255, 255, 255, (byte)Mathf.RoundToInt(255f * MoreAlpha(x, y)));
-                }
-            t.SetPixels32(px);
-            t.Apply(false, true);
-            _moreTexture = t;
-            return t;
+            double t = (seconds % MoreFadePeriod) / MoreFadePeriod;
+            if (t < 0) t += 1;
+            return MoreMinOpacity + (1 - MoreMinOpacity) * 0.5 * (1 - Math.Cos(2 * Math.PI * t));
         }
 
         /// <summary>
-        /// The mark's coverage of pixel (x, y) of its box: the first row is the base (nearly the whole width), the last
-        /// the point, with a soft edge.
+        /// Lane B461: the mark at one device size: its triangle, the room left around it for the text's stroke and
+        /// shadow, and the colours taken from the body's own style.
         /// </summary>
-        internal static float MoreAlpha(int x, int y)
+        internal struct MoreLook
         {
-            float half = 0.5f * (MoreW - 1) * (1f - y / (float)MoreH);
-            return Mathf.Clamp01(half - Mathf.Abs(x - (MoreW - 1) * 0.5f) + 0.5f);
+            /// <summary>The texture's size and the room on every side of the triangle: device pixels.</summary>
+            public int Width, Height, Pad;
+            /// <summary>The stroke's reach outside the triangle's edge, the shadow's offset and blur: device
+            /// pixels.</summary>
+            public float Outline, ShadowX, ShadowY, Blur;
+            public Color Face, OutlineColor;
+            public Color32 Shadow;
+        }
+
+        /// <summary>
+        /// Lane B461: the mark's pixels (<see cref="MoreLook"/>): a triangle with its base on the bottom row and its
+        /// point up, under the text's stroke (a font's outline: half its width outside the edge) and its shadow, each
+        /// edge anti-aliased over one device pixel. Pure, for the tests.
+        /// </summary>
+        internal static Color32[] MorePixels(in MoreLook look)
+        {
+            int w = look.Width, h = look.Height;
+            var px = new Color32[w * h];
+            float cx = w * 0.5f, half = (w - 2 * look.Pad) * 0.5f;
+            var a = new Vector2(cx, h - look.Pad);
+            var b = new Vector2(cx - half, look.Pad);
+            var c = new Vector2(cx + half, look.Pad);
+            bool shadow = look.Shadow.a > 0 && (look.Blur > 0f || look.ShadowX != 0f || look.ShadowY != 0f);
+            const int N = 3, All = N * N;
+            for (int y = 0; y < h; y++)
+                for (int x = 0; x < w; x++)
+                {
+                    float r = 0f, g = 0f, bl = 0f, al = 0f;
+                    for (int j = 0; j < N; j++)
+                        for (int i = 0; i < N; i++)
+                        {
+                            var pnt = new Vector2(x + (i + 0.5f) / N, y + (j + 0.5f) / N);
+                            float d = TriangleDistance(pnt, a, b, c);
+                            Color col = look.Face;
+                            float cov = Cover(d, 1f);
+                            float stroke = Cover(d - look.Outline, 1f);
+                            if (stroke > cov) { cov = stroke; col = look.OutlineColor; }
+                            if (shadow)
+                            {
+                                var q = new Vector2(pnt.x - look.ShadowX, pnt.y - look.ShadowY);
+                                float sh = Cover(TriangleDistance(q, a, b, c) - look.Blur * 0.5f, look.Blur);
+                                if (sh > cov)
+                                {
+                                    float under = sh * (1f - cov);
+                                    r += look.Shadow.r / 255f * under; g += look.Shadow.g / 255f * under;
+                                    bl += look.Shadow.b / 255f * under; al += under;
+                                }
+                            }
+                            r += col.r * cov; g += col.g * cov; bl += col.b * cov; al += cov;
+                        }
+                    if (al <= 0f) continue;
+                    px[y * w + x] = new Color32(ToByte(r / al), ToByte(g / al), ToByte(bl / al), ToByte(al / All));
+                }
+            return px;
+        }
+
+        private static byte ToByte(float v) => (byte)Mathf.Clamp(Mathf.RoundToInt(v * 255f), 0, 255);
+
+        /// <summary>How much of a point a shape covers: whole inside it, fading out over <paramref name="width"/>
+        /// px.</summary>
+        private static float Cover(float distance, float width) =>
+            Mathf.Clamp01(0.5f - distance / (width > 0.5f ? width : 1f));
+
+        /// <summary>The distance from <paramref name="p"/> to a triangle (negative inside it).</summary>
+        private static float TriangleDistance(Vector2 p, Vector2 p0, Vector2 p1, Vector2 p2)
+        {
+            var e0 = p1 - p0; var e1 = p2 - p1; var e2 = p0 - p2;
+            var v0 = p - p0; var v1 = p - p1; var v2 = p - p2;
+            var q0 = v0 - e0 * Mathf.Clamp01(Vector2.Dot(v0, e0) / Vector2.Dot(e0, e0));
+            var q1 = v1 - e1 * Mathf.Clamp01(Vector2.Dot(v1, e1) / Vector2.Dot(e1, e1));
+            var q2 = v2 - e2 * Mathf.Clamp01(Vector2.Dot(v2, e2) / Vector2.Dot(e2, e2));
+            float s = Mathf.Sign(e0.x * e2.y - e0.y * e2.x);
+            float dd = Mathf.Min(Mathf.Min(Vector2.Dot(q0, q0), Vector2.Dot(q1, q1)), Vector2.Dot(q2, q2));
+            float side = Mathf.Min(Mathf.Min(s * (v0.x * e0.y - v0.y * e0.x), s * (v1.x * e1.y - v1.y * e1.x)),
+                s * (v2.x * e2.y - v2.y * e2.x));
+            return -Mathf.Sqrt(dd) * Mathf.Sign(side);
         }
 
         /// <summary>
@@ -2115,6 +2177,28 @@ namespace FFXU.Runtime.UI
         internal bool MoreDrawnForTest(int window) => _windows.TryGetValue(window, out var w) && w.MoreDrawn;
 
         /// <summary>
+        /// Lane B461, for tests: the mark's texture size in device pixels and the room around its triangle; false
+        /// while the window shows none.
+        /// </summary>
+        internal bool MoreSizeForTest(int window, out int width, out int height, out int pad)
+        {
+            width = height = pad = 0;
+            if (!_windows.TryGetValue(window, out var w) || !w.MoreKeySet) return false;
+            width = w.Look.Width;
+            height = w.Look.Height;
+            pad = w.Look.Pad;
+            return true;
+        }
+
+        /// <summary>Lane B461, for tests: the test line at a subtitle size, as Settings > Interface sets one.</summary>
+        internal void SubtitleScaleForTest(float mult, float pxPerPt)
+        {
+            if (!_windows.TryGetValue(15, out var w)) return;
+            w.SyncSubtitleScale(mult, pxPerPt);
+            w.SyncMore();
+        }
+
+        /// <summary>
         /// Lane B361, for tests and the swim-hint self-test: window <paramref name="id"/>'s key badges and the
         /// labels of its words (one per line) while it is drawn as a key hint (<see cref="Window.SetKeyHint"/>).
         /// </summary>
@@ -2218,7 +2302,13 @@ namespace FFXU.Runtime.UI
                     w.RefreshKeyLabels(ButtonGlyphs.Version);
                     w.SyncKeyStyle();
                 }
-                w.ShowMore(Time.realtimeSinceStartupAsDouble % MoreBlink < MoreBlink * 0.5);
+                // Lane B461: the mark stays up while a page follows; it eases in and out instead of blinking
+                if (w.MoreWanted)
+                {
+                    w.ShowMore(true);
+                    w.SyncMore();
+                    w.FadeMore(Time.realtimeSinceStartupAsDouble);
+                }
                 if (!w.Seen && !w.Fade.Visible) w.HideNow();
             }
         }
@@ -2357,8 +2447,7 @@ namespace FFXU.Runtime.UI
                     _bandOutsetX = BandOutsetX; _bandOutsetY = BandOutsetY;
                     Band.style.left = -BandOutsetX; Band.style.right = -BandOutsetX;
                     Band.style.top = -BandOutsetY; Band.style.bottom = -BandOutsetY;
-                    More.style.width = MoreW; More.style.height = MoreH;
-                    if (_moreShown) More.style.right = Bare ? -(BandOutsetX + MoreW + MoreOutset) : MoreInset;
+                    _moreKeySet = false; // lane B461: the mark takes its size from the body again (SyncMore)
                     return true;
                 }
                 float bodyFont = SubtitleScale.CrispFontSize(SubtitleScale.BaseBodyFontSize, want, pxPerPt);
@@ -2379,9 +2468,7 @@ namespace FFXU.Runtime.UI
                 _bandOutsetY = Mathf.Max(BandFeather, Mathf.Round(BandOutsetY * want));
                 Band.style.left = -_bandOutsetX; Band.style.right = -_bandOutsetX;
                 Band.style.top = -_bandOutsetY; Band.style.bottom = -_bandOutsetY;
-                float moreW = Mathf.Round(MoreW * want), moreH = Mathf.Round(MoreH * want);
-                More.style.width = moreW; More.style.height = moreH;
-                if (_moreShown) More.style.right = Bare ? -(_bandOutsetX + moreW + MoreOutset) : MoreInset;
+                _moreKeySet = false;
                 return true;
             }
 
@@ -2390,6 +2477,7 @@ namespace FFXU.Runtime.UI
                 if (bare == Bare) return;
                 Bare = bare;
                 Panel.EnableInClassList("message-bare", bare);
+                PlaceMore();
                 if (!bare) _shift = float.NaN;
                 SyncBand();
             }
@@ -2425,18 +2513,124 @@ namespace FFXU.Runtime.UI
             /// <summary>
             /// Lane B248: the mark is shown while a page follows and <paramref name="blinkOn"/>; where, depends on
             /// the window: inside a plate's corner, or beside a bare line, which has no plate.</summary>
-            internal void ShowMore(bool blinkOn)
+            internal void ShowMore(bool on)
             {
-                bool show = _more && blinkOn;
+                bool show = _more && on;
                 if (show == _moreShown) return;
                 _moreShown = show;
                 if (show)
                 {
-                    float moreW = More.style.width.value.value > 0f ? More.style.width.value.value : MoreW;
-                    More.style.right = Bare ? -(_bandOutsetX + moreW + MoreOutset) : MoreInset;
-                    More.style.bottom = Bare ? 0f : 2f;
+                    SyncMore();
+                    _moreStep = 64;
+                    More.style.opacity = 1f;
                 }
                 Ui.Show(More, show);
+            }
+
+            /// <summary>Lane B461: the mark's fade for one frame; its opacity is written only when it moved.</summary>
+            internal void FadeMore(double seconds)
+            {
+                if (!_moreShown) return;
+                int step = Mathf.Clamp(Mathf.RoundToInt((float)MoreOpacity(seconds) * 64f), 0, 64);
+                if (step == _moreStep) return;
+                _moreStep = step;
+                More.style.opacity = step / 64f;
+            }
+
+            private MoreLook _moreLook;
+            private bool _moreKeySet;
+            private Texture2D _moreTex;
+            private int _moreStep = -1;
+            /// <summary>Lane B461: whether the mark was baked for this window, and as what.</summary>
+            internal bool MoreKeySet => _moreKeySet;
+            internal MoreLook Look => _moreLook;
+
+            /// <summary>
+            /// Lane B461: the mark at the body's real pixel size and style: a triangle the size the body's font gives
+            /// it (10 x 6 points beside a 22 pt body), its face the body's colour (the fill's, in the heavy style),
+            /// under the text's stroke and shadow, baked into a texture with as many pixels as it has on the screen.
+            /// Baked again only when any of that changes.
+            /// </summary>
+            internal void SyncMore()
+            {
+                float spp = PointsPerPixel > 0f ? 1f / PointsPerPixel : 1f;
+                var inline = Body.style.fontSize;
+                float font = inline.keyword == StyleKeyword.Undefined ? inline.value.value : 0f;
+                if (!(font > 1f)) font = Body.panel != null ? Body.resolvedStyle.fontSize : 0f;
+                if (!(font > 1f)) font = SubtitleScale.BaseBodyFontSize * (Subtitle ? _appliedScale : 1f);
+                var body = Body.resolvedStyle;
+                bool styled = Body.panel != null;
+                float ow = styled ? body.unityTextOutlineWidth : 0f;
+                if (!styled && Heavy) ow = SubtitleScale.BaseBodyOutlineWidth * _appliedScale;
+                var oc = body.unityTextOutlineColor;
+                if (!(oc.a > 0f)) oc = new Color(4f / 255f, 8f / 255f, 12f / 255f, 0.94f);
+                var face = Heavy ? (styled ? Fill.resolvedStyle.color : Color.clear)
+                    : styled ? body.color : Color.clear;
+                if (!(face.a > 0f))
+                    face = Heavy ? new Color(251f / 255f, 251f / 255f, 246f / 255f)
+                        : new Color(244f / 255f, 245f / 255f, 236f / 255f);
+                // The text's shadow: Unity's resolved style carries a text's outline but not its shadow, and no sheet
+                // gives the message text one (ffxu.uss clears it on the heavy line), so the mark takes the body's
+                // inline shadow where code sets one and otherwise none, like the text (lane B461)
+                TextShadow ts = Body.style.textShadow.value;
+                float scale = font / SubtitleScale.BaseBodyFontSize;
+                var look = new MoreLook
+                {
+                    Width = Mathf.Max(4, Mathf.RoundToInt(MoreW * scale * spp)),
+                    Height = Mathf.Max(3, Mathf.RoundToInt(MoreH * scale * spp)),
+                    Outline = ow * 0.5f * spp,
+                    // a text shadow's offset grows downwards; the mark's room grows up from its base
+                    ShadowX = ts.offset.x * spp, ShadowY = -ts.offset.y * spp, Blur = ts.blurRadius * spp,
+                    Face = face, OutlineColor = oc, Shadow = ts.color,
+                };
+                look.Pad = Mathf.CeilToInt(look.Outline + look.Blur
+                    + Mathf.Max(Mathf.Abs(look.ShadowX), Mathf.Abs(look.ShadowY)));
+                look.Width += 2 * look.Pad;
+                look.Height += 2 * look.Pad;
+                if (_moreKeySet && SameLook(in _moreLook, in look)) return;
+                _moreLook = look;
+                _moreKeySet = true;
+                ReleaseMore();
+                var t = new Texture2D(look.Width, look.Height, TextureFormat.RGBA32, false)
+                {
+                    wrapMode = TextureWrapMode.Clamp,
+                    filterMode = FilterMode.Bilinear,
+                    name = "ffxu-message-more",
+                };
+                t.SetPixels32(MorePixels(in look));
+                t.Apply(false, true);
+                _moreTex = t;
+                More.style.backgroundImage = new StyleBackground(t);
+                More.style.width = look.Width / spp;
+                More.style.height = look.Height / spp;
+                PlaceMore();
+            }
+
+            /// <summary>
+            /// Lane B461: the triangle where it was (a plate's corner, or beside a bare line); the baked stroke and
+            /// shadow room around it hangs outside that.
+            /// </summary>
+            private void PlaceMore()
+            {
+                if (!_moreKeySet) return;
+                float spp = PointsPerPixel > 0f ? 1f / PointsPerPixel : 1f;
+                float pad = _moreLook.Pad / spp;
+                float triW = (_moreLook.Width - 2 * _moreLook.Pad) / spp;
+                More.style.right = (Bare ? -(_bandOutsetX + triW + MoreOutset) : MoreInset) - pad;
+                More.style.bottom = (Bare ? 0f : 2f) - pad;
+            }
+
+            private static bool SameLook(in MoreLook a, in MoreLook b) =>
+                a.Width == b.Width && a.Height == b.Height && a.Pad == b.Pad && a.Outline == b.Outline
+                && a.ShadowX == b.ShadowX && a.ShadowY == b.ShadowY && a.Blur == b.Blur
+                && a.Face == b.Face && a.OutlineColor == b.OutlineColor && a.Shadow.Equals(b.Shadow);
+
+            private void ReleaseMore()
+            {
+                if (_moreTex == null) return;
+                if (Application.isPlaying) UnityEngine.Object.Destroy(_moreTex);
+                else UnityEngine.Object.DestroyImmediate(_moreTex);
+                _moreTex = null;
             }
             /// <summary>
             /// Lane B200: drawn in the heavy style (<see cref="HeavyStyle"/>): bold, stroke outside, no shadow.
@@ -2781,6 +2975,7 @@ namespace FFXU.Runtime.UI
             {
                 Place();
                 SyncRuns();
+                if (_moreShown) SyncMore();
             }
 
             /// <summary>
@@ -3120,9 +3315,7 @@ namespace FFXU.Runtime.UI
                 // Lane B248: the game's mark that another page of the message follows, at the plate's bottom right
                 More = new VisualElement { name = "message-more", pickingMode = PickingMode.Ignore };
                 More.style.position = Position.Absolute;
-                More.style.width = MoreW;
-                More.style.height = MoreH;
-                More.style.backgroundImage = new StyleBackground(MoreTexture());
+                More.usageHints = UsageHints.DynamicColor; // lane B461: its opacity fades every frame
                 Ui.Show(More, false);
                 Panel.Add(More);
                 Rows = ui.Menu(Panel, "choices");

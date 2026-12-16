@@ -1,5 +1,5 @@
 // FFXU (lane B386, gear-exchange): live verification self-test for the battle results Gear exchange screen.
-// Usage: --selftest-gear-exchange --devsave=79 --battle=17,0,1 --assume-focus [--look=classic] [--gear-exchange-shots=DIR]
+// Usage: --selftest-gear-exchange --devsave=79 --battle=17,0,1 --assume-focus [--look=classic] [--gear-exchange-shots[=DIR]]
 #nullable enable
 using System;
 using System.Collections;
@@ -55,6 +55,9 @@ namespace FFXU.Runtime.UI.Battle
                 && int.TryParse(parts[2], out int n))
                 _battle = (f, g, n);
             _shotDir = GameSettings.Arg("gear-exchange-shots");
+            // a relative folder is under the run's data folder (Unity would take it from the player's own)
+            if (!string.IsNullOrEmpty(_shotDir) && !Path.IsPathRooted(_shotDir))
+                _shotDir = Path.Combine(Paths.Data, _shotDir);
             if (string.IsNullOrEmpty(_shotDir))
                 _shotDir = Path.Combine(Paths.Data, "gear-exchange-shots");
         }
@@ -202,8 +205,13 @@ namespace FFXU.Runtime.UI.Battle
                 yield return null;
             }
 
-            // Let exchange transition animations settle completely.
+            // Let exchange transition animations settle completely. Lane B461: then wait for the view's own animators (up
+            // to 8 s); a fixed second is not always enough, and the rules below are about the laid-out screen. While the
+            // panel still grows, the spoils row's height animation leaves the held box a pixel shorter than its rows for
+            // some frames (the box clips them): release 224's player fails the same rule when the check lands there.
             yield return new WaitForSecondsRealtime(1.0f);
+            double still = Now() + 8.0;
+            while (Now() < still && view.IsAnimatingForTest) yield return null;
 
             // 4. Verify live Gear exchange invariants.
             var problems = new List<string>();
@@ -244,6 +252,11 @@ namespace FFXU.Runtime.UI.Battle
             // 5. Wheel scroll 14 notches down: must step +1 per notch and never bounce across 15 frames.
             int startTop = view.HeldViewTop;
             var heldCol = view.HeldColumnElement;
+            // Lane B461: the panel and the held list's height at the top of the list (6b compares the middle and the bottom)
+            var heldBox = ui.OverlayRoot.Q("spoils-held");
+            float PanelH() => view.PanelElement.worldBound.height;
+            float ListH() => heldCol.worldBound.height + (heldBox != null ? heldBox.worldBound.height : 0f);
+            float topPanel = PanelH(), topListH = ListH();
             for (int step = 1; step <= 14; step++)
             {
                 using (var wheel = WheelEvent.GetPooled(new Event { type = EventType.ScrollWheel, delta = new Vector2(0f, 3f) }))
@@ -284,6 +297,27 @@ namespace FFXU.Runtime.UI.Battle
                 + $"row0='{view.HeldNames[0]}' dots='{view.HeldDotsText(0)}' val='{view.HeldValueText(0)}' owner='{view.HeldOwnerText(0)}' "
                 + $"scroll={startTop}->{expectedScrolledTop} cursor={cursorBefore}->{cursorAfter} problems={problems.Count}");
 
+            // 6b. Lane B461 (the owner, 2026-12-16: the page "can change size when scrolling"): the panel and the held list
+            // keep one height from the top of the list to its bottom.
+            float midPanel = PanelH(), midListH = ListH();
+            void Wheel(float delta)
+            {
+                using var w = WheelEvent.GetPooled(new Event { type = EventType.ScrollWheel, delta = new Vector2(0f, delta) });
+                w.target = heldCol;
+                heldCol.SendEvent(w);
+            }
+            for (int step = 0; step < 240; step++) { Wheel(3f); yield return null; }
+            yield return new WaitForSecondsRealtime(0.6f);
+            int bottomTop = view.HeldViewTop;
+            float bottomPanel = PanelH(), bottomListH = ListH();
+            yield return CaptureShot($"04-exchange-bottom-{look}-{aspect}");
+            float tallest = Mathf.Max(topListH, Mathf.Max(midListH, bottomListH));
+            float shortest = Mathf.Min(topListH, Mathf.Min(midListH, bottomListH));
+            if (tallest - shortest > 0.5f)
+                problems.Add($"the held list changes height while it scrolls: {topListH:0.0} at the top, {midListH:0.0} at row {expectedScrolledTop}, {bottomListH:0.0} at row {bottomTop}");
+            Debug.Log($"ffx gear-exchange: held height top={topListH:0.0} middle={midListH:0.0} (row {expectedScrolledTop}) bottom={bottomListH:0.0} (row {bottomTop}); "
+                + $"panel {topPanel:0.0}/{midPanel:0.0}/{bottomPanel:0.0}; visible rows {view.HeldVisibleRows}, two-line {view.HeldRowsTwoLine}");
+
             // 7. Stage Soft Armguard (w088) + skinned weapon (w080) in the 3D tray while keeping real held gear from the save.
             var snapNow = host.View.Current;
             if (snapNow != null)
@@ -302,6 +336,53 @@ namespace FFXU.Runtime.UI.Battle
                 yield return CaptureShot($"03-exchange-w088-{look}-{aspect}");
                 Debug.Log($"ffx gear-exchange: w088 tray ready={view.ModelsStage.ReadyCount} tiles={view.VisibleSpoilTiles} "
                     + $"fit={view.SpoilsFit} clear={view.SpoilTilesClearText} heldDetail='{view.HeldDetailText}' wonDetail='{view.WonDetailText}'");
+
+                // 6c. Lane B461, staged like the game's own screens. A chest's gear exchange: the game's results carry no
+                // party rows, gil or drops, and the native side still holds the last battle's steals: none of a battle's
+                // results may show, and the title is the exchange's own. Then a battle's results with three thieves.
+                var data = BattleData.Shared;
+                var chestView = new BattleView { CharacterCount = BattleView.MaxCharacters, GearCount = data.View.GearCount, GearKana = data.View.GearKana };
+                Array.Copy(data.View.Gear, chestView.Gear, Math.Min(data.View.Gear.Length, chestView.Gear.Length));
+                chestView.Stolen[0] = new BattleView.StolenInfo { Actor = 2, Item = 0x8001, Count = 1 };
+                chestView.StolenCount = 1;
+                view.Staged = new BattleEnd { Open = true, State = 0x20, GearFull = true, GearList = data.View.GearCount, Ap = new byte[4 * BattleView.MaxCharacters] };
+                view.StagedView = chestView;
+                yield return new WaitForSecondsRealtime(1.5f);
+                int chestRows = view.StolenRowsShown;
+                string chestTitle = view.TitleText;
+                if (chestRows != 0 || chestTitle != "Gear exchange")
+                    problems.Add($"a chest's gear exchange shows a battle's results (stolen rows {chestRows}, title '{chestTitle}')");
+                yield return CaptureShot($"04-exchange-chest-{look}-{aspect}");
+
+                var fight = new BattleEnd { Open = true, State = 0x1c, GilWon = 500, GilLeft = 0, GilStep = 30, Ap = new byte[4 * BattleView.MaxCharacters] };
+                foreach (var m in snapNow.Save.Members)
+                {
+                    if (!m.Joined || m.Index >= 7) continue;
+                    fight.Rows.Add(new BattleEndRow { Character = m.Index, Kind = 2, InParty = fight.Rows.Count < 3 });
+                }
+                // One thief first (the commonest case, and one of the brief's two pictures), then three
+                view.StagedGearRecords = null;
+                var oneThiefView = new BattleView { CharacterCount = BattleView.MaxCharacters, StolenCount = 1 };
+                oneThiefView.Stolen[0] = new BattleView.StolenInfo { Actor = 0, Item = 0x8001, Count = 1 };
+                view.Staged = fight;
+                view.StagedView = oneThiefView;
+                yield return new WaitForSecondsRealtime(1.5f);
+                int oneRows = view.StolenRowsShown;
+                string oneTitle = view.TitleText;
+                if (oneRows != 1) problems.Add($"one thief's steals list {oneRows} rows, not 1");
+                yield return CaptureShot($"05-results-one-thief-{look}-{aspect}");
+                var fightView = new BattleView { CharacterCount = BattleView.MaxCharacters, StolenCount = 3 };
+                fightView.Stolen[0] = new BattleView.StolenInfo { Actor = 0, Item = 0x8001, Count = 1 };
+                fightView.Stolen[1] = new BattleView.StolenInfo { Actor = 1, Item = 0x8002, Count = 2 };
+                fightView.Stolen[2] = new BattleView.StolenInfo { Actor = 5, Gil = 120 };
+                view.Staged = fight;
+                view.StagedView = fightView;
+                yield return new WaitForSecondsRealtime(1.5f);
+                if (view.StolenRowsShown != 3) problems.Add($"three thieves' steals list {view.StolenRowsShown} rows, not 3");
+                yield return CaptureShot($"06-results-three-thieves-{look}-{aspect}");
+                Debug.Log($"ffx gear-exchange: staged a chest's exchange after a steal: title='{chestTitle}' stolen rows={chestRows}; "
+                    + $"one thief's results: title='{oneTitle}' stolen rows={oneRows}; "
+                    + $"three thieves' results: title='{view.TitleText}' stolen rows={view.StolenRowsShown}");
                 view.Staged = null;
                 view.StagedView = null;
                 view.StagedGearRecords = null;
@@ -369,15 +450,20 @@ namespace FFXU.Runtime.UI.Battle
             var rows = heldList.Query(className: "ui-row").ToList();
             rows.RemoveAll(r => r.resolvedStyle.display == DisplayStyle.None);
             if (rows.Count == 0) { problems.Add($"{tag}: 0 visible held rows"); return; }
+            // Lane B461: the list box clips its rows, and "↓ more" begins where the box ends. A row's rect can run past
+            // that end for some frames while the panel grows (the box then takes what the spoils row's height animation
+            // gives, a pixel less than its rows), so a row is judged by what is shown of it
+            var box = (VisualElement)typeof(BattleEndView).GetField("_heldBox", Any)!.GetValue(view)!;
             for (int i = 0; i < rows.Count; i++)
             {
                 Rect r = rows[i].worldBound;
+                float end = Mathf.Min(r.yMax, box.worldBound.yMax);
                 if (r.yMin < above.worldBound.yMax - 0.5f)
                     problems.Add($"{tag}: held row {i} ({r.yMin:0}) overlaps ↑ more ({above.worldBound.yMax:0})");
-                if (r.yMax > below.worldBound.yMin + 0.5f)
-                    problems.Add($"{tag}: held row {i} ({r.yMax:0}) overlaps ↓ more ({below.worldBound.yMin:0})");
-                if (r.yMax > heldCol.worldBound.yMax + 0.5f)
-                    problems.Add($"{tag}: held row {i} ({r.yMax:0}) clipped by held column ({heldCol.worldBound.yMax:0})");
+                if (end > below.worldBound.yMin + 0.5f)
+                    problems.Add($"{tag}: held row {i} ({end:0}) overlaps ↓ more ({below.worldBound.yMin:0})");
+                if (end > heldCol.worldBound.yMax + 0.5f)
+                    problems.Add($"{tag}: held row {i} ({end:0}) clipped by held column ({heldCol.worldBound.yMax:0})");
             }
             if (below.worldBound.yMax > heldCol.worldBound.yMax + 0.5f)
                 problems.Add($"{tag}: ↓ more ({below.worldBound.yMax:0}) leaves held column ({heldCol.worldBound.yMax:0})");
