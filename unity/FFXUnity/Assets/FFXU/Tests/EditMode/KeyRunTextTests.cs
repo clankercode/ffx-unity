@@ -84,7 +84,7 @@ namespace FFXU.Tests
             string cross = Run(Label(0x32)), square = Run(Label(0x33));
             Assert.That(MessageView.Rich("Press {0b:32}{0b:33} together."),
                 Is.EqualTo("Press " + cross + Thin + square + " together."));
-            Assert.That(MessageView.Rich("{0b:32} and {0b:33}."), Is.EqualTo(cross + " and " + square + "."));
+            Assert.That(MessageView.Rich("{0b:32} and {0b:33}."), Is.EqualTo(cross + " and " + square + Thin + "."), "a stop after a key keeps clear of its badge");
             Assert.That(MessageView.Rich("{0b:32}{07:e2}{0b:33}"), Does.Not.Contain(Thin.ToString()),
                 "a pen space between two keys is their gap");
             // the game's own: the four d-pad keys one after the other (bltz0005's Manual movement)

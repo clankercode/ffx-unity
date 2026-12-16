@@ -628,10 +628,18 @@ namespace FFXU.Runtime.UI.Text
                 sb.Append(Pad).Append(Open(classic)).Append(plain, start + 1, end - start - 2).Append(Unbold)
                     .Append(Pad);
                 at = previous = end;
+                if (end < plain.Length && HugsKey(plain[end])) sb.Append(Thin);
             }
             Plain(sb, plain, at, plain.Length);
             return sb.ToString();
         }
+
+        /// <summary>
+        /// Review of B465: a mark written right after a key ("V: Display Status", "Press [X].") would touch its badge,
+        /// which reaches past the run's padding; a thin space keeps it clear (both paths: MessageView's runs and
+        /// <see cref="Rich"/>). It never breaks: a line breaks neither after a run's padding nor after a thin space.
+        /// </summary>
+        internal static bool HugsKey(char c) => c == ':' || c == '.' || c == ',' || c == ';' || c == '!' || c == '?';
 
         private static void Plain(StringBuilder sb, string text, int from, int to)
         {

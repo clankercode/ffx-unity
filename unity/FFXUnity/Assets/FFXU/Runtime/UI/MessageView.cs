@@ -1001,6 +1001,8 @@ namespace FFXU.Runtime.UI
                     if (c == '\r') return;
                     if (c == '\n') { EndLine(); output.Append(c); return; }
                     Span();
+                    // review of B465: a colon or a stop keeps clear of the badge just before it
+                    if (_rich && keyClosed && KeyRunText.HugsKey(c)) output.Append(KeyRunText.Thin);
                     if (_rich && c == '<') output.Append("<noparse><</noparse>");
                     else output.Append(c);
                     keyClosed = false;
