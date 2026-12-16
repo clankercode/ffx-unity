@@ -471,11 +471,20 @@ namespace FFXU.Runtime
         private string? _census;
         private readonly List<int> _censusOrder = new();
         private readonly bool _afloat = GameSettings.Flag("ragdoll-afloat");
-        // B462 review, --ragdoll-closeup: after each census body's rest picture, two close stills of its head (the KO
-        // eyes: lids shut, or the closed-eye frame) from the game camera's side and from above
+        // B462 review, --ragdoll-closeup: face stills from in front, about 0.6 m out at eye height: five of each census
+        // fighter standing (0.1 s apart: eyes open, or a blink in one), then three of its KO'd body at rest (0.5 s apart:
+        // shut in all three), each with an eye line in the log
         private readonly bool _closeup = GameSettings.Flag("ragdoll-closeup");
-        private double _closeAt;
-        private int _closeShots;
+        private double _closeAt, _faceAt;
+        private int _closeShots, _faceShots, _faceStage;
+        private Transform? _faceBone;
+        private Vector3 _faceLocalAt, _faceLocalDir;
+        private float _faceDist;
+        private ushort _faceSlot;
+        private readonly List<Transform> _faceBones = new();
+        private readonly List<int> _faceParents = new(), _faceElements = new();
+        private readonly List<Matrix4x4> _faceRests = new();
+        private readonly List<SkinnedMeshRenderer> _faceSkins = new();
         private double _afloatAt;
         private int _afloatStep;
         private int _censusAt = -1, _censusPhase, _censusShots, _censusVictim = -1, _censusHits, _censusMeasured;
@@ -513,8 +522,27 @@ namespace FFXU.Runtime
             {
                 case 1:
                     // KO it in the drawing; the shots follow its fall
-                    WaitOnGame(12);
+                    WaitOnGame(_closeup ? 40 : 12);
                     Progress($"census: battler {battler} falls");
+                    if (_closeup && _faceStage == 0)
+                    {
+                        // B462 review: the living control first, the same face close-up while it stands
+                        if (_faceAt == 0)
+                        {
+                            if (CaptureFace(world, s, battler)) { _faceAt = now; _faceShots = 0; }
+                            else _faceStage = 1;
+                        }
+                        if (_faceStage == 0)
+                        {
+                            if (!AimFace(world)) { _faceStage = 1; world.CloseUp = null; }
+                            else if (now - _faceAt >= .6 + .1 * _faceShots)
+                            {
+                                FaceShot($"face-b{battler}-alive-{_faceShots + 1}", s, world, battler);
+                                if (++_faceShots == 5) { _faceStage = 1; world.CloseUp = null; }
+                            }
+                            if (_faceStage == 0) break;
+                        }
+                    }
                     if (RagdollDirector.SimulatedKo != 1u << battler)
                     {
                         RagdollDirector.SimulatedKo = 1u << battler;
@@ -539,13 +567,13 @@ namespace FFXU.Runtime
                         {
                             CensusLine(world, director, s, body, rig, battler);
                             Shot($"census-b{battler}-rest", s);
-                            _closeAt = now; _closeShots = 0; _deadline = now + 10;
+                            _closeAt = now; _closeShots = 0; _deadline = now + 15;
                         }
-                        if (CloseUpOnHead(world, rig, _closeShots == 1, now - _closeAt))
+                        if (!AimFace(world)) { Debug.Log($"ffx selftest ragdolls: no face close-up for battler {battler}"); _closeAt = -1; }
+                        else if (now - _closeAt >= 1.0 + .5 * _closeShots)
                         {
-                            Shot($"closeup-b{battler}-{(_closeShots == 0 ? "side" : "above")}", s);
-                            if (++_closeShots == 2) { _closeAt = -1; }
-                            else _closeAt = now;
+                            FaceShot($"face-b{battler}-ko-{_closeShots + 1}", s, world, battler);
+                            if (++_closeShots == 3) _closeAt = -1;
                         }
                         if (_closeAt >= 0) break;
                     }
@@ -667,6 +695,7 @@ namespace FFXU.Runtime
             _censusAt++;
             _censusPhase = _census == "low" ? 0 : 1;
             _censusLowAt = -1; _censusHits = 0; _since = now; _deadline = 0;
+            _faceStage = 0; _faceAt = 0; _faceBone = null;
             if (_censusAt < _censusOrder.Count) return;
             Debug.Log($"ffx selftest ragdolls: census done: {_censusMeasured} fighter(s) measured"
                 + (_censusSkipped.Count > 0 ? $", skipped (KO'd by the game first): {string.Join(", ", _censusSkipped)}" : ""));
@@ -997,25 +1026,84 @@ namespace FFXU.Runtime
         }
 
         /// <summary>
-        /// B462 review (<c>--ragdoll-closeup</c>): holds the drawn camera close on a lying body's head (its plan's heaviest
-        /// end body hanging off the trunk), from the game camera's side or from above, following it as it drifts; true
-        /// once it has been held 1 s (the shot's moment: the KO lids have long finished their 0.35 s).
+        /// B462 review (<c>--ragdoll-closeup</c>): finds a standing fighter's face. Its eye height is the drawn skin's top
+        /// twelfth; the way it faces is -z of its root (<see cref="PoseSelfTest.FacingOf"/>). Both are kept in the frame of
+        /// its head bone (the rig's <c>Head</c>, else the skeleton bone nearest that point), so the same close-up follows
+        /// the face wherever the KO'd body lies. False when it is not drawn.
         /// </summary>
-        private static bool CloseUpOnHead(StateView3D world, RagdollRig rig, bool above, double held)
+        private bool CaptureFace(StateView3D world, Snapshot s, int battler)
         {
-            int head = -1;
-            float most = -1;
-            for (int b = 0; b < rig.Plan.Bodies.Length; b++)
-                if (rig.Plan.Bodies[b].Joint == RagdollJoint.End && rig.Plan.Bodies[b].Share > most) { most = rig.Plan.Bodies[b].Share; head = b; }
-            if (head < 0) head = 0;
-            var at = rig.Parts[head].Body.position;
-            float dist = Mathf.Max(3f, rig.Size * .3f);
-            var from = above ? at + Vector3.up * dist + Vector3.forward * (dist * .05f)
-                : StateView3D.ClassicCamera is { } cam && (cam.transform.position - at).sqrMagnitude > 1e-4f
-                    ? at + (cam.transform.position - at).normalized * dist : at + new Vector3(0, .6f, -.8f) * dist;
+            _faceBone = null;
+            if (BattleHudView.ActorOf(s, battler) is not { } a || world.ActorRoot(a.Slot) is not { } root
+                || world.RigView(a.Slot) is not { } rig)
+            {
+                Debug.Log($"ffx selftest ragdolls: battler {battler} has no drawn face to close in on");
+                return false;
+            }
+            _faceSkins.Clear();
+            rig.SkinnedRenderers(_faceSkins);
+            var box = new Bounds();
+            bool any = false;
+            foreach (var skin in _faceSkins)
+            {
+                if (skin == null || !skin.enabled || !skin.gameObject.activeInHierarchy) continue;
+                if (!any) { box = skin.bounds; any = true; } else box.Encapsulate(skin.bounds);
+            }
+            if (!any) { Debug.Log($"ffx selftest ragdolls: battler {battler} shows no skin"); return false; }
+            float height = box.size.y;
+            var eye = new Vector3(box.center.x, box.max.y - height / 12, box.center.z);
+            var bone = rig.Bone(Animation.CanonicalRig.Head);
+            string how = "its rig's Head bone";
+            if (bone == null)
+            {
+                _faceBones.Clear(); _faceParents.Clear(); _faceElements.Clear(); _faceRests.Clear();
+                rig.Skeleton(_faceBones, _faceParents, _faceElements, _faceRests);
+                float best = float.MaxValue;
+                foreach (var t in _faceBones)
+                    if (t != null && (t.position - eye).sqrMagnitude < best) { best = (t.position - eye).sqrMagnitude; bone = t; }
+                how = "the skeleton bone nearest its eye height";
+            }
+            if (bone == null) { Debug.Log($"ffx selftest ragdolls: battler {battler} has no head bone"); return false; }
+            // the head's middle over the bone (the skin's box middle is the body's, and a stance leans)
+            eye = new Vector3(bone.position.x, eye.y, bone.position.z);
+            var face = PoseSelfTest.FacingOf(root);
+            _faceBone = bone;
+            _faceSlot = a.Slot;
+            _faceLocalAt = bone.InverseTransformPoint(eye);
+            _faceLocalDir = bone.InverseTransformDirection(face);
+            _faceDist = height / 3; // a fighter is about 1.8 m tall: 0.6 m out
+            Debug.Log(FormattableString.Invariant(
+                $"ffx selftest ragdolls: face of battler {battler} ({world.VisualModelName(a.Slot)}): head {bone.name} ({how}), eye at {eye:F1}, faces ({face.x:F2}, {face.z:F2}), height {height:F1}, camera {_faceDist:F1} out"));
+            return true;
+        }
+
+        /// <summary>
+        /// B462 review: holds the drawn camera in front of the face found by <see cref="CaptureFace"/>, about 0.6 m out
+        /// along the way the face points now (standing, or lying however the body fell), looking at eye height.
+        /// </summary>
+        private bool AimFace(StateView3D world)
+        {
+            if (_faceBone == null || !_faceBone) return false;
+            var at = _faceBone.TransformPoint(_faceLocalAt);
+            var dir = _faceBone.TransformDirection(_faceLocalDir);
+            if (!(dir.sqrMagnitude > 1e-8f) || !RagdollGuard.Finite(at)) return false;
+            dir.Normalize();
+            var from = at + dir * _faceDist;
+            // a face turned straight up (lying on its back): look down from a hair off the vertical, so the view keeps
+            // a steady roll
+            if (Mathf.Abs(dir.y) > .97f) from += Vector3.forward * (_faceDist * .05f);
             world.CloseUp = (from, at);
-            world.CloseUpFov = 30f;
-            return held >= 1.0;
+            world.CloseUpFov = 35f;
+            return true;
+        }
+
+        /// <summary>B462 review: a face still and its eye line (HP, the drawing-only KO bit, lids and closed-eye frame).</summary>
+        private void FaceShot(string tag, Snapshot s, StateView3D world, int battler)
+        {
+            Shot(tag, s);
+            var dir = _faceBone != null ? _faceBone.TransformDirection(_faceLocalDir).normalized : Vector3.zero;
+            Debug.Log(FormattableString.Invariant(
+                $"ffx selftest ragdolls: {tag}: battler {battler} HP {Hp(s, battler)}/{MaxHp(s, battler)}, drawing-only KO {(battler < 32 && (RagdollDirector.SimulatedKo >> battler & 1u) != 0)}, face points ({dir.x:F2}, {dir.y:F2}, {dir.z:F2}); {world.EyeReport(_faceSlot)}"));
         }
 
         // ---- pictures ---------------------------------------------------------------------------------------------------
