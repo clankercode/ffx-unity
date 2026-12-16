@@ -478,7 +478,7 @@ namespace FFXU.Runtime.UI.PartyPicker
                 _prefetchArmours[i] = arm;
                 if (model.Length > 0)
                 {
-                    string visual = Looks.ModelDetail.ModelDetailSettings.ResolveModel(model, inBattle: true);
+                    string visual = Looks.ModelDetail.ModelDetailSettings.ResolveMenuModel(model);
                     var m = Keep(model, visual);
                     _prefetchModels[i] = m.Key;
                     AssignGear(m, wep, arm);
@@ -673,7 +673,7 @@ namespace FFXU.Runtime.UI.PartyPicker
             {
                 string gameModel = i < n ? rows[i].Model : "";
                 string resolved = gameModel.Length > 0
-                    ? Looks.ModelDetail.ModelDetailSettings.ResolveModel(gameModel, inBattle: true)
+                    ? Looks.ModelDetail.ModelDetailSettings.ResolveMenuModel(gameModel)
                     : "";
                 Member? want = resolved.Length > 0 ? Keep(gameModel, resolved) : null;
                 bool gearChanged = false;
