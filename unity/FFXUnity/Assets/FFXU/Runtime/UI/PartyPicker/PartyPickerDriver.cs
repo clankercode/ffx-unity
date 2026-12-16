@@ -132,6 +132,7 @@ namespace FFXU.Runtime.UI.PartyPicker
         private void Start(Goal goal, int target, PartyPickerState s, double now)
         {
             _goal = goal; _target = target; _mode = s.Mode;
+            _walk.Begin(); // lane B476: a new walk, for one move of the player's
             _originOption = s.Option; _originSingle = s.Single;
             _originCharacter = target >= 0 && (uint)target < s.Rows ? s.Players[target] : (byte)0xff;
             _sawReady = false;
@@ -149,8 +150,20 @@ namespace FFXU.Runtime.UI.PartyPicker
         /// The next scan code to tap (0: wait or done). Sends nothing and clears while the game's select is not open,
         /// input is blocked, or the player pressed a key or button this frame.
         /// </summary>
-        public int NextScan(PartyPickerState s, bool menuOpen, bool blocked, bool playerActed, double now)
+        private CursorWalk _walk; // lane B476: this goal's walk of the game's cursor, for one move of the player's
+
+        /// <summary>The same walk without its quiet flag (lane B476).</summary>
+        public int NextScan(PartyPickerState s, bool menuOpen, bool blocked, bool playerActed, double now) =>
+            NextScan(s, menuOpen, blocked, playerActed, now, out _);
+
+        /// <summary>
+        /// Lane B476 (menu-cursor-sound): <paramref name="quiet"/> is true when this tap is an extra one of the walk
+        /// FFXU makes of the game's cursor for the player, to be fed quiet so the game's cursor sound is not started
+        /// for it: the first direction tap the game answers keeps the sound, every later one of the walk is quiet.
+        /// </summary>
+        public int NextScan(PartyPickerState s, bool menuOpen, bool blocked, bool playerActed, double now, out bool quiet)
         {
+            quiet = false;
             Observe(s);
             if (_goal == Goal.None) return 0;
             if (blocked || playerActed || !menuOpen || s == null || !s.Open || s.Mode != _mode
@@ -162,6 +175,7 @@ namespace FFXU.Runtime.UI.PartyPicker
                 Clear();
                 return 0;
             }
+            _walk.Observe(s.Cursor, (int)s.CtrlState); // lane B476
             if (!s.InputReady)
             {
                 if (_sawReady) Clear();
@@ -187,6 +201,7 @@ namespace FFXU.Runtime.UI.PartyPicker
             _sentAny = true; _lastSentUpdate = s.Update;
             _lastWasCommit = scan == ScanConfirm || scan == ScanCancel;
             _commitMode = s.Mode; _commitCtrl = s.CtrlState; _commitCursor = s.Cursor; _commitAt = now;
+            quiet = _walk.Quiet(CursorWalk.MovesCursor(scan));
             return scan;
         }
 

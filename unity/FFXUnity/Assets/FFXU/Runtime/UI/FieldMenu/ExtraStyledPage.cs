@@ -411,11 +411,11 @@ namespace FFXU.Runtime.UI.FieldMenu
                 && (Driver.Busy || _owned != 0) && EquipmentPage.PlayerActedThisFrame();
             if (!menuOpen || effectiveBlocked) ClearOwned(host, MaskAll);
             else if (acted) ClearOwned(host, MaskNav);
-            int scan = Driver.NextScan(Situation, menuOpen, effectiveBlocked, acted, now);
+            int scan = Driver.NextScan(Situation, menuOpen, effectiveBlocked, acted, now, out bool quiet);
             if (scan == 0) return;
             _lastHost = host;
             _owned |= MaskOf(scan);
-            host.TapUpdates(scan);
+            host.TapUpdates(scan, 2, quiet);
             ScanSentForTest?.Invoke(scan, State.Ctrl);
         }
 
