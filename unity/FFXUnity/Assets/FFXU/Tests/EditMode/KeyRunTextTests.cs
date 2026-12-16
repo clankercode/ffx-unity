@@ -24,6 +24,11 @@ namespace FFXU.Tests
             + "\n{07:e4}{0b:48}: ???{07:81}{07:e4}{0b:42}: ???\n{07:e4}{0b:31}: Confirm";
         private const string Zkrn03 = "{09:30}{07:e4}{0b:41}: Dome Corridor\n{07:e4}{0b:44}: Ruins"
             + "\n{07:e4}{0b:31}: Confirm";
+        // The two the owner sent after those (2026-12-16): the Bevelle trials' hint (05:14; bvyt1100 #13) and the
+        // blitzball tech screen's help (13:52; bltz0200 #44; its {12:..} are the game's own values)
+        private const string Bvyt11 = "{09:30}{07:e4}{0b:31}: Confirm direction";
+        private const string Bltz02 = "{09:30}\n{0a:43}{12:30}{0a:41}\nHP Cost: {12:31}  SH +{12:32}\n"
+            + "Adds random amount to SH.\nPress {0b:31} to select.";
         // The 18 button arguments the game's own text uses (tools/button-codes.py, every language)
         private static readonly byte[] Census =
         {
@@ -111,6 +116,53 @@ namespace FFXU.Tests
             // a pen column is not an indent: a list laid out in columns keeps its text
             Assert.That(KeyHintRows.Parse("{07:80}{0b:41}: Besaid\n{07:80}{0b:42}: Kilika"), Is.Null);
             Assert.That(KeyHintRows.Parse("Press {07:e4}{0b:32} to dive."), Is.Null, "and a sentence is no block");
+        }
+
+        /// <summary>
+        /// The owner's Bevelle trials hint (one line, a pen space before its key) is a key block: a badge, the colon
+        /// gone. The blitzball tech screen's help, a description whose last line alone names a key, is no block: its
+        /// key is a glyph run with one badge, on that line's baseline. Neither keeps the marked box.
+        /// </summary>
+        [Test]
+        public void TheTrialsHintAndTheBlitzballHelpDrawTheirKeyAsABadge()
+        {
+            GameObject host = null;
+            try
+            {
+                using var panel = new KeyHintTests.HintPanel(1600, 900);
+                host = new GameObject("Key run late reports test");
+                var view = new MessageView(panel.Root, host.AddComponent<Ui>());
+
+                Assert.That(KeyHintRows.Parse(Bvyt11), Is.Not.Null, "one line, one key after a pen space: a block");
+                view.ShowForTest(Bvyt11, 256, 448);
+                panel.Layout();
+                Assert.That(view.KeyHintForTest(15, out var badges, out var words), Is.True, "drawn as a key block");
+                Assert.That(badges.Length, Is.EqualTo(1));
+                Assert.That(badges[0].text, Is.EqualTo("C"), "the keyboard's key for confirm");
+                Assert.That(badges[0].ClassListContains("message-key"), Is.True, "a badge");
+                Assert.That(words.Length, Is.EqualTo(1));
+                Assert.That(words[0].text, Is.EqualTo("Confirm direction"), "the colon is gone");
+                Assert.That(view.KeyRunsForTest(15), Is.Null, "and no run beside it");
+
+                Assert.That(KeyHintRows.Parse(Bltz02), Is.Null, "a description is no key block");
+                string rich = MessageView.Rich(Bltz02);
+                Assert.That(Regex.Matches(rich, Regex.Escape(Run(Label(0x31)))).Count, Is.EqualTo(1), "one run");
+                Assert.That(rich, Does.Not.Contain("<mark"), "no marked box is left");
+                view.ShowForTest(Bltz02, 256, 448);
+                panel.Layout();
+                view.PlaceForTest();
+                panel.Layout();
+                Assert.That(view.KeyHintForTest(15, out _, out _), Is.False);
+                Assert.That(Shown(panel.Root), Is.EqualTo(1), "one badge, for the last line's key");
+                string body = view.BodyLabelForTest(15).text;
+                Assert.That(body.IndexOf(Run(Label(0x31)), StringComparison.Ordinal),
+                    Is.GreaterThan(body.LastIndexOf('\n')), "the run is on the text's last line");
+                CheckOnBaseline(view, panel.Root, 1f, false, Label(0x31));
+            }
+            finally
+            {
+                if (host != null) UnityEngine.Object.DestroyImmediate(host);
+            }
         }
 
         [TestCase(0.85f), TestCase(1f), TestCase(1.25f), TestCase(1.5f)]
