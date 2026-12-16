@@ -446,7 +446,7 @@ namespace FFXU.Runtime
                 }
                 // lane B425: a KO'd body kept in frame by FFXU's own idle shot (never a game camera that moves)
                 Cameras.KoFraming.Apply(_camera, s, Time.unscaledDeltaTime,
-                    Cameras.CameraModes.Instance is not { } framed || framed.Drawn == Cameras.CameraMode.Game, CloseUp != null);
+                    Cameras.CameraModes.Instance is not { } framed || framed.Drawn == Cameras.CameraMode.Game, CloseUp != null, view.Cut);
             }
             else if (_camera != null)
             {

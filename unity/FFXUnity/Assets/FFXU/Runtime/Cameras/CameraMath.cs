@@ -81,7 +81,24 @@ namespace FFXU.Runtime.Cameras
         /// (<c>--game-camera-cull</c> or <c>--no-vfx-cull-bypass</c>), and always off in <see cref="CameraMode.Game"/>
         /// so the game's own visibility test stays untouched.
         /// </summary>
-        public static bool BypassVfxCull(CameraMode drawn, bool disabled) => !disabled && drawn != CameraMode.Game;
+        public static bool BypassVfxCull(CameraMode drawn, bool disabled) => BypassVfxCull(drawn, disabled, false);
+
+        /// <summary>
+        /// Lane B462: the same rule, counting the drawn camera rather than the mode: in <see cref="CameraMode.Game"/> the
+        /// drawn camera is the game's own unless <see cref="KoFraming"/> moves it (<paramref name="framingMoves"/>: it
+        /// steps back and widens to keep a KO'd body in view). Then the game's camera-attached effects (the underwater
+        /// dome, rain, sand) must follow the drawn camera as they do in Free mode (<see cref="SendDrawnCamera"/>), or
+        /// they sit in front of it, a body's length away.
+        /// </summary>
+        public static bool BypassVfxCull(CameraMode drawn, bool disabled, bool framingMoves) =>
+            !disabled && (drawn != CameraMode.Game || framingMoves);
+
+        /// <summary>
+        /// Lane B462: whether the drawn camera's view is sent to the game for its camera-attached effects (B393's own
+        /// effects camera): whenever the cull is bypassed for it and the own camera is not switched off.
+        /// </summary>
+        public static bool SendDrawnCamera(CameraMode drawn, bool cullDisabled, bool ownCameraDisabled, bool framingMoves) =>
+            !ownCameraDisabled && BypassVfxCull(drawn, cullDisabled, framingMoves);
 
         /// <summary>
         /// Lane B393 (desert-sand): builds the 4x4 row-vector view matrix (<c>g_pppCameraMatrix</c>, <c>0x0230ff60</c>,
