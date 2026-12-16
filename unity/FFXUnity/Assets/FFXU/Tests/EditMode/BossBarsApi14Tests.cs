@@ -2250,6 +2250,7 @@ end)";
         // The name's drawn right edge (its left + its width x its squeeze) against the HP number's left edge, and its
         // scale against what the plate's drawers ask for: Fit of the name's width in its room (PlateNameRoom, as each
         // plate kind lays it out). tooWide: the name is too wide for its room (so it is squeezed) or fits (untouched).
+        // maxText is what the plate draws beside its HP number: the slash-max (' / 2,000').
         private static ModHudPlate Plate(ModHudPlateStyle style, float width, float height, float nameSize, float hpSize,
             bool showMax = false) =>
             new ModHudPlate { Style = style, Width = width, Height = height, NameSize = nameSize, HpSize = hpSize, ShowName = true, ShowHp = true, ShowMaxHp = showMax };
@@ -2316,7 +2317,7 @@ ffxu.draw.plate('co1', { group = 'g', style = 'co_boss', x = 520, y = 0, width =
             AssertNameClearOfHp(view, Plate(ModHudPlateStyle.Ink, 200f, 26f, 12.5f, 14.5f), "BLACK ELEMENT", "7,600", null, s, "ink, Black Element", null);
             AssertNameClearOfHp(view, Plate(ModHudPlateStyle.Ink, 220f, 28f, 14f, 17f), "SINSPAWN GRAGAGAS", "36,000", null, s, "ink helper, Sinspawn Gragagas", null);
             AssertNameClearOfHp(view, Plate(ModHudPlateStyle.Tile, 200f, 26f, 12.5f, 14.5f), "GREATER SANDWORM", "5,400", null, s, "tile, Greater Sandworm", null);
-            AssertNameClearOfHp(view, Plate(ModHudPlateStyle.CoBoss, 400f, 50f, 17f, 19f, true), "SINSPAWN ECHUILLES", "2,000", "2,000", s, "co-boss, Sinspawn Echuilles", null);
+            AssertNameClearOfHp(view, Plate(ModHudPlateStyle.CoBoss, 400f, 50f, 17f, 19f, true), "SINSPAWN ECHUILLES", "2,000", " / 2,000", s, "co-boss, Sinspawn Echuilles", null);
             view.Dispose();
         }
 
@@ -2355,7 +2356,7 @@ ffxu.draw.plate('co_long', { group = 'g', style = 'co_boss', x = 520, y = 120, w
                 // Short names fit and are not touched
                 AssertNameClearOfHp(view, Plate(ModHudPlateStyle.Ink, 200f, 26f, 12.5f, 14.5f), "DINGO", "170", null, s, "ink, Dingo" + at, false);
                 AssertNameClearOfHp(view, Plate(ModHudPlateStyle.Tile, 200f, 26f, 12.5f, 14.5f), "WATER FLAN", "171", null, s, "tile, Water Flan" + at, false);
-                AssertNameClearOfHp(view, Plate(ModHudPlateStyle.CoBoss, 400f, 50f, 17f, 19f, true), "BOMB", "173", "173", s, "co-boss, Bomb" + at, false);
+                AssertNameClearOfHp(view, Plate(ModHudPlateStyle.CoBoss, 400f, 50f, 17f, 19f, true), "BOMB", "173", " / 173", s, "co-boss, Bomb" + at, false);
 
                 // An empty name draws no name; the plate and its HP number still do
                 Assert.That(view.TryGetActiveLabelForTest("", false, out _, out _, out _), Is.False, "an empty name draws no label" + at);
@@ -2366,7 +2367,7 @@ ffxu.draw.plate('co_long', { group = 'g', style = 'co_boss', x = 520, y = 120, w
                 // Very long names are squeezed (then shrunk) whole: never cut, never clipped, never stretched, never NaN
                 AssertNameClearOfHp(view, Plate(ModHudPlateStyle.Ink, 200f, 26f, 12.5f, 14.5f), "SINSPAWN GENEAUX TENTACLE WEST", "7,600", null, s, "ink, very long name" + at, true);
                 AssertNameClearOfHp(view, Plate(ModHudPlateStyle.Tile, 200f, 26f, 12.5f, 14.5f), "MASTER TONBERRY GUARDIAN KING", "5,400", null, s, "tile, very long name" + at, true);
-                AssertNameClearOfHp(view, Plate(ModHudPlateStyle.CoBoss, 400f, 50f, 17f, 19f, true), "SINSPAWN ECHUILLES GENEAUX FLUX", "2,000", "2,000", s, "co-boss, very long name" + at, true);
+                AssertNameClearOfHp(view, Plate(ModHudPlateStyle.CoBoss, 400f, 50f, 17f, 19f, true), "SINSPAWN ECHUILLES GENEAUX FLUX", "2,000", " / 2,000", s, "co-boss, very long name" + at, true);
                 view.Dispose();
             }
         }
