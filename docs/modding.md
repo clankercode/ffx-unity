@@ -1290,7 +1290,8 @@ using it), and below nine found the window stays open as before.
 
 **Hide when all destinations are found** (Settings › Mods, `hide_when_all_found`, default on, lane B460). With every
 destination found when the player reaches the airship screen (the NavMap or the password screen), the window does not
-show itself; reaching 9/9 while there keeps the window, folded, until the player leaves the screen. Esc › Mods ›
+show itself; reaching 9/9 while there keeps the window, folded, until the player leaves the screen, and fewer than 9
+found while there (a save loaded on the NavMap) shows it again at once. Esc › Mods ›
 "Show / Hide Airship Helper window" still opens it by hand. Switched off, the window shows at 9/9 as before (at once, if the
 screen is up); switched on while there, it takes effect at the next visit.
 

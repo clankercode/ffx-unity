@@ -81,6 +81,22 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void AirshipHelperHiddenAtNineShowsAgainWhenFewerAreFoundOnTheScreen()
+        {
+            // review of B460: a visit that started hidden at 9/9 must not stay hidden when the save on the screen has
+            // fewer found (a save with 8/9 loaded on the NavMap: same room, so no new visit starts)
+            var host = LoadAirshipHelper(AllAirshipFound, out var mod, out var svc);
+            EnterRoom(host, NavMapRoom);
+            Assert.That(mod.OpenWindows, Is.Empty, "9/9 on arrival: hidden");
+
+            svc.Mask = AllAirshipFound & ~(1 << 10);
+            host.Fire(ModEvent.AirshipChanged);
+            host.Fire(ModEvent.Update);
+            Assert.That(mod.OpenWindows, Has.Count.EqualTo(1), "8/9 on the screen: the helper shows again");
+            Assert.That(mod.OpenWindows[0].Title, Does.Contain("(8/9)"));
+        }
+
+        [Test]
         public void AirshipHelperWithTheSettingOffShowsAtNineAsBefore()
         {
             var host = LoadAirshipHelper(AllAirshipFound, out var mod, out _);
