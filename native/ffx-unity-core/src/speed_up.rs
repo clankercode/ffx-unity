@@ -300,6 +300,26 @@ pub fn fold_cap(per_tick: f64, budget: f64) -> f64 {
     (budget / per_tick).floor().clamp(LEAST_TICKS, MOST_TICKS)
 }
 
+/// How far past a whole tick the learned room must go before an auto cap moves, in ticks: a cost that sits on a
+/// boundary (x-left's save 7 at ×4: 6.4-6.9 ms a tick, 60 ms / 6.65 ≈ 9.0) keeps its cap instead of flipping 8/9.
+pub const FOLD_HYSTERESIS: f64 = 0.25;
+
+/// The auto cap after one more update: [`fold_cap`]'s, but `cap` stays while the room (`budget / per_tick`) is
+/// within [`FOLD_HYSTERESIS`] of its own range (`cap` to `cap + 1` ticks). 2 to 9.
+#[must_use]
+pub fn settle_cap(cap: f64, per_tick: f64, budget: f64) -> f64 {
+    let target = fold_cap(per_tick, budget);
+    if !per_tick.is_finite() || per_tick <= 0.0 {
+        return target;
+    }
+    let room = budget / per_tick;
+    if room > cap - FOLD_HYSTERESIS && room < cap + 1.0 + FOLD_HYSTERESIS {
+        cap.clamp(LEAST_TICKS, MOST_TICKS)
+    } else {
+        target
+    }
+}
+
 /// The frame's `dt` with the fold capped at `cap` ticks above ×1 (unchanged at ×1 and below, and when smaller).
 #[must_use]
 pub fn capped_dt(dt: f32, speed: f64, cap: f64) -> f32 {
@@ -319,7 +339,10 @@ pub struct Fold {
     per_tick: f64,
     /// The ticks the game folded into the update running (0 until its `Sg_FrameSync`).
     last_ticks: f64,
+    /// The auto cap ([`settle_cap`], moved by [`Fold::learn`]).
     cap: f64,
+    /// The cap last written to the log (a line only when it changes).
+    logged: f64,
     /// `FFXU_SPEED_FOLD` was given: log a tally every [`TALLY_SECONDS`] (the A/B's measure).
     report: bool,
     tally: Tally,
@@ -345,6 +368,7 @@ impl Fold {
             per_tick: 0.0,
             last_ticks: 0.0,
             cap: MOST_TICKS,
+            logged: MOST_TICKS,
             report: false,
             tally: Tally::default(),
         }
@@ -358,6 +382,7 @@ impl Fold {
             self.tally = Tally::default();
             return;
         }
+        let cap = self.cap();
         let t = &mut self.tally;
         let start = *t.start.get_or_insert(now);
         t.updates += 1;
@@ -373,7 +398,7 @@ impl Fold {
                 f64::from(t.ticks) / secs,
                 f64::from(t.ticks) / f64::from(t.updates.max(1)),
                 t.most,
-                self.cap,
+                cap,
                 self.per_tick * 1e3
             );
             *t = Tally::default();
@@ -392,6 +417,7 @@ impl Fold {
         } else {
             t
         };
+        self.cap = settle_cap(self.cap, self.per_tick, FOLD_BUDGET);
     }
 
     /// The cap for the next update.
@@ -400,7 +426,7 @@ impl Fold {
         match self.mode {
             FoldMode::Off => MOST_TICKS,
             FoldMode::Fixed(t) => t,
-            FoldMode::Auto => fold_cap(self.per_tick, FOLD_BUDGET),
+            FoldMode::Auto => self.cap,
         }
     }
 }
@@ -425,14 +451,14 @@ fn frame_sync(e: &mut Exec, args: &Args, next: Next) -> Ret {
         let f = f.as_mut()?;
         let cap = f.cap();
         let used = capped_dt(dt, speed, cap);
-        if (cap - f.cap).abs() >= 1.0 && speed > 1.0 {
+        if (cap - f.logged).abs() >= 1.0 && speed > 1.0 {
             eprintln!(
                 "ffxu speed-fold: x{speed:.2} folds at most {cap:.0} ticks an update ({:.1} ms a tick, {:?})",
                 f.per_tick * 1e3,
                 f.mode
             );
+            f.logged = cap;
         }
-        f.cap = cap;
         Some(used)
     });
     let r = match cap {
@@ -610,6 +636,33 @@ mod fold_tests {
             cap = f.cap();
         }
         assert!(cap >= 5.0, "settled at {cap}");
+    }
+
+    #[test]
+    fn a_cost_on_a_tick_boundary_does_not_flip_the_cap() {
+        // x-left, save 7 at ×4 (review of B443): 6.4-6.9 ms a tick, 60 / 6.65 ≈ 9.0, and the cap flipped between 8
+        // and 9 every few updates (20 log lines in 5 s). It moves only when the cost clearly crosses a tick.
+        let mut f = Fold::new(FoldMode::Auto);
+        let mut changes = 0;
+        let mut last = f.cap();
+        for i in 0..200 {
+            let t = if i % 2 == 0 { 0.0069 } else { 0.0064 };
+            f.learn(t * 9.0, 9.0);
+            if (f.cap() - last).abs() >= 1.0 {
+                changes += 1;
+                last = f.cap();
+            }
+        }
+        assert!(changes <= 1, "the cap moved {changes} times");
+        // a real change still moves it, both ways
+        for _ in 0..40 {
+            f.learn(0.013 * 9.0, 9.0);
+        }
+        assert_eq!(f.cap(), 4.0);
+        for _ in 0..40 {
+            f.learn(0.004 * 3.0, 3.0);
+        }
+        assert_eq!(f.cap(), MOST_TICKS);
     }
 
     #[test]
