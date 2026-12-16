@@ -2,7 +2,7 @@ ready 6fa87bb58
 
 B412 capture-float: CAPTURED floats over a captured fiend, through a new float-word call for mods (API 32).
 
-Commits after the WIP 6f3a9b9ad: 9f7877b53 words counted; cdb9b7997 live kill check; 37b120060 and 3cbbf9bae merges of ffxu-dev (native rebuilt and installed); 3b54f8a40 allocation rule; ff42e672e tests follow the game; de7c73d64 the fix they forced; 6fa87bb58 owner check 395.
+Commits after the WIP 6f3a9b9ad: 9f7877b53 words counted; cdb9b7997 live kill check; 37b120060 and 3cbbf9bae merges of ffxu-dev (native rebuilt and installed); 3b54f8a40 allocation rule; ff42e672e tests follow the game; de7c73d64 the fix they forced; 6fa87bb58 owner check 399 (numbered 395 in that commit; renumbered in the merge 5f44044a8).
 
 Brief items
 1. ffxu.float_word(battler, text, spec), documented in docs/modding.md under API version 32: ring, net and plain styles. OVERKILL keeps its own float and shares the placement code.
