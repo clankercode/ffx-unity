@@ -140,7 +140,7 @@ namespace FFXU.Runtime.Setup
             _copy = Label(_card, "setup-copy");
             _body = new ScrollView(ScrollViewMode.Vertical); _body.AddToClassList("setup-body"); _card.Add(_body);
             // Keyboard and pad focus scrolls the focused control into view.
-            _body.RegisterCallback<FocusInEvent>(e => { if (e.target is VisualElement focused && focused != _body) _body.ScrollTo(focused); });
+            _body.RegisterCallback<FocusInEvent>(e => { if (e.target is VisualElement focused && focused != _body) _body.ScrollToIfChild(focused); });
             _footer = new VisualElement(); _footer.AddToClassList("setup-footer"); _card.Add(_footer);
             _status = Label(_card, "setup-status");
             _progress = new ProgressBar(); _card.Add(_progress);

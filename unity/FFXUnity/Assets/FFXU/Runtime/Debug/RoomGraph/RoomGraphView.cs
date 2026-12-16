@@ -2538,7 +2538,7 @@ namespace FFXU.Runtime.DebugTools
                 && _cardRows[_cardRowIndex].Kind == RoomGraphCardRowKind.Link
                 && _detailsScroll?.panel != null)
             {
-                _detailsScroll.ScrollTo(_cardRowElements[_cardRowIndex]);
+                _detailsScroll.ScrollToIfChild(_cardRowElements[_cardRowIndex]);
             }
         }
 
