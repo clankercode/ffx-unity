@@ -239,28 +239,18 @@ namespace FFXU.Tests
             table[24 * Rec + 3] = 0x02;
             Assert.That(Arrive(w, table, 4), Is.EqualTo(0), "hidden: never marked");
 
-            // Marked once as it arrives; the player unmarks it: that piece is never marked again. While the player's
-            // own mark on slot 3 stands the kind stays remembered, so gear like it that arrives later is marked.
+            // Marked once as it arrives; the player unmarks it: the kind leaves the list, and gear like it is never
+            // marked again, whatever else of it is still marked for sale.
             Put(table, 22, 0x21, slots: 2, abilities: new ushort[] { 0x8001 });
             Assert.That(Arrive(w, table, 5), Is.EqualTo(1));
             Assert.That(store.GetMarkBySlot(22), Is.EqualTo(EquipmentMark.ForSale));
             store.SetMark(At(22, Sword), EquipmentMark.None);
-            Assert.That(store.IsRemembered(Sword), Is.True, "slot 3 is still marked for sale");
-            Put(table, 22, 0x21, slots: 2, abilities: new ushort[] { 0x8002 });   // customized where it lies
-            Assert.That(Arrive(w, table, 6), Is.EqualTo(0), "the piece the player unmarked is never marked again");
-            Assert.That(store.GetMarkBySlot(22), Is.EqualTo(EquipmentMark.None));
-            Put(table, 23, 0x21, slots: 2, abilities: new ushort[] { 0x8001 });
-            Assert.That(Arrive(w, table, 7), Is.EqualTo(1), "new gear like a kind still marked for sale is marked");
-            Assert.That(store.GetMarkBySlot(23), Is.EqualTo(EquipmentMark.ForSale));
-
-            // The player unmarks every piece of the kind: it leaves the list, and nothing is watched.
-            store.SetMark(At(23, Sword), EquipmentMark.None);
-            Assert.That(store.IsRemembered(Sword), Is.True, "slot 3 is still marked for sale");
-            store.SetMark(At(3, Sword), EquipmentMark.None);
             Assert.That(store.IsRemembered(Sword), Is.False, "unmarked: the kind leaves the list");
-            Put(table, 24, 0x21, slots: 2, abilities: new ushort[] { 0x8001 });
-            Assert.That(w.Step(8, true, false), Is.EqualTo(AutoSaleStep.Off), "nothing remembered: nothing watched");
-            Assert.That(store.GetMarkBySlot(24), Is.EqualTo(EquipmentMark.None));
+            Assert.That(store.GetMarkBySlot(3), Is.EqualTo(EquipmentMark.ForSale), "the player's own mark on slot 3 stays");
+            Put(table, 23, 0x21, slots: 2, abilities: new ushort[] { 0x8001 });
+            Assert.That(w.Step(6, true, false), Is.EqualTo(AutoSaleStep.Off), "nothing remembered: nothing watched");
+            Assert.That(store.GetMarkBySlot(23), Is.EqualTo(EquipmentMark.None));
+            Assert.That(w.Marked, Is.EqualTo(1));
         }
 
         [Test]
