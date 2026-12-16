@@ -115,8 +115,19 @@ Button.pc-report-btn:active { background-color: #346a72; }
 .pc-mods-filter .unity-base-text-field__input { background-color: #1c414b; border-color: #4c777a; color: #f4f5ec; font-size: 18px; padding-left: 10px; }
 .pc-mods-filter:focus .unity-base-text-field__input { border-color: #f3c787; }
 .pc-mods-scroll { flex-basis: 0; }
-.pc-mods-description { min-height: 22px; margin-top: 8px; color: #ace0d4; white-space: normal; flex-shrink: 0; }
-.pc-mods-note { margin-top: 4px; color: #f1e9cd; white-space: normal; flex-shrink: 0; }
+/* Lane B446: the description and the status line under the list keep one height each, in smaller type; a text that
+   does not fit is cut with an ellipsis. Both were as high as their text, so the list grew and shrank as the pointer went
+   from a two-line description to a one-line one (the owner, build 203). */
+.pc-mods-description {
+    height: 44px; margin: 8px 0 0 0; padding: 0; font-size: 16px;
+    color: #ace0d4; white-space: normal; overflow: hidden; text-overflow: ellipsis;
+    flex-shrink: 0;
+}
+.pc-mods-note {
+    height: 22px; margin: 4px 0 0 0; padding: 0; font-size: 15px;
+    color: #f1e9cd; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    flex-shrink: 0;
+}
 /* Lane B435: every Mods page's Back and Resume (ModActionsView), under the list. The mouse clicks them; the keys and
    the pad reach them past the last row. */
 .pc-mod-nav { flex-direction: row; align-items: center; margin-top: 8px; flex-shrink: 0; }

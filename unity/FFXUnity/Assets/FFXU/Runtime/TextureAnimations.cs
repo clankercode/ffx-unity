@@ -53,6 +53,17 @@ namespace FFXU.Runtime
             internal int LastBlendA = -1, LastBlendB = -1;
             internal float LastBlendWeight = -1f;
             internal int Pass;
+            /// <summary>Lane B451: this animation was seen wrapping (frame 0 after the last) while stepping,
+            /// so it is a cyclic loop (the NavMap radar's sweep); the driver — the game's timer or the field
+            /// code that sets the 2D layers' frames — does not matter, the fresh wrap is the evidence.</summary>
+            internal bool Cyclic;
+            /// <summary>Lane B451: this animation is currently on the smooth real-time loop (B451), so held or
+            /// paused draws freeze the playhead in place instead of snapping back to the game's exact frame.</summary>
+            internal bool InLoop;
+            /// <summary>Lane B451: frames the row's driver steps per game update (an EMA toward what was
+            /// measured), the loop's x1 real-time rate.</summary>
+            internal double FramesPerUpdate = 1.0;
+            internal long LastTargetUpdate = -1;
         }
 
         private static readonly int TexId = Shader.PropertyToID("_Tex");
@@ -62,6 +73,52 @@ namespace FFXU.Runtime
         private const int Asked = 8, BytesAFrame = 3 << 20;
         /// <summary>Lane B59: cap per-draw catch-up strictly below one whole frame above 1x so no frame jump pops in a single draw.</summary>
         internal const double MaxStepPerDraw = 0.75;
+        /// <summary>Lane B451: the game updates 30 times a second at x1 (B43's always-1x).</summary>
+        internal const double GameUpdatesPerSecond = 30.0;
+        /// <summary>Lane B451 review: the smooth loop keeps drawing only while the row's driver is still
+        /// stepping it — the game's update cursor within this many updates of the row's last change (the
+        /// same window the wrap latch uses). A latched row whose driver goes quiet — a one-off script
+        /// transition that happened to wrap within the latch window, or a cyclic loop the game itself
+        /// freezes — falls back to the game's exact frame instead of spinning on its own.</summary>
+        internal const int LoopFreshUpdates = 8;
+        /// <summary>Lane B451: a cyclic loop draws smoothly at its x1 real-time rate whatever the game
+        /// speed (the airship NavMap radar's sweep). <c>Cyclic</c> latches only from a fresh observed wrap
+        /// (frame 0 after the last, while the row was stepping), whichever driver steps it — the game's own
+        /// timer, or the field code that sets every 2D layer's frame each update (<c>rcbgSceneProcLayer</c>,
+        /// which is why the live radar row reports <c>playing</c> 0). A row never seen wrapping, and a stale
+        /// one-off wrap, stay on the game's exact frames (B19, B59, the sweep's bit-exact Classic).</summary>
+        internal static bool IsSmoothLoop(bool playing, bool cyclic) => cyclic;
+        /// <summary>Lane B451: the x1 real-time rate of a timer-driven loop: the frames its game timer steps
+        /// per update × the game's x1 update rate, whatever speed the game runs at now (B380's globe rule).</summary>
+        internal static double LoopRatePerSecond(double framesPerUpdate) =>
+            Math.Clamp(framesPerUpdate, 0.0, 8.0) * GameUpdatesPerSecond;
+        /// <summary>Lane B451: the frames a cyclic loop's playhead draws: its floor frame, the next one
+        /// cyclically, and the blend fraction between them (the wrap blends the last frame into the first).</summary>
+        internal static (int Display, int Next, float Weight) LoopDisplay(double position, int frames)
+        {
+            double floor = Math.Floor(position);
+            int idx = ((int)floor % frames + frames) % frames;
+            return (idx, (idx + 1) % frames, (float)(position - floor));
+        }
+        /// <summary>Lane B451: the frames-per-update estimate moves toward what the game measured (an EMA as
+        /// B59's rate), so one quiet stretch does not lose the loop's speed; a nonsense measurement is clamped.</summary>
+        internal static double NextFramesPerUpdate(double current, double forward, double updates) =>
+            current * 0.7 + Math.Clamp(forward / Math.Max(updates, 1e-6), 0.25, 4.0) * 0.3;
+        /// <summary>Lane B451: <c>--no-ui-loop-smooth</c> keeps the game's exact frames (comparisons, a fallback).</summary>
+        internal static bool SmoothOff => GameSettings.Flag("no-ui-loop-smooth");
+        /// <summary>Checks only: the same switch, forced (a test cannot see the run's command line).</summary>
+        internal static bool SmoothOffForTest;
+        /// <summary>Lane B451: the loop's rate is the row's per-update cadence, and above x1 the game's field
+        /// code steps the row every update (its accumulator crosses on the speed-scaled dt — the live radar
+        /// measures 0.5 frames per update at x1 but ~1.2 at x3), so a cadence observed above x1 reads the
+        /// game's sped cap, not the animation's x1 pace. Tick leaves this on only at x1 and below; Apply
+        /// feeds the EMA only while it is on. The wrap latch and its retirement stay live at any speed.</summary>
+        internal bool MeasureCadence = true;
+        /// <summary>Lane B451: this surface opts in to drawing its timer-driven cyclic loops at their x1
+        /// real-time rate (the 2D prerender UI rooms, the NavMap radar among them — the class the brief's
+        /// census found). The B59 intro-fire overlay keeps its game-frame snap at x1, so only surfaces
+        /// that opt in smooth; every other animation stays on the game's exact frames.</summary>
+        internal bool SmoothLoops;
         private readonly List<Animation> _animations;
         private readonly List<(Task<TextureResult?> Work, Animation Animation, int Frame)> _loads = new();
         private readonly string _level;
@@ -69,6 +126,9 @@ namespace FFXU.Runtime
         private long _decoded = -1;
         private bool _loading = true;
         private bool _smoothActive;
+        // lane B451: the drawn update and when its number last moved (whether the game is still updating)
+        private long _lastUpdate = -1;
+        private double _lastUpdateAt;
         private Material? _blendMaterial;
         private static byte[] _row = Array.Empty<byte>();
 
@@ -79,6 +139,12 @@ namespace FFXU.Runtime
         private static FfxGame? _stateGame;
 
         internal IReadOnlyList<Animation> Animations => _animations;
+        /// <summary>Lane B451 probe: the animation so named (the airship NavMap radar's is <c>0_7_98_144</c>).</summary>
+        internal Animation? FindForTest(string name)
+        {
+            foreach (var a in _animations) if (a.Name == name) return a;
+            return null;
+        }
         /// <summary>For the checks: the frames' textures made so far, all of them, and whether some are still being read.</summary>
         internal int Loaded { get; private set; }
         internal int Total { get; }
@@ -137,6 +203,9 @@ namespace FFXU.Runtime
             rows.RemoveAll(a => a.Materials.Count == 0);
             if (rows.Count == 0) return null;
             var result = new TextureAnimations(rows, level);
+            // lane B451: only the 2D prerender UI rooms (kind map2d) smooth their looping UI animations;
+            // the 3D-map and character surfaces keep the game's exact frames and the B59 catch-up
+            result.SmoothLoops = kind == "map2d";
             Debug.Log($"ffx: {kind} {level} has {rows.Count} texture animation(s) of {result.Total} frame(s)");
             return result;
         }
@@ -164,7 +233,11 @@ namespace FFXU.Runtime
                 }
                 Apply(_state, _stateLength);
             }
-            Step(Time.unscaledDeltaTime, Effects.RunningSpeedNow.Of(game), held);
+            // lane B451: the loop follows real time only while the game is still updating (a paused or x0 game
+            // stops updating, so its loop freezes with it)
+            if (update != _lastUpdate) { _lastUpdate = update; _lastUpdateAt = Time.unscaledTimeAsDouble; }
+            Step(Time.unscaledDeltaTime, Effects.RunningSpeedNow.Of(game), held,
+                Time.unscaledTimeAsDouble - _lastUpdateAt < 0.25, update);
             Show();
         }
 
@@ -173,6 +246,7 @@ namespace FFXU.Runtime
         {
             if (length < 12 || length > state.Length || state[0] != 'T' || state[1] != 'X' || state[2] != 'A' || state[3] != 'N') return;
             long count = U32(state, 8);
+            long upd = U32(state, 4);
             int at = 12;
             _pass++;
             for (long i = 0; i < count; i++)
@@ -211,6 +285,37 @@ namespace FFXU.Runtime
                         // a large backward script jump on a stopped animation snaps cleanly.
                         if (playing || forward <= Math.Min(4, frames - 1))
                         {
+                            // lane B451: a timer-driven wrap makes the animation a cyclic loop, and the frames
+                            // its timer steps per update (usually one) set its x1 real-time rate
+                            if (playing)
+                            {
+                                if (next < prev) a.Cyclic = true;
+                                long upds = a.LastTargetUpdate >= 0 ? upd - a.LastTargetUpdate : 1;
+                                if (upds >= 1 && upds <= 8 && MeasureCadence)
+                                    a.FramesPerUpdate = NextFramesPerUpdate(a.FramesPerUpdate, forward, upds);
+                                a.LastTargetUpdate = upd;
+                            }
+                            else
+                            {
+                                // lane B451: the field code sets every 2D layer's frame each update
+                                // (rcbgSceneProcLayer), so a steady script-stepped loop reports playing=0
+                                // (the NavMap radar). It joins the class the same way: a wrap while the row
+                                // has been stepping (a change within the last 8 updates) marks it cyclic and
+                                // feeds the same measured rate; a stale one-off wrap (not stepped for over 8
+                                // updates) is a script jump and never loops. The rate EMA is fed only while
+                                // MeasureCadence (at x1 and below): above x1 the field code steps every update
+                                // (its accumulator crosses on the speed-scaled dt), so there the per-update
+                                // cadence is the game's sped cap, not the animation's x1 pace.
+                                long upds = a.LastTargetUpdate >= 0 ? upd - a.LastTargetUpdate : -1;
+                                a.LastTargetUpdate = upd;
+                                if (upds >= 1 && upds <= 8)
+                                {
+                                    if (next < prev) a.Cyclic = true;
+                                    if (MeasureCadence)
+                                        a.FramesPerUpdate = NextFramesPerUpdate(a.FramesPerUpdate, forward, upds);
+                                }
+                                else if (upds > 8) a.Cyclic = false; // the script stepped it after a long quiet: not a steady loop
+                            }
                             a.Target += forward;
                             if (a.LastTargetAt >= 0.0)
                             {
@@ -239,21 +344,60 @@ namespace FFXU.Runtime
         /// Lane B59: advances the smoothed animation playhead once per drawn frame. At 1x (and below), every
         /// animation snaps strictly to the game's exact frame so Classic sweeps remain bit-exact; above 1x, frame
         /// jumps from burst updates glide smoothly across intermediate frames (capped below one whole frame per draw)
-        /// and cross-fade between consecutive textures.
+        /// and cross-fade between consecutive textures. Lane B451: a cyclic loop (the NavMap radar — the game's
+        /// timer or the field code steps it; the fresh wrap is the evidence) draws at the display rate at its x1
+        /// real-time rate whatever the game speed — real-time seconds advance
+        /// its playhead, and it freezes when the game stops updating or the frontend holds the frame.
         /// </summary>
-        internal void Step(float dt, double speed, bool held)
+        /// <param name="update">The drawn update cursor (Tick's); -1 when unknown (tests). Lane B451 review:
+        /// a latched loop keeps drawing only while its driver still steps it — see <see cref="LoopFreshUpdates"/>.</param>
+        internal void Step(float dt, double speed, bool held, bool gameRunning = true, long update = -1)
         {
             bool smooth = Effects.UpdateCursor.Steps(speed);
-            _smoothActive = smooth;
+            MeasureCadence = !smooth; // lane B451: feed the cadence EMA only at x1 and below (see the field)
+            bool loopOff = SmoothOff || SmoothOffForTest;
             float clampedDt = dt > 0f ? Math.Min(dt, 0.1f) : 0f;
+            bool anyLoop = false;
             for (int i = 0; i < _animations.Count; i++)
             {
                 var a = _animations[i];
                 if (a.Wanted < 0 || a.Frames.Length < 2) continue;
                 int frames = a.Frames.Length;
+                // lane B451 review: the loop keeps drawing only while the row's driver is still stepping it
+                // (the game's cursor within LoopFreshUpdates of the row's last change — see the const). A
+                // latched row whose driver goes quiet — a one-off script transition that happened to wrap
+                // within the latch window, or a loop the game itself froze — falls back to the game's exact
+                // frame instead of spinning on its own. Held or a paused game keeps the freeze (it draws the
+                // playhead where it stopped); only the advance needs the driver to be alive.
+                bool driverAlive = update < 0 || a.LastTargetUpdate < 0 || update - a.LastTargetUpdate <= LoopFreshUpdates;
+                if (!loopOff && SmoothLoops && IsSmoothLoop(a.Playing, a.Cyclic)
+                    && (a.InLoop || (gameRunning && !held))
+                    && (driverAlive || held || !gameRunning))
+                {
+                    a.HasPosition = true;
+                    if (gameRunning && !held)
+                    {
+                        // FramesPerUpdate is the row's per-update cadence measured at x1 (fed only while
+                        // MeasureCadence — above x1 the field code steps every update, the game's sped cap),
+                        // so the loop advances real-time seconds at the animation's x1 pace whatever the
+                        // speed (lane B451).
+                        a.Position += LoopRatePerSecond(a.FramesPerUpdate) * clampedDt;
+                        // stay within one revolution of the game's frame, so a stop (or a not-yet-cyclic stretch)
+                        // hands back to the snap path without a far jump; the re-pin is a whole number of frames,
+                        // which leaves the drawn (floor % frames) frame unchanged, so it is seamless
+                        double behind = a.Target - a.Position;
+                        if (Math.Abs(behind) > frames) a.Position += Math.Round(behind / frames) * frames;
+                        a.InLoop = true;
+                    }
+                    // held (under the menu) or a paused game: freeze the playhead where it is
+                    (a.DisplayFrame, a.BlendNext, a.BlendWeight) = LoopDisplay(a.Position, frames);
+                    anyLoop = true;
+                    continue;
+                }
                 if (!smooth)
                 {
                     a.HasPosition = true;
+                    a.InLoop = false;
                     a.Position = a.Target = a.Wanted;
                     a.DisplayFrame = a.Wanted;
                     a.BlendNext = -1;
@@ -284,12 +428,9 @@ namespace FFXU.Runtime
                         a.Position += Math.Min(step, limit);
                     }
                 }
-                double floor = Math.Floor(a.Position);
-                int idx = ((int)floor % frames + frames) % frames;
-                a.DisplayFrame = idx;
-                a.BlendNext = (idx + 1) % frames;
-                a.BlendWeight = (float)(a.Position - floor);
+                (a.DisplayFrame, a.BlendNext, a.BlendWeight) = LoopDisplay(a.Position, frames);
             }
+            _smoothActive = smooth || anyLoop;
         }
 
         /// <summary>Gives every material the texture of its animation's frame (or blended frame above 1x), once loaded.</summary>
@@ -463,8 +604,10 @@ namespace FFXU.Runtime
                 foreach (var (material, own) in a.Materials)
                     if (material && a.Shown >= 0) material.SetTexture(TexId, own);
                 a.Shown = a.Wanted = a.DisplayFrame = a.BlendNext = -1;
-                a.HasPosition = a.BlendedShown = false;
+                a.HasPosition = a.BlendedShown = a.Cyclic = a.InLoop = false;
                 a.BlendWeight = 0f;
+                a.FramesPerUpdate = 1.0;
+                a.LastTargetUpdate = -1;
                 if (a.BlendTarget != null) { UnityEngine.Rendering.CoreUtils.Destroy(a.BlendTarget); a.BlendTarget = null; }
                 for (int i = 0; i < a.Textures.Length; i++)
                 {
