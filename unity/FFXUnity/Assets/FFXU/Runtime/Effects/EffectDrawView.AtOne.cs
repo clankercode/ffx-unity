@@ -481,7 +481,9 @@ namespace FFXU.Runtime.Effects
                             for (int k = g; k < g + group && !jumped; k++)
                             {
                                 var p = a.Positions[m.First + k];
-                                jumped = Blendable(p, a.Colours[m.First + k]) && (_atMix.Positions[d.First + k] - p).sqrMagnitude > warp2;
+                                var bp = _atMix.Positions[d.First + k];
+                                // B479 review: a target WithholdUndrawn left NeverBlend is not drawn, not a jump
+                                jumped = Blendable(p, a.Colours[m.First + k]) && ValidPoint(bp) && (bp - p).sqrMagnitude > warp2;
                             }
                             if (jumped) continue;
                             for (int k = g; k < g + group; k++)
@@ -554,7 +556,9 @@ namespace FFXU.Runtime.Effects
                     for (int k = g; k < g + group && !jumped; k++)
                     {
                         var p = a.Positions[m.First + k];
-                        jumped = Blendable(p, a.Colours[m.First + k]) && (_atMix.Positions[d.First + k] - p).sqrMagnitude > warp2;
+                        var bp = _atMix.Positions[d.First + k];
+                        // B479 review: a target WithholdUndrawn left NeverBlend is not drawn, not a jump
+                        jumped = Blendable(p, a.Colours[m.First + k]) && ValidPoint(bp) && (bp - p).sqrMagnitude > warp2;
                     }
                     if (jumped) continue;
                     for (int k = g; k < g + group; k++)
