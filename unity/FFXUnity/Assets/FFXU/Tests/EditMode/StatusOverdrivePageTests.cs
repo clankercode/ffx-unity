@@ -820,5 +820,35 @@ namespace FFXU.Tests
             page.Show(false);
             Assert.That(page.HoveredModeIdForTest, Is.EqualTo(-1));
         }
+
+        [Test]
+        public void AModeClickWalkFromTheBar_OneCursorSoundPerWalk()
+        {
+            // Lane B476: one click is one move of the player's: the bar step, the confirm into the list and the
+            // list's own steps are one walk, so only its first direction tap sounds.
+            var driver = new OverdriveDriver();
+            var st = MakeOverdriveState(OverdriveFocus.Bar);
+            st.BarCursor = 0;
+            var rule = new CursorSoundWalkRule();
+            rule.Begin();
+            Assert.That(driver.ClickMode(3, 4, st, 10.0), Is.True);
+            Assert.That(rule.Tap(driver.NextScan(st, true, false, false, 10.0, out bool q1), q1), Is.EqualTo(OverdriveDriver.ScanRight));
+            st.Update += OverdriveDriver.SettleUpdates;
+            st.BarCursor = 1;
+            Assert.That(rule.Tap(driver.NextScan(st, true, false, false, 10.2, out bool q2), q2), Is.EqualTo(OverdriveDriver.ScanConfirm));
+            st.Update += OverdriveDriver.SettleUpdates;
+            st.Focus = OverdriveFocus.ModesList;
+            st.ListCursor = 0;
+            Assert.That(rule.Tap(driver.NextScan(st, true, false, false, 10.4, out bool q3), q3), Is.EqualTo(OverdriveDriver.ScanDown));
+            st.Update += OverdriveDriver.SettleUpdates;
+            st.ListCursor = 2;
+            Assert.That(rule.Tap(driver.NextScan(st, true, false, false, 10.6, out bool q4), q4), Is.EqualTo(OverdriveDriver.ScanRight));
+            st.Update += OverdriveDriver.SettleUpdates;
+            st.ListCursor = 3;
+            Assert.That(rule.Tap(driver.NextScan(st, true, false, false, 10.8, out bool q5), q5), Is.EqualTo(OverdriveDriver.ScanConfirm));
+            Assert.That(driver.Busy, Is.False);
+            rule.AssertOneCursorSoundPerWalk("StatusOverdrivePageTests.AModeClickWalkFromTheBar_OneCursorSoundPerWalk");
+        }
+
     }
 }

@@ -564,5 +564,26 @@ namespace FFXU.Tests
             Assert.That(driver.NextScan(s0, true, false, false, 2.25), Is.EqualTo(FormationDriver.ScanDown),
                 "passive Observe() must clear stale commit gate after keyboard-only cancel");
         }
+
+        [Test]
+        public void AClickedFarRowWalk_OneCursorSoundPerWalk()
+        {
+            // Lane B476: one click is one move of the player's, though the walk down the list needs two taps.
+            var driver = new FormationDriver();
+            var rule = new CursorSoundWalkRule();
+            byte[] players = { 0, 1, 4, 3, 5 };
+            var s0 = MakeState(players, 3, 5, swapFrom: 0, swapTo: -1, ctrlState: 0x0e, update: 100);
+            rule.Begin();
+            Assert.That(driver.ClickRow(2, s0, 1.0), Is.True);
+            Assert.That(rule.Tap(driver.NextScan(s0, true, false, false, 1.0, out bool q1), q1), Is.EqualTo(FormationDriver.ScanDown));
+            // the game's answers: the cursor one row down, then on the row clicked
+            var s1 = MakeState(players, 3, 5, swapFrom: 1, swapTo: -1, ctrlState: 0x0e, update: 106);
+            Assert.That(rule.Tap(driver.NextScan(s1, true, false, false, 1.1, out bool q2), q2), Is.EqualTo(FormationDriver.ScanDown));
+            var s2 = MakeState(players, 3, 5, swapFrom: 2, swapTo: -1, ctrlState: 0x0e, update: 112);
+            Assert.That(rule.Tap(driver.NextScan(s2, true, false, false, 1.2, out bool q3), q3), Is.EqualTo(FormationDriver.ScanConfirm));
+            Assert.That(driver.Busy, Is.False);
+            rule.AssertOneCursorSoundPerWalk("FormationTests.AClickedFarRowWalk_OneCursorSoundPerWalk");
+        }
+
     }
 }

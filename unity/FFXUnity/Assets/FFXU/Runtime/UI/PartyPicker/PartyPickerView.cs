@@ -753,11 +753,11 @@ namespace FFXU.Runtime.UI.PartyPicker
                 && (_gridNavActive ? PlayerActedNonDirectional(_confirmTaken) : PlayerActed());
             if (!menuOpen || held) ClearOwned(host, TapAll);
             else if (acted) ClearOwned(host, TapNav);
-            int scan = _driver.NextScan(_state, menuOpen, held, acted, now);
+            int scan = _driver.NextScan(_state, menuOpen, held, acted, now, out bool quiet);
             if (scan == 0) return;
             _lastHost = host;
             _owned |= Bit(scan);
-            host.TapUpdates(scan);
+            host.TapUpdates(scan, 2, quiet);
         }
 
         private static byte Bit(int scan) => scan switch
