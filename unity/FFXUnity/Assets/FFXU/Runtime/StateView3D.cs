@@ -416,7 +416,7 @@ namespace FFXU.Runtime
                 // (2D rooms are capped at their painting's width by their own side fill, lane B51: no cutscene cap there;
                 // nor under a playing movie, which covers the world and has its own pillarbox)
                 var frame = Viewport.Update(_camera.aspect, !c.Squeezed && !_layers.HasLayers && Media.MovieView.Instance is not { IsActive: true }
-                    && Viewport.IsCutscene(s.World.PlayerControl, s.World.Battle, s.World.MapChange,
+                    && Viewport.IsCutscene(SceneHold.PlayerControl(s.World), s.World.Battle, s.World.MapChange,
                         s.World.SceneLoading || MapLevel != s.World.Level));
                 _camera.projectionMatrix = Viewport.Projection(frame, c.FovY, squeeze, c.Shift, c.Squeezed ? c.OffsetY : 0,
                     _camera.nearClipPlane, _camera.farClipPlane);
@@ -895,7 +895,8 @@ namespace FFXU.Runtime
             // lane B168: the stand-in humanoid in place of a chosen character (dev switch, either look)
             if (Animation.StandInHumanoid.Wants(n.GameModel) && AttachStandIn(n)) return;
             bool swapped = !string.Equals(n.GameModel, n.Model, StringComparison.OrdinalIgnoreCase);
-            if (swapped && Looks.ModelDetail.ModelDetailSettings.IsX2Model(n.Model))
+            // lane B439: the wedding dress (c043/c121) has its own skeleton too, so it takes the same canonical path
+            if (swapped && Looks.ModelDetail.ModelDetailSettings.IsCanonicalSwapModel(n.Model))
             {
                 AttachX2Canonical(n, seed);
                 return;
@@ -937,16 +938,20 @@ namespace FFXU.Runtime
         }
 
         /// <summary>
-        /// Lane B302: drives an FFX-2 character model (<c>x2_*</c>) from FFX's live skeleton via canonical rig
+        /// Lane B302 / B439: drives an outfit model with its own skeleton (FFX-2 <c>x2_*</c>, the wedding dress) from FFX's live skeleton via canonical rig
         /// retargeting (<see cref="Animation.RetargetRig.Build"/>) plus gravity-draped <see cref="Animation.ClothChainDriver"/>
         /// for bone-skinned scarf, braid, hair, and skirt chains.
         /// </summary>
         private void AttachX2Canonical(ActorNode n, int seed)
         {
             var driver = new BoneDriver(n.Instance!);
-            var gameMap = _library != null ? Animation.RigMaps.For(n.GameModel, _library.Path("chr", n.GameModel, quiet: true)) : null;
-            var shownMap = _library != null ? Animation.RigMaps.For(n.Model, _library.Path("chr", n.Model, quiet: true)) : null;
-            var rig = Animation.RetargetRig.TryBuildCanonical(gameMap, shownMap, driver.Descs, n.Instance!.Root.transform.localRotation);
+            string? gamePath = _library?.Path("chr", n.GameModel, quiet: true);
+            string? shownPath = _library?.Path("chr", n.Model, quiet: true);
+            var gameMap = _library != null ? Animation.RigMaps.For(n.GameModel, gamePath) : null;
+            var shownMap = _library != null ? Animation.RigMaps.For(n.Model, shownPath) : null;
+            var rig = Animation.RetargetRig.TryBuildCanonical(gameMap, shownMap, driver.Descs, n.Instance!.Root.transform.localRotation,
+                Animation.HipsScaling.LegLength, Animation.RetargetFingers.Skeleton.Read(gamePath),
+                Animation.RetargetFingers.Skeleton.Read(shownPath));
             if (rig != null)
             {
                 driver.Retarget = new Animation.RetargetState(rig) { GameMap = gameMap };
@@ -1287,7 +1292,7 @@ namespace FFXU.Runtime
                 if (asset is { IsCompleted: true } && (asset.Result == null || !asset.IsCompletedSuccessfully))
                 { _unreadable.Add(pair.Key); continue; }
                 if (started >= 1 || !lowReady || asset is not { IsCompletedSuccessfully: true, Result: not null }) continue;
-                bool drapeCloth = swapped && !Looks.ModelDetail.ModelDetailSettings.IsX2Model(visual);
+                bool drapeCloth = swapped && !Looks.ModelDetail.ModelDetailSettings.IsCanonicalSwapModel(visual);
                 StartStage(pair.Key, asset.Result, drapeCloth);
                 started++;
             }
@@ -1383,7 +1388,7 @@ namespace FFXU.Runtime
         private Looks.ModelDetail.ClothRetargetMap? BuildClothRetarget(string gameModel, string visualModel)
         {
             if (string.Equals(gameModel, visualModel, StringComparison.OrdinalIgnoreCase)
-                || Looks.ModelDetail.ModelDetailSettings.IsX2Model(visualModel)
+                || Looks.ModelDetail.ModelDetailSettings.IsCanonicalSwapModel(visualModel)
                 || _library == null)
                 return null;
             var lowPath = _library.Path("chr", gameModel);
@@ -2088,7 +2093,7 @@ namespace FFXU.Runtime
                     bool lowReady = !swapped || _library.Path("chr", a.Model) != null || _library.Failed("chr", a.Model);
                     if (lowReady && visualLoad?.IsCompletedSuccessfully == true && visualLoad.Result != null)
                     {
-                        bool drapeCloth = swapped && !Looks.ModelDetail.ModelDetailSettings.IsX2Model(visual);
+                        bool drapeCloth = swapped && !Looks.ModelDetail.ModelDetailSettings.IsCanonicalSwapModel(visual);
                         var clothRetarget = drapeCloth ? BuildClothRetarget(a.Model, visual) : null;
                         // Lane B246: a room not shown yet waits for its characters' hair under the cover; a character that
                         // arrives in play is shown on the plain meshes at once and takes its hair when it is ready.
@@ -2227,7 +2232,7 @@ namespace FFXU.Runtime
                 // lane B166: a prop the game holds is re-placed on its holder's socket after the poses (replacements only)
                 // review (B168): and on the stand-in, in either look (it is retargeted in both)
                 // lane B176: and on swapped high-detail field models (posed through the animation layer)
-                if ((mappedSeam || standIns || highDetail || Looks.ModelDetail.ModelDetailSettings.AnyX2Active) && a.Parent >= 0 && over == null) _socketProps.Add(n);
+                if ((mappedSeam || standIns || highDetail || Looks.ModelDetail.ModelDetailSettings.AnyOutfitSwapActive) && a.Parent >= 0 && over == null) _socketProps.Add(n);
                 // the size the game gives the character in its root matrix (an aeon's: Valefor's is 4;
                 // Sin's right fin carries a negative determinant: snap across handedness flips instead of lerping through zero)
                 var size = RootScale(a.World);
@@ -2579,16 +2584,18 @@ namespace FFXU.Runtime
         {
             var cur = view.Current;
             if (cur == null) return;
-            bool paused = cur.World.Paused || cur.Menus.EscMenu;
+            // Lane B438: the strictly drawn game clock, as the party hair has it. A frame with no new game time (F12's
+            // hold, a held picture, a pause) holds the cloth; it used to step on wall-clock time there, so the cloth kept
+            // swinging under F12's "Pause updates" (owner: "toggling F12 seemed to change the physics").
+            bool paused = cur.World.Paused || cur.Menus.EscMenu || GameStateView.Frozen;
             double drawnTime = view.Previous is { } prev && !view.Cut
-                ? prev.GameTime + (cur.GameTime - prev.GameTime) * view.Alpha
+                ? prev.GameTime + (cur.GameTime - prev.GameTime) * Mathf.Clamp01(view.Alpha)
                 : cur.GameTime;
             float dt = 0f;
             if (!paused && !view.Cut && !double.IsNaN(_clothLastGameTime))
             {
                 double delta = drawnTime - _clothLastGameTime;
                 if (delta > 0.0 && delta < 0.25) dt = (float)delta;
-                else if (delta == 0.0) dt = Mathf.Min(Time.unscaledDeltaTime, 0.05f);
             }
             _clothLastGameTime = drawnTime;
             float alpha = view.Cut ? 1f : view.Alpha;

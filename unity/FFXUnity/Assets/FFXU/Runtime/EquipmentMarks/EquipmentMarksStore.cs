@@ -1,4 +1,5 @@
-// FFXU (lane B391, equip-marks): per-save equipment marks (for sale / favourite), never written into the game's save.
+// FFXU (lane B391, equip-marks; lane B449, auto-sale-marks): per-save equipment marks (for sale / favourite) and the
+// remembered for-sale list, never written into the game's save.
 #nullable enable
 using System;
 using System.Collections.Generic;
@@ -19,6 +20,16 @@ namespace FFXU.Runtime.EquipmentMarks
         None = 0,
         ForSale = 1,
         Favourite = 2,
+    }
+
+    /// <summary>
+    /// Who set a mark (lane B449): the player in a menu, the auto-sale watch when remembered gear arrives, or a Lua mod.
+    /// </summary>
+    public enum EquipmentMarkReason : byte
+    {
+        Player = 0,
+        Auto = 1,
+        Mod = 2,
     }
 
     /// <summary>Display glyphs, names, and cycle order for <see cref="EquipmentMark"/>.</summary>
@@ -54,6 +65,20 @@ namespace FFXU.Runtime.EquipmentMarks
             EquipmentMark.ForSale => "sale",
             EquipmentMark.Favourite => "favourite",
             _ => "",
+        };
+
+        public static EquipmentMarkReason ParseReason(string? reason) => reason switch
+        {
+            "auto" => EquipmentMarkReason.Auto,
+            "mod" => EquipmentMarkReason.Mod,
+            _ => EquipmentMarkReason.Player,
+        };
+
+        public static string ReasonName(EquipmentMarkReason reason) => reason switch
+        {
+            EquipmentMarkReason.Auto => "auto",
+            EquipmentMarkReason.Mod => "mod",
+            _ => "player",
         };
     }
 
@@ -98,6 +123,28 @@ namespace FFXU.Runtime.EquipmentMarks
             id <= 0 || id == 0xff || id >= 0xffff ? EmptyAbility : (ushort)id;
 
         public bool Valid => NameId != 0;
+
+        /// <summary>
+        /// The piece in one 22-byte <c>g_Equipment</c> record, as the Equipment page and the results list name it
+        /// (lane B449): the name at <c>+0</c>, the owner at <c>+4</c>, armour at <c>+5</c>, and as many slots as
+        /// the record says or as its last ability lies in (<c>0</c> and <c>0xff</c> are none), at most four.
+        /// </summary>
+        public static GearFingerprint FromTableRecord(ReadOnlySpan<byte> r)
+        {
+            if (r.Length < 22) return default;
+            ushort a0 = (ushort)(r[0x0e] | r[0x0f] << 8);
+            ushort a1 = (ushort)(r[0x10] | r[0x11] << 8);
+            ushort a2 = (ushort)(r[0x12] | r[0x13] << 8);
+            ushort a3 = (ushort)(r[0x14] | r[0x15] << 8);
+            int last = 0;
+            if (NormalizeAbility(a0) != EmptyAbility) last = 1;
+            if (NormalizeAbility(a1) != EmptyAbility) last = 2;
+            if (NormalizeAbility(a2) != EmptyAbility) last = 3;
+            if (NormalizeAbility(a3) != EmptyAbility) last = 4;
+            int slots = Math.Max(r[0x0b], last);
+            if (slots > 4) slots = 4;
+            return new GearFingerprint((ushort)(r[0] | r[1] << 8), r[4], r[5] != 0, (byte)slots, a0, a1, a2, a3);
+        }
 
         public ushort Ability(int index) => index switch
         {
@@ -183,16 +230,21 @@ namespace FFXU.Runtime.EquipmentMarks
 
         public static GearIdentity FromWonGear(in WonGearCard.Record r)
         {
-            ushort slot = NormalizeSlot(r.Id);
-            if (slot >= MaxSlots || r.Name == 0) return new GearIdentity(InvalidSlot, default);
-            byte slots = (byte)WonGearCard.SlotCount(in r);
-            return new GearIdentity(slot, new GearFingerprint(
-                r.Name, r.Character, r.Armor, slots,
-                GearFingerprint.NormalizeAbility(r.Ability0),
-                GearFingerprint.NormalizeAbility(r.Ability1),
-                GearFingerprint.NormalizeAbility(r.Ability2),
-                GearFingerprint.NormalizeAbility(r.Ability3)));
+            if (NormalizeSlot(r.Id) >= MaxSlots || r.Name == 0) return new GearIdentity(InvalidSlot, default);
+            return new GearIdentity(NormalizeSlot(r.Id), FingerprintOfWonGear(in r));
         }
+
+        /// <summary>
+        /// The piece a results-screen record names, whatever its id (lane B449): gear not yet in the inventory
+        /// has a <c>0x7000 + i</c> id, which is no slot, so this is the part of <see cref="FromWonGear"/> that
+        /// does not need one.
+        /// </summary>
+        public static GearFingerprint FingerprintOfWonGear(in WonGearCard.Record r) => new GearFingerprint(
+            r.Name, r.Character, r.Armor, (byte)WonGearCard.SlotCount(in r),
+            GearFingerprint.NormalizeAbility(r.Ability0),
+            GearFingerprint.NormalizeAbility(r.Ability1),
+            GearFingerprint.NormalizeAbility(r.Ability2),
+            GearFingerprint.NormalizeAbility(r.Ability3));
 
         public static GearIdentity FromExtraMenusGear(in ExtraMenusRow r, in ExtraMenusRowExt e)
         {
@@ -239,14 +291,39 @@ namespace FFXU.Runtime.EquipmentMarks
     }
 
     /// <summary>
-    /// Per-save store of equipment marks (<c>ForSale</c>, <c>Favourite</c>), persisted atomically as JSON under
-    /// <c>&lt;Paths.Data&gt;/equip-marks/&lt;saveKey&gt;.json</c>. Reconciles stored slot indices by
-    /// <see cref="GearFingerprint"/> so marks survive both save/reload and <c>g_Equipment</c> re-ordering.
+    /// A mark the store set (lane B449): the slot, its new mark, and who set it. The mod runtime reads these for
+    /// the <c>equip_mark_changed</c> event.
+    /// </summary>
+    public readonly struct EquipmentMarkChange
+    {
+        public readonly ushort Slot;
+        public readonly EquipmentMark Mark;
+        public readonly EquipmentMarkReason Reason;
+
+        public EquipmentMarkChange(ushort slot, EquipmentMark mark, EquipmentMarkReason reason)
+        {
+            Slot = slot;
+            Mark = mark;
+            Reason = reason;
+        }
+    }
+
+    /// <summary>
+    /// Per-save store of equipment marks (<c>ForSale</c>, <c>Favourite</c>) and of the gear marked for sale to sell
+    /// again (lane B449), persisted atomically as JSON under <c>&lt;Paths.Data&gt;/equip-marks/&lt;saveKey&gt;.json</c>.
+    /// Reconciles stored slot indices by <see cref="GearFingerprint"/> so marks survive both save/reload and
+    /// <c>g_Equipment</c> re-ordering.
     /// </summary>
     public sealed class EquipmentMarksStore
     {
         public const string SubfolderName = "equip-marks";
-        private const int FileVersion = 1;
+        private const int FileVersion = 2;
+
+        /// <summary>The most fingerprints the remembered list keeps; the oldest leave first.</summary>
+        public const int MaxRemembered = 256;
+
+        /// <summary>The most mark changes kept for the mod runtime before the oldest are dropped.</summary>
+        public const int MaxChanges = 64;
 
         [Serializable]
         private sealed class FileDto
@@ -254,6 +331,21 @@ namespace FFXU.Runtime.EquipmentMarks
             public int version = FileVersion;
             public string saveKey = "";
             public EntryDto[] entries = Array.Empty<EntryDto>();
+            /// <summary>Version 2 (lane B449): the gear marked for sale, to mark again when such gear arrives.</summary>
+            public FingerprintDto[] remembered = Array.Empty<FingerprintDto>();
+        }
+
+        [Serializable]
+        private sealed class FingerprintDto
+        {
+            public int nameId;
+            public int owner;
+            public bool armor;
+            public int slots;
+            public int a0;
+            public int a1;
+            public int a2;
+            public int a3;
         }
 
         [Serializable]
@@ -279,8 +371,15 @@ namespace FFXU.Runtime.EquipmentMarks
         private readonly string? _explicitDataDir;
         private readonly List<EquipmentMarkRecord> _entries = new List<EquipmentMarkRecord>(32);
         private readonly List<GearIdentity> _reconcileScratch = new List<GearIdentity>(64);
+        private readonly List<GearFingerprint> _remembered = new List<GearFingerprint>(16);
+        private readonly List<EquipmentMarkChange> _changes = new List<EquipmentMarkChange>(8);
+        /// <summary>Changes before this place in the list were taken (<see cref="TakeChange"/>) and only wait to be dropped.</summary>
+        private int _changeHead;
         private string _saveKey = "";
         private int _version;
+        private int _epoch;
+        private int _batch;
+        private bool _dirty;
 
         public EquipmentMarksStore(string? dataDir = null)
         {
@@ -292,6 +391,52 @@ namespace FFXU.Runtime.EquipmentMarks
         public int Version => _version;
         public int Count => _entries.Count;
         public IReadOnlyList<EquipmentMarkRecord> Entries => _entries;
+
+        /// <summary>
+        /// Moves whenever the store reads its marks from disk or forgets them (a load, a new game, the title), not
+        /// when a mark changes. The auto-sale watch starts again from a new baseline when it moves, so gear that a
+        /// load brought is never taken for gear that arrived.
+        /// </summary>
+        public int Epoch => _epoch;
+
+        /// <summary>The gear marked for sale whose kind is marked for sale again when such gear arrives (lane B449).</summary>
+        public IReadOnlyList<GearFingerprint> Remembered => _remembered;
+
+        /// <summary>How many fingerprints the remembered list holds.</summary>
+        public int RememberedCount => _remembered.Count;
+
+        /// <summary>Marks set and not yet taken by <see cref="TakeChange"/> (for Lua API 33), oldest first.</summary>
+        public int ChangeCount => _changes.Count - _changeHead;
+
+        public EquipmentMarkChange GetChange(int index) => _changes[_changeHead + index];
+
+        /// <summary>Forgets the marks set so far.</summary>
+        public void ClearChanges()
+        {
+            _changes.Clear();
+            _changeHead = 0;
+        }
+
+        /// <summary>
+        /// Takes the oldest change not yet taken. A change is taken before its handler runs, so a mark the handler
+        /// sets is not in the batch being announced: it waits for the next call and is not dropped with the batch.
+        /// The taken changes are dropped in one move once they are most of the list.
+        /// </summary>
+        public bool TakeChange(out EquipmentMarkChange change)
+        {
+            if (_changeHead >= _changes.Count)
+            {
+                change = default;
+                return false;
+            }
+            change = _changes[_changeHead++];
+            if (_changeHead >= 64 && _changeHead * 2 >= _changes.Count)
+            {
+                _changes.RemoveRange(0, _changeHead);
+                _changeHead = 0;
+            }
+            return true;
+        }
 
         /// <summary>Returns the canonical save key for a <see cref="SaveEntry"/>.</summary>
         public static string SaveKeyOf(SaveEntry? entry)
@@ -391,8 +536,12 @@ namespace FFXU.Runtime.EquipmentMarks
         public void ClearMemory()
         {
             _entries.Clear();
+            _remembered.Clear();
+            _changes.Clear();
+            _changeHead = 0;
             _saveKey = "";
             _version++;
+            _epoch++;
         }
 
         /// <summary>Clears all marks for the active save identity and updates disk.</summary>
@@ -458,10 +607,22 @@ namespace FFXU.Runtime.EquipmentMarks
             return EquipmentMark.None;
         }
 
-        /// <summary>Sets the mark for <paramref name="gear"/> and persists atomically to disk.</summary>
-        public EquipmentMark SetMark(in GearIdentity gear, EquipmentMark mark)
+        /// <summary>
+        /// Sets the mark for <paramref name="gear"/> and persists atomically to disk.
+        /// <list type="bullet">
+        /// <item>For sale, set by the player or a mod: the piece's fingerprint goes on the remembered list (lane B449),
+        /// so gear like it is marked when it arrives.</item>
+        /// <item>Favourite, or none, set by the player or a mod on a piece of a kind that was for sale: the
+        /// fingerprint leaves the list, whatever other pieces of it are still marked. One piece unmarked says the
+        /// kind is not all for sale, and gear the player unmarked is not marked again.</item>
+        /// <item>Set by the auto-sale watch: the list is left as it is.</item>
+        /// <item>Any mark set to none leaves the store, a favourite too (lane B475), so Z cycles back to empty.</item>
+        /// </list>
+        /// </summary>
+        public EquipmentMark SetMark(in GearIdentity gear, EquipmentMark mark, EquipmentMarkReason reason = EquipmentMarkReason.Player)
         {
             if (!gear.Valid) return EquipmentMark.None;
+            if (mark != EquipmentMark.ForSale && mark != EquipmentMark.Favourite) mark = EquipmentMark.None;
             int existing = -1;
             for (int i = 0; i < _entries.Count; i++)
             {
@@ -471,22 +632,113 @@ namespace FFXU.Runtime.EquipmentMarks
                     break;
                 }
             }
+            if (mark == EquipmentMark.None && existing < 0) return EquipmentMark.None;
+            bool wasForSale = existing >= 0 && _entries[existing].Mark == EquipmentMark.ForSale;
 
-            if (mark == EquipmentMark.None)
+            // One file write for the mark and the list together.
+            BeginBatch();
+            try
             {
-                if (existing < 0) return EquipmentMark.None;
-                _entries.RemoveAt(existing);
-            }
-            else
-            {
-                var rec = new EquipmentMarkRecord(gear.Slot, mark, gear.Fingerprint);
-                if (existing >= 0) _entries[existing] = rec;
-                else _entries.Add(rec);
-            }
+                if (reason != EquipmentMarkReason.Auto)
+                {
+                    if (mark == EquipmentMark.ForSale) Remember(in gear.Fingerprint);
+                    else if (mark == EquipmentMark.Favourite || wasForSale) Forget(in gear.Fingerprint);
+                }
 
-            _version++;
-            if (_saveKey.Length > 0) WriteToDisk(_saveKey);
+                // Any mark set to none leaves the store (a favourite too: Z cycles back to empty). Only the
+                // remembered for-sale list above depends on what the mark was.
+                if (mark == EquipmentMark.None) _entries.RemoveAt(existing);
+                else
+                {
+                    var rec = new EquipmentMarkRecord(gear.Slot, mark, gear.Fingerprint);
+                    if (existing >= 0) _entries[existing] = rec;
+                    else _entries.Add(rec);
+                }
+
+                // At most MaxChanges wait: past it the oldest leave, taken or not.
+                if (ChangeCount >= MaxChanges)
+                {
+                    if (_changeHead > 0) _changeHead++;
+                    else _changes.RemoveAt(0);
+                }
+                _changes.Add(new EquipmentMarkChange(gear.Slot, mark, reason));
+                Changed();
+            }
+            finally
+            {
+                EndBatch();
+            }
             return mark;
+        }
+
+        /// <summary>Whether gear like <paramref name="fingerprint"/> is on the remembered list.</summary>
+        public bool IsRemembered(in GearFingerprint fingerprint)
+        {
+            if (!fingerprint.Valid) return false;
+            for (int i = 0; i < _remembered.Count; i++)
+                if (_remembered[i].Equals(fingerprint)) return true;
+            return false;
+        }
+
+        /// <summary>
+        /// Puts <paramref name="fingerprint"/> on the remembered list (the newest last; the oldest leave past
+        /// <see cref="MaxRemembered"/>). Returns whether the list changed.
+        /// </summary>
+        public bool Remember(in GearFingerprint fingerprint)
+        {
+            if (!fingerprint.Valid) return false;
+            if (IsRemembered(in fingerprint)) return false;
+            if (_remembered.Count >= MaxRemembered) _remembered.RemoveAt(0);
+            _remembered.Add(fingerprint);
+            Changed();
+            return true;
+        }
+
+        /// <summary>Takes <paramref name="fingerprint"/> off the remembered list. Returns whether the list changed.</summary>
+        public bool Forget(in GearFingerprint fingerprint)
+        {
+            if (!fingerprint.Valid) return false;
+            for (int i = 0; i < _remembered.Count; i++)
+            {
+                if (_remembered[i].Equals(fingerprint))
+                {
+                    _remembered.RemoveAt(i);
+                    Changed();
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// Holds the file write until the matching <see cref="EndBatch"/>, for several marks set in one frame
+        /// (gear that arrived together). Nested calls count.
+        /// </summary>
+        public void BeginBatch() => _batch++;
+
+        /// <summary>Ends a <see cref="BeginBatch"/>; the last one writes the file when something changed.</summary>
+        public void EndBatch()
+        {
+            if (_batch > 0) _batch--;
+            if (_batch == 0 && _dirty)
+            {
+                _dirty = false;
+                if (_saveKey.Length > 0) WriteToDisk(_saveKey);
+            }
+        }
+
+        /// <summary>One change to the marks or the list: new version, and the file written unless in a batch.</summary>
+        private void Changed()
+        {
+            _version++;
+            if (_batch > 0)
+            {
+                _dirty = true;
+            }
+            else if (_saveKey.Length > 0)
+            {
+                WriteToDisk(_saveKey);
+            }
         }
 
         /// <summary>Cycles <paramref name="gear"/> through none → for sale → favourite → none.</summary>
@@ -516,8 +768,7 @@ namespace FFXU.Runtime.EquipmentMarks
             }
             if (idx < 0) return false;
             _entries.RemoveAt(idx);
-            _version++;
-            if (_saveKey.Length > 0) WriteToDisk(_saveKey);
+            Changed();
             return true;
         }
 
@@ -621,11 +872,7 @@ namespace FFXU.Runtime.EquipmentMarks
                 }
             }
 
-            if (changed)
-            {
-                _version++;
-                if (_saveKey.Length > 0) WriteToDisk(_saveKey);
-            }
+            if (changed) Changed();
             return changed;
         }
 
@@ -680,6 +927,10 @@ namespace FFXU.Runtime.EquipmentMarks
         private void LoadFromDisk()
         {
             _entries.Clear();
+            _remembered.Clear();
+            _changes.Clear();
+            _changeHead = 0;
+            bool rewrite = false;
             if (_saveKey.Length > 0)
             {
                 string path = FilePathForKey(_saveKey);
@@ -689,26 +940,65 @@ namespace FFXU.Runtime.EquipmentMarks
                     {
                         string json = File.ReadAllText(path, Encoding.UTF8);
                         var dto = JsonUtility.FromJson<FileDto>(json);
-                        if (dto?.entries != null)
+                        // Nothing loads (null, or an exception below): an empty store, and the next write replaces
+                        // the file. A file from a newer FFXU loads what it can; its own fields are kept until then.
+                        if (dto != null)
                         {
-                            for (int i = 0; i < dto.entries.Length; i++)
+                            if (dto.entries != null)
                             {
-                                var e = dto.entries[i];
-                                if (e == null) continue;
-                                var mark = (EquipmentMark)e.mark;
-                                if (mark != EquipmentMark.ForSale && mark != EquipmentMark.Favourite) continue;
-                                ushort slot = GearIdentity.NormalizeSlot(e.slot);
-                                if (slot >= GearIdentity.MaxSlots || e.nameId <= 0) continue;
-                                var fp = new GearFingerprint(
-                                    (ushort)e.nameId,
-                                    (byte)Math.Clamp(e.owner, 0, 255),
-                                    e.armor,
-                                    (byte)Math.Clamp(e.slots, 0, 4),
-                                    GearFingerprint.NormalizeAbility(e.a0),
-                                    GearFingerprint.NormalizeAbility(e.a1),
-                                    GearFingerprint.NormalizeAbility(e.a2),
-                                    GearFingerprint.NormalizeAbility(e.a3));
-                                _entries.Add(new EquipmentMarkRecord(slot, mark, fp));
+                                for (int i = 0; i < dto.entries.Length; i++)
+                                {
+                                    var e = dto.entries[i];
+                                    if (e == null) continue;
+                                    var mark = (EquipmentMark)e.mark;
+                                    if (mark != EquipmentMark.ForSale && mark != EquipmentMark.Favourite) continue;
+                                    ushort slot = GearIdentity.NormalizeSlot(e.slot);
+                                    if (slot >= GearIdentity.MaxSlots || e.nameId <= 0) continue;
+                                    var fp = new GearFingerprint(
+                                        (ushort)e.nameId,
+                                        (byte)Math.Clamp(e.owner, 0, 255),
+                                        e.armor,
+                                        (byte)Math.Clamp(e.slots, 0, 4),
+                                        GearFingerprint.NormalizeAbility(e.a0),
+                                        GearFingerprint.NormalizeAbility(e.a1),
+                                        GearFingerprint.NormalizeAbility(e.a2),
+                                        GearFingerprint.NormalizeAbility(e.a3));
+                                    _entries.Add(new EquipmentMarkRecord(slot, mark, fp));
+                                }
+                            }
+                            if (dto.remembered != null)
+                            {
+                                for (int i = 0; i < dto.remembered.Length && _remembered.Count < MaxRemembered; i++)
+                                {
+                                    var r = dto.remembered[i];
+                                    if (r == null || r.nameId <= 0) continue;
+                                    var fp = new GearFingerprint(
+                                        (ushort)r.nameId,
+                                        (byte)Math.Clamp(r.owner, 0, 255),
+                                        r.armor,
+                                        (byte)Math.Clamp(r.slots, 0, 4),
+                                        GearFingerprint.NormalizeAbility(r.a0),
+                                        GearFingerprint.NormalizeAbility(r.a1),
+                                        GearFingerprint.NormalizeAbility(r.a2),
+                                        GearFingerprint.NormalizeAbility(r.a3));
+                                    if (fp.Valid && !_remembered.Contains(fp)) _remembered.Add(fp);
+                                }
+                            }
+                            // A file from before the list (version 1) has no remembered kinds. What the player had marked
+                            // for sale is the list: marking a piece is what puts its kind on it. Only a version 1 file
+                            // is seeded; a version 2 file keeps the list it was written with.
+                            if (dto.version < 2 && _remembered.Count < MaxRemembered)
+                            {
+                                for (int i = 0; i < _entries.Count && _remembered.Count < MaxRemembered; i++)
+                                {
+                                    var e = _entries[i];
+                                    if (e.Mark != EquipmentMark.ForSale) continue;
+                                    if (!_remembered.Contains(e.Fingerprint))
+                                    {
+                                        _remembered.Add(e.Fingerprint);
+                                        rewrite = true;
+                                    }
+                                }
                             }
                         }
                     }
@@ -717,8 +1007,11 @@ namespace FFXU.Runtime.EquipmentMarks
                 {
                     Debug.LogWarning($"ffx equip-marks: could not read '{Path.GetFileName(path)}' ({ex.GetType().Name})");
                 }
+                // The step up from version 1 is written at once, so the next load does not seed the list again.
+                if (rewrite) WriteToDisk(_saveKey);
             }
             _version++;
+            _epoch++;
         }
 
         private void WriteToDisk(string saveKey)
@@ -736,7 +1029,23 @@ namespace FFXU.Runtime.EquipmentMarks
                     version = FileVersion,
                     saveKey = saveKey,
                     entries = new EntryDto[_entries.Count],
+                    remembered = new FingerprintDto[_remembered.Count],
                 };
+                for (int i = 0; i < _remembered.Count; i++)
+                {
+                    var f = _remembered[i];
+                    dto.remembered[i] = new FingerprintDto
+                    {
+                        nameId = f.NameId,
+                        owner = f.OwnerChr,
+                        armor = f.IsArmor,
+                        slots = f.Slots,
+                        a0 = f.Ability0,
+                        a1 = f.Ability1,
+                        a2 = f.Ability2,
+                        a3 = f.Ability3,
+                    };
+                }
                 for (int i = 0; i < _entries.Count; i++)
                 {
                     var e = _entries[i];

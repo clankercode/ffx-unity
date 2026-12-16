@@ -50,6 +50,8 @@ namespace FFXU.Runtime.UI
         /// <summary>For the checks: the field menu's backdrop is up.</summary>
         internal bool FieldBackdropOpen => _fieldBackdrop != null && _fieldBackdrop.Open;
         internal AnywhereLoadView OwnedSaves => _saves;
+        private Func<bool>? _closeAllSaves;
+        private Action? _closeAllRename;
         internal CharacterRenameView CharacterRename => _rename;
         internal int OwnedSaveKind => _saveScreen;
         internal int DamageNumbers => _hud.VisibleNumbers;
@@ -732,6 +734,8 @@ namespace FFXU.Runtime.UI
                 _saveThumbnailTracking = field;
                 SaveCapture.Track(field);
                 _saveController.Tick(game);
+                // lane B449: after the save controller, whose load switches the save identity the auto-sale watch goes by
+                EquipmentMarks.AutoSaleMarks.Tick(game, s);
                 bool saveBlocking = _ownSaves && TickOwnedSave(host, game, now);
                 TickCharRename(host, game);
                 if (!saveBlocking) NameEntry.Tick(host, game, Pause.Blocking && !NameEntry.ManualOpen, now);
@@ -950,9 +954,16 @@ namespace FFXU.Runtime.UI
         {
             Pause.SavesPage = on =>
             {
-                if (!on) { if (_menuSaves) { _menuSaves = false; _saves.Hide(); } return true; }
+                if (!on) { if (_menuSaves) { _menuSaves = false; _saves.CloseAll = null; _saves.Hide(); } return true; }
                 if (GameHost.Instance?.Game is not { } game) return false;
                 _menuSaves = true;
+                // lane B453: the page's × (and the pad's Start) closes the whole Esc menu, as on its other pages
+                _saves.CloseAll = _closeAllSaves ??= () =>
+                {
+                    if (!_menuSaves || _saveController.Busy) return false;
+                    Pause.Resume();
+                    return true;
+                };
                 _savePlaces.Clear();
                 _placeNames.Clear();
                 _saves.OpenMenu(_saveController.Library, !game.AnywhereActive, PlaceName, MemberName, _text.Language == "jp");
@@ -973,7 +984,7 @@ namespace FFXU.Runtime.UI
                     else if (i.Pad == 4096 || k?.enterKey.wasPressedThisFrame == true || k?.numpadEnterKey.wasPressedThisFrame == true) _saves.Accept();
                     return;
                 }
-                if (i.Pad != 0) _saves.SetPad(true); else if (i.AnyKey) _saves.SetPad(false);
+                if (i.Pad != 0) _saves.SetPad(true, Pause.UsingPlayStation); else if (i.AnyKey) _saves.SetPad(false);
                 if (i.Back) _saves.GoBack();
                 else if (i.Toggle && _saves.Confirming) _saves.ToggleConfirm();
                 else if (i.Up || i.Down || i.Left || i.Right || i.Confirm) _saves.Navigate(i.Up, i.Down, i.Left, i.Right, i.Confirm);
@@ -1059,6 +1070,7 @@ namespace FFXU.Runtime.UI
                 if (GameHost.Instance?.Game is not { } game) return false;
                 if (!game.RefreshCharRenameCatalog()) return false;
                 _menuRename = true;
+                _rename.CloseAll = _closeAllRename ??= () => { if (_menuRename) Pause.Resume(); };
                 _pendingStatusRenameTarget = -1;
                 _pendingRenameNotice = null;
                 _rename.Open(null, Pause.UsingPad, Pause.UsingPlayStation);
@@ -1308,7 +1320,7 @@ namespace FFXU.Runtime.UI
                     else if (keys.Pad == 4096 || k?.enterKey.wasPressedThisFrame == true || k?.numpadEnterKey.wasPressedThisFrame == true) _saves.Accept();
                     return;
                 }
-                if (keys.Pad != 0) _saves.SetPad(true); else if (keys.AnyKey) _saves.SetPad(false);
+                if (keys.Pad != 0) _saves.SetPad(true, ps); else if (keys.AnyKey) _saves.SetPad(false);
                 if (keys.Back) _saves.GoBack();
                 else if (keys.Toggle && _saves.Confirming) _saves.ToggleConfirm();
                 else if (keys.Up || keys.Down || keys.Left || keys.Right || keys.Confirm)
@@ -1381,6 +1393,7 @@ namespace FFXU.Runtime.UI
             if (_stoppedSaves) return;
             if (Pause.Blocking) Pause.Resume();
             _stoppedSaves = true;
+            _saves.CloseAll = null; // lane B453: × leaves the page for the game-stopped screen
             _savePlaces.Clear();
             _placeNames.Clear();
             bool classicBook = GameHost.Instance?.Game is { } g && !g.AnywhereActive;
@@ -1552,8 +1565,14 @@ namespace FFXU.Runtime.UI
             box.style.top = Length.Percent(12);
         }
 
+        /// <summary>
+        /// Sets a label's text (nothing when it already shows it). Lane B465: a game text that names keys (the plain
+        /// text <see cref="MessageView.Clean"/> made, <c>[C]</c>) is drawn with each key as a badge, as a message draws
+        /// it (<see cref="FFXU.Runtime.UI.Text.KeyRunLabel"/>); every label that shows game text goes through here.
+        /// </summary>
         internal static void Text(Label label, string text)
         {
+            if (FFXU.Runtime.UI.Text.KeyRunLabel.Show(label, text)) return;
             if (label.text != text) label.text = text;
         }
 

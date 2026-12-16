@@ -29,9 +29,11 @@ mod flash;
 mod blitz; // lane B154 (blitz-ui)
 mod formation; // lane B117 (formation)
 mod equipment; // lane B153 (equipment-page)
+mod equipment_table; // lane B449 (auto-sale-marks)
 mod party_picker; // lane B150 (party-picker)
 mod heading; // lane B39 (first-person-turn)
 mod items; // lane B151 (items-page)
+mod jecht_spheres; // lane B436 (jecht-sphere-map): the spheres placed in a room, the save's bits
 mod status_overdrive; // lane B162 (status-page)
 mod fx;
 mod import_recent; // lane B8 (loading screens)

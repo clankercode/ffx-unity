@@ -36,7 +36,13 @@ namespace FFXU.Runtime.Looks.AmbientOcclusion
         /// </summary>
         internal static bool Wanted => AmbientOcclusionRuntime.Active;
 
-        private sealed class Data { public DepthNormalsPrepassPass Owner = null!; }
+        /// <summary>
+        /// Lane B438: renderers a subclass draws by a renderer list (the two-pass character card cores), before
+        /// <see cref="Draw"/>; the default is none.
+        /// </summary>
+        protected virtual RendererListHandle RendererList(RenderGraph graph, ContextContainer data) => default;
+
+        private sealed class Data { public DepthNormalsPrepassPass Owner = null!; public RendererListHandle List; }
 
         public override void RecordRenderGraph(RenderGraph graph, ContextContainer data)
         {
@@ -49,12 +55,19 @@ namespace FFXU.Runtime.Looks.AmbientOcclusion
             // priming); otherwise URP copies depth later and the flora's own pass is already in that copy.
             var desc = graph.GetTextureDesc(depth);
             if (!GraphicsFormatUtility.IsDepthFormat(desc.format)) return;
+            var list = RendererList(graph, data);
             using var builder = graph.AddRasterRenderPass<Data>(PassName, out var pass);
             pass.Owner = this;
+            pass.List = list;
+            if (list.IsValid()) builder.UseRendererList(list);
             builder.SetRenderAttachment(normals, 0, AccessFlags.ReadWrite);
             builder.SetRenderAttachmentDepth(depth, AccessFlags.ReadWrite);
             builder.AllowPassCulling(false);
-            builder.SetRenderFunc(static (Data p, RasterGraphContext ctx) => p.Owner.Draw(ctx.cmd));
+            builder.SetRenderFunc(static (Data p, RasterGraphContext ctx) =>
+            {
+                if (p.List.IsValid()) ctx.cmd.DrawRendererList(p.List);
+                p.Owner.Draw(ctx.cmd);
+            });
         }
     }
 }

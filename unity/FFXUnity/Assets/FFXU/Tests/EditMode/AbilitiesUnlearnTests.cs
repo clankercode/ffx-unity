@@ -174,7 +174,7 @@ namespace FFXU.Tests
                 + " .. ' auto=' .. tostring(ffxu.autobattle) .. ' files=' .. tostring(ffxu.files))\n",
                 30, cheats: true);
             var host = Load();
-            Assert.That(ModManifest.CurrentApi, Is.EqualTo(31));
+            Assert.That(ModManifest.CurrentApi, Is.EqualTo(37));
             Assert.That(host.Find("old29").Running, Is.True, host.Find("old29").Error);
             Assert.That(host.Find("new30").Running, Is.True, host.Find("new30").Error);
             Assert.That(LoggedText("old29", "ab=nil un=nil auto=nil files=nil"), Is.True, "an API 29 mod sees neither API 30 nor API 31");

@@ -279,7 +279,7 @@ namespace FFXU.Runtime.Operations
             if (_scroll?.panel != null && _cursor != _shownCursor && _cursor < _list.Root.childCount)
             {
                 _shownCursor = _cursor;
-                _scroll.ScrollTo(_list.Root[_cursor]);
+                _scroll.ScrollToIfChild(_list.Root[_cursor]);
             }
         }
 

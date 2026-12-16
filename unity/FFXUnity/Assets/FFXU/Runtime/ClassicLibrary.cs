@@ -325,7 +325,10 @@ namespace FFXU.Runtime
         {
             internal readonly int Width, Height;
             internal readonly byte[]? Rgba;
-            internal DecodedImage(int width, int height, byte[] rgba) { Width = width; Height = height; Rgba = rgba; }
+            /// <summary>Lane B459: the image's alpha histogram (256 counts), read on the decode worker.</summary>
+            internal readonly int[]? Alphas;
+            internal DecodedImage(int width, int height, byte[] rgba)
+            { Width = width; Height = height; Rgba = rgba; Alphas = ClassicMaterials.AlphasOf(rgba); }
         }
 
         /// <summary>
@@ -399,6 +402,7 @@ namespace FFXU.Runtime
                     {
                         tex.SetPixelData(decoded.Rgba, 0);
                         tex.Apply(generateMipMaps, !readable);
+                        if (decoded.Alphas != null) ClassicMaterials.NoteAlphas(tex, decoded.Alphas);
                         ok = true;
                     }
                     catch

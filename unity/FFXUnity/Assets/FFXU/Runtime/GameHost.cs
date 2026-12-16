@@ -328,6 +328,7 @@ namespace FFXU.Runtime
         {
             string why = StopReason(game, out string details);
             GameStopped = true;
+            SceneHold.Clear();
             StoppedReason = UI.GameStoppedRules.CleanReason(why);
             StoppedReport = UI.GameStoppedRules.BuildReport(StoppedReason, details, View.Current, BuildInfo.Line());
             _audio?.Detach();
@@ -394,6 +395,10 @@ namespace FFXU.Runtime
                     bool shopSuppressDir = UI.Ui.Instance?.Shop?.SyncPrePoll(this, View.Current, inputBlocked) ?? false;
                     bool battleGearSuppressDir = UI.Ui.Instance?.Battle?.SyncGearNav(View.Current, inputBlocked) ?? false;
                     if (shopSuppressDir || battleGearSuppressDir) GameInput.SuppressDirectionalInput = true;
+                    // lane B444: a scene the game plays through a hidden walker (a recorded sphere) keeps the player's
+                    // directions from the walker: the game's own script moves it and its camera
+                    SceneHold.Tick(View.Current, game.SaveAvailability);
+                    if (SceneHold.Holds) GameInput.SuppressDirectionalInput = true;
                     // lane B374: the battle gil entry's mouse and a Confirm at 0 gil stay FFXU's (live native read, zero frame lag)
                     UI.BattleMenuView.GuardGilInput(game, View.Current, inputBlocked, _input.IsScanTapBusy);
                     // Lane B322: FFXU's own taps go on while the window is unfocused (a cutscene skip); the player's keys wait.

@@ -127,21 +127,107 @@ namespace FFXU.Runtime
 
         /// <summary>
         /// Lane B336: two-pass ordered character card rendering. Solid core pixels (<c>c.a * MaterialColour.a >= CardCoreCut</c>)
-        /// draw opaque with depth write in <see cref="CardCorePassName"/> (<see cref="CardCoreQueue"/>, before transparents /
-        /// after AfterOpaque SSAO) so overlapping hair/cloth layers sort by real depth across submeshes and characters
-        /// without catching background wall SSAO creases. Soft fringe pixels
+        /// draw opaque with depth write in <see cref="CardCorePassName"/> (<see cref="CardCoreQueue"/>, after the opaque body and
+        /// before the AfterOpaque SSAO, lane B438) so overlapping hair/cloth layers sort by real depth across submeshes and
+        /// characters; the core is in the SSAO prepass too (<see cref="CardCoreDepthNormalsPassName"/>), so it takes its own
+        /// occlusion, never a background wall's crease. Soft fringe pixels
         /// (<c>_AlphaThreshold &lt;= alpha &lt; CardCoreCut</c>) blend in <c>UniversalForward</c> with depth write off
         /// (<see cref="CardQueue"/>), preventing semi-transparent edges from punching depth holes through layers behind them.
         /// </summary>
         internal const string CardCorePassName = "FFXU_CardCore";
+        /// <summary>
+        /// Lane B438: the core's depth and normal in the SSAO depth-normals prepass. With the core drawn before the
+        /// AfterOpaque SSAO (<see cref="ClassicPost.CardCoreEvent"/>) it is shaded like the opaque body round it; without
+        /// it the skin by Kimahri's beard was darkened and the beard core painted over the chin was not.
+        /// </summary>
+        internal const string CardCoreDepthNormalsPassName = "FFXU_CardCoreDepthNormals";
         internal const int CardCoreQueue = 2450;
         internal const float CardCoreCut = 0.9f;
         internal const float CardCoreDisabled = 2f;
         internal static readonly int CardCoreCutId = Shader.PropertyToID("_CardCoreCut");
 
-        internal static bool UsesTwoPassCard(MaterialExtras x, bool character, State s) =>
+        /// <summary>
+        /// Lane B459 (review): the smallest share of a card's drawn texels (alpha at or above its cut) that must reach
+        /// <see cref="CardCoreCut"/> for the two-pass split. Below it the core pass draws a speck and the rest of the
+        /// card is fringe that writes no depth. Census of 1,221 two-pass cards in 857 models: 6 have no core texel, 6
+        /// a token one (w074 1 of 9,352 drawn texels, w092 3 of 35,175, m020 materials 0/2/3/4 78 of 262,144: 0.03 %
+        /// at most); the smallest real cores are 2.3 % (m016, m232, m241) and 3.3 % (f105, f108).
+        /// </summary>
+        internal const float CardCoreMinShare = 0.01f;
+
+        /// <summary>
+        /// Lane B459: whether a card has a core: enough texels (<see cref="CardCoreMinShare"/> of those its cut leaves)
+        /// whose alpha times <c>MaterialColour.a</c> reaches <see cref="CardCoreCut"/>. A card without (f176, the
+        /// airship destination map's red route arrow, alpha 0.75 on every texel; s022, w075, w074, w092, m020) drew
+        /// little or nothing in <see cref="CardCorePassName"/> and the rest as a fringe that writes no depth, so every
+        /// blended draw after it (the map's sheets at 3100+, the game's refraction water at 3790/3800, FFXU's
+        /// Remastered water) painted over it where the game's own pass, which writes depth, hides them. Such a card
+        /// keeps the game's pass: one blended draw with its depth write. A null <paramref name="alphas"/> (a texture
+        /// the classic loader did not decode) is unknown: the card is taken to have a core, as before.
+        /// </summary>
+        internal static bool HasCardCore(MaterialExtras x, int[]? alphas)
+        {
+            if (alphas == null) return true;
+            float colourAlpha = x.Floats("MaterialColour", One)[3];
+            float cut = CharacterCut(x);
+            long drawn = 0, core = 0;
+            for (int i = 0; i < 256; i++)
+            {
+                float a = i / 255f;
+                if (alphas[i] == 0 || a < cut) continue;
+                drawn += alphas[i];
+                if (a * colourAlpha >= CardCoreCut) core += alphas[i];
+            }
+            return core > 0 && core >= CardCoreMinShare * drawn;
+        }
+
+        internal static bool UsesTwoPassCard(MaterialExtras x, bool character, State s, int[]? alphas = null) =>
             character && IsOrderedCard(x) && !s.Post && s.Write
-            && s.Src == BlendMode.SrcAlpha && s.Dst == BlendMode.OneMinusSrcAlpha && s.Op == BlendOp.Add;
+            && s.Src == BlendMode.SrcAlpha && s.Dst == BlendMode.OneMinusSrcAlpha && s.Op == BlendOp.Add
+            && HasCardCore(x, alphas);
+
+        /// <summary>
+        /// Lane B459: the alpha histogram (256 counts) of each texture the classic loader decoded (it reads every texel
+        /// once, on the decode worker). Textures it did not decode are unknown, unless they are readable (tests).
+        /// </summary>
+        private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Texture2D, int[]> Alphas = new();
+
+        internal static void NoteAlphas(Texture2D texture, int[] alphas)
+        {
+            Alphas.Remove(texture);
+            Alphas.Add(texture, alphas);
+        }
+
+        /// <summary>Lane B459: the alpha histogram of <paramref name="texture"/>, or null when it is not known.</summary>
+        internal static int[]? AlphasOf(Texture2D? texture)
+        {
+            if (texture == null) return null;
+            if (Alphas.TryGetValue(texture, out var known)) return known;
+            if (!texture.isReadable) return null;
+            var counts = new int[256];
+            foreach (var p in texture.GetPixels32()) counts[p.a]++;
+            Alphas.Add(texture, counts);
+            return counts;
+        }
+
+        /// <summary>Lane B459: the alpha histogram (256 counts) of an RGBA32 buffer.</summary>
+        internal static int[] AlphasOf(byte[] rgba)
+        {
+            var counts = new int[256];
+            for (int i = 3; i < rgba.Length; i += 4) counts[rgba[i]]++;
+            return counts;
+        }
+
+        /// <summary>
+        /// Lane B438: turns a material's two-pass card core on or off: the opaque core pass, its depth-normals prepass
+        /// pass and the core cut together, so no caller can leave one without the other.
+        /// </summary>
+        internal static void SetCardCore(Material m, bool on)
+        {
+            m.SetShaderPassEnabled(CardCorePassName, on);
+            m.SetShaderPassEnabled(CardCoreDepthNormalsPassName, on);
+            if (m.HasProperty(CardCoreCutId)) m.SetFloat(CardCoreCutId, on ? CardCoreCut : CardCoreDisabled);
+        }
 
         internal static bool TryGetCardCorePass(Material? m, out int pass)
         {
@@ -272,7 +358,8 @@ namespace FFXU.Runtime
             if (blended) s = StateOf(x, false);
             else if (layer || character) s = StateOf(new MaterialExtras(), layer);
             if (coverage) { s.Blend = true; s.Src = BlendMode.SrcAlpha; s.Dst = BlendMode.OneMinusSrcAlpha; }
-            bool twoPassCard = UsesTwoPassCard(x, character, s);
+            // lane B459: a card with no core (or a token one) keeps the game's single blended pass with its depth write
+            bool twoPassCard = UsesTwoPassCard(x, character, s, character ? AlphasOf(texture) : null);
             if (twoPassCard) s.Write = false;
             // lane B174: every other character material keeps FFXU's opaque, alpha-cut state but takes the game's own face
             // culling from its mapped pass (the game's DOUBLE_SIDED variant is "cull NONE": the flans' innards, robes, hair).
@@ -288,8 +375,7 @@ namespace FFXU.Runtime
             ApplyState(m, s);
             if (character)
             {
-                m.SetFloat(CardCoreCutId, twoPassCard ? CardCoreCut : CardCoreDisabled);
-                m.SetShaderPassEnabled(CardCorePassName, twoPassCard);
+                SetCardCore(m, twoPassCard);
             }
             bool ordered = cardRank >= 0 && cardCount > 0 && (blended || coverage) && !IsCharacterGlass(x);
             m.renderQueue = ordered && !s.Post ? CardQueue(cardRank, cardCount) : RenderQueue(order, layer, s.Post, s.Blend);

@@ -315,6 +315,12 @@ float4 Frag(Varyings i):SV_Target {
     lc*=_VertexColour;
     #endif
     clip(lc.a-_AlphaThreshold);
+    #elif FFXU_CARD_CORE
+    // lane B438: a two-pass card's solid core (the pixels FFXU_CardCore draws) joins the prepass, so SSAO shades the
+    // core by its own depth and normal like the opaque body beside it (Kimahri's beard showed a lighter U on his chin)
+    float4 cc=SAMPLE_TEXTURE2D(_Tex,sampler_Tex,uv);
+    clip(cc.a-_AlphaThreshold);
+    clip(cc.a*_MaterialColour.a-_CardCoreCut);
     #elif FFX_ALPHA_TEST || FFX_CHARACTER
     clip(SAMPLE_TEXTURE2D(_Tex,sampler_Tex,uv).a-_AlphaThreshold);
     #endif

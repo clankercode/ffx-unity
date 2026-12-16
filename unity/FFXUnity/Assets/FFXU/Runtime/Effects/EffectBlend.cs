@@ -114,7 +114,12 @@ namespace FFXU.Runtime.Effects
             _keptUpdate = now.Update; _hasKept = true;
             // lane B261: withhold any slots held back by GrowthHold on this capture right when it is kept
             GrowthHold.WithholdHeld(now.Draws, _keptPositions, _keptFlags);
+            // lane B479: nor from a vertex no primitive Build draws uses (kami04's mist rows, left over until written)
+            UnwrittenWithheld = GrowthHold.WithholdUndrawn(now, _keptPositions, _keptFlags);
         }
+
+        /// <summary>Lane B479: how many vertices of the last kept capture were withheld as undrawn (census).</summary>
+        internal int UnwrittenWithheld { get; private set; }
 
         /// <summary>
         /// Lane B248 review / B261: vertices <paramref name="first"/>.. (<paramref name="count"/> of them) of the capture just

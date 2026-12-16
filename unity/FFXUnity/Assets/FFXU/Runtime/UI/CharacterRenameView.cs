@@ -13,14 +13,17 @@ namespace FFXU.Runtime.UI
     /// </summary>
     internal sealed class CharacterRenameView : VisualElement
     {
-        private const string KeyboardHelp = "[↑↓] Select  ·  [Enter] Rename  ·  [Tab] Show all / Joined  ·  [Esc] Back";
-        private const string XboxHelp = "[D-pad] Select  ·  [A] Rename  ·  [Y] Show all / Joined  ·  [B] Back";
-        private const string PlayStationHelp = "[D-pad] Select  ·  [×] Rename  ·  [△] Show all / Joined  ·  [○] Back";
-
         private readonly VisualElement _panel, _listContainer;
         private readonly ScrollView _scroll;
-        private readonly Label _subtitle, _notice, _help;
-        private readonly Button _filterBtn, _renameBtn, _backBtn;
+        private readonly Label _subtitle, _notice;
+        private readonly Button _filterBtn, _renameBtn;
+        /// <summary>Lane B453: the window shell's breadcrumb ("FFX Unity › Rename characters"), Back and Close at the top
+        /// right, and the key help as key badges (keyboard, Xbox-style pad, PlayStation pad), built once.</summary>
+        private readonly ShellHeader _shell;
+        private readonly KeyBadgeRow _keys;
+        private readonly KeyHint[][] _hints = new KeyHint[3][];
+        /// <summary>Lane B453: Close (×) closes the whole Esc menu (the owner wires it); null: Close leaves the page.</summary>
+        internal Action? CloseAll;
         private readonly List<Button> _rowButtons = new();
 
         private CharRenameCatalog? _catalog;
@@ -67,7 +70,14 @@ namespace FFXU.Runtime.UI
             var titleCol = new VisualElement();
             titleCol.AddToClassList("char-rename-title-col");
             header.Add(titleCol);
-            Ui.Label(titleCol, "char-rename-title", "Rename characters");
+            // lane B453: the breadcrumb is the page's title; Back and Close stand at the panel's top right
+            _shell = new ShellHeader(titleCol, _panel);
+            _shell.CrumbRow.AddToClassList("char-rename-title");
+            _shell.Buttons.AddToClassList("char-rename-shell-buttons");
+            _shell.Crumbs(1, ShellHeader.Home, "Rename characters");
+            _shell.CrumbClicked = _ => GoBack();
+            _shell.Back = GoBack;
+            _shell.Close = CloseClicked;
             _subtitle = Ui.Label(titleCol, "char-rename-subtitle",
                 "Rename Tidus, party members, and aeons. Changes save with your game.");
 
@@ -97,7 +107,25 @@ namespace FFXU.Runtime.UI
             footer.AddToClassList("char-rename-footer");
             _panel.Add(footer);
 
-            _help = Ui.Label(footer, "char-rename-help", KeyboardHelp);
+            // lane B453: the key help as key badges (was "[↑↓] Select  ·  [Enter] Rename  ·  …" text)
+            _keys = new KeyBadgeRow(footer, "char-rename-help", 4);
+            Action back = GoBack, rename = ConfirmSelected, all = () => ToggleShowAll();
+            _hints[0] = new[]
+            {
+                new KeyHint(KeyBadgeRow.Esc, "Back", back), new KeyHint(KeyBadgeRow.UpDown, "Select"),
+                new KeyHint(KeyBadgeRow.Enter, "Rename", rename), new KeyHint(KeyBadgeRow.Tab, "Show all / Joined", all),
+            };
+            for (int d = 1; d < 3; d++)
+            {
+                bool ps = d == 2;
+                _hints[d] = new[]
+                {
+                    new KeyHint(KeyBadgeRow.PadEast(ps), "Back", back), new KeyHint(KeyBadgeRow.DPad, "Select"),
+                    new KeyHint(KeyBadgeRow.PadSouth(ps), "Rename", rename),
+                    new KeyHint(KeyBadgeRow.PadNorth(ps), "Show all / Joined", all),
+                };
+            }
+            _keys.Show(_hints[0]);
 
             var buttons = new VisualElement();
             buttons.AddToClassList("char-rename-buttons");
@@ -107,10 +135,7 @@ namespace FFXU.Runtime.UI
             _renameBtn.AddToClassList("save-button");
             _renameBtn.AddToClassList("name-entry-confirm");
             buttons.Add(_renameBtn);
-
-            _backBtn = new Button(GoBack) { name = "char-rename-back", text = "Back", focusable = false };
-            _backBtn.AddToClassList("save-button");
-            buttons.Add(_backBtn);
+            // lane B453: the footer's Back button is gone: the shell's ← (top right) and the Back key badge do it
 
             Ui.Show(this, false);
         }
@@ -175,6 +200,20 @@ namespace FFXU.Runtime.UI
             Hide();
             Closed?.Invoke();
         }
+
+        /// <summary>Lane B453: the top right ×: closes the Esc menu where the owner wired it, else leaves the page.</summary>
+        private void CloseClicked()
+        {
+            if (!_open) return;
+            if (CloseAll != null) CloseAll();
+            else GoBack();
+        }
+
+        internal string HelpTextForTest => _keys.Text;
+        internal KeyBadgeRow KeysForTest => _keys;
+        internal ShellHeader HeaderForTest => _shell;
+        /// <summary>Lane B453: the shell's layout checks on this page (the self-check logs them).</summary>
+        internal string ShellReport() => ShellChecks.PageReport(_panel, _shell, _keys);
 
         internal void ToggleShowAllForTest() => ToggleShowAll();
 
@@ -300,13 +339,12 @@ namespace FFXU.Runtime.UI
             for (int i = 0; i < _rowButtons.Count; i++)
                 _rowButtons[i].EnableInClassList("ui-row-selected", i == _cursor);
             if (_cursor >= 0 && _cursor < _rowButtons.Count && _scroll.panel != null)
-                _scroll.ScrollTo(_rowButtons[_cursor]);
+                _scroll.ScrollToIfChild(_rowButtons[_cursor]);
         }
 
         private void UpdateHelp()
         {
-            string help = !_pad ? KeyboardHelp : (_playStation ? PlayStationHelp : XboxHelp);
-            Ui.Text(_help, help);
+            _keys.Show(_hints[!_pad ? 0 : _playStation ? 2 : 1]);
         }
     }
 }

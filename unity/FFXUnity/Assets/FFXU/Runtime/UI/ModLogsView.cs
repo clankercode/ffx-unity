@@ -43,9 +43,6 @@ namespace FFXU.Runtime.UI
         internal Action<string> Note = _ => { };
         /// <summary>The cursor moved: the page's description line follows (<see cref="Describe"/>).</summary>
         internal Action Moved = () => { };
-        /// <summary>Review of lane B435: the pointer took one of this view's own controls (a bar button, a line): the page
-        /// gives them the turn back.</summary>
-        internal Action InnerPointer = () => { };
 
         /// <summary>What the cursor is on, for the description line under the page.</summary>
         internal string Describe() => _lineCursor >= 0
@@ -61,13 +58,6 @@ namespace FFXU.Runtime.UI
         internal Bar BarCursor => (Bar)_barCursor;
         /// <summary>Lane B435: the cursor is on the bar, not on a line.</summary>
         internal bool OnBar => _lineCursor < 0;
-        /// <summary>Lane B435: the cursor is on the last line shown (of the bar too when there is no line).</summary>
-        internal bool OnLastLine => _lineCursor < 0 ? _shownLines.Count == 0 : _lineCursor == _shownLines.Count - 1;
-        /// <summary>
-        /// Lane B435: set by the page while its Back / Resume bar has the turn: then no bar button and no line is
-        /// highlighted.
-        /// </summary>
-        internal bool OuterFocus { get; set; }
         /// <summary>The line the cursor is on (-1: on the bar).</summary>
         internal int LineCursor => _lineCursor;
         internal bool Following => _follow;
@@ -168,31 +158,16 @@ namespace FFXU.Runtime.UI
         }
 
         /// <summary>Review of lane B435: the pointer entered bar button <paramref name="index"/>.</summary>
-        private void HoverBar(int index) { InnerPointer(); _barCursor = index; _lineCursor = -1; Present(); }
+        private void HoverBar(int index) { _barCursor = index; _lineCursor = -1; Present(); }
 
         /// <summary>Review of lane B435: the pointer went down on line <paramref name="index"/>.</summary>
-        private void PointLine(int index) { InnerPointer(); _lineCursor = index; Present(); }
+        private void PointLine(int index) { _lineCursor = index; Present(); }
 
         internal void HoverBarForTest(int index) => HoverBar(index);
         internal void PointLineForTest(int index) => PointLine(index);
 
         /// <summary>Moves the bar's cursor (tests).</summary>
         internal void SelectBar(Bar bar) { _barCursor = (int)bar; _lineCursor = -1; Present(); }
-
-        /// <summary>
-        /// Lane B435: the cursor to the last line shown (the page's Back / Resume bar hands it back going up); it stays
-        /// on the bar when there is no line.
-        /// </summary>
-        internal void SelectLastLine()
-        {
-            _lineCursor = _shownLines.Count > 0 ? _shownLines.Count - 1 : -1;
-            _follow = true;
-            Present();
-            ScrollToCursor();
-        }
-
-        /// <summary>Lane B435: draws the cursor again (the page's Back / Resume bar took or gave back the turn).</summary>
-        internal void Refresh() => Present();
 
         internal void Press(Bar bar, int step)
         {
@@ -280,16 +255,16 @@ namespace FFXU.Runtime.UI
         private void Present()
         {
             for (int i = 0; i < BarCount; i++)
-                _buttons[i].EnableInClassList("pc-mod-btn-focused", !OuterFocus && _lineCursor < 0 && i == _barCursor);
+                _buttons[i].EnableInClassList("pc-mod-btn-focused", _lineCursor < 0 && i == _barCursor);
             for (int i = 0; i < _shownLines.Count; i++)
-                _lines[i].EnableInClassList("ui-row-selected", !OuterFocus && i == _lineCursor);
+                _lines[i].EnableInClassList("ui-row-selected", i == _lineCursor);
             Moved();
         }
 
         private void ScrollToCursor()
         {
             if (_scroll.panel == null) return;
-            if (_lineCursor >= 0 && _lineCursor < _shownLines.Count) _scroll.ScrollTo(_lines[_lineCursor]);
+            if (_lineCursor >= 0 && _lineCursor < _shownLines.Count) _scroll.ScrollToIfChild(_lines[_lineCursor]);
             else _scroll.scrollOffset = Vector2.zero;
         }
 

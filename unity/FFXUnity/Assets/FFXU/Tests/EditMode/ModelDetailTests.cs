@@ -1473,5 +1473,176 @@ namespace FFXU.Tests.EditMode
             for (int i = 0; i < 20; i++) ModelDetailSettings.ResolveModel("c002", inBattle: false);
             Assert.AreEqual(2, probes, "swap off never probes");
         }
+
+        // ---- Lane B439 (yuna-wedding-outfit): a third Yuna outfit, her wedding dress (c043 standard, c121 HD) ----
+
+        [Test]
+        public void WeddingDressResolvesPerContextWithoutTheX2Archive()
+        {
+            string wed = ModelDetailSettings.OutfitYunaWedding;
+            foreach (bool x2 in new[] { true, false })
+            {
+                // Remastered: the HD dress in the field (either High-detail setting) and in battle.
+                Assert.AreEqual("c121", ModelDetailSettings.ResolveModel("c002", false, false, false, wed, "", x2), "Rem field");
+                Assert.AreEqual("c121", ModelDetailSettings.ResolveModel("c002", true, false, false, wed, "", x2), "Rem field HD on");
+                Assert.AreEqual("c121", ModelDetailSettings.ResolveModel("c002", false, false, true, wed, "", x2), "Rem battle");
+                // Classic: the standard-detail dress in the field and battle.
+                Assert.AreEqual("c043", ModelDetailSettings.ResolveModel("c002", true, true, false, wed, "", x2), "Cla field");
+                Assert.AreEqual("c043", ModelDetailSettings.ResolveModel("c002", false, true, true, wed, "", x2), "Cla battle");
+                // The game's own cutscene Yuna takes the HD dress in both looks.
+                Assert.AreEqual("c121", ModelDetailSettings.ResolveModel("c102", false, false, false, wed, "", x2), "Rem cutscene");
+                Assert.AreEqual("c121", ModelDetailSettings.ResolveModel("c102", false, true, false, wed, "", x2), "Cla cutscene");
+                // Story outfits keep their own models, and the wedding scenes' own dress (and Seymour's robes) are a no-op.
+                foreach (string story in new[] { "c802", "c812", "c902", "c041", "c121", "c043", "c122", "c044" })
+                {
+                    Assert.AreEqual(story, ModelDetailSettings.ResolveModel(story, true, false, false, wed, "", x2), story + " Rem");
+                    Assert.AreEqual(story, ModelDetailSettings.ResolveModel(story, false, true, true, wed, "", x2), story + " Cla battle");
+                }
+                // Other party members are untouched; Rikku's FFX-2 swap still needs the archive.
+                Assert.AreEqual("c001", ModelDetailSettings.ResolveModel("c001", false, false, true, wed, "", x2));
+                Assert.AreEqual(x2 ? "x2_c026" : "c007",
+                    ModelDetailSettings.ResolveModel("c007", false, false, true, wed, ModelDetailSettings.OutfitX2RikkuThief, x2));
+            }
+            // The other two choices are as before (FFX-2 still needs its archive).
+            Assert.AreEqual("c002", ModelDetailSettings.ResolveModel("c002", false, false, true, "", "", true));
+            Assert.AreEqual("x2_c001", ModelDetailSettings.ResolveModel("c002", false, false, true, ModelDetailSettings.OutfitX2YunaGunner, "", true));
+            Assert.AreEqual("c002", ModelDetailSettings.ResolveModel("c002", false, false, true, ModelDetailSettings.OutfitX2YunaGunner, "", false));
+
+            // The live resolver needs no FFX2_Data.vbf (and never probes for it) for the wedding dress.
+            int probes = 0;
+            ModelDetailSettings.OverrideX2ForTest(wed, "", x2Available: null);
+            ModelDetailSettings.OverrideX2ProbeForTest(() => { probes++; return false; }, 10_000);
+            Assert.AreEqual("c121", ModelDetailSettings.ResolveModel("c002", inBattle: true));
+            Assert.AreEqual(0, probes, "the wedding dress never asks for the FFX-2 archive");
+            Assert.IsFalse(ModelDetailSettings.AnyX2Active);
+            Assert.IsTrue(ModelDetailSettings.AnyOutfitSwapActive, "held props go on the retargeted socket");
+
+            // A dress model the import refused falls back to the FFX model, never to nothing.
+            ModelDetailSettings.MarkX2Failed("c121");
+            Assert.AreEqual("c002", ModelDetailSettings.ResolveModel("c002", false, false, true, wed, "", false));
+            Assert.AreEqual("c102", ModelDetailSettings.ResolveModel("c102", false, false, false, wed, "", false));
+            Assert.AreEqual("c043", ModelDetailSettings.ResolveModel("c002", false, true, true, wed, "", false));
+        }
+
+        [Test]
+        public void WeddingDressModelsTakeTheCanonicalRigBlinkAndPreallocatedKeys()
+        {
+            foreach (string m in new[] { "c043", "c121", "C121", "x2_c001", "x2_c202" })
+                Assert.IsTrue(ModelDetailSettings.IsCanonicalSwapModel(m), m);
+            foreach (string m in new[] { "c002", "c102", "c122", "c044", "", null })
+                Assert.IsFalse(ModelDetailSettings.IsCanonicalSwapModel(m), m ?? "null");
+            Assert.IsFalse(ModelDetailSettings.IsX2Model("c121"), "the dress is FFX data, not the FFX-2 archive");
+            Assert.IsTrue(ProceduralBlink.Supported("c121"), "the HD dress has Eyelid.L/R chains");
+            Assert.AreEqual(2, ProceduralBlink.Eyelids("c121").Length);
+            Assert.IsFalse(ProceduralBlink.Supported("c043"), "the standard dress has no eyelid bones");
+            Assert.AreEqual("c002>c043", ModelDetailSettings.PoolKey("c002", "c043"));
+            Assert.AreEqual("c002>c121", ModelDetailSettings.PoolKey("c002", "c121"));
+            Assert.AreEqual("c102>c121", ModelDetailSettings.PoolKey("c102", "c121"));
+            Assert.AreEqual("c121", ModelDetailSettings.PoolKey("c121", "c121"));
+            Assert.IsFalse(ModelDetailSettings.ShouldHideHeldProp("c121", 24), "the staff stays in her hand");
+        }
+
+        [Test]
+        public void OldSettingsFilesLoadUnchangedAndTheWeddingIdRoundTrips()
+        {
+            string dir = Path.Combine(Path.GetTempPath(), "ffxu-b439-settings-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(dir);
+            try
+            {
+                string file = Path.Combine(dir, "settings.json");
+                // Files written before B439: no key, FFX, and FFX-2 (both spellings the old code saved or accepted).
+                File.WriteAllText(file, "{\"FrameLimit\":60}");
+                Assert.AreEqual("", UserSettings.Load(dir).YunaModel);
+                File.WriteAllText(file, "{\"YunaModel\":\"\",\"RikkuModel\":\"x2-thief\"}");
+                var oldFfx = UserSettings.Load(dir);
+                Assert.AreEqual("", oldFfx.YunaModel);
+                Assert.AreEqual(ModelDetailSettings.OutfitX2RikkuThief, oldFfx.RikkuModel);
+                File.WriteAllText(file, "{\"YunaModel\":\"x2-gunner\"}");
+                Assert.AreEqual(ModelDetailSettings.OutfitX2YunaGunner, UserSettings.Load(dir).YunaModel);
+                File.WriteAllText(file, "{\"YunaModel\":\"X2\"}");
+                Assert.AreEqual(ModelDetailSettings.OutfitX2YunaGunner, UserSettings.Load(dir).YunaModel);
+
+                // The new id saves and loads back; an unknown id still clamps to FFX.
+                var s = UserSettings.Load(dir);
+                s.YunaModel = ModelDetailSettings.OutfitYunaWedding;
+                s.Save(dir);
+                Assert.AreEqual("wedding", UserSettings.Load(dir).YunaModel);
+                Assert.That(File.ReadAllText(file), Does.Contain("\"YunaModel\": \"wedding\"").Or.Contain("\"YunaModel\":\"wedding\""));
+                File.WriteAllText(file, "{\"YunaModel\":\"wedding-veil-2\"}");
+                Assert.AreEqual("", UserSettings.Load(dir).YunaModel);
+            }
+            finally
+            {
+                if (Directory.Exists(dir)) Directory.Delete(dir, true);
+            }
+
+            // Command line: --x2-yuna and --yuna-outfit take the new value; on/off/ffx/x2 mean what they did.
+            Assert.AreEqual("wedding", ModelDetailSettings.ResolveYunaOverride("wedding", false));
+            Assert.AreEqual("wedding", ModelDetailSettings.ResolveYunaOverride(" Wedding-Dress ", false));
+            Assert.AreEqual("wedding", ModelDetailSettings.ResolveYunaOverride("c121", false));
+            Assert.AreEqual(ModelDetailSettings.OutfitX2YunaGunner, ModelDetailSettings.ResolveYunaOverride("on", false));
+            Assert.AreEqual(ModelDetailSettings.OutfitX2YunaGunner, ModelDetailSettings.ResolveYunaOverride("x2", false));
+            Assert.AreEqual(ModelDetailSettings.OutfitX2YunaGunner, ModelDetailSettings.ResolveYunaOverride(null, true));
+            Assert.AreEqual("", ModelDetailSettings.ResolveYunaOverride("off", false));
+            Assert.AreEqual("", ModelDetailSettings.ResolveYunaOverride("ffx", false));
+            Assert.IsNull(ModelDetailSettings.ResolveYunaOverride("tuxedo", false));
+            var run = new UserSettings().WithOverrides(k => k == "yuna-outfit" ? "wedding" : null, _ => false);
+            Assert.AreEqual("wedding", run.YunaModel);
+        }
+
+        [Test]
+        public void YunaRowHasThreeStatesAndOnlyFfx2NeedsTheArchive()
+        {
+            Assert.AreEqual(new[] { "FFX", "FFX-2", "Wedding dress" }, ModelDetailSettings.YunaOutfitLabels);
+            for (int i = 0; i < 3; i++)
+                Assert.AreEqual(i, ModelDetailSettings.YunaOutfitIndexOf(ModelDetailSettings.YunaOutfitForIndex(i)));
+            Assert.AreEqual("", ModelDetailSettings.YunaOutfitForIndex(0));
+            Assert.AreEqual("x2-gunner", ModelDetailSettings.YunaOutfitForIndex(1));
+            Assert.AreEqual("wedding", ModelDetailSettings.YunaOutfitForIndex(2));
+
+            ModelDetailSettings.OverrideX2ForTest(null, null, x2Available: true);
+            Assert.AreEqual("FFX", ModelDetailSettings.YunaOutfitLabel(new UserSettings { YunaModel = "" }));
+            Assert.AreEqual("FFX-2", ModelDetailSettings.YunaOutfitLabel(new UserSettings { YunaModel = "x2-gunner" }));
+            Assert.AreEqual("Wedding dress", ModelDetailSettings.YunaOutfitLabel(new UserSettings { YunaModel = "wedding" }));
+            for (int i = 0; i < 3; i++) Assert.IsTrue(ModelDetailSettings.YunaOutfitChoiceAvailable(i), $"choice {i} with the archive");
+            Assert.IsNull(ModelDetailSettings.YunaOutfitNote(new UserSettings { YunaModel = "x2-gunner" }));
+
+            ModelDetailSettings.OverrideX2ForTest(null, null, x2Available: false);
+            Assert.IsTrue(ModelDetailSettings.YunaOutfitChoiceAvailable(0));
+            Assert.IsFalse(ModelDetailSettings.YunaOutfitChoiceAvailable(1), "FFX-2 greys out without FFX2_Data.vbf");
+            Assert.IsTrue(ModelDetailSettings.YunaOutfitChoiceAvailable(2), "the wedding dress is FFX data");
+            Assert.AreEqual("Wedding dress", ModelDetailSettings.YunaOutfitLabel(new UserSettings { YunaModel = "wedding" }));
+            Assert.AreEqual("FFX", ModelDetailSettings.YunaOutfitLabel(new UserSettings { YunaModel = "" }));
+            Assert.AreEqual(ModelDetailSettings.MissingX2DataLabel, ModelDetailSettings.YunaOutfitLabel(new UserSettings { YunaModel = "x2-gunner" }));
+            Assert.AreEqual(ModelDetailSettings.MissingX2DataLabel, ModelDetailSettings.YunaOutfitNote(new UserSettings { YunaModel = "x2-gunner" }));
+            Assert.IsNull(ModelDetailSettings.YunaOutfitNote(new UserSettings { YunaModel = "wedding" }));
+
+            // The self-check's toggle goes round all three.
+            Assert.AreEqual("x2-gunner", ModelDetailSettings.ToggleYunaOutfit(""));
+            Assert.AreEqual("wedding", ModelDetailSettings.ToggleYunaOutfit("x2-gunner"));
+            Assert.AreEqual("", ModelDetailSettings.ToggleYunaOutfit("wedding"));
+        }
+
+        [Test]
+        public void WeddingSwapResolvesEveryFrameWithoutAllocating()
+        {
+            var prefs = UserSettings.Current;
+            prefs.YunaModel = " Wedding ";
+            prefs.RikkuModel = "";
+            ModelDetailSettings.OverrideX2ForTest(null, null, x2Available: null);
+            ModelDetailSettings.OverrideX2ProbeForTest(() => false, 10_000);
+            Assert.AreEqual("c121", ModelDetailSettings.ResolveModel("c002", inBattle: true));
+            Allocations.None("ResolveModel with the wedding dress on", () =>
+            {
+                string v = ModelDetailSettings.ResolveModel("c002", inBattle: true);
+                ModelDetailSettings.PoolKey("c002", v);
+                ModelDetailSettings.PoolKey("c102", ModelDetailSettings.ResolveModel("c102", inBattle: false));
+                ModelDetailSettings.ResolveModel("c121", inBattle: false);
+                ModelDetailSettings.IsCanonicalSwapModel(v);
+                _ = ModelDetailSettings.AnyOutfitSwapActive;
+            });
+            foreach (string w in new[] { "wedding", "WEDDING", " dress", "wedding-dress", "C043" })
+                Assert.AreEqual(ModelDetailSettings.OutfitYunaWedding, ModelDetailSettings.NormalizeYunaOutfit(w), w);
+        }
     }
 }

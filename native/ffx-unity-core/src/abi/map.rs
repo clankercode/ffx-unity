@@ -567,6 +567,157 @@ pub unsafe extern "C" fn ffxu_map_fog(
     }
 }
 
+// The managed picker supplies a candidate, not authority: use the parked game's
+// own triangle, zoom, switch table and height. Never queue a stale drop.
+fn place(
+    m: &mut impl ffx_bridge::Mem,
+    actor: u32,
+    triangle: i32,
+    x: f32,
+    z: f32,
+    mapped: impl Fn(u32, usize) -> bool,
+) -> bool {
+    use ffx_chara::{chr::bridge as chr, layout as ch};
+    use ffx_sg::state::bridge as id;
+    let table = id::ID_TABLE.get(m);
+    let verts = id::ID_VERTICES.get(m);
+    let zoom = id::ID_ZOOM.get(m);
+    if actor == 0
+        || !mapped(actor, 0x82c)
+        || table == 0
+        || verts == 0
+        || !(0..id::ID_COUNT.get(m)).contains(&triangle)
+        || triangle > i32::from(i16::MAX)
+        || !x.is_finite()
+        || !z.is_finite()
+        || !zoom.is_finite()
+        || zoom <= 0.0
+        || chr::SKIP_SET_POS3.get(m) != 0
+    {
+        return false;
+    }
+    let Some(entry) = table
+        .checked_add(triangle.cast_unsigned() * 16)
+        .filter(|&p| mapped(p, 16))
+    else {
+        return false;
+    };
+    let word = m.read::<u32>(entry + 12);
+    let mut kind = word & 127;
+    for _ in 0..SWITCH_KINDS {
+        if !(48..64).contains(&kind) {
+            break;
+        }
+        kind = m.read(CHR_ID_MAP_TABLE + kind * 4);
+    }
+    if matches!(kind, 1 | 14 | 48..=63) || (kind == 13 && m.read::<u32>(actor + 0x198) & 4 != 0) {
+        return false;
+    }
+    let mut corners = [[0.0; 3]; 3];
+    for (i, v) in (0..3u32).zip(&mut corners) {
+        let Ok(n) = u32::try_from(m.read::<i16>(entry + i * 2)) else {
+            return false;
+        };
+        let Some(p) = verts.checked_add(n * 8).filter(|&p| mapped(p, 6)) else {
+            return false;
+        };
+        *v = [0, 2, 4].map(|k| f32::from(m.read::<i16>(p + k)));
+    }
+    let [a, b, c] = corners;
+    let side = |a: [f32; 3], b: [f32; 3]| {
+        (a[0] - x * zoom) * (b[2] - z * zoom) - (a[2] - z * zoom) * (b[0] - x * zoom)
+    };
+    let weights = [side(b, c), side(c, a), side(a, b)];
+    let area = weights.iter().sum::<f32>();
+    if !area.is_finite() || area >= 0.0 || weights.iter().any(|&w| w > 0.0) {
+        return false;
+    }
+    let y = (weights[0] * a[1] + weights[1] * b[1] + weights[2] * c[1]) / area / zoom;
+    if !y.is_finite() {
+        return false;
+    }
+    chr::ch_set_pos3(m, actor, x, y, z);
+    m.write(actor + ch::PNUM, i16::try_from(triangle).unwrap_or(-1));
+    m.write(actor + id::CHR_TRIANGLE_WORD, word);
+    true
+}
+
+/// Developer map only. One synchronous placement while the map holds the game.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_map_place(
+    g: *mut Game,
+    room: u32,
+    triangle: i32,
+    x: f32,
+    z: f32,
+) -> i32 {
+    if g.is_null() {
+        return 0;
+    }
+    unsafe {
+        with_game(g, |game| {
+            game.with_parked_boundary(|s| {
+                let arena = s.arena();
+                let gate = crate::map_jump::read_gate(arena);
+                let mut mem = ArenaMem {
+                    arena: Arc::clone(arena),
+                };
+                if gate.current_map != room
+                    || crate::map_jump::check_gate(&gate).is_err()
+                    || crate::heading::CONTROL_ENABLE.get(&mem) == 0
+                {
+                    return 0;
+                }
+                let actor = crate::heading::PLAYER.get(&mem);
+                i32::from(place(&mut mem, actor, triangle, x, z, |p, n| {
+                    arena.is_mapped(p, n)
+                }))
+            })
+            .unwrap_or(0)
+        })
+    }
+}
+
+#[cfg(test)]
+mod placement_tests {
+    use super::*;
+    use ffx_bridge::{Mem, VecMem};
+    use ffx_chara::layout as ch;
+    use ffx_sg::state::bridge as id;
+
+    #[test]
+    fn place_only_on_live_open_floor() {
+        let mut m = VecMem::new(0x00c4_0000, 0x800000);
+        let actor = 0x0140_0000;
+        let table = actor + 0x1000;
+        let verts = table + 0x100;
+        id::ID_ZOOM.set(&mut m, 2.0);
+        id::ID_COUNT.set(&mut m, 1);
+        id::ID_TABLE.set(&mut m, table);
+        id::ID_VERTICES.set(&mut m, verts);
+        m.write(table + 2, 1i16);
+        m.write(table + 4, 2i16);
+        m.write(verts + 12, 20i16);
+        m.write(verts + 16, 20i16);
+        m.write(verts + 18, -20i16);
+        for (tri, x) in [(1, 2.), (-1, 2.), (0, 10.), (0, f32::NAN)] {
+            assert!(!place(&mut m, actor, tri, x, 2., |_, _| true));
+        }
+        m.write(table + 12, 14u32);
+        assert!(!place(&mut m, actor, 0, 2., 2., |_, _| true));
+        assert_eq!(m.read::<f32>(actor + ch::POS), 0.);
+        m.write(table + 12, 0x100u32);
+        m.write(actor + ch::PNUM, -1i16);
+        assert!(place(&mut m, actor, 0, 2., 2., |_, _| true));
+        for offset in [ch::POS, ch::POS_NEXT] {
+            assert_eq!(m.read::<f32>(actor + offset), 2.);
+            assert_eq!(m.read::<f32>(actor + offset + 4), -2.);
+        }
+        assert_eq!(m.read::<i16>(actor + ch::PNUM), 0);
+        assert_eq!(m.read::<u32>(actor + id::CHR_TRIANGLE_WORD), 0x100);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;

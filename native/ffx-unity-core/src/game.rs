@@ -369,6 +369,12 @@ impl Game {
         ))
         .map_err(|_| "another native platform is already installed")?;
         let _ = BRIDGE.set(Arc::clone(&bridge));
+        // lane B470: the player's levels set before the bridge was there reach FFXU's own mix too
+        for (k, level) in crate::media::levels().iter().enumerate() {
+            if let Some(v) = *level {
+                bridge.audio.set_level(k, v);
+            }
+        }
         let shared = Arc::new(Mutex::new(None));
         let outcome = Arc::new(Mutex::new(None));
         let (shared_thread, outcome_thread, bridge_thread) = (
@@ -523,6 +529,7 @@ impl Game {
         crate::blitz::reset();
         crate::blitz_techcopy::reset();
         crate::equipment::reset();
+        crate::equipment_table::reset();
         crate::spoil_gear::reset();
         crate::party_picker::reset();
         crate::items::reset();
@@ -578,6 +585,8 @@ impl Game {
         d["audio_bus_held"] = json!(st.buses.iter().map(|b| b.held).collect::<Vec<_>>());
         d["audio_bus_level_in"] = json!(st.buses.iter().map(|b| b.level_in).collect::<Vec<_>>());
         d["audio_bus_level_out"] = json!(st.buses.iter().map(|b| b.level_out).collect::<Vec<_>>());
+        // lane B470: each bus as the device got it, after the player's levels (level_out is before them)
+        d["audio_bus_level_heard"] = json!(self.bridge.audio.bus_output_levels());
         d["audio_bus_worst_quiet"] = json!(st.buses.iter().map(|b| b.worst_quiet).collect::<Vec<_>>());
         d["audio_bus_dropped"] = json!(st.buses.iter().map(|b| b.dropped).collect::<Vec<_>>());
         d["audio_bus_sum_checked"] = json!(st.bus_sum.0);
@@ -1196,6 +1205,7 @@ fn run_game(
     census.track("msg_skip", &mut table, crate::msg_skip::register); // lane B98: message lock diagnostics and fast dismiss
     census.track("orbit_camera", &mut table, crate::orbit_camera::register); // lane B380: ambient polar camera orbits at x1 speed
     census.track("ap_share", &mut table, crate::ap_share::register); // optional full-party AP share at battle end
+    census.track("steals", &mut table, crate::battle::register_steals); // lane B430: the steals of each command's calculation
     census.track("summon_wait", &mut table, crate::summon_wait::register); // lane B434: a summoner's approach that cannot arrive ends after a bound
     census.track("autobattle", &mut table, crate::autobattle::register); // lane B432: Smarter Autobattle pad hooks
     census.track("speed_up", &mut table, crate::speed_up::register); // lane B351: speed above x1 folds ticks in every room (before host_cost, which counts its answer)
@@ -1266,6 +1276,8 @@ fn run_game(
     crate::blitz::observe(s);
     // lane B153: Triangle-menu Equipment page state, stored before the snapshot it goes with is published
     crate::equipment::observe(s);
+    // lane B449: g_Equipment as the newest update left it (only while the auto-sale watch asks for it)
+    crate::equipment_table::observe(s);
     // lane B182: the results screen's gear won (abilities, owner) for its hover card
     crate::spoil_gear::observe(s);
     // lane B150: the Triangle menu's character selects (member select, target window, member pages)

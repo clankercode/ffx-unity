@@ -19,6 +19,9 @@ float ffxu_camera_near(ffxu_game *g);
  * (cap at least 16) and returns 16, or 0 before the game runs or without room. */
 int32_t ffxu_walk_kind_map(ffxu_game *g, uint32_t *out, uint32_t cap);
 
+/* Developer room map: accepts only live open floor in the same held room. */
+int32_t ffxu_map_place(ffxu_game *g, uint32_t room, int32_t triangle, float x, float z);
+
 /* Lane B183: one active field minimap destination marker (AtelGetGuideMapActorInfo
  * with flag 0x2000 and worker +0x36 bit 11 set), in field space (y down). */
 typedef struct {
@@ -62,5 +65,26 @@ int32_t ffxu_map_fog(
     ffxu_map_fog_info *info,
     uint8_t *bitmap_out,
     uint32_t bitmap_cap);
+
+/* Lane B436 (jecht-sphere-map): one Jecht Sphere a room's event script places, from the classic archive
+ * (the script is read on a thread the first time a map is asked for). The game shows a sphere only when the
+ * story is past its script's own gate (1450) and its bit of the save's flags (g_SaveData + 0xc7c, u8[2];
+ * the nine placed spheres use bit 0..=7 of the first byte and bit 0 of the second: 0..=8) is still clear. */
+typedef struct {
+    float x, y, z;     /* field space, y down */
+    uint32_t bit;      /* 0..=8 */
+    uint32_t taken;    /* 1: the save holds the bit */
+    uint32_t shown;    /* 1: the game shows the sphere now */
+} ffxu_jecht_sphere;
+
+/* Lane B436 (jecht-sphere-map): copies up to cap spheres of room `map` into out. Returns the room's count
+ * (0 or more) once its script was read (only cap rows when cap is smaller), -1 before the game runs or
+ * without the archive, -2 while the room's script is still being read (ask again). */
+int32_t ffxu_jecht_spheres(ffxu_game *g, uint16_t map, ffxu_jecht_sphere *out, uint32_t cap);
+
+/* Lane B436 (jecht-sphere-map): how many of the nine placed spheres the save holds (*taken), how many
+ * are placed (*total) and which: bit n of *mask is sphere n's flag (n = 0..=8). Returns 1 on success, 0
+ * before the game runs. */
+int32_t ffxu_jecht_sphere_progress(ffxu_game *g, int32_t *taken, int32_t *total, uint32_t *mask);
 
 #endif

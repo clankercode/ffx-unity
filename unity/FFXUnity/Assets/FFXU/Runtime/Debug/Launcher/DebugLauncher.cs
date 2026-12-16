@@ -286,7 +286,7 @@ namespace FFXU.Runtime.DebugTools
             if (_scroll?.panel != null && _cursor != _shownCursor && _cursor < entries.Count)
             {
                 _shownCursor = _cursor;
-                _scroll.ScrollTo(_views[_cursor].Element);
+                _scroll.ScrollToIfChild(_views[_cursor].Element);
             }
             if (_status != null)
             {

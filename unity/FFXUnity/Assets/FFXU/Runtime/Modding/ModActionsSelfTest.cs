@@ -216,12 +216,15 @@ namespace FFXU.Modding
             page.Select(grantIdx, true);
             yield return null;
             if (!page.IsRichActions) { Finish(false, "Grant AP did not open its rich page while cheats are off"); yield break; }
-            if (page.RowCount != 7)
-            { Finish(false, $"the locked page shows {page.RowCount} rows, wanted 7 collapsed section headers"); yield break; }
+            // Lane B422: row 0 is the status-window checkbox (no cheat: never locked), then the seven headers
+            if (page.RowCount != 8)
+            { Finish(false, $"the locked page shows {page.RowCount} rows, wanted the status-window checkbox and 7 section headers"); yield break; }
             bool allLocked = true, allCollapsed = true;
             foreach (string id in new[] { "party-ap", "members", "sph-basic", "sph-magic", "sph-key", "sph-stat", "sph-travel" })
                 allLocked &= page.IsSectionLocked(id);
-            for (int i = 0; i < page.RowCount; i++)
+            if (page.RowText(0) != "[ ] Show party status window")
+            { Finish(false, $"row 0 is not the status-window checkbox: '{page.RowText(0)}'"); yield break; }
+            for (int i = 1; i < page.RowCount; i++)
             {
                 allCollapsed &= page.RowText(i).Contains("▸");
                 allLocked &= Badge(page, i).Contains("Cheats off")
@@ -230,33 +233,100 @@ namespace FFXU.Modding
             if (!allLocked || !allCollapsed)
             { Finish(false, $"the locked page: every section locked+badged {allLocked}, every header collapsed {allCollapsed}"); yield break; }
             page.SetSectionCollapsedForTest("sph-basic", false);
-            if (!page.IsSectionCollapsed("sph-basic") || page.RowCount != 7)
+            if (!page.IsSectionCollapsed("sph-basic") || page.RowCount != 8)
             { Finish(false, "expanding a locked section was not refused"); yield break; }
-            // a player's press on the first header (the cursor opens there): refused, the reason once on the status line
+            // a player's press on the first header: refused, the reason once on the status line (the cursor opens on
+            // the checkbox row, lane B422: one down to the header)
             ModActions.SetNote("");
+            yield return _input.Tap(Key.DownArrow);
             yield return _input.Tap(Key.Enter);
             yield return Wait(() => ModActions.Note.Contains("cheat mods are off"), 3.0);
             const string why = "Grant AP & Spheres: Party AP: cheat mods are off (Settings › Mods › Allow cheat mods)";
-            if (ModActions.Note != why || page.RowCount != 7 || !page.IsSectionCollapsed("party-ap"))
+            if (ModActions.Note != why || page.RowCount != 8 || !page.IsSectionCollapsed("party-ap"))
             { Finish(false, $"Enter on a locked header: {page.RowCount} rows, note '{ModActions.Note}', wanted '{why}'"); yield break; }
             Log("cheats off: 7 sections collapsed and greyed, badges 'Cheats off'; Enter on a header refused: " + ModActions.Note);
             yield return Shot("05b-cheats-off-locked");
 
             // 4. Cheats on: the group republishes unlocked and the page is usable at once, without a mod reload.
             UserSettings.Current.AllowCheatMods = true;
-            yield return Wait(() => page.RowCount == 8 && !page.IsSectionCollapsed("party-ap"), 5.0);
-            if (page.RowCount != 8 || page.IsSectionCollapsed("party-ap"))
+            yield return Wait(() => page.RowCount == 9 && !page.IsSectionCollapsed("party-ap"), 5.0);
+            if (page.RowCount != 9 || page.IsSectionCollapsed("party-ap"))
             { Finish(false, $"after cheats on: {page.RowCount} rows, party-ap collapsed={page.IsSectionCollapsed("party-ap")}"); yield break; }
             int logs1 = CountLogs(mods, "cheat grant");
             if (logs1 != logs0 + 1) { Finish(false, $"with cheats off {logs1 - logs0} grant lines were written, wanted the one refusal"); yield break; }
-            // Party row is row 1 (Party AP header, Party row); button 2 is "+1 S.Lv"
-            if (!page.ClickButtonForTest(1, 2)) { Finish(false, "failed to click the party +1 S.Lv button"); yield break; }
+
+            // 4a. Lane B422: the checkbox row (row 0) opens the Party Status window over the menu, seven rows from the
+            // game's own party data. It stays open for the grant: 4c reads it again.
+            ModWindow StatusWindow()
+            {
+                foreach (var w in mods.Host.Windows) if (w.Id == "party") return w;
+                return null;
+            }
+            string Cells(ModTableRow r)
+            {
+                var parts = new List<string>();
+                foreach (var c in r.Cells) parts.Add(c.Text);
+                return string.Join(" | ", parts);
+            }
+            page.HoverRowForTest(0); // the cursor on the checkbox row: the one Enter below is the press (Select's confirm would run it twice)
+            yield return _input.Tap(Key.Enter);
+            yield return Wait(() => StatusWindow() != null || ModActions.Note.Contains("stopped"), 3.0);
+            var pwin = StatusWindow();
+            if (pwin == null) { Finish(false, "the checkbox did not open the Party Status window: '" + ModActions.Note + "'"); yield break; }
+            var ptable = pwin.Items.Count > 0 ? pwin.Items[0].Table : null;
+            if (ptable == null || ptable.Count != 7 || ptable[0].Cells.Count != 4)
+            { Finish(false, $"the window's grid has {ptable?.Count ?? 0} rows, wanted 7 of 4 cells"); yield break; }
+            var rowTexts = new List<string>();
+            foreach (var r in ptable) rowTexts.Add(Cells(r));
+            Log("party status window: " + string.Join("; ", rowTexts));
+            string tidusBefore = Cells(ptable[0]);
+            yield return Shot("05a-party-window");
+
+            // Party row is row 2 (the status-window checkbox, the Party AP header, the Party row); button 2 is "+1 S.Lv"
+            if (!page.ClickButtonForTest(2, 2)) { Finish(false, "failed to click the party +1 S.Lv button"); yield break; }
             yield return Wait(() => ModActions.Note.Contains("S.Lv") || ModActions.Note.Contains("refused"), 5.0);
             if (!ModActions.Note.Contains("S.Lv")) { Finish(false, "the grant did not answer: '" + ModActions.Note + "'"); yield break; }
             if (CountLogs(mods, "cheat grant") != logs1 + 1) { Finish(false, "the grant did not write exactly one log line"); yield break; }
             Log("granted: " + ModActions.Note);
             LogToasts(ui);
             yield return Shot("05-granted");
+
+            // 4c. Lane B422: the grant's result is in the mod's page's Output box, whole (a toast's row would cut it), and
+            // the open window shows the party again by itself (ffxu.party.progress on party_changed): Tidus's row moved.
+            if (!page.OutputShown || page.OutputLineCount < 1 || !page.OutputLineText(page.OutputLineCount - 1).Contains("S.Lv"))
+            { Finish(false, $"the grant's result is not in the Output box: shown {page.OutputShown}, {page.OutputLineCount} lines"); yield break; }
+            Log($"output box: {page.OutputLineCount} line(s); the last: {page.OutputLineText(page.OutputLineCount - 1)}");
+            yield return Wait(() => StatusWindow() is { } sw && sw.Items.Count > 0 && Cells(sw.Items[0].Table[0]) != tidusBefore, 5.0);
+            pwin = StatusWindow();
+            if (pwin == null || Cells(pwin.Items[0].Table[0]) == tidusBefore)
+            { Finish(false, $"the window did not follow the grant: Tidus's row still '{tidusBefore}'"); yield break; }
+            Log("party status window after the grant: " + Cells(pwin.Items[0].Table[0]) + " (was " + tidusBefore + ")");
+
+            // 4d. Dragged (lane B409's drag, by the call the pointer makes) the window moves and stays inside the screen;
+            // closed by its [×] (the host's call the button makes) and opened again from the checkbox, it is where it was
+            // left.
+            yield return WaitFrames(3);
+            if (!mods.DragWindowForTest(GrantAp, "party", -360, 180)) { Finish(false, "the Party Status window did not drag"); yield break; }
+            yield return WaitFrames(3);
+            float leftX = pwin.DragX, leftY = pwin.DragY;
+            Log($"party status window dragged to {leftX:0}, {leftY:0}");
+            yield return Shot("05f-party-window-dragged");
+            mods.Host.CloseByPlayer(pwin);
+            yield return Wait(() => StatusWindow() == null && page.RowText(0) == "[ ] Show party status window", 3.0);
+            if (StatusWindow() != null || page.RowText(0) != "[ ] Show party status window")
+            { Finish(false, $"the window's [×]: row 0 reads '{page.RowText(0)}'"); yield break; }
+            page.HoverRowForTest(0); // the cursor on the checkbox row: the one Enter below is the press (Select's confirm would run it twice)
+            yield return _input.Tap(Key.Enter);
+            yield return Wait(() => StatusWindow() != null, 3.0);
+            yield return WaitFrames(3);
+            pwin = StatusWindow();
+            if (pwin == null || !pwin.HasDragPos || System.Math.Abs(pwin.DragX - leftX) > 0.5f || System.Math.Abs(pwin.DragY - leftY) > 0.5f)
+            { Finish(false, $"reopened at {pwin?.DragX:0}, {pwin?.DragY:0} (it was dragged to {leftX:0}, {leftY:0})"); yield break; }
+            if (page.RowText(0) != "[x] Show party status window") { Finish(false, "the checkbox does not read on: '" + page.RowText(0) + "'"); yield break; }
+            Log("party status window: closed by its [×] and opened again where it was left; the checkbox reads on");
+            yield return Shot("05g-party-window-reopened");
+            mods.Host.CloseByPlayer(StatusWindow());
+            yield return Wait(() => StatusWindow() == null && page.RowText(0) == "[ ] Show party status window", 3.0);
 
             // 4b. Sphere groups: expand Basic, Magic & Skill and Travel; grant ×1 and ×99 of Warp, Teleport, Friend
             // and Blk Magic Spheres with the inventory counts logged before and after each grant.

@@ -56,6 +56,21 @@ takes never reaches either: the UI's press handler withholds button 0 from the g
 which runs before the UI's events, holds it back on the press frame too (`MapView.ClaimsPress`). Tests:
 `Tests/EditMode/MinimapMouseTests.cs`.
 
+## Field tools (developer players only)
+
+Press `~` or the pad's north button (Y) on the open room map. The drawer uses the map's pause and capture.
+Choose **Drag to teleport** (initially off, remembered until you quit), then drag the gold arrow onto walkable
+floor. The mint ring marks the position in field coordinates; red means no drop. Hold Shift or LB for fine motion.
+For keys or pad, use Up/Down or the D-pad, Enter or A, then **Place player**, arrows or left stick, and confirm.
+Esc/B or right-click cancels placement. Esc/B, `~`/Y or × dismisses the drawer. M still closes the whole map.
+**Copy position** copies field X,Y,Z (Y down); **Copy room ID** copies the decimal map number.
+
+The preview ray uses the map camera and click-to-move's floor, without its near-miss fallback. The native call
+checks the held room, field control, event gates and live walk mesh again, and derives height from the selected
+triangle. Nothing is queued for another frame. Normal triggers can still fire at your destination on resume.
+Run `--devsave=52 --selftest-minimap-dev=clip --fps-cap=60` in a developer player for an input replay, frame
+sequence in the run's data folder and a check against the resumed actor snapshot. Use save 7 for an outdoor room.
+
 ## Settings
 
 `UserSettings.Minimap` (`MapSettings`) holds: `Enabled`, `Size` (120 to 260 UI units), `Opacity`, `HeadingUp`,
@@ -237,6 +252,13 @@ Markers come only from the game's live state and the room's own script. Nothing 
 - **Exits:** the room script's triggers that change the map and have a line or a point in the script's constants.
   Triggers with no place are left out. The label is the destination's place name from the map catalogue; an exit
   whose destination has no name gets a marker and no label.
+- **Mod markers** (lane B436, mod API 37): what Lua mods place with `ffxu.map_markers.set` (`docs/modding.md`), held
+  by `ModMarkerRegistry`, the marker source beside the game's own. The map asks it only while a mod holds a marker,
+  and only for the room shown: markers of other rooms stay held and are not drawn, and a stopped mod's go with it.
+  A mod's marker is a `MarkerKind.Mod` with a `Look` (the star, shape 8 in `MapMarkers.shader`, or one of the game's
+  own icons), its own colour and size, and the label the room map draws beside it; `"done"` is an alpha of 96 on the
+  colour. It is drawn as a thing to walk to (`Layer` 2): spread aside with the rest, like the other sources it is
+  collected only while the *Markers* setting is on, hidden under fog like a chest, and it is not in the legend.
 
 **When markers meet.** The player's arrow is drawn last and never moves. An exit, a save sphere or a chest that
 overlaps it, or one another, is moved aside on the screen (`MapMarkers.Spread`); people stay where they stand. A

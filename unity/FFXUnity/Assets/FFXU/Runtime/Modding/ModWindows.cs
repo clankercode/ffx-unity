@@ -20,7 +20,7 @@ namespace FFXU.Modding
     /// </summary>
     public sealed class ModWindows
     {
-        internal static readonly Color Back = new Color32(13, 36, 45, 235), Edge = new Color32(66, 106, 112, 255),
+        internal static readonly Color Back = new Color32(13, 36, 45, 235), BackOpaque = new Color32(13, 36, 45, 255), Edge = new Color32(66, 106, 112, 255),
             Top = new Color32(132, 200, 186, 255), TitleColor = new Color32(177, 220, 204, 255),
             TextColor = new Color32(244, 245, 236, 255), Muted = new Color32(163, 173, 174, 255),
             BarBack = new Color32(42, 74, 82, 255), BarFill = new Color32(132, 200, 186, 255),
@@ -32,12 +32,20 @@ namespace FFXU.Modding
             internal ModWindow Window;
             internal VisualElement Root, Body;
             internal Label Title;
+            /// <summary>Lane B460: the title's fold mark (a drawn chevron in a fixed box, so the words never move).</summary>
+            internal FoldMark.Mark FoldMark;
             internal WindowDrag.Controller Drag;
+            /// <summary>Lane B422 (API 35): the [×] of a closable window, made when the window first is one.</summary>
+            internal Button Close;
+            /// <summary>Lane B422: a table built this frame measures its text once more the next frame (styles resolve with the first layout).</summary>
+            internal bool Remeasure;
             internal readonly List<VisualElement> Items = new List<VisualElement>();
             internal readonly List<ModItemKind> Kinds = new List<ModItemKind>();
             internal readonly List<int> CardScrollVersions = new List<int>();
             internal bool Shown;
             internal bool FrameClassic;
+            /// <summary>Lead review B422: the frame was last applied opaque (on the Esc menu's layer).</summary>
+            internal bool FrameOpaque;
             /// <summary>Lane B248: the mark beside a window that follows a battler which is off the screen.</summary>
             internal TextElement Pin;
             /// <summary>The window's size when it was last laid out (0 before the first layout).</summary>
@@ -76,9 +84,11 @@ namespace FFXU.Modding
         private readonly HudKeepOut[] _keepOutArr = new HudKeepOut[32];
         private readonly List<Rect> _placedAnchored = new List<Rect>(8);
         private readonly List<Rect> _placedFollow = new List<Rect>(16);
-        private VisualElement _safe, _full, _overPassword, _overSphere;
+        private readonly float[] _colWidths = new float[ModHost.MaxTableColumns];
+        private VisualElement _safe, _full, _overPassword, _overSphere, _overPc;
         private int _version = -1;
         private bool _hidden, _nameEntryOpen, _passwordOpen, _passwordActive, _sphereOpen, _sphereActive, _classic, _testAttached;
+        private bool _pcOpen, _pcOtherHidden, _pcActive;
         private View _hover, _draggingView;
         private double _lastNow = double.NaN;
         private float _frameMotion = 1f;
@@ -90,7 +100,12 @@ namespace FFXU.Modding
         public ModWindows(ModHost host) => _host = host;
 
         /// <summary>EditMode tests: attaches directly to a test layer without a live UIDocument.</summary>
-        public void AttachForTest(VisualElement layer) { _safe = _full = layer; _testAttached = layer != null; }
+        public void AttachForTest(VisualElement layer, VisualElement pcLayer = null)
+        {
+            _safe = _full = layer;
+            _overPc = pcLayer;
+            _testAttached = layer != null;
+        }
 
         /// <summary>EditMode tests: the root VisualElement of <paramref name="w"/>, if built.</summary>
         public VisualElement RootOfForTest(ModWindow w) => _views.TryGetValue(w, out var v) ? v.Root : null;
@@ -116,6 +131,11 @@ namespace FFXU.Modding
             _overSphere = new VisualElement { name = UiOrder.SphereOverlayLayerName, pickingMode = PickingMode.Ignore };
             SafeArea.Attach(_overSphere, root);
             UiOrder.PlaceUnderFront(_overSphere);
+            // Lane B422 (API 35): "pc_menu" windows over FFXU's Esc menu: a front layer, placed right above the menu's own
+            // layer each frame while one shows (that layer may not exist yet here)
+            _overPc = new VisualElement { name = UiOrder.PcOverlayLayerName, pickingMode = PickingMode.Ignore };
+            SafeArea.Attach(_overPc, root);
+            UiOrder.AddFront(root, _overPc);
             if (ui.NameEntry?.Layer is { } neLayer && neLayer.parent == root)
                 UiOrder.PlaceAfter(_overPassword, neLayer);
             foreach (var v in _views.Values) v.Root.RemoveFromHierarchy();
@@ -132,6 +152,17 @@ namespace FFXU.Modding
 
         /// <summary>The compilation sphere's own screen is up (API 18, lane B365): only "sphere" windows show, on their own layer.</summary>
         internal void SetSphere(bool open) => _sphereOpen = open;
+
+        /// <summary>
+        /// Lane B422 (API 35), each frame: FFXU's Esc menu is open (<paramref name="open"/>) and whether another screen that
+        /// hides mod windows is up (<paramref name="otherHidden"/>: a movie, the map, a save screen, the game's own Esc menu).
+        /// With the menu alone, "pc_menu" windows show over it, on their own layer. Public for the tests.
+        /// </summary>
+        public void SetPcMenu(bool open, bool otherHidden)
+        {
+            _pcOpen = open;
+            _pcOtherHidden = otherHidden;
+        }
 
         /// <summary>Each frame: the windows' list, their place and what of them changed, then their visibility.</summary>
         /// <param name="baseHidden">FFXU's overlays are hidden (the Esc menu, a movie, the map, the developer panel, a save screen).</param>
@@ -156,6 +187,9 @@ namespace FFXU.Modding
             _hidden = hidden || (_nameEntryOpen && !_passwordOpen);
             _passwordActive = _passwordOpen && !hidden;
             _sphereActive = _sphereOpen && !hidden;
+            // Lane B422 (API 35): over FFXU's Esc menu alone (the pc layer sits right above the menu's own layer)
+            _pcActive = _pcOpen && !_pcOtherHidden && !_nameEntryOpen && !_sphereOpen;
+            if (_pcActive && _overPc != null && Ui.Instance?.Pause?.Layer is { } pauseLayer) UiOrder.PlaceAfter(_overPc, pauseLayer);
             if (_sphereActive && _overSphere != null) UiOrder.PlaceUnderFront(_overSphere);
             if (_passwordActive && _overPassword != null && Ui.Instance?.NameEntry?.Layer is { } neLayer)
                 UiOrder.PlaceAfter(_overPassword, neLayer);
@@ -173,19 +207,28 @@ namespace FFXU.Modding
             {
                 var w = windows[i];
                 if (w.Follow >= 0 || !_views.TryGetValue(w, out var v)) continue;
-                bool want = ModWindowVisibility.ShouldShow(w.Show, hidden, _nameEntryOpen, _passwordOpen, battle, gameMenu, _sphereActive);
+                bool want = ModWindowVisibility.ShouldShow(w.Show, hidden, _nameEntryOpen, _passwordOpen, battle, gameMenu, _sphereActive, _pcActive, _pcOtherHidden);
                 if (want)
                 {
                     var targetLayer = LayerFor(w);
                     if (v.Root.parent != targetLayer) targetLayer.Add(v.Root);
-                    if (!w.Bare && v.FrameClassic != _classic && !w.LayoutDirty)
+                    bool opaque = targetLayer == _overPc;
+                    if (!w.Bare && (v.FrameClassic != _classic || v.FrameOpaque != opaque) && !w.LayoutDirty)
                     {
-                        ModWindowFrame.Apply(v.Root, w.Bare, w.Width, w.Style, _classic);
+                        ModWindowFrame.Apply(v.Root, w.Bare, w.Width, w.Style, _classic, opaque);
                         v.FrameClassic = _classic;
+                        v.FrameOpaque = opaque;
                     }
                 }
                 if (want && w.LayoutDirty) Layout(v);
                 if (want && w.Dirty) Content(v);
+                if (v.Remeasure)
+                {
+                    // Lane B422: a table built this frame measured its text before its styles were resolved: once more, next frame
+                    v.Remeasure = false;
+                    for (int ti = 0; ti < w.Items.Count; ti++)
+                        if (w.Items[ti].Kind == ModItemKind.Table) { w.Items[ti].Dirty = true; w.Dirty = true; }
+                }
                 if (want && w.Anchor == ModAnchor.UnderMinimap) UnderMinimap(v);
                 if (want != v.Shown)
                 {
@@ -238,10 +281,12 @@ namespace FFXU.Modding
                 {
                     var targetLayer = LayerFor(w);
                     if (v.Root.parent != targetLayer) targetLayer.Add(v.Root);
-                    if (!w.Bare && v.FrameClassic != _classic && !w.LayoutDirty)
+                    bool opaque = targetLayer == _overPc;
+                    if (!w.Bare && (v.FrameClassic != _classic || v.FrameOpaque != opaque) && !w.LayoutDirty)
                     {
-                        ModWindowFrame.Apply(v.Root, w.Bare, w.Width, w.Style, _classic);
+                        ModWindowFrame.Apply(v.Root, w.Bare, w.Width, w.Style, _classic, opaque);
                         v.FrameClassic = _classic;
+                        v.FrameOpaque = opaque;
                     }
                 }
                 if (want && w.LayoutDirty) Layout(v);
@@ -262,7 +307,8 @@ namespace FFXU.Modding
         }
 
         private VisualElement LayerFor(ModWindow w) =>
-            _sphereActive && _overSphere != null && (w.Show & ModShow.Sphere) != 0 ? _overSphere
+            _pcActive && _overPc != null && (w.Show & ModShow.PcMenu) != 0 ? _overPc
+            : _sphereActive && _overSphere != null && (w.Show & ModShow.Sphere) != 0 ? _overSphere
             : _passwordActive && _overPassword != null && (w.Show & ModShow.Password) != 0 ? _overPassword : (w.Full ? _full : _safe);
 
         /// <summary>
@@ -397,6 +443,7 @@ namespace FFXU.Modding
                     v.Title = new Label { pickingMode = PickingMode.Ignore, enableRichText = false };
                     v.Title.AddToClassList("ui-title");
                     v.Title.style.fontSize = 16; v.Title.style.marginBottom = 4;
+                    v.FoldMark = FoldMark.Attach(v.Title, FoldBox);
                     v.Root.Add(v.Title);
                     // Lane B395 + B399 + B421: non-draggable collapsible windows fold immediately on PointerDown
                     // (through _host.ToggleFold for API 27 on_fold); draggable windows use WindowDrag (drag >= 4px
@@ -548,7 +595,8 @@ namespace FFXU.Modding
             }
             var hints = w.Follow >= 0 || w.AvoidHud || w.Draggable ? UsageHints.DynamicTransform : UsageHints.None;
             if (v.Root.usageHints != hints) v.Root.usageHints = hints;
-            ModWindowFrame.Apply(v.Root, w.Bare, w.Width, w.Style, _classic);
+            v.FrameOpaque = _overPc != null && v.Root.parent == _overPc;
+            ModWindowFrame.Apply(v.Root, w.Bare, w.Width, w.Style, _classic, v.FrameOpaque);
             v.FrameClassic = _classic;
             st.height = w.Height > 0 ? new StyleLength(w.Height) : auto;
             if (w.MaxHeight > 0f)
@@ -574,7 +622,15 @@ namespace FFXU.Modding
                 v.Title.style.marginBottom = 4;
             }
             ApplyFold(v);
-            v.Root.pickingMode = w.Interactive || w.Collapsible || w.Draggable ? PickingMode.Position : PickingMode.Ignore;
+            // Lane B422 (API 35): a closable window's [×], over its title's right end
+            v.Title.style.paddingRight = w.Closable ? CloseSize + 4f : 0f;
+            if (w.Closable)
+            {
+                if (v.Close == null) v.Close = MakeClose(v);
+                if (v.Close.parent != v.Root) v.Root.Add(v.Close);
+            }
+            else if (v.Close != null) v.Close.RemoveFromHierarchy();
+            v.Root.pickingMode = w.Interactive || w.Collapsible || w.Draggable || w.Closable ? PickingMode.Position : PickingMode.Ignore;
             if (_hover == v) SyncHover();
             // the elements: rebuilt where their kind changed, kept where it didn't
             for (int i = 0; i < w.Count; i++)
@@ -684,6 +740,7 @@ namespace FFXU.Modding
                     Round(sec, 3);
                     var head = TextLabel(13, TitleColor);
                     head.style.unityFontStyleAndWeight = FontStyle.Bold;
+                    FoldMark.Attach(head, SectionFoldBox);
                     var hint = TextLabel(11, Muted);
                     hint.style.marginLeft = 8;
                     hint.style.unityTextAlign = TextAnchor.MiddleRight;
@@ -708,6 +765,16 @@ namespace FFXU.Modding
                     scroll.style.marginTop = 2; scroll.style.marginBottom = 2;
                     scroll.style.flexShrink = 1;
                     scroll.contentContainer.style.paddingRight = 4;
+                    return scroll;
+                }
+                case ModItemKind.Table:
+                {
+                    var scroll = new ScrollView(ScrollViewMode.Vertical) { name = "mod-table", focusable = false };
+                    scroll.horizontalScrollerVisibility = ScrollerVisibility.Auto;
+                    scroll.verticalScrollerVisibility = ScrollerVisibility.Auto;
+                    scroll.mouseWheelScrollSize = 28f;
+                    scroll.style.marginTop = 2; scroll.style.marginBottom = 2;
+                    scroll.style.flexShrink = 0;
                     return scroll;
                 }
                 default: return TextLabel(15, TextColor);
@@ -743,7 +810,10 @@ namespace FFXU.Modding
             v.Title.style.borderBottomWidth = drag ? 1 : 0;
             v.Title.style.borderBottomColor = drag ? Edge : Color.clear;
             v.Title.style.paddingBottom = drag ? 4 : 0;
-            v.Title.text = fold ? (w.Collapsed ? "> " : "v ") + w.Title : w.Title;
+            // Lane B460: the mark is a drawn chevron in its own box left of the words (not a "> "/"v " glyph of two
+            // widths), so the title's words sit at one x folded and open
+            if (v.Title.text != w.Title) v.Title.text = w.Title;
+            FoldMark.Set(v.FoldMark, fold, !w.Collapsed);
             v.Body.style.display = w.Collapsed ? DisplayStyle.None : DisplayStyle.Flex;
         }
 
@@ -766,7 +836,8 @@ namespace FFXU.Modding
                 if (Mathf.Abs(v.Root.style.maxHeight.value.value - cap) > 0.5f) v.Root.style.maxHeight = cap;
                 for (int i = 0; i < v.Kinds.Count && i < w.Count; i++)
                 {
-                    if (v.Kinds[i] == ModItemKind.Cards && w.Items[i].MaxHeight > 0 && v.Items[i] is ScrollView sv)
+                    if ((v.Kinds[i] == ModItemKind.Cards || v.Kinds[i] == ModItemKind.Table) && w.Items[i].MaxHeight > 0
+                        && v.Items[i] is ScrollView sv)
                     {
                         float cardCap = Math.Min(w.Items[i].MaxHeight, Math.Max(90f, layerSize.y * 0.52f));
                         if (Mathf.Abs(sv.style.maxHeight.value.value - cardCap) > 0.5f) sv.style.maxHeight = cardCap;
@@ -907,6 +978,7 @@ namespace FFXU.Modding
                     case ModItemKind.Tabs: RenderTabs(v, e, item); break;
                     case ModItemKind.Section: RenderSection(e, item); break;
                     case ModItemKind.Cards: RenderCards(v, i, (ScrollView)e, item); break;
+                    case ModItemKind.Table: RenderTable(v, (ScrollView)e, item); break;
                 }
             }
         }
@@ -976,7 +1048,10 @@ namespace FFXU.Modding
             var head = (Label)sec[0];
             var hint = (Label)sec[1];
             bool folded = item.Disabled || item.Collapsed;
-            head.text = (folded ? "> " : "v ") + item.Text;
+            // Lane B460: a drawn chevron in a fixed box (FoldMark), not a "> "/"v " glyph, so the words never move
+            if (head.text != item.Text) head.text = item.Text;
+            var mark = FoldMark.Of(head);
+            FoldMark.Set(mark, true, !folded);
             hint.text = item.Hint;
             hint.style.display = item.Hint.Length > 0 ? DisplayStyle.Flex : DisplayStyle.None;
             if (item.Disabled)
@@ -984,6 +1059,7 @@ namespace FFXU.Modding
                 sec.style.backgroundColor = SectionDisabledBack;
                 sec.style.borderLeftColor = ChipMutedBorder;
                 head.style.color = Muted;
+                FoldMark.Tint(mark, Muted);
                 sec.style.opacity = 0.58f;
             }
             else
@@ -991,8 +1067,200 @@ namespace FFXU.Modding
                 sec.style.backgroundColor = SectionBack;
                 sec.style.borderLeftColor = item.Color != 0 ? Rgba(item.Color) : Top;
                 head.style.color = item.Color != 0 ? Rgba(item.Color) : TitleColor;
+                FoldMark.Tint(mark, item.Color != 0 ? Rgba(item.Color) : TitleColor);
                 sec.style.opacity = 1f;
             }
+        }
+
+        // ---- API 35: the table (lane B422) ---------------------------------------------------------------------------
+
+        /// <summary>Lane B460: the fold mark's box in a window title (16 px text) and in a section row (13 px text).</summary>
+        private const float FoldBox = 18f, SectionFoldBox = 15f, ListFoldBox = 24f, ListPad = 8f;
+
+        private const float CloseSize = 20f, CellPad = 4f, BarHeight = 4f, FirstColumnMin = 56f;
+        private static readonly Color RowStripe = new Color32(255, 255, 255, 14);
+        private static readonly Color Transparent = new Color(0f, 0f, 0f, 0f);
+
+        /// <summary>
+        /// Lane B422 (API 35): a table item as drawn: a head, then a row a record, each a line of cells with one width a column
+        /// (the column's own, or as wide as its widest text; the first column takes what the table has left and wraps there), its
+        /// label left, centre or right as the column says, and a bar under a cell that has one. Only the lines that changed
+        /// are drawn again; the elements are kept.
+        /// </summary>
+        private void RenderTable(View v, ScrollView scroll, ModItem item)
+        {
+            var w = v.Window;
+            if (item.MaxHeight > 0)
+            {
+                var layer = LayerFor(w);
+                float cap = layer != null && layer.layout.height > 120f
+                    ? Math.Min(item.MaxHeight, Math.Max(90f, layer.layout.height * 0.52f))
+                    : item.MaxHeight;
+                scroll.style.maxHeight = cap;
+            }
+            else scroll.style.maxHeight = new StyleLength(StyleKeyword.None);
+
+            int cols = item.Columns.Count, rows = item.Table.Count;
+            int size = item.Size > 0 ? item.Size : 13;
+            var content = scroll.contentContainer;
+            bool fresh = content.childCount == 0;
+            while (content.childCount < rows + 1)
+            {
+                var rowEl = new VisualElement
+                {
+                    name = content.childCount == 0 ? "mod-table-head" : "mod-table-row",
+                    pickingMode = PickingMode.Ignore,
+                };
+                rowEl.AddToClassList("mod-table-row");
+                rowEl.style.flexDirection = FlexDirection.Row;
+                rowEl.style.paddingLeft = 6; rowEl.style.paddingRight = 6;
+                rowEl.style.paddingTop = 2; rowEl.style.paddingBottom = 2;
+                content.Add(rowEl);
+                fresh = true;
+            }
+            while (content.childCount > rows + 1) content.RemoveAt(content.childCount - 1);
+            for (int r = 0; r <= rows; r++)
+            {
+                var rowEl = content[r];
+                while (rowEl.childCount < cols)
+                {
+                    var cellEl = new VisualElement { name = "mod-table-cell", pickingMode = PickingMode.Ignore };
+                    cellEl.style.flexDirection = FlexDirection.Column;
+                    cellEl.style.paddingLeft = CellPad; cellEl.style.paddingRight = CellPad;
+                    cellEl.Add(TextLabel(size, TextColor));
+                    rowEl.Add(cellEl);
+                    fresh = true;
+                }
+                while (rowEl.childCount > cols) rowEl.RemoveAt(rowEl.childCount - 1);
+            }
+
+            // a column's width: its own, or as wide as its widest text (the head's, and every row's that has no bar under it)
+            for (int c = 0; c < cols; c++)
+            {
+                var col = item.Columns[c];
+                float width = col.Width;
+                if (width <= 0)
+                {
+                    var headLabel = (Label)content[0][c][0];
+                    headLabel.style.fontSize = size;
+                    headLabel.style.unityFontStyleAndWeight = FontStyle.Bold;
+                    float widest = TextWidth(headLabel, col.Label);
+                    for (int r = 0; r < rows; r++)
+                    {
+                        var data = item.Table[r];
+                        if (c >= data.Cells.Count || data.Cells[c].HasBar) continue;
+                        var label = (Label)content[r + 1][c][0];
+                        label.style.fontSize = size;
+                        label.style.unityFontStyleAndWeight = FontStyle.Normal;
+                        float text = TextWidth(label, data.Cells[c].Text);
+                        if (text > widest) widest = text;
+                    }
+                    width = (float)Math.Ceiling(widest) + 2f * CellPad + 2f;
+                }
+                _colWidths[c] = width;
+            }
+
+            bool flexible = cols > 0 && item.Columns[0].Width <= 0;
+            for (int r = 0; r <= rows; r++)
+            {
+                var rowEl = content[r];
+                var data = r == 0 ? null : item.Table[r - 1];
+                rowEl.style.backgroundColor = data == null ? CardHighlightBack
+                    : data.Highlight ? CardHighlightBack : (r & 1) == 0 ? RowStripe : Transparent;
+                rowEl.style.opacity = data != null && data.Muted ? 0.56f : 1f;
+                for (int c = 0; c < cols; c++)
+                {
+                    var col = item.Columns[c];
+                    var cellEl = rowEl[c];
+                    var label = (Label)cellEl[0];
+                    var cell = data != null && c < data.Cells.Count ? data.Cells[c] : default;
+                    bool first = c == 0 && flexible;
+                    cellEl.style.width = _colWidths[c];
+                    cellEl.style.flexGrow = first ? 1f : 0f;
+                    cellEl.style.flexShrink = first ? 1f : 0f;
+                    cellEl.style.minWidth = first ? FirstColumnMin : _colWidths[c];
+                    label.style.fontSize = size;
+                    label.style.unityTextAlign = col.Align == 1 ? TextAnchor.MiddleCenter
+                        : col.Align == 2 ? TextAnchor.MiddleRight : TextAnchor.UpperLeft;
+                    label.style.whiteSpace = first ? WhiteSpace.Normal : WhiteSpace.NoWrap;
+                    if (data == null)
+                    {
+                        label.text = col.Label;
+                        label.style.unityFontStyleAndWeight = FontStyle.Bold;
+                        label.style.color = TitleColor;
+                    }
+                    else
+                    {
+                        label.text = cell.Text;
+                        label.style.unityFontStyleAndWeight = FontStyle.Normal;
+                        label.style.color = cell.Color != 0 ? Rgba(cell.Color) : data.Muted ? Muted
+                            : data.Color != 0 ? Rgba(data.Color) : TextColor;
+                    }
+                    // the bar under a cell that has one (every cell keeps its track: a row's height holds without one)
+                    while (cellEl.childCount < 2)
+                    {
+                        var bar = new VisualElement { name = "mod-table-bar", pickingMode = PickingMode.Ignore };
+                        bar.style.height = BarHeight; bar.style.marginTop = 3; bar.style.marginBottom = 2;
+                        bar.style.backgroundColor = BarBack;
+                        Round(bar, 2);
+                        var fill = new VisualElement { name = "mod-table-fill", pickingMode = PickingMode.Ignore };
+                        fill.style.height = Length.Percent(100); fill.style.backgroundColor = BarFill;
+                        Round(fill, 2);
+                        bar.Add(fill);
+                        cellEl.Add(bar);
+                        fresh = true;
+                    }
+                    var track = cellEl[1];
+                    var fillEl = track[0];
+                    if (cell.HasBar)
+                    {
+                        track.style.display = DisplayStyle.Flex;
+                        fillEl.style.width = Length.Percent((float)(cell.Fill * 100));
+                        fillEl.style.backgroundColor = cell.Color != 0 ? Rgba(cell.Color) : BarFill;
+                    }
+                    else track.style.display = DisplayStyle.None;
+                }
+            }
+            if (fresh) v.Remeasure = true;
+        }
+
+        /// <summary>The width of <paramref name="text"/> in <paramref name="label"/> as it is styled now (0 for none).</summary>
+        private static float TextWidth(Label label, string text)
+        {
+            if (string.IsNullOrEmpty(text)) return 0f;
+            float width = label.MeasureTextSize(text, 0f, VisualElement.MeasureMode.Undefined, 0f, VisualElement.MeasureMode.Undefined).x;
+            return float.IsNaN(width) || width <= 0f ? text.Length * label.resolvedStyle.fontSize * 0.6f : width;
+        }
+
+        /// <summary>Lane B422 (API 35): a closable window's [×], over its title's right end; a click closes the window and tells the mod (on_close).</summary>
+        private Button MakeClose(View v)
+        {
+            var cross = new Button
+            {
+                name = "mod-window-close",
+                text = "×",
+                tooltip = "Close this window",
+                focusable = false,
+                usageHints = UsageHints.DynamicColor,
+            };
+            cross.style.position = Position.Absolute;
+            cross.style.right = 6; cross.style.top = 6;
+            cross.style.width = CloseSize; cross.style.height = CloseSize;
+            cross.style.paddingLeft = 0; cross.style.paddingRight = 0; cross.style.paddingTop = 0; cross.style.paddingBottom = 0;
+            cross.style.marginLeft = 0; cross.style.marginRight = 0; cross.style.marginTop = 0; cross.style.marginBottom = 0;
+            cross.style.fontSize = 14;
+            cross.style.unityFontStyleAndWeight = FontStyle.Bold;
+            cross.style.color = TextColor;
+            cross.style.backgroundColor = ButtonBack;
+            cross.style.borderLeftWidth = 1; cross.style.borderRightWidth = 1;
+            cross.style.borderTopWidth = 1; cross.style.borderBottomWidth = 1;
+            cross.style.borderLeftColor = Edge; cross.style.borderRightColor = Edge;
+            cross.style.borderTopColor = Edge; cross.style.borderBottomColor = Edge;
+            Round(cross, 3);
+            cross.RegisterCallback<PointerEnterEvent>(_ => cross.style.backgroundColor = ButtonHover);
+            cross.RegisterCallback<PointerLeaveEvent>(_ => cross.style.backgroundColor = ButtonBack);
+            cross.RegisterCallback<ClickEvent>(e => { e.StopPropagation(); _host.CloseByPlayer(v.Window); });
+            return cross;
         }
 
         private void RenderCards(View v, int itemIndex, ScrollView scroll, ModItem item)
@@ -1241,7 +1509,7 @@ namespace FFXU.Modding
                 var b = new Button { focusable = false };
                 b.style.unityTextAlign = TextAnchor.MiddleLeft;
                 b.style.marginLeft = 0; b.style.marginRight = 0; b.style.marginTop = 0; b.style.marginBottom = 0;
-                b.style.paddingTop = 3; b.style.paddingBottom = 3; b.style.paddingLeft = 8;
+                b.style.paddingTop = 3; b.style.paddingBottom = 3; b.style.paddingLeft = ListPad;
                 b.style.borderLeftWidth = 3; b.style.borderRightWidth = 0; b.style.borderTopWidth = 0;
                 b.style.borderBottomWidth = 1; b.style.borderBottomColor = (Color)new Color32(52, 89, 96, 255);
                 b.style.fontSize = 15;
@@ -1249,13 +1517,22 @@ namespace FFXU.Modding
                 b.RegisterCallback<PointerEnterEvent>(_ => { if (b.userData is not true) b.style.backgroundColor = ButtonHover; });
                 b.RegisterCallback<PointerLeaveEvent>(_ => { if (b.userData is not true) b.style.backgroundColor = new Color(0, 0, 0, 0); });
                 b.clicked += () => Clicked(w, list, row);
+                FoldMark.Attach(b, ListFoldBox);
                 list.Add(b);
             }
             for (int i = 0; i < item.Rows.Count; i++)
             {
                 var b = (Button)list[i];
                 bool selected = item.Selected == i + 1;
-                b.text = item.Rows[i];
+                // Lane B460: a row that starts with "▸ "/"▾ " (a region that opens, say) draws a chevron in a fixed box
+                // and the rest of its words, so they sit at one x folded and open
+                string text = item.Rows[i];
+                bool folds = FoldMark.Split(text, out bool open, out string rest);
+                var mark = FoldMark.Of(b);
+                FoldMark.Set(mark, folds, open, ListPad);
+                if (folds) text = rest;
+                if (b.text != text) b.text = text;
+                if (folds) FoldMark.Tint(mark, selected ? SelectedText : TextColor);
                 b.userData = selected;
                 b.style.backgroundColor = selected ? Selected : new Color(0, 0, 0, 0);
                 b.style.borderLeftColor = selected ? Gold : new Color(0, 0, 0, 0);
@@ -1392,7 +1669,7 @@ namespace FFXU.Modding
 
         private void Keys()
         {
-            if (_nameEntryOpen) return;
+            if (_nameEntryOpen || _pcOpen) return; // over the Esc menu its keys stay the menu's (lane B422)
             if (_hover == null || !_hover.Shown || !_hover.Window.WantsKeys || Keyboard.current is not { } k) return;
             if (!k.anyKey.wasPressedThisFrame) return;
             var w = _hover.Window;
@@ -1444,6 +1721,10 @@ namespace FFXU.Modding
         /// <summary>The title a window shows now, or null when it isn't drawn (for the self-test).</summary>
         internal string Drawn(ModWindow w) => _views.TryGetValue(w, out var v) && v.Shown ? v.Title.text : null;
 
+        /// <summary>Lane B460: a shown window's fold mark: null when it has none, true pointing down (open), false right
+        /// (folded); null too when the window isn't drawn (for the self-tests).</summary>
+        internal bool? DrawnFold(ModWindow w) => _views.TryGetValue(w, out var v) && v.Shown ? FoldMark.State(v.FoldMark) : null;
+
         /// <summary>True when <paramref name="w"/> is currently visible on screen.</summary>
         internal bool IsShown(ModWindow w) => _views.TryGetValue(w, out var v) && v.Shown;
 
@@ -1456,7 +1737,7 @@ namespace FFXU.Modding
         /// <summary>The pointer is over a window that takes it (click-to-move and the game leave the click alone).</summary>
         internal bool PointerOver =>
             (_draggingView != null && _draggingView.Shown && _draggingView.Drag is { IsDragging: true })
-            || (_hover != null && _hover.Shown && (_hover.Window.Interactive || _hover.Window.Collapsible || _hover.Window.Draggable));
+            || (_hover != null && _hover.Shown && (_hover.Window.Interactive || _hover.Window.Collapsible || _hover.Window.Draggable || _hover.Window.Closable));
 
         private void SyncHover() => ModKeys.PointerOverWindow = PointerOver;
 
@@ -1468,7 +1749,8 @@ namespace FFXU.Modding
             _safe?.RemoveFromHierarchy();
             _overPassword?.RemoveFromHierarchy();
             _overSphere?.RemoveFromHierarchy();
-            _full = _safe = _overPassword = _overSphere = null;
+            _overPc?.RemoveFromHierarchy();
+            _full = _safe = _overPassword = _overSphere = _overPc = null;
             foreach (var t in _images.Values) if (t != null) UnityEngine.Object.Destroy(t);
             _images.Clear();
             _hover = null;
@@ -1486,11 +1768,20 @@ namespace FFXU.Modding
         /// and only on the airship password screen (<paramref name="passwordOpen"/>), never during character/aeon rename.
         /// While the compilation sphere's own screen is up (<paramref name="sphereOpen"/>, API 18), only windows with
         /// <see cref="ModShow.Sphere"/> show (lane B365).
+        /// Over FFXU's Esc menu (<paramref name="pcMenuOpen"/>, API 35, lane B422) only windows with
+        /// <see cref="ModShow.PcMenu"/> show, and not while <paramref name="pcOtherHidden"/> (a movie, the map, a save screen
+        /// or the game's own Esc menu) is true.
         /// </summary>
         public static bool ShouldShow(ModShow show, bool baseHidden, bool nameEntryOpen, bool passwordOpen, bool battle, bool gameMenu,
-            bool sphereOpen = false)
+            bool sphereOpen = false, bool pcMenuOpen = false, bool pcOtherHidden = false)
         {
-            if (baseHidden) return false;
+            if (baseHidden)
+            {
+                // Lane B422 (API 35): over FFXU's Esc menu alone a "pc_menu" window stays up; a movie, the map, a save screen or
+                // the game's own Esc menu hides it with the rest, as do a name entry and the sphere screen
+                if (pcMenuOpen && (show & ModShow.PcMenu) != 0) return !pcOtherHidden && !nameEntryOpen && !sphereOpen;
+                return false;
+            }
             if (sphereOpen) return (show & ModShow.Sphere) != 0;
             if (nameEntryOpen) return passwordOpen && (show & ModShow.Password) != 0;
             return gameMenu ? (show & ModShow.Menus) != 0 : battle ? (show & ModShow.Battle) != 0 : (show & ModShow.Field) != 0;
@@ -1501,7 +1792,10 @@ namespace FFXU.Modding
     public static class ModWindowFrame
     {
         /// <summary>A window's frame: bare (no panel), blitz-card look (API 21, Remastered + Classic), or padded <c>ui-panel</c>.</summary>
-        public static void Apply(VisualElement root, bool bare, float width, ModWindowStyle style = ModWindowStyle.Default, bool classic = false)
+        /// <param name="opaque">Lead review B422: the window is over FFXU's Esc menu (a "pc_menu" window there): its panel
+        /// is opaque in both looks, since the HUD glass let a quarter of the page's text show through its rows.</param>
+        public static void Apply(VisualElement root, bool bare, float width, ModWindowStyle style = ModWindowStyle.Default, bool classic = false,
+            bool opaque = false)
         {
             var st = root.style;
             var auto = new StyleLength(StyleKeyword.Auto);
@@ -1523,7 +1817,7 @@ namespace FFXU.Modding
                 root.RemoveFromClassList("ui-panel");
                 root.AddToClassList("blitz-card");
                 root.EnableInClassList("blitz-card-classic", classic);
-                st.backgroundColor = new StyleColor(StyleKeyword.Null);
+                st.backgroundColor = opaque ? (classic ? Color.black : (Color)new Color32(8, 20, 40, 255)) : new StyleColor(StyleKeyword.Null);
                 st.paddingLeft = 10; st.paddingRight = 10; st.paddingTop = 6; st.paddingBottom = 8;
                 st.minWidth = width > 0 ? auto : new StyleLength(170);
                 st.maxWidth = new StyleLength(StyleKeyword.Null);
@@ -1536,14 +1830,14 @@ namespace FFXU.Modding
                 root.AddToClassList("ui-panel");
                 if (classic)
                 {
-                    st.backgroundColor = new Color(0f, 0f, 0f, 0.78f);
+                    st.backgroundColor = opaque ? Color.black : new Color(0f, 0f, 0f, 0.78f);
                     st.borderTopColor = st.borderBottomColor = st.borderLeftColor = st.borderRightColor = new Color(1f, 1f, 1f, 0.65f);
                     st.borderTopWidth = st.borderBottomWidth = st.borderLeftWidth = st.borderRightWidth = 1f;
                     st.borderTopLeftRadius = st.borderTopRightRadius = st.borderBottomLeftRadius = st.borderBottomRightRadius = 0f;
                 }
                 else
                 {
-                    st.backgroundColor = ModWindows.Back;
+                    st.backgroundColor = opaque ? ModWindows.BackOpaque : ModWindows.Back;
                     st.borderTopColor = st.borderBottomColor = st.borderLeftColor = st.borderRightColor = new StyleColor(StyleKeyword.Null);
                     st.borderTopWidth = st.borderBottomWidth = st.borderLeftWidth = st.borderRightWidth = new StyleFloat(StyleKeyword.Null);
                     st.borderTopLeftRadius = st.borderTopRightRadius = st.borderBottomLeftRadius = st.borderBottomRightRadius = new StyleLength(StyleKeyword.Null);

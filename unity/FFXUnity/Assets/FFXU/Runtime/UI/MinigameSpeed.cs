@@ -113,6 +113,28 @@ namespace FFXU.Runtime.UI
             return Action.Restore;
         }
 
+        /// <summary>
+        /// Lane B443 (the owner's bvyt11 report, 2026-12-16: "changing the game speed back made it like 0.25x"): the
+        /// player's own speed. While this hold has the game at ×1 it is the speed it will give back, not the ×1 the
+        /// game runs at: a speed key pressed during the hold steps from it, so ×4 one step down is ×3, never ×0.5.
+        /// </summary>
+        internal double PlayerSpeed(double running) =>
+            _held && _changed && Math.Abs(running - 1) <= 1e-6 ? _saved : running;
+
+        /// <summary>
+        /// Lane B443: a speed chosen by hand while the hold runs (the speed keys, the Game page, the operations menu, a
+        /// mod, the developer panel). It is the player's from now on: the hold gives nothing back when it ends, even
+        /// when the choice is ×1 (before this a hand-picked ×1 was overwritten with the old speed), and it does not
+        /// drop the speed again for the rest of this mini-game or menu.
+        /// </summary>
+        /// <returns>True when it took back a restore the hold would have made.</returns>
+        internal bool NoteHandSpeed()
+        {
+            bool had = _held && _changed;
+            _changed = false;
+            return had;
+        }
+
         /// <summary>Forgets the hold without giving anything back (the game stopped).</summary>
         internal void Reset()
         {

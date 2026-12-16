@@ -114,7 +114,7 @@ Everything is in the global table `ffxu`, which is read-only, as are its tables.
 
 | Name | Since | What it does |
 | --- | --- | --- |
-| `ffxu.api` | 1 | the API version this FFXU runs (31) |
+| `ffxu.api` | 1 | the API version this FFXU runs (37) |
 | `ffxu.id`, `ffxu.name`, `ffxu.version` | 1 | the mod's own, from `mod.toml` |
 | `ffxu.log(...)` | 1 | a line in the player log, `[mod <id>] text` (arguments joined by tabs) |
 | `ffxu.on(event, fn)` | 1 | calls `fn` on each `event` (below); several handlers run in the order added |
@@ -231,8 +231,15 @@ Colours are `#rgb`, `#rrggbb`, `#rrggbbaa` or a name from FFXU's palette: `text`
 Every window hides under the Esc menu and FFXU's PC menu, in movies, and while the map, the developer panel, a save
 screen or the name entry is up. Windows sit over the HUD and under every FFXU screen. A window with a button, a list
 or `on_key` takes the mouse where it is drawn: a click on it never walks the party (click-to-move) or reaches the game.
-A `collapsible` window ([API 24](#api-version-24)) takes the mouse where it is drawn, as one with a button does: the title
-shows `v` while open and `>` while folded, the body hides, and a left click on the title folds or unfolds it at once.
+A `collapsible` window ([API 24](#api-version-24)) takes the mouse where it is drawn, as one with a button does: a
+chevron left of the title points down while open and right while folded, the body hides, and a left click on the title
+folds or unfolds it at once.
+
+**Fold marks** (lane B460). Every fold mark in a mod window is a drawn chevron in its own fixed-width box left of the
+words, never a glyph in the text, so the words sit at the same x folded and open: a `collapsible` window's title, a
+`"section"` head, and a `"list"` row whose text starts with `"▸ "` (folded) or `"▾ "` (open). A list row like that draws
+the chevron and the rest of its text (`"▸ Besaid (3/5)"` shows a right-pointing chevron, then `Besaid (3/5)`); other
+rows draw as before. Esc › Mods does the same for section heads and for action labels that start with `"▸ "`/`"▾ "`.
 
 **Cost.** The view rebuilds only what changed: a window's layout when its place, its size or its elements' kinds
 changed, an element's content when its text or value changed. Calling `ffxu.ui.window` each update with the same spec
@@ -717,7 +724,7 @@ end, "Gives Yuna 1,000 AP, paid as battle AP")
 
 ### The bundled mod: Grant AP & Spheres
 
-`StreamingAssets/mods/grant-ap` (`api = 29`, `cheats = true`, off by default) organizes its Esc › Mods actions into
+`StreamingAssets/mods/grant-ap` (`api = 35`, `cheats = true`, off by default) organizes its Esc › Mods actions into
 collapsible sections with inline button rows: **Party AP** (`+100 AP`, `+1,000 AP`, `+1 S.Lv` for the party); **Party
 Members** (collapsed by default, with one inline button row per character); and five sphere sections, each sphere with a
 `×1` and a `×99` button: **Basic Spheres** (with **All 4 ×99** too), **Magic & Skill Spheres**, **Key & Level
@@ -730,6 +737,12 @@ name of the sphere in the player's language (`ffxu.data.item_name`, [API 29](#ap
 with a game: before one is loaded the buttons read `item 0x2046 ×1`, and the mod asks again when a map loads or a menu
 opens. It refuses in battle before asking; FFXU refuses the rest. Turn it on in Settings › Mods, and turn on Allow cheat
 mods too.
+
+Above the sections, a checkbox row **Show party status window** ([API 35](#api-version-35); not a cheat, so it works
+with cheat mods off too) opens the **Party Status** window: a table of each party member's S.Lv to spend, every S.Lv
+ever gained and the AP toward the next one with its bar. The numbers are the game's own party data, read again as AP
+is granted or won, so the window keeps up with a grant and with a battle. It stays over the Esc menu, its `[×]` closes
+it, and it reopens where it was dragged. Each grant's result is written whole in the page's Output box (API 35).
 
 ## API version 13
 
@@ -770,11 +783,14 @@ end)
 
 ### The bundled mod: Capture helper
 
-`StreamingAssets/mods/capture-helper` (`api = 20`) registers a compact `C x/10` badge (`ffxu.badges.set`,
-`priority = 100`, gold at `0/10` and teal at `1..9/10`) in the shared over-head badge row above each living arena fiend
-with fewer than 10 captures, while one of the first three party members has a Capture weapon. Fiends at 10 and enemies
-the arena doesn't list show nothing. It redraws on `battle_start`, `enemies_changed` and `captures_changed` and does no
-per-update work. It is off by default; Settings › Mods turns it on.
+`StreamingAssets/mods/capture-helper` registers a compact `C x/10` badge (`ffxu.badges.set`, `priority = 100`, gold at
+`0/10` and teal at `1..9/10`) in the shared over-head badge row above each living arena fiend with fewer than 10
+captures, while one of the first three party members has a Capture weapon. Fiends at 10 and enemies the arena doesn't
+list show nothing. Since [API version 32](#api-version-32) (`api = 32`) it also floats **CAPTURED 7/10** over a fiend that
+dies captured: the word, then the fiend kind's count after the capture over the arena's maximum (`ffxu.float_word`: a
+soft ring closing in, or a net drawing shut, by its setting *Captured effect*). Two of a kind taken in one hit say
+6/10 and then 7/10. It redraws on `battle_start`, `enemies_changed` and `captures_changed` and does no per-update work.
+It is off by default; Settings › Mods turns it on.
 
 All mod windows (`ModWindows`) and retained HUD groups (`ModHudView`) share `HudAvoidance`: each standing HUD piece
 (command menu, tabs, help box, party HP, CTB bar, battle camera bar, boss bar, minimap, FPS HUD, booster badges, and
@@ -1077,7 +1093,7 @@ Thousands of saves stay within its budget (5,000 in the tests). Settings from be
 the button shows: the primers not known yet, not all the saves hold.
 
 Under the readout, the **guide** (lane B399, [API 27](#api-version-27)) says where each missing primer is: one line
-`Known: N/26`, then one row a region that still holds a missing primer, in story order (`> Area (2 missing)`, with
+`Known: N/26`, then one row a region that still holds a missing primer, in story order (`▸ Area (2 missing)`, drawn as a chevron then the words, with
 `· missable` when a spot can be lost). A click on a row opens that region (one at a time): right under its row, each
 missing primer with its spot, and `missable: gone once the story leaves <region>` (the region's name read from the
 game) or the second place the game puts it while it is missing; the regions after it follow (a second list,
@@ -1089,7 +1105,7 @@ first 8 regions; **Esc › Mods › Primer Guide** has a row for every region (p
 **Open / fold the window on the airship screen**.
 
 On the airship's destination screen (the NavMap, map 382) the window shows by itself, guide only, 300 wide, left of the
-Airship Helper's window, folded to its title (`> Al Bhed Primers 19/26`). A click on the title (or the Esc › Mods row)
+Airship Helper's window, folded to its title (`Al Bhed Primers 19/26` after a right-pointing chevron). A click on the title (or the Esc › Mods row)
 opens it; the mod keeps the player's fold for the session through `on_fold`. With all 26 primers known the NavMap
 shows no window (the pinned window and the compilation sphere still do); a save below 26 brings it back as before.
 
@@ -1143,7 +1159,8 @@ Remastered look, finite turn-counted statuses (`Sleep`, `Silence`, `Darkness`, `
 `Haste`, `Slow`; hit-absorbed Nul-elemental slots are omitted). In Classic look, only bare pulsing Doom digits are drawn,
 matching the original game. Built-in badges render even when Lua mods are disabled.
 
-Both bundled mods `ronso-hint` and `capture-helper` now target `api = 20` and place their badges in the shared row.
+Both bundled mods `ronso-hint` and `capture-helper` place their badges in the shared row. `ronso-hint` targets `api = 20`;
+`capture-helper` has moved on to `api = 32` for its CAPTURED word ([below](#api-version-32)).
 
 ## API version 21
 
@@ -1248,7 +1265,8 @@ Left/Right the bar, Back returns to the mods. The page rebuilds only when a line
 ### Collapsible windows (`ffxu.ui.window`)
 
 Two optional fields of a titled window (see [Windows](#windows)). `collapsible = true` lets the title bar fold the body:
-the title shows `v` while open and `>` while folded, and the body hides while folded. `collapsed = true` asks for it folded.
+a chevron left of the title (in its own box, so the title never moves) points down while open and right while folded,
+and the body hides while folded. `collapsed = true` asks for it folded.
 
 | Field | What it does |
 | --- | --- |
@@ -1266,9 +1284,16 @@ on the click. A `collapsible` window takes the mouse where it is drawn, as a win
 ### The bundled mod: Airship Helper
 
 `StreamingAssets/mods/airship-helper` now asks for `api = 24` and uses it for one thing. Once every discoverable destination
-is found, its destinations window on the airship NavMap folds to its heading, `> Airship Destinations (9/9)`; a click on
-the heading shows the list again. The password window does not fold (the player is using it), and below nine found the
-window stays open as before.
+is found, its destinations window on the airship NavMap folds to its heading, `Airship Destinations (9/9)` with a
+right-pointing chevron; a click on the heading shows the list again. The password window does not fold (the player is
+using it), and below nine found the window stays open as before.
+
+**Hide when all destinations are found** (Settings › Mods, `hide_when_all_found`, default on, lane B460). With every
+destination found when the player reaches the airship screen (the NavMap or the password screen), the window does not
+show itself; reaching 9/9 while there keeps the window, folded, until the player leaves the screen, and fewer than 9
+found while there (a save loaded on the NavMap) shows it again at once. Esc › Mods ›
+"Show / Hide Airship Helper window" still opens it by hand. Switched off, the window shows at 9/9 as before (at once, if the
+screen is up); switched on while there, it takes effect at the next visit.
 
 ## API version 25
 
@@ -1338,10 +1363,14 @@ mods** is off. Toggling **Allow cheat mods** updates the Mods page automatically
 
 ### The bundled mod: Save Editor
 
-`StreamingAssets/mods/save-editor` (`api = 26`, `enabled = false`, `cheats = true`) adds **Save Editor** under **Esc ›
+`StreamingAssets/mods/save-editor` (`api = 36`, `enabled = false`, `cheats = true`) adds **Save Editor** under **Esc ›
 Mods** with sections for **Save Block**, **Party Members**, **Kimahri: Ronso Rages**, **Omega Ruins: 12-Chest
-Minigame**, **Omega Ruins: Fixed Chests**, and **Omega Ruins: Progress (Read-Only)**. Its edit sections stay collapsed
-and greyed while **Allow cheat mods** is off.
+Minigame**, **Omega Ruins: Fixed Chests**, **Omega Ruins: Progress (Read-Only)**, and **Items, Key Items & Primers**
+(API 36: one row with three buttons, **Items**, **Key Items** and **Primers**, each opening a window over the game
+with the list in the game's own names: click an item and then a step to set its count, click a key item or a primer
+to toggle it). Its edit sections stay collapsed and greyed while **Allow cheat mods** is off. The window's list is
+built as a task (`ffxu.task`, API 23), a slice a frame: 112 cards with their names never fit one handler's 4 ms
+budget, and a handler over it stops its mod.
 
 ## API version 27
 
@@ -1569,6 +1598,341 @@ rules (editable `.txt` files under `<data>/mod-data/smart-autobattle/profiles/`)
   Pause/Resume (`P`), Step 1 Turn (`O`), profile switcher, and quick rule toggles, plus per-session JSONL battle logs
   (`logs/session-*.jsonl`), Battle Stats (last 20 battles), and non-auto-applied rule Suggestions on Esc › Mods.
 
+## API version 32
+
+`api = 32` in `mod.toml` (lane B412, capture-float). Everything before stays. Older mods (`api <= 31`) see none of
+it: no `ffxu.float_word`.
+
+### Float words (`ffxu.float_word`)
+
+A float word is a short tracked word that plays over a battler and floats away, the way OVERKILL does over a boss
+(B338). The host runs the whole animation in real time (the same at ×1 and ×4): a soft ring closes in on the battler
+(or a net draws shut), the word condenses out of it white-hot and settles at its colour, holds, then rises and fades.
+
+```lua
+ffxu.float_word(battler, "Captured", { style = "ring", duration = 1.2 })
+```
+
+`battler` is a battler index (`0..31`, as `ffxu.badges.set` takes it). `text` is 1 to 16 characters of printable ASCII,
+shown in Cinzel, upper case. The optional `spec` table:
+
+| Field | Default | What it does |
+| --- | --- | --- |
+| `style` | `"ring"` | What plays around the battler: `"ring"` (a soft ring closes in, lands as a seal, and a ripple goes out), `"net"` (a diamond lattice draws in and snaps shut, its knots flying out) or `"plain"` (no ring: the glow and the word only). |
+| `color` | `"teal"` | The word's colour and its effect's: a `0xRRGGBB` number, `#rrggbb`, or a name: `teal`, `cyan`, `gold`, `amber` (`orange`), `green`, `crimson` (`red`), `doom` (`purple`), `muted`, `text` (`white`). |
+| `size` | `30` | The capitals' height at 1080p, in pixels (`12..64`). |
+| `spacing` | `0.18` | Tracking between letters, in em (`-0.1..1.0`). |
+| `duration` | `0.9` | How long the settled word holds before it rises away, in seconds (`0.2..6`). |
+| `rise` | `44` | How far it rises as it fades, in pixels at 1080p (`-100..200`). |
+| `anchor` | `"center"` | Where over the battler: `"center"` (a little below half way down its body) or `"head"`. |
+| `x`, `y` | `0`, `0` | An offset from the anchor, in pixels at 1080p (`y` is down). |
+| `scale` | `1` | Grows or shrinks the whole thing (`0.5..2`). |
+| `glow` | `1` | The strength of the effect around the word: `0` leaves the word alone, `2` is twice as bright (`0..2`). |
+
+- It answers `true`. It answers `false` outside a battle (a word plays over a battler in one and ends with it: nothing is
+  queued for a battle that is not on) and when every queue slot is taken by other mods (16 words at most wait at once).
+  Either way the arguments are checked first: a bad one still stops the mod.
+- A new word for the same battler replaces the mod's waiting one for it; a mod keeps at most 6 words waiting.
+- The word follows its battler for 0.6 s, then stays where the battler last was. A word whose battler is not on
+  screen when it starts is dropped: there is nothing to float over. Unless the battler left the screen within the
+  last second (a fiend that died while one long frame ran): then the word starts where the battler was last drawn
+  (lane B452). That place is the battler's own: a fiend of another kind listed under the same number since, not
+  drawn yet, is not given it (the word is dropped as before), and no place outlives its battle or its room (they are
+  forgotten when the battle ends, the room changes or a new battle begins). Two fiends of one kind cannot be told
+  apart by this.
+- A word lasts `duration` + about 1.2 s. It ends with the battle, when the mod stops, and with `ffxu.draw.clear()`.
+- It costs nothing while none plays: no `update` or `frame` handler is needed. While one plays it allocates nothing.
+  One thing is paid once: the frame in which the mods' shared HUD view is first created (in a battle, with its first
+  badge, float or word) allocates about 160 KB (EditMode: a fresh view's first word), as any HUD view's creation does;
+  a later word in the same view allocates nothing.
+- **OVERKILL** (the bundled `boss-bars`, B338) is not a float word: its number, its word behind it and each letter's own
+  burn keep their motion. Its letters go through the same layout and placement as float words, so both read as one
+  family.
+
+### The bundled mod: Capture helper
+
+The bundled `capture-helper` uses it to say **CAPTURED 7/10** when a fiend dies captured (lane B452: the count after
+the capture over `ffxu.state.arena.max`). The game counts a capture as
+the fiend dies (`MsDamageCheckDeath`), and the host reads the arena's counts before the battler list, so the mod
+knows by `enemies_changed` that a tracked fiend is gone and that its arena row's count rose. A mod can tell a capture
+the same way: remember each fiend's `arena_id` and `captures` while it lives; when it is dead or gone and
+`ffxu.state.arena.captures[arena_id + 1]` is higher, that is a capture. Which capture it was: a row owes one word for
+each capture not yet said, so its count is compared with both the dying fiend's count when it was last seen alive and
+the last count a word named. Two of a kind at 5 taken in one hit (5 to 7) say 6/10 and then 7/10, in battler order;
+a kind captured twice in one battle gets its word each time; the capture that fills a row says 10/10. A float word
+takes 16 characters at most (`CAPTURED 10/10` is 14): longer or unusable numbers give the word alone.
+
+Its setting *Captured effect* (Settings › Mods) picks the word's style: *Soft ring* (`"ring"`, the default) or *Net*
+(`"net"`). The word itself is the default one: teal, 30 px, held for 0.9 s.
+## API version 33
+
+`api = 33` in `mod.toml` (lane B449, auto-sale-marks). Everything in API 1 to 32 stays; a mod at `api = 32` or lower sees
+none of the API 33 additions.
+
+Gear the player marks for sale is remembered by what it is (name, owner, armour or weapon, slots and auto-abilities).
+With the setting *Auto-mark gear for sale* on (the default), gear like it is marked for sale as soon as it arrives in
+the inventory. A kind leaves the list as soon as one piece of it is unmarked or made a favourite, by the player or
+by a mod: selling pieces keeps it on, which is the point of the list.
+
+### Setting marks, the remembered list, and `equip_mark_changed`
+
+| Name | What it does |
+| --- | --- |
+| `ffxu.equip_marks.set(slot, "sale"\|"favourite"\|"none")` | Sets the mark of the gear in `g_Equipment` slot `0..199` (or gear ID `0x5000..0x50c7`) as the player would in the Equipment page: `"sale"` puts the gear's kind on the remembered list; `"favourite"`, or `"none"` on gear that was for sale, takes the gear's kind off it. `"none"` clears any mark, a favourite too. Returns the mark name it was given. Throws when the slot holds no gear known to the game: an empty slot, no game, or no save loaded (the title still shows the last game's gear). |
+| `ffxu.equip_marks.remembered()` | Read-only array of the remembered kinds, oldest first: `{ name_id, owner, is_armor, slots, abilities }`, the same fields as `all()`'s entries (at most 256). Cached per store version. |
+| `ffxu.equip_marks.remember(fp)` | Puts a kind on the list. `fp` is a table like one entry of `remembered()` or `all()` (`name_id` and `owner` are required; `is_armor`, `slots` and `abilities` are optional). Returns `true` when the list changed. With no save loaded the list belongs to no save: it is written nowhere, and goes when a save is loaded. |
+| `ffxu.equip_marks.forget(fp)` | Takes a kind off the list. Returns `true` when it was on it. |
+| `ffxu.on("equip_mark_changed", fn)` | `fn(ev)` with `ev = { slot, mark, reason }`: `mark` is `"sale"`, `"favourite"` or `""` (none); `reason` is `"player"`, `"auto"` (the auto-sale watch) or `"mod"`. Raised once for every mark set, in the frame it was set, after that frame's `update`. A mark set inside an `equip_mark_changed` handler is announced in the next frame, never lost: a handler that answers every event with another mark makes one event a frame, not a loop. A mark removed by a sale or by a reconcile raises nothing. |
+
+The automatic marks come from FFXU's own watch on `g_Equipment` (`dev-tools.md`, "Auto-mark gear for sale"): never on
+gear somebody wears, gear the game does not count as owned, a favourite or gear already marked, and never again once
+the player has unmarked a piece of its kind. Gear arrives in a free slot (a drop, a purchase, a chest, Bribe, Steal),
+or by the results gear exchange, when a piece won takes a held piece's place with the inventory full. A piece changed
+where it lies at any other time is the player's own piece (customized, renamed, an ability taken off): never new gear.
+A list rebuilt or sorted, which writes a held piece where nothing stood, gains no copy: not new gear either.
+
+## API version 34
+
+`api = 34` in `mod.toml` (lane B445, room-flags). Everything in API 1 to 33 stays; a mod at `api = 33` or lower sees
+none of the API 34 additions.
+
+A room's event script decides whether a door, gate or lift is open by testing a byte of the save block. Some of those
+bytes are one-way: the room sets them (a gate slams behind the player in Via Purifico, map 198) and nothing in the room
+ever clears them, so the room places the object closed on every later visit. API 34 lists the running room's flags as
+FFXU reads them from the room's own script, and lets a cheat mod set one.
+
+| Name | What it does |
+| --- | --- |
+| `ffxu.save.room_flags()` | Read-only table, or `nil` with no game loaded: `{ ready, map, event, entrance, reason, flags }`. `ready` is false (with `reason`) when no field event script is running or it can't be read. `flags[i]` is `{ save_offset, var_offset, label, value, one_way, values, readers, writers }`: `save_offset` is the byte's offset in the save block (`g_SaveData`), `label` names the map groups it moves (`"Map group 8"`: the group a worker binds with `WorkerSetType4`, the meshes' `m_groupID`, not their object id) or the workers that test it, `values` the values the script compares it with, `one_way` is true when the room sets it and never clears it. `readers[j]` is `{ worker, kind, object, when, effects }` (`object` is the worker's map group, `nil` for a worker with none; `effects` names the door calls in the guarded code, such as `"SetPos"` or `"IdSetMapTable 48=1"`); `writers[j]` is `{ worker, kind, value }` (`value` is `nil` for a computed value). Only flags that guard a door, gate, lift or map-table call are listed, and only the room's own: a story counter or story flag another room's script also reads or writes (Mi'ihen's save + 0x285, Bikanel's + 0xc83, ...) is left out, since setting it could break the story there. |
+| `ffxu.cheats.save_set_room_flag(map, save_offset, value [, reload] [, done])` | Cheat (`cheats = true`, Allow cheat mods on). Writes `value` (`-128..255`) to one listed flag of room `map` at the next frame boundary. Refused when the game is in another room, `save_offset` is not one of the room's listed flags, or it is a story byte other rooms share. With `reload = true` the room is re-entered by the entrance in the save block, so its scripts place the object anew (when the room cannot reload now, during a fade, a dialog or an effect, nothing is written and `done` gets the error); otherwise the change shows the next time the room loads. `done(r)` gets `{ ok, op = "set_room_flag", map, save_offset, label, value_before, value_after, changed, reloaded, reload_needed }` or `{ ok = false, error }`. Like every save edit, it changes the running game; the next in-game save keeps it. |
+
+The bundled mod *Room Flags* (`StreamingAssets/mods/room-flags`, off until enabled, `cheats = true`) shows these on the
+Esc › Mods page: one row a flag with *Set v* and *Set v & reload* buttons for the values the script tests.
+## API version 35
+
+`api = 35` in `mod.toml` (lane B422, grant-party-window). Everything in API 1 to 34
+stays; a mod at `api = 34` or lower sees none of the API 35 additions.
+
+### The Output box on the Mods page
+
+Every mod's page in Esc › Mods has an **Output** box (lane B422), under its rows: what the mod's actions said, the
+newest last, up to 8 lines, each whole (2,000 characters at most, then "…"), in a smaller font, scrolling when there is
+more than fits. A line is added when an action answers something: what the mod said with `ffxu.ui.toast` while the menu
+was open (whole, where the toast's own row shows 120 characters), or the reason a refused action gives. A refusal, or a
+mod that stopped, is drawn in the error colour. **Clear** empties the box. A mod does nothing for it: older mods' pages
+have it too.
+
+### Windows over FFXU's Esc menu, a window's close box, and where it reopens (`ffxu.ui.window`)
+
+| In the window's table | What it does |
+| --- | --- |
+| `"pc_menu"` in `show` | The window shows while FFXU's Esc menu is open, over the menu. A movie, the map, a save screen, the game's own Esc menu, a name entry or the sphere screen hide it, as they hide the other windows. |
+| `closable = true` | A `[×]` at the right end of the title bar; it needs a title (without one there is no `[×]`). A click closes the window, as `ffxu.ui.close` does, then runs `on_close`. |
+| `on_close = fn` | Runs after the player clicked the `[×]`, under the event budget: a mod brings its own state up to date there (a checkbox row, a key bind). It never runs when the mod closed the window itself. |
+| `remember = true` | With `draggable = true`: where the player dragged the window is kept while the mod runs. Made again with no `drag_x` and `drag_y` of its own, the window reopens there, inside the screen. An ask of the mod's own still moves it, and a later call without `remember` forgets the place. |
+
+The drag is lane B409's (`WindowDrag`): a window is dragged by its title bar and stays inside the screen, 8 px from an
+edge at the nearest and 48 px of it in view whatever its size.
+
+### The table item (`"table"`)
+
+```lua
+{ "table", columns, rows, id = "party", size = 13, max_height = 0 }
+```
+
+A grid with a head: a column a label, numbers to the right, a bar under a cell, a colour a row. `columns` is an array
+(at most 8): a string is a left-aligned column with that label; a table `{ label =, align = "left" | "center" | "right",
+width = }` says more (`width` in pixels; 0, the default, is as wide as the column's widest text). The first column takes
+the width the window has left and wraps its text there. `rows` is an array (at most 64) of rows; a row is an array of
+cells, one a column (more are dropped), with fields of its own: `color` (its text colour), `muted = true` (drawn dim)
+and `highlight = true` (a lighter background). A cell is:
+
+- a string, or a number (whole ones plain, the rest with up to two decimals);
+- a table `{ text =, color =, bar = }`: `text` (a string or a number), `color` the cell's own, and `bar` a number from
+  0 to 1: a bar under the cell, that full.
+
+A colour is a string: `#rgb`, `#rrggbb`, `#rrggbbaa`, or a name from `ModColors.Names` (`"gold"`, `"muted"`, ...).
+`ffxu.ui.set(window, "party", rows)` sets the rows alone; the columns stay. Only what changed is drawn again: the same
+rows cost nothing per frame. `max_height` (pixels) scrolls a long table inside the window.
+
+### The party's progress, read-only (`ffxu.party.progress`)
+
+`ffxu.party.progress()` answers an array of the seven party members, read-only (`nil` and a reason with no game loaded):
+`{ index, name, joined, slv, slv_spent, slv_total, ap, ap_next }`. `index` is 0..6 and `name` is the save's own;
+`joined` is true for a member in the party now; `slv` is the sphere levels to spend and `slv_spent` the ones used on the
+grid (`slv_total` every one ever gained: their sum); `ap` is the AP toward the next sphere level and `ap_next` the AP
+that level needs (0 at the last one). They are the game's own party data, read when a mod asks: a mod keeps none of it.
+The table is the host's and is filled again at each call (copy what must outlive the call).
+
+`ffxu.on("party_changed", fn)`: `fn()`, with no arguments, in the frame the party's progress changed (AP gained, a
+sphere level spent or gained, a member joining) and once when a game loads. FFXU reads the party once a frame for it,
+and only while some mod handles the event.
+
+### Checkbox rows (`ffxu.menu.toggle`)
+
+`ffxu.menu.toggle(id, label, fn[, opts])`: a checkbox row on the mod's page, placed as `ffxu.menu.action` places a row
+(the rows without a section first, then each section's rows under its header), under the same rules for `id` and
+`label`; the same `id` registers it again. Confirm runs `fn` under the event budget; its answer (`true` or `false`) is
+the row's new state, and with no answer the state flips. `opts` holds `description`, `section` and `checked` (the state
+as it is registered: the mod's own, as the host keeps none across a reload).
+
+```lua
+local open = false
+ffxu.menu.toggle("status-window", "Show party status window", function()
+  open = not open
+  return open
+end, { description = "A window with the party's sphere levels and AP.", checked = open })
+```
+
+### The bundled mod: Grant AP & Spheres
+
+Its checkbox row opens the **Party Status** window: a table (Member, S.Lv, S.Lv total, AP to next S.Lv) from
+`ffxu.party.progress()`, set again on `party_changed`; draggable, `closable`, `remember`, and shown in the field, in
+battle and over the Esc menu (`StreamingAssets/mods/grant-ap/main.lua`, section 6).
+## API version 36
+
+`api = 36` in `mod.toml` (lane B457, save-editor-4: items, key items and Al Bhed Primers). Everything in API 1 to 35
+stays; a mod at `api = 35` or lower sees none of the API 36 additions. (35 is lane B422's.)
+
+### More of the save block, read-only
+
+`ffxu.save.items()`, `ffxu.save.key_items()` and `ffxu.save.primers()` read the running game's save block the way
+`ffxu.save.party()` does (API 26): a read-only table, `nil` with no game loaded.
+
+| Call | What it returns |
+| --- | --- |
+| `ffxu.save.items()` | `{ capacity, used, free, first_free, held, ids }`. `held` is the bag in the game's order: `{ slot (0-based), item, count }` for each slot in use. `free` counts the slots the game treats as free and `first_free` is the first of them (`nil` when the bag is full). `ids` lists the 112 item ids, `0x2000..0x206f`. |
+| `ffxu.save.key_items()` | `{ total, held, items }`: every key item of the loaded game's catalogue in id order, each `{ id (0xa000 on), held, story }`. `story` is true for the key items a shipped event script asks for by id (the celestial weapons' items and the Magus Sisters') and for the ones the game's own Aeons menu asks for (Summoner's Soul and Aeon's Soul, which show its Customize and Learn rows): releasing one takes a second press. Al Bhed Primers are key items too (`0xa004..0xa01d`). |
+| `ffxu.save.primers()` | `{ known_mask, known_count, counter, primers }`: the 26 Al Bhed Primers, `primers[n] = { n (1..26), item, known, held }`. `known` is the letter the player has learned (the bit the Primer Helper reads) and `held` its key item. `counter` is the save's own count of primers picked up, which the editor leaves alone. |
+
+### Editing them (cheat-gated)
+
+Same gate, queue and answers as API 26's `ffxu.cheats.save_*`: each call is refused while **Allow cheat mods** is off,
+in a battle, a cutscene or a locked menu, and runs at the next frame boundary; the edit lands in the running game and
+in its next in-game save. A call returns `true` once queued, or `nil, reason` when refused, and `done(result)` runs
+when the game has answered.
+
+| Call | What it does |
+| --- | --- |
+| `ffxu.cheats.save_set_item_count(item, count[, done])` | Sets item `0x2000..0x206f` to `count` (0..99) by the game's own `MsSaveItemUse`: a held item's count changes, a missing item goes to the first free slot (refused with "the inventory is full" when there is none), and count 0 removes it the way using the last one does. `result`: `ok, op, item, count_before, count_after, changed, added, removed, slot, slot_before`. |
+| `ffxu.cheats.save_set_key_item(item, held[, confirm][, done])` | Holds or releases key item `item` (`0xa000` on). Releasing one with `story = true` is refused with "a key item the game checks for: press again to confirm" unless `confirm` is true, so a mod asks the player twice. `result`: `ok, op, item, held_before, held_after, changed, story`. |
+| `ffxu.cheats.save_set_primer(n, known[, done])` | Primer `n` (1..26): learning holds its key item by the game's own `TkMsImportantSet` and its letter; forgetting releases both. The Primer Helper follows at once through `primers_changed`. `result`: `ok, op, n, item, known_before, known_after, held_before, held_after, changed, known_count`. |
+
+Every `result` also has `name`: the item's or key item's name in the player's language, the one the toast shows.
+
+### `ffxu.data.key_item_name`
+
+| Call | What it does |
+| --- | --- |
+| `ffxu.data.key_item_name(id)` | The game's name of key item `id` (`0xa000` + the kernel key item table index) in the player's language, like `ffxu.data.item_name` (API 29); `nil, reason` with no game loaded, for an id outside `0xa000..0xa07f`, or for a blank catalogue record. Not cheat-gated: it reads the game's text, nothing of the save. |
+
+The bundled **Save Editor** mod's **Items, Key Items & Primers** section (under "The bundled mod: Save Editor") is
+built on these calls.
+
+Tests: EditMode `SaveEditorTests` (the API 36 gate, read-only tables, the typed edit queue and its answers, refusal
+toasts, the bundled mod's 7 sections, 0 B between events) and `NativeExports` (no new export); native rule tests in
+`save_editor/items.rs` (exact bytes for an item count, an add and a removal, a key item bit, a primer bit and its
+letter, the game's own item routine on the developers' saves, the catalogue walk against the shipped kernel table,
+the story list rebuilt from the shipped event and battle scripts, and the key items the game's own Aeons menu routine
+asks for). Live: `--selftest-save-editor-lists --devsave=108 --mods`
+opens the window from Esc › Mods, sets a count, adds and removes an item, holds a key item, releases a story key item
+on the second press, toggles a primer and watches the Primer Helper's window follow, then saves in game, reloads and
+checks that every edit stayed.
+
+## API version 37
+
+`api = 37` in `mod.toml` (lane B436, jecht-sphere-map). Everything in API 1 to 36 stays; a mod at `api = 36` or lower
+sees none of the API 37 additions. (API 34 is lane B445's, room-flags; API 35 is lane B422's, grant-party-window; API 36
+is lane B457's, save-editor-4.)
+
+A mod can put its own markers on the minimap and the room map, and can read the Jecht Spheres the rooms' event
+scripts place. Both tables are read-only.
+
+### Map markers (`ffxu.map_markers`)
+
+| Name | What it does |
+| --- | --- |
+| `ffxu.map_markers.set(id, spec)` | Adds the mod's marker `id`, or replaces it when the mod set that `id` before. `id` is 1 to 48 letters, digits, `-` or `_`. `spec.room` (required) is the room's map number, an integer `0..65535`, as `ffxu.state.map` gives it. `spec.x`, `spec.y`, `spec.z` (required, finite numbers) are where it stands, in the game's field space (y down), as `ffxu.jecht_spheres` gives places. Optional: `icon` is `"star"` (the default: a lavender star unlike the game's own markers), `"chest"`, `"save"`, `"exit"` or `"primer"` (the game's own shape, in the mod's colour); `state` is `"active"` (the default) or `"done"` (drawn dimmed, a little over a third bright); `color` is a number `0xRRGGBB`, `"#rrggbb"` or one of the HUD palette's names (default `0xc6acff`, the mod colour); `size` is `0.5..2.5` against the icon's own size (default 1; clamped); `pinned` is `true` to keep it on the minimap's rim with a pointer when it lies beyond the edge (default `false`); `label` is a string or a number, 24 letters at most, drawn beside it in the room map as the exits' names are (never on the minimap; trimmed, and `nil` when empty). Returns `true`. |
+| `ffxu.map_markers.remove(id)` | Takes the mod's marker `id` away. `true` when the mod had it. |
+| `ffxu.map_markers.clear()` | Takes every marker of the mod away. Returns how many there were. |
+| `ffxu.map_markers.list()` | The mod's own markers, read-only, in the order they were added: rows `{ id, room, x, y, z, icon, state, color, label, pinned, size }`. Built once and kept until one of the mod's markers changes. |
+
+The rules:
+
+- **Each mod's markers are its own.** Ids belong to the mod: two mods may use one id, and a mod cannot see, replace or
+  remove another's. A stopped mod's markers go with it.
+- **Caps.** 16 markers a mod, over every room, and 64 over every mod. A 17th (or a 65th) `set` throws; setting a
+  marker the mod already holds is never a new one.
+- **Where they show.** In the room `spec.room` names, on the minimap and in the room map alike, and only while the
+  game's *Markers* setting is on. Under fog of war a mod's marker is hidden like a chest. The room map's legend lists it as *Mod marker* while one is drawn.
+  Markers of other rooms stay held for their room and are not drawn.
+- **Refusals.** A call that cannot be drawn throws (a `pcall` catches it) and changes nothing: a missing `room`, `x`,
+  `y` or `z`; a `room` that is not a whole number in `0..65535`; a coordinate that is not a finite number; an unknown
+  `icon`, `state` or `color`; a `size` or `label` of the wrong kind; an id with other letters than those above.
+
+### The Jecht Spheres (`ffxu.jecht_spheres`)
+
+| Name | What it does |
+| --- | --- |
+| `ffxu.jecht_spheres.here()` | The spheres the current room's event script places: `rows, "ok"`, read-only rows `{ x, y, z, bit, taken, shown }` in the script's order (at most 16; no room places more than one). `x, y, z` is where the sphere stands, in field space; `bit` is its bit of the save's sphere flags (`0..8`); `taken` is true when the save holds that bit; `shown` is true when the game shows the sphere now (not taken, and the story is past its script's gate, `story_progress > 1450`). `nil, "reading"` while the room's script is still being read: ask again next update. `nil, "none"` when no game runs or no archive is open (also before the first room). |
+| `ffxu.jecht_spheres.progress()` | `taken, total, mask`: how many of the placed spheres the save holds, how many are placed (9), and which bits are placed (bit `n` of `mask` is sphere `n`'s flag: `0x1ff`). Nil with the reason when no game runs. Reads the save only: it answers while a room's script is still being read. |
+
+Nothing is a list in FFXU. Each sphere's room, place and bit come from the room's own event script: a type-1
+worker that gives its actor the memory sphere's model (`SetModel 0x5045`), keeps it hidden until the story is past
+`1450` (the scene at Lake Macalania) and its own bit of the save's sphere flags is clear, then places and shows it;
+its talk entry sets the bit and starts the memory scene. The census that proves it runs over every event script with
+the game (`native/ffx-unity-core/src/jecht_spheres.rs`): nine spheres on bits 0 to 8, 13 props in all, and no other
+script touches the two flag bytes. The game's tenth sphere is the recording Auron shows on the S.S. Winno
+(`swin0200`): no script sets a bit for it and no worker places it, so there is nothing to mark and it is not counted.
+The byte next to the flags (`0xa92`) is not a sphere's: Cid's ship's scripts use it as a flag of their own
+(`cdsp0700` sets it, `cdsp0000` reads and clears it). The key item *Jecht's Sphere* (`0xa020`) is never granted by
+a script: a save holds it exactly once a sphere was watched.
+
+| Bit | Event script | Map | x | y | z |
+| --- | --- | --- | --- | --- | --- |
+| 0 | `bsvr0000` | 17 | -147.837 | -35.161 | -3.406 |
+| 1 | `kami0000` | 140 | 62.4 | -10.5 | 403.0 |
+| 2 | `genk0600` | 235 | 186.859 | 0 | 13.668 |
+| 3 | `mihn0400` | 115 | 90.764 | 22.88 | -1572.276 |
+| 4 | `lchb1300` | 72 | 13.903 | -0.297 | 26.407 |
+| 5 | `slik0300` | 154 | 10.986 | 0 | -7.824 |
+| 6 | `mtgz0100` | 244 | -454.19 | -191.164 | 637.502 |
+| 7 | `mcfr0000` | 110 | 210.053 | 69.284 | 133.272 |
+| 8 | `kino0500` | 128 | 140.326 | -160.595 | 47.951 |
+
+A completionist mod (B400) reads the save's sphere flags through `progress()` rather than the save block itself: its
+count is `taken`/`total`, and `mask` says which bits are the placed spheres'. `here()` gives one room's spheres; the
+table above says which room each is in.
+
+### The bundled mod: Jecht Spheres
+
+`StreamingAssets/mods/jecht-spheres` (`api = 37`, on by default) marks with a star every sphere the current room's
+event script places and the game shows now, on the minimap and in the room map, labelled `Jecht Sphere n/9` (`n`: the
+placed spheres the save holds). A sphere still to take stays on the minimap's rim when it lies beyond the edge, as a
+chest does. A sphere the save holds stays on the map, dimmed, or leaves it, as *Settings › Mods › Jecht Spheres ›
+Collected spheres* says (*Dimmed*, the default; *Hidden*); a dimmed one is drawn only while it is inside the minimap's
+edge (an opened chest is not pinned either), and always in the room map. Every marker follows the game's own
+*Minimap markers* setting: off hides them.
+
+**The count** (lane B477). In every room the mod shows how many of the placed spheres the save holds (`n/9`; the
+S.S. Winno's sphere has no flag and is not counted):
+
+- a small window in the field's bottom left corner, folded to its title `Jecht Spheres: n/9`; a click on the title
+  unfolds a bar and the note about the Winno's sphere, and that fold holds until the window is closed.
+  *Settings › Mods › Jecht Spheres › Count window* (on by default) takes the window away;
+- an Esc › Mods action `Jecht Spheres: n/9 found`, which reads the count again when confirmed and says it in a toast
+  (or why there is none);
+- a toast `Jecht Sphere n/9` when a sphere is taken: one more than the last read, after a room that showed a sphere
+  still to take (the watch below, or the next room's load when the pickup's scene leaves the room). A save that holds
+  more spheres is not a sphere taken, and the first read after the mod loads never toasts.
+
+It runs on events: `map_loaded`, the first update after the mod loads or reloads, and a change of a setting. Each
+time, once the room's script has been read, the count is read once (for the window, the Esc › Mods line, the toast
+and the label of the markers). Two update handlers exist only while they have something to wait for, and go when it
+is over: while the room's script is still being read (one ask an update, 240 updates at most), and while the room
+shows a sphere the save does not hold yet (one count read every 16 updates, so a sphere taken in the room is toasted
+and dims or leaves the map at once). In every other room nothing runs on an update.
+
 ## Live reload
 
 A file watcher notes a change to any file in a mod's folder (the player's and the bundled one); a poll of each mod folder every 2 s stands behind it,
@@ -1609,6 +1973,36 @@ end)
 
 ## Checks
 
+- EditMode `ModdingTests` (`ModdingApi35Tests.cs`) & `ModOutputViewTests` (API 35, lane B422): API 34 isolation; the
+  table's columns (left, centre, right, a width), numbers right, bars, a cell's and a row's colour, a muted row, and
+  0 B over 30 idle frames; the `[×]` closes the window and runs `on_close`; a remembered window reopens where the
+  player left it, inside the screen; a drag past the screen keeps the window in it; `pc_menu` windows over the Esc menu
+  alone; `ffxu.party.progress` (nil with no game, read-only, `party_changed` on a change only); checkbox rows; a
+  toast's whole text. The Mods page's output box: a long result whole (never cut with "…"), the newest last, the last
+  8 kept, Clear, the error colour, only on the mod's own page. Native `cheats::grant_ap_sphere_list_matches_the_kernel`
+  counts the mod's rows (10 beside the sphere rows). Live: `--selftest-mod-actions` opens the window from its checkbox,
+  reads it again after a grant, drags it, and closes and reopens it in place.
+- EditMode `ModdingTests` (`ModdingApi37Tests.cs`, `JechtSphereCountTests.cs`) and native `jecht_spheres` tests
+  (API 37, lane B436; the count, lane B477): API 36 isolation; `set` (a replace, each icon, a named and a `#rrggbb`
+  colour, the size clamp, `done`), `list` rows (read-only, kept until a marker changes), `remove`, `clear`; 18
+  refusals with nothing kept; each mod's markers its own, the map draws only the room's, and they go when the mod
+  stops; 16 a mod and 64 over every mod; `here()` and `progress()` with rows, `reading`, `none` and no game; the
+  bundled mod: the star, its label, Dimmed and Hidden, the count window and the Esc › Mods line in every room from
+  one read a room load, the toast when a sphere is taken (in its room, or when the pickup's scene leaves the room)
+  and none for a save that holds more spheres, the setting that shows and hides the window and the fold that holds,
+  the count read every 16 updates only while the room has a sphere to take, the read's retry and its limit of 240
+  updates, and no handler left in any other room. Native: the nine spheres are placed by their rooms' scripts (13
+  props, no other touch of the flag bytes), the memory scenes count the viewings, the developers' saves agree with
+  the scripts, and the flag read counts the placed bits only.
+- EditMode `ModdingTests` (`ModdingApi33Tests.cs`) & `AutoSaleMarksTests` (API 33, lane B449 and its review): API 32
+  isolation; `set`, `remembered`, `remember`, `forget`, and the calls that throw; a mark set inside an
+  `equip_mark_changed` handler is announced next frame and never lost, and a handler that answers every event with a
+  mark makes one event a frame; `set` needs a loaded save. The remembered list's rule (one piece unmarked or made a
+  favourite takes its kind off; a sale keeps it); what the watch takes for an arrival (a free slot; the results gear
+  exchange, never a piece customized, renamed, unlearned or moved where it lies; nothing compared under a load, a room
+  change or the title; a whole table replaced); 0 B a frame; the marks file (the step up from version 1, a corrupt or newer
+  file, marks and list each save's own). Native `equipment_table`: what moves the stamp, nothing kept until asked,
+  and the cost of an update with nothing changed.
 - EditMode `AbilitiesUnlearnTests` & native `ability_curator` tests (API 30, lane B431): API 29 isolation; read-only
   `ffxu.abilities` tables (nil with no game, names from the game's text); the cheat gate (no request reaches the game
   while cheats are off); ticket queueing, callback, toast and the short refusal; `keep_unlearned` validation and push;
@@ -1625,6 +2019,18 @@ end)
   bundled `smart-autobattle` default rules (Rikku Mug, Wakka flyers, Auron armored, all-off vanilla fallback, all four
   Treasure Chest `m211` rules, `turn == N` scripts and `custom:<name>` hooks, JSONL logging, 0 B/frame idle); and
   `--selftest-smart-autobattle=defaults|fallback-vanilla|fallback-mod|f4off|chest|modoff|loadmid` live developer-save verification.
+- EditMode `CaptureFloatTests` & `ModHudFloatWordTests` (API 32, lane B412): API 31 isolation, `ffxu.float_word`
+  arguments (defaults, clamps, colours, 16 refusals that stop the mod), the queue's limits and what clears it, the
+  bundled capture-helper's word (a capture, a plain kill, a full row, the last capture of a row, two of a kind,
+  the battle's end, its setting); the word over the middle of its battler, following it, holding its place, its
+  rise, two words at once, its three ways of ending, what each style draws, the layout and the timing, the word
+  counts and the HUD view's life (nothing drawn without a word; a group or a badge that arrives keeps the view), and
+  0 B over 120 idle frames and 120 frames while a word plays; a word over a battler that left the screen within the
+  last second starts where the battler was last drawn, and is dropped after that (lane B452, through the runtime's
+  lookup and its `LastDrawnHeads`); the kept place answers for the fiend drawn there and for no other kind listed
+  under its number since, and not after the battle ends, the room changes or a new battle begins (its review); the
+  capture-helper's word for a kind at 10 or more (never: such a row has no badge to count). Live: `--selftest-capture-helper ... --capture-kill`
+  (one capture kill against the arena's counts; see `dev-tools.md`).
 - EditMode `ModdingTests` (API 29, `ModdingApi16Tests.cs`, lane B415): `ffxu.data.item_name` (the host's item-name
   lookup's text, `nil` with a reason for an id out of range, an item with no name or a host without names, absent
   from an API 28 mod), and the bundled grant-ap: its labels come from that lookup (no names: `item 0x2046 ×1`; names

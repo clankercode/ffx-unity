@@ -83,6 +83,19 @@ Shader "Hidden/FFXU/Map/Markers"
                 detail = -saturate(1 - abs(p.x) / .08) * step(abs(p.y), .62) * .9;
                 detail += saturate(1 - length(p - float2(-.5, .3)) / .35) * .45;
             }
+            else if (shape == 8)
+            {
+                // a mod's marker: a five-point star, outer points at 1.08 and inner at .5, as ten triangles from
+                // the centre (lane B436)
+                sd = 1e9;
+                [unroll] for (int k = 0; k < 5; k++)
+                {
+                    float a = 1.5707963 + k * 1.2566371;
+                    float2 o = 1.08 * float2(cos(a), sin(a)), n = .5 * float2(cos(a + .6283185), sin(a + .6283185));
+                    sd = min(sd, Wedge(p, float2(0, 0), o, n));
+                    sd = min(sd, Wedge(p, float2(0, 0), n, 1.08 * float2(cos(a + 1.2566371), sin(a + 1.2566371))));
+                }
+            }
             else sd = length(p) - 1;
             float outline = .26 + px;
             float body = saturate(.5 - sd / (2 * aa));
