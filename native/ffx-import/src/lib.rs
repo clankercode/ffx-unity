@@ -661,6 +661,47 @@ impl Importer {
         self.kernel_string(language, id, 2)
     }
 
+    /// The commands character `chr` (0..18) starts the game with: the six
+    /// learned-command words of its kernel `ply_save.bin` record
+    /// (`+0x3e..+0x4a`, little-endian `u16`s, bit `id & 0xfff` of the
+    /// command `id`), as `MsGetSaveCommand` reads the live copy (lane B431).
+    #[must_use]
+    pub fn ply_save_learned(&self, chr: u8) -> Option<[u16; 6]> {
+        if chr >= 18 {
+            return None;
+        }
+        let t = self.kernel_table("us", "ply_save")?;
+        let rec = t.record(u16::from(chr))?;
+        if rec.len() < 0x4a {
+            return None;
+        }
+        let mut out = [0u16; 6];
+        for (i, slot) in out.iter_mut().enumerate() {
+            let off = 0x3e + i * 2;
+            *slot = u16::from_le_bytes([rec[off], rec[off + 1]]);
+        }
+        Some(out)
+    }
+
+    /// The commands the Sphere Grid teaches: every non-zero command of the
+    /// kernel's `panel.bin` node kinds (record `+0x12`, the command
+    /// `AbmapShowNodeMessage` names and activating the node learns), sorted
+    /// and without repeats (lane B431 review). `None` without the table.
+    #[must_use]
+    pub fn grid_taught_commands(&self) -> Option<Vec<u16>> {
+        let t = self.kernel_table("us", "panel")?;
+        let mut out: Vec<u16> = t
+            .ids()
+            .filter_map(|k| t.record(k))
+            .filter(|r| r.len() >= 0x14)
+            .map(|r| u16::from_le_bytes([r[0x12], r[0x13]]))
+            .filter(|&c| c != 0)
+            .collect();
+        out.sort_unstable();
+        out.dedup();
+        Some(out)
+    }
+
     /// Initial Overdrive mode learning thresholds for character `chr` (0..18)
     /// from the kernel's `ply_save.bin` (`+0x60..+0x88`, 20 little-endian
     /// `u16`s, lane B162); `0xffff` means not learnable by counter.

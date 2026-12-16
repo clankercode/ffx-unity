@@ -475,6 +475,7 @@ namespace FFXU.Runtime.UI.PartyPicker
                 {
                     var (perRow, cardWidth, modelHeight) = ComputeCardMetrics(_prefetch.Count, width, CardsHeight());
                     SyncScreenBudgets(_prefetch.Count, perRow, cardWidth, modelHeight);
+                    _stage.SetDesiredCellHeight(modelHeight * PickerModelElement.CursorScale * CurrentPanelScale());
                 }
             }
             _stage.Prefetch(StateView3D.Instance?.Library, _prefetch, backdrop, _prefetchWeapons, _prefetchArmours);
@@ -501,6 +502,7 @@ namespace FFXU.Runtime.UI.PartyPicker
             _stage.Hide(releaseTargets);
             SetLayerShown(false);
             _layoutDirty = true;
+            _gearFitHeld = float.PositiveInfinity;
         }
 
         private void Present()
@@ -537,6 +539,8 @@ namespace FFXU.Runtime.UI.PartyPicker
 
         private int _laidOutCount = -1;
         private int _laidOutPerRow;
+        private int _laidOutExtentRevision = -1;
+        private float _gearFitHeld = float.PositiveInfinity;
         private FieldMenu.MenuNavRepeat _gridNavRepeat;
         private bool _gridNavActive;
         private bool _gridNavWaitRelease;
@@ -555,8 +559,15 @@ namespace FFXU.Runtime.UI.PartyPicker
                 _chrome = chrome;
                 _layoutDirty = true;
             }
-            if (!_layoutDirty && Mathf.Abs(width - _laidOutWidth) < .5f && Mathf.Abs(height - _laidOutHeight) < .5f
-                && count == _laidOutCount) return;
+            bool sameGeometry = Mathf.Abs(width - _laidOutWidth) < .5f && Mathf.Abs(height - _laidOutHeight) < .5f
+                && count == _laidOutCount;
+            if (_stage.ExtentRevision != _laidOutExtentRevision)
+            {
+                _laidOutExtentRevision = _stage.ExtentRevision;
+                _layoutDirty = true;
+            }
+            if (!_layoutDirty && sameGeometry) return;
+            if (!sameGeometry) _gearFitHeld = float.PositiveInfinity;
             _layoutDirty = false;
             _laidOutWidth = width;
             _laidOutHeight = height;
@@ -564,6 +575,7 @@ namespace FFXU.Runtime.UI.PartyPicker
             var (perRow, cardWidth, modelHeight) = ComputeCardMetrics(count, width, height);
             _laidOutPerRow = perRow;
             SyncScreenBudgets(count, perRow, cardWidth, modelHeight);
+            _stage.SetDesiredCellHeight(modelHeight * PickerModelElement.CursorScale * CurrentPanelScale());
             for (int i = 0; i < _slots.Length; i++)
                 if (i < count)
                 {
@@ -581,12 +593,32 @@ namespace FFXU.Runtime.UI.PartyPicker
             // center of the screen (wide weapons extend freely into the open transparent air beside neighbors while
             // stat plinths stay cleanly aligned side by side at cardWidth).
             int rows = perRow > 0 ? (count + perRow - 1) / perRow : 1;
-            if (rows == 1 && float.IsFinite(height) && height > _chrome + 40f)
+            if (rows == 1)
             {
-                float heroic = Mathf.Floor(Mathf.Min(height - _chrome, Mathf.Max(modelHeight, height * 0.78f - _chrome)));
-                if (heroic > modelHeight) modelHeight = heroic;
+                // Review B426: the lineup's height follows the members' measured body+gear spans (each member may be
+                // pulled back up to MaxLineupPullBack on its own); held at its lowest while the layout is unchanged,
+                // so a span that narrows as the lineup shrinks can never make it grow back and forth.
+                float fit = GearFitHeight(count, cardWidth);
+                if (fit < _gearFitHeld) _gearFitHeld = fit;
+                modelHeight = PickerLayout.HeroicModelHeight(modelHeight, cardWidth, height, _chrome, _gearFitHeld);
             }
             return (perRow, cardWidth, modelHeight);
+        }
+
+        private float GearFitHeight(int count, float cardWidth)
+        {
+            float panelW = _panel.layout.width;
+            if (!(panelW > 1f) || !float.IsFinite(panelW) || !(cardWidth > 1f)) return float.PositiveInfinity;
+            float rowW = count * cardWidth + Math.Max(0, count - 1) * PickerLayout.Gap;
+            float fit = float.PositiveInfinity;
+            for (int i = 0; i < count && i < PartyPickerStage.MaxCells; i++)
+            {
+                if (!_stage.RawExtent(i, out float pMin, out float pMax)) continue;
+                float cardCenterX = 0.5f * (panelW - rowW) + i * (cardWidth + PickerLayout.Gap) + 0.5f * cardWidth;
+                fit = Mathf.Min(fit, PickerModelElement.MaxLineupPullBack
+                    * PickerModelElement.GearFitModelHeight(pMin, pMax, cardCenterX, panelW, cardWidth));
+            }
+            return fit;
         }
 
         private void SyncScreenBudgets(int count, int perRow, float cardWidth, float modelHeight)
@@ -606,6 +638,15 @@ namespace FFXU.Runtime.UI.PartyPicker
                 float safePMax = ((panelW - PickerModelElement.ScreenEdgePad - cardCenterX) / PickerModelElement.CursorScale) / halfH;
                 _stage.SetCellScreenBudget(i, safePMin, safePMax, maxShiftP);
             }
+        }
+
+        private float CurrentPanelScale()
+        {
+            float s = _panel.panel != null ? _panel.panel.scaledPixelsPerPoint : 0f;
+            if (s > 0.01f && float.IsFinite(s)) return s;
+            s = Ui.Instance?.PanelScale ?? 0f;
+            if (s > 0.01f && float.IsFinite(s)) return s;
+            return InterfaceScale.Panel(UserSettings.Current.UiScale) * InterfaceScale.PixelsPerUnit(Screen.width, Screen.height);
         }
 
         private float CardsHeight()
@@ -992,8 +1033,34 @@ namespace FFXU.Runtime.UI.PartyPicker
         internal const float CursorScale = 1.035f;
         /// <summary>Panel-pixel inset from the safe screen edges so weapon tips and rim outlines stay cleanly on screen.</summary>
         internal const float ScreenEdgePad = 6f;
-        /// <summary>Maximum horizontal shift (as a share of card width) targeted before yaw turn kicks in.</summary>
-        internal const float MaxCleanShiftShare = 0.28f;
+        /// <summary>Maximum horizontal shift (as a share of card width) keeping the body on its plinth before pull-back scale kicks in.</summary>
+        internal const float MaxCleanShiftShare = 0.42f;
+
+        /// <summary>
+        /// Review B426: the most a single member is pulled back (drawn smaller than the lineup) before the whole
+        /// single-row lineup is made shorter instead, so a pulled-back member is drawn at no less than 80% of the others' size.
+        /// </summary>
+        internal const float MaxLineupPullBack = 1.25f;
+
+        /// <summary>
+        /// Review B426: the tallest model height (panel px) at which a member whose measured body+gear span is
+        /// [<paramref name="pMin"/>, <paramref name="pMax"/>] (half-height units) fits the safe screen edges and its
+        /// clean plinth shift with no pull-back, for a card centred at <paramref name="cardCenterX"/> in a panel
+        /// <paramref name="panelW"/> wide (the same budgets as <c>SyncScreenBudgets</c> and
+        /// <see cref="PickerFraming.FitScreenScale"/>).
+        /// </summary>
+        internal static float GearFitModelHeight(float pMin, float pMax, float cardCenterX, float panelW, float cardW)
+        {
+            if (!(pMax > pMin)) return float.PositiveInfinity;
+            float left = (cardCenterX - ScreenEdgePad) / CursorScale;
+            float right = (panelW - ScreenEdgePad - cardCenterX) / CursorScale;
+            float shift = Mathf.Max(0f, MaxCleanShiftShare * cardW);
+            float halfH = float.PositiveInfinity;
+            if (pMin < 0f) halfH = Mathf.Min(halfH, (left + shift) / -pMin);
+            if (pMax > 0f) halfH = Mathf.Min(halfH, (right + shift) / pMax);
+            if (left + right > 0f) halfH = Mathf.Min(halfH, (left + right) / (pMax - pMin));
+            return halfH > 0f ? 2f * halfH : 1f;
+        }
 
         private readonly PartyPickerStage _stage;
         private readonly bool _allowHorizontalOverflow;
@@ -1191,6 +1258,8 @@ namespace FFXU.Runtime.UI.PartyPicker
             }
             if (drawable == 0) return;
             var mesh = context.Allocate(4 * drawable, 6 * drawable, tex);
+            float ppp = panel != null ? panel.scaledPixelsPerPoint : 0f;
+            bool snapPx = ppp > 0.01f && float.IsFinite(ppp);
             ushort vBase = 0;
             for (int k = 0; k < n; k++)
             {
@@ -1199,6 +1268,15 @@ namespace FFXU.Runtime.UI.PartyPicker
                 if (!card.Model.TryComputeQuad(out var localQuad, out var uv)) continue;
                 Vector2 tl = card.Model.ChangeCoordinatesTo(this, new Vector2(localQuad.xMin, localQuad.yMin));
                 Vector2 br = card.Model.ChangeCoordinatesTo(this, new Vector2(localQuad.xMax, localQuad.yMax));
+                if (snapPx)
+                {
+                    float x0 = Mathf.Round(tl.x * ppp);
+                    float y0 = Mathf.Round(tl.y * ppp);
+                    float wPx = Mathf.Round((br.x - tl.x) * ppp);
+                    float hPx = Mathf.Round((br.y - tl.y) * ppp);
+                    tl = new Vector2(x0 / ppp, y0 / ppp);
+                    br = new Vector2((x0 + wPx) / ppp, (y0 + hPx) / ppp);
+                }
                 byte alpha = (byte)Mathf.RoundToInt(Mathf.Clamp01(card.Root.resolvedStyle.opacity) * 255f);
                 var tint = new Color32(255, 255, 255, alpha);
                 mesh.SetNextVertex(new Vertex { position = new Vector3(tl.x, tl.y, Vertex.nearZ), tint = tint, uv = new Vector2(uv.xMin, uv.yMax) });

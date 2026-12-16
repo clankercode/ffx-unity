@@ -29,7 +29,8 @@ namespace FFXU.Runtime
     /// <c>--pose-fight</c> (with <c>--pose-tap</c>, lane B22) also chooses each fighter's Attack on the first target in a battle,
     /// to watch a scene past it: it changes what the game does, so only on a run's own data folder.
     /// <c>--pose-walk=MAP[,MAP...]</c> walks the player from the save's room through the exit to each map number in
-    /// turn (a real room change, as a player makes it), with a report in each room.
+    /// turn (a real room change, as a player makes it), with a report in each room. With <c>--pose-watch</c> (lane B447) it
+    /// walks each room in turn first and then watches where it ends (a scene on the way starts, unlike a warp's).
     /// <c>--pose-repeat=N</c> runs the <c>--pose-then</c> list N times over (a long session in one process).
     /// Every report also logs the host's memory use (<c>ffx pose: ... memory</c>).
     /// In every mode, for the first ten seconds a room is shown, the cloth of each character is logged every 15
@@ -41,6 +42,8 @@ namespace FFXU.Runtime
     /// <c>--pose-clip=N</c> (lane B40, with <c>--pose-closeup</c> and <c>--pose-shots</c>): the first close-up also keeps
     /// N frames at 60 fps (every drawn frame, <c>clip-*/NNNN.png</c> and <c>clip.csv</c> with each frame's update and real
     /// time), the camera turning half way round the head from the front, while the game plays on.
+/// <c>--pose-clip-fade</c> (lane B447, with <c>--pose-watch-actor</c>) starts that clip when the game starts fading
+/// the watched actor (a cutscene death) rather than when the watch starts.
 /// <c>--pose-closeup-turn=DEG</c> (lane B225) starts the stills and the clip that far round the head from the front
 /// (180: behind); <c>--pose-closeup-lift=P</c> lifts the camera by that share of its distance (50: 27 degrees down, the
 /// owner's free camera); <c>--pose-closeup-distance=P</c> sets the distance as a share of the height and
@@ -62,6 +65,11 @@ namespace FFXU.Runtime
         private uint _noControlUpdate;
         private double _noControlSince = -1, _waitingSince = -1, _battleReadySince = -1, _battleMessageSince = -1;
         private bool _finish, _summon;
+        // lane B434: --pose-summon-load=S asks for a load (developer save --devsave, or the start screen with
+        // --pose-summon-load-title) S seconds into a summon whose aeon has not come, and passes when it lands
+        private int _summonLoad;
+        private bool _summonLoadTitle, _summonLoadAsked;
+        private double _summonLoadAt;
         private string? _shotDir, _battle, _party, _garments;
         private readonly List<GarmentAudit.Surface> _surfaces = new();
         private readonly StringBuilder _gline = new();
@@ -75,6 +83,10 @@ namespace FFXU.Runtime
         private string? _closeUp, _watchActor;
         private int _clipFrames, _clipPending;
         private bool _watchClipping;
+        // lane B447: --pose-clip-fade (with --pose-watch-actor and --pose-clip) starts the watch clip when the game
+        // starts fading the watched actor (a cutscene death) instead of when the watch starts
+        private bool _clipFade, _fadeClipped;
+        private float _fadeAlpha = -1f;
         private bool _fightClipped;
         private double _closeUpWait = -1;
         private bool _closeUpUnderCover;
@@ -161,6 +173,8 @@ namespace FFXU.Runtime
             _battle = GameSettings.Arg("battle");
             _party = GameSettings.Arg("party");
             _summon = GameSettings.Flag("pose-summon");
+            _summonLoad = GameSettings.Int("pose-summon-load", 0);
+            _summonLoadTitle = GameSettings.Flag("pose-summon-load-title");
             _wait = GameSettings.Int("pose-wait", 0);
             _watch = GameSettings.Int("pose-watch", 0);
             _tap = GameSettings.Flag("pose-tap");
@@ -176,6 +190,7 @@ namespace FFXU.Runtime
             _spikesAll = GameSettings.Flag("pose-spikes-all");
             _idle = GameSettings.Flag("pose-idle");
             _clipStill = GameSettings.Flag("pose-clip-still");
+            _clipFade = GameSettings.Flag("pose-clip-fade");
             _closeTurn = GameSettings.Int("pose-closeup-turn", 0);
             _closeSweep = GameSettings.Int("pose-closeup-sweep", 180);
             _closeDistance = Mathf.Clamp(GameSettings.Int("pose-closeup-distance", 60), 10, 1000);
@@ -256,9 +271,17 @@ namespace FFXU.Runtime
                 StartCoroutine(Warp(host, _warpMap, _warpEntrance));
                 return;
             }
+            ClipOnFade(host, s);
             if (_walking) return;
             // a scene in the room walked into: confirm through its talking
             if (_walked && _phase == 0 && !s.World.Battle && !s.World.PlayerControl && !s.World.MapChange && now >= _nextTap && SelfTestInput.TapIfIdle(host, Confirm, 2)) _nextTap = now + 0.7;
+            // lane B447: --pose-walk with --pose-watch walks first (the room's own entrance starts its scene), then watches
+            if (_watch > 0 && _walks.Count != 0 && _phase == 0 && s.World.PlayerControl && FieldReady(world, s, now))
+            {
+                _walking = _walked = true;
+                StartCoroutine(Walk(host, _walks.Dequeue()));
+                return;
+            }
             if (_watch > 0) { Watch(host, world, s, now); return; }
             switch (_phase)
             {
@@ -448,6 +471,29 @@ namespace FFXU.Runtime
                     Report(host, s, "leave-stuck");
                     Finish(false, $"battle {_battle} was not left within 20 s: {_census.Summary()}");
                     break;
+                // lane B434: the load asked from the held summon lands: the field (or the title) with control
+                case 3 when _summonLoadAsked:
+                    if (now >= _nextReport)
+                    {
+                        _nextReport = now + 1;
+                        var ui = UI.Ui.Instance;
+                        Debug.Log($"ffx pose: summon load: {now - _summonLoadAt:0.0} s, battle {s.World.Battle}, level {s.World.Level}, control {s.World.PlayerControl}, waiting {ui?.LoadWaiting}, cover {Saves.LoadCover.Rule.Active} '{Saves.LoadCover.Note}', notice '{ui?.SaveNotice}'");
+                        bool landed = !s.World.Battle && !(ui?.LoadWaiting ?? true) && !Saves.LoadCover.Rule.Active
+                            && (_summonLoadTitle ? SelfTestProgress.IsTitleOrOpeningMap(s.World.Map) : s.World.PlayerControl);
+                        if (landed) Finish(true, $"load from the held summon landed in {s.World.Level} {now - _summonLoadAt:0.0} s after it was asked");
+                        else if (now - _summonLoadAt > 60) Finish(false, $"load from the held summon did not land in 60 s (battle {s.World.Battle}, level {s.World.Level}, notice '{ui?.SaveNotice}')");
+                    }
+                    break;
+                case 3 when _summonLoad > 0 && now - _entered >= _summonLoad && !(FindAeon(s) is { } a0 && GameStateView.Drawn(a0)):
+                {
+                    var ui = UI.Ui.Instance;
+                    int dev = GameSettings.Int("devsave", 0);
+                    bool asked = ui != null && (_summonLoadTitle ? ui.QuitToTitle(host.Game) : ui.LoadDevSave(host.Game, dev));
+                    Debug.Log($"ffx pose: summon load: the aeon has not come {now - _entered:0} s into the summon; {(_summonLoadTitle ? "quit to the start screen" : $"developer save {dev}")} {(asked ? "asked" : "refused")} (code {host.Game.LoadAvailability}, notice '{ui?.SaveNotice}')");
+                    if (!asked) { Finish(false, "the load from the held summon was refused"); break; }
+                    _summonLoadAsked = true; _summonLoadAt = now; _nextReport = now;
+                    break;
+                }
                 // the aeon arrives: a report every second, until it has been drawn for a while
                 case 3 when now >= _nextReport:
                     _nextReport = now + 1;
@@ -547,7 +593,7 @@ namespace FFXU.Runtime
             {
                 if (!Ready(world, s)) return;
                 _entered = now;
-                if (_clipFrames > 0 && _closeUp == null && _shotDir != null && !_watchClipping)
+                if (_clipFrames > 0 && _closeUp == null && _shotDir != null && !_watchClipping && !_clipFade)
                 {
                     _watchClipping = true;
                     StartCoroutine(WatchClip(host, _clipFrames));
@@ -1091,6 +1137,27 @@ namespace FFXU.Runtime
             _watchClipping = false;
         }
 
+        /// <summary>
+        /// Lane B447: <c>--pose-clip-fade</c> starts the watch clip on the update the game starts fading the watched
+        /// actor (a cutscene death), during a walk too (a scene the walk set off plays while it still waits).
+        /// </summary>
+        private void ClipOnFade(GameHost host, Snapshot s)
+        {
+            if (!_clipFade || _fadeClipped || _watchActor == null || _clipFrames <= 0 || _shotDir == null || _watchClipping) return;
+            foreach (var a in s.Actors)
+            {
+                if (a.Model != _watchActor) continue;
+                if (_fadeAlpha >= 0f && a.Drawn && _fadeAlpha - a.Alpha > 0.01f)
+                {
+                    _watchClipping = _fadeClipped = true;
+                    Debug.Log($"ffx pose: {a.Model} fades ({_fadeAlpha:F2} -> {a.Alpha:F2}) at update {s.Update}: clip starts");
+                    StartCoroutine(WatchClip(host, _clipFrames));
+                }
+                _fadeAlpha = a.Alpha;
+                return;
+            }
+        }
+
         private void TraceWatchActor(GameHost host, StateView3D world, Snapshot s)
         {
             if (_watchActor == null || s.Update == _lastTracedUpdate) return;
@@ -1515,6 +1582,14 @@ namespace FFXU.Runtime
                     leads.Add(string.Join("/", e.Maps));
                     if (found == null && Array.IndexOf(e.Maps, target) >= 0) found = e;
                 }
+            // lane B447: a random battle on the way would end the walk in a battle map: the encounter booster (F3) to none
+            for (int tries = 0; tries < 6 && host.View.Current is { } sb && sb.Boosters.Encounters != 0; tries++)
+            {
+                SelfTestInput.TapIfIdle(host, 0x3d, 3);
+                double until = Time.realtimeSinceStartupAsDouble + 0.6;
+                while (Time.realtimeSinceStartupAsDouble < until) yield return null;
+            }
+            Debug.Log($"ffx pose: encounters {host.View.Current?.Boosters.Encounters} for the walk");
             if (data?.Walk == null || found is not { } door || !PlayerAt(s0, out var start))
             { _walkError = $"{from} (map {s0.World.Map}) has no exit to map {target} (its exits lead to {string.Join(", ", leads)})"; yield break; }
             var way = Route(data.Walk, start, door.Middle);

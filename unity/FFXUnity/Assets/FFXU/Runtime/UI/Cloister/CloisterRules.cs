@@ -107,6 +107,14 @@ namespace FFXU.Runtime.UI.Cloister
             return false;
         }
 
+        /// <summary>
+        /// Review of lane B443: the speed the cloister skip gives back when its ×8 hold ends, or null to leave the
+        /// game's speed alone. Only the skip's own ×8 goes back; a speed picked by hand while it ran stays, even a
+        /// hand-picked ×8 (the cutscene skip's B215 rule: the value alone can't tell the two apart).
+        /// </summary>
+        internal static double? SpeedToGiveBack(double current, double saved, bool handPicked) =>
+            !handPicked && Math.Abs(current - CutsceneSkip.CloisterSkipSpeed) <= 1e-6 ? saved : null;
+
         /// <summary>First actionable choice when the panel opens (skips choice 1 if greyed).</summary>
         internal static int InitialCursor(in CloisterState state) => Choice1Greyed(state, out _) ? 1 : 0;
 

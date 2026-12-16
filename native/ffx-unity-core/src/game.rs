@@ -215,6 +215,7 @@ fn run_frame_jobs(exec: &mut Exec, args: &Args, next: Next) -> Ret {
         crate::abi::pause::observe(exec);
         crate::abi::name_entry::observe(exec);
         crate::map_jump::observe(exec);
+        crate::ability_curator::observe(exec); // lane B431: clear again what the game gave back
         for job in jobs {
             let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job(exec)))
                 .unwrap_or_else(|_| Err("boundary job panicked".into()));
@@ -522,6 +523,7 @@ impl Game {
         crate::blitz::reset();
         crate::blitz_techcopy::reset();
         crate::equipment::reset();
+        crate::equipment_table::reset();
         crate::spoil_gear::reset();
         crate::party_picker::reset();
         crate::items::reset();
@@ -1195,6 +1197,8 @@ fn run_game(
     census.track("msg_skip", &mut table, crate::msg_skip::register); // lane B98: message lock diagnostics and fast dismiss
     census.track("orbit_camera", &mut table, crate::orbit_camera::register); // lane B380: ambient polar camera orbits at x1 speed
     census.track("ap_share", &mut table, crate::ap_share::register); // optional full-party AP share at battle end
+    census.track("steals", &mut table, crate::battle::register_steals); // lane B430: the steals of each command's calculation
+    census.track("summon_wait", &mut table, crate::summon_wait::register); // lane B434: a summoner's approach that cannot arrive ends after a bound
     census.track("autobattle", &mut table, crate::autobattle::register); // lane B432: Smarter Autobattle pad hooks
     census.track("speed_up", &mut table, crate::speed_up::register); // lane B351: speed above x1 folds ticks in every room (before host_cost, which counts its answer)
     census.track("host_cost", &mut table, crate::host_cost::register); // lane N3 + B433: always chained, atomic-gated (off = no recording)
@@ -1244,6 +1248,9 @@ fn run_game(
     crate::overdrive::observe(s);
     // lane B163: whether a timed mini-game runs (after the Overdrive window it reads)
     crate::minigame::observe(s);
+    // lane B434: --summon-trace command-state trace (nothing registered otherwise)
+    crate::summon_trace::observe(s);
+    crate::summon_trace::observe_stillness(s); // lane B434 review: the load's forced end waits for a still battle
     // lane B32: the sphere grid's zoom and open panel, likewise before its snapshot
     crate::sphere_grid::observe(s);
     // lane B48: Sensor and Scan (Libra) state, stored before the snapshot it goes with is published
@@ -1261,6 +1268,8 @@ fn run_game(
     crate::blitz::observe(s);
     // lane B153: Triangle-menu Equipment page state, stored before the snapshot it goes with is published
     crate::equipment::observe(s);
+    // lane B449: g_Equipment as the newest update left it (only while the auto-sale watch asks for it)
+    crate::equipment_table::observe(s);
     // lane B182: the results screen's gear won (abilities, owner) for its hover card
     crate::spoil_gear::observe(s);
     // lane B150: the Triangle menu's character selects (member select, target window, member pages)

@@ -23,6 +23,10 @@ namespace FFXU.Runtime.Effects.Remaster
         private readonly List<Pending> _pending = new(64);
         private readonly List<FxEvent> _pendingShatters = new(8);
         private readonly StoneCrumble _stoneCrumble = new();
+        // lane B447: the table's cutscene deaths (Seymour Flux on Gagazet), which send no effect event
+        private readonly CutsceneDeaths.Watcher _cutsceneDeaths = new();
+        /// <summary>Lane B447: bursts the cutscene-death table played since the start (for the checks).</summary>
+        internal int CutsceneDeathBursts => _cutsceneDeaths.Played;
         private EffectClock _clock;
         private string _level;
         private bool _master = true, _pyreflies = true, _footsteps = true, _applied;
@@ -168,6 +172,10 @@ namespace FFXU.Runtime.Effects.Remaster
             }
             if (_master && !Looks.LiveLook.Classic) _stoneCrumble.Tick(dt, camera);
             else _stoneCrumble.Kill();
+            // lane B447: Classic and the pyreflies switch off leave the game's own fade alone
+            if (_master && _pyreflies && !Looks.LiveLook.Classic)
+                _cutsceneDeaths.Tick(s, dt, camera, EffectReplacements.Find(EffectReplacements.DeathKey) as PyreSmoke);
+            else _cutsceneDeaths.Kill();
             EffectReplacements.Tick(context, view.Alpha);
             _test?.Tick(host, world, s, dt);
         }

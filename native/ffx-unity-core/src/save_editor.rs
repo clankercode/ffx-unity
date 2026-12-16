@@ -57,10 +57,10 @@ pub const MS_SET_SAVE_PLY_JOIN: u32 = 0x0078_69b0;
 pub const TK_MENU_REFRESH_PARTY_LIST: u32 = 0x008a_ae10;
 
 /// Gate addresses (shared with `cheats.rs` and `abi/saves.rs`).
-const SPHERE_GRID_RUNNING: u32 = 0x01a8_5f70;
-const SAVE_MACHINE_STATE: u32 = 0x00ce_72e8;
-const SAVE_SCREEN_STATE: u32 = 0x00cc_b994;
-const SAVE_SCREEN_IS_SAVE: u32 = 0x00cc_b99c;
+pub(crate) const SPHERE_GRID_RUNNING: u32 = 0x01a8_5f70;
+pub(crate) const SAVE_MACHINE_STATE: u32 = 0x00ce_72e8;
+pub(crate) const SAVE_SCREEN_STATE: u32 = 0x00cc_b994;
+pub(crate) const SAVE_SCREEN_IS_SAVE: u32 = 0x00cc_b99c;
 /// `GetU32_00c5a084` (`0x008be320`, `TOMenuTryOpen`): nonzero while the field Triangle menu is enabled.
 pub const MENU_ENABLED_GLOBAL: u32 = 0x00c5_a084;
 
@@ -138,7 +138,7 @@ const NO_GAME_MAPS: [u32; 4] = [
     crate::map_jump::ATTRACT_MAP,
 ];
 
-fn no_game_map(map: u32) -> bool {
+pub(crate) fn no_game_map(map: u32) -> bool {
     NO_GAME_MAPS.contains(&map)
 }
 
