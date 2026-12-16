@@ -3,5 +3,6 @@
 id = "ronso-hint"
 name = "Ronso Rage hint"
 version = "1.0.0"
+author = "FFXU"
 api = 20
 enabled = true

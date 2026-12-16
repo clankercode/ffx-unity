@@ -883,12 +883,22 @@ namespace FFXU.Runtime
 
         private IEnumerator WaitForDriver(SphereGridView grid, double timeoutSec = 25.0)
         {
+            // Lane B476 review: what the cursor sound hook did over the driver's run, logged once it is over
+            var cs0 = GameHost.Instance!.Game!.CursorSoundStats();
+            int taps0 = DirectionTaps();
             double t0 = Time.realtimeSinceStartupAsDouble;
             while (grid.DriverActive && Time.realtimeSinceStartupAsDouble - t0 < timeoutSec)
                 yield return null;
             if (grid.DriverActive) grid.Driver.Cancel();
             yield return WaitFrames(10);
+            var cs1 = GameHost.Instance!.Game!.CursorSoundStats();
+            Debug.Log($"ffx selftest sphere-grid: driver run: direction taps fed {DirectionTaps() - taps0}, "
+                + $"cursor sounds played {cs1.Played - cs0.Played}, dropped {cs1.Dropped - cs0.Dropped}, quiet windows {cs1.Asks - cs0.Asks}");
         }
+
+        /// <summary>The four direction keys FFXU has pressed for the game since it started.</summary>
+        private static int DirectionTaps() =>
+            GameInput.PressesSent[0xc8] + GameInput.PressesSent[0xd0] + GameInput.PressesSent[0xcb] + GameInput.PressesSent[0xcd];
 
         private IEnumerator SwitchToChar(SphereGridView grid, SphereGridBoard board, int targetChr)
         {
@@ -2440,7 +2450,9 @@ namespace FFXU.Runtime
         {
             _finish = true;
             GameHost.PlantNoAutoInput = false;
-            Debug.Log($"ffx selftest sphere-grid: {(pass ? "PASS" : "FAIL")} ({why})");
+            var cs = GameHost.Instance?.Game?.CursorSoundStats() ?? (-1, -1, -1);
+            Debug.Log($"ffx selftest sphere-grid: {(pass ? "PASS" : "FAIL")} ({why}); direction taps fed {DirectionTaps()}, "
+                + $"cursor sounds played {cs.Played}, dropped {cs.Dropped}, quiet windows {cs.Asks}");
             StartCoroutine(Exit(pass));
         }
 

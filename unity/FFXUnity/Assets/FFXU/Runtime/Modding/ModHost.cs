@@ -578,6 +578,13 @@ end";
             ffxu.Set("id", DynValue.NewString(m.Id));
             ffxu.Set("name", DynValue.NewString(m.Name));
             ffxu.Set("version", DynValue.NewString(m.Version));
+            // API 40 (lane B487): who made the mod, read-only
+            if (m.Manifest.Api >= 40)
+            {
+                var authors = new Table(script);
+                for (int i = 0; i < m.Manifest.Authors.Length; i++) authors.Set(i + 1, DynValue.NewString(m.Manifest.Authors[i]));
+                ffxu.Set("authors", ReadOnly(m, authors, "ffxu.authors"));
+            }
             ffxu.Set("log", DynValue.NewCallback((c, a) => { ModLog(m, Join(a)); return DynValue.Nil; }, "log"));
             ffxu.Set("on", DynValue.NewCallback((c, a) => On(m, a), "on"));
             ffxu.Set("off", DynValue.NewCallback((c, a) => Off(m, a), "off"));

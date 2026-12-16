@@ -6,6 +6,7 @@
 id = "smart-autobattle"
 name = "Smarter Autobattle"
 version = "1.0.0"
+author = "FFXU"
 api = 31
 description = "Customizable F4 auto-battle rules, scripts, chest stealing, draggable HUD, and battle log."
 enabled = true

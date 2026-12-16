@@ -2796,9 +2796,10 @@ namespace FFXU.Modding
             bool mounted = Runtime.FileModDiscovery.MountedAtBoot(m.Id);
             slot.OnFiles = mounted ? $"{m.FileCount} files" : $"{m.FileCount} files next start";
             slot.OffFiles = mounted ? $"{m.FileCount} files until restart" : $"{m.FileCount} files";
-            bool metaChanged = slot.Card.Name != m.Name || slot.Card.Version != m.Version || slot.Card.Description != m.Description;
+            bool metaChanged = slot.Card.Name != m.Name || slot.Card.Version != m.Version || slot.Card.By != ModManifest.ByLine(m.Manifest?.Authors) || slot.Card.Description != m.Description;
             slot.Card.Name = m.Name;
             slot.Card.Version = m.Version;
+            slot.Card.By = ModManifest.ByLine(m.Manifest?.Authors);
             slot.Card.Description = m.Description;
             string sig = SettingsSignature(m);
             if (sig != slot.SettingsSig)
@@ -2850,6 +2851,7 @@ namespace FFXU.Modding
                     Id = id,
                     Name = m.Name,
                     Version = m.Version,
+                    By = ModManifest.ByLine(m.Manifest?.Authors),
                     Description = m.Description,
                     IsEnabled = () => slot.Mod != null && slot.Mod.Enabled,
                     IsRunning = () => slot.Mod != null && slot.Mod.Running,
