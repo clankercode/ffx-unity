@@ -1548,6 +1548,68 @@ end)
         }
 
         [Test]
+        public void AFloatOfOneBattleNeverShowsInTheNextThoughNoFrameRanBetween()
+        {
+            // Lane B472: the view is told a battle began while it still believes it is in one (no frame out of
+            // battle reached it). What was pooled for the last battle must be gone by then.
+            WriteMod("ghostcheck", 14, @"
+ffxu.draw.group('g', { anchor = 'top', show = 'battle', width = 400, height = 80, visible = true, keep_for_floats = true })
+ffxu.on('update', function()
+  if ffxu.state.game_time == 50 then
+    ffxu.draw.float('g', { channel = 'c', value = 9999, kind = 'hit' })
+  end
+end)
+");
+            var host = CreateHost();
+            var view = new ModHudView(host);
+            view.SyncAndConsumeForTest(1.0, battle: true, map: 205);
+            _state.GameTime = 50.0;
+            host.Fire(ModEvent.Update);
+            view.SyncAndConsumeForTest(2.0, battle: true, map: 205);
+            Assert.That(view.LiveFloatCount(2.1), Is.EqualTo(1), "the first battle's hit is on screen");
+
+            view.SyncAndConsumeForTest(2.2, battle: true, map: 205, battleStarted: true);
+            Assert.That(view.LiveFloatCount(2.2), Is.EqualTo(0), "a pooled float of the last battle must not show in the next");
+            Assert.That(view.DetachedFloatCount(2.2), Is.EqualTo(0));
+        }
+
+        [Test]
+        public void AnotherMonsterInASlotClearsOnlyThatSlotsFloats()
+        {
+            WriteMod("slotcheck", 14, @"
+ffxu.draw.group('g21', { follow = 21, show = 'battle', width = 200, height = 26, visible = true, keep_for_floats = true })
+ffxu.draw.group('g22', { follow = 22, show = 'battle', width = 200, height = 26, visible = true, keep_for_floats = true })
+ffxu.on('update', function()
+  if ffxu.state.game_time == 50 then
+    ffxu.draw.float('g21', { channel = 'c', value = 9999, kind = 'hit' })
+    ffxu.draw.float('g22', { channel = 'c', value = 9999, kind = 'hit' })
+  elseif ffxu.state.game_time == 51 then
+    ffxu.draw.remove('g22')
+  end
+end)
+");
+            var host = CreateHost();
+            var view = new ModHudView(host);
+            view.SyncAndConsumeForTest(1.0, battle: true, map: 205);
+            _state.GameTime = 50.0;
+            host.Fire(ModEvent.Update);
+            view.SyncAndConsumeForTest(2.0, battle: true, map: 205);
+            Assert.That(view.LiveFloatCount(2.1), Is.EqualTo(2), "both hits are on screen");
+
+            // Another monster takes slot 21: its float goes, slot 22's stays
+            view.BattlerReplaced(21);
+            Assert.That(view.LiveFloatCount(2.1), Is.EqualTo(1), "the replaced slot's float is cleared");
+
+            // Slot 22's plate goes while its float is in flight: the float outlives the plate, not its battler
+            _state.GameTime = 51.0;
+            host.Fire(ModEvent.Update);
+            view.SyncAndConsumeForTest(2.5, battle: true, map: 205);
+            Assert.That(view.DetachedFloatCount(2.5), Is.EqualTo(1), "the float outlives its plate");
+            view.BattlerReplaced(22);
+            Assert.That(view.DetachedFloatCount(2.5), Is.EqualTo(0), "but not its battler");
+        }
+
+        [Test]
         public void HoldsAndPoolsDoNotLeakAcrossBattleEndReloadClearOrMissedPromote()
         {
             // 1. Battle-only group must NOT hold once showPlace is false (battle ended -> field/menu)

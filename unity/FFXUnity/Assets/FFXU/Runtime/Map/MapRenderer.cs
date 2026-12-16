@@ -253,6 +253,9 @@ namespace FFXU.Runtime.RoomMap
         internal int FogPassDraws { get; private set; }
         public readonly MarkerMesh Markers = new();
         public RenderTexture? Picture => _live.Final;
+        /// <summary>Lane B471: the still's picture, the texture the Esc menu's rail is given (freed, and made again, whenever the
+        /// still is asked for at another pixel size: <see cref="Ensure"/>).</summary>
+        internal RenderTexture? StillPicture => _still.Final;
         public bool HasBase => _live.HasBase;
         /// <summary>Whether the frame's picture holds a drawn frame (false after its target was made anew).</summary>
         public bool HasPicture => _live.HasPicture;

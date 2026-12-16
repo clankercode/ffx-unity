@@ -212,7 +212,7 @@ namespace FFXU.Modding
                     for (int i = 0; i < BackIndexCount; i++) m.SetNextIndex(BackIndices[i]);
                 }
                 // Layer 2: live blurred scene clipped strictly to inner glass blade polygons
-                if (GlassVertCount > 0 && GlassIndexCount > 0 && GlassTex != null)
+                if (GlassVertCount > 0 && GlassIndexCount > 0 && LivePicture.Live(GlassTex)) // lane B471: through the one door
                 {
                     var m = ctx.Allocate(GlassVertCount, GlassIndexCount, GlassTex);
                     for (int i = 0; i < GlassVertCount; i++) m.SetNextVertex(GlassVerts[i]);
@@ -336,18 +336,30 @@ namespace FFXU.Modding
         private static bool IsBattleOnly(ModShow show) =>
             (show & ModShow.Battle) != 0 && (show & (ModShow.Field | ModShow.Menus)) == 0;
 
-        private void HandleTransitions(bool battle, int map)
+        private void HandleTransitions(bool battle, int map, bool battleStarted = false)
         {
             bool leftBattle = _wasBattle && !battle;
-            bool battleBegan = battle && !_wasBattle;
             bool mapChanged = _lastMap >= 0 && map > 0 && map != _lastMap;
+            // Lane B478: a word outlives its battle (the last capture is worded as the battle ends, and plays on over
+            // the results); it goes when another battle begins or the room changes. Lane B472: a battle's start is
+            // also one the view never saw begin (no frame out of battle reached it)
+            bool battleBegan = (battle && !_wasBattle) || battleStarted;
             _wasBattle = battle;
             if (map > 0) _lastMap = map;
-            // Lane B478: a word outlives its battle (the last capture is worded as the battle ends, and plays on over
-            // the results); it goes when another battle begins or the room changes
             if (battleBegan || mapChanged) ClearFloatWords();
-            if (!leftBattle && !mapChanged) return;
+            // lane B472: a battle's start clears the rest too (a pooled float of the last battle must not show in this
+            // one, with or without a frame between the two)
+            if (!leftBattle && !mapChanged && !battleStarted) return;
+            ClearBattleFloats();
+        }
 
+        /// <summary>
+        /// Lane B472: every pooled battle float goes: the detached ones and the channels of the battle-only groups
+        /// (those kept for their floats too). The words are not here: a word outlives its battle (lane B478), until
+        /// another begins or the room changes.
+        /// </summary>
+        private void ClearBattleFloats()
+        {
             _detached.ClearBattleOnly();
             foreach (var gs in _groups.Values)
             {
@@ -385,10 +397,23 @@ namespace FFXU.Modding
             }
         }
 
-        internal void Tick(Snapshot s, bool hidden, bool battle, bool gameMenu, double now, bool paused = false, ModWindows windows = null)
+        /// <summary>
+        /// Lane B472: another monster took enemy slot <paramref name="battler"/> (or a fallen one stands again): the
+        /// floats that followed it go: the live ones of its groups, the detached ones and its words.
+        /// </summary>
+        public void BattlerReplaced(int battler)
+        {
+            foreach (var gs in _groups.Values)
+                if (gs.Model.Follow == battler) gs.Channels.Clear();
+            _detached.ClearFollow(battler);
+            ClearBattlerWords(battler);
+        }
+
+        internal void Tick(Snapshot s, bool hidden, bool battle, bool gameMenu, double now, bool paused = false, ModWindows windows = null,
+            bool battleStarted = false)
         {
             if (!Attach()) return;
-            HandleTransitions(battle, s.World.Map);
+            HandleTransitions(battle, s.World.Map, battleStarted);
             PlaceWordsLayer(battle);
             double animNow = AdvanceClock(now, paused, out double dt);
             bool modelsDirty = _hudVersion != _host.HudVersion;
@@ -2628,7 +2653,7 @@ namespace FFXU.Modding
                             var ch = kv.Value;
                             if (ch.Remaining(now) <= 0.0) continue;
                             ResolveChannelAnchor(gs, kv.Key, ch, out float ax, out float ay);
-                            _detached.Detach(g.ModId, ch, gs.DrawnRect, gs.Scale, ax, ay, now, g.Id, kv.Key, g.Show, g.ClearSeq);
+                            _detached.Detach(g.ModId, ch, gs.DrawnRect, gs.Scale, ax, ay, now, g.Id, kv.Key, g.Show, g.ClearSeq, g.Follow);
                         }
                     }
                     string key = g.ModId + "\0" + g.Id;
@@ -3285,9 +3310,9 @@ namespace FFXU.Modding
         }
 
         /// <summary>EditMode-safe model/float sync &amp; detachment step without needing a UIDocument.</summary>
-        public void SyncAndConsumeForTest(double now, bool battle = true, int map = -1)
+        public void SyncAndConsumeForTest(double now, bool battle = true, int map = -1, bool battleStarted = false)
         {
-            HandleTransitions(battle, map);
+            HandleTransitions(battle, map, battleStarted);
             bool modelsDirty = _hudVersion != _host.HudVersion;
             if (modelsDirty) SyncAddModels();
             ConsumeFloats(now, battle);

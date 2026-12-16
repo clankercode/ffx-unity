@@ -146,6 +146,7 @@ namespace FFXU.Tests.EditMode
             File.WriteAllText(Path.Combine(dir, "mod.toml"),
                 File.ReadAllText(Path.Combine(bundled, "mod.toml")).Replace("enabled = false", "enabled = true"));
             File.WriteAllText(Path.Combine(dir, "main.lua"), File.ReadAllText(Path.Combine(bundled, "main.lua")) + "\n" + tail);
+            File.Copy(Path.Combine(bundled, "region.lua"), Path.Combine(dir, "region.lua"), true); // lane B473: main.lua requires it
             return CreateHost();
         }
 
@@ -201,7 +202,7 @@ namespace FFXU.Tests.EditMode
         {
             var m = Run("old31", "ffxu.log(tostring(ffxu.float_word))", api: 31);
             Assert.That(m.Running, Is.True, m.Error);
-            Assert.That(ModManifest.CurrentApi, Is.EqualTo(40));
+            Assert.That(ModManifest.CurrentApi, Is.EqualTo(42));
             Assert.That(Last(_services, "old31"), Is.EqualTo("nil"));
         }
 
@@ -530,11 +531,11 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
-        public void CaptureHelperRunsOnApi32AndHoldsNoUpdateOrFrameHandler()
+        public void CaptureHelperRunsOnApi41AndHoldsNoUpdateOrFrameHandler()
         {
             var host = LoadCaptureHelper();
             var mod = host.Find(Helper);
-            Assert.That(mod.Manifest.Api, Is.EqualTo(32));
+            Assert.That(mod.Manifest.Api, Is.EqualTo(41), "41 is the region window's (lane B473) on top of 32's float word");
             EnterBattle(host, 20, 13, 3);
             Assert.That(host.Handles(ModEvent.Update), Is.False, "the capture helper must stay event-driven");
             Assert.That(host.Handles(ModEvent.Frame), Is.False, "the capture helper must stay event-driven");

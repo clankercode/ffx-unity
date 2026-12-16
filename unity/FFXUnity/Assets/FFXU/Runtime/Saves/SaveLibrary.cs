@@ -106,9 +106,18 @@ namespace FFXU.Runtime.Saves
         /// <summary>A numbered save whose label the player chose (the sidecar's); otherwise it is "Save N".</summary>
         [NonSerialized] public bool Named;
         [NonSerialized] public string File = "", Thumbnail = "";
+        /// <summary>The player's note for this save (lane B473): one line in the sidecar, at most
+        /// <see cref="SaveLibrary.MaxNote"/> letters, empty when there is none.</summary>
+        public string note = "";
         public string Id => id;
         public string Label => label;
+        /// <summary>The note as shown; never null (sidecars from before notes have none).</summary>
+        public string Note => note ?? "";
+        /// <summary>Whether the player pinned this quick save with Pin.</summary>
         public bool Kept => kept;
+        /// <summary>Whether rotation never drops this save: pinned by the player, or carrying a note (the note's pin
+        /// goes when the note is cleared; the player's own pin is theirs to take off).</summary>
+        public bool Pinned => kept || Note.Length != 0;
         /// <summary>A quick save's short name ("Q-23"), or empty for numbered saves and legacy quick saves without a sequence.</summary>
         public string ShortName => !Stock && sequence > 0 ? "Q-" + sequence.ToString(CultureInfo.InvariantCulture) : "";
         public SaveHeader? Header { get; internal set; }
@@ -162,6 +171,8 @@ namespace FFXU.Runtime.Saves
         /// <summary>The label a quick save gets, and the longest label a save can have.</summary>
         public const string QuickLabel = "Quick save";
         public const int MaxLabel = 48;
+        /// <summary>The longest note a save can have.</summary>
+        public const int MaxNote = 120;
         /// <summary>Monotonic counter of quick-save sequence numbers, stored beside the quick saves in <c>anywhere/quick/</c>.</summary>
         internal const string CounterFile = "counter.txt";
         /// <summary>How the quick save made before a load is labelled ("Before loading Save 3"), and how many of them
@@ -172,7 +183,8 @@ namespace FFXU.Runtime.Saves
         /// <summary>Tests: called between the steps of a numbered write (each one a whole file or one rename), so a
         /// test can look at what a stop at that moment would leave on the disk.</summary>
         internal static Action<string>? StepForTest;
-        /// <summary>How many quick saves rotate (the oldest that is not pinned goes first). 1 to 99; the default is 10.
+        /// <summary>How many quick saves rotate (the oldest that is not pinned, by the player or by a note, goes
+        /// first). 1 to 99; the default is 10.
         /// Lowering it removes nothing at once: each new quick save removes at most one old one.</summary>
         public int QuickSlots { get => _quickSlots; set => _quickSlots = Math.Max(1, Math.Min(99, value)); }
         private readonly string _root, _quick;
@@ -401,7 +413,7 @@ namespace FFXU.Runtime.Saves
                 SaveEntry? oldest = null;
                 foreach (var old in entries)
                 {
-                    if (old.Kept || old.undo != entry.undo) continue;
+                    if (old.Pinned || old.undo != entry.undo) continue; // pinned by the player, or carrying a note
                     ++count;
                     if (old.Id != protect) oldest = old;
                 }
@@ -437,9 +449,49 @@ namespace FFXU.Runtime.Saves
         }
 
         /// <summary>Pins a quick save (it no longer rotates) and sets its label.</summary>
-        public void Keep(SaveEntry entry, string label) => Edit(entry, label, true);
-        /// <summary>Pins or unpins a quick save; its label stays.</summary>
-        public void SetKept(SaveEntry entry, bool kept) => Edit(entry, entry.label, kept);
+        public void Keep(SaveEntry entry, string label) => Edit(entry, label, true, null);
+        /// <summary>Pins or unpins a quick save; its label and note stay.</summary>
+        public void SetKept(SaveEntry entry, bool kept) => Edit(entry, null, kept, null);
+
+        /// <summary>A note as it is stored (lane B473): one line, at most <see cref="MaxNote"/> letters. Line breaks,
+        /// tabs and other blanks each become one space, and runs of them one space; control characters go, and so does
+        /// a character outside the Basic Multilingual Plane (an emoji): both of its UTF-16 halves are met one at a time
+        /// here and each is dropped. A note is typed on one line and shown on one (a list row) or wrapped (the
+        /// details), so it never breaks a layout.</summary>
+        public static string CleanNote(string? note)
+        {
+            var text = new System.Text.StringBuilder();
+            bool space = false;
+            foreach (char c in note ?? "")
+            {
+                if (char.IsSurrogate(c)) continue;
+                if (char.IsWhiteSpace(c)) { space = text.Length > 0; continue; }
+                if (char.IsControl(c)) continue;
+                if (space) { text.Append(' '); space = false; }
+                text.Append(c);
+            }
+            if (text.Length <= MaxNote) return text.ToString();
+            // every character left is one UTF-16 unit (the halves of a pair were dropped above), so the cut is safe
+            return text.ToString(0, MaxNote).TrimEnd(); // the cut may land just after a space
+        }
+
+        /// <summary>
+        /// Sets a save's note (lane B473; the sidecar's: the game's file is never touched). An empty note clears it.
+        /// A quick save with a note is never rotated out (<see cref="SaveEntry.Pinned"/>); the note does not touch the
+        /// player's own pin, and clearing it leaves that pin as the player set it. A numbered save gets or keeps a
+        /// sidecar beside it, as for a name. The autosave has no note: the game rewrites it.
+        /// </summary>
+        public void SetNote(SaveEntry entry, string? note)
+        {
+            note = CleanNote(note);
+            if (!entry.Stock) { Edit(entry, null, null, note); return; }
+            lock (_gate)
+            {
+                var (directory, slot, file) = NumberedFile(entry);
+                if (slot == 0) throw new IOException("The autosave can't be noted.");
+                EditNumberedSidecar(directory, file, null, note);
+            }
+        }
 
         /// <summary>A label as it is stored: one line, trimmed, at most <see cref="MaxLabel"/> characters.</summary>
         public static string CleanLabel(string? label)
@@ -459,29 +511,42 @@ namespace FFXU.Runtime.Saves
         public void Rename(SaveEntry entry, string label)
         {
             label = CleanLabel(label);
-            if (!entry.Stock) { Edit(entry, label.Length == 0 ? QuickLabel : label, entry.kept); return; }
+            if (!entry.Stock) { Edit(entry, label.Length == 0 ? QuickLabel : label, null, null); return; }
             lock (_gate)
             {
                 var (directory, slot, file) = NumberedFile(entry);
                 if (slot == 0) throw new IOException("The autosave can't be renamed.");
-                string path = file + ".json";
-                var sidecar = new SaveEntry();
-                if (SidecarExists(path))
-                {
-                    if (!IsPlain(path, false) || new FileInfo(path).Length > 65536) throw new IOException("Save sidecar must be a regular file.");
-                    try { sidecar = JsonUtility.FromJson<SaveEntry>(System.IO.File.ReadAllText(path)) ?? new SaveEntry(); }
-                    catch (ArgumentException) { sidecar = new SaveEntry(); }
-                }
-                sidecar.version = 1; sidecar.label = label;
-                string temp = Path.Combine(directory, ".edit-" + Guid.NewGuid().ToString("N"));
-                try
-                {
-                    WriteDurable(temp, System.Text.Encoding.UTF8.GetBytes(JsonUtility.ToJson(sidecar)));
-                    if (SidecarExists(path)) System.IO.File.Replace(temp, path, null);
-                    else System.IO.File.Move(temp, path);
-                }
-                finally { if (System.IO.File.Exists(temp)) System.IO.File.Delete(temp); }
+                EditNumberedSidecar(directory, file, label, null);
             }
+        }
+
+        /// <summary>
+        /// Rewrites a numbered save's sidecar beside its file with what the call gives (null: the field stays as
+        /// stored, from an edit made on another screen), keeping the rest: the details FFXU shows. A sidecar that
+        /// cannot be read starts over, as a save with no sidecar does.
+        /// </summary>
+        private static void EditNumberedSidecar(string directory, string file, string? label, string? note)
+        {
+            string path = file + ".json";
+            var sidecar = new SaveEntry();
+            if (SidecarExists(path))
+            {
+                if (!IsPlain(path, false) || new FileInfo(path).Length > 65536) throw new IOException("Save sidecar must be a regular file.");
+                try { sidecar = JsonUtility.FromJson<SaveEntry>(System.IO.File.ReadAllText(path)) ?? new SaveEntry(); }
+                catch (ArgumentException) { sidecar = new SaveEntry(); }
+            }
+            sidecar.version = 1;
+            sidecar.note = CleanNote(sidecar.note);
+            if (label != null) sidecar.label = CleanLabel(label);
+            if (note != null) sidecar.note = CleanNote(note);
+            string temp = Path.Combine(directory, ".edit-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                WriteDurable(temp, System.Text.Encoding.UTF8.GetBytes(JsonUtility.ToJson(sidecar)));
+                if (SidecarExists(path)) System.IO.File.Replace(temp, path, null);
+                else System.IO.File.Move(temp, path);
+            }
+            finally { if (System.IO.File.Exists(temp)) System.IO.File.Delete(temp); }
         }
 
         private (string Directory, int Slot, string File) NumberedFile(SaveEntry entry)
@@ -519,15 +584,25 @@ namespace FFXU.Runtime.Saves
             }
         }
 
-        private void Edit(SaveEntry entry, string label, bool kept)
+        /// <summary>
+        /// Rewrites a quick save's sidecar from what is on the disk, changing what the call gives (null: as stored),
+        /// so an entry read before another edit never puts an old name, pin or note back.
+        /// </summary>
+        private void Edit(SaveEntry entry, string? label, bool? kept, string? note)
         {
             lock (_gate)
             {
                 var dir = EntryDirectory(entry);
                 var sidecar = Path.Combine(dir, "save.json");
                 if (!IsPlain(sidecar, false)) throw new IOException("Missing save details.");
-                var edited = new SaveEntry { id = entry.id, label = CleanLabel(label), kept = kept,
-                    saved = entry.saved, metadata = entry.metadata, sequence = entry.sequence, undo = entry.undo };
+                var stored = ReadSidecar(sidecar);
+                var edited = new SaveEntry
+                {
+                    id = entry.id, label = CleanLabel(label ?? stored?.label ?? entry.label), kept = kept ?? stored?.kept ?? entry.kept,
+                    note = CleanNote(note ?? stored?.note ?? entry.note), saved = stored?.saved ?? entry.saved,
+                    metadata = stored?.metadata ?? entry.metadata, sequence = stored?.sequence ?? entry.sequence,
+                    undo = stored?.undo ?? entry.undo,
+                };
                 var temp = Path.Combine(dir, ".edit-" + Guid.NewGuid().ToString("N"));
                 try
                 {
@@ -536,6 +611,20 @@ namespace FFXU.Runtime.Saves
                 }
                 finally { if (System.IO.File.Exists(temp)) System.IO.File.Delete(temp); }
             }
+        }
+
+        /// <summary>A quick save's sidecar as stored (version 1), or null when it is not there or cannot be read.</summary>
+        private static SaveEntry? ReadSidecar(string path)
+        {
+            if (!IsPlain(path, false) || new FileInfo(path).Length > 65536) return null;
+            try
+            {
+                var stored = JsonUtility.FromJson<SaveEntry>(System.IO.File.ReadAllText(path));
+                return stored is { version: 1 } ? stored : null;
+            }
+            catch (ArgumentException) { return null; }
+            catch (IOException) { return null; }
+            catch (UnauthorizedAccessException) { return null; }
         }
 
         public void Delete(SaveEntry entry)
@@ -749,6 +838,7 @@ namespace FFXU.Runtime.Saves
                     var entry = JsonUtility.FromJson<SaveEntry>(System.IO.File.ReadAllText(path));
                     if (entry == null || entry.version != 1 || entry.id != id ||
                         !DateTime.TryParseExact(entry.saved, "O", CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out _)) continue;
+                    entry.note = CleanNote(entry.note); // empty in a sidecar from before notes
                     SetPaths(entry, dir);
                     using var reader = new BinaryReader(System.IO.File.OpenRead(entry.File));
                     if (reader.BaseStream.Length != SaveSize) continue;
@@ -915,7 +1005,9 @@ namespace FFXU.Runtime.Saves
                     {
                         entry.metadata = sidecar.metadata;
                         string label = CleanLabel(sidecar.label);
+                        // the autosave is the game's: no name and no note of its own
                         if (slot != 0 && label.Length != 0) { entry.label = label; entry.Named = true; }
+                        if (slot != 0) entry.note = CleanNote(sidecar.note);
                     }
                 }
                 catch (ArgumentException) { }
@@ -960,12 +1052,13 @@ namespace FFXU.Runtime.Saves
                 }
                 string target = SlotPath(directory, slot);
                 string staged = Path.Combine(directory, ".write-" + Guid.NewGuid().ToString("N"));
-                // saving over a save the player named keeps its name
+                // saving over a save the player named or noted keeps its name and its note
                 string kept = overwrite is { Named: true } ? CleanLabel(overwrite.label) : "";
+                string note = overwrite != null && overwrite.Note.Length > 0 ? CleanNote(overwrite.note) : "";
                 var sidecars = new[]
                 {
-                    (Suffix: ".json", Bytes: metadata == null && kept.Length == 0 ? null : System.Text.Encoding.UTF8.GetBytes(
-                        JsonUtility.ToJson(new SaveEntry { metadata = metadata ?? "", label = kept }))),
+                    (Suffix: ".json", Bytes: metadata == null && kept.Length == 0 && note.Length == 0 ? null : System.Text.Encoding.UTF8.GetBytes(
+                        JsonUtility.ToJson(new SaveEntry { metadata = metadata ?? "", label = kept, note = note }))),
                     (Suffix: ".png", Bytes: thumbnail),
                 };
                 // Publish sidecars first, then commit the game file. Readers of this
@@ -1141,7 +1234,7 @@ namespace FFXU.Runtime.Saves
                 sourcePicture = Path.Combine(quick, "preview.png");
                 string label = CleanLabel(entry.label);
                 details = System.Text.Encoding.UTF8.GetBytes(JsonUtility.ToJson(
-                    new SaveEntry { metadata = entry.metadata, label = label == QuickLabel ? "" : label }));
+                    new SaveEntry { metadata = entry.metadata, label = label == QuickLabel ? "" : label, note = CleanNote(entry.note) }));
                 EnsureDirectory(Path.Combine(_root, "anywhere"));
             }
             var directory = StockDirectory(classic) ?? throw new IOException("This book has no folder yet.");

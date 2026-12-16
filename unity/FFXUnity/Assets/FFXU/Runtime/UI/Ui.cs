@@ -85,6 +85,8 @@ namespace FFXU.Runtime.UI
             SubtitleBoldFont = bold;
         }
         private BattleHudView _hud;
+        /// <summary>Lane B472: the battle's screen UI, for the checks (the numbers it draws).</summary>
+        internal BattleHudView BattleHud => _hud;
         private FieldMenuBackdrop _fieldBackdrop;
         private FieldMenuView _field;
         private SaveLoadView _legacySaves;
@@ -1505,6 +1507,7 @@ namespace FFXU.Runtime.UI
 
         private void OnDestroy()
         {
+            LivePicture.Clear(); // lane B471: every picture's slot goes with the panel
             SaveCapture.Dispose();
             if (_saveNoticePicture?.image is Texture2D picture) Destroy(picture);
             if (Instance == this)

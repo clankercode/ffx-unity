@@ -1208,6 +1208,8 @@ namespace FFXU.Modding
             public float Scale, DefAx, DefAy;
             public ModShow Show;
             public int ClearSeq;
+            /// <summary>The battler the float's group followed (-1 none): it leaves when that slot's holder changes.</summary>
+            public int Follow;
             public bool Active;
         }
 
@@ -1217,7 +1219,7 @@ namespace FFXU.Modding
         public ref Entry At(int index) => ref _entries[index];
 
         public void Detach(string modId, HudFloatChannel channel, Rect drawnRect, float scale, float defAx, float defAy, double now,
-            string groupId = "", string channelKey = "", ModShow show = ModShow.Battle, int clearSeq = 0)
+            string groupId = "", string channelKey = "", ModShow show = ModShow.Battle, int clearSeq = 0, int follow = -1)
         {
             if (channel == null || channel.Remaining(now) <= 0.0) return;
             int pick = -1;
@@ -1245,8 +1247,18 @@ namespace FFXU.Modding
                 DefAy = defAy,
                 Show = show,
                 ClearSeq = clearSeq,
+                Follow = follow,
                 Active = true,
             };
+        }
+
+        /// <summary>Lane B472: the detached floats whose group followed this battler (its slot has another holder now).</summary>
+        public void ClearFollow(int battler)
+        {
+            for (int i = 0; i < MaxDetached; i++)
+            {
+                if (_entries[i].Active && _entries[i].Follow == battler) _entries[i] = default;
+            }
         }
 
         public bool TryPromote(string modId, string groupId, string channelKey, int value, ModHudFloatKind kind,

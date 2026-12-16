@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-// FFXU (lane B436, jecht-sphere-map): the C ABI of the Jecht Spheres placed in the rooms.
+// FFXU (lane B436, jecht-sphere-map; lane B485, jecht-sphere-ten): the C ABI of the Jecht Spheres: the ones a
+// room's event script places, and the story's tenth.
 //
 // Header block: native/include/ffx_unity_map.h.
 
-//! What mods read about the Jecht Spheres: the ones a room's event script places, and the save's bits.
+//! What mods read about the Jecht Spheres: the ones a room's event script places, the save's bits, and the story's.
 use std::sync::Arc;
 
 use ffx_bridge::Mem as _;
@@ -11,7 +12,7 @@ use ffx_host::arena::{Arena, ArenaMem};
 
 use super::with_game;
 use crate::game::Game;
-use crate::jecht_spheres::{FLAGS, PLACED_MASK as MASK, taken, total};
+use crate::jecht_spheres::{FLAGS, PLACED_MASK as MASK, all_total, held, tenth};
 
 /// `g_SaveData` (`0x0112ca90`); ATEL storage-0 starts `+0x1ec` later.
 const SAVE_DATA: u32 = 0x0112_ca90;
@@ -96,17 +97,20 @@ pub unsafe extern "C" fn ffxu_jecht_spheres(
     }
 }
 
-/// Lane B436 (jecht-sphere-map): how many of the placed spheres the save holds (`*taken_out`), how many are
-/// placed (`*total_out`) and which: bit `n` of `*mask_out` is sphere `n`'s flag (`n = 0..=8`). Returns 1 on success,
-/// 0 on invalid arguments or before the game runs.
+/// Lane B436 (jecht-sphere-map; lane B485, jecht-sphere-ten): how many of the ten spheres the save holds
+/// (`*taken_out`: the nine placed and the story's), how many there are (`*total_out`: 10), which placed ones (bit
+/// `n` of `*mask_out` is placed sphere `n`'s flag, `n = 0..=8`) and whether the story's is held (`*tenth_out`: 1
+/// once `story_progress` reached the Spring scene's end). Returns 1 on success, 0 on invalid arguments or before
+/// the game runs.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ffxu_jecht_sphere_progress(
     g: *mut Game,
     taken_out: *mut i32,
     total_out: *mut i32,
     mask_out: *mut u32,
+    tenth_out: *mut i32,
 ) -> i32 {
-    if g.is_null() || taken_out.is_null() || total_out.is_null() || mask_out.is_null() {
+    if g.is_null() || taken_out.is_null() || total_out.is_null() || mask_out.is_null() || tenth_out.is_null() {
         return 0;
     }
     unsafe {
@@ -114,11 +118,14 @@ pub unsafe extern "C" fn ffxu_jecht_sphere_progress(
             let Some(shared) = g.shared().filter(|_| g.running()) else {
                 return 0;
             };
-            let flags = bytes(shared.arena());
+            let arena = shared.arena();
+            let flags = bytes(arena);
+            let story = read::<u16>(arena, STORY).unwrap_or(0);
             // SAFETY: caller passes valid writable pointers.
-            *taken_out = i32::try_from(taken(flags)).unwrap_or(i32::MAX);
-            *total_out = i32::try_from(total()).unwrap_or(i32::MAX);
+            *taken_out = i32::try_from(held(flags, story)).unwrap_or(i32::MAX);
+            *total_out = i32::try_from(all_total()).unwrap_or(i32::MAX);
             *mask_out = u32::from(flags[0] & MASK[0]) | u32::from(flags[1] & MASK[1]) << 8;
+            *tenth_out = i32::from(tenth(story));
             1
         })
     }

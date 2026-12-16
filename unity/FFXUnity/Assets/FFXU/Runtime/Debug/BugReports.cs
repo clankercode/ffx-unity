@@ -786,7 +786,11 @@ namespace FFXU.Runtime
         {
             // At the rail's own size when it is known (it is from the first frame on): the Esc menu's rail keeps the
             // still's targets at that size, so none are made here, and the rail's still is still where it was.
-            var (across, down) = RoomMap.MapView.StillSize?.Invoke() ?? (0, 0);
+            // Lane B471: the still as its maker last made it. Asked for at another size (640x360 while the rail has none:
+            // shut, or on a page that hides it), the room map frees the still the rail's picture shows, and Back on Home
+            // found its box as it drew for: the owner's white box. A size is asked for only when there is none yet.
+            var (across, down) = RoomMap.MapView.KeptStillSize;
+            if (across < 8 || down < 8) (across, down) = RoomMap.MapView.StillSize?.Invoke() ?? (0, 0);
             if (across < 8 || down < 8) (across, down) = (MapWidth, MapWidth * 9 / 16);
             RoomMap.MapView? view = RoomMap.MapView.Instance;
             RenderTexture? map;

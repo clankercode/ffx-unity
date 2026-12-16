@@ -286,9 +286,10 @@ namespace FFXU.Tests
                 Assert.That(body.GetShaderPassEnabled("ShadowCaster"), Is.True);
                 ShadowSettings.Material(mapBlend, "map");
                 // lane B401: a map's blended material with a cut and the depth write is a cut surface (grass tufts): it
-                // takes the shadow; it still never casts through the map's rule
+                // takes the shadow. Lane B474: it has the caster pass (clipped by its cut), but a part of cut cards alone
+                // still never casts whole (ShadowSettings.HasMapShadowMaterial needs a solid material)
                 Assert.That(mapBlend.GetFloat("_ShadowReceive"), Is.EqualTo(1), "a map's cut blended surface receives (B401)");
-                Assert.That(mapBlend.GetShaderPassEnabled("ShadowCaster"), Is.False);
+                Assert.That(mapBlend.GetShaderPassEnabled("ShadowCaster"), Is.True, "a cut map surface has the caster pass (B474)");
             }
             finally
             {

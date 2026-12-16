@@ -196,6 +196,26 @@ namespace FFXU.Modding
         public readonly int[] ArenaSpecies = new int[FFXU.Interop.FfxGame.CaptureRows];
         /// <summary>A capture count or the list changed since the last update (set by the runtime, read by the host).</summary>
         public int ArenaVersion;
+
+        // ---- API 41 (lane B473) ----
+        /// <summary>
+        /// The arena list's own monster per row (the kernel's number, <c>mNNN</c>; 0 where the list has none), by the
+        /// list's row: read from the running game once a save is loaded, so it does not change with the counts.
+        /// <see cref="ArenaMonstersVersion"/> moves when it was read.
+        /// </summary>
+        public bool ArenaMonstersKnown;
+        public readonly int[] ArenaMonsters = new int[FFXU.Interop.FfxGame.CaptureRows];
+        public int ArenaMonstersVersion;
+        /// <summary>
+        /// The arena fiends of the region the room lies in: <see cref="ArenaRegionRows"/> holds their rows (the arena
+        /// list's, 0-based) in the list's order with a name each, and <see cref="ArenaRegionArea"/> the Area Conquest
+        /// area (2..14; 0 outside regions with arena fiends). <see cref="ArenaRegionKnown"/> once the room's
+        /// encounters and the arena list were both read; <see cref="ArenaRegionVersion"/> moves when any of it changes.
+        /// </summary>
+        public bool ArenaRegionKnown;
+        public int ArenaRegionArea, ArenaRegionVersion;
+        public readonly List<int> ArenaRegionRows = new List<int>();
+        public readonly List<string> ArenaRegionNames = new List<string>();
         /// <summary>One of the first three party members (battle party in battle, front line outside it) has a Capture weapon.</summary>
         public bool CaptureReady;
         /// <summary>Each of those three: its character index (-1 empty) and whether its weapon has Capture.</summary>
@@ -350,7 +370,29 @@ namespace FFXU.Modding
         private readonly List<Seen> _next = new List<Seen>(16);
         private bool _seeded;
 
-        public void Reset() { _prev.Clear(); _next.Clear(); _seeded = false; }
+        public void Reset() { _prev.Clear(); _next.Clear(); _seeded = false; _battleUpdates = -1; }
+
+        /// <summary>
+        /// Lane B472: how many game updates a battle's start announces nothing for (one second of the game's: no blow
+        /// lands while a battle begins).
+        /// </summary>
+        public const int BattleStartGraceUpdates = 30;
+
+        private long _battleUpdates = -1;
+
+        /// <summary>
+        /// Lane B472: a battle began. A number the game still lists in this battle's first updates may be one alive
+        /// when the last battle's updates stopped: a battle begun from the field empties the list
+        /// (<c>MsNumberGetMem</c>, after <c>MsBattleFree</c>; <c>MsNumberInit</c> itself runs once, at the game's
+        /// start), an event battle is begun without either, and no live run has carried one. The battle's first
+        /// updates announce nothing and only remember, so such a number is never a blow of this battle.
+        /// </summary>
+        public void BattleStarted() { _battleUpdates = 0; }
+
+        /// <summary>
+        /// Lane B472: the battle's first updates (see <see cref="BattleStarted"/>), counted as the game's are.
+        /// </summary>
+        public bool InGrace => _battleUpdates >= 0 && _battleUpdates < BattleStartGraceUpdates;
 
         public void BeginUpdate()
         {
@@ -370,16 +412,65 @@ namespace FFXU.Modding
                 if (best < 0 || p.Age > _prev[best].Age) best = i;
             }
             if (best >= 0) { var p = _prev[best]; p.Matched = true; _prev[best] = p; return false; }
-            if (!_seeded) return false;
+            if (!_seeded || InGrace) return false;
             long maxNewAge = deltaUpdates > 1 ? deltaUpdates + 1 : 2;
             return age <= maxNewAge;
         }
 
-        public void EndUpdate()
+        /// <summary>
+        /// The update is over. Out of battle (<paramref name="inBattle"/> false) the last in-battle set stays as the
+        /// past (lane B472): a number the game still lists when the next battle begins is known, not new.
+        /// <paramref name="updates"/> is how many game updates this read holds (one at most speeds, more folded into a
+        /// frame at x8 or on a long frame): the battle's start grace is counted in them, as the game ages its numbers,
+        /// not in reads (its review: counted in reads, the grace was four times as long at x8).
+        /// </summary>
+        public void EndUpdate(bool inBattle = true, long updates = 1)
         {
+            if (!inBattle) return;
             _prev.Clear();
             _prev.AddRange(_next);
             _seeded = true;
+            if (_battleUpdates >= 0) _battleUpdates += updates > 1 ? updates : 1;
+        }
+    }
+
+    /// <summary>
+    /// Lane B472: who holds each enemy slot (20 up). A slot that now lists another monster, or one that stands again
+    /// after it fell or left, is a new target: what was drawn for the old one must go.
+    /// </summary>
+    public sealed class SlotHolders
+    {
+        public const int First = 20, Count = 20;
+
+        private readonly int[] _id = new int[Count];
+        private readonly bool[] _dead = new bool[Count], _listed = new bool[Count];
+
+        public void Reset()
+        {
+            for (int i = 0; i < Count; i++) { _id[i] = 0; _dead[i] = false; _listed[i] = false; }
+        }
+
+        public void BeginUpdate()
+        {
+            for (int i = 0; i < Count; i++) _listed[i] = false;
+        }
+
+        /// <summary>One listed battler of this update; true when another monster (or a raised one) took its slot.</summary>
+        public bool Note(int battler, int monsterId, bool dead)
+        {
+            int i = battler - First;
+            if (monsterId <= 0 || i < 0 || i >= Count) return false;
+            bool replaced = !dead && _id[i] > 0 && (_id[i] != monsterId || _dead[i]);
+            _id[i] = monsterId;
+            _dead[i] = dead;
+            _listed[i] = true;
+            return replaced;
+        }
+
+        /// <summary>A holder the update did not list is gone: its kind coming back is a new target.</summary>
+        public void EndUpdate()
+        {
+            for (int i = 0; i < Count; i++) if (!_listed[i]) _dead[i] = true;
         }
     }
 
