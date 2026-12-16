@@ -85,6 +85,8 @@ namespace FFXU.Runtime.UI
             SubtitleBoldFont = bold;
         }
         private BattleHudView _hud;
+        /// <summary>Lane B472: the battle's screen UI, for the checks (the numbers it draws).</summary>
+        internal BattleHudView BattleHud => _hud;
         private FieldMenuBackdrop _fieldBackdrop;
         private FieldMenuView _field;
         private SaveLoadView _legacySaves;
