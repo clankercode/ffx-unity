@@ -2786,6 +2786,11 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      Capture helper › "Captured effect" swaps the ring for a net.
      Result:
 
+400. **Menus after F4 auto battle** (lead fix 31e6a2dbd, your 2026-12-16 report on 208). Fight a battle with F4 auto
+     battle on, then back in the field open the Triangle menu, a shop or the Monster Arena: they show and take keys as
+     before (in 208 they vanished until the game was held).
+     Result:
+
 ## Done
 
 291. **Zanarkand cloister skip lands you at Spectral Keeper** (B321 zanarkand-cloister, 0c1f5f322). Enter the Zanarkand

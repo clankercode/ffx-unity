@@ -3983,3 +3983,12 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   flooding mod can end another mod's live word early (review suggests a per-mod cap); (c) OVERKILL compared by reading
   and a layout pin only, never side by side on a build; (d) run folders checked
   2026-12-16: none left on x-boss or x-left.
+- Lead fix 31e6a2dbd (owner report on build 208, nagi00_a): the B430 merge 6e4cc34de left `ffxu_autobattle_state`
+  without its `[DllImport]`, so with F4 auto battle on every call threw "Method has zero rva"; the battle HUD's tick
+  failed every update (field menu, shops, arena and messages stopped drawing; FFXU's own input switched off), and
+  `BattleData.AutoBattleWanted` stayed true after the battle. Guards: NativeExportsTests.EveryExternMethodHasAnImport
+  (red 48/49 without the fix, green 50/50) and SmartAutobattleReviewTests.TheWantedFlagIsClearedOutsideABattle.
+  Owner check 400. Follow-ups: (a) one failing view in Ui.LateUpdateCore stops every view after it: tick each view in
+  its own try so a fault stays in its own view; (b) interop readers catch only EntryPointNotFoundException; a shared
+  native-call wrapper could also catch BadImageFormatException and log once; (c) land-batch could fail on a CS0626
+  warning in the compile log.
