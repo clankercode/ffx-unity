@@ -1230,6 +1230,21 @@ The game's message windows fade by the game's own opening and closing: the drawn
   owner character, marks worn pieces, and carries sell prices from `arms_rate.bin`.
   The tutorial pages: Triangle › Aeons (slot 7) and Customize (slot 9) are drawn from the game's state (`ffxu_extra_menus_state`), and any other tutorial step gets a frame with its help line. "Skip tutorial" (lower left, End, pad L3) ends the tutorial through the cutscene skip's tutorial path. Settings › Game › "Story tutorials: Skip" (default) skips each one as it opens; command line `--tutorial-skip=on|off` (automated runs default to off).
 - `--selftest-button-prompt --language=en --assume-focus [--prompt-line=TEXT] [--prompt-shots=DIR]` takes pictures of a button prompt for the keyboard, an Xbox pad and a PlayStation pad, and fails when a label is missing. Use `--prompt-line='{09:30}{0b:32}: Go down.'`, which draws that line in the check's own window at the title. Without it, the check plays from New Game until a prompt appears, which the opening does not reach within its time limit.
+  Lane B403: add `--prompt-bare` to draw `--prompt-line` as a plateless heavy line instead (a line whose text
+  names keys among its words is then drawn with a badge behind each key, on the line's baseline), and
+  `--prompt-line` may hold several lines (a real newline between them): the Zanarkand Dome's warp list,
+  `{09:30}`, a blank line, then `{07:e4}{0b:41}: Chamber of the Fayth` and more such lines, is drawn as the key
+  hint's block (lane B361's, as the swim hint is). Still names stay `prompt-{keyboard,xbox,playstation}.png`;
+  `--look=classic|remastered` picks the look. Add `--prompt-pitched` to draw the line in a window laid out at the
+  game's line pitch, as a blitzball list's window is.
+- **Button code census (lane B403): `tools/button-codes.py`.** Run it as
+  `tools/button-codes.py --game-dir "$(tools/find-game.sh)" [--check] [--shapes] [--json PATH]`: it reads
+  every shipped text table straight from the game's archive (read-only: the event and battle message tables
+  and the kernel string areas, 8 languages) and counts each button icon code (`{0b:c}`: 2622 in 18 arguments,
+  all one FFXU draws an icon for). `--check` exits 1 when the game uses a code FFXU does not know
+  (`ButtonCodes.cs`), so a new table can never add one unseen; `--shapes` counts the codes by how their line's
+  keys sit (a key-hint block, a list in columns, a sentence). Nothing is written outside `--json`.
+
 
 ## Battle results backdrop check
 

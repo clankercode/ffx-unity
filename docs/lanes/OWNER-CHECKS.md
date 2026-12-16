@@ -2840,6 +2840,20 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      kind with one hit: one word says 6/10 and the other 7/10. The capture that fills a kind says 10/10.
      Result:
 
+408. **Mod action lists scroll one row at a time** (B446 mod-actions-scroll, 09ed8f75b). Esc → Mods → a mod with many
+     actions (Save Editor › Ronso Rages): hold the pointer over the list and press Down several times. The cursor
+     moves one row each press and never jumps back. The description and status lines under the list keep their
+     height whatever they say, and their text is as easy to read as the rows.
+     Result:
+
+409. **Game texts show a key badge, not a grey box** (B403 game-text-key-icons, f404da311, your 2026-12-16 reports).
+     Play with a keyboard, then an Xbox and a PlayStation pad, at Interface scale 100 % and 150 %. Wherever a game
+     message, choice, tutorial or blitzball help names a button (the Via Purifico "C: Confirm direction" hint, the
+     blitzball "Press C to select.", the tutorials, the warp list), the button is a small key badge in your device's
+     label and the look's key colour, on the words' baseline, with no grey box and no square brackets. Battle and menu
+     help lines still show `[X]` (B465).
+     Result:
+
 ## Done
 
 291. **Zanarkand cloister skip lands you at Spectral Keeper** (B321 zanarkand-cloister, 0c1f5f322). Enter the Zanarkand
