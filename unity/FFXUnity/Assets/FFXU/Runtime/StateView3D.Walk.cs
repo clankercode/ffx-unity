@@ -14,6 +14,13 @@ namespace FFXU.Runtime
         private int _walkSlot = -1;
         private string _walkVisual = "";
 
+        /// <summary>Self-check (<c>--selftest-walk-model</c>): the slot drawn as another model this frame, or -1.</summary>
+        internal int WalkSlotForTest => _walkSlot;
+
+        /// <summary>Self-check: the pool key of the instance on <paramref name="slot"/>, or null.</summary>
+        internal string? PoolKeyForTest(ushort slot) =>
+            _actors.TryGetValue(slot, out var n) && n.Instance != null ? n.PoolKey : null;
+
         /// <summary>
         /// Picks the walking model for this frame (<see cref="VisualOf"/> reads it). Called once per frame before the
         /// room's actors are matched to instances, so every caller this frame agrees on the leader's model.

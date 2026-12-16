@@ -1853,6 +1853,22 @@ and checks:
 - `--boss-bars-cost=S`: A/B/A/B measurement (S seconds each of `boss-bars` off, on, off, on) of mod CPU/alloc, frame GC
   alloc, main-thread work minus waits, render thread, and GPU frame time.
 
+`--selftest-walk-model=walk|cutscene --devsave=N --assume-focus [--walk-shots=DIR] [--walk-cost=S]
+[--walk-jump=MAP,ENTRANCE]` (lane B483) copies the bundled `walk-model` mod (mod API 38) with `enabled = true` into the
+run's own `<data>/selftest-walk-*` folders and picks its *Walking as* row the way Settings › Mods does. Pictures go to
+`<data>/walk-shots` unless `--walk-shots` says otherwise.
+- `walk` (a save with control, e.g. developer save 7): for each look (Classic, Remastered, Remastered with high-detail
+  field models) and each of Yuna, Auron and Rikku in her FFX-2 thief outfit (plain Rikku without the FFX-2 archive), the
+  leader must be drawn as the choice within 10 s (WalkModel reports `shown`, the leader's slot holds that model's pool
+  key), then walk forward and back with the stick (moved ≥ 2 units, still drawn as the choice): `<member>-<look>.png`.
+  `--walk-cost=S` then measures S seconds each of no choice, Auron, no choice, Auron: main-thread work minus waits,
+  render thread, GPU (mean, p95, p99) and the time between frames beside them. Then a room change (`--walk-jump`,
+  default Besaid village 17,0) must keep Auron (`auron-room-17.png`); Story, and then turning the mod off, must give the
+  story's Tidus back (`mod-off.png`).
+- `cutscene` (a save that starts in a cutscene, e.g. developer save 6): with Auron chosen, no frame before the player has
+  control may draw the leader as Auron (≥ 30 frames with a leader counted; messages are tapped on), pictures
+  `cutscene-1..3.png`; once control comes the leader must turn into Auron within 15 s (`cutscene-control.png`).
+
 ### Followers on the drawn model (lane B146)
 
 `--selftest-follow-smooth --devsave=51 --battle=34,0,4` measures, in a battle with the game's auto-battle keeping
