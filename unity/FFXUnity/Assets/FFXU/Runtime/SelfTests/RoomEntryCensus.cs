@@ -336,18 +336,26 @@ namespace FFXU.Runtime.SelfTests
         /// Lane B479: one-frame flashes after the room is shown: frames where some 1/144 cell of the view differs from both
         /// the frame before and the frame after by at least <paramref name="step"/> (0-255 luma), the same way. A cut,
         /// a fade or a camera move changes cells once and stays, so it is no spike; a frame of wrong texture is.
+        /// B479 review: at 60 fps one capture drawn without a blend stays on screen for two frames, so where a cell's
+        /// next frame (or the one before) is within the step of it, the frame beyond that one is its neighbour: a bad
+        /// capture held for two frames counts as two spike frames, while a fade's held stairs still don't.
         /// Returns how many frames spiked and the largest spike.
         /// </summary>
         internal static (int frames, float max) Spikes(IReadOnlyList<float[]> luma, int shownAt, float step, int cells = Gx * Gy)
         {
             int frames = 0; float max = 0;
-            for (int t = Math.Max(1, shownAt + 1); t + 1 < luma.Count; t++)
+            int first = Math.Max(0, shownAt);
+            for (int t = first + 1; t + 1 < luma.Count; t++)
             {
                 float[] a = luma[t - 1], b = luma[t], c = luma[t + 1];
+                float[]? a2 = t - 2 >= first ? luma[t - 2] : null, c2 = t + 2 < luma.Count ? luma[t + 2] : null;
                 bool hit = false;
                 for (int k = 0; k < cells; k++)
                 {
-                    float d1 = b[k] - a[k], d2 = b[k] - c[k];
+                    float before = a[k], after = c[k];
+                    if (a2 != null && Math.Abs(b[k] - before) < step) before = a2[k];
+                    if (c2 != null && Math.Abs(b[k] - after) < step) after = c2[k];
+                    float d1 = b[k] - before, d2 = b[k] - after;
                     if (d1 * d2 <= 0) continue;
                     float m = Math.Min(Math.Abs(d1), Math.Abs(d2));
                     if (m < step) continue;
