@@ -381,11 +381,13 @@ namespace FFXU.Runtime
 
         private IEnumerator Watch()
         {
-            double limit = GameSettings.Int("selftest-timeout", 600);
+            // counted from here, as every other self-test's is: the player's own start-up is not taken out of the limit
+            // (review: the limit was held against the clock itself, so it ran out that much sooner)
+            double end = Now + GameSettings.Int("selftest-timeout", 600);
             while (!_done)
             {
                 if (GameHost.Instance is { } h && h.Error.Length != 0) { Finish(h.Error); yield break; }
-                if (Now > limit) { Finish($"timed out at {_step} ({Describe()})"); yield break; }
+                if (Now > end) { Finish($"timed out at {_step} ({Describe()})"); yield break; }
                 yield return null;
             }
         }
