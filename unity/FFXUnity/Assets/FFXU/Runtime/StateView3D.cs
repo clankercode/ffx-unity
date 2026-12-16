@@ -983,7 +983,8 @@ namespace FFXU.Runtime
                 : null;
             if (rig != null && shownMap != null)
             {
-                var chainSpecs = Animation.ClothChainDriver.BuildSpecsFromRigMap(driver, shownMap, rig, drapeWithGravity: true, gravity: 98.1f);
+                var chainSpecs = Animation.ClothChainDriver.BuildSpecsFromRigMap(driver, shownMap, rig, drapeWithGravity: true, gravity: 98.1f,
+                    ownMotions: !WalkModel.IsCrossCharacter(n.GameModel, n.Model));
                 n.ClothChains = Animation.ClothChainDriver.Create(driver, rig, n.MappedView, chainSpecs);
                 Debug.Log($"ffx x2-models: retarget {n.GameModel} -> {n.Model} ({rig.Mapped} canonical bones, "
                     + $"{rig.Elements.Length} game elements, hips x{rig.HipsScale:F4}, followers={rig.HelperFollowers}, "

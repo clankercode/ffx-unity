@@ -326,5 +326,63 @@ namespace FFXU.Tests.EditMode
             }
             finally { Object.DestroyImmediate(b.Root); }
         }
+
+        /// <summary>
+        /// FFX-2 Rikku's scarf tails (c007/c107 <c>Hair.0</c>): tied at the back of the head and authored out behind it
+        /// (about 60 deg from hanging), where her own motions start them.
+        /// </summary>
+        private static (Body Body, RigMap Map, string[] Links) ScarfTailBody()
+        {
+            var links = new[] { "tie", "tail1", "tail2", "tail3" };
+            Body b = Build(body =>
+            {
+                var tie = Node(body, "tie", body.ByName[CanonicalRig.Head], new Vector3(0f, 0.3f, 0.6f));
+                var t1 = Node(body, "tail1", tie, new Vector3(0f, -0.9f, 1.4f));
+                var t2 = Node(body, "tail2", t1, new Vector3(0f, -1.0f, 1.3f));
+                Node(body, "tail3", t2, new Vector3(0f, -1.1f, 1.2f));
+            });
+            int El(string n) => b.Driver.Descs[b.Index(n)].Element;
+            Vector3 G(string n) { var p = b.ByName[n].position; return new Vector3(p.x, -p.y, p.z); }
+            var bones = new List<RigMap.Bone>();
+            foreach (var name in CanonicalRig.PersonRequired)
+                bones.Add(new RigMap.Bone(name, El(name), G(name), Quaternion.identity));
+            var chain = new RigMap.Chain("Hair.0", System.Array.ConvertAll(links, El), System.Array.ConvertAll(links, G));
+            var map = RigMap.Create("c007", RigKind.Person, "test", b.Bones.Count, 14f, 0f, 9f, bones.ToArray(),
+                new[] { chain }, System.Array.Empty<RigMap.Socket>(), out string error);
+            Assert.IsNotNull(map, error);
+            return (b, map!, links);
+        }
+
+        /// <summary>Mean angle (deg) of the tail's links from straight down after 2 s standing.</summary>
+        private static float TailAngleAfterStanding(bool ownMotions)
+        {
+            var (b, map, links) = ScarfTailBody();
+            try
+            {
+                var specs = ClothChainDriver.BuildSpecsFromRigMap(b.Driver, map, b.Rig, ownMotions: ownMotions);
+                Assert.That(specs.Count, Is.EqualTo(1));
+                Assert.That(specs[0].HairSpring, Is.EqualTo(ownMotions), "a spring only on the member's own motions");
+                var cloth = ClothChainDriver.Create(b.Driver, b.Rig, b.View, specs)!;
+                const float dt = 1f / 60f;
+                cloth.Tick(null, 0, dt, 1f, cut: true, null, b.Root.transform);
+                for (int f = 1; f <= 120; f++) cloth.Tick(null, 0, dt, 1f, cut: false, null, b.Root.transform);
+                float sum = 0f;
+                for (int i = 1; i < links.Length; i++)
+                    sum += Vector3.Angle(Vector3.down, b.ByName[links[i]].position - b.ByName[links[i - 1]].position);
+                return sum / (links.Length - 1);
+            }
+            finally { Object.DestroyImmediate(b.Root); }
+        }
+
+        [Test]
+        public void HairOnAnotherMembersMotionsHangsInsteadOfStickingOut()
+        {
+            // Lane B483 (walk as Rikku): moved by Tidus's motions, nothing poses her scarf tails, and the hair spring held
+            // them out behind her head as stiff blue strips. On another member's motions hair drapes with gravity.
+            float own = TailAngleAfterStanding(ownMotions: true);
+            float other = TailAngleAfterStanding(ownMotions: false);
+            Assert.Greater(own, 40f, "on her own motions the authored shape (57 deg) is kept (" + own.ToString("F1") + " deg)");
+            Assert.Less(other, 20f, "on another member's motions the tails hang (" + other.ToString("F1") + " deg)");
+        }
     }
 }
