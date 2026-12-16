@@ -101,24 +101,35 @@ namespace FFXU.Runtime.UI
         private static readonly string[] PowerRows = { "Supercharge    Off", "Supercharge    On" };
         private static readonly string[] EncounterRows = { "Encounters    None", "Encounters    Normal", "Encounters    Frequent" };
         private static readonly string[] AutoRows = { "Auto battle    Off", "Auto battle    On" };
-        /// <summary>Lane B290: the Mods page's keys (the filter box shows with many actions).</summary>
-        /* Lane B435: every page also ends in a Back / Resume bar (the mouse clicks it; Down past the last row reaches it). */
-        private const string NavHelp = "    [↓] Back · Resume";
-        private static readonly string[] ModsHelp =
-        {
-            "[Esc] Back    [↑↓] Select    [←→] Button / Fold    [Enter] Run    [Tab] Filter" + NavHelp,
-            "[B] Back    [D-pad] Select    [A] Run    [Y] Filter" + NavHelp,
-            "[○] Back    [D-pad] Select    [×] Run    [△] Filter" + NavHelp,
-        };
-        private static readonly string[] KeyboardHelp = { "[Esc] Close    [↑↓] Select    [Enter] Confirm", "[Esc] Back    [↑↓] Select    [←→] Change    [Enter] Confirm" };
-        private static readonly string[] PadHelp = { "[View] Close    [D-pad] Select    [A] Confirm", "[B] Back    [D-pad] Select or change    [A] Confirm" };
-        private static readonly string[] PlayStationHelp = { "[Share] Close    [D-pad] Select    [×] Confirm", "[○] Back    [D-pad] Select or change    [×] Confirm" };
+        /// <summary>
+        /// Lane B453: the key help as key badges (<see cref="KeyBadgeRow"/>), one set per page kind (Home, a page, the
+        /// Mods page) and device (keyboard, Xbox-style pad, PlayStation pad), built once with their clicks: Close resumes,
+        /// Back goes back, Confirm picks the highlighted row. They replace B290's and B435's "[Esc] Back ..." text lines.
+        /// </summary>
+        private readonly KeyHint[][] _homeHints = new KeyHint[3][], _pageHints = new KeyHint[3][], _modsHints = new KeyHint[3][];
+        private readonly KeyBadgeRow _keys;
+        /// <summary>Lane B453: the breadcrumb (rail top) and Back / Close (the box's top right).</summary>
+        private readonly ShellHeader _shell;
+        /// <summary>Lane B453: "Go to" at the rail's foot: the top-level sections, a click away from any page (the
+        /// owner, 2026-12-16: "list of top level submenus"). Shown where it clears what the rail holds above it.</summary>
+        private readonly VisualElement _goto;
+        private readonly Label[] _gotoItems = new Label[GotoRows.Length];
+        private static readonly HomeRow[] GotoRows = { HomeRow.Saves, HomeRow.Settings, HomeRow.Features, HomeRow.Mods, HomeRow.Quit };
+        private bool _gotoShown = true;
         private const string Applying = "Applying…", Applied = "Applied.", Failed = "Could not apply the change.", NotNow = "Not available now.";
         private readonly VisualElement _dim, _box, _rail, _pause;
         /// <summary>The Esc menu's layer (glass, pages, prompts). Later siblings paint on top of game messages.</summary>
         internal VisualElement Layer => _dim;
-        internal string HelpTextForTest => _help.text;
-        private readonly Label _title, _help, _noteLabel, _pauseTitle;
+        internal string HelpTextForTest => _keys.Text;
+        /// <summary>Lane B453: the shell's parts, for the checks.</summary>
+        internal KeyBadgeRow KeysForTest => _keys;
+        internal ShellHeader HeaderForTest => _shell;
+        internal bool GotoShownForTest => _gotoShown;
+        internal bool ClickGotoForTest(HomeRow row) { int i = Array.IndexOf(GotoRows, row); return i >= 0 && ClickGoto(i); }
+        /// <summary>Lane B453: the shell's layout as the self-check logs it (a "FAULT" in it fails the check).</summary>
+        internal string ShellReport() => ShellChecks.Report(_box, _rail, _title, _shell, _keys, _footer, _goto, _gotoShown, Screen);
+        private readonly Label _title, _noteLabel, _pauseTitle;
+        private readonly VisualElement _footer;
         // Review of B250: drawn only while warming, so the fallback font's atlas holds FallbackGlyphs before any menu.
         private readonly Label _warmGlyphs = new Label(FallbackGlyphs)
         {
@@ -260,7 +271,15 @@ namespace FFXU.Runtime.UI
             _box = Ui.Panel(area, "pc-menu"); _box.AddToClassList("pc-shell"); _box.pickingMode = PickingMode.Position;
             var body = new VisualElement(); body.AddToClassList("pc-body"); _box.Add(body);
             _rail = new VisualElement(); _rail.AddToClassList("pc-rail"); body.Add(_rail);
-            _info = new PauseInfoView(_rail, Ui.Label(_rail, "pc-wordmark", "FFX Unity"), (w, h) => DrawStill?.Invoke(w, h));
+            // lane B453: the breadcrumb is the rail's head (where the wordmark was: "FFX Unity" is its first crumb); Back and
+            // Close sit in the box's top right corner, the same place on every page
+            _shell = new ShellHeader(_rail, _box);
+            _shell.CrumbRow.AddToClassList("pc-wordmark");
+            _shell.Buttons.AddToClassList("pc-shell-buttons");
+            _shell.Back = ShellBack; // what Esc does: one level at a time (a mod's actions → the mods list)
+            _shell.Close = Resume;
+            _shell.CrumbClicked = CrumbClicked;
+            _info = new PauseInfoView(_rail, _shell.CrumbRow, (w, h) => DrawStill?.Invoke(w, h));
             _categories = ui.Menu(_rail, "pc-categories");
             _categories.Present(OptionsPanel.Categories, 0, local: _category);
             var content = new VisualElement(); content.AddToClassList("pc-content"); body.Add(content);
@@ -273,8 +292,6 @@ namespace FFXU.Runtime.UI
             _menu.Present(HomeLabels, 0, local: _select);
             _options = new OptionsPanel(pages, ui);
             _mods = new ModActionsView(pages, ui); // lane B290
-            _mods.Leave = this.Back; // lane B435: the mods pages' Back at the mods list is the menu's own Back
-            _mods.Resume = this.Resume; // ...and their Resume closes the menu
             _options.OpenModActions = () => OpenMods(true);
             _options.EscMusicChanged = RefreshAudioHold; // lane B356
             _options.HandPickedSpeed = NoteHandPickedSpeed; // lane B443
@@ -287,7 +304,15 @@ namespace FFXU.Runtime.UI
                     foreach (var child in row.Children()) child.usageHints |= UsageHints.DynamicColor;
                 });
             _noteLabel = Ui.Label(content, "ui-copy");
-            _help = Ui.Label(_box, "pc-help", KeyboardHelp[0]);
+            _goto = Goto(_rail);
+            // lane B453: the key help as badges in the box's foot (panel-foot: its corners follow the panel's)
+            _footer = new VisualElement { name = "pc-help", pickingMode = PickingMode.Ignore };
+            _footer.AddToClassList("pc-help"); _footer.AddToClassList("panel-foot");
+            _box.Add(_footer);
+            _keys = new KeyBadgeRow(_footer, "pc-keys", 6);
+            BuildHints();
+            _keys.Show(_homeHints[0]);
+            _shell.Buttons.BringToFront(); // order: built once, last child of the box (over the footer and body for clicks), never moved again
             _pause = Ui.Panel(area, "pause", 320); Ui.Center(_pause); _pause.style.top = Length.Percent(38);
             _pauseTitle = Ui.Label(_pause, "pc-heading", PauseTitle(true, false));
             ui.Menu(_pause, "resume").Present(ResumeLabel, 0, local: (_, click) => { if (click) ResumeFromCard(); });
@@ -735,6 +760,7 @@ namespace FFXU.Runtime.UI
             OptionsPanel.Move(_menu.Root, true); OptionsPanel.Move(_categories.Root, false);
             _menu.Present(rows, 0, (int)page, page == Page.Home ? _homeEnabled : null, _select);
             Ui.Text(_title, page.ToString());
+            PresentShell(); // lane B453: each page's crumbs are laid out once while warming
         }
 
         // ---- Input ----
@@ -1050,12 +1076,14 @@ namespace FFXU.Runtime.UI
             if (i.View || i.Pad != 0) _pad = true;
             else if (i.Escape || i.Settings || i.AnyKey) _pad = false;
             _dirty |= _pad != wasPad;
+            // lane B453: the pad's Start (Xbox Menu, PlayStation Options) closes the menu from any page, as View does
+            bool close = i.View || i.Pad == StartPad;
             if (_page == Page.Saves) // lane B14: View closes the menu, but never while a save or load is on its way
-            { if (i.View) { if (SavesBusy?.Invoke() != true) Resume(); } else if (!i.Settings) SavesInput?.Invoke(i); return; }
+            { if (close) { if (SavesBusy?.Invoke() != true) Resume(); } else if (!i.Settings) SavesInput?.Invoke(i); return; }
             if (_page == Page.Rename)
-            { if (i.View) Resume(); else if (!i.Settings) RenameInput?.Invoke(i); return; }
+            { if (close) Resume(); else if (!i.Settings) RenameInput?.Invoke(i); return; }
             if (_page == Page.Quit && (i.Back || i.Settings)) LeftQuit?.Invoke(); // lane B14 (closing: Resume says it)
-            if (i.View || i.Settings && _page == Page.Options) { Resume(); return; }
+            if (close || i.Settings && _page == Page.Options) { Resume(); return; }
             if (_page == Page.Mods) { ModsInput(i); return; } // lane B290
             if (i.Settings) { ShowOptions(); return; }
             if (i.Back) { Back(); return; }
@@ -1256,6 +1284,7 @@ namespace FFXU.Runtime.UI
             bool modsAvailable = ModActions.Count > 0 || ModLogBook.Count > 0; // lane B396: or the mods' log has lines
             if (_homeEnabled[mods] != modsAvailable) { _homeEnabled[mods] = modsAvailable; _dirty = true; }
             if (_page == Page.Mods) { _mods.Tick(); if (_title.text != _mods.Title) _dirty = true; }
+            FitGoto(); // lane B453: the layout of the frame before decides
             if (_page == Page.Quit)
             {
                 // lane B14: "Quick save and quit" only where a quick save can be made
@@ -1286,8 +1315,10 @@ namespace FFXU.Runtime.UI
             OptionsPanel.Move(_menu.Root, !options && _page != Page.Mods);
             OptionsPanel.Move(_categories.Root, options);
             _info.OnPage(options); // lane B111: the rail's map and place stand aside for the categories
-            var help = _pad ? _playStation ? PlayStationHelp : PadHelp : KeyboardHelp;
-            Ui.Text(_help, help[_page == Page.Home ? 0 : 1]);
+            // lane B453: the key badges for the page and the device; the breadcrumb, Back, and the rail's "Go to"
+            var hints = _page == Page.Home ? _homeHints : _page == Page.Mods ? _modsHints : _pageHints;
+            _keys.Show(hints[_pad ? _playStation ? 2 : 1 : 0]);
+            PresentShell();
             string note = _note.Length == 0 && _page == Page.Quit ? _titleRefusal : _note; // lane B418: why the row is grey
             Ui.Text(_noteLabel, note); Ui.Show(_noteLabel, note.Length != 0);
             if (options)
@@ -1299,7 +1330,6 @@ namespace FFXU.Runtime.UI
             if (_page == Page.Mods) // lane B290: the view draws its own rows
             {
                 Ui.Text(_title, _mods.Title);
-                Ui.Text(_help, ModsHelp[_pad ? _playStation ? 2 : 1 : 0]);
                 return;
             }
             var rows = _rows[(int)_page];
@@ -1401,6 +1431,179 @@ namespace FFXU.Runtime.UI
                     break;
             }
         }
+        // ---- lane B453 (esc-menu-shell): the shell's breadcrumb, Back / Close, key badges and "Go to" ----
+
+        /// <summary>The pad's Start button in <see cref="GameInput.PressedPad"/>'s bits.</summary>
+        internal const int StartPad = 16;
+
+        /// <summary>The key badges' sets, one per device (keyboard, Xbox-style pad, PlayStation pad), each built once.</summary>
+        private void BuildHints()
+        {
+            Action close = Resume, back = ShellBack, confirm = ShellConfirm, filter = ShellFilter;
+            for (int d = 0; d < 3; d++)
+            {
+                bool pad = d > 0, ps = d == 2;
+                string backKey = pad ? KeyBadgeRow.PadEast(ps) : KeyBadgeRow.Esc;
+                string okKey = pad ? KeyBadgeRow.PadSouth(ps) : KeyBadgeRow.Enter;
+                string select = pad ? KeyBadgeRow.DPad : KeyBadgeRow.UpDown;
+                var closeHint = new KeyHint(KeyBadgeRow.PadStart(ps), "Close", close);
+                _homeHints[d] = new[]
+                {
+                    new KeyHint(backKey, "Close", close), new KeyHint(select, "Select"), new KeyHint(okKey, "Confirm", confirm),
+                };
+                _pageHints[d] = pad
+                    ? new[] { new KeyHint(backKey, "Back", back), new KeyHint(select, "Select or change"),
+                        new KeyHint(okKey, "Confirm", confirm), closeHint }
+                    : new[] { new KeyHint(backKey, "Back", back), new KeyHint(select, "Select"),
+                        new KeyHint(KeyBadgeRow.LeftRight, "Change"), new KeyHint(okKey, "Confirm", confirm) };
+                _modsHints[d] = pad
+                    ? new[] { new KeyHint(backKey, "Back", back), new KeyHint(select, "Select"), new KeyHint(okKey, "Run", confirm),
+                        new KeyHint(KeyBadgeRow.PadNorth(ps), "Filter", filter), closeHint }
+                    : new[] { new KeyHint(backKey, "Back", back), new KeyHint(select, "Select"),
+                        new KeyHint(KeyBadgeRow.LeftRight, "Button / Fold"), new KeyHint(okKey, "Run", confirm),
+                        new KeyHint(KeyBadgeRow.Tab, "Filter", filter) };
+            }
+        }
+
+        /// <summary>The shell's Back (the top right ←, the Back badge): what Esc does on the page.</summary>
+        private void ShellBack()
+        {
+            if (!_open) return;
+            _dirty = true;
+            // a Controls key capture: Back stops it, as Esc does, and the page stays
+            if (_page == Page.Options && _options.CaptureBinding(true, Key.None, 0)) return;
+            if (_page == Page.Mods) { if (!_mods.Back()) Back(); return; }
+            if (_page == Page.Quit) LeftQuit?.Invoke();
+            Back();
+        }
+
+        private void ShellConfirm() { if (_open) HandleOpenInput(new MenuKeys { Confirm = true }); }
+        private void ShellFilter() { if (_open && _page == Page.Mods) HandleOpenInput(new MenuKeys { Toggle = true }); }
+
+        /// <summary>The breadcrumb and Back for the page: the levels it is in, the last one where it is.</summary>
+        private void PresentShell()
+        {
+            const string H = ShellHeader.Home;
+            switch (_page)
+            {
+                case Page.Home: _shell.Crumbs(0, H); break;
+                case Page.Options: _shell.Crumbs(2, H, "Settings", OptionsPanel.Categories[_options.Category]); break;
+                case Page.Features: _shell.Crumbs(1, H, "Special features"); break;
+                case Page.Parameters: _shell.Crumbs(1, H, "Change parameters"); break;
+                case Page.Confirm: _shell.Crumbs(2, H, "Change parameters"); break;
+                case Page.Quit: _shell.Crumbs(1, H, "Quit"); break;
+                case Page.Mods:
+                    // the level further in names itself: the mod's name, "Filter" or "Logs"
+                    string? deeper = _mods.Current == ModActionsView.Level.Mods ? null : _mods.Crumb;
+                    if (_modsFromOptions) _shell.Crumbs(deeper != null ? 3 : 2, H, "Settings", "Mods", deeper);
+                    else _shell.Crumbs(deeper != null ? 2 : 1, H, "Mods", deeper);
+                    break;
+            }
+            _shell.ShowBack(_page != Page.Home);
+            PresentGoto();
+        }
+
+        /// <summary>A crumb was clicked: the menu goes to that level.</summary>
+        private void CrumbClicked(int index)
+        {
+            if (!_open || _pending != 0) return;
+            _dirty = true;
+            if (index == 0) { LeaveToHome(); return; }
+            switch (_page)
+            {
+                case Page.Options: // "Settings": the category list, any key capture stopped first
+                    _options.CaptureBinding(true, Key.None, 0);
+                    while (_options.Back()) { }
+                    break;
+                case Page.Confirm: _page = Page.Parameters; _cursor = _param; break;
+                case Page.Mods:
+                    if (_modsFromOptions && index == 1) { LeaveMods(); break; } // "Settings", at the Mod actions row
+                    while (_mods.Back()) { } // "Mods": the mods list
+                    break;
+            }
+        }
+
+        /// <summary>Leaves the page for Home, as the pages' own Back would, the cursor on the section left.</summary>
+        private void LeaveToHome()
+        {
+            var at = HomeRow.Resume;
+            switch (_page)
+            {
+                case Page.Options: _options.Hide(); at = HomeRow.Settings; break;
+                case Page.Mods: _mods.Hide(); at = HomeRow.Mods; break;
+                case Page.Features: at = HomeRow.Features; break;
+                case Page.Parameters: case Page.Confirm: at = HomeRow.Parameters; break;
+                case Page.Quit: LeftQuit?.Invoke(); at = HomeRow.Quit; break;
+                case Page.Saves: CloseSaves(); at = HomeRow.Saves; break;
+                case Page.Rename: CloseRename(); at = HomeRow.Rename; break;
+            }
+            _page = Page.Home; _cursor = (int)at; _direct = false; _modsFromOptions = false; _dirty = true;
+            if (_pending == 0) _note = "";
+        }
+
+        /// <summary>"Go to" at the rail's foot: the top-level sections (Home itself lists them, so it is not shown there).
+        /// </summary>
+        private VisualElement Goto(VisualElement rail)
+        {
+            var box = new VisualElement { name = "pc-goto", pickingMode = PickingMode.Ignore, usageHints = UsageHints.DynamicTransform };
+            box.AddToClassList("pc-goto");
+            Ui.Label(box, "pc-goto-head", "Go to");
+            for (int i = 0; i < GotoRows.Length; i++)
+            {
+                int slot = i;
+                var item = Ui.Label(box, "pc-goto-item", HomeLabels[(int)GotoRows[i]]);
+                item.pickingMode = PickingMode.Position;
+                item.usageHints = UsageHints.DynamicColor;
+                item.RegisterCallback<ClickEvent>(e => { if (e.button == 0 && ClickGoto(slot)) e.StopPropagation(); });
+                _gotoItems[i] = item;
+            }
+            rail.Add(box);
+            return box;
+        }
+
+        private bool ClickGoto(int slot)
+        {
+            var row = GotoRows[slot];
+            if (!_open || _pending != 0 || !_homeEnabled[(int)row]) return false;
+            if (_page != Page.Home) LeaveToHome();
+            Select((int)row, true);
+            return true;
+        }
+
+        /// <summary>The section list's marks (here, greyed); whether it shows is <see cref="FitGoto"/>'s.</summary>
+        private void PresentGoto()
+        {
+            var here = _page switch
+            {
+                Page.Options => HomeRow.Settings, Page.Features => HomeRow.Features, Page.Mods => HomeRow.Mods,
+                Page.Quit => HomeRow.Quit, Page.Saves => HomeRow.Saves, _ => HomeRow.Resume,
+            };
+            if (_page == Page.Mods && _modsFromOptions) here = HomeRow.Settings;
+            for (int i = 0; i < _gotoItems.Length; i++)
+            {
+                _gotoItems[i].EnableInClassList("pc-goto-here", GotoRows[i] == here);
+                _gotoItems[i].EnableInClassList("pc-goto-off", !_homeEnabled[(int)GotoRows[i]]);
+            }
+            FitGoto();
+        }
+
+        /// <summary>The list shows on a page other than Home where it clears what the rail holds above it (the
+        /// categories, or the map and the place lines); at a large UI scale in a short window it stands aside. Read from
+        /// the last layout: a compare and, on a change, one translate.</summary>
+        private void FitGoto()
+        {
+            bool show = false;
+            if (_page != Page.Home)
+            {
+                float above = _page == Page.Options ? _categories.ShownBound.yMax : _info.ContentBottom;
+                float top = _goto.worldBound.yMin;
+                show = !float.IsNaN(above) && !float.IsNaN(top) && top >= above + 8;
+            }
+            if (show == _gotoShown) return;
+            _gotoShown = show;
+            OptionsPanel.Move(_goto, show);
+        }
+
         // ---- lane B290 (mod-actions): the Mods page ----
 
         /// <summary>Opens the Mods page, from Home or from Settings › Mods › Mod actions (Back returns there).</summary>
