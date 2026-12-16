@@ -1,5 +1,6 @@
 // FFXU (lane B291, capture-helper): live self-check for mod API 13 and the bundled capture-helper Lua mod.
 // Lane B412: --capture-kill attacks once and checks the CAPTURED float word (mod API 32) against the arena's counts.
+// Lane B452: the word must also name the capture (CAPTURED n/10, n the row's new count).
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -30,8 +31,9 @@ namespace FFXU.Modding
     /// <item><c>--capture-cost=S</c> (either mode): S seconds each of the mod off, on, off, on in the battle: the
     /// mods' own time and allocations, main-thread work minus waits, render thread and GPU (mean, p95, p99).</item>
     /// <item><c>--capture-kill</c> (either mode, lane B412): Supercharge on, then Confirm at each command window until
-    /// a fiend dies. In <c>capture</c> exactly one CAPTURED word must start over the fiend that died (none dropped)
-    /// and its arena row's count must go up by one; in <c>no-capture</c> no word may start and no count may move.
+    /// a fiend dies. In <c>capture</c> exactly one CAPTURED word must start over the fiend that died (none dropped),
+    /// it must read <c>CAPTURED n/10</c> with n its arena row's new count (lane B452), and that count must have gone
+    /// up by one; in <c>no-capture</c> no word may start and no count may move.
     /// Stills <c>TAG-captured-1..4.png</c> over the word; with boss-bars, <c>TAG-overkill-1..2.png</c> and the
     /// OVERKILL float in the log. <see cref="CaptureKill"/>.</item>
     /// </list>
@@ -385,8 +387,9 @@ namespace FFXU.Modding
         /// the CAPTURED word and the arena's counts, and takes stills over the word (straight from the screen, or from
         /// the clip's frames with <c>--capture-clip</c>). A fiend counts as died when one of those alive at the start is
         /// read dead, gone from the list, or off the arena's list (see <see cref="NoteDied"/>). To pass, exactly one
-        /// fiend must have died; in <c>capture</c> exactly one word must have started over it (none dropped) and its arena
-        /// row's count gone up by one; in <c>no-capture</c> no word may start and no count may move. What it found goes
+        /// fiend must have died; in <c>capture</c> exactly one word must have started over it (none dropped), it must
+        /// read <c>CAPTURED n/10</c> with n its arena row's new count (lane B452), and that count must have gone up
+        /// by one; in <c>no-capture</c> no word may start and no count may move. What it found goes
         /// into <see cref="_killLine"/>.
         /// </summary>
         private IEnumerator CaptureKill(GameHost host, ModRuntime mods, bool capture, double deadline)
@@ -418,6 +421,7 @@ namespace FFXU.Modding
             bool dead = false, sawWord = false, sawOverkill = false, secondTap = false, done = false;
             double deadAt = -1, wordSeenAt = -1, wordStart = -1, wordSeenAge = 0f, overkillStart = -1;
             int wordBattler = -1, taps = 0, attacks = 0, wordStill = 0, overkillStill = 0;
+            string wordText = null;
             double nextTapAt = Time.realtimeSinceStartupAsDouble + 0.5;
             double end = Math.Min(deadline - 8.0, Time.realtimeSinceStartupAsDouble + Math.Max(40.0, _clipSeconds + 12.0));
             while (!done && Time.realtimeSinceStartupAsDouble < end)
@@ -443,6 +447,7 @@ namespace FFXU.Modding
                     wordSeenAge = info.Age;
                     wordStart = view.AnimNow - info.Age;
                     wordBattler = info.Battler;
+                    wordText = info.Text;
                     view.CanvasSize(out float cw, out float ch);
                     string where = mods.TryGetBattlerPoints(info.Battler, cw, ch, out var pt)
                         ? $"head=({pt.HeadX:F0},{pt.HeadY:F0}) centre=({pt.CentreX:F0},{pt.CentreY:F0}) reach={pt.Reach:F0} px depth={pt.Depth:F1}"
@@ -539,7 +544,7 @@ namespace FFXU.Modding
             int diedIndex = -1;
             foreach (int idx in deadSet) diedIndex = idx;
             string arena = ArenaChanges(arenaBefore, state);
-            _killLine = $"kill: {deadCount} dead ({deadText}); CAPTURED words started {started}, dropped {dropped}; arena {arena}"
+            _killLine = $"kill: {deadCount} dead ({deadText}); word '{wordText}': CAPTURED words started {started}, dropped {dropped}; arena {arena}"
                 + (sawOverkill ? "; OVERKILL float seen" : "") + $"; {attacks} attack(s), {taps} confirms";
             foreach (string still in stills) Debug.Log("ffx selftest capture-helper: picture " + still);
 
@@ -562,6 +567,10 @@ namespace FFXU.Modding
                 { Finish(false, $"the fiend that died (battler {diedIndex}) did not read as an arena fiend before it died, yet a word played: {_killLine}"); yield break; }
                 if (rowDelta != 1 || sumDelta != 1)
                 { Finish(false, $"the dead fiend's arena row {was.Arena} moved by {rowDelta} and the arena's counts by {sumDelta} in all, not by one: {_killLine}"); yield break; }
+                // Lane B452: the word names the capture, the row's count after it over the arena's maximum
+                string wantText = "CAPTURED " + state.ArenaCaptures[was.Arena] + "/" + FFXU.Interop.FfxGame.CaptureMax;
+                if (wordText != wantText)
+                { Finish(false, $"the word read '{wordText}', not '{wantText}': {_killLine}"); yield break; }
             }
             else
             {
