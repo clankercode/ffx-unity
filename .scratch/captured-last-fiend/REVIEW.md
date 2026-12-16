@@ -1,10 +1,13 @@
-land with follow-ups (head 78e2cb4cf)
+land with follow-ups (head 33fe6a476)
 
 Review B478 captured-last-fiend (glm-5.4, high, review-and-fix), 2026-12-17.
 Lane head fbd63583b, merged with ffxu-dev first (bba762150). One conflict, the capture-helper's
 mod.toml; both sides kept: version 1.3.0, author FFXU, api 32. ffxu-dev had not changed UiOrder,
 BattleEndView or the HUD code since the lane branched, so nothing of it moved under the merge.
-The last commit (78e2cb4cf) changes the self-test only. Everything below was run again at it.
+It moved on during the review (B476 and B480 took owner checks 431 and 432), so it was merged a
+second time (33fe6a476, the head; one conflict, the owner-check list, both sides kept). The second
+merge changes none of the lane's files, so the live runs stand from 78e2cb4cf, the self-test fix;
+compile and the EditMode tests were run again at the head.
 
 ## Findings
 
@@ -49,8 +52,9 @@ The last commit (78e2cb4cf) changes the self-test only. Everything below was run
 
 6. Tests: fail at c59607db8, pass at the head (counts below).
 
-7. Owner check: 425 was taken by B441. The lane's check is now 431, after 430 and before `## Done`,
-   text unchanged, `SHA` left for the lead (e7e17d150). The lane's own REPORT.md still says 425.
+7. Owner check: 425 was taken by B441, and 431 (its first renumbering) by B476 while this review ran.
+   The lane's check is now 433, after 432 (B480) and before `## Done`, text unchanged, `SHA` left for
+   the lead (e7e17d150, then 33fe6a476). The lane's own REPORT.md still says 425.
 
 ## Fix D (78e2cb4cf): the self-test timed and described its stills on the wrong clock
 
@@ -75,6 +79,7 @@ rise 0.52`. Self-test code has no EditMode test; it is checked live only.
 - 30d1b2488 docs: the UiOrder rule, `docs/modding.md`, `BattleTail`, stale comments
 - b2ab3811d one doc line wrapped
 - 78e2cb4cf fix D above
+- 33fe6a476 second merge of ffxu-dev; owner check 431 -> 433
 
 ## Tests (EditMode, the review's filter)
 
@@ -83,8 +88,10 @@ rise 0.52`. Self-test code has no EditMode test; it is checked live only.
 - At 5582a57ff, the review's two tests before their fixes: 376 run, 374 passed, 2 failed, each at
   its intended assertion.
 - At 30d1b2488: 376 run, 376 passed, 0 failed, 0 skipped.
-- At 78e2cb4cf (head): `tools/unity.sh check` says `FFXU compile ok`, 0 `error CS`;
+- At 78e2cb4cf, the self-test fix: `tools/unity.sh check` says `FFXU compile ok`, 0 `error CS`;
   376 run, 376 passed, 0 failed, 0 skipped; `build linux64`: `Succeeded (0 errors)`.
+- At 33fe6a476 (head, the second merge): `FFXU compile ok`, 0 `error CS`; 376 run, 376 passed,
+  0 failed, 0 skipped. No build or live run: the merge changes none of the lane's files.
 
 ## Live runs (x-left, developer save 7, `--capture-kill-all`, self-test PASS and kill ok, exit 0)
 
@@ -99,7 +106,7 @@ Battle = seconds between the last death and the battle's end; live = how long th
 
 ## Stills for the lead (not read by me; `.scratch/xleft/capture-shots/`)
 
-Of the head, tags `fone4`, `ftwo4`, `fone1`, `ftwo1`:
+Of 78e2cb4cf, tags `fone4`, `ftwo4`, `fone1`, `ftwo1`:
 - `ftwo4-last-end.png` should show the results' dark backdrop over the battlefield and
   `CAPTURED 2/10` still whole and readable where the last fiend stood.
 - `ftwo4-last-end2.png`: 0.6 s later the results' panels are up and the word has risen away.
