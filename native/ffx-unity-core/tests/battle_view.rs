@@ -231,9 +231,18 @@ fn a_battles_names_order_and_preview() {
             && unsafe { ffxu_snapshot_update(g) } > 30
     });
     assert!(!view(g).in_battle);
+    // Lane B468: the answer comes before the move. The save block names Besaid in the update
+    // that answers; the event frame is reset in that same update, whose end advances `updates`.
+    // So map and frame alone can pass inside it (see `landed` in the library's tests). `updates`
+    // is read after the request, plus one: read before it, a slow test thread lets the ask slip
+    // past updates, and the window opens again.
     assert_eq!(unsafe { ffxu_request_devsave(g, 7) }, 1);
+    let asked = state()["updates"].as_u64().unwrap();
     wait_for(g, 60, "the developer save", || {
-        state()["map"] == 0x46 && state()["event_frame"].as_u64().is_some_and(|n| n > 45)
+        let s = state();
+        s["map"] == 0x46
+            && s["updates"].as_u64().is_some_and(|n| n > asked + 1)
+            && s["event_frame"].as_u64().is_some_and(|n| n > 45)
     });
     let _ = text(g, ffxu_request_results);
     let before = view(g);
