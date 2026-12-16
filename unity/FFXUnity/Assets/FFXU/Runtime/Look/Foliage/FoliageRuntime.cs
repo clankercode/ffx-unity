@@ -352,6 +352,17 @@ namespace FFXU.Runtime.Looks.Foliage
         // ---- the clock and the wind ------------------------------------------------------------------------------------
 
         private double _clock;
+        /// <summary>Lane B462: the Unity frame the clock was last advanced (it stands while the flora is hidden).</summary>
+        private int _clockFrame = -1;
+
+        /// <summary>
+        /// Lane B462: the flora's clock (seconds of game time at the wind's speed, wrapped at 1024), for what moves in
+        /// the same water or wind as the plants (KO bodies afloat). <paramref name="fallback"/> (game seconds) when the
+        /// flora's clock did not run this frame or the last: no flora here, or none shown.
+        /// </summary>
+        public static double CurrentClock(double fallback) =>
+            Instance is { } f && f._clockFrame >= Time.frameCount - 1 ? f._clock : fallback % 1024.0;
+
         private long _lastUpdate = -1;
         private float _lastAlpha;
         private static readonly int WindId = Shader.PropertyToID("_FoliageWind"), WindCalmId = Shader.PropertyToID("_FoliageWindCalm"),
@@ -1090,6 +1101,7 @@ namespace FFXU.Runtime.Looks.Foliage
                 _lastUpdate = update; _lastAlpha = alpha;
             }
             _clock %= 1024.0;
+            _clockFrame = Time.frameCount;
             float rad = WindAngle * Mathf.Deg2Rad;
             Shader.SetGlobalVector(WindId, new Vector4(Mathf.Cos(rad), Mathf.Sin(rad), WindStrength, (float)_clock));
             float calm = 1f - Mathf.Clamp01(WindFlutter);

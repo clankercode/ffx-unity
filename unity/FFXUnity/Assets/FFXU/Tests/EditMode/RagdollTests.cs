@@ -421,7 +421,16 @@ namespace FFXU.Tests
 
         /// <summary>The straight humanoid let go at <paramref name="height"/> through <paramref name="medium"/>, the director's float applied each step.</summary>
         private static (float Hips, float Lowest, float Fastest, float Drift, float LowestEver, float HighestEver) Floated(in RagdollMedium medium, float height,
-            float seconds, int seed = 0)
+            float seconds, int seed = 0) => Floated(medium, height, seconds, out _, seed);
+
+        /// <summary>
+        /// Lane B462: as above, with how the body moved over the last 4 s (<paramref name="late"/>): the way its hips went
+        /// (summed), the most they were from where they were 4 s before the end, the most its trunk turned from then (degrees),
+        /// the most any part's speed changed in one step (units/s), and whether any part slept at the end.
+        /// </summary>
+        private static (float Hips, float Lowest, float Fastest, float Drift, float LowestEver, float HighestEver) Floated(in RagdollMedium medium, float height,
+            float seconds, out (float Path, float Away, float Turned, float Jolt, bool Asleep) late, int seed = 0, RagdollWaves? waves = null,
+            Func<int, Vector3>? hit = null)
         {
             using var scene = new Scene();
             var k = Humanoid();
@@ -443,15 +452,39 @@ namespace FFXU.Tests
             var body = new RagdollBody { Battler = seed, Rig = rig };
             var start = rig.Hips(1); start.y = 0;
             float lowestEver = float.MaxValue, highestEver = float.MinValue;
-            for (int step = 0; step < (int)(60 * seconds); step++)
+            int steps = (int)(60 * seconds), lateFrom = steps - 240;
+            float path = 0, away = 0, turned = 0, jolt = 0;
+            Vector3 lateStart = default, lastHips = default;
+            var lateTurn = Quaternion.identity;
+            var lastSpeed = new float[rig.Parts.Length];
+            double time = 0;
+            for (int step = 0; step < steps; step++)
             {
                 body.Age += RagdollClock.Step;
+                time += RagdollClock.Step;
                 rig.Ease(RagdollClock.Step);
-                if (medium.Water) RagdollDirector.Float(body, rig, medium, rig.Parts[0].Body.position.y);
+                if (hit != null && hit(step) is var at && at.x != float.MaxValue) waves?.Add(at, 90f, 20f, time);
+                if (medium.Water) RagdollDirector.Float(body, rig, medium, rig.Parts[0].Body.position.y, -1, waves, time);
                 Physics.Simulate(RagdollClock.Step);
                 if (step % 2 == 1) rig.Stepped();
                 if (step > 60) { lowestEver = Mathf.Min(lowestEver, rig.Lowest()); highestEver = Mathf.Max(highestEver, rig.Parts[0].Body.position.y); }
+                var hipsNow = rig.Parts[0].Body.position; var turnNow = rig.Parts[0].Body.rotation;
+                if (step == lateFrom) { lateStart = hipsNow; lateTurn = turnNow; }
+                if (step > lateFrom)
+                {
+                    path += (hipsNow - lastHips).magnitude;
+                    away = Mathf.Max(away, (hipsNow - lateStart).magnitude);
+                    // the most it turned from where it was (Quaternion.Angle reads a step's tiny turn as 0)
+                    turned = Mathf.Max(turned, Quaternion.Angle(lateTurn, turnNow));
+                    for (int b = 0; b < rig.Parts.Length; b++)
+                        jolt = Mathf.Max(jolt, Mathf.Abs(rig.Parts[b].Body.linearVelocity.magnitude - lastSpeed[b]));
+                }
+                lastHips = hipsNow;
+                for (int b = 0; b < rig.Parts.Length; b++) lastSpeed[b] = rig.Parts[b].Body.linearVelocity.magnitude;
             }
+            bool asleep = false;
+            foreach (var part in rig.Parts) asleep |= part.Body.IsSleeping();
+            late = (path, away, turned, jolt, asleep);
             rig.Stepped(); rig.Stepped();
             var end = rig.Hips(1); var flat = end; flat.y = 0;
             var r = (end.y, rig.Lowest(), rig.Fastest(), (flat - start).magnitude, lowestEver, highestEver);
@@ -460,21 +493,128 @@ namespace FFXU.Tests
         }
 
         [Test]
-        public void UnderWaterABodyFloatsDriftsAndSettlesInsteadOfFallingToTheFloor()
+        public void UnderWaterABodyFloatsAndKeepsSwayingInTheCurrentInsteadOfFallingToTheFloor()
         {
-            // lane B345 (owner, build 168: "underwater ragdolls should like float around kinda like they're in space")
+            // lane B345 (owner, build 168: "underwater ragdolls should like float around kinda like they're in space");
+            // lane B462 (owner, build 206: "they just float there static"): long after the fall's drift has faded, the
+            // water's current still sways and turns it, smoothly, and never carries it off
             float size = 18;
-            var water = Floated(RagdollMedium.Under, 6, 14f);
+            var water = Floated(RagdollMedium.Under, 6, 30f, out var late);
             var air = Floated(RagdollMedium.Air, 6, 4f);
-            Debug.Log($"B345 under water: hips {water.Hips:F1} above the floor, lowest {water.Lowest:F1} (lowest after the first second {water.LowestEver:F1}, "
-                + $"hips at most {water.HighestEver:F1}), fastest {water.Fastest:F2}, drifted {water.Drift:F1}; in air: hips {air.Hips:F1}, lowest {air.Lowest:F1}");
+            Debug.Log($"B462 under water: hips {water.Hips:F1} above the floor, lowest {water.Lowest:F1} (lowest after the first second {water.LowestEver:F1}, "
+                + $"hips at most {water.HighestEver:F1}), fastest {water.Fastest:F2}, drifted {water.Drift:F1}; last 4 s: hips went {late.Path:F2}, "
+                + $"at most {late.Away:F2} from where they were, trunk turned {late.Turned:F1}°, most speed change a step {late.Jolt:F3}, asleep {late.Asleep}; "
+                + $"in air: hips {air.Hips:F1}, lowest {air.Lowest:F1}");
             Assert.That(air.Lowest, Is.InRange(-1.5f, 1.5f), "in air it lies on the floor");
             Assert.That(water.Lowest, Is.GreaterThan(1.5f), "under water it hangs off the floor");
             float rest = RagdollMedium.Under.RestHeight(size, 0, RagdollDirector.Gravity);
-            Assert.That(water.Hips, Is.EqualTo(rest).Within(.1f * size), "at the height the spring and what is left of its weight hold it");
+            Assert.That(water.Hips, Is.EqualTo(rest).Within(.25f * size), "about the height the spring and what is left of its weight hold it at");
             Assert.That(water.HighestEver, Is.LessThan(1.6f * size), "never floats up out of the battle");
-            Assert.That(water.Drift, Is.InRange(1f, .5f * size), "it drifted a little, and stayed near where it fell");
-            Assert.That(water.Fastest, Is.LessThan(1.2f), "settled once the drift has faded");
+            Assert.That(water.Drift, Is.LessThan(.75f * size), "it stays near where it fell");
+            Assert.That(late.Asleep, Is.False, "it never sleeps in the water");
+            Assert.That(late.Path, Is.GreaterThan(.1f * size), "21 s after the drift faded, the current still moves it");
+            Assert.That(late.Turned, Is.GreaterThan(8f), "and turns it");
+            Assert.That(late.Away, Is.LessThan(.5f * size), "a sway, not a journey");
+            Assert.That(water.Fastest, Is.LessThan(.4f * size), "slowly");
+            Assert.That(late.Jolt, Is.LessThan(.05f * size), "smoothly: no jump in any part's speed from one step to the next");
+        }
+
+        [Test]
+        public void TheCurrentIsTheFlorasFieldSmoothAndBoundedAndAirHasNone()
+        {
+            // lane B462: the same numbers as FoliageCurrentOffset in Foliage.hlsl (seed's phase aside): at t = 0 and the
+            // origin, swell x = sin(warpX)*.76 + sin(ph)*.28 + ripple
+            double t = 0;
+            var at = Vector3.zero;
+            float warpX = Mathf.Sin(Mathf.Cos(0) * 1.1f) * 1.15f, warpZ = Mathf.Cos(Mathf.Sin(0) * 1.1f) * 1.15f;
+            var flow = RagdollCurrent.Flow(at, t, 0);
+            float ripple = 0;
+            Assert.That(flow.x, Is.EqualTo(Mathf.Sin(warpX) * .76f + ripple).Within(1e-4f));
+            Assert.That(flow.z, Is.EqualTo(Mathf.Sin(warpZ) * .76f + Mathf.Sin(1.1f) * .28f).Within(1e-4f));
+            // bounded and smooth over its whole clock (wrapped at 1024 s: no jump at the wrap), wherever the body is
+            float most = 0, step = 0;
+            var rng = new System.Random(7);
+            for (int i = 0; i < 4000; i++)
+            {
+                var p = new Vector3((float)rng.NextDouble() * 400 - 200, 0, (float)rng.NextDouble() * 400 - 200);
+                double c = rng.NextDouble() * RagdollCurrent.Wrap;
+                var f = RagdollCurrent.Flow(p, c, i % 3);
+                most = Mathf.Max(most, Mathf.Max(Mathf.Abs(f.x), Mathf.Abs(f.z)));
+                step = Mathf.Max(step, (RagdollCurrent.Flow(p, c + 1 / 60.0, i % 3) - f).magnitude);
+            }
+            Assert.That(most, Is.LessThanOrEqualTo(1.25f));
+            // the field's quickest change (every term at its steepest at once) is about 1.6 a second: .027 a step
+            Assert.That(step, Is.LessThan(.035f), "a step of the clock moves it little");
+            var wrapA = RagdollCurrent.Flow(at, RagdollCurrent.Wrap - 1 / 120.0, 1);
+            var wrapB = RagdollCurrent.Flow(at, 1 / 120.0, 1);
+            Assert.That((wrapA - wrapB).magnitude, Is.LessThan(.02f), "seamless across the clock's wrap");
+            // bodies afloat together sway apart, not in lockstep
+            Assert.That((RagdollCurrent.Flow(at, 100, 0) - RagdollCurrent.Flow(at, 100, 1)).magnitude, Is.GreaterThan(1e-3f));
+            // air: no current, no tether
+            Assert.That(RagdollMedium.Air.Current(at, 100, 0, 18).Push, Is.EqualTo(Vector3.zero));
+            Assert.That(RagdollMedium.Air.Tie(new Vector3(50, 0, 0), 18), Is.EqualTo(Vector3.zero));
+            // the tether: nothing within half a body, then back towards where it floats
+            Assert.That(RagdollMedium.Under.Tie(new Vector3(8, 3, 0), 18), Is.EqualTo(Vector3.zero));
+            Assert.That(RagdollMedium.Under.Tie(new Vector3(20, 0, 0), 18).x, Is.LessThan(0));
+        }
+
+        [Test]
+        public void ABigHitSendsAWaveThatReachesNearBodiesFirstAndFarOnesLater()
+        {
+            // lane B462: a disturbance travels: a body 20 units off feels it at 20/FrontSpeed s, one 60 off three times
+            // later; each is pushed by about the hit's kick in all (less with distance), and a body out of reach not at all
+            var waves = new RagdollWaves();
+            waves.Add(Vector3.zero, 90, 20, 0);
+            Assert.That(waves.Count, Is.EqualTo(1));
+            float Arrival(Vector3 at)
+            {
+                for (int i = 0; i < 600; i++)
+                    if (waves.Push(at, 0, i / 60.0, out _, out _).sqrMagnitude > 0) return i / 60f;
+                return -1;
+            }
+            float near = Arrival(new Vector3(20, 0, 0)), far = Arrival(new Vector3(0, 0, 60));
+            Assert.That(near, Is.EqualTo(20 / RagdollWaves.FrontSpeed).Within(.05f), "the near body when the front gets there");
+            Assert.That(far, Is.EqualTo(60 / RagdollWaves.FrontSpeed).Within(.05f), "the far one later");
+            Assert.That(Arrival(new Vector3(100, 0, 0)), Is.EqualTo(-1f), "out of reach: nothing");
+            // the whole push a body gets is the kick (its level part, outward), less with distance
+            Vector3 Total(Vector3 at)
+            {
+                var w = new RagdollWaves(); w.Add(Vector3.zero, 90, 20, 0);
+                var sum = Vector3.zero;
+                for (int i = 0; i < 1200; i++) sum += w.Push(at, 0, i / 60.0, out _, out _) / 60f;
+                return sum;
+            }
+            var nearTotal = Total(new Vector3(20, 0, 0));
+            float expected = 20 * (1 - .6f * 20 / 90f);
+            Assert.That(nearTotal.magnitude, Is.EqualTo(expected).Within(.05f * expected));
+            Assert.That(nearTotal.x, Is.GreaterThan(0), "outward");
+            Assert.That(Total(new Vector3(60, 0, 0)).magnitude, Is.LessThan(nearTotal.magnitude), "less far away");
+            // smooth: the pulse starts and ends at zero
+            Assert.That(RagdollWaves.Pulse(0), Is.EqualTo(0)); Assert.That(RagdollWaves.Pulse(RagdollWaves.PulseSeconds), Is.EqualTo(0));
+            // the oldest gives way once full; the body hit directly (already kicked) is passed over
+            for (int i = 0; i < RagdollWaves.Most + 3; i++) waves.Add(Vector3.zero, 90, 20, 100);
+            Assert.That(waves.Count, Is.EqualTo(RagdollWaves.Most));
+            var skip = new RagdollWaves(); skip.Add(Vector3.zero, 90, 20, 0, skipSeed: 2);
+            Assert.That(skip.Push(new Vector3(4, 0, 0), 2, 1.5 / 4, out _, out _), Is.EqualTo(Vector3.zero));
+            Assert.That(skip.Push(new Vector3(4, 0, 0), 1, 1.5 / 4, out int reached, out _).sqrMagnitude, Is.GreaterThan(0));
+            Assert.That(reached, Is.EqualTo(1));
+            // a front ends once past its reach
+            Assert.That(waves.Push(Vector3.zero, 0, 1000, out _, out _), Is.EqualTo(Vector3.zero));
+            Assert.That(waves.Count, Is.EqualTo(0));
+        }
+
+        [Test]
+        public void AFloatingBodyIsMovedByAWaveSmoothlyAndLaterTheFartherItIs()
+        {
+            // lane B462: in the physics: the wave from a hit 40 units away moves the body after the front arrives, no jolt
+            var waves = new RagdollWaves();
+            var water = Floated(RagdollMedium.Under, 6, 16f, out var late, 0, waves,
+                step => step == 60 * 12 ? new Vector3(-40, 0, 0) : new Vector3(float.MaxValue, 0, 0));
+            Debug.Log($"B462 wave: last 4 s hips went {late.Path:F2}, at most {late.Away:F2}, jolt {late.Jolt:F3}, drift {water.Drift:F1}");
+            var calm = Floated(RagdollMedium.Under, 6, 16f, out var calmLate);
+            Assert.That(late.Away, Is.GreaterThan(calmLate.Away + 2f), "the wave moved it further than the current alone");
+            Assert.That(late.Jolt, Is.LessThan(.1f * 18), "smoothly");
+            Assert.That(water.HighestEver, Is.LessThan(1.6f * 18), "and not out of the battle");
         }
 
         [Test]
