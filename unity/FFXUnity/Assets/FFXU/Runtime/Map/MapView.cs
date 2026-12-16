@@ -204,6 +204,8 @@ namespace FFXU.Runtime.RoomMap
         internal bool Showing => _shown > .99f && _roomReady && _renderer is { HasBase: true };
         /// <summary>Lane B19, for the checks: how many times one of the map's room materials took another texture (an animation's frame).</summary>
         internal int TextureChanges => _renderer?.TextureChanges ?? 0;
+        /// <summary>Lane B471, for the checks: the room map's still as it is kept (the picture the Esc menu's rail is given), or null.</summary>
+        internal RenderTexture? StillPicture => _renderer?.StillPicture;
         internal bool RoomReady => _roomReady;
         /// <summary>For the checks: a name shown in place of the place's (a long one, to see that it fits).</summary>
         internal string? NameForChecks { get; set; }
