@@ -116,7 +116,7 @@ namespace FFXU.Runtime.UI
         private readonly VisualElement _checkboxErr;
         private readonly VisualElement _headerMain;
         private readonly Label _nameLabel;
-        private readonly Label _versionLabel;
+        private readonly Label _versionLabel, _byLabel;
         private readonly Label _badgeLabel;
         private readonly Label _descLabel;
         private readonly VisualElement _disclosureGroup;
@@ -251,6 +251,10 @@ namespace FFXU.Runtime.UI
             _versionLabel.AddToClassList("pc-mod-version");
             titleLeft.Add(_versionLabel);
 
+            _byLabel = new Label(model.By ?? "") { enableRichText = false, pickingMode = PickingMode.Ignore };
+            _byLabel.AddToClassList("pc-mod-by");
+            titleLeft.Add(_byLabel);
+
             _badgeLabel = new Label("") { enableRichText = false, pickingMode = PickingMode.Ignore };
             _badgeLabel.AddToClassList("pc-mod-badge");
             titleLeft.Add(_badgeLabel);
@@ -361,6 +365,9 @@ namespace FFXU.Runtime.UI
                 string ver = model.Version ?? "";
                 Ui.Text(_versionLabel, ver);
                 Ui.Show(_versionLabel, ver.Length > 0);
+                string by = model.By ?? "";
+                Ui.Text(_byLabel, by);
+                Ui.Show(_byLabel, by.Length > 0);
                 string desc = model.Description ?? "";
                 Ui.Text(_descLabel, desc);
                 Ui.Show(_descLabel, desc.Length > 0);

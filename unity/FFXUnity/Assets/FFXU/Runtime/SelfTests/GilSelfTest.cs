@@ -29,6 +29,8 @@ namespace FFXU.Runtime
 
         private readonly SelfTestInput _input = new("GilSelfTestKb", "GilSelfTestPad");
         private Round _round = Round.Bribe;
+        private (long Played, long Dropped, long Asks) _cs0; // lane B476: the cursor sound hook when a walk was asked
+        private int _csTaps, _csClicks;
         private int _phase;
         private double _started, _phaseAt, _nextTap, _lastRequest;
         private uint _tapAt;
@@ -308,11 +310,17 @@ namespace FFXU.Runtime
                 if (since < 0.6) return;
                 Shot(name + "-open");
                 _target = target;
-                if (name == "max") SelfTestInput.SendPointer(panel.MaxButton, true, "mouse");
+                _cs0 = GameHost.Instance!.Game!.CursorSoundStats();
+                _csTaps = GilPanel.WalkTaps;
+                _csClicks = 0;
+                if (name == "max") { SelfTestInput.SendPointer(panel.MaxButton, true, "mouse"); _csClicks = 1; }
                 else
                     for (int place = e.Places - 1; place >= 0; place--)
                         for (int k = GilEntry.DigitOf(target, place); k > 0; k--)
+                        {
                             SelfTestInput.SendPointer(panel.UpButton(place), true, "mouse");
+                            _csClicks++;
+                        }
                 Debug.Log($"ffx selftest gil: {name}: clicked for {target} (panel target {panel.Target})");
                 Next(now);
             }
@@ -321,12 +329,28 @@ namespace FFXU.Runtime
                 if (e.Amount == _target && panel.Target < 0)
                 {
                     Shot(name + "-set");
+                    WalkSounds(name, target);
                     Expect(s, _target, name);
                     SelfTestInput.SendPointer(panel.ConfirmButton, true, "mouse");
                     _phase = 3;
                 }
                 else if (since > 20) Fail($"{name}: the walk stopped at {e.Amount}, wanted {_target} (panel target {panel.Target})");
             }
+        }
+
+        /// <summary>
+        /// Lane B476 review: the cursor sound hook's counters over the walk just made. One walk of the player's
+        /// sounds once: the click for Max is one walk of many taps, and each click of the other rounds is a move.
+        /// </summary>
+        private void WalkSounds(string name, int target)
+        {
+            var cs = GameHost.Instance!.Game!.CursorSoundStats();
+            if (cs.Played < 0) return; // a plug-in without the hook
+            int taps = GilPanel.WalkTaps - _csTaps;
+            long played = cs.Played - _cs0.Played, dropped = cs.Dropped - _cs0.Dropped, asks = cs.Asks - _cs0.Asks;
+            bool ok = taps == 0 || (name == "max" ? played == 1 : played >= 1 && played <= _csClicks);
+            Check(ok, $"{name}: walk to {target}: {_csClicks} click(s), {taps} taps; cursor sounds played {played}, "
+                + $"dropped {dropped}, quiet windows {asks}");
         }
 
         private void Next(double now) { _phase++; _phaseAt = now; }
@@ -384,8 +408,10 @@ namespace FFXU.Runtime
                 _ => Round.Done,
             };
             if (_waitingFor == "bribe") _bribeOk = paid == 100 || paid > 0;
+            var cs = GameHost.Instance!.Game!.CursorSoundStats();
             if (_round == Round.Done)
-                Finish(_allOk, $"bribe {(_bribeSkipped ? "not reachable" : _bribeOk ? "ok" : "FAIL")}; refused {GilPanel.RefusedConfirms}, walk taps {GilPanel.WalkTaps}, held {BattleMenuView.GilConfirmsHeld}");
+                Finish(_allOk, $"bribe {(_bribeSkipped ? "not reachable" : _bribeOk ? "ok" : "FAIL")}; refused {GilPanel.RefusedConfirms}, walk taps {GilPanel.WalkTaps}, cursor sounds played {cs.Played}, dropped {cs.Dropped}, "
+                    + $"quiet windows {cs.Asks}, held {BattleMenuView.GilConfirmsHeld}");
             return true;
         }
 

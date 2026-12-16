@@ -128,6 +128,9 @@ namespace FFXU.Runtime.UI.PartyPicker
             public readonly List<(Transform Gear, int GameElement)> RetargetFollow = new();
             /// <summary>Lane B252: bone chains only cloth is skinned to (ribbons, braids), root first; hung under gravity after each pose.</summary>
             public Transform[][] Hang = Array.Empty<Transform[]>();
+            /// <summary>Lane B480: the bones the figure is sized by (<see cref="FitBonesOf"/>): feet to head, never dress
+            /// trains, capes, hair or tail chains.</summary>
+            public Transform[] FitBones = Array.Empty<Transform>();
             /// <summary>Review B252: the body's capsules (bind space, per bone) the hung chains drape around, and their posed copies.</summary>
             public BodyCapsule[] Body = Array.Empty<BodyCapsule>();
             public PosedCapsule[] BodyPosed = Array.Empty<PosedCapsule>();
@@ -478,7 +481,7 @@ namespace FFXU.Runtime.UI.PartyPicker
                 _prefetchArmours[i] = arm;
                 if (model.Length > 0)
                 {
-                    string visual = Looks.ModelDetail.ModelDetailSettings.ResolveModel(model, inBattle: true);
+                    string visual = Looks.ModelDetail.ModelDetailSettings.ResolveMenuModel(model);
                     var m = Keep(model, visual);
                     _prefetchModels[i] = m.Key;
                     AssignGear(m, wep, arm);
@@ -673,7 +676,7 @@ namespace FFXU.Runtime.UI.PartyPicker
             {
                 string gameModel = i < n ? rows[i].Model : "";
                 string resolved = gameModel.Length > 0
-                    ? Looks.ModelDetail.ModelDetailSettings.ResolveModel(gameModel, inBattle: true)
+                    ? Looks.ModelDetail.ModelDetailSettings.ResolveMenuModel(gameModel)
                     : "";
                 Member? want = resolved.Length > 0 ? Keep(gameModel, resolved) : null;
                 bool gearChanged = false;
@@ -1316,6 +1319,7 @@ namespace FFXU.Runtime.UI.PartyPicker
             {
                 m.Hang = clothChains;
             }
+            m.FitBones = FitBonesOf(m.Bones, m.AllBones, m.Hang, shownMap ?? ShownRigMap(m.Model, library));
             m.Body = m.Hang.Length > 0 ? ClearOfChains(BodyCapsules(model), m.Hang) : Array.Empty<BodyCapsule>();
             m.BodyPosed = m.Body.Length > 0 ? new PosedCapsule[m.Body.Length] : Array.Empty<PosedCapsule>();
             m.FollowOf = null;
@@ -1431,6 +1435,45 @@ namespace FFXU.Runtime.UI.PartyPicker
             _cellCanvasDirty[0] = false;
             _cellAtlasDirty[0] = false;
             _cellDrawn[0] = true;
+        }
+
+        /// <summary>
+        /// Lane B480, for the self-test census: each drawn cell's model, its fit height (feet to head, what it is sized
+        /// by), the height every bone spans (what it was sized by before) and how far below the soles the lowest bone
+        /// hangs, all in the current pose, as fractions of the fit height where relative.
+        /// </summary>
+        internal string FitReport()
+        {
+            var sb = new System.Text.StringBuilder();
+            for (int c = 0; c < _cellCount; c++)
+            {
+                var m = _cells[c];
+                if (m?.Bones == null) continue;
+                float flo = float.MaxValue, fhi = float.MinValue, alo = float.MaxValue, ahi = float.MinValue;
+                foreach (var t in m.FitBones) if (t != null) { flo = Mathf.Min(flo, t.position.y); fhi = Mathf.Max(fhi, t.position.y); }
+                for (int i = 0; i < m.Bones.BoneCount; i++)
+                {
+                    var t = m.Bones.BoneTransform(i);
+                    if (t != null) { alo = Mathf.Min(alo, t.position.y); ahi = Mathf.Max(ahi, t.position.y); }
+                }
+                if (!(fhi > flo)) continue;
+                float fit = fhi - flo, all = ahi - alo;
+                if (sb.Length > 0) sb.Append("; ");
+                sb.Append(m.Model);
+                if (m.IsSwapped) sb.Append('(').Append(m.GameModel).Append(')');
+                sb.Append(System.FormattableString.Invariant(
+                    $" fit {fit:F2} all {all:F2} scale x{all / fit:F2} below-soles {(flo - alo) / fit:F2}"));
+                sb.Append(System.FormattableString.Invariant($" fitBones {m.FitBones.Length}/{m.Bones.BoneCount}"));
+            }
+            return sb.ToString();
+        }
+
+        /// <summary>Tests (lane B480): frames cell <paramref name="cell"/>'s member from its current pose, as a first open does.</summary>
+        internal (Vector3 Centre, float HalfHeight, float FloorV) FrameForTest(int cell)
+        {
+            var m = _cells[cell]!;
+            Frame(m);
+            return (m.Centre, m.HalfHeight, m.FloorV);
         }
 
         private void CollectDraws(ClassicLibrary.Instance model, List<DrawCall> draws, List<SkinnedMeshRenderer> skins)
@@ -1767,6 +1810,49 @@ namespace FFXU.Runtime.UI.PartyPicker
             }
             if (!anyLength) pairs.Clear();
             return pairs;
+        }
+
+        /// <summary>Lane B480: the shown model's rig map when one is beside its model or already read (null: none).</summary>
+        private static Animation.RigMap? ShownRigMap(string model, ClassicLibrary? library)
+        {
+            if (model.Length == 0) return null;
+            string? path = library?.Path("chr", model, quiet: true);
+            if (path != null && !System.IO.File.Exists(Animation.RigMaps.PathBeside(path))) return null;
+            return Animation.RigMaps.For(model, path);
+        }
+
+        /// <summary>
+        /// Lane B480 (owner report hiku08, build 214: Yuna's wedding dress shrank her card): the bones a menu figure is
+        /// sized by, feet to head. With a person rig map for the shown model, its canonical body bones (feet, legs,
+        /// spine, arms, head); without one, every driven bone except the cloth-only chains (<paramref name="hang"/>).
+        /// A dress, train, cape, hair or tail chain never counts, so it can hang past the feet without shrinking anyone.
+        /// </summary>
+        internal static Transform[] FitBonesOf(StateView3D.BoneDriver? driver, IReadOnlyDictionary<int, Transform> allBones,
+            Transform[][] hang, Animation.RigMap? shownMap)
+        {
+            var fit = new List<Transform>(32);
+            if (shownMap != null && shownMap.Kind == Animation.RigKind.Person)
+            {
+                bool head = false, foot = false;
+                foreach (var b in shownMap.Bones)
+                {
+                    if (!allBones.TryGetValue(b.Element, out var t) || t == null || fit.Contains(t)) continue;
+                    fit.Add(t);
+                    if (b.Name == Animation.CanonicalRig.Head) head = true;
+                    if (b.Name == Animation.CanonicalRig.LeftFoot || b.Name == Animation.CanonicalRig.RightFoot) foot = true;
+                }
+                if (head && foot) return fit.ToArray();
+                fit.Clear();
+            }
+            if (driver == null) return Array.Empty<Transform>();
+            var chain = new HashSet<Transform>();
+            foreach (var c in hang) foreach (var t in c) if (t != null) chain.Add(t);
+            for (int i = 0; i < driver.BoneCount; i++)
+            {
+                var t = driver.BoneTransform(i);
+                if (t != null && !chain.Contains(t)) fit.Add(t);
+            }
+            return fit.ToArray();
         }
 
         /// <summary>
@@ -2120,9 +2206,12 @@ namespace FFXU.Runtime.UI.PartyPicker
             float lo = float.MaxValue, hi = float.MinValue, left = float.MaxValue, right = float.MinValue;
             Vector3 sum = Vector3.zero;
             int n = 0;
-            for (int i = 0; i < m.Bones.BoneCount; i++)
+            // Lane B480: sized feet to head by the fit bones; a dress or train hanging below the soles is cut at the
+            // cell floor instead of shrinking the figure.
+            var fit = m.FitBones;
+            for (int i = 0; i < fit.Length; i++)
             {
-                var t = m.Bones.BoneTransform(i);
+                var t = fit[i];
                 if (t == null) continue;
                 var p = t.position;
                 if (!float.IsFinite(p.x + p.y + p.z)) continue;
@@ -2267,13 +2356,12 @@ namespace FFXU.Runtime.UI.PartyPicker
 
         private static void CollectCurrentPoints(Member m, List<Vector3> bodyPts, List<Vector3> gearPts)
         {
-            if (m.Bones != null)
+            // Lane B480: the body's horizontal extent comes from the same fit bones as its height (no dress chains).
+            var fit = m.FitBones;
+            for (int i = 0; i < fit.Length; i++)
             {
-                for (int i = 0; i < m.Bones.BoneCount; i++)
-                {
-                    var t = m.Bones.BoneTransform(i);
-                    if (t != null) bodyPts.Add(t.position);
-                }
+                var t = fit[i];
+                if (t != null) bodyPts.Add(t.position);
             }
             CollectGearPoints(m, m.Weapon, isWeapon: true, gearPts);
             CollectGearPoints(m, m.Armour, isWeapon: false, gearPts);
@@ -2855,6 +2943,7 @@ namespace FFXU.Runtime.UI.PartyPicker
             m.Follow.Clear();
             m.RetargetFollow.Clear();
             m.Hang = Array.Empty<Transform[]>();
+            m.FitBones = Array.Empty<Transform>();
             m.Body = Array.Empty<BodyCapsule>();
             m.BodyPosed = Array.Empty<PosedCapsule>();
         }

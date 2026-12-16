@@ -6,6 +6,7 @@
 id = "airship-helper"
 name = "Airship Helper"
 version = "1.0.0"
+author = "FFXU"
 api = 24
 enabled = true
 cheats = true              # unlocks require Settings › Mods › "Allow cheat mods"; the helper readout itself needs no cheat

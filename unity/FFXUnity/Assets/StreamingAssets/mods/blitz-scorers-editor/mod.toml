@@ -5,6 +5,7 @@
 id = "blitz-scorers-editor"
 name = "Blitz Scorers Editor"
 version = "1.0.0"
+author = "FFXU"
 api = 25
 enabled = false
 cheats = true              # goal edits require Settings › Mods › "Allow cheat mods"; viewing needs no cheat
