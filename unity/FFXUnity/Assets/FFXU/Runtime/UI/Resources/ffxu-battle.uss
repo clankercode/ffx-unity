@@ -320,14 +320,50 @@
 .od-classic .od-slots-outcome-miss { color: #ff9c8a; border-color: #c96a6a; }
 
 /* ---- lane B48: Sensor (aiming target HP, affinities, help) and Scan (Libra) window ---- */
+/* Lane B441: a name is never cut for want of room. What has no place beside the name (the aimed fiend's HP, its status
+   chips) goes under it: the row's parts lie in a body that wraps, and every row is one height whatever it shows, so the
+   list keeps its shape as the aim moves (owner report, build 202: "Seymour Na..." beside "HP 22001 / 36000").
+   The body is 41 px, with the row's border a row of 41-42 px, as the game's row of one line is by its label's line,
+   padding and margins: a name's line 26 px and the HP's 15 px. A line is as tall as its text needs, without the theme's
+   padding and margins around a label (with them a second line did not fit): a name and its cursor 26 px, the HP 15 px
+   (a 15 px text's line is 18 px; its digits sit whole in 15), each text centred in its line. The lines are centred in
+   the body as one block: the layout rounds each to whole pixels of the screen, so they overflow it by a pixel at some
+   UI scales. The body holds the height, not the row: the layout counts a wrapping element's min-height on every line
+   of it (a two-line row came out twice as tall).
+   Chips fill two rows beside a short name as before (lane B424); where the row has wrapped they fill one row only, the
+   rest behind "+N" (BattleStatusChipStrip.RowLimit). A name of two lines (too long for any one-line size: none of the
+   game's, a mod's) gets a taller body. */
 #targets .ui-row { overflow: hidden; padding-left: 6px; padding-right: 8px; }
-#targets .ui-row > .ui-row-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex-grow: 0; flex-shrink: 1; min-width: 0; }
-#targets .ui-row > .ui-cursor { flex-shrink: 0; overflow: visible; text-overflow: clip; min-width: 18px; }
-#targets .ui-row > .ui-count {
-    font-size: 15px; color: #b1dccc; -unity-font-style: bold;
-    flex-shrink: 0; overflow: visible; text-overflow: clip; padding-left: 8px; white-space: nowrap;
+#targets .ui-row-body {
+    flex-direction: row; flex-wrap: wrap; align-items: center; align-content: center; flex-grow: 1; min-width: 0;
+    height: 41px;
 }
-#targets .ui-row-selected > .ui-count { color: #ffe1aa; }
+#targets .ui-row-body.ui-row-body-tall { height: 51px; }
+#targets .ui-row-body > .ui-row-label {
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex-grow: 0; flex-shrink: 1; min-width: 0;
+    -unity-text-align: middle-left;
+    height: 26px; margin-top: 0; margin-bottom: 0; padding-top: 0; padding-bottom: 0;
+}
+/* two lines: the text wraps (not one line cut with an ellipsis), and the name takes its line: no less than four fifths
+   of it, which leaves the chips' strip no room beside it, so the strip lies under the name with the HP (left to share
+   the line, it grew too, and left the name a third of the line for two lines of text) */
+#targets .ui-row-body > .ui-row-label.ui-row-label-fit-wrap {
+    height: 36px; white-space: normal; flex-grow: 999; flex-basis: 0; min-width: 80%;
+}
+#targets .ui-row-body > .ui-cursor {
+    flex-shrink: 0; overflow: visible; text-overflow: clip; min-width: 18px;
+    height: 26px; margin-top: 0; margin-bottom: 0; padding-top: 0; padding-bottom: 0;
+}
+#targets .ui-row-body > .ui-count {
+    font-size: 15px; color: #b1dccc; -unity-font-style: bold;
+    flex-shrink: 0; overflow: visible; text-overflow: clip; white-space: nowrap;
+    height: 15px; margin-top: 0; margin-bottom: 0; padding-left: 8px; padding-top: 0; padding-bottom: 0;
+}
+/* chips under the name have no margin above or below (they keep the ones beside it): they sit whole in the HP's line */
+#targets .target-statuses-under > .target-status-tag { margin-top: 0; margin-bottom: 0; }
+/* the selected row's gold (and a disabled row's grey) for parts in the body, as for a row's own children */
+#targets .ui-row-selected > .ui-row-body > Label { color: #ffe1aa; }
+#targets .ui-row-disabled.ui-row-selected > .ui-row-body > Label { color: #a3adae; }
 
 .battle-help-sensor {
     height: auto; min-height: 62px; padding: 8px 14px;

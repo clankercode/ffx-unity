@@ -95,6 +95,13 @@ namespace FFXU.Runtime.Media
             }
 
             long tick = game.SnapshotUpdate;
+            if (_levelsChanged)
+            {
+                // lane B470: a slider or mute changed; apply it now, also while the game is held (the Esc menu)
+                _levelsChanged = false;
+                RefreshLevels(game);
+                ApplyVolumes();
+            }
             if (tick == _update) return;
             _update = tick;
             var events = game.AudioEvents();
@@ -115,9 +122,21 @@ namespace FFXU.Runtime.Media
                 if (c.Cue is not Cue cue) continue;
                 cue.Advance(tick);
                 if (!cue.Paused && !c.Source.isPlaying || cue.StopAfterFade && cue.Duration == 0) { c.Stop(); continue; }
-                c.Source.volume = Mathf.Clamp01(cue.Volume * _master * _levels[(int)cue.Kind] * c.Sound!.Gain);
             }
+            ApplyVolumes();
         }
+
+        private void ApplyVolumes()
+        {
+            foreach (var c in _channels)
+                if (c.Cue is Cue cue && c.Sound != null)
+                    c.Source.volume = Mathf.Clamp01(cue.Volume * _master * _levels[(int)cue.Kind] * c.Sound.Gain);
+        }
+
+        /// <summary>Lane B470: the player's levels changed (<see cref="UI.OptionsPanel"/>); the next frame applies them to
+        /// the replacement tracks, whether or not the game updates.</summary>
+        internal static void LevelsChanged() => _levelsChanged = true;
+        private static bool _levelsChanged;
 
         private void RefreshLevels(FfxGame game)
         {
@@ -126,6 +145,19 @@ namespace FFXU.Runtime.Media
             if (!levels.music_held) _levels[0] = (float)levels.music;
             _levels[1] = (float)levels.sfx;
             if (!levels.voice_held) _levels[2] = (float)levels.voice;
+            // lane B470: the player's own levels rule where set. With the mix one bus at a time the game's own levels stay
+            // at full (FFXU's mix scales each bus), so its FMOD values no longer carry the sliders.
+            PlayerLevels(levels.levels, _levels);
+        }
+
+        /// <summary>Lane B470: the player's Music/Sound effects/Voice levels (<see cref="AudioVolume"/> order, -1 unset)
+        /// onto the replacement levels (<see cref="AudioKind"/> order: music, sfx, voice).</summary>
+        internal static void PlayerLevels(int[] player, float[] levels)
+        {
+            if (player == null || player.Length < 4) return;
+            if (player[(int)AudioVolume.Music] >= 0) levels[(int)AudioKind.Music] = player[(int)AudioVolume.Music] / 100f;
+            if (player[(int)AudioVolume.Sfx] >= 0) levels[(int)AudioKind.Sfx] = player[(int)AudioVolume.Sfx] / 100f;
+            if (player[(int)AudioVolume.Voice] >= 0) levels[(int)AudioKind.Voice] = player[(int)AudioVolume.Voice] / 100f;
         }
 
         private bool HasChannel(Cue cue)

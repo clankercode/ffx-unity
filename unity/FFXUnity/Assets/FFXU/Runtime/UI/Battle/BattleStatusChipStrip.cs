@@ -32,6 +32,7 @@ namespace FFXU.Runtime.UI.Battle
         private int _doom = -1;
         private bool _shown;
         private float _measuredWidth = -1f;
+        private int _rowLimit = MaxRows;
         private int _shownCount;
         private string _moreTooltip = "";
         private bool _moreTooltipDirty = true;
@@ -41,6 +42,24 @@ namespace FFXU.Runtime.UI.Battle
         internal ulong ShownMask => _shown ? _mask : 0UL;
         internal int ShownChipCount => _shown ? _shownCount : 0;
         internal int HiddenCount => _shown ? Math.Max(0, _active.Count - _shownCount) : 0;
+        /// <summary>The width the chips were last packed for (the strip's as last laid out); for a self-test's message.</summary>
+        internal float PackedWidth => _measuredWidth;
+
+        /// <summary>
+        /// The rows the strip fills before it hides chips behind "+N": <see cref="MaxRows"/>, or one where its row has
+        /// no room for a second line of chips (lane B441: a target row whose HP lies under its name).
+        /// </summary>
+        internal int RowLimit
+        {
+            get => _rowLimit;
+            set
+            {
+                int limit = Math.Max(1, Math.Min(MaxRows, value));
+                if (limit == _rowLimit) return;
+                _rowLimit = limit;
+                if (_shown && _active.Count > 0) ApplyLayout();
+            }
+        }
 
         internal BattleStatusChipStrip(
             VisualElement root,
@@ -134,7 +153,7 @@ namespace FFXU.Runtime.UI.Battle
                 _widths.Add(MeasureChipWidth(sample, text));
             }
             float moreWidth = MeasureChipWidth(sample, count >= 10 ? "+10" : "+9");
-            int shown = PackRows(_widths, count, budget, _gap, moreWidth, MaxRows);
+            int shown = PackRows(_widths, count, budget, _gap, moreWidth, _rowLimit);
             ApplyLayoutWithCount(shown);
         }
 
@@ -212,7 +231,7 @@ namespace FFXU.Runtime.UI.Battle
                     rows++;
                     rowY = r.y;
                     rowH = r.height;
-                    if (rows > MaxRows) { overflow = true; break; }
+                    if (rows > _rowLimit) { overflow = true; break; }
                 }
             }
             if (overflow) ApplyLayoutWithCount(_shownCount - 1);

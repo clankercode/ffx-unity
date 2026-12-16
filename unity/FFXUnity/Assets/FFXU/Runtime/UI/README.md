@@ -777,6 +777,30 @@ the damage numbers, and `BattleMenuView.Cover` hides the target marks.
     - `SphereGridView.PanelHeaderText` maps every Sphere Grid panel index to its `eiAbmStart` list (panel 4 = `WHITE MAGIC` / kind `0x45`, panel 5 = `BLACK MAGIC` / kind `0x44`).
     - `.pc-mod-title-row` and `.pc-mod-title-left` (`pc-menu.uss`) enforce `flex-wrap: nowrap` with `flex-grow: 1` and `flex-shrink: 0` on `.pc-mod-version` / `.pc-mod-badge` so version chips stay on the mod name line at every UI scale.
     - Live check: `--selftest-battle-ui-small --devsave=82 --mods --assume-focus --ui-scale=85|150 --battle-ui-small-shots=DIR` (`SelfTests/BattleUiSmallSelfTest.cs`).
+  - **Target names whole, rows of one height (lane B441).** A Target row's parts lie in a body that wraps
+    (`#targets .ui-row-body`, `MenuList.WrapUnderName`): a fiend's HP line and status chips that have no room
+    beside its name go under it, and a name is never cut with an ellipsis while a smaller size shows it whole
+    (`BattleListRowFit`). Every row is one height whatever the aim shows (a 41 px body: a name's line of 26 px over
+    the HP's of 15 px), so the list keeps its shape as the aim moves. Where a row has wrapped, its chips fill one
+    row and the rest sit behind `+N` (`TargetStatusStrip.UpdateRowLimit` in `BattleMenuView.cs`, decided from the
+    parts' room as laid out). The view is drawn once a game update, not once a frame, and a text new in that
+    update is laid out a frame later: the rule is asked again whenever the layout moves the name, the HP line or
+    the strip (`TargetStatusStrip.OnPartGeometry`), and nothing in it measures a text (a label the panel has not
+    laid out yet measured as nothing, or with another text's width); else a row that just got a long name kept
+    two chip lines over its HP until its next update. A name too long for any one-line size (none of the game's
+    in eight languages; a mod's) wraps onto two lines in a row 10 px taller. A name is measured for its size on
+    one label of the list's, kept at the full size (`MenuList.BaseWidth`): measured on a row's own label at
+    whatever size it showed, the estimate changed with the size it was asked from, and a row whose two answers
+    differed changed shape on every layout pass for good (the lane's review). A size the layout finds too wide
+    for a name is not given to it again while the room is the same (`Row.FitFloor`). The check after a layout
+    is told by the size the label shows against its tier's, not by the size at its last applying (a list shown
+    twice over at one size was never checked again, and the game's longest Japanese name stayed one size too
+    large at UI 100 %); at a list's first layout, where no label has a width to measure with yet, no size is
+    chosen (`BaseWidth` gives 0) until the next one. Checks:
+    `BattleMenuTargetNameTests` (every fiend name of every language, UI 85/100/150 %, 16:9 and 4:3, the widest
+    party names, and a row in the update its name and HP change); live: `--selftest-battle-ui-small` stages such
+    rows (`BattleMenuView.StagedTargets`), asks each frame from the 8th to the 90th, fails with the rows as then
+    laid out, and takes `06b-target-names`.
     The pass needs proof the action ran, and every status line is logged and
     pictured ("Steal", then "Stole Grenade x3!" at Tros, developer save 4,
     `--battle=4,0,0`). `--battle-ui-full-gauge=N` has the native library fill
