@@ -479,10 +479,10 @@ namespace FFXU.Runtime.SelfTests
                     // The window's tag follows the orbit phase it samples in (1: x1, 3: x3).
                     string tag = _orbitPhase == 3 ? "x3" : "x1";
                     _radarClip = new FrameClip(Path.Combine(_shotsDir!, $"clip-radar-{tag}"), 300);
+                    StartCoroutine(RecordRadarClip());
                 }
                 return;
             }
-            _radarClip?.Frame((uint)Time.frameCount);
             double dt = now - _radarLastT;
             if (dt > 0)
                 _radarMaxStep = Math.Max(_radarMaxStep, Math.Abs(Mathf.DeltaAngle((float)_radarLastAng, (float)ang)) / 360.0 * radar.Frames.Length);
@@ -490,6 +490,19 @@ namespace FFXU.Runtime.SelfTests
             _radarLastAng = ang; _radarLastT = now; _radarSamples++;
             if (_radarRows.Count < 4000)
                 _radarRows.Add(FormattableString.Invariant($"{now - _radarWindowAt:F3},{ang:F1},{radar.DisplayFrame},{radar.BlendWeight:F3}"));
+        }
+
+        /// <summary>Lane B455: one picture per drawn frame while a radar window's clip is open. A picture is taken
+        /// only after <see cref="WaitForEndOfFrame"/>, when the frame is drawn: this check samples in LateUpdate, where
+        /// FrameClip refuses a frame (every frame of B451's clips was near black).</summary>
+        private IEnumerator RecordRadarClip()
+        {
+            var endOfFrame = new WaitForEndOfFrame();
+            while (_radarClip != null)
+            {
+                yield return endOfFrame;
+                _radarClip?.Frame((uint)Time.frameCount);
+            }
         }
 
         private void EndRadarWindow(double now, string tag)
@@ -513,7 +526,7 @@ namespace FFXU.Runtime.SelfTests
                 catch (Exception e) { Debug.LogWarning($"ffx selftest airship-navmap: radar csv: {e.Message}"); }
                 if (_radarClip != null)
                     Debug.Log(FormattableString.Invariant(
-                        $"ffx selftest airship-navmap: radar {tag} clip: {_radarClip.Frames} frames written ({_radarClip.Skipped} skipped) in {Path.Combine(_shotsDir!, $"clip-radar-{tag}")}"));
+                        $"ffx selftest airship-navmap: radar {tag} clip: {_radarClip.Frames} frames written ({_radarClip.Skipped} skipped, {_radarClip.Refused} refused) in {Path.Combine(_shotsDir!, $"clip-radar-{tag}")}"));
             }
             _radarClip?.Close();
             _radarClip = null;
