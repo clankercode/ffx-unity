@@ -63,6 +63,27 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void OnlyTheBattleWaitReadsTheGamesAnswers()
+        {
+            // B456 review: the game thread's answer queue empties when read. The trace line read it too, every 2 s, so an
+            // "err no battle after 600 updates" that came in between went to the log only, and the wait sat out its
+            // 60 s ("never started") instead of failing at once with the game's reason. Two reads in the harness: the
+            // clear before the request and the wait's own; nothing else may take an answer.
+            string source = File.ReadAllText(Path.Combine(UnityEngine.Application.dataPath,
+                "FFXU/Runtime/SelfTests/HostCostTest.cs"));
+            int reads = 0;
+            for (int at = source.IndexOf("RequestResults()", StringComparison.Ordinal); at >= 0;
+                 at = source.IndexOf("RequestResults()", at + 1, StringComparison.Ordinal))
+                reads++;
+            Assert.That(reads, Is.EqualTo(2), "the clear before the request and the battle wait's read");
+            int line = source.IndexOf("private static string WaitLine(", StringComparison.Ordinal);
+            Assert.That(line, Is.GreaterThan(0));
+            int end = source.IndexOf("return line.ToString();", line, StringComparison.Ordinal);
+            Assert.That(source.Substring(line, end - line), Does.Not.Contain("RequestResults"),
+                "the trace line shows the answers the wait read, never reads them itself");
+        }
+
+        [Test]
         public void TheHarnessAsksForTheBattleOnlyOnceTheFieldIsBack()
         {
             // The rule in the harness itself: the wait for the field comes before the request.
