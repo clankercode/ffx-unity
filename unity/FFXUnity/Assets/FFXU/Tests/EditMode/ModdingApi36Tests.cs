@@ -1,6 +1,6 @@
-// FFXU (lane B436, jecht-sphere-map): mod API 35 tests — ffxu.map_markers (set / list / remove / clear: isolation,
+// FFXU (lane B436, jecht-sphere-map): mod API 36 tests — ffxu.map_markers (set / list / remove / clear: isolation,
 // caps, refusals), ffxu.jecht_spheres (here / progress, and their "reading" / "none" answers), none of it for a mod
-// at API 34 or lower, and the bundled Jecht Spheres mod.
+// at API 35 or lower, and the bundled Jecht Spheres mod.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -15,11 +15,11 @@ namespace FFXU.Tests
     public sealed partial class ModdingTests
     {
         /// <summary>
-        /// The game behind API 35: room 235 (Moonflow - South Wharf) places one sphere, bit 2, where its event script
+        /// The game behind API 36: room 235 (Moonflow - South Wharf) places one sphere, bit 2, where its event script
         /// puts it; every other room none. <see cref="Answer"/> is what its script answers while being read (-2) or
         /// with no game (-1).
         /// </summary>
-        private sealed class Api35Services : Services, IModJechtSpheres
+        private sealed class Api36Services : Services, IModJechtSpheres
         {
             public int Answer = 1;
             public bool Taken, Shown = true;
@@ -68,16 +68,16 @@ namespace FFXU.Tests
         }
 
         [Test]
-        public void Api35AModAtApi34SeesNeitherTableWhileOneAtApi35Does()
+        public void Api36AModAtApi36SeesNeitherTableWhileOneAtApi36Does()
         {
-            Write("old34", @"
+            Write("old35", @"
                 ffxu.on('update', function()
                     ffxu.log(string.format('%s %s %s', tostring(ffxu.map_markers), tostring(ffxu.jecht_spheres),
                         tostring(ffxu.map_markers == nil and ffxu.jecht_spheres == nil)))
                 end)
-            ", Toml("old34", 34));
+            ", Toml("old35", 35));
 
-            Write("new35", @"
+            Write("new36", @"
                 ffxu.on('update', function()
                     local ro = pcall(function() ffxu.map_markers.set = 1 end)
                     local ro2 = pcall(function() ffxu.jecht_spheres.here = 1 end)
@@ -85,25 +85,25 @@ namespace FFXU.Tests
                         type(ffxu.map_markers.remove), type(ffxu.map_markers.clear), type(ffxu.map_markers.list),
                         type(ffxu.jecht_spheres.here), type(ffxu.jecht_spheres.progress), tostring(ro), tostring(ro2)))
                 end)
-            ", Toml("new35", 35));
+            ", Toml("new36", 36));
 
             var host = Load();
-            Assert.That(host.Find("old34").Running, Is.True, host.Find("old34").Error);
-            Assert.That(host.Find("new35").Running, Is.True, host.Find("new35").Error);
+            Assert.That(host.Find("old35").Running, Is.True, host.Find("old35").Error);
+            Assert.That(host.Find("new36").Running, Is.True, host.Find("new36").Error);
             host.Fire(ModEvent.Update);
-            Assert.That(LastLine(_services, "old34"), Is.EqualTo("nil nil true"), "a mod at API 34 sees neither table");
-            Assert.That(LastLine(_services, "new35"), Is.EqualTo("function function function function function function false false"),
-                "API 35 gives both tables, read-only");
+            Assert.That(LastLine(_services, "old35"), Is.EqualTo("nil nil true"), "a mod at API 35 sees neither table");
+            Assert.That(LastLine(_services, "new36"), Is.EqualTo("function function function function function function false false"),
+                "API 36 gives both tables, read-only");
             host.UnloadAll();
         }
 
         [Test]
-        public void Api35MapMarkersSetReplaceListRemoveAndClear()
+        public void Api36MapMarkersSetReplaceListRemoveAndClear()
         {
             const string star = "ffxu.map_markers.set('a', { room = 235, x = 1.5, y = -2, z = 3, icon = 'star', label = '  Jecht Sphere 2/9  ' })";
             const string chest = "ffxu.map_markers.set('b', { room = 7, x = 0, y = 0, z = 0, icon = 'chest', state = 'done'," +
                 " color = 0xff0000, size = 9, pinned = true, label = 42 })";
-            Write("m35", @"
+            Write("m36", @"
                 local ok = ffxu.map_markers.set('a', { room = 235, x = 1.5, y = -2, z = 3 })
                 local b = ffxu.map_markers.set('b', { room = 7, x = 0, y = 0, z = 0 })
                 local a2 = " + star + @"
@@ -126,16 +126,16 @@ namespace FFXU.Tests
                     tostring(a2), tostring(b2), tostring(same), tostring(ro), tostring(tro), #list, row(list[1]), row(list[2]),
                     tostring(rm), tostring(rm2), n2, c, n3))
                 " + star + @"
-                " + chest, Toml("m35", 35));
+                " + chest, Toml("m36", 36));
 
             var host = Load();
-            Assert.That(host.Find("m35").Running, Is.True, host.Find("m35").Error);
-            Assert.That(LastLine(_services, "m35"), Is.EqualTo(
+            Assert.That(host.Find("m36").Running, Is.True, host.Find("m36").Error);
+            Assert.That(LastLine(_services, "m36"), Is.EqualTo(
                 "true true true true true false false 2 a 235 1.500 -2.000 3.000 star active 13020415 Jecht Sphere 2/9 false 1 | " +
                 "b 7 0.000 0.000 0.000 chest done 16711680 42 true 2.5 | true false 1 1 0"),
                 "a set again replaces; list gives the mod's own markers, read-only; remove of another id is false; clear counts");
 
-            var a = host.Markers.Find("m35", "a");
+            var a = host.Markers.Find("m36", "a");
             Assert.That(a, Is.Not.Null, "the two markers set again, after the clear, are what the host holds");
             Assert.That(a.Room, Is.EqualTo(235));
             Assert.That(a.Field, Is.EqualTo(new Vector3(1.5f, -2f, 3f)), "the game's field space, as the mod gave it");
@@ -147,13 +147,13 @@ namespace FFXU.Tests
             Assert.That(a.Marker.Size, Is.EqualTo(1f));
             Assert.That(a.Marker.Pinned, Is.False);
             Assert.That(a.Marker.Layer, Is.EqualTo(2));
-            var b = host.Markers.Find("m35", "b");
+            var b = host.Markers.Find("m36", "b");
             Assert.That(b.Marker.Look, Is.EqualTo(MarkerKind.Chest), "icon \"chest\" is drawn with the game's own chest");
             Assert.That(b.Marker.Colour, Is.EqualTo(new Color32(255, 0, 0, ModMarkerRegistry.DoneAlpha)), "the mod's colour, dimmed by \"done\"");
             Assert.That(b.Marker.Size, Is.EqualTo(2.5f), "size stays inside 0.5..2.5");
             Assert.That(b.Marker.Pinned, Is.True);
             Assert.That(b.Marker.Label, Is.EqualTo("42"), "a number is a label too");
-            Assert.That(host.Markers.CountForMod("m35"), Is.EqualTo(2), "two ids: the second set of 'a' replaced the first");
+            Assert.That(host.Markers.CountForMod("m36"), Is.EqualTo(2), "two ids: the second set of 'a' replaced the first");
 
             host.UnloadAll();
             Assert.That(host.Markers.Markers.Count, Is.EqualTo(0), "a stopped mod's markers go with it");
@@ -161,35 +161,35 @@ namespace FFXU.Tests
         }
 
         [Test]
-        public void Api35MapMarkersLookLikeTheGameIconsWhenAsked()
+        public void Api36MapMarkersLookLikeTheGameIconsWhenAsked()
         {
-            Write("m35", @"
+            Write("m36", @"
                 ffxu.map_markers.set('c', { room = 1, x = 0, y = 0, z = 0, icon = 'chest', state = 'done' })
                 ffxu.map_markers.set('d', { room = 1, x = 0, y = 0, z = 0, icon = 'save', size = 0.1 })
                 ffxu.map_markers.set('e', { room = 1, x = 0, y = 0, z = 0, icon = 'exit', size = 99, color = 'gold' })
                 ffxu.map_markers.set('f', { room = 1, x = 0, y = 0, z = 0, icon = 'primer', state = 'done', color = '#3366cc' })
                 ffxu.log(table.concat({ ffxu.map_markers.list()[3].color, ffxu.map_markers.list()[4].color,
                     ffxu.map_markers.list()[1].state, ffxu.map_markers.list()[2].state }, ' '))
-            ", Toml("m35", 35));
+            ", Toml("m36", 36));
 
             var host = Load();
-            Assert.That(host.Find("m35").Running, Is.True, host.Find("m35").Error);
-            Assert.That(host.Markers.Find("m35", "c").Marker.Look, Is.EqualTo(MarkerKind.Chest));
-            Assert.That(host.Markers.Find("m35", "c").Marker.Colour.a, Is.EqualTo(ModMarkerRegistry.DoneAlpha));
-            Assert.That(host.Markers.Find("m35", "d").Marker.Look, Is.EqualTo(MarkerKind.SaveSphere));
-            Assert.That(host.Markers.Find("m35", "d").Marker.Size, Is.EqualTo(0.5f), "size stays inside 0.5..2.5");
-            Assert.That(host.Markers.Find("m35", "e").Marker.Look, Is.EqualTo(MarkerKind.Exit));
-            Assert.That(host.Markers.Find("m35", "e").Marker.Size, Is.EqualTo(2.5f));
-            Assert.That(host.Markers.Find("m35", "f").Marker.Look, Is.EqualTo(MarkerKind.Primer));
-            Assert.That(host.Markers.Find("m35", "f").Marker.Colour, Is.EqualTo(new Color32(0x33, 0x66, 0xcc, ModMarkerRegistry.DoneAlpha)));
-            Assert.That(LastLine(_services, "m35"), Is.EqualTo("15976327 3368652 done active"), "a name or #rrggbb is a colour too");
+            Assert.That(host.Find("m36").Running, Is.True, host.Find("m36").Error);
+            Assert.That(host.Markers.Find("m36", "c").Marker.Look, Is.EqualTo(MarkerKind.Chest));
+            Assert.That(host.Markers.Find("m36", "c").Marker.Colour.a, Is.EqualTo(ModMarkerRegistry.DoneAlpha));
+            Assert.That(host.Markers.Find("m36", "d").Marker.Look, Is.EqualTo(MarkerKind.SaveSphere));
+            Assert.That(host.Markers.Find("m36", "d").Marker.Size, Is.EqualTo(0.5f), "size stays inside 0.5..2.5");
+            Assert.That(host.Markers.Find("m36", "e").Marker.Look, Is.EqualTo(MarkerKind.Exit));
+            Assert.That(host.Markers.Find("m36", "e").Marker.Size, Is.EqualTo(2.5f));
+            Assert.That(host.Markers.Find("m36", "f").Marker.Look, Is.EqualTo(MarkerKind.Primer));
+            Assert.That(host.Markers.Find("m36", "f").Marker.Colour, Is.EqualTo(new Color32(0x33, 0x66, 0xcc, ModMarkerRegistry.DoneAlpha)));
+            Assert.That(LastLine(_services, "m36"), Is.EqualTo("15976327 3368652 done active"), "a name or #rrggbb is a colour too");
             host.UnloadAll();
         }
 
         [Test]
-        public void Api35MapMarkersRefuseWhatTheyCannotDraw()
+        public void Api36MapMarkersRefuseWhatTheyCannotDraw()
         {
-            Write("m35", @"
+            Write("m36", @"
                 local bad = {
                     function() return ffxu.map_markers.set() end,
                     function() return ffxu.map_markers.set('a') end,
@@ -219,18 +219,18 @@ namespace FFXU.Tests
                 local _, why = pcall(function() return ffxu.map_markers.set('a', { x = 0, y = 0, z = 0 }) end)
                 ffxu.log(string.format('%d %d %d %d %d %s %s', #bad, refused, took, #ffxu.map_markers.list(),
                     ffxu.map_markers.clear(), which, tostring(string.find(why, ""'room' must be an integer"", 1, true) ~= nil)))
-            ", Toml("m35", 35));
+            ", Toml("m36", 36));
 
             var host = Load();
-            Assert.That(host.Find("m35").Running, Is.True, host.Find("m35").Error);
-            Assert.That(LastLine(_services, "m35"), Is.EqualTo("18 18 0 0 0 none true"),
+            Assert.That(host.Find("m36").Running, Is.True, host.Find("m36").Error);
+            Assert.That(LastLine(_services, "m36"), Is.EqualTo("18 18 0 0 0 none true"),
                 "each call throws, nothing is kept, and the reason names the field");
             Assert.That(host.Markers.Markers.Count, Is.EqualTo(0));
             host.UnloadAll();
         }
 
         [Test]
-        public void Api35MarkersAreEachModsOwnAndGoWhenItStops()
+        public void Api36MarkersAreEachModsOwnAndGoWhenItStops()
         {
             Write("one", @"
                 ffxu.map_markers.set('same', { room = 235, x = 1, y = 2, z = 3, label = 'one' })
@@ -239,11 +239,11 @@ namespace FFXU.Tests
                     local mine = #ffxu.map_markers.list()
                     ffxu.log(string.format('%s %d', tostring(other), mine))
                 end)
-            ", Toml("one", 35));
+            ", Toml("one", 36));
             Write("two", @"
                 ffxu.map_markers.set('same', { room = 7, x = 4, y = 5, z = 6, label = 'two' })
                 ffxu.map_markers.set('extra', { room = 235, x = 7, y = 8, z = 9, label = 'two' })
-            ", Toml("two", 35));
+            ", Toml("two", 36));
 
             var host = Load();
             Assert.That(host.Find("one").Running, Is.True, host.Find("one").Error);
@@ -282,7 +282,7 @@ namespace FFXU.Tests
         }
 
         [Test]
-        public void Api35AModHoldsAtMostSixteenMarkersAndAllModsSixtyFour()
+        public void Api36AModHoldsAtMostSixteenMarkersAndAllModsSixtyFour()
         {
             const string filler = @"
                 local ok, refused, kind = 0, 0, 'none'
@@ -297,12 +297,12 @@ namespace FFXU.Tests
                 local again = pcall(ffxu.map_markers.set, 'm1', { room = 1, x = 1, y = 0, z = 0 })
                 ffxu.log(string.format('%d %d %s %d %s', ok, refused, kind, #ffxu.map_markers.list(), tostring(again)))
             ";
-            Write("cap35", filler, Toml("cap35", 35));
-            for (int i = 0; i < 4; i++) Write("fill" + i, filler, Toml("fill" + i, 35));
+            Write("cap36", filler, Toml("cap36", 36));
+            for (int i = 0; i < 4; i++) Write("fill" + i, filler, Toml("fill" + i, 36));
 
             var host = Load();
             int ok = 0, refused = 0, own = 0, all = 0;
-            foreach (string id in new[] { "cap35", "fill0", "fill1", "fill2", "fill3" })
+            foreach (string id in new[] { "cap36", "fill0", "fill1", "fill2", "fill3" })
             {
                 Assert.That(host.Find(id).Running, Is.True, host.Find(id).Error);
                 string[] line = LastLine(_services, id).Split(' ');
@@ -326,7 +326,7 @@ namespace FFXU.Tests
         }
 
         [Test]
-        public void Api35JechtSpheresGiveTheRoomsSpheresAndTheProgress()
+        public void Api36JechtSpheresGiveTheRoomsSpheresAndTheProgress()
         {
             const string lua = @"
                 local rows, how = ffxu.jecht_spheres.here()
@@ -337,82 +337,82 @@ namespace FFXU.Tests
                 ffxu.log(string.format('%s %d %.3f %.3f %.3f %d %s %s %d %d %d %s %s %s %s', how, #rows, r.x, r.y, r.z, r.bit,
                     tostring(r.taken), tostring(r.shown), taken, total, mask, tostring(ro), tostring(tro), tostring(rows.bit), tostring(rows[2])))
             ";
-            Write("m35", lua, Toml("m35", 35));
+            Write("m36", lua, Toml("m36", 36));
 
             // Moonflow - South Wharf: the sphere the room's event script places, not taken, shown by the game now
-            var services = new Api35Services();
+            var services = new Api36Services();
             _services = services;
             _state.Map = 235;
             var host = Load();
-            Assert.That(host.Find("m35").Running, Is.True, host.Find("m35").Error);
-            Assert.That(LastLine(services, "m35"), Is.EqualTo("ok 1 186.859 0.000 13.668 2 false true 2 9 261 false false nil nil"),
+            Assert.That(host.Find("m36").Running, Is.True, host.Find("m36").Error);
+            Assert.That(LastLine(services, "m36"), Is.EqualTo("ok 1 186.859 0.000 13.668 2 false true 2 9 261 false false nil nil"),
                 "where it stands, its bit, whether the save holds it and whether the game shows it; then taken/total/mask (bit n is sphere n)");
             Assert.That(services.Asked, Is.EqualTo(new[] { 235 }), "the room asked about is ffxu.state.map");
             host.UnloadAll();
 
             // the save holds it: the same call says so
-            services = new Api35Services { Taken = true, Shown = false };
+            services = new Api36Services { Taken = true, Shown = false };
             _services = services;
             host = Load();
-            Assert.That(LastLine(services, "m35"), Does.Contain(" 2 true false 2 9 261 "), "taken, and so not shown");
+            Assert.That(LastLine(services, "m36"), Does.Contain(" 2 true false 2 9 261 "), "taken, and so not shown");
             host.UnloadAll();
         }
 
         [Test]
-        public void Api35JechtSpheresSayWhenTheRoomIsStillBeingReadOrThereIsNoGame()
+        public void Api36JechtSpheresSayWhenTheRoomIsStillBeingReadOrThereIsNoGame()
         {
-            Write("m35", @"
+            Write("m36", @"
                 ffxu.on('update', function()
                     local rows, how = ffxu.jecht_spheres.here()
                     local a, b, c = ffxu.jecht_spheres.progress()
                     ffxu.log(string.format('%s %s %s %s %s %s', type(rows), how, tostring(a), tostring(b), tostring(c), type(rows)))
                 end)
-            ", Toml("m35", 35));
+            ", Toml("m36", 36));
 
             // the room's script is still being read on its thread: ask again next update
-            var services = new Api35Services { Answer = -2 };
+            var services = new Api36Services { Answer = -2 };
             _services = services;
             _state.Map = 235;
             var host = Load();
-            Assert.That(host.Find("m35").Running, Is.True, host.Find("m35").Error);
+            Assert.That(host.Find("m36").Running, Is.True, host.Find("m36").Error);
             host.Fire(ModEvent.Update);
-            Assert.That(LastLine(services, "m35"), Is.EqualTo("nil reading 2 9 261 nil"),
+            Assert.That(LastLine(services, "m36"), Is.EqualTo("nil reading 2 9 261 nil"),
                 "here() refuses with \"reading\"; progress still answers (it reads the save only)");
             host.UnloadAll();
 
             // no game running, so no archive
-            services = new Api35Services { Answer = -1, ProgressAnswer = 0 };
+            services = new Api36Services { Answer = -1, ProgressAnswer = 0 };
             _services = services;
             host = Load();
             host.Fire(ModEvent.Update);
-            Assert.That(LastLine(services, "m35"), Is.EqualTo("nil none nil ffxu.jecht_spheres.progress: no game is running nil nil"),
+            Assert.That(LastLine(services, "m36"), Is.EqualTo("nil none nil ffxu.jecht_spheres.progress: no game is running nil nil"),
                 "here() says \"none\"; progress() gives its reason");
             host.UnloadAll();
 
             // a room whose script places no sphere: rows, and none in them
-            services = new Api35Services();
+            services = new Api36Services();
             _services = services;
             _state.Map = 7;
             host = Load();
             host.Fire(ModEvent.Update);
-            Assert.That(LastLine(services, "m35"), Is.EqualTo("table ok 2 9 261 table"), "an empty room is not an error");
+            Assert.That(LastLine(services, "m36"), Is.EqualTo("table ok 2 9 261 table"), "an empty room is not an error");
             host.UnloadAll();
 
             // this FFXU has no game behind it at all (no IModJechtSpheres service)
             _services = new Services();
             host = Load();
             host.Fire(ModEvent.Update);
-            Assert.That(LastLine(_services, "m35"), Is.EqualTo("nil none nil ffxu.jecht_spheres.progress: this FFXU has no game behind it nil nil"));
+            Assert.That(LastLine(_services, "m36"), Is.EqualTo("nil none nil ffxu.jecht_spheres.progress: this FFXU has no game behind it nil nil"));
             host.UnloadAll();
         }
 
         [Test]
-        public void Api35TheBundledJechtSpheresModMarksTheRoomsSpheres()
+        public void Api36TheBundledJechtSpheresModMarksTheRoomsSpheres()
         {
             const int readTries = 240; // main.lua's READ_TRIES: updates to wait for a room's script
             string bundledRoot = Path.Combine(UnityEngine.Application.streamingAssetsPath, "mods");
             if (!Directory.Exists(Path.Combine(bundledRoot, "jecht-spheres"))) Assert.Ignore("StreamingAssets/mods/jecht-spheres not present");
-            var services = new Api35Services();
+            var services = new Api36Services();
             _services = services;
             _state.Map = 235;
             var host = new ModHost(services, _state, id => id == "jecht-spheres" ? true : (bool?)false, () => 0);

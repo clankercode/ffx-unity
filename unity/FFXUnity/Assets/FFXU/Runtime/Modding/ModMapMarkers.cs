@@ -1,4 +1,4 @@
-// FFXU (lane B436, jecht-sphere-map): the map markers Lua mods place (mod API 35), and what mods read of the
+// FFXU (lane B436, jecht-sphere-map): the map markers Lua mods place (mod API 36), and what mods read of the
 // Jecht Spheres the rooms' event scripts place.
 using System;
 using System.Collections.Generic;
@@ -7,7 +7,7 @@ using UnityEngine;
 
 namespace FFXU.Modding
 {
-    /// <summary>One marker a Lua mod placed on the map (mod API 35), kept ready: the map asks for it a frame, nothing is built then.</summary>
+    /// <summary>One marker a Lua mod placed on the map (mod API 36), kept ready: the map asks for it a frame, nothing is built then.</summary>
     public sealed class ModMapMarker
     {
         public string ModId = "";
@@ -131,7 +131,7 @@ namespace FFXU.Modding
     }
 
     /// <summary>
-    /// API 35: what mods read of the Jecht Spheres. Kept apart from <see cref="IModServices"/> so existing test fakes
+    /// API 36: what mods read of the Jecht Spheres. Kept apart from <see cref="IModServices"/> so existing test fakes
     /// compile unchanged; without it <c>ffxu.jecht_spheres</c> answers nil with the reason.
     /// </summary>
     public interface IModJechtSpheres

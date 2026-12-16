@@ -37,7 +37,7 @@ namespace FFXU.Runtime.RoomMap
         public bool HasLine;
         /// <summary>
         /// The icon a <see cref="MarkerKind.Mod"/> marker is drawn with: its shape, size and reach (the mod's
-        /// choice, mod API 35). Every other kind draws as itself whatever this says.
+        /// choice, mod API 36). Every other kind draws as itself whatever this says.
         /// </summary>
         public MarkerKind Look;
 
@@ -215,7 +215,7 @@ namespace FFXU.Runtime.RoomMap
         };
 
         /// <summary>
-        /// The icons a mod's marker can take, by the name <c>ffxu.map_markers.set</c> takes (mod API 35): the star
+        /// The icons a mod's marker can take, by the name <c>ffxu.map_markers.set</c> takes (mod API 36): the star
         /// and the game's own chest, save sphere, exit and primer shapes, in the mod's colour. False for any other name.
         /// </summary>
         public static bool TryModIcon(string name, out MarkerKind look)

@@ -2468,7 +2468,7 @@ namespace FFXU.Modding
             return game.PrimersKnown();
         }
 
-        // ---- API 35 (lane B436): the Jecht Spheres the rooms' event scripts place -----------------------------------
+        // ---- API 36 (lane B436): the Jecht Spheres the rooms' event scripts place -----------------------------------
 
         /// <summary>Rows a <see cref="JechtSpheres"/> call reads: no room's script places many spheres.</summary>
         private const int JechtRows = 16;
