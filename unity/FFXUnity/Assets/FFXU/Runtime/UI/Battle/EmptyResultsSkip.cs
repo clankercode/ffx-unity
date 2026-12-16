@@ -12,9 +12,12 @@ namespace FFXU.Runtime.UI.Battle
     /// state runs on its own, so the game stays in step at any speed.
     /// <para>
     /// Anything on the screen shows it as before: gil, AP for anyone (which is also what level-ups need), an item,
-    /// equipment, the equipment exchange, a level-up row, or anything gained during the battle (a steal or Mug go
-    /// straight to the inventory and gil, not to the results' lists, so the inventory and gil are watched from the
-    /// battle's start: any item count or the gil above its lowest point in the battle counts).
+    /// equipment, the equipment exchange, a level-up row, or anything gained during the battle. A steal or Mug goes
+    /// straight to the inventory and gil, not to the results' lists, so since lane B430 the steals the game's own hit
+    /// records show (<c>ffxu_battle_stolen</c>, listed in the results' STOLEN section) count first: a battle with
+    /// only a steal shows them, also when the bag was full and its count didn't rise. The inventory and gil are still
+    /// watched from the battle's start as before (any item count or the gil above its lowest point in the battle
+    /// counts), for other mid-battle gains and a native library from before the steals were read.
     /// </para>
     /// <para>
     /// The decision is made per results open: once something is seen the screen shows to its end; a later open is
@@ -63,9 +66,15 @@ namespace FFXU.Runtime.UI.Battle
         /// True when nothing is on the results: no gil, no AP, no item, no equipment (nor the exchange), no level-up, and
         /// nothing gained during the battle.
         /// </summary>
-        internal static bool IsEmpty(BattleEnd e, bool gainedInBattle)
+        internal static bool IsEmpty(BattleEnd e, bool gainedInBattle) => IsEmpty(e, gainedInBattle, 0);
+
+        /// <summary>
+        /// True when nothing is on the results or was stolen in the battle: <paramref name="stolen"/> is the battle's
+        /// steal count (<see cref="BattleView.StolenCount"/>; its items and gil are the results' STOLEN section).
+        /// </summary>
+        internal static bool IsEmpty(BattleEnd e, bool gainedInBattle, int stolen)
         {
-            if (!e.Open || gainedInBattle) return false;
+            if (!e.Open || gainedInBattle || stolen > 0) return false;
             if (e.GilWon != 0 || e.GilLeft != 0) return false;
             var ap = e.Ap;
             for (int i = 0; i < ap.Length; i++) if (ap[i] != 0) return false;
@@ -123,20 +132,24 @@ namespace FFXU.Runtime.UI.Battle
             }
         }
 
-        /// <summary>Steps the skip with the results' open state from <paramref name="e"/>.</summary>
-        internal bool Step(BattleEnd e, uint update, Func<int, bool> tap) => Step(e, e.Open, update, tap);
+        /// <summary>Steps the skip with the results' open state from <paramref name="e"/> (no steal read).</summary>
+        internal bool Step(BattleEnd e, uint update, Func<int, bool> tap) => Step(e, e.Open, update, 0, tap);
+
+        /// <summary>Steps the skip with the results' open state from <paramref name="e"/> and the battle's steal count.</summary>
+        internal bool Step(BattleEnd e, uint update, int stolen, Func<int, bool> tap) => Step(e, e.Open, update, stolen, tap);
 
         /// <summary>
         /// One step per decoded snapshot: true while the results are open and empty (the screen stays hidden). Taps
         /// Confirm through <paramref name="tap"/> in the wait states, at most once per <see cref="RetapUpdates"/> game
         /// updates and never twice for the same update (a paused game, or a frame that draws the same update again).
+        /// <paramref name="stolen"/>, the battle's steal count (<see cref="BattleView.StolenCount"/>), shows them.
         /// <para>
         /// Lane B411: a screen that shows (<see cref="IsEmpty"/> false) is left on screen and returns false as before;
         /// with <paramref name="autoSkip"/> (auto battle on and the row on) its own waits are tapped the same way,
         /// where <see cref="AutoBattleResultsSkip.Taps"/> says, and nothing the player must answer is.
         /// </para>
         /// </summary>
-        internal bool Step(BattleEnd e, bool open, uint update, Func<int, bool> tap, bool autoSkip = false)
+        internal bool Step(BattleEnd e, bool open, uint update, int stolen, Func<int, bool> tap, bool autoSkip = false)
         {
             if (!open)
             {
@@ -158,7 +171,7 @@ namespace FFXU.Runtime.UI.Battle
                 _autoState = NoState;
                 AutoTappedStates = 0;
             }
-            if (!_shown && !IsEmpty(e, Gained)) _shown = true;
+            if (!_shown && !IsEmpty(e, Gained, stolen)) _shown = true;
             if (_shown)
             {
                 Skipping = false;
