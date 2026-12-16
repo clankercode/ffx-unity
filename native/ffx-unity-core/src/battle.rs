@@ -26,6 +26,7 @@
 //! docs/formats/battle.md "The battle actor").
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 
 use ffx_battle::actor::bridge::{CHR_TOP, ms_get_chr};
@@ -34,7 +35,8 @@ use ffx_battle::state::bridge::{COMMAND_CUE, COMMAND_CUE_COUNT, CUE_SIZE, PAD_OR
 use ffx_battle::turn::bridge::{CTB_FRAME, ms_get_ctb_list};
 use ffx_bridge::Mem;
 use ffx_host::arena::Arena;
-use ffx_host::exec::Shared;
+use ffx_host::exec::{Exec, Next, Shared};
+use ffx_host::table::{Args, Link, Ret, Table};
 
 /// Battle actors (`MsGetChr`'s first table) and the first monster.
 pub const ACTORS: u32 = 0x1f;
@@ -630,6 +632,78 @@ pub struct View {
     /// (Bribe, Spare Change, Yojimbo's Pay), for `ffxu_battle_gil_input`
     /// (kept out of the "FXBV" bytes).
     pub gil: Option<GilInput>,
+    /// Lane B430: the steals of the battle so far, each recorded where the
+    /// game's own command calculation flagged it ([`register_steals`]), for
+    /// `ffxu_battle_stolen` (kept out of the "FXBV" bytes). They stay through
+    /// the results screen, which the game shows once its battle state is
+    /// gone, till the next battle.
+    pub stolen: StolenList,
+}
+
+/// Lane B430: one steal of the battle (Steal's item, Mug's item or gil), read
+/// from the game's own hit record as its calculation flags it: who stole
+/// (`actor`), the item and its count (gil 0), or the gil taken (item 0,
+/// count 0).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Stolen {
+    pub actor: u8,
+    pub item: u16,
+    pub count: u8,
+    pub gil: u32,
+}
+
+impl Stolen {
+    const NONE: Self = Self { actor: 0, item: 0, count: 0, gil: 0 };
+}
+
+/// Lane B430: the most steals that are kept of one battle (the rest are
+/// dropped), so the most [`stolen_into`] hands out.
+pub const MAX_STOLEN: usize = 32;
+
+/// Lane B430: the bytes of one steal record [`stolen_into`] writes.
+pub const STOLEN_RECORD: usize = 8;
+
+/// Lane B430: a battle that begins once the game read out of a battle state
+/// this many updates in a row while steals were kept (the results screen, then
+/// the field) is a new one and starts without them; a shorter gap keeps them.
+pub const NEW_BATTLE_AFTER: u32 = 8;
+
+/// Lane B430: a battle's steals in the order they came, at most [`MAX_STOLEN`].
+/// Fixed in size: a view copies it each update without allocating.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StolenList {
+    items: [Stolen; MAX_STOLEN],
+    len: u8,
+}
+
+impl StolenList {
+    const EMPTY: Self = Self { items: [Stolen::NONE; MAX_STOLEN], len: 0 };
+
+    /// The steals in the order they came.
+    #[must_use]
+    pub fn as_slice(&self) -> &[Stolen] {
+        &self.items[..usize::from(self.len)]
+    }
+
+    /// Lane B430: no steal was kept.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    /// Lane B430: one more steal unless the list is full.
+    fn push(&mut self, stolen: Stolen) {
+        if usize::from(self.len) < MAX_STOLEN {
+            self.items[usize::from(self.len)] = stolen;
+            self.len += 1;
+        }
+    }
+}
+
+impl Default for StolenList {
+    fn default() -> Self {
+        Self::EMPTY
+    }
 }
 
 /// The game's live target lists (`TOBtlMakeTargetTargetBit`, lane B92).
@@ -672,18 +746,177 @@ impl Default for View {
             aeons: None,
             scene: 0,
             gil: None,
+            stolen: StolenList::default(),
         }
     }
 }
 
-/// The overkills seen so far in the running battle (edges of `+0xf5f`), plus
-/// the per-battle `STATUS_ROM` cache for the Summon list preview.
+/// Lane B430: an actor's hit records (`MsGetActionBuffer`: `+0x774` and
+/// `+0xa4c`, 0x2d8 bytes each).
+const HIT_RECORDS: [u32; 2] = [0x774, 0xa4c];
+
+/// The overkills seen so far in the running battle, the steals (lane B430),
+/// plus the per-battle `STATUS_ROM` cache for the Summon list preview. All of
+/// it starts over when the game is out of its battle state, except the steals,
+/// which wait for the results screen and end with the next battle.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Overkills {
     seen: u32,
     pub count: u16,
     pub ap: u32,
+    /// Lane B430: the battle's steals in order, at most [`MAX_STOLEN`].
+    stolen: StolenList,
+    /// Lane B430: updates in a row read out of a battle state while steals
+    /// were kept.
+    out_of_battle: u32,
     aeon_cache: crate::aeon_preview::Cache,
+}
+
+impl Overkills {
+    /// Lane B430: the game is out of its battle state, as it is while it shows
+    /// the results of the battle just fought: all but the steals starts over.
+    fn leave_battle(&mut self) {
+        *self = Self {
+            stolen: self.stolen,
+            out_of_battle: self.out_of_battle.saturating_add(1),
+            ..Self::default()
+        };
+    }
+}
+
+/// `MsCalcCommand(cue, k)` (`0x0078_92e0`): a command's calculation, where
+/// Steal and Mug write what they took into a hit record of each target
+/// (`ffx-battle` `stat.rs`).
+const MS_CALC_COMMAND: u32 = 0x0078_92e0;
+
+/// Lane B430: true while the hook below is in the game's calculation (a
+/// nested one's steals are the outer calculation's to take).
+static IN_CALC: AtomicBool = AtomicBool::new(false);
+
+/// Lane B430: the steals the hook took, for the observer's next [`read`].
+#[cfg(not(test))]
+static PENDING: Mutex<StolenList> = Mutex::new(StolenList::EMPTY);
+
+// Lane B430: the same, per thread: the tests run in parallel, each with its own.
+#[cfg(test)]
+thread_local! {
+    static PENDING: std::cell::RefCell<StolenList> = const { std::cell::RefCell::new(StolenList::EMPTY) };
+}
+
+fn with_pending<R>(f: impl FnOnce(&mut StolenList) -> R) -> R {
+    #[cfg(not(test))]
+    {
+        let mut pending = PENDING.lock().unwrap_or_else(PoisonError::into_inner);
+        f(&mut pending)
+    }
+    #[cfg(test)]
+    {
+        PENDING.with(|p| f(&mut p.borrow_mut()))
+    }
+}
+
+/// Chains the steal recorder on `MsCalcCommand` (before the boot).
+///
+/// A steal's flags live in the hit record only from its calculation to the hit
+/// frame that shows the message and clears them (`AfterDamageProcess`), which
+/// is often within one update: reading them at the update boundary missed most
+/// steals live. So the recorder reads them where they are set: around each
+/// command's calculation, and takes the records whose flags were not set
+/// before it ran.
+pub fn register_steals(table: &mut Table) {
+    assert!(
+        table.chain(MS_CALC_COMMAND, Link::Rust(on_calc_command)),
+        "missing MsCalcCommand port {MS_CALC_COMMAND:#x}"
+    );
+}
+
+fn on_calc_command(e: &mut Exec, args: &Args, next: Next) -> Ret {
+    if !e.is_main() || IN_CALC.swap(true, Ordering::AcqRel) {
+        return next.call(e, args);
+    }
+    let before = steal_flags(&e.mem());
+    let ret = next.call(e, args);
+    IN_CALC.store(false, Ordering::Release);
+    let fresh = {
+        let mem = e.mem();
+        let after = steal_flags(&mem);
+        [after[0] & !before[0], after[1] & !before[1]]
+    };
+    if fresh != [0; 2] {
+        let mem = e.mem();
+        with_pending(|pending| take_flagged(&mem, fresh, pending));
+    }
+    ret
+}
+
+/// Lane B430: the steal flags of every hit record: `[0]` the item steals
+/// (`+7`), `[1]` the gil steals (`+0xc`); bit `2 * actor + record`.
+#[must_use]
+fn steal_flags<M: Mem>(mem: &M) -> [u64; 2] {
+    let mut flags = [0; 2];
+    for actor in 0..ACTORS {
+        let a = ms_get_chr(mem, actor);
+        for (at, i) in HIT_RECORDS.iter().zip(0u32..) {
+            let rec = a.wrapping_add(*at);
+            let bit = 1u64 << (2 * actor + i);
+            if mem.read::<u8>(rec.wrapping_add(7)) != 0 {
+                flags[0] |= bit;
+            }
+            if mem.read::<u8>(rec.wrapping_add(0xc)) != 0 {
+                flags[1] |= bit;
+            }
+        }
+    }
+    flags
+}
+
+/// Lane B430: the steals of the hit records whose flags were set since the
+/// calculation began (`fresh`: bits of [`steal_flags`]), in the order of the
+/// actors they were taken from.
+/// An item steal is the record's item `+0xa` with its count `+8` (0xffff:
+/// something to steal but missed, 0: nothing to steal); a gil steal is the
+/// gil `+0x10` (u32::MAX: none to take, 0: missed). `+2` says who stole. A
+/// record that took both (Steal with Mug) is two steals, the item first.
+fn take_flagged<M: Mem>(mem: &M, fresh: [u64; 2], stolen: &mut StolenList) {
+    for (kind, mut bits) in fresh.into_iter().enumerate() {
+        while bits != 0 {
+            let bit = bits.trailing_zeros();
+            bits &= bits - 1;
+            let rec = ms_get_chr(mem, bit / 2).wrapping_add(HIT_RECORDS[usize::try_from(bit % 2).unwrap_or(0)]);
+            let actor = mem.read::<u8>(rec.wrapping_add(2));
+            let taken = if kind == 0 {
+                let count = mem.read::<u16>(rec.wrapping_add(8));
+                let item = mem.read::<u16>(rec.wrapping_add(0xa));
+                (count != 0 && count != 0xffff && item != 0).then_some(Stolen {
+                    actor,
+                    item,
+                    count: u8::try_from(count.min(99)).unwrap_or(99),
+                    gil: 0,
+                })
+            } else {
+                let gil = mem.read::<u32>(rec.wrapping_add(0x10));
+                (gil != 0 && gil != u32::MAX).then_some(Stolen { actor, item: 0, count: 0, gil })
+            };
+            if let Some(s) = taken {
+                eprintln!(
+                    "ffxu battle: character {} stole {}",
+                    s.actor,
+                    if s.item != 0 { format!("item {:#x} x{}", s.item, s.count) } else { format!("{} gil", s.gil) }
+                );
+                stolen.push(s);
+            }
+        }
+    }
+}
+
+/// Lane B430: the steals the hook took since the last read join `overkills`.
+fn take_pending(overkills: &mut Overkills) {
+    with_pending(|pending| {
+        for s in pending.as_slice() {
+            overkills.stolen.push(*s);
+        }
+        *pending = StolenList::EMPTY;
+    });
 }
 
 fn list(mem: &mut impl Mem) -> [Turn; TURNS] {
@@ -1236,22 +1469,38 @@ fn target_lists(mem: &impl Mem) -> Option<TargetLists> {
 }
 
 /// The view of the game's memory now. `overkills` is carried from update to
-/// update of one battle.
+/// update of one battle, except its steals (lane B430), which stay through the
+/// results screen: the game shows that screen once its battle state is gone
+/// (`STATUS` 0, no actors or no CTB), so the early-out below hands out an empty
+/// view with the steals still in it, and a battle that begins after the game
+/// was out of one for [`NEW_BATTLE_AFTER`] updates or more starts without them.
 pub fn read<S: Source>(source: &S, update: u32, overkills: &mut Overkills) -> View {
     let mut mem = Overlay::new(source);
     let top = CHR_TOP.get(&mem);
     let status = STATUS.get(&mem);
     if status == 0 || top == 0 || mem.read::<u32>(CTB_BASE) == 0 {
-        *overkills = Overkills::default();
+        // a steal calculated before the battle state was gone still shows on the results
+        take_pending(overkills);
+        if overkills.stolen.is_empty() {
+            *overkills = Overkills::default();
+        } else {
+            overkills.leave_battle();
+        }
         return View {
             update,
             growth: growth(&mut mem),
             gear: gear(&mut mem),
             kana: mem.read::<u32>(SAVE_MENU) & 8 != 0,
             water: water(&mem, false),
+            stolen: overkills.stolen,
             ..View::default()
         };
     }
+    // a battle after a longer gap (the results, then the field) is a new one; a shorter one keeps its steals
+    if std::mem::take(&mut overkills.out_of_battle) >= NEW_BATTLE_AFTER {
+        *overkills = Overkills::default();
+    }
+    take_pending(overkills);
     let battle_active = status == 1;
     for i in FIRST_MONSTER..ACTORS {
         let a = ms_get_chr(&mem, i);
@@ -1363,6 +1612,7 @@ pub fn read<S: Source>(source: &S, update: u32, overkills: &mut Overkills) -> Vi
         aeons,
         scene: ffx_battle::state::bridge::ms_get_battle_scene(&mem),
         gil,
+        stolen: overkills.stolen,
     }
 }
 
@@ -1626,6 +1876,22 @@ pub fn reserve_gear_into(v: &View, out: &mut [u16; 2 * RESERVE_GEAR_CHARACTERS])
         }
     }
     n
+}
+
+/// Lane B430: [`View::stolen`] for `ffxu_battle_stolen`, kept out of the "FXBV" bytes so no other
+/// lane's header byte or tail is shared: at most [`MAX_STOLEN`] records of
+/// [`STOLEN_RECORD`] bytes into `out`, little-endian: `+0` the thief's actor, `+1` the count, `+2`
+/// the item id (0 for gil), `+4` the gil (0 for an item). Returns how many were written;
+/// allocates nothing (it runs each frame).
+#[must_use]
+pub fn stolen_into(v: &View, out: &mut [u8; STOLEN_RECORD * MAX_STOLEN]) -> usize {
+    for (slot, s) in out.as_chunks_mut::<STOLEN_RECORD>().0.iter_mut().zip(v.stolen.as_slice()) {
+        slot[0] = s.actor;
+        slot[1] = s.count;
+        slot[2..4].copy_from_slice(&s.item.to_le_bytes());
+        slot[4..STOLEN_RECORD].copy_from_slice(&s.gil.to_le_bytes());
+    }
+    v.stolen.as_slice().len()
 }
 
 fn newest() -> &'static Mutex<Arc<View>> {
@@ -3443,5 +3709,302 @@ mod tests {
         let msg = enable_full_summons_for_self_check(&mut ov, true).unwrap();
         assert!(msg.contains("0x8 -> 0x808"), "{msg}");
         assert_eq!(Mem::read::<u32>(&ov, SAVE_MENU), 0x0000_0808);
+    }
+
+    /// Lane B430: monster 20's first hit record.
+    fn hit_record() -> u32 {
+        TOP + 20 * SIZE + 0x774
+    }
+
+    /// Lane B430: a battle whose thief 0 took three potions (`rec` gets the steal).
+    fn stole(m: &Fake, rec: u32) {
+        m.put(rec + 2, &[0, 0]);
+        m.put(rec + 7, &[1]);
+        m.put(rec + 8, &[3, 0]);
+        m.put(rec + 0xa, &[0x00, 0x20]);
+    }
+
+    /// Lane B430: a command's calculation on `m`: what the hook on `MsCalcCommand`
+    /// does around the game's own code (`game`).
+    fn calc(m: &Fake, game: impl FnOnce(&Fake)) {
+        let ov = Overlay::new(m);
+        let before = steal_flags(&ov);
+        game(m);
+        let after = steal_flags(&ov);
+        with_pending(|pending| take_flagged(&ov, [after[0] & !before[0], after[1] & !before[1]], pending));
+    }
+
+    #[test]
+    fn the_host_tables_the_calculation_the_steals_are_taken_at() {
+        let mut table = ffx_host::ports::table();
+        register_steals(&mut table);
+        let Some(&entry) = table.get(MS_CALC_COMMAND) else {
+            panic!("no entry at MsCalcCommand {MS_CALC_COMMAND:#x}");
+        };
+        assert!(matches!(entry.port, ffx_host::table::Port::Chain(_)), "the steal recorder is chained");
+    }
+
+    #[test]
+    fn a_steal_is_taken_once_where_its_calculation_flags_it() {
+        let m = battle();
+        let rec = hit_record();
+        let steal = [Stolen { actor: 0, item: 0x2000, count: 3, gil: 0 }];
+        let mut seen = Overkills::default();
+        assert!(read(&m, 0, &mut seen).stolen.is_empty());
+        // the game's calculation wrote the steal into the record: the thief 0, a potion, three of them
+        calc(&m, |m| stole(m, rec));
+        assert_eq!(read(&m, 1, &mut seen).stolen.as_slice(), &steal);
+        // the hit frame shows the message and clears the flag before the next update is read:
+        // read at the update boundary alone, the steal was never there
+        m.put(rec + 7, &[0]);
+        assert_eq!(read(&m, 2, &mut seen).stolen.as_slice(), &steal, "one steal counts once");
+        // the same thief steals the same thing again once the record was reused (cleared, then flagged)
+        m.put(rec + 2, &[0xff]);
+        m.put(rec + 8, &[0, 0]);
+        m.put(rec + 0xa, &[0, 0]);
+        calc(&m, |m| stole(m, rec));
+        assert_eq!(read(&m, 3, &mut seen).stolen.as_slice(), &[steal[0], steal[0]], "a second steal of the same item");
+    }
+
+    #[test]
+    fn a_flag_still_set_from_an_earlier_calculation_is_no_new_steal() {
+        let m = battle();
+        let rec = hit_record();
+        let mut seen = Overkills::default();
+        // the next command is calculated while the first steal's flag is still set (its hit frame is to come)
+        calc(&m, |m| stole(m, rec));
+        calc(&m, |_| {});
+        assert_eq!(read(&m, 1, &mut seen).stolen.as_slice().len(), 1, "only the calculation that set the flag counts");
+    }
+
+    #[test]
+    fn steals_of_two_targets_in_one_calculation_are_both_taken() {
+        let m = battle();
+        let first = hit_record();
+        let second = TOP + 21 * SIZE + 0xa4c;
+        let mut seen = Overkills::default();
+        // one calculation (a command on both monsters) flags a record of each
+        calc(&m, |m| {
+            stole(m, first);
+            m.put(second + 2, &[3, 0]);
+            m.put(second + 7, &[1]);
+            m.put(second + 8, &[1, 0]);
+            m.put(second + 0xa, &[0x01, 0x20]);
+        });
+        assert_eq!(
+            read(&m, 1, &mut seen).stolen.as_slice(),
+            &[
+                Stolen { actor: 0, item: 0x2000, count: 3, gil: 0 },
+                Stolen { actor: 3, item: 0x2001, count: 1, gil: 0 },
+            ],
+            "in the order of the actors they were stolen from"
+        );
+    }
+
+    #[test]
+    fn a_steal_in_the_last_update_of_the_battle_shows_on_the_results() {
+        const STATUS: u32 = 0x0112_a8e0;
+        let m = battle();
+        let rec = hit_record();
+        let mut seen = Overkills::default();
+        read(&m, 0, &mut seen);
+        // the steal is calculated and the battle state is gone before the next read (fled at once)
+        calc(&m, |m| stole(m, rec));
+        m.put(STATUS, &[0]);
+        let v = read(&m, 1, &mut seen);
+        assert!(!v.in_battle);
+        assert_eq!(v.stolen.as_slice(), &[Stolen { actor: 0, item: 0x2000, count: 3, gil: 0 }]);
+        let mut out = [0u8; STOLEN_RECORD * MAX_STOLEN];
+        assert_eq!(stolen_into(&v, &mut out), 1);
+    }
+
+    #[test]
+    fn steals_stay_through_the_results_till_the_next_battle() {
+        const STATUS: u32 = 0x0112_a8e0;
+        const ACTORS: u32 = 0x0113_34d4;
+        let m = battle();
+        let rec = hit_record();
+        let steal = [Stolen { actor: 0, item: 0x2000, count: 3, gil: 0 }];
+        // how the battle state is gone (`STATUS` 0, no actors, no CTB) and for how many updates
+        for (how, gap) in [(0, 60), (1, 60), (2, 60), (0, NEW_BATTLE_AFTER)] {
+            let mut seen = Overkills::default();
+            calc(&m, |m| stole(m, rec));
+            assert_eq!(read(&m, 0, &mut seen).stolen.as_slice(), &steal, "how {how}: the steal is taken");
+            // the game's hit frame showed the message and cleared the flag
+            m.put(rec + 7, &[0]);
+            match how {
+                1 => m.u32(ACTORS, 0),
+                2 => m.u32(CTB_BASE, 0),
+                _ => m.put(STATUS, &[0]),
+            }
+            let mut kept = true;
+            for update in 1..=gap {
+                let v = read(&m, update, &mut seen);
+                kept &= !v.in_battle && v.stolen.as_slice() == steal;
+            }
+            assert!(kept, "how {how}: the results screen keeps the steal while the battle state is gone");
+            let v = read(&m, u32::MAX, &mut seen);
+            assert!(!v.in_battle, "how {how}");
+            let mut out = [0u8; STOLEN_RECORD * MAX_STOLEN];
+            assert_eq!(stolen_into(&v, &mut out), 1, "how {how}: the results screen still gets the steal");
+            assert_eq!(&out[..8], &[0, 3, 0x00, 0x20, 0, 0, 0, 0], "how {how}");
+            // a battle state again: after the results and the field that is the next battle
+            m.put(STATUS, &[1]);
+            m.u32(ACTORS, TOP);
+            m.u32(CTB_BASE, TABLE);
+            let v = read(&m, 101, &mut seen);
+            assert!(v.in_battle, "how {how}");
+            if gap >= NEW_BATTLE_AFTER {
+                assert!(v.stolen.is_empty(), "how {how}, gap {gap}: the next battle starts clean");
+                assert_eq!(seen, Overkills::default(), "how {how}, gap {gap}");
+            } else {
+                assert_eq!(v.stolen.as_slice(), &steal, "how {how}, gap {gap}: too short to be a new battle");
+            }
+            // the record is clear for the next round
+            m.put(rec + 7, &[0]);
+            m.put(rec + 2, &[0xff]);
+            m.put(rec + 8, &[0, 0]);
+            m.put(rec + 0xa, &[0, 0]);
+        }
+    }
+
+    #[test]
+    fn a_short_gap_keeps_the_steal() {
+        const STATUS: u32 = 0x0112_a8e0;
+        let m = battle();
+        let rec = hit_record();
+        let steal = [Stolen { actor: 0, item: 0x2000, count: 3, gil: 0 }];
+        for gap in 1..NEW_BATTLE_AFTER {
+            let mut seen = Overkills::default();
+            calc(&m, |m| stole(m, rec));
+            read(&m, 0, &mut seen);
+            // the hit frame cleared the flag and the record was given out again
+            m.put(rec + 7, &[0]);
+            m.put(rec + 2, &[0xff]);
+            m.put(rec + 8, &[0, 0]);
+            m.put(rec + 0xa, &[0, 0]);
+            // the battle state is gone for `gap` updates (the change between a multipart battle's parts)
+            m.put(STATUS, &[0]);
+            for update in 1..=gap {
+                assert_eq!(read(&m, update, &mut seen).stolen.as_slice(), &steal, "gap {gap}, update {update}");
+            }
+            m.put(STATUS, &[1]);
+            let v = read(&m, 100, &mut seen);
+            assert!(v.in_battle);
+            assert_eq!(v.stolen.as_slice(), &steal, "gap {gap}: too short to be a new battle");
+        }
+    }
+
+    /// Lane B430's review: what a command's calculation pays the steal recorder when nothing was
+    /// stolen (an Attack, an Item, a missed Steal): two flag scans and no lock. The number is an
+    /// upper bound: the tests' memory is a hash map of bytes, far slower to read than the game's.
+    #[test]
+    fn a_command_without_a_steal_pays_two_flag_scans_and_no_lock() {
+        use std::time::Instant;
+        let m = battle();
+        let rec = hit_record();
+        let mut seen = Overkills::default();
+        read(&m, 0, &mut seen);
+        // one steal, taken; the game's hit frame has cleared its flag
+        calc(&m, |m| stole(m, rec));
+        m.put(rec + 7, &[0]);
+        const COMMANDS: u32 = 20_000;
+        let started = Instant::now();
+        for _ in 0..COMMANDS {
+            calc(&m, |_| {});
+        }
+        let ns = started.elapsed().as_nanos() as f64 / f64::from(COMMANDS);
+        eprintln!(
+            "ffxu battle: the steal recorder on a command calculation without a steal: {ns:.0} ns \
+             (two flag scans of 31 actors x 2 hit records x 2 flags, on the tests' hash-map memory)"
+        );
+        assert_eq!(read(&m, 1, &mut seen).stolen.as_slice().len(), 1, "nothing was taken from the commands without a steal");
+        assert!(ns < 100_000.0, "the recorder costs {ns} ns per command calculation");
+    }
+
+    #[test]
+    fn only_steals_that_got_something_are_kept() {
+        let m = battle();
+        let rec = hit_record();
+        m.put(rec + 2, &[1, 0]);
+        let mut seen = Overkills::default();
+        // missed (0xffff: something to steal) and nothing to steal (0)
+        for count in [0xffffu16, 0] {
+            calc(&m, |m| {
+                m.put(rec + 7, &[1]);
+                m.put(rec + 8, &count.to_le_bytes());
+                m.put(rec + 0xa, &[0, 0]);
+            });
+            assert!(read(&m, 1, &mut seen).stolen.is_empty(), "count {count:#x}");
+            m.put(rec + 7, &[0]);
+        }
+        // Mug's gil: nothing to take, missed, then 250 gil by character 1
+        for gil in [u32::MAX, 0, 250] {
+            let g = gil;
+            calc(&m, |m| {
+                m.put(rec + 0xc, &[1]);
+                m.u32(rec + 0x10, g);
+            });
+            let v = read(&m, 3, &mut seen);
+            if gil == 250 {
+                assert_eq!(v.stolen.as_slice(), &[Stolen { actor: 1, item: 0, count: 0, gil: 250 }]);
+            } else {
+                assert!(v.stolen.is_empty(), "gil {gil:#x}");
+            }
+            m.put(rec + 0xc, &[0]);
+        }
+    }
+
+    #[test]
+    fn a_99_count_steal_and_a_mug_are_kept_apart() {
+        let m = battle();
+        let rec = hit_record();
+        m.put(rec + 2, &[4, 0]);
+        // Steal with Mug: one calculation flags the item and the gil of the same record
+        calc(&m, |m| {
+            m.put(rec + 7, &[1]);
+            m.put(rec + 8, &[99, 0]);
+            m.put(rec + 0xa, &[0x01, 0x20]);
+            m.put(rec + 0xc, &[1]);
+            m.u32(rec + 0x10, 1250);
+        });
+        let mut seen = Overkills::default();
+        assert_eq!(
+            read(&m, 1, &mut seen).stolen.as_slice(),
+            &[
+                Stolen { actor: 4, item: 0x2001, count: 99, gil: 0 },
+                Stolen { actor: 4, item: 0, count: 0, gil: 1250 },
+            ]
+        );
+        let mut out = [0u8; STOLEN_RECORD * MAX_STOLEN];
+        assert_eq!(stolen_into(&read(&m, 2, &mut seen), &mut out), 2);
+        assert_eq!(&out[..16], &[4, 99, 0x01, 0x20, 0, 0, 0, 0, 4, 0, 0, 0, 0xe2, 0x04, 0, 0]);
+    }
+
+    #[test]
+    fn at_most_32_steals_are_kept() {
+        let m = battle();
+        let rec = hit_record();
+        m.put(rec + 2, &[0, 0]);
+        let mut seen = Overkills::default();
+        for n in 0..40u8 {
+            // the hit frame cleared the last flag; the record counts from 1 (0: nothing to steal)
+            calc(&m, |m| {
+                m.put(rec + 8, &[n + 1, 0]);
+                m.put(rec + 0xa, &[0x02, 0x20]);
+                m.put(rec + 7, &[1]);
+            });
+            read(&m, u32::from(n), &mut seen);
+            m.put(rec + 7, &[0]);
+        }
+        let v = read(&m, 200, &mut seen);
+        assert_eq!(v.stolen.as_slice().len(), MAX_STOLEN);
+        assert_eq!(
+            (v.stolen.as_slice()[0].count, v.stolen.as_slice()[31].count),
+            (1, 32),
+            "40 steals came, 32 are kept"
+        );
+        let mut out = [0u8; STOLEN_RECORD * MAX_STOLEN];
+        assert_eq!(stolen_into(&v, &mut out), MAX_STOLEN);
     }
 }

@@ -646,7 +646,7 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     lagoon fight, Sinspawn Echuilles), Remastered hides the game's own underwater overlays and draws its own:
     Settings › Graphics › Underwater: Clear (default: far fog, gentle blue-green, soft caustics), Atmospheric (deeper,
     nearer fog) or Off. Classic is unchanged. Pick a look in the gallery
-    (http://xsm:10435/ffxu/underwater-2/index.html) or here.
+    (http://x-boss:10435/ffxu/underwater-2/index.html) or here.
     Result:
 96. **Damage numbers on Sin's Fin, and a UI width choice for wide screens** (lane B84 `battle-hud`; landed
     9bf27aaf; next build). On very large or displaced targets (Sin's Fin, your save 69) the damage numbers were
@@ -805,7 +805,7 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     Graphics › Movies › "60 fps movies", Remastered only, default On (settings saved before also switch to On once).
     Watch two or three movies with talking (the opening, Wakka and Lulu at Besaid, a Sin attack): is motion smoother
     with no smearing at cuts or on faces, and do the lips stay in time? It falls back to 30 fps above ×1 speed. The
-    gallery with matched clips is http://xsm:10435/ffxu/movie-fsr3/index.html.
+    gallery with matched clips is http://x-boss:10435/ffxu/movie-fsr3/index.html.
     Result:
 
 117. **Smooth hands, and High-detail field models (experimental)** (lane B116 `hands-smooth`; landed 8796b7e1;
@@ -859,7 +859,7 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     Result:
 
 124. **Water re-taken, and the mirror only where it shows** (lane B127 `water-2`; landed a316aa75; next build). The
-    water gallery (http://xsm:10435/ffxu/galleries.html, "water") has new pictures and clips taken after the depth
+    water gallery (http://x-boss:10435/ffxu/galleries.html, "water") has new pictures and clips taken after the depth
     fixes: Clear and Clearer now see into the water, and Besaid's shore is soft. Your earlier notes there are kept.
     The planar mirror is now skipped while the scene hides the water, for example under Luca's Number 5 Dock deck
     (about 0.5 ms less main-thread work there). The "Reflection quality" row is gone: Low cost the same as High.
@@ -978,7 +978,7 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      clouds / effects" look bad. Try: load your quick save Q-35 in Remastered, look out to sea, then F7 to Classic and
      back. Does the sea keep a deep blue with ripples (not flat white cloud), with no hard wall at the horizon, and
      do the falls show no white cloud blobs? Also Besaid beach (lagoon and shore foam) and Luca's dock. Then pick a
-     sea look (balanced, deep or bright) in the gallery http://xsm:10435/ffxu/water-3/ (balanced is the default
+     sea look (balanced, deep or bright) in the gallery http://x-boss:10435/ffxu/water-3/ (balanced is the default
      until you pick).
      Gallery answered 19:58: Balanced (the default; nothing changes).
      Result:
@@ -2143,7 +2143,7 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      Result:
 
 294. **Boss bars after your feedback** (B320 boss-bars, f2f3749f0). Comparison beside the ffx-bossbars mod's shots:
-     http://xsm:10435/ffxu/boss-bars/index.html. In a boss fight (Yunalesca, Seymour Flux, Geneaux), check: heavy
+     http://x-boss:10435/ffxu/boss-bars/index.html. In a boss fight (Yunalesca, Seymour Flux, Geneaux), check: heavy
      name and gold/crimson subtitle, both "A" crossbars solid, the orange chip stays inside the bar after a hit,
      fiend plates in Cinzel/Barlow on the Ink plate, the empty track is blurred glass, both looks. Settings › Mods ›
      boss-bars › HP visibility: "only with Sensor/Scan" hides HP until revealed. Open questions in the gallery's
@@ -2772,6 +2772,34 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      menus, in both looks (Classic uses the game's low-poly dress, which has no eyelids, so it doesn't blink). Check
      her scale, the staff grip and the long back panel while she runs. Without FFX-2 data only the FFX-2 button greys
      out; Wedding dress still works.
+     Result:
+
+398. **Stolen items on the results screen** (B430 results-stolen, 43a3ac305). Steal from a fiend with Rikku, then
+     win or flee: the results show a purple "Stolen" band with who stole what and how many, apart from the drops. Load
+     a save from inside a battle: the next battle's results show no stale stolen rows. Known: after a flee with only a
+     steal the page still shows an empty "AP earned" heading, and at UI 150% eight won items overflow their column.
+     Result:
+
+399. **CAPTURED over a captured fiend** (B412 capture-float, de7c73d64). Settings › Mods: turn on "capture-helper".
+     Equip a Capture weapon and capture a fiend that is not at 10 yet: a teal ring closes in over the fiend, CAPTURED
+     settles at its middle, holds, then rises away. A kill without a Capture weapon shows nothing. Settings › Mods ›
+     Capture helper › "Captured effect" swaps the ring for a net.
+     Result:
+
+400. **Menus after F4 auto battle** (lead fix 31e6a2dbd, your 2026-12-16 report on 208). Fight a battle with F4 auto
+     battle on, then back in the field open the Triangle menu, a shop or the Monster Arena: they show and take keys as
+     before (in 208 they vanished until the game was held).
+     Result:
+
+401. **Hair follows the head with weight** (B442 hair-motion, 2da8c3753). Walk, turn and stop with Yuna, then FFX-2
+     Rikku (her ponytail hangs from the crown and keeps its shape through a turn), at any frame rate: the hair swings
+     the same on a stop at 30, 60 or 144 fps, with no trailing or jitter. Please also watch c107's HD
+     braids in the Gagazet cutscenes (mtgz08, mtgz02): no developer save reaches them.
+     Result:
+
+402. **Seymour's death on Gagazet releases pyreflies** (B447 seymour-pyreflies, 056810630, your 2026-12-16 06:40
+     request on 202). After the Seymour Flux fight, in the cutscene where he fades, Remastered sends three large
+     pyrefly bursts off his body as it fades. Classic shows nothing new.
      Result:
 
 ## Done

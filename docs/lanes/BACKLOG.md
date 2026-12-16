@@ -3966,3 +3966,42 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   costume-cloth); (b) a self-test option to walk a chosen party member, so field clips can show Yuna; (c) sizeRatio
   for canonical-rig swaps (x2_*, c121, c043) should use shared bones only or skip; (d) `--md-low-hp` is fragile on
   devsave 105, a +10 mesh leak-test blip once.
+- B430 results-stolen LANDED 43a3ac305 (glm54-high review: land with follow-ups; fixes 389e80b5c long band vs held
+  list at 150%, bce0398fe counts above 255, self-test fixes 490921699/3d8c01524/b1208fb72/bdb87478f/e64d1e1d8/
+  5e917b515/82a57015c/fe19890c8; native 966/0/4, batch 64 POSTLAND OK 345/345, sweep 3/3). Owner check 398.
+  Follow-ups: (a) results with seven characters and eight items don't fit at UI 150% on 16:9 (item row 533 vs column
+  509; needs a row fit or a "more" line) and the seven-character exchange tray sometimes overruns at 150%; (b) empty
+  "AP earned" heading on a page with no AP rows; (c) not run live: Mug, 99 count, several thieves, multipart gap,
+  game over / room change resets; (d) ComputeHeldChromeHeight leaves the title's 4 px margin out; (e) battle UI
+  self-test misses results on a busy box; (f) tmc/xleft.sh should clean up dead launches' virtual displays when the
+  home disk fills (x-left home at 100%, 2026-12-16).
+- B412 capture-float LANDED 3ca33083b (merge 5f44044a8; glm54-high review: land with follow-ups; fixes 550d8b862
+  float_word false outside battle, c48535fc0 HUD view kept after a group or badge used it, bb0bed423 eight pinning
+  tests; EditMode 419/419, live ring capture + no-capture PASS on developer save 7; batch 65 POSTLAND OK 418/419,
+  1 skip). Mod API 32 (ffxu.float_word). Owner check 399. Follow-ups: (a) the UI budget's limit message names every
+  budgeted call `ffxu.ui.<name>` (class-wide, older than the lane); (b) the 8 live word slots are shared, so a
+  flooding mod can end another mod's live word early (review suggests a per-mod cap); (c) OVERKILL compared by reading
+  and a layout pin only, never side by side on a build; (d) run folders checked
+  2026-12-16: none left on x-boss or x-left.
+- Lead fix 31e6a2dbd (owner report on build 208, nagi00_a): the B430 merge 6e4cc34de left `ffxu_autobattle_state`
+  without its `[DllImport]`, so with F4 auto battle on every call threw "Method has zero rva"; the battle HUD's tick
+  failed every update (field menu, shops, arena and messages stopped drawing; FFXU's own input switched off), and
+  `BattleData.AutoBattleWanted` stayed true after the battle. Guards: NativeExportsTests.EveryExternMethodHasAnImport
+  (red 48/49 without the fix, green 50/50) and SmartAutobattleReviewTests.TheWantedFlagIsClearedOutsideABattle.
+  Owner check 400. Follow-ups: (a) one failing view in Ui.LateUpdateCore stops every view after it: tick each view in
+  its own try so a fault stays in its own view; (b) interop readers catch only EntryPointNotFoundException; a shared
+  native-call wrapper could also catch BadImageFormatException and log once; (c) land-batch could fail on a CS0626
+  warning in the compile log.
+- B442 hair-motion LANDED 2da8c3753 (Opus-medium review: land with follow-ups, fix ff0307ae8: the rest velocity is
+  low-passed (1/30 s) so the stop swing is the same at every draw rate when the game moves in 30 Hz steps; driver
+  0.29 ms, 0 B). Owner check 401. Follow-ups: (a) c107's HD braids in the mtgz08/mtgz02 cutscenes (owner check; no
+  devsave); (b) x2_c202 (FFX-2 Yuna) missing from the pivot census cache: check its chain count; (c) x2_c001's cloth
+  chains name elements missing from the glb (B438); (d) x-left has no FFX2_Data.vbf, so FFX-2 model runs need x-boss.
+- B447 seymour-pyreflies LANDED 056810630 (Opus-medium review: land with follow-ups, 3 fixes: a fade-in is not a
+  death, a Load in the same room ends the fade, the held body is let go). Owner check 402. Follow-ups: (a)
+  PoseSelfTest `--pose-walk` goes on walking after the watched room, so the scene takes control and the run times out
+  in phase 0 after the clip: stop the walk at the watched room or end with PASS once the `--pose-clip-fade` clip is
+  done; (b) table rows, each needing a developer save and a traced room/model: Seymour's first end (Macalania
+  Temple), Seymour Natus (Bevelle), Yunalesca (Zanarkand Dome), Jyscal's sending (Guadosalam); (c) the watcher fires
+  on any drop of more than 0.01 in a row model's drawn alpha outside battle: a scene that dims a boss part-way would
+  fire it (none known for mtgz02).

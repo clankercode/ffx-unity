@@ -275,6 +275,8 @@ Pictures at every shape: `--selftest-aspects --assume-focus --aspect-scene=field
 - `--battle=F,G,N` (and `--party=HEX`, eight bytes, the battle party first): the same in that battle. `--pose-summon` then has Yuna summon her first aeon and reports while it arrives. Developer save 12 with `--battle=34,0,0 --party=01000405ff020306` gives Yuna, Tidus and Wakka.
 - `--pose-then=N[,N...]` loads those developer saves one after another in the same process (`--pose-repeat=K` runs the list K times): a long session.
 - `--pose-walk=MAP[,MAP...]` walks the player through the exit to each map number in turn: a room change as a player makes it.
+  With `--pose-watch=S` (lane B447) it walks each room in turn first, then watches: a scene on the way plays (a warp skips it). `--pose-clip-fade` (with `--pose-watch-actor=MODEL` and `--pose-clip=N`) starts
+the 60 fps clip on the update the game starts fading that actor (a cutscene death), during the walk too.
 - `--pose-watch=S` follows a `--loadpack` scene for S seconds instead, with a report after each map change (`--pose-tap` confirms through the talking). With `--pose-tap`, `--pose-fight` also has each fighter attack the first target in a battle, to watch a scene past it. It changes what the game does, so it is opt-in and for a run's own data folder only. It fails within 5 s if a command window stops responding to its presses.
 - `--pose-shots=DIR` saves a picture with each report. A headless run needs `--assume-focus` for the harness's key presses to reach the game.
 - `--pose-garments[=MODELS|all]` (lane B247): with each report, measures the cloth surfaces of the named characters
@@ -1045,6 +1047,25 @@ first target (characters without it Attack), then flees,
 and passes only when the battle was fled, not won, and the results were shown exactly when the battle gained
 something (`results shown True, skipped 0` after a steal; `results shown False, skipped 1` when nothing was gained).
 It saves `flee-results.png` while the results show.
+
+Stolen goods on the results (lane B430, `Runtime/UI/BattleEndView.cs`): the results list what the party stole under a
+STOLEN heading of their own, apart from the drops and never in the 3D spoil tray: one row per thief and item (the
+thief's name, the item, `×count`; at most 8 rows, then `+N more`) and one row per thief for gil taken with Mug (`name`,
+`N gil`), which is never added to the gil won. The rows come from the game's own steal records (`ffxu_battle_stolen`:
+thief, item, count and gil for every steal and Mug, taken by a hook on the command calculation, `MsCalcCommand`,
+because the game clears its steal flags within an update; the records stay through the results screen, which the game
+shows once its battle state is gone, until the next battle), not from the bag's counts, so a steal into a stack of 99
+shows too. A battle with only a steal keeps its results: the empty skip counts the recorded steals. With
+`--battle-ui-command=Steal` the self-test's line ends `stolen N, listed R (...)` (`results-*.png` of a won battle and
+`flee-results.png` show the band; `--look=classic` and `--ui-scale=P` give the other look and sizes).
+`--battle-ui-then-load` (lane B430's review), with `--battle-ui-command=Steal`, makes a quick save in the field before
+the battle, and once the command's steal is recorded, loads that save from inside the battle (the battle is left first,
+lane B148). Back on the field it sets the battle party of `--party` with the thief swapped for the first reserve, asks
+for the same battle again and fights it out with Confirm to its results, and passes only when that battle's first
+command window shows no steal in the view and its results list none (`next-battle-results.png`): a load, like a flee or
+a win, must not carry the steals of the battle before into the next one, and the thief out of the party keeps the next
+battle from taking a new one. The quick save goes to the run's own save folder; allow about 400 s
+(`--selftest-timeout=400`).
 `--rlf-census=DIR` (lane B248 review, the colour-bar flashes after battles) adds a texture census: from the battle's
 end until 3 s after the field is back it logs, each frame, every texture created since the end began and every render
 texture whose surface was re-made, reads each new 2D colour render texture back at the end of that frame and saves it
@@ -1642,17 +1663,34 @@ tools/xleft.sh run --timeout 300 -- --devsave=7 --language=en --assume-focus --m
 - `shot`: takes one still with the icon shown (for aspect / UI scale checks).
 
 `--selftest-capture-helper=capture|no-capture --devsave=N --battle=F,G,N --mods --assume-focus [--give-capture=CHR[,CHR...]]
-[--capture-shots=DIR] [--capture-shot-tag=NAME] [--capture-cost=S]` (lane B291) isolates FFXU's bundled `capture-helper`
-mod (API 13, copied with `enabled = true`). In the field it checks that the arena list was read; a plug-in without
+[--capture-shots=DIR] [--capture-shot-tag=NAME] [--capture-cost=S] [--capture-kill] [--capture-effect=ring|net]
+[--capture-clip=S] [--capture-with-boss-bars]` (lanes B291 and B412) isolates FFXU's bundled `capture-helper`
+mod (API 13's badges, API 32's CAPTURED word; copied with `enabled = true`). In the field it checks that the arena list was read; a plug-in without
 `ffxu_capture_record` or `ffxu_selfcheck_give_capture` fails it with "native plug-in lacks ...: rebuild with
 tools/native.sh install-unity" (the player also logs that warning once per run). Then:
-- `capture`: puts Capture on the equipped weapons of `--give-capture` (save indices, default 0) before the battle (no
+- `capture`: puts Capture on the equipped weapons of `--give-capture` (save indices; default `0`, or `0,1,2,3,4,5,6` with
+  `--capture-kill`, so whichever member strikes first captures) before the battle (no
   developer save has a Capture weapon; the native side allows the grant only while this check runs, as B178's
   Firestrike), and passes when the first three read ready and exactly the living enemies that are arena fiends under 10
   captures show a label (picture `TAG.png`, default `capture.png`);
 - `no-capture`: no grant; the first three must read not ready and no window is shown (`no-capture.png`);
 - `--capture-cost=S` (either mode): S seconds each of the mod off, on, off, on in the battle (only this mod is switched):
   the mods' own time and allocations, main-thread work minus waits, render thread and GPU (mean, p95, p99).
+- `--capture-kill` (lane B412, either mode): after the badge checks it switches Supercharge on (F2, so the hit is 9,999) and
+  presses Confirm at each command window (Attack, then its target) until a fiend dies; an attack that misses is tried
+  again. In `capture` exactly one `CAPTURED` float word (`ffxu.float_word`, mod API 32) must start over the fiend that
+  died (none dropped) and its arena row's count must go up by one; in `no-capture` no word may start and no count may
+  move. The log says where the word started against the fiend's head and the middle of its body (canvas pixels), which
+  arena rows moved, and, with `--capture-with-boss-bars`, when the OVERKILL float was seen. Stills: `TAG-captured-1.png`
+  (the ring or the net closing in, 0.15 s into the word), `-2` (the seal landed, 0.36 s), `-3` (the word held, 0.80 s),
+  `-4` (the word rising away, 1.70 s); with boss-bars `TAG-overkill-1.png` (its peak) and `TAG-overkill-2.png` (burning
+  away).
+- `--capture-effect=ring|net`: the mod's *Captured effect* setting is written before the battle, as Settings › Mods writes
+  it (`ring` is the default).
+- `--capture-clip=S`: S seconds of consecutive 60 fps frames from just before the first confirm, as
+  `TAG-kill-clip/0000.jpg...` for `ffmpeg -framerate 60`, with `frames.csv` (`frame,time,word_age,overkill_age`: when
+  each frame was taken and how old the word and the OVERKILL float were in it). While a clip runs the stills are taken
+  from its frames (at most 1280 px wide) and the log names the frame of each; without one they are full-size screenshots.
 
 `--selftest-overhead-badges --devsave=82 --battle=57,0,1 --party=00060301020405ff --mods --assume-focus
 [--overhead-shots=DIR] [--overhead-cost=S]` (lane B375) runs `boss-bars`, `capture-helper` and `ronso-hint` together in a
@@ -1890,6 +1928,23 @@ and `ffxu speed-up: the game allows catch-up again`.
 `--speed-up-refusals` (sets `FFXU_SPEED_UP_REFUSALS=1`, which a player run through `tools/xleft.sh` can't be given)
 keeps the game's answer at every speed (the before of an A/B). Measure a room with
 `--selftest-host-cost=SAVE@1,SAVE@2,SAVE@4` (`speed_up_yes` / `speed_up_no` count the answers the game's sync got).
+
+**The fold's size above x1** (lane B443, the owner's dome06 report: Yunalesca at ×2 "much framier instead of smooth
+and sped up"). `Sg_FrameSync` folds every tick due since the last update, up to its own 0.3 s (9 ticks). In a heavy
+battle one update's host time grows with its ticks (x-left, Yunalesca: about 12 ms a tick), so a slow update leaves
+more due for the next and every update folds 7-9: 7-9 updates a second, a quarter second apart, which FFXU's blend
+draws as straight lines between poses (arcs flattened, turns cut). The same chain (`speed_up.rs`, `frame_sync`) caps
+the frame's `dt` above x1, outside voice-synced cut scenes and only on the frame's first `Sg_FrameSync`, so one
+update's predicted host work stays within 60 ms (`FOLD_BUDGET`): the cost per tick is `updateFFX`'s own time (a chain
+on `0x00822840`, never the drawing and pacing between updates) over the ticks the game really folded (`g_VoiceHold`
+after the call), 2 to 9 ticks. A light room never reaches the cap. x-left, Yunalesca at x4 (devsave 100, battle
+72,0,0): off 8.0 updates/s of 8.7 ticks, 69.4 ticks/s, 57 effect draws stepping; auto 13.0 updates/s of 5.1 ticks,
+65.8 ticks/s, 12 stepping. Neither reaches x4's 120 ticks/s there; the cap costs about 5% of the ticks for 60% more
+updates. (A first cut learned from the gap between updates, drawing included: the cost grew as the fold shrank, and
+the cap fell to 2, 44 ticks/s.)
+`--speed-fold=off|auto|N` (sets `FFXU_SPEED_FOLD`): `off` the game's 9 (the before), `N` a fixed cap in ticks (2-9),
+`auto` the default. With the flag given, `ffxu speed-fold: tally xS MODE: U updates/s, T ticks/s, ...` is logged
+every 5 s above x1, and a change of the cap as `ffxu speed-fold: xS folds at most N ticks an update`.
 
 ## Mini-games at x1 (lanes B163, B170, B177; blitzball out since B190)
 
