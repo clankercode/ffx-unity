@@ -362,7 +362,11 @@ namespace FFXU.Runtime.Cameras
                 case CameraMode.First: EnsureWalk(s); First(camera, dt, input, view); break;
             }
             // lane B393: supply the drawn own-camera view matrix to pppFpLoop so camera-attached VFX
-            // (e.g. Sanubia's sand sphere, rain, snow, infinite shells) and drawMdl 0x10 winding tests match the drawn camera
+            // (e.g. Sanubia's sand sphere, rain, snow, infinite shells) and drawMdl 0x10 winding tests match the drawn camera.
+            // B462 review: the bypass is asked again first: on the frame an own mode hands back to Game, Update saw last
+            // frame's KoFraming.Adjusting (off in own modes), but StateView3D's snapped framing has moved the camera since
+            // (Drawn, not a close-up's Game: Update's own answer, so a held close-up doesn't flip the bypass every frame)
+            SyncVfxCullBypass(Drawn);
             SyncOwnVfxCamera(host.Game, effective, camera);
             // lane B41: with the camera lock on, First person stays through talks and scenes; the leader is turned only while the player walks
             TurnLeader(SceneHold.PlayerControl(s.World) ? effective : CameraMode.Game, host);
