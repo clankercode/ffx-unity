@@ -7,6 +7,7 @@
 id = "grant-ap"
 name = "Grant AP & Spheres"
 version = "4.0.0"
+author = "FFXU"
 api = 35
 enabled = false
 cheats = true              # asks for ffxu.cheats (the player must still allow cheat mods)

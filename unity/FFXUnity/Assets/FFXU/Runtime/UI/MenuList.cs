@@ -481,6 +481,7 @@ namespace FFXU.Runtime.UI
         private float BaseWidth(Row row, string text)
         {
             if (_measure == null) MakeMeasure();
+            else HomeMeasure();
             float size = _measure.resolvedStyle.fontSize;
             // its style is not computed yet: it was made in this very update, at a list's first layout
             bool unstyled = _measure.panel == null || !float.IsFinite(size)
@@ -509,8 +510,22 @@ namespace FFXU.Runtime.UI
             label.style.fontSize = BattleListRowFit.BaseFontSize;
             label.style.letterSpacing = 0f;
             label.style.whiteSpace = WhiteSpace.NoWrap;
-            Root.Add(label);
             _measure = label;
+            HomeMeasure();
+        }
+
+        /// <summary>
+        /// Keeps <see cref="_measure"/> beside <see cref="Root"/>, never inside it (lane B486, build 220: the owner's
+        /// battle grids drew every row as tall as the whole grid). A child of a list's <see cref="Root"/> takes part in
+        /// its layout even when it is absolutely placed: in a wrapping grid (<see cref="SetColumns"/>) it made every
+        /// row as tall as the grid, 98 px against 48 px at 631x1343 and UI 75 %, and hiding or removing it gave the
+        /// rows back their height. The label only needs the rows' font, which a sibling of <see cref="Root"/> inherits
+        /// alike. A list that is not in a parent yet keeps it in its own box until it is.
+        /// </summary>
+        private void HomeMeasure()
+        {
+            var home = Root.parent ?? Root;
+            if (_measure.parent != home) home.Add(_measure);
         }
 
         /// <summary>
