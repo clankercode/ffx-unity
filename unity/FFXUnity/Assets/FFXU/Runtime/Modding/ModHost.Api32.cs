@@ -20,6 +20,13 @@ namespace FFXU.Modding
         private readonly List<ModHudWordTrigger> _hudWords = new List<ModHudWordTrigger>(MaxHudWords);
         private long _hudWordSeq;
 
+
+        /// <summary>
+        /// Lane B478: told every event the host fires (the runtime's <c>--float-word-trace</c> lists them beside the
+        /// words); null unless that trace is on, so nothing is called.
+        /// </summary>
+        internal Action<ModEvent> EventFired;
+
         /// <summary>Lane B412 (API 32): float words queued by mods and not yet taken by the HUD view (empty while none play).</summary>
         public IReadOnlyList<ModHudWordTrigger> HudWords => _hudWords;
 

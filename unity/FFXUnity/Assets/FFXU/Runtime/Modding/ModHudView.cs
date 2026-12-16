@@ -266,6 +266,9 @@ namespace FFXU.Modding
 
         public double AnimNow => _animNow;
 
+        /// <summary>Lane B478, for the EditMode tests: the view's own layer on the game UI root.</summary>
+        public VisualElement RootLayerForTest => _rootLayer;
+
         internal int ShownGroups { get; private set; }
         internal int ShownBars { get; private set; }
         internal int ShownPlates { get; private set; }
