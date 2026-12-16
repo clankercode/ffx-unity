@@ -27,7 +27,10 @@
 //!
 //! Counters (`ffx_cursor_sound_stats`): cursor sounds started, dropped in a quiet window, and windows asked,
 //! for the frontend's self-check. `FFXU_CURSOR_SOUND_TRACE=1` (or the player's `--cursor-sound-trace`) logs
-//! each cursor sound with the game's update and what was done with it.
+//! each cursor sound with the game's update and what was done with it; `FFXU_CURSOR_SOUND_TRACE=all` logs every
+//! other sound effect the game starts too (its SE id), to see which SE a menu's cursor really plays and that
+//! nothing but the cursor sound is ever kept back. When the game stops (`Game::stop`) [`reset`] closes any
+//! window still open.
 
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -61,7 +64,7 @@ static PLAYED: AtomicU64 = AtomicU64::new(0);
 static DROPPED: AtomicU64 = AtomicU64::new(0);
 static ASKS: AtomicU64 = AtomicU64::new(0);
 static WINDOW: Mutex<Window> = Mutex::new(Window::INACTIVE);
-static TRACE: OnceLock<bool> = OnceLock::new();
+static TRACE: OnceLock<u8> = OnceLock::new();
 
 /// A quiet window: the game updates in which the cursor sound is dropped.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -131,7 +134,7 @@ pub fn ask_quiet(frame: u32) {
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner) = window;
     ASKS.fetch_add(1, Ordering::Relaxed);
-    if trace_enabled() {
+    if trace_level() != 0 {
         note(format!(
             "quiet window asked in update {frame} until {}",
             window.until
@@ -156,11 +159,37 @@ pub fn register(table: &mut Table) {
     }
 }
 
-fn trace_enabled() -> bool {
+/// How much is logged: 0 nothing; 1 the cursor sound's decisions and every quiet window
+/// (`FFXU_CURSOR_SOUND_TRACE=1`, the player's `--cursor-sound-trace`); 2 also every other sound effect the
+/// game starts (`FFXU_CURSOR_SOUND_TRACE=all`).
+#[must_use]
+pub fn trace_level() -> u8 {
     *TRACE.get_or_init(|| {
-        std::env::var("FFXU_CURSOR_SOUND_TRACE").is_ok_and(|value| value == "1")
-            || std::env::args_os().any(|a| a == "--cursor-sound-trace")
+        let player_flag = std::env::args_os().any(|a| a == "--cursor-sound-trace");
+        // A value that is not Unicode (`NotUnicode`) is not a level anyone asked for.
+        let env = std::env::var("FFXU_CURSOR_SOUND_TRACE").unwrap_or_default();
+        level_of(&env, player_flag)
     })
+}
+
+/// The level asked for by `FFXU_CURSOR_SOUND_TRACE` and the player's `--cursor-sound-trace`: the rule
+/// `trace_level` reads the process's environment for.
+#[must_use]
+pub fn level_of(env: &str, player_flag: bool) -> u8 {
+    if env == "all" {
+        2
+    } else if env == "1" || player_flag {
+        1
+    } else {
+        0
+    }
+}
+
+/// No window open (`Game::stop`): whatever the last walk asked is not left for what runs after the game.
+pub fn reset() {
+    *WINDOW
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Window::INACTIVE;
 }
 
 fn note(message: String) {
@@ -174,7 +203,17 @@ fn push(e: &mut Exec, args: &Args, next: Next) -> Ret {
         return next.call(e, args);
     };
     let id = rest.first().copied().unwrap_or(0);
-    if !SFX_STARTS.contains(&cmd) || id != CURSOR_SE {
+    if !SFX_STARTS.contains(&cmd) {
+        return next.call(e, args);
+    }
+    let trace = trace_level();
+    if id != CURSOR_SE {
+        if trace == 2 {
+            note(format!(
+                "update {} cmd {cmd:#x} se {id}: not the cursor sound, the original's",
+                e.shared().clock.frame()
+            ));
+        }
         return next.call(e, args);
     }
     let frame = e.shared().clock.frame();
@@ -184,11 +223,10 @@ fn push(e: &mut Exec, args: &Args, next: Next) -> Ret {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         decide(cmd, id, &window, frame)
     };
-    let trace = trace_enabled();
     match decision {
         Decision::Drop => {
             DROPPED.fetch_add(1, Ordering::Relaxed);
-            if trace {
+            if trace != 0 {
                 let window = WINDOW
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -201,7 +239,7 @@ fn push(e: &mut Exec, args: &Args, next: Next) -> Ret {
         }
         Decision::Play => {
             PLAYED.fetch_add(1, Ordering::Relaxed);
-            if trace {
+            if trace != 0 {
                 note(format!("update {frame} cmd {cmd:#x} se {id}: played"));
             }
             next.call(e, args)
@@ -216,6 +254,12 @@ mod tests {
 
     fn window(frame: u32) -> Window {
         window_asked(frame, QUIET_UPDATES)
+    }
+
+    /// The window is one for the whole process, so the tests that open one (`ask_quiet`) take turns.
+    fn hold_window() -> std::sync::MutexGuard<'static, ()> {
+        static TURNS: Mutex<()> = Mutex::new(());
+        TURNS.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     #[test]
@@ -286,5 +330,196 @@ mod tests {
     fn nothing_is_dropped_before_any_window_was_asked() {
         assert!(!Window::INACTIVE.drops_at(0));
         assert!(!Window::INACTIVE.drops_at(u32::MAX));
+    }
+
+    #[test]
+    fn a_window_asked_again_replaces_the_one_open() {
+        // two quiet taps close together (a driver tapping faster than the walks do): the second window is the
+        // one that counts, from the update it was asked in, and nothing stays dropped after it
+        let first = window_asked(100, QUIET_UPDATES);
+        assert!(!first.drops_at(104), "the first alone would have ended in 103");
+        let again = window_asked(101, QUIET_UPDATES);
+        assert!((again.asked_at, again.until) == (101, 104), "the window is the one asked last");
+        assert!(again.drops_at(101) && again.drops_at(103), "until the second window's end");
+        assert!(!again.drops_at(104), "never the two windows added up");
+        // asked again long after the first ended: the same three updates from the new one
+        let late = window_asked(140, QUIET_UPDATES);
+        assert!((late.asked_at, late.until) == (140, 143));
+        assert!(!late.drops_at(139), "the update before it was asked");
+    }
+
+    #[test]
+    fn a_paused_game_spends_no_update_so_the_window_waits_for_its_three() {
+        // A pause is no game update: the host's counter does not move, so the window is still the same three
+        // updates once the game goes on, and ends three updates after the one it was asked in, whenever that is.
+        let w = window_asked(500, QUIET_UPDATES);
+        for _ in 0..1000 {
+            assert!(w.drops_at(500), "paused in the update it was asked in");
+        }
+        assert!(w.drops_at(501) && w.drops_at(502));
+        assert!(!w.drops_at(503), "ended by itself, by updates and not by time");
+    }
+
+    #[test]
+    fn a_reset_closes_the_window_the_last_walk_asked_for() {
+        // `Game::stop`: whatever was open is not left for what runs after the game
+        let _held = hold_window();
+        ask_quiet(0);
+        let open = *WINDOW.lock().unwrap();
+        assert!(open.drops_at(0), "asked in the update the test's clock is in");
+        reset();
+        assert_eq!(*WINDOW.lock().unwrap(), Window::INACTIVE, "no window is open any more");
+        for frame in [0, 1, 2, u32::MAX] {
+            assert_eq!(decide(0x33, CURSOR_SE, &WINDOW.lock().unwrap(), frame), Decision::Play, "frame {frame}");
+        }
+    }
+
+    #[test]
+    fn the_hook_drops_the_cursor_sound_in_a_window_and_passes_everything_else_on() {
+        use ffx_host::table::{Conv, Entry, Port};
+        let _held = hold_window();
+        reset();
+        // What the chain's end (the game's own queue) was given, as (this, the stack words).
+        static PASSED: Mutex<Vec<(u32, Vec<u32>)>> = Mutex::new(Vec::new());
+        fn original(_: &mut Exec, args: &Args) -> Ret {
+            PASSED.lock().unwrap().push((args.ecx, args.stack.clone()));
+            Ret::eax(0x1234)
+        }
+        let mut table = Table::new();
+        table.register(
+            PUSH_COMMAND,
+            Entry {
+                name: "test_fmod_push_command",
+                conv: Conv::Thiscall,
+                words: 5,
+                port: Port::Exec(original),
+            },
+        );
+        register(&mut table);
+        let mut exec = crate::test_support::test_exec(table);
+        // `Fmod_PushCommand(mgr; cmd, a, b, c, d)`: what it answered, and how many commands the chain's end
+        // has been given by then.
+        let push = |exec: &mut Exec, stack: &[u32]| {
+            let ret = exec
+                .call(
+                    PUSH_COMMAND,
+                    Conv::Thiscall,
+                    &Args {
+                        ecx: 0x1234_5678,
+                        edx: 0,
+                        stack: stack.to_vec(),
+                        slots: 0,
+                    },
+                )
+                .expect("the chain runs");
+            let passed = PASSED.lock().unwrap().len();
+            (ret.eax, passed)
+        };
+        let passed = |n: usize| {
+            assert_eq!(
+                PASSED.lock().unwrap().len(),
+                n,
+                "how many commands the game's own queue was given"
+            )
+        };
+
+        // no window: the original's, arguments untouched
+        let before = stats();
+        assert_eq!(push(&mut exec, &[0x33, 1, 0x4000_0000, 0x80, 0]), (0x1234, 1));
+        passed(1);
+        assert_eq!(
+            PASSED.lock().unwrap()[0],
+            (0x1234_5678, vec![0x33, 1, 0x4000_0000, 0x80, 0]),
+            "the original is given the call as it was made"
+        );
+        assert_eq!(stats().0, before.0 + 1, "counted as played");
+
+        // a quiet window over the update the test's clock is in
+        ask_quiet(0);
+        for cmd in SFX_STARTS {
+            let passed_before = PASSED.lock().unwrap().len();
+            assert_eq!(push(&mut exec, &[cmd, 1, 0x4000_0000, 0x80, 0]).0, 0, "cmd {cmd:#x}: the original's answer (0), without queueing it");
+            assert_eq!(PASSED.lock().unwrap().len(), passed_before, "cmd {cmd:#x}: not given to the original");
+        }
+        let after = stats();
+        assert_eq!((after.0, after.1, after.2), (before.0 + 1, before.1 + 3, before.2 + 1), "played, dropped, asked");
+
+        // in the same window: every other sound and every other command is the original's
+        for (cmd, id) in [
+            (0x33, 2u32),
+            (0x34, 0x1a),
+            (0x35, 0x1234),
+            (0x33, 0),
+            (0x2d, 1),
+            (0x2b, 1),
+            (0x1c, 1),
+            (0x0f, 1),
+            (0x41, 1),
+        ] {
+            let n = PASSED.lock().unwrap().len();
+            assert_eq!(push(&mut exec, &[cmd, id, 0x4000_0000, 0x80, 0]), (0x1234, n + 1), "cmd {cmd:#x} se {id}");
+        }
+        assert_eq!(stats(), after, "nothing else is counted");
+
+        // the window has ended: one asked three updates ago does not cover the update the game is in, so the
+        // cursor sound is the original's again (the first tap of the player's next move)
+        ask_quiet(3);
+        let n = PASSED.lock().unwrap().len();
+        assert_eq!(push(&mut exec, &[0x33, 1, 0x4000_0000, 0x80, 0]), (0x1234, n + 1));
+        assert_eq!(stats().0, after.0 + 1);
+
+        // a call with no words at all: the original's, and the hook does not read past the stack
+        let n = PASSED.lock().unwrap().len();
+        assert_eq!(push(&mut exec, &[]), (0x1234, n + 1));
+        reset();
+    }
+
+    #[test]
+    fn the_trace_level_is_off_unless_asked_for() {
+        assert_eq!(level_of("", false), 0);
+        assert_eq!(level_of("0", false), 0);
+        assert_eq!(level_of("yes", false), 0);
+        assert_eq!(level_of("1", false), 1);
+        assert_eq!(level_of("", true), 1, "the player's --cursor-sound-trace");
+        assert_eq!(level_of("all", false), 2);
+        assert_eq!(level_of("all", true), 2);
+    }
+
+    #[test]
+    fn threads_ask_and_judge_the_one_window_at_once() {
+        // The window is one for the whole game: the Unity thread asks while the game's thread judges. Every ask
+        // is counted and nothing deadlocks or panics under contention (the mutex is shared, never held across
+        // the original's call).
+        let _held = hold_window();
+        reset();
+        let before = stats().2;
+        const THREADS: u64 = 8;
+        const EACH: u64 = 4_000;
+        let handles: Vec<_> = (0..THREADS)
+            .map(|t| {
+                std::thread::spawn(move || {
+                    let mut drops = 0u64;
+                    for i in 0..EACH {
+                        if t % 2 == 0 {
+                            ask_quiet(1_000 + i as u32);
+                        } else {
+                            let window = WINDOW
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner);
+                            if decide(0x33, CURSOR_SE, &window, 1_000 + i as u32).eq(&Decision::Drop) {
+                                drops += 1;
+                            }
+                            assert_eq!(decide(0x33, 7, &window, 0), Decision::Other);
+                        }
+                        let _ = stats();
+                    }
+                    drops
+                })
+            })
+            .collect();
+        for handle in handles {
+            handle.join().expect("no panic under contention");
+        }
+        assert!(stats().2 >= before + THREADS / 2 * EACH, "every window asked is counted");
     }
 }
