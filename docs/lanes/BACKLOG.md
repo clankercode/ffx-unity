@@ -4058,3 +4058,10 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   (`tools/button-codes.py`). Owner check 409. Follow-ups: (1) B465 plain labels still `[X]`; (2) no still from a real
   game screen (the lane injected the exact texts at the title); (3) `PlaceRuns` still runs `Find` and the ink loop
   before its skip (0 B, time only); (4) `<pos>`/`<line-height>` take screen pixels.
+
+- **B455 clip-end-of-frame LANDED 753a29227** (lead review: land with follow-ups). `FrameClip.Frame` refuses a frame
+  taken before the frame's cameras finish (counted `refused` in `frames.csv` and the trailer, warned once); the airship
+  radar and follow-smooth clips now capture after `WaitForEndOfFrame`; `EndOfFrameScan` pins every call (25 calls,
+  2 off before, 0 after). Batch 76 POSTLAND OK 113/113. Follow-ups: (1) 139 other immediate `ScreenCapture` calls in
+  Runtime, 39 off the end-of-frame path: one shared recorder; (2) ~20 clip log lines omit `refused`; (3) the scan
+  misses a clip reached by a cast.
