@@ -4145,3 +4145,14 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   (2) coupled-link scarf ends 0.26 off at ×4 (with B469); (3) stand-in mitten fingers don't curl; (4) bvyt11 shorts
   glow, FFX-2 Yuna walk clip leading, model-detail clip mp4s upside down; (5) `xleft.sh run --headless` ignores
   `--api glcore` silently: refuse or warn.
+
+## B423 flicker-at-speed: LANDED a91061ef5 (lane c11e0be68)
+
+Held lights at ×3 use a per-room box for each ppp program/effect pair, learnt from owned draws and cleared only on a room
+change (B331's 512-key set filled at ×3 in about 1 s and was cleared on each speed switch). Opus-medium review: land
+with follow-ups, no fixes; 48/48, post-land 55/55; `fx.flicker` +0.005 ms, GC 1.21 → 0.73 KB/frame. Owner check 420.
+Follow-ups:
+1. Single-frame bright pops at ×3 when each kept state arrives (there before the lane).
+2. The period estimator reads the 3 s playhead rhythm in some 10 s windows.
+3. `Replaced` follows the last owned draw of a pair; make it sticky if a partly replaced effect shows unowned draws at
+   the wrong clock.
