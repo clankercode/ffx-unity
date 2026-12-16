@@ -1943,7 +1943,7 @@ no `ffxu.authors`. (API 38 and 39 are other lanes'.)
 
 | Name | What it does |
 | --- | --- |
-| `ffxu.authors` | read-only array of strings: the names in `authors = [...]` plus `author = "..."` (once each, trimmed, at most 8 of 60 characters); empty with neither key |
+| `ffxu.authors` | read-only array of strings: the names in `authors = [...]` plus `author = "..."` (once each, trimmed, at most 8 names; a name past 60 characters is cut and ends "…"); empty with neither key |
 
 `author` and `authors` are read at any API and shown as "by A, B" after the version on the mod's card in Settings › Mods.
 In a Lua mod's `mod.toml` a wrong type is an error (`authors = "A"` too: write `authors = ["A"]`, the form
