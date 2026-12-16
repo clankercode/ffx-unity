@@ -2414,6 +2414,12 @@ and room). Grouped by cause; started lanes first.
   or build no longer waits for a 5-6 min test run. Same 679 tests in the same order, same output lines and exit codes.
   Follow-ups: one combined failure summary when unit and doc tests both fail under `--no-fail-fast`; a future
   `CARGO_BIN_EXE_*` or dylib test dependency would need copying too (none today).
+- **release.sh menu-open busy-box excuse (release 221, 2026-12-17):** the x-boss check failed both tries on the bug
+  report's longest frame (21.4 ms, gate 18 ms). release.sh excuses only the `open_cold`/`open_warm` gates on a busy
+  x-boss, so no `.ok` was written. The lead reran on x-left `--exclusive` (player 1afc1bf48): try 1 cold open 9.3 ms
+  (gate 6), tries 2 and 3 PASS (cold 5.6/4.0, warm 1.7/2.2, bug report 15.5/13.9 ms); logged as a timing flake and
+  the pass marker written by hand. Fix: let the busy-box rule cover the `bug_report` gate too, or rerun the check on
+  x-left by itself, so a flake no longer needs a hand-written marker.
 
 ## Multiplayer rules to copy (from ffx-multiplayer)
 
