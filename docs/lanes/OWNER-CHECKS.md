@@ -2767,6 +2767,13 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      with Load pressed mid-animation should finish on its own first.
      Result:
 
+395. **Window and taskbar icon** (B450 exe-icon). The icon is the final art (night sea, coloured light trails,
+     FFXU lettering). In a build with it, look at the game's window title-bar icon, its taskbar entry, and the
+     exe's icon in a file manager. All three should show the FFXU icon, not Unity's default. (The exe icon check is the Windows build; on Linux the
+     window/taskbar icon comes from the player's UnityPlayer.png, which the build checks compare against the source
+     art — your eyes on the window itself are the last word.)
+     Result:
+
 397. **Yuna's wedding dress** (B439 yuna-wedding-outfit, 4c224f315). Settings › Graphics › Character models › Yuna
      now offers FFX / FFX-2 / Wedding dress. Pick Wedding dress: Yuna wears it in the field, in battle and in the
      menus, in both looks (Classic uses the game's low-poly dress, which has no eyelids, so it doesn't blink). Check
@@ -2973,6 +2980,13 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      violet bands, only the usual mist and lightning. Do the same entering kami00-kami03. If you still see one bright
      frame on entering in Classic, say whether it is the whole room flashing bright before the fade-in (a known
      follow-up) or coloured bands (this bug).
+     Result:
+
+427. **Wedding dress stays outside her legs** (B469 wedding-dress-cloth, 9594532c8). Load a save with Yuna leading
+     in the wedding dress (Esc › outfit). Run in circles and stop sharply at ×1, ×2 and ×4: her heel never comes
+     through the back panel, and both waist sprays settle back within about a second of each stop. In battle (idle,
+     attack, victory pose) the dress stays outside her legs. Her hair sways gently when she turns, like her usual
+     outfit. In a busy room with several cloth characters (Luca or Kilika) the frame rate matches the dress off.
      Result:
 
 ## Done
