@@ -279,7 +279,10 @@ namespace FFXU.Modding
         public static void Fit(float nameW, float room, out float sx, out float sy)
         {
             sx = 1f; sy = 1f;
-            if (nameW <= 0f || nameW <= room) return;
+            // review B429: a width that is not a number (or none) is not squeezed; `<=` alone lets NaN through
+            if (!(nameW > 0f) || nameW <= room) return;
+            // A room that is not a positive number is no room: the smallest whole name, never NaN
+            if (!(room > 0f)) room = 0f;
             float fit = Mathf.Max(0.05f, room / nameW);
             sx = fit;
             sy = fit >= FloorSqueeze ? 1f : fit / FloorSqueeze;
