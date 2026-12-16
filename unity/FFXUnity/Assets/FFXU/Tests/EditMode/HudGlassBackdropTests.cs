@@ -46,6 +46,33 @@ namespace FFXU.Tests
             }
         }
 
+        // Lane B429 (boss-bars-aeons): the bar's glass is drawn as a textured mesh whose colour is multiplied by the
+        // sampled texel, alpha included. The blur used to keep the frame's alpha, which is whatever the game's and
+        // the effects' last writes left (not coverage): where it was low (a wing, an overdrive's glow disc, snow
+        // behind Yenke) the glass went see-through and the near-black backing under the bar showed, in the shape
+        // of what was behind. The glass's texels are opaque, for every bar and sub-bar and every picture size.
+        [Test]
+        public void BossBarGlassSamplesAnOpaqueBlurNotTheFramesAlpha()
+        {
+            var menu = new MenuBackgroundSettings();
+            var hud = HudGlassBackdrop.BlurFor(menu);
+            Assert.That(hud.Opaque, Is.True, "the bar glass's blur is opaque");
+            var tuned = menu.Glass; tuned.Blur.MaxRadius = 20f; menu.Glass = tuned;
+            Assert.That(HudGlassBackdrop.BlurFor(menu).Opaque, Is.True, "a tuned menu look keeps the bar glass opaque");
+            Assert.That(menu.Glass.Blur.Opaque, Is.False, "the menu's own glass is drawn whole and keeps its alpha");
+
+            foreach (var (w, h) in new[] { (1920, 1080), (2460, 1343), (2725, 1343), (1280, 720) })
+            {
+                MaskedBlur.Compute(hud, w, h, true, true, out var u, out _);
+                Assert.That(u.Dither.z, Is.EqualTo(1f), $"{w}x{h}: the composite writes alpha 1");
+                MaskedBlur.Compute(menu.Glass.Blur, w, h, true, true, out var m, out _);
+                Assert.That(m.Dither.z, Is.EqualTo(0f), $"{w}x{h}: the menu's blur keeps the source's alpha");
+            }
+
+            string shader = File.ReadAllText(Path.Combine(Application.dataPath, "FFXU", "Runtime", "Look", "MaskedBlur", "Resources", "MaskedBlur.shader"));
+            Assert.That(shader, Does.Contain("_MbDither.z > 0 ? 1"), "the composite pass reads the opaque flag");
+        }
+
         [Test]
         public void BossBarGlassTargetIsHalfTheScreenNotAQuarter()
         {

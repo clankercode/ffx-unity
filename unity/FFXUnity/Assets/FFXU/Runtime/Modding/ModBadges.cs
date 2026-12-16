@@ -711,12 +711,20 @@ namespace FFXU.Modding
             return slot.WorldAnchor;
         }
 
-        /// <summary>Lane B402: samples kept per battler for the head's offset over its body.</summary>
-        public const int RingSize = 64;
-        /// <summary>Lane B402: the game seconds of head offsets the anchor looks back over.</summary>
-        public const double EnvelopeWindow = 1.5;
-        private const double SampleSpacing = EnvelopeWindow / 48.0;
-        private const float OffsetTau = 0.15f;
+        /// <summary>Lane B402/B429: samples kept per battler for the head's offset over its body.</summary>
+        public const int RingSize = 96;
+        /// <summary>
+        /// Lane B429: the game seconds of head offsets the anchor looks back over (B402 had 1.5). A swing slower than
+        /// the window (an element's parts orbiting the core over 3 s, a flan's heave, an irregular mix) slid a 1.5 s
+        /// envelope's middle and top, and the bar rode them (owner, zkrn02 Dark Flan and omeg00 Black Element).
+        /// </summary>
+        public const double EnvelopeWindow = 4.0;
+        /// <summary>Lane B429: a top this much lower over the last <see cref="FallWindow"/> s is a real fall.</summary>
+        public const double FallWindow = 1.5;
+        private const double SampleSpacing = EnvelopeWindow / 72.0;
+        private const float RiseTau = 0.15f, FallTau = 0.25f, DriftTau = 0.6f;
+        /// <summary>Lane B429: while drifting (not a real rise or fall) the anchor moves at most this many heights a s.</summary>
+        private const float DriftSpeed = 0.3f;
 
         private struct BodySlot
         {
@@ -725,6 +733,7 @@ namespace FFXU.Modding
             public Vector3 Body;
             public Vector3 Offset;
             public bool Moving;
+            public bool Fast;
             public double LastTime;
             public double LastSample;
             public int Head;
@@ -737,10 +746,13 @@ namespace FFXU.Modding
 
         /// <summary>
         /// Lane B402: the anchor for a battler whose head bone swings over a still body (floating parts, elements,
-        /// bobbing fliers). The anchor is the drawn <paramref name="body"/> point plus a steady head offset: over the last
-        /// <see cref="EnvelopeWindow"/> game seconds, the middle of the offset's sideways range and the top of its
-        /// height range, eased toward in game time with a dead zone of a few percent of the battler's height. Whatever the
-        /// body does is followed at once (runs, knock-backs), the swing is not, and everything runs on
+        /// bobbing fliers, amorphous fiends). The anchor is the drawn <paramref name="body"/> point plus a steady head
+        /// offset: over the last <see cref="EnvelopeWindow"/> game seconds, the middle of the offset's sideways range and
+        /// the top of its height range. Lane B429: the offset drifts toward that point at most
+        /// <see cref="DriftSpeed"/> heights a second, so a slow or irregular swing moves the bar a fraction of a pixel a
+        /// frame; a real rise (the target over 15% of the height above) is followed at once, and a real fall (the top
+        /// of the last <see cref="FallWindow"/> s over 30% of the height below the window's) eases down within about a
+        /// second. Whatever the body does is followed at once (runs, knock-backs), and everything runs on
         /// <paramref name="gameTime"/> (the drawn moment, seconds), so ×4 is no jumpier than ×1 and a paused game holds
         /// still. Identity changes, a game-time jump back or over a second, a body jump over twice the height, and
         /// <paramref name="snap"/> start again on the raw head. Zero allocations.
@@ -762,6 +774,7 @@ namespace FFXU.Modding
                 slot.Body = body;
                 slot.Offset = offset;
                 slot.Moving = false;
+                slot.Fast = false;
                 slot.LastTime = gameTime;
                 slot.LastSample = gameTime;
                 slot.Head = 0;
@@ -785,24 +798,37 @@ namespace FFXU.Modding
             }
 
             Vector3 lo = offset, hi = offset;
+            float recentTop = offset.y;
             for (int k = 0; k < slot.Count; k++)
             {
                 int j = baseIndex + (slot.Head - k + RingSize) % RingSize;
-                if (gameTime - _ringTime[j] > EnvelopeWindow) break;
+                double age = gameTime - _ringTime[j];
+                if (age > EnvelopeWindow) break;
                 var o = _ringOffset[j];
                 lo = Vector3.Min(lo, o);
                 hi = Vector3.Max(hi, o);
+                if (age <= FallWindow && o.y > recentTop) recentTop = o.y;
             }
-            var target = new Vector3((lo.x + hi.x) * 0.5f, hi.y, (lo.z + hi.z) * 0.5f);
+            bool fell = hi.y - recentTop > h * 0.3f;
+            var target = new Vector3((lo.x + hi.x) * 0.5f, fell ? recentTop : hi.y, (lo.z + hi.z) * 0.5f);
 
-            float deadZone = Mathf.Max(0.3f, h * 0.03f);
-            float gap = (target - slot.Offset).magnitude;
-            if (!slot.Moving && gap > deadZone) slot.Moving = true;
+            float deadZone = Mathf.Max(0.3f, h * 0.05f);
+            float rise = target.y - slot.Offset.y;
+            if (!slot.Moving && (target - slot.Offset).magnitude > deadZone) slot.Moving = true;
+            if (rise > h * 0.15f || fell) slot.Fast = true;
+            else if (Mathf.Abs(rise) < deadZone) slot.Fast = false;
             if (slot.Moving)
             {
-                float a = 1f - Mathf.Exp(-(float)Math.Min(dt, 0.25) / OffsetTau);
-                slot.Offset += (target - slot.Offset) * a;
-                if ((target - slot.Offset).magnitude < deadZone * 0.25f) slot.Moving = false;
+                float step = (float)Math.Min(dt, 0.25);
+                float tau = slot.Fast ? (rise > 0f ? RiseTau : FallTau) : DriftTau;
+                Vector3 move = (target - slot.Offset) * (1f - Mathf.Exp(-step / tau));
+                if (!slot.Fast)
+                {
+                    float cap = h * DriftSpeed * step, len = move.magnitude;
+                    if (len > cap) move *= cap / len;
+                }
+                slot.Offset += move;
+                if ((target - slot.Offset).magnitude < deadZone * 0.25f) { slot.Moving = false; slot.Fast = false; }
             }
             return body + slot.Offset;
         }

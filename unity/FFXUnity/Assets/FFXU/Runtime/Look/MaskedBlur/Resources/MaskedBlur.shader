@@ -21,7 +21,8 @@ Shader "Hidden/FFXU/Look/MaskedBlur"
         // [0] is the source, [k] is pyramid level k. xy: size in pixels, zw: one pixel in UV
         float4 _MbLevelSize[MB_LEVELS + 1];
         float4 _MbSourceTexel;  // the down pass: one pixel of its source in UV
-        float4 _MbDither;       // x: dither amplitude (in display values), y: 1 when the target is sRGB-encoded
+        float4 _MbDither;       // x: dither amplitude (in display values), y: 1 when the target is sRGB-encoded,
+                                // z: 1 when the result is opaque (alpha 1, not the source's; lane B429)
         float4 _MbMaskST;       // xy: scale, zw: offset
         float4 _MbMaskChannel;  // weights of the mask's channels
         float4 _MbMaskTone;     // x: contrast, y: bias, z: 1 when bright is blurred, w: 1 when there is a mask
@@ -161,7 +162,7 @@ Shader "Hidden/FFXU/Look/MaskedBlur"
                 else c = saturate(c + n);
             }
             float alpha = SAMPLE_TEXTURE2D_LOD(_MbSource, sampler_LinearClamp, uv, 0).a;
-            return float4(c, alpha);
+            return float4(c, _MbDither.z > 0 ? 1 : alpha);
         }
         ENDHLSL
         Pass
