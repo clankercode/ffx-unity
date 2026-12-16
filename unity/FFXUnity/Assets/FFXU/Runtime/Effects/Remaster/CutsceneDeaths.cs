@@ -126,9 +126,13 @@ namespace FFXU.Runtime.Effects.Remaster
                         if (r < 0) continue;
                         _slot = a.Slot; _row = r;
                     }
+                    // Review (B447): only an alpha the game draws counts. A body hidden at full alpha and then shown at
+                    // a low one fades in; comparing against the hidden alpha read that as a fade out.
+                    bool drawn = a.Drawn && a.Hidden == 0;
+                    if (!drawn) { _alpha = -1f; return; }
                     // a body shown whole again (a load into the room, the scene played again) may end again
                     if (_done && a.Alpha >= 1f - FadeStep) _done = false;
-                    if (!_done && _alpha >= 0f && FadeStarts(_alpha, a.Alpha, s.World.Battle, a.Drawn && a.Hidden == 0))
+                    if (!_done && _alpha >= 0f && FadeStarts(_alpha, a.Alpha, s.World.Battle, drawn))
                     {
                         _fading = true; _since = 0f; _fired = 0; _seed = (uint)a.Slot * 2654435761u + s.Update; _forget = true;
                         Debug.Log($"ffxu cutscene death: {_map} {a.Model} slot {a.Slot} fades ({_alpha:F2} -> {a.Alpha:F2}) at update {s.Update}");
