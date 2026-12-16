@@ -1774,6 +1774,12 @@ namespace FFXU.Tests.EditMode
         private static bool Whole(VisualElement e)
             => e != null && e.resolvedStyle.display != DisplayStyle.None && e.resolvedStyle.opacity >= 0.999f;
 
+        /// <summary>A party member the game lists after the results' first frame (their row joins while the panel fades in).</summary>
+        private static void AddReserveRow(BattleEnd end, byte character)
+        {
+            end.Rows.Add(new BattleEndRow { Character = character, Kind = 2, InParty = false });
+            BitConverter.GetBytes(0u).CopyTo(end.Ap, 4 * character);
+        }
 
         [TestCase(1600, 900, TestName = "16:9 UI scale 100%")]
         [TestCase(1600, 1200, TestName = "4:3 UI scale 100%")]
@@ -1911,6 +1917,77 @@ namespace FFXU.Tests.EditMode
                 Assert.That(worst, Is.LessThanOrEqualTo(0.05f), $"{where}: from the frame the held column is whole (frame {wholeAt},"
                     + $" panel {whole:0.0} px) the panel does not change: it moved {worst:0.0} px at frame {worstAt}."
                     + $" Frames (number, panel px, held column's opacity):{log}");
+            }
+            finally
+            {
+                BattleEndView.SuppressBackdrop = false;
+                SpoilsModelStage.SuppressRender = false;
+            }
+        }
+
+        [TestCase(1600, 900, TestName = "16:9 UI scale 100%")]
+        [TestCase(1600, 1200, TestName = "4:3 UI scale 100%")]
+        [TestCase(984, 554, TestName = "16:9 UI scale 162%")]
+        public void TheResultsPanelHasItsHeightByTheTimeItIsWholeOnScreen(int width, int height)
+        {
+            // Lane B461's review: the results' own opening grew the panel while it faded in and on for another 0.17 s
+            // after it was whole on screen (live, 2026-12-17: 483.8 -> 527.5 px at whole, 575.0 px in the end): the rows
+            // of the members the game lists after the results' first frame join with an animation of their own. Whatever
+            // is still moving has to be over by the time the panel can be seen whole.
+            using var host = new EditorPanelHost(width, height);
+            BattleEndView.SuppressBackdrop = true;
+            SpoilsModelStage.SuppressRender = true;
+            using var view = new BattleEndView(host.Root, host.Ui);
+            try
+            {
+                typeof(BattleData).GetMethod("Forget", Any)!.Invoke(BattleData.Shared, null);
+                var s = StagedLikeTheSelfTest(7, 0, 0, out var end, out var bv);
+                end.State = 0x1c; end.GearFull = false;
+                view.Staged = end;
+                view.StagedView = bv;
+                view.StagedGearRecords = MakeRecord(0xb000, 300, 0, true, 0, 0, 0, 4, 2718, 0x8001, 0x8002);
+                var text = MakeText(end, bv);
+                text.DecodeOverrideForTest = (bytes, _) => System.Text.Encoding.ASCII.GetString(bytes);
+                NameStagedItems(text);
+                string where = $"{width}x{height}";
+                var root = Part(view, "_root");
+                Assert.That(root, Is.Not.Null, where);
+                string[] names = { "_head", "_apSection", "_spoils", "_fullBox", "_hintRow" };
+                var parts = new VisualElement[names.Length];
+                for (int i = 0; i < names.Length; i++) parts[i] = Part(view, names[i]);
+                var log = new System.Text.StringBuilder();
+                float whole = float.NaN, worst = 0f;
+                int wholeAt = -1, worstAt = -1, f;
+                string last = "";
+                for (f = 0; f < 600; f++)
+                {
+                    // the game lists the rest of the party a few frames after the first (live, 2026-12-17)
+                    if (f == 3 || f == 6 || f == 9) AddReserveRow(end, (byte)(1 + f / 3));
+                    Frame(host, view, s, text);
+                    float panel = Height(view.PanelElement), opacity = root.resolvedStyle.opacity;
+                    string row = $"{panel:0.0} px [" + string.Join(" ", Array.ConvertAll(parts, p => Height(p).ToString("0.0"))) + "]";
+                    if (row != last && log.Length < 7000)
+                    {
+                        log.Append($" [{f}: {row}, {opacity:0.00}]");
+                        last = row;
+                    }
+                    if (wholeAt < 0)
+                    {
+                        if (Whole(root)) { whole = panel; wholeAt = f; }
+                    }
+                    else if (Math.Abs(panel - whole) > worst)
+                    {
+                        worst = Math.Abs(panel - whole); worstAt = f;
+                    }
+                    if (wholeAt >= 0 && f - wholeAt >= 180 && !view.IsAnimatingForTest) break;
+                }
+                Assert.That(wholeAt, Is.GreaterThanOrEqualTo(0), $"{where}: the results come to be whole on screen (frame, panel px,"
+                    + $" head AP spoils banner hint px, opacity):{log}");
+                TestContext.WriteLine($"{where}: whole at frame {wholeAt}, panel {whole:0.0} px, worst change after it {worst:0.00} px."
+                    + $" Frame, panel px, [head AP spoils banner hint px], opacity:{log}");
+                Assert.That(worst, Is.LessThanOrEqualTo(0.05f), $"{where}: from the frame the results are whole on screen (frame {wholeAt},"
+                    + $" panel {whole:0.0} px) the panel does not change: it moved {worst:0.0} px at frame {worstAt}."
+                    + $" Frames (number, panel px, [head AP spoils banner hint px], opacity):{log}");
             }
             finally
             {
