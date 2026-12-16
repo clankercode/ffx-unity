@@ -1123,6 +1123,48 @@ Background), within 15% (`ffx focus-audio:` lines in the log).
 tools/xleft.sh run --timeout 240 -- --devsave=7 --language=en --audio --selftest-focus-audio --selftest-timeout=200
 ```
 
+## Volume sliders and buses (lane B470)
+
+FFXU mixes the game's sound one bus at a time (lane B24). Each bus is scaled by one of the player's sliders in FFXU's
+own mix (`AudioQueue::fill_at`, on Unity's audio thread), so a slider or mute applies at once, also while the game is
+held by the Esc menu or Settings. The game's own volume commands (0x43-0x45) stay at 100 in this mode, so nothing scales
+twice. A level change ramps over 5 ms. Master scales everything after the buses (`GameAudio.Gain`, above).
+
+| Bus | What plays on it | Slider |
+|---|---|---|
+| music | every event of `sound_pc/music/` and `music_ps2/` (178 events) | Music |
+| ambience | the sound effects' looping events in their `loop` group (1,894) | Sound effects |
+| voice | `voice/` (18,112 events) and the Shout bank | Voice |
+| effects | all other sound effects: `nonloop` (13,104) and the `loop` group's one-shots (74) | Sound effects |
+| movie | the game's own movie stream | Master only |
+
+The counts are the native census (`buses::level_census`, 1,260 FEV projects). It fails when a music-like sound
+(a music folder, or a group named for music or BGM) lands on a bus that the Music slider does not reach. Replacement
+tracks (F8, Unity clips) use the same levels: `AudioReplacementView` reads the player's levels
+(`ffxu_audio_holds` → `levels`) and reapplies them when Settings changes one, without waiting for a game update.
+Movies has its own slider for a replacement movie's soundtrack (`MovieView.Volume`).
+
+Whole-mix mode (`--media-whole-mix`, no buses) keeps the old path: the game's 0x43-0x45 commands carry the levels,
+applied at the game's next update.
+
+`--selftest-audio-volumes --audio --devsave=N [--audio-volumes-seconds=2] [--audio-volumes-cutscene]` waits for audible
+music, then sets Music full / 0 / muted / full through the Audio page's apply path, first with the Esc menu open on
+Settings › Audio and then in play. It logs the music bus at the mix output for each (`ffx audio-volumes:` lines) and
+passes when 0 and muted are under 2% of full and full comes back. The mix output per bus is the state's
+`audio_bus_level_heard` (`FfxGame.State.AudioBusLevelHeard`), after the player's levels; `audio_bus_level_out` is the
+bus before them (the stretch's output, which the stall checks use), logged as `in=`. With `--battle=F,G,N` it asks for
+that battle once the field has control (the flag alone starts no battle) and measures the battle's music.
+
+A headless run is always muted (`--mute`), so this check runs as a GPU run on x-left:
+
+```
+tools/xleft.sh run --timeout 240 -- --devsave=73 --language=en --audio --selftest-audio-volumes --selftest-timeout=200
+tools/xleft.sh run --timeout 280 -- --devsave=22 --language=en --audio --selftest-audio-volumes \
+  --audio-volumes-cutscene --selftest-timeout=240
+tools/xleft.sh run --timeout 280 -- --devsave=7 --language=en --audio --selftest-audio-volumes --battle=8,0,4 \
+  --selftest-timeout=240
+```
+
 ## In the background (lanes B61, B69, B81)
 
 Settings › Display has three rows for background behaviour:

@@ -1716,6 +1716,7 @@ namespace FFXU.Runtime.UI
             game.SetAudioVolume(AudioVolume.Music, Level(s.Music, s.MuteMusic));
             game.SetAudioVolume(AudioVolume.Sfx, Level(s.Effects, s.MuteEffects));
             game.SetAudioVolume(AudioVolume.Voice, Level(s.Voice, s.MuteVoice));
+            Media.AudioReplacementView.LevelsChanged();
         }
         private static int Level(float value, bool muted) => muted ? 0 : Mathf.Clamp(Mathf.RoundToInt(value * 100), 0, 100);
 
@@ -2112,6 +2113,8 @@ namespace FFXU.Runtime.UI
             }
         }
         private static long _gameVolumes = -1;
+        /// <summary>Lane B470 self-test: the Audio page's own apply path for a run copy of the settings (nothing saved).</summary>
+        internal static void ApplyAudioForTest(UserSettings s) => ApplyAudio(s);
         private static long Key(UserSettings s) => Level(s.Music, s.MuteMusic) | (long)Level(s.Effects, s.MuteEffects) << 8 | (long)Level(s.Voice, s.MuteVoice) << 16;
 
         private void RestoreGlow()

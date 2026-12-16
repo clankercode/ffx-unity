@@ -52,6 +52,12 @@ pub const NON_MUSIC_MASK: u32 = VOICE_MASK | EFFECTS_MASK | MOVIE_MASK;
 pub const ALL_MASK: u32 = (1 << COUNT) - 1;
 /// The buses' names, for logs and the state.
 pub const NAMES: [&str; COUNT] = ["music", "ambience", "voice", "effects", "movie"];
+/// Lane B470 (audio-volumes): the player's level that scales each bus, by `media::LEVEL_COMMANDS` kind (1 Music,
+/// 2 Voice, 3 Sound effects), applied in FFXU's own mix ([`crate::platform::AudioQueue::set_level`]), which runs while
+/// the game is held (the Esc menu, Settings). The ambience is the sound effects' looping `loop` events, so the Sound
+/// effects level; the movie's stream follows only Master, as the game's own settings have it (the Movies slider is a
+/// replacement movie's). `docs/dev-tools.md` "Volume sliders and buses" has the table.
+pub const LEVEL_OF_BUS: [Option<usize>; COUNT] = [Some(1), Some(3), Some(2), Some(3), None];
 
 /// A game block: the frames a bus that follows the game mixes per block.
 pub const BLOCK: usize = 1_600;
@@ -1109,3 +1115,116 @@ mod tests {
     }
 }
 
+
+/// Lane B470 (audio-volumes): the census of every sound the game has (each FEV project's events: folder, group, loop)
+/// and the player's level that reaches it. Every music event must reach the Music level, every other bus one of the
+/// player's levels (the movie's stream only Master).
+#[cfg(test)]
+mod level_census {
+    use super::*;
+    use std::collections::BTreeMap;
+
+    /// FFXU's bus of an event: `ffx_sound::replay`'s `project_bus` + `event_bus` (private there), by the project's
+    /// top folder under `sound_pc/`, the event's group and whether its first layer is a one-shot.
+    fn bus_of(top: &str, group: &str, oneshot: bool) -> usize {
+        match top {
+            "music" | "music_ps2" => MUSIC,
+            "voice" => VOICE,
+            _ if group == "loop" && !oneshot => AMBIENCE,
+            _ => EFFECTS,
+        }
+    }
+
+    /// The slider kind (`media::LEVEL_COMMANDS`: 1 Music, 2 Voice, 3 Sound effects) a sound of `top`/`group`
+    /// should follow, by what it is: music is anything in a music folder or a group named for music.
+    fn slider_for(top: &str, group: &str) -> usize {
+        if top.starts_with("music") || group.eq_ignore_ascii_case("music") || group.to_ascii_lowercase().contains("bgm") {
+            1
+        } else if top == "voice" || group.eq_ignore_ascii_case("voice") {
+            2
+        } else {
+            3
+        }
+    }
+
+    #[test]
+    fn every_bus_has_a_level_and_only_the_movie_follows_master_alone() {
+        for (bus, level) in LEVEL_OF_BUS.iter().enumerate() {
+            assert_eq!(level.is_none(), bus == MOVIE, "bus {} level {level:?}", NAMES[bus]);
+        }
+        assert_eq!(LEVEL_OF_BUS[bus_of("music", "music", false)], Some(1));
+        assert_eq!(LEVEL_OF_BUS[bus_of("music_ps2", "music", true)], Some(1));
+        assert_eq!(LEVEL_OF_BUS[bus_of("voice", "voice", true)], Some(2));
+        assert_eq!(LEVEL_OF_BUS[bus_of("sfx", "loop", false)], Some(3));
+        assert_eq!(LEVEL_OF_BUS[bus_of("sfx", "nonloop", true)], Some(3));
+    }
+
+    /// Every event of the game's 1260 FEV projects: the level FFXU's mix gives it is the slider it names, and a
+    /// level set on that slider silences its bus in FFXU's own mix.
+    #[test]
+    fn every_game_sound_reaches_the_slider_it_names() {
+        let Some(dir) = crate::test_support::game_dir("buses::level_census::every_game_sound_reaches_the_slider_it_names")
+        else {
+            return;
+        };
+        let archive = ffx_vbf::Archive::open(dir.join("data/FFX_Data.vbf")).expect("FFX_Data.vbf");
+        // (top, group, bus) -> events
+        let mut census: BTreeMap<(String, String, usize), usize> = BTreeMap::new();
+        let mut projects = 0;
+        fn walk(g: &ffx_sound::fev::Group, top: &str, census: &mut BTreeMap<(String, String, usize), usize>) {
+            for ev in &g.events {
+                let oneshot = ev.layers.first().is_some_and(|l| l.oneshot);
+                *census.entry((top.to_owned(), g.name.clone(), bus_of(top, &g.name, oneshot))).or_default() += 1;
+            }
+            for s in &g.groups {
+                walk(s, top, census);
+            }
+        }
+        for e in archive.entries() {
+            let lower = e.path.to_ascii_lowercase();
+            let Some(at) = lower.find("sound_pc/") else { continue };
+            if !lower.ends_with(".fev") {
+                continue;
+            }
+            let top = lower[at + 9..].split('/').next().unwrap_or("").to_owned();
+            let bytes = archive.read(e).expect("read FEV");
+            let p = ffx_sound::fev::Project::parse(&bytes).unwrap_or_else(|err| panic!("{}: {err:?}", e.path));
+            projects += 1;
+            for g in &p.groups {
+                walk(g, &top, &mut census);
+            }
+        }
+        assert!(projects > 1000, "only {projects} FEV projects");
+        let mut wrong = Vec::new();
+        let mut music = 0;
+        for ((top, group, bus), n) in &census {
+            let want = slider_for(top, group);
+            if want == 1 {
+                music += n;
+            }
+            if LEVEL_OF_BUS[*bus] != Some(want) {
+                wrong.push(format!("{top}/{group} ({n} events) on {} → level {:?}, wants {want}", NAMES[*bus], LEVEL_OF_BUS[*bus]));
+            }
+        }
+        eprintln!("level census: {projects} projects, {} rows, {music} music events", census.len());
+        for ((top, group, bus), n) in &census {
+            eprintln!("  {top:10} {group:12} {:9} {n}", NAMES[*bus]);
+        }
+        assert!(music > 0, "no music events found");
+        assert!(wrong.is_empty(), "sounds that miss their slider:\n{}", wrong.join("\n"));
+
+        // and the level reaches the bus in FFXU's own mix: each slider at 0 silences every bus it names
+        let q = crate::platform::AudioQueue::default();
+        for kind in 1..=3 {
+            for k in 1..=3 {
+                q.set_level(k, 100);
+            }
+            assert!(q.set_level(kind, 0), "slider {kind} reaches no bus");
+            let levels = q.bus_levels();
+            for (top, group, bus) in census.keys() {
+                let silenced = levels[*bus] == 0.0;
+                assert_eq!(silenced, slider_for(top, group) == kind, "slider {kind}: {top}/{group} on {}", NAMES[*bus]);
+            }
+        }
+    }
+}

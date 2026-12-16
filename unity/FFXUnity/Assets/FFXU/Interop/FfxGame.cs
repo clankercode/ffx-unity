@@ -701,7 +701,7 @@ namespace FFXU.Interop
         [SerializeField] private double audio_bus_sum_worst;
         [SerializeField] private bool[] audio_bus_realtime = Array.Empty<bool>(), audio_bus_idle = Array.Empty<bool>(), audio_bus_settings = Array.Empty<bool>();
         [SerializeField] private long[] audio_bus_mixed = Array.Empty<long>(), audio_bus_emitted = Array.Empty<long>(), audio_bus_worst_quiet = Array.Empty<long>(), audio_bus_dropped = Array.Empty<long>();
-        [SerializeField] private double[] audio_bus_level_in = Array.Empty<double>(), audio_bus_level_out = Array.Empty<double>();
+        [SerializeField] private double[] audio_bus_level_in = Array.Empty<double>(), audio_bus_level_out = Array.Empty<double>(), audio_bus_level_heard = Array.Empty<double>();
         [SerializeField] private double seconds, game_time, audio_queued_ms, audio_mean_queued_ms, audio_output_latency_ms, audio_latency_ms;
         [SerializeField] private double audio_stretch_rate = 1, audio_stretch_ms, audio_stretch_max_ms, audio_stretch_mean_us, audio_stretch_worst_us;
         [SerializeField] private long updates, flips, event_frame, audio_queued, audio_mean_queued, audio_underruns, audio_pulled, audio_dropped;
@@ -791,6 +791,8 @@ namespace FFXU.Interop
         public long[] AudioBusDropped => audio_bus_dropped;
         public double[] AudioBusLevelIn => audio_bus_level_in;
         public double[] AudioBusLevelOut => audio_bus_level_out;
+        /// <summary>Lane B470: each bus's RMS at FFXU's mix output, after the player's levels and pauses (<see cref="AudioBusLevelOut"/> is before them).</summary>
+        public double[] AudioBusLevelHeard => audio_bus_level_heard;
         public long[] SnapshotUpdates => snapshot_updates;
         public long[] SnapshotTicks => snapshot_ticks;
         /// <summary>The manager movie's sound reads that came more than a chunk late: its voice ran dry or was paused.</summary>

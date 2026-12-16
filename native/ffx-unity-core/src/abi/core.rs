@@ -388,6 +388,8 @@ pub extern "C" fn ffxu_audio_set_stretch(on: i32) -> i32 {
 #[unsafe(no_mangle)]
 pub extern "C" fn ffxu_audio_set_buses(on: i32) -> i32 {
     crate::buses::set_enabled(on != 0);
+    // lane B470: the game's own settings levels follow the mode (100 while FFXU's mix applies the player's)
+    crate::media::levels_mode_changed();
     i32::from(crate::buses::enabled())
 }
 /// Plays bus 0 (music) or 1 (ambience) in real time (1, the default) or at the game's speed (0); -1 for another bus.
