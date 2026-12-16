@@ -1238,6 +1238,11 @@ The game's message windows fade by the game's own opening and closing: the drawn
   hint's block (lane B361's, as the swim hint is). Still names stay `prompt-{keyboard,xbox,playstation}.png`;
   `--look=classic|remastered` picks the look. Add `--prompt-pitched` to draw the line in a window laid out at the
   game's line pitch, as a blitzball list's window is.
+  Lane B465: add `--prompt-help` to draw two plain help labels instead, a battle help box
+  (`{09:30}Press {0b:31} at the right time!`) and a menu help box (`{0b:30}: Display Status`), lower left at
+  the title. Both go through `MessageView.Clean` and `Ui.Text`, as the game's help lines do. The check
+  takes `help-{remastered,classic}-{keyboard,xbox,playstation}.png` (6 pictures). It fails when a label still
+  shows `[` or draws no badge.
 - **Button code census (lane B403): `tools/button-codes.py`.** Run it as
   `tools/button-codes.py --game-dir "$(tools/find-game.sh)" [--check] [--shapes] [--json PATH]`: it reads
   every shipped text table straight from the game's archive (read-only: the event and battle message tables

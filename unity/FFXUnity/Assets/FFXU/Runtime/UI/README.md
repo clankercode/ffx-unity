@@ -957,6 +957,33 @@ re-labels badges immediately when `ButtonGlyphs.Version` or `LiveLook.Classic` c
 Live: `--selftest-swim-hint --devsave=104` (dev-tools.md). FFXU's own menu help lines (`[Esc] Close    [Enter]
 Confirm`) are a different style and are not key hints.
 
+### Key icons in plain labels: help lines draw badges, not `[X]` (lane B465)
+
+Help boxes, kernel help, results hints and other plain `Label`s show decoded game text, so a `{0b:XX}` key used to
+show as `[C]`. One shared path now draws the same badges there as message windows do (lane B403's `KeyRunText`).
+- **Decode**: `MessageView.Clean` still returns plain text with `[label]` for each key, so logs, search, widths and
+  callers that compare strings keep working. When it writes a key, it records the key's character span with
+  `KeyRunText.Remember(plain, spans)`. The trimmed text is recorded too. The registry is locked and keeps at most
+  1024 texts. Every `UiText` cache (raw, kernel help, per-update battle help) goes through `Clean`, so every
+  keyed game text is registered.
+- **Show**: `Ui.Text(label, text)`, the shared setter, calls `KeyRunLabel.Show` first.
+  - A text with no `[` on a label that never had badges takes a fast path that does no work and allocates nothing.
+  - A registered text switches the label to rich text: each key becomes `KeyRunText.Rich`'s glyph run (no-break
+    spaces round a bold label, a thin space between adjacent keys, `<` escaped).
+  - A `GeometryChangedEvent` lays the badges out. `KeyRunText.Wrap` breaks the lines at the label's width, then
+    `KeyRunText.Place` puts each badge round its run on the text baseline. `Place` is the same function message
+    windows use (`MessageView`'s `PlaceRuns`).
+  - Badges are painted with Painter2D in `generateVisualContent` before the label's own text: rounded
+    `#84c8ba`-edged boxes in Remastered, square `#c8d8f0` boxes in Classic. They follow `LiveLook` and
+    `ButtonGlyphs` without a new decode.
+  - Showing the same text again does no work. A text without keys detaches the label and restores its old
+    rich-text and paint settings. `[Esc]` in FFXU's own help is not a game key and stays as written.
+- **Tests**: `KeyRunLabelTests` cover all 18 census arguments on 3 devices, the game's help texts through their
+  caches, the baseline and line count at Interface scales 0.85-1.5, at widths 600 and 230 and in both looks, zero
+  allocations on a repeat, look and device changes, detaching, and `Clean`'s spans.
+- **Live**: `--selftest-button-prompt --prompt-help` (dev-tools.md) takes a battle help box and a menu help box
+  for 3 devices in 2 looks.
+
 ### Fast unvoiced message skip (`MessageSkip`, lane B98)
 
 Long unvoiced field dialogue lines are locked by the game's `TOTextScrollStep` text

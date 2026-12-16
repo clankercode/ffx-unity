@@ -1,6 +1,9 @@
 // FFXU (lane B403, game-text-key-icons): a button's glyph run in a line of game text, and the lines it breaks into.
+// Lane B465 (plain-label-key-icons): where its badges stand (Place), for a message window and a plain label alike, and
+// the keys of a plain text (Remember, KeysOf, Rich).
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Text;
 
 namespace FFXU.Runtime.UI.Text
@@ -373,5 +376,245 @@ namespace FFXU.Runtime.UI.Text
             }
             return sb == null ? rich : sb.Append(rich, copied, n - copied).ToString();
         }
+
+        /// <summary>Lane B465: a badge as placed: its line, and its box in points from the text's top left.</summary>
+        internal struct RunBox
+        {
+            public int Line;
+            public float X, Y, W, H;
+        }
+
+        /// <summary>
+        /// Lane B403, shared by lane B465: a badge behind each run (<paramref name="runs"/>, <see cref="Find"/>) of the
+        /// laid-out <paramref name="text"/> (its lines broken, <see cref="Wrap"/>), from the label's own measures of
+        /// its line (<paramref name="advance"/>: how far a text moves the pen, in points): where the run's padding
+        /// begins and ends (a pen move or pen spaces before it are honoured, their px the screen's pixels,
+        /// <paramref name="perPoint"/> points each; a right-aligned line, and a label set to the centre or the right
+        /// by <paramref name="align"/> 0.5 or 1, is taken from its right edge, <paramref name="content"/> the text's
+        /// width), and on its line around its glyph: the text's badges one height (over the tallest of their inks,
+        /// <paramref name="font"/>'s figures, <see cref="Ink(UnityEngine.TextCore.Text.FontAsset, string, GlyphRun,
+        /// out float, out float)"/>, and no taller than the lines leave, <see cref="BoxHeightEm(float, float, float,
+        /// float)"/>, at least <paramref name="least"/> points), each with the ink of its glyph in its middle
+        /// (<see cref="BoxTopEm"/>; where the font tells not, <see cref="TopEm"/> em above the line's baseline,
+        /// <see cref="HeightEm"/> em high), the first line's baseline its share of the font's
+        /// <paramref name="natural"/> line below the text's top and the lines <paramref name="pitch"/> apart, never
+        /// narrower than high. Fills <paramref name="boxes"/> (grown as needed) and returns the badges' height in
+        /// points (0 when there are none). <paramref name="ink"/> is its scratch.
+        /// </summary>
+        internal static float Place(string text, List<GlyphRun> runs, UnityEngine.TextCore.Text.FontAsset font,
+            float size, float stroke, float natural, float pitch, float content, float perPoint, float align,
+            float least, Func<string, float> advance, ref RunBox[] boxes, ref float[] ink)
+        {
+            int n = runs.Count;
+            if (boxes.Length < n) Array.Resize(ref boxes, Math.Max(n, boxes.Length * 2));
+            if (ink.Length < 2 * n) Array.Resize(ref ink, Math.Max(2 * n, ink.Length * 2));
+            float ascent = AscentRatio * natural, outset = ExtraEm * size, tallest = 0f;
+            // where each run's ink stands: the badges of the text take one height over the tallest of them
+            for (int i = 0; i < n; i++)
+            {
+                if (Ink(font, text, runs[i], out float inkTop, out float inkBottom))
+                {
+                    ink[2 * i] = inkTop;
+                    ink[2 * i + 1] = inkBottom;
+                    tallest = Math.Max(tallest, inkTop - inkBottom);
+                }
+                else ink[2 * i] = ink[2 * i + 1] = float.NaN;
+            }
+            int line = 0, lineStart = 0;
+            for (int i = 0; i < n; i++)
+            {
+                var run = runs[i];
+                for (int k = lineStart; k < run.Start; k++)
+                    if (text[k] == '\n') { line++; lineStart = k + 1; }
+                int lineEnd = text.IndexOf('\n', lineStart);
+                if (lineEnd < 0) lineEnd = text.Length;
+                BeforeRun(text, lineStart, run.Start, out int visibleEnd, out float pen, out float spaces,
+                    out bool right);
+                float x0 = pen >= 0f ? pen * perPoint
+                    : visibleEnd > lineStart ? advance(text.Substring(lineStart, visibleEnd - lineStart)) : 0f;
+                x0 += spaces * perPoint;
+                float x1 = pen >= 0f ? x0 + advance(text.Substring(run.Start, run.End - run.Start))
+                    : advance(text.Substring(lineStart, run.End - lineStart));
+                if (right || align > 0f)
+                {
+                    float edge = content - advance(text.Substring(lineStart, lineEnd - lineStart));
+                    if (!right) edge *= align;
+                    x0 += edge;
+                    x1 += edge;
+                }
+                // until the badges' height is known: the run's line, where its ink begins and how wide it is
+                ref RunBox at = ref boxes[i];
+                at.Line = line;
+                at.X = x0;
+                at.W = x1 - x0;
+            }
+            // how much lower the badge of a line stands than one on the line before it that shares its column (a
+            // letter's after an arrow's): the badges of two lines keep a gap between them
+            float stagger = 0f;
+            for (int i = 0; i < n; i++)
+                for (int j = 0; j < n; j++)
+                    if (boxes[j].Line == boxes[i].Line + 1 && boxes[j].X < boxes[i].X + boxes[i].W
+                        && boxes[i].X < boxes[j].X + boxes[j].W && !float.IsNaN(ink[2 * i])
+                        && !float.IsNaN(ink[2 * j]))
+                        stagger = Math.Max(stagger, (ink[2 * i] + ink[2 * i + 1] - ink[2 * j] - ink[2 * j + 1])
+                            * 0.5f);
+            float heightEm = tallest > 0f ? BoxHeightEm(tallest, stroke, pitch / size, stagger) : HeightEm;
+            float height = Math.Max(least, heightEm * size);
+            for (int i = 0; i < n; i++)
+            {
+                ref RunBox at = ref boxes[i];
+                float middle = at.X + at.W * 0.5f;
+                at.W = Math.Max(height, at.W + 2f * outset);
+                at.X = middle - at.W * 0.5f;
+                float top = float.IsNaN(ink[2 * i]) ? TopEm : BoxTopEm(ink[2 * i], ink[2 * i + 1], heightEm);
+                at.Y = ascent - top * size + at.Line * pitch;
+                at.H = height;
+            }
+            return n > 0 ? height : 0f;
+        }
+
+        /// <summary>
+        /// Lane B403: the head of a line, from <paramref name="lineStart"/> up to a run at <paramref name="run"/>:
+        /// <paramref name="visibleEnd"/> is where its last character before the run ends (the line's start: none),
+        /// and what the tags after that say for the run's place: a pen position (<c>&lt;pos=Npx&gt;</c>; -1 none)
+        /// with the pen spaces (<c>&lt;space=Npx&gt;</c>) after it, both in the tag's px (pixels on the screen),
+        /// and whether the line is right-aligned there.
+        /// </summary>
+        private static void BeforeRun(string text, int lineStart, int run, out int visibleEnd, out float pen,
+            out float spaces, out bool right)
+        {
+            visibleEnd = lineStart;
+            pen = -1f;
+            spaces = 0f;
+            right = false;
+            for (int i = lineStart; i < run;)
+            {
+                if (text[i] != '<') { visibleEnd = ++i; pen = -1f; spaces = 0f; continue; }
+                int close = text.IndexOf('>', i + 1);
+                if (close < 0 || close >= run) break;
+                int length = close - i + 1;
+                if (NumberTag(text, i, "<pos=", length, out float at)) { pen = at; spaces = 0f; }
+                else if (NumberTag(text, i, "<space=", length, out float by)) spaces += by;
+                else if (IsTag(text, i, "<align=right>", length)) right = true;
+                else if (IsTag(text, i, "</align>", length)) right = false;
+                else if (IsTag(text, i, "<noparse>", length))
+                {
+                    int end = text.IndexOf("</noparse>", i + 8, StringComparison.Ordinal);
+                    if (end < 0 || end + 9 > run) break;
+                    i = end + 9;
+                    visibleEnd = i;
+                    pen = -1f;
+                    spaces = 0f;
+                    continue;
+                }
+                i = close + 1;
+            }
+        }
+
+        private static bool IsTag(string text, int at, string tag, int length) =>
+            length == tag.Length && string.Compare(text, at, tag, 0, length, StringComparison.Ordinal) == 0;
+
+        /// <summary>
+        /// The number of a tag <c>&lt;<paramref name="name"/>N.Npx&gt;</c> of <paramref name="length"/> at
+        /// <paramref name="at"/>.
+        /// </summary>
+        private static bool NumberTag(string text, int at, string name, int length, out float value)
+        {
+            value = 0f;
+            int digits = length - name.Length - 3;
+            if (digits <= 0 || !IsTag(text, at, name, name.Length) || text[at + length - 3] != 'p'
+                || text[at + length - 2] != 'x' || text[at + length - 1] != '>')
+                return false;
+            return float.TryParse(text.Substring(at + name.Length, digits), NumberStyles.Float,
+                CultureInfo.InvariantCulture, out value);
+        }
+
+        // Lane B465: the plain texts that name keys, as MessageView.Clean made them: each key's [label] from its '['
+        // to just past its ']'. Plain texts go on as they are (logs, the mod API, comparisons); a label set through
+        // Ui.Text shows the keys of one as badges (KeyRunLabel). A text read again (a device's labels, another
+        // language) is remembered again; the oldest go when there are many.
+        private static readonly Dictionary<string, int[]> Keyed = new Dictionary<string, int[]>(StringComparer.Ordinal);
+        private static readonly object KeyedLock = new object();
+        private const int KeyedLimit = 1024;
+
+        /// <summary>
+        /// Lane B465: <paramref name="plain"/> names keys at <paramref name="spans"/> (pairs: a <c>[label]</c>'s
+        /// <c>[</c> and the index just past its <c>]</c>), as <c>MessageView.Clean</c> wrote them.
+        /// </summary>
+        internal static void Remember(string plain, List<int> spans)
+        {
+            if (string.IsNullOrEmpty(plain) || spans == null || spans.Count < 2) return;
+            var copy = spans.ToArray();
+            // and as a reader that trims it has it (the menus' help lines trim every white space)
+            string trimmed = plain.Trim();
+            int[] moved = null;
+            if (trimmed.Length != plain.Length && trimmed.Length > 0)
+            {
+                int lead = plain.IndexOf(trimmed, StringComparison.Ordinal);
+                moved = new int[copy.Length];
+                for (int k = 0; k < copy.Length; k++) moved[k] = copy[k] - lead;
+            }
+            lock (KeyedLock)
+            {
+                if (Keyed.Count >= KeyedLimit && !Keyed.ContainsKey(plain)) Keyed.Clear();
+                Keyed[plain] = copy;
+                if (moved != null) Keyed[trimmed] = moved;
+            }
+        }
+
+        /// <summary>
+        /// Lane B465: the keys <paramref name="plain"/> names (see <see cref="Remember"/>), null for a text that names
+        /// none or that no game text made (a <c>[</c> of FFXU's own is no key).
+        /// </summary>
+        internal static int[] KeysOf(string plain)
+        {
+            if (plain == null || plain.IndexOf('[') < 0) return null;
+            lock (KeyedLock) return Keyed.TryGetValue(plain, out var spans) ? spans : null;
+        }
+
+        /// <summary>
+        /// Lane B465: <paramref name="plain"/> as rich text, its keys at <paramref name="spans"/> glyph runs in the
+        /// look's key colour (<see cref="Run"/>; two the text writes back to back with a thin space between), every
+        /// other character as written (a <c>&lt;</c> is no tag).
+        /// </summary>
+        internal static string Rich(string plain, int[] spans, bool classic)
+        {
+            var sb = new StringBuilder(plain.Length + spans.Length * 16);
+            int at = 0, previous = -1;
+            for (int k = 0; k + 1 < spans.Length; k += 2)
+            {
+                int start = spans[k], end = spans[k + 1];
+                if (start < at || end > plain.Length || end - start < 3 || plain[start] != '['
+                    || plain[end - 1] != ']')
+                    continue;
+                Plain(sb, plain, at, start);
+                if (start == previous) sb.Append(Thin);
+                sb.Append(Pad).Append(Open(classic)).Append(plain, start + 1, end - start - 2).Append(Unbold)
+                    .Append(Pad);
+                at = previous = end;
+            }
+            Plain(sb, plain, at, plain.Length);
+            return sb.ToString();
+        }
+
+        private static void Plain(StringBuilder sb, string text, int from, int to)
+        {
+            for (int i = from; i < to; i++)
+            {
+                if (text[i] == '<') sb.Append("<noparse><</noparse>");
+                else sb.Append(text[i]);
+            }
+        }
+
+        /// <summary>
+        /// Lane B465: the badge's look (<c>.message-key-run</c> in ffxu.uss, the key hint's), for a badge that is
+        /// painted: its fill, its 1 px edge and its corner's radius, Remastered and Classic.
+        /// </summary>
+        internal static readonly UnityEngine.Color RemasteredFill = new UnityEngine.Color(9f / 255f, 26f / 255f,
+                33f / 255f, 0.92f),
+            RemasteredEdge = new UnityEngine.Color32(0x84, 0xc8, 0xba, 0xff),
+            ClassicFill = new UnityEngine.Color(24f / 255f, 32f / 255f, 48f / 255f, 0.95f),
+            ClassicEdge = new UnityEngine.Color32(0xc8, 0xd8, 0xf0, 0xff);
+        internal const float RemasteredRadius = 3f;
     }
 }
