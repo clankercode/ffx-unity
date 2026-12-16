@@ -3,6 +3,7 @@
 // (shrinking/squeezing and wrapping onto 2 compact lines) before any ellipsis truncation.
 #nullable enable
 using System;
+using System.Collections.Generic;
 using System.Reflection;
 using FFXU.Api;
 using FFXU.Interop;
@@ -10,6 +11,7 @@ using FFXU.Runtime.UI;
 using FFXU.Runtime.UI.Battle;
 using NUnit.Framework;
 using UnityEngine;
+using UnityEngine.TextCore.LowLevel;
 using UnityEngine.TextCore.Text;
 using UnityEngine.UIElements;
 
@@ -19,7 +21,11 @@ namespace FFXU.Tests
     {
         private const BindingFlags Any = BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
 
-        private sealed class LayoutHost : IDisposable
+        /// <summary>
+        /// A laid-out editor panel with the game's style sheets. With <paramref name="cjkFallbacks"/> (lane B441) the
+        /// text font has the game's fallbacks for Japanese, Korean and Chinese, as <c>Ui.LoadCjkFonts</c> adds them.
+        /// </summary>
+        internal sealed class LayoutHost : IDisposable
         {
             private readonly ScriptableObject _owner;
             private readonly object _panel;
@@ -30,10 +36,13 @@ namespace FFXU.Tests
             private readonly MethodInfo? _processEvents;
             private readonly PropertyInfo? _scaleProp, _pixelsPerPointProp;
             private readonly FontAsset? _font;
+            private readonly List<FontAsset> _fallbacks = new();
 
             internal readonly VisualElement Root;
+            /// <summary>Whether a Japanese, Korean or Chinese family of the game's list is installed here.</summary>
+            internal bool HasCjkFallbacks => _fallbacks.Count > 0;
 
-            internal LayoutHost()
+            internal LayoutHost(bool cjkFallbacks = false)
             {
                 _owner = ScriptableObject.CreateInstance<PanelSettings>();
                 var uiAsm = typeof(VisualElement).Assembly;
@@ -69,8 +78,25 @@ namespace FFXU.Tests
                 {
                     _font = FontAsset.CreateFontAsset(font);
                     if (_font != null)
+                    {
+                        if (cjkFallbacks) AddCjkFallbacks();
                         Root.style.unityFontDefinition = new StyleFontDefinition(FontDefinition.FromSDFFont(_font));
+                    }
                 }
+            }
+
+            /// <summary>Every family of <c>Ui.LoadCjkFonts</c>'s list that this machine has, in its order.</summary>
+            private void AddCjkFallbacks()
+            {
+                string[] families = { "Noto Sans CJK JP", "Yu Gothic", "Meiryo", "Noto Sans CJK KR", "Malgun Gothic", "Noto Sans CJK SC", "Microsoft YaHei" };
+                var installed = new HashSet<string>(Font.GetOSInstalledFontNames(), StringComparer.OrdinalIgnoreCase);
+                foreach (string family in families)
+                {
+                    if (!installed.Contains(family)) continue;
+                    var fallback = FontAsset.CreateFontAsset(family, "Regular", 60, 6, GlyphRenderMode.SDFAA);
+                    if (fallback != null) _fallbacks.Add(fallback);
+                }
+                if (_fallbacks.Count > 0) _font!.fallbackFontAssetTable = _fallbacks;
             }
 
             internal void LayoutAt(int screenWidth, int screenHeight, float uiScale)
@@ -101,6 +127,7 @@ namespace FFXU.Tests
             public void Dispose()
             {
                 if (_panel is IDisposable d) d.Dispose();
+                TextCoreTestFonts.Destroy(_fallbacks);
                 TextCoreTestFonts.Destroy(_font);
                 if (_owner != null) UnityEngine.Object.DestroyImmediate(_owner);
             }

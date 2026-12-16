@@ -439,6 +439,15 @@ tools/xleft.sh fetch <stamp>/data/r5
   with a part held up: lowest part more than 3% of its size (+0.25) above the floor, or any part's bottom more than
   35%. `--ragdoll-shove=N` throws each drawing-only KO sideways along the camera's right (N body sizes a second), so
   it lands out of the shot and the framing can be seen keeping it in view (`--ko-framing=off` to compare).
+- Lane B441: the KO framing keeps a lying body a modest margin inside the frame and clear of the command menu: an
+  eighth of the body's own size (`KoFraming.MarginFor`: 2.25 units for a fighter of the usual 18), taken from the
+  bodies' real bounds. Before it was 8 % of the frame at every edge (lane B425), with at most three body sizes of
+  step back and then a wider shot. In the shot the tests take for the owner's (18.2 degrees, about 188 units to the
+  party, a fighter of the usual 18) that was 8.6 units across the view's sides and 4.8 above its bottom, and the
+  rule went the whole 54 units back and widened the view by 6 to 24 %, which left a body beside the command menu
+  12 to 14 units clear of it. For the same bodies the rule now steps back 16 to 38 units, unwidened, and leaves
+  them 2.25 units clear (`KoFramingMarginTests` keeps a copy of the old rule for that comparison). A `census:`
+  line's KO framing state (its `back`, `wider` and what it needs) tells how far the camera went for it.
 - `--ragdoll-verify` (lane B278) checks every ragdoll body, capsule, joint and the floor before each physics step and logs the first bad value with its owner (`ffx ragdolls: verify: <model>#<slot> body <n> (bone <name>): at (NaN, ...)`, at most 24 a session). Off, it costs nothing. The guard itself (`RagdollGuard`) is always on: a rig PhysX can't take is dropped and the fighter keeps the game's own pose (`ffx ragdolls: ... left to the game's own pose`). `--ragdoll-guard=off` turns it off, only to reproduce a crash with `--ragdoll-verify`.
 
 ## Shadows check
