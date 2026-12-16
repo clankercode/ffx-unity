@@ -165,7 +165,8 @@ namespace FFXU.Modding
         /// screen now still answers with where it was last drawn while that was within <see cref="LastDrawnHeads.GraceSeconds"/>.
         /// A fiend that dies while one long frame runs (the hit's sound banks load) is gone from the battler list by
         /// the next frame, and the word a mod floats over it then (CAPTURED over a captured fiend) was dropped: there
-        /// was nothing to float over.
+        /// was nothing to float over. The kept place is the battler's own: a fiend of another kind listed under the
+        /// same number since is not given it (review of lane B452).
         /// </summary>
         internal bool TryGetBattlerPoints(int battler, float canvasW, float canvasH, double now, out HudBattlerPoints pt)
         {
@@ -182,7 +183,7 @@ namespace FFXU.Modding
                 pt.Reach = 0f;
                 return true;
             }
-            if (!DisableAnchorSmootherForTest && _lastHeads.TryGet(battler, now, out var last))
+            if (!DisableAnchorSmootherForTest && _lastHeads.TryGet(battler, now, ListedMonsterId(battler), out var last))
             {
                 last.Points(canvasW, canvasH, out pt);
                 return true;
@@ -191,12 +192,28 @@ namespace FFXU.Modding
         }
 
         /// <summary>
+        /// Lane B452: the kind of the fiend listed under battler number <paramref name="battler"/> now
+        /// (<see cref="ModBattler.MonsterId"/>): 0 when none is listed there, when it is a party member or an aeon, or
+        /// when no kind was read. Asked only for a battler that is neither drawn nor on screen this frame. The list is
+        /// a plain array of structs: nothing is allocated.
+        /// </summary>
+        private int ListedMonsterId(int battler)
+        {
+            var list = _state.Battlers;
+            for (int i = 0; i < list.Count; i++)
+                if (list[i].Index == battler) return list[i].MonsterId;
+            return 0;
+        }
+
+        /// <summary>
         /// Lane B452, for the EditMode tests (they reach no internals of this assembly): the same lookup at
-        /// <paramref name="now"/>, and a battler's last drawn place as <see cref="Screen2"/> keeps it.
+        /// <paramref name="now"/>, and a battler's last drawn place as <see cref="Screen2"/> keeps it: for the battler
+        /// listed under that number, with its kind.
         /// </summary>
         public bool TryGetBattlerPointsForTest(int battler, float canvasW, float canvasH, double now, out HudBattlerPoints pt) =>
             TryGetBattlerPoints(battler, canvasW, canvasH, now, out pt);
-        public void RememberDrawnHeadForTest(int battler, double now, in SmoothHeadCache head) => _lastHeads.Remember(battler, now, head);
+        public void RememberDrawnHeadForTest(int battler, double now, in SmoothHeadCache head) =>
+            _lastHeads.Remember(battler, now, head, ListedMonsterId(battler));
 
         /// <summary>Lane B452, for the live check's log line: how long ago <paramref name="battler"/> was last drawn (NaN: never in this battle).</summary>
         internal double LastDrawnAgo(int battler) => _lastHeads.Age(battler, Time.realtimeSinceStartupAsDouble);
@@ -1211,7 +1228,7 @@ namespace FFXU.Modding
                                     BodyY = bodyVp.y,
                                 };
                                 _smoothHeads[mb.Index] = head;
-                                _lastHeads.Remember(mb.Index, now, head);
+                                _lastHeads.Remember(mb.Index, now, head, mb.MonsterId);
                             }
                         }
                     }
