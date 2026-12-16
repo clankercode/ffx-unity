@@ -41,31 +41,59 @@ namespace FFXU.Runtime.Looks.ModelDetail
         public const string OutfitFfx = "";
         /// <summary>Stored outfit id for Yuna's FFX-2 Gunner appearance (standard <c>x2_c001</c>, HD <c>x2_c201</c>).</summary>
         public const string OutfitX2YunaGunner = "x2-gunner";
+        /// <summary>
+        /// Lane B439: stored outfit id for Yuna's wedding dress (FFX data: standard <c>c043</c>, HD <c>c121</c>). Needs no
+        /// <c>FFX2_Data.vbf</c>. Remastered shows the HD dress everywhere the swap applies (the owner asked for the
+        /// high-poly one); Classic keeps the standard-detail dress in the field and battle.
+        /// </summary>
+        public const string OutfitYunaWedding = "wedding";
         /// <summary>Stored outfit id for Rikku's FFX-2 Thief appearance (standard <c>x2_c026</c>, HD <c>x2_c202</c>).</summary>
         public const string OutfitX2RikkuThief = "x2-thief";
         /// <summary>Label shown in Settings › Graphics › Character models when <c>FFX2_Data.vbf</c> is absent.</summary>
         public const string MissingX2DataLabel = "FFX-2 data not found";
 
+        /// <summary>Settings › Graphics › Character models › Yuna buttons, in <see cref="YunaOutfitIndex"/> order.</summary>
+        public static readonly string[] YunaOutfitLabels = { "FFX", "FFX-2", "Wedding dress" };
+
         private readonly struct OutfitPair
         {
             public readonly string Standard;
             public readonly string HighDetail;
-            public OutfitPair(string standard, string highDetail) { Standard = standard; HighDetail = highDetail; }
+            /// <summary>The models are in <c>FFX2_Data.vbf</c> (the swap needs the archive).</summary>
+            public readonly bool NeedsX2;
+            /// <summary>Remastered shows <see cref="HighDetail"/> in the field and in battle (Classic keeps <see cref="Standard"/>).</summary>
+            public readonly bool HighDetailInRemastered;
+            public OutfitPair(string standard, string highDetail, bool needsX2, bool highDetailInRemastered)
+            {
+                Standard = standard; HighDetail = highDetail; NeedsX2 = needsX2; HighDetailInRemastered = highDetailInRemastered;
+            }
         }
 
         // Outfit-id registry shaped so additional FFX-2 dresspheres can be added later without changing settings schema.
         private static readonly Dictionary<string, OutfitPair> YunaOutfits = new(StringComparer.OrdinalIgnoreCase)
         {
-            [OutfitX2YunaGunner] = new OutfitPair("x2_c001", "x2_c201"),
+            [OutfitX2YunaGunner] = new OutfitPair("x2_c001", "x2_c201", needsX2: true, highDetailInRemastered: false),
+            // Lane B439: c043 is the standard-detail wedding dress, c121 the HD one (c921 shares c121's texture).
+            // c122 and c044 are Seymour's wedding robes, not Yuna.
+            [OutfitYunaWedding] = new OutfitPair("c043", "c121", needsX2: false, highDetailInRemastered: true),
         };
+
+        /// <summary>
+        /// Lane B439: FFX models used only as an outfit swap (the wedding dress). Like <c>x2_*</c> their skeletons are not
+        /// <c>c002</c>'s, so a swap onto them is posed through the canonical rig (<see cref="IsCanonicalSwapModel"/>).
+        /// </summary>
+        private static readonly HashSet<string> FfxOutfitModels = new(StringComparer.OrdinalIgnoreCase) { "c043", "c121" };
 
         private static readonly Dictionary<string, OutfitPair> RikkuOutfits = new(StringComparer.OrdinalIgnoreCase)
         {
-            [OutfitX2RikkuThief] = new OutfitPair("x2_c026", "x2_c202"),
+            [OutfitX2RikkuThief] = new OutfitPair("x2_c026", "x2_c202", needsX2: true, highDetailInRemastered: false),
         };
 
-        private static readonly Dictionary<(string, string), string> X2PoolKeys = new()
+        private static readonly Dictionary<(string, string), string> OutfitPoolKeys = new()
         {
+            [("c002", "c043")] = "c002>c043",
+            [("c002", "c121")] = "c002>c121",
+            [("c102", "c121")] = "c102>c121",
             [("c002", "x2_c001")] = "c002>x2_c001",
             [("c002", "x2_c201")] = "c002>x2_c201",
             [("c102", "x2_c201")] = "c102>x2_c201",
@@ -77,19 +105,28 @@ namespace FFXU.Runtime.Looks.ModelDetail
         private static readonly HashSet<string> X2Failed = new(StringComparer.OrdinalIgnoreCase);
 
         /// <summary>
-        /// Review (B302): the library could not import FFX-2 model <paramref name="model"/> (<c>x2_*</c>); from now on the
-        /// resolver keeps the FFX model for it (field, battle, menus) instead of leaving the slot undrawn.
+        /// Review (B302): the library could not import outfit model <paramref name="model"/> (<c>x2_*</c>, or lane B439's
+        /// wedding dress); from now on the resolver keeps the FFX model for it (field, battle, menus) instead of leaving
+        /// the slot undrawn.
         /// </summary>
         public static void MarkX2Failed(string? model)
         {
-            if (!IsX2Model(model) || !X2Failed.Add(model!)) return;
-            Debug.LogWarning($"ffx x2-models: {model} could not be imported; keeping the FFX model");
+            if (!IsCanonicalSwapModel(model) || !X2Failed.Add(model!)) return;
+            Debug.LogWarning($"ffx outfit-models: {model} could not be imported; keeping the FFX model");
             _revision++;
         }
 
         /// <summary>True when <paramref name="model"/> names an FFX-2 character model (<c>x2_*</c>).</summary>
         public static bool IsX2Model(string? model) =>
             !string.IsNullOrEmpty(model) && model.StartsWith("x2_", StringComparison.OrdinalIgnoreCase);
+
+        /// <summary>
+        /// Lane B439: true when <paramref name="model"/> is an outfit model whose skeleton is not the party model's
+        /// (FFX-2 <c>x2_*</c>, the wedding dress <c>c043</c>/<c>c121</c>). A swap onto one is posed through the canonical
+        /// rig with its own cloth chains, never the <c>c00x</c>→<c>c10x</c> bone match, cloth retarget or drape.
+        /// </summary>
+        public static bool IsCanonicalSwapModel(string? model) =>
+            IsX2Model(model) || (!string.IsNullOrEmpty(model) && FfxOutfitModels.Contains(model!));
 
         /// <summary>
         /// Lane B302: FFX Rikku's claws (<c>c007</c> weapon point element 8) are forearm-replacing meshes paired with
@@ -144,7 +181,7 @@ namespace FFXU.Runtime.Looks.ModelDetail
         /// <summary>Whether <c>--x2-rikku</c> pins Rikku's outfit for this run.</summary>
         public static bool RikkuOutfitCommandLine { get { EnsureCli(); return _cliRikkuOutfit != null; } }
 
-        /// <summary>Effective outfit id for Yuna (<see cref="OutfitFfx"/> or <see cref="OutfitX2YunaGunner"/>).</summary>
+        /// <summary>Effective outfit id for Yuna (<see cref="OutfitFfx"/>, <see cref="OutfitX2YunaGunner"/> or <see cref="OutfitYunaWedding"/>).</summary>
         public static string YunaOutfitPreference
         {
             get
@@ -172,10 +209,22 @@ namespace FFXU.Runtime.Looks.ModelDetail
 
         /// <summary>True when any FFX-2 character swap is currently active (in either look).</summary>
         public static bool AnyX2Active =>
-            (HasX2Proto || YunaOutfitPreference.Length > 0 || RikkuOutfitPreference.Length > 0) && X2ArchiveAvailable;
+            (HasX2Proto || NeedsX2(YunaOutfitPreference) || RikkuOutfitPreference.Length > 0) && X2ArchiveAvailable;
+
+        /// <summary>
+        /// Lane B439: true when any outfit swap (FFX-2 or the wedding dress) is active, so held props are placed on the
+        /// retargeted holder's socket.
+        /// </summary>
+        public static bool AnyOutfitSwapActive =>
+            string.Equals(YunaOutfitPreference, OutfitYunaWedding, StringComparison.Ordinal) || AnyX2Active;
+
+        /// <summary>True when outfit id <paramref name="outfit"/> (normalised) shows models from <c>FFX2_Data.vbf</c>.</summary>
+        private static bool NeedsX2(string outfit) =>
+            outfit.Length > 0 && !string.Equals(outfit, OutfitYunaWedding, StringComparison.Ordinal);
 
         // review (B302): the resolver runs per actor several times a frame, so these compare in place (no Trim/ToLower).
         private static readonly string[] YunaAliases = { "x2", "ffx2", "ffx-2", "gunner", "x2-gunner", "c001", "x2_c001" };
+        private static readonly string[] YunaWeddingAliases = { "wedding", "wedding-dress", "dress", "c121", "c043" };
         private static readonly string[] RikkuAliases = { "x2", "ffx2", "ffx-2", "thief", "x2-thief", "c026", "x2_c026" };
 
         private static bool MatchesAlias(string raw, string[] aliases)
@@ -192,13 +241,53 @@ namespace FFXU.Runtime.Looks.ModelDetail
         }
 
         public static string NormalizeYunaOutfit(string? raw) =>
-            raw != null && MatchesAlias(raw, YunaAliases) ? OutfitX2YunaGunner : OutfitFfx;
+            raw == null ? OutfitFfx
+            : MatchesAlias(raw, YunaAliases) ? OutfitX2YunaGunner
+            : MatchesAlias(raw, YunaWeddingAliases) ? OutfitYunaWedding
+            : OutfitFfx;
+
+        /// <summary>Lane B439: the Yuna row's button for outfit <paramref name="outfit"/>: 0 FFX, 1 FFX-2, 2 Wedding dress.</summary>
+        public static int YunaOutfitIndexOf(string? outfit)
+        {
+            string norm = NormalizeYunaOutfit(outfit);
+            if (string.Equals(norm, OutfitX2YunaGunner, StringComparison.Ordinal)) return 1;
+            if (string.Equals(norm, OutfitYunaWedding, StringComparison.Ordinal)) return 2;
+            return 0;
+        }
+
+        /// <summary>Lane B439: the stored outfit id for the Yuna row's button <paramref name="index"/>.</summary>
+        public static string YunaOutfitForIndex(int index) => index switch
+        {
+            1 => OutfitX2YunaGunner,
+            2 => OutfitYunaWedding,
+            _ => OutfitFfx,
+        };
+
+        /// <summary>The Yuna row's chosen button now (command line first, then the saved setting).</summary>
+        public static int YunaOutfitIndex(UserSettings prefs)
+        {
+            EnsureCli();
+            return YunaOutfitIndexOf(_cliYunaOutfit ?? prefs.YunaModel);
+        }
+
+        /// <summary>
+        /// Lane B439: whether the Yuna row's button <paramref name="index"/> can be picked: FFX-2 needs
+        /// <c>FFX2_Data.vbf</c>; FFX and the wedding dress (FFX data) always can.
+        /// </summary>
+        public static bool YunaOutfitChoiceAvailable(int index) => index != 1 || X2ArchiveAvailable;
+
+        /// <summary>
+        /// Lane B439: the Yuna row's note: "FFX-2 data not found" while FFX-2 is chosen without the archive (Yuna then
+        /// shows her FFX outfit); none otherwise.
+        /// </summary>
+        public static string? YunaOutfitNote(UserSettings prefs) =>
+            YunaOutfitIndex(prefs) == 1 && !X2ArchiveAvailable ? MissingX2DataLabel : null;
 
         public static string NormalizeRikkuOutfit(string? raw) =>
             raw != null && MatchesAlias(raw, RikkuAliases) ? OutfitX2RikkuThief : OutfitFfx;
 
-        public static string ToggleYunaOutfit(string? current) =>
-            NormalizeYunaOutfit(current).Length == 0 ? OutfitX2YunaGunner : OutfitFfx;
+        /// <summary>The next Yuna outfit, round the three choices (FFX → FFX-2 → Wedding dress → FFX).</summary>
+        public static string ToggleYunaOutfit(string? current) => YunaOutfitForIndex((YunaOutfitIndexOf(current) + 1) % 3);
 
         public static string ToggleRikkuOutfit(string? current) =>
             NormalizeRikkuOutfit(current).Length == 0 ? OutfitX2RikkuThief : OutfitFfx;
@@ -227,13 +316,15 @@ namespace FFXU.Runtime.Looks.ModelDetail
             return flag ? OutfitX2RikkuThief : null;
         }
 
-        /// <summary>Graphics page label for Settings › Graphics › Character models › Yuna.</summary>
+        /// <summary>
+        /// Graphics page label for Settings › Graphics › Character models › Yuna: "FFX", "FFX-2" or "Wedding dress";
+        /// FFX-2 without <c>FFX2_Data.vbf</c> reads "FFX-2 data not found" (the wedding dress needs no archive).
+        /// </summary>
         public static string YunaOutfitLabel(UserSettings prefs)
         {
-            EnsureCli();
-            if (!X2ArchiveAvailable) return MissingX2DataLabel;
-            string outfit = _cliYunaOutfit ?? NormalizeYunaOutfit(prefs.YunaModel);
-            return outfit.Length > 0 ? "FFX-2" : "FFX";
+            int index = YunaOutfitIndex(prefs);
+            if (index == 1 && !X2ArchiveAvailable) return MissingX2DataLabel;
+            return YunaOutfitLabels[index];
         }
 
         /// <summary>Graphics page label for Settings › Graphics › Character models › Rikku.</summary>
@@ -371,15 +462,17 @@ namespace FFXU.Runtime.Looks.ModelDetail
 
         /// <summary>
         /// Resolves the visual character model for a game-requested model id.
-        /// Applies active FFX-2 character swaps in both looks (falling back to FFX for special story outfits like
-        /// <c>c041</c>, <c>c122</c>, <c>c80x</c> or when <c>FFX2_Data.vbf</c> is missing). Otherwise applies
-        /// High-detail field models (Remastered field rooms only; battle always keeps normal models).
+        /// Applies active outfit swaps (FFX-2, lane B439's wedding dress) in both looks; only the party's own models
+        /// (<c>c002</c>/<c>c102</c>, <c>c007</c>/<c>c107</c>) swap, so story outfits (<c>c041</c>, the diver and
+        /// underwater <c>c80x</c>, the wedding scenes' own <c>c121</c>/<c>c043</c>) keep their model. An FFX-2 swap
+        /// falls back to FFX when <c>FFX2_Data.vbf</c> is missing. Otherwise applies High-detail field models
+        /// (Remastered field rooms only; battle always keeps normal models).
         /// </summary>
         public static string ResolveModel(string gameModel, bool inBattle)
         {
             string yuna = YunaOutfitPreference;
             string rikku = RikkuOutfitPreference;
-            bool needX2 = HasX2Proto || yuna.Length > 0 || rikku.Length > 0;
+            bool needX2 = HasX2Proto || NeedsX2(yuna) || rikku.Length > 0;
             return ResolveModel(gameModel, enabled: HighDetailPreference, classic: LiveLook.Classic, inBattle: inBattle,
                 yunaOutfit: yuna, rikkuOutfit: rikku, x2Available: needX2 && X2ArchiveAvailable);
         }
@@ -389,7 +482,7 @@ namespace FFXU.Runtime.Looks.ModelDetail
         {
             string yuna = YunaOutfitPreference;
             string rikku = RikkuOutfitPreference;
-            bool needX2 = HasX2Proto || yuna.Length > 0 || rikku.Length > 0;
+            bool needX2 = HasX2Proto || NeedsX2(yuna) || rikku.Length > 0;
             return ResolveModel(gameModel, enabled, classic, inBattle, yuna, rikku, needX2 && X2ArchiveAvailable);
         }
 
@@ -402,32 +495,35 @@ namespace FFXU.Runtime.Looks.ModelDetail
             EnsureCli();
             if (x2Available && _cliX2Proto != null && _cliX2Proto.TryGetValue(gameModel, out var x2Proto))
                 return x2Proto;
-            if (x2Available)
-            {
-                bool wantHdField = enabled && !classic && !inBattle;
-                string? pick = null;
-                if (YunaOutfits.TryGetValue(NormalizeYunaOutfit(yunaOutfit), out var yunaPair))
-                {
-                    if (string.Equals(gameModel, "c002", StringComparison.OrdinalIgnoreCase))
-                        pick = wantHdField ? yunaPair.HighDetail : yunaPair.Standard;
-                    else if (string.Equals(gameModel, "c102", StringComparison.OrdinalIgnoreCase))
-                        pick = yunaPair.HighDetail;
-                }
-                if (pick == null && RikkuOutfits.TryGetValue(NormalizeRikkuOutfit(rikkuOutfit), out var rikkuPair))
-                {
-                    if (string.Equals(gameModel, "c007", StringComparison.OrdinalIgnoreCase))
-                        pick = wantHdField ? rikkuPair.HighDetail : rikkuPair.Standard;
-                    else if (string.Equals(gameModel, "c107", StringComparison.OrdinalIgnoreCase))
-                        pick = rikkuPair.HighDetail;
-                }
-                // review (B302): an FFX-2 model the import refused (archive present but the model unreadable) falls back
-                // to the FFX model, so the character is never left undrawn.
-                if (pick != null && (X2Failed.Count == 0 || !X2Failed.Contains(pick)))
-                    return pick;
-            }
+            bool wantHdField = enabled && !classic && !inBattle;
+            string? pick = null;
+            if (YunaOutfits.TryGetValue(NormalizeYunaOutfit(yunaOutfit), out var yunaPair) && (x2Available || !yunaPair.NeedsX2))
+                pick = PickOutfit(gameModel, "c002", "c102", yunaPair, wantHdField, classic);
+            if (pick == null && x2Available && RikkuOutfits.TryGetValue(NormalizeRikkuOutfit(rikkuOutfit), out var rikkuPair))
+                pick = PickOutfit(gameModel, "c007", "c107", rikkuPair, wantHdField, classic);
+            // review (B302): an outfit model the import refused (archive present but the model unreadable) falls back
+            // to the FFX model, so the character is never left undrawn.
+            if (pick != null && (X2Failed.Count == 0 || !X2Failed.Contains(pick)))
+                return pick;
             if (inBattle || !enabled || classic)
                 return gameModel;
             return HighPolyMap.TryGetValue(gameModel, out var high) ? high : gameModel;
+        }
+
+        /// <summary>
+        /// The outfit model for party model <paramref name="gameModel"/> when it is the character's standard
+        /// (<paramref name="standard"/>) or cutscene (<paramref name="cutscene"/>) model; null for any other model (story
+        /// outfits keep theirs). The cutscene model always takes the HD outfit; the standard one takes it in the
+        /// Remastered field with High-detail field models on, or everywhere in Remastered for an outfit that asks.
+        /// </summary>
+        private static string? PickOutfit(string gameModel, string standard, string cutscene, in OutfitPair pair,
+            bool wantHdField, bool classic)
+        {
+            if (string.Equals(gameModel, standard, StringComparison.OrdinalIgnoreCase))
+                return wantHdField || (pair.HighDetailInRemastered && !classic) ? pair.HighDetail : pair.Standard;
+            if (string.Equals(gameModel, cutscene, StringComparison.OrdinalIgnoreCase))
+                return pair.HighDetail;
+            return null;
         }
 
         /// <summary>
@@ -444,7 +540,7 @@ namespace FFXU.Runtime.Looks.ModelDetail
             {
                 return cached;
             }
-            if (X2PoolKeys.TryGetValue((gameModel, visualModel), out var x2Cached))
+            if (OutfitPoolKeys.TryGetValue((gameModel, visualModel), out var x2Cached))
                 return x2Cached;
             return gameModel + ">" + visualModel;
         }
@@ -529,7 +625,7 @@ namespace FFXU.Runtime.Looks.ModelDetail
             if (!_cliHighDetailField.HasValue && (GameSettings.Flag("high-detail-field-models") || GameSettings.Flag("high-poly-models")))
                 _cliHighDetailField = true;
 
-            _cliYunaOutfit = ResolveYunaOverride(GameSettings.Arg("x2-yuna"), GameSettings.Flag("x2-yuna"));
+            _cliYunaOutfit = ResolveYunaOverride(GameSettings.Arg("yuna-outfit") ?? GameSettings.Arg("x2-yuna"), GameSettings.Flag("x2-yuna"));
             _cliRikkuOutfit = ResolveRikkuOverride(GameSettings.Arg("x2-rikku"), GameSettings.Flag("x2-rikku"));
             _cliNoX2Data = GameSettings.Flag("no-x2-data");
             _cliX2Proto = BuildFlavor.IsDev ? ParseX2Proto(GameSettings.Arg("x2-proto")) : null;
