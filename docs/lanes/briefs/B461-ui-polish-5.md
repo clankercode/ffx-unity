@@ -50,6 +50,8 @@ or copy a report's saves.
    exchange" alone).
 5. The held list keeps one height while scrolling: reserve the ↑/↓ more rows' space (or overlay them) so the panel
    never changes size (test: panel and column heights equal at the top, middle and bottom of a long list).
+6. Settings rows with a look chip keep name and chip on one line (report 5): the class over every chip row, both looks,
+   all UI scales (test: no chip row wraps at the narrowest width); add `OptionsPanel|Settings` to the test filter.
 
 ## Checks
 
