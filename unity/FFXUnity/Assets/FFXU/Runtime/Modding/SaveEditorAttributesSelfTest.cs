@@ -117,15 +117,23 @@ namespace FFXU.Modding
                 yield break;
             }
             var ab0 = Abilities(host, Chr);
+            // The first learned ability the game lets go, with the page and the row it is on. The counters stop at the
+            // match (the first live run of this step read the last row of the last page for an ability on page 1).
             int forgetCmd = -1, forgetTab = 0, forgetRow = 0;
+            int pageNo = 0, rowNo = 0;
             foreach (var tab in ab0["tabs"])
             {
-                forgetTab++;
-                forgetRow = 0;
+                pageNo++;
+                rowNo = 0;
                 foreach (var a in tab["abilities"])
                 {
-                    forgetRow++;
-                    if (forgetCmd < 0 && (bool?)a["learned"] == true && (bool?)a["can_forget"] == true) forgetCmd = (int)a["cmd"];
+                    rowNo++;
+                    if (forgetCmd < 0 && (bool?)a["learned"] == true && (bool?)a["can_forget"] == true)
+                    {
+                        forgetCmd = (int)a["cmd"];
+                        forgetTab = pageNo;
+                        forgetRow = rowNo;
+                    }
                 }
             }
             if (forgetCmd < 0) { Finish(false, "no learned ability of Tidus's can be forgotten on this save"); yield break; }
@@ -215,32 +223,44 @@ namespace FFXU.Modding
             if (MaxHp(host) <= hpMax0) { Finish(false, $"the maximum did not rise: {hpMax0} -> {MaxHp(host)}"); yield break; }
             if (mhp1 != mhp0 + 100) { Finish(false, $"max HP +100: got {mhp1}, expected {mhp0 + 100}"); yield break; }
 
-            // 6. An aeon's page: its own values, no AP strip; then back to Tidus.
+            // 6. An aeon's page: its own values, no AP strip; then back to Tidus. The value chosen for Tidus (max HP)
+            // stays chosen on the aeon's page, so HP is picked again before its row is read (the first live run of
+            // this step read the max HP row).
             var v = Stats(host, Aeon);
+            string vBase = Comma((int?)v["base_max_hp"] ?? -1);
             string vRow = Comma((int?)v["hp"] ?? -1) + " of " + Comma((int?)v["max_hp"] ?? -1);
             lua.ClickTab(win, Strip(win, "c" + Aeon), "c" + Aeon);
+            yield return Wait(() => Strip(win, "ap") < 0 && Row(win, "value") == vBase, 8.0); // the aeon's page, drawn
+            lua.ClickTab(win, Strip(win, "hp"), "hp");
             yield return Wait(() => Row(win, "value") == vRow, 8.0);
             yield return WaitFrames(4);
             yield return Shot("06-aeon-valefor");
-            Log($"aeon page: '{(string)v["name"]}' max HP row '{Row(win, "value")}' (expected '{vRow}'), AP strip present: {Strip(win, "ap") >= 0}");
-            if (Row(win, "value") != vRow || Strip(win, "ap") >= 0 || Strip(win, "kills") < 0)
-            { Finish(false, "the aeon's page is wrong"); yield break; }
+            string vShown = Row(win, "value");
+            Log($"aeon page: '{(string)v["name"]}' HP row '{vShown}' (expected '{vRow}'), max HP (before gear) '{vBase}',"
+                + $" AP strip present: {Strip(win, "ap") >= 0}");
+            if (vShown != vRow || Strip(win, "ap") >= 0 || Strip(win, "kills") < 0)
+            {
+                Finish(false, $"the aeon's page is wrong: HP row '{vShown}', expected '{vRow}'; AP strip {(Strip(win, "ap") >= 0 ? "present" : "absent")},"
+                    + $" kills strip {(Strip(win, "kills") >= 0 ? "present" : "absent")}");
+                yield break;
+            }
             lua.ClickTab(win, Strip(win, "c" + Chr), "c" + Chr);
-            yield return Wait(() => Row(win, "value") == Comma(mhp0 + 100), 8.0);
+            string tRow = Comma(Hp(host)) + " of " + Comma(MaxHp(host)); // HP is the value chosen now
+            yield return Wait(() => Strip(win, "ap") >= 0 && Row(win, "value") == tRow, 8.0);
 
             // 7. Abilities: the game's pages in the game's names; forget one and learn it again.
             string openError = lua.RunActionButton(ModId, "attributes", "abilities");
             yield return Wait(() => CardsIndex(win) >= 0, 8.0);
             int cards = CardsIndex(win);
             if (cards < 0) { Finish(false, "the Abilities view has no cards: " + openError); yield break; }
+            string ability = mods.ItemName((uint)forgetCmd);
             if (forgetTab > 1)
             {
                 lua.ClickTab(win, Strip(win, forgetTab.ToString(CultureInfo.InvariantCulture)), forgetTab.ToString(CultureInfo.InvariantCulture));
-                yield return WaitFrames(10);
+                yield return Wait(() => ShowsCard(win, forgetRow, ability), 8.0); // the page's cards: the draw is a task
                 cards = CardsIndex(win);
             }
-            string ability = mods.ItemName((uint)forgetCmd);
-            if (cards < 0 || forgetRow > win.Items[cards].Cards.Count || win.Items[cards].Cards[forgetRow - 1].Title != ability)
+            if (!ShowsCard(win, forgetRow, ability))
             {
                 Finish(false, $"the ability cards do not match the game's names: cards={(cards < 0 ? 0 : win.Items[cards].Cards.Count)},"
                     + $" row {forgetRow} = 0x{forgetCmd:x4},"
@@ -263,20 +283,23 @@ namespace FFXU.Modding
 
             // 8. The Overdrive view: every mode, the one in use marked.
             openError = lua.RunActionButton(ModId, "attributes", "overdrive");
-            yield return Wait(() => CardsIndex(win) >= 0, 8.0);
+            yield return Wait(() => Strip(win, "use") >= 0 && CardsIndex(win) >= 0, 8.0); // the Abilities view has cards too
             cards = CardsIndex(win);
-            if (cards < 0) { Finish(false, "the Overdrive view has no cards: " + openError); yield break; }
+            if (cards < 0 || Strip(win, "use") < 0) { Finish(false, "the Overdrive view has no cards: " + openError); yield break; }
             yield return WaitFrames(4);
             yield return Shot("10-overdrive");
             int inUse = 0;
             foreach (var c in win.Items[cards].Cards) if (c.Badge == "In use") inUse++;
-            Log($"overdrive view: {win.Items[cards].Cards.Count} modes, {inUse} in use");
-            if (win.Items[cards].Cards.Count != 17 || inUse != 1) { Finish(false, "the Overdrive view is wrong"); yield break; }
+            int modes = win.Items[cards].Cards.Count;
+            Log($"overdrive view: {modes} modes, {inUse} in use");
+            if (modes != 17 || inUse != 1) { Finish(false, $"the Overdrive view is wrong: {modes} modes, {inUse} in use"); yield break; }
 
             // 9. Save in game, reload that save: Strength and HP are back, the maximum and the ability are as left.
             yield return Wait(() => host.Game.SaveAvailability == 1 && !ui.SaveBusy, 8.0);
             if (host.Game.SaveAvailability != 1 || ui.SaveBusy)
             { Finish(false, $"save not available (avail={host.Game.SaveAvailability}, busy={ui.SaveBusy})"); yield break; }
+            // What the game holds when the save is made: it must hold the same after the load.
+            int strHeld = Held(host, "strength"), maxHeld = MaxHp(host), hpHeld = Hp(host);
             ui.SaveHere(host.Game);
             if (!ui.SaveBusy) { Finish(false, "SaveHere did not start: " + host.Game.LastError); yield break; }
             yield return Wait(() => !ui.SaveBusy, 15.0);
@@ -287,16 +310,31 @@ namespace FFXU.Modding
             yield return Wait(() => !Free(host, ui), 10.0);
             yield return WaitFieldReady(host, deadline);
             if (_done) yield break;
-            int strEnd = Base(host, "strength"), hpEnd = Hp(host), mhpEnd = Base(host, "max_hp");
+            // A record the game works out keeps its values before gear across the load too. One written by other tools
+            // (the developer saves) does not: the load takes its values as they stand and works the values before gear
+            // out of them (devsave 108: Strength 15 -> 55, base max HP 620 -> 4,520). So what is checked is what the
+            // game holds, and that the value before gear is still at least what was left.
+            int strEnd = Held(host, "strength"), hpEnd = Hp(host), mhpEnd = Base(host, "max_hp"), maxEnd = MaxHp(host);
             bool? abEnd = Learned(host, forgetCmd);
-            Log($"after save+reload: Strength {strEnd} (was {str0}), HP {hpEnd} (was {hp0}), base max HP {mhpEnd} (was {mhp0}, left {mhp0 + 100}),"
-                + $" ability '{ability}' learned={abEnd}");
-            // the game works a loaded record out again, so a record that held other values has the game's afterwards
-            // (HP never above the maximum)
-            int maxEnd = MaxHp(host);
-            if (strEnd != str0 || hpEnd != Math.Min(hp0, maxEnd) || mhpEnd != mhp0 + 100 || abEnd != true)
-            { Finish(false, "the edits did not persist after save+reload"); yield break; }
-            yield return Wait(() => mods.Window(ModId, WindowId) != null && Row(mods.Window(ModId, WindowId), "value") == Comma(mhp0 + 100), 10.0);
+            Log($"after save+reload: Strength {strEnd} as the game holds it (was {strHeld}; before gear {Base(host, "strength")}, was {str0}),"
+                + $" HP {hpEnd}/{maxEnd} (was {hpHeld}/{maxHeld}), max HP before gear {mhpEnd} (left {mhp0 + 100}), ability '{ability}' learned={abEnd}");
+            if (strEnd != strHeld || maxEnd != maxHeld || hpEnd != Math.Min(hpHeld, maxEnd) || mhpEnd < mhp0 + 100 || abEnd != true)
+            {
+                Finish(false, $"the edits did not persist after save+reload: Strength {strHeld} -> {strEnd}, max HP {maxHeld} -> {maxEnd}, HP {hpHeld} -> {hpEnd},"
+                    + $" max HP before gear {mhp0 + 100} -> {mhpEnd}, ability learned {abEnd}");
+                yield break;
+            }
+            // The window stays open across the load (a mod window is the mod's) and shows the loaded values: back to
+            // the Attributes view, where HP is the value chosen.
+            string endRow = Comma(hpEnd) + " of " + Comma(maxEnd);
+            win = mods.Window(ModId, WindowId);
+            int statsTab = win != null ? Strip(win, "stats") : -1;
+            if (statsTab >= 0) lua.ClickTab(win, statsTab, "stats");
+            yield return Wait(() => mods.Window(ModId, WindowId) != null && Row(mods.Window(ModId, WindowId), "value") == endRow, 10.0);
+            win = mods.Window(ModId, WindowId);
+            string shown = win != null ? Row(win, "value") : "no window";
+            Log($"the window after the reload: HP '{shown}' (expected '{endRow}')");
+            if (shown != endRow) { Finish(false, $"the window does not show the loaded values: HP '{shown}', expected '{endRow}'"); yield break; }
             yield return WaitFrames(12);
             yield return Shot("11-after-reload");
             UserSettings.Current.AllowCheatMods = savedAllow;
@@ -316,6 +354,9 @@ namespace FFXU.Modding
         private static int Hp(GameHost host) => (int?)Stats(host, Chr)["hp"] ?? -1;
 
         private static int MaxHp(GameHost host) => (int?)Stats(host, Chr)["max_hp"] ?? -1;
+
+        /// <summary>A stat as the game holds it, with what is worn.</summary>
+        private static int Held(GameHost host, string stat) => (int?)Stats(host, Chr)[stat] ?? -1;
 
         private static bool? Learned(GameHost host, int cmd)
         {
@@ -341,6 +382,13 @@ namespace FFXU.Modding
         {
             for (int i = 0; i < w.Items.Count; i++) if (w.Items[i].Kind == ModItemKind.Cards) return i;
             return -1;
+        }
+
+        /// <summary>True once the window's cards hold row <paramref name="row"/> (1-based) with that title (a draw is a task).</summary>
+        private static bool ShowsCard(ModWindow w, int row, string title)
+        {
+            int c = CardsIndex(w);
+            return c >= 0 && row >= 1 && row - 1 < w.Items[c].Cards.Count && w.Items[c].Cards[row - 1].Title == title;
         }
 
         private static string Row(ModWindow w, string id)
