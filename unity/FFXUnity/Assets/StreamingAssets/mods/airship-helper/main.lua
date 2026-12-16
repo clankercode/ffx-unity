@@ -116,6 +116,9 @@ draw = function(force)
   if on_screen and not in_visit then
     in_visit = true
     visit_hidden = hide_when_all_found and all_found(fetch_destinations() or cached_list)
+  elseif on_screen and visit_hidden and not all_found(fetch_destinations() or cached_list) then
+    -- review of B460: fewer than 9 found on the screen (a save loaded on the NavMap): show the helper again
+    visit_hidden = false
   elseif not on_screen then
     in_visit = false
     visit_hidden = false
