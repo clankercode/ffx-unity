@@ -1422,5 +1422,434 @@ namespace FFXU.Tests
             Assert.That(_view.Screen, Is.EqualTo("Mods"), "the page stays open");
         }
 
+        // ---- lane B446 (the owner's build 203 reports, Remastered, Esc › Mods › Save Editor): "the description text at
+        // the bottom changes from 2 lines to 1 and the main scrollable area gets bigger"; "when scrolling up/down using
+        // arrow keys, the selection jumps when the scroll bar moves: 4x down presses went thrust kick -> stone breath ->
+        // aqua breath -> doom -> stone breath" ----
+
+        /// <summary>
+        /// The test panel has no theme: its labels have no font, so they are 0 high and nothing wraps or scrolls. The
+        /// editor's built-in font stands in for the game's (rows get a height, a long description wraps).
+        /// </summary>
+        private static readonly Font PanelFont = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+
+        /// <summary>
+        /// The Mods page on a real editor panel, in a box like the one it has in play: 700 wide (about the menu's
+        /// content area at 1280 × 720) and <paramref name="height"/> tall. With one mod that has actions the menu opens
+        /// straight on its page.
+        /// </summary>
+        private ModActionsView OpenOnPanel(TestUiPanel panel, int height = 520)
+        {
+            Build(panel.Root);
+            if (PanelFont != null) panel.Root.style.unityFontDefinition = FontDefinition.FromFont(PanelFont);
+            _view.TickOpen(null, false);
+            _view.SelectHome(PauseView.HomeRow.Mods);
+            var page = _view.ModsViewForTest;
+            PageBox(page, height);
+            Frames(panel, page);
+            return page;
+        }
+
+        /// <summary>The Mods page opened on the list of <paramref name="groups"/> (two or more), in a box 700 × 420.</summary>
+        private ModActionsView ModsOnPanel(TestUiPanel panel, params ModActionGroup[] groups)
+        {
+            ModActions.Set(groups);
+            Build(panel.Root);
+            if (PanelFont != null) panel.Root.style.unityFontDefinition = FontDefinition.FromFont(PanelFont);
+            _view.TickOpen(null, false);
+            _view.SelectHome(PauseView.HomeRow.Mods);
+            var page = _view.ModsViewForTest;
+            Assert.That(page.Current, Is.EqualTo(ModActionsView.Level.Mods), "several mods: the list of mods first");
+            PageBox(page, 420);
+            Frames(panel, page);
+            return page;
+        }
+
+        /// <summary>The page's own box, in flow under the menu's (the menu's box around it is theme-less here).</summary>
+        private static void PageBox(ModActionsView page, int height)
+        {
+            var s = page.Root.style;
+            s.position = Position.Relative;
+            s.width = 700;
+            s.height = height;
+            s.flexShrink = 0;
+        }
+
+        /// <summary>The frames after a key or a rebuild: the rows are laid out, the page's next Tick runs its scroll,
+        /// the list takes the offset.</summary>
+        private static void Frames(TestUiPanel panel, ModActionsView page, int count = 2)
+        {
+            for (int i = 0; i < count; i++)
+            {
+                PinRows(page);
+                panel.Layout();
+                page.Tick();
+                panel.Layout();
+            }
+        }
+
+        /// <summary>The plain list's rows take their height from ffxu.uss (<c>.ui-row</c>), which is not loaded here, so
+        /// they would be a few pixels high: 20 px each, that the list is long enough to scroll. A row that names its own
+        /// min-height in pc-menu.uss (the rich page's) keeps it.</summary>
+        private static void PinRows(ModActionsView page)
+        {
+            for (int i = 0; i < page.RowCount; i++)
+            {
+                VisualElement row = page.RowElementForTest(i);
+                if (row != null && row.resolvedStyle.minHeight.value <= 0f) row.style.minHeight = 20;
+            }
+        }
+
+        /// <summary>The pointer itself moves onto <paramref name="element"/> at the panel point <paramref name="at"/>.</summary>
+        private static void PointerMoves(VisualElement element, Vector2 at)
+        {
+            using var move = PointerMoveEvent.GetPooled(new Event { type = EventType.MouseMove, mousePosition = at });
+            move.target = element;
+            element.SendEvent(move);
+        }
+
+        /// <summary>
+        /// The pointer enters <paramref name="element"/> without moving: what UI Toolkit sends when rows scroll under a
+        /// pointer that stands still (to each element of the chain under it: a button, then its row).
+        /// </summary>
+        private static void PointerEnters(VisualElement element, Vector2 at)
+        {
+            using var enter = PointerEnterEvent.GetPooled(new Event { type = EventType.MouseMove, mousePosition = at });
+            enter.target = element;
+            element.SendEvent(enter);
+        }
+
+        /// <summary>The enters the panel sends after a scroll moved the rows under the pointer at <paramref name="at"/>.</summary>
+        private static void RowsPassUnderPointer(ModActionsView page, Vector2 at)
+        {
+            for (int i = 0; i < page.RowCount; i++)
+            {
+                VisualElement row = page.RowElementForTest(i);
+                if (row == null || !row.worldBound.Contains(at)) continue;
+                foreach (var button in page.RowButtonsForTest(i))
+                    if (button.worldBound.Contains(at)) PointerEnters(button, at);
+                PointerEnters(row, at);
+            }
+        }
+
+        private static Rect Viewport(ModActionsView page) => page.ScrollForTest.contentViewport.worldBound;
+
+        /// <summary><paramref name="now"/> is the box <paramref name="was"/> (to a hundredth of a point).</summary>
+        private static void AssertSameBox(Rect now, Rect was, string because)
+        {
+            Assert.That(now.xMin, Is.EqualTo(was.xMin).Within(0.01f), because);
+            Assert.That(now.yMin, Is.EqualTo(was.yMin).Within(0.01f), because);
+            Assert.That(now.width, Is.EqualTo(was.width).Within(0.01f), because);
+            Assert.That(now.height, Is.EqualTo(was.height).Within(0.01f), because);
+        }
+
+        /// <summary><paramref name="now"/> is where <paramref name="was"/>: same top, same height (a nav button that takes
+        /// the turn is set in bold and a few px wider).</summary>
+        private static void AssertSamePlace(Rect now, Rect was, string because)
+        {
+            Assert.That(now.yMin, Is.EqualTo(was.yMin).Within(0.01f), because);
+            Assert.That(now.height, Is.EqualTo(was.height).Within(0.01f), because);
+        }
+
+        /// <summary>The last row that lies whole inside the list's viewport.</summary>
+        private static int LastRowInView(ModActionsView page)
+        {
+            Rect v = Viewport(page);
+            int last = -1;
+            for (int i = 0; i < page.RowCount; i++)
+            {
+                Rect r = page.RowElementForTest(i).worldBound;
+                if (r.height > 0f && r.yMin >= v.yMin - 0.5f && r.yMax <= v.yMax + 0.5f) last = i;
+            }
+            return last;
+        }
+
+        private static void AssertInView(ModActionsView page, int row, string when)
+        {
+            Rect v = Viewport(page), r = page.RowElementForTest(row).worldBound;
+            Assert.That(r.height, Is.GreaterThan(0f), when + $": row {row} is laid out");
+            Assert.That(r.yMin, Is.GreaterThanOrEqualTo(v.yMin - 1f), when + $": row {row} starts inside the viewport (row {r}, viewport {v})");
+            Assert.That(r.yMax, Is.LessThanOrEqualTo(v.yMax + 1f), when + $": row {row} ends inside the viewport (row {r}, viewport {v})");
+        }
+
+        /// <summary>A rich page like the Save Editor's: one open section whose rows each have a button (a cheat's
+        /// <paramref name="rows"/>), with descriptions of every length.</summary>
+        private static ModActionGroup Rages(int rows, bool buttons = true)
+        {
+            var g = new ModActionGroup { ModId = "save-editor", Name = "Save Editor" };
+            g.Sections.Add(new ModActionSection { Id = "ronso", Label = "Kimahri: Ronso Rages", Description = "Whole party AP" });
+            for (int a = 0; a < rows; a++)
+            {
+                var act = new ModAction
+                {
+                    Id = "r" + a, Label = "Rage " + a, SectionId = "ronso", Run = () => null,
+                    Description = a % 3 == 0 ? "" : a % 3 == 1 ? "One line." : LongDescription,
+                };
+                if (buttons) act.Buttons.Add(new ModActionButton { Id = "unlock", Label = "Unlock", Description = "Unlock it", Run = () => null });
+                g.Actions.Add(act);
+            }
+            return g;
+        }
+
+        /// <summary>Four lines in a 700 px page: longer than any bundled mod's text.</summary>
+        private const string LongDescription =
+            "A description that runs over three lines of the page's width, as a third-party mod's may: the list above it "
+            + "must not give way to it, nor take room back when the pointer moves on to a row that says less. "
+            + "The rest of this text is cut with an ellipsis by the stylesheet's rule for the description line. "
+            + "It goes on a little longer still, to be sure of the third line.";
+
+        /// <summary>The height <paramref name="text"/> takes in <paramref name="label"/> at its width.</summary>
+        private static float TextHeight(Label label, string text) =>
+            label.MeasureTextSize(text, label.layout.width, VisualElement.MeasureMode.Exactly, 0, VisualElement.MeasureMode.Undefined).y;
+
+        [Test]
+        public void TheListKeepsItsHeightWhateverTheDescriptionAndTheStatusLineSay()
+        {
+            ModActions.Set(new[] { Rages(24) });
+            using var panel = new TestUiPanel(1600, 900);
+            var page = OpenOnPanel(panel);
+            Assert.That(page.IsRichActions, Is.True);
+            Assert.That(page.RowCount, Is.EqualTo(25), "a section header, then 24 rows");
+            // the long description really wraps in this panel: more than twice a one-line one
+            var description = (Label)page.DescriptionElementForTest;
+            float one = TextHeight(description, "One line."), three = TextHeight(description, LongDescription);
+            Assert.That(three, Is.GreaterThan(one * 2f), $"the long description takes three lines or more ({one:F1} px each): {three:F1} px");
+            Frames(panel, page);
+            Rect list = Viewport(page), nav = page.NavButtonsForTest[0].worldBound;
+            float note = page.NoteElementForTest.layout.height;
+            Assert.That(list.height, Is.GreaterThan(100f), $"the list has room to lose: viewport {list}");
+            Assert.That(nav.yMin, Is.GreaterThanOrEqualTo(list.yMax - 0.5f), "Back and Resume sit under the list");
+
+            // every row: no description, one line, four lines; then the bar's own lines and a long status line
+            for (int row = 0; row < page.RowCount; row++)
+            {
+                page.Select(row, false);
+                Frames(panel, page, 1);
+                AssertSameBox(Viewport(page), list, $"row {row} ('{page.Description}'): the list keeps its box");
+                AssertSamePlace(page.NavButtonsForTest[0].worldBound, nav, $"row {row}: Back and Resume keep their place");
+            }
+            for (int which = 0; which < 2; which++)
+            {
+                page.HoverNavForTest(which);
+                Frames(panel, page, 1);
+                Assert.That(page.OnNav, Is.True, "the pointer is on Back / Resume");
+                AssertSameBox(Viewport(page), list, $"the bar's line ('{page.Description}'): the list keeps its box");
+                AssertSamePlace(page.NavButtonsForTest[0].worldBound, nav, "Back and Resume keep their place");
+            }
+            page.HoverRowForTest(4);
+            Frames(panel, page, 1);
+            ModActions.SetNote(LongDescription);
+            Frames(panel, page, 1);
+            Assert.That(page.NoteText, Is.EqualTo(LongDescription), "the status line shows what ran");
+            Assert.That(page.NoteElementForTest.layout.height, Is.EqualTo(note).Within(0.01f), "the status line keeps its height");
+            AssertSameBox(Viewport(page), list, "a long status line: the list keeps its box");
+            AssertSamePlace(page.NavButtonsForTest[0].worldBound, nav, "Back and Resume keep their place");
+        }
+
+        private static float Px(string value)
+        {
+            string digits = (value ?? "").Trim();
+            return digits.EndsWith("px", System.StringComparison.Ordinal)
+                ? float.Parse(digits.Substring(0, digits.Length - 2), System.Globalization.CultureInfo.InvariantCulture)
+                : -1f;
+        }
+
+        [Test]
+        public void TheDescriptionAndStatusLinesKeepOneHeightInTheStyleSheet()
+        {
+            // checked as rules: the test panel has no theme, so its text is not the game's
+            string uss = System.IO.File.ReadAllText("Assets/FFXU/Runtime/UI/Resources/pc-menu.uss");
+            float rows = Px(UssProperty(UssRule(uss, ".pc-mod-action-label"), "font-size"));
+            foreach (string selector in new[] { ".pc-mods-description", ".pc-mods-note" })
+            {
+                string rule = UssRule(uss, selector);
+                Assert.That(rule, Is.Not.Null, selector + " has its rule");
+                Assert.That(Px(UssProperty(rule, "height")), Is.GreaterThan(0f), selector + " keeps one height");
+                Assert.That(UssProperty(rule, "overflow"), Is.EqualTo("hidden"), selector + " cuts what does not fit");
+                Assert.That(UssProperty(rule, "text-overflow"), Is.EqualTo("ellipsis"), selector + " says so with an ellipsis");
+                Assert.That(UssProperty(rule, "flex-shrink"), Is.EqualTo("0"), selector + " is never squeezed");
+                float px = Px(UssProperty(rule, "font-size"));
+                Assert.That(px, Is.GreaterThan(0f), selector + " names its type size");
+                Assert.That(px, Is.LessThan(rows), selector + " is set smaller than the rows' type");
+            }
+            string description = UssRule(uss, ".pc-mods-description");
+            Assert.That(UssProperty(description, "white-space"), Is.Not.Null.And.Not.EqualTo("nowrap"), "the description wraps");
+            Assert.That(Px(UssProperty(description, "height")), Is.GreaterThanOrEqualTo(36f), "the description holds two lines");
+        }
+
+        /// <summary>
+        /// The owner's report: 4 Down presses from a row went "thrust kick -&gt; stone breath -&gt; aqua breath -&gt; doom
+        /// -&gt; stone breath". The list scrolls at a press, its rows pass under the pointer that stands still on a row,
+        /// and UI Toolkit sends the row that arrives there an enter: the cursor jumped back to the pointer's row.
+        /// </summary>
+        private void FourDownPressesWithThePointerOnTheList(bool rich)
+        {
+            var g = new ModActionGroup { ModId = "save-editor", Name = "Save Editor" };
+            const string rages = "Fire Breath,Thrust Kick,Stone Breath,Aqua Breath,Doom,White Wind,Mighty Guard,Self-Destruct,Nova,"
+                + "Jump,Fire Breath 2,Thrust Kick 2,Stone Breath 2,Aqua Breath 2,Doom 2,White Wind 2,Mighty Guard 2";
+            if (rich) g.Sections.Add(new ModActionSection { Id = "ronso", Label = "Kimahri: Ronso Rages", Description = "All 12 Ronso Rages" });
+            string[] names = rages.Split(',');
+            int rows = rich ? names.Length : names.Length * 2; // a plain row is about half as high as a button row
+            for (int a = 0; a < rows; a++)
+            {
+                var act = new ModAction
+                {
+                    Id = "r" + a, Label = names[a % names.Length] + (a < names.Length ? "" : " again"),
+                    Description = (a % 2 == 0 ? "Two lines: " : "") + "learned via Lancet.",
+                    SectionId = rich ? "ronso" : null, Run = () => null,
+                };
+                if (rich) act.Buttons.Add(new ModActionButton { Id = "unlock", Label = "Unlock", Description = "Unlock it", Run = () => null });
+                g.Actions.Add(act);
+            }
+            ModActions.Set(new[] { g });
+            using var panel = new TestUiPanel(1600, 900);
+            var page = OpenOnPanel(panel, 420);
+            Assert.That(page.IsRichActions, Is.EqualTo(rich));
+            int first = rich ? 1 : 0; // the rich page starts with the section header
+            int last = LastRowInView(page);
+            Assert.That(last, Is.InRange(first + 1, page.RowCount - 6), $"rows {first}..{last} of {page.RowCount} are in view: the list scrolls");
+            Assert.That(page.Cursor, Is.EqualTo(0), "the page opens on its first row");
+
+            // the pointer comes to rest on the second row (Thrust Kick's place): a move onto a row selects it
+            VisualElement rest = page.RowElementForTest(first + 1);
+            Vector2 pointer = rest.worldBound.center;
+            PointerMoves(rest, pointer);
+            Assert.That(page.Cursor, Is.EqualTo(first + 1), "the pointer moving onto a row selects it");
+            // the keys walk the cursor down to the last row in view: nothing scrolls, no row moves under the pointer
+            for (int row = page.Cursor + 1; row <= last; row++) _view.HandleOpenInput(Keys(down: true));
+            Assert.That(page.Cursor, Is.EqualTo(last), "the cursor is on the last row in view, the pointer still on the row it came to");
+
+            // four Down presses, as the owner's: the list scrolls, the rows pass under the still pointer, and UI
+            // Toolkit sends each row that arrives under it an enter
+            float offset = page.ScrollForTest.scrollOffset.y;
+            for (int press = 1; press <= 4; press++)
+            {
+                int expected = page.Cursor + 1;
+                _view.HandleOpenInput(Keys(down: true));
+                Frames(panel, page, 1);
+                RowsPassUnderPointer(page, pointer);
+                Assert.That(page.Cursor, Is.EqualTo(expected), $"Down press {press} of 4 moves one row");
+                AssertInView(page, expected, $"Down press {press} of 4");
+            }
+            Assert.That(page.Cursor, Is.EqualTo(last + 4), "four Down presses land four rows on");
+            Assert.That(page.ScrollForTest.scrollOffset.y, Is.GreaterThan(offset), "the list did scroll");
+
+            // and Up takes it back one row at a time, the pointer still there
+            for (int press = 1; press <= 4; press++)
+            {
+                _view.HandleOpenInput(Keys(up: true));
+                Frames(panel, page, 1);
+                RowsPassUnderPointer(page, pointer);
+                Assert.That(page.Cursor, Is.EqualTo(last + 4 - press), $"Up press {press} of 4 moves one row");
+            }
+
+            // the pointer itself moving still picks the row it moves to
+            VisualElement onto = page.RowElementForTest(first);
+            PointerMoves(onto, onto.worldBound.center);
+            Assert.That(page.Cursor, Is.EqualTo(first), "a move of the pointer onto a row selects it");
+            if (rich)
+            {
+                var buttons = page.RowButtonsForTest(first + 2);
+                PointerMoves(buttons[0], buttons[0].worldBound.center);
+                Assert.That(page.Cursor, Is.EqualTo(first + 2), "a move of the pointer onto an inline button selects its row");
+            }
+        }
+
+        [Test]
+        public void FourDownPressesMoveFourRowsWithThePointerRestingOnARichPage()
+        {
+            // the Save Editor's page: sections and button rows
+            FourDownPressesWithThePointerOnTheList(rich: true);
+        }
+
+        [Test]
+        public void FourDownPressesMoveFourRowsWithThePointerRestingOnAPageOfPlainRows()
+        {
+            // a mod's plain list (no sections, no buttons): the plain list's own rows
+            FourDownPressesWithThePointerOnTheList(rich: false);
+        }
+
+        /// <summary>A mod with two sections: "top" (four rows, collapsed unless <paramref name="topOpen"/>) and "long"
+        /// (rows "Row 0".."Row 29").</summary>
+        private static ModActionGroup LongMod(string id, string name, bool topOpen = false)
+        {
+            var g = new ModActionGroup { ModId = id, Name = name };
+            g.Sections.Add(new ModActionSection { Id = "top", Label = "Top", Description = "Top section", Collapsed = !topOpen });
+            g.Sections.Add(new ModActionSection { Id = "long", Label = "Long Section", Description = "Long section" });
+            for (int a = 0; a < 4; a++)
+                g.Actions.Add(new ModAction { Id = "t" + a, Label = "Top " + a, Description = "top " + a, SectionId = "top", Run = () => null });
+            for (int a = 0; a < 30; a++)
+                g.Actions.Add(new ModAction
+                {
+                    Id = "r" + a, Label = "Row " + a, Description = "row " + a, SectionId = "long", Run = () => null,
+                });
+            return g;
+        }
+
+        [Test]
+        public void AListRebuiltWithItsCursorBackOnTheFirstRowStartsThere()
+        {
+            // the ScrollView keeps its offset through a rebuild: a list whose cursor went back to its first row (a
+            // filter typed again, a page opened from a scrolled one) started in its middle, its selected row out of view
+            var mods = new ModActionGroup[24];
+            for (int i = 0; i < mods.Length; i++) mods[i] = LongMod(((char)('a' + i)).ToString(), "Mod " + (char)('A' + i));
+            using var panel = new TestUiPanel(1600, 900);
+            var page = ModsOnPanel(panel, mods);
+
+            // a filter over all the mods, typed again while its list is scrolled to its end
+            page.TypeFilter("Row 2"); // Row 2, Row 12 and Row 20..29 ("2" is in each), of every mod
+            Assert.That(page.Current, Is.EqualTo(ModActionsView.Level.Filter));
+            Assert.That(page.RowCount, Is.EqualTo(24 * 12));
+            Frames(panel, page);
+            Assert.That(page.Cursor, Is.Zero);
+            AssertInView(page, 0, "the filter's first result");
+            page.Select(page.RowCount - 1, false);
+            Frames(panel, page, 1);
+            Assert.That(page.ScrollForTest.scrollOffset.y, Is.GreaterThan(100f), "the list is scrolled down");
+            page.TypeFilter("Row 2");
+            Assert.That(page.Cursor, Is.Zero, "a new filter selects its first result");
+            Frames(panel, page);
+            AssertInView(page, 0, "a filter typed over a scrolled list");
+
+            // a mod's page, opened from a mods list that is scrolled to its end
+            Assert.That(page.Back(), Is.True);
+            Assert.That(page.Current, Is.EqualTo(ModActionsView.Level.Mods));
+            page.Select(mods.Length - 1, false);
+            Frames(panel, page, 1);
+            Assert.That(page.ScrollForTest.scrollOffset.y, Is.GreaterThan(100f), "the mods list is scrolled down");
+            _view.HandleOpenInput(Keys(confirm: true));
+            Assert.That(page.Current, Is.EqualTo(ModActionsView.Level.Actions), "the last mod's page, 32 rows");
+            Frames(panel, page);
+            Assert.That(page.Cursor, Is.Zero);
+            AssertInView(page, 0, "a page opened over a scrolled list");
+        }
+
+        [Test]
+        public void ARebuildKeepsTheSelectedRowInViewAndTheScrollStill()
+        {
+            // a republish that opens rows above the cursor keeps its index: the row there now is one that was above
+            // it, and sits where the selected row sat. Nothing scrolls, with the pointer wherever it is
+            using var panel = new TestUiPanel(1600, 900);
+            var page = ModsOnPanel(panel, LongMod("a", "Mod A"), LongMod("b", "Mod B"));
+            _view.HandleOpenInput(Keys(confirm: true)); // open Mod A: its 32 rows
+            Frames(panel, page);
+            Assert.That(page.RowCount, Is.EqualTo(32), "two section headers, then 30 rows");
+            page.Select(4, false); // the third row of the long section, in view without scrolling
+            Frames(panel, page, 1);
+            Assert.That(page.RowText(page.Cursor), Is.EqualTo("Row 2"));
+            AssertInView(page, 4, "selected");
+
+            ModActions.Set(new[] { LongMod("a", "Mod A", topOpen: true), LongMod("b", "Mod B") });
+            Frames(panel, page);
+            Assert.That(page.RowCount, Is.EqualTo(2 + 4 + 30), "the republished page shows the opened section's rows");
+            Assert.That(page.Cursor, Is.EqualTo(4), "the cursor keeps its index");
+            Assert.That(page.RowText(page.Cursor), Is.EqualTo("Top 3"), "the row that came in above the selected one");
+            AssertInView(page, 4, "after a rebuild with rows opened above");
+            Assert.That(page.ScrollForTest.scrollOffset.y, Is.EqualTo(0f).Within(0.5f), "nothing scrolled");
+
+            _view.HandleOpenInput(Keys(down: true));
+            Frames(panel, page, 1);
+            Assert.That(page.Cursor, Is.EqualTo(5), "Down moves one row");
+        }
     }
 }
