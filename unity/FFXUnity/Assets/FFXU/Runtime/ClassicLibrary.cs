@@ -325,7 +325,10 @@ namespace FFXU.Runtime
         {
             internal readonly int Width, Height;
             internal readonly byte[]? Rgba;
-            internal DecodedImage(int width, int height, byte[] rgba) { Width = width; Height = height; Rgba = rgba; }
+            /// <summary>Lane B459: the image's highest alpha (0..1), read on the decode worker.</summary>
+            internal readonly float MaxAlpha;
+            internal DecodedImage(int width, int height, byte[] rgba)
+            { Width = width; Height = height; Rgba = rgba; MaxAlpha = ClassicMaterials.MaxAlphaOf(rgba); }
         }
 
         /// <summary>
@@ -399,6 +402,7 @@ namespace FFXU.Runtime
                     {
                         tex.SetPixelData(decoded.Rgba, 0);
                         tex.Apply(generateMipMaps, !readable);
+                        ClassicMaterials.NoteMaxAlpha(tex, decoded.MaxAlpha);
                         ok = true;
                     }
                     catch
