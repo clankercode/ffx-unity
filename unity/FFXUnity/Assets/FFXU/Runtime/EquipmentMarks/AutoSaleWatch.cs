@@ -37,16 +37,23 @@ namespace FFXU.Runtime.EquipmentMarks
     /// with the baseline, slot by slot. Nothing here allocates after construction.
     /// </para>
     /// <para>
-    /// A slot holds new gear when it was empty (not in use) and is now in use, or when it was in use and now holds a
-    /// different kind of piece (other name, owner or armour) that the whole table has more of than before. A slot
-    /// that keeps its kind while its abilities change is a piece customized where it lies, and a list that moves up
-    /// after a sale keeps every count: neither brings new gear.
+    /// A slot holds new gear when it was empty (not in use) and is now in use. That is every arrival but one, since
+    /// the game puts new gear in the first free slot. The one other path is the results gear exchange, when the
+    /// inventory is full and a piece won takes a held piece's place: while the exchange is under way (the caller's
+    /// <c>exchange</c> to <see cref="Apply"/>), a slot that comes to hold a piece where another stood is new gear if
+    /// the table holds more copies of that piece than it did when the exchange began. A held piece swapped out and
+    /// back in is not new gear.
+    /// </para>
+    /// <para>
+    /// Any other slot that changes where it lies is never new gear: a piece customized or renamed there, an ability
+    /// taken off it, a list moved up by a sale.
     /// </para>
     /// <para>
     /// A baseline is only taken after the game has stood still a few frames, and again after every load, new game or
-    /// other change of save identity (the caller's <see cref="Reset"/>), so gear that a save already held is never
-    /// taken for gear that arrived. More than <see cref="WholesaleSlots"/> slots changing at once is a new inventory,
-    /// not arrivals.
+    /// other change of save identity (the caller's <see cref="Reset"/>). A table that changes while the game is not
+    /// still (a map or a scene loading, the title) or while a save or a load is under way is never compared: the watch
+    /// waits again and takes a new baseline, so gear that a load brought is never taken for gear that arrived. More
+    /// than <see cref="WholesaleSlots"/> slots changing at once is a new inventory, not arrivals.
     /// </para>
     /// </remarks>
     public sealed class AutoSaleWatch
@@ -83,13 +90,13 @@ namespace FFXU.Runtime.EquipmentMarks
 
         private readonly EquipmentMarksStore _store;
         private readonly byte[] _baseline = new byte[TableBytes];
+        /// <summary>The table as it stood when the results gear exchange began.</summary>
+        private readonly byte[] _exchangeRef = new byte[TableBytes];
         private readonly int[] _changed = new int[Slots];
         private readonly int[] _arrivals = new int[Slots];
-        private readonly int[] _swaps = new int[Slots];
-        private readonly int[] _kinds = new int[Slots];
-        private readonly int[] _gain = new int[Slots];
         private readonly int[] _markedSlots = new int[Slots];
         private int _lastMarked;
+        private bool _inExchange;
 
         private AutoSaleState _state;
         private ulong _stamp;
@@ -127,18 +134,23 @@ namespace FFXU.Runtime.EquipmentMarks
         /// <summary>Tables taken as a new baseline without a look, for having too many changed slots.</summary>
         public int Resynced { get; private set; }
 
-        /// <summary>Forgets the baseline and the stamp: the next tables are only a new baseline (after a load).</summary>
+        /// <summary>
+        /// Forgets the baseline and the stamp: the next tables are only a new baseline (after a load). An exchange
+        /// under way is forgotten too: the next one is measured from the table as it then stands.
+        /// </summary>
         public void Reset()
         {
             _state = AutoSaleState.Off;
             _settle = 0;
             _hasBaseline = false;
+            _inExchange = false;
         }
 
         /// <summary>
         /// One frame. <paramref name="stamp"/> is the native table's stamp, 0 while none is kept.
         /// <paramref name="quiet"/> is true while the game is not loading a map or scene, not on the title and the
-        /// save block is valid; <paramref name="saving"/> is true while the game's save or load is running.
+        /// save block is valid; <paramref name="saving"/> is true while the game's save or a load is running. A table
+        /// that changes while either says the game is busy is never compared.
         /// </summary>
         public AutoSaleStep Step(ulong stamp, bool quiet, bool saving)
         {
@@ -172,8 +184,9 @@ namespace FFXU.Runtime.EquipmentMarks
 
                 default:
                     if (!changed) return AutoSaleStep.Unchanged;
-                    // A save being written or a save being loaded rewrites the table: it is never compared.
-                    if (saving)
+                    // A table rewritten under a save, a load, a room change or the title is not gear arriving: it is
+                    // never compared, and the next table taken after the game stands still is only a new baseline.
+                    if (saving || !quiet)
                     {
                         _state = AutoSaleState.Settling;
                         _settle = 0;
@@ -187,12 +200,24 @@ namespace FFXU.Runtime.EquipmentMarks
         /// <summary>
         /// The table behind <paramref name="stamp"/> (the native copy, 4,400 bytes). The first table after a reset
         /// is only the baseline; a later one is compared with it and remembered gear that arrived is marked for
-        /// sale. Returns how many pieces were marked.
+        /// sale. Returns how many pieces were marked. <paramref name="exchange"/> is true while the results gear
+        /// exchange is under way, the one time a piece may arrive where another stood (see the class remarks).
         /// </summary>
-        public int Apply(byte[] table, ulong stamp)
+        public int Apply(byte[] table, ulong stamp, bool exchange = false)
         {
             _stamp = stamp;
             if (table == null || table.Length < TableBytes) return 0;
+            if (!exchange)
+            {
+                _inExchange = false;
+            }
+            else if (!_inExchange)
+            {
+                // The exchange begins: what was held before it is what new gear is measured against.
+                if (_hasBaseline) Buffer.BlockCopy(_baseline, 0, _exchangeRef, 0, TableBytes);
+                else Buffer.BlockCopy(table, 0, _exchangeRef, 0, TableBytes);
+                _inExchange = true;
+            }
 
             int changed = 0;
             for (int i = 0; i < Slots; i++)
@@ -209,36 +234,15 @@ namespace FFXU.Runtime.EquipmentMarks
                 return 0;
             }
 
-            // Empty to in use is an arrival. In use with another kind of piece is one only while the table has
-            // more of that kind than before: what a sale moved up and what was customized in place are not.
-            int arrivals = 0, swaps = 0, kinds = 0;
+            int arrivals = 0;
             for (int c = 0; c < changed; c++)
             {
                 int i = _changed[c];
                 int o = i * RecordBytes;
-                if (table[o + 2] == 0) continue;
-                if (_baseline[o + 2] == 0)
-                {
-                    _arrivals[arrivals++] = i;
-                    continue;
-                }
-                int now = Kind(table, o), before = Kind(_baseline, o);
-                if (now == before) continue;
-                Adjust(now, ref kinds, +1);
-                Adjust(before, ref kinds, -1);
-                _swaps[swaps++] = i;
-            }
-            for (int c = 0; c < kinds; c++)
-            {
-                if (_gain[c] <= 0) continue;
-                for (int s = 0; s < swaps && _gain[c] > 0; s++)
-                {
-                    int i = _swaps[s];
-                    if (i < 0 || Kind(table, i * RecordBytes) != _kinds[c]) continue;
-                    _gain[c]--;
-                    _arrivals[arrivals++] = i;
-                    _swaps[s] = -1;
-                }
+                if (table[o + 2] == 0) continue;   // sold, dropped or swapped out: never new gear
+                // A free slot taken is new gear. A piece where another stood is new gear in an exchange only, and
+                // only while the table holds more of it than it did when the exchange began.
+                if (_baseline[o + 2] == 0 || _inExchange && Gained(table, o)) _arrivals[arrivals++] = i;
             }
 
             int marked = 0;
@@ -301,22 +305,21 @@ namespace FFXU.Runtime.EquipmentMarks
             _hasBaseline = true;
         }
 
-        private void Adjust(int kind, ref int kinds, int by)
+        /// <summary>
+        /// Whether the table holds more copies of the piece at <paramref name="o"/> (a record's offset in
+        /// <paramref name="table"/>) than it did when the exchange began. Only a look in an exchange calls it.
+        /// </summary>
+        private bool Gained(byte[] table, int o)
         {
-            for (int k = 0; k < kinds; k++)
+            int now = 0, before = 0;
+            for (int i = 0; i < Slots; i++)
             {
-                if (_kinds[k] != kind) continue;
-                _gain[k] += by;
-                return;
+                int p = i * RecordBytes;
+                if (table[p + 2] != 0 && SamePiece(table, o, table, p)) now++;
+                if (_exchangeRef[p + 2] != 0 && SamePiece(_exchangeRef, o, _exchangeRef, p)) before++;
             }
-            _kinds[kinds] = kind;
-            _gain[kinds] = by;
-            kinds++;
+            return now > before;
         }
-
-        /// <summary>A record's kind of piece: name, owner and armour in one word (not its abilities).</summary>
-        private static int Kind(byte[] table, int o) =>
-            table[o] | table[o + 1] << 8 | table[o + 4] << 16 | (table[o + 5] != 0 ? 1 << 24 : 0);
 
         /// <summary>Whether the two records hold the same piece (who wears it and its stats do not count).</summary>
         private static bool SamePiece(byte[] a, int oa, byte[] b, int ob)
