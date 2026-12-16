@@ -246,6 +246,7 @@ namespace FFXU.Runtime.UI.FieldMenu
         private void BeginGoal(GoalKind kind, int target, bool confirm, ItemsState state, double now)
         {
             _goal = kind;
+            _walk.Begin(); // lane B476: a new walk, for one move of the player's
             _target = target;
             _confirm = confirm;
             _originFocus = state.Focus;
@@ -270,8 +271,20 @@ namespace FFXU.Runtime.UI.FieldMenu
             }
         }
 
-        public int NextScan(ItemsState state, bool itemsMenuOpen, bool blocked, bool playerActed, double now)
+        private CursorWalk _walk; // lane B476: this goal's walk of the game's cursor, for one move of the player's
+
+        /// <summary>The same walk without its quiet flag (lane B476).</summary>
+        public int NextScan(ItemsState state, bool itemsMenuOpen, bool blocked, bool playerActed, double now) =>
+            NextScan(state, itemsMenuOpen, blocked, playerActed, now, out _);
+
+        /// <summary>
+        /// Lane B476 (menu-cursor-sound): <paramref name="quiet"/> is true when this tap is an extra one of the walk
+        /// FFXU makes of the game's cursor for the player, to be fed quiet so the game's cursor sound is not started
+        /// for it: the first direction tap the game answers keeps the sound, every later one of the walk is quiet.
+        /// </summary>
+        public int NextScan(ItemsState state, bool itemsMenuOpen, bool blocked, bool playerActed, double now, out bool quiet)
         {
+            quiet = false;
             Observe(state);
             if (_goal == GoalKind.None) return 0;
             if (blocked || playerActed || !itemsMenuOpen || state == null || !state.Open || state.SubMenuOpen
@@ -281,6 +294,7 @@ namespace FFXU.Runtime.UI.FieldMenu
                 return 0;
             }
 
+            _walk.Observe(ActiveCursor(state), state.BarCursor, state.SortCursor, state.TargetCursor); // lane B476
             if (_waiting && unchecked(state.Update - _sentAt) < SettleUpdates) return 0;
             _waiting = false;
 
@@ -316,6 +330,7 @@ namespace FFXU.Runtime.UI.FieldMenu
             _commitCursor = ActiveCursor(state);
             _commitPickCount = state.PickCount;
             _commitAt = now;
+            quiet = _walk.Quiet(CursorWalk.MovesCursor(scan));
             return scan;
         }
 

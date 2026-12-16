@@ -60,6 +60,10 @@
   - `--selftest-sphere-grid=labels --devsave=N --assume-focus --sphere-shots=DIR` (lane B348): opens the Sphere Grid from the field menu, navigates to a multi-unlocked node if needed, verifies no passive floating box appears without pointer hover while explicit pointer hover still displays the tooltip, and captures Remastered and Classic pictures (`01-footer-nofloat-remastered.png`, `02-hover-unlocked-remastered.png`, `03-footer-nofloat-classic.png`, `04-hover-unlocked-classic.png`).
   - `--selftest-sphere-grid=stock --devsave=N --assume-focus --sphere-shots=DIR` (lane B358): opens the Sphere Grid from the field menu, logs every held sphere from `item.bin`/`sphere.bin` and every extra stock chip in the top bar, captures Remastered, hover-tooltip, Use Sphere panel, and Classic pictures (`01-stock-remastered.png` .. `04-stock-classic.png`), uses a held sphere live, verifies its count drops, and captures `05-stock-after-use.png`.
   - `--selftest-sphere-grid=mouse --devsave=N --assume-focus --sphere-shots=DIR` (lane B388): opens the Sphere Grid from the field menu, exercises Lock Activate (and unlocks a lock live when a Key Sphere is held), verifies the collapsed-by-default empty-node fill section (expanding and placing a fill sphere live), opens the Command menu via the mouse-only `Command` button, steps the `Use` list by one row via the mouse wheel, previews a long grouped sweep with short spheres highlighted in red and toggles "Stop before a skipped node (missing sphere)" (on by default since lane B398), capturing Remastered and Classic pictures (`01-lock-activate-*.png` .. `10-long-sweep-halted-remastered.png`).
+  - `FFXU_CURSOR_SOUND_TRACE=all` (lane B476 review): in any live run, names every sound effect the game starts
+    while a quiet window is open (the cursor SE is dropped, every other passes). The gil and sphere grid self-tests
+    print the cursor sound hook's counters per walk (`cursor sounds played P, dropped D, quiet windows A`) and on
+    their PASS line: one walk of the player's sounds once.
 - **Room graph and room warp** (lanes B64/B66/B72/B137; `~` › **Room graph**, dev builds only, `Runtime/Debug/RoomGraph/README.md`): full-screen 3D (default) and 2D graph of Spira's field rooms linked by script exits, usable with mouse, keyboard, or gamepad. The 3D view draws stylized Spira plateaus on a dedicated layer (layer 29) and URP Base camera (`depth = 50`, zero work when closed or in 2D) while the game keeps running underneath; **Tab**, pad **LB** (`L1`), or the top-bar button switches between 3D and 2D while keeping the shared selection and open details card. Opening the graph selects the current room (gold beacon + hover card); arrows/WASD/D-pad/left stick pick the nearest room within ±45° in screen space across regions while following near the edge, mouse left/middle-drag pans on the ground plane and right-drag / `Q`/`E` / right stick orbit in 3D with map-viewer "grab the world" directions (in 2D left/middle-drag or right stick pans), wheel (toward pointer), triggers or PageUp/PageDown (numpad `+`/`-`) smoothly zoom across **Spira** → **Region** → **Room** levels (`-` stays the FPS display's key), `F`/pad West fits all of Spira, `C`/pad RB centres on the current room (R3 stays the room map's), and `/` or pad North focuses search. Each exit's Atel `story_progress` condition (`ffx_import::exits::exit_conditions`) is evaluated against the live save into **Open**, **Locked** (crimson), or **Unknown** (never guessed), alongside live save visit/airship flags (`ffxu_room_graph_save_state`) and native warp refusals (`ffxu_map_jump_refused_rooms`). Enter/Space/pad South (or a click) pins the details card with a **Warp here** button (plus an entrance picker only when script exits know more than one entrance for that room; otherwise entrance 0) and a notice that the room's own event runs as if you walked in and can change story progress (the only undo is a save from before the warp, since the game rewrites its autosave on arrival). Pressing **Warp here** closes the graph, releases input at once, queues `ffxu_request_map_jump` (`AtelSetEventJump2` on the game thread at the frame boundary), and tracks arrival (room change within 10 s and leader control regained, or a red banner if stalled for 5 s).
   - `--selftest-room-graph --devsave=7 --assume-focus [--room-graph-shots=DIR] [--graph-keys|--graph-pad|--room-graph-cost]` checks the 3D default view, Spira/Region/Room zoom levels, Tab 3D↔2D switch, cache, and pictures (default), keyboard-only 3D navigation (`--graph-keys`), virtual gamepad 3D navigation (`--graph-pad`), or 1080p frame-work profiling (`--room-graph-cost`).
   - `--selftest-room-warp --devsave=7 --assume-focus [--room-warp-shots=DIR] [--warp-keys|--warp-pad]` opens the Room Graph on Besaid beach, checks that refused room 3 fails both pre-check and `RequestMapJump` with its native reason, warps to Besaid village (`bsvr00`, map 17) and then to Luca Square (`luca01`, map 104; override with `--room-warp-second=MAP`), verifying arrival, picture capture, and leader movement control after each warp. `--warp-keys` runs a keyboard-only warp (`/` search → `↓` walk matches → `Enter` jump → `Enter` warp); `--warp-pad` runs a virtual gamepad warp (pad North search + East cancel, D-pad + South walk along card exits to map 17, South warp, arrival with leader control). `--room-warp-list=M1,M2,...` runs a matrix sweep of each listed map id from the chosen `--devsave=N` (reloading the save before each jump) and logs arrival, control, and any anomalies.
@@ -1594,6 +1598,36 @@ with what will be skipped and why, without building; `--full` runs every step. T
   copies `linux64/` without `*_BurstDebugInformation_DoNotShip` or `.scratch`, the newest earlier build's `ffx.sh`
   (or `FFXU_RELEASE_FFX_SH`), fills the README and CHANGES.md (in place too), and checks the result.
 
+## Application icon (lane B450 exe-icon)
+
+Every platform's icon comes from one texture: `Assets/FFXU/Branding/FFXUIcon.png` (1024 px, square, transparent
+background), set as the project's **default** icon in `ProjectSettings/ProjectSettings.asset`
+(`m_BuildTargetIcons`, the Player Settings › Icon › Default tab; `PlayerSettings.SetIcons(NamedBuildTarget.Unknown, ...)`
+in API terms). `tools/unity.sh configure-splash` is what wires it — it calls
+`PlayerSettings.SetIcons(NamedBuildTarget.Unknown, …, IconKind.Application)` and lets Unity write the settings file
+itself, so the entry always matches Unity's own format (a hand-edited one does not resolve). Unity derives each
+platform's icon from it at build time: the Windows exe's icon resources, the
+macOS `.app` icns, and the Linux player's window/taskbar icon (`FFXUnity_Data/Resources/UnityPlayer.png`).
+`Assets/FFXU/Tests/EditMode/AppIconTests.cs` fails when the default icon is unset, the texture is under 256 px, or
+the importer stops keeping it sharp (compression on, mipmaps off, alpha not transparency).
+
+- **Editing the art:** the source is original and lives outside the project, in `unity/FFXUnity/Branding/` (Unity
+  ignores it there; it must never end up inside `Assets/`): Python scripts that draw everything (no fonts, no game
+  art; the night-sea `sky.npz` is generated from a fixed seed) plus `README.md`. Run `unity/FFXUnity/Branding/render.sh`
+  (needs numpy, Pillow, `rsvg-convert`, ImageMagick; writes to `Branding/out/`, git-ignored). It renders the
+  "Prism tails, plain letters" icon: copy `opt-prism-1024.png` over `Assets/FFXU/Branding/FFXUIcon.png` and
+  `opt-prism-small-1024.png` over `Assets/FFXU/Branding/FFXUIconSmall.png` (Unity keeps both GUIDs). The small master
+  (softer sea, lighter glow) feeds the Standalone 16/24/32/48 px icon slots, which `configure-splash` sets; larger
+  sizes are scaled by Unity from the default icon.
+- **Linux launcher entry:** `BuildChecks.BuildLinux64` writes `ffxu.desktop` and `ffxu.png` (256 px) beside the
+  player. A desktop entry's paths must be absolute, and the build never knows an install location, so the file
+  carries the `INSTALLDIR` placeholder; fill it where you install the player:
+  `sed "s|INSTALLDIR|$PWD|g" ffxu.desktop > "${XDG_DATA_HOME:-$HOME/.local/share}/applications/ffxu.desktop"`.
+- **Checks.** After a build, compare `FFXUnity_Data/Resources/UnityPlayer.png` with the art (resize both to 32 px
+  with ImageMagick, `magick compare -metric AE`), and for Windows extract the exe's icon resources (a small stdlib
+  PE reader over `RT_GROUP_ICON`/`RT_ICON`; 7z works too) and compare the 256 px entry. macOS has no build support
+  here: the platform-neutral default icon setting is what a macOS build reads, and `AppIconTests` proves it is set.
+
 ## Log scan (lane B130)
 
 `tools/log-scan.py LOG...` counts every exception and error in a player log by kind: the exception's type, its message
@@ -1807,7 +1841,7 @@ tools/xleft.sh run --timeout 300 -- --devsave=7 --language=en --assume-focus --m
 - `shot`: takes one still with the icon shown (for aspect / UI scale checks).
 
 `--selftest-capture-helper=capture|no-capture --devsave=N --battle=F,G,N --mods --assume-focus [--give-capture=CHR[,CHR...]]
-[--capture-shots=DIR] [--capture-shot-tag=NAME] [--capture-cost=S] [--capture-kill] [--capture-effect=ring|net]
+[--capture-shots=DIR] [--capture-shot-tag=NAME] [--capture-cost=S] [--capture-kill] [--capture-kill-all] [--capture-effect=ring|net]
 [--capture-clip=S] [--capture-with-boss-bars]` (lanes B291 and B412) isolates FFXU's bundled `capture-helper`
 mod (API 13's badges, API 32's CAPTURED word; copied with `enabled = true`). In the field it checks that the arena list was read; a plug-in without
 `ffxu_capture_record` or `ffxu_selfcheck_give_capture` fails it with "native plug-in lacks ...: rebuild with
@@ -1831,6 +1865,19 @@ tools/native.sh install-unity" (the player also logs that warning once per run).
   (the ring or the net closing in, 0.15 s into the word), `-2` (the seal landed, 0.36 s), `-3` (the word held, 0.80 s),
   `-4` (the word rising away, 1.70 s); with boss-bars `TAG-overkill-1.png` (its peak) and `TAG-overkill-2.png` (burning
   away).
+- `--capture-kill-all` (lane B478): as `--capture-kill`, and it fights on until every fiend that was alive at the start
+  is dead and the battle has ended (a one-fiend battle does: `--battle=3,0,1` on developer save 7). One `CAPTURED`
+  word per captured fiend must start, none dropped, and the word over the battle's last fiend must play to the
+  end of its time: the battle's end must not take it off (lane B478: at ×4 it cleared the word 1.5-1.8 s in,
+  before the word rose away). The log says, per death, which fiend died, how many of the battle's fiends are
+  dead and which arena row moved, and, at the battle's end, how long after the last death it came and how long
+  the last word lived. Stills of the last word: `TAG-last-1.png` to `-4` (0.15, 0.36, 0.80 and 1.70 s into
+  it), `TAG-last-end.png` (the battle has ended and the word is still playing) and `TAG-last-end2.png`
+  (0.6 s after the battle ended).
+- `--float-word-trace` (any run with mods): one `ffx words:` log line per frame while a float word is queued or
+  live, and for a short tail after: the frame's time, update, speed and battle flag, the events fired, each
+  live word (`'CAPTURED 2/10'@21 age=1.470 alpha=0.94 drawn`) and what the view did with a word that frame
+  (`did: cleared 1 live word(s)`).
 - `--capture-effect=ring|net`: the mod's *Captured effect* setting is written before the battle, as Settings › Mods writes
   it (`ring` is the default).
 - `--capture-clip=S`: S seconds of consecutive 60 fps frames from just before the first confirm, as
@@ -1919,6 +1966,7 @@ Item shops (MainMask `0x2000`, slot `0xd`) and weapon/armour shops (MainMask `0x
 - `--selftest-shop=weapon [--loadpack=PATH|--devsave=N] [--shop-choice=N[,M]] [--shop-warp=MAP] [--shop-actor=ID|--shop-npc=X,Y,Z] [--shop-via=X,Y,Z] [--shop-shots=DIR] [--shop-no-sell]`: opens a weapon/armour shop, verifies compare pane & both looks, buys 1 affordable weapon (handling `BuyConfirm` + `EquipConfirm` without bleed), checks exact gil & equipment-count delta, checks Sell tab & sells bought gear back, and exits cleanly.
 - `--selftest-shop=clip-mouse` / `--selftest-shop=clip-pad` with `--shop-clip=DIR --frame-limit=60`: records every frame (`FrameClip`) of a full purchase by mouse or by virtual gamepad for 60 fps MP4 encoding.
 - `--selftest-shop=probe`: logs actors, talk choices, and shop stock for merchant discovery. Every wait enforces a 5 s stall fail guard.
+- `--selftest-shop=cursor-sound --devsave=55 --shop-warp=221 --shop-actor=8410 --shop-choice=0 --assume-focus` (lane B476; O'aka XXIII on the Mushroom Rock road, his weapon shop; any other weapon shop with `--shop-warp`/`--shop-actor`/`--shop-choice` works the same): marks every third sellable piece of the weapon Sell list a Favourite (so one D-pad step is several of the game's rows), presses Down and Up on a virtual gamepad, and logs per press the rows, the taps FFXU fed and the game's cursor sounds queued and dropped (`ffx selftest shop cursor-sound: press ...`). PASS when every press that moved the list queued exactly one cursor sound, and the player's own presses still sound once with the marks cleared. Add `--cursor-sound-trace` (or `FFXU_CURSOR_SOUND_TRACE=1`) to log every cursor sound the game queues, with the game's update and whether it was kept or dropped, and every quiet window.
 - `--selftest-results-gear --devsave=79 --battle=17,0,1 [--look=classic] [--results-gear-hold=S] [--results-gear-shot]` (lane B360): fights a battle that drops equipment, waits for the results screen and logs each "Equipment won" row as text (name, slot dots, sell value, owner, one or two lines, the boxes of its parts); PASS when every row shows the dots and known sell value from `arms_rate.bin` (loaded read-only at boot without visiting a shop) and nothing leaves its row (no `--battle-win`: its forced end rolls no drops). `--results-gear-hold` keeps the screen up first; `--results-gear-shot` saves `results-gear.png` in the run's data folder.
 - `--selftest-gear-exchange --devsave=79 --battle=17,0,1 [--look=classic] [--gear-exchange-shots=DIR]` (lane B386): packs the developer save via `RequestSavePack`, fills all 200 equipment slots at `g_Equipment` (`0x44dc`) by cloning that developer save's own real equipment entries (with `worn_by = 0xff` and recomputed `SaveLibrary.Crc`), reloads via `RequestSaveLoad`, fights an equipment-dropping battle into the live `TkBtlEndCtrl` Gear exchange screen, verifies 200 native `ffxu_battle_end_held_gear` records, whole-row fit, no `↑/↓ more` overlap, held row slot dots / gil sell price / character, simultaneous held & won detail panels, 1-step-per-notch wheel scroll with zero bounce, and keyboard cursor tracking, then stages `Soft Armguard` (`w088`) and skinned gear (`w080`) in `SpoilsModelStage` and saves shots `01-exchange-hover-*`, `02-exchange-scrolled-*`, and `03-exchange-w088-*`.
 

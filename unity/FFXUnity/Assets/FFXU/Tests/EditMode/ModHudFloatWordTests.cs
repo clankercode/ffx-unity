@@ -1,9 +1,11 @@
 // FFXU (lane B412, capture-float): EditMode tests for float words in the HUD view (mod API 32): the word condenses over
-// the middle of its battler, follows it, holds its place when the battler is gone, ends on time, at the battle's end and
-// when its mod stops; the three styles draw what they should; nothing allocates while none plays or while one does.
+// the middle of its battler, follows it, holds its place when the battler is gone, ends on time and when its mod
+// stops; the three styles draw what they should; nothing allocates while none plays or while one does.
 // Lane B452: through the runtime, a word over a battler that left the screen within the last second starts where the
 // battler was last drawn, and is dropped after that. The place is the battler's own: not another kind of fiend listed
-// under its number since, and nothing after the battle ends, the room changes or a new battle begins (its review).
+// under its number since, and nothing once a new battle begins or the room changes (its review).
+// Lane B478: a word outlives its battle (it plays on over the results, and one is taken for 2.5 s after battle_end),
+// and a battle that ends keeps its places.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -48,6 +50,9 @@ namespace FFXU.Tests.EditMode
         }
 
         private const float W = 1280f, H = 720f;
+        /// <summary>The game's safe area, one of UiOrder's two game-UI anchors (SafeArea.Name).</summary>
+        private const string GameUiLayer = "ui-safe";
+        private ModState _hostState;
         /// <summary>The HUD's scale at 720 px high (its reference is 1080p).</summary>
         private const float S = 720f / 1080f;
         private const float HeadY = 300f, CentreX = 640f, CentreY = 420f, Reach = 120f;
@@ -81,7 +86,8 @@ namespace FFXU.Tests.EditMode
             File.WriteAllText(Path.Combine(dir, "main.lua"),
                 "local n = 0\nffxu.on('update', function()\n  n = n + 1\n  " + body + "\nend)\n");
             // In a battle: a word plays over a battler in one, and ffxu.float_word answers false outside one
-            var host = new ModHost(new FakeServices(), new ModState { Battle = true });
+            _hostState = new ModState { Battle = true };
+            var host = new ModHost(new FakeServices(), _hostState);
             host.LoadAll(_modsDir, _bundledDir);
             Assert.That(host.Find("words").Running, Is.True, host.Find("words").Error);
             return host;
@@ -108,12 +114,12 @@ namespace FFXU.Tests.EditMode
             /// <summary>Where each battler is drawn, when not the one <see cref="Point"/>.</summary>
             internal Func<int, HudBattlerPoints> Place;
 
-            internal Rig(ModHudFloatWordTests test, string body, bool onScreen = true)
+            internal Rig(ModHudFloatWordTests test, string body, bool onScreen = true, VisualElement root = null)
             {
                 OnScreen = onScreen;
                 Host = test.HostWith(body);
                 View = new ModHudView(Host);
-                View.AttachForTest(new VisualElement(), W, H);
+                View.AttachForTest(root ?? new VisualElement(), W, H);
                 View.BattlerPointsForTest = (int b, float w, float h, out HudBattlerPoints pt) =>
                 {
                     pt = Place != null ? Place(b) : Point;
@@ -352,14 +358,15 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
-        public void FloatWordEndsWhenTheBattleEndsOrItsModStopsOrClears()
+        public void AWordOutlivesItsBattleAndEndsWhenItsModStopsOrClears()
         {
             using (var rig = new Rig(this, Once("ffxu.float_word(20, 'CAPTURED', " + Hold + ")")))
             {
                 rig.To(0.5);
                 Assert.That(rig.View.LiveFloatWordCount, Is.EqualTo(1));
+                rig.Host.Fire(ModEvent.BattleEnd);
                 rig.Tick(battle: false);
-                Assert.That(rig.View.LiveFloatWordCount, Is.EqualTo(0), "a word belongs to the battle it was floated in");
+                Assert.That(rig.View.LiveFloatWordCount, Is.EqualTo(1), "lane B478: a word outlives its battle");
             }
             using (var stopped = new Rig(this, Once("ffxu.float_word(20, 'CAPTURED', " + Hold + ")")))
             {
@@ -732,7 +739,10 @@ namespace FFXU.Tests.EditMode
         public void AWordIsDroppedOnceItsBattlerHasBeenOffTheScreenLongerThanTheGrace()
         {
             using var runtime = new RuntimeRig();
-            runtime.Remember(20, runtime.Now - LastDrawnHeads.GraceSeconds - 0.05, LastPlace());
+            runtime.Remember(20, runtime.Now, LastPlace());
+            // a second and a half of ordinary frames pass without the fiend being drawn
+            bool kept = true;
+            for (int f = 0; f < 90 && kept; f++) { runtime.Now += 1.0 / 60.0; kept = runtime.Points(20, W, H, out _); }
             Assert.That(runtime.Points(20, W, H, out _), Is.False, "the grace is over: there is nothing to float over");
             Assert.That(runtime.Points(21, W, H, out _), Is.False, "never drawn in this battle");
             var view = WordOverTheRuntime(runtime);
@@ -761,7 +771,7 @@ namespace FFXU.Tests.EditMode
         private static readonly (float X, float Y) LastMiddle = (700f, 240f + 360f * 0.56f);
 
         [Test]
-        public void AKeptPlaceIsNotAnsweredAfterTheBattleEndsTheRoomChangesOrANewBattleBegins()
+        public void AKeptPlaceOutlivesTheBattleUntilTheRoomChangesOrANewBattleBegins()
         {
             // The rule the runtime runs each frame (Screen2), through the runtime itself: a place kept in one battle
             // and room is not answered in another, however soon that one asks. Outside a battle ffxu.float_word
@@ -777,7 +787,8 @@ namespace FFXU.Tests.EditMode
 
             runtime.Remember(20, runtime.Now, LastPlace());
             runtime.Frame(inBattle: false, map: 6);
-            Assert.That(runtime.Points(20, W, H, out _), Is.False, "the battle ended");
+            Assert.That(runtime.Points(20, W, H, out _), Is.True,
+                "lane B478: the battle ended, and its places stay until its last words have been worded");
 
             runtime.Remember(20, runtime.Now, LastPlace());
             runtime.Frame(inBattle: true, map: 6);
@@ -849,6 +860,141 @@ namespace FFXU.Tests.EditMode
             TestContext.WriteLine($"last drawn places: keeping and reading 20 places a frame for 60 frames took {bytes} B; "
                 + $"one keep takes {watch.Elapsed.TotalMilliseconds * 1e6 / keeps:F0} ns");
             Assert.That(bytes, Is.EqualTo(0), $"60 frames of keeping and reading 20 places must allocate 0 bytes (allocated {bytes} B)");
+        }
+        // ---- lane B478: a word outlives its battle ----------------------------------------------------------------
+
+        /// <summary>One word over battler 20 started in a battle (the default duration), the battle ending at <paramref name="at"/>.</summary>
+        private Rig WordPastTheBattle(double at, VisualElement root = null)
+        {
+            var rig = new Rig(this, Once("ffxu.float_word(20, 'CAPTURED')"), root: root);
+            rig.To(at);
+            rig.Host.Fire(ModEvent.BattleEnd);
+            rig.Tick(battle: false);
+            return rig;
+        }
+
+        private static bool LiveAndDrawn(Rig rig)
+        {
+            var live = new List<ModHudView.HudFloatWordInfo>();
+            rig.View.CopyLiveFloatWords(null, rig.View.AnimNow, live);
+            return live.Count == 1 && live[0].Drawn;
+        }
+
+        [Test]
+        public void AWordPlaysToTheEndOfItsTimeOverTheResultsAfterItsBattleEnds()
+        {
+            // The last capture of a battle is worded shortly before the battle ends; at x4 the word was cleared with
+            // the battle's flag before it had been read. The results' glass sits over everything under the game's UI
+            // tier, so the word is drawn just over it.
+            const string backdrop = "battle-results-backdrop"; // UiOrder's first game-UI anchor
+            var root = new VisualElement();
+            using (var rig = WordPastTheBattle(0.5, root))
+            {
+                // The game's results backdrop and safe area are over a mod HUD: UiOrder keeps the HUD under the game's UI
+                root.Add(new VisualElement { name = backdrop });
+                root.Add(new VisualElement { name = GameUiLayer });
+                Assert.That(root.IndexOf(rig.View.RootLayerForTest), Is.EqualTo(0), "under the game's UI tier in the battle");
+                Assert.That(rig.View.LiveFloatWordCount, Is.EqualTo(1), "still playing once the battle's flag is down");
+                rig.Tick(battle: false); // the results' backdrop comes up a few frames after the battle's flag
+                Assert.That(root.IndexOf(rig.View.RootLayerForTest), Is.EqualTo(1), "over the results' backdrop, under the game's own screens");
+                double total = HudFloatWordAnim.TotalSec(0.9f);
+                bool drawnAll = true;
+                for (int f = 0; f < 300 && drawnAll; f++)
+                {
+                    var live = new List<ModHudView.HudFloatWordInfo>();
+                    rig.View.CopyLiveFloatWords(null, rig.View.AnimNow, live);
+                    if (live.Count != 1) { drawnAll = false; break; }
+                    if (live[0].Age + 1.0 / 60.0 >= total) break; // the next frame is the last of its time
+                    rig.Tick(battle: false);
+                    drawnAll = LiveAndDrawn(rig);
+                }
+                Assert.That(drawnAll, Is.True, "cut before the end of its time");
+                for (int f = 0; f < 4; f++) rig.Tick(battle: false);
+                Assert.That(rig.View.LiveFloatWordCount, Is.EqualTo(0), "its time is up");
+                rig.Tick(battle: false);
+                Assert.That(root.IndexOf(rig.View.RootLayerForTest), Is.EqualTo(0), "the mod HUD is under the game's UI tier again");
+            }
+        }
+
+        [Test]
+        public void OnlyTheWordIsDrawnOverTheResultsAndAModsFieldHudStaysUnderThem()
+        {
+            // A mod's field HUD (a counter, a timer) shares the mod HUD layer with the words. Over the results' glass it
+            // showed for the last moments of a word that outlived its battle and dropped back under the glass when the
+            // word ended (at x2 and faster). While the layer is over the results only the words are drawn.
+            const string backdrop = "battle-results-backdrop", fieldHud = "FIELDHUD";
+            bool fieldHudShown(Rig rig) => rig.View.TryGetActiveLabelForTest(fieldHud, false, out _, out _, out _);
+            var root = new VisualElement();
+            using (var rig = new Rig(this, Once(
+                "ffxu.draw.group('counter', { anchor = 'top', show = 'field', width = 200, height = 40 })\n" +
+                "    ffxu.draw.text('label', { group = 'counter', text = '" + fieldHud + "', font = 'cinzel', size = 24 })\n" +
+                "    ffxu.float_word(20, 'CAPTURED')"), root: root))
+            {
+                rig.To(0.5);
+                Assert.That(fieldHudShown(rig), Is.False, "in a battle a field HUD is not shown");
+                rig.Host.Fire(ModEvent.BattleEnd);
+                for (int f = 0; f < 30; f++) rig.Tick(battle: false); // the battle's flag is down and the results are not up yet
+                Assert.That(LiveAndDrawn(rig), Is.True, "the word plays on");
+                Assert.That(fieldHudShown(rig), Is.True, "in the field the mod's HUD shows");
+
+                root.Add(new VisualElement { name = backdrop }); // the results come up a few frames after the flag
+                rig.Tick(battle: false);
+                Assert.That(root.IndexOf(rig.View.RootLayerForTest), Is.EqualTo(1), "the layer is over the results");
+                Assert.That(LiveAndDrawn(rig), Is.True, "and the word is drawn over them");
+                Assert.That(fieldHudShown(rig), Is.False, "the rest of the mod HUD is not: it stays under the results' glass");
+                int frames = 0;
+                while (rig.View.LiveFloatWordCount == 1 && frames++ < 240)
+                {
+                    rig.Tick(battle: false);
+                    if (root.IndexOf(rig.View.RootLayerForTest) == 1)
+                        Assert.That(fieldHudShown(rig), Is.False, "not while the layer is over the results");
+                }
+                Assert.That(rig.View.LiveFloatWordCount, Is.EqualTo(0), "the word's time is up");
+                rig.Tick(battle: false);
+                Assert.That(root.IndexOf(rig.View.RootLayerForTest), Is.EqualTo(0), "the layer is under the game's UI tier again");
+                Assert.That(fieldHudShown(rig), Is.True, "the mod's HUD is drawn again, under the results");
+            }
+        }
+
+        [Test]
+        public void AWordQueuedAsItsBattleEndsIsStartedAndPlaysOn()
+        {
+            // A mod words the battle's last capture in battle_end, with the battle's flag already down
+            var rig = new Rig(this, "if n == 2 then ffxu.log(tostring(ffxu.float_word(20, 'CAPTURED'))) end");
+            rig.Host.Fire(ModEvent.BattleEnd);
+            rig.Update();
+            rig.Tick(battle: false);
+            Assert.That(rig.View.LiveFloatWordCount, Is.EqualTo(1), "started after the battle's flag went down");
+            Assert.That(LiveAndDrawn(rig), Is.True, "and drawn");
+            for (int f = 0; f < 72; f++) rig.Tick(battle: false); // 1.2 s, the battle's flag still down
+            Assert.That(rig.View.LiveFloatWordCount, Is.EqualTo(1), "it plays on");
+        }
+
+        [Test]
+        public void AWordAfterItsBattleIsNotCutByALongHitch()
+        {
+            // One long frame right after the battle ends (the field loads) is not time the word was seen for
+            var rig = WordPastTheBattle(0.5);
+            double before = rig.View.AnimNow;
+            rig.Tick(3.0, battle: false);
+            Assert.That(rig.View.AnimNow - before, Is.LessThanOrEqualTo(0.25 + 1e-9), "a frame longer than a quarter second counts as that");
+            Assert.That(LiveAndDrawn(rig), Is.True, "still live and drawn after it");
+        }
+
+        [Test]
+        public void AKeptPlaceIsKeptOverALongHitch()
+        {
+            // The frame that ends a battle can be a long one; it is not a second of the fiend being gone
+            using var runtime = new RuntimeRig();
+            runtime.Frame(inBattle: true, map: 5);
+            runtime.Remember(20, runtime.Now, LastPlace());
+            runtime.Now += 3.0;
+            Assert.That(runtime.Points(20, W, H, out _), Is.True, "one 3 s frame after the fiend was last drawn");
+            bool kept = true;
+            for (int f = 0; f < 40 && kept; f++) { runtime.Now += 1.0 / 60.0; kept = runtime.Points(20, W, H, out _); }
+            Assert.That(kept, Is.True, "and 0.67 s of frames after it");
+            for (int f = 0; f < 40 && kept; f++) { runtime.Now += 1.0 / 60.0; kept = runtime.Points(20, W, H, out _); }
+            Assert.That(kept, Is.False, "the grace ran out: a hitch-free second after the fiend was last drawn");
         }
     }
 }

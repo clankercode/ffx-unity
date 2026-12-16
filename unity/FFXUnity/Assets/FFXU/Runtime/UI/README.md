@@ -777,6 +777,10 @@ the damage numbers, and `BattleMenuView.Cover` hides the target marks.
     - `SphereGridView.PanelHeaderText` maps every Sphere Grid panel index to its `eiAbmStart` list (panel 4 = `WHITE MAGIC` / kind `0x45`, panel 5 = `BLACK MAGIC` / kind `0x44`).
     - `.pc-mod-title-row` and `.pc-mod-title-left` (`pc-menu.uss`) enforce `flex-wrap: nowrap` with `flex-grow: 1` and `flex-shrink: 0` on `.pc-mod-version` / `.pc-mod-badge` so version chips stay on the mod name line at every UI scale.
     - Live check: `--selftest-battle-ui-small --devsave=82 --mods --assume-focus --ui-scale=85|150 --battle-ui-small-shots=DIR` (`SelfTests/BattleUiSmallSelfTest.cs`).
+  - **The label measure lives beside the list, never in it (lane B486).** A `FitLongLabels` list measures names on a hidden
+    label (`MenuList._measure`). It is a child of the list's parent, not of `Root`: inside a wrapping grid (`SetColumns`) an
+    absolutely placed child still joined the flex-wrap layout and made every row as tall as the grid (build 220: 98.9 px against
+    48.2 px at 631x1343, UI 75 %). Tests: `BattleMenuGridRowHeightTests`.
   - **Target names whole, rows of one height (lane B441).** A Target row's parts lie in a body that wraps
     (`#targets .ui-row-body`, `MenuList.WrapUnderName`): a fiend's HP line and status chips that have no room
     beside its name go under it, and a name is never cut with an ellipsis while a smaller size shows it whole

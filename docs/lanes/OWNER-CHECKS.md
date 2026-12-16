@@ -2767,6 +2767,13 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      with Load pressed mid-animation should finish on its own first.
      Result:
 
+395. **Window and taskbar icon** (B450 exe-icon, 352b50083). The icon is the final art (night sea, coloured light trails,
+     FFXU lettering). In a build with it, look at the game's window title-bar icon, its taskbar entry, and the
+     exe's icon in a file manager. All three should show the FFXU icon, not Unity's default. (The exe icon check is the Windows build; on Linux the
+     window/taskbar icon comes from the player's UnityPlayer.png, which the build checks compare against the source
+     art — your eyes on the window itself are the last word.)
+     Result:
+
 397. **Yuna's wedding dress** (B439 yuna-wedding-outfit, 4c224f315). Settings › Graphics › Character models › Yuna
      now offers FFX / FFX-2 / Wedding dress. Pick Wedding dress: Yuna wears it in the field, in battle and in the
      menus, in both looks (Classic uses the game's low-poly dress, which has no eyelids, so it doesn't blink). Check
@@ -2960,12 +2967,71 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      and comes back when raised or unmuted. Do the same in a cutscene (e.g. Mi'ihen) and in a battle, and try Voice
      and Sound effects: each changes only its own sounds, at once.
      Result:
-
 425. **Long target names fit their row** (B441 battle-small-4, b0ce424c9). In a battle with a long enemy name
      (Japanese: the longest your game shows), open the Target list at UI 100%, then 85% and 150%: the name is whole
      on one line (smaller than the other names if it must be), its HP is under it, its status chips are on the
      name's line and end inside the list, and no row changes shape by itself. Then KO a fighter beside the command
      menu: the camera steps back until the body lies clear of the menu without widening the view.
+     Result:
+
+426. **No bands entering Agency Front** (B479 kami04-texture-flashes, 58c8923f4). From the Thunder Plains, enter
+     Agency Front (kami04) in both looks at ×1.5 and once at ×1: the first second inside shows no full-screen green or
+     violet bands, only the usual mist and lightning. Do the same entering kami00-kami03. If you still see one bright
+     frame on entering in Classic, say whether it is the whole room flashing bright before the fade-in (a known
+     follow-up) or coloured bands (this bug).
+     Result:
+
+427. **Wedding dress stays outside her legs** (B469 wedding-dress-cloth, 9594532c8). Load a save with Yuna leading
+     in the wedding dress (Esc › outfit). Run in circles and stop sharply at ×1, ×2 and ×4: her heel never comes
+     through the back panel, and both waist sprays settle back within about a second of each stop. In battle (idle,
+     attack, victory pose) the dress stays outside her legs. Her hair sways gently when she turns, like her usual
+     outfit. In a busy room with several cloth characters (Luca or Kilika) the frame rate matches the dress off.
+     Result:
+
+428. **Yuna and Rikku in high detail in battle** (B482 battle-outfit-models, dc5479319). Remastered, a battle with
+     Yuna and Rikku (any outfit: FFX, FFX-2, wedding). Both are the high-detail models. Yuna's two hands sit on the
+     staff with no gap; when she casts or uses an item her off hand eases off instead of snapping. FFX-2 Rikku has
+     her claw on her forearm and keeps her shield. Let Rikku be KO'd: she falls as a ragdoll, claw still on. F7 to
+     Classic: the game's own battle models, FFX-2 swaps still holding their weapons. Known: a little green sleeve
+     shows through under the shield on her left forearm (follow-up).
+     Result:
+
+429. **Battle menu grids have normal row heights** (B486 battle-grid-rows, 889795d23). In a battle at a narrow window
+     (about 631×1343) at UI 75 %, then at a normal window: open Special, Skill and Item and the main command list.
+     Rows are normal height and the highlight stays inside the panel. Pick a target: long names show whole.
+     Result:
+
+430. **Mods name their author** (B487 mod-authors, e05f51d68, your 2026-12-17 request). Settings › Mods: the bundled
+     mods show "by FFXU" after the version, small and muted. In a test mod folder, `author = "XertroV"` in `mod.toml`
+     shows "by XertroV"; `authors = ["Alice", "Bob"]` shows "by Alice, Bob"; no author shows nothing; a very long
+     name is cut and ends in "…", and the on/off box stays on the card. Lua mods can read `ffxu.authors` (API 40).
+     Result:
+
+431. **One cursor sound per move** (B476 menu-cursor-sound, c94bb6fc7). Open a long list in the game's menus (a shop,
+     a PC-menu page, the sphere grid, the gil panel) and make one move that passes several rows: click a row far down,
+     click Max when Yojimbo asks for gil, or click a far sphere-grid node and confirm. Before: the cursor sound played
+     once per row passed. Now: once per move; the confirm sound after it is still there. Your own key or pad taps each
+     sound once, also right after such a move. No other menu sound changed.
+     Result:
+
+432. **Menu figures sized feet to head** (B480 picker-feet-to-head, 36bfda482). Wear the wedding dress (Settings ›
+     Yuna outfit) and open Triangle › Status, Abilities and Equipment, and the party picker. Before: wedding Yuna was
+     shrunk (the dress counted as height). Now: she is as tall as the others with her feet on the card line, and the
+     hem stops at the card. Lulu is slightly taller than before. Long weapons (Tidus, Auron) still stay in their cell.
+
+433. **CAPTURED stays over the battle's last fiend** (B478 captured-last-fiend, 0ca95e9dd). Settings › Mods: turn on
+     "capture-helper". Equip a Capture weapon and capture the only fiend of a battle (Garuda in `kino01_a`), at ×1 and
+     at ×4: `CAPTURED n/10` shows over the fiend and stays about two seconds, over the results once the battle has
+     ended; the battle's end does not take it off, whichever fiend of a longer battle was captured last. A capture
+     in the middle of a battle reads as before (owner checks 399 and 407). Known: the word draws under the results'
+     panels, so once the panel is fully up it is faint behind the glass (×4, two fiends); say if it should sit on top.
+     Result:
+
+434. **Heels and boots stand on their soles** (B481 heeled-feet, e2c79d173). Put Yuna in her wedding dress, then in an
+     FFX-2 outfit. Look at her feet up close in battle (Omega Ruins if you can) and in the field, standing, then
+     walking and running. Before: the heel lay flat with the toe lifted in the air. Now: the heel stands on the heel
+     with the toe on the floor; boots sit flat on their soles. Tidus's, Rikku's (FFX and FFX-2) and the others' feet
+     look exactly as before.
      Result:
 
 ## Done
