@@ -115,8 +115,9 @@ namespace FFXU.Runtime.UI
         }
 
         /// <summary>
-        /// An <see cref="Image"/>'s own way: its <c>image</c> (and no background picture left on the element). In Unity
-        /// 6000.3 <c>image = null</c> does nothing while the texture the element holds is destroyed: the setter returns
+        /// An <see cref="Image"/>'s own way: its <c>image</c>. That is the only picture an <see cref="Image"/>
+        /// draws: it never reads its background picture, so there is none to clear on the element. In Unity 6000.3
+        /// <c>image = null</c> does nothing while the texture the element holds is destroyed: the setter returns
         /// at once when its new value reads equal to the element's picture, and a destroyed object reads equal to null.
         /// So <c>image</c> keeps handing back that object; the element is what is hidden meanwhile (<see cref="Hide"/>).
         /// A method of its own, never inlined: the closure captures the element, and written in <see cref="Show"/> its
@@ -124,8 +125,7 @@ namespace FFXU.Runtime.UI
         /// method starts, whether or not the lambda is reached): once per frame of a movie's picture, 24 bytes each.
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static Action<Texture?> ImagePut(Image image) =>
-            t => { image.image = t; if (t == null) image.style.backgroundImage = StyleKeyword.None; };
+        private static Action<Texture?> ImagePut(Image image) => t => image.image = t;
 
         /// <summary>
         /// The same for any element, with the owner's own way of showing a texture (<paramref name="put"/>: null on its
@@ -247,7 +247,6 @@ namespace FFXU.Runtime.UI
             if (slot.Element.panel == null) return;
             slot.Tries++;
             slot.NextTry = now + RetrySeconds;
-            Hide(slot);
             Texture? again = slot.Redraw?.Invoke();
             if (Live(again)) Put(slot, again);
         }
