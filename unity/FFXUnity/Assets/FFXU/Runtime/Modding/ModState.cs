@@ -352,19 +352,26 @@ namespace FFXU.Modding
 
         public void Reset() { _prev.Clear(); _next.Clear(); _seeded = false; _battleUpdates = -1; }
 
-        /// <summary>Lane B472: how many in-battle updates a battle's start announces nothing for.</summary>
+        /// <summary>
+        /// Lane B472: how many game updates a battle's start announces nothing for (one second of the game's: no blow
+        /// lands while a battle begins).
+        /// </summary>
         public const int BattleStartGraceUpdates = 30;
 
-        private int _battleUpdates = -1;
+        private long _battleUpdates = -1;
 
         /// <summary>
-        /// Lane B472: a battle began. The game never clears its numbers between battles: one alive when the last
-        /// battle's updates stopped is listed again in this battle's first updates, still young. Its first updates
-        /// announce nothing and only remember, so such a number is never a blow of this battle.
+        /// Lane B472: a battle began. A number the game still lists in this battle's first updates may be one alive
+        /// when the last battle's updates stopped: a battle begun from the field empties the list
+        /// (<c>MsNumberGetMem</c>, after <c>MsBattleFree</c>; <c>MsNumberInit</c> itself runs once, at the game's
+        /// start), an event battle is begun without either, and no live run has carried one. The battle's first
+        /// updates announce nothing and only remember, so such a number is never a blow of this battle.
         /// </summary>
         public void BattleStarted() { _battleUpdates = 0; }
 
-        /// <summary>Lane B472: the battle's first updates (see <see cref="BattleStarted"/>).</summary>
+        /// <summary>
+        /// Lane B472: the battle's first updates (see <see cref="BattleStarted"/>), counted as the game's are.
+        /// </summary>
         public bool InGrace => _battleUpdates >= 0 && _battleUpdates < BattleStartGraceUpdates;
 
         public void BeginUpdate()
@@ -393,14 +400,17 @@ namespace FFXU.Modding
         /// <summary>
         /// The update is over. Out of battle (<paramref name="inBattle"/> false) the last in-battle set stays as the
         /// past (lane B472): a number the game still lists when the next battle begins is known, not new.
+        /// <paramref name="updates"/> is how many game updates this read holds (one at most speeds, more folded into a
+        /// frame at x8 or on a long frame): the battle's start grace is counted in them, as the game ages its numbers,
+        /// not in reads (its review: counted in reads, the grace was four times as long at x8).
         /// </summary>
-        public void EndUpdate(bool inBattle = true)
+        public void EndUpdate(bool inBattle = true, long updates = 1)
         {
             if (!inBattle) return;
             _prev.Clear();
             _prev.AddRange(_next);
             _seeded = true;
-            if (_battleUpdates >= 0 && _battleUpdates < int.MaxValue) _battleUpdates++;
+            if (_battleUpdates >= 0) _battleUpdates += updates > 1 ? updates : 1;
         }
     }
 

@@ -1975,8 +1975,9 @@ ffxu.on('menu_close', function(w) ffxu.log('close ' .. w) end)", Toml2("m"));
         [Test]
         public void DamageTrackerKeepsTheLastBattlesNumbersAsThePast()
         {
-            // Lane B472: the game never clears its damage-number list between battles, so the 9,999 that ended the
-            // last fight is still listed when the next begins. It must not be news there.
+            // Lane B472: a number alive when the last fight's updates stopped may still be listed when the next begins
+            // (a battle begun from the field empties the game's list; an event battle following one may not). The 9,999
+            // that ended the last fight must not be news in the next.
             var d = new ModDamageTracker();
             d.BeginUpdate(); d.EndUpdate(); // an empty first update: the first only remembers
             d.BeginUpdate();
@@ -2004,6 +2005,49 @@ ffxu.on('menu_close', function(w) ffxu.log('close ' .. w) end)", Toml2("m"));
             d.BeginUpdate();
             Assert.That(d.Observe(22, 9999, 0, 0, 1, 1), Is.False, "the same number, older");
             d.EndUpdate();
+        }
+
+        [Test]
+        public void DamageTrackerGraceIsCountedInGameUpdatesNotReads()
+        {
+            // Lane B472's review: the start grace is 30 game updates. At x8 one read can hold several of them, so
+            // counted in reads it ran for four times the game's second there (a real blow in it raised no event).
+            var d = new ModDamageTracker();
+            d.BeginUpdate(); d.Observe(22, 9999, 0, 0, 1, 1); d.EndUpdate();
+            d.BattleStarted();
+            // 29 reads of one update each: still in the grace
+            for (int i = 0; i < ModDamageTracker.BattleStartGraceUpdates - 1; i++)
+            {
+                d.BeginUpdate(); d.EndUpdate(inBattle: true, updates: 1);
+            }
+            Assert.That(d.InGrace, Is.True, "one update short of the grace");
+            d.BeginUpdate();
+            Assert.That(d.Observe(21, 500, 0, 0, 0, 1), Is.False, "in the grace nothing is news");
+            d.EndUpdate(inBattle: true, updates: 1);
+            Assert.That(d.InGrace, Is.False, "30 game updates: the grace is over");
+            d.BeginUpdate();
+            Assert.That(d.Observe(22, 777, 0, 0, 0, 1), Is.True, "a blow after it is news");
+            d.EndUpdate(inBattle: true, updates: 1);
+
+            // The same 30 game updates in 10 reads of 3 (x3 read at 10 fps): over as the game's time is, not by reads
+            var fast = new ModDamageTracker();
+            fast.BeginUpdate(); fast.Observe(22, 9999, 0, 0, 1, 1); fast.EndUpdate();
+            fast.BattleStarted();
+            for (int i = 0; i < ModDamageTracker.BattleStartGraceUpdates / 3; i++)
+            {
+                fast.BeginUpdate(); fast.EndUpdate(inBattle: true, updates: 3);
+            }
+            Assert.That(fast.InGrace, Is.False, "10 reads of 3 updates are the grace's 30 game updates");
+            fast.BeginUpdate();
+            Assert.That(fast.Observe(21, 9999, 0, 0, 0, 3), Is.True, "a young blow after the grace is news at x3");
+            fast.EndUpdate(inBattle: true, updates: 3);
+
+            // Out of battle the grace does not run on: the field's reads are not the battle's
+            var held = new ModDamageTracker();
+            held.BeginUpdate(); held.Observe(22, 9999, 0, 0, 1, 1); held.EndUpdate();
+            held.BattleStarted();
+            for (int i = 0; i < 100; i++) held.EndUpdate(inBattle: false, updates: 4);
+            Assert.That(held.InGrace, Is.True, "100 reads out of battle left the grace where it was");
         }
 
         [Test]

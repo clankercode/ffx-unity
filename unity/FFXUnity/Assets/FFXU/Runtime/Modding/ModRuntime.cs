@@ -1402,7 +1402,7 @@ namespace FFXU.Modding
                             DamageTrace.Log($"damage who={num.Battler} amount={amount} kind={kind} age={num.Age} life={num.Life} du={deltaUpdates} bu={s.Update - _battleStartUpdate} u={s.Update}");
                     }
                 }
-            _damage.EndUpdate(_state.Battle);
+            _damage.EndUpdate(_state.Battle, deltaUpdates); // lane B472: the start grace is counted in game updates
         }
 
         /// <summary>Lane B472 (<c>--trace-numbers</c>): the game's damage numbers of this update, as the mod events read them.</summary>
