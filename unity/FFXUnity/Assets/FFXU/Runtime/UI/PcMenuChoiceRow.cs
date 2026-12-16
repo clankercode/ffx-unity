@@ -380,6 +380,13 @@ namespace FFXU.Runtime.UI
             }
             if (lines > 2) { fits = false; text.Append($" the buttons take {lines} lines (at most 2 do)"); }
             var name = _name.worldBound;
+            // Lane B461 review: the name keeps its width (the chip is what gives way), so it has to stay inside the row
+            if (name.xMax > row.xMax + 0.5f)
+            {
+                fits = false;
+                text.Append($" the name '{_name.text}' {name.xMin:0.0}..{name.xMax:0.0} runs past the row"
+                    + $" {row.xMin:0.0}..{row.xMax:0.0};");
+            }
             // Lane B461: the chip (a note such as "Classic (Classic look)") is on the name's line, after the name, whole
             // inside the row (the owner, 2026-12-16: chips "on the next line instead of same line")
             var chip = _note.worldBound;
