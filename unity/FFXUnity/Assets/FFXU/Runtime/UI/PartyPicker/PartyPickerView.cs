@@ -1112,6 +1112,7 @@ namespace FFXU.Runtime.UI.PartyPicker
             if (ready == _ready && ReferenceEquals(tex, _bound) && fv == _framingVersion) return;
             _ready = ready;
             _bound = tex;
+            LivePicture.Watch(this, ready ? tex : null); // lane B471: through the one door
             _framingVersion = fv;
             if (!_delegatedToLayer) MarkDirtyRepaint();
         }
@@ -1155,7 +1156,7 @@ namespace FFXU.Runtime.UI.PartyPicker
 
         private void Generate(MeshGenerationContext context)
         {
-            if (!_ready || _bound == null) return;
+            if (!_ready || !LivePicture.Live(_bound)) return; // lane B471: through the one door
             if (!TryComputeQuad(out var r, out var uv)) return;
             var mesh = context.Allocate(4, 6, _bound);
             var tint = new Color32(255, 255, 255, 255);
@@ -1248,7 +1249,7 @@ namespace FFXU.Runtime.UI.PartyPicker
         private void Generate(MeshGenerationContext context)
         {
             var tex = _stage.Atlas;
-            if (tex == null || _count <= 0) return;
+            if (!LivePicture.Live(tex) || _count <= 0) return; // lane B471: through the one door
             int n = PickerDrawOrder.Build(_marks, _count, _hoverOverCursor, _order);
             int drawable = 0;
             for (int k = 0; k < n; k++)
