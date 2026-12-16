@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-// FFXU (lane B436, jecht-sphere-map): the C ABI of the Jecht Spheres placed in the rooms.
+// FFXU (lane B436, jecht-sphere-map; lane B485, jecht-sphere-ten): the C ABI of the Jecht Spheres: the ones a
+// room's event script places, and the story's tenth.
 //
 // Header block: native/include/ffx_unity_map.h.
 
-//! What mods read about the Jecht Spheres: the ones a room's event script places, and the save's bits.
+//! What mods read about the Jecht Spheres: the ones a room's event script places, the save's bits, and the story's.
 use std::sync::Arc;
 
 use ffx_bridge::Mem as _;
