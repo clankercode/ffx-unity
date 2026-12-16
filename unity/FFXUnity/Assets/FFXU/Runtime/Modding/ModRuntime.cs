@@ -554,6 +554,7 @@ namespace FFXU.Modding
             Pickups();
             EquipMarks();
             _host.PollParty(); // lane B422: the party_changed event, only while a mod handles it
+            _host.PollLeader(); // lane B483: the leader_changed event, only while a mod handles it
             if (_host.Handles(ModEvent.Frame)) _host.Fire(ModEvent.Frame, Time.unscaledDeltaTime);
             _host.ResumeTasks(); // lane B396: each ffxu.task resumed once a frame, on its own budget
             _windows ??= _host.Windows.Count > 0 ? new ModWindows(_host) : null;

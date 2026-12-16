@@ -114,7 +114,7 @@ Everything is in the global table `ffxu`, which is read-only, as are its tables.
 
 | Name | Since | What it does |
 | --- | --- | --- |
-| `ffxu.api` | 1 | the API version this FFXU runs (37) |
+| `ffxu.api` | 1 | the API version this FFXU runs (38) |
 | `ffxu.id`, `ffxu.name`, `ffxu.version` | 1 | the mod's own, from `mod.toml` |
 | `ffxu.log(...)` | 1 | a line in the player log, `[mod <id>] text` (arguments joined by tabs) |
 | `ffxu.on(event, fn)` | 1 | calls `fn` on each `event` (below); several handlers run in the order added |
@@ -1933,6 +1933,54 @@ is over: while the room's script is still being read (one ask an update, 240 upd
 shows a sphere the save does not hold yet (one count read every 16 updates, so a sphere taken in the room is toasted
 and dims or leaves the map at once). In every other room nothing runs on an update.
 
+## API version 38
+
+`api = 38` in `mod.toml` (lane B483, walk-model-mod). Everything in API 1 to 37 stays; a mod at `api = 37` or lower
+sees neither `ffxu.field` nor the `leader_changed` event. (API 39 is lane B484's, save-editor-2.)
+
+A mod can choose who the player walks as in the field: another party member, or one of their outfits, drawn on the
+field leader. **Drawing only.** The game's leader, its scripts, its party and the save never change; the choice is a
+mod's, and goes when the mod stops.
+
+### Who you walk as (`ffxu.field`)
+
+| Name | What it does |
+| --- | --- |
+| `ffxu.field.set_leader_model(id[, outfit])` | Chooses the member `id` (`"tidus"`, `"yuna"`, `"auron"`, `"wakka"`, `"lulu"`, `"kimahri"`, `"rikku"`; any case) and, optionally, one of their outfits (`ffxu.field.members()` lists them). `nil` or `"tidus"` puts the story's leader back. Returns `true`, or `false, why` for an unknown member or outfit (the last choice stays). An `id` or `outfit` that is neither a string nor `nil` throws. Strings are cut to 32 letters. Costs 4. |
+| `ffxu.field.leader_model()` | A read-only `{ id, outfit, story_model, shown_model, status }`: the chosen member (`"tidus"`: no choice), the outfit (`""`: their own clothes), the model the game asks for on the leader (`"c001"`), the model drawn on it now, and why: `"off"` (no choice), `"shown"`, `"loading"` (the chosen model is being read; the story's stays until it is ready), `"story"` (a cutscene, or a leader who is not Tidus), `"battle"`, `"no-rig"` (no rig map for the model). Built once per change. Costs 2. |
+| `ffxu.field.members()` | Read-only rows `{ id, name, outfits = { { id, name, needs_x2 } } }` in the party's order, Tidus first. Costs 8. |
+| `ffxu.on("leader_changed", fn)` | `fn(shown_model, status)` when the model drawn on the leader, or the reason, changes; never for the state the mod loaded in. |
+
+The outfits: Yuna's `wedding` (the wedding dress), Yuna's `x2-gunner` and Rikku's `x2-thief` (FFX-2 models; they need
+`FFX2_Data.vbf` beside the game, and fall back to the member's own clothes without it, as an outfit that fails to load
+does).
+
+The rules:
+
+- **Which leader.** Only a leader the game draws as Tidus (`c001`, or the cutscene model `c101`). A room whose leader
+  is someone else (Yuna in the Via Purifico, the airship, blitzball players) keeps it.
+- **When.** While the player has control. When control goes (a talk, a chest, a cutscene's start) the walker stays
+  until the room's camera cuts: then the story's Tidus is back, under the cut, for the rest of the scene. Control back
+  brings the walker back. A room change keeps it. Battles and blitzball always draw the game's own party.
+- **Both looks and HD.** Classic draws the member's standard model. Remastered draws the HD one when *High-detail
+  field models* is on (the wedding dress is HD in Remastered either way); the cutscene model `c101` takes the HD one.
+- **Posed from the leader.** The chosen model is posed from the game's Tidus through the canonical rig (as costume
+  swaps are), so it walks, runs and turns with the leader's motions, and its feet stand where Tidus's would.
+- **One choice.** The last mod to call `set_leader_model` holds it; a stopped mod's choice goes with it.
+
+Why not the game's own leader switch: each room's event script makes its leader in worker 0's first entry
+(`SetModel`, `SetPartyIndex`, `SetPlayer`) and then asks for that character's own motion ids, its cutscenes animate it
+by worker, and the party index is saved. Changing that model or party index would ask another character for motions
+it lacks and could reach the save, so FFXU leaves it alone and changes only what is drawn.
+
+### The bundled mod: Walking model
+
+`StreamingAssets/mods/walk-model` (`api = 38`, off by default: turn it on in *Settings › Mods*). *Settings › Mods ›
+Walking model › Walk as* chooses: *Story (Tidus)*, Yuna, her wedding dress or FFX-2 Gunner, Auron, Wakka, Lulu,
+Kimahri, Rikku or her FFX-2 Thief (default Yuna). An Esc › Mods line `Walking as: Yuna` says who, and why not when the
+story's leader is drawn for now (`(battle shows the game's own party)`, `(loading)`, ...). Turning the mod off puts
+Tidus back. It runs only on a setting's change and on `leader_changed`: nothing each update.
+
 ## Live reload
 
 A file watcher notes a change to any file in a mod's folder (the player's and the bundled one); a poll of each mod folder every 2 s stands behind it,
@@ -1982,6 +2030,14 @@ end)
   8 kept, Clear, the error colour, only on the mod's own page. Native `cheats::grant_ap_sphere_list_matches_the_kernel`
   counts the mod's rows (10 beside the sphere rows). Live: `--selftest-mod-actions` opens the window from its checkbox,
   reads it again after a grant, drags it, and closes and reopens it in place.
+- EditMode `ModdingTests` (`ModdingApi38Tests.cs`) and `WalkModelTests` (API 38, lane B483): API 37 isolation and a
+  read-only `ffxu.field`; `set_leader_model` chooses a member and outfit (any case) and refuses unknown ones with the
+  reason, keeping the last; arguments of the wrong type throw; `members()` lists every member and outfit;
+  `leader_changed` fires once a change and never for the start state; a stopped mod's choice goes. The rules: each
+  member's model on Tidus, HD in Remastered only with the setting (and on `c101` always), outfits and their fallbacks,
+  only `c001`/`c101` swapped, pool keys built once, the gate (control, the first cut after, a room change, battle).
+  The bundled mod: off by default, its row's default and choices, the Esc › Mods line and its reason, Story and
+  turning it off put Tidus back. Live: `--selftest-walk-model`.
 - EditMode `ModdingTests` (`ModdingApi37Tests.cs`, `JechtSphereCountTests.cs`) and native `jecht_spheres` tests
   (API 37, lane B436; the count, lane B477): API 36 isolation; `set` (a replace, each icon, a named and a `#rrggbb`
   colour, the size clamp, `done`), `list` rows (read-only, kept until a marker changes), `remove`, `clear`; 18
