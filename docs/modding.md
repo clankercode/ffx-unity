@@ -792,8 +792,10 @@ captures, while one of the first three party members has a Capture weapon. Fiend
 list show nothing. Since [API version 32](#api-version-32) (`api = 32`) it also floats **CAPTURED 7/10** over a fiend that
 dies captured: the word, then the fiend kind's count after the capture over the arena's maximum (`ffxu.float_word`: a
 soft ring closing in, or a net drawing shut, by its setting *Captured effect*). Two of a kind taken in one hit say
-6/10 and then 7/10. It redraws on `battle_start`, `enemies_changed` and `captures_changed` and does no per-update work.
-It is off by default; Settings › Mods turns it on.
+6/10 and then 7/10. It redraws on `battle_start`, `enemies_changed`, `captures_changed` and `battle_end`, and does no
+per-update work. The battle's last capture gets its word even when the death and the battle's end reach the mod in
+one read: it is said in `battle_end` and plays on over the results (lane B478). It is off by default; Settings ›
+Mods turns it on.
 
 All mod windows (`ModWindows`) and retained HUD groups (`ModHudView`) share `HudAvoidance`: each standing HUD piece
 (command menu, tabs, help box, party HP, CTB bar, battle camera bar, boss bar, minimap, FPS HUD, booster badges, and
@@ -1632,18 +1634,25 @@ shown in Cinzel, upper case. The optional `spec` table:
 | `scale` | `1` | Grows or shrinks the whole thing (`0.5..2`). |
 | `glow` | `1` | The strength of the effect around the word: `0` leaves the word alone, `2` is twice as bright (`0..2`). |
 
-- It answers `true`. It answers `false` outside a battle (a word plays over a battler in one and ends with it: nothing is
-  queued for a battle that is not on) and when every queue slot is taken by other mods (16 words at most wait at once).
-  Either way the arguments are checked first: a bad one still stops the mod.
+- It answers `true`. It answers `false` outside a battle (nothing is queued for a battle that is not on), with one
+  exception: for 2.5 s after `battle_end` a word is still taken, because a mod words the battle's last capture in
+  `battle_end`, when the capture and the battle's end reach it in one read (lane B478). The 2.5 s end early when
+  the next battle begins, the room changes or every mod is unloaded (mods off, or all of them reloaded). Also
+  `false` when every queue slot is taken by other mods (16 words at most wait at once). Either way the arguments
+  are checked first: a bad one still stops the mod.
 - A new word for the same battler replaces the mod's waiting one for it; a mod keeps at most 6 words waiting.
 - The word follows its battler for 0.6 s, then stays where the battler last was. A word whose battler is not on
   screen when it starts is dropped: there is nothing to float over. Unless the battler left the screen within the
   last second (a fiend that died while one long frame ran): then the word starts where the battler was last drawn
   (lane B452). That place is the battler's own: a fiend of another kind listed under the same number since, not
-  drawn yet, is not given it (the word is dropped as before), and no place outlives its battle or its room (they are
-  forgotten when the battle ends, the room changes or a new battle begins). Two fiends of one kind cannot be told
-  apart by this.
-- A word lasts `duration` + about 1.2 s. It ends with the battle, when the mod stops, and with `ffxu.draw.clear()`.
+  drawn yet, is not given it (the word is dropped as before). A place outlives the battle it was kept in (lane
+  B478: the last capture's word, said in `battle_end`, starts where its fiend was last drawn) and is forgotten
+  when a new battle begins or the room changes. Its second is counted without hitches: a long frame (a sound
+  bank loading) is at most a quarter of a second of it, and a paused game none. Two fiends of one kind cannot be
+  told apart by this.
+- A word lasts `duration` + about 1.2 s. It does not end with its battle: it plays on to the end of its time over
+  the battle's results (under the game's own screens; lane B478). It ends when its time is up, when the mod stops,
+  with `ffxu.draw.clear()`, and when another battle begins or the room changes.
 - It costs nothing while none plays: no `update` or `frame` handler is needed. While one plays it allocates nothing.
   One thing is paid once: the frame in which the mods' shared HUD view is first created (in a battle, with its first
   badge, float or word) allocates about 160 KB (EditMode: a fresh view's first word), as any HUD view's creation does;
@@ -2044,9 +2053,16 @@ end)
   0 B over 120 idle frames and 120 frames while a word plays; a word over a battler that left the screen within the
   last second starts where the battler was last drawn, and is dropped after that (lane B452, through the runtime's
   lookup and its `LastDrawnHeads`); the kept place answers for the fiend drawn there and for no other kind listed
-  under its number since, and not after the battle ends, the room changes or a new battle begins (its review); the
+  under its number since, and not after a new battle begins or the room changes (its review; since lane B478 a place outlives its battle's end); the
   capture-helper's word for a kind at 10 or more (never: such a row has no badge to count). Live: `--selftest-capture-helper ... --capture-kill`
   (one capture kill against the arena's counts; see `dev-tools.md`).
+- EditMode, lane B478 (captured-last-fiend): the battle's last capture is worded when its death and the battle's end
+  reach the mod in one read, and an uncaptured last fiend gets no word (`CaptureFloatTests`); a word is taken from
+  `battle_end` until the next battle begins or every mod is unloaded; a word plays to the end of its time after
+  its battle, with the mod HUD just over the results' backdrop (only the words are drawn while it is there: a
+  mod's field HUD stays under the results) and back under the game's UI tier after it; a word and its kept place
+  are not cut by a long frame (`ModHudFloatWordTests`, `UiOrderTests`). Live: `--capture-kill-all` in a
+  one-fiend battle at ×1 and ×4 (see `dev-tools.md`).
 - EditMode `ModdingTests` (API 29, `ModdingApi16Tests.cs`, lane B415): `ffxu.data.item_name` (the host's item-name
   lookup's text, `nil` with a reason for an id out of range, an item with no name or a host without names, absent
   from an API 28 mod), and the bundled grant-ap: its labels come from that lookup (no names: `item 0x2046 ×1`; names
