@@ -317,8 +317,9 @@ end
 -- ---- Slice 4 (API 36, lane B457): items, key items and primers -------------------------------------------------
 -- Esc › Mods holds 32 entries at most and the three lists have 112, 51 and 26, so one row here opens a window over
 -- the game. Every window hides under the Esc menu, so it shows once the menu is closed. Names are the game's own text
--- (ffxu.data.item_name / key_item_name), cached until the next map loads. No per-frame work: the window is drawn on
--- open, on tab and card clicks, and when an edit is answered (refresh() draws it too).
+-- (ffxu.data.item_name / key_item_name), cached until the next map loads. No per-frame listener: a draw is a task
+-- started on open, on a tab or card click and when an edit is answered (refresh() starts one too), and it ends
+-- a few frames later.
 
 local NUMERALS = {
   "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", "XI", "XII", "XIII",
@@ -331,6 +332,7 @@ local lists_busy = false -- one edit at a time: the next press waits for the edi
 local item_names, key_names = {}, {}
 local lists_edited -- set below refresh(): re-reads every section and draws the window
 local draw_lists
+local CHUNK = 16 -- cards a slice of the build task adds: each slice has its own 4 ms budget
 
 local function item_label(id)
   local name = item_names[id]
@@ -405,113 +407,135 @@ end
 
 draw_lists = function()
   if not lists.open then return end
-  local items = {
-    { "tabs", {
-      { id = "items", label = "Items", active = lists.tab == "items" },
-      { id = "key_items", label = "Key Items", active = lists.tab == "key_items" },
-      { id = "primers", label = "Primers", active = lists.tab == "primers" },
-    }, on_click = function(id)
-      lists.tab = id
-      lists.confirm_key = nil
-      draw_lists()
-    end },
-  }
-  local cards, selected, line = {}, 0, "No game loaded"
-  if lists.tab == "items" then
-    local inv = ffxu.save.items()
-    local order, held_by_item, in_order = {}, {}, {}
-    if inv then
-      for _, h in ipairs(inv.held) do
-        held_by_item[h.item] = h
-        order[#order + 1] = h.item
-      end
-      for _, id in ipairs(inv.ids) do
-        if held_by_item[id] == nil then order[#order + 1] = id end
-      end
-      for _, id in ipairs(order) do in_order[id] = true end
-      if not in_order[lists.item] then lists.item = order[1] end
-      for i, id in ipairs(order) do
-        local h = held_by_item[id]
-        if h then
-          cards[#cards + 1] = { badge = "x" .. h.count, badge_color = "accent", title = item_label(id), sub = "bag slot " .. (h.slot + 1) }
-        else
-          cards[#cards + 1] = { badge = "-", title = item_label(id), sub = "not in the bag: +1 adds it", muted = true }
+  lists.gen = (lists.gen or 0) + 1
+  local gen, tab = lists.gen, lists.tab
+  -- The build is a task, a slice a frame: 112 cards with their names never fit one handler's 4 ms budget (the mod
+  -- would be stopped). A newer draw (a click, a tab change) supersedes an older one between slices.
+  local ok, reason = ffxu.task(function()
+    local cards, selected, line = {}, 0, "No game loaded"
+    local order, held_by_item, list, in_order = {}, {}, {}, {}
+    if tab == "items" then
+      local inv = ffxu.save.items()
+      if inv then
+        for _, h in ipairs(inv.held) do
+          held_by_item[h.item] = h
+          order[#order + 1] = h.item
         end
-        if id == lists.item then selected = i end
+        for _, id in ipairs(inv.ids) do
+          if held_by_item[id] == nil then order[#order + 1] = id end
+        end
+        for _, id in ipairs(order) do in_order[id] = true end
+        if not in_order[lists.item] then lists.item = order[1] end
+        for i, id in ipairs(order) do
+          local h = held_by_item[id]
+          if h then
+            cards[#cards + 1] = { badge = "x" .. h.count, badge_color = "accent", title = item_label(id), sub = "bag slot " .. (h.slot + 1) }
+          else
+            cards[#cards + 1] = { badge = "-", title = item_label(id), sub = "not in the bag: +1 adds it", muted = true }
+          end
+          if id == lists.item then selected = i end
+          if i % CHUNK == 0 then
+            ffxu.yield()
+            if lists.gen ~= gen then return end
+          end
+        end
+        line = string.format("%d of %d bag slots used. Click an item, then a step: 0 removes it the way the game does.",
+          inv.used, inv.capacity)
       end
-      line = string.format("%d of %d bag slots used. Click an item, then a step: 0 removes it the way the game does.",
-        inv.used, inv.capacity)
+    elseif tab == "key_items" then
+      local keys = ffxu.save.key_items()
+      if keys then
+        for i, k in ipairs(keys.items) do
+          if (k.id < PRIMER_FIRST or k.id > PRIMER_LAST) and key_label(k.id) ~= nil then list[#list + 1] = k end
+          if i % CHUNK == 0 then
+            ffxu.yield()
+            if lists.gen ~= gen then return end
+          end
+        end
+      end
+      local held = 0
+      for i, k in ipairs(list) do
+        local card = { badge = k.held and "Held" or "-", badge_color = k.held and "accent" or nil, title = key_label(k.id) }
+        if k.held then held = held + 1 end
+        if k.story then
+          card.mark = "game checks"
+          card.mark_color = "gold"
+          card.sub = k.held and "the game asks for it: press twice to release" or "the game asks for it later"
+        end
+        if lists.confirm_key == k.id then card.sub = "press again to release"; card.highlight = true end
+        cards[#cards + 1] = card
+        if i % CHUNK == 0 then
+          ffxu.yield()
+          if lists.gen ~= gen then return end
+        end
+      end
+      if #list > 0 then
+        line = string.format("%d key items held (Al Bhed Primers have their own tab). Click one to hold or release it.", held)
+      end
+    else
+      local p = ffxu.save.primers()
+      if p then
+        for _, pr in ipairs(p.primers) do list[#list + 1] = pr end
+        line = string.format("%d of 26 letters known. Click a primer to learn or forget its letter: the Primer Helper follows.", p.known_count)
+      end
+      for i, pr in ipairs(list) do
+        cards[#cards + 1] = {
+          badge = pr.known and "Known" or "-",
+          badge_color = pr.known and "accent" or nil,
+          title = key_label(pr.item) or ("Al Bhed Primer " .. NUMERALS[pr.n]),
+          highlight = pr.known,
+        }
+        if i % CHUNK == 0 then
+          ffxu.yield()
+          if lists.gen ~= gen then return end
+        end
+      end
     end
+    ffxu.yield()
+    if lists.gen ~= gen then return end
+    local items = {
+      { "tabs", {
+        { id = "items", label = "Items", active = tab == "items" },
+        { id = "key_items", label = "Key Items", active = tab == "key_items" },
+        { id = "primers", label = "Primers", active = tab == "primers" },
+      }, on_click = function(id)
+        lists.tab = id
+        lists.confirm_key = nil
+        draw_lists()
+      end },
+    }
     items[#items + 1] = { "text", line, size = 14, color = "muted" }
     if #cards > 0 then
-      items[#items + 1] = { "cards", cards, id = "list", max_height = 380, selected = selected,
-        on_select = function(row) lists.item = order[row]; draw_lists() end }
-      items[#items + 1] = { "tabs", {
-        { id = "-10", label = "-10" }, { id = "-1", label = "-1" }, { id = "+1", label = "+1" },
-        { id = "+10", label = "+10" }, { id = "99", label = "Set 99" }, { id = "0", label = "Remove" },
-      }, on_click = step_item }
-    end
-  elseif lists.tab == "key_items" then
-    local keys = ffxu.save.key_items()
-    local list, held = {}, 0
-    if keys then
-      for _, k in ipairs(keys.items) do
-        if (k.id < PRIMER_FIRST or k.id > PRIMER_LAST) and key_label(k.id) ~= nil then list[#list + 1] = k end
+      if tab == "items" then
+        items[#items + 1] = { "cards", cards, id = "list", max_height = 380, selected = selected,
+          on_select = function(row) lists.item = order[row]; draw_lists() end }
+        items[#items + 1] = { "tabs", {
+          { id = "-10", label = "-10" }, { id = "-1", label = "-1" }, { id = "+1", label = "+1" },
+          { id = "+10", label = "+10" }, { id = "99", label = "Set 99" }, { id = "0", label = "Remove" },
+        }, on_click = step_item }
+      elseif tab == "key_items" then
+        items[#items + 1] = { "cards", cards, id = "list", max_height = 420,
+          on_select = function(row) toggle_key(list[row]) end }
+      else
+        items[#items + 1] = { "cards", cards, id = "list", max_height = 420,
+          on_select = function(row) toggle_primer(list[row]) end }
       end
     end
-    for _, k in ipairs(list) do
-      local card = { badge = k.held and "Held" or "-", badge_color = k.held and "accent" or nil, title = key_label(k.id) }
-      if k.held then held = held + 1 end
-      if k.story then
-        card.mark = "game checks"
-        card.mark_color = "gold"
-        card.sub = k.held and "the game asks for it: press twice to release" or "the game asks for it later"
-      end
-      if lists.confirm_key == k.id then card.sub = "press again to release"; card.highlight = true end
-      cards[#cards + 1] = card
-    end
-    if #list > 0 then
-      line = string.format("%d key items held (Al Bhed Primers have their own tab). Click one to hold or release it.", held)
-    end
-    items[#items + 1] = { "text", line, size = 14, color = "muted" }
-    if #cards > 0 then
-      items[#items + 1] = { "cards", cards, id = "list", max_height = 420,
-        on_select = function(row) toggle_key(list[row]) end }
-    end
-  else
-    local p = ffxu.save.primers()
-    local list = {}
-    if p then
-      for _, pr in ipairs(p.primers) do list[#list + 1] = pr end
-      line = string.format("%d of 26 letters known. Click a primer to learn or forget its letter: the Primer Helper follows.", p.known_count)
-    end
-    for _, pr in ipairs(list) do
-      cards[#cards + 1] = {
-        badge = pr.known and "Known" or "-",
-        badge_color = pr.known and "accent" or nil,
-        title = key_label(pr.item) or ("Al Bhed Primer " .. NUMERALS[pr.n]),
-        highlight = pr.known,
-      }
-    end
-    items[#items + 1] = { "text", line, size = 14, color = "muted" }
-    if #cards > 0 then
-      items[#items + 1] = { "cards", cards, id = "list", max_height = 420,
-        on_select = function(row) toggle_primer(list[row]) end }
-    end
-  end
-  items[#items + 1] = { "button", "Close", on_click = function()
-    lists.open = false
-    ffxu.ui.close(LISTS_WINDOW)
-  end }
-  ffxu.ui.window(LISTS_WINDOW, {
-    title = "Save Editor",
-    anchor = "center",
-    width = 440,
-    draggable = true,
-    collapsible = true,
-    show = "field",
-    items = items,
-  })
+    items[#items + 1] = { "button", "Close", on_click = function()
+      lists.open = false
+      ffxu.ui.close(LISTS_WINDOW)
+    end }
+    ffxu.ui.window(LISTS_WINDOW, {
+      title = "Save Editor",
+      anchor = "center",
+      width = 440,
+      draggable = true,
+      collapsible = true,
+      show = "field",
+      items = items,
+    })
+  end)
+  if not ok then ffxu.log("Save Editor: could not start the list build: " .. tostring(reason)) end
 end
 
 local function open_lists(tab)
