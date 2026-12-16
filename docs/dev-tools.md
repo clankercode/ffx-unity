@@ -403,6 +403,13 @@ to `34,0,7` hold Melusine, Kusariqqu, Aerouge, Buer and Qactuars. For comparing:
   drawn share and box (in disc radii), `at the edge` when the box touches the slot's edge (no crop then), and the
   crop and light chosen.
 
+## Character outfits
+
+Settings › Graphics › Character models (lanes B302, B439, `Runtime/Look/ModelDetail/README.md`): Yuna is
+FFX / FFX-2 / Wedding dress, Rikku FFX / FFX-2. `--yuna-outfit=ffx|x2|wedding` (alias `--x2-yuna=...`; a bare
+`--x2-yuna` means FFX-2) and `--x2-rikku[=on|off]` pick them for a run and lock the row; `--no-x2-data` acts as if
+`FFX2_Data.vbf` were missing (the FFX-2 buttons grey out; the wedding dress is FFX data and stays).
+
 ## Ragdoll check
 
 KO'd fighters fall as ragdolls in the Remastered look (lane R5, `Runtime/Battle/Ragdolls/README.md`). The setting is "KO'd fighters: Ragdoll / Classic" on the Game page; `--ragdolls=on|off` overrides it for a run, and `--look=classic` always keeps the game's own behaviour.
@@ -744,6 +751,41 @@ that memory, effects, screen filters and music are where they were after the ten
 `--load-anywhere-places=FieldMenu,Battle` runs only those places (names: Cutscene, Dialogue, Movie, FieldMenu, Battle,
 MapChange), then the ten loads.
 
+**A battle that stays busy** (lane B434). The leave answers "busy" while a command is queued or its numbers show. A
+command that never ends keeps the battle busy (the owner's Evrae summon, before the summon fix below). 3 s after the
+first leave (`LoadWait.ForceEndSeconds`) the load asks `ffxu_request_battle_force_end` instead (log `ffx: saves: load:
+the battle stayed busy 3 s after the leave; ending it`, then `battle force end: END_KIND 5 set ...`). It sets the end
+kind a soft reset sets, 5 (back to the field) rather than the reset's 6, which closes the window. It does this only
+where the game's own `MsCheckSoftResetOk` would allow a reset: status 1, no game over, no file read or sound transfer,
+no reset hold, no petrify shatter, no effect motion (`battle::force_end_rule`). It also needs the battle to stand still:
+the actors' command state (`summon_trace::command_signature`, the bytes `--summon-trace` logs) unchanged for 120 host
+updates (`FORCE_END_STILL_UPDATES`, 4 s at ×1; pause and frame steps add none). A long animation, an Overdrive or a
+summon at ×1 changes it at least every ~90 updates, so it ends on its own. Otherwise it is refused and asked again
+every 0.5 s; the 30 s limit still fails the load with "The battle did not end". Quit to Start Screen takes the same way out.
+After 1 s of waiting the loading screen's title says what the load waits on ("Waiting for the battle to end…",
+"The battle is stuck: ending it…", "The battle is ending…", a movie, a menu, a map change), followed by "Cancel: stay
+here" while Cancel can still keep the player where they were. Cancel (the game's Cancel key or button) drops the load or
+the quit at once before the leave or forced end took; after it, it waits 0.5 s and drops only if the battle did not start
+to end; once the battle is ending, Cancel is refused and the screen stops offering it (`LoadWait.CanCancel`).
+Checks: `--no-summon-wait` turns the summon bound below off, which keeps Evrae stuck. `--load-no-force-end` keeps the
+old wait, which fails at 30 s. `--selftest-pose --pose-summon --pose-summon-load=S` asks for developer save `--devsave`
+(or the start screen, with `--pose-summon-load-title`) S seconds into a summon whose aeon has not come. It passes when
+the load lands (`ffx selftest pose: PASS (load from the held summon landed ...)`).
+
+## Summons that never arrive (lane B434)
+
+At Evrae (`hiku15`) the summoner's walk to her spot (`system_01` battle script, handler 3, `ChrMoveToTarget`) ends more
+than 12 from it, and the script waits for `GetTargetDist(1) <= 12` before it starts the summon and releases the command
+(`0x7000`). The battle then waits forever on the command's hold (`+0xdf2`, `MsBattleProcess_ChrDamage`). The native hook on
+`MsGetTargetDist` (`summon_wait.rs`) answers 0 once an actor's walk has ended with its command held and the distance has
+not shrunk for 60 updates. The log line is `ffxu summon-wait: actor 0x1 walk ended N frames ago D from its move-kind-1
+spot ...`. A summon whose walk arrives never meets the rule.
+
+`--summon-trace` (or `FFXU_SUMMON_TRACE=1`) logs the battle actors' command states (`+0xdf0`, `+0xdfb`, `+0xdea`,
+`+0x432`, move kind, `+0xdf2` hold) each update they change, as `ffxu summon-trace u<update>: ...`. Use it to find
+what a stuck command waits for. Evrae: `--devsave=106 --battle=52,0,0 --party=01000405ff020306`; a normal summon:
+`--devsave=12 --battle=34,0,0 --party=01000405ff020306`.
+
 ## A save is never left empty
 
 The game writes a save by opening it, which empties the file, and then writing it. The owner's Classic autosave was 0 bytes after a session of build 011 (2026-12-04). Three things now protect a slot:
@@ -1003,6 +1045,25 @@ first target (characters without it Attack), then flees,
 and passes only when the battle was fled, not won, and the results were shown exactly when the battle gained
 something (`results shown True, skipped 0` after a steal; `results shown False, skipped 1` when nothing was gained).
 It saves `flee-results.png` while the results show.
+
+Stolen goods on the results (lane B430, `Runtime/UI/BattleEndView.cs`): the results list what the party stole under a
+STOLEN heading of their own, apart from the drops and never in the 3D spoil tray: one row per thief and item (the
+thief's name, the item, `×count`; at most 8 rows, then `+N more`) and one row per thief for gil taken with Mug (`name`,
+`N gil`), which is never added to the gil won. The rows come from the game's own steal records (`ffxu_battle_stolen`:
+thief, item, count and gil for every steal and Mug, taken by a hook on the command calculation, `MsCalcCommand`,
+because the game clears its steal flags within an update; the records stay through the results screen, which the game
+shows once its battle state is gone, until the next battle), not from the bag's counts, so a steal into a stack of 99
+shows too. A battle with only a steal keeps its results: the empty skip counts the recorded steals. With
+`--battle-ui-command=Steal` the self-test's line ends `stolen N, listed R (...)` (`results-*.png` of a won battle and
+`flee-results.png` show the band; `--look=classic` and `--ui-scale=P` give the other look and sizes).
+`--battle-ui-then-load` (lane B430's review), with `--battle-ui-command=Steal`, makes a quick save in the field before
+the battle, and once the command's steal is recorded, loads that save from inside the battle (the battle is left first,
+lane B148). Back on the field it sets the battle party of `--party` with the thief swapped for the first reserve, asks
+for the same battle again and fights it out with Confirm to its results, and passes only when that battle's first
+command window shows no steal in the view and its results list none (`next-battle-results.png`): a load, like a flee or
+a win, must not carry the steals of the battle before into the next one, and the thief out of the party keeps the next
+battle from taking a new one. The quick save goes to the run's own save folder; allow about 400 s
+(`--selftest-timeout=400`).
 `--rlf-census=DIR` (lane B248 review, the colour-bar flashes after battles) adds a texture census: from the battle's
 end until 3 s after the field is back it logs, each frame, every texture created since the end began and every render
 texture whose surface was re-made, reads each new 2D colour render texture back at the end of that frame and saves it

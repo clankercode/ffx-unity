@@ -1219,7 +1219,7 @@ namespace FFXU.Runtime.UI.PartyPicker
                 if (m.Load.IsCompletedSuccessfully && m.Load.Result is { } asset)
                 {
                     EnsureStage();
-                    bool drape = !Looks.ModelDetail.ModelDetailSettings.IsX2Model(m.Model);
+                    bool drape = !Looks.ModelDetail.ModelDetailSettings.IsCanonicalSwapModel(m.Model);
                     m.Make = asset.Instantiate(_stage!.transform, _cancel.Token, drapeCloth: drape);
                 }
                 else m.Failed = true;
@@ -1303,7 +1303,7 @@ namespace FFXU.Runtime.UI.PartyPicker
             {
                 m.Retarget = Animation.RetargetClipPose.TryCreate(m.GameModel, m.Model, m.Bones, library, out shownMap);
                 m.RetargetTried = true;
-                if (m.Retarget == null && Looks.ModelDetail.ModelDetailSettings.IsX2Model(m.Model))
+                if (m.Retarget == null && Looks.ModelDetail.ModelDetailSettings.IsCanonicalSwapModel(m.Model))
                     AssignGear(m, "", m.WantArmour);
             }
             var clothChains = ClothOnlyChains(model, m.AllBones);
@@ -1499,7 +1499,7 @@ namespace FFXU.Runtime.UI.PartyPicker
                 wep = fb.Weapon;
                 arm = fb.Armour;
             }
-            if (Looks.ModelDetail.ModelDetailSettings.IsX2Model(model))
+            if (Looks.ModelDetail.ModelDetailSettings.IsCanonicalSwapModel(model))
                 wep = new AttachSpec(-1, Vector3.zero);
             var spec = new MemberPoints(wep, arm);
             // an empty answer (no game yet) is not kept, so a later ask reads the real points
@@ -2620,7 +2620,7 @@ namespace FFXU.Runtime.UI.PartyPicker
         internal static string ResolveIdleModel(string gameModel, string visualModel, bool hasRetarget)
         {
             if (hasRetarget && !string.IsNullOrEmpty(gameModel)) return gameModel;
-            return Looks.ModelDetail.ModelDetailSettings.IsX2Model(visualModel) ? visualModel : gameModel;
+            return Looks.ModelDetail.ModelDetailSettings.IsCanonicalSwapModel(visualModel) ? visualModel : gameModel;
         }
 
         /// <summary>
@@ -2629,7 +2629,7 @@ namespace FFXU.Runtime.UI.PartyPicker
         /// </summary>
         internal static string ResolveWeaponModel(string gameModel, string visualModel, string weaponModel, bool hasRetarget)
         {
-            if (!Looks.ModelDetail.ModelDetailSettings.IsX2Model(visualModel)) return weaponModel;
+            if (!Looks.ModelDetail.ModelDetailSettings.IsCanonicalSwapModel(visualModel)) return weaponModel;
             return hasRetarget && !string.IsNullOrEmpty(gameModel) ? weaponModel : "";
         }
 
