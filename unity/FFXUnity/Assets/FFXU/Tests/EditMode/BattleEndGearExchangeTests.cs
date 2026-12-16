@@ -1747,5 +1747,106 @@ namespace FFXU.Tests.EditMode
             }
         }
 
+        // ---- lane B461's review: the exchange's panel keeps one height ----
+
+        private static VisualElement Part(BattleEndView view, string field)
+            => typeof(BattleEndView).GetField(field, Any)!.GetValue(view) as VisualElement;
+
+        /// <summary>A frame as the game runs it at 60 Hz: the snapshot is shown, the view ticks, UI Toolkit lays out.</summary>
+        private static void Frame(EditorPanelHost host, BattleEndView view, Snapshot s, UiText text)
+        {
+            view.Render(s, text);
+            view.Tick(1f / 60f);
+            host.Layout();
+        }
+
+        /// <summary>Frames until the view's own animations have ended, and never fewer than <paramref name="atLeast"/>.</summary>
+        private static int Settle(EditorPanelHost host, BattleEndView view, Snapshot s, UiText text, int atLeast, int most = 900)
+        {
+            int frames = 0;
+            do { Frame(host, view, s, text); } while (++frames < most && (frames < atLeast || view.IsAnimatingForTest));
+            return frames;
+        }
+
+        private static float Height(VisualElement e) => e != null ? e.worldBound.height : 0f;
+
+        /// <summary>Shown and no longer transparent.</summary>
+        private static bool Whole(VisualElement e)
+            => e != null && e.resolvedStyle.display != DisplayStyle.None && e.resolvedStyle.opacity >= 0.999f;
+
+
+        [TestCase(1600, 900, TestName = "16:9 UI scale 100%")]
+        [TestCase(1600, 1200, TestName = "4:3 UI scale 100%")]
+        public void HoveringAHeldRowNeverChangesTheHeightsWhateverItsDetailHas(int width, int height)
+        {
+            // Lane B461's review: the spoils row's target height counted the detailed record's own detail (a stats line, a
+            // formula line when it has one, one or two ability rows), so the pointer moving down the list resized the held
+            // column and the panel a line at a time (live, 2026-12-17: 695 -> 715 -> 695 px, in a frame each). The owner
+            // (2026-12-16): the page must not change size. Every detail now has the tallest one's height.
+            using var host = new EditorPanelHost(width, height);
+            BattleEndView.SuppressBackdrop = true;
+            SpoilsModelStage.SuppressRender = true;
+            using var view = new BattleEndView(host.Root, host.Ui);
+            try
+            {
+                typeof(BattleData).GetMethod("Forget", Any)!.Invoke(BattleData.Shared, null);
+                const int pieces = 12;
+                var s = MakeExchangeSnapshot(out var end, out var bv, heldCount: pieces, wonCount: 2, top: 0, cursor: 0);
+                // four pieces each: a stats line only; one ability row; a formula line and two ability rows
+                var held = new byte[pieces * WonGearCard.RecordBytes];
+                for (int i = 0; i < pieces; i++)
+                {
+                    var g = bv.Gear[i];
+                    byte[] rec = i < 4 ? MakeRecord((ushort)g.Id, (ushort)g.NameRecord, (byte)g.Character, true, 0, 0, 0, 2, 500)
+                        : i < 8 ? MakeRecord((ushort)g.Id, (ushort)g.NameRecord, (byte)g.Character, false, 1, 16, 3, 2, 900, 0x8001)
+                        : MakeRecord((ushort)g.Id, (ushort)g.NameRecord, (byte)g.Character, false, 1, 16, 3, 4, 1500, 0x8001, 0x8002, 0x8003, 0x8004);
+                    Array.Copy(rec, 0, held, i * WonGearCard.RecordBytes, WonGearCard.RecordBytes);
+                }
+                var won = new byte[2 * WonGearCard.RecordBytes];
+                Array.Copy(MakeRecord(0x7000, 100, 0, true, 0, 0, 0, 4, 2718, 0x8001, 0x8002), 0, won, 0, WonGearCard.RecordBytes);
+                Array.Copy(MakeRecord(0x7001, 101, 0, false, 1, 16, 3, 3, 9450, 0x8005), 0, won, WonGearCard.RecordBytes, WonGearCard.RecordBytes);
+                view.Staged = end;
+                view.StagedView = bv;
+                view.StagedGearRecords = won;
+                view.StagedHeldGearRecords = held;
+                var text = MakeText(end, bv);
+                Settle(host, view, s, text, 60);
+                string where = $"{width}x{height}";
+                Assert.That(view.ExchangeOpen, Is.True, where);
+                Assert.That(view.InlineDetailsShown, Is.True, $"{where}: the details are inline");
+
+                float panel0 = Height(view.PanelElement), column0 = Height(view.HeldColumnElement);
+                Assert.That(view.HeldDetailShown, Is.True, $"{where}: the cursor's piece has its detail");
+                object detail = typeof(BattleEndView).GetField("_heldDetail", Any)!.GetValue(view);
+                var detailRoot = detail?.GetType().GetField("Root", Any)?.GetValue(detail) as VisualElement;
+                var heights = new System.Text.StringBuilder();
+                float worstPanel = 0f, worstColumn = 0f;
+                float tallest = 0f;
+                for (int piece = 0; piece < pieces; piece++)
+                {
+                    // the piece is the first row where the list can be scrolled to, and the last where it cannot
+                    int top = Math.Max(0, Math.Min(piece - 1, Math.Max(0, pieces - view.HeldVisibleRows)));
+                    view.SeekHeldTopForTest(top);
+                    view.HoverHeldRowForTest(piece - top);
+                    Settle(host, view, s, text, 4);
+                    Assert.That(view.HeldDetailText, Does.Contain("Held Piece " + piece), $"{where}: piece {piece} is the one detailed");
+                    float panel = Height(view.PanelElement), column = Height(view.HeldColumnElement);
+                    tallest = Math.Max(tallest, Height(detailRoot));
+                    worstPanel = Math.Max(worstPanel, Math.Abs(panel - panel0));
+                    worstColumn = Math.Max(worstColumn, Math.Abs(column - column0));
+                    heights.Append($" piece {piece}: {panel:0.0}/{column:0.0} (detail {Height(detailRoot):0.0})");
+                }
+                Assert.That(tallest, Is.GreaterThan(60f), $"{where}: the pieces' details are read (tallest {tallest:0.0} px)");
+                Assert.That(worstPanel, Is.LessThanOrEqualTo(0.05f), $"{where}: with no pointer on the list the panel is {panel0:0.0} px;"
+                    + $" a pointer on a row moved it by up to {worstPanel:0.0} px (panel/column/detail per piece):{heights}");
+                Assert.That(worstColumn, Is.LessThanOrEqualTo(0.05f), $"{where}: the held column keeps its height under the pointer:{heights}");
+            }
+            finally
+            {
+                BattleEndView.SuppressBackdrop = false;
+                SpoilsModelStage.SuppressRender = false;
+            }
+        }
+
     }
 }

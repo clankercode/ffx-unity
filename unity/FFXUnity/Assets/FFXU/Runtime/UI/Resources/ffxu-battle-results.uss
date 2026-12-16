@@ -329,3 +329,9 @@
 .br-classic .br-stolen-count { color: #cdb9ff; }
 .br-classic .br-stolen-mark { background-color: #cdb9ff; }
 .br-classic .br-stolen-name { color: #ffffff; }
+
+
+/* lane B461 review: the inline detail keeps one height for a whole exchange: the slot under it reserves the tallest */
+/* detail's height (stats, formula, two ability rows), read once from a hidden twin of the panel (br-detail-probe) */
+.br-detail-slot { flex-shrink: 0; }
+.br-gear-detail.br-detail-probe { position: absolute; left: 0; top: 0; width: 100%; visibility: hidden; }

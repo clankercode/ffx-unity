@@ -49,6 +49,8 @@ namespace FFXU.Runtime.UI
         private const float NormalItemH = 36f, TightItemH = 28f, ExchangeTightRowH = 32f;
         private const float EmptyLineH = 24f, CountedLineH = 38f, ExchangeGearTop = 24f;
         private const float InlineDetailEstH = 126f, ShortViewportH = 580f;
+        /// <summary>Lane B461 review: the margin above an inline detail (<c>.br-gear-detail</c>), counted with its reserved height.</summary>
+        private const float DetailMargin = 6f;
         private static readonly Translate OnScreen = new Translate(0, 0), OffScreen = new Translate(-100000, 0);
         private const string Active = "br-section-active", TitleActive = "br-col-title-active";
         private static readonly CultureInfo Numbers = CultureInfo.InvariantCulture;
@@ -172,6 +174,12 @@ namespace FFXU.Runtime.UI
         internal Func<bool> PlayerActedOverride;
         private float _appliedHeldBoxH = -1f, _lastFitRootH = -1f, _lastFitHeldRowH = -1f, _lastFitFullH = -1f;
         private float _measuredInlineDetailH = InlineDetailEstH;
+        // Lane B461 review: the height reserved for an inline detail from the exchange's first frame: the tallest detail there can be (a stats
+        // line, a formula line, two ability rows), read once from a hidden twin of the panel; NaN until read
+        private readonly VisualElement _heldSlot, _wonSlot;
+        private readonly GearDetailPanel _detailProbe;
+        private float _detailReserveH = float.NaN, _appliedHeldSlotH = -1f, _appliedWonSlotH = -1f;
+        private bool _detailReserveWanted;
         private bool _lastFitTight;
         private long _bonusKey = -1, _partyGil = -1, _countedKey = -1;
         private float _fadeOut = 1;
@@ -594,7 +602,10 @@ namespace FFXU.Runtime.UI
             _heldParts = new GearRowParts(_held);
             _heldScrollBar = new MenuScrollBar(_heldListRow, "spoils-held-scroll", "br-scroll-track", "br-scroll-thumb", SeekHeldTop);
             _below = More(_heldColumn, 1);
-            _heldDetail = new GearDetailPanel(_heldColumn, inline: true);
+            // Lane B461 review: the inline detail keeps one height for a whole exchange, so which row the pointer is on never
+            // resizes the column or the panel: the slot under it reserves the tallest detail's height, the detail hugs its lines
+            _heldSlot = Box(_heldColumn, "br-detail-slot");
+            _heldDetail = new GearDetailPanel(_heldSlot, inline: true);
             _heldColumn.RegisterCallback<WheelEvent>(e =>
             {
                 if (_exchange && _lastHeldTotal > _heldVisibleRows && e.delta.y != 0)
@@ -620,7 +631,10 @@ namespace FFXU.Runtime.UI
             // the pointer over a row of the gear won shows its card / details without sending game taps
             _gear.Root.RegisterCallback<PointerMoveEvent>(e => _hoverRow = GearRowAt(e.position));
             _gear.Root.RegisterCallback<PointerLeaveEvent>(_ => _hoverRow = -1);
-            _wonDetail = new GearDetailPanel(_gearColumn, inline: true);
+            _wonSlot = Box(_gearColumn, "br-detail-slot");
+            _wonDetail = new GearDetailPanel(_wonSlot, inline: true);
+            _detailProbe = new GearDetailPanel(_heldColumn, inline: true);
+            _detailProbe.Root.AddToClassList("br-detail-probe");
 
             // Lane B107: 3D spoil preview tray strictly below the equipment text rows (and inline won detail).
             _weaponModelLookup = LookupWeaponModel;
@@ -1014,6 +1028,9 @@ namespace FFXU.Runtime.UI
                 _measuredInlineDetailH = InlineDetailEstH;
                 _heldDetail.Hide();
                 _wonDetail.Hide();
+                SyncDetailSlots();
+                _detailReserveH = float.NaN; // lane B461 review: the next exchange reads the tallest detail again
+                Ui.Show(_detailProbe.Root, false);
             }
             if (!_exchange) SyncShortViewport(0f);
             _wasExchange = _exchange;
@@ -1089,6 +1106,7 @@ namespace FFXU.Runtime.UI
                 // Lane B461: the first frame of an exchange (and the first of a reading the Tick asks for, once the
                 // column has grown narrower than the rows were read at) presents the whole list for one reading,
                 // which fixes its rows' one height
+                if (_firstExchangeRender) MeasureDetailReserve();
                 if (_firstExchangeRender) { _heldTwoLine = false; _heldParts.ForceLines = null; _heldMeasuring = true; }
                 if (_heldMeasureWanted) { _heldMeasureWanted = false; _heldMeasuring = true; }
                 if (_heldMeasuring) PresentHeldAll(s, text, view, scope);
@@ -1205,6 +1223,60 @@ namespace FFXU.Runtime.UI
         private int _thiefNamesVersion = -1;
         private string _thiefLanguage;
         private bool _heldMeasuring, _heldMeasureWanted, _heldTwoLine;
+
+        /// <summary>
+        /// Lane B461 review: the height a column counts for its inline detail: the reserved height with its margin, the
+        /// same whichever record is detailed (the estimate only before the tallest detail was read).
+        /// </summary>
+        private float DetailBlockH(GearDetailPanel detail)
+        {
+            if (!_inlineDetails || !detail.IsShown) return 0f;
+            return float.IsNaN(_detailReserveH) ? InlineDetailEstH : _detailReserveH + DetailMargin;
+        }
+
+        /// <summary>
+        /// Lane B461 review: the slots under the inline details take the tallest detail's height (with its margin) while
+        /// their detail is shown in the exchange, nothing otherwise; so a column keeps one height whichever record is
+        /// detailed, and none is reserved outside the exchange or with the floating card.
+        /// </summary>
+        private void SyncDetailSlots()
+        {
+            float reserve = float.IsNaN(_detailReserveH) ? 0f : _detailReserveH + DetailMargin;
+            float held = _inlineDetails && _heldDetail.IsShown ? reserve : 0f;
+            float won = _inlineDetails && _wonDetail.IsShown ? reserve : 0f;
+            if (Mathf.Abs(held - _appliedHeldSlotH) > 0.01f) { _appliedHeldSlotH = held; _heldSlot.style.minHeight = held; }
+            if (Mathf.Abs(won - _appliedWonSlotH) > 0.01f) { _appliedWonSlotH = won; _wonSlot.style.minHeight = won; }
+        }
+
+        /// <summary>Lane B461 review: asks for the tallest detail's height: the hidden twin shows that case until the Tick reads it.</summary>
+        private void MeasureDetailReserve()
+        {
+            _detailReserveWanted = false;
+            _detailReserveH = float.NaN;
+            _detailProbe.ShowTallest();
+            SyncDetailSlots();
+        }
+
+        /// <summary>
+        /// Lane B461 review: reads the tallest detail's height once the twin is laid out, gives it to the slots, and tells
+        /// the spoils row's running curve and the tray. True once the height is known.
+        /// </summary>
+        private bool DetailReserveReady(float fullTargetH)
+        {
+            if (float.IsNaN(_detailReserveH))
+            {
+                if (!Shown(_detailProbe.Root) || !(_detailProbe.Height > 1f)) return false;
+                _detailReserveH = _detailProbe.Height;
+                Ui.Show(_detailProbe.Root, false);
+                SyncDetailSlots();
+                if (_spoilsHeightLocked)
+                    _spoilsHeightAnim.SetTarget(ComputeSpoilsTargetHeight(_lastExchangeForAnim, _count > 4, _lastItemCount,
+                        _lastGearCount, _lastHeldCount, _countedOpacityAnim.Target > 0.5f, fullTargetH));
+                _lastTrayKey = int.MinValue;
+                ApplySpoilModelsLayout(false, _lastGearFull, fullTargetH);
+            }
+            return true;
+        }
         private float _heldHave;
         private float _heldWidthSeen;
         private int _heldStill;
@@ -1537,16 +1609,17 @@ namespace FFXU.Runtime.UI
         {
             float rootOuterH = _root.layout.height > 1f ? _root.layout.height : 900f;
             if (_lastFitRootH > 1f && Math.Abs(rootOuterH - _lastFitRootH) > 1f)
+            {
                 _measuredInlineDetailH = InlineDetailEstH;
+                _detailReserveWanted = true; // lane B461 review: another size, another tallest detail (a short viewport's rows)
+            }
             SyncShortViewport(rootOuterH);
             float heldRowH = HeldRowHeight(tight);
             SetAnim(ref _heldRowHeightAnim, heldRowH, snap || !Shown(_heldColumn));
             float maxSpoils = ComputeAvailableSpoilsHeight(true, tight, fullTargetH);
             float chromeH = ComputeHeldChromeHeight();
-            if (_heldDetail.IsShown && _heldDetail.Root.layout.height > 1f)
-                _measuredInlineDetailH = Math.Max(_measuredInlineDetailH, _heldDetail.Root.layout.height + 6f);
-            if (_wonDetail.IsShown && _wonDetail.Root.layout.height > 1f)
-                _measuredInlineDetailH = Math.Max(_measuredInlineDetailH, _wonDetail.Root.layout.height + 6f);
+            if (!float.IsNaN(_detailReserveH))
+                _measuredInlineDetailH = Math.Max(_measuredInlineDetailH, _detailReserveH + DetailMargin);
             float detailH = _measuredInlineDetailH;
 
             int prevRows = _heldVisibleRows;
@@ -1710,6 +1783,7 @@ namespace FFXU.Runtime.UI
             {
                 _heldDetail.Hide();
                 _wonDetail.Hide();
+                SyncDetailSlots();
                 int row = _hoverRow >= 0 && _hoverRow < _gearIds.Count ? _hoverRow : -1;
                 int index = row >= 0 ? WonGearCard.Find(_gearRecords, _gearRecordCount, _gearIds[row]) : -1;
                 if (index < 0) { _card.Hide(); _cardRow = -1; return; }
@@ -1731,6 +1805,7 @@ namespace FFXU.Runtime.UI
                 else _heldDetail.Hide();
                 if (hasWon) _wonDetail.Show(in wonRec, wonName, wonOwner, null, lang, _abilityName, _cardLines);
                 else _wonDetail.Hide();
+                SyncDetailSlots();
                 return;
             }
 
@@ -1738,6 +1813,7 @@ namespace FFXU.Runtime.UI
             // height for whole rows, and show the single floating card for the hovered (or active-side cursor) piece.
             _heldDetail.Hide();
             _wonDetail.Hide();
+            SyncDetailSlots();
             bool preferHeld = _heldHoverRow >= 0 ? hasHeld
                 : _hoverRow >= 0 ? !hasWon && hasHeld
                 : _heldActive ? hasHeld : !hasWon && hasHeld;
@@ -2039,9 +2115,7 @@ namespace FFXU.Runtime.UI
             float colInnerH = spoilsH - (_shortViewport ? 13f : 17f);
             float titleH = WonTitleBlockHeight;
             float gearRowH = GearRowHeight(_exchange, tight);
-            float wonDetailH = wonDetailActive
-                ? (_wonDetail.Root.layout.height > 1f ? _wonDetail.Root.layout.height + 6f : InlineDetailEstH)
-                : 0f;
+            float wonDetailH = wonDetailActive ? DetailBlockH(_wonDetail) : 0f;
             float textRowsBottom = titleH + (_exchange ? (_shortViewport ? 18f : ExchangeGearTop) : 0f)
                 + _lastGearCount * gearRowH + wonDetailH;
             float availH = colInnerH - textRowsBottom;
@@ -2417,6 +2491,8 @@ namespace FFXU.Runtime.UI
                     _heldWidthSeen = heldWidth;
                 }
                 bool heldPartsChanged = _heldParts.RefreshLayout();
+                // Lane B461 review: the tallest detail is read once its twin is laid out, and every detail's slot takes its height
+                if (!_heldMeasuring) DetailReserveReady(_lastGearFull ? _fullHeightAnim.Target : 0f);
                 float curRootH = _root.layout.height > 1f ? _root.layout.height : 900f;
                 float curFullH = _lastGearFull ? _fullHeightAnim.Target : 0f;
                 float curHeldRowH = HeldRowHeight(_count > 4);
@@ -2825,9 +2901,7 @@ namespace FFXU.Runtime.UI
             float colChrome = _shortViewport ? 13f : 17f;
             float gearRowH = GearRowHeight(exchangeCols, tight);
             float trayH = _trayWantEmpty ? 0f : (_trayHeightAnim.Target + _trayMarginAnim.Target);
-            float wonDetailH = exchangeCols && _inlineDetails && _wonDetail.IsShown
-                ? (_wonDetail.Root.layout.height > 1f ? _wonDetail.Root.layout.height + 6f : InlineDetailEstH)
-                : 0f;
+            float wonDetailH = exchangeCols ? DetailBlockH(_wonDetail) : 0f;
             float gearColH = colChrome + titleH + (exchangeCols ? (_shortViewport ? 18f : ExchangeGearTop) : 0f)
                 + (gearCount > 0 ? gearCount * gearRowH : EmptyLineH) + wonDetailH + trayH;
 
@@ -2836,9 +2910,7 @@ namespace FFXU.Runtime.UI
             {
                 float heldRowH = HeldRowHeight(tight);
                 int hRows = heldCount > 0 ? Math.Min(heldCount, _heldVisibleRows) : _heldVisibleRows;
-                float heldDetailH = _inlineDetails && _heldDetail.IsShown
-                    ? (_heldDetail.Root.layout.height > 1f ? _heldDetail.Root.layout.height + 6f : InlineDetailEstH)
-                    : 0f;
+                float heldDetailH = DetailBlockH(_heldDetail);
                 float moreH = _shortViewport ? 18f : 24f;
                 float heldColH = colChrome + titleH + moreH + hRows * heldRowH + moreH + heldDetailH;
                 want = Math.Max(heldColH, gearColH);
@@ -2927,6 +2999,10 @@ namespace FFXU.Runtime.UI
             _stolenTotal = 0;
             _heldMeasuring = _heldMeasureWanted = _heldTwoLine = false;
             _heldHave = _heldWidthSeen = float.NaN; // lane B461: the column's width the held rows were read at
+            _detailReserveH = float.NaN; _detailReserveWanted = false;
+            _appliedHeldSlotH = _appliedWonSlotH = -1f;
+            _heldSlot.style.minHeight = 0f; _wonSlot.style.minHeight = 0f;
+            Ui.Show(_detailProbe.Root, false);
             _heldStill = 0;
             _appliedDoneO = _appliedBackO = -1f;
 
@@ -3665,6 +3741,31 @@ namespace FFXU.Runtime.UI
                 _valid = false;
                 Ui.Show(Root, false);
             }
+
+            /// <summary>
+            /// Lane B461 review: the tallest detail there can be (a stats line, a formula line, two ability rows), every
+            /// line a glyph of the panel's own font: the hidden twin shows it once for the height the exchange reserves.
+            /// </summary>
+            internal void ShowTallest()
+            {
+                _valid = false;
+                Ui.Text(_name, Glyph); Ui.Text(_kind, Glyph); Ui.Text(_stats, Glyph); Ui.Text(_formula, Glyph); Ui.Text(_sell, Glyph);
+                Ui.Show(_stats, true); Ui.Show(_formula, true); Ui.Show(_sell, true);
+                if (_abRow0 != null) Ui.Show(_abRow0, true);
+                if (_abRow1 != null) Ui.Show(_abRow1, true);
+                for (int i = 0; i < _rows.Length; i++)
+                {
+                    Ui.Text(_rows[i], Glyph);
+                    Ui.Show(_rows[i], true);
+                    _rows[i].EnableInClassList("br-card-empty", false);
+                }
+                Ui.Show(Root, true);
+            }
+
+            private const string Glyph = "\u00b7";
+
+            /// <summary>The panel's height as laid out.</summary>
+            internal float Height => Root.layout.height;
         }
 
         /// <summary>Lane B107: one small framed 3D equipment viewport tile inside Equipment won.</summary>
