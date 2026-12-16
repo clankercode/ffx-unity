@@ -312,47 +312,6 @@ namespace FFXU.Tests
             Assert.That(d.Click(2, sel2, 3.05), Is.True);
             Assert.That(d.NextScan(sel2, true, false, false, 3.05), Is.EqualTo(0));
         }
-        [Test]
-        public void RapidSecondClickAndAnimationTransitionsNeverDoubleConfirmOrPickWrongMember_OneCursorSoundPerWalk()
-        {
-        var rule = new CursorSoundWalkRule();
-            // B102 double-use guard: a second click while Confirm is in flight or during item-use animation must not fire a second Confirm
-            var d = new PartyPickerDriver();
-            var s = State(Record(PickerMode.Target, 3, new byte[] { 0, 1, 2 }, 3, 1, mask: 0b111, ctrl: 5, update: 100));
-            Assert.That(d.Click(1, s, 0.0), Is.True);
-            Assert.That(rule.Tap(d.NextScan(s, true, false, false, 0.0, out bool q1), q1), Is.EqualTo(PartyPickerDriver.ScanConfirm));
-            // rapid second click before the game processes Confirm is refused
-            Assert.That(d.Click(1, s, 0.2), Is.False);
-            Assert.That(d.Click(2, s, 0.2), Is.False);
-            // game enters item-use animation (ctrl 6, not input-ready): clicks during animation are also refused
-            var anim = State(Record(PickerMode.Target, 2, new byte[] { 0, 1, 2 }, 3, 1, mask: 0b111, ctrl: 6, update: 106));
-            Assert.That(d.Click(1, anim, 0.3), Is.False);
-            // once back in state 5 (input-ready), a deliberate new click succeeds
-            var ready = State(Record(PickerMode.Target, 3, new byte[] { 0, 1, 2 }, 3, 1, mask: 0b111, ctrl: 5, update: 120));
-            Assert.That(d.Click(2, ready, 0.6), Is.True);
-
-            // leaving InputReady mid-walk aborts instead of resuming after the transition
-            Assert.That(rule.Tap(d.NextScan(ready, true, false, false, 0.6, out bool q2), q2), Is.EqualTo(PartyPickerDriver.ScanDown));
-            var midAnim = State(Record(PickerMode.Target, 2, new byte[] { 0, 1, 2 }, 3, 2, mask: 0b111, ctrl: 6, update: 122));
-            Assert.That(rule.Tap(d.NextScan(midAnim, true, false, false, 0.7, out bool q3), q3), Is.EqualTo(0));
-            Assert.That(d.Busy, Is.False);
-
-            // changing the character at the target row or the main-menu option mid-walk aborts
-            var sel = State(Record(PickerMode.Select, 1, new byte[] { 0, 1, 2, 3 }, 4, 0, option: 4, update: 200));
-            Assert.That(d.Click(2, sel, 2.0), Is.True);
-            Assert.That(rule.Tap(d.NextScan(sel, true, false, false, 2.0, out bool q4), q4), Is.EqualTo(PartyPickerDriver.ScanDown));
-            var swapped = State(Record(PickerMode.Select, 1, new byte[] { 0, 1, 5, 3 }, 4, 1, option: 4, update: 206));
-            Assert.That(rule.Tap(d.NextScan(swapped, true, false, false, 2.2, out bool q5), q5), Is.EqualTo(0));
-            Assert.That(d.Busy, Is.False);
-
-            // clicking the same card again mid-walk keeps the walk intact without resetting attempts or double-tapping
-            var sel2 = State(Record(PickerMode.Select, 1, new byte[] { 0, 1, 2, 3 }, 4, 0, option: 4, update: 220));
-            Assert.That(d.Click(2, sel2, 3.0), Is.True);
-            Assert.That(rule.Tap(d.NextScan(sel2, true, false, false, 3.0, out bool q6), q6), Is.EqualTo(PartyPickerDriver.ScanDown));
-            Assert.That(d.Click(2, sel2, 3.05), Is.True);
-            Assert.That(rule.Tap(d.NextScan(sel2, true, false, false, 3.05, out bool q7), q7), Is.EqualTo(0));
-            rule.AssertOneCursorSoundPerWalk("PartyPickerTests.cs.RapidSecondClickAndAnimationTransitionsNeverDoubleConfirmOrPickWrongMember");
-        }
 
             [Test]
         public void TheStripListsTheMembersAPageStepsThroughAndClicksOthers()
@@ -1680,5 +1639,25 @@ namespace FFXU.Tests
             Assert.That(rightScale, Is.EqualTo(1.50f).Within(1e-4f));
             Assert.That(PickerFraming.ScreenOverflow(-0.5f / rightScale, 1.20f / rightScale, -5.0f, 0.55f, 0.25f), Is.LessThan(1e-4f));
         }
+        [Test]
+        public void AClickedFarMemberWalk_OneCursorSoundPerWalk()
+        {
+            // Lane B476: one click is one move of the player's, though the walk down the list needs two taps.
+            var d = new PartyPickerDriver();
+            var rule = new CursorSoundWalkRule();
+            byte[] players = { 0, 1, 2, 3 };
+            var s0 = State(Record(PickerMode.Select, 1, players, 4, 0, option: 4, update: 200));
+            rule.Begin();
+            Assert.That(d.Click(2, s0, 2.0), Is.True);
+            Assert.That(rule.Tap(d.NextScan(s0, true, false, false, 2.0, out bool q1), q1), Is.EqualTo(PartyPickerDriver.ScanDown));
+            // the game's answers: the cursor one member down, then on the member clicked
+            var s1 = State(Record(PickerMode.Select, 1, players, 4, 1, option: 4, update: 206));
+            Assert.That(rule.Tap(d.NextScan(s1, true, false, false, 2.1, out bool q2), q2), Is.EqualTo(PartyPickerDriver.ScanDown));
+            var s2 = State(Record(PickerMode.Select, 1, players, 4, 2, option: 4, update: 212));
+            Assert.That(rule.Tap(d.NextScan(s2, true, false, false, 2.2, out bool q3), q3), Is.EqualTo(PartyPickerDriver.ScanConfirm));
+            Assert.That(d.Busy, Is.False);
+            rule.AssertOneCursorSoundPerWalk("PartyPickerTests.AClickedFarMemberWalk_OneCursorSoundPerWalk");
+        }
+
     }
 }

@@ -333,6 +333,7 @@ namespace FFXU.Tests
             s.Update += ItemsDriver.SettleUpdates;
             s.CtrlState = 6;
             s.ListCursor = 2;
+            rule.Begin();
             Assert.That(d.ClickGridCell(1, s, 2.5), Is.True);
             Assert.That(rule.Tap(d.NextScan(s, true, false, false, 2.5, out bool q3), q3), Is.EqualTo(ItemsDriver.ScanUp));
             s.Update += ItemsDriver.SettleUpdates;
