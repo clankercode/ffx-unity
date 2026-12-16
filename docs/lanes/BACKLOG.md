@@ -4019,3 +4019,11 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   OK. No owner check (log-only bug). Follow-ups: (a) Rebuild(false) keeps the cursor's index but never scrolls it into
   view when a republish shifts rows above it; (b) the three shown-cursor list views could retry a skipped scroll on the
   next frame.
+- B449 auto-sale-marks LANDED 8ca39ffe3 (6e3a4e0cb; glm54-high review: land with follow-ups, 6 fixes: arrival rule = free
+  slot taken or results-exchange swap only, never during loads/room changes/title/saves; a piece must be one the
+  table holds more of; one unmarked or favourite piece takes its kind off the remembered list (policy change, owner may
+  veto); v1 marks file seeds the list, corrupt/newer file never throws; Lua API 33 handler marks never dropped).
+  Native 956/0/2, EditMode 590/590, x-left devsave 79 PASS. Batch 70 POSTLAND OK. Follow-ups: (a) no live
+  full-inventory swap (gear-exchange self-test never swaps); (b) no shop purchase run (no devsave reaches a shop);
+  (c) a won piece identical to the held one swapped in with a full inventory is invisible to the watch; (d) a marks
+  file from a newer FFXU is rewritten as v2.
