@@ -275,6 +275,8 @@ Pictures at every shape: `--selftest-aspects --assume-focus --aspect-scene=field
 - `--battle=F,G,N` (and `--party=HEX`, eight bytes, the battle party first): the same in that battle. `--pose-summon` then has Yuna summon her first aeon and reports while it arrives. Developer save 12 with `--battle=34,0,0 --party=01000405ff020306` gives Yuna, Tidus and Wakka.
 - `--pose-then=N[,N...]` loads those developer saves one after another in the same process (`--pose-repeat=K` runs the list K times): a long session.
 - `--pose-walk=MAP[,MAP...]` walks the player through the exit to each map number in turn: a room change as a player makes it.
+  With `--pose-watch=S` (lane B447) it walks each room in turn first, then watches: a scene on the way plays (a warp skips it). `--pose-clip-fade` (with `--pose-watch-actor=MODEL` and `--pose-clip=N`) starts
+the 60 fps clip on the update the game starts fading that actor (a cutscene death), during the walk too.
 - `--pose-watch=S` follows a `--loadpack` scene for S seconds instead, with a report after each map change (`--pose-tap` confirms through the talking). With `--pose-tap`, `--pose-fight` also has each fighter attack the first target in a battle, to watch a scene past it. It changes what the game does, so it is opt-in and for a run's own data folder only. It fails within 5 s if a command window stops responding to its presses.
 - `--pose-shots=DIR` saves a picture with each report. A headless run needs `--assume-focus` for the harness's key presses to reach the game.
 - `--pose-garments[=MODELS|all]` (lane B247): with each report, measures the cloth surfaces of the named characters

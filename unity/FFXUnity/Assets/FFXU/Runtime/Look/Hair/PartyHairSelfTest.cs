@@ -543,7 +543,8 @@ namespace FFXU.Runtime.Looks.Hair
 
             // Locate target actor with HairInfo + HairRenderer. Review fix (B198): field models (and swapped HD models)
             // bind their hair a few frames to seconds after the room settles, so a single look missed every field clip;
-            // keep looking for up to ClipTargetWaitSeconds before giving up.
+            // keep looking for up to ClipTargetWaitSeconds before giving up. Lane B442: a replacement model (FFX-2
+            // x2_*) has no HairInfo (its hair is bone chains), so the clip follows its rig's canonical Head bone instead.
             Transform? headBone = null;
             PartyHairMeshInfo? info = null;
             double findUntil = Time.realtimeSinceStartupAsDouble + ClipTargetWaitSeconds;
@@ -569,29 +570,55 @@ namespace FFXU.Runtime.Looks.Hair
                             break;
                         }
                     }
+                    if (world.RigView(f.Actor.Slot) is { Mapped: true } rv
+                        && rv.Bone(Animation.CanonicalRig.Head) is { } rigHead)
+                    {
+                        headBone = rigHead;
+                        break;
+                    }
                 }
                 if (headBone != null || Time.realtimeSinceStartupAsDouble >= findUntil) break;
                 Progress($"waiting for clip target {targetModel}");
                 yield return null;
             }
 
-            if (headBone == null || info == null)
+            if (headBone == null)
             {
-                Debug.LogWarning($"ffx hair-roots: clip target '{targetModel}' not found with HairInfo");
+                Debug.LogWarning($"ffx hair-roots: clip target '{targetModel}' not found with HairInfo or a rig head");
                 yield break;
             }
 
-            // Capture steady close-up camera anchor so character bounce & fringe motion are clear against a fixed frame.
-            Matrix4x4 b2w = headBone.localToWorldMatrix * info.HeadBindPose;
-            Vector3 headCenter = b2w.MultiplyPoint3x4(info.HeadCenterBind);
-            Vector3 faceFwd = b2w.MultiplyVector(new Vector3(0f, 0f, -1f));
+            // Head centre and the face's forward axis: from the hair mesh's bind pose, or (a replacement model) the rig
+            // head bone with the actor root's facing (Unity forward is the face side on the retargeted rigs).
+            Vector3 HeadCentre(Transform hb) => info != null
+                ? (hb.localToWorldMatrix * info.HeadBindPose).MultiplyPoint3x4(info.HeadCenterBind)
+                : hb.position;
+            Vector3 headCenter = HeadCentre(headBone);
+            Vector3 faceFwd;
+            if (info != null)
+                faceFwd = (headBone.localToWorldMatrix * info.HeadBindPose).MultiplyVector(new Vector3(0f, 0f, -1f));
+            else
+                faceFwd = headBone.root != null ? headBone.root.forward : headBone.forward;
             faceFwd.y = 0f;
             if (faceFwd.sqrMagnitude < 1e-6f) faceFwd = Vector3.forward;
             faceFwd.Normalize();
-            Vector3 right = Vector3.Cross(Vector3.up, faceFwd).normalized;
+            // Lane B442: --hair-roots-clip-yaw=DEG turns the view about the head (180 looks at the back hair) and
+            // --hair-roots-clip-dist=D pulls the camera out so a walk and its swinging hair stay in frame.
+            float yawDeg = 15f;
+            if (GameSettings.Arg("hair-roots-clip-yaw") is { Length: > 0 } yawArg
+                && float.TryParse(yawArg, NumberStyles.Float, CultureInfo.InvariantCulture, out float yawParsed))
+                yawDeg = yawParsed;
+            float camDist = ParseFloatArg("hair-roots-clip-dist", 7.8f);
+            Vector3 viewDir = Quaternion.AngleAxis(yawDeg, Vector3.up) * faceFwd;
             // Frame forehead/fringe closely from slightly off-center (15 deg right, slightly above brow).
             Vector3 at = headCenter + Vector3.up * 0.25f;
-            Vector3 from = at + (faceFwd * 0.94f + right * 0.28f + Vector3.up * 0.14f).normalized * 7.8f;
+            Vector3 from = at + (viewDir + Vector3.up * 0.14f).normalized * camDist;
+
+            // Lane B442: --hair-roots-clip-walk drives the leader with the synthetic stick through the clip: a third
+            // standing, a third walking forward, a sixth turning hard, then a stop (the stop's follow-through shows).
+            bool walkClip = GameSettings.Flag("hair-roots-clip-walk");
+            float clipSpeed = ParseFloatArg("hair-roots-clip-speed", 1f);
+            if (clipSpeed != 1f) host.Game?.SetSpeed(clipSpeed);
 
             // Hide battle HUD during close-up so fringe is unobstructed.
             var docs = UnityEngine.Object.FindObjectsByType<UnityEngine.UIElements.UIDocument>(FindObjectsSortMode.None);
@@ -625,12 +652,19 @@ namespace FFXU.Runtime.Looks.Hair
                 {
                     yield return new WaitForEndOfFrame();
                     Progress($"clip capture {fi}/{totalFrames}");
+                    if (walkClip)
+                    {
+                        int third = totalFrames / 3;
+                        GameInput.SyntheticStick = fi < third ? Vector2.zero
+                            : fi < 2 * third ? new Vector2(0f, 1f)
+                            : fi < 2 * third + totalFrames / 6 ? new Vector2(1f, 0.2f)
+                            : Vector2.zero;
+                    }
                     // Review fix (B198): follow the head (fixed view direction), so a walking field character
                     // stays in frame; the bound camera takes effect from the next rendered frame.
                     if (headBone != null)
                     {
-                        Vector3 nowAt = (headBone.localToWorldMatrix * info.HeadBindPose)
-                            .MultiplyPoint3x4(info.HeadCenterBind) + Vector3.up * 0.25f;
+                        Vector3 nowAt = HeadCentre(headBone) + Vector3.up * 0.25f;
                         world.CloseUp = (nowAt + (from - at), nowAt);
                     }
                     var rt = RenderTexture.GetTemporary(Screen.width, Screen.height, 0, RenderTextureFormat.ARGB32);
@@ -691,6 +725,8 @@ namespace FFXU.Runtime.Looks.Hair
             }
             finally
             {
+                if (walkClip) GameInput.SyntheticStick = Vector2.zero;
+                if (clipSpeed != 1f) host.Game?.SetSpeed(1.0);
                 for (int i = 0; i < activeRts.Count; i++)
                     if (activeRts[i] != null) RenderTexture.ReleaseTemporary(activeRts[i]);
                 activeRts.Clear();
