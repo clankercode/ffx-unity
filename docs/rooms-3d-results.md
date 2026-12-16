@@ -52,6 +52,26 @@ floor, or a gap opens behind a nearer layer, by more than 2 PS2 pixels (about 5 
   translation (a sway or a lean). Walking the camera needs layers split and filled (inpainted) behind, or authored
   meshes through the dressing hook.
 
+## Actors in front of painted props (lane B437 `npc-over-2d`)
+
+Owner report: in `genk06` (map 235) an NPC behind the stall's counter is drawn in front of it. That matches the game.
+Each layer is drawn at view depth 10·z, and scene 0 paints the stall and pole into layer 1 (z 280, depth 2800), while
+the NPC stands at depth 285. Only scene 1, the close-up, has the pole and counter as cut-outs (z 12, depth 120).
+Tests in `MapLayersTests` pin this: `ALayerIsDrawnAtTenTimesItsZ`,
+`Genk06TheStallsBackdropIsBehindTheNpcAndOnlyTheCloseUpsCutOutHidesHim` and `LayersDrawFarFirstAfterTheOpaqueWorld`.
+
+How the census works: walk-mesh stand-ins are sampled at the feet and at +7.5 and +15 units, in all 78 rebuilt rooms.
+A stand-in counts as "far-front" when the nearest opaque layer behind it is at least 2× its depth. It counts as
+"covered" when another scene's cut-out plane (a layer nearer than that scene's farthest walk depth), placed at 10·z,
+crosses the eye-to-actor ray on an opaque texel.
+
+- 77 of 78 rooms have actors in front of a far painted backdrop (all except `klyt02`).
+- 24 rooms have more than one scene. Hiding actors behind cut-outs taken from another camera (option B, waiting on
+  the owner) would cover some actors in 20 of the 24: `hiku00` 62 %, `hiku20` 62 %, `hiku05` 55 %, `ikai01` 38 %,
+  `znkd00` 28 %, `kami02` 19 %, `bvyt06` 15 %, `znkd12` 13 %, `hiku02` 11 %, `luca04` 11 %, `mtgz03`, `genk06`,
+  `mcfr09` 3 %, and 1 % or less in `swin04`, `bvyt04`, `slik04`, `azit00`, `genk13`, `kami01` and `sins00`.
+  `bvyt02`, `genk02`, `zkrn03` and `zkrn06` have no covered stand-ins.
+
 ## Checks
 
 EditMode `Rooms3DTests` 10/10 (full suite 1984/1976/0/8 on the shared shader change); sweep `7 15 27` 3/3 exact;

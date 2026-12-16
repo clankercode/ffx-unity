@@ -24,6 +24,26 @@ namespace FFXU.Runtime
         /// <see cref="StateView3D"/>'s 3D Hor+ projection at every window shape.
         /// </summary>
         internal const float PaintingAspect = 16f / 9f;
+
+        /// <summary>
+        /// Lane B437 (npc-over-2d): the order the painted layers draw in, far first: the larger depth (mesh z; the
+        /// game draws a layer at view depth <c>10 z</c>) first, then the lower layer id. With depth testing on, an
+        /// actor is hidden only by a layer nearer than itself, so a counter painted into a far backdrop layer (genk06
+        /// scene 0: layer 1 at z 280) cannot hide one standing behind it; only a cut-out layer can.
+        /// </summary>
+        internal static int FarFirst(float depthA, int idA, float depthB, int idB)
+        {
+            int cmp = depthB.CompareTo(depthA);
+            return cmp != 0 ? cmp : idA.CompareTo(idB);
+        }
+
+        /// <summary>
+        /// Lane B437: the render queue of the <paramref name="farFirstIndex"/>-th layer (far first). Room layers queue
+        /// from 2501, after the opaque map (2000, far shell 1990) and the rebuilt room's planes (2010+) and floor
+        /// (2450): the game's own order, the 2D pass after the opaque world, depth sorting the rest. UI prerender
+        /// overlays queue from 3900, after the world's effects.
+        /// </summary>
+        internal static int LayerQueue(int farFirstIndex, bool uiOverlay) => (uiOverlay ? 3900 : 2501) + farFirstIndex;
         private static readonly Regex LayerName = new(@"scene(\d+)layer(\d+)", RegexOptions.CultureInvariant);
         private string _wanted = "", _pending = "", _ready = "", _shown = "", _logicalLevel = "";
         private Task<ClassicLibrary.Instance?>? _task;
@@ -435,11 +455,7 @@ namespace FFXU.Runtime
                 var single = _layers[0];
                 _isFullScreenSingleOverlay = IsFullScreenOverlayLayer(single.PxMin, single.PxMax, single.PyMin, single.PyMax);
             }
-            _layers.Sort((a, b) =>
-            {
-                int cmp = b.Depth.CompareTo(a.Depth);
-                return cmp != 0 ? cmp : a.Id.CompareTo(b.Id);
-            });
+            _layers.Sort((a, b) => FarFirst(a.Depth, a.Id, b.Depth, b.Id));
             _farFirst.Clear();
             foreach (var l in _layers) if (l.Renderer is { } r) _farFirst.Add(r);
             if (_lib != null) _animations = TextureAnimations.Load(_lib, "map2d", level);
@@ -535,10 +551,9 @@ namespace FFXU.Runtime
                 _map = s.World.Map;
                 _lastUiOverlay = uiOverlay;
                 bool atc = !uiOverlay && Array.IndexOf(BlendedMaps, _map) < 0;
-                int baseQueue = uiOverlay ? 3900 : 2501;
                 for (int i = 0; i < _layers.Count; i++)
                     foreach (var mat in _layers[i].Renderer!.sharedMaterials)
-                        if (mat != null) ClassicMaterials.LayerPass(mat, atc, baseQueue + i, uiOverlay);
+                        if (mat != null) ClassicMaterials.LayerPass(mat, atc, LayerQueue(i, uiOverlay), uiOverlay);
                 _rebuilt?.SyncCuts();
             }
             float aspect = CurrentAspect();
