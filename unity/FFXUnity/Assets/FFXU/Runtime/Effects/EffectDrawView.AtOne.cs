@@ -91,22 +91,112 @@ namespace FFXU.Runtime.Effects
         // lane B331: runtime flickering-light rule (zero allocations per capture)
         private readonly FlickerLightClassifier _flicker = new();
         private Func<int, bool> _placedByMatrixFn;
-        // lane B331: remember draw keys and exclusive ppp program pointers of AtOne effects in the current room so
-        // a draw whose ppp object expires before fxowner's update-end snapshot (owner == 0) is still owned by AtOne
-        // and never double-drawn in Build as a one-update bright flash at >1x
-        private readonly HashSet<ulong> _atKeys = new(512);
-        private readonly HashSet<uint> _atProgs = new(64);
-        private readonly HashSet<uint> _nonAtProgs = new(64);
+        // lane B423 (replaces B331's key and program sets): a draw whose ppp object is gone before fxowner's update-end
+        // snapshot has no owner (a particle born and gone between two updates, or drawn in the update it dies). Its
+        // effect is the one whose draws of the same ppp program (the key's low word) were nearest, which the room keeps
+        // from the owned draws of every capture while the setting is on, at every speed. Nothing here is cleared by a
+        // speed switch or a newly found light, and nothing fills up: only a new room starts it again. B331 kept the
+        // particles' own keys (a new one for every particle, 512 at most, never pruned: full within a second at ×3 in
+        // mtgz07, after which every new particle of a held light went to the game's clock) and cleared them on each
+        // switch, which is why going to ×1 and back "fixed" it for a few seconds.
+        private struct ProgPlace
+        {
+            public uint Prog;
+            public string Id;
+            public Vector3 Min, Max;
+            // its last owned draw was taken by a look that stands in for it (falls, underwater, a replacement)
+            public bool Replaced;
+            public int Next;
+        }
+        private const int MaxPlaces = 4096;
+        private ProgPlace[] _places = new ProgPlace[256];
+        private int _placeCount;
+        private readonly Dictionary<uint, int> _placeHead = new(256);
 
         private bool PlacedByMatrixAt(int drawIndex) => _owners.PlacedByMatrixAt(drawIndex);
         private bool IsAtOneEffect(string id) => AlwaysAtOne.Effect(id) || _flicker.IsFlickering(id);
-        private bool IsAtOneDraw(string id, ulong key)
+        /// <summary>Whether draw <paramref name="d"/> of frame <paramref name="f"/> (owner <paramref name="id"/>, null: none) plays on the 1x clock.</summary>
+        private bool IsAtOneDraw(string id, Frame f, in Draw d)
         {
             if (id != null) return IsAtOneEffect(id);
-            if (key == 0) return false;
-            if (_atKeys.Contains(key)) return true;
-            uint prog = (uint)key;
-            return _atProgs.Contains(prog) && !_nonAtProgs.Contains(prog);
+            if (d.Key == 0) return false;
+            if (!FirstPoint(f, d, out var at)) return HeldByProgram((uint)d.Key);
+            string owner = PlaceOwner((uint)d.Key, at, out bool replaced);
+            return owner != null && !replaced && IsAtOneEffect(owner);
+        }
+
+        /// <summary>A draw without a place to go by: on the 1x clock when every effect seen drawing its program is.</summary>
+        private bool HeldByProgram(uint prog)
+        {
+            if (!_placeHead.TryGetValue(prog, out int at)) return false;
+            for (; at >= 0; at = _places[at].Next)
+                if (_places[at].Replaced || !IsAtOneEffect(_places[at].Id)) return false;
+            return true;
+        }
+
+        private static bool FirstPoint(Frame f, in Draw d, out Vector3 point)
+        {
+            int end = Math.Min(d.First + Math.Min(d.VisibleVertices, 4), f.Positions?.Length ?? 0);
+            for (int v = Math.Max(d.First, 0); v < end; v++)
+            {
+                point = f.Positions[v];
+                if (ValidPoint(point)) return true;
+            }
+            point = default;
+            return false;
+        }
+
+        /// <summary>The effect whose draws of <paramref name="prog"/> came nearest <paramref name="point"/> in this room (null: none seen).</summary>
+        private string PlaceOwner(uint prog, Vector3 point, out bool replaced)
+        {
+            replaced = false;
+            if (!_placeHead.TryGetValue(prog, out int at)) return null;
+            string best = null;
+            float bestDistance = float.MaxValue, bestSize = float.MaxValue;
+            for (; at >= 0; at = _places[at].Next)
+            {
+                ref var e = ref _places[at];
+                float dx = Mathf.Max(0f, Mathf.Max(e.Min.x - point.x, point.x - e.Max.x));
+                float dy = Mathf.Max(0f, Mathf.Max(e.Min.y - point.y, point.y - e.Max.y));
+                float dz = Mathf.Max(0f, Mathf.Max(e.Min.z - point.z, point.z - e.Max.z));
+                float distance = dx * dx + dy * dy + dz * dz;
+                float size = (e.Max - e.Min).sqrMagnitude;
+                if (distance < bestDistance || (distance == bestDistance && size < bestSize))
+                {
+                    best = e.Id; replaced = e.Replaced; bestDistance = distance; bestSize = size;
+                }
+            }
+            return best;
+        }
+
+        /// <summary>Lane B423: notes where each owned draw of the capture is, by its effect and ppp program. No allocations once the room's pairs are known.</summary>
+        private void LearnPlaces()
+        {
+            string level = _level ?? "";
+            var draws = Capture.Draws;
+            for (int i = 0; i < draws.Count; i++)
+            {
+                var d = draws[i];
+                if (d.Key == 0) continue;
+                string id = _owners.IdAt(i, level);
+                if (id == null || !FirstPoint(Capture, d, out var point)) continue;
+                uint prog = (uint)d.Key;
+                bool known = _placeHead.TryGetValue(prog, out int head);
+                int at = known ? head : -1;
+                while (at >= 0 && !string.Equals(_places[at].Id, id, StringComparison.Ordinal)) at = _places[at].Next;
+                if (at < 0)
+                {
+                    if (_placeCount >= MaxPlaces) continue;
+                    if (_placeCount == _places.Length) Array.Resize(ref _places, Math.Min(MaxPlaces, _places.Length * 2));
+                    at = _placeCount++;
+                    _places[at] = new ProgPlace { Prog = prog, Id = id, Min = point, Max = point, Next = known ? head : -1 };
+                    _placeHead[prog] = at;
+                }
+                ref var e = ref _places[at];
+                e.Min = Vector3.Min(e.Min, point);
+                e.Max = Vector3.Max(e.Max, point);
+                e.Replaced = IsAtOneEffect(id) && AtOneReplaced(i, id, d);
+            }
         }
         private bool AtOneReplaced(int drawIndex, string id, Draw d) =>
             FallTaken(id, d)
@@ -117,9 +207,9 @@ namespace FFXU.Runtime.Effects
         private void FlickerReset()
         {
             _flicker.Reset();
-            _atKeys.Clear();
-            _atProgs.Clear();
-            _nonAtProgs.Clear();
+            for (int i = 0; i < _placeCount; i++) _places[i].Id = null;
+            _placeCount = 0;
+            _placeHead.Clear();
         }
 
         /// <summary>Lane B331: runs the flickering-light classifier on the freshly decoded capture and updates AtOne key memory.</summary>
@@ -127,34 +217,9 @@ namespace FFXU.Runtime.Effects
         {
             if (!AlwaysAtOne.On) return;
             _flicker.Observe(Capture, _idOfFn ??= IdOf, _placedByMatrixFn ??= PlacedByMatrixAt);
-            if (_flicker.Changed)
-            {
-                _atKeys.Clear();
-                _atProgs.Clear();
-                _nonAtProgs.Clear();
-                if (_atActive) _pending = true;
-            }
-            if (!_atActive) return;
-            for (int i = 0; i < Capture.Draws.Count; i++)
-            {
-                ulong key = Capture.Draws[i].Key;
-                if (key == 0) continue;
-                string id = _owners.IdAt(i, _level ?? "");
-                if (id == null) continue;
-                uint prog = (uint)key;
-                if (IsAtOneEffect(id))
-                {
-                    if (!AtOneReplaced(i, id, Capture.Draws[i]))
-                    {
-                        if (_atKeys.Count < 512) _atKeys.Add(key);
-                        if (_atProgs.Count < 64) _atProgs.Add(prog);
-                    }
-                }
-                else
-                {
-                    if (_nonAtProgs.Count < 64) _nonAtProgs.Add(prog);
-                }
-            }
+            // a newly found light joins the 1x clock from this capture on; what was held stays held (lane B423)
+            if (_flicker.Changed && _atActive) _pending = true;
+            LearnPlaces();
         }
 
         /// <summary>For the checks: the game ticks the listed effects have played through (30 a wall second whatever the speed).</summary>
@@ -177,7 +242,7 @@ namespace FFXU.Runtime.Effects
                 if (!_atActive)
                 {
                     string id = _owners.IdAt(i, _level ?? "");
-                    if (!IsAtOneDraw(id, f.Draws[i].Key) || AtOneReplaced(i, id, f.Draws[i])) continue;
+                    if (!IsAtOneDraw(id, f, f.Draws[i]) || AtOneReplaced(i, id, f.Draws[i])) continue;
                 }
                 var d = f.Draws[i];
                 draws++;
@@ -264,7 +329,6 @@ namespace FFXU.Runtime.Effects
         {
             // the kept states go with the room, the stopped effect or the switch: nothing is held for later
             _atStates.Clear(); _atPool.Clear(); _atLatest.Clear(); _atMix.Clear(); _atParts.Clear();
-            _atKeys.Clear(); _atProgs.Clear(); _nonAtProgs.Clear();
             _atLatestTicks = double.NaN; _atHead.Stop(); _lastShownTicks = double.NaN;
             _atGpuBlended = false; _atBlendWeight = 1f;
             _atUploadedTickA = _atUploadedTickB = _atUploadedFade = double.NaN;
@@ -285,9 +349,9 @@ namespace FFXU.Runtime.Effects
             for (int i = 0; i < Capture.Draws.Count; i++)
             {
                 string id = _owners.IdAt(i, _level);
-                if (IsAtOneDraw(id, Capture.Draws[i].Key) && !AtOneReplaced(i, id, Capture.Draws[i])) CopyDraw(Capture, Capture.Draws[i], _atLatest);
+                if (IsAtOneDraw(id, Capture, Capture.Draws[i]) && !AtOneReplaced(i, id, Capture.Draws[i])) CopyDraw(Capture, Capture.Draws[i], _atLatest);
             }
-            if (_atLatest.Draws.Count == 0) { AtOneReset(); return; }
+            if (_atLatest.Draws.Count == 0) { if (_atHead.Running) _atEmptyResets++; AtOneReset(); return; }
             // lane B261: withhold held tail slots so AppendBlend never blends from them on the next state
             GrowthHold.WithholdHeld(_atLatest.Draws, _atLatest.Positions);
             // the game's clock went back in the same room (a load, a script's pin): start again from this state, or
@@ -302,6 +366,7 @@ namespace FFXU.Runtime.Effects
             _atLatestTicks = ticks; _atLatestUpdate = Capture.Update;
             if (!_atHead.Running)
             {
+                _atStarts++;
                 _atHead.Start(ticks); Keep(_atLatest, ticks, Capture.Update);
                 // drawn from this frame on (AtOneFrame has already run this frame)
                 AtOneDraw(Capture.Update);
@@ -607,10 +672,14 @@ namespace FFXU.Runtime.Effects
         private bool FallTaken(string id, Draw d) => _fallsHidden && Looks.FallingWater.FallingWaterRules.Effect(id) && CanTakeFall(d, Capture.Blends);
 
         /// <summary>Whether Build leaves draw <paramref name="id"/>/<paramref name="key"/> out: a listed or rule-classified flickering light while it plays on its own clock.</summary>
-        private bool AtOneSkips(string id, ulong key) => _atActive && IsAtOneDraw(id, key);
+        private bool AtOneSkips(string id, in Draw d) => _atActive && IsAtOneDraw(id, Capture, d);
 
-        /// <summary>Lane B331, for EditMode tests: exposes <see cref="AtOneSkips"/>.</summary>
-        internal bool AtOneSkipsForTest(string id, ulong key) => AtOneSkips(id, key);
+        /// <summary>Lane B331, for EditMode tests: whether Build leaves out a draw of <paramref name="id"/> with <paramref name="key"/> (no place: by its program alone).</summary>
+        internal bool AtOneSkipsForTest(string id, ulong key) =>
+            _atActive && (id != null ? IsAtOneEffect(id) : key != 0 && HeldByProgram((uint)key));
+
+        /// <summary>Lane B423, for EditMode tests: whether Build leaves out draw <paramref name="index"/> of the capture (its owner as decoded).</summary>
+        internal bool AtOneSkipsDrawForTest(int index) => AtOneSkips(_owners.IdAt(index, _level ?? ""), Capture.Draws[index]);
 
         /// <summary>Lane B331, for census and tests: whether effect <paramref name="id"/> is currently put at 1×.</summary>
         internal bool IsAtOneForCensus(string id) => AlwaysAtOne.On && IsAtOneEffect(id);
@@ -622,9 +691,14 @@ namespace FFXU.Runtime.Effects
         internal bool AtOneActiveForTest(double speed) => AlwaysAtOne.On && UpdateCursor.Steps(speed);
 
         /// <summary>Lane B261, for EditMode tests: feeds Capture into the real always-1x pipeline (GrowthHold + AtOneTake + Keep).</summary>
-        internal void AtOneTakeForTest(string level, uint[] ownerWords, double ticks, Texture2D texture, uint[] ownerFlags = null)
+        internal void AtOneTakeForTest(string level, uint[] ownerWords, double ticks, Texture2D texture, uint[] ownerFlags = null,
+            double? speed = null)
         {
-            _atActive = AlwaysAtOne.On;
+            // lane B423: a speed given switches the 1x clock as AtOneFrame does (×1: off, above: on, a change resets the
+            // playback); none keeps the old meaning (on while the setting is)
+            bool active = speed.HasValue ? AlwaysAtOne.On && UpdateCursor.Steps(speed.Value) : AlwaysAtOne.On;
+            if (speed.HasValue && active != _atActive) { _atActive = active; AtOneReset(); }
+            _atActive = active;
             _level = level;
             int placeCount = ownerFlags != null ? ownerWords.Length : 0;
             int need = 4 + 4 * ownerWords.Length + 20 * placeCount;
@@ -676,6 +750,37 @@ namespace FFXU.Runtime.Effects
         {
             _atMix.Clear();
             AppendBlend(a, b, w, span, share);
+        }
+
+        /// <summary>
+        /// Lane B423, for the room check: what the always-1x clock holds now (effects the rule picked, remembered draw
+        /// keys and programs) and the draws of the shown capture the game's clock draws although they belong to an
+        /// always-1x effect's program (unowned at the update's end: a particle born and gone between two updates).
+        /// </summary>
+        // lane B423, for the room check: how often the 1x clock started again, and how often a capture with none of its
+        // draws dropped it while it ran
+        private int _atStarts, _atEmptyResets;
+        internal (int Starts, int EmptyResets) AtOneRestartsForTest => (_atStarts, _atEmptyResets);
+
+        internal (int Rule, int Places, int HeldPlaces, int Unowned, int UnownedHeldProgs, int AtGameSpeed) AtOneHoldForTest()
+        {
+            int held = 0;
+            for (int i = 0; i < _placeCount; i++) if (IsAtOneEffect(_places[i].Id)) held++;
+            int unowned = 0, ofHeld = 0, atGameSpeed = 0;
+            for (int i = 0; i < Capture.Draws.Count; i++)
+            {
+                var d = Capture.Draws[i];
+                if (d.Key == 0 || _owners.IdAt(i, _level ?? "") != null) continue;
+                unowned++;
+                // a held light's by place (the nearest effect drawing its program is held), as Build decides it; one
+                // whose effect a Remastered look stands in for is that look's, not the 1x clock's
+                bool replaced = false;
+                string owner = FirstPoint(Capture, d, out var point) ? PlaceOwner((uint)d.Key, point, out replaced) : null;
+                if (owner == null || replaced || !IsAtOneEffect(owner)) continue;
+                ofHeld++;
+                if (_atActive && !AtOneSkips(null, d)) atGameSpeed++;
+            }
+            return (_flicker.FlickeringCount, _placeCount, held, unowned, ofHeld, atGameSpeed);
         }
 
         internal int AtOneMeshUploadsForTest => _atMeshUploads;

@@ -335,6 +335,8 @@ namespace FFXU.Runtime
         private readonly List<(double Speed, int Fps, double Listed, double Game)> _rates = new();
         // lane B267: listed always-1x draws taken by Remastered falling-water across measurements
         private int _fallTakenFrames, _fallTakenDraws;
+        // lane B423 (--room-anim-atone-log): the first measurement where a held light's draw went to the game's clock
+        private string? _heldAtGameSpeed;
 
         /// <summary>
         /// Lane B43: the always-1x list's effects advance 30 game ticks a wall second at every speed (the game's own
@@ -367,7 +369,7 @@ namespace FFXU.Runtime
                     error ??= FormattableString.Invariant($"the game's clock ran {r.Game:F1} ticks a second at x{r.Speed:0.##} (x1: {one.Game:F1}): the speed did not take");
             }
             summary.Append(text);
-            return error;
+            return error ?? _heldAtGameSpeed;
         }
 
         /// <summary>A sum over the game's light values (the scene's colour scale, ambient, fog and character lights): one
@@ -462,6 +464,9 @@ namespace FFXU.Runtime
             var objCsv = objIds.Count > 0 ? new StringBuilder("frame,wall_s,update,alpha,speed,obj_id,mesh,drawn,interp,game_ex,game_ey,game_ez,drawn_ex,drawn_ey,drawn_ez,ang_diff_deg,game_px,game_py,game_pz,drawn_px,drawn_py,drawn_pz,w0,w1,w2,w3,w4,w5,w6,w7,w11\n") : null;
             var camHold = ApplyRoomAnimCam(gameObject);
             var listedTrace = new List<(double T, double Val)>(512);
+            // lane B423: --room-anim-atone-log logs once a wall second what the always-1x clock holds
+            bool atoneLog = GameSettings.Flag("room-anim-atone-log");
+            int atoneSecond = -1, leakFrames = 0, leakDraws = 0;
             while (Time.realtimeSinceStartupAsDouble - start < seconds || kept.Count < shots)
             {
                 yield return new WaitForEndOfFrame();
@@ -512,6 +517,18 @@ namespace FFXU.Runtime
                 double look = s != null ? LookSum(s.Look) : 0;
                 if (frames > 0 && look != lastLook) lookChanges++;
                 lastLook = look;
+                if (atoneLog && draw != null)
+                {
+                    var hold = draw.AtOneHoldForTest();
+                    if (hold.AtGameSpeed > 0) { leakFrames++; leakDraws += hold.AtGameSpeed; }
+                    int second = (int)(Time.realtimeSinceStartupAsDouble - start);
+                    if (second != atoneSecond)
+                    {
+                        atoneSecond = second;
+                        Debug.Log(FormattableString.Invariant(
+                            $"ffx selftest room-anim at-one [{label}] t={second}s: active {draw.AtOneActive}, rule {hold.Rule} effect(s), program places {hold.Places} ({hold.HeldPlaces} held), unowned draws {hold.Unowned} ({hold.UnownedHeldProgs} of a held program, {hold.AtGameSpeed} at game speed); frames so far with a leak {leakFrames} ({leakDraws} draws); clock starts {draw.AtOneRestartsForTest.Starts}, emptied {draw.AtOneRestartsForTest.EmptyResets}, jumps {draw.AtOneJumps}"));
+                    }
+                }
                 var (listedDraws, listedSum) = draw != null ? ListedSum(draw) : (0, 0.0);
                 if (listedDraws > 0)
                 {
@@ -572,6 +589,22 @@ namespace FFXU.Runtime
             string periodNote = flickerPeriod > 0
                 ? FormattableString.Invariant($" flicker period {flickerPeriod:F2} s ({1.0 / flickerPeriod:F2} Hz),")
                 : "";
+            // lane B423: a long measurement's period per 10 s window (a lapse a few seconds in shows here), and the
+            // frames where an always-1x effect's draw went to the game's clock
+            if (atoneLog)
+            {
+                var windows = new StringBuilder();
+                for (double w0 = 0; w0 + 5 <= elapsed; w0 += 10)
+                {
+                    var part = listedTrace.FindAll(p => p.T >= w0 && p.T < w0 + 10);
+                    double p = EstimatePeriodSeconds(part);
+                    windows.Append(FormattableString.Invariant($" {w0:F0}-{w0 + 10:F0}s {(p > 0 ? p.ToString("F2", CultureInfo.InvariantCulture) : "-")}"));
+                }
+                periodNote += FormattableString.Invariant($" period by 10 s:{windows}, frames with an always-1x draw at game speed {leakFrames} ({leakDraws} draws),");
+                if (leakFrames > 0)
+                    _heldAtGameSpeed ??= FormattableString.Invariant(
+                        $"{leakDraws} draw(s) of a held light went to the game's clock in {leakFrames} frame(s) at x{speed:0.##} (cap {fps})");
+            }
             string line = FormattableString.Invariant($" {(speed > 0 ? $"x{speed:0.##} " : "")}speed running {host.Game?.RunningSpeed:0.##}, game clock {gameSeconds / elapsed:F2} s a second, {ticks:F0} logic ticks ({(updates > 0 ? ticks / updates : 0):F2} an update), light values changed {lookChanges} time(s), always-1x effects drawn in {listedFrames} frame(s){takenNote},{periodNote} changed {listedChanges} time(s), {sourceChanges} source change(s), the source's game ticks {listedRate:F1} a second (head {headRate:F1}), {jumps} jump(s) to the newest;")
                 + $" cap {fps}: {frames} frames in {elapsed:F2} s ({frames / elapsed:F1} fps), {updates} game updates, {empty} frame(s) with no effect drawn, {behind} with a capture older than the update shown, {_meshWarnings - warnings} refused mesh upload(s), "
                 + $"{seen.Count} texture animation(s) (the most frames one showed: {most}; {changes} change(s) of a frame);";
