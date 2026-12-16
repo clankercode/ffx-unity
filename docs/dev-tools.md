@@ -1172,6 +1172,13 @@ The game's message windows fade by the game's own opening and closing: the drawn
   hint's block (lane B361's, as the swim hint is). Still names stay `prompt-{keyboard,xbox,playstation}.png`;
   `--look=classic|remastered` picks the look. Add `--prompt-pitched` to draw the line in a window laid out at the
   game's line pitch, as a blitzball list's window is.
+- **Button code census (lane B403): `tools/button-codes.py`.** Run it as
+  `tools/button-codes.py --game-dir "$(tools/find-game.sh)" [--check] [--shapes] [--json PATH]`: it reads
+  every shipped text table straight from the game's archive (read-only: the event and battle message tables
+  and the kernel string areas, 8 languages) and counts each button icon code (`{0b:c}`: 2622 in 18 arguments,
+  all one FFXU draws an icon for). `--check` exits 1 when the game uses a code FFXU does not know
+  (`ButtonCodes.cs`), so a new table can never add one unseen; `--shapes` counts the codes by how their line's
+  keys sit (a key-hint block, a list in columns, a sentence). Nothing is written outside `--json`.
 
 
 ## Battle results backdrop check
