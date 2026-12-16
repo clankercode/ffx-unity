@@ -320,6 +320,19 @@ namespace FFXU.Tests
             return (H(lead + string.Join("\n", Enumerable.Repeat("0", lines))) - H(lead + "0")) / (lines - 1);
         }
 
+        [Test]
+        public void ThePromptStylesFlagsAreReadAsFlags()
+        {
+            // the check's --prompt-bare and --prompt-pitched stand alone on the command line: read as values'
+            // names they were never set, and every "bare" and "pitched" still showed a plate at the text's own pitch
+            Assert.That(ButtonPromptTest.StyleFor(new[] { "ffxu", "--prompt-line=x", "--prompt-bare" }),
+                Is.EqualTo((true, false)), "a flag that stands alone");
+            Assert.That(ButtonPromptTest.StyleFor(new[] { "ffxu", "--prompt-pitched", "--ui-scale=1",
+                "--prompt-line=x" }), Is.EqualTo((false, true)), "the other one, wherever it stands");
+            Assert.That(ButtonPromptTest.StyleFor(new[] { "ffxu", "--prompt-line=x", "--prompt-bare=1" }),
+                Is.EqualTo((false, false)), "a value is not the flag");
+        }
+
         /// <summary>
         /// A window laid out at the game's line pitch (a blitzball list's, lane B167): its lines are a pitch tag's
         /// apart, the tag's measure and not the window's rows, and its first line's baseline is the font's natural
