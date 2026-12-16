@@ -284,6 +284,10 @@ namespace FFXU.Runtime
             ui.Pause.Options.TryRowEnabledForTest(UI.OptionsPanel.GraphicsPage, "Yuna", out bool yunaEn, out bool yunaGrey);
             ui.Pause.Options.TryRowEnabledForTest(UI.OptionsPanel.GraphicsPage, "Rikku", out bool rikkuEn, out bool rikkuGrey);
             bool avail = ModelDetailSettings.X2ArchiveAvailable;
+            // lane B439: the Yuna row is FFX / FFX-2 / Wedding dress; only FFX-2 needs the archive.
+            ui.Pause.Options.TryChoiceAvailableForTest(UI.OptionsPanel.GraphicsPage, "Yuna", 0, out bool yunaFfxOk);
+            ui.Pause.Options.TryChoiceAvailableForTest(UI.OptionsPanel.GraphicsPage, "Yuna", 1, out bool yunaX2Ok);
+            ui.Pause.Options.TryChoiceAvailableForTest(UI.OptionsPanel.GraphicsPage, "Yuna", 2, out bool yunaWedOk);
 
             if (_shotDir.Length > 0)
             {
@@ -291,19 +295,19 @@ namespace FFXU.Runtime
                 yield return SavePng(Path.Combine(Path.GetFullPath(_shotDir), $"{_prefix}-settings-graphics.png"));
             }
 
-            bool ok = hasYuna && hasRikku;
+            bool ok = hasYuna && hasRikku && yunaEn && !yunaGrey && yunaFfxOk && yunaWedOk && yunaX2Ok == avail;
             if (avail)
             {
-                ok &= yunaEn && rikkuEn && (yunaTxt.Contains("FFX") && !yunaTxt.Contains("not found"))
+                ok &= rikkuEn && !yunaTxt.Contains("not found")
                     && (rikkuTxt.Contains("FFX") && !rikkuTxt.Contains("not found"));
             }
             else
             {
-                ok &= !yunaEn && !rikkuEn && yunaGrey && rikkuGrey
-                    && yunaTxt.Contains(ModelDetailSettings.MissingX2DataLabel)
-                    && rikkuTxt.Contains(ModelDetailSettings.MissingX2DataLabel);
+                // Without the archive the wedding dress stays pickable; only the FFX-2 button (and Rikku's row) grey out.
+                ok &= !rikkuEn && rikkuGrey && rikkuTxt.Contains(ModelDetailSettings.MissingX2DataLabel);
             }
-            Finish(ok, $"x2Avail={avail} yuna=\"{yunaTxt}\"(en={yunaEn},grey={yunaGrey}) rikku=\"{rikkuTxt}\"(en={rikkuEn},grey={rikkuGrey})");
+            Finish(ok, $"x2Avail={avail} yuna=\"{yunaTxt}\"(en={yunaEn},grey={yunaGrey},buttons ffx={yunaFfxOk}"
+                + $" x2={yunaX2Ok} wedding={yunaWedOk}) rikku=\"{rikkuTxt}\"(en={rikkuEn},grey={rikkuGrey})");
         }
 
         private IEnumerator VerifyLiveSequence(GameHost host, StateView3D world)
@@ -549,7 +553,7 @@ namespace FFXU.Runtime
                 foreach (var a in snap.Actors)
                 {
                     string? vis = world.VisualModelName(a.Slot);
-                    if (GameStateView.Drawn(a) && world.IsModelSwapped(a.Slot) && !ModelDetailSettings.IsX2Model(vis))
+                    if (GameStateView.Drawn(a) && world.IsModelSwapped(a.Slot) && !ModelDetailSettings.IsCanonicalSwapModel(vis))
                     {
                         if (paused) host.Game?.SetPaused(false);
                         Finish(false, $"battle rule violated: {a.Model}#{a.Slot} was swapped to {vis} in battle");
