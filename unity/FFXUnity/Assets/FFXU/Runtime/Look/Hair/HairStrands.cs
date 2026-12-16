@@ -426,8 +426,12 @@ namespace FFXU.Runtime.Looks.Hair
     {
         internal const float MaxSubstep = 1f / 60f;
         internal const int MaxSubsteps = 16;
-        /// <summary>Spring towards the gravity-relative rest shape ((rad/s)^2), root to tip, and the damping ratio.</summary>
-        internal const float StiffRoot = 70f, StiffTip = 26f, Damping = .55f;
+        /// <summary>
+        /// Spring towards the gravity-relative rest shape ((rad/s)^2), root to tip, and the damping ratio. Lane B442:
+        /// softer and less damped than B305's 70/26/.55 (the owner found Rikku's HD braids "very stiff"): a body move
+        /// now swings the braid past its rest shape and back for about a second and a half, still the same at 30-240 fps.
+        /// </summary>
+        internal const float StiffRoot = 50f, StiffTip = 18f, Damping = .45f;
         /// <summary>How much each segment re-hangs under gravity when the head turns away from upright, root to tip.</summary>
         internal const float HangRoot = .5f, HangTip = 1f;
         /// <summary>A node further than this many strand lengths from its target means a teleport or a cut: reset.</summary>
