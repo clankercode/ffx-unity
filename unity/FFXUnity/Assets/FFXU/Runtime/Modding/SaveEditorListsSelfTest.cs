@@ -134,6 +134,15 @@ namespace FFXU.Modding
             yield return OpenModsPage(ui);
             if (_done) yield break;
             var page = ui.Pause.ModsViewForTest;
+            // Two mods are bundled here, so the Mods page lists them first (one mod opens its actions at once).
+            if (!page.IsRichActions)
+            {
+                int modRow = FindRow(page, "Save Editor");
+                if (modRow < 0) { Finish(false, "the Save Editor mod is not on the Mods page"); yield break; }
+                page.Select(modRow, true);
+                yield return Wait(() => page.IsRichActions, 3.0);
+                yield return WaitFrames(4);
+            }
             if (page.IsSectionLocked("items-key-primers") != true || page.IsSectionCollapsed("items-key-primers") != true)
             { Finish(false, "the Items, Key Items & Primers section is not locked while cheat mods are off"); yield break; }
             yield return Shot("01-mods-cheats-off");
@@ -152,7 +161,8 @@ namespace FFXU.Modding
             yield return CloseEscMenu(ui);
             if (_done) yield break;
 
-            // 3. The window over the field: 112 cards in bag order, three tabs, six steps.
+            // 3. The window over the field: 112 cards in bag order, three tabs, six steps (the draw is a task, a slice a frame).
+            yield return Wait(() => mods.Window(ModId, WindowId) != null, 8.0);
             var win = mods.Window(ModId, WindowId);
             if (win == null || win.Title != "Save Editor" || win.Items.Count != 5)
             { Finish(false, $"the lists window is wrong: {(win == null ? "none" : "'" + win.Title + "' items=" + win.Items.Count)}"); yield break; }
@@ -176,7 +186,7 @@ namespace FFXU.Modding
                 int now = CountOf(Read(host, "items"), heldId);
                 Log($"item 0x{heldId:x4}: {stepId} -> x{now}");
                 if (now != expect) { Finish(false, $"item count {stepId}: got x{now}, expected x{expect}"); yield break; }
-                yield return WaitFrames(3);
+                yield return WaitCard(win, listIdx, RowOfItem(Read(host, "items"), heldId), "x" + expect);
             }
             yield return Shot("04-items-count");
 
@@ -185,7 +195,7 @@ namespace FFXU.Modding
             lua.ClickTab(win, stepIdx, "+1");
             yield return Wait(() => CountOf(Read(host, "items"), missingId) == 1, 6.0);
             int added = CountOf(Read(host, "items"), missingId);
-            yield return WaitFrames(3);
+            yield return WaitCard(win, listIdx, RowOfItem(Read(host, "items"), missingId), "x1");
             yield return Shot("05-item-added");
             Log($"item 0x{missingId:x4}: +1 -> x{added}");
             if (added != 1) { Finish(false, $"adding item 0x{missingId:x4}: got x{added}"); yield break; }
@@ -193,13 +203,13 @@ namespace FFXU.Modding
             lua.ClickTab(win, stepIdx, "0");
             yield return Wait(() => CountOf(Read(host, "items"), missingId) == 0, 6.0);
             int removed = CountOf(Read(host, "items"), missingId);
-            yield return WaitFrames(3);
+            yield return WaitCard(win, listIdx, RowOfItem(Read(host, "items"), missingId), "-");
             Log($"item 0x{missingId:x4}: 0 -> x{removed}");
             if (removed != 0) { Finish(false, $"removing item 0x{missingId:x4}: still x{removed}"); yield break; }
 
             // 6. Key items: a plain one is held in one press; a story one is refused once, released on the second.
             lua.ClickTab(win, tabIdx, "key_items");
-            yield return WaitFrames(4);
+            yield return WaitTab(win, tabIdx, 1);
             yield return Shot("06-key-items");
             var keys = Read(host, "key_items");
             int storyId = -1, plainId = -1;
@@ -228,13 +238,13 @@ namespace FFXU.Modding
             lua.ClickCard(win, listIdx, plainRow);
             yield return Wait(() => KeyHeld(host, plainId) == true, 6.0);
             if (KeyHeld(host, plainId) != true) { Finish(false, $"key item 0x{plainId:x4} was not held"); yield break; }
-            yield return WaitFrames(3);
+            yield return WaitCard(win, listIdx, plainRow, "Held");
             if (KeyHeld(host, storyId) != true)
             {
                 lua.ClickCard(win, listIdx, storyRow);
                 yield return Wait(() => KeyHeld(host, storyId) == true, 6.0);
                 if (KeyHeld(host, storyId) != true) { Finish(false, $"story key item 0x{storyId:x4} was not held"); yield break; }
-                yield return WaitFrames(3);
+                yield return WaitCard(win, listIdx, storyRow, "Held");
             }
             yield return Shot("07-key-story-held");
             lua.ClickCard(win, listIdx, storyRow);
@@ -244,6 +254,7 @@ namespace FFXU.Modding
             yield return Shot("08-key-story-press-once");
             lua.ClickCard(win, listIdx, storyRow);
             yield return Wait(() => KeyHeld(host, storyId) == false, 6.0);
+            yield return WaitCard(win, listIdx, storyRow, "-");
             bool? afterSecond = KeyHeld(host, storyId);
             Log($"story key item 0x{storyId:x4}: after one press held={afterFirst}, after two held={afterSecond}");
             if (afterFirst != true || afterSecond != false)
@@ -257,7 +268,7 @@ namespace FFXU.Modding
 
             // 7. Primers: the Primer Helper's own window follows the toggle at once.
             lua.ClickTab(win, tabIdx, "primers");
-            yield return WaitFrames(4);
+            yield return WaitTab(win, tabIdx, 2);
             string helperError = lua.RunAction(HelperId, "toggle-window");
             yield return Wait(() => mods.Window(HelperId, HelperWindow) != null, 5.0);
             var helper = mods.Window(HelperId, HelperWindow);
@@ -282,6 +293,7 @@ namespace FFXU.Modding
             yield return Shot("09-primers-before");
             lua.ClickCard(win, listIdx, primerN);
             yield return Wait(() => PrimersKnown(host, primerN) == learn, 6.0);
+            yield return WaitCard(win, listIdx, primerN, learn ? "Known" : "-");
             yield return Wait(() => HelperCount(mods.Window(HelperId, HelperWindow)?.Title) == known0 + (learn ? 1 : -1), 6.0);
             yield return WaitFrames(8);
             int known1 = HelperCount(mods.Window(HelperId, HelperWindow)?.Title);
@@ -389,6 +401,21 @@ namespace FFXU.Modding
         {
             var match = System.Text.RegularExpressions.Regex.Match(title ?? "", @"(\d+)\s*/\s*26");
             return match.Success ? int.Parse(match.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture) : -1;
+        }
+
+        /// <summary>Waits until the window's redraw (a task, a slice a frame) shows the new state.</summary>
+        private static IEnumerator WaitCard(ModWindow w, int listIdx, int row, string badge)
+        {
+            yield return Wait(() => row >= 1 && listIdx < w.Items.Count && w.Items[listIdx].Kind == ModItemKind.Cards
+                && row - 1 < w.Items[listIdx].Cards.Count && w.Items[listIdx].Cards[row - 1].Badge == badge, 8.0);
+            yield return WaitFrames(2);
+        }
+
+        private static IEnumerator WaitTab(ModWindow w, int tabIdx, int active)
+        {
+            yield return Wait(() => tabIdx < w.Items.Count && w.Items[tabIdx].Kind == ModItemKind.Tabs
+                && w.Items[tabIdx].Tabs.Count == 3 && w.Items[tabIdx].Tabs[active].Active, 8.0);
+            yield return WaitFrames(2);
         }
 
         private static int KindIndex(ModWindow w, ModItemKind kind, int nth)

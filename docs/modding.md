@@ -1346,7 +1346,9 @@ Mods** with sections for **Save Block**, **Party Members**, **Kimahri: Ronso Rag
 Minigame**, **Omega Ruins: Fixed Chests**, **Omega Ruins: Progress (Read-Only)**, and **Items, Key Items & Primers**
 (API 36: one row with three buttons, **Items**, **Key Items** and **Primers**, each opening a window over the game
 with the list in the game's own names: click an item and then a step to set its count, click a key item or a primer
-to toggle it). Its edit sections stay collapsed and greyed while **Allow cheat mods** is off.
+to toggle it). Its edit sections stay collapsed and greyed while **Allow cheat mods** is off. The window's list is
+built as a task (`ffxu.task`, API 23), a slice a frame: 112 cards with their names never fit one handler's 4 ms
+budget, and a handler over it stops its mod.
 
 ## API version 27
 
