@@ -4117,3 +4117,10 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   Editor's three-tab window built by `ffxu.task`. Batch 81 POSTLAND OK (native, compile, 381/381). Owner check 415.
   Follow-ups: (1) toasts cover a centred mod window; (2) "v" fold mark (B460); (3) Mods-page cap 32 (31 used): raise
   with a new API in slice 5; (4) the lists self-test could also release/re-hold Aeon's Soul live.
+- **B436 jecht-sphere-map LANDED cae7305b3** (Opus lane; lead review: land with follow-ups). Mod API 37:
+  `ffxu.map_markers` set/list/remove/clear (16 per mod, 64 in all; minimap and room map, under the Markers setting and
+  fog; uncollected markers pinned to the minimap rim) and `ffxu.jecht_spheres.here()/progress()` over native
+  `ffxu_jecht_spheres` (positions from each room's event script; 9 placed spheres, the S.S. Winno one has no flag).
+  Bundled mod Jecht Spheres, on by default; Collected spheres: Dimmed or Hidden. Batch 82. Owner check 416.
+  Follow-ups: (1) ModdingApi37Tests has 40 lines over 120 chars; (2) B400 can reuse `progress()`'s mask; (3) no
+  developer save stands in a sphere room (uncollected case needs `--map-jump=235,0`).
