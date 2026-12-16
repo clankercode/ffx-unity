@@ -231,8 +231,15 @@ Colours are `#rgb`, `#rrggbb`, `#rrggbbaa` or a name from FFXU's palette: `text`
 Every window hides under the Esc menu and FFXU's PC menu, in movies, and while the map, the developer panel, a save
 screen or the name entry is up. Windows sit over the HUD and under every FFXU screen. A window with a button, a list
 or `on_key` takes the mouse where it is drawn: a click on it never walks the party (click-to-move) or reaches the game.
-A `collapsible` window ([API 24](#api-version-24)) takes the mouse where it is drawn, as one with a button does: the title
-shows `v` while open and `>` while folded, the body hides, and a left click on the title folds or unfolds it at once.
+A `collapsible` window ([API 24](#api-version-24)) takes the mouse where it is drawn, as one with a button does: a
+chevron left of the title points down while open and right while folded, the body hides, and a left click on the title
+folds or unfolds it at once.
+
+**Fold marks** (lane B460). Every fold mark in a mod window is a drawn chevron in its own fixed-width box left of the
+words, never a glyph in the text, so the words sit at the same x folded and open: a `collapsible` window's title, a
+`"section"` head, and a `"list"` row whose text starts with `"▸ "` (folded) or `"▾ "` (open). A list row like that draws
+the chevron and the rest of its text (`"▸ Besaid (3/5)"` shows a right-pointing chevron, then `Besaid (3/5)`); other
+rows draw as before. Esc › Mods does the same for section heads and for action labels that start with `"▸ "`/`"▾ "`.
 
 **Cost.** The view rebuilds only what changed: a window's layout when its place, its size or its elements' kinds
 changed, an element's content when its text or value changed. Calling `ffxu.ui.window` each update with the same spec
@@ -1086,7 +1093,7 @@ Thousands of saves stay within its budget (5,000 in the tests). Settings from be
 the button shows: the primers not known yet, not all the saves hold.
 
 Under the readout, the **guide** (lane B399, [API 27](#api-version-27)) says where each missing primer is: one line
-`Known: N/26`, then one row a region that still holds a missing primer, in story order (`> Area (2 missing)`, with
+`Known: N/26`, then one row a region that still holds a missing primer, in story order (`▸ Area (2 missing)`, drawn as a chevron then the words, with
 `· missable` when a spot can be lost). A click on a row opens that region (one at a time): right under its row, each
 missing primer with its spot, and `missable: gone once the story leaves <region>` (the region's name read from the
 game) or the second place the game puts it while it is missing; the regions after it follow (a second list,
@@ -1098,7 +1105,7 @@ first 8 regions; **Esc › Mods › Primer Guide** has a row for every region (p
 **Open / fold the window on the airship screen**.
 
 On the airship's destination screen (the NavMap, map 382) the window shows by itself, guide only, 300 wide, left of the
-Airship Helper's window, folded to its title (`> Al Bhed Primers 19/26`). A click on the title (or the Esc › Mods row)
+Airship Helper's window, folded to its title (`Al Bhed Primers 19/26` after a right-pointing chevron). A click on the title (or the Esc › Mods row)
 opens it; the mod keeps the player's fold for the session through `on_fold`. With all 26 primers known the NavMap
 shows no window (the pinned window and the compilation sphere still do); a save below 26 brings it back as before.
 
@@ -1258,7 +1265,8 @@ Left/Right the bar, Back returns to the mods. The page rebuilds only when a line
 ### Collapsible windows (`ffxu.ui.window`)
 
 Two optional fields of a titled window (see [Windows](#windows)). `collapsible = true` lets the title bar fold the body:
-the title shows `v` while open and `>` while folded, and the body hides while folded. `collapsed = true` asks for it folded.
+a chevron left of the title (in its own box, so the title never moves) points down while open and right while folded,
+and the body hides while folded. `collapsed = true` asks for it folded.
 
 | Field | What it does |
 | --- | --- |
@@ -1276,9 +1284,15 @@ on the click. A `collapsible` window takes the mouse where it is drawn, as a win
 ### The bundled mod: Airship Helper
 
 `StreamingAssets/mods/airship-helper` now asks for `api = 24` and uses it for one thing. Once every discoverable destination
-is found, its destinations window on the airship NavMap folds to its heading, `> Airship Destinations (9/9)`; a click on
-the heading shows the list again. The password window does not fold (the player is using it), and below nine found the
-window stays open as before.
+is found, its destinations window on the airship NavMap folds to its heading, `Airship Destinations (9/9)` with a
+right-pointing chevron; a click on the heading shows the list again. The password window does not fold (the player is
+using it), and below nine found the window stays open as before.
+
+**Hide when all destinations are found** (Settings › Mods, `hide_when_all_found`, default on, lane B460). With every
+destination found when the player reaches the airship screen (the NavMap or the password screen), the window does not
+show itself; reaching 9/9 while there keeps the window, folded, until the player leaves the screen. Esc › Mods ›
+"Show / Hide Airship Helper window" still opens it by hand. Switched off, the window shows at 9/9 as before (at once, if the
+screen is up); switched on while there, it takes effect at the next visit.
 
 ## API version 25
 

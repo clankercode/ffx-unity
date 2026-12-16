@@ -131,6 +131,10 @@ namespace FFXU.Modding
         /// self-test).</summary>
         public string DrawnTitle(string modId, string windowId) =>
             _windows != null && Window(modId, windowId) is { } w ? _windows.Drawn(w) : null;
+        /// <summary>Lane B460: a drawn window's fold mark: true open (points down), false folded (points right), null when
+        /// it has no mark or isn't drawn (for the self-tests).</summary>
+        public bool? DrawnFold(string modId, string windowId) =>
+            _windows != null && Window(modId, windowId) is { } w ? _windows.DrawnFold(w) : null;
         /// <summary>Live panel worldBound of a shown mod window, or null when hidden (for self-tests).</summary>
         internal Rect? DrawnWorldBound(string modId, string windowId) =>
             _windows != null && Window(modId, windowId) is { } w ? _windows.WorldBoundOf(w) : null;

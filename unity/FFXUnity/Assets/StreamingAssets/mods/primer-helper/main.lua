@@ -101,7 +101,8 @@ local function region_label(r, open)
   local n = #r.missing
   local missable = false
   for _, e in ipairs(r.missing) do if e.missable then missable = true end end
-  return string.format("%s %s (%d missing)%s", open and "v" or ">", area(r.place), n,
+  -- lane B460: "▾ "/"▸ " at the start of a row or menu label is drawn as a chevron in a fixed box (the words never move)
+  return string.format("%s %s (%d missing)%s", open and "▾" or "▸", area(r.place), n,
     missable and " · missable" or "")
 end
 

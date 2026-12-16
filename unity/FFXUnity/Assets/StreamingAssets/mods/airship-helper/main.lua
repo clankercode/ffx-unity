@@ -9,6 +9,11 @@ local WINDOW_ID = "airship-helper"
 
 local pinned = false
 local show_passwords = ffxu.settings.show_passwords == true
+-- lane B460 (the owner, 2026-12-16): once all 9 are found the window stops showing itself on the airship screen
+-- (default on). Decided once a visit: reaching 9/9 on the screen keeps the window until the player leaves.
+local hide_when_all_found = ffxu.settings.hide_when_all_found ~= false
+local in_visit = false        -- on the NavMap or the password screen since the last time on neither
+local visit_hidden = false    -- this visit started with every destination found (and the setting on)
 local selected = 1
 local pw_selected = 1
 local window_open = false
@@ -105,7 +110,17 @@ draw = function(force)
   local s = ffxu.state
   local on_nav = s.map == NAVMAP_ID
   local pw_open = s.password_entry == true
-  local want = on_nav or pw_open or pinned
+  -- lane B460: a visit to the airship screen (NavMap or password screen) starts hidden when every destination is
+  -- already found; Esc › Mods "Show / Hide" (pinned) still opens it by hand
+  local on_screen = on_nav or pw_open
+  if on_screen and not in_visit then
+    in_visit = true
+    visit_hidden = hide_when_all_found and all_found(fetch_destinations() or cached_list)
+  elseif not on_screen then
+    in_visit = false
+    visit_hidden = false
+  end
+  local want = (on_screen and not visit_hidden) or pinned
 
   if not want then
     if window_open then
@@ -364,6 +379,19 @@ ffxu.ui.settings({
     default = false,
     on_change = function(_, val)
       show_passwords = val == true
+      draw(true)
+    end,
+  },
+  {
+    key = "hide_when_all_found",
+    kind = "bool",
+    label = "Hide when all destinations are found",
+    description = "Once all 9 are found the window no longer opens on the airship screen. Show it from Esc › Mods.",
+    default = true,
+    on_change = function(_, val)
+      hide_when_all_found = val ~= false
+      -- takes effect from the next visit; switched off on the screen, the window comes back now
+      if not hide_when_all_found then visit_hidden = false end
       draw(true)
     end,
   },
