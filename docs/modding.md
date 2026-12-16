@@ -1612,7 +1612,9 @@ shown in Cinzel, upper case. The optional `spec` table:
   screen when it starts is dropped: there is nothing to float over. Unless the battler left the screen within the
   last second (a fiend that died while one long frame ran): then the word starts where the battler was last drawn
   (lane B452). That place is the battler's own: a fiend of another kind listed under the same number since, not
-  drawn yet, is not given it (the word is dropped as before). Two fiends of one kind cannot be told apart by this.
+  drawn yet, is not given it (the word is dropped as before), and no place outlives its battle or its room (they are
+  forgotten when the battle ends, the room changes or a new battle begins). Two fiends of one kind cannot be told
+  apart by this.
 - A word lasts `duration` + about 1.2 s. It ends with the battle, when the mod stops, and with `ffxu.draw.clear()`.
 - It costs nothing while none plays: no `update` or `frame` handler is needed. While one plays it allocates nothing.
   One thing is paid once: the frame in which the mods' shared HUD view is first created (in a battle, with its first
@@ -1738,7 +1740,7 @@ end)
   0 B over 120 idle frames and 120 frames while a word plays; a word over a battler that left the screen within the
   last second starts where the battler was last drawn, and is dropped after that (lane B452, through the runtime's
   lookup and its `LastDrawnHeads`); the kept place answers for the fiend drawn there and for no other kind listed
-  under its number since (its review); the
+  under its number since, and not after the battle ends, the room changes or a new battle begins (its review); the
   capture-helper's word for a kind at 10 or more (never: such a row has no badge to count). Live: `--selftest-capture-helper ... --capture-kill`
   (one capture kill against the arena's counts; see `dev-tools.md`).
 - EditMode `ModdingTests` (API 29, `ModdingApi16Tests.cs`, lane B415): `ffxu.data.item_name` (the host's item-name

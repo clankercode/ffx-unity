@@ -3,7 +3,7 @@
 // when its mod stops; the three styles draw what they should; nothing allocates while none plays or while one does.
 // Lane B452: through the runtime, a word over a battler that left the screen within the last second starts where the
 // battler was last drawn, and is dropped after that. The place is the battler's own: not another kind of fiend listed
-// under its number since (its review).
+// under its number since, and nothing after the battle ends, the room changes or a new battle begins (its review).
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -624,6 +624,8 @@ namespace FFXU.Tests.EditMode
             internal bool Points(int battler, float w, float h, out HudBattlerPoints pt) => Runtime.TryGetBattlerPointsForTest(battler, w, h, Now, out pt);
             /// <summary>Battler <paramref name="battler"/> was last drawn at <paramref name="now"/> at <paramref name="head"/>: as <see cref="ModRuntime.Screen2"/> keeps it, for the fiend listed under that number (its kind with it).</summary>
             internal void Remember(int battler, double now, in ModRuntime.SmoothHeadCache head) => Runtime.RememberDrawnHeadForTest(battler, now, head);
+            /// <summary>A frame in (or out of) a battle, in room <paramref name="map"/>: the rule the runtime runs before it keeps any place.</summary>
+            internal void Frame(bool inBattle, int map) => Runtime.BattlePlaceFrameForTest(inBattle, map);
             public void Dispose()
             {
                 // as that test cleans up: the runtime's own host is unloaded by nothing here, and the cleanup must not
@@ -757,6 +759,30 @@ namespace FFXU.Tests.EditMode
 
         /// <summary>Where the fiend of <see cref="LastPlace"/> has its middle: 56% of the way from its head to its feet.</summary>
         private static readonly (float X, float Y) LastMiddle = (700f, 240f + 360f * 0.56f);
+
+        [Test]
+        public void AKeptPlaceIsNotAnsweredAfterTheBattleEndsTheRoomChangesOrANewBattleBegins()
+        {
+            // The rule the runtime runs each frame (Screen2), through the runtime itself: a place kept in one battle
+            // and room is not answered in another, however soon that one asks. Outside a battle ffxu.float_word
+            // answers false anyway, so nothing starts on a place that outlives its battle.
+            using var runtime = new RuntimeRig();
+            runtime.Frame(inBattle: true, map: 5);
+            runtime.Remember(20, runtime.Now, LastPlace());
+            runtime.Frame(inBattle: true, map: 5);
+            Assert.That(runtime.Points(20, W, H, out _), Is.True, "the next frame of the same battle in the same room keeps it");
+
+            runtime.Frame(inBattle: true, map: 6);
+            Assert.That(runtime.Points(20, W, H, out _), Is.False, "the room changed");
+
+            runtime.Remember(20, runtime.Now, LastPlace());
+            runtime.Frame(inBattle: false, map: 6);
+            Assert.That(runtime.Points(20, W, H, out _), Is.False, "the battle ended");
+
+            runtime.Remember(20, runtime.Now, LastPlace());
+            runtime.Frame(inBattle: true, map: 6);
+            Assert.That(runtime.Points(20, W, H, out _), Is.False, "a new battle began, in the room the last one was in");
+        }
 
         [Test]
         public void AWordForAFiendNewInASlotIsNotFloatedWhereTheLastOneStood()
