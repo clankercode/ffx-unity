@@ -213,6 +213,24 @@ namespace FFXU.Runtime
             return a != 0 && b != 0 && a != b;
         }
 
+        /// <summary>
+        /// Review (B483): the most frames the leader keeps the walker while the story's model is not posed yet (the
+        /// walker is gone, by a cut, the mod going off or a story leader). Past it the story's model is drawn as it
+        /// loads, as before.
+        /// </summary>
+        public const int MaxHandBackFrames = 90;
+
+        /// <summary>
+        /// Review (B483): whether the leader keeps drawing the walker this frame although the choice no longer applies.
+        /// The slot must still hold the walker (<paramref name="walkerOnSlot"/>) and the story's model must not be ready
+        /// (not loaded and posed). Without this the leader is an empty node, invisible, until the story's model loads:
+        /// a room entered with the walker never made the story's Tidus, so the first cut of its scene had no leader.
+        /// Battle never keeps it (the battle draws its own party), nor does a story model that failed to load, nor a
+        /// hand-back past <see cref="MaxHandBackFrames"/>.
+        /// </summary>
+        public static bool KeepsWalker(bool battle, bool walkerOnSlot, bool storyReady, bool storyFailed, int heldFrames) =>
+            !battle && walkerOnSlot && !storyReady && !storyFailed && heldFrames < MaxHandBackFrames;
+
         private static readonly Dictionary<string, Dictionary<string, string>> Keys = BuildKeys();
 
         private static Dictionary<string, Dictionary<string, string>> BuildKeys()
