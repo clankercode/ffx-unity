@@ -372,11 +372,17 @@ namespace FFXU.Modding
             bool wanted = Wanted();
             if (!wanted)
             {
+                _saveLoaded = false;
                 if (_on) TurnOff();
                 TickBuiltInBadgesOnly();
                 return;
             }
-            if (GameHost.Instance is not { Started: true, Game: { } game } host || host.View.Current is not { } s) return;
+            if (GameHost.Instance is not { Started: true, Game: { } game } host || host.View.Current is not { } s)
+            {
+                _saveLoaded = false;
+                return;
+            }
+            _saveLoaded = SaveLoaded(s);
             if (!_on) TurnOn();
             double now = Time.realtimeSinceStartupAsDouble;
             _host.BeginFrame();
@@ -1229,19 +1235,18 @@ namespace FFXU.Modding
         }
 
         /// <summary>equip_mark_changed (lane B449): the marks set since the frame before, raised here from the store's queue.</summary>
-        private void EquipMarks()
-        {
-            var store = FFXU.Runtime.EquipmentMarks.EquipmentMarksStore.Current;
-            int n = store.ChangeCount;
-            if (n == 0) return;
-            if (_host.Handles(ModEvent.EquipMarkChanged))
-                for (int i = 0; i < n; i++)
-                {
-                    var c = store.GetChange(i);
-                    _host.FireEquipMarkChanged(c.Slot, c.Mark, c.Reason);
-                }
-            store.ClearChanges();
-        }
+        private void EquipMarks() => _host.FirePendingEquipMarks(FFXU.Runtime.EquipmentMarks.EquipmentMarksStore.Current);
+
+        /// <summary>
+        /// Whether a save is in play in <paramref name="snapshot"/>. A mod sets a mark only then: with no game, or
+        /// on the title, the equipment table still holds the last game's gear.
+        /// </summary>
+        public static bool SaveLoaded(FFXU.Api.Snapshot? snapshot) =>
+            snapshot != null && snapshot.Save.Valid
+            && !FFXU.Runtime.EquipmentMarks.AutoSaleMarks.OnTitle(snapshot);
+
+        /// <summary>Whether a save is in play this frame (<see cref="SaveLoaded"/>): <c>ffxu.equip_marks.set</c> needs one.</summary>
+        private bool _saveLoaded;
 
         private byte[] _gearRecord;
 
@@ -1249,6 +1254,7 @@ namespace FFXU.Modding
         public bool TryGetGear(int slot, out FFXU.Runtime.EquipmentMarks.GearIdentity gear)
         {
             gear = default;
+            if (!_saveLoaded) return false;   // no save in play: the table holds the last game's gear
             if (slot < 0 || slot >= FFXU.Runtime.EquipmentMarks.GearIdentity.MaxSlots) return false;
             var game = GameHost.Instance?.Game;
             if (game == null) return false;

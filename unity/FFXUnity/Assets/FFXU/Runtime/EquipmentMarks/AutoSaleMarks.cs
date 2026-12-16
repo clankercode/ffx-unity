@@ -58,6 +58,9 @@ namespace FFXU.Runtime.EquipmentMarks
             }
         }
 
+        /// <summary>The title screen: the equipment table still holds the last game's gear there.</summary>
+        public static bool OnTitle(Snapshot s) => s.World.Map == PcMenuRouting.TitleMap && !s.World.MapChange;
+
         /// <summary>
         /// What the frame's <paramref name="snapshot"/> means for the watch. Not quiet: the title, a map or a scene
         /// still loading, a map jump under way, no valid save block, or a save or a load under way. A load is under
@@ -66,7 +69,7 @@ namespace FFXU.Runtime.EquipmentMarks
         public static Frame ReadFrame(Snapshot s)
         {
             bool saving = s.Menus.SaveState != 0 || LoadCover.Rule.Active;
-            bool onTitle = s.World.Map == PcMenuRouting.TitleMap && !s.World.MapChange;
+            bool onTitle = OnTitle(s);
             bool quiet = !saving && !onTitle && s.Save.Valid
                 && !s.World.MapLoading && !s.World.SceneLoading && !s.World.MapChange;
             var end = s.Menus.BattleEnd;
