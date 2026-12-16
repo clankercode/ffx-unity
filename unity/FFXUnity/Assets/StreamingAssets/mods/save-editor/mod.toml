@@ -8,6 +8,7 @@
 id = "save-editor"
 name = "Save Editor"
 version = "1.2.0"
+author = "FFXU"
 api = 39
 enabled = false
 cheats = true

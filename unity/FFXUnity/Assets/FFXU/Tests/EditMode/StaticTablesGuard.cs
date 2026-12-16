@@ -22,8 +22,8 @@ namespace FFXU.Tests
     /// <summary>
     /// Per-test check (from <see cref="RealDataIsolation"/>) that GameInput's <c>static readonly</c> arrays are still the
     /// same objects, and that its fixed tables (the Controls page's actions, the pad bits and names) hold the values
-    /// they started with. The arrays that hold run-time counts (<c>PressesSent</c>, <c>WithholdPending</c>) are checked
-    /// for identity only.
+    /// they started with. The arrays that hold run-time counts (<c>PressesSent</c>, <c>WithholdPending</c>,
+    /// <c>QuietTapsFed</c>) are checked for identity only.
     /// </summary>
     internal static class StaticTablesGuard
     {
@@ -34,7 +34,8 @@ namespace FFXU.Tests
             internal object[]? Contents; // null: identity only
         }
 
-        private static readonly string[] Counters = { "PressesSent", "WithholdPending" };
+        // QuietTapsFed: lane B476's count of the walk's quiet taps fed (a run-time count like PressesSent)
+        private static readonly string[] Counters = { "PressesSent", "WithholdPending", "QuietTapsFed" };
         private static List<Watched>? _watched;
 
         private static List<Watched> Snapshot()
@@ -57,6 +58,9 @@ namespace FFXU.Tests
 
         /// <summary>The fields watched (for the guard's own test).</summary>
         internal static IReadOnlyList<string> WatchedNames => (_watched ??= Snapshot()).Select(w => w.Field.Name).ToList();
+
+        /// <summary>For the guard's own test: the watched contents of <paramref name="name"/> (null: identity only).</summary>
+        internal static object[]? WatchedContents(string name) => (_watched ??= Snapshot()).FirstOrDefault(w => w.Field.Name == name)?.Contents;
 
         /// <summary>Takes the first snapshot (once per domain), before any test can have changed a table.</summary>
         internal static void Arm() => _watched ??= Snapshot();
@@ -252,7 +256,17 @@ namespace FFXU.Tests
         public void TheGuardWatchesTheActionTablesAndTheCounters()
         {
             Assert.That(StaticTablesGuard.WatchedNames,
-                Is.SupersetOf(new[] { "KeyActions", "PadActions", "PadBits", "PadNames", "PressesSent", "WithholdPending" }));
+                Is.SupersetOf(new[] { "KeyActions", "PadActions", "PadBits", "PadNames", "PressesSent", "WithholdPending", "QuietTapsFed" }));
+        }
+
+        [Test]
+        public void TheCountersAreWatchedForIdentityOnly()
+        {
+            // Lane B476 review: a run-time count is not a fixed table. A test that feeds presses or quiet taps (through
+            // GameInput.Poll) changes it, and that must not fail the guard as a corrupted table.
+            foreach (var name in new[] { "PressesSent", "WithholdPending", "QuietTapsFed" })
+                Assert.That(StaticTablesGuard.WatchedContents(name), Is.Null, $"{name} is a counter");
+            Assert.That(StaticTablesGuard.WatchedContents("KeyActions"), Is.Not.Null, "an action table is watched for its values");
         }
 
         [Test]

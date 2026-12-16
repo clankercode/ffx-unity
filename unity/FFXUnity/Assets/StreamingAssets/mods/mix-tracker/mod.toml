@@ -4,6 +4,7 @@
 id = "mix-tracker"
 name = "Mix Tracker"
 version = "1.0.0"
+author = "FFXU"
 api = 28
 description = "Tracks Rikku's Mix recipes as you discover them, with a tiered cheat catalog of all 64 Mixes."
 enabled = true

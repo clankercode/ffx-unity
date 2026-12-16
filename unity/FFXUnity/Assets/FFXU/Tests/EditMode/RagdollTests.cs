@@ -1491,6 +1491,46 @@ namespace FFXU.Tests
             rig.Destroy();
         }
 
+        /// <summary>
+        /// Lane B482 review: an outfit swap collapses the bone of a part the game hides (FFX-2/HD Rikku's forearm under her
+        /// claw, <c>HiddenScale</c>), so the ragdoll made at her KO must not size that body from the collapsed scale: it
+        /// was a capsule of no size, the guard refused the whole rig and she never fell. A collapsed bone's body keeps the
+        /// size it has at the rig's own scale, and the rig is made.
+        /// </summary>
+        [Test]
+        public void ARigWithACollapsedHiddenPartStillFalls()
+        {
+            using var scene = new Scene();
+            var k = Humanoid();
+            var plan = RagdollPlan.Build(k.Parents.ToArray(), k.Bind, k.Skin, 18f);
+            var holder = new GameObject("holder"); scene.Owned.Add(holder);
+            var bones = Bones(k, holder.transform, scene);
+            var whole = new RagdollRig(plan, bones, holder.transform, false, 70);
+            Assert.That(whole.Broken, Is.Null);
+            // the right forearm (side +1): every body fitted to it or a bone below it shrinks with it
+            int fore = bones.FindLastIndex(b => b.name == "forearm");
+            bool Under(int bone) { for (int i = bone; i >= 0; i = k.Parents[i]) if (i == fore) return true; return false; }
+            var hit = new List<int>();
+            for (int b = 0; b < plan.Bodies.Length; b++) if (Under(plan.Bodies[b].Fit)) hit.Add(b);
+            Assert.That(hit, Is.Not.Empty, "a body is fitted at or below the forearm: "
+                + string.Join(", ", plan.Bodies.Select(x => k.Names[x.Lead] + "/" + k.Names[x.Fit])));
+            var wholeRadius = hit.Select(b => whole.Parts[b].Capsule.radius).ToArray();
+            var wholeReach = hit.Select(b => (whole.Parts[b].At.position - bones[plan.Bodies[b].Fit].position).magnitude).ToArray();
+            whole.Destroy();
+            // the swap collapses the forearm (and so its hand and fingers) as StateView3D.CollapseHiddenParts does
+            bones[fore].localScale = Vector3.one * StateView3D.BoneDriver.HiddenScale;
+            var rig = new RagdollRig(plan, bones, holder.transform, false, 70);
+            Assert.That(rig.Broken, Is.Null, "a collapsed hidden part does not refuse the ragdoll");
+            for (int i = 0; i < hit.Count; i++)
+            {
+                Assert.That(rig.Parts[hit[i]].Capsule.radius, Is.EqualTo(wholeRadius[i]).Within(1e-3f), "the collapsed part keeps its body's size");
+                float reach = (rig.Parts[hit[i]].At.position - bones[plan.Bodies[hit[i]].Fit].position).magnitude;
+                Assert.That(reach, Is.EqualTo(wholeReach[i]).Within(1e-3f), "and its centre as far from its bone");
+            }
+            Assert.That(rig.Parts.All(p => p.Capsule.radius >= RagdollGuard.LeastRadius));
+            rig.Destroy();
+        }
+
         [Test]
         public void ARigWithACapsuleOfNoSizeIsRefused()
         {

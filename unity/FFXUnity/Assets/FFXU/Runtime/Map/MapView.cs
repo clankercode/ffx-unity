@@ -8,6 +8,7 @@ using FFXU.Runtime.Allocation;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.UIElements;
+using FFXU.Runtime.UI;
 
 namespace FFXU.Runtime.RoomMap
 {
@@ -204,6 +205,12 @@ namespace FFXU.Runtime.RoomMap
         internal bool Showing => _shown > .99f && _roomReady && _renderer is { HasBase: true };
         /// <summary>Lane B19, for the checks: how many times one of the map's room materials took another texture (an animation's frame).</summary>
         internal int TextureChanges => _renderer?.TextureChanges ?? 0;
+        /// <summary>Lane B471, for the checks: the room map's still as it is kept (the picture the Esc menu's rail is given), or null.</summary>
+        internal RenderTexture? StillPicture => _renderer?.StillPicture;
+        /// <summary>Lane B471: the still as its maker last made it, in pixels; (-1, -1) while there is none. A picture
+        /// asked for at another size frees this one, which the Esc menu's picture may be showing.</summary>
+        internal static (int Width, int Height) KeptStillSize =>
+            Instance?._renderer?.StillPicture is { } still ? (still.width, still.height) : (-1, -1);
         internal bool RoomReady => _roomReady;
         /// <summary>For the checks: a name shown in place of the place's (a long one, to see that it fits).</summary>
         internal string? NameForChecks { get; set; }
@@ -1444,7 +1451,8 @@ namespace FFXU.Runtime.RoomMap
             for (int i = 0; i < LegendKinds.Length; i++)
             {
                 var item = Element(legend, "map-legend-item");
-                var icon = new Image { image = _icons, uv = new Rect((float)i / LegendKinds.Length, 0, 1f / LegendKinds.Length, 1), pickingMode = PickingMode.Ignore };
+                var icon = new Image { uv = new Rect((float)i / LegendKinds.Length, 0, 1f / LegendKinds.Length, 1), pickingMode = PickingMode.Ignore };
+                LivePicture.Show(icon, _icons); // lane B471: through the one door
                 icon.AddToClassList("map-icon");
                 item.Add(icon);
                 Text(item, "map-legend-text", LegendNames[i]);
@@ -1768,13 +1776,14 @@ namespace FFXU.Runtime.RoomMap
                 }
                 if (ReferenceEquals(texture, _texture) && uv == _uv) return;
                 _texture = texture; _uv = uv;
+                LivePicture.Watch(this, texture); // lane B471: through the one door (a freed picture hides it, never white)
                 MarkDirtyRepaint();
             }
 
             private void Draw(MeshGenerationContext context)
             {
                 var r = contentRect;
-                if (_texture == null || r.width <= 0 || r.height <= 0) return;
+                if (!LivePicture.Live(_texture) || r.width <= 0 || r.height <= 0) return; // lane B471
                 var mesh = context.Allocate(4, 6, _texture);
                 float u0 = _uv.xMin, u1 = _uv.xMax, v0 = _uv.yMin, v1 = _uv.yMax;
                 mesh.SetNextVertex(new Vertex { position = new Vector3(r.xMin, r.yMax, Vertex.nearZ), tint = Color.white, uv = new Vector2(u0, v0) });

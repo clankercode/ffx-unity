@@ -228,6 +228,62 @@ public sealed class GilEntryTests
     }
 
     [Test]
+    public void PanelWalkToAnAmountSoundsOnce()
+    {
+        // Lane B476 review: one amount asked for is one move of the player's. Of the arrow taps the walk feeds,
+        // the first keeps the game's cursor sound and the rest are quiet, as GameInput begins to hold each.
+        var go = new GameObject("GilPanel cursor sound test");
+        var root = new VisualElement();
+        var panel = new GilPanel(root, () => { });
+        try
+        {
+            var host = go.AddComponent<GameHost>();
+            var open = Pay(123456, 6, amount: 0, digit: 0);
+            SetSharedGil(true, open);
+            panel.Render(open, "Gil");
+
+            const int target = 52340;
+            int[] arrows = { GilEntry.Up, GilEntry.Down, GilEntry.Left, GilEntry.Right };
+            var fed = new List<(int Scan, bool Quiet)>();
+            var held = new bool[256];
+            uint update = 100;
+            panel.Request(target, confirm: false);
+            for (int frame = 0; frame < 600 && open.Amount != target; frame++)
+            {
+                panel.Walk(host, update, playerPressed: false);
+                foreach (int scan in arrows)
+                {
+                    bool down = host.Input.StepPacedTap(scan, update, Time.realtimeSinceStartupAsDouble,
+                        focused: true, paused: false, out bool quiet);
+                    if (down && !held[scan])
+                    {
+                        fed.Add((scan, quiet));
+                        open = open.Apply(scan); // the game takes the key as it goes down
+                        SetSharedGil(true, open);
+                    }
+                    held[scan] = down;
+                }
+                update += 2;
+            }
+
+            var described = new System.Text.StringBuilder();
+            foreach (var tap in fed) described.Append("0x").Append(tap.Scan.ToString("x")).Append(tap.Quiet ? " quiet" : " loud").Append("; ");
+            string taps = described.ToString();
+            Assert.AreEqual(target, open.Amount, "the walk reached the amount; taps: " + taps);
+            Assert.IsTrue(fed.Count >= 3, "a walk of several arrows; taps: " + taps);
+            Assert.IsFalse(fed[0].Quiet, "the first arrow tap sounds; taps: " + taps);
+            for (int i = 1; i < fed.Count; i++)
+                Assert.IsTrue(fed[i].Quiet, "the walk's other arrow taps are quiet; taps: " + taps);
+        }
+        finally
+        {
+            panel.Hide();
+            SetSharedGil(false, default);
+            UnityEngine.Object.DestroyImmediate(go);
+        }
+    }
+
+    [Test]
     public void WalkDoesNotDoubleQueueArrowsWhenUpdatesJumpAtHighSpeed()
     {
         var go = new GameObject("GilPanel speed jump test");

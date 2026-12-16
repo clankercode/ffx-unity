@@ -85,10 +85,28 @@ so Classic draws exactly what it drew before.
   casting (its bounds alone cannot tell bars from a door). The rule reads only the mesh, so it holds in every room
   (census over 224 maps: 384 casters off in 82 maps); `--shadows-keep-cards` (dev builds) lets them cast again
   for a before picture. The log line counts them: `N map props cast, M map parts too big to cast, K flat cards`.
-- **Not the map's own fixed geometry, at first** (trees, walls, roofs). Its shading is already baked into the
-  vertex colours, by the artists, for the game's own sun: a second, real shadow from the same walls would double
-  the shade and land where the bake disagrees with the key light's direction. Worth trying later per room, with
-  the bake divided out.
+- **Not the map's own fixed geometry at floor level** (ground, walls beside the path, roofs over a room). Its
+  shading is already baked into the vertex colours, by the artists, for the game's own sun: a second, real shadow
+  from the same walls would double the shade and land where the bake disagrees with the key light's direction.
+- **Yes: what hangs over the walk mesh** (lane B474, `OverheadCasters` + `OverheadCasterView`). A part too big to
+  cast whole still has its triangles over the path drawn into the shadow map (shadows only, its own materials, layer
+  and transform): bridges, beams, arches, branches. A triangle counts when walkable floor lies at least
+  `Clearance` (18 units, a person's height) under its lowest corner, judged at its centre or (for faces that are not
+  steep walls) any corner. The walk mesh's blocked kinds (1, 14) are not floor. A part whose overhead triangles cover
+  more than `PartMax` (25%) of the floor is a ceiling or dome and is left out; a room whose non-sky overhead parts
+  (ceilings included) together cover more than `RoomMax` (50%) is roofed (indoors) and nothing overhead casts there,
+  so beams under one big ceiling cast nothing. Sky parts,
+  bone-skinned and blend-shape parts, and plant submeshes foliage already casts (`DrawsPlantShadow`) are skipped. The
+  cut is planned on a worker from the walk mesh and a snapshot of the parts' meshes; meshes are built about 1 ms a
+  frame. Census over 224 rooms: uncast overhead triangles 382,936 → 253,231, rooms with any 196 → 117 (68 roofed);
+  `mihn05`, the Oldroad bridge, 1,887 → 0. Log line: `overhead casters: N parts, T triangles cast of O overhead in S
+  room-sized parts; room share X`. `--shadows-no-overhead` (dev builds) restores the earlier rule for a before
+  picture.
+- **Cut map surfaces get the caster pass** (lane B474). A map material that is a cut card (SrcAlpha /
+  OneMinusSrcAlpha with an alpha cut, writing depth: the bridge's planks and rails) casts through its cut, culled as
+  the game draws it (`Cull [_Cull]`, two-sided where the game's is). A part made only of cut cards still never casts
+  whole (`HasMapShadowMaterial` needs a solid material), so grass props keep the B401 rule. Classic has no caster
+  pass on them.
 
 ### The light's direction
 

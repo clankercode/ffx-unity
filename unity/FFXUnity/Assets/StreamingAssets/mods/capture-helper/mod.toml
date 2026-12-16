@@ -1,9 +1,11 @@
-# FFXU's own Lua mod (docs/modding.md, API 32): in battle, while one of the first three party members has a Capture
+# FFXU's own Lua mod (docs/modding.md, API 41): in battle, while one of the first three party members has a Capture
 # weapon, shows a compact "C x/10" badge in each uncompleted arena fiend's over-head badge row, and floats CAPTURED
-# 7/10 (the fiend kind's count after the capture over the arena's maximum) over a fiend that dies captured. Off by
-# default; Settings › Mods turns it on. Edit main.lua while the game runs.
+# 7/10 (the fiend kind's count after the capture over the arena's maximum) over a fiend that dies captured. With its
+# "Region window" setting on, a small draggable window in the field lists this region's arena fiends with
+# captured/needed counts (region.lua). Off by default; Settings › Mods turns it on. Edit main.lua while the game runs.
 id = "capture-helper"
 name = "Capture helper"
-version = "1.2.0"
-api = 32
+version = "1.4.0"
+author = "FFXU"
+api = 41
 enabled = false
