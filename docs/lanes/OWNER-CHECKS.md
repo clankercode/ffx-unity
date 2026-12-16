@@ -2862,6 +2862,35 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      Copy room ID. Pad, clipboard and camera/follower feel after a drop are untested.
      Result:
 
+411. **Via Purifico gate: open a one-way gate again with Room Flags** (B445 room-flags, 70388e270, your report). In
+     Settings › Mods, turn on "Room Flags" and "Allow cheat mods". Load a save in the Via Purifico room where the gate
+     closed behind you, open Esc › Mods › Room Flags, and on the row "Map group 8 · save+0x1f8 = 1 · one-way" press
+     "Set 0 & reload". The room reloads and the gate is open again. Other rooms list their door, gate and lift flags
+     the same way; story flags other rooms also use are not listed.
+     Result:
+
+412. **Esc menu shell: breadcrumb, Back/Close, clickable key badges** (B453 esc-menu-shell, 83f3397d0). Open the Esc
+     menu. Top left shows where you are ("FFX Unity › Settings › Display"); click a higher level to go back up. Top
+     right has ← Back (hidden at the top page) and × Close. The bottom left shows your keys as badges; the ones that do
+     something can be clicked. Esc, pad B/○, the mouse back button and Start each go back one level or close, on every
+     page (Mods, a mod's actions, filter, logs, Settings, Saves, Rename). In Settings › Controls start rebinding a key,
+     then click ← Back: the rebinding stops. On a 4:3 window "Go to" appears in the left column.
+     Result:
+
+413. **Grant AP & Spheres: Party Status window** (B422 grant-party-window, b0aa79d51, your request). In Settings › Mods
+     turn on "Grant AP & Spheres" (and "Allow cheat mods"). Open Esc › Mods › Grant AP & Spheres and tick "Show party
+     status window": a Party Status table (S.Lv, S.Lv total, AP now / next with a bar) opens. It stays readable over
+     the Esc menu (no page text showing through), in the field and in battle. Drag it, close it with [×], tick the box
+     again: it reopens where you left it. Grant some AP: the rows update, and the mod's page shows the whole result in
+     its output box under the rows. Should the dragged spot be kept after you quit the game?
+     Result:
+
+414. **Yuna's sphere at the Mi'ihen agency plays as a scene** (B444 sphere-playback-control, e50bb3b54, your report).
+     Watch the sphere: WASD and clicks do nothing, the game's camera frames the scene, the room map stays off, a bug
+     report says cutscene, and walking in the field afterwards works. If you can, play it on a 120 Hz or faster
+     display: that is the case the review fix covers.
+     Result:
+
 ## Done
 
 291. **Zanarkand cloister skip lands you at Spectral Keeper** (B321 zanarkand-cloister, 0c1f5f322). Enter the Zanarkand

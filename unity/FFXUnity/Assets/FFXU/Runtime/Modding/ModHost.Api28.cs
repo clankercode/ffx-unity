@@ -257,6 +257,7 @@ namespace FFXU.Modding
         /// <summary>The player dropped a draggable window at (<paramref name="x"/>, <paramref name="y"/>).</summary>
         public void WindowMoved(ModWindow w, float x, float y)
         {
+            if (w.Remember) RememberPlace(w.ModId, w.Id, x, y); // lane B422: where the player left it
             var m = Find(w.ModId);
             if (m == null || !m.Running || !m.Windows.Contains(w) || w.OnMove == null) return;
             PushState(m);

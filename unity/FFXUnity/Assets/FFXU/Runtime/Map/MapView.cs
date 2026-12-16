@@ -318,7 +318,8 @@ namespace FFXU.Runtime.RoomMap
             // the game hides its own minimap whenever the player is not in control (events, talks, cutscenes)
             // the actors' places once a frame: the view works them out anew at every call
             var actors = field ? host.View.Actors() : null;
-            bool available = field && (s.World.PlayerControl || _state.Active) && FindPlayer(actors!);
+            // (lane B444: nor in a scene the game holds through a hidden walker, a recorded sphere's playback)
+            bool available = field && (SceneHold.PlayerControl(s.World) || _state.Active) && FindPlayer(actors!);
             _available = available;
             _inputFree = FfxuKeys.HotkeysFree(host); // the map key's own rule: a click on the minimap counts as that key
 

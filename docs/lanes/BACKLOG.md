@@ -4072,3 +4072,30 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   and containment before writing the position, `PNUM` and the triangle word. Batch 77 POSTLAND OK 336/339 (3 skip).
   Follow-ups: (1) pad, clipboard and follower feel after a drop untested live (owner check 410); (2) room triggers can
   fire on resume after a drop.
+
+- **B445 room-flags LANDED 70388e270** (Opus-high review: land with follow-ups, 4 fixes). Cause of the shut Via
+  Purifico gate: the game's own one-way flag save+0x1f8 in bvyt0900. Mod API 34 (room flag reads + typed set) and the
+  Room Flags cheat mod. Batch 78 POSTLAND OK (native, compile, 641/642, 1 skip). Owner check 411. Follow-ups: (1) room
+  warp/room graph warn when a one-way flag keeps the arrival door shut; (2) rows capped at 30 a room; (3)
+  `SHARED_STORY_BYTES` kept honest only where the game is installed.
+
+- **B453 esc-menu-shell LANDED 83f3397d0** (Opus-high review: land with follow-ups, merge + restored guard + capture
+  fix). `ShellChrome`: breadcrumb, Back/Close, clickable key badges, corner fix, on every FFXU window. Batch 78
+  POSTLAND OK. Owner check 412. Follow-ups: (1) `ShellBack` during a pending Change-parameters request matches Esc;
+  do both in `Back()` if either should wait; (2) pc-menu bench open_* gates flip run to run on x-left: median of
+  several opens before gating.
+
+- **B422 grant-party-window LANDED b0aa79d51** (glm-5.4 lane; lead review: land with follow-ups, fix 05f11da3b windows
+  on the Esc menu's layer draw opaque, alpha 235 let ~25% of page text through). Mod API 35: `pc_menu` windows,
+  `closable`/`on_close`, `remember`, the `table` item, `ffxu.party.progress()`, `party_changed`, `ffxu.menu.toggle`;
+  mod page output box; Grant AP 4.0.0 Party Status window. Batch 79 POSTLAND OK (native, compile, 895/895). Owner
+  check 413. Follow-ups: (1) `remember` is session-only (owner question in 413); (2) the lane's stills predate the
+  opacity fix.
+
+- **B444 sphere-playback-control LANDED e50bb3b54** (Opus-high review: land with follow-ups, fix a968229a0 the
+  leader-drawn run counts game updates, not frames). `SceneHold` treats a field with control on but no leader drawn
+  for 10 updates (save availability 2, no battle/menu/room change) as a scene: FFXU cameras, viewport, click-to-move,
+  map, skip button, bug reports and Lua `control` see no control. 1/395 owner snapshots held (the sphere). Batch 79
+  POSTLAND OK. Owner check 414. Follow-ups: (1) gemm0100 sphere (ChrHide then ControlEnable) live; (2) headless sweep
+  of every developer save for "scene hold: on"; (3) mouse look isn't suppressed (no effect today);
+  (4) `PoseSelfTest.WatchClip` writes JPEG rows bottom first (upside-down clips; clip tool, B455 area).

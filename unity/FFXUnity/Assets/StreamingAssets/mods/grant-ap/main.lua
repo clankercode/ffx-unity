@@ -1,4 +1,4 @@
--- Grant AP & Spheres (FFXU's own Lua mod, API 29): organized collapsible sections and inline button rows in Esc › Mods
+-- Grant AP & Spheres (FFXU's own Lua mod, API 35): organized collapsible sections and inline button rows in Esc › Mods
 -- to grant AP (+100, +1,000, or +1 S.Lv) to the party or any individual character, and to grant x1 or x99 of every
 -- sphere item in the game's kernel item table (30 of them: the activation, magic and skill, key and level, stat, and
 -- travel spheres).
@@ -18,7 +18,8 @@
 -- MsSaveItemUse, and shows one toast and one log line per grant. Refused, with the reason, in battle, with a game
 -- menu or the sphere grid open, during a room change, while saving, and while Settings › Mods › "Allow cheat mods"
 -- is off (while cheats are off the host keeps this mod's sections collapsed and greyed and offers none of their rows:
--- each one is declared with cheats = true, mod API 26; ffxu.data.item_name is mod API 29).
+-- each one is declared with cheats = true, mod API 26; ffxu.data.item_name is mod API 29). The party status
+-- window (section 6) is mod API 35.
 
 local NAMES = { [0] = "Tidus", "Yuna", "Auron", "Kimahri", "Wakka", "Lulu", "Rikku" }
 local AMOUNTS = {
@@ -291,4 +292,99 @@ ffxu.on("map_loaded", function()
 end)
 ffxu.on("menu_opened", function()
   refresh_sphere_groups()
+end)
+
+-- 6. Party status window (mod API 35): a draggable window with a table of each party member's sphere levels (the ones to
+-- spend now, and all ever gained) and the AP toward the next sphere level with its bar. The numbers are the game's own
+-- party data, read each time through ffxu.party.progress (the mod keeps none of them), and the table is set again whenever
+-- the party changes (ffxu.on("party_changed"): AP granted here, or won in a battle). A checkbox row on this mod's page
+-- shows and hides the window; its [x] closes it, and where the player dragged it is where it reopens.
+local WINDOW = "party"
+local window_open = false
+
+-- the table's columns: the name, then numbers to the right
+local COLUMNS = {
+  "Member",
+  { label = "S.Lv", align = "right" },
+  { label = "S.Lv total", align = "right" },
+  { label = "AP to next S.Lv", align = "right" },
+}
+
+-- 1000 as "1,000"
+local function commas(n)
+  local s = string.format("%d", n)
+  local sign = ""
+  if s:sub(1, 1) == "-" then sign, s = "-", s:sub(2) end
+  return sign .. s:reverse():gsub("(%d%d%d)(%d)", "%1,%2"):reverse()
+end
+
+-- one row a party member, from the game's party data: the sphere levels to spend (gold when there is one), all the
+-- sphere levels ever gained, and the AP toward the next sphere level with its bar ("MAX" at the last one). A member who
+-- has not joined yet is muted.
+local function party_rows()
+  local progress = ffxu.party.progress()
+  if not progress then return { { "No game is loaded yet", "", "", "" } } end
+  local rows = {}
+  for _, m in ipairs(progress) do
+    local ap = "MAX"
+    if m.ap_next > 0 and m.slv < 99 then
+      ap = { text = commas(m.ap) .. " / " .. commas(m.ap_next), bar = m.ap / m.ap_next }
+    end
+    rows[#rows + 1] = {
+      m.name,
+      m.slv > 0 and { text = string.format("%d", m.slv), color = "gold" } or m.slv,
+      m.slv_total,
+      ap,
+      muted = not m.joined,
+    }
+  end
+  return rows
+end
+
+local register_toggle
+
+local function show_window()
+  ffxu.ui.window(WINDOW, {
+    title = "Party Status",
+    anchor = "top_right",
+    show = { "field", "battle", "pc_menu" },
+    draggable = true,
+    closable = true,
+    remember = true,
+    width = 330,
+    on_close = function()
+      window_open = false
+      register_toggle()
+    end,
+    items = {
+      { "table", COLUMNS, party_rows(), id = "party", size = 13 },
+    },
+  })
+  window_open = true
+end
+
+local function set_window(on)
+  if on == window_open then return end
+  if on then
+    show_window()
+  else
+    ffxu.ui.close(WINDOW)
+    window_open = false
+  end
+  register_toggle()
+end
+
+register_toggle = function()
+  ffxu.menu.toggle("status-window", "Show party status window", function()
+    set_window(not window_open)
+    return window_open
+  end, {
+    description = "A window with each member's sphere levels and AP toward the next one. Drag it where you want it.",
+    checked = window_open,
+  })
+end
+register_toggle()
+
+ffxu.on("party_changed", function()
+  if window_open then ffxu.ui.set(WINDOW, "party", party_rows()) end
 end)
