@@ -1,0 +1,430 @@
+// FFXU (lane B484, save-editor-2): live self-check for mod API 39 and the bundled save-editor mod's slice 2 section on
+// a developer save: the Attributes / Abilities / Overdrive window over the field (Strength +1 and back, HP -1 and back,
+// max HP raised, an aeon's page, an ability forgotten and learned again, the Overdrive modes), then saved in game,
+// reloaded from that save and checked. Saves step stills for the lead.
+using System;
+using System.Collections;
+using System.Globalization;
+using System.IO;
+using FFXU.Api;
+using FFXU.Interop;
+using FFXU.Runtime;
+using FFXU.Runtime.UI;
+using Newtonsoft.Json.Linq;
+using UnityEngine;
+using UnityEngine.InputSystem;
+
+namespace FFXU.Modding
+{
+    /// <summary>
+    /// Lane B484 live check:
+    /// <c>--selftest-save-editor-attributes --devsave=108 --mods --language=en --assume-focus --mute
+    /// [--save-editor-attributes-shots=DIR]</c>.
+    /// </summary>
+    internal sealed class SaveEditorAttributesSelfTest : MonoBehaviour
+    {
+        private const string ModId = "save-editor";
+        private const string WindowId = "save-editor-attributes";
+        private const int Chr = 0; // Tidus
+        private const int Aeon = 8; // Valefor
+
+        private string _folder = "", _bundled = "", _shotsDir = "";
+        private bool _done;
+        private SelfTestInput _input;
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+        private static void Install()
+        {
+            if (!GameSettings.Flag("selftest-save-editor-attributes") && GameSettings.Arg("selftest-save-editor-attributes") == null) return;
+            var test = new GameObject("Save editor attributes check").AddComponent<SaveEditorAttributesSelfTest>();
+            DontDestroyOnLoad(test.gameObject);
+            test._folder = Path.Combine(Paths.Data, "selftest-save-editor-attributes-mods");
+            test._bundled = Path.Combine(Paths.Data, "selftest-save-editor-attributes-bundled");
+            string shots = GameSettings.Arg("save-editor-attributes-shots");
+            test._shotsDir = string.IsNullOrEmpty(shots) ? Path.Combine(Paths.Data, "selftest-save-editor-attributes-shots")
+                : Path.IsPathRooted(shots) ? shots : Path.Combine(Paths.Data, shots);
+            try { test.Prepare(); }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+            {
+                test.Finish(false, "preparing the mod copies: " + e.Message);
+                return;
+            }
+            ModRuntime.FolderOverride = test._folder;
+            ModRuntime.BundledOverride = test._bundled;
+        }
+
+        private void Prepare()
+        {
+            foreach (var dir in new[] { _folder, _bundled, _shotsDir })
+                if (Directory.Exists(dir)) Directory.Delete(dir, true);
+            Directory.CreateDirectory(_folder);
+            Directory.CreateDirectory(_shotsDir);
+            // Only the bundled mod this check needs: the save editor, switched on.
+            string src = Path.Combine(Application.streamingAssetsPath, "mods", ModId);
+            if (!Directory.Exists(src)) throw new IOException("missing bundled mod folder " + src);
+            CopyDir(src, Path.Combine(_bundled, ModId));
+            string tomlPath = Path.Combine(_bundled, ModId, "mod.toml");
+            string toml = File.ReadAllText(tomlPath);
+            if (!toml.Contains("enabled = false")) throw new IOException("save-editor mod.toml lacks 'enabled = false'");
+            File.WriteAllText(tomlPath, toml.Replace("enabled = false", "enabled = true"));
+        }
+
+        private static void CopyDir(string src, string dst)
+        {
+            Directory.CreateDirectory(dst);
+            foreach (var file in Directory.GetFiles(src))
+                File.Copy(file, Path.Combine(dst, Path.GetFileName(file)));
+            foreach (var dir in Directory.GetDirectories(src))
+                CopyDir(dir, Path.Combine(dst, Path.GetFileName(dir)));
+        }
+
+        private void Start()
+        {
+            if (_done) return;
+            _input = new SelfTestInput("SaveEditorAttributes");
+            var host = GameHost.Instance;
+            if (host == null) { Finish(false, "no GameHost"); return; }
+            StartCoroutine(Run(host));
+        }
+
+        private IEnumerator Run(GameHost host)
+        {
+            double deadline = Time.realtimeSinceStartupAsDouble + GameSettings.Int("selftest-timeout", 240);
+            bool savedAllow = UserSettings.Current.AllowCheatMods;
+            UserSettings.Current.AllowCheatMods = false;
+
+            // 1. Field control on the developer save; the save editor running.
+            yield return WaitFieldReady(host, deadline);
+            if (_done) yield break;
+            var ui = Ui.Instance;
+            var mods = ModRuntime.Instance;
+            if (ui == null || mods == null || mods.Host.Find(ModId) is not { Running: true })
+            {
+                Finish(false, $"mods not running: save-editor='{mods?.Host.Find(ModId)?.Error}'");
+                yield break;
+            }
+            var lua = mods.Host;
+            Log($"field ready: map={host.View.Current.World.Map} level={host.View.Current.World.Level}");
+
+            var s0 = Stats(host, Chr);
+            int str0 = (int?)s0["base_strength"] ?? -1, strMin = (int?)s0["min_strength"] ?? -1;
+            int hp0 = (int?)s0["hp"] ?? -1, hpMax0 = (int?)s0["max_hp"] ?? -1;
+            int mhp0 = (int?)s0["base_max_hp"] ?? -1, mhpLimit = (int?)s0["limit_max_hp"] ?? -1;
+            if (str0 <= strMin || str0 >= 255 || hp0 < 2 || mhp0 < 0 || mhp0 + 100 + (hpMax0 - mhp0) >= mhpLimit)
+            {
+                Finish(false, $"the save's Tidus does not allow the steps (base Strength {str0} of at least {strMin}, HP {hp0},"
+                    + $" base max HP {mhp0} worn {hpMax0} of {mhpLimit})");
+                yield break;
+            }
+            var ab0 = Abilities(host, Chr);
+            int forgetCmd = -1, forgetTab = 0, forgetRow = 0;
+            foreach (var tab in ab0["tabs"])
+            {
+                forgetTab++;
+                forgetRow = 0;
+                foreach (var a in tab["abilities"])
+                {
+                    forgetRow++;
+                    if (forgetCmd < 0 && (bool?)a["learned"] == true && (bool?)a["can_forget"] == true) forgetCmd = (int)a["cmd"];
+                }
+            }
+            if (forgetCmd < 0) { Finish(false, "no learned ability of Tidus's can be forgotten on this save"); yield break; }
+            Log($"Tidus before: HP {hp0}/{hpMax0}, Strength (before gear) {str0}, base max HP {mhp0}; the ability to forget is 0x{forgetCmd:x4}"
+                + $" '{mods.ItemName((uint)forgetCmd)}' (page {forgetTab}, row {forgetRow})");
+
+            // 2. Esc › Mods: the new section is collapsed and greyed while cheat mods are off, open once they are on.
+            yield return OpenModsPage(ui);
+            if (_done) yield break;
+            var page = ui.Pause.ModsViewForTest;
+            if (!page.IsRichActions)
+            {
+                int modRow = FindRow(page, "Save Editor");
+                if (modRow < 0) { Finish(false, "the Save Editor mod is not on the Mods page"); yield break; }
+                page.Select(modRow, true);
+                yield return Wait(() => page.IsRichActions, 3.0);
+                yield return WaitFrames(4);
+            }
+            if (page.IsSectionLocked("attributes") != true || page.IsSectionCollapsed("attributes") != true)
+            { Finish(false, "the Party & Aeons: Attributes section is not locked while cheat mods are off"); yield break; }
+            yield return Shot("01-mods-cheats-off");
+            UserSettings.Current.AllowCheatMods = true;
+            yield return Wait(() => !page.IsSectionLocked("attributes") && !page.IsSectionCollapsed("attributes"), 5.0);
+            if (page.IsSectionLocked("attributes") || page.IsSectionCollapsed("attributes"))
+            { Finish(false, "the Party & Aeons: Attributes section did not unlock"); yield break; }
+            yield return WaitFrames(6);
+            int attrRow = FindRow(page, "Attributes · Abilities · Overdrive");
+            yield return Shot("02-mods-cheats-on");
+            if (attrRow >= 0) page.ScrollForTest.ScrollToIfChild(page.RowElementForTest(attrRow));
+            yield return WaitFrames(6);
+            if (attrRow < 0 || !page.ClickButtonForTest(attrRow, 0))
+            { Finish(false, $"the Attributes button did not take the click (row={attrRow}, rows={page.RowCount})"); yield break; }
+            yield return WaitFrames(3);
+            yield return CloseEscMenu(ui);
+            if (_done) yield break;
+
+            // 3. The window over the field: strips pick the character and the value (the draw is a task, a slice a frame).
+            yield return Wait(() => mods.Window(ModId, WindowId) != null, 8.0);
+            var win = mods.Window(ModId, WindowId);
+            if (win == null || win.Title != "Save Editor")
+            { Finish(false, $"the attributes window is wrong: {(win == null ? "none" : "'" + win.Title + "'")}"); yield break; }
+            yield return WaitFrames(8);
+            yield return Shot("03-attributes-window");
+            if (Strip(win, "strength") < 0 || Strip(win, "hp") < 0 || Strip(win, "max_hp") < 0 || Strip(win, "c" + Aeon) < 0)
+            { Finish(false, $"the Attributes view lacks a strip ({win.Items.Count} items)"); yield break; }
+            Log($"attributes window: {win.Items.Count} items, HP row '{Row(win, "value")}', {win.Items[Strip(win, "c0")].Tabs.Count} party tabs");
+
+            // 4. Strength +1, then back: two edits through the game's own MsSetSaveParam; the window follows each answer.
+            lua.ClickTab(win, Strip(win, "strength"), "strength");
+            yield return Wait(() => Row(win, "value") == Comma(str0), 6.0);
+            lua.ClickTab(win, Strip(win, "strength:+1"), "strength:+1");
+            yield return Wait(() => Base(host, "strength") == str0 + 1, 6.0);
+            int str1 = Base(host, "strength");
+            yield return Wait(() => Row(win, "value") == Comma(str0 + 1), 8.0);
+            yield return Shot("04-strength-plus-one");
+            Log($"Tidus Strength (before gear): {str0} -> {str1}; the window shows '{Row(win, "value")}'");
+            if (str1 != str0 + 1) { Finish(false, $"Strength +1: got {str1}, expected {str0 + 1}"); yield break; }
+            lua.ClickTab(win, Strip(win, "strength:-1"), "strength:-1");
+            yield return Wait(() => Base(host, "strength") == str0, 6.0);
+            if (Base(host, "strength") != str0) { Finish(false, $"Strength -1: still {Base(host, "strength")}"); yield break; }
+
+            // 5. HP -1 and back; max HP +100 stays (it is what the reload must find).
+            lua.ClickTab(win, Strip(win, "hp"), "hp");
+            yield return Wait(() => Row(win, "value") == Comma(hp0) + " of " + Comma(hpMax0), 6.0);
+            lua.ClickTab(win, Strip(win, "hp:-1"), "hp:-1");
+            yield return Wait(() => Hp(host) == hp0 - 1, 6.0);
+            int hp1 = Hp(host);
+            lua.ClickTab(win, Strip(win, "hp:+1"), "hp:+1");
+            yield return Wait(() => Hp(host) == hp0, 6.0);
+            Log($"Tidus HP: {hp0} -> {hp1} -> {Hp(host)}");
+            if (hp1 != hp0 - 1 || Hp(host) != hp0) { Finish(false, $"HP -1/+1: {hp0} -> {hp1} -> {Hp(host)}"); yield break; }
+            lua.ClickTab(win, Strip(win, "max_hp"), "max_hp");
+            yield return Wait(() => Row(win, "value") == Comma(mhp0), 6.0);
+            lua.ClickTab(win, Strip(win, "max_hp:+100"), "max_hp:+100");
+            yield return Wait(() => Base(host, "max_hp") == mhp0 + 100, 6.0);
+            int mhp1 = Base(host, "max_hp");
+            yield return Wait(() => Row(win, "value") == Comma(mhp0 + 100), 8.0);
+            yield return Shot("05-max-hp-raised");
+            Log($"Tidus max HP (before gear): {mhp0} -> {mhp1}, worn {MaxHp(host)}");
+            if (mhp1 != mhp0 + 100) { Finish(false, $"max HP +100: got {mhp1}, expected {mhp0 + 100}"); yield break; }
+
+            // 6. An aeon's page: its own values, no AP strip; then back to Tidus.
+            var v = Stats(host, Aeon);
+            string vRow = Comma((int?)v["hp"] ?? -1) + " of " + Comma((int?)v["max_hp"] ?? -1);
+            lua.ClickTab(win, Strip(win, "c" + Aeon), "c" + Aeon);
+            yield return Wait(() => Row(win, "value") == vRow, 8.0);
+            yield return WaitFrames(4);
+            yield return Shot("06-aeon-valefor");
+            Log($"aeon page: '{(string)v["name"]}' max HP row '{Row(win, "value")}' (expected '{vRow}'), AP strip present: {Strip(win, "ap") >= 0}");
+            if (Row(win, "value") != vRow || Strip(win, "ap") >= 0 || Strip(win, "kills") < 0)
+            { Finish(false, "the aeon's page is wrong"); yield break; }
+            lua.ClickTab(win, Strip(win, "c" + Chr), "c" + Chr);
+            yield return Wait(() => Row(win, "value") == Comma(mhp0 + 100), 8.0);
+
+            // 7. Abilities: the game's pages in the game's names; forget one and learn it again.
+            string openError = lua.RunActionButton(ModId, "attributes", "abilities");
+            yield return Wait(() => CardsIndex(win) >= 0, 8.0);
+            int cards = CardsIndex(win);
+            if (cards < 0) { Finish(false, "the Abilities view has no cards: " + openError); yield break; }
+            if (forgetTab > 1)
+            {
+                lua.ClickTab(win, Strip(win, forgetTab.ToString(CultureInfo.InvariantCulture)), forgetTab.ToString(CultureInfo.InvariantCulture));
+                yield return WaitFrames(10);
+                cards = CardsIndex(win);
+            }
+            string ability = mods.ItemName((uint)forgetCmd);
+            if (cards < 0 || forgetRow > win.Items[cards].Cards.Count || win.Items[cards].Cards[forgetRow - 1].Title != ability)
+            {
+                Finish(false, $"the ability cards do not match the game's names: cards={(cards < 0 ? 0 : win.Items[cards].Cards.Count)},"
+                    + $" row {forgetRow} = 0x{forgetCmd:x4},"
+                    + $" title '{(cards >= 0 && forgetRow <= win.Items[cards].Cards.Count ? win.Items[cards].Cards[forgetRow - 1].Title : "?")}' game '{ability}'");
+                yield break;
+            }
+            yield return Shot("07-abilities");
+            lua.ClickCard(win, cards, forgetRow);
+            yield return Wait(() => Learned(host, forgetCmd) == false, 6.0);
+            yield return WaitCard(win, cards, forgetRow, "-");
+            yield return Shot("08-ability-forgotten");
+            Log($"ability '{ability}' (0x{forgetCmd:x4}): forgotten -> learned={Learned(host, forgetCmd)}");
+            if (Learned(host, forgetCmd) != false) { Finish(false, $"ability 0x{forgetCmd:x4} was not forgotten"); yield break; }
+            lua.ClickCard(win, cards, forgetRow);
+            yield return Wait(() => Learned(host, forgetCmd) == true, 6.0);
+            yield return WaitCard(win, cards, forgetRow, "Learned");
+            yield return Shot("09-ability-learned-again");
+            Log($"ability '{ability}': learned again -> learned={Learned(host, forgetCmd)}");
+            if (Learned(host, forgetCmd) != true) { Finish(false, $"ability 0x{forgetCmd:x4} was not learned again"); yield break; }
+
+            // 8. The Overdrive view: every mode, the one in use marked.
+            openError = lua.RunActionButton(ModId, "attributes", "overdrive");
+            yield return Wait(() => CardsIndex(win) >= 0, 8.0);
+            cards = CardsIndex(win);
+            if (cards < 0) { Finish(false, "the Overdrive view has no cards: " + openError); yield break; }
+            yield return WaitFrames(4);
+            yield return Shot("10-overdrive");
+            int inUse = 0;
+            foreach (var c in win.Items[cards].Cards) if (c.Badge == "In use") inUse++;
+            Log($"overdrive view: {win.Items[cards].Cards.Count} modes, {inUse} in use");
+            if (win.Items[cards].Cards.Count != 17 || inUse != 1) { Finish(false, "the Overdrive view is wrong"); yield break; }
+
+            // 9. Save in game, reload that save: Strength and HP are back, the maximum and the ability are as left.
+            yield return Wait(() => host.Game.SaveAvailability == 1 && !ui.SaveBusy, 8.0);
+            if (host.Game.SaveAvailability != 1 || ui.SaveBusy)
+            { Finish(false, $"save not available (avail={host.Game.SaveAvailability}, busy={ui.SaveBusy})"); yield break; }
+            ui.SaveHere(host.Game);
+            if (!ui.SaveBusy) { Finish(false, "SaveHere did not start: " + host.Game.LastError); yield break; }
+            yield return Wait(() => !ui.SaveBusy, 15.0);
+            if (ui.SaveBusy) { Finish(false, "SaveHere timed out"); yield break; }
+            var entry = ui.SaveLibrary.Read().Find(e => !e.Stock);
+            if (entry == null || !ui.LoadSave(entry)) { Finish(false, "saved slot not found or LoadSave refused"); yield break; }
+            Log("reloading saved game: " + entry.Label + " (" + entry.File + ")");
+            yield return Wait(() => !Free(host, ui), 10.0);
+            yield return WaitFieldReady(host, deadline);
+            if (_done) yield break;
+            int strEnd = Base(host, "strength"), hpEnd = Hp(host), mhpEnd = Base(host, "max_hp");
+            bool? abEnd = Learned(host, forgetCmd);
+            Log($"after save+reload: Strength {strEnd} (was {str0}), HP {hpEnd} (was {hp0}), base max HP {mhpEnd} (was {mhp0}, left {mhp0 + 100}),"
+                + $" ability '{ability}' learned={abEnd}");
+            if (strEnd != str0 || hpEnd != hp0 || mhpEnd != mhp0 + 100 || abEnd != true)
+            { Finish(false, "the edits did not persist after save+reload"); yield break; }
+            yield return Wait(() => mods.Window(ModId, WindowId) != null && Row(mods.Window(ModId, WindowId), "value") == Comma(mhp0 + 100), 10.0);
+            yield return WaitFrames(12);
+            yield return Shot("11-after-reload");
+            UserSettings.Current.AllowCheatMods = savedAllow;
+            Finish(true, "Strength +1/-1, HP -1/+1, max HP +100, an aeon's page, an ability forgotten and learned again, the Overdrive modes, save+reload");
+        }
+
+        private static JObject Stats(GameHost host, int chr) => Read(host, "stats:" + chr.ToString(CultureInfo.InvariantCulture));
+
+        private static JObject Abilities(GameHost host, int chr) => Read(host, "abilities:" + chr.ToString(CultureInfo.InvariantCulture));
+
+        /// <summary>A save-editor section as JSON, or an empty object with no game.</summary>
+        private static JObject Read(GameHost host, string section) =>
+            host.Game.SaveEditorState(section, out string json) && !string.IsNullOrEmpty(json) ? JObject.Parse(json) : new JObject();
+
+        private static int Base(GameHost host, string stat) => (int?)Stats(host, Chr)["base_" + stat] ?? -1;
+
+        private static int Hp(GameHost host) => (int?)Stats(host, Chr)["hp"] ?? -1;
+
+        private static int MaxHp(GameHost host) => (int?)Stats(host, Chr)["max_hp"] ?? -1;
+
+        private static bool? Learned(GameHost host, int cmd)
+        {
+            foreach (var tab in Abilities(host, Chr)["tabs"])
+                foreach (var a in tab["abilities"])
+                    if ((int?)a["cmd"] == cmd) return (bool?)a["learned"];
+            return null;
+        }
+
+        private static string Comma(int n) => n.ToString("N0", CultureInfo.InvariantCulture);
+
+        private static int Strip(ModWindow w, string tabId)
+        {
+            for (int i = 0; i < w.Items.Count; i++)
+            {
+                if (w.Items[i].Kind != ModItemKind.Tabs) continue;
+                foreach (var t in w.Items[i].Tabs) if (t.Id == tabId) return i;
+            }
+            return -1;
+        }
+
+        private static int CardsIndex(ModWindow w)
+        {
+            for (int i = 0; i < w.Items.Count; i++) if (w.Items[i].Kind == ModItemKind.Cards) return i;
+            return -1;
+        }
+
+        private static string Row(ModWindow w, string id)
+        {
+            foreach (var item in w.Items) if (item.Kind == ModItemKind.Row && item.Id == id) return item.Value;
+            return "";
+        }
+
+        /// <summary>Waits until the window's redraw (a task, a slice a frame) shows the new state.</summary>
+        private static IEnumerator WaitCard(ModWindow w, int listIdx, int row, string badge)
+        {
+            yield return Wait(() => listIdx < w.Items.Count && w.Items[listIdx].Kind == ModItemKind.Cards
+                && row >= 1 && row - 1 < w.Items[listIdx].Cards.Count && w.Items[listIdx].Cards[row - 1].Badge == badge, 8.0);
+            yield return WaitFrames(2);
+        }
+
+        private static bool Free(GameHost host, Ui ui)
+        {
+            var s = host.View.Current;
+            return s != null && s.Save.Valid && s.World.PlayerControl && !s.World.Battle && !s.World.MapLoading
+                && !s.World.MapChange && !s.World.Fading && s.Menus.MainMask == 0 && !s.Menus.EscMenu && !ui.SaveBusy;
+        }
+
+        private IEnumerator WaitFieldReady(GameHost host, double deadline)
+        {
+            double since = -1;
+            while (true)
+            {
+                double now = Time.realtimeSinceStartupAsDouble;
+                if (now > deadline) { Finish(false, $"timed out waiting for field ready (cur={host.View.Current?.World.Map})"); yield break; }
+                var ui = Ui.Instance;
+                if (Free(host, ui) && !ui.Pause.Blocking)
+                {
+                    if (since < 0) since = now;
+                    if (now - since > 1.0) break;
+                }
+                else since = -1;
+                yield return null;
+            }
+        }
+
+        private IEnumerator OpenModsPage(Ui ui)
+        {
+            yield return _input.TapAndWait(Key.Escape, () => ui.Pause.Blocking, 5.0);
+            if (!ui.Pause.Blocking) { Finish(false, "Escape did not open Esc menu"); yield break; }
+            for (int i = 0; i < 12 && ui.Pause.Cursor != (int)PauseView.HomeRow.Mods; i++) yield return _input.Tap(Key.UpArrow);
+            if (ui.Pause.Cursor != (int)PauseView.HomeRow.Mods) { Finish(false, "Mods row unreachable"); yield break; }
+            yield return _input.TapAndWait(Key.Enter, () => ui.Pause.Screen == "Mods", 3.0);
+            if (ui.Pause.Screen != "Mods") { Finish(false, "Mods page did not open"); yield break; }
+            yield return WaitFrames(6);
+        }
+
+        private IEnumerator CloseEscMenu(Ui ui)
+        {
+            for (int i = 0; i < 6 && ui.Pause.Blocking; i++) yield return _input.Tap(Key.Escape);
+            yield return Wait(() => !ui.Pause.Blocking, 3.0);
+            if (ui.Pause.Blocking) Finish(false, "Esc menu did not close");
+            yield return WaitFrames(6);
+        }
+
+        private static int FindRow(ModActionsView page, string needle)
+        {
+            for (int i = 0; i < page.RowCount; i++)
+                if (page.RowText(i).Contains(needle)) return i;
+            return -1;
+        }
+
+        private IEnumerator Shot(string name)
+        {
+            yield return new WaitForEndOfFrame();
+            var tex = ScreenCapture.CaptureScreenshotAsTexture();
+            if (tex != null)
+            {
+                File.WriteAllBytes(Path.Combine(_shotsDir, name + ".png"), tex.EncodeToPNG());
+                Destroy(tex);
+            }
+        }
+
+        private static IEnumerator Wait(Func<bool> ready, double seconds)
+        {
+            double until = Time.realtimeSinceStartupAsDouble + seconds;
+            while (!ready() && Time.realtimeSinceStartupAsDouble < until) yield return null;
+        }
+
+        private static IEnumerator WaitFrames(int n) { for (int i = 0; i < n; i++) yield return null; }
+
+        private static void Log(string msg) => Debug.Log("ffx selftest save-editor-attributes: " + msg);
+
+        private void Finish(bool ok, string detail)
+        {
+            if (_done) return;
+            _done = true;
+            _input?.Dispose();
+            Debug.Log($"ffx selftest save-editor-attributes: {(ok ? "PASS" : "FAIL")} ({detail})");
+            SelfTestExit.Quit(ok ? 0 : 1);
+        }
+    }
+}
