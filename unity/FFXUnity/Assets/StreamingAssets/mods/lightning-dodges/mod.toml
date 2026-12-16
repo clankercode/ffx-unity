@@ -3,5 +3,6 @@
 id = "lightning-dodges"
 name = "Lightning dodges"
 version = "1.0.0"
+author = "FFXU"
 api = 9
 enabled = true
