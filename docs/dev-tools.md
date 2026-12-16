@@ -1594,6 +1594,36 @@ with what will be skipped and why, without building; `--full` runs every step. T
   copies `linux64/` without `*_BurstDebugInformation_DoNotShip` or `.scratch`, the newest earlier build's `ffx.sh`
   (or `FFXU_RELEASE_FFX_SH`), fills the README and CHANGES.md (in place too), and checks the result.
 
+## Application icon (lane B450 exe-icon)
+
+Every platform's icon comes from one texture: `Assets/FFXU/Branding/FFXUIcon.png` (1024 px, square, transparent
+background), set as the project's **default** icon in `ProjectSettings/ProjectSettings.asset`
+(`m_BuildTargetIcons`, the Player Settings › Icon › Default tab; `PlayerSettings.SetIcons(NamedBuildTarget.Unknown, ...)`
+in API terms). `tools/unity.sh configure-splash` is what wires it — it calls
+`PlayerSettings.SetIcons(NamedBuildTarget.Unknown, …, IconKind.Application)` and lets Unity write the settings file
+itself, so the entry always matches Unity's own format (a hand-edited one does not resolve). Unity derives each
+platform's icon from it at build time: the Windows exe's icon resources, the
+macOS `.app` icns, and the Linux player's window/taskbar icon (`FFXUnity_Data/Resources/UnityPlayer.png`).
+`Assets/FFXU/Tests/EditMode/AppIconTests.cs` fails when the default icon is unset, the texture is under 256 px, or
+the importer stops keeping it sharp (compression on, mipmaps off, alpha not transparency).
+
+- **Editing the art:** the source is original and lives outside the project, in `unity/FFXUnity/Branding/` (Unity
+  ignores it there; it must never end up inside `Assets/`): Python scripts that draw everything (no fonts, no game
+  art; the night-sea `sky.npz` is generated from a fixed seed) plus `README.md`. Run `unity/FFXUnity/Branding/render.sh`
+  (needs numpy, Pillow, `rsvg-convert`, ImageMagick; writes to `Branding/out/`, git-ignored). It renders the
+  "Prism tails, plain letters" icon: copy `opt-prism-1024.png` over `Assets/FFXU/Branding/FFXUIcon.png` and
+  `opt-prism-small-1024.png` over `Assets/FFXU/Branding/FFXUIconSmall.png` (Unity keeps both GUIDs). The small master
+  (softer sea, lighter glow) feeds the Standalone 16/24/32/48 px icon slots, which `configure-splash` sets; larger
+  sizes are scaled by Unity from the default icon.
+- **Linux launcher entry:** `BuildChecks.BuildLinux64` writes `ffxu.desktop` and `ffxu.png` (256 px) beside the
+  player. A desktop entry's paths must be absolute, and the build never knows an install location, so the file
+  carries the `INSTALLDIR` placeholder; fill it where you install the player:
+  `sed "s|INSTALLDIR|$PWD|g" ffxu.desktop > "${XDG_DATA_HOME:-$HOME/.local/share}/applications/ffxu.desktop"`.
+- **Checks.** After a build, compare `FFXUnity_Data/Resources/UnityPlayer.png` with the art (resize both to 32 px
+  with ImageMagick, `magick compare -metric AE`), and for Windows extract the exe's icon resources (a small stdlib
+  PE reader over `RT_GROUP_ICON`/`RT_ICON`; 7z works too) and compare the 256 px entry. macOS has no build support
+  here: the platform-neutral default icon setting is what a macOS build reads, and `AppIconTests` proves it is set.
+
 ## Log scan (lane B130)
 
 `tools/log-scan.py LOG...` counts every exception and error in a player log by kind: the exception's type, its message

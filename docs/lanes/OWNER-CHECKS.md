@@ -2767,6 +2767,13 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      with Load pressed mid-animation should finish on its own first.
      Result:
 
+395. **Window and taskbar icon** (B450 exe-icon). The icon is the final art (night sea, coloured light trails,
+     FFXU lettering). In a build with it, look at the game's window title-bar icon, its taskbar entry, and the
+     exe's icon in a file manager. All three should show the FFXU icon, not Unity's default. (The exe icon check is the Windows build; on Linux the
+     window/taskbar icon comes from the player's UnityPlayer.png, which the build checks compare against the source
+     art — your eyes on the window itself are the last word.)
+     Result:
+
 397. **Yuna's wedding dress** (B439 yuna-wedding-outfit, 4c224f315). Settings › Graphics › Character models › Yuna
      now offers FFX / FFX-2 / Wedding dress. Pick Wedding dress: Yuna wears it in the field, in battle and in the
      menus, in both looks (Classic uses the game's low-poly dress, which has no eyelids, so it doesn't blink). Check
