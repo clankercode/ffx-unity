@@ -2617,6 +2617,19 @@ namespace FFXU.Runtime.UI
                 // the badges are absolute (in the wrapper's padding box); the body's indent is its own padding
                 float left = wrap.paddingLeft + body.marginLeft + body.paddingLeft, perPoint = PointsPerPixel;
                 float up = wrap.paddingTop + body.marginTop + body.paddingTop + PitchedLineShift;
+                // Lead review: Render calls this at every game update while a text with keys is shown; its measures
+                // cut substrings, so it runs only when what places the badges changed (else 0 B a frame)
+                if (ReferenceEquals(text, _placedText) && Same(content, _placedContent) && Same(left, _placedLeft)
+                    && Same(up, _placedUp) && Same(perPoint, _placedPerPoint) && Same(pitch, _placedPitch)
+                    && Same(ascent, _placedAscent) && Same(stroke, _placedStroke) && Same(size, _placedSize)
+                    && ReferenceEquals(font, _placedFont))
+                {
+                    PlacePitchedPad(n);
+                    return;
+                }
+                _placedText = text; _placedContent = content; _placedLeft = left; _placedUp = up;
+                _placedPerPoint = perPoint; _placedPitch = pitch; _placedAscent = ascent; _placedStroke = stroke;
+                _placedSize = size; _placedFont = font;
                 int line = 0, lineStart = 0;
                 for (int i = 0; i < n; i++)
                 {
@@ -2673,10 +2686,25 @@ namespace FFXU.Runtime.UI
                     if (!Near(box.style.width, at.W)) box.style.width = at.W;
                     if (!Near(box.style.height, height)) box.style.height = height;
                 }
-                // Lane B403: a pitched body is its lines' pitches high with its own padding inside that (lane B167),
-                // and its lines are the tag's measure from below that padding: the badges of its last line can stand
-                // past the body's end. A window with no rows under its body has the plate keep room for them below
-                // the text, the game's own room there when that is wider.
+                PlacePitchedPad(n);
+            }
+
+            // last placement's inputs (lead review of B403): PlaceRuns skips its measures while they hold
+            private string _placedText;
+            private float _placedContent = float.NaN, _placedLeft = float.NaN, _placedUp = float.NaN,
+                _placedPerPoint = float.NaN, _placedPitch = float.NaN, _placedAscent = float.NaN,
+                _placedStroke = float.NaN, _placedSize = float.NaN;
+            private UnityEngine.TextCore.Text.FontAsset _placedFont;
+
+            /// <summary>
+            /// Lane B403: a pitched body is its lines' pitches high with its own padding inside that (lane B167),
+            /// and its lines are the tag's measure from below that padding: the badges of its last line can stand
+            /// past the body's end. A window with no rows under its body has the plate keep room for them below
+            /// the text, the game's own room there when that is wider. Run after every placement (it reads the
+            /// layout pass's results), and it hides badges past <paramref name="n"/>.
+            /// </summary>
+            private void PlacePitchedPad(int n)
+            {
                 if (Pitched && Rows.Root.style.display.value == DisplayStyle.None
                     && Body.layout.height > 0f)
                 {
@@ -2804,6 +2832,8 @@ namespace FFXU.Runtime.UI
             /// <summary>Lane B403: every badge hidden (the text names no key now).</summary>
             private void HideRuns()
             {
+                _placedText = null; // the next placement shows them again
+
                 for (int i = 0; i < _runBoxes.Count && i < _runAt.Length; i++)
                     if (_runAt[i].Shown) { _runAt[i].Shown = false; Ui.Show(_runBoxes[i], false); }
                 Ui.Show(RunBoxes, false);

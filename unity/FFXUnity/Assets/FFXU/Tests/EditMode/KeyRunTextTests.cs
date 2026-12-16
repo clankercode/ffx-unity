@@ -203,6 +203,36 @@ namespace FFXU.Tests
             }
         }
 
+        /// <summary>
+        /// Lead review: the game redraws a message at every update while it is shown, and each redraw syncs its key
+        /// runs. A text with keys that has not moved must cost nothing then: no measures, no substrings.
+        /// </summary>
+        [Test]
+        public void AShownTextWithKeysAllocatesNothingOnceItsBadgesArePlaced()
+        {
+            GameObject host = null;
+            try
+            {
+                using var panel = new KeyHintTests.HintPanel(700, 400);
+                host = new GameObject("Key run alloc test");
+                var view = new MessageView(panel.Root, host.AddComponent<Ui>());
+                view.ShowForTest(Dive, 256, 448);
+                panel.Layout();
+                view.PlaceForTest();
+                panel.Layout();
+                view.PlaceForTest();
+                Assume.That(view.KeyRunsForTest(15), Is.Not.Null, "the text has badges");
+                string before = view.KeyRunsForTest(15);
+                Assert.That(Allocations.Least(() => view.PlaceForTest()), Is.EqualTo(0),
+                    "a second sync with nothing changed allocates nothing");
+                Assert.That(view.KeyRunsForTest(15), Is.EqualTo(before), "and leaves the badges where they were");
+            }
+            finally
+            {
+                if (host != null) UnityEngine.Object.DestroyImmediate(host);
+            }
+        }
+
         [Test]
         public void BadgesSitOnTheBaselineAtThreeFontSizesAndFollowTheLinesTheyBreakInto()
         {
