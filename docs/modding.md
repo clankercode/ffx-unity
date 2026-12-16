@@ -759,6 +759,8 @@ it, and it reopens where it was dragged. Each grant's result is written whole in
     arena's own creations).
   - `species[1..139]`: the row's Species Conquest group (1001 and up; 1000 for none).
   - `max`: 10, the most captures the arena keeps of one fiend.
+  - `monsters[1..139]` (API 41): the row's own monster, its number in the kernel's list (`m123`); empty before the list
+    was read, 0 for a row without a monster.
 - `ffxu.state.capture`: the first three party members (the battle party in battle, the front line outside it).
   - `ready`: `true` while one of them has a weapon with Capture equipped.
   - `members[1..3]`: each one's character index, or `false` for an empty slot.
@@ -1949,6 +1951,39 @@ no `ffxu.authors`. (API 38 and 39 are other lanes'.)
 In a Lua mod's `mod.toml` a wrong type is an error (`authors = "A"` too: write `authors = ["A"]`, the form
 ffx-rust's own parse accepts); a file-only mod ignores a bad value.
 
+## API version 41
+
+`api = 41` in `mod.toml` (lane B473, mods-requests-2). Everything in API 1 to 40 stays; a mod at `api = 40` or lower
+sees neither table and cannot take the event. (API 38 and 39 are other lanes'.)
+
+| Name | What it does |
+| --- | --- |
+| `ffxu.state.arena.monsters[1..139]` | read-only: the arena list's own monster per row (its number in the kernel's list, so row 32 is `m123`); empty until the list was read, 0 for a row without a monster |
+| `ffxu.state.arena_region` | read-only: `known` (`false` until the room's region was found: the title, no save loaded, or a failed read), `area` (the Area Conquest area, 2 to 14; 0 outside regions with arena fiends) and `fiends`, an array of `{ row = <the arena list's row, 0-based>, name = "Ragora" }` in the list's order: every arena fiend of the region the room is in |
+| `ffxu.on("arena_region_changed", fn)` | `fn()`, with no arguments, when the region changed: another room (at once; `known` stays `false` until its encounters were read), the region found, or the arena's list read |
+
+How the region is found: FFXU reads the room's random encounters from the game's battle fields (the enemy editor's own
+read: every monster of every formation with a weight, in every group with a rate), once per room entered, on a thread.
+The room lies in the Area Conquest area of the lowest arena row among those monsters, and the region's fiends are that
+area's whole list. A room whose random encounters hold no arena fiend (a town, a boss room, the Monster Arena) has
+`known = true`, `area = 0` and no fiends. The answer of a room left before it came is dropped. The names are the
+kernel's, in the player's text language (`m123` without them). The arena list's monsters are read from the running game
+once a save is loaded; the list itself does not change, and the counts are API 13's `arena.captures`.
+
+Nothing is read while no running mod asks for API 41, and then one read a room: no work on an update. The bundled
+Capture helper's *Region window* is a window on this.
+
+```lua
+-- name the first fiend of the region the arena does not hold 10 of
+local function next_one()
+  local r, arena = ffxu.state.arena_region, ffxu.state.arena
+  for _, f in ipairs(r.fiends) do
+    if (arena.captures[f.row + 1] or 0) < arena.max then return f.name .. " " .. arena.captures[f.row + 1] .. "/" .. arena.max end
+  end
+end
+ffxu.on("arena_region_changed", function() ffxu.ui.toast(next_one() or "this room's region is done") end)
+```
+
 ## Live reload
 
 A file watcher notes a change to any file in a mod's folder (the player's and the bundled one); a poll of each mod folder every 2 s stands behind it,
@@ -1989,6 +2024,11 @@ end)
 
 ## Checks
 
+- EditMode `ModdingTests` (`ModdingApi41Tests.cs`, API 41, lane B473): the room's monsters from the battle fields'
+  JSON, the region as its area's rows, the arena list's monsters read once, the room's region (one read a room, a late
+  answer dropped, a failed read, nothing at the title, off), the Lua tables (read-only, absent at API 40), the event's
+  gate, and the bundled Capture helper's region window (off by default, on with its setting, the counts follow a
+  capture, it hides outside such regions).
 - EditMode `ModdingTests` (`ModdingApi35Tests.cs`) & `ModOutputViewTests` (API 35, lane B422): API 34 isolation; the
   table's columns (left, centre, right, a width), numbers right, bars, a cell's and a row's colour, a muted row, and
   0 B over 30 idle frames; the `[×]` closes the window and runs `on_close`; a remembered window reopens where the
