@@ -1,6 +1,7 @@
 #nullable enable
 using System.Collections.Generic;
 using FFXU.Runtime;
+using FFXU.Runtime.Allocation;
 using FFXU.Runtime.UI;
 using FFXU.Runtime.UI.Battle;
 using NUnit.Framework;
@@ -179,6 +180,47 @@ namespace FFXU.Tests
             Assert.That(aim.Tick(picking: true, character: 3, count: 8, side: 0, mask: 8, switchable: false, listed: true,
                 cursorType: 0, update, now, out bool _), Is.EqualTo(0), "arrived without confirming");
             Assert.That(fed, Is.EqualTo(new[] { false, true, true }), "one cursor sound for the three taps");
+        }
+
+        [Test]
+        public void AWalkOfTheCursorAllocatesNothing()
+        {
+            // Lane B476 review: the steady state. Four walks of four rows inside one window: CursorWalk, MenuList's
+            // pump and GameInput's queue of the taps allocate nothing.
+            var root = new VisualElement();
+            var list = new MenuList(root, "rows", false);
+            list.SetColumns(1);
+            list.Total = 400;
+            list.Base = 0;
+            list.AbsoluteCursor = 0;
+            var input = new GameInput();
+            uint update = 10;
+            double now = 1.0;
+            void Walk4()
+            {
+                list.SelectGameRow(list.AbsoluteCursor + 4, confirm: false, now: now);
+                for (int tick = 0; tick < 20 && list.Pending >= 0; tick++)
+                {
+                    update += 6;
+                    now += 0.1;
+                    int scan = list.NextPumpScan(update, now, blocked: false, out bool quiet);
+                    if (scan == 0) continue;
+                    input.TapUpdates(scan, 2, quiet);
+                    input.StepPacedTap(scan, update, now, focused: true, paused: false, out _);
+                    list.AbsoluteCursor++;
+                }
+            }
+            Walk4();
+            AllocCounter.ResetSourceForTest();
+            Assert.That(AllocCounter.Available, Is.True, "AllocCounter must be available in EditMode");
+            long bytes = Allocations.LeastBytes(() =>
+            {
+                long before = AllocCounter.TotalBytes();
+                for (int i = 0; i < 4; i++) Walk4();
+                return AllocCounter.Since(before);
+            });
+            Assert.That(bytes, Is.EqualTo(0), "four walks of four rows, steady state");
+            Assert.That(list.AbsoluteCursor, Is.EqualTo(20), "the walks ran");
         }
     }
 }
