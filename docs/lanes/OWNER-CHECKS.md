@@ -2955,6 +2955,12 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      counts up.
      Result:
 
+424. **Music, Voice and Effects sliders act at once** (B470 audio-volumes, 8b03706a5). In the field (e.g. Besaid),
+     open Esc › Settings and move Music to 0, then mute it: the music goes silent at once with the menu still open,
+     and comes back when raised or unmuted. Do the same in a cutscene (e.g. Mi'ihen) and in a battle, and try Voice
+     and Sound effects: each changes only its own sounds, at once.
+     Result:
+
 ## Done
 
 291. **Zanarkand cloister skip lands you at Spectral Keeper** (B321 zanarkand-cloister, 0c1f5f322). Enter the Zanarkand
