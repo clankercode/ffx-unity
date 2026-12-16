@@ -15,8 +15,9 @@ namespace FFXU.Runtime.UI
     // Four uses: the game's Load screen (the title's Load), its Save screen (a save sphere), the Esc menu's
     // Saves page (OpenMenu: "menu mode"), and the game-stopped recovery Saves screen. In menu mode the page has an
     // action bar above the list (Quick save, Load the latest quick save, when the game was last saved) and per-save
-    // actions below it (Load, Keep as a save, Rename, Pin, Delete), and every key and pad press comes from the owner
-    // through Navigate: nothing on the page takes UI Toolkit's focus, so one press never acts twice.
+    // actions below it (Load, Keep as a save, Rename, Note, Pin, Delete; lane B473 added Note), and every key and pad
+    // press comes from the owner through Navigate: nothing on the page takes UI Toolkit's focus, so one press never
+    // acts twice.
     internal sealed class AnywhereLoadView : VisualElement
     {
         private const int PageSize = 24, RowHeight = 80;
@@ -45,7 +46,7 @@ namespace FFXU.Runtime.UI
         private readonly VisualElement _pictureFrame;
         private readonly Image _picture = new() { scaleMode = ScaleMode.ScaleToFit };
         private readonly VisualElement _detailContent, _detailMeta, _detailEmpty, _detailDamaged;
-        private readonly Label _detailPlace, _detailSub, _detailNote, _metaPlayValue, _metaGilValue;
+        private readonly Label _detailPlace, _detailSub, _detailMemo, _detailNote, _metaPlayValue, _metaGilValue;
         private readonly Label _emptyTitle, _emptySub, _damagedTitle, _damagedSub, _damagedBody;
         private readonly VisualElement _partyTable, _partyRowsHost, _partyDivider;
         private readonly Label _partyHeadMp, _partyError;
@@ -101,11 +102,15 @@ namespace FFXU.Runtime.UI
         // ---- Menu mode (the Esc menu's Saves page) ----
         private enum Zone { List, Bar, Actions }
         private readonly VisualElement _menuBar, _actionBar;
-        private readonly Button _quickSave, _loadLatest, _keepAs, _rename;
+        private readonly Button _quickSave, _loadLatest, _keepAs, _rename, _note;
         private readonly Label _lastSaved;
         private readonly TextField _name = new() { maxLength = SaveLibrary.MaxLabel, isDelayed = false };
         private readonly List<(Button Button, Action Press)> _barItems = new(), _actionItems = new();
         private bool _menu, _anywhereOn = true, _confirmAccept, _renaming;
+        /// <summary>The open text box is a note's (else a rename's): the key badges say which.</summary>
+        private bool _typingNote;
+        /// <summary>The last file write a button started; tests wait for it.</summary>
+        private Task? _writing;
         private string _loadReason = "", _saveReason = "", _afterReload = "";
         private Zone _zone;
         private int _zoneIndex;
@@ -117,7 +122,8 @@ namespace FFXU.Runtime.UI
         internal bool MenuMode => _menu;
         /// <summary>The page's panel on screen (the Saves page's own toast is placed in its title row).</summary>
         internal Rect PanelBounds => _panel.worldBound;
-        /// <summary>The rename box is open: letters belong to it, not to the page's controls.</summary>
+        /// <summary>The text box is open (a rename's name, or a save's note): letters belong to it, not to the page's
+        /// controls.</summary>
         internal bool Renaming => _renaming;
         /// <summary>Self-checks: names of party members currently shown in the details table.</summary>
         internal IReadOnlyList<string> PartyNamesForTest => _partyNames;
@@ -208,6 +214,10 @@ namespace FFXU.Runtime.UI
             detailText.Add(detailHead);
             _detailPlace = Ui.Label(detailHead, "save-detail-place");
             _detailSub = Ui.Label(detailHead, "save-detail-sub");
+            // lane B473: the player's note, under the name and kind, when the save has one
+            _detailMemo = Ui.Label(detailHead, "save-detail-note");
+            _detailMemo.AddToClassList("save-detail-memo");
+            _detailMemo.style.display = DisplayStyle.None;
             _detailNote = Ui.Label(detailHead, "save-detail-note");
             _detailNote.style.display = DisplayStyle.None;
 
@@ -298,12 +308,15 @@ namespace FFXU.Runtime.UI
             _copy = ActionButton(actions, "Copy autosave to a new slot", Copy);
             _keepAs = ActionButton(actions, "Keep as a save", KeepSelected);
             _rename = ActionButton(actions, "Rename", RenameSelected);
+            _note = ActionButton(actions, "Note", NoteSelected);
             _keep = ActionButton(actions, "Pin", pin);
             _delete = ActionButton(actions, "Delete", delete);
             _delete.AddToClassList("save-button-danger");
+            // in the order they are drawn, which is the order Left and Right walk: Note sits between Rename and Pin
             _actionItems.Add((_primary, load));
             _actionItems.Add((_keepAs, KeepSelected));
             _actionItems.Add((_rename, RenameSelected));
+            _actionItems.Add((_note, NoteSelected));
             _actionItems.Add((_keep, pin));
             _actionItems.Add((_delete, delete));
 
@@ -513,10 +526,11 @@ namespace FFXU.Runtime.UI
 
         // Synthetic fixtures use the same recycled rows without filesystem IO. With <paramref name="saving"/> the page
         // is laid out as the save sphere's Save screen on its own (lane B420's fit test covers it beside the others).
+        // A test gives <paramref name="library"/> too, so the page's file actions (a note) run against its folder.
         internal void Present(IReadOnlyList<SaveEntry> rows, Func<SaveEntry, Texture2D?>? thumbnail = null, bool menu = false,
-            bool saving = false)
+            bool saving = false, SaveLibrary? library = null)
         {
-            _library = null;
+            _library = library;
             _thumbnail = thumbnail;
             _saving = saving;
             _book = false;
@@ -544,7 +558,7 @@ namespace FFXU.Runtime.UI
             Show(_title, !_menu); Show(_shell.CrumbRow, _menu); _shell.ShowBack(_menu);
             _shell.Crumbs(1, ShellHeader.Home, "Saves");
             Show(_copy, !_saving && !_menu);
-            Show(_keepAs, _menu); Show(_rename, _menu);
+            Show(_keepAs, _menu); Show(_rename, _menu); Show(_note, _menu);
             Show(_keep, !_saving); Show(_delete, !_saving);
             SyncFocusable();
             _status.text = "";
@@ -620,8 +634,8 @@ namespace FFXU.Runtime.UI
         }
 
         /// <summary>Lane B453: the key badges per device (keyboard, Xbox-style pad, PlayStation pad) and state (the list,
-        /// the bar or a save's actions, a confirmation, the rename box; the list again with the pad's Close), built once
-        /// with their clicks.</summary>
+        /// the bar or a save's actions, a confirmation, the rename box; the list again with the pad's Close; then the
+        /// note box, lane B473), built once with their clicks.</summary>
         private KeyHint[][][] BuildHints()
         {
             var sets = new KeyHint[3][][];
@@ -637,6 +651,7 @@ namespace FFXU.Runtime.UI
                     new KeyHint("C / " + KeyBadgeRow.Enter, "Choose", choose) },
                 new[] { new KeyHint(KeyBadgeRow.Esc, "Cancel", cancel), new KeyHint(KeyBadgeRow.Enter, "Rename", accept) },
                 null!,
+                new[] { new KeyHint(KeyBadgeRow.Esc, "Cancel", cancel), new KeyHint(KeyBadgeRow.Enter, "Save note", accept) },
             };
             sets[0][4] = sets[0][0];
             for (int d = 1; d < 3; d++)
@@ -654,6 +669,7 @@ namespace FFXU.Runtime.UI
                         new KeyHint(south, "Choose", choose) },
                     new[] { new KeyHint(east, "Cancel", cancel), new KeyHint(south, "Rename", accept) },
                     new[] { list[0], list[1], list[2], new KeyHint(KeyBadgeRow.PadStart(ps), "Close", close) },
+                    new[] { new KeyHint(east, "Cancel", cancel), new KeyHint(south, "Save note", accept) },
                 };
             }
             return sets;
@@ -812,9 +828,12 @@ namespace FFXU.Runtime.UI
             }
             row.Picture.style.display = DisplayStyle.Flex;
             row.Heading.text = SaveRules.RowHeading(entry, Location(entry));
+            // the player's note, on its own line under the name (lane B473); nothing shows without one
+            row.Memo.text = entry.Note;
+            Show(row.Memo, entry.Note.Length != 0);
             // a renamed numbered save (or a legacy quick save with no Q number) still says what it is
             string kind = SaveRules.RowKindPrefix(entry);
-            row.Subtitle.text = $"{kind}{PlayTime(entry)}  ·  {SavedAt(entry)}{(entry is { Stock: false, Kept: true } ? "  ·  Pinned" : "")}";
+            row.Subtitle.text = $"{kind}{PlayTime(entry)}  ·  {SavedAt(entry)}{(entry is { Stock: false, Pinned: true } ? "  ·  Pinned" : "")}";
             if (_thumbnail?.Invoke(entry) is { } image) row.Picture.image = image;
             else if (_library != null) FillRowPicture(row, entry);
         }
@@ -970,18 +989,44 @@ namespace FFXU.Runtime.UI
                 string name = _name.value; // read here, on the main thread: the write runs on a worker
                 Write(entry, library => library.Rename(entry, name), done);
             });
+            _typingNote = false;
+            OpenBox(entry.Stock && !entry.Named || entry.Label == SaveLibrary.QuickLabel ? "" : entry.Label, SaveLibrary.MaxLabel);
+        }
+
+        /// <summary>
+        /// Menu mode (lane B473): a note for the highlighted save, typed in the box the rename uses; an empty box clears
+        /// it. The note is the sidecar's: the game's file is never touched.
+        /// </summary>
+        private void NoteSelected()
+        {
+            if (!Idle || _library == null || Entry(_list.selectedIndex) is not { } entry || !CanRename(entry)) return;
+            Ask(SaveRules.NotePrompt(entry), "Save note", () =>
+            {
+                string note = SaveLibrary.CleanNote(_name.value); // read here, on the main thread: the write runs on a worker
+                if (note == entry.Note) return; // the note as it was: nothing to write
+                Write(entry, library => library.SetNote(entry, note), SaveRules.NoteNotice(entry, note.Length == 0));
+            });
+            _typingNote = true;
+            OpenBox(entry.Note, SaveLibrary.MaxNote);
+        }
+
+        /// <summary>Shows the text box in the confirmation card with <paramref name="text"/> in it (the rename's name, or
+        /// a note): from then on letters are the box's, and Enter and Escape are the owner's Accept and Cancel.</summary>
+        private void OpenBox(string text, int limit)
+        {
             _renaming = true;
             _popupLayoutPasses = 0;
-            _name.SetValueWithoutNotify(entry.Stock && !entry.Named || entry.Label == SaveLibrary.QuickLabel ? "" : entry.Label);
+            _name.maxLength = limit;
+            _name.SetValueWithoutNotify(text);
             _name.style.display = DisplayStyle.Flex;
             FfxuKeys.SetInputFocusable(_name, true);
             SyncFocusable();
             Highlight();
             LayoutPopup();
-            // a moment later: the key that chose Rename (C) must not be typed into the box as its first letter
+            // a moment later: the key that chose the action (C) must not be typed into the box as its first letter
             _name.schedule.Execute(() => { if (_renaming) _name.Focus(); }).StartingIn(80);
         }
-        /// <summary>Self-checks: what the rename box holds.</summary>
+        /// <summary>Self-checks: what the open text box holds (a rename's name, or a note).</summary>
         internal void RenameForTest(string name) => _name.SetValueWithoutNotify(name);
 
         private void ChangeManaged(bool delete)
@@ -998,6 +1043,7 @@ namespace FFXU.Runtime.UI
             }
             else if (!entry.Stock)
             {
+                if (entry.Note.Length != 0) return; // pinned by its note until the note is cleared (its button waits)
                 bool pin = !entry.Kept;
                 if (!pin && !_menu) return;
                 string tag = entry.ShortName.Length != 0 ? " " + entry.ShortName : "";
@@ -1013,7 +1059,8 @@ namespace FFXU.Runtime.UI
             _busy = true; UpdateActions();
             try
             {
-                await Task.Run(() => change(library));
+                var work = _writing = Task.Run(() => change(library));
+                await work;
                 if (generation != _generation) return;
                 _busy = false;
                 _afterReload = done;
@@ -1042,6 +1089,7 @@ namespace FFXU.Runtime.UI
                 Apply(_primary, rules.Load, idle);
                 Apply(_keepAs, rules.Keep, files);
                 Apply(_rename, rules.Rename, files);
+                Apply(_note, rules.Note, files);
                 Apply(_keep, rules.Pin, files);
                 Apply(_delete, rules.Delete, files);
                 Apply(_quickSave, rules.QuickSave, idle);
@@ -1049,8 +1097,8 @@ namespace FFXU.Runtime.UI
                 Highlight();
                 return;
             }
-            Text(_keep, entry is { Stock: false, Kept: true } ? "Pinned" : "Pin");
-            _keep.SetEnabled(managed && entry is { Kept: false });
+            Text(_keep, entry is { Stock: false, Pinned: true } ? "Pinned" : "Pin"); // a note pins too (lane B473)
+            _keep.SetEnabled(managed && entry is { Stock: false, Pinned: false });
             _delete.SetEnabled(managed);
             _primary.SetEnabled(idle && (_saving ? _list.selectedIndex == 0 || entry is { Id: not "0" } : entry is { Damaged: false }));
             _copy.SetEnabled(idle && CanCopyAutosave(_slots, _entries));
@@ -1119,18 +1167,36 @@ namespace FFXU.Runtime.UI
         internal string ConfirmVerb => _accept.text;
         internal string ZoneName => _zone.ToString();
         internal string LastSavedText => _lastSaved.text;
-        /// <summary>A button by its place: 0 Load, 1 Keep as a save, 2 Rename, 3 Pin, 4 Delete, 5 Quick save, 6 Load the
-        /// latest quick save: its text, whether it is shown, and whether it can be pressed.</summary>
+        /// <summary>
+        /// A button by its place: 0 Load, 1 Keep as a save, 2 Rename, 3 Pin, 4 Delete, 5 Quick save, 6 Load the latest
+        /// quick save, 7 Note (lane B473; the other numbers stay as they were): its text, whether it is shown, and
+        /// whether it can be pressed.
+        /// </summary>
         internal (string Text, bool Shown, bool Enabled) ButtonState(int which)
         {
-            var button = which < 5 ? _actionItems[which].Button : _barItems[which - 5].Button;
+            if (which < 0 || which > 7) return ("", false, false);
+            var button = Item(which).Button;
             return (button.text, button.style.display.value != DisplayStyle.None, button.enabledSelf);
         }
         /// <summary>Presses a button as a click does (see <see cref="ButtonState"/> for the numbers).</summary>
         internal void PressForTest(int which)
         {
-            var (button, press) = which < 5 ? _actionItems[which] : _barItems[which - 5];
+            if (which < 0 || which > 7) return;
+            var (button, press) = Item(which);
             if (Usable(button)) press();
+        }
+        /// <summary>The button of <see cref="ButtonState"/>'s number: the per-save actions are numbered as they were
+        /// before Note, which is drawn between Rename and Pin.</summary>
+        private (Button Button, Action Press) Item(int which) => which < 5 || which == 7
+            ? _actionItems[which == 7 ? 3 : which < 3 ? which : which + 1]
+            : _barItems[which - 5];
+
+        /// <summary>Tests: returns once the last write a button started is on the disk (its error, if any, is shown on
+        /// the page, as for the player).</summary>
+        internal void WaitForWriteForTest()
+        {
+            try { _writing?.Wait(); }
+            catch (AggregateException) { }
         }
 
         internal (int Pages, int Headers, int Rows, int Pictures) PagingCounts()
@@ -1220,6 +1286,8 @@ namespace FFXU.Runtime.UI
 
             _detailPlace.text = Location(entry);
             _detailSub.text = $"{Kind(entry)}  ·  {SavedAt(entry)}";
+            _detailMemo.text = entry.Note; // the player's note, as plain text (lane B473)
+            Show(_detailMemo, entry.Note.Length != 0);
             if (!entry.Classic)
             {
                 _detailNote.text = "Loads at the room’s entrance.";
@@ -1589,7 +1657,7 @@ namespace FFXU.Runtime.UI
                 _actionItems[i].Button.EnableInClassList("save-button-selected", _menu && !Confirming && _zone == Zone.Actions && i == _zoneIndex);
             _cancel.EnableInClassList("save-button-selected", Confirming && !_renaming && !_confirmAccept);
             _accept.EnableInClassList("save-button-selected", Confirming && !_renaming && _confirmAccept);
-            int state = _renaming ? 3 : Confirming ? 2 : _zone != Zone.List ? 1 : _pad && CloseAll != null ? 4 : 0;
+            int state = _renaming ? _typingNote ? 5 : 3 : Confirming ? 2 : _zone != Zone.List ? 1 : _pad && CloseAll != null ? 4 : 0;
             _keys.Show(_hintSets[_pad ? _playStation ? 2 : 1 : 0][state]);
         }
 
@@ -1622,6 +1690,7 @@ namespace FFXU.Runtime.UI
         {
             _active = false; _busy = false; _externalBusy = false; ResetRows();
             _afterReload = "";
+            _typingNote = false;
             if (panel?.focusController?.focusedElement is VisualElement focused && (focused == this || Contains(focused)))
                 focused.Blur();
             _list.focusable = false;
@@ -1656,7 +1725,7 @@ namespace FFXU.Runtime.UI
         private sealed class Row : VisualElement
         {
             internal readonly Image Picture = new() { scaleMode = ScaleMode.ScaleToFit };
-            internal readonly Label Heading, Subtitle;
+            internal readonly Label Heading, Memo, Subtitle;
             internal int Index = -1;
             internal int Binding;
             internal Row()
@@ -1671,6 +1740,8 @@ namespace FFXU.Runtime.UI
                 text.AddToClassList("save-row-text");
                 Add(text);
                 Heading = Ui.Label(text, "save-row-heading");
+                Memo = Ui.Label(text, "save-row-note"); // the player's note (lane B473): shown only with one
+                Memo.style.display = DisplayStyle.None;
                 Subtitle = Ui.Label(text, "save-row-subtitle");
             }
             internal void SetSelected(int selected) => EnableInClassList("save-row-selected", Index >= 0 && Index == selected);
@@ -1680,6 +1751,8 @@ namespace FFXU.Runtime.UI
                 SetSelected(-1);
                 ClearPicture();
                 Heading.text = Subtitle.text = "";
+                Memo.text = "";
+                Memo.style.display = DisplayStyle.None;
             }
             internal void ClearPicture()
             {

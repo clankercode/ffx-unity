@@ -1167,6 +1167,14 @@ namespace FFXU.Runtime.UI
         internal string InfoTextForTest => _info.Text;
         internal bool InfoMapShown => _info.MapShown;
         internal UnityEngine.Texture? InfoMap => _info.Map;
+        /// <summary>Lane B471: for the checks, the texture the rail's picture shows now (null: none, or one that is gone).</summary>
+        internal UnityEngine.Texture? InfoPicture => _info.Picture;
+        /// <summary>Lane B471: for the checks, the rail's picture was given a still and that is gone now.</summary>
+        internal bool InfoPictureLost => _info.PictureLost;
+        /// <summary>Lane B471: for the checks, the rail's map box where the panel has it (panel units).</summary>
+        internal Rect InfoMapWorldBounds => _info.MapWorldBounds;
+        /// <summary>For the checks: the page shown, by name (Home, Options, Saves, ...).</summary>
+        internal string PageForTest => _page.ToString();
 
         private void TickCutsceneSkip(GameHost host, FfxGame game)
         {

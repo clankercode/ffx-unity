@@ -759,6 +759,8 @@ it, and it reopens where it was dragged. Each grant's result is written whole in
     arena's own creations).
   - `species[1..139]`: the row's Species Conquest group (1001 and up; 1000 for none).
   - `max`: 10, the most captures the arena keeps of one fiend.
+  - `monsters[1..139]` (API 41): the row's own monster, its number in the kernel's list (`m123`); empty before the list
+    was read, 0 for a row without a monster.
 - `ffxu.state.capture`: the first three party members (the battle party in battle, the front line outside it).
   - `ready`: `true` while one of them has a weapon with Capture equipped.
   - `members[1..3]`: each one's character index, or `false` for an empty slot.
@@ -795,7 +797,11 @@ soft ring closing in, or a net drawing shut, by its setting *Captured effect*). 
 6/10 and then 7/10. It redraws on `battle_start`, `enemies_changed`, `captures_changed` and `battle_end`, and does no
 per-update work. The battle's last capture gets its word even when the death and the battle's end reach the mod in
 one read: it is said in `battle_end` and plays on over the results (lane B478). It is off by default; Settings ›
-Mods turns it on.
+Mods turns it on. Since [API version 41](#api-version-41) (`api = 41`, version 1.4.0) it has a second setting,
+*Region window* (off): in the field, a small draggable window **Captures here** lists this region's arena fiends with
+captured/needed counts (`Ragora 3/10`), fiends at 10 dimmed. It hides outside regions with arena fiends. Its `[×]`
+turns *Region window* off, and Settings › Mods turns the window on again (`close_setting`). It draws on
+`arena_region_changed` and `captures_changed` only (`region.lua`).
 
 All mod windows (`ModWindows`) and retained HUD groups (`ModHudView`) share `HudAvoidance`: each standing HUD piece
 (command menu, tabs, help box, party HP, CTB bar, battle camera bar, boss bar, minimap, FPS HUD, booster badges, and
@@ -1741,6 +1747,7 @@ have it too.
 | `"pc_menu"` in `show` | The window shows while FFXU's Esc menu is open, over the menu. A movie, the map, a save screen, the game's own Esc menu, a name entry or the sphere screen hide it, as they hide the other windows. |
 | `closable = true` | A `[×]` at the right end of the title bar; it needs a title (without one there is no `[×]`). A click closes the window, as `ffxu.ui.close` does, then runs `on_close`. |
 | `on_close = fn` | Runs after the player clicked the `[×]`, under the event budget: a mod brings its own state up to date there (a checkbox row, a key bind). It never runs when the mod closed the window itself. |
+| `close_setting = "key"` | [API 41](#api-version-41). The key of one of the mod's own On/Off settings (`ffxu.ui.settings`). A click on the `[×]` turns that setting off, as Settings › Mods does: the value is saved, `ffxu.settings` follows and the setting's `on_change` runs; then `on_close` runs. For a window its setting shows: the `[×]` and the setting stay in step, and the window stays away until the player turns the setting on again. It needs `closable = true`. |
 | `remember = true` | With `draggable = true`: where the player dragged the window is kept while the mod runs. Made again with no `drag_x` and `drag_y` of its own, the window reopens there, inside the screen. An ask of the mod's own still moves it, and a later call without `remember` forgets the place. |
 
 The drag is lane B409's (`WindowDrag`): a window is dragged by its title bar and stays inside the screen, 8 px from an
@@ -1956,10 +1963,60 @@ is over: while the room's script is still being read (one ask an update, 240 upd
 shows a sphere the save does not hold yet (one count read every 16 updates, so a sphere taken in the room is toasted
 and dims or leaves the map at once). In every other room nothing runs on an update.
 
+## API version 38
+
+`api = 38` in `mod.toml` (lane B483, walk-model-mod). Everything in API 1 to 37 stays; a mod at `api = 37` or lower
+sees neither `ffxu.field` nor the `leader_changed` event. (API 39 is lane B484's, save-editor-2.)
+
+A mod can choose who the player walks as in the field: another party member, or one of their outfits, drawn on the
+field leader. **Drawing only.** The game's leader, its scripts, its party and the save never change; the choice is a
+mod's, and goes when the mod stops.
+
+### Who you walk as (`ffxu.field`)
+
+| Name | What it does |
+| --- | --- |
+| `ffxu.field.set_leader_model(id[, outfit])` | Chooses the member `id` (`"tidus"`, `"yuna"`, `"auron"`, `"wakka"`, `"lulu"`, `"kimahri"`, `"rikku"`; any case) and, optionally, one of their outfits (`ffxu.field.members()` lists them). `nil` or `"tidus"` puts the story's leader back. Returns `true`, or `false, why` for an unknown member or outfit (the last choice stays). An `id` or `outfit` that is neither a string nor `nil` throws. Strings are cut to 32 letters. Costs 4. |
+| `ffxu.field.leader_model()` | A read-only `{ id, outfit, story_model, shown_model, status }`: the chosen member (`"tidus"`: no choice), the outfit (`""`: their own clothes), the model the game asks for on the leader (`"c001"`), the model drawn on it now, and why: `"off"` (no choice), `"shown"`, `"loading"` (the chosen model is being read; the story's stays until it is ready), `"story"` (a cutscene, or a leader who is not Tidus), `"battle"`, `"minigame"`, `"no-rig"` (no rig map for the model). Built once per change. Costs 2. |
+| `ffxu.field.members()` | Read-only rows `{ id, name, outfits = { { id, name, needs_x2 } } }` in the party's order, Tidus first. Costs 8. |
+| `ffxu.on("leader_changed", fn)` | `fn(shown_model, status)` when the model drawn on the leader, or the reason, changes; never for the state the mod loaded in. |
+
+The outfits: Yuna's `wedding` (the wedding dress), Yuna's `x2-gunner` and Rikku's `x2-thief` (FFX-2 models; they need
+`FFX2_Data.vbf` beside the game, and fall back to the member's own clothes without it, as an outfit that fails to load
+does).
+
+The rules:
+
+- **Which leader.** Only a leader the game draws as Tidus (`c001`, or the cutscene model `c101`). A room whose leader
+  is someone else (Yuna in the Via Purifico, the airship, blitzball players) keeps it.
+- **When.** While the player has control. When control goes (a talk, a chest, a cutscene's start) the walker stays
+  until the room's camera cuts: then the story's Tidus is back, under the cut, for the rest of the scene. Control back
+  brings the walker back. A room change keeps it. Battles, blitzball and the mini-games (the Jecht Shot, chocobo and
+  other timed games, the conveyor, the lightning dodge) always draw the game's own party. When the walker goes, it
+  stays drawn until the story's Tidus is ready (a few frames at most), so the leader never vanishes.
+- **Both looks and HD.** Classic draws the member's standard model. Remastered draws the HD one when *High-detail
+  field models* is on (the wedding dress is HD in Remastered either way); the cutscene model `c101` takes the HD one.
+- **Posed from the leader.** The chosen model is posed from the game's Tidus through the canonical rig (as costume
+  swaps are), so it walks, runs and turns with the leader's motions, and its feet stand where Tidus's would.
+- **One choice.** The last mod to call `set_leader_model` holds it; a stopped mod's choice goes with it.
+
+Why not the game's own leader switch: each room's event script makes its leader in worker 0's first entry
+(`SetModel`, `SetPartyIndex`, `SetPlayer`) and then asks for that character's own motion ids, its cutscenes animate it
+by worker, and the party index is saved. Changing that model or party index would ask another character for motions
+it lacks and could reach the save, so FFXU leaves it alone and changes only what is drawn.
+
+### The bundled mod: Walking model
+
+`StreamingAssets/mods/walk-model` (`api = 38`, off by default: turn it on in *Settings › Mods*). *Settings › Mods ›
+Walking model › Walk as* chooses: *Story (Tidus)*, Yuna, her wedding dress or FFX-2 Gunner, Auron, Wakka, Lulu,
+Kimahri, Rikku or her FFX-2 Thief (default Yuna). An Esc › Mods line `Walking as: Yuna` says who, and why not when the
+story's leader is drawn for now (`(battle shows the game's own party)`, `(loading)`, ...). Turning the mod off puts
+Tidus back. It runs only on a setting's change and on `leader_changed`: nothing each update.
+
 ## API version 40
 
-`api = 40` in `mod.toml` (lane B487, mod-authors). Everything in API 1 to 37 stays; a mod at `api = 39` or lower sees
-no `ffxu.authors`. (API 38 and 39 are other lanes'.)
+`api = 40` in `mod.toml` (lane B487, mod-authors). Everything in API 1 to 38 stays; a mod at `api = 39` or lower sees
+no `ffxu.authors`. (API 39 is lane B484's.)
 
 | Name | What it does |
 | --- | --- |
@@ -1968,6 +2025,41 @@ no `ffxu.authors`. (API 38 and 39 are other lanes'.)
 `author` and `authors` are read at any API and shown as "by A, B" after the version on the mod's card in Settings › Mods.
 In a Lua mod's `mod.toml` a wrong type is an error (`authors = "A"` too: write `authors = ["A"]`, the form
 ffx-rust's own parse accepts); a file-only mod ignores a bad value.
+
+## API version 41
+
+`api = 41` in `mod.toml` (lane B473, mods-requests-2). Everything in API 1 to 40 stays; a mod at `api = 40` or lower
+sees neither table, cannot take the event, and a window of its that passes `close_setting` is made without it, as
+before. (API 38 is lane B483's, walk-model-mod; 39 is another lane's.)
+
+| Name | What it does |
+| --- | --- |
+| `ffxu.state.arena.monsters[1..139]` | read-only: the arena list's own monster per row (its number in the kernel's list, so row 32 is `m123`); empty until the list was read, 0 for a row without a monster |
+| `ffxu.state.arena_region` | read-only: `known` (`false` until the room's region was found: the title, no save loaded, or a failed read), `area` (the Area Conquest area, 2 to 14; 0 outside regions with arena fiends) and `fiends`, an array of `{ row = <the arena list's row, 0-based>, name = "Ragora" }` in the list's order: every arena fiend of the region the room is in |
+| `ffxu.on("arena_region_changed", fn)` | `fn()`, with no arguments, when the region changed: another room (at once; `known` stays `false` until its encounters were read), the region found, or the arena's list read |
+| `close_setting = "key"` in a window's table | The window's `[×]` turns that On/Off setting of the mod off, as Settings › Mods does (a field of the window's table). The key's shape is checked when the window is made; if it is not one of the mod's On/Off settings when the player clicks, the click closes the window and the log says so. |
+
+How the region is found: FFXU reads the room's random encounters from the game's battle fields (the enemy editor's own
+read: every monster of every formation with a weight, in every group with a rate), once per room entered, on a thread.
+The room lies in the Area Conquest area of the lowest arena row among those monsters, and the region's fiends are that
+area's whole list. A room whose random encounters hold no arena fiend (a town, a boss room, the Monster Arena) has
+`known = true`, `area = 0` and no fiends. The answer of a room left before it came is dropped. The names are the
+kernel's, in the player's text language (`m123` without them). The arena list's monsters are read from the running game
+once a save is loaded; the list itself does not change, and the counts are API 13's `arena.captures`.
+
+Nothing is read while no running mod asks for API 41, and then one read a room: no work on an update. The bundled
+Capture helper's *Region window* is a window on this.
+
+```lua
+-- name the first fiend of the region the arena does not hold 10 of
+local function next_one()
+  local r, arena = ffxu.state.arena_region, ffxu.state.arena
+  for _, f in ipairs(r.fiends) do
+    if (arena.captures[f.row + 1] or 0) < arena.max then return f.name .. " " .. arena.captures[f.row + 1] .. "/" .. arena.max end
+  end
+end
+ffxu.on("arena_region_changed", function() ffxu.ui.toast(next_one() or "this room's region is done") end)
+```
 
 ## API version 42
 
@@ -2073,6 +2165,13 @@ end)
 
 ## Checks
 
+- EditMode `ModdingTests` (`ModdingApi41Tests.cs`, API 41, lane B473): the room's monsters from the battle fields'
+  JSON, the region as its area's rows, the arena list's monsters read once, the room's region (one read a room, a late
+  answer dropped, a failed read, nothing at the title, off), the Lua tables (read-only, absent at API 40), the event's
+  gate, and the bundled Capture helper's region window (off by default, on with its setting, the counts follow a
+  capture, it hides outside such regions, its `[×]` turns the setting off and it stays away until the setting is on
+  again); `close_setting` (the key's shape, a window without a `[×]`, ignored at API 40, a key that is no On/Off
+  setting is logged, and a click on a real `[×]` turns the setting off).
 - EditMode `ModdingTests` (`ModdingApi35Tests.cs`) & `ModOutputViewTests` (API 35, lane B422): API 34 isolation; the
   table's columns (left, centre, right, a width), numbers right, bars, a cell's and a row's colour, a muted row, and
   0 B over 30 idle frames; the `[×]` closes the window and runs `on_close`; a remembered window reopens where the
@@ -2082,6 +2181,14 @@ end)
   8 kept, Clear, the error colour, only on the mod's own page. Native `cheats::grant_ap_sphere_list_matches_the_kernel`
   counts the mod's rows (10 beside the sphere rows). Live: `--selftest-mod-actions` opens the window from its checkbox,
   reads it again after a grant, drags it, and closes and reopens it in place.
+- EditMode `ModdingTests` (`ModdingApi38Tests.cs`) and `WalkModelTests` (API 38, lane B483): API 37 isolation and a
+  read-only `ffxu.field`; `set_leader_model` chooses a member and outfit (any case) and refuses unknown ones with the
+  reason, keeping the last; arguments of the wrong type throw; `members()` lists every member and outfit;
+  `leader_changed` fires once a change and never for the start state; a stopped mod's choice goes. The rules: each
+  member's model on Tidus, HD in Remastered only with the setting (and on `c101` always), outfits and their fallbacks,
+  only `c001`/`c101` swapped, pool keys built once, the gate (control, the first cut after, a room change, battle).
+  The bundled mod: off by default, its row's default and choices, the Esc › Mods line and its reason, Story and
+  turning it off put Tidus back. Live: `--selftest-walk-model`.
 - EditMode `ModdingTests` (`ModdingApi37Tests.cs`, `JechtSphereCountTests.cs`) and native `jecht_spheres` tests
   (API 37, lane B436; the count, lane B477): API 36 isolation; `set` (a replace, each icon, a named and a `#rrggbb`
   colour, the size clamp, `done`), `list` rows (read-only, kept until a marker changes), `remove`, `clear`; 18
@@ -2094,6 +2201,13 @@ end)
   updates, and no handler left in any other room. Native: the nine spheres are placed by their rooms' scripts (13
   props, no other touch of the flag bytes), the memory scenes count the viewings, the developers' saves agree with
   the scripts, and the flag read counts the placed bits only.
+- EditMode `ModdingTests` (`JechtSphereCountTests.cs`, `ModdingApi42Tests.cs`) and native `jecht_spheres` tests (API
+  42, lane B485): the tenth sphere is held once the story is 1450 or more (the script's own gate value; the 110
+  developer saves); `progress()` from API 42 (`taken` of ten, the mask's nine bits, the fourth answer) and as API 37
+  to 41 promised it; the `list` row (rows, summary, the empty line; refused below API 42); the settings file keeps
+  only what the player set. The bundled mod: `n/10` with no S.S. Winno wording, the checklist of ten by area in the
+  card and in the window over the Esc menu (or the line that says there is no game), the count window off until the
+  player turns it on.
 - EditMode `ModdingTests` (`ModdingApi33Tests.cs`) & `AutoSaleMarksTests` (API 33, lane B449 and its review): API 32
   isolation; `set`, `remembered`, `remember`, `forget`, and the calls that throw; a mark set inside an
   `equip_mark_changed` handler is announced next frame and never lost, and a handler that answers every event with a
