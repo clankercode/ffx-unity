@@ -827,14 +827,19 @@ namespace FFXU.Modding
             SelfTestExit.Quit(pass ? 0 : 1);
         }
 
-        /// <summary>Captures consecutive 60 fps frames via AsyncGPUReadback into DIR/0000.jpg... for ffmpeg -framerate 60.</summary>
-        private sealed class FrameClip
+        /// <summary>
+        /// Captures consecutive 60 fps frames via AsyncGPUReadback into DIR/0000.jpg... for ffmpeg -framerate 60.
+        /// Lane B412: shared with the capture-helper check, and <see cref="Times"/> says when each frame was taken.
+        /// </summary>
+        internal sealed class FrameClip
         {
             private readonly ConcurrentQueue<(string Path, byte[] Data, int W, int H)> _queue = new ConcurrentQueue<(string, byte[], int, int)>();
             private int _pending;
             private volatile bool _stop;
             internal int Kept;
             internal double Median, P95;
+            /// <summary>The end of the frame of each kept frame (<c>Time.realtimeSinceStartupAsDouble</c>), in the frames' order.</summary>
+            internal readonly List<double> Times = new List<double>();
 
             internal IEnumerator Record(string dir, int seconds)
             {
@@ -871,6 +876,7 @@ namespace FFXU.Modding
                     {
                         yield return new WaitForEndOfFrame();
                         gaps.Add(Time.unscaledDeltaTime * 1000.0);
+                        Times.Add(Time.realtimeSinceStartupAsDouble);
                         int w = Screen.width, h = Screen.height;
                         int tw = Mathf.Min(w, 1280);
                         int th = Mathf.Max(2, (int)Math.Round(h * (tw / (double)w)));

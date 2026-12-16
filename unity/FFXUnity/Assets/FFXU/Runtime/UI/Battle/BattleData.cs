@@ -61,6 +61,7 @@ namespace FFXU.Runtime.UI.Battle
         private byte[] _aeonBytes = new byte[1024];
         private readonly int[] _gilWords = new int[FfxGame.GilInputLength];
         private readonly ushort[] _reserveGear = new ushort[FfxGame.ReserveGearLength];
+        private readonly byte[] _stolenBytes = new byte[FfxGame.StolenRecord * BattleView.MaxStolen];
         private readonly byte[]?[] _raw = new byte[]?[BattleView.MaxBattlers];
         private readonly string?[] _plain = new string?[BattleView.MaxBattlers];
         private readonly string?[] _shown = new string?[BattleView.MaxBattlers];
@@ -79,6 +80,9 @@ namespace FFXU.Runtime.UI.Battle
             // lane B284: the reserve members' worn gear, from its own call (the game loads no gear actors for them)
             if (Available && View.InBattle && View.ReserveCount > 0 && game != null)
                 ApplyReserveGear(View, game.BattleReserveGear(_reserveGear) > 0 ? _reserveGear : null);
+            // lane B430: the battle's steals come from their own call too (the game pays them into the bag at once)
+            int stolen = Available && game != null ? game.BattleStolen(_stolenBytes) : 0;
+            View.StolenCount = StolenCount(Available, stolen, _stolenBytes, View);
             // lane B189: the aeons only while a list of battlers (a summon list) is open, from their own call
             int aeonLen = Available && View.InBattle && game != null && SummonListOpen(View.List) ? game.BattleAeons(ref _aeonBytes) : 0;
             if (aeonLen <= 0 || !Aeons.Parse(_aeonBytes, aeonLen)) Aeons.Clear();
@@ -138,6 +142,40 @@ namespace FFXU.Runtime.UI.Battle
                 rm.WeaponModel = has ? gear![2 * c] : (ushort)0;
                 rm.ArmourModel = has ? gear![2 * c + 1] : (ushort)0;
             }
+        }
+
+        /// <summary>
+        /// Lane B430: the steals the view lists: the native side's records whenever the view is available. It keeps
+        /// a battle's steals from the steal to the next battle, and the game is out of its battle state for some
+        /// updates before it shows the results of a fled or won battle, so they are not tied to being in a battle or
+        /// to the results being open (tied to the names' rule, the results listed none, live). Back on the field
+        /// nothing draws them; the next battle starts clean there.
+        /// </summary>
+        internal static int StolenCount(bool available, int records, byte[] bytes, BattleView view)
+        {
+            return available && records > 0 ? ReadStolen(records, bytes, view) : 0;
+        }
+
+        /// <summary>
+        /// Lane B430: copies <paramref name="records"/> steal records (u8 thief, u8 count, u16 item, u32 gil;
+        /// little-endian, at most <see cref="BattleView.MaxStolen"/>) from <paramref name="bytes"/> into
+        /// <paramref name="view"/>. Returns how many were copied.
+        /// </summary>
+        internal static int ReadStolen(int records, byte[] bytes, BattleView view)
+        {
+            int n = Math.Max(0, Math.Min(records, BattleView.MaxStolen));
+            for (int i = 0; i < n; i++)
+            {
+                int at = i * FfxGame.StolenRecord;
+                view.Stolen[i] = new BattleView.StolenInfo
+                {
+                    Actor = bytes[at],
+                    Count = bytes[at + 1],
+                    Item = bytes[at + 2] | bytes[at + 3] << 8,
+                    Gil = bytes[at + 4] | bytes[at + 5] << 8 | bytes[at + 6] << 16 | bytes[at + 7] << 24,
+                };
+            }
+            return n;
         }
 
         private bool Same(BattlerInfo b)
