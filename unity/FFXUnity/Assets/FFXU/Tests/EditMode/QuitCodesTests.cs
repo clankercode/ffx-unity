@@ -37,6 +37,11 @@ namespace FFXU.Tests.EditMode
             @"\busing\s+static\s+(?:global\s*::\s*)?System\s*\.\s*Environment\s*;",
             RegexOptions.Compiled);
 
+        // Lane B467: MovieView.Quit( with what it was asked, where another file calls it.
+        private static readonly Regex MovieViewQuitCall = new(
+            @"\bMovieView\s*\.\s*Quit\s*\(([^)]*)\)",
+            RegexOptions.Compiled);
+
         // Every raw Application.Quit( allowed under Assets/FFXU/Runtime, with exact call count and reason.
         private static readonly Dictionary<string, (int Count, string Reason)> RawQuitAllowList =
             new(StringComparer.Ordinal)
@@ -121,6 +126,45 @@ namespace FFXU.Tests.EditMode
                 Assert.That(actual, Is.EqualTo(entry.Value.Count),
                     $"Allow-listed file {entry.Key} call count drifted ({entry.Value.Reason})");
             }
+        }
+
+        [Test]
+        public void AFailingQuitLogsTheRatesBeforeItHandsTheCodeOn()
+        {
+            string exit = Path.GetFullPath(Path.Combine(Application.dataPath, "FFXU", "Runtime", "SelfTests", "SelfTestExit.cs"));
+            Assert.That(File.Exists(exit), Is.True, exit);
+            // Lane B467: the guard, the line, then the hand-off, next to each other and in that order. A non-zero quit
+            // that handed the code on without the line would end a failing check without saying how fast the player ran.
+            Assert.That(StripCommentsAndStrings(File.ReadAllText(exit)), Does.Match(
+                @"if\s*\(\s*exitCode\s*!=\s*0\s*\)\s*SelfTestRates\s*\.\s*LogFailingRun\s*\(\s*\)\s*;\s*Media\s*\.\s*MovieView\s*\.\s*Quit\s*\(\s*exitCode\s*\)\s*;"),
+                "SelfTestExit.Quit must call SelfTestRates.LogFailingRun for a non-zero code, right before MovieView.Quit");
+        }
+
+        [Test]
+        public void MovieViewQuitIsAskedNowhereElseWithAFailingCode()
+        {
+            // Lane B467: a failing check ends through SelfTestExit.Quit, where its rates line is logged. MovieView.Quit
+            // is the player's own quit and that shared place's hand-off, so everywhere else its code is 0 or nothing.
+            string runtimeRoot = Path.GetFullPath(Path.Combine(Application.dataPath, "FFXU", "Runtime"));
+            var others = new List<string>();
+            int scanned = 0;
+            foreach (string file in Directory.GetFiles(runtimeRoot, "*.cs", SearchOption.AllDirectories))
+            {
+                string rel = Path.GetRelativePath(runtimeRoot, file).Replace('\\', '/');
+                if (rel == "Media/MovieView.cs" || rel == "SelfTests/SelfTestExit.cs") continue;
+                scanned++;
+                string code = StripCommentsAndStrings(File.ReadAllText(file));
+                foreach (Match m in MovieViewQuitCall.Matches(code))
+                {
+                    string asked = m.Groups[1].Value.Trim();
+                    if (asked.Length > 0 && asked != "0") others.Add($"{rel} (MovieView.Quit({asked}))");
+                }
+            }
+
+            Assert.That(scanned, Is.GreaterThan(200), "Runtime source files scanned");
+            Assert.That(others, Is.Empty,
+                "MovieView.Quit ends the player without SelfTestExit.Quit's rates line; a failing code goes through SelfTestExit.Quit:\n  "
+                + string.Join("\n  ", others));
         }
 
         [Test]
