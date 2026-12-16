@@ -1034,8 +1034,10 @@ local function collect_enemies()
         e.targetable = b.targetable == true
         e.targeted = b.targeted == true
         e.overkill = b.overkill == true
-        e.od = b.limit or 0
-        e.od_max = b.limit_max or 0
+        -- lane B429: raw numbers (API 15) keep a shown gauge filling while the game hides its own limit bar
+        -- (summons, aeon attacks, aeon overdrives); limit_bar only decides when a gauge first appears
+        e.od = b.raw_limit or b.limit or 0
+        e.od_max = b.raw_limit_max or b.limit_max or 0
         e.od_shown = b.limit_bar == true
         e.on_screen = b.x ~= nil
         _enemy_buf[n] = e

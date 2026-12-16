@@ -523,7 +523,10 @@ local function update_od(st, enemies)
     local cur = st.od_held[a.slot]
     local charge = a.od or 0
     local max_od = a.od_max or 0
-    local shown = a.od_shown == true and max_od >= 1 and (a.hp or 0) > 0
+    -- lane B429: the game's limit-bar flag drops during summons, aeon attacks and aeon overdrives; a gauge the bars
+    -- have shown stays open (and keeps filling) while its owner lives, so it follows the bars' visibility
+    local alive = (a.hp or 0) > 0
+    local shown = max_od >= 1 and alive and (a.od_shown == true or (cur ~= nil and cur.has))
     if shown then
       local full = charge >= max_od
       if not cur then
@@ -538,7 +541,7 @@ local function update_od(st, enemies)
         changed = true
       end
     elseif cur and cur.has then
-      if (a.hp or 0) > 0 and max_od == 0 and not a.od_shown then
+      if alive and max_od == 0 and not a.od_shown then
         if cur.open then
           cur.open = false
           changed = true
