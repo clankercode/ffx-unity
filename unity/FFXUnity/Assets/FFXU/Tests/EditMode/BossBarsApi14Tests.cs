@@ -1692,7 +1692,37 @@ end)
                 float spread = FFXU.Runtime.UI.ModFontRegistry.WatermarkAtlasPadding * size
                     / FFXU.Runtime.UI.ModFontRegistry.WatermarkSamplingPointSize;
                 Assert.That(spread, Is.GreaterThanOrEqualTo(blur * 1.5f), $"{size:F0} px: SDF spread {spread:F1} px vs blur {blur:F1}");
+                // the SDF shadows only soften the letters' edges (the text shader draws the face crisp); the drawn
+                // word itself is blurred by a real Gaussian filter, about a tenth of an em
+                float sigma = HudHeraldStyle.WatermarkFilterSigma(size);
+                Assert.That(sigma, Is.GreaterThanOrEqualTo(size * 0.08f), $"{size:F0} px: filter sigma {sigma:F1} px");
+                Assert.That(sigma, Is.LessThanOrEqualTo(size * 0.2f), $"{size:F0} px: the word still reads by shape");
             }
+        }
+
+        // The watermark's container carries the blur filter only while it is a watermark: a pooled label reused for
+        // an ordinary word (OVERKILL's letters) is drawn sharp again.
+        internal static void AssertWatermarkFilter(VisualElement container, float size, bool watermark, string what)
+        {
+            var f = container.style.filter;
+            if (!watermark)
+            {
+                Assert.That(f.keyword == StyleKeyword.Null || f.value == null || f.value.Count == 0, Is.True,
+                    what + ": no filter on an ordinary label");
+                Assert.That(container.style.width.keyword, Is.EqualTo(StyleKeyword.Null), what + ": an ordinary label's box is auto");
+                return;
+            }
+            // UI Toolkit applies a filter only to an element with a size (VisualElement.useRenderTexture is false
+            // while !hasSize); the container's children are absolutely placed, so without its own box it is 0x0 and
+            // the blur silently draws nothing in the player (B429's first try: the picture didn't change)
+            Assert.That(container.style.width.keyword, Is.EqualTo(StyleKeyword.Undefined), what + ": the filtered box has a width");
+            Assert.That(container.style.width.value.value, Is.GreaterThan(size * 0.5f), what + ": the box spans the word");
+            Assert.That(container.style.height.value.value, Is.GreaterThanOrEqualTo(size), what + ": the box spans the line");
+            Assert.That(f.value, Is.Not.Null, what + ": watermark filter set");
+            Assert.That(f.value.Count, Is.EqualTo(1), what + ": one filter");
+            Assert.That(f.value[0].type, Is.EqualTo(FilterFunctionType.Blur), what + ": a blur");
+            Assert.That(f.value[0].GetParameter(0).floatValue, Is.EqualTo(HudHeraldStyle.WatermarkFilterSigma(size)).Within(0.05f),
+                what + ": sigma for the drawn size");
         }
 
         [Test]
@@ -1747,6 +1777,7 @@ end)
             Assert.That(wmStroke.style.unityTextOutlineWidth.value, Is.EqualTo(0f).Within(1e-4f));
 
             float expectedSize = HudHeraldStyle.WatermarkSize * s;
+            AssertWatermarkFilter(wmContainer, expectedSize, true, "Final Form");
             float expectedBlur = HudHeraldStyle.WatermarkBlurRadius(expectedSize);
             var shadow = wmStroke.style.textShadow.value;
             Assert.That(shadow.offset, Is.EqualTo(Vector2.zero));
@@ -2079,6 +2110,8 @@ end)";
             AdvanceDraw(view, ref t, 1.0, canvasW, canvasH); // kt = 1.0s -> Look D OVERKILL letters active
             Assert.That(view.TryGetActiveLabelForTest("O", underLayer: true, out var ovStroke, out var ovFill, out _), Is.True);
             Assert.That(ovFill.style.display.value, Is.EqualTo(DisplayStyle.Flex));
+            Assert.That(view.TryGetActiveLabelForTest("O", underLayer: true, out _, out _, out var ovBox), Is.True);
+            AssertWatermarkFilter(ovBox, 30f, false, "OVERKILL letter on a reused watermark label");
             Assert.That(ovFill.style.fontSize.value.value, Is.EqualTo(ovStroke.style.fontSize.value.value).Within(0.05f),
                 "reused underLayer PooledLabel switching watermark->normal must refresh pl.Fill fontSize even when size matches");
             Assert.That(ovFill.style.unityTextAlign.value, Is.EqualTo(ovStroke.style.unityTextAlign.value),
@@ -2091,6 +2124,8 @@ end)";
             Assert.That(view.TryGetActiveLabelForTest("O", underLayer: true, out var wmStroke2, out _, out _), Is.True);
             Assert.That(view.TryGetActiveWatermarkCopiesForTest("O", out var ringCopies), Is.True);
             Assert.That(wmStroke2.text, Is.EqualTo("O"));
+            Assert.That(view.TryGetActiveLabelForTest("O", underLayer: true, out _, out _, out var wmBox2), Is.True);
+            AssertWatermarkFilter(wmBox2, 30f, true, "watermark again after OVERKILL");
             for (int ri = 0; ri < ringCopies.Length; ri++)
             {
                 Assert.That(ringCopies[ri].text, Is.EqualTo("O"),

@@ -118,6 +118,11 @@ namespace FFXU.Modding
             internal VisualElement GradWrap;
             internal readonly List<GradSlice> Slices = new List<GradSlice>();
             internal Label[] WatermarkCopies;
+            // Lane B429: the blur filter's sigma on Container while this label is a watermark (-1 while none is set)
+            internal float FilterSigma = -1f;
+            // Lane B429: the container's own box while it carries the filter (UI Toolkit skips the filter on an element
+            // with no size, and the container's children are all absolutely placed, so it is 0x0 unless sized; -1 = auto)
+            internal float BoxW = -1f, BoxH = -1f;
             internal string Text, Font;
             internal float Size = -1f, Ls = float.NaN, Opacity = -1f, ScaleX = 1f, ScaleY = 1f;
             internal float Tx = float.NaN, Ty = float.NaN, MaxW = -1f;
@@ -2119,6 +2124,17 @@ namespace FFXU.Modding
                     wmCreated = true;
                 }
                 bool wmFull = wmCreated || watermarkChanged;
+                // Lane B429: the text shader draws a glyph's face crisp, so the SDF shadows only soften its edges;
+                // a real Gaussian filter on the container blurs the whole drawn word (a new list only when the size
+                // changes, so steady frames allocate nothing)
+                float sigma = HudHeraldStyle.WatermarkFilterSigma(size);
+                if (Mathf.Abs(pl.FilterSigma - sigma) > 0.05f)
+                {
+                    pl.FilterSigma = sigma;
+                    var blurFn = new FilterFunction(FilterFunctionType.Blur);
+                    blurFn.AddParameter(new FilterParameter(sigma));
+                    pl.Container.style.filter = new StyleList<FilterFunction>(new List<FilterFunction> { blurFn });
+                }
                 bool wmMetrics = wmFull || textChanged || needFont || sizeChanged || lsChanged || alignChanged || maxWChanged;
                 bool wmStyle = wmCreated || strokeStyleDirty;
                 if (wmMetrics || wmStyle)
@@ -2158,9 +2174,29 @@ namespace FFXU.Modding
                 estW = measuredW > 1f ? measuredW : HudGeom.EstimateTextWidth(text, size, ls, isCinzel);
                 lineH = (!textChanged && !sizeChanged && !watermarkChanged && pl.Stroke.layout.height > 1f)
                     ? pl.Stroke.layout.height : size * 1.28f;
+                // the filter draws only for an element with a size: the container takes the word's box
+                float boxW = Mathf.Ceil(Mathf.Max(1f, maxW > 0f ? Mathf.Min(estW, maxW) : estW));
+                float boxH = Mathf.Ceil(Mathf.Max(1f, lineH));
+                if (Mathf.Abs(pl.BoxW - boxW) > 0.5f || Mathf.Abs(pl.BoxH - boxH) > 0.5f)
+                {
+                    pl.BoxW = boxW; pl.BoxH = boxH;
+                    cst.width = boxW;
+                    cst.height = boxH;
+                }
             }
             else
             {
+                if (pl.FilterSigma >= 0f)
+                {
+                    pl.FilterSigma = -1f;
+                    pl.Container.style.filter = StyleKeyword.Null;
+                }
+                if (pl.BoxW >= 0f)
+                {
+                    pl.BoxW = -1f; pl.BoxH = -1f;
+                    cst.width = StyleKeyword.Null;
+                    cst.height = StyleKeyword.Null;
+                }
                 if (watermarkChanged && pl.WatermarkCopies != null)
                 {
                     for (int ri = 0; ri < pl.WatermarkCopies.Length; ri++)
