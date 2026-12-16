@@ -3975,3 +3975,11 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   game over / room change resets; (d) ComputeHeldChromeHeight leaves the title's 4 px margin out; (e) battle UI
   self-test misses results on a busy box; (f) tmc/xleft.sh should clean up dead launches' virtual displays when the
   home disk fills (x-left home at 100%, 2026-12-16).
+- B412 capture-float LANDED 3ca33083b (merge 5f44044a8; glm54-high review: land with follow-ups; fixes 550d8b862
+  float_word false outside battle, c48535fc0 HUD view kept after a group or badge used it, bb0bed423 eight pinning
+  tests; EditMode 419/419, live ring capture + no-capture PASS on developer save 7; batch 65 POSTLAND OK 418/419,
+  1 skip). Mod API 32 (ffxu.float_word). Owner check 399. Follow-ups: (a) the UI budget's limit message names every
+  budgeted call `ffxu.ui.<name>` (class-wide, older than the lane); (b) the 8 live word slots are shared, so a
+  flooding mod can end another mod's live word early (review suggests a per-mod cap); (c) OVERKILL compared by reading
+  and a layout pin only, never side by side on a build; (d) the lane's `capture-float` run folders on x-boss and
+  x-left still to clean.
