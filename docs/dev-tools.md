@@ -1084,7 +1084,8 @@ runs once per `--room-entry-looks=rem,cla` and `--room-entry-speeds=1,1.5`, from
 their effect draws (`fx-flagged.txt`), `DIR/frames-TAG.tsv` a frame log (capture, growth-held and undrawn
 vertices, cover, whole-view brightness), `DIR/cells-TAG.tsv` a 16x9 brightness grid; `DIR/rooms.tsv` one line per entry
 (flagged frames, new textures, cell flicker, and `spike_frames`/`spike_max`: frames after the room is shown where a cell
-differs from both the frame before and after by 12+ the same way, i.e. one-frame flashes). Walks turn encounters off
+differs from both the frame before and after by 12+ the same way, i.e. one-frame flashes; a neighbour within 12 of
+it is skipped for the frame beyond, so a bad capture held for two drawn frames counts too). Walks turn encounters off
 (F3) first. `--room-entry-clip=N` keeps the first N frames as a clip (with `--fps-cap=60`).
 
 ### Summon bench and effect diagnostics (lane B271)
