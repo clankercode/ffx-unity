@@ -15,14 +15,17 @@ namespace FFXU.Modding
     {
         /// <summary>The mod API this FFXU runs. A mod asking for a newer one is refused; older ones load.</summary>
         // Mod API numbers: 27 B399, 28 B421, 29 B415, 30 B431, 31 B432 (smart-autobattle), 32 B412 (capture-float),
-        // 33 B449 (auto-sale-marks), 34 B445 (room-flags), 35 B422 (grant-party-window), 36 B457 (save-editor-4), 37 B436 (jecht-sphere-map).
-        public const int CurrentApi = 37;
+        // 33 B449 (auto-sale-marks), 34 B445 (room-flags), 35 B422 (grant-party-window), 36 B457 (save-editor-4), 37 B436 (jecht-sphere-map), 40 B487 (mod-authors; 38 and 39 are other lanes').
+        public const int CurrentApi = 40;
         public const string FileName = "mod.toml", DefaultEntry = "main.lua";
         private static readonly Regex IdPattern = new Regex("^[a-z0-9][a-z0-9_-]{0,63}$", RegexOptions.CultureInvariant);
 
         public string Id = "", Name = "", Version = "", Description = "", Entry = DefaultEntry;
         public int Api;
         public bool Enabled = true;
+        /// <summary>API 40 (lane B487): who made the mod (<c>author</c> / <c>authors</c> in mod.toml), trimmed, no empty names.</summary>
+        public string[] Authors = System.Array.Empty<string>();
+        public const int MaxAuthors = 8, MaxAuthorLength = 60;
         /// <summary>True when mod.toml explicitly specified an entry script.</summary>
         public bool ExplicitEntry;
         /// <summary>API 2 (lane B91): ffxu.store is saved beside the user settings and read at the next start.</summary>
@@ -79,6 +82,8 @@ namespace FFXU.Modding
                 if (cheats is not bool cheatsOn) { error = "mod.toml: 'cheats' must be true or false"; return null; }
                 m.Cheats = cheatsOn;
             }
+            m.Authors = ReadAuthors(toml, strict: true, out error);
+            if (error != null) return null;
             if (toml.TryGetValue("settings", out var settings))
             {
                 if (settings is not Dictionary<string, object> table) { error = "mod.toml: 'settings' must be a [settings] table"; return null; }
@@ -123,9 +128,52 @@ namespace FFXU.Modding
                 if (enObj is not bool on) { error = "mod.toml: 'enabled' must be true or false"; return null; }
                 m.Enabled = on;
             }
+            m.Authors = ReadAuthors(toml, strict: false, out _);
             error = null;
             return m;
         }
+
+        /// <summary><c>authors = ["A", "B"]</c> (ffx-rust's form) plus <c>author = "A"</c>, as a clean list. Strict: a wrong type is
+        /// an error; lenient: a wrong type is ignored. A plain string for <c>authors</c> is refused in strict mode because
+        /// ffx-rust's own parse of the same file would fail on it.</summary>
+        internal static string[] ReadAuthors(Dictionary<string, object> toml, bool strict, out string error)
+        {
+            error = null;
+            var names = new List<string>();
+            if (toml.TryGetValue("authors", out var many))
+            {
+                if (many is List<object> list)
+                {
+                    foreach (var item in list)
+                    {
+                        if (item is string text) AddAuthor(names, text);
+                        else if (strict) { error = "mod.toml: 'authors' must be a list of names in quotes, like authors = [\"A\", \"B\"]"; return null; }
+                    }
+                }
+                else if (strict)
+                {
+                    error = "mod.toml: 'authors' must be a list of names in quotes, like authors = [\"A\", \"B\"] (use author = \"A\" for one name)";
+                    return null;
+                }
+            }
+            if (toml.TryGetValue("author", out var one))
+            {
+                if (one is string oneText) AddAuthor(names, oneText);
+                else if (strict) { error = "mod.toml: 'author' must be a name in quotes"; return null; }
+            }
+            return names.ToArray();
+        }
+
+        private static void AddAuthor(List<string> names, string raw)
+        {
+            string name = raw.Replace('\r', ' ').Replace('\n', ' ').Replace('\t', ' ').Trim();
+            if (name.Length == 0 || names.Count >= MaxAuthors) return;
+            if (name.Length > MaxAuthorLength) name = name.Substring(0, MaxAuthorLength - 1).TrimEnd() + "…"; // a cut name says so
+            if (!names.Contains(name)) names.Add(name);
+        }
+
+        /// <summary>"by A, B" for a card, or "" for no author.</summary>
+        public static string ByLine(IReadOnlyList<string> authors) => authors == null || authors.Count == 0 ? "" : "by " + string.Join(", ", authors);
 
         private static string CleanDescription(string raw)
         {

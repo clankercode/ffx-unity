@@ -129,15 +129,19 @@ namespace FFXU.Runtime.Looks.ModelDetail
             IsX2Model(model) || (!string.IsNullOrEmpty(model) && FfxOutfitModels.Contains(model!));
 
         /// <summary>
-        /// Lane B302: FFX Rikku's claws (<c>c007</c> weapon point element 8) are forearm-replacing meshes paired with
-        /// <c>MsHideArm(6, 1)</c> on <c>c007</c>. On FFX-2 Rikku (<c>x2_c026</c>/<c>x2_c202</c>) her own sleeved forearm
-        /// cannot be cut away per-part, so the claw overlaps her arm and hand; hide the claw prop cleanly while keeping
-        /// her left-arm targe (element 43) and Yuna's staff/armlet.
+        /// Lane B482: the shown element a swap collapses while the game hides part of its own model. FFX Rikku's claws
+        /// replace her right forearm: with one equipped the game hides <c>c007</c> model 1 (<c>MsHideArm(6, 1)</c>: her
+        /// forearm and whole right hand, under element 11). A swap (<c>c107</c>, <c>x2_c026</c>, <c>x2_c202</c>) cannot
+        /// cut that part away by model id, so the bone the game's element 11 poses is collapsed instead, as the game
+        /// collapses a hidden element, and the claw takes the arm's place. -1: nothing to collapse.
         /// </summary>
-        public static bool ShouldHideHeldProp(string? holderVisualModel, int parentBone) =>
-            parentBone == 8
-            && (string.Equals(holderVisualModel, "x2_c026", StringComparison.OrdinalIgnoreCase)
-                || string.Equals(holderVisualModel, "x2_c202", StringComparison.OrdinalIgnoreCase));
+        public static int HiddenPartElement(string? gameModel, ulong gameHiddenMask)
+        {
+            if (gameHiddenMask == 0UL || string.IsNullOrEmpty(gameModel)) return -1;
+            if ((gameHiddenMask & 2UL) != 0UL && string.Equals(gameModel, "c007", StringComparison.OrdinalIgnoreCase))
+                return 11;
+            return -1;
+        }
 
         /// <summary>True when the dev-only <c>--x2-proto=...</c> test override is active.</summary>
         public static bool HasX2Proto { get { EnsureCli(); return _cliX2Proto != null && _cliX2Proto.Count > 0; } }
@@ -422,8 +426,21 @@ namespace FFXU.Runtime.Looks.ModelDetail
         /// <summary>True when Smooth hands is active right now (Remastered only; Classic keeps the game's meshes).</summary>
         public static bool SmoothHandsEnabled => !LiveLook.Classic && SmoothHandsPreference;
 
-        /// <summary>True when High-detail field models is active right now (Remastered only; never in battle).</summary>
+        /// <summary>True when High-detail field models is active right now (Remastered only; battle has its own rule, see <see cref="HighDetailBattleEnabled"/>).</summary>
         public static bool HighDetailFieldEnabled => !LiveLook.Classic && HighDetailPreference;
+
+        /// <summary>
+        /// Lane B482: true when battle shows the HD model of Yuna and Rikku in every outfit (Remastered; owner 2026-12-16,
+        /// after the wedding dress). Classic keeps the game's battle models. The other characters keep theirs.
+        /// </summary>
+        public static bool HighDetailBattleEnabled => !LiveLook.Classic;
+
+        /// <summary>Lane B482: the party models that take their HD model in Remastered battle (Yuna, Rikku).</summary>
+        private static readonly Dictionary<string, string> BattleHighDetail = new(StringComparer.OrdinalIgnoreCase)
+        {
+            ["c002"] = "c102",
+            ["c007"] = "c107",
+        };
 
         /// <summary>Active mesh smoothing mode right now.</summary>
         public static ModelSmoothMode SmoothMode => SmoothHandsEnabled ? ModelSmoothMode.SubdivHands : ModelSmoothMode.Off;
@@ -466,7 +483,8 @@ namespace FFXU.Runtime.Looks.ModelDetail
         /// (<c>c002</c>/<c>c102</c>, <c>c007</c>/<c>c107</c>) swap, so story outfits (<c>c041</c>, the diver and
         /// underwater <c>c80x</c>, the wedding scenes' own <c>c121</c>/<c>c043</c>) keep their model. An FFX-2 swap
         /// falls back to FFX when <c>FFX2_Data.vbf</c> is missing. Otherwise applies High-detail field models
-        /// (Remastered field rooms only; battle always keeps normal models).
+        /// (Remastered field rooms). Lane B482: Remastered battle shows Yuna's and Rikku's HD model in every outfit;
+        /// the other characters keep their battle models.
         /// </summary>
         public static string ResolveModel(string gameModel, bool inBattle)
         {
@@ -488,39 +506,64 @@ namespace FFXU.Runtime.Looks.ModelDetail
 
         /// <summary>Pure resolver with explicit FFX-2 outfit ids and archive availability (for EditMode tests).</summary>
         public static string ResolveModel(string gameModel, bool enabled, bool classic, bool inBattle,
-            string yunaOutfit, string rikkuOutfit, bool x2Available)
+            string yunaOutfit, string rikkuOutfit, bool x2Available) =>
+            ResolveModel(gameModel, enabled, classic, inBattle, yunaOutfit, rikkuOutfit, x2Available, battleHd: true);
+
+        /// <summary>
+        /// Pure resolver. <paramref name="battleHd"/> false keeps the rule from before lane B482 (battle keeps the
+        /// standard models; the menus' figures use it).
+        /// </summary>
+        public static string ResolveModel(string gameModel, bool enabled, bool classic, bool inBattle,
+            string yunaOutfit, string rikkuOutfit, bool x2Available, bool battleHd)
         {
             if (string.IsNullOrEmpty(gameModel))
                 return gameModel;
             EnsureCli();
             if (x2Available && _cliX2Proto != null && _cliX2Proto.TryGetValue(gameModel, out var x2Proto))
                 return x2Proto;
-            bool wantHdField = enabled && !classic && !inBattle;
+            bool hdBattle = battleHd && inBattle && !classic;
+            bool wantHd = (enabled && !classic && !inBattle) || hdBattle;
             string? pick = null;
             if (YunaOutfits.TryGetValue(NormalizeYunaOutfit(yunaOutfit), out var yunaPair) && (x2Available || !yunaPair.NeedsX2))
-                pick = PickOutfit(gameModel, "c002", "c102", yunaPair, wantHdField, classic);
+                pick = PickOutfit(gameModel, "c002", "c102", yunaPair, wantHd, classic);
             if (pick == null && x2Available && RikkuOutfits.TryGetValue(NormalizeRikkuOutfit(rikkuOutfit), out var rikkuPair))
-                pick = PickOutfit(gameModel, "c007", "c107", rikkuPair, wantHdField, classic);
+                pick = PickOutfit(gameModel, "c007", "c107", rikkuPair, wantHd, classic);
             // review (B302): an outfit model the import refused (archive present but the model unreadable) falls back
             // to the FFX model, so the character is never left undrawn.
             if (pick != null && (X2Failed.Count == 0 || !X2Failed.Contains(pick)))
                 return pick;
+            if (hdBattle && BattleHighDetail.TryGetValue(gameModel, out var battleHigh))
+                return battleHigh;
             if (inBattle || !enabled || classic)
                 return gameModel;
             return HighPolyMap.TryGetValue(gameModel, out var high) ? high : gameModel;
         }
 
         /// <summary>
+        /// Lane B482: the model the menus' figures (party picker, formation) show for <paramref name="gameModel"/>: the
+        /// outfit swap with the battle rule from before B482 (standard models, the wedding dress HD in Remastered).
+        /// </summary>
+        public static string ResolveMenuModel(string gameModel)
+        {
+            string yuna = YunaOutfitPreference;
+            string rikku = RikkuOutfitPreference;
+            bool needX2 = HasX2Proto || NeedsX2(yuna) || rikku.Length > 0;
+            return ResolveModel(gameModel, HighDetailPreference, LiveLook.Classic, inBattle: true, yuna, rikku,
+                needX2 && X2ArchiveAvailable, battleHd: false);
+        }
+
+        /// <summary>
         /// The outfit model for party model <paramref name="gameModel"/> when it is the character's standard
         /// (<paramref name="standard"/>) or cutscene (<paramref name="cutscene"/>) model; null for any other model (story
         /// outfits keep theirs). The cutscene model always takes the HD outfit; the standard one takes it in the
-        /// Remastered field with High-detail field models on, or everywhere in Remastered for an outfit that asks.
+        /// Remastered field with High-detail field models on, in Remastered battle (lane B482), or everywhere in
+        /// Remastered for an outfit that asks.
         /// </summary>
         private static string? PickOutfit(string gameModel, string standard, string cutscene, in OutfitPair pair,
-            bool wantHdField, bool classic)
+            bool wantHd, bool classic)
         {
             if (string.Equals(gameModel, standard, StringComparison.OrdinalIgnoreCase))
-                return wantHdField || (pair.HighDetailInRemastered && !classic) ? pair.HighDetail : pair.Standard;
+                return wantHd || (pair.HighDetailInRemastered && !classic) ? pair.HighDetail : pair.Standard;
             if (string.Equals(gameModel, cutscene, StringComparison.OrdinalIgnoreCase))
                 return pair.HighDetail;
             return null;

@@ -174,11 +174,16 @@ public sealed class FxCaptureCostTests
         var first = Capture(40, 0, true);
         var second = Capture(41, .3f, true);
         var f = new EffectDrawView.Frame();
+        // the last draw is a line list (the plug-in's topology bytes): as triangles every one of its primitives is
+        // degenerate, so nothing of it would be drawn or, since lane B479, blended from
+        var topo = new byte[4]; topo[3] = 1;
         Assert.IsTrue(f.Decode(first, first.Length));
+        Assert.IsTrue(f.ApplyTopologies(topo, topo.Length));
         blend.Begin(f, true, 30f);
         f.SanitisePositions();
         blend.Starts(f);
         Assert.IsTrue(f.Decode(second, second.Length));
+        Assert.IsTrue(f.ApplyTopologies(topo, topo.Length));
         f.Positions[5] += new Vector3(80, 0, 0); // a respawned particle: a jump
         blend.Begin(f, true, 30f);
         Assert.IsTrue(blend.Blending);
@@ -277,7 +282,8 @@ public sealed class FxCaptureCostTests
             Positions = new[] { new Vector3(1, 2, 3) },
             Colours = new[] { new Color(.2f, .4f, .6f, .8f) },
             Uvs = new[] { new Vector2(.5f, .5f) },
-            Indices = new ushort[] { 0, 0, 0 }
+            // unindexed: a draw of indices {0,0,0} is never drawn, so since lane B479 it is not blended from either
+            Indices = Array.Empty<ushort>()
         };
         var triA = new WireDraw
         {
@@ -918,6 +924,286 @@ public sealed class FxCaptureCostTests
         Assert.Greater(fromBefore, 0, "the vertices not held still blend from the capture before");
         blend.Blend(f, 0);
         for (int k = held; k < held + 4; k++) Assert.AreEqual(f.Colours[k], blend.Colours[k], "the CPU blend agrees");
+    }
+
+    [Test]
+    public void UnwrittenUvSlotsAreNotBlendedFromByTheNextCapture()
+    {
+        // lane B479 (kami04 Agency Front): a mist sheet adds a row inside the same vertex count, so GrowthHold holds
+        // nothing; the new row's slots hold leftover memory for one update (UV 197.9, colour (0,1,0.125,1)), which Build
+        // does not draw. The next capture, written (alpha 0.03), was matched whole and blended the row in from the
+        // leftover alpha 1: a full-view green band for one frame. A textured vertex with an unwritten UV is never a
+        // blend start; an untextured draw's UVs mean nothing, so its vertices still blend.
+        var stale = new Color(0f, 1f, .125f, 1f);
+        var mist = new Color(.5f, .5f, .5f, .03f);
+        var sheet1 = QuadPair(7, "kami04/mist", 8, 0f, mist, 2f, mist);
+        for (int k = 24; k < 32; k++) { sheet1.Colours[k] = stale; sheet1.Uvs[k] = new Vector2(197.965f, -57.894f); }
+        var plain1 = QuadPair(9, "", 2, 0f, Color.red, 2f, Color.red, flags: 0);
+        for (int k = 0; k < plain1.Uvs.Length; k++) plain1.Uvs[k] = new Vector2(500f, 500f);
+        var sheet2 = QuadPair(7, "kami04/mist", 8, 0f, mist, 2f, mist);
+        var plain2 = QuadPair(9, "", 2, 0f, Color.blue, 2f, Color.blue, flags: 0);
+        for (int k = 0; k < plain2.Uvs.Length; k++) plain2.Uvs[k] = new Vector2(500f, 500f);
+        var first = Wire(50, sheet1, plain1);
+        var second = Wire(51, sheet2, plain2);
+        var f = new EffectDrawView.Frame();
+        var blend = new EffectBlend();
+        Assert.IsTrue(f.Decode(first, first.Length));
+        blend.Begin(f, true);
+        int withheld = blend.UnwrittenWithheld;
+        Assert.IsTrue(f.Decode(second, second.Length));
+        blend.Begin(f, true);
+        Assert.IsTrue(blend.Blending);
+        blend.Starts(f);
+        var p = Array.Empty<Vector3>(); var c = Array.Empty<Vector4>();
+        blend.StartsReference(f, ref p, ref c);
+        Assert.IsTrue(Same(p, blend.StartPositions, f.VertexCount), "start positions: flags and reference agree");
+        Assert.IsTrue(Same(c, blend.StartColours, f.VertexCount), "start colours: flags and reference agree");
+        var s = f.Draws[0];
+        for (int k = s.First + 24; k < s.First + 32; k++)
+            Assert.AreEqual((Vector4)f.Colours[k], blend.StartColours[k], $"unwritten vertex {k} starts at its own colour, not the leftover");
+        for (int k = s.First; k < s.First + 24; k++)
+            Assert.AreEqual((Vector4)mist, blend.StartColours[k], $"written vertex {k} still blends from the capture before");
+        var u = f.Draws[1];
+        for (int k = u.First; k < u.First + u.Vertices; k++)
+            Assert.AreEqual((Vector4)Color.red, blend.StartColours[k], $"untextured vertex {k} still blends from the capture before");
+        blend.Blend(f, 0);
+        for (int k = s.First + 24; k < s.First + 32; k++) Assert.AreEqual(f.Colours[k], blend.Colours[k], "the CPU blend agrees");
+        Assert.AreEqual(8, withheld, "the 2 unwritten quads are withheld, nothing else");
+    }
+
+    [Test]
+    public void LeftoverVerticesWithInRangeUvsInAnUndrawnTriangleAreNotBlendedFrom()
+    {
+        // lane B479 (kami04 live dumps): not every leftover slot has a wild UV. Of a new mist row, some vertices hold
+        // (0,-16) or (0.25,0.25) with a leftover colour of alpha 1; Build drops their triangles (a corner's UV is
+        // unwritten) so they are never seen, but a UV-only check kept them as blend starts and the next capture faded
+        // them in from alpha 1. Only a vertex of a triangle Build draws is a blend start.
+        var stale = new Color(.75f, 1f, .875f, 1f);
+        var mist = new Color(.43f, .586f, .672f, .004f);
+        var sheet1 = QuadPair(7, "kami04/mist", 3, 0f, mist, 2f, mist);
+        // quad 2: two corners unwritten, two with in-range junk UVs (the junk the live dumps show)
+        for (int k = 8; k < 12; k++) sheet1.Colours[k] = stale;
+        sheet1.Uvs[8] = new Vector2(197.965f, -57.894f); sheet1.Uvs[9] = new Vector2(0f, -16f);
+        sheet1.Uvs[10] = new Vector2(.25f, .249f); sheet1.Uvs[11] = new Vector2(-4120f, 3f);
+        var sheet2 = QuadPair(7, "kami04/mist", 3, 0f, mist, 2f, mist);
+        var first = Wire(70, sheet1);
+        var second = Wire(71, sheet2);
+        var f = new EffectDrawView.Frame();
+        var blend = new EffectBlend();
+        Assert.IsTrue(f.Decode(first, first.Length));
+        blend.Begin(f, true);
+        int withheld = blend.UnwrittenWithheld;
+        Assert.IsTrue(f.Decode(second, second.Length));
+        blend.Begin(f, true);
+        Assert.IsTrue(blend.Blending);
+        blend.Starts(f);
+        var s = f.Draws[0];
+        for (int k = s.First + 8; k < s.First + 12; k++)
+            Assert.AreEqual((Vector4)f.Colours[k], blend.StartColours[k], $"undrawn vertex {k} starts at its own colour");
+        for (int k = s.First; k < s.First + 8; k++)
+            Assert.AreEqual((Vector4)mist, blend.StartColours[k], $"drawn vertex {k} still blends from the capture before");
+        Assert.AreEqual(4, withheld, "the whole undrawn quad, nothing else");
+    }
+
+    [Test]
+    public void GroundSpecialFlatVerticesKeepTheirUvException()
+    {
+        // lane B479: Build draws a ground-special vertex at |y| <= 0.1 whatever its UV, so the withhold leaves it alone.
+        var sheet = QuadPair(7, "g", 2, 0f, Color.white, 2f, Color.white, flags: 0x80000000u);
+        for (int k = 0; k < sheet.Uvs.Length; k++) sheet.Uvs[k] = new Vector2(197f, 0f);
+        for (int k = 0; k < sheet.Positions.Length; k++) sheet.Positions[k].y = k < 4 ? 0.05f : 3f;
+        var f = new EffectDrawView.Frame();
+        var wire = Wire(60, sheet);
+        Assert.IsTrue(f.Decode(wire, wire.Length));
+        var d = f.Draws[0];
+        var look = EffectDrawView.LookOf(d, f.Blends);
+        Assert.IsTrue(look.Textured && look.IsGroundSpecial);
+        var pos = (Vector3[])f.Positions.Clone();
+        Assert.AreEqual(4, GrowthHold.WithholdUndrawn(f, pos), "only the raised quad");
+        for (int k = 0; k < 4; k++) Assert.AreEqual(f.Positions[d.First + k], pos[d.First + k], "flat vertices kept");
+    }
+
+    // B479 review: the shader flags the agreement walk draws with: textured, untextured, ground special (textured,
+    // vertex colour ignored), depth clear (untextured, colour ignored), DTT special (textured)
+    private static readonly uint[] RuleFlags = { 0x8, 0x2, 0x80000000u, 0x40000000u, 0x1000, 0x48 };
+
+    // a random draw with every kind of leftover the live captures show: out-of-range and NaN points, unset colours,
+    // unwritten and NaN UVs, flat corners, indices out of range, degenerate and a trailing partial primitive
+    private static WireDraw RandomRuleDraw(System.Random rng, ulong key)
+    {
+        int n = 3 + rng.Next(30);
+        var d = new WireDraw
+        {
+            Key = key, Flags = RuleFlags[rng.Next(RuleFlags.Length)], Texture = rng.Next(5) == 0 ? "NoTexture" : "t" + rng.Next(3),
+            Positions = new Vector3[n], Colours = new Color[n], Uvs = new Vector2[n]
+        };
+        for (int i = 0; i < n; i++)
+        {
+            d.Positions[i] = new Vector3(rng.Next(-50, 50), rng.Next(4) == 0 ? (float)rng.NextDouble() * .2f - .1f : rng.Next(-9, 9), rng.Next(-9, 9));
+            int bad = rng.Next(12);
+            if (bad == 0) d.Positions[i].x = 3e7f;
+            if (bad == 1) d.Positions[i].y = float.NaN;
+            d.Colours[i] = bad == 2 ? new Color(9f, .5f, .5f, 1) : bad == 3 ? new Color(.5f, -.5f, .5f, 1)
+                : new Color((float)rng.NextDouble(), (float)rng.NextDouble(), (float)rng.NextDouble(), (float)rng.NextDouble());
+            d.Uvs[i] = bad == 4 ? new Vector2(197.965f, -57.894f) : bad == 5 ? new Vector2(-4120f, 3f) : bad == 6 ? new Vector2(float.NaN, 0)
+                : bad == 7 ? new Vector2(0f, -16f) : new Vector2((float)rng.NextDouble(), (float)rng.NextDouble());
+        }
+        var idx = new List<ushort>();
+        int count = rng.Next(5) == 0 ? rng.Next(3) : 3 * (1 + rng.Next(2 * n)) + rng.Next(3);
+        for (int k = 0; k < count; k++) idx.Add((ushort)(rng.Next(9) == 0 ? n + rng.Next(4) : rng.Next(n)));
+        d.Indices = idx.ToArray();
+        return d;
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public void WithholdUndrawnWithholdsExactlyTheVerticesNoBuiltPrimitiveUses(bool atOne)
+    {
+        // B479 review: GrowthHold.WithholdUndrawn must be Build's own rule (EffectDrawView.AppendPrimitives; with atOne,
+        // the always-1x mix's BuildAtOneParts): a vertex it keeps as a blend start that Build never drew is a leftover
+        // that can flash; one it withholds that Build drew pops. Random frames of every look, leftover and topology,
+        // with held tails, are walked by both and must agree vertex for vertex.
+        var rng = new System.Random(479);
+        var f = new EffectDrawView.Frame();
+        int checkedVertices = 0, drawnSeen = 0, withheldSeen = 0;
+        for (int frame = 0; frame < 300; frame++)
+        {
+            int draws = 1 + rng.Next(6);
+            var wire = new WireDraw[draws];
+            for (int i = 0; i < draws; i++) wire[i] = RandomRuleDraw(rng, (ulong)(1 + rng.Next(4)));
+            var bytes = Wire((uint)(100 + frame), wire);
+            Assert.IsTrue(f.Decode(bytes, bytes.Length));
+            var topo = new byte[draws];
+            for (int i = 0; i < draws; i++) topo[i] = (byte)(rng.Next(4) == 0 ? 1 : 0);
+            Assert.IsTrue(f.ApplyTopologies(topo, draws));
+            for (int i = 0; i < draws; i++)
+                if (rng.Next(4) == 0) { var d = f.Draws[i]; d.HeldVertices = rng.Next(d.Vertices + 1); f.Draws[i] = d; }
+
+            var drawn = new bool[f.VertexCount];
+            var indices = new int[f.IndexCount + 16];
+            byte[] vf = f.VertexFlags();
+            foreach (var d in f.Draws)
+            {
+                if (d.IndexCount < (d.LineList ? 2 : 3)) continue;
+                int used = atOne
+                    ? EffectDrawView.AppendPrimitives(f, d, indices, 0, vf, EffectDrawView.LookOf(d, f.Blends).Textured)
+                    : EffectDrawView.AppendPrimitives(f, d, indices, 0, vf);
+                for (int k = 0; k < used; k++) drawn[indices[k]] = true;
+            }
+            var positions = (Vector3[])f.Positions.Clone();
+            var keptFlags = (byte[])vf.Clone();
+            int withheld = GrowthHold.WithholdUndrawn(f, positions, keptFlags, atOne);
+            int expected = 0;
+            foreach (var d in f.Draws)
+            {
+                bool indexed = d.IndexCount >= (d.LineList ? 2 : 3);
+                for (int v = d.First; v < d.First + d.VisibleVertices; v++)
+                {
+                    bool w = positions[v] == GrowthHold.NeverBlend;
+                    // a draw without indices is never drawn and is left alone (its next capture, if indexed, blends)
+                    bool shouldWithhold = indexed && !drawn[v];
+                    if (shouldWithhold) expected++;
+                    Assert.AreEqual(shouldWithhold, w, $"frame {frame}, vertex {v} (draw {d.Key:x}, flags {d.Flags:x}, line {d.LineList}): " +
+                        $"Build {(drawn[v] ? "draws it" : "does not draw it")}, the withhold {(w ? "withheld" : "kept")} it");
+                    if (w) Assert.AreEqual(0, keptFlags[v], $"frame {frame}, vertex {v}: a withheld vertex's flags are cleared");
+                    checkedVertices++; if (drawn[v]) drawnSeen++; if (w) withheldSeen++;
+                }
+                // a held tail is GrowthHold.WithholdHeld's: this rule leaves it alone
+                for (int v = d.First + d.VisibleVertices; v < d.First + d.Vertices; v++)
+                {
+                    Vector3 a = f.Positions[v], b = positions[v]; // float.Equals: a NaN leftover equals itself
+                    Assert.IsTrue(a.x.Equals(b.x) && a.y.Equals(b.y) && a.z.Equals(b.z), $"frame {frame}, held vertex {v} untouched");
+                }
+            }
+            Assert.AreEqual(expected, withheld, $"frame {frame}: the count returned");
+        }
+        // the walk saw both kinds in numbers, or it proves nothing
+        Assert.Greater(drawnSeen, 1000, "drawn vertices walked");
+        Assert.Greater(withheldSeen, 1000, "withheld vertices walked");
+        Assert.Greater(checkedVertices, drawnSeen + withheldSeen, "vertices of unindexed draws walked too");
+    }
+
+    // an always-1x draw (bsyt03-fp0's owner) at x, either one quad whose corner 3 holds an unwritten UV (its second
+    // triangle is never drawn) or a 6-vertex mesh whose vertex 5 no index uses (when unwritten; drawn otherwise)
+    private static WireDraw AtOneUndrawnCorner(float x, bool quad, bool unwritten)
+    {
+        int n = quad ? 4 : 6;
+        var d = new WireDraw { Key = 7, Flags = 8, Texture = "flame", Positions = new Vector3[n], Colours = new Color[n], Uvs = new Vector2[n] };
+        for (int k = 0; k < n; k++)
+        {
+            d.Positions[k] = new Vector3(x + (k & 1), k >> 1, 0);
+            d.Colours[k] = new Color(.5f, .5f, .5f, .5f);
+            d.Uvs[k] = new Vector2(k & 1, (k >> 1) * .5f);
+        }
+        if (quad && unwritten) d.Uvs[3] = new Vector2(197.965f, -57.894f);
+        d.Indices = quad ? new ushort[] { 0, 1, 2, 1, 3, 2 }
+            : unwritten ? new ushort[] { 0, 1, 2, 1, 3, 2, 2, 3, 4 }
+            : new ushort[] { 0, 1, 2, 1, 3, 2, 2, 3, 4, 3, 5, 4 };
+        return d;
+    }
+
+    [TestCase(true)]
+    [TestCase(false)]
+    public void AlwaysAtOneDrawnVerticesStillBlendBesideAnUndrawnOne(bool quad)
+    {
+        // B479 review: WithholdUndrawn marks the always-1x state's undrawn vertices NeverBlend in the state itself, and
+        // that state is the next blend's target too. AppendBlend and AppendGpuPair counted a NeverBlend target as a
+        // jump, so the whole group (a quad, or a whole non-quad mesh) was drawn as the newer state has it: the drawn
+        // vertices beside one the game has not written, or one no index uses, stepped at the 1x clock instead of moving.
+        var view = new EffectDrawView();
+        var tex = new Texture2D(1, 1);
+        uint[] owners = { 0x01000000u }; // bsyt03-fp0: on AlwaysAtOne.Entries
+        try
+        {
+            var u100 = Wire(100, AtOneUndrawnCorner(0f, quad, false));
+            Assert.IsTrue(view.Capture.Decode(u100, u100.Length));
+            var from = (Vector3[])view.Capture.Positions.Clone();
+            view.AtOneTakeForTest("/map/bsyt/bsyt03/", owners, 100, tex);
+            var u101 = Wire(101, AtOneUndrawnCorner(10f, quad, true));
+            Assert.IsTrue(view.Capture.Decode(u101, u101.Length));
+            var to = (Vector3[])view.Capture.Positions.Clone();
+            view.AtOneTakeForTest("/map/bsyt/bsyt03/", owners, 101, tex);
+
+            view.AtOneDrawAtForTest(100.5);
+            var mix = view.AtOneMixForTest;
+            for (int k = 0; k < 3; k++)
+                Assert.AreEqual(.5f * (from[k].x + to[k].x), mix.Positions[k].x, 1e-4f, $"CPU: drawn vertex {k} blends midway");
+
+            view.AtOneDrawGpuAtForTest(100.5);
+            var starts = new List<Vector3>();
+            view.AtOneMeshForTest.GetUVs(1, starts);
+            for (int k = 0; k < 3; k++)
+                Assert.AreEqual(from[k].x, starts[k].x, 1e-4f, $"GPU: drawn vertex {k} starts at the state before");
+        }
+        finally
+        {
+            view.DisposeForTest();
+            UnityEngine.Object.DestroyImmediate(tex);
+        }
+    }
+
+    [Test]
+    public void WithholdUndrawnAllocatesNothingOnceWarm()
+    {
+        // B479 review: the withhold runs on every kept capture (EffectBlend.Begin) and every always-1x state: 0 B a
+        // capture once its scratch has grown to the largest draw.
+        var rng = new System.Random(4791);
+        var wire = new WireDraw[8];
+        for (int i = 0; i < wire.Length; i++) wire[i] = RandomRuleDraw(rng, (ulong)(1 + i));
+        var bytes = Wire(500, wire);
+        var f = new EffectDrawView.Frame();
+        Assert.IsTrue(f.Decode(bytes, bytes.Length));
+        var positions = (Vector3[])f.Positions.Clone();
+        var flags = (byte[])f.VertexFlags().Clone();
+        GrowthHold.WithholdUndrawn(f, positions, flags);
+        long allocated = FFXU.Tests.Allocations.LeastBytes(() =>
+        {
+            long before = FFXU.Runtime.Allocation.AllocCounter.TotalBytes();
+            GrowthHold.WithholdUndrawn(f, positions, flags);
+            GrowthHold.WithholdUndrawn(f, positions, flags, atOne: true);
+            return FFXU.Runtime.Allocation.AllocCounter.Since(before);
+        });
+        Assert.AreEqual(0, allocated, "WithholdUndrawn allocates nothing once warm");
     }
 
     private static WireDraw QuadPair(ulong key, string tex, int quads, float x0, Color c0, float x1, Color c1, uint flags = 8, byte pass = 0)

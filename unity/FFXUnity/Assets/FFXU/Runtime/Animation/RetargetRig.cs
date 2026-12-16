@@ -160,6 +160,24 @@ namespace FFXU.Runtime.Animation
             (CanonicalRig.RightFoot, new[] { CanonicalRig.RightToes }),
         };
 
+        private static bool IsFoot(string name) =>
+            name == CanonicalRig.LeftFoot || name == CanonicalRig.RightFoot;
+
+        /// <summary>
+        /// Lane B481: a foot is aimed with the game's own rest ankle→toe line carried in the shown foot's rest frame, not
+        /// the shown toe joint, so the aim is a no-op at the game's rest and only passes on how the game's toe line turns
+        /// from there. A shoe keeps the pitch its mesh was made with: aiming the shown toe joint at the game's laid a
+        /// heeled shoe (Yuna's wedding heels, FFX-2 boots: 19-20° steeper than c002's flat foot) flat on its heel and
+        /// lifted its toe 0.3-0.5 units off the floor, or sank the heel. A same-shoed swap's two lines agree, so it is
+        /// unchanged.
+        /// </summary>
+        private static float3 FootAimLocal(quaternion shownRest, quaternion rA, RigMap.Bone foot, RigMap.Bone toe)
+        {
+            float3 gameC = (float3)RigMap.UnityPosition(toe.RestPosition) - (float3)RigMap.UnityPosition(foot.RestPosition);
+            // C (the node's space) → skel is K⁻¹; then into the shown foot's rest frame
+            return math.rotate(math.inverse(shownRest), math.rotate(math.inverse(rA), gameC));
+        }
+
         /// <summary>
         /// Review B382: shared canonical person rig builder used by both live <c>StateView3D.AttachX2Canonical</c> and
         /// offscreen <see cref="RetargetClipPose.TryCreate"/> so both paths map the exact same canonical bones and hips scaling.
@@ -303,7 +321,9 @@ namespace FFXU.Runtime.Animation
                     if (!byName.TryGetValue(aim, out int a) || !game.TryBone(aim, out var ga)) continue;
                     if (Vector3.Distance(gb.RestPosition, ga.RestPosition) < eps) continue;
                     if (!IsAncestor(descs, b, a)) continue;
-                    float3 local = math.rotate(math.inverse(gRot[b]), gPos[a] - gPos[b]);
+                    float3 local = IsFoot(name)
+                        ? FootAimLocal(gRot[b], rA, gb, ga)
+                        : math.rotate(math.inverse(gRot[b]), gPos[a] - gPos[b]);
                     if (math.lengthsq(local) < 1e-12f) continue;
                     bones[b].AimSlot = Slot(ga.Element);
                     bones[b].AimLocal = local;
