@@ -572,8 +572,17 @@ namespace FFXU.Runtime.UI
             Ui.Text(_empty, empty);
             Ui.Show(_empty, empty.Length > 0);
             int count = RowCount;
-            if (resetCursor || _cursor >= count) _cursor = 0;
+            bool backToStart = resetCursor || _cursor >= count;
+            if (backToStart) _cursor = 0;
             Present();
+            // lane B446: the scroll view keeps its offset through a rebuild, so a list that starts again on its first
+            // row (a filter typed over a scrolled list, a page opened over a scrolled one) showed its middle: the next
+            // Tick brings the first row into view
+            if (backToStart && _scroll.panel != null)
+            {
+                VisualElement first = RowElementForTest(0);
+                if (first != null) { _rescrollElement = first; _rescrollRow = 0; }
+            }
         }
 
         private void BuildRichActions(ModActionGroup group)
@@ -622,7 +631,7 @@ namespace FFXU.Runtime.UI
             badge.AddToClassList("pc-mod-section-count");
             header.Add(badge);
 
-            header.RegisterCallback<PointerEnterEvent>(_ => HoverRow(rowIndex));
+            header.RegisterCallback<PointerMoveEvent>(e => PointerOnRow(e, rowIndex));
             header.RegisterCallback<ClickEvent>(e =>
             {
                 Select(rowIndex, true);
@@ -664,16 +673,7 @@ namespace FFXU.Runtime.UI
                     var b = action.Buttons[i];
                     var btn = new Button { text = b.Label, tooltip = string.IsNullOrEmpty(b.Description) ? action.Description : b.Description, focusable = false, usageHints = UsageHints.DynamicColor };
                     btn.AddToClassList("pc-mod-btn");
-                    btn.RegisterCallback<PointerEnterEvent>(_ =>
-                    {
-                        if (_navOn || _cursor != rowIndex || _buttonCursor != btnIdx)
-                        {
-                            _navOn = false;
-                            _cursor = rowIndex;
-                            _buttonCursor = btnIdx;
-                            Present();
-                        }
-                    });
+                    btn.RegisterCallback<PointerMoveEvent>(e => { if (e.pointerType == UnityEngine.UIElements.PointerType.mouse) PointButton(rowIndex, btnIdx); });
                     btn.RegisterCallback<ClickEvent>(e =>
                     {
                         ClickInlineButton(rowIndex, btnIdx);
@@ -683,7 +683,7 @@ namespace FFXU.Runtime.UI
                     buttons[i] = btn;
                 }
 
-                row.RegisterCallback<PointerEnterEvent>(_ => HoverRow(rowIndex));
+                row.RegisterCallback<PointerMoveEvent>(e => PointerOnRow(e, rowIndex));
                 FfxuKeys.DisableFocusRecursive(row);
                 _rich.Add(row);
 
@@ -706,7 +706,7 @@ namespace FFXU.Runtime.UI
                 label.AddToClassList("pc-mod-action-label");
                 row.Add(label);
 
-                row.RegisterCallback<PointerEnterEvent>(_ => HoverRow(rowIndex));
+                row.RegisterCallback<PointerMoveEvent>(e => PointerOnRow(e, rowIndex));
                 row.RegisterCallback<ClickEvent>(e =>
                 {
                     Select(rowIndex, true);
@@ -840,6 +840,31 @@ namespace FFXU.Runtime.UI
         }
 
         /// <summary>
+        /// Lane B446: the pointer itself moved over rich row <paramref name="row"/> (a section header, an action row, a
+        /// button row). Only a move picks: UI Toolkit also sends an enter, with no move, to each row that scrolls under a
+        /// pointer standing still on the list (the owner's build 203: four Down presses went "thrust kick, stone breath,
+        /// aqua breath, doom, stone breath", the cursor jumping back to the row that came under the pointer). The plain
+        /// list's rows have had the same rule since lane B21 (MenuList). A pen or a finger has no hover.
+        /// </summary>
+        private void PointerOnRow(IPointerEvent e, int row)
+        {
+            if (e.pointerType == UnityEngine.UIElements.PointerType.mouse) HoverRow(row);
+        }
+
+        /// <summary>Lane B446: the pointer itself moved onto inline button <paramref name="button"/> of rich row
+        /// <paramref name="row"/>: the row and that button take the turn (a move only, as <see cref="PointerOnRow"/>).</summary>
+        private void PointButton(int row, int button)
+        {
+            if (_navOn || _cursor != row || _buttonCursor != button)
+            {
+                _navOn = false;
+                _cursor = row;
+                _buttonCursor = button;
+                Present();
+            }
+        }
+
+        /// <summary>
         /// Review of lane B435: the pointer entered row <paramref name="row"/>. The row takes the turn unless it is the
         /// cursor's row and the bar is off (the plain list's rows always had that rule; a rich row's own handler skipped it
         /// while the row held the cursor, so the bar stayed lit over the row the pointer was on, and Enter pressed the bar).
@@ -887,6 +912,10 @@ namespace FFXU.Runtime.UI
 
         /// <summary>Tests: the page's scroll view (B415: a selected row must land fully inside its viewport).</summary>
         internal ScrollView ScrollForTest => _scroll;
+
+        /// <summary>Tests: the description and the status line under the list (lane B446: both keep one height).</summary>
+        internal VisualElement DescriptionElementForTest => _description;
+        internal VisualElement NoteElementForTest => _note;
 
         /// <summary>Tests: row <paramref name="row"/>'s list element (B415 scroll check; Tick's re-scroll finds the
         /// row's current element through it too).</summary>
