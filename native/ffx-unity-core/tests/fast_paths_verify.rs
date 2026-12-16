@@ -140,9 +140,18 @@ fn the_fast_paths_write_what_the_games_functions_write() {
         play(g, 900, 150, what);
     }
     // Besaid's beach, then battle 6 (bsil07_00): the battle's characters and monster through both
+    // Lane B468: the answer comes before the move. The save block names Besaid in the update
+    // that answers; the event frame is reset in that same update, whose end advances `updates`.
+    // So map and frame alone can pass inside it (see `landed` in the library's tests). `updates`
+    // is read after the request, plus one: read before it, a slow test thread lets the ask slip
+    // past updates, and the window opens again.
     assert_eq!(unsafe { ffxu_request_devsave(g, 7) }, 1);
+    let asked = state(g)["updates"].as_u64().unwrap();
     wait_for(g, 120, "devsave 7", || {
-        state(g)["map"] == 0x46 && state(g)["event_frame"].as_u64().is_some_and(|n| n > 45)
+        let s = state(g);
+        s["map"] == 0x46
+            && s["updates"].as_u64().is_some_and(|n| n > asked + 1)
+            && s["event_frame"].as_u64().is_some_and(|n| n > 45)
     });
     play(g, 150, 60, "devsave 7 (Besaid beach)");
     assert_eq!(unsafe { ffxu_request_battle(g, 6, 0, 0) }, 1);

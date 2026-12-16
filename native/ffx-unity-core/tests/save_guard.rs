@@ -32,6 +32,7 @@ unsafe extern "C" {
     fn ffxu_state(g: *mut Game, buf: *mut c_char, cap: u32) -> i32;
     fn ffxu_snapshot_update(g: *mut Game) -> i64;
     fn ffxu_request_devsave(g: *mut Game, n: i64) -> i32;
+    fn ffxu_save_availability(g: *mut Game) -> i32;
     fn ffxu_request_save_pack(g: *mut Game) -> i32;
     fn ffxu_take_save_pack(
         g: *mut Game,
@@ -102,12 +103,23 @@ fn a_stop_between_open_and_write_leaves_the_backup() {
         state(g)["event_frame"].as_u64().is_some_and(|n| n > 5)
             && unsafe { ffxu_snapshot_update(g) } > 30
     });
+    // Lane B468: the answer comes before the move. The save block names Besaid in the update
+    // that answers; the event frame is reset in that same update, whose end advances `updates`.
+    // So map and frame alone can pass inside it, and a pack asked for there is refused (before
+    // Besaid gives control; see `landed` in the library's tests). Wait for a later update than
+    // the one that answered, and for the game's save rule. `updates` is read after the request,
+    // plus one: read before it, a slow test thread lets the ask slip past updates, and the
+    // window opens again.
     assert_eq!(unsafe { ffxu_request_devsave(g, 7) }, 1);
-    let in_besaid = || {
+    let asked = state(g)["updates"].as_u64().unwrap();
+    let in_besaid = |answered: u64| {
         let s = state(g);
-        s["map"] == 0x46 && s["event_frame"].as_u64().is_some_and(|n| n > 30)
+        s["map"] == 0x46
+            && s["updates"].as_u64().is_some_and(|n| n > answered)
+            && s["event_frame"].as_u64().is_some_and(|n| n > 30)
+            && unsafe { ffxu_save_availability(g) } == 1
     };
-    wait_for(g, 60, "the developer save", in_besaid);
+    wait_for(g, 60, "the developer save", || in_besaid(asked + 1));
     let mut packed = vec![0_u8; 0x6900];
     let mut text = [0; 1024];
     assert_eq!(unsafe { ffxu_request_save_pack(g) }, 1);
@@ -115,7 +127,10 @@ fn a_stop_between_open_and_write_leaves_the_backup() {
         match unsafe { ffxu_take_save_pack(g, packed.as_mut_ptr(), 0x6900, text.as_mut_ptr(), 1024) } {
             0 => false,
             1 => true,
-            other => panic!("no save packed: {other}"),
+            other => panic!(
+                "no save packed: {other} ({})",
+                unsafe { CStr::from_ptr(text.as_ptr()) }.to_string_lossy()
+            ),
         }
     });
     let auto = docs.join("Square Enix/FINAL FANTASY X&X-2 HD Remaster/FINAL FANTASY X/ffx_000");
@@ -130,7 +145,9 @@ fn a_stop_between_open_and_write_leaves_the_backup() {
             }
         }
     };
-    let load = |what: &str| {
+    // A load's answer comes before its move as well (lane B468): the update read with the reply
+    // queued the jump at the earliest, so it anchors the wait for the map after it.
+    let load = |what: &str| -> u64 {
         assert_eq!(unsafe { ffxu_request_load_pack(g, packed.as_ptr(), 0x6900, 0) }, 1);
         let mut reply = [0; 1024];
         let mut code = 0;
@@ -139,17 +156,18 @@ fn a_stop_between_open_and_write_leaves_the_backup() {
             code != 0
         });
         assert_eq!(code, 1, "{what}: {}", unsafe { CStr::from_ptr(reply.as_ptr()) }.to_string_lossy());
+        state(g)["updates"].as_u64().unwrap()
     };
     // Two loads: the game autosaves on the map entry after each (the first
     // writes the slot, the second finds a good save there to back up).
     let mut seen = Vec::new();
     for round in 1..=2 {
-        load("a load in the field");
+        let answered = load("a load in the field");
         wait_for(g, 60, "the autosave after a load", || {
             seen.extend(events());
             seen.len() >= round
         });
-        wait_for(g, 60, "the map after a load", in_besaid);
+        wait_for(g, 60, "the map after a load", || in_besaid(answered));
     }
     assert!(
         seen.iter().all(|e| e["book"] == 0 && e["slot"] == 0 && e["kind"] == "saved"),

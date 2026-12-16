@@ -48,6 +48,24 @@ after a park) need a quiet host: on a loaded machine (load average near the
 core count) the game falls below 24 updates a second and the test fails
 before the park checks, so rerun it when the machine is idle.
 
+A move's answer comes before the game has moved. A developer save, a load
+or a map jump answers in the update that copies the save block or queues
+the jump; that same update's step resets the event frame, and only the
+update's end advances `updates`. The state read with the answer already
+names the new map but still counts the old scene's frames, so a wait for
+"the new map and N frames" can pass inside the answering update, and
+what follows (a save pack, a battle) runs before the new scene gives
+control. Wait for a later update than the one that answered (`landed` in
+the library's tests). Without the answer at hand, read `updates` right
+after the request and wait for a later update than that read plus one.
+Never anchor the wait on a read from before the request: under load the
+ask can be any number of updates late, and the wait passes inside the
+window again. A wait before a save pack also waits for
+`ffxu_save_availability` to be 1. `ffxu_state` reads `updates` before
+`map` and `event_frame`: a read torn across the answering update reports
+an older update with the newer frames, so the wait stays shut. Keep
+that order.
+
 Classic GLB cache format 7 fills gaps in `TEXCOORD_n` attributes. This lets
 Unity import the higher channels that carry colour morphs and cloth vertex
 indices without duplicating vertex data. Earlier cache entries are rebuilt as
