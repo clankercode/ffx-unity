@@ -4124,3 +4124,10 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   Bundled mod Jecht Spheres, on by default; Collected spheres: Dimmed or Hidden. Batch 82. Owner check 416.
   Follow-ups: (1) ModdingApi37Tests has 40 lines over 120 chars; (2) B400 can reuse `progress()`'s mask; (3) no
   developer save stands in a sphere room (uncollected case needs `--map-jump=235,0`).
+- **B460 small-ui-fixes-4 LANDED d9cd4801d** (lane 508e14e09; Opus-medium review: land with follow-ups, fix f0289decc:
+  a visit that began hidden re-shows when fewer than 9 are found). New `Runtime/UI/FoldMark.cs`: the fold chevron is
+  painted by the label in a fixed-width box, so titles don't move when folded (mod window titles, section heads, ▸/▾
+  rows, Esc › Mods fold rows). Airship Helper setting "Hide when all destinations are found" (on by default). Batch 83
+  POSTLAND OK (344/344). Owner check 417. Follow-ups: (1) `SphereGridView` "Fill Empty Node" and `RoomGraphView`
+  focused rows still write ▾/▸ as text: could use FoldMark; (2) third-party mods' own "> "/"v " prefixes stay text
+  (documented); (3) no Classic picture of a folded title (no look-dependent path).

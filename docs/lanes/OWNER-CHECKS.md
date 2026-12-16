@@ -2906,6 +2906,14 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      Collected spheres: Hidden). Turning the game's Markers setting off hides it, and fog hides it as it hides a chest.
      Result:
 
+417. **Fold marks and the Airship Helper hiding at 9/9** (B460 small-ui-fixes-4, d9cd4801d, your reports). (1) In
+     any battle, click the "Smarter Autobattle" window title to fold and unfold it: the words don't move, only the
+     small chevron left of them turns from right to down. The same goes for section heads, ▸/▾ list rows and the
+     Esc › Mods fold rows. (2) On the airship with all 9 destinations found, open the destination screen: the Airship
+     Destinations window stays shut. (3) Esc › Mods › "Show / Hide Airship Helper window" still opens it by hand.
+     (4) To turn the hiding off: Settings › Mods › the Airship Helper card › "Hide when all destinations are found".
+     Result:
+
 ## Done
 
 291. **Zanarkand cloister skip lands you at Spectral Keeper** (B321 zanarkand-cloister, 0c1f5f322). Enter the Zanarkand
