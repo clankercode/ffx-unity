@@ -21,8 +21,9 @@ namespace FFXU.Runtime
     /// <c>TOMenuTryOpen</c> test) and no player character has been drawn in the room for
     /// <see cref="SettleUpdates"/> updates. In a real field scene the leader is drawn within a few updates of the room's
     /// first frame (147 of 148 owner snapshots with control in the field; the one other is this scene), and once it has
-    /// been drawn the room can't become held again, so a leader culled by FFXU's own cameras or a menu briefly refused
-    /// never takes the player's control away.
+    /// been drawn for <see cref="SeenUpdates"/> updates in a row the room can't become held again, so a leader culled by
+    /// FFXU's own cameras or a menu briefly refused never takes the player's control away. A shorter draw (the walker on
+    /// the room's first update, before the script hides it) doesn't count; a leader drawn now always ends a hold.
     /// </summary>
     internal static class SceneHold
     {
@@ -35,13 +36,20 @@ namespace FFXU.Runtime
         /// </summary>
         internal const uint SettleUpdates = 30;
 
+        /// <summary>
+        /// Updates in a row the leader must be drawn before the room counts as a field. The game draws a recorded
+        /// sphere's walker on the room's first update, before its script hides and lifts it (live, map 381); a field's
+        /// leader stays drawn.
+        /// </summary>
+        internal const uint SeenUpdates = 10;
+
         /// <summary>The game holds the scene now: no player control from FFXU, the game's camera.</summary>
         internal static bool Holds { get; private set; }
 
         private static ushort _map = ushort.MaxValue;
         private static string _level = "";
-        private static bool _leaderSeen, _counting;
-        private static uint _since;
+        private static bool _leaderSeen, _counting, _told;
+        private static uint _since, _roomFirst, _drawnRun;
 
         /// <summary>The rule on one update's facts (see the class).</summary>
         internal static bool Rule(bool playerControl, bool battle, bool mapChange, bool gameMenu, int saveAvailability,
@@ -74,10 +82,26 @@ namespace FFXU.Runtime
                 _level = w.Level;
                 _leaderSeen = false;
                 _counting = false;
+                _told = false;
+                _drawnRun = 0;
+                _roomFirst = s.Update;
             }
-            if (!_leaderSeen && !w.MapChange && LeaderDrawn(s.Actors)) _leaderSeen = true;
+            bool drawn = !w.MapChange && LeaderDrawn(s.Actors);
+            _drawnRun = drawn ? _drawnRun + 1 : 0;
+            if (!_leaderSeen && _drawnRun >= SeenUpdates)
+            {
+                _leaderSeen = true;
+                if (!_told) { _told = true; Debug.Log($"ffx scene hold: map {w.Map} ({w.Event}): the leader drawn from update {s.Update + 1 - SeenUpdates} ({s.Update + 1 - SeenUpdates - _roomFirst} into the room, control {w.PlayerControl}): never held here"); }
+            }
+            // once a room: why a room with control and no leader drawn is not held (the facts the rule reads)
+            if (!_told && !_leaderSeen && w.PlayerControl && !w.Battle && !w.MapChange && s.Update - _roomFirst >= SettleUpdates
+                && (saveAvailability != SaveBlocked || GameMenu(s)))
+            {
+                _told = true;
+                Debug.Log($"ffx scene hold: map {w.Map} ({w.Event}): control with no leader drawn, not held: save availability {saveAvailability}, game menu {GameMenu(s)}");
+            }
             bool was = Holds;
-            if (!Rule(w.PlayerControl, w.Battle, w.MapChange, GameMenu(s), saveAvailability, _leaderSeen))
+            if (!Rule(w.PlayerControl, w.Battle, w.MapChange, GameMenu(s), saveAvailability, _leaderSeen || drawn))
             {
                 _counting = false;
                 Holds = false;
@@ -100,6 +124,8 @@ namespace FFXU.Runtime
             _level = "";
             _leaderSeen = false;
             _counting = false;
+            _told = false;
+            _drawnRun = 0;
             Holds = false;
         }
     }

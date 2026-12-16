@@ -74,6 +74,33 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void TheWalkerDrawnOnTheRoomsFirstFramesStillHolds()
+        {
+            // live (local-box, devsave 93): the game draws the walker on the room's first update, before its script hides
+            // and lifts it; a draw that short is not a leader the player walks
+            Run(u => Field(u), 100, 100 + SceneHold.SeenUpdates - 2, SceneHold.SaveBlocked);
+            Run(u => Sphere(u), 100 + SceneHold.SeenUpdates - 1, 300, SceneHold.SaveBlocked);
+            Assert.That(SceneHold.Holds, Is.True);
+        }
+
+        [Test]
+        public void AFieldLeaderDrawnLongEnoughKeepsTheField()
+        {
+            Run(u => Field(u), 100, 100 + SceneHold.SeenUpdates - 1, SceneHold.SaveBlocked);
+            Run(u => Sphere(u), 100 + SceneHold.SeenUpdates, 400, SceneHold.SaveBlocked);
+            Assert.That(SceneHold.Holds, Is.False, "the leader was the player's for a while: a field");
+        }
+
+        [Test]
+        public void ALeaderDrawnNowBreaksTheHold()
+        {
+            Run(u => Sphere(u), 100, 200, SceneHold.SaveBlocked);
+            Assert.That(SceneHold.Holds, Is.True);
+            SceneHold.Tick(Field(201), SceneHold.SaveBlocked);
+            Assert.That(SceneHold.Holds, Is.False, "a drawn leader is never held, however short the draw");
+        }
+
+        [Test]
         public void ARoomsFirstSecondIsNotHeld()
         {
             Run(u => Sphere(u), 100, 100 + SceneHold.SettleUpdates - 1, SceneHold.SaveBlocked);
@@ -92,8 +119,9 @@ namespace FFXU.Tests.EditMode
         public void ALeaderCulledAfterItWasDrawnKeepsTheField()
         {
             // FFXU's own cameras turn away from the game's: the game culls its leader (hide bit 8) while the player walks
-            SceneHold.Tick(Field(100), SceneHold.SaveBlocked);
-            Run(u => Field(u, drawn: false, hidden: GameStateView.FrustumHideBit), 101, 300, SceneHold.SaveBlocked);
+            Run(u => Field(u), 100, 100 + SceneHold.SeenUpdates - 1, SceneHold.SaveBlocked);
+            Run(u => Field(u, drawn: false, hidden: GameStateView.FrustumHideBit), 100 + SceneHold.SeenUpdates, 300,
+                SceneHold.SaveBlocked);
             Assert.That(SceneHold.Holds, Is.False);
         }
 
