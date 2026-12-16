@@ -144,7 +144,10 @@ namespace FFXU.Runtime.UI.Text
             // point inside its width, so that it never breaks one again itself (a run's padding is no-break)
             _wraps = style.whiteSpace != WhiteSpace.NoWrap && style.whiteSpace != WhiteSpace.Pre;
             _probe = Measure("0");
-            _laid = _wraps ? KeyRunText.Wrap(_rich, width - 0.5f, Measure) : _rich;
+            // Review of B465: a text whose every line fits is left as it is. A label as wide as its own text (in a
+            // row, no width of its own) is exactly its widest line wide, so breaking half a point inside that width
+            // broke the line, narrowed the label and broke it again at the next layout, down to a word a line.
+            _laid = _wraps && Measure(_rich) > width + 0.5f ? KeyRunText.Wrap(_rich, width - 0.5f, Measure) : _rich;
             if (_label.text != _laid) _label.text = _laid;
             KeyRunText.Find(_laid, _runs);
             _count = _runs.Count;
