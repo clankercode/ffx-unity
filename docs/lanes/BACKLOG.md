@@ -4367,3 +4367,30 @@ pitch at the game's rest and passes on only the game's turn from rest. Owner che
 2. No live walk/run clip of the heeled feet (idle stances only; the 30° turn is a unit test).
 3. Omega Ruins / nagi00_a not reached with dev saves (battle pictures are kami00_a).
 4. Optional mesh-measured sole anchor if an outfit's rest ever stands off its floor (none today, all within 0.04).
+
+## B483 walk-model-mod: LANDED 830f4f634 (lane b943360c3)
+Opus-high review: land with follow-ups, 3 fixes (leader kept drawn until the story's Tidus is posed, and Tidus made
+ready when control is lost; outfits worn by Tidus count as another character so loose cloth hangs; mini-games draw
+the story's leader). Lua API 38 (CurrentApi stays 40). 412/415, post-land 429/432 (3 skips). Owner check 435.
+Follow-ups:
+1. Mod A's pick is lost if mod B overrides it and then stops.
+2. The cutscene rule (Tidus back at the first camera cut) is weakly tested: no developer save flags a leader in a scene.
+3. Cost not re-measured; an outfit worn by Tidus now takes the costlier cross-character path.
+4. A small existing allocation in the model staging code while a model loads.
+
+## B474 bridge-shadow: LANDED 219bc8ff6 (lane df47c0885)
+Opus-high review: land with follow-ups, fix 67f883a2b (ceilings count towards the roof, so beams under one big
+ceiling no longer cast indoors: bvyt10, djyt01, dome01 and 39 census-roofed rooms; 2 new tests). Cut map surfaces
+cast; overhead triangles ShadowsOnly. 127/127, sweep 3/3 exact, post-land 134/134; cost +0.04-0.12 ms main, plan once
+per room load. Owner check 436. Follow-ups:
+1. No pictures of Bevelle, Djose or Kilika trials: developer save 7 arrives under an event; needs a dev save there.
+2. bsil00 now reads fully roofed from a few huge triangles (cast nothing before either); limit the whole-floor key
+   to near-level triangles.
+3. Cancelled plans' mesh copies are not released on quit.
+4. A per-room plan cache would save 25-126 ms of worker time per room entry.
+5. Shadows README line 57 is over 120 characters.
+
+## B437 option B (waits on the owner): hide actors behind painted counters
+B437 found genk06 matches the game (stall counter painted into the far backdrop at 10·z; NPC n057 in front in the
+game too). Option B, Remastered only: in the 24 rebuilt rooms with more than one 2D scene, draw the other scenes'
+foreground cut-outs as invisible depth-only cards (outlines within about 5 px). Start only if the owner says yes.

@@ -72,6 +72,7 @@ namespace FFXU.Runtime.Looks
             _fallbackPending = 0;
             _level = "";
             ShadowSettings.ResetFloorCache();
+            OverheadCasterView.Clear();
         }
 
         /// <summary>Lane B75: in a switchable run starting in Classic, pre-classifies map shadow casters and caches the inactive light so the first switch to Remastered does no scan.</summary>
@@ -198,6 +199,8 @@ namespace FFXU.Runtime.Looks
                     $"ffx shadows: {ShadowRule.Key(level)} {ShadowSettings.Quality}: {Current}{(fallback ? " (blob fallback)" : "")}; the game's key light elevation {ShadowRule.Elevation(raw):F0}°, {fromCamera:F0}° from the camera's view"));
             }
             bool cast = !fallback && _strength > .001f;
+            // lane B474: the room-sized parts' triangles over the walk mesh (a bridge deck over the path) cast too
+            OverheadCasterView.Tick(level, parts, cast);
             if (cast != _keyword) { Shader.SetKeyword(Keyword, cast); _keyword = cast; }
             var camData = CameraData(world!);
             if (camData.renderShadows != cast) camData.renderShadows = cast;
