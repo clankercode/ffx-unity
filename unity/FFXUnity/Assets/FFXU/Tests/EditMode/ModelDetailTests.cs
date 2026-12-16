@@ -27,7 +27,7 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
-        public void HighDetailFieldNeverSwapsInBattleAndIsRemasteredOnly()
+        public void HighDetailFieldIsRemasteredOnlyAndBattleSwapsOnlyYunaAndRikku()
         {
             string[] lows = { "c001", "c002", "c003", "c004", "c005", "c006", "c007", "c008" };
             string[] highs = { "c101", "c102", "c103", "c104", "c105", "c106", "c107", "c108" };
@@ -36,8 +36,11 @@ namespace FFXU.Tests.EditMode
             {
                 // Field + Remastered + Enabled -> swaps to c10x.
                 Assert.AreEqual(highs[i], ModelDetailSettings.ResolveModel(lows[i], enabled: true, classic: false, inBattle: false));
-                // Battle rule: NEVER swaps in battle even when enabled in Remastered!
-                Assert.AreEqual(lows[i], ModelDetailSettings.ResolveModel(lows[i], enabled: true, classic: false, inBattle: true));
+                // Lane B482: Remastered battle shows Yuna's and Rikku's HD model (either setting); the others keep theirs.
+                bool battleHd = lows[i] == "c002" || lows[i] == "c007";
+                Assert.AreEqual(battleHd ? highs[i] : lows[i], ModelDetailSettings.ResolveModel(lows[i], enabled: true, classic: false, inBattle: true));
+                Assert.AreEqual(battleHd ? highs[i] : lows[i], ModelDetailSettings.ResolveModel(lows[i], enabled: false, classic: false, inBattle: true));
+                Assert.AreEqual(lows[i], ModelDetailSettings.ResolveModel(lows[i], enabled: true, classic: true, inBattle: true), "Classic battle");
                 // Classic look: NEVER swaps!
                 Assert.AreEqual(lows[i], ModelDetailSettings.ResolveModel(lows[i], enabled: true, classic: true, inBattle: false));
                 // Option Off: NEVER swaps!
@@ -1236,11 +1239,14 @@ namespace FFXU.Tests.EditMode
             Assert.AreEqual("x2_c026", ModelDetailSettings.ResolveModel("c007", false, false, false, "", rikkuX2, true));
             Assert.AreEqual("x2_c202", ModelDetailSettings.ResolveModel("c007", true, false, false, "", rikkuX2, true));
 
-            // FFX-2 enabled in Classic look and in battle (always standard models).
+            // FFX-2 in Classic keeps the standard models (field and battle); lane B482: Remastered battle shows the HD ones.
             Assert.AreEqual("x2_c001", ModelDetailSettings.ResolveModel("c002", true, true, false, yunaX2, "", true));
-            Assert.AreEqual("x2_c001", ModelDetailSettings.ResolveModel("c002", true, false, true, yunaX2, "", true));
+            Assert.AreEqual("x2_c001", ModelDetailSettings.ResolveModel("c002", false, true, true, yunaX2, "", true));
+            Assert.AreEqual("x2_c201", ModelDetailSettings.ResolveModel("c002", true, false, true, yunaX2, "", true));
+            Assert.AreEqual("x2_c201", ModelDetailSettings.ResolveModel("c002", false, false, true, yunaX2, "", true));
             Assert.AreEqual("x2_c026", ModelDetailSettings.ResolveModel("c007", true, true, false, "", rikkuX2, true));
-            Assert.AreEqual("x2_c026", ModelDetailSettings.ResolveModel("c007", true, false, true, "", rikkuX2, true));
+            Assert.AreEqual("x2_c026", ModelDetailSettings.ResolveModel("c007", false, true, true, "", rikkuX2, true));
+            Assert.AreEqual("x2_c202", ModelDetailSettings.ResolveModel("c007", true, false, true, "", rikkuX2, true));
 
             // Native HD cutscene models swap to HD FFX-2 models in both looks.
             Assert.AreEqual("x2_c201", ModelDetailSettings.ResolveModel("c102", false, false, false, yunaX2, "", true));
@@ -1273,13 +1279,33 @@ namespace FFXU.Tests.EditMode
             Assert.AreEqual("c102>x2_c201", ModelDetailSettings.PoolKey("c102", "x2_c201"));
             Assert.AreEqual("c107>x2_c202", ModelDetailSettings.PoolKey("c107", "x2_c202"));
 
-            // Forearm-replacing FFX Rikku claws (element 8) are hidden on x2_c026/x2_c202; targe (43) & Yuna's staff/armlet stay visible.
-            Assert.IsTrue(ModelDetailSettings.ShouldHideHeldProp("x2_c026", 8));
-            Assert.IsTrue(ModelDetailSettings.ShouldHideHeldProp("x2_c202", 8));
-            Assert.IsFalse(ModelDetailSettings.ShouldHideHeldProp("x2_c026", 43));
-            Assert.IsFalse(ModelDetailSettings.ShouldHideHeldProp("x2_c001", 24));
-            Assert.IsFalse(ModelDetailSettings.ShouldHideHeldProp("x2_c001", 38));
-            Assert.IsFalse(ModelDetailSettings.ShouldHideHeldProp("c007", 8));
+            // Lane B482: Rikku's claw is no longer hidden on her FFX-2 swaps; the game's own arm hide (c007 model 1,
+            // MsHideArm) collapses the swap's forearm (element 11) instead. Nothing else collapses.
+            Assert.AreEqual(11, ModelDetailSettings.HiddenPartElement("c007", 1UL << 1));
+            Assert.AreEqual(11, ModelDetailSettings.HiddenPartElement("C007", (1UL << 1) | (1UL << 2)));
+            Assert.AreEqual(-1, ModelDetailSettings.HiddenPartElement("c007", 0UL));
+            Assert.AreEqual(-1, ModelDetailSettings.HiddenPartElement("c007", 1UL << 2), "goggles only");
+            Assert.AreEqual(-1, ModelDetailSettings.HiddenPartElement("c002", 1UL << 1));
+            Assert.AreEqual(-1, ModelDetailSettings.HiddenPartElement("c003", 1UL << 1), "Auron's sleeve keeps its own rule");
+        }
+
+        [Test]
+        public void EverySwapHoldsItsWeaponOnItsSocket()
+        {
+            // Lane B482 census: every swap (FFX-2, wedding, HD battle) x weapon class (staff/blade on the weapon socket,
+            // Rikku's claw on her forearm, element 8) is socketed, whatever swap setting is on. Before B482 the claw on
+            // x2_c026/x2_c202 was hidden (B302) and the HD battle models c102/c107 were never socketed (the gate only knew
+            // field HD and outfits), so the weapon stayed at the game's place, off the swap's hand.
+            string[] holders = { "x2_c001", "x2_c201", "c043", "c121", "c102", "x2_c026", "x2_c202", "c107" };
+            (string Name, int Bone)[] classes = { ("weapon socket", 14), ("claw on forearm", 8), ("hand", 10), ("unmapped", 50) };
+            var fails = new List<string>();
+            foreach (var h in holders)
+                foreach (var (name, bone) in classes)
+                    if (HeldGear.PlanFor(h, bone, overrideActive: false) != HeldGear.HeldPlan.Socket)
+                        fails.Add(h + " x " + name);
+            Assert.That(fails, Is.Empty, "swap x weapon class not socketed: " + string.Join(", ", fails));
+            Assert.AreEqual(HeldGear.HeldPlan.GameDraws, HeldGear.PlanFor("x2_c026", 8, overrideActive: true), "a body override owns the prop");
+            Assert.AreEqual(HeldGear.HeldPlan.GameDraws, HeldGear.PlanFor("c002", -1, overrideActive: false), "no parent bone: nothing held");
         }
 
         [Test]
@@ -1400,7 +1426,7 @@ namespace FFXU.Tests.EditMode
             prefs.YunaModel = " X2-Gunner ";
             prefs.RikkuModel = ModelDetailSettings.OutfitX2RikkuThief;
             ModelDetailSettings.OverrideX2ForTest(null, null, x2Available: true);
-            Assert.AreEqual("x2_c001", ModelDetailSettings.ResolveModel("c002", inBattle: true));
+            Assert.AreEqual(LiveLook.Classic ? "x2_c001" : "x2_c201", ModelDetailSettings.ResolveModel("c002", inBattle: true));
             Assert.AreEqual("x2_c026", ModelDetailSettings.ResolveModel("c007", inBattle: false));
             Allocations.None("ResolveModel with both swaps on", () =>
             {
@@ -1425,23 +1451,25 @@ namespace FFXU.Tests.EditMode
             // character was never drawn. The library now reports the failure and the resolver keeps the FFX model.
             string yunaX2 = ModelDetailSettings.OutfitX2YunaGunner;
             string rikkuX2 = ModelDetailSettings.OutfitX2RikkuThief;
-            Assert.AreEqual("x2_c001", ModelDetailSettings.ResolveModel("c002", false, false, true, yunaX2, rikkuX2, true));
+            Assert.AreEqual("x2_c001", ModelDetailSettings.ResolveModel("c002", false, true, true, yunaX2, rikkuX2, true));
             int rev = ModelDetailSettings.Revision;
             ModelDetailSettings.MarkX2Failed("x2_c001");
             Assert.Greater(ModelDetailSettings.Revision, rev, "a failure re-resolves the views");
-            Assert.AreEqual("c002", ModelDetailSettings.ResolveModel("c002", false, false, true, yunaX2, rikkuX2, true));
+            Assert.AreEqual("c002", ModelDetailSettings.ResolveModel("c002", false, true, true, yunaX2, rikkuX2, true));
             // the HD pair and Rikku are unaffected; a failed HD model falls back to the HD FFX model, not to nothing
             Assert.AreEqual("x2_c201", ModelDetailSettings.ResolveModel("c102", false, false, false, yunaX2, rikkuX2, true));
-            Assert.AreEqual("x2_c026", ModelDetailSettings.ResolveModel("c007", false, false, true, yunaX2, rikkuX2, true));
+            Assert.AreEqual("x2_c026", ModelDetailSettings.ResolveModel("c007", false, true, true, yunaX2, rikkuX2, true));
             ModelDetailSettings.MarkX2Failed("x2_c201");
             Assert.AreEqual("c102", ModelDetailSettings.ResolveModel("c102", false, false, false, yunaX2, rikkuX2, true));
             Assert.AreEqual("c102", ModelDetailSettings.ResolveModel("c002", true, false, false, yunaX2, rikkuX2, true),
                 "Remastered HD field falls back to the FFX HD model");
+            Assert.AreEqual("c102", ModelDetailSettings.ResolveModel("c002", false, false, true, yunaX2, rikkuX2, true),
+                "lane B482: Remastered battle falls back to the FFX HD model too");
             // FFX models failing are not FFX-2 swaps and change nothing
             rev = ModelDetailSettings.Revision;
             ModelDetailSettings.MarkX2Failed("c007");
             Assert.AreEqual(rev, ModelDetailSettings.Revision);
-            Assert.AreEqual("x2_c026", ModelDetailSettings.ResolveModel("c007", false, false, true, yunaX2, rikkuX2, true));
+            Assert.AreEqual("x2_c026", ModelDetailSettings.ResolveModel("c007", false, true, true, yunaX2, rikkuX2, true));
         }
 
         [Test]
@@ -1498,15 +1526,17 @@ namespace FFXU.Tests.EditMode
                     Assert.AreEqual(story, ModelDetailSettings.ResolveModel(story, true, false, false, wed, "", x2), story + " Rem");
                     Assert.AreEqual(story, ModelDetailSettings.ResolveModel(story, false, true, true, wed, "", x2), story + " Cla battle");
                 }
-                // Other party members are untouched; Rikku's FFX-2 swap still needs the archive.
+                // Other party members are untouched; Rikku's FFX-2 swap still needs the archive (lane B482: HD in Remastered battle).
                 Assert.AreEqual("c001", ModelDetailSettings.ResolveModel("c001", false, false, true, wed, "", x2));
-                Assert.AreEqual(x2 ? "x2_c026" : "c007",
+                Assert.AreEqual(x2 ? "x2_c202" : "c107",
                     ModelDetailSettings.ResolveModel("c007", false, false, true, wed, ModelDetailSettings.OutfitX2RikkuThief, x2));
+                Assert.AreEqual(x2 ? "x2_c026" : "c007",
+                    ModelDetailSettings.ResolveModel("c007", false, true, true, wed, ModelDetailSettings.OutfitX2RikkuThief, x2));
             }
             // The other two choices are as before (FFX-2 still needs its archive).
-            Assert.AreEqual("c002", ModelDetailSettings.ResolveModel("c002", false, false, true, "", "", true));
-            Assert.AreEqual("x2_c001", ModelDetailSettings.ResolveModel("c002", false, false, true, ModelDetailSettings.OutfitX2YunaGunner, "", true));
-            Assert.AreEqual("c002", ModelDetailSettings.ResolveModel("c002", false, false, true, ModelDetailSettings.OutfitX2YunaGunner, "", false));
+            Assert.AreEqual("c002", ModelDetailSettings.ResolveModel("c002", false, true, true, "", "", true));
+            Assert.AreEqual("x2_c001", ModelDetailSettings.ResolveModel("c002", false, true, true, ModelDetailSettings.OutfitX2YunaGunner, "", true));
+            Assert.AreEqual("c002", ModelDetailSettings.ResolveModel("c002", false, true, true, ModelDetailSettings.OutfitX2YunaGunner, "", false));
 
             // The live resolver needs no FFX2_Data.vbf (and never probes for it) for the wedding dress.
             int probes = 0;
@@ -1519,7 +1549,8 @@ namespace FFXU.Tests.EditMode
 
             // A dress model the import refused falls back to the FFX model, never to nothing.
             ModelDetailSettings.MarkX2Failed("c121");
-            Assert.AreEqual("c002", ModelDetailSettings.ResolveModel("c002", false, false, true, wed, "", false));
+            Assert.AreEqual("c102", ModelDetailSettings.ResolveModel("c002", false, false, true, wed, "", false),
+                "lane B482: Remastered battle falls back to Yuna's FFX HD model");
             Assert.AreEqual("c102", ModelDetailSettings.ResolveModel("c102", false, false, false, wed, "", false));
             Assert.AreEqual("c043", ModelDetailSettings.ResolveModel("c002", false, true, true, wed, "", false));
         }
@@ -1539,7 +1570,7 @@ namespace FFXU.Tests.EditMode
             Assert.AreEqual("c002>c121", ModelDetailSettings.PoolKey("c002", "c121"));
             Assert.AreEqual("c102>c121", ModelDetailSettings.PoolKey("c102", "c121"));
             Assert.AreEqual("c121", ModelDetailSettings.PoolKey("c121", "c121"));
-            Assert.IsFalse(ModelDetailSettings.ShouldHideHeldProp("c121", 24), "the staff stays in her hand");
+            Assert.AreEqual(-1, ModelDetailSettings.HiddenPartElement("c002", ulong.MaxValue), "the staff stays in her hand");
         }
 
         [Test]
@@ -1643,6 +1674,66 @@ namespace FFXU.Tests.EditMode
             });
             foreach (string w in new[] { "wedding", "WEDDING", " dress", "wedding-dress", "C043" })
                 Assert.AreEqual(ModelDetailSettings.OutfitYunaWedding, ModelDetailSettings.NormalizeYunaOutfit(w), w);
+        }
+
+        // ---- Lane B482 (battle-outfit-models): Yuna's and Rikku's HD model in Remastered battle, every outfit ----
+
+        [Test]
+        public void RemasteredBattleShowsYunaAndRikkuHdInEveryOutfitClassicUnchanged()
+        {
+            string gunner = ModelDetailSettings.OutfitX2YunaGunner, wed = ModelDetailSettings.OutfitYunaWedding;
+            string thief = ModelDetailSettings.OutfitX2RikkuThief;
+            // (Yuna outfit, Rikku outfit) -> (Remastered battle Yuna, Rikku; Classic battle Yuna, Rikku)
+            var rows = new (string Yuna, string Rikku, string RemY, string RemR, string ClaY, string ClaR)[]
+            {
+                ("", "", "c102", "c107", "c002", "c007"),
+                (gunner, thief, "x2_c201", "x2_c202", "x2_c001", "x2_c026"),
+                (wed, "", "c121", "c107", "c043", "c007"),
+            };
+            foreach (var r in rows)
+                foreach (bool setting in new[] { false, true })
+                {
+                    string tag = $"[{r.Yuna}/{r.Rikku} hd-field {setting}]";
+                    Assert.AreEqual(r.RemY, ModelDetailSettings.ResolveModel("c002", setting, false, true, r.Yuna, r.Rikku, true), "Rem Yuna " + tag);
+                    Assert.AreEqual(r.RemR, ModelDetailSettings.ResolveModel("c007", setting, false, true, r.Yuna, r.Rikku, true), "Rem Rikku " + tag);
+                    Assert.AreEqual(r.ClaY, ModelDetailSettings.ResolveModel("c002", setting, true, true, r.Yuna, r.Rikku, true), "Cla Yuna " + tag);
+                    Assert.AreEqual(r.ClaR, ModelDetailSettings.ResolveModel("c007", setting, true, true, r.Yuna, r.Rikku, true), "Cla Rikku " + tag);
+                    // the other party members keep their battle models in both looks
+                    foreach (string other in new[] { "c001", "c003", "c004", "c005", "c006", "c008" })
+                    {
+                        Assert.AreEqual(other, ModelDetailSettings.ResolveModel(other, setting, false, true, r.Yuna, r.Rikku, true), other + tag);
+                        Assert.AreEqual(other, ModelDetailSettings.ResolveModel(other, setting, true, true, r.Yuna, r.Rikku, true), other + tag);
+                    }
+                    // story outfits keep their own models in battle
+                    foreach (string story in new[] { "c041", "c802", "c807" })
+                        Assert.AreEqual(story, ModelDetailSettings.ResolveModel(story, setting, false, true, r.Yuna, r.Rikku, true), story + tag);
+                }
+            // pre-allocated pool keys for every battle HD pair
+            Assert.AreEqual("c002>c102", ModelDetailSettings.PoolKey("c002", "c102"));
+            Assert.AreEqual("c007>c107", ModelDetailSettings.PoolKey("c007", "c107"));
+            Assert.AreEqual("c002>x2_c201", ModelDetailSettings.PoolKey("c002", "x2_c201"));
+            Assert.AreEqual("c007>x2_c202", ModelDetailSettings.PoolKey("c007", "x2_c202"));
+            Assert.AreEqual("c002>c121", ModelDetailSettings.PoolKey("c002", "c121"));
+        }
+
+        [Test]
+        public void MenuFiguresKeepTheirModelsWhileBattleTakesHd()
+        {
+            // The party picker / formation figures resolve with the rule from before lane B482 (no new HD loads there).
+            LiveLook.ResetForTest(classic: false, pinned: false);
+            ModelDetailSettings.OverrideX2ForTest(ModelDetailSettings.OutfitX2YunaGunner, ModelDetailSettings.OutfitFfx, x2Available: true);
+            Assert.AreEqual("x2_c201", ModelDetailSettings.ResolveModel("c002", inBattle: true));
+            Assert.AreEqual("c107", ModelDetailSettings.ResolveModel("c007", inBattle: true));
+            Assert.AreEqual("x2_c001", ModelDetailSettings.ResolveMenuModel("c002"));
+            Assert.AreEqual("c007", ModelDetailSettings.ResolveMenuModel("c007"));
+            LiveLook.ResetForTest(classic: true, pinned: false);
+            Assert.AreEqual("x2_c001", ModelDetailSettings.ResolveModel("c002", inBattle: true));
+            Assert.AreEqual("c007", ModelDetailSettings.ResolveModel("c007", inBattle: true));
+            Allocations.None("battle HD resolve", () =>
+            {
+                ModelDetailSettings.ResolveModel("c002", inBattle: true);
+                ModelDetailSettings.PoolKey("c007", ModelDetailSettings.ResolveModel("c007", inBattle: true));
+            });
         }
     }
 }
