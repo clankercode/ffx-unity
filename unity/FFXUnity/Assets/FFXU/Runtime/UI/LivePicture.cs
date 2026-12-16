@@ -2,6 +2,7 @@
 #nullable enable
 using System;
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.UIElements;
@@ -109,10 +110,22 @@ namespace FFXU.Runtime.UI
         internal static bool Show(Image image, Texture? texture, Func<Texture?>? redraw = null)
         {
             int i = IndexOf(image);
-            // nothing of a gone texture is left in the element's own picture either
-            if (i < 0) i = Add(image, t => { image.image = t; if (t == null) image.style.backgroundImage = StyleKeyword.None; });
+            if (i < 0) i = Add(image, ImagePut(image)); // its one closure, made with the slot (review: never per call)
             return Show(Slots[i], texture, redraw);
         }
+
+        /// <summary>
+        /// An <see cref="Image"/>'s own way: its <c>image</c> (and no background picture left on the element). In Unity
+        /// 6000.3 <c>image = null</c> does nothing while the texture the element holds is destroyed: the setter returns
+        /// at once when its new value reads equal to the element's picture, and a destroyed object reads equal to null.
+        /// So <c>image</c> keeps handing back that object; the element is what is hidden meanwhile (<see cref="Hide"/>).
+        /// A method of its own, never inlined: the closure captures the element, and written in <see cref="Show"/> its
+        /// object was made where every call of that began (the compiler makes a closure's object where its enclosing
+        /// method starts, whether or not the lambda is reached): once per frame of a movie's picture, 24 bytes each.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static Action<Texture?> ImagePut(Image image) =>
+            t => { image.image = t; if (t == null) image.style.backgroundImage = StyleKeyword.None; };
 
         /// <summary>
         /// The same for any element, with the owner's own way of showing a texture (<paramref name="put"/>: null on its
@@ -161,7 +174,7 @@ namespace FFXU.Runtime.UI
             slot.Wanted = true;
             if (ReferenceEquals(slot.Texture, texture))
             {
-                if (slot.KnownLive) return true; // the owner's each-frame call: the picture was looked at this frame already
+                if (slot.KnownLive) return true; // the owner's each-frame call: it was found live at the last look (this frame's tick, or when it was put)
             }
             else { slot.Tries = 0; slot.NextTry = 0; }
             if (!Live(texture))

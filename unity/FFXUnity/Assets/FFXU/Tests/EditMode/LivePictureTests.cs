@@ -359,6 +359,32 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void AnOwnersEachFrameCallWithTheSamePictureAllocatesNothing()
+        {
+            // the movie's picture each frame, the model previews while they are shown: Show with an Image, with an owner's
+            // own way, Watch, Check and the frame's Tick, all with nothing changed. (The first Show of an Image makes its
+            // one closure with its slot: a lambda inside Show itself had its closure object made at every call.)
+            var image = On(new Image());
+            var element = On(new VisualElement());
+            Action<Texture?> put = _ => { };
+            Func<Texture?> redraw = () => _b;
+            LivePicture.Show(image, _a, redraw);
+            LivePicture.Show(element, _a, put, redraw);
+            LivePicture.Watch(element, _a, redraw);
+            Allocations.None("LivePicture's each-frame calls with the same live picture", () =>
+            {
+                for (int i = 0; i < 100; i++)
+                {
+                    LivePicture.Show(image, _a, redraw);
+                    LivePicture.Show(element, _a, put, redraw);
+                    LivePicture.Watch(element, _a, redraw);
+                    LivePicture.Check(image);
+                    LivePicture.Tick(T0 + i * .01);
+                }
+            });
+        }
+
+        [Test]
         public void TheEscMenusRailWhenItsMapNoLongerComes()
         {
             using var rail = new PauseMapWhiteTests.Rail();
