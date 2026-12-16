@@ -79,6 +79,7 @@ namespace FFXU.Runtime.Looks
         private static RenderParams _params;
         private static MaterialPropertyBlock? _props;
         private static bool _paramsReady;
+        private static readonly List<Material> MatScratch = new();
 
         /// <summary>
         /// Called by <see cref="ShadowView.Tick"/> each frame while shadows are on, after the room's parts are
@@ -104,7 +105,12 @@ namespace FFXU.Runtime.Looks
                 _abandoned.Add(_job);
                 _job = null;
             }
-            foreach (var e in _entries) if (e.Mesh != null) UnityEngine.Object.Destroy(e.Mesh);
+            foreach (var e in _entries)
+            {
+                if (e.Mesh == null) continue;
+                if (Application.isPlaying) UnityEngine.Object.Destroy(e.Mesh);
+                else UnityEngine.Object.DestroyImmediate(e.Mesh);
+            }
             _entries.Clear();
             _built = 0;
             Parts = Triangles = Draws = 0;
@@ -230,6 +236,16 @@ namespace FFXU.Runtime.Looks
                 $"ffx shadows: {ShadowRule.Key(job.Level)}: overhead casters: {Parts} parts, {Triangles} triangles cast of {plan?.OverheadTriangles ?? 0} overhead in {job.Sources.Count} room-sized parts; room share {plan?.RoomShare ?? 0:F3}{why}; take {job.TakeMs:F2} ms, plan {result?.PlanMs ?? 0:F1} ms (worker)"));
         }
 
+        /// <summary>Tests: a planned caster for <paramref name="renderer"/>, built and drawn as a room's would be.</summary>
+        internal static void AddForTest(Renderer renderer, OverheadCasters.CompactMesh data)
+        {
+            _entries.Add(new Entry { Renderer = renderer, Data = data });
+            BuildSome();
+        }
+
+        /// <summary>Tests: one frame's shadow-map draws (<see cref="Draws"/> counts them).</summary>
+        internal static void DrawForTest() => Draw();
+
         /// <summary>Makes the planned meshes, within about a millisecond a frame.</summary>
         private static void BuildSome()
         {
@@ -283,10 +299,12 @@ namespace FFXU.Runtime.Looks
                 _params.worldBounds = TransformBounds(e.Mesh.bounds, l2w);
                 if (r.HasPropertyBlock()) { r.GetPropertyBlock(_props!); _params.matProps = _props; }
                 else _params.matProps = null;
-                var mats = r.sharedMaterials;
+                // into a kept list: Renderer.sharedMaterials makes a new array each call (0.6 KB a frame on mihn05)
+                r.GetSharedMaterials(MatScratch);
+                var mats = MatScratch;
                 for (int k = 0; k < src.Length; k++)
                 {
-                    if (e.Skip[k] || src[k] >= mats.Length) continue;
+                    if (e.Skip[k] || src[k] >= mats.Count) continue;
                     var m = mats[src[k]];
                     if (m == null || !m.GetShaderPassEnabled("ShadowCaster")) continue;
                     _params.material = m;
