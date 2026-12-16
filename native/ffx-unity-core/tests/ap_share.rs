@@ -287,9 +287,15 @@ fn ap_share_gives_reserve_and_active_party_ap_only_when_enabled() {
     }
     // devsave 11 (Besaid falls): 5 joined party members (3 active + 2 reserve) and 3 unjoined (Auron, Rikku, Seymour).
     assert_eq!(unsafe { ffxu_request_devsave(g, 11) }, 1);
+    // Lane B468: the answer comes before the move. `story` is the save block's, so it names
+    // the new place in the update that answers, while the event frame still counts the
+    // title's (see `landed` in the library's tests). `updates` is read after the request, plus
+    // one: never on a read from before it.
+    let asked = state()["updates"].as_u64().unwrap();
     wait_for(g, 60, "devsave 11", || {
         let s = state();
         s["story"].as_u64().is_some_and(|st| st > 100)
+            && s["updates"].as_u64().is_some_and(|n| n > asked + 1)
             && s["event_frame"].as_u64().is_some_and(|n| n > 45)
             && unsafe { ffxu_save_availability(g) } == 1
     });
