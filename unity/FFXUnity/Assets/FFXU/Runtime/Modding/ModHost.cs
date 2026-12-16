@@ -292,6 +292,7 @@ end";
         {
             foreach (var m in _mods) Stop(m);
             _mods.Clear();
+            EndBattleTail(); // lane B478: no mod is left that saw the battle's end (its review)
             Version++;
         }
 
@@ -977,6 +978,10 @@ end";
         {
             int index = (int)e;
             double budget = e == ModEvent.Frame ? FrameBudgetMs : EventBudgetMs;
+            // Lane B478: the tail opens before any handler runs: a mod words the battle's last capture in battle_end,
+            // when the battle's flag is already down
+            if (e == ModEvent.BattleEnd) BeginBattleTail();
+            else if (e == ModEvent.BattleStart || e == ModEvent.RoomEnter) EndBattleTail();
             string what = EventNames[index];
             for (int i = 0; i < _mods.Count; i++)
             {
@@ -995,6 +1000,7 @@ end";
                 if (m.HandlersDirty) { list.RemoveAll(x => x == null); m.HandlersDirty = false; }
             }
             if (e == ModEvent.BattleEnd) _badges.ClearAll();
+            EventFired?.Invoke(e);
         }
 
         private void Invoke(Mod m, DynValue fn, DynValue[] args, double budgetMs, string what) =>
