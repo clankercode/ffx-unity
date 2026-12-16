@@ -43,13 +43,14 @@ namespace FFXU.Runtime.UI.Battle
             int size = _portraits.Size(cell);
             if (cell == _cell && ready == _ready && size == _size) return ready;
             _cell = cell; _ready = ready; _size = size;
+            LivePicture.Watch(this, ready ? _portraits.Texture : null); // lane B471: through the one door
             MarkDirtyRepaint();
             return ready;
         }
 
         private void Generate(MeshGenerationContext context)
         {
-            if (!_ready || _portraits.Texture == null) return;
+            if (!_ready || !LivePicture.Live(_portraits.Texture)) return; // lane B471: through the one door
             var rect = contentRect;
             if (rect.width < 1 || rect.height < 1) return;
             var cell = _portraits.Uv(_cell);

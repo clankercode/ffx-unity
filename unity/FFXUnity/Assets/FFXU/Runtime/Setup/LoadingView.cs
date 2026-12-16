@@ -99,6 +99,9 @@ namespace FFXU.Runtime.Setup
         private GameObject? _stage;
         private Transform? _pivot;
         private RenderTexture? _target;
+        /// <summary>Lane B471: the art as the element's background, for <see cref="LivePicture"/> (null: none).</summary>
+        private void PutArt(Texture? texture) =>
+            _art.style.backgroundImage = texture != null ? Background.FromRenderTexture((RenderTexture)texture) : new StyleBackground(StyleKeyword.None);
         private CommandBuffer? _commands;
         private ClassicLibrary.Instance? _model;
         private string _modelName = "", _modelLabel = "";
@@ -870,7 +873,7 @@ namespace FFXU.Runtime.Setup
                 _target = new RenderTexture(size, size, 24, GraphicsFormat.B10G11R11_UFloatPack32)
                 { name = "FFXU loading showcase", antiAliasing = 4, useMipMap = false, filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp, hideFlags = HideFlags.HideAndDontSave };
                 _target.Create();
-                _art.style.backgroundImage = Background.FromRenderTexture(_target);
+                LivePicture.Show(_art, _target, PutArt); // lane B471: through the one door
             }
             if (_pivot != null) _pivot.localRotation = Quaternion.Euler(0, (float)((now - _shownAt) * 360 / TurnSeconds), 0);
             PoseForRender(now);
@@ -1001,6 +1004,7 @@ namespace FFXU.Runtime.Setup
             ModelOnFirstFrame = false;
             _draws.Clear();
             Ui.Show(_name, false);
+            LivePicture.Show(_art, null, PutArt);
             _art.style.backgroundImage = StyleKeyword.None;
             if (_target != null) { _target.Release(); DestroyObject(_target); _target = null; }
         }
