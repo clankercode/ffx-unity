@@ -212,9 +212,9 @@ Shader "FFXU/Classic/Character"
         Pass
         {
             // lane B336: solid core of ordered character cards (c.a * MaterialColour.a >= _CardCoreCut), drawn opaque
-            // with ZWrite On in BeforeRenderingTransparents (after AfterOpaque SSAO) so overlapping hair/cloth layers
-            // sort by real depth before the soft non-depth-writing UniversalForward fringe blends over them. Placed last
-            // to preserve pass indices 0..6.
+            // with ZWrite On at AfterRenderingOpaques (lane B438: before the AfterOpaque SSAO, which shades it like the
+            // body) so overlapping hair/cloth layers sort by real depth before the soft non-depth-writing
+            // UniversalForward fringe blends over them. Placed after pass 6 to preserve pass indices 0..6.
             Name "FFXU_CardCore"
             Tags { "LightMode"="FFXU_CardCore" }
             Cull [_Cull]
@@ -235,6 +235,26 @@ Shader "FFXU/Classic/Character"
             #pragma multi_compile_fragment _ FFXU_SHADOWS
             #pragma multi_compile_local_fragment _ FFX_CHAR_CTA
             #define FFXU_CARD_CORE 1
+            #define FFX_CHARACTER 1
+            #include "../ClassicSurface.hlsl"
+            ENDHLSL
+        }
+        Pass
+        {
+            // lane B438: the card core's depth and normal in the SSAO prepass (ClassicPost draws it after URP's
+            // depth-normals prepass while SSAO is on), so the core is shaded like the opaque body. Placed last.
+            Name "FFXU_CardCoreDepthNormals"
+            Tags { "LightMode"="FFXU_CardCoreDepthNormals" }
+            Cull [_Cull]
+            ZTest [_ZTest]
+            ZWrite On
+            HLSLPROGRAM
+            #pragma vertex Vert
+            #pragma fragment Frag
+            #pragma target 3.5
+            #define FFXU_DEPTH_NORMALS 1
+            #define FFXU_CARD_CORE 1
+            #pragma multi_compile_fragment _ _GBUFFER_NORMALS_OCT
             #define FFX_CHARACTER 1
             #include "../ClassicSurface.hlsl"
             ENDHLSL
