@@ -257,6 +257,33 @@ namespace FFXU.Tests
             return d.NextScan(s, menuOpen: true, blocked: false, playerActed: false, now);
         }
 
+        private static int Drive(AbilitiesDriver d, AbilitiesState s, ref double now, out bool quiet)
+        {
+            s.Update += AbilitiesDriver.SettleUpdates;
+            now += 0.2;
+            return d.NextScan(s, menuOpen: true, blocked: false, playerActed: false, now, out quiet);
+        }
+
+        [Test]
+        public void AClickedRowWalk_OneCursorSoundPerWalk()
+        {
+            // Lane B476: one click is one move of the player's, however many taps the walk needs.
+            var s = Yuna();
+            s.Rows[3] = Row(Cheer, AbilitiesState.CategoryWhite, 2, true, true);
+            var d = new AbilitiesDriver();
+            var rule = new CursorSoundWalkRule();
+            double now = 1;
+            rule.Begin();
+            Assert.That(d.ClickCell(3, s, now), Is.True);
+            Assert.That(rule.Tap(Drive(d, s, ref now, out bool q1), q1), Is.EqualTo(AbilitiesDriver.ScanRight));
+            s.Column = 1;
+            Assert.That(rule.Tap(Drive(d, s, ref now, out bool q2), q2), Is.EqualTo(AbilitiesDriver.ScanDown));
+            s.CursorRow = 1;
+            Assert.That(rule.Tap(Drive(d, s, ref now, out bool q3), q3), Is.EqualTo(AbilitiesDriver.ScanConfirm));
+            Assert.That(d.Busy, Is.False);
+            rule.AssertOneCursorSoundPerWalk("AbilitiesPageTests.AClickedRowWalk_OneCursorSoundPerWalk");
+        }
+
         [Test]
         public void AClickedUsableRowWalksThereThenConfirms()
         {
