@@ -9,7 +9,7 @@ using UnityEngine.Rendering;
 
 namespace FFXU.Runtime.RoomMap
 {
-    public enum MarkerKind : byte { None, Player, Party, Person, Creature, SaveSphere, Chest, Exit, Ping, OpenedChest, Destination, Primer }
+    public enum MarkerKind : byte { None, Player, Party, Person, Creature, SaveSphere, Chest, Exit, Ping, OpenedChest, Destination, Primer, Mod }
 
     /// <summary>
     /// One thing marked on the map. The game's own markers and any other source's (a multiplayer layer's
@@ -35,6 +35,11 @@ namespace FFXU.Runtime.RoomMap
         /// <summary>Optional two-point line segment in Unity space (used by line destinations, worker types 2 and 5).</summary>
         public Vector3 LineStart, LineEnd;
         public bool HasLine;
+        /// <summary>
+        /// The icon a <see cref="MarkerKind.Mod"/> marker is drawn with: its shape, size and reach (the mod's
+        /// choice, mod API 35). Every other kind draws as itself whatever this says.
+        /// </summary>
+        public MarkerKind Look;
 
         /// <summary>A marker of <paramref name="icon"/> with that icon's colour, order and rim behaviour.</summary>
         public static MapMarker Of(MarkerKind icon, Vector3 position) => new()
@@ -155,6 +160,7 @@ namespace FFXU.Runtime.RoomMap
             MarkerKind.Ping => new Color32(255, 240, 150, 255),
             MarkerKind.Destination => new Color32(255, 76, 68, 255),
             MarkerKind.Primer => new Color32(255, 132, 206, 255), // the pink of the Al Bhed letters one knows (B47)
+            MarkerKind.Mod => new Color32(198, 172, 255, 255),   // a mod's own: lavender, unlike the game's markers (B436)
             _ => new Color32(255, 255, 255, 255)
         };
 
@@ -169,14 +175,20 @@ namespace FFXU.Runtime.RoomMap
             MarkerKind.SaveSphere => 4.6f,
             MarkerKind.Chest or MarkerKind.OpenedChest => 4.2f,
             MarkerKind.Primer => 4.2f,
+            MarkerKind.Mod => 4.2f,
             MarkerKind.Exit => 4.4f,
             MarkerKind.Ping => 2.6f,
             _ => 3
         };
 
+        /// <summary>
+        /// The icon a marker is drawn with (<see cref="Shape(MarkerKind)"/>, <see cref="Radius(MarkerKind)"/> and
+        /// <see cref="Reach(MarkerKind)"/> ask for it): the icon a mod chose for its own marker, else the marker's kind.
+        /// </summary>
+        internal static MarkerKind LookOf(in MapMarker m) => m.Icon == MarkerKind.Mod ? m.Look : m.Icon;
         internal static int Shape(MarkerKind kind) => kind switch
         {
-            MarkerKind.Player or MarkerKind.Destination => 1, MarkerKind.SaveSphere => 2, MarkerKind.Chest or MarkerKind.OpenedChest => 3, MarkerKind.Exit => 4, MarkerKind.Primer => 7, _ => 0
+            MarkerKind.Player or MarkerKind.Destination => 1, MarkerKind.SaveSphere => 2, MarkerKind.Chest or MarkerKind.OpenedChest => 3, MarkerKind.Exit => 4, MarkerKind.Primer => 7, MarkerKind.Mod => 8, _ => 0
         };
         internal static float Variant(MarkerKind kind) => kind == MarkerKind.OpenedChest ? 1 : 0;
         internal const int PointerShape = 5, PulseShape = 6;
@@ -199,8 +211,21 @@ namespace FFXU.Runtime.RoomMap
         /// </summary>
         public static float Reach(MarkerKind kind) => kind switch
         {
-            MarkerKind.Player or MarkerKind.Destination => 1.6f, MarkerKind.SaveSphere => 1.75f, MarkerKind.Exit => 1.5f, MarkerKind.Chest or MarkerKind.OpenedChest => 1.4f, MarkerKind.Primer => 1.45f, _ => 1.3f
+            MarkerKind.Player or MarkerKind.Destination => 1.6f, MarkerKind.SaveSphere => 1.75f, MarkerKind.Exit => 1.5f, MarkerKind.Chest or MarkerKind.OpenedChest => 1.4f, MarkerKind.Primer => 1.45f, MarkerKind.Mod => 1.5f, _ => 1.3f
         };
+
+        /// <summary>
+        /// The icons a mod's marker can take, by the name <c>ffxu.map_markers.set</c> takes (mod API 35): the star
+        /// and the game's own chest, save sphere, exit and primer shapes, in the mod's colour. False for any other name.
+        /// </summary>
+        public static bool TryModIcon(string name, out MarkerKind look)
+        {
+            look = name switch
+            {
+                "star" => MarkerKind.Mod, "chest" => MarkerKind.Chest, "save" => MarkerKind.SaveSphere, "exit" => MarkerKind.Exit, "primer" => MarkerKind.Primer, _ => MarkerKind.None
+            };
+            return look != MarkerKind.None;
+        }
 
         /// <summary>
         /// Lane B183: unit screen-space direction for a red destination arrow, matching the game's

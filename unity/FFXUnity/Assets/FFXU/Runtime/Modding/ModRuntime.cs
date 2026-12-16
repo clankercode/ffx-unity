@@ -27,7 +27,8 @@ namespace FFXU.Modding
     /// </summary>
     [DefaultExecutionOrder(150)] // after the game UI (100) has read the snapshot
     public sealed class ModRuntime : MonoBehaviour, IModServices, IModCheats, IModItemCheats, IModAirship, IModAirshipCheats,
-        IModPrimers, IModPrimerCheats, IModMap, IModBlitzScorers, IModBlitzScorersCheats, IModPlaces, IModSaveEditor, IModMix, IModAbilityCurator, IModAutoBattle, IModEquipGear
+        IModPrimers, IModPrimerCheats, IModMap, IModBlitzScorers, IModBlitzScorersCheats, IModPlaces, IModSaveEditor, IModMix, IModAbilityCurator, IModAutoBattle, IModEquipGear,
+        IModJechtSpheres
 {
         public static ModRuntime Instance { get; private set; }
         /// <summary>Seconds a changed file waits for more changes before its mod reloads (editors save in steps).</summary>
@@ -2381,6 +2382,37 @@ namespace FFXU.Modding
         {
             if (GameHost.Instance is not { Started: true, Game: { } game }) return -1;
             return game.PrimersKnown();
+        }
+
+        // ---- API 35 (lane B436): the Jecht Spheres the rooms' event scripts place -----------------------------------
+
+        /// <summary>Rows a <see cref="JechtSpheres"/> call reads: no room's script places many spheres.</summary>
+        private const int JechtRows = 16;
+        private readonly FfxGame.JechtSphere[] _jechtRows = new FfxGame.JechtSphere[JechtRows];
+
+        public int JechtSpheres(int map, ModJechtSphere[] into)
+        {
+            if (into == null || into.Length == 0) return -1;
+            if (GameHost.Instance is not { Started: true, Game: { } game }) return -1;
+            int n = game.ReadJechtSpheres(map, _jechtRows);
+            if (n < 0) return n;
+            int rows = Math.Min(Math.Min(n, JechtRows), into.Length);
+            for (int i = 0; i < rows; i++)
+            {
+                var s = _jechtRows[i];
+                into[i] = new ModJechtSphere { X = s.X, Y = s.Y, Z = s.Z, Bit = (int)s.Bit, Taken = s.IsTaken, Shown = s.IsShown };
+            }
+            return n;
+        }
+
+        public int JechtSphereProgress(out int taken, out int total, out int mask)
+        {
+            if (GameHost.Instance is not { Started: true, Game: { } game })
+            {
+                taken = total = mask = 0;
+                return 0;
+            }
+            return game.ReadJechtSphereProgress(out taken, out total, out mask);
         }
 
         // ---- API 19 (lane B371): map fog-of-war state ----------------------------------------------------------------

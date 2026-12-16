@@ -237,6 +237,13 @@ Markers come only from the game's live state and the room's own script. Nothing 
 - **Exits:** the room script's triggers that change the map and have a line or a point in the script's constants.
   Triggers with no place are left out. The label is the destination's place name from the map catalogue; an exit
   whose destination has no name gets a marker and no label.
+- **Mod markers** (lane B436, mod API 35): what Lua mods place with `ffxu.map_markers.set` (`docs/modding.md`), held
+  by `ModMarkerRegistry`, the marker source beside the game's own. The map asks it only while a mod holds a marker,
+  and only for the room shown: markers of other rooms stay held and are not drawn, and a stopped mod's go with it.
+  A mod's marker is a `MarkerKind.Mod` with a `Look` (the star, shape 8 in `MapMarkers.shader`, or one of the game's
+  own icons), its own colour and size, and the label the room map draws beside it; `"done"` is an alpha of 96 on the
+  colour. It is drawn as a thing to walk to (`Layer` 2): spread aside with the rest, like the other sources it is
+  collected only while the *Markers* setting is on, hidden under fog like a chest, and it is not in the legend.
 
 **When markers meet.** The player's arrow is drawn last and never moves. An exit, a save sphere or a chest that
 overlaps it, or one another, is moved aside on the screen (`MapMarkers.Spread`); people stay where they stand. A
