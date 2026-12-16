@@ -759,6 +759,8 @@ it, and it reopens where it was dragged. Each grant's result is written whole in
     arena's own creations).
   - `species[1..139]`: the row's Species Conquest group (1001 and up; 1000 for none).
   - `max`: 10, the most captures the arena keeps of one fiend.
+  - `monsters[1..139]` (API 41): the row's own monster, its number in the kernel's list (`m123`); empty before the list
+    was read, 0 for a row without a monster.
 - `ffxu.state.capture`: the first three party members (the battle party in battle, the front line outside it).
   - `ready`: `true` while one of them has a weapon with Capture equipped.
   - `members[1..3]`: each one's character index, or `false` for an empty slot.
@@ -795,7 +797,11 @@ soft ring closing in, or a net drawing shut, by its setting *Captured effect*). 
 6/10 and then 7/10. It redraws on `battle_start`, `enemies_changed`, `captures_changed` and `battle_end`, and does no
 per-update work. The battle's last capture gets its word even when the death and the battle's end reach the mod in
 one read: it is said in `battle_end` and plays on over the results (lane B478). It is off by default; Settings ›
-Mods turns it on.
+Mods turns it on. Since [API version 41](#api-version-41) (`api = 41`, version 1.4.0) it has a second setting,
+*Region window* (off): in the field, a small draggable window **Captures here** lists this region's arena fiends with
+captured/needed counts (`Ragora 3/10`), fiends at 10 dimmed. It hides outside regions with arena fiends. Its `[×]`
+turns *Region window* off, and Settings › Mods turns the window on again (`close_setting`). It draws on
+`arena_region_changed` and `captures_changed` only (`region.lua`).
 
 All mod windows (`ModWindows`) and retained HUD groups (`ModHudView`) share `HudAvoidance`: each standing HUD piece
 (command menu, tabs, help box, party HP, CTB bar, battle camera bar, boss bar, minimap, FPS HUD, booster badges, and
@@ -1743,6 +1749,7 @@ have it too.
 | `"pc_menu"` in `show` | The window shows while FFXU's Esc menu is open, over the menu. A movie, the map, a save screen, the game's own Esc menu, a name entry or the sphere screen hide it, as they hide the other windows. |
 | `closable = true` | A `[×]` at the right end of the title bar; it needs a title (without one there is no `[×]`). A click closes the window, as `ffxu.ui.close` does, then runs `on_close`. |
 | `on_close = fn` | Runs after the player clicked the `[×]`, under the event budget: a mod brings its own state up to date there (a checkbox row, a key bind). It never runs when the mod closed the window itself. |
+| `close_setting = "key"` | [API 41](#api-version-41). The key of one of the mod's own On/Off settings (`ffxu.ui.settings`). A click on the `[×]` turns that setting off, as Settings › Mods does: the value is saved, `ffxu.settings` follows and the setting's `on_change` runs; then `on_close` runs. For a window its setting shows: the `[×]` and the setting stay in step, and the window stays away until the player turns the setting on again. It needs `closable = true`. |
 | `remember = true` | With `draggable = true`: where the player dragged the window is kept while the mod runs. Made again with no `drag_x` and `drag_y` of its own, the window reopens there, inside the screen. An ask of the mod's own still moves it, and a later call without `remember` forgets the place. |
 
 The drag is lane B409's (`WindowDrag`): a window is dragged by its title bar and stays inside the screen, 8 px from an
@@ -2010,6 +2017,41 @@ no `ffxu.authors`. (API 39 is lane B484's.)
 In a Lua mod's `mod.toml` a wrong type is an error (`authors = "A"` too: write `authors = ["A"]`, the form
 ffx-rust's own parse accepts); a file-only mod ignores a bad value.
 
+## API version 41
+
+`api = 41` in `mod.toml` (lane B473, mods-requests-2). Everything in API 1 to 40 stays; a mod at `api = 40` or lower
+sees neither table, cannot take the event, and a window of its that passes `close_setting` is made without it, as
+before. (API 38 is lane B483's, walk-model-mod; 39 is another lane's.)
+
+| Name | What it does |
+| --- | --- |
+| `ffxu.state.arena.monsters[1..139]` | read-only: the arena list's own monster per row (its number in the kernel's list, so row 32 is `m123`); empty until the list was read, 0 for a row without a monster |
+| `ffxu.state.arena_region` | read-only: `known` (`false` until the room's region was found: the title, no save loaded, or a failed read), `area` (the Area Conquest area, 2 to 14; 0 outside regions with arena fiends) and `fiends`, an array of `{ row = <the arena list's row, 0-based>, name = "Ragora" }` in the list's order: every arena fiend of the region the room is in |
+| `ffxu.on("arena_region_changed", fn)` | `fn()`, with no arguments, when the region changed: another room (at once; `known` stays `false` until its encounters were read), the region found, or the arena's list read |
+| `close_setting = "key"` in a window's table | The window's `[×]` turns that On/Off setting of the mod off, as Settings › Mods does (a field of the window's table). The key's shape is checked when the window is made; if it is not one of the mod's On/Off settings when the player clicks, the click closes the window and the log says so. |
+
+How the region is found: FFXU reads the room's random encounters from the game's battle fields (the enemy editor's own
+read: every monster of every formation with a weight, in every group with a rate), once per room entered, on a thread.
+The room lies in the Area Conquest area of the lowest arena row among those monsters, and the region's fiends are that
+area's whole list. A room whose random encounters hold no arena fiend (a town, a boss room, the Monster Arena) has
+`known = true`, `area = 0` and no fiends. The answer of a room left before it came is dropped. The names are the
+kernel's, in the player's text language (`m123` without them). The arena list's monsters are read from the running game
+once a save is loaded; the list itself does not change, and the counts are API 13's `arena.captures`.
+
+Nothing is read while no running mod asks for API 41, and then one read a room: no work on an update. The bundled
+Capture helper's *Region window* is a window on this.
+
+```lua
+-- name the first fiend of the region the arena does not hold 10 of
+local function next_one()
+  local r, arena = ffxu.state.arena_region, ffxu.state.arena
+  for _, f in ipairs(r.fiends) do
+    if (arena.captures[f.row + 1] or 0) < arena.max then return f.name .. " " .. arena.captures[f.row + 1] .. "/" .. arena.max end
+  end
+end
+ffxu.on("arena_region_changed", function() ffxu.ui.toast(next_one() or "this room's region is done") end)
+```
+
 ## Live reload
 
 A file watcher notes a change to any file in a mod's folder (the player's and the bundled one); a poll of each mod folder every 2 s stands behind it,
@@ -2050,6 +2092,13 @@ end)
 
 ## Checks
 
+- EditMode `ModdingTests` (`ModdingApi41Tests.cs`, API 41, lane B473): the room's monsters from the battle fields'
+  JSON, the region as its area's rows, the arena list's monsters read once, the room's region (one read a room, a late
+  answer dropped, a failed read, nothing at the title, off), the Lua tables (read-only, absent at API 40), the event's
+  gate, and the bundled Capture helper's region window (off by default, on with its setting, the counts follow a
+  capture, it hides outside such regions, its `[×]` turns the setting off and it stays away until the setting is on
+  again); `close_setting` (the key's shape, a window without a `[×]`, ignored at API 40, a key that is no On/Off
+  setting is logged, and a click on a real `[×]` turns the setting off).
 - EditMode `ModdingTests` (`ModdingApi35Tests.cs`) & `ModOutputViewTests` (API 35, lane B422): API 34 isolation; the
   table's columns (left, centre, right, a width), numbers right, bars, a cell's and a row's colour, a muted row, and
   0 B over 30 idle frames; the `[×]` closes the window and runs `on_close`; a remembered window reopens where the

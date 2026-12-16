@@ -253,7 +253,7 @@ namespace FFXU.Runtime.UI.FieldMenu
         {
             bool model = _modelId != 0 && _preview != null && _preview.Ready && _preview.Texture != null;
             bool failed = _modelId == 0 || (_preview != null && _preview.Failed);
-            if (model && !ReferenceEquals(_image.image, _preview!.Texture)) _image.image = _preview.Texture;
+            if (model) LivePicture.Show(_image, _preview!.Texture); // lane B471: through the one door
             Ui.Show(_image, model);
             // Lane B392: never draw the placeholder letter while a model is loading or loaded; only if the load failed.
             Ui.Show(_initial, !model && failed);
@@ -280,7 +280,7 @@ namespace FFXU.Runtime.UI.FieldMenu
             _lastHoriz = MenuNavDirection.None;
             _modelId = 0;
             _preview?.Release();
-            _image.image = null;
+            LivePicture.Show(_image, null); // lane B471: through the one door
             _list.Reset();
         }
 

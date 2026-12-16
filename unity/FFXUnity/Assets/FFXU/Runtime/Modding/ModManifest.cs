@@ -15,8 +15,9 @@ namespace FFXU.Modding
     {
         /// <summary>The mod API this FFXU runs. A mod asking for a newer one is refused; older ones load.</summary>
         // Mod API numbers: 27 B399, 28 B421, 29 B415, 30 B431, 31 B432 (smart-autobattle), 32 B412 (capture-float),
-        // 33 B449 (auto-sale-marks), 34 B445 (room-flags), 35 B422 (grant-party-window), 36 B457 (save-editor-4), 37 B436 (jecht-sphere-map), 38 B483 (walk-model-mod), 40 B487 (mod-authors; 39 is B484's).
-        public const int CurrentApi = 40;
+        // 33 B449 (auto-sale-marks), 34 B445 (room-flags), 35 B422 (grant-party-window), 36 B457 (save-editor-4), 37 B436 (jecht-sphere-map), 38 B483 (walk-model-mod), 40 B487 (mod-authors; 39 is B484's),
+        // 41 B473 (mods-requests-2: the region's arena fiends).
+        public const int CurrentApi = 41;
         public const string FileName = "mod.toml", DefaultEntry = "main.lua";
         private static readonly Regex IdPattern = new Regex("^[a-z0-9][a-z0-9_-]{0,63}$", RegexOptions.CultureInvariant);
 

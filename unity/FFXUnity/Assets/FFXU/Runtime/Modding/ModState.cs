@@ -196,6 +196,26 @@ namespace FFXU.Modding
         public readonly int[] ArenaSpecies = new int[FFXU.Interop.FfxGame.CaptureRows];
         /// <summary>A capture count or the list changed since the last update (set by the runtime, read by the host).</summary>
         public int ArenaVersion;
+
+        // ---- API 41 (lane B473) ----
+        /// <summary>
+        /// The arena list's own monster per row (the kernel's number, <c>mNNN</c>; 0 where the list has none), by the
+        /// list's row: read from the running game once a save is loaded, so it does not change with the counts.
+        /// <see cref="ArenaMonstersVersion"/> moves when it was read.
+        /// </summary>
+        public bool ArenaMonstersKnown;
+        public readonly int[] ArenaMonsters = new int[FFXU.Interop.FfxGame.CaptureRows];
+        public int ArenaMonstersVersion;
+        /// <summary>
+        /// The arena fiends of the region the room lies in: <see cref="ArenaRegionRows"/> holds their rows (the arena
+        /// list's, 0-based) in the list's order with a name each, and <see cref="ArenaRegionArea"/> the Area Conquest
+        /// area (2..14; 0 outside regions with arena fiends). <see cref="ArenaRegionKnown"/> once the room's
+        /// encounters and the arena list were both read; <see cref="ArenaRegionVersion"/> moves when any of it changes.
+        /// </summary>
+        public bool ArenaRegionKnown;
+        public int ArenaRegionArea, ArenaRegionVersion;
+        public readonly List<int> ArenaRegionRows = new List<int>();
+        public readonly List<string> ArenaRegionNames = new List<string>();
         /// <summary>One of the first three party members (battle party in battle, front line outside it) has a Capture weapon.</summary>
         public bool CaptureReady;
         /// <summary>Each of those three: its character index (-1 empty) and whether its weapon has Capture.</summary>

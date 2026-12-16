@@ -205,7 +205,7 @@ namespace FFXU.Modding
                     for (int i = 0; i < BackIndexCount; i++) m.SetNextIndex(BackIndices[i]);
                 }
                 // Layer 2: live blurred scene clipped strictly to inner glass blade polygons
-                if (GlassVertCount > 0 && GlassIndexCount > 0 && GlassTex != null)
+                if (GlassVertCount > 0 && GlassIndexCount > 0 && LivePicture.Live(GlassTex)) // lane B471: through the one door
                 {
                     var m = ctx.Allocate(GlassVertCount, GlassIndexCount, GlassTex);
                     for (int i = 0; i < GlassVertCount; i++) m.SetNextVertex(GlassVerts[i]);

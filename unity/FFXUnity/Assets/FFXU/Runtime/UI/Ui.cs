@@ -1507,6 +1507,7 @@ namespace FFXU.Runtime.UI
 
         private void OnDestroy()
         {
+            LivePicture.Clear(); // lane B471: every picture's slot goes with the panel
             SaveCapture.Dispose();
             if (_saveNoticePicture?.image is Texture2D picture) Destroy(picture);
             if (Instance == this)
