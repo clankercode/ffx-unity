@@ -9,9 +9,15 @@
 //! worn gear's percentages and auto-abilities and clamps: 9,999 HP and 999 MP (99,999 and 9,999 with Break HP
 //! Limit and Break MP Limit), stats 255, and the current HP and MP never above the maximums. So the editor writes
 //! the bonus that makes the value *before gear* what was asked, and lets the game work out the rest. A party
-//! member's record holding values the game would not work out (a save written by other tools) keeps them: the edit
-//! moves the one it names by what the game moved it, and no other value changes. An aeon's record is the game's
-//! afterwards: its values are Yuna's, which the game works out again at every battle's end.
+//! member's record holding values the game would not work out keeps them: the edit moves the one it names by what
+//! the game moved it, and no other value changes. The game itself writes no such record (`MsSetSaveParamAll` runs
+//! at the end of the menus' load path, `MsSetSaveParam` at every node of the grid and at a change of gear). One is
+//! read when the sphere grid's totals are missing from `g_BtlAbilityMap`, as after the developers' save loader at
+//! boot (`TkDebugLoadViewerSave` copies the save block and jumps; the menus' path that rebuilds the totals does not
+//! run): every value before gear then reads as the record's own bonus alone. An in-game load runs that path, after
+//! which the record is the game's own and an edit made before it keeps its value, the bonus being what was written.
+//! An aeon's record is the game's afterwards: its values are Yuna's, which the game works out again at every
+//! battle's end.
 //!
 //! - **Stats** ([`apply_set_stat`]): HP and MP are the current values. The maximums and the eight stats set the
 //!   bonus, then `MsSetSaveParam`. Refused: above the game's maximum for what is worn, below what the sphere grid
@@ -896,7 +902,7 @@ fn write_final(save: &mut impl SaveBackend, chr: u8, k: usize, v: i64) -> Result
     Ok(())
 }
 
-/// `MsSetSaveParam` writes what it works out. A record holding other values (a save written by other tools)
+/// `MsSetSaveParam` writes what it works out. A record holding other values (the module's first notes say when)
 /// gets its own back, value for value.
 fn keep_record_values(
     save: &mut impl SaveBackend,
@@ -1037,8 +1043,9 @@ pub(super) fn apply_set_stat(
             if i64::from(b.pre[slot]) + i64::from(b.bonus[slot]) != i64::from(value) {
                 let old = u32::try_from(b.bonus[slot])
                     .map_err(|_| format!("{name}'s {label} bonus cannot be read"))?;
-                // a party member's record holding values the game would not work out (a save written by
-                // other tools) keeps them: what the game gives for it as it stands is put back. An aeon's
+                // a party member's record holding values the game would not work out (the sphere grid's
+                // totals missing, as after the developers' loader at boot) keeps them: what the game gives
+                // for it as it stands is put back. An aeon's
                 // values are Yuna's, worked out again at every battle's end: its record is the game's.
                 let stood = if keeps {
                     save.set_save_param(chr)?;
@@ -2371,7 +2378,9 @@ mod tests {
     fn a_record_holding_other_values_keeps_them_and_moves_the_edited_one() {
         let mut b = StatsBackend::new();
         let t = ply(0);
-        // a save written by other tools: Tidus holds 4,420 HP and MP and Strength 55, where his bonus and the
+        // a record the game would not work out, as a developer save reads after the developers' loader at
+        // boot (the sphere grid's totals missing: save 108 holds 4,420 HP and Strength 55 where 520 and 15
+        // are read before gear). Here Tidus holds 4,420 HP and MP and Strength 55, where his bonus and the
         // grid give 700, 30 and 5 (what MsSetSaveParam works out for him)
         for at in [HP, MAX_HP] {
             b.mem.write(t + at, 4_420u32);
@@ -3643,6 +3652,102 @@ mod tests {
     }
 
     #[test]
+    fn a_record_the_game_worked_out_keeps_its_edits_through_the_load() {
+        // A record the game writes is what MsSetSaveParam works out for it, and an edit leaves it so. The menus' load
+        // path (eiAbmParaGet) rebuilds the sphere grid's totals and ends with MsSetSaveParam for all eighteen
+        // characters: after an in-game save and load every edit holds the value it was asked for.
+        let mut b = StatsBackend::new();
+        wear_break_weapon(&mut b);
+        let t = ply(0);
+        let mut with_gear = Vec::new();
+        for (chr, stat, value) in [
+            (0u8, Stat::Strength, 9),
+            (0, Stat::MaxHp, 800),
+            (1, Stat::Magic, 40),
+            (8, Stat::Strength, 60),
+        ] {
+            let out = edit(&mut b, SaveEdit::SetStat { chr, stat, value }).unwrap();
+            assert_eq!(out["base_after"], json!(value), "{stat:?} of character {chr}");
+            with_gear.push(out["value_after"].clone());
+        }
+        for e in [
+            SaveEdit::SetStat {
+                chr: 0,
+                stat: Stat::Hp,
+                value: 700,
+            },
+            SaveEdit::SetAp { chr: 0, ap: 50 },
+            SaveEdit::SetSlv { chr: 0, slv: 4 },
+            SaveEdit::SetKills { chr: 8, kills: 9 },
+            SaveEdit::SetOverdriveMode {
+                chr: 0,
+                mode: 0,
+                learned: true,
+            },
+            SaveEdit::SetLearned {
+                chr: 0,
+                cmd: 0x300b,
+                learned: true,
+            },
+        ] {
+            edit(&mut b, e).unwrap();
+        }
+        let saved = b.whole();
+        for chr in 0..18u32 {
+            ms_set_save_param(&mut b.mem, chr);
+        }
+        // Everything is as the edits left it, but the aeons no edit named: their values are Yuna's, so her new Magic
+        // reaches them here, as it does at every battle's end (Valefor's record was worked out by her own edit).
+        let mut followed = Vec::new();
+        for chr in 9u8..18 {
+            followed.push((ply(chr) + STAT + 2, 23, 40));
+        }
+        assert_eq!(changed(&saved, &b.whole()), followed);
+        assert_eq!(json!(b.mem.read::<u8>(t + STAT)), with_gear[0]);
+        assert_eq!(json!(b.mem.read::<u8>(ply(8) + STAT)), with_gear[3]);
+        assert_eq!(json!(b.mem.read::<u32>(t + HP)), json!(700));
+
+        // The other side: the record was read with the sphere grid's totals missing, as a developer save is after the
+        // developers' loader at boot (save 108: Strength 55 held where 15 is read before gear). The edit moves what is
+        // held; the in-game load puts the totals back before the game's routine runs, and nothing changes: the value
+        // before gear is what was asked for, on top of the grid's.
+        let mut c = StatsBackend::new();
+        let g = curator::ABILITY_MAP;
+        let first = (g - BASE) as usize;
+        let grid = c.mem.bytes[first..first + 0xe0].to_vec();
+        let t = ply(0);
+        // Tidus with a Strength bonus of his own (3) under the grid's 5, as a character of a real save has
+        c.mem.write(t + BONUS_STAT, 3u8);
+        ms_set_save_param(&mut c.mem, 0);
+        c.mem.write_bytes(g, &[0u8; 0xe0]);
+        assert_eq!((c.mem.read::<u8>(t + STAT), c.mem.read::<u32>(t + MAX_HP)), (8, 700));
+        let out = edit(&mut c, SaveEdit::SetStat { chr: 0, stat: Stat::Strength, value: 6 }).unwrap();
+        assert_eq!((out["base_before"].clone(), out["base_after"].clone()), (json!(3), json!(6)));
+        let out = edit(&mut c, SaveEdit::SetStat { chr: 0, stat: Stat::MaxHp, value: 620 }).unwrap();
+        assert_eq!((out["base_before"].clone(), out["base_after"].clone()), (json!(200), json!(620)));
+        assert_eq!(
+            (
+                c.mem.read::<u8>(t + STAT),
+                c.mem.read::<u32>(t + MAX_HP),
+                c.mem.read::<u8>(t + BONUS_STAT),
+                c.mem.read::<u32>(t + BONUS_HP)
+            ),
+            (11, 1_120, 6, 620)
+        );
+        // the load: the totals back, then the game's routine for every character
+        c.mem.write_bytes(g, &grid);
+        let saved = c.whole();
+        for chr in 0..18u32 {
+            ms_set_save_param(&mut c.mem, chr);
+        }
+        assert_eq!(
+            changed(&saved, &c.whole()),
+            vec![],
+            "the load finds the record already what it works out"
+        );
+    }
+
+    #[test]
     fn edits_parse_and_refuse_bad_values() {
         let p = |text: &str| parse_edit(&j(text));
         assert_eq!(
@@ -3858,6 +3963,7 @@ mod tests {
                     "save {n}, character {chr}: AP above the total"
                 );
                 if chr < u32::from(PARTY_MEMBERS) {
+                    // `+0x3c` is no floor for the S.Lv: save 1 has Yuna at S.Lv 0 with 2 there (review, B484).
                     let (mode, modes) = (record[0x38], u32_at(0x88));
                     assert!(
                         mode < MODE_COUNT && modes >> mode & 1 != 0,
