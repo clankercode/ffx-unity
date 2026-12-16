@@ -311,7 +311,7 @@ namespace FFXU.Tests.EditMode
         [Test]
         public void FloatWordAnswersFalseOutsideBattleAndQueuesNothing()
         {
-            // Outside a battle there is no battler to float over, and a word ends with its battle: nothing is queued
+            // Outside a battle, past the 2.5 s after a battle_end, there is no battler to float over: nothing is queued
             // (and no HUD view is made only to drop it), where the other refusals still stop the mod
             _state.Battle = false;
             var host = RunHost("field", "ffxu.log(tostring(ffxu.float_word(20, 'CAPTURED')))\nffxu.log(tostring(ffxu.float_word(20, 'X')))");

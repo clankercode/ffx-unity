@@ -2058,10 +2058,11 @@ end)
   (one capture kill against the arena's counts; see `dev-tools.md`).
 - EditMode, lane B478 (captured-last-fiend): the battle's last capture is worded when its death and the battle's end
   reach the mod in one read, and an uncaptured last fiend gets no word (`CaptureFloatTests`); a word is taken from
-  `battle_end` until the next battle begins; a word plays to the end of its time after its battle, with the mod HUD
-  just over the results' backdrop and back under the game's UI tier after it; a word and its kept place are not
-  cut by a long frame (`ModHudFloatWordTests`). Live: `--capture-kill-all` in a one-fiend battle at ×1 and ×4
-  (see `dev-tools.md`).
+  `battle_end` until the next battle begins or every mod is unloaded; a word plays to the end of its time after
+  its battle, with the mod HUD just over the results' backdrop (only the words are drawn while it is there: a
+  mod's field HUD stays under the results) and back under the game's UI tier after it; a word and its kept place
+  are not cut by a long frame (`ModHudFloatWordTests`, `UiOrderTests`). Live: `--capture-kill-all` in a
+  one-fiend battle at ×1 and ×4 (see `dev-tools.md`).
 - EditMode `ModdingTests` (API 29, `ModdingApi16Tests.cs`, lane B415): `ffxu.data.item_name` (the host's item-name
   lookup's text, `nil` with a reason for an id out of range, an item with no name or a host without names, absent
   from an API 28 mod), and the bundled grant-ap: its labels come from that lookup (no names: `item 0x2046 ×1`; names
