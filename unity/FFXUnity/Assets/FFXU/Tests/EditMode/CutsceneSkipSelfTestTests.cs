@@ -157,6 +157,25 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void ARefusedRestartStillFailsAndOnlyALateOneIsWaitedFor()
+        {
+            // B456 review (masking): the wait must not turn a restart the scene refuses into a pass. Planted refusals: a
+            // frame the start rule never takes fails once the wait runs out; a skip that ended on its own fails at once.
+            const double limit = CutsceneSkipSelfTest.RestartWaitSeconds;
+            Assert.That(CutsceneSkipSelfTest.RestartWait(ready: true, skipping: true, waited: 0),
+                Is.EqualTo(CutsceneSkipSelfTest.RestartStep.Go), "a frame the start rule takes: cancel and restart");
+            Assert.That(CutsceneSkipSelfTest.RestartWait(false, true, limit * 0.5),
+                Is.EqualTo(CutsceneSkipSelfTest.RestartStep.Wait), "late, within the wait");
+            Assert.That(CutsceneSkipSelfTest.RestartWait(false, true, limit + 0.01),
+                Is.EqualTo(CutsceneSkipSelfTest.RestartStep.Refused), "planted: refused for longer than the wait fails");
+            Assert.That(CutsceneSkipSelfTest.RestartWait(false, false, 0),
+                Is.EqualTo(CutsceneSkipSelfTest.RestartStep.SkipEnded), "planted: the skip ended by itself fails at once");
+            Assert.That(CutsceneSkipSelfTest.RestartWait(false, false, limit + 1),
+                Is.EqualTo(CutsceneSkipSelfTest.RestartStep.SkipEnded), "an ended skip is never waited for");
+            Assert.That(limit, Is.LessThanOrEqualTo(5), "the wait stays short (a stuck self-check stops within ~5 s)");
+        }
+
+        [Test]
         public void ControlBackRefusesAStartThoughNothingElseDoes()
         {
             // The rule the restart waits on is the skip's own: control handed to the player inside the scene keeps a
@@ -176,7 +195,7 @@ namespace FFXU.Tests
             string source = System.IO.File.ReadAllText(System.IO.Path.Combine(UnityEngine.Application.dataPath,
                 "FFXU/Runtime/SelfTests/CutsceneSkipSelfTest.cs"));
             int step = source.IndexOf("case 1:", System.StringComparison.Ordinal);
-            int wait = source.IndexOf("if (!RestartReady(", System.StringComparison.Ordinal);
+            int wait = source.IndexOf("switch (RestartWait(", System.StringComparison.Ordinal);
             int cancel = source.IndexOf("if (!ui.Pause.CancelCutsceneSkipForTest(game))", System.StringComparison.Ordinal);
             Assert.That(step, Is.GreaterThanOrEqualTo(0), "the cancel-and-restart step");
             Assert.That(wait, Is.GreaterThan(step), "waits for a startable frame");
