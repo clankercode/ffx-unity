@@ -774,6 +774,12 @@ namespace FFXU.Runtime
         /// </summary>
         public void TapUpdates(int scan, int updates, bool quiet) => _input.TapUpdates(scan, updates, quiet);
         internal bool TapUpdatesIfIdle(int scan, int updates = 2) => _input.TapUpdatesIfIdle(scan, updates);
+
+        /// <summary>
+        /// Lane B476: the same press, queued quiet (an extra tap of a walk FFXU makes of the game's cursor for the
+        /// player; the game's cursor sound is not started for it).
+        /// </summary>
+        internal bool TapUpdatesIfIdle(int scan, int updates, bool quiet) => _input.TapUpdatesIfIdle(scan, updates, quiet);
         internal void ClearTap(int scan) => _input.ClearTap(scan);
         internal bool IsScanTapBusy(int scan) => _input.IsScanTapBusy(scan);
         internal GameInput Input => _input;

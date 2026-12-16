@@ -675,7 +675,18 @@ namespace FFXU.Runtime
         internal bool TapUpdatesIfIdle(int scan, int updates = 2) =>
             TapUpdatesIfIdle(scan, updates, Time.realtimeSinceStartupAsDouble);
 
-        internal bool TapUpdatesIfIdle(int scan, int updates, double now)
+        internal bool TapUpdatesIfIdle(int scan, int updates, double now) =>
+            TapUpdatesIfIdle(scan, updates, quiet: false, now);
+
+        /// <summary>
+        /// The same press. Lane B476: <paramref name="quiet"/> queues an extra tap of a walk FFXU makes of the game's
+        /// cursor for the player (<see cref="TapUpdates(int, int, bool)"/>).
+        /// </summary>
+        internal bool TapUpdatesIfIdle(int scan, int updates, bool quiet) =>
+            TapUpdatesIfIdle(scan, updates, quiet, Time.realtimeSinceStartupAsDouble);
+
+        /// <summary>The same, with the clock given for EditMode tests.</summary>
+        internal bool TapUpdatesIfIdle(int scan, int updates, bool quiet, double now)
         {
             if ((uint)scan > 255 || scan <= 1 || IsScanTapBusy(scan, now)) return false;
             int queued = _queued[scan];
