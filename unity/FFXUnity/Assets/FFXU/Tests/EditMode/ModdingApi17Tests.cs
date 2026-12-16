@@ -335,6 +335,9 @@ end)
             var mod = host.Find("airship-helper");
             Assert.That(mod, Is.Not.Null);
             Assert.That(mod.Running, Is.True, mod.Error);
+            // lane B460: this walk unlocks all 9 and then opens the password screen; with "Hide when all destinations are
+            // found" on, that new visit would start shut (AirshipHelperHideTests), so it runs with the setting off
+            Assert.That(host.SetModSettingIndex("airship-helper", "hide_when_all_found", 0), Is.True);
 
             // Normal field room: window is NOT open
             host.Fire(ModEvent.Update);

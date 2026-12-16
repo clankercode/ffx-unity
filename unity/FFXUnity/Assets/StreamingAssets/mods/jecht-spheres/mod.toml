@@ -1,0 +1,12 @@
+# FFXU's own Lua mod (docs/modding.md, API 37): marks the Jecht Spheres the current room's event script places, on
+# the minimap and the room map: every sphere the game shows now and the save does not hold yet (a star, labelled with
+# how many of the placed spheres were found), and the taken ones dimmed or hidden as the Collected spheres setting
+# says (Settings › Mods). Where each sphere stands comes from the room's own script (ffxu.jecht_spheres), not from
+# a list here.
+# On by default; Settings › Mods turns it off. Edit main.lua while the game runs.
+id = "jecht-spheres"
+name = "Jecht Spheres"
+version = "1.0.0"
+api = 37
+description = "Marks the Jecht Spheres of the room on the minimap and the room map."
+enabled = true
