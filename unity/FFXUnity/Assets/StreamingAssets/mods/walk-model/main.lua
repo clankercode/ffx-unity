@@ -39,7 +39,9 @@ local function status()
   local text = "Walking as: " .. pick[2]
   if m.status ~= "off" and m.status ~= "shown" then text = text .. " (" .. (WHY[m.status] or m.status) .. ")" end
   if text ~= line then
-    ffxu.menu.action(ACTION, text, function() ffxu.ui.toast(text) end,
+    local label = pick[2]
+    -- the toast says only who; the line itself keeps the reason (a toast row is short)
+    ffxu.menu.action(ACTION, text, function() ffxu.ui.toast("Walking as: " .. label) end,
       "Settings › Mods › Walking model chooses who you walk as. Cutscenes and battles show the story's own party.")
     line = text
   end
