@@ -2765,9 +2765,11 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      Load: after about 1 s the loading screen says what it waits for, and after 3 s the battle ends and the load goes
      ahead. Try Cancel while "The battle is ending…" shows: you should not be left stuck. A long Overdrive or summon
      with Load pressed mid-animation should finish on its own first.
+     Result:
+
 395. **Window and taskbar icon** (B450 exe-icon). The icon is the final art (night sea, coloured light trails,
-     FFXU lettering). In a build with it, look at the game's window title-bar icon and its taskbar entry, and at the exe's icon in a file manager.
-     All three should show the FFXU icon, not Unity's default. (The exe icon check is the Windows build; on Linux the
+     FFXU lettering). In a build with it, look at the game's window title-bar icon, its taskbar entry, and the
+     exe's icon in a file manager. All three should show the FFXU icon, not Unity's default. (The exe icon check is the Windows build; on Linux the
      window/taskbar icon comes from the player's UnityPlayer.png, which the build checks compare against the source
      art — your eyes on the window itself are the last word.)
      Result:
