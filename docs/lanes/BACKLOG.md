@@ -4051,3 +4051,10 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   ~0.7 KB/frame outside the mods' counter with capture-helper on (older than B452; candidates `ModHudView` badges);
   (3) float words are not kept inside the canvas near side edges; (4) the grace is 1 s real time, a longer hitch
   drops the word; (5) only 1/10 seen live; (6) `--capture-cost` prints mod windows as `labels`.
+
+- **B403 game-text-key-icons LANDED f404da311** (lead review: land with follow-ups, fix f34b2c33e: key badges placed
+  only when their inputs change, 4 → 0 allocations a game update; 268/269). A button code in a message window's text
+  is a glyph run with a badge on the baseline (`KeyRunText`, `MessageView.Rich`); 2622 codes in 8 languages
+  (`tools/button-codes.py`). Owner check 409. Follow-ups: (1) B465 plain labels still `[X]`; (2) no still from a real
+  game screen (the lane injected the exact texts at the title); (3) `PlaceRuns` still runs `Find` and the ink loop
+  before its skip (0 B, time only); (4) `<pos>`/`<line-height>` take screen pixels.
