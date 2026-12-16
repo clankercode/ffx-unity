@@ -53,19 +53,19 @@ namespace FFXU.Runtime.RoomMap
         {
             MarkerKind.Player, MarkerKind.Party, MarkerKind.Person, MarkerKind.Creature,
             MarkerKind.Destination, MarkerKind.SaveSphere, MarkerKind.Chest, MarkerKind.OpenedChest,
-            MarkerKind.Exit, MarkerKind.Ping, MarkerKind.Primer
+            MarkerKind.Exit, MarkerKind.Ping, MarkerKind.Primer, MarkerKind.Mod
         };
         internal static readonly string[] LegendNames =
         {
             "You", "Party", "People", "Creatures",
             "Objective", "Save sphere", "Treasure", "Opened",
-            "Exit", "Ping", "Primer"
+            "Exit", "Ping", "Primer", "Mod marker"
         };
         internal static readonly bool[] LegendAlways =
         {
             true, true, true, true,
             true, true, true, true,
-            true, false, false
+            true, false, false, false
         };
 
         private readonly MapOpenState _state = new();
@@ -1265,7 +1265,7 @@ namespace FFXU.Runtime.RoomMap
                 if (fogMask && !MapFog.ShowsMarker(true, _fogBitmap, _fogOriginX, _fogOriginZ, _fogCellSize, m.Icon, m.Position))
                     continue;
                 if (!projector.Project(m.Position, out var at)) continue;
-                float r = MapMarkers.Radius(m.Icon) * size * (m.Size > 0 ? m.Size : 1), alpha = m.Colour.a / 255f;
+                float r = MapMarkers.Radius(MapMarkers.LookOf(m)) * size * (m.Size > 0 ? m.Size : 1), alpha = m.Colour.a / 255f;
                 if (fogFadeMarkers && !MapFog.AlwaysVisibleMarker(m.Icon))
                 {
                     alpha *= _renderer.SampleFogMarkerAlpha(m.Position, fogNow);
@@ -1291,7 +1291,7 @@ namespace FFXU.Runtime.RoomMap
                     alpha *= 1 - legend;
                     if (alpha < .02f) continue;
                 }
-                _at[i] = at; _radius[i] = r; _extent[i] = r * MapMarkers.Reach(m.Icon); _alpha[i] = alpha; _how[i] = how;
+                _at[i] = at; _radius[i] = r; _extent[i] = r * MapMarkers.Reach(MapMarkers.LookOf(m)); _alpha[i] = alpha; _how[i] = how;
             }
             // an exit, a save sphere and a chest on one spot sit side by side, clear of the player's arrow; what the player stands on stays under it
             MapMarkers.Spread(_at, _radius, _how, _clear, _list.Count, _playerMarker, size * 1.5f, _extent); // by what each shape covers: the arrow's point, a sphere's ring
@@ -1343,7 +1343,7 @@ namespace FFXU.Runtime.RoomMap
                         float phase = still && m.Icon == MarkerKind.Destination ? .35f : Mathf.Repeat(Time.unscaledTime * pulseRate, 1);
                         mesh.Add(at, Vector2.up, MapMarkers.PulseShape, pulseRadius, ring, 0, phase);
                     }
-                    mesh.Add(at, up, MapMarkers.Shape(m.Icon), r, colour, MapMarkers.Variant(m.Icon));
+                    mesh.Add(at, up, MapMarkers.Shape(MapMarkers.LookOf(m)), r, colour, MapMarkers.Variant(MapMarkers.LookOf(m)));
                 }
             SyncLegendItems();
         }

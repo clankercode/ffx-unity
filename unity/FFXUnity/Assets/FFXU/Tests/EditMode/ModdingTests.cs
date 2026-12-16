@@ -1520,8 +1520,9 @@ end)", Toml("lt", 9));
             Assert.That(logs[1], Is.EqualTo("false"), "an API 1 mod can't take API 2 events");
             Assert.That(logs, Does.Contain("end 1 9.5"), "API 1 battle_end receives only seconds");
             Assert.That(_services.Panels["old"], Is.EqualTo("Old|still here"));
-            Assert.That(ModManifest.CurrentApi, Is.EqualTo(33),
-                "33 is auto-sale-marks (B449); 32 capture-float (B412); 31 smart-autobattle (B432); 27 B399, 28 B421, 29 B415, 30 B431");
+            Assert.That(ModManifest.CurrentApi, Is.EqualTo(35),
+                "35 is jecht-sphere-map (B436); 34 room-flags (B445); 33 auto-sale-marks (B449); 32 capture-float (B412);"
+                + " 31 smart-autobattle (B432); 27 B399, 28 B421, 29 B415, 30 B431");
         }
 
         [Test]
