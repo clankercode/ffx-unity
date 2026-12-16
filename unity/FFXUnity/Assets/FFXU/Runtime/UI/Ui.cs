@@ -732,6 +732,8 @@ namespace FFXU.Runtime.UI
                 _saveThumbnailTracking = field;
                 SaveCapture.Track(field);
                 _saveController.Tick(game);
+                // lane B449: after the save controller, whose load switches the save identity the auto-sale watch goes by
+                EquipmentMarks.AutoSaleMarks.Tick(game, s);
                 bool saveBlocking = _ownSaves && TickOwnedSave(host, game, now);
                 TickCharRename(host, game);
                 if (!saveBlocking) NameEntry.Tick(host, game, Pause.Blocking && !NameEntry.ManualOpen, now);
