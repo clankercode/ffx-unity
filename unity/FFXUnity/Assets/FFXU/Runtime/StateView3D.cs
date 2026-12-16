@@ -983,8 +983,17 @@ namespace FFXU.Runtime
                 : null;
             if (rig != null && shownMap != null)
             {
+                bool foreign = WalkModel.IsCrossCharacter(n.GameModel, n.Model);
                 var chainSpecs = Animation.ClothChainDriver.BuildSpecsFromRigMap(driver, shownMap, rig, drapeWithGravity: true, gravity: 98.1f,
-                    ownMotions: !WalkModel.IsCrossCharacter(n.GameModel, n.Model));
+                    ownMotions: !foreign);
+                // Lane B483: on another member's motions, cloth on bones no rig-map chain names hangs too (Rikku's strips)
+                if (foreign)
+                {
+                    var taken = new HashSet<int>();
+                    foreach (var s in chainSpecs) taken.UnionWith(s.Bones);
+                    chainSpecs.AddRange(Animation.ClothChainDriver.UnmappedClothSpecs(driver, rig,
+                        Animation.ClothChainDriver.ClothSkinnedBones(n.Instance!.Parts, driver), taken));
+                }
                 n.ClothChains = Animation.ClothChainDriver.Create(driver, rig, n.MappedView, chainSpecs);
                 Debug.Log($"ffx x2-models: retarget {n.GameModel} -> {n.Model} ({rig.Mapped} canonical bones, "
                     + $"{rig.Elements.Length} game elements, hips x{rig.HipsScale:F4}, followers={rig.HelperFollowers}, "

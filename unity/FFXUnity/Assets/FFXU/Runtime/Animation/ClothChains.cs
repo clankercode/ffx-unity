@@ -331,6 +331,105 @@ namespace FFXU.Runtime.Animation
             return result;
         }
 
+        /// <summary>
+        /// Lane B483: drape specs for the unmapped bone chains that carry cloth skin but are in no rig-map chain. FFX-2
+        /// Rikku's two blue strips (c007 bones 32-37 and 64-69, off each shoulder) are authored sticking out sideways and
+        /// posed only by her own motions; walking on another member's motions nothing turns them, so they hang here.
+        /// A chain is the longest single-child run of unmapped bones through a cloth-skinned one (<paramref name="clothBones"/>,
+        /// by driver bone), stopping at mapped bones and bones in <paramref name="taken"/> (the rig-map chains).
+        /// </summary>
+        internal static List<ClothChainSpec> UnmappedClothSpecs(StateView3D.BoneDriver driver, RetargetRig rig,
+            bool[] clothBones, ICollection<int> taken)
+        {
+            var result = new List<ClothChainSpec>();
+            int n = Math.Min(Math.Min(driver.BoneCount, rig.Bones.Length), clothBones.Length);
+            if (n == 0) return result;
+            var childCount = ChildCounts(driver);
+            var firstChild = new int[n];
+            for (int i = 0; i < n; i++) firstChild[i] = -1;
+            for (int i = 0; i < n; i++)
+            {
+                int p = driver.Descs[i].Parent;
+                if (p >= 0 && p < n && firstChild[p] < 0) firstChild[p] = i;
+            }
+            bool Free(int b) => b >= 0 && b < n && rig.Bones[b].Slot < 0 && !taken.Contains(b);
+            var used = new bool[n];
+            for (int b = 0; b < n; b++)
+            {
+                if (!clothBones[b] || used[b] || !Free(b)) continue;
+                int root = b;
+                for (int p = driver.Descs[root].Parent; Free(p) && !used[p] && childCount[p] == 1; p = driver.Descs[p].Parent)
+                    root = p;
+                var bones = new List<int>(8);
+                for (int cur = root; Free(cur) && !used[cur]; cur = childCount[cur] == 1 ? firstChild[cur] : -1)
+                {
+                    bones.Add(cur);
+                    used[cur] = true;
+                    if (bones.Count >= 32) break;
+                }
+                float length = 0f;
+                for (int k = 1; k < bones.Count; k++) length += ((Vector3)driver.Descs[bones[k]].RestPose.Position).magnitude;
+                if (bones.Count < 3 || length < 1e-3f) continue;
+                result.Add(new ClothChainSpec
+                {
+                    Name = "Cloth.unmapped." + bones[0],
+                    Bones = bones.ToArray(),
+                    Mode = ClothMode.Physics,
+                    DrapeWithGravity = true,
+                    OutwardBias = 0.12f,
+                    Gravity = 98.1f,
+                    Stiffness = 5.5f,
+                    Drag = 0.25f,
+                    MaxAngleDeg = 75f,
+                });
+            }
+            return result;
+        }
+
+        /// <summary>
+        /// Lane B483: which driver bones skin a vertex of a cloth submesh (<see cref="ClassicLibrary.Part.ClothSubmeshes"/>)
+        /// of <paramref name="parts"/>. Read once when a walker is set up; unreadable meshes add nothing.
+        /// </summary>
+        internal static bool[] ClothSkinnedBones(IReadOnlyList<ClassicLibrary.Part> parts, StateView3D.BoneDriver driver)
+        {
+            var result = new bool[driver.BoneCount];
+            var index = new Dictionary<Transform, int>(driver.BoneCount);
+            for (int i = 0; i < driver.BoneCount; i++)
+            {
+                var t = driver.BoneTransform(i);
+                if (t != null && !index.ContainsKey(t)) index[t] = i;
+            }
+            var tris = new List<int>();
+            for (int pi = 0; pi < parts.Count; pi++)
+            {
+                var part = parts[pi];
+                if (part.ClothSubmeshes == null || part.Mesh == null || !part.Mesh.isReadable) continue;
+                if (part.Renderer is not SkinnedMeshRenderer skin) continue;
+                var bones = skin.bones;
+                var weights = part.Mesh.boneWeights;
+                if (weights.Length == 0) continue;
+                for (int sm = 0; sm < part.ClothSubmeshes.Length && sm < part.Mesh.subMeshCount; sm++)
+                {
+                    if (!part.ClothSubmeshes[sm]) continue;
+                    tris.Clear();
+                    part.Mesh.GetTriangles(tris, sm);
+                    foreach (int v in tris)
+                    {
+                        if (v >= weights.Length) continue;
+                        var w = weights[v];
+                        Mark(w.boneIndex0, w.weight0); Mark(w.boneIndex1, w.weight1);
+                        Mark(w.boneIndex2, w.weight2); Mark(w.boneIndex3, w.weight3);
+                    }
+                }
+                void Mark(int bi, float weight)
+                {
+                    if (weight <= 0f || bi < 0 || bi >= bones.Length || bones[bi] == null) return;
+                    if (index.TryGetValue(bones[bi], out int d)) result[d] = true;
+                }
+            }
+            return result;
+        }
+
         /// <summary>Lane B442: hair spring settings for replacement models, in model units (FFX-2 Rikku is about 14 tall,
         /// like the party; her HD hair profile's back chain is 40 / .70 / 5.5).</summary>
         internal const float HairStiffness = 40f, HairDampingRatio = .6f, HairGravity = 5.5f, HairInertia = .3f;
