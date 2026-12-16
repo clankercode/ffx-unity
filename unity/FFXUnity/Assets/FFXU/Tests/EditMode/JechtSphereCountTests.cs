@@ -8,10 +8,12 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using FFXU.Api;
 using FFXU.Modding;
 using FFXU.Runtime.UI;
 using NUnit.Framework;
 using UnityEngine;
+using UnityEngine.UIElements;
 
 namespace FFXU.Tests
 {
@@ -344,6 +346,71 @@ namespace FFXU.Tests
                 host.LoadAll(_dir, bundled);
                 Assert.That(host.GetModSettingIndex("jecht-spheres", Counter), Is.EqualTo(1), "the player's choice is kept");
                 Assert.That(host.GetModSettingIndex("jecht-spheres", "collected"), Is.EqualTo(0), "dim: as the file says");
+                host.UnloadAll();
+            }
+            finally
+            {
+                if (Directory.Exists(settings)) Directory.Delete(settings, true);
+            }
+        }
+
+        // The count window's [x] turns the Count window setting off (API 41's close_setting), as Settings › Mods does: the
+        // card shows Off, the choice is saved, and the window stays away (a new count, another room, the next start) until
+        // the player turns the setting on again. The click is a real one, on the view's [x] of the folded window.
+        [Test]
+        public void JechtSphereCountWindowsCrossTurnsTheSettingOff()
+        {
+            string bundled = Path.Combine(Application.streamingAssetsPath, "mods");
+            string settings = Path.Combine(Path.GetTempPath(), "ffxu-b485-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                var svc = new Api37Services();
+                _services = svc;
+                _state.Map = PlainRoom;
+                var host = new ModHost(svc, _state, id => id == "jecht-spheres" ? true : (bool?)false, () => 0) { SettingsFolder = settings };
+                host.LoadAll(_dir, bundled);
+                var mod = host.Find("jecht-spheres");
+                Assert.That(mod.Running, Is.True, mod.Error);
+                host.Fire(ModEvent.Update);
+                Assert.That(host.SetModSettingValue("jecht-spheres", Counter, true), Is.True);
+                ModWindow w = mod.OpenWindows[0];
+                Assert.That(w.Closable, Is.True, "the count window has an [x]");
+                Assert.That(w.CloseSetting, Is.EqualTo(Counter), "it turns the Count window setting off");
+                using (var panel = new ToastPanel())
+                {
+                    var views = new ModWindows(host);
+                    views.AttachForTest(panel.Root);
+                    var snap = new Snapshot();
+                    views.TickAnchored(snap, hidden: false, battle: false, gameMenu: false, now: 1.0, paused: false);
+                    var cross = views.RootOfForTest(w)?.Q<Button>("mod-window-close");
+                    Assert.That(cross, Is.Not.Null, "the folded window shows its [x]");
+                    using (var click = ClickEvent.GetPooled()) { click.target = cross; cross.SendEvent(click); }
+                    views.TickAnchored(snap, hidden: false, battle: false, gameMenu: false, now: 1.1, paused: false);
+                }
+                Assert.That(mod.OpenWindows, Is.Empty, "closed by the player");
+                Assert.That(host.FormatModSetting("jecht-spheres", Counter), Is.EqualTo("Off"), "the setting the card shows");
+                Assert.That(File.ReadAllText(Path.Combine(settings, "jecht-spheres.toml")), Does.Contain("counter = false"), "saved");
+                Assert.That(CountLine(mod), Is.EqualTo("Jecht Spheres: 2/10 found"), "the Esc › Mods line stays");
+
+                // it stays away: another count, another room and an update bring nothing back
+                svc.TakenCount = 5;
+                Enter(host, PlainRoom, "Besaid");
+                host.Fire(ModEvent.Update);
+                Assert.That(mod.OpenWindows, Is.Empty);
+                host.UnloadAll();
+
+                // the next start finds it off
+                host = new ModHost(svc, _state, id => id == "jecht-spheres" ? true : (bool?)false, () => 0) { SettingsFolder = settings };
+                host.LoadAll(_dir, bundled);
+                mod = host.Find("jecht-spheres");
+                host.Fire(ModEvent.Update);
+                Assert.That(mod.OpenWindows, Is.Empty, "still off after a restart");
+
+                // Settings › Mods turns it on again: the window is back, folded, with its [x]
+                Assert.That(host.SetModSettingValue("jecht-spheres", Counter, true), Is.True);
+                Assert.That(mod.OpenWindows, Has.Count.EqualTo(1));
+                Assert.That(mod.OpenWindows[0].Collapsed, Is.True);
+                Assert.That(mod.OpenWindows[0].CloseSetting, Is.EqualTo(Counter));
                 host.UnloadAll();
             }
             finally
