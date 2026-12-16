@@ -1,4 +1,5 @@
 // FFXU (lane B447 seymour-pyreflies): the cutscene deaths that release Remastered pyreflies, one table row each.
+using FFXU.Api;
 using FFXU.Runtime.Effects.Remaster;
 using NUnit.Framework;
 
@@ -72,5 +73,34 @@ namespace FFXU.Tests
             Assert.That(CutsceneDeaths.BurstsDue(in r, -1f), Is.EqualTo(0));
             Assert.That(CutsceneDeaths.BurstsDue(in r, float.NaN), Is.EqualTo(0));
         }
+        // ---- the watcher over snapshots (review of B447) --------------------------------------------------------------
+
+        private static Snapshot Seymour(uint update, float alpha, bool drawn, string level = "/map/mtgz/mtgz02/")
+        {
+            var s = new Snapshot { Update = update, World = new World { Level = level } };
+            s.Actors.Add(new Actor { Slot = 8, Model = "m142", Alpha = alpha, Drawn = drawn });
+            return s;
+        }
+
+        [Test]
+        public void AFadeInAfterTheBodyWasHiddenIsNotADeath()
+        {
+            var smoke = new PyreSmoke(null);
+            try
+            {
+                var w = new CutsceneDeaths.Watcher();
+                // hidden at full alpha (a scene sets the body up), then shown at a low alpha to fade it in
+                w.Tick(Seymour(100, 1f, drawn: false), 1f / 30, null, smoke);
+                w.Tick(Seymour(101, 0.1f, drawn: true), 1f / 30, null, smoke);
+                w.Tick(Seymour(102, 0.3f, drawn: true), 1f / 30, null, smoke);
+                Assert.That(w.Played, Is.EqualTo(0), "a body coming in is not a body going");
+                // the real end still fires: drawn whole, then its alpha falls
+                w.Tick(Seymour(103, 1f, drawn: true), 1f / 30, null, smoke);
+                w.Tick(Seymour(104, 0.97f, drawn: true), 1f / 30, null, smoke);
+                Assert.That(w.Played, Is.EqualTo(1));
+            }
+            finally { smoke.Dispose(); }
+        }
+
     }
 }
