@@ -492,16 +492,17 @@ namespace FFXU.Runtime.SelfTests
                 _radarRows.Add(FormattableString.Invariant($"{now - _radarWindowAt:F3},{ang:F1},{radar.DisplayFrame},{radar.BlendWeight:F3}"));
         }
 
-        /// <summary>Lane B455: one picture per drawn frame while a radar window's clip is open. A picture is taken
-        /// only after <see cref="WaitForEndOfFrame"/>, when the frame is drawn: this check samples in LateUpdate, where
-        /// FrameClip refuses a frame (every frame of B451's clips was near black).</summary>
+        /// <summary>Lane B455: one picture per drawn frame while a radar window's clip is open, each logged with the
+        /// game's update number (the column is called <c>update</c>; B451 wrote the frame counter there). A picture is
+        /// taken only after <see cref="WaitForEndOfFrame"/>, when the frame is drawn: this check samples in LateUpdate,
+        /// where FrameClip refuses a frame (every frame of B451's clips was near black).</summary>
         private IEnumerator RecordRadarClip()
         {
             var endOfFrame = new WaitForEndOfFrame();
             while (_radarClip != null)
             {
                 yield return endOfFrame;
-                _radarClip?.Frame((uint)Time.frameCount);
+                _radarClip?.Frame(GameHost.Instance?.View.Current?.Update ?? 0);
             }
         }
 
