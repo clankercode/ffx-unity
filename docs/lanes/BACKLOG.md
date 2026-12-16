@@ -4058,3 +4058,29 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   (`tools/button-codes.py`). Owner check 409. Follow-ups: (1) B465 plain labels still `[X]`; (2) no still from a real
   game screen (the lane injected the exact texts at the title); (3) `PlaceRuns` still runs `Find` and the ink loop
   before its skip (0 B, time only); (4) `<pos>`/`<line-height>` take screen pixels.
+
+- **B455 clip-end-of-frame LANDED 753a29227** (lead review: land with follow-ups). `FrameClip.Frame` refuses a frame
+  taken before the frame's cameras finish (counted `refused` in `frames.csv` and the trailer, warned once); the airship
+  radar and follow-smooth clips now capture after `WaitForEndOfFrame`; `EndOfFrameScan` pins every call (25 calls,
+  2 off before, 0 after). Batch 76 POSTLAND OK 113/113. Follow-ups: (1) 139 other immediate `ScreenCapture` calls in
+  Runtime, 39 off the end-of-frame path: one shared recorder; (2) ~20 clip log lines omit `refused`; (3) the scan
+  misses a clip reached by a cast.
+
+- **B466 minimap-dev-menu LANDED 8ef7205bd** (gpt-6.3-astra lane, lead review: land with follow-ups). `~`/pad Y in the
+  open room map slides in a Field Tools card (dev builds only): "Drag to teleport" switch, Place player, Copy position,
+  Copy room ID. Native `ffxu_map_place` runs at the parked boundary behind B66's gate and checks the triangle, its kind
+  and containment before writing the position, `PNUM` and the triangle word. Batch 77 POSTLAND OK 336/339 (3 skip).
+  Follow-ups: (1) pad, clipboard and follower feel after a drop untested live (owner check 410); (2) room triggers can
+  fire on resume after a drop.
+
+- **B445 room-flags LANDED 70388e270** (Opus-high review: land with follow-ups, 4 fixes). Cause of the shut Via
+  Purifico gate: the game's own one-way flag save+0x1f8 in bvyt0900. Mod API 34 (room flag reads + typed set) and the
+  Room Flags cheat mod. Batch 78 POSTLAND OK (native, compile, 641/642, 1 skip). Owner check 411. Follow-ups: (1) room
+  warp/room graph warn when a one-way flag keeps the arrival door shut; (2) rows capped at 30 a room; (3)
+  `SHARED_STORY_BYTES` kept honest only where the game is installed.
+
+- **B453 esc-menu-shell LANDED 83f3397d0** (Opus-high review: land with follow-ups, merge + restored guard + capture
+  fix). `ShellChrome`: breadcrumb, Back/Close, clickable key badges, corner fix, on every FFXU window. Batch 78
+  POSTLAND OK. Owner check 412. Follow-ups: (1) `ShellBack` during a pending Change-parameters request matches Esc;
+  do both in `Back()` if either should wait; (2) pc-menu bench open_* gates flip run to run on x-left: median of
+  several opens before gating.

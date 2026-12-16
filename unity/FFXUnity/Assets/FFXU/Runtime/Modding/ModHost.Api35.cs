@@ -1,6 +1,6 @@
 // FFXU (lane B422, grant-party-window): mod API 35: windows over FFXU's Esc menu (show = "pc_menu"), a window's [×]
 // (closable, on_close) and its place remembered across closes (remember), the table item, the party's progress
-// (ffxu.party.progress and the party_changed event) and checkbox rows (ffxu.menu.toggle). 34 is lane B436's (jecht-sphere-map).
+// (ffxu.party.progress and the party_changed event) and checkbox rows (ffxu.menu.toggle). 34 is lane B445's (room-flags).
 using System;
 using System.Collections.Generic;
 using System.Globalization;

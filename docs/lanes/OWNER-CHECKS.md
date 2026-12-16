@@ -2854,6 +2854,29 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      help lines still show `[X]` (B465).
      Result:
 
+410. **Room map Field Tools: drag the player to a new spot** (B466 minimap-dev-menu, 8ef7205bd, your 2026-12-16
+     request). Dev build, in the field: M opens the room map, then ~ (pad Y) slides in Field Tools. With the switch off,
+     a drag orbits and the arrow can't be lifted. Turn on "Drag to teleport", drag the gold arrow (Shift/LB slows it),
+     try open sea (red ring, no drop), Esc or right-click cancels, then drop on floor. ~ closes only the tools; close
+     the map and walk on from the new spot. Also try Place player (arrows/stick, then Enter/A), Copy position and
+     Copy room ID. Pad, clipboard and camera/follower feel after a drop are untested.
+     Result:
+
+411. **Via Purifico gate: open a one-way gate again with Room Flags** (B445 room-flags, 70388e270, your report). In
+     Settings › Mods, turn on "Room Flags" and "Allow cheat mods". Load a save in the Via Purifico room where the gate
+     closed behind you, open Esc › Mods › Room Flags, and on the row "Map group 8 · save+0x1f8 = 1 · one-way" press
+     "Set 0 & reload". The room reloads and the gate is open again. Other rooms list their door, gate and lift flags
+     the same way; story flags other rooms also use are not listed.
+     Result:
+
+412. **Esc menu shell: breadcrumb, Back/Close, clickable key badges** (B453 esc-menu-shell, 83f3397d0). Open the Esc
+     menu. Top left shows where you are ("FFX Unity › Settings › Display"); click a higher level to go back up. Top
+     right has ← Back (hidden at the top page) and × Close. The bottom left shows your keys as badges; the ones that do
+     something can be clicked. Esc, pad B/○, the mouse back button and Start each go back one level or close, on every
+     page (Mods, a mod's actions, filter, logs, Settings, Saves, Rename). In Settings › Controls start rebinding a key,
+     then click ← Back: the rebinding stops. On a 4:3 window "Go to" appears in the left column.
+     Result:
+
 ## Done
 
 291. **Zanarkand cloister skip lands you at Spectral Keeper** (B321 zanarkand-cloister, 0c1f5f322). Enter the Zanarkand
