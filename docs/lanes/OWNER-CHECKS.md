@@ -3007,7 +3007,19 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      name is cut and ends in "…", and the on/off box stays on the card. Lua mods can read `ffxu.authors` (API 40).
      Result:
 
-431. **CAPTURED stays over the battle's last fiend** (B478 captured-last-fiend, SHA). Settings › Mods: turn on
+431. **One cursor sound per move** (B476 menu-cursor-sound, c94bb6fc7). Open a long list in the game's menus (a shop,
+     a PC-menu page, the sphere grid, the gil panel) and make one move that passes several rows: click a row far down,
+     click Max when Yojimbo asks for gil, or click a far sphere-grid node and confirm. Before: the cursor sound played
+     once per row passed. Now: once per move; the confirm sound after it is still there. Your own key or pad taps each
+     sound once, also right after such a move. No other menu sound changed.
+     Result:
+
+432. **Menu figures sized feet to head** (B480 picker-feet-to-head, 36bfda482). Wear the wedding dress (Settings ›
+     Yuna outfit) and open Triangle › Status, Abilities and Equipment, and the party picker. Before: wedding Yuna was
+     shrunk (the dress counted as height). Now: she is as tall as the others with her feet on the card line, and the
+     hem stops at the card. Lulu is slightly taller than before. Long weapons (Tidus, Auron) still stay in their cell.
+
+433. **CAPTURED stays over the battle's last fiend** (B478 captured-last-fiend, SHA). Settings › Mods: turn on
      "capture-helper". Equip a Capture weapon and capture the only fiend of a battle (Garuda in `kino01_a`), at ×1 and
      at ×4: `CAPTURED n/10` shows over the fiend and stays about two seconds, over the results once the battle has
      ended; the battle's end does not take it off, whichever fiend of a longer battle was captured last. A capture
