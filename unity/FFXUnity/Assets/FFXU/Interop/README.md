@@ -144,3 +144,9 @@ Before game start, `CheckInstallation` (`ffxu_game_check`) and `OpenClassicForSe
 
 `SetApShare` (`ffxu_set_ap_share` / `ffxu_ap_share`, `FfxGame.ApShare.cs`, `native/include/ffx_unity_ap_share.h`) toggles optional full-party AP share (disabled by default) in the native core's `MsBtlGetTerm` hook (`native/ffx-unity-core/src/ap_share.rs`); safe before `Start` and live mid-battle.
 `SetAlwaysSensor` (`ffxu_set_always_sensor` / `ffxu_always_sensor`, `FfxGame.Sensor.cs`, `native/include/ffx_unity_battle.h`) toggles optional always-on Sensor (disabled by default, display-only, nothing written to game memory) in `native/ffx-unity-core/src/sensor.rs`; safe before `Start` and live mid-battle.
+
+`CursorSoundQuiet` and `CursorSoundStats` (`ffxu_cursor_sound_quiet`, `ffxu_cursor_sound_stats`,
+`FfxGame.CursorSound.cs`, `native/include/ffx_unity_cursor_sound.h`, lane B476): the game's menu cursor
+sound is counted in the native plug-in, and a walk FFXU makes of the game's cursor for the player keeps it
+for its first tap only (`CursorWalk`): every extra tap is fed quiet and asks for a quiet window of three
+game updates, which ends by itself.

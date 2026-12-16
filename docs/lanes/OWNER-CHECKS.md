@@ -3008,6 +3008,13 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      name is cut and ends in "…", and the on/off box stays on the card. Lua mods can read `ffxu.authors` (API 40).
      Result:
 
+431. **One cursor sound per move** (B476 menu-cursor-sound, c94bb6fc7). Open a long list in the game's menus (a shop,
+     a PC-menu page, the sphere grid, the gil panel) and make one move that passes several rows: click a row far down,
+     click Max when Yojimbo asks for gil, or click a far sphere-grid node and confirm. Before: the cursor sound played
+     once per row passed. Now: once per move; the confirm sound after it is still there. Your own key or pad taps each
+     sound once, also right after such a move. No other menu sound changed.
+     Result:
+
 ## Done
 
 291. **Zanarkand cloister skip lands you at Spectral Keeper** (B321 zanarkand-cloister, 0c1f5f322). Enter the Zanarkand

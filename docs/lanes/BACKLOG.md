@@ -4331,3 +4331,13 @@ Sonnet-medium review: land with follow-ups (fix b3035adfd: a name over the 60-ch
 walk-model-mod, 39 is B484). Owner check 430. Follow-ups:
 1. Card CSS ellipsis on a very narrow card with several short names not seen in a picture; retake at 900×700.
 2. Not checked at UI 75 %.
+
+## B476 menu-cursor-sound: LANDED c94bb6fc7 (lane b0ee484a2)
+glm54-high review: land with follow-ups (4 fixes: quiet bits end with their hold, sphere-grid requests one walk,
+hook reset at `Game::stop`, StaticTablesGuard). Owner check 431. Follow-ups:
+1. Nothing was listened to (counters only); the reserve list has no live run; L1/R1 switch SE not checked.
+2. Pre-existing: gil self-test's full run can't get its second battle in round Max on devsave 109 (Max alone passes).
+3. Pre-existing: B386 results-exchange self-test FAILs on x-left headless 1280×720 (held row 5 overlaps "↓ more").
+4. `tools/xleft.sh sync` prints the worktree's build stamp when another player was synced (label only).
+5. A pad/key press within ~2 updates of a quiet tap's edge can be lost in `GameInput`'s hold/gap (older rule).
+6. No test stops a whole game to pin the reset end to end.
