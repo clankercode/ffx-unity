@@ -296,3 +296,36 @@
 #spoils-gear .br-gear-two-line > .br-gear-facts, #spoils-held .br-gear-two-line > .br-gear-facts { position: absolute; right: 6px; bottom: 3px; margin: 0; }
 #spoils-held .ui-row-disabled > .br-gear-facts, #spoils-held .ui-row-disabled > .ui-count { opacity: 0.72; }
 .br-card-sell { font-size: 15px; color: #ffe1aa; margin: 0 0 2px 0; }
+
+/* lane B430: STOLEN, what the party stole in the battle (Steal, Mug). The game pays a steal into the bag at once, so
+   the spoils' own lists never show it: the band sits apart from them in its own violet accent (never the sand of a
+   drop or the teal of a section), with a mark on every row, and feeds nothing to the 3D spoil tray. */
+.br-stolen-box { position: relative; overflow: hidden; flex-shrink: 0; }
+.br-stolen {
+    position: absolute; left: 0; right: 0; top: 0;
+    padding: 5px 12px 5px 12px;
+    background-color: rgba(198, 146, 255, 0.10); border-left-width: 3px; border-left-color: #c692ff; border-radius: 3px;
+}
+.br-stolen-head-row { flex-direction: row; align-items: center; justify-content: space-between; height: 22px; margin-bottom: 2px; }
+.br-stolen-head { font-size: 15px; color: #c692ff; -unity-font-style: bold; letter-spacing: 2px; }
+.br-stolen-more { font-size: 14px; color: #b1dccc; }
+.br-stolen-row { flex-direction: row; align-items: center; height: 32px; }
+.br-stolen-mark { width: 8px; height: 8px; margin-right: 10px; flex-shrink: 0; background-color: #c692ff; border-radius: 4px; }
+.br-stolen-thief { width: 110px; font-size: 17px; color: #e3c8ff; -unity-font-style: bold; margin-right: 12px; flex-shrink: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.br-stolen-icon { width: 17px; height: 20px; margin-right: 7px; flex-shrink: 0; align-items: center; justify-content: center; }
+.br-stolen-icon .ui-item-icon { width: 100%; height: 100%; margin: 0; flex-shrink: 0; }
+.br-stolen-name { font-size: 18px; color: #f4f5ec; flex-grow: 1; flex-shrink: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.br-stolen-count { font-size: 18px; color: #c692ff; -unity-font-style: bold; margin-left: 8px; flex-shrink: 0; }
+.br-stolen Label { margin-top: 0; margin-bottom: 0; padding-top: 0; padding-bottom: 0; }
+.br-tight .br-stolen-row { height: 28px; }
+.br-short .br-stolen-row { height: 26px; }
+.br-short .br-stolen-head-row { height: 20px; margin-bottom: 1px; }
+.br-short .br-stolen-head { font-size: 13px; }
+.br-short .br-stolen-thief { width: 92px; font-size: 15px; }
+.br-short .br-stolen-name { font-size: 16px; }
+.br-short .br-stolen-count { font-size: 16px; }
+/* the same band in the Classic look (navy glass, lavender accent) */
+.br-classic .br-stolen { background-color: rgba(28, 22, 84, 0.78); border-left-color: #cdb9ff; border-radius: 2px; }
+.br-classic .br-stolen-head, .br-classic .br-stolen-count { color: #cdb9ff; }
+.br-classic .br-stolen-thief, .br-classic .br-stolen-name { color: #ffffff; }
+.br-classic .br-stolen-mark { background-color: #cdb9ff; }

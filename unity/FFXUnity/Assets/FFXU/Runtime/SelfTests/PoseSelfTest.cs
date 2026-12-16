@@ -62,6 +62,11 @@ namespace FFXU.Runtime
         private uint _noControlUpdate;
         private double _noControlSince = -1, _waitingSince = -1, _battleReadySince = -1, _battleMessageSince = -1;
         private bool _finish, _summon;
+        // lane B434: --pose-summon-load=S asks for a load (developer save --devsave, or the start screen with
+        // --pose-summon-load-title) S seconds into a summon whose aeon has not come, and passes when it lands
+        private int _summonLoad;
+        private bool _summonLoadTitle, _summonLoadAsked;
+        private double _summonLoadAt;
         private string? _shotDir, _battle, _party, _garments;
         private readonly List<GarmentAudit.Surface> _surfaces = new();
         private readonly StringBuilder _gline = new();
@@ -161,6 +166,8 @@ namespace FFXU.Runtime
             _battle = GameSettings.Arg("battle");
             _party = GameSettings.Arg("party");
             _summon = GameSettings.Flag("pose-summon");
+            _summonLoad = GameSettings.Int("pose-summon-load", 0);
+            _summonLoadTitle = GameSettings.Flag("pose-summon-load-title");
             _wait = GameSettings.Int("pose-wait", 0);
             _watch = GameSettings.Int("pose-watch", 0);
             _tap = GameSettings.Flag("pose-tap");
@@ -448,6 +455,29 @@ namespace FFXU.Runtime
                     Report(host, s, "leave-stuck");
                     Finish(false, $"battle {_battle} was not left within 20 s: {_census.Summary()}");
                     break;
+                // lane B434: the load asked from the held summon lands: the field (or the title) with control
+                case 3 when _summonLoadAsked:
+                    if (now >= _nextReport)
+                    {
+                        _nextReport = now + 1;
+                        var ui = UI.Ui.Instance;
+                        Debug.Log($"ffx pose: summon load: {now - _summonLoadAt:0.0} s, battle {s.World.Battle}, level {s.World.Level}, control {s.World.PlayerControl}, waiting {ui?.LoadWaiting}, cover {Saves.LoadCover.Rule.Active} '{Saves.LoadCover.Note}', notice '{ui?.SaveNotice}'");
+                        bool landed = !s.World.Battle && !(ui?.LoadWaiting ?? true) && !Saves.LoadCover.Rule.Active
+                            && (_summonLoadTitle ? SelfTestProgress.IsTitleOrOpeningMap(s.World.Map) : s.World.PlayerControl);
+                        if (landed) Finish(true, $"load from the held summon landed in {s.World.Level} {now - _summonLoadAt:0.0} s after it was asked");
+                        else if (now - _summonLoadAt > 60) Finish(false, $"load from the held summon did not land in 60 s (battle {s.World.Battle}, level {s.World.Level}, notice '{ui?.SaveNotice}')");
+                    }
+                    break;
+                case 3 when _summonLoad > 0 && now - _entered >= _summonLoad && !(FindAeon(s) is { } a0 && GameStateView.Drawn(a0)):
+                {
+                    var ui = UI.Ui.Instance;
+                    int dev = GameSettings.Int("devsave", 0);
+                    bool asked = ui != null && (_summonLoadTitle ? ui.QuitToTitle(host.Game) : ui.LoadDevSave(host.Game, dev));
+                    Debug.Log($"ffx pose: summon load: the aeon has not come {now - _entered:0} s into the summon; {(_summonLoadTitle ? "quit to the start screen" : $"developer save {dev}")} {(asked ? "asked" : "refused")} (code {host.Game.LoadAvailability}, notice '{ui?.SaveNotice}')");
+                    if (!asked) { Finish(false, "the load from the held summon was refused"); break; }
+                    _summonLoadAsked = true; _summonLoadAt = now; _nextReport = now;
+                    break;
+                }
                 // the aeon arrives: a report every second, until it has been drawn for a while
                 case 3 when now >= _nextReport:
                     _nextReport = now + 1;

@@ -1196,6 +1196,8 @@ fn run_game(
     census.track("msg_skip", &mut table, crate::msg_skip::register); // lane B98: message lock diagnostics and fast dismiss
     census.track("orbit_camera", &mut table, crate::orbit_camera::register); // lane B380: ambient polar camera orbits at x1 speed
     census.track("ap_share", &mut table, crate::ap_share::register); // optional full-party AP share at battle end
+    census.track("steals", &mut table, crate::battle::register_steals); // lane B430: the steals of each command's calculation
+    census.track("summon_wait", &mut table, crate::summon_wait::register); // lane B434: a summoner's approach that cannot arrive ends after a bound
     census.track("autobattle", &mut table, crate::autobattle::register); // lane B432: Smarter Autobattle pad hooks
     census.track("speed_up", &mut table, crate::speed_up::register); // lane B351: speed above x1 folds ticks in every room (before host_cost, which counts its answer)
     census.track("host_cost", &mut table, crate::host_cost::register); // lane N3 + B433: always chained, atomic-gated (off = no recording)
@@ -1245,6 +1247,9 @@ fn run_game(
     crate::overdrive::observe(s);
     // lane B163: whether a timed mini-game runs (after the Overdrive window it reads)
     crate::minigame::observe(s);
+    // lane B434: --summon-trace command-state trace (nothing registered otherwise)
+    crate::summon_trace::observe(s);
+    crate::summon_trace::observe_stillness(s); // lane B434 review: the load's forced end waits for a still battle
     // lane B32: the sphere grid's zoom and open panel, likewise before its snapshot
     crate::sphere_grid::observe(s);
     // lane B48: Sensor and Scan (Libra) state, stored before the snapshot it goes with is published
