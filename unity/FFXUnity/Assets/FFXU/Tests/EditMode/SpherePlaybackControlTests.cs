@@ -84,6 +84,17 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void ManyFramesOfOneUpdateAreOneDraw()
+        {
+            // Tick runs once a Unity frame: at 60-240 fps, or while the game is held (a room's load hold, a pause), many
+            // frames show the same update. The walker drawn on the room's first update is one update's draw, however many
+            // frames show it (review B444: frames were counted as updates, so a fast player latched "field" here)
+            for (int frame = 0; frame < 4 * (int)SceneHold.SeenUpdates; frame++) SceneHold.Tick(Field(100), SceneHold.SaveBlocked);
+            Run(u => Sphere(u), 101, 300, SceneHold.SaveBlocked);
+            Assert.That(SceneHold.Holds, Is.True);
+        }
+
+        [Test]
         public void AFieldLeaderDrawnLongEnoughKeepsTheField()
         {
             Run(u => Field(u), 100, 100 + SceneHold.SeenUpdates - 1, SceneHold.SaveBlocked);
