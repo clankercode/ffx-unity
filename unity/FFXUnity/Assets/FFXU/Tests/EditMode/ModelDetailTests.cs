@@ -838,7 +838,7 @@ namespace FFXU.Tests.EditMode
             Assert.IsTrue(ProceduralBlink.Supported("c105"));
             Assert.IsTrue(ProceduralBlink.Supported("c106"));
             Assert.IsTrue(ProceduralBlink.Supported("c108"));
-            Assert.IsFalse(ProceduralBlink.Supported("c107")); // Rikku already has txAn blinking
+            Assert.IsTrue(ProceduralBlink.Supported("c107")); // lane B462: Rikku's HD lids (the c007 eye frames cannot drive them)
 
             // Verify real-time speed across 30, 60, and 144 fps, rest restoration, and pause freeze.
             var root = new GameObject("c106_test");

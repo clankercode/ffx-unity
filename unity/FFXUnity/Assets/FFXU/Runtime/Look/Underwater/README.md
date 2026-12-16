@@ -201,6 +201,16 @@ one time: the game's clock, interpolated between its updates (`EffectClock`, as 
 and while the game is paused or a menu holds it, the water holds still. Only the ease in and out runs on real time, so
 a menu over a paused game still finishes it.
 
+### With the camera that draws (lane B462)
+
+Owner report (build 206): after free cam → game cam the overlay "eased" in front of the camera. The game's
+camera-attached effects (the underwater dome among them) are placed at the game's eye; in battle the KO framing
+(`KoFraming`) moves the drawn camera back from that eye, and on the return to Game mode it eased back from zero. Now,
+while the framing moves the game's camera, its attached effects are drawn for the camera that actually draws (the own
+effects camera and cull bypass, as in the own modes: `CameraMath.SendDrawnCamera`/`BypassVfxCull`), and a camera-mode
+switch or a camera cut puts the framing where it is needed at once (`KoFraming.Step`, `snap`). Tests:
+`KoFramingSwitchTests`.
+
 ## What stays the game's
 
 - Its bubbles, spells and particles (the effect draws), drawn on top as before.

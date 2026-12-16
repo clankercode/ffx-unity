@@ -447,7 +447,7 @@ namespace FFXU.Runtime
                 }
                 // lane B425: a KO'd body kept in frame by FFXU's own idle shot (never a game camera that moves)
                 Cameras.KoFraming.Apply(_camera, s, Time.unscaledDeltaTime,
-                    Cameras.CameraModes.Instance is not { } framed || framed.Drawn == Cameras.CameraMode.Game, CloseUp != null);
+                    Cameras.CameraModes.Instance is not { } framed || framed.Drawn == Cameras.CameraMode.Game, CloseUp != null, view.Cut);
             }
             else if (_camera != null)
             {
@@ -1235,6 +1235,8 @@ namespace FFXU.Runtime
         private readonly Dictionary<string, int> _instantiateFails = new();
         /// <summary>Instances claimed for the incoming room, not yet on a live slot (the old picture still uses those).</summary>
         private readonly Dictionary<ushort, ActorNode> _claimed = new();
+        /// <summary>Lane B462: this frame's knocked-out party members' slots (<see cref="KoEyes"/>).</summary>
+        private readonly HashSet<ushort> _koEyes = new();
         private readonly HashSet<ushort> _claimKeep = new();
         private readonly List<ushort> _claimDrop = new();
         private string _claimLevel = "";
@@ -2023,6 +2025,8 @@ namespace FFXU.Runtime
                 _charTexAnim.Read(game, view.Decoded, drawnState.Update, _library?.TextureRequests);
             }
             uint gameUpdate = view.Current?.Update ?? 0;
+            // lane B462: who is knocked out this frame (their eyes are shut)
+            KoEyes.Slots(view.Current, _koEyes);
             int magic = view.Current?.Effects.Magic ?? 0;
             var snapActors = view.Current?.Actors;
             var battleView = UI.Battle.BattleData.Shared.View;
@@ -2298,7 +2302,7 @@ namespace FFXU.Runtime
                     && !ActorStoneLook.IsDefault(n.HsvApplied, n.StoneApplied, n.TintApplied);
                 n.StoneMeshSwaps = ClassicLibrary.MeshSwaps;
                 _stoneLook.Apply(a.Slot, n.Instance, inBattle, Looks.LiveLook.Classic, f.Alpha, view.Cut, ref n.HsvApplied, ref n.StoneApplied, ref n.TintApplied, stoneHolder, stoneForce);
-                _charTexAnim.Apply(a.Slot, n.GameModel, n.Model, n.Instance, _library, ref n.CharTexAnimApplied);
+                _charTexAnim.Apply(a.Slot, n.GameModel, n.Model, n.Instance, _library, ref n.CharTexAnimApplied, _koEyes.Contains(a.Slot));
                 var bones = n.Bones!;
                 if (bones.BoneCount > 0)
                     _poseBatch.Enqueue(bones, a, f.Previous, view.Decoded, actorAlpha, over,
@@ -2328,11 +2332,12 @@ namespace FFXU.Runtime
             // lane B339: keep single-sided skinned cull parity in sync with mirrored bones/bindposes (0 alloc steady state).
             float dt = Time.unscaledDeltaTime;
             bool worldPaused = view.Current?.World.Paused == true;
-            foreach (var n in _actors.Values)
+            foreach (var kv in _actors)
             {
+                var n = kv.Value;
                 if (n.Root != null && n.Root.activeSelf)
                 {
-                    if (n.Blink != null) n.Blink.Tick(gameUpdate, dt, worldPaused);
+                    if (n.Blink != null) { n.Blink.Shut = _koEyes.Contains(kv.Key); n.Blink.Tick(gameUpdate, dt, worldPaused); }
                     if (n.Instance != null)
                         n.MirrorCull.Sync(n.Instance, n.Fader, maybeBoneMirrored: n.Bones == null || n.Bones.HasMirroredBone);
                 }
@@ -4031,6 +4036,18 @@ namespace FFXU.Runtime
         internal string VfxTrace(ushort slot) => _vfxActors.Trace(slot);
 
         internal ClassicLibrary.Instance? ActorModel(ushort slot) => _actors.TryGetValue(slot, out var node) ? node.Instance : null;
+
+        /// <summary>
+        /// B462 review, for the ragdoll self-test's face stills only: what slot <paramref name="slot"/>'s eyes are doing
+        /// this frame (KO eyes on or off, how far its lids are closed and why, the game's own eye layers). Allocates.
+        /// </summary>
+        internal string EyeReport(ushort slot)
+        {
+            if (!_actors.TryGetValue(slot, out var n)) return "no actor";
+            string lids = n.Blink is { } b ? $"lid bones closed {b.LastWeight:F2} (KO shut part {b.ShutWeight:F2})" : "no lid bones";
+            return $"{n.Model} (game {n.GameModel}): KO eyes {(_koEyes.Contains(slot) ? "ON" : "off")}, {lids}, "
+                + $"closed-eye frame drawn {_charTexAnim.ShowsClosedEye(slot)}, game eye layers [{_charTexAnim.DescribeSlot(slot)}]";
+        }
 
         /// <summary>Lane B159: per-room geometry audit counts comparing game drawn state vs FFXU drawn state.</summary>
         internal readonly struct SceneGeometryAudit

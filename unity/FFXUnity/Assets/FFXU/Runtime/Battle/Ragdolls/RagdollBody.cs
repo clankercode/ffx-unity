@@ -24,8 +24,11 @@ namespace FFXU.Runtime.Battle.Ragdolls
         public float Age;
         /// <summary>Lane B345: this body's own number among those lying (its hover height and drift; distinct for bodies down together).</summary>
         public int Seed;
-        /// <summary>Lane B345: under water, settled at its height (nothing added, so it can sleep).</summary>
+        /// <summary>Lane B345: under water, settled at its height (nothing added, so it can sleep). Lane B462: never while the water has a current.</summary>
         public bool Settled;
+        /// <summary>Lane B462: where it floats (level), which the current sways it about; follows it slowly (a push moves it for good).</summary>
+        public Vector3 Anchor;
+        public bool Anchored;
         /// <summary>Lane B425: how often it was woken asleep off the floor since its fall (<see cref="RagdollDirector.Wake"/>).</summary>
         public int Wakes;
 
