@@ -773,10 +773,11 @@ end)
 `StreamingAssets/mods/capture-helper` registers a compact `C x/10` badge (`ffxu.badges.set`, `priority = 100`, gold at
 `0/10` and teal at `1..9/10`) in the shared over-head badge row above each living arena fiend with fewer than 10
 captures, while one of the first three party members has a Capture weapon. Fiends at 10 and enemies the arena doesn't
-list show nothing. Since [API version 32](#api-version-32) (`api = 32`) it also floats **CAPTURED** over a fiend that
-dies captured (`ffxu.float_word`: a soft ring closing in, or a net drawing shut, by its setting *Captured effect*). It
-redraws on `battle_start`, `enemies_changed` and `captures_changed` and does no per-update work. It is off by default;
-Settings › Mods turns it on.
+list show nothing. Since [API version 32](#api-version-32) (`api = 32`) it also floats **CAPTURED 7/10** over a fiend that
+dies captured: the word, then the fiend kind's count after the capture over the arena's maximum (`ffxu.float_word`: a
+soft ring closing in, or a net drawing shut, by its setting *Captured effect*). Two of a kind taken in one hit say
+6/10 and then 7/10. It redraws on `battle_start`, `enemies_changed` and `captures_changed` and does no per-update work.
+It is off by default; Settings › Mods turns it on.
 
 All mod windows (`ModWindows`) and retained HUD groups (`ModHudView`) share `HudAvoidance`: each standing HUD piece
 (command menu, tabs, help box, party HP, CTB bar, battle camera bar, boss bar, minimap, FPS HUD, booster badges, and
@@ -1620,11 +1621,16 @@ shown in Cinzel, upper case. The optional `spec` table:
 
 ### The bundled mod: Capture helper
 
-The bundled `capture-helper` uses it to say **CAPTURED** when a fiend dies captured. The game counts a capture as
+The bundled `capture-helper` uses it to say **CAPTURED 7/10** when a fiend dies captured (lane B452: the count after
+the capture over `ffxu.state.arena.max`). The game counts a capture as
 the fiend dies (`MsDamageCheckDeath`), and the host reads the arena's counts before the battler list, so the mod
 knows by `enemies_changed` that a tracked fiend is gone and that its arena row's count rose. A mod can tell a capture
 the same way: remember each fiend's `arena_id` and `captures` while it lives; when it is dead or gone and
-`ffxu.state.arena.captures[arena_id + 1]` is higher, that is a capture.
+`ffxu.state.arena.captures[arena_id + 1]` is higher, that is a capture. Which capture it was: a row owes one word for
+each capture not yet said, so its count is compared with both the dying fiend's count when it was last seen alive and
+the last count a word named. Two of a kind at 5 taken in one hit (5 to 7) say 6/10 and then 7/10, in battler order;
+a kind captured twice in one battle gets its word each time; the capture that fills a row says 10/10. A float word
+takes 16 characters at most (`CAPTURED 10/10` is 14): longer or unusable numbers give the word alone.
 
 Its setting *Captured effect* (Settings › Mods) picks the word's style: *Soft ring* (`"ring"`, the default) or *Net*
 (`"net"`). The word itself is the default one: teal, 30 px, held for 0.9 s.
