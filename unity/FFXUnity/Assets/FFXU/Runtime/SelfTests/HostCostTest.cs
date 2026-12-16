@@ -143,9 +143,9 @@ namespace FFXU.Runtime
                         yield return null;
                         if (Time.realtimeSinceStartupAsDouble < nextTrace) continue;
                         nextTrace = Time.realtimeSinceStartupAsDouble + 2;
-                        Debug.Log(WaitLine(host, entry, "field wait", fieldAt));
+                        Debug.Log(WaitLine(host, entry, "field wait", fieldAt, null));
                     }
-                    if (Late()) { Finish(false, $"the field never came back ({WaitLine(host, entry, "field wait", fieldAt)})"); yield break; }
+                    if (Late()) { Finish(false, $"the field never came back ({WaitLine(host, entry, "field wait", fieldAt, null)})"); yield break; }
                     Stage($"host-cost {entry} battle", 60, "the battle to start");
                     var b = (GameSettings.Arg("host-cost-battle") ?? "3,0,0").Split(',');
                     if (b.Length != 3 || !int.TryParse(b[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out int field)
@@ -162,21 +162,26 @@ namespace FFXU.Runtime
                     double askedAt = Time.realtimeSinceStartupAsDouble;
                     nextTrace = askedAt + 2;
                     string answer = "";
+                    // B456 review: every answer read is kept here for the trace; the queue is read in one place only, so
+                    // the trace line can never take a refusal the wait has not seen.
+                    var answers = new List<string>();
                     while (!Late() && !(host.View.Current is { } w && w.World.Battle && StateView3D.Instance?.MapLevel == w.World.Level
                         && StateView3D.Instance.ModelsPending == 0))
                     {
                         yield return null;
                         // The game thread answers the request in this queue: a refusal, or a battle it gave up waiting for,
                         // ends the wait at once, with the game's state beside it (the stall used to sit out its whole 60 s).
-                        answer = Refused(game.RequestResults());
+                        string[] read = game.RequestResults();
+                        answers.AddRange(read);
+                        answer = Refused(read);
                         if (answer.Length > 0) break;
                         if (Time.realtimeSinceStartupAsDouble < nextTrace) continue;
                         nextTrace = Time.realtimeSinceStartupAsDouble + 2;
-                        Debug.Log(WaitLine(host, entry, "battle wait", askedAt));
+                        Debug.Log(WaitLine(host, entry, "battle wait", askedAt, answers));
                     }
                     if (answer.Length > 0)
-                    { Finish(false, $"the battle was not started: {answer} ({WaitLine(host, entry, "battle wait", askedAt)})"); yield break; }
-                    if (Late()) { Finish(false, $"the battle never started ({WaitLine(host, entry, "battle wait", askedAt)})"); yield break; }
+                    { Finish(false, $"the battle was not started: {answer} ({WaitLine(host, entry, "battle wait", askedAt, answers)})"); yield break; }
+                    if (Late()) { Finish(false, $"the battle never started ({WaitLine(host, entry, "battle wait", askedAt, answers)})"); yield break; }
                     yield return Wait(1.2, () => Fight(host));
                 }
                 game.SetSpeed(speed);
@@ -221,9 +226,10 @@ namespace FFXU.Runtime
         /// <summary>
         /// Lane B456: the state a wait for the field or for a battle looks at, for the log (every 2 s while it waits, and
         /// in its failure line): the game's battle flag and level, what the 3D view has loaded and still waits for, the
-        /// room's own loading flags, who has control, and the game thread's answers to requests made since.
+        /// room's own loading flags, who has control, and the game thread's answers to requests made since (as the battle
+        /// wait read them: this line never reads the queue itself, B456 review).
         /// </summary>
-        private static string WaitLine(GameHost host, string entry, string what, double since)
+        private static string WaitLine(GameHost host, string entry, string what, double since, List<string>? answers)
         {
             var s = host.View.Current;
             var view = StateView3D.Instance;
@@ -236,7 +242,7 @@ namespace FFXU.Runtime
                 .Append(" sceneLoading=").Append(w?.SceneLoading).Append(" mapLoading=").Append(w?.MapLoading)
                 .Append(" control=").Append(w?.PlayerControl).Append(" paused=").Append(w?.Paused).Append(" update=").Append(s?.Update)
                 .Append(" speed=").Append((host.Game?.Speed ?? 0).ToString("0.##", CultureInfo.InvariantCulture)).Append(" event=").Append(w?.Event)
-                .Append("; requests: ").Append(string.Join(" | ", host.Game?.RequestResults() ?? Array.Empty<string>()));
+                .Append("; requests: ").Append(answers == null ? "" : string.Join(" | ", answers));
             return line.ToString();
         }
 
