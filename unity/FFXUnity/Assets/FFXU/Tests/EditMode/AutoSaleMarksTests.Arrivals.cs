@@ -63,6 +63,7 @@ namespace FFXU.Tests
             store.SetSaveIdentity("dev-9");
             var twin = new GearFingerprint(0x21, 0, false, 2, 0x8002, 0xffff, 0xffff, 0xffff);   // the same weapon, another ability
             store.SetMark(At(3, Sword), EquipmentMark.ForSale);
+            store.Remember(twin);   // a kind on the list whose held piece the player left unmarked
             var w = new AutoSaleWatch(store);
             var table = new byte[AutoSaleWatch.TableBytes];
             Put(table, 3, 0x21, slots: 2, abilities: new ushort[] { 0x8001 });

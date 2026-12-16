@@ -306,8 +306,9 @@ namespace FFXU.Runtime.EquipmentMarks
         }
 
         /// <summary>
-        /// Whether the table holds more copies of the piece at <paramref name="o"/> (a record's offset in
-        /// <paramref name="table"/>) than it did when the exchange began. Only a look in an exchange calls it.
+        /// Whether the table holds more copies of the piece now at <paramref name="o"/> (a record's offset in
+        /// <paramref name="table"/>: the piece that came in) than it did when the exchange began. Only a look in
+        /// an exchange calls it.
         /// </summary>
         private bool Gained(byte[] table, int o)
         {
@@ -315,8 +316,10 @@ namespace FFXU.Runtime.EquipmentMarks
             for (int i = 0; i < Slots; i++)
             {
                 int p = i * RecordBytes;
+                // Both counts go by the piece that came in: the one that stood there has left, and may have been
+                // one of a pair.
                 if (table[p + 2] != 0 && SamePiece(table, o, table, p)) now++;
-                if (_exchangeRef[p + 2] != 0 && SamePiece(_exchangeRef, o, _exchangeRef, p)) before++;
+                if (_exchangeRef[p + 2] != 0 && SamePiece(table, o, _exchangeRef, p)) before++;
             }
             return now > before;
         }
