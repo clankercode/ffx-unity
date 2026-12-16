@@ -133,7 +133,7 @@ namespace FFXU.Modding
         // ---- ffxu.ui.window -----------------------------------------------------------------------------------------
 
         private static readonly string[] AnchorNames = { "top_left", "top", "top_right", "left", "center", "right", "bottom_left", "bottom", "bottom_right", "under_minimap" };
-        private static readonly string[] KindNames = { "text", "row", "bar", "image", "button", "list", "space", "tabs", "section", "cards" };
+        private static readonly string[] KindNames = { "text", "row", "bar", "image", "button", "list", "space", "tabs", "section", "cards", "table" };
         private static readonly string[] AlignNames = { "left", "center", "right" };
         private static readonly string[] WindowStyleNames = { "default", "blitz" };
 
@@ -160,7 +160,7 @@ namespace FFXU.Modding
                 if (m.Windows.Count >= MaxWindows) throw new ScriptRuntimeException($"ffxu.ui.window: a mod has {MaxWindows} windows at most");
                 w = new ModWindow { ModId = m.Id, Id = id, Order = ++_windowOrder };
             }
-            ReadWindow(m, w, spec);
+            ReadWindow(m, w, spec, added);
             if (added) { m.Windows.Add(w); _windows.Add(w); WindowsVersion++; }
             return DynValue.True;
         }
@@ -181,7 +181,7 @@ namespace FFXU.Modding
             return true;
         }
 
-        private void ReadWindow(Mod m, ModWindow w, Table spec)
+        private void ReadWindow(Mod m, ModWindow w, Table spec, bool added)
         {
             var anchor = (ModAnchor)Choice(spec, "anchor", AnchorNames, (int)ModAnchor.TopRight, new Where("ffxu.ui.window"));
             string area = Text(spec, "area", "safe");
@@ -227,14 +227,21 @@ namespace FFXU.Modding
             var onFold = m.Manifest.Api >= 27 ? spec.Get("on_fold") : DynValue.Nil;
             if (!onFold.IsNil() && onFold.Type != DataType.Function && onFold.Type != DataType.ClrFunction)
                 throw new ScriptRuntimeException("ffxu.ui.window: on_fold must be a function");
+            // Lane B422 (API 35): the window's [×] with on_close, and its place remembered across closes (remember).
+            bool closable = m.Manifest.Api >= 35 && !bare && title.Length > 0 && spec.Get("closable").CastToBool();
+            bool remember = m.Manifest.Api >= 35 && draggable && spec.Get("remember").CastToBool();
+            var onClose = m.Manifest.Api >= 35 ? spec.Get("on_close") : DynValue.Nil;
+            if (!onClose.IsNil() && onClose.Type != DataType.Function && onClose.Type != DataType.ClrFunction)
+                throw new ScriptRuntimeException("ffxu.ui.window: on_close must be a function");
             if (w.Anchor != anchor || w.Full != (area == "full") || w.X != x || w.Y != y || w.Width != width || w.Height != height
                 || w.Show != show || w.Follow != follow || w.AvoidHud != avoidHud || w.Bare != bare || w.Style != style
-                || w.Title != title || w.Collapsible != collapsible || w.Draggable != draggable || w.MaxHeight != maxHeight)
+                || w.Title != title || w.Collapsible != collapsible || w.Draggable != draggable || w.MaxHeight != maxHeight
+                || w.Closable != closable)
             {
                 bool bareChanged = w.Bare != bare || w.Style != style;
                 w.Anchor = anchor; w.Full = area == "full"; w.X = x; w.Y = y; w.Width = width; w.Height = height;
                 w.Show = show; w.Follow = follow; w.AvoidHud = avoidHud; w.Bare = bare; w.Style = style; w.Title = title;
-                w.Collapsible = collapsible; w.Draggable = draggable; w.MaxHeight = maxHeight;
+                w.Collapsible = collapsible; w.Draggable = draggable; w.MaxHeight = maxHeight; w.Closable = closable;
                 w.LayoutDirty = true;
                 if (bareChanged)
                 {
@@ -245,10 +252,22 @@ namespace FFXU.Modding
             w.OnKey = onKey.IsNil() ? null : onKey;
             w.OnFold = onFold.IsNil() || !collapsible ? null : onFold;
             w.OnMove = onMove.IsNil() ? null : onMove;
+            w.OnClose = onClose.IsNil() ? null : onClose;
+            if (!remember && w.Remember) ForgetPlace(m.Id, w.Id);
+            w.Remember = remember;
             if (!draggable)
             {
                 if (w.HasDragPos) { w.HasDragPos = false; w.LayoutDirty = true; }
                 w.HasDragPosAsked = false;
+            }
+            else if (added && remember && !hasDragAsked && RememberedPlace(m.Id, w.Id, out float rx, out float ry))
+            {
+                // Lane B422: opened again where the player left it; from there only a drag, or an ask of the mod's that
+                // changed, moves it (the branch below: the mod asked no place this time, as before the first drag)
+                w.HasDragPos = true;
+                w.DragX = rx;
+                w.DragY = ry;
+                w.LayoutDirty = true;
             }
             else if (hasDragAsked != w.HasDragPosAsked || (hasDragAsked && (Math.Abs(dragAskedX - w.DragPosAskedX) > 0.5f || Math.Abs(dragAskedY - w.DragPosAskedY) > 0.5f)))
             {
@@ -282,7 +301,8 @@ namespace FFXU.Modding
                 if (i >= w.Count) { item.Reset(ModItemKind.Text); w.LayoutDirty = true; }
                 ReadItem(m, w, item, it.Table, i + 1);
                 interactive |= item.Kind == ModItemKind.Button || item.Kind == ModItemKind.List
-                    || item.Kind == ModItemKind.Tabs || item.Kind == ModItemKind.Section || item.Kind == ModItemKind.Cards;
+                    || item.Kind == ModItemKind.Tabs || item.Kind == ModItemKind.Section || item.Kind == ModItemKind.Cards
+                    || item.Kind == ModItemKind.Table;
             }
             if (n != w.Count) { w.Count = n; w.LayoutDirty = true; }
             // review B270: a bare window has no box, so one that took clicks or keys would be an unseen trap over the game
@@ -305,6 +325,8 @@ namespace FFXU.Modding
             int k = Array.IndexOf(KindNames, kindValue.String);
             if (k < 0) throw new ScriptRuntimeException($"{where.Format()}: no kind '{kindValue.String}' ({string.Join(", ", KindNames)})");
             var kind = (ModItemKind)k;
+            if (kind == ModItemKind.Table && m.Manifest.Api < 35)
+                throw new ScriptRuntimeException($"{where.Format()}: '{kindValue.String}' is mod API 35 (mod.toml says api = {m.Manifest.Api})");
             if (kind >= ModItemKind.Tabs && m.Manifest.Api < 28)
                 throw new ScriptRuntimeException($"{where.Format()}: '{kindValue.String}' is mod API 28 (mod.toml says api = {m.Manifest.Api})");
             if (kind != item.Kind) { item.Reset(kind); w.LayoutDirty = true; }
@@ -365,6 +387,9 @@ namespace FFXU.Modding
                 case ModItemKind.Cards:
                     handler = Function(t, "on_select", where);
                     changed |= ReadCardsItem(m, item, t, where);
+                    break;
+                case ModItemKind.Table:
+                    changed |= ReadTableItem(m, item, t, where);
                     break;
             }
             if (item.Text != text || item.Value != value || item.Number != number || item.Color != color || item.Size != size
@@ -497,6 +522,7 @@ namespace FFXU.Modding
                         if (file != item.Text) { item.ImagePath = ImagePath(m, file, where); item.Text = file; changed = true; }
                         break;
                     }
+                    case ModItemKind.Table: changed = ReadTableRows(m, item, value, where, item.Columns.Count); break;
                     case ModItemKind.Space: { double h = Clamp(value.CastToNumber() ?? 0, 0, 400); changed = item.Number != h; item.Number = h; break; }
                     default: changed = Assign(ref item.Text, Clip(value.ToPrintString(), ItemTextLength)); break;
                 }
@@ -1063,32 +1089,35 @@ namespace FFXU.Modding
         /// <summary>The window's places: "password" is mod API 17 (lane B355), "sphere" (the compilation sphere's own screen) API 18 (lane B365).</summary>
         private static ModShow Show(Table spec, int api)
         {
-            bool allowPassword = api >= 17, allowSphere = api >= 18;
+            // Lane B422: "pc_menu" (over FFXU's Esc menu) is mod API 35.
+            bool allowPassword = api >= 17, allowSphere = api >= 18, allowPc = api >= 35;
             var v = spec.Get("show");
             if (v.IsNil()) return ModShow.Field | ModShow.Battle;
             var show = ModShow.None;
-            if (v.Type == DataType.String) show = ShowName(v.String, allowPassword, allowSphere);
+            if (v.Type == DataType.String) show = ShowName(v.String, allowPassword, allowSphere, allowPc);
             else if (v.Type == DataType.Table)
             {
                 int n = v.Table.Length;
-                if (n > 16) throw Bad(allowPassword, allowSphere);
+                if (n > 16) throw Bad(allowPassword, allowSphere, allowPc);
                 for (int i = 1; i <= n; i++)
                     show |= v.Table.Get(i).Type == DataType.String
-                        ? ShowName(v.Table.Get(i).String, allowPassword, allowSphere)
-                        : throw Bad(allowPassword, allowSphere);
+                        ? ShowName(v.Table.Get(i).String, allowPassword, allowSphere, allowPc)
+                        : throw Bad(allowPassword, allowSphere, allowPc);
             }
-            else throw Bad(allowPassword, allowSphere);
+            else throw Bad(allowPassword, allowSphere, allowPc);
             return show;
 
-            static ScriptRuntimeException Bad(bool pw, bool sphere) =>
+            static ScriptRuntimeException Bad(bool pw, bool sphere, bool pc) =>
                 new ScriptRuntimeException("ffxu.ui.window: show must be \"field\", \"battle\", \"menus\""
-                    + (pw ? ", \"password\"" : "") + (sphere ? ", \"sphere\"" : "") + ", \"always\" or a table of them");
-            static ModShow ShowName(string s, bool pw, bool sphere) => s switch
+                    + (pw ? ", \"password\"" : "") + (sphere ? ", \"sphere\"" : "") + (pc ? ", \"pc_menu\"" : "")
+                    + ", \"always\" or a table of them");
+            static ModShow ShowName(string s, bool pw, bool sphere, bool pc) => s switch
             {
                 "field" => ModShow.Field, "battle" => ModShow.Battle, "menus" => ModShow.Menus, "always" => ModShow.Always,
                 "password" when pw => ModShow.Password,
                 "sphere" when sphere => ModShow.Sphere,
-                _ => throw Bad(pw, sphere),
+                "pc_menu" when pc => ModShow.PcMenu,
+                _ => throw Bad(pw, sphere, pc),
             };
         }
     }

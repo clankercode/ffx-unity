@@ -62,6 +62,16 @@ namespace FFXU.Runtime.Cameras
         public double CostMs { get; private set; }
         /// <summary>For the self-check: the third-person orbit's yaw (degrees, Unity's) and zoom.</summary>
         internal float OrbitYaw { get => _yaw; set => _yaw = value; }
+
+        /// <summary>Self-tests (lane B445): put the drawn free camera at <paramref name="position"/>, looking at <paramref name="target"/>.</summary>
+        internal void PlaceFreeForTest(Vector3 position, Vector3 target)
+        {
+            var look = Quaternion.LookRotation(target - position).eulerAngles;
+            _freePosition = position;
+            _yaw = Mathf.Repeat(look.y, 360);
+            _pitch = Mathf.Clamp(Normal(look.x), -89f, 89f);
+            _freeFromCamera = false;
+        }
         internal float Zoom { get => _zoom; set => _zoom = Mathf.Clamp(value, MinZoom, MaxZoom); }
         /// <summary>The walk mesh's floor field of the room is known (the boom's wall clamp works).</summary>
         internal bool HasWalls => _walk != null;
@@ -92,7 +102,17 @@ namespace FFXU.Runtime.Cameras
         internal const string Section = "Camera";
         private const float DefaultHeight = 18, FreeSpeed = 60, FastFactor = 4, LookDegreesPerPixel = .14f, PadLookDegrees = 150;
         private const float MinZoom = ThirdPersonView.MinZoom, MaxZoom = ThirdPersonView.MaxZoom, ThirdFov = 50, FirstFov = 70, SettleSeconds = .5f;
+        // the shared pitch limits First and Third look with; the free camera takes its own, wider ones (PitchLimits)
         private const float MinPitch = -35, MaxPitch = 75;
+
+        /// <summary>
+        /// The pitch limits a mode's look uses. Unity pitch is positive looking down, so the negative bound is how far
+        /// up the view can point. The free camera takes nearly the whole range now (the owner, 2026-12-16: it had a
+        /// locked maximum angle and he wants to point it more "up"): 89 degrees each way, one short of vertical so the
+        /// view never flips. First and Third keep the old limits; Third still narrows them again for its boom.
+        /// </summary>
+        internal static (float Min, float Max) PitchLimits(CameraMode mode) =>
+            mode == CameraMode.Free ? (-89f, 89f) : (MinPitch, MaxPitch);
         /// <summary>The third-person boom at zoom 1, in leader heights (3.2 at first; the owner asked for 3× that, then
         /// a third of that again, 2026-12-05 evening: "it's very far away a lot of the time"). The distance row and the
         /// wheel take it from 0.45× to 10×. A third of the distance, not of the factor: the 9.6 was in heights of every
@@ -272,7 +292,7 @@ namespace FFXU.Runtime.Cameras
             var scene = new CameraMath.Scene
             {
                 Battle = s.World.Battle,
-                PlayerControl = s.World.PlayerControl,
+                PlayerControl = SceneHold.PlayerControl(s.World), // lane B444: a held scene (a recorded sphere) is a scene
                 Menu = MenuUp(s),
                 Movie = Media.MovieView.Instance?.PictureVisible == true,
                 Scene3d = s.Camera.Scene3d,
@@ -331,11 +351,11 @@ namespace FFXU.Runtime.Cameras
             // (e.g. Sanubia's sand sphere, rain, snow, infinite shells) and drawMdl 0x10 winding tests match the drawn camera
             SyncOwnVfxCamera(host.Game, effective, camera);
             // lane B41: with the camera lock on, First person stays through talks and scenes; the leader is turned only while the player walks
-            TurnLeader(s.World.PlayerControl ? effective : CameraMode.Game, host);
+            TurnLeader(SceneHold.PlayerControl(s.World) ? effective : CameraMode.Game, host);
             // the input turn for the next frame's poll: the view's forward taken into the game camera's
             // (lane B41: only while the player walks: with the camera lock on, a talk's choices keep their own arrows)
             GameInput.OwnModeDrawn = effective is CameraMode.Third or CameraMode.First;
-            GameInput.Turn = effective is CameraMode.Third or CameraMode.First && s.World.PlayerControl
+            GameInput.Turn = effective is CameraMode.Third or CameraMode.First && SceneHold.PlayerControl(s.World)
                 ? CameraMath.TurnFor(CameraMath.Flat(camera.transform.forward), CameraMath.Flat(camera.transform.right), GameForward, GameRight)
                 : GameInput.TurnIdentity;
             long camTicks = System.Diagnostics.Stopwatch.GetTimestamp() - began;
@@ -549,8 +569,9 @@ namespace FFXU.Runtime.Cameras
 
         // ---- looking and moving -------------------------------------------------------------------------------------
 
-        /// <summary>The look this frame from the mouse (moved while locked) and the right stick.</summary>
-        private void Look(float dt)
+        /// <summary>The look this frame from the mouse (moved while locked) and the right stick, clamped to the
+        /// looking mode's own pitch limits (lane B458: the free camera takes nearly the whole range).</summary>
+        private void Look(float dt, (float Min, float Max) pitch)
         {
             var mouse = Mouse.current;
             if (mouse != null && _locked)
@@ -565,14 +586,14 @@ namespace FFXU.Runtime.Cameras
                 if (r.sqrMagnitude > .04f) { _yaw += r.x * PadLookDegrees * dt; _pitch -= r.y * PadLookDegrees * .6f * dt; }
             }
             _yaw = Mathf.Repeat(_yaw, 360);
-            _pitch = Mathf.Clamp(_pitch, MinPitch, MaxPitch);
+            _pitch = Mathf.Clamp(_pitch, pitch.Min, pitch.Max);
         }
 
         private void Free(GameHost host, Camera camera, float dt, bool input)
         {
             if (input)
             {
-                Look(dt);
+                Look(dt, PitchLimits(CameraMode.Free));
                 var k = Keyboard.current;
                 var move = Vector3.zero;
                 bool fast = false;
@@ -605,7 +626,7 @@ namespace FFXU.Runtime.Cameras
         {
             if (input)
             {
-                Look(dt);
+                Look(dt, PitchLimits(CameraMode.Third));
                 if (Wheel() is var wheel && wheel != 0) _zoom = ThirdPersonView.WheelZoom(_zoom, wheel);
             }
             EnsureWalk(s);
@@ -645,7 +666,7 @@ namespace FFXU.Runtime.Cameras
 
         private void First(Camera camera, float dt, bool input, GameStateView view)
         {
-            if (input) Look(dt);
+            if (input) Look(dt, PitchLimits(CameraMode.First));
             var eye = LeaderPosition + Vector3.up * (LeaderHeight * .9f);
             if (_leader != null && _leader.Bones.Count > 0)
             {
