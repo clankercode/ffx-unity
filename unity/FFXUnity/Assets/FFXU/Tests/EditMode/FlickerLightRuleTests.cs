@@ -812,5 +812,186 @@ namespace FFXU.Tests.EditMode
             Assert.That(clf.IsFlickering("mtgz07-fp3"), Is.True, "mixed 3D mushroom glow + flat flares must not be disqualified as a flat water ripple");
             Assert.That(clf.IsFlickering("ptkl10-fp43"), Is.True, "compact dancing torch flame must stay stably picked on Path 2");
         }
+
+        // Lane B423: mtgz07 as the live run showed it. The mushroom glow (fp7) pulses on one persistent draw and throws
+        // short-lived flare particles, each a new ppp object, so a new draw key (the program in the low word, the object
+        // in the high). The flare program is fp0's too, whose bubbles rise at game speed. A particle drawn in the update
+        // it dies has no owner: fxowner resolves owners at the update's end.
+        private const uint GlowProg = 0x1001, FlareProg = 0x3000, Glow8Prog = 0x4001;
+        private static readonly Vector3 GlowAt = new Vector3(182f, 51f, 288f);
+        private static readonly Vector3 BubbleAt = new Vector3(40f, 10f, 120f);
+        private static readonly Vector3 Glow8At = new Vector3(120f, 51f, 288f);
+
+        private static ulong KeyOf(uint prog, uint obj) => ((ulong)obj << 32) | prog;
+
+        private sealed class MtgzScene
+        {
+            public readonly System.Collections.Generic.List<SyntheticDraw> Draws = new System.Collections.Generic.List<SyntheticDraw>();
+            public readonly System.Collections.Generic.List<uint> Owners = new System.Collections.Generic.List<uint>();
+            public readonly System.Collections.Generic.List<string> Kinds = new System.Collections.Generic.List<string>();
+
+            public void Add(string kind, uint owner, SyntheticDraw d)
+            {
+                Kinds.Add(kind);
+                Owners.Add(owner);
+                Draws.Add(d);
+            }
+        }
+
+        private static MtgzScene Mtgz07At(uint u, bool fp8Pulses, bool loneFlare, bool loneBubble)
+        {
+            var s = new MtgzScene();
+            float pulse = 0.5f + 0.35f * Mathf.Sin(u * 0.5f);
+            s.Add("glow", FieldOwner(7), new SyntheticDraw
+            {
+                Key = KeyOf(GlowProg, 0x5000), Flags = 0xA, Texture = "glow_crystal", Center = GlowAt, Width = 12f, Height = 16f,
+                Colour = new Color(0.4f * pulse, 0.3f * pulse, 0.8f * pulse, 0.5f),
+            });
+            // one flare an update, each 4 updates long: owned for 3, then drawn once more without an owner as it dies
+            for (uint born = u - 3; born <= u; born++)
+            {
+                uint age = u - born;
+                s.Add(age == 3 ? "flare-dying" : "flare", age == 3 ? 0u : FieldOwner(7), new SyntheticDraw
+                {
+                    Key = KeyOf(FlareProg, 0x10000 + born), Flags = 0xA, Texture = "flare",
+                    Center = GlowAt + new Vector3(0.5f * age, 1f, 0f), Width = 3f, Height = 3f,
+                    Colour = new Color(0.3f, 0.3f, 0.5f, 0.5f),
+                });
+            }
+            // fp0's bubble, on the flare program, rising (game speed)
+            s.Add("bubble", FieldOwner(0), new SyntheticDraw
+            {
+                Key = KeyOf(FlareProg, 0x900000 + u / 8), Flags = 0xA, Texture = "bubble",
+                Center = BubbleAt + new Vector3(0f, (u % 8) * 4f, 0f), Width = 2f, Height = 2f,
+                Colour = new Color(0.3f, 0.4f, 0.5f, 0.5f),
+            });
+            // a flare born and gone within one update: never seen with an owner
+            if (loneFlare)
+                s.Add("flare-lone", 0u, new SyntheticDraw
+                {
+                    Key = KeyOf(FlareProg, 0x700000 + u), Flags = 0xA, Texture = "flare", Center = GlowAt + new Vector3(0f, 2f, 0f),
+                    Width = 3f, Height = 3f, Colour = new Color(0.3f, 0.3f, 0.5f, 0.5f),
+                });
+            // the same for a bubble, by the bubbles: game speed
+            if (loneBubble)
+                s.Add("bubble-lone", 0u, new SyntheticDraw
+                {
+                    Key = KeyOf(FlareProg, 0x600000 + u), Flags = 0xA, Texture = "bubble", Center = BubbleAt + new Vector3(0f, 3f, 0f),
+                    Width = 2f, Height = 2f, Colour = new Color(0.3f, 0.4f, 0.5f, 0.5f),
+                });
+            if (fp8Pulses)
+            {
+                float p8 = 0.5f + 0.35f * Mathf.Sin(u * 0.4f);
+                s.Add("glow8", FieldOwner(8), new SyntheticDraw
+                {
+                    Key = KeyOf(Glow8Prog, 0x5100), Flags = 0xA, Texture = "glow_crystal", Center = Glow8At, Width = 12f, Height = 16f,
+                    Colour = new Color(0.4f * p8, 0.3f * p8, 0.8f * p8, 0.5f),
+                });
+            }
+            return s;
+        }
+
+        private static MtgzScene FeedMtgz07(EffectDrawView view, Texture2D tex, uint u, double speed,
+            bool fp8Pulses = false, bool loneFlare = false, bool loneBubble = false)
+        {
+            var s = Mtgz07At(u, fp8Pulses, loneFlare, loneBubble);
+            var wire = MakeWire(u, s.Draws.ToArray());
+            Assert.That(view.Capture.Decode(wire, wire.Length), Is.True);
+            view.AtOneTakeForTest("/map/mtgz/mtgz07/", s.Owners.ToArray(), u, tex, null, speed);
+            return s;
+        }
+
+        private static bool HeldKind(string kind) => kind.StartsWith("glow", StringComparison.Ordinal) || kind.StartsWith("flare", StringComparison.Ordinal);
+
+        [Test]
+        public void HeldLightStaysHeldForEveryParticleAtX3AfterAnX1Hold()
+        {
+            AlwaysAtOne.Forced = true;
+            var view = new EffectDrawView();
+            var tex = new Texture2D(1, 1);
+            try
+            {
+                for (uint u = 100; u < 160; u++) FeedMtgz07(view, tex, u, 1);
+                Assert.That(view.IsAtOneForCensus("mtgz07-fp7"), Is.True, "the glow is found at ×1");
+                Assert.That(view.IsAtOneForCensus("mtgz07-fp0"), Is.False, "the bubbles stay at game speed");
+                // 740 updates at ×3: more dying flares (each a new draw key) than B331's 512-key memory held
+                int dying = 0, leaked = 0, bubblesHeld = 0;
+                uint firstLeak = 0;
+                for (uint u = 160; u < 900; u++)
+                {
+                    var s = FeedMtgz07(view, tex, u, 3);
+                    for (int i = 0; i < s.Kinds.Count; i++)
+                    {
+                        bool skips = view.AtOneSkipsDrawForTest(i);
+                        if (s.Kinds[i] == "flare-dying") dying++;
+                        if (HeldKind(s.Kinds[i]) && !skips)
+                        {
+                            leaked++;
+                            if (firstLeak == 0) firstLeak = u;
+                        }
+                        else if (!HeldKind(s.Kinds[i]) && skips) bubblesHeld++;
+                    }
+                }
+                Assert.That(dying, Is.GreaterThan(512));
+                Assert.That(leaked, Is.EqualTo(0),
+                    $"{leaked} draw(s) of the held glow went to the game's clock at ×3 (first at update {firstLeak})");
+                Assert.That(bubblesHeld, Is.EqualTo(0), "the bubbles sharing the flare program stay at game speed");
+                Assert.That(view.IsAtOneForCensus("mtgz07-fp7"), Is.True, "still held after 740 updates at ×3");
+                Assert.That(view.AtOneShown().Draws, Is.GreaterThan(0));
+            }
+            finally
+            {
+                view.DisposeForTest();
+                UnityEngine.Object.DestroyImmediate(tex);
+            }
+        }
+
+        [Test]
+        public void TransientFlareAndANewlyFoundLightDoNotDropTheHold()
+        {
+            AlwaysAtOne.Forced = true;
+            var view = new EffectDrawView();
+            var tex = new Texture2D(1, 1);
+            try
+            {
+                for (uint u = 100; u < 160; u++) FeedMtgz07(view, tex, u, 1);
+                Assert.That(view.IsAtOneForCensus("mtgz07-fp7"), Is.True, "the glow is found at ×1");
+                // at ×3: flares born and gone within one update by the glow, bubbles likewise by the bubbles, and a second
+                // light (fp8) that starts pulsing at ×3 and is found there
+                int leaked = 0, bubblesHeld = 0, lone = 0;
+                uint firstLeak = 0, fp8HeldAt = 0;
+                for (uint u = 160; u < 400; u++)
+                {
+                    var s = FeedMtgz07(view, tex, u, 3, fp8Pulses: u >= 200, loneFlare: u % 5 == 0, loneBubble: u % 7 == 0);
+                    for (int i = 0; i < s.Kinds.Count; i++)
+                    {
+                        bool skips = view.AtOneSkipsDrawForTest(i);
+                        if (s.Kinds[i] == "glow8")
+                        {
+                            if (skips && fp8HeldAt == 0) fp8HeldAt = u;
+                            continue;
+                        }
+                        if (s.Kinds[i] == "flare-lone") lone++;
+                        if (HeldKind(s.Kinds[i]) && !skips)
+                        {
+                            leaked++;
+                            if (firstLeak == 0) firstLeak = u;
+                        }
+                        else if (!HeldKind(s.Kinds[i]) && skips) bubblesHeld++;
+                    }
+                }
+                Assert.That(lone, Is.GreaterThan(40));
+                Assert.That(fp8HeldAt, Is.Not.EqualTo(0u), "the light that starts pulsing at ×3 is found and held");
+                Assert.That(leaked, Is.EqualTo(0),
+                    $"{leaked} draw(s) of the held glow went to the game's clock (first at update {firstLeak}; fp8 held from {fp8HeldAt})");
+                Assert.That(bubblesHeld, Is.EqualTo(0), "bubbles (owned or not) stay at game speed");
+                Assert.That(view.IsAtOneForCensus("mtgz07-fp7"), Is.True);
+            }
+            finally
+            {
+                view.DisposeForTest();
+                UnityEngine.Object.DestroyImmediate(tex);
+            }
+        }
     }
 }
