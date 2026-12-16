@@ -93,6 +93,8 @@ namespace FFXU.Modding
         private ModsPage.Row[] _footerRows;
         private bool _cardsPublished;
         private bool _wasBattle, _readFirst, _wasPasswordEntry;
+        private long _battleStartUpdate, _traceLastCount = -1;
+        private string _traceLast = "";
         private double _battleStarted;
         private string _mapNameLanguage = "";
         private readonly ModMenuTracker _menus = new ModMenuTracker();
@@ -582,6 +584,7 @@ namespace FFXU.Modding
             Screen2(s);
             HidePanels(s);
             BoundKeys();
+            bool battleStarted = false;
             if (newUpdate)
             {
                 deltaUpdates = _lastUpdate >= 0 && s.Update > _lastUpdate ? s.Update - _lastUpdate : 1;
@@ -594,13 +597,18 @@ namespace FFXU.Modding
                     _host.Fire(ModEvent.MapLoaded, _state.Map, _state.MapName);
                     _host.Fire(ModEvent.RoomEnter, _state.Map, _state.Entrance, _state.MapName);
                 }
-                bool battleStarted = false;
                 if (_state.Battle != _wasBattle)
                 {
                     _wasBattle = _state.Battle;
-                    if (_state.Battle) { battleStarted = true; _battleStarted = _state.GameTime; _host.Fire(ModEvent.BattleStart); }
+                    if (_state.Battle)
+                    {
+                        battleStarted = true; _battleStarted = _state.GameTime; _battleStartUpdate = s.Update;
+                        _damage.BattleStarted(); // lane B472: the last battle's numbers are no blows of this one
+                        _host.Fire(ModEvent.BattleStart);
+                    }
                     else
                     {
+                        if (DamageTrace.On) DamageTrace.Log(_traceLast + " (the last in-battle numbers, before battle_end)");
                         string result = _outcome.Take();
                         Debug.Log("ffx mods: battle_end " + _outcome.Why);
                         _host.Fire(ModEvent.BattleEnd, Math.Max(0, _state.GameTime - _battleStarted), result);
@@ -655,7 +663,7 @@ namespace FFXU.Modding
                 _hudViewForWords = HudViewOnlyForWords(groups, badges);
                 _hudView = NewHudView();
             }
-            _hudView?.Tick(s, baseHidden || nameEntryOpen || _sphereOpen, _state.Battle, mainMenu, now, _state.Paused, _windows);
+            _hudView?.Tick(s, baseHidden || nameEntryOpen || _sphereOpen, _state.Battle, mainMenu, now, _state.Paused, _windows, battleStarted);
             CountFloatWords();
             if (WordTrace) TraceWords(s, deltaUpdates, baseHidden || nameEntryOpen || _sphereOpen, now);
             if (HudViewGoes(_hudView != null, ref _hudViewForWords, _host.HudGroups.Count, _host.Badges.Badges.Count,
@@ -1079,6 +1087,8 @@ namespace FFXU.Modding
         /// letter, whether the open command can aim at it, its turn counter and statuses from the view, and its HP and MP
         /// from the snapshot; an enemy's HP only once Sensor or Scan has shown it. How the battle ends is read from the
         /// snapshot's existing battlers (<see cref="BattleOutcome"/>).</summary>
+        private readonly SlotHolders _slots = new SlotHolders(); // lane B472
+
         private void Battlers(Snapshot s)
         {
             var list = _state.Battlers;
@@ -1092,6 +1102,7 @@ namespace FFXU.Modding
                 _state.BattleHelp = false;
                 _state.Sensor = false;
                 _state.NoOverkill = false;
+                _slots.Reset(); // lane B472: a battle's slots are all new
                 Array.Clear(_scanned, 0, _scanned.Length);
                 return;
             }
@@ -1106,6 +1117,7 @@ namespace FFXU.Modding
                 if (b.Exists) _outcome.Battler(b.Index, b.Index >= BattlerInfo.FirstMonster, b.Dead || b.Hp <= 0);
             _outcome.EndUpdate(s.Menus.BattleEnd.Open);
             int n = 0;
+            _slots.BeginUpdate(); // lane B472
             var v = data.View;
             _state.ActingActor = data.Available && v.InBattle && v.ActingActor != BattleView.NoActor ? v.ActingActor : -1;
             _state.ActingCommand = data.Available && v.InBattle && v.ActingCommand != 0xffff ? v.ActingCommand : -1;
@@ -1184,12 +1196,27 @@ namespace FFXU.Modding
                 }
             }
             if (list.Count > n) list.RemoveRange(n, list.Count - n);
+            // lane B472: another monster in an enemy slot (or a raised one) is a new target: the old one's floats go
+            for (int i = 0; i < list.Count; i++)
+                if (_slots.Note(list[i].Index, list[i].MonsterId, list[i].Dead)) _hudView?.BattlerReplaced(list[i].Index);
+            _slots.EndUpdate();
             _state.Turn = v.ActingActor != BattleView.NoActor ? v.ActingActor : s.Menus.BattleWindow != 0 ? s.Menus.BattleCharacter : -1;
             for (int i = 0; i < list.Count; i++)
             {
                 var mb = list[i];
                 bool acting = mb.Index == _state.Turn;
                 if (mb.Acting != acting) { mb.Acting = acting; list[i] = mb; }
+            }
+            if (DamageTrace.On && s.Update - _battleStartUpdate < DamageTrace.BattleStartUpdates)
+            {
+                var sb = new System.Text.StringBuilder(80 + list.Count * 56);
+                sb.Append("rows u=").Append(s.Update).Append(" bu=").Append(s.Update - _battleStartUpdate)
+                    .Append(" view=").Append(data.Available && v.InBattle ? "ready" : "fallback").Append(" active=").Append(v.BattleActive)
+                    .Append(" n=").Append(list.Count);
+                foreach (var mb in list)
+                    sb.Append(" [i=").Append(mb.Index).Append(" hp=").Append(mb.Hp).Append('/').Append(mb.MaxHp).Append(" dead=").Append(mb.Dead ? 1 : 0)
+                        .Append(" mid=").Append(mb.MonsterId).Append(" tgt=").Append(mb.Targetable ? 1 : 0).Append(']');
+                DamageTrace.Log(sb.ToString());
             }
         }
 
@@ -1394,6 +1421,7 @@ namespace FFXU.Modding
                 _lastTurn = _state.Turn;
                 if (_state.Turn >= 0) _host.Fire(ModEvent.Turn, _state.Turn, NameOf(_state.Turn));
             }
+            if (DamageTrace.On) TraceNumbers(s, deltaUpdates);
             _damage.BeginUpdate();
             if (_state.Battle)
                 foreach (var num in s.Effects.Numbers)
@@ -1401,9 +1429,33 @@ namespace FFXU.Modding
                     if (num.Age >= num.Life) continue;
                     int amount = num.Digits == 0 ? 0 : Math.Max(0, num.Value);
                     if (_damage.Observe(num.Battler, amount, num.Word, num.Colour, num.Age, deltaUpdates))
-                        _host.Fire(ModEvent.Damage, num.Battler, amount, NumberKind(num.Word, num.Colour));
+                    {
+                        string kind = NumberKind(num.Word, num.Colour);
+                        _host.Fire(ModEvent.Damage, num.Battler, amount, kind);
+                        if (DamageTrace.On)
+                            DamageTrace.Log($"damage who={num.Battler} amount={amount} kind={kind} age={num.Age} life={num.Life} du={deltaUpdates} bu={s.Update - _battleStartUpdate} u={s.Update}");
+                    }
                 }
-            _damage.EndUpdate();
+            _damage.EndUpdate(_state.Battle, deltaUpdates); // lane B472: the start grace is counted in game updates
+        }
+
+        /// <summary>Lane B472 (<c>--trace-numbers</c>): the game's damage numbers of this update, as the mod events read them.</summary>
+        private void TraceNumbers(Snapshot s, long deltaUpdates)
+        {
+            if (!_state.Battle) return;
+            var numbers = s.Effects.Numbers;
+            long bu = s.Update - _battleStartUpdate;
+            if (bu >= DamageTrace.BattleStartUpdates && numbers.Count == _traceLastCount && (s.Update & 3) != 0) return;
+            _traceLastCount = numbers.Count;
+            var sb = new System.Text.StringBuilder(64 + numbers.Count * 48);
+            sb.Append("numbers u=").Append(s.Update).Append(" bu=").Append(bu).Append(" du=").Append(deltaUpdates)
+                .Append(" n=").Append(numbers.Count);
+            foreach (var num in numbers)
+                sb.Append(" [b=").Append(num.Battler).Append(" v=").Append(num.Value).Append(" dg=").Append(num.Digits)
+                    .Append(" w=").Append(num.Word).Append(" c=").Append(num.Colour).Append(" age=").Append(num.Age)
+                    .Append(" life=").Append(num.Life).Append(" dly=").Append(num.Delay).Append(']');
+            _traceLast = sb.ToString();
+            if (bu < DamageTrace.BattleStartUpdates || numbers.Count > 0) DamageTrace.Log(_traceLast);
         }
 
         private string NameOf(int index)

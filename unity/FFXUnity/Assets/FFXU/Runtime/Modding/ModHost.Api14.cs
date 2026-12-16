@@ -240,6 +240,8 @@ namespace FFXU.Modding
             }
             if (modFloats >= MaxHudFloatsPerMod && firstModIdx >= 0) _hudFloats.RemoveAt(firstModIdx);
             else if (_hudFloats.Count >= MaxHudFloats) return DynValue.False;
+            if (DamageTrace.On)
+                DamageTrace.Log($"float mod={m.Id} group={groupId} channel={ch} value={val} kind={kind} promote={(promote ? 1 : 0)} seq={_hudFloatSeq + 1}");
             _hudFloats.Add(new ModHudFloatTrigger
             {
                 ModId = m.Id, GroupId = groupId, Channel = ch, X = x, Y = y, Value = val,

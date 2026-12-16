@@ -3,6 +3,7 @@
 using System;
 using FFXU.Interop;
 using FFXU.Runtime;
+using FFXU.Runtime.Rooms3D;
 using FFXU.Runtime.UI;
 using NUnit.Framework;
 using UnityEngine;
@@ -32,6 +33,95 @@ namespace FFXU.Tests
             Assert.That(w21, Is.EqualTo(new Vector4(0f, 1f, 0f, 0f)));
             var wPort = MapLayers.LayerWindowUiOverlay(0.5f);
             Assert.That(wPort.y, Is.LessThan(1f), "portrait Vert- still shrinks vertical clip scale");
+        }
+
+        // lane B437 (npc-over-2d): genk06's two scene cameras (Moonflow south wharf, map 235) as the game data has them
+        private const string Genk06Cameras = @"{
+          ""level"": ""/map/genk/genk06/"", ""key"": ""genk06"",
+          ""events"": [{""name"": ""genk0600"", ""map"": 235, ""mapFile"": ""m/mapout.vpa"", ""script"": null}],
+          ""mapFiles"": {""m/mapout.vpa"": {""cameras"": [
+            {""scene"": 0, ""layers"": 6, ""eye"": [9.075946, -2.064932, 19.5166], ""target"": [15.833284, -2.645601, 12.168052],
+             ""up"": [-0.039304, -0.998313, 0.042743], ""fov"": 45.00002, ""yOffset"": 0},
+            {""scene"": 1, ""layers"": 4, ""eye"": [15.467811, -3.900084, 6.959568], ""target"": [24.673844, -2.599809, 3.277419],
+             ""up"": [0.120729, -0.991510, -0.048288], ""fov"": 35.00002, ""yOffset"": 0}
+          ], ""walkMeshes"": []}}}";
+
+        [Test]
+        public void ALayerIsDrawnAtTenTimesItsZ()
+        {
+            // the layer shader puts every texel of a layer at view depth 10 z (inside the far plane), the depth of the
+            // planes a rebuilt room unprojects; an actor is hidden by a layer exactly when the actor is farther than 10 z
+            foreach (float z in new[] { 9.75f, 12f, 19.34f, 280f, 580f })
+                Assert.That(RoomGeometry.DepthOf(z, 1e6f), Is.EqualTo(10f * z).Within(1e-3f), $"z {z}");
+            Assert.That(RoomGeometry.DepthOf(580f, 4000f), Is.EqualTo(4000f), "the far plane caps it");
+
+            string hlsl = System.IO.File.ReadAllText(System.IO.Path.Combine(Application.dataPath, "FFXU/Runtime/Shaders/ClassicSurface.hlsl"));
+            Assert.That(hlsl, Does.Contain("float4(0,0,-min(10*i.p.z,_ffx_layer_far),1)"),
+                "the layer pass's clip depth is the projection of view depth 10 z");
+
+            // that clip depth orders a layer against a 3D point the way their view depths do
+            var proj = Matrix4x4.Perspective(45f, 16f / 9f, 1f, 5000f);
+            float Ndc(float viewDepth) { var c = proj * new Vector4(0, 0, -viewDepth, 1); return c.z / c.w; }
+            Assert.That(Ndc(RoomGeometry.DepthOf(280f, 4950f)), Is.GreaterThan(Ndc(285f)), "a backdrop at z 280 is behind an actor at 285");
+            Assert.That(Ndc(RoomGeometry.DepthOf(12f, 4950f)), Is.LessThan(Ndc(154f)), "a cut-out at z 12 is in front of an actor at 154");
+        }
+
+        [Test]
+        public void Genk06TheStallsBackdropIsBehindTheNpcAndOnlyTheCloseUpsCutOutHidesHim()
+        {
+            // the owner's report (build 201): n057 at the stall stands in front of the painted counter. That is the game's
+            // own depth: scene 0 paints the counter into layer 1 (z 280, depth 2800); its cut-outs (z 19.34, 21, 22)
+            // are elsewhere. Scene 1, the close-up, has the counter and pole as cut-outs at z 12 (depth 120)
+            var data = RoomGameData.Parse(Genk06Cameras, 235)!;
+            Assert.That(data.Cameras.Count, Is.EqualTo(2));
+            var wide = RoomProjector.For(data.Cameras[0], squeezed: true, mapPan: 0f);
+            var close = RoomProjector.For(data.Cameras[1], squeezed: true, mapPan: 0f);
+            var npc = RoomGameData.Field(282.4f, -6f, -17.4f); // n057's feet on the walk mesh
+
+            var feet0 = wide.Project(npc, out float d0);
+            Assert.That(d0, Is.EqualTo(284.85f).Within(0.5f));
+            Assert.That(feet0.y, Is.EqualTo(303.1f).Within(1f), "on screen, at the counter's foot");
+            Assert.That(RoomGeometry.DepthOf(280f, 1e6f), Is.GreaterThan(d0), "scene 0: in front of the backdrop");
+            foreach (float cut in new[] { 19.34f, 21f, 22f })
+                Assert.That(RoomGeometry.DepthOf(cut, 1e6f), Is.LessThan(d0), $"scene 0's cut-out at z {cut} is nearer");
+
+            close.Project(npc, out float d1);
+            Assert.That(d1, Is.EqualTo(153.91f).Within(0.5f));
+            Assert.That(RoomGeometry.DepthOf(12f, 1e6f), Is.LessThan(d1), "scene 1: behind the counter's cut-out");
+
+            // the close-up's counter (a pixel of its z 12 cut-out) is in the world in front of n057 seen from scene 0 too:
+            // what option B (that cut-out as an invisible depth card in scene 0, Remastered) would rely on
+            var counter = close.Unproject(370f, 330f, RoomGeometry.DepthOf(12f, 1e6f));
+            var seen = wide.Project(counter, out float dc);
+            Assert.That(dc, Is.EqualTo(247.7f).Within(1f));
+            Assert.That(dc, Is.LessThan(d0));
+            Assert.That(seen.y, Is.EqualTo(296.8f).Within(1.5f));
+            Assert.That(Mathf.Abs(seen.x - feet0.x), Is.LessThan(12f), "and on the same pixels");
+        }
+
+        [Test]
+        public void LayersDrawFarFirstAfterTheOpaqueWorld()
+        {
+            // genk06 scene 0: z 580, 280, 300, 210, 19.34, 22 (ids 0..5); a tie keeps the lower id first
+            float[] z = { 580f, 280f, 300f, 210f, 19.34f, 22f, 280f };
+            var ids = new System.Collections.Generic.List<int> { 6, 5, 4, 3, 2, 1, 0 };
+            ids.Sort((a, b) => MapLayers.FarFirst(z[a], a, z[b], b));
+            Assert.That(ids, Is.EqualTo(new[] { 0, 2, 1, 6, 3, 5, 4 }));
+
+            // the game draws the 2D pass before the 3D world (snapshot Layers.BeforeWorld) and depth sorts the rest; FFXU
+            // queues the layers after the opaque map and the rebuilt room, before every blended effect, with depth tested
+            // (LessEqual) and written, so who hides whom is the depth's alone. 48 layers is the census's most (hiku21)
+            for (int i = 0; i < 48; i++)
+            {
+                int q = MapLayers.LayerQueue(i, uiOverlay: false);
+                Assert.That(q, Is.EqualTo(2501 + i));
+                Assert.That(q, Is.GreaterThan(2000).And.GreaterThan(ClassicMaterials.FarOpaqueQueue));
+                Assert.That(q, Is.GreaterThan(RebuiltRoom.FloorQueue).And.GreaterThan(RebuiltRoom.PlaneQueue + 47));
+                Assert.That(q, Is.LessThan(ClassicMaterials.RenderQueue(100_000_000L, layer: false, post: false, blend: true)),
+                    "before the far blended effects");
+                Assert.That(q, Is.LessThan(ClassicMaterials.RenderQueue(0, layer: false, post: false, blend: true)));
+                Assert.That(MapLayers.LayerQueue(i, uiOverlay: true), Is.EqualTo(3900 + i));
+            }
         }
 
         [Test]

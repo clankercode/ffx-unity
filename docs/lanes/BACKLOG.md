@@ -4410,3 +4410,47 @@ Owner check 437. Follow-ups:
 7. Stale comment in `PauseMapWhiteTests.Rail` (~line 179); two Options-page self-test pictures measure nothing.
 8. `ModWindows.Picture` frees an edited picture file's old texture for every window showing it, while only the
    rebuilt window gets the new one; seen only by reading. Routing it through the door would cover it.
+
+## B473 mods-requests-2: LANDED 464cce83e (lane 9ea46d6e9)
+glm54-high review: land with follow-ups, 1 fix (API 41 window field `close_setting`: the region window's [x] turns
+the mod's setting off, so the window stays away until the setting is on again) and 2 nits. Notes on saves (a noted
+save is never rotated) and the Capture Helper region window, mod API 41. Review 702/705; post-land 709/712 (3 skip).
+Owner check 438. Follow-ups:
+1. A general `ffxu.set_setting` would need a deferred `on_change`; nothing needs it yet.
+2. A noted quick save never pinned by hand shows "Pinned" and its Pin row stays disabled until the note is cleared.
+3. A hand-written mod `settings.toml` outranks the card's saved value: `window = true` there brings it back after [x].
+4. Characters outside the Basic Multilingual Plane (emoji) are dropped from a note without a word.
+5. The Saves list has no filter to search notes; a stale-row edit case; enemy-editor encounter edits apply at the next
+   room entry and name edits need a language change or restart; rooms spanning two areas take the lowest arena row.
+6. `--selftest-capture-helper=region` and docs/dev-tools.md don't cover the [x].
+7. Not run live after the review fixes; other languages, IL2CPP and windowed runs not run.
+
+## B437 npc-over-2d: LANDED c73ffc2c0 (lane 1d00ba318)
+Lead review: land with follow-ups; no behaviour change. Tests pin layer depth 10·z, far-first order and layer queues
+after the opaque world, and the genk06 depths from the game's cameras (n057 at 284.85, scene 0 backdrop at 2800,
+scene 1 counter cut-out at 247.7). Census of 78 rebuilt rooms in docs/rooms-3d-results.md. Post-land 182/184 (2 skip).
+Owner check 439 (option B yes/no; see "B437 option B" above). Follow-ups:
+1. Option B on a yes: depth-only cut-outs from other scenes, Remastered, 20 rooms.
+2. The order test checks FFXU's queue order, not the game's before-world flag (snapshot Layers.BeforeWorld).
+3. The census is static (from game files; per-room data in the lane's occlusion.json under .scratch/landed/); only
+   genk06 (save 48) and hiku00 (save 68) were checked live.
+4. Upstream `ViewProjection2` still untraced; 10·z comes from the shader.
+
+## B472 gray-damage-ghost: LANDED 5ae9cb443 (lane 3e74bbaaa)
+glm54-high review: land with follow-ups, fix 15964ec2c (battle-start grace counted in game updates, 30 at every
+speed; it was reads, so 45 updates at ×3 and up to 120 at ×8, and a real blow inside it raised no `damage` event).
+B478 merge in `HandleTransitions` is the union of both lanes, pinned by tests. Review 207/208; post-land 174/175.
+Lead saw the start and hit pictures right. Owner check 440. Follow-ups:
+1. The owner's trigger is not reproduced; both possible paths are closed. A bug report from a run started with
+   `--trace-numbers` would name the path.
+2. `battleStarted` is a one-frame flag; a host battle serial would make the start-of-battle clear sure.
+3. A self-test that plants the case (number listed at a battle's first update; kill float with a reinforcement
+   under it at ×3); the present one passes fixed and unfixed alike.
+4. Ghost read waits while the Esc menu is open at the battle's first read; a HUD built mid-battle hides numbers
+   then listed for up to a second.
+5. Boss bars: a "kill" float for a fiend that leaves with damage on it in the same battle.
+6. No live ×3 run; the event-started battle path was read in the game's source only.
+7. Release 224 failed on the rule test `BattleWinGateHasNoDirectImportOutsideInteropAndNoCallerInModding`: the
+   self-test in FFXU.Modding called `FfxGame.RequestBattleWin`. Lead fix 321b4d2c6 routes it through
+   `SelfTestInput.RequestBattleWinForSelfTest` (Runtime). Batch 106's filter lacked `BattleUiTests`: a lane that
+   adds a self-test calling the game should add it to its post-land filter.
