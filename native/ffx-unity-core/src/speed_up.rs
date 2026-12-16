@@ -36,7 +36,9 @@
 //! the poses look stepped even though nothing holds still. Folding more ticks into one update buys almost no speed
 //! there (the box ran about 61 ticks a second at ×2 and at ×4 alike). So above ×1 the frame's `dt` is capped
 //! ([`fold_cap`]) so one update's predicted host work stays within [`FOLD_BUDGET`]: the per-tick cost is learned from
-//! the updates that folded ([`Fold`]), never fewer than 2 ticks, never more than the game's 9. A light room never
+//! the updates that folded ([`Fold`]), timed around `updateFFX` itself (its own work, never the drawing or the frame
+//! pacing between updates: a cost taken from the gap between updates grows as the fold shrinks and talked the cap down
+//! to 2, ×4 running at ×1.5), never fewer than 2 ticks, never more than the game's 9. A light room never
 //! reaches the cap (Garuda at ×4: 1.4 ticks an update). `FFXU_SPEED_FOLD` (the player's `--speed-fold=`) is `auto`
 //! (the default), `off` (the game's 9, the "before"), or a fixed number of ticks.
 
@@ -241,7 +243,11 @@ pub fn register(table: &mut Table) {
         *f = Some(fold);
     }
     assert!(table.chain(FRAME_SYNC, Link::Rust(frame_sync)));
+    assert!(table.chain(UPDATE_FFX, Link::Rust(update_ffx)));
 }
+
+/// `updateFFX()` (`0x00822840`): runs `Sg_MainLoop` once per tick of the frame's fold (`Sg_FrameSync` inside it).
+pub const UPDATE_FFX: u32 = 0x0082_2840;
 
 /// `Sg_FrameSync(dt)` (`0x00821e80`, cdecl; `dt` the frame's seconds as `f32`, capped there at 0.3 s = 9 ticks).
 pub const FRAME_SYNC: u32 = 0x0082_1e80;
@@ -253,8 +259,9 @@ const FS_SYNC_ON: u32 = 0x012f_b8a0;
 pub const MOST_TICKS: f64 = 9.0;
 /// The fewest ticks a capped fold keeps: at ×2 a host that keeps up folds 2.
 pub const LEAST_TICKS: f64 = 2.0;
-/// One update's host time the fold aims to stay within, in seconds (20 updates a second).
-pub const FOLD_BUDGET: f64 = 0.05;
+/// One update's own host time (`updateFFX`) the fold aims to stay within, in seconds: with the drawing between
+/// updates, about 12-15 updates a second on a box that can't keep up.
+pub const FOLD_BUDGET: f64 = 0.06;
 
 /// How the fold is sized above ×1 (`FFXU_SPEED_FOLD`).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -310,7 +317,7 @@ pub struct Fold {
     mode: FoldMode,
     /// Host seconds per tick (an average that forgets: a quarter of each new update).
     per_tick: f64,
-    last: Option<Instant>,
+    /// The ticks the game folded into the update running (0 until its `Sg_FrameSync`).
     last_ticks: f64,
     cap: f64,
     /// `FFXU_SPEED_FOLD` was given: log a tally every [`TALLY_SECONDS`] (the A/B's measure).
@@ -336,7 +343,6 @@ impl Fold {
         Self {
             mode,
             per_tick: 0.0,
-            last: None,
             last_ticks: 0.0,
             cap: MOST_TICKS,
             report: false,
@@ -344,8 +350,8 @@ impl Fold {
         }
     }
 
-    /// The game folded `ticks` into this update (its `g_VoiceHold` after `Sg_FrameSync`): kept for the next
-    /// update's [`Fold::learn`], and counted for the tally line when reporting.
+    /// The game folded `ticks` into this update (its `g_VoiceHold` after `Sg_FrameSync`): kept for
+    /// [`Fold::learn`] when `updateFFX` returns, and counted for the tally line when reporting.
     fn folded(&mut self, ticks: u32, now: Instant, speed: f64) {
         self.last_ticks = f64::from(ticks);
         if !self.report || speed <= 1.0 {
@@ -374,8 +380,8 @@ impl Fold {
         }
     }
 
-    /// One update took `seconds` of host time and folded `ticks`: learns from it (updates over a second are holds:
-    /// a pause, a load, a minimized window, not work).
+    /// One `updateFFX` took `seconds` of host time and folded `ticks`: learns from it (updates over a second are
+    /// loads, not ticks; one tick is ×1 or a refused fold).
     pub fn learn(&mut self, seconds: f64, ticks: f64) {
         if !(LEAST_TICKS..=MOST_TICKS + 0.5).contains(&ticks) || !(f64::EPSILON..1.0).contains(&seconds) {
             return;
@@ -417,10 +423,6 @@ fn frame_sync(e: &mut Exec, args: &Args, next: Next) -> Ret {
     let now = Instant::now();
     let cap = FOLD.lock().ok().and_then(|mut f| {
         let f = f.as_mut()?;
-        if let Some(last) = f.last {
-            f.learn(now.duration_since(last).as_secs_f64(), f.last_ticks);
-        }
-        f.last = Some(now);
         let cap = f.cap();
         let used = capped_dt(dt, speed, cap);
         if (cap - f.cap).abs() >= 1.0 && speed > 1.0 {
@@ -447,6 +449,25 @@ fn frame_sync(e: &mut Exec, args: &Args, next: Next) -> Ret {
         && let Some(f) = f.as_mut()
     {
         f.folded(ticks, now, speed);
+    }
+    r
+}
+
+/// Times `updateFFX`'s own work and learns the host's cost per tick from the fold its `Sg_FrameSync` saw.
+fn update_ffx(e: &mut Exec, args: &Args, next: Next) -> Ret {
+    if let Ok(mut f) = FOLD.lock()
+        && let Some(f) = f.as_mut()
+    {
+        f.last_ticks = 0.0;
+    }
+    let t = Instant::now();
+    let r = next.call(e, args);
+    let seconds = t.elapsed().as_secs_f64();
+    if e.shared().clock.speed() > 1.0
+        && let Ok(mut f) = FOLD.lock()
+        && let Some(f) = f.as_mut()
+    {
+        f.learn(seconds, f.last_ticks);
     }
     r
 }
@@ -530,9 +551,9 @@ mod fold_tests {
 
     #[test]
     fn the_cap_keeps_a_heavy_update_within_the_budget() {
-        // x-left, Yunalesca: about 12.5 ms of host time a tick; uncapped every update folded 7-9 ticks
+        // x-left, Yunalesca: `updateFFX` 87 ms for 9 ticks, 51 for 4, 25 for 2; uncapped every update folded 7-9
+        assert_eq!(fold_cap(0.0097, FOLD_BUDGET), 6.0);
         assert_eq!(fold_cap(0.0125, FOLD_BUDGET), 4.0);
-        assert_eq!(fold_cap(0.016, FOLD_BUDGET), 3.0);
         // a slower host still folds 2 (×2's own), never 1
         assert_eq!(fold_cap(0.05, FOLD_BUDGET), LEAST_TICKS);
         // a light room never reaches the game's 9
@@ -555,11 +576,11 @@ mod fold_tests {
     fn the_cost_is_learned_from_folding_updates_and_holds_are_ignored() {
         let mut f = Fold::new(FoldMode::Auto);
         assert_eq!(f.cap(), MOST_TICKS);
-        f.learn(0.117, 9.0); // ×4 before: 117 ms for 9 ticks
-        assert_eq!(f.cap(), 3.0, "13 ms a tick fits 3 in 50 ms");
+        f.learn(0.117, 9.0); // a busy box: 117 ms for 9 ticks
+        assert_eq!(f.cap(), 4.0, "13 ms a tick fits 4 in 60 ms");
         f.learn(5.0, 3.0); // a pause or a load
         f.learn(0.02, 1.0); // one tick: the limiter's sleep, not work
-        assert_eq!(f.cap(), 3.0);
+        assert_eq!(f.cap(), 4.0);
         for _ in 0..40 {
             f.learn(0.012, 3.0); // the box frees up: 4 ms a tick
         }
@@ -571,11 +592,24 @@ mod fold_tests {
         let mut f = Fold::new(FoldMode::Auto);
         let t0 = Instant::now();
         f.folded(9, t0, 4.0);
-        f.learn(0.117, f.last_ticks); // what frame_sync does on the next update
-        assert_eq!(f.cap(), 3.0);
-        f.folded(1, t0, 4.0); // a refused fold (one tick): the limiter's sleep, nothing learned
+        f.learn(0.117, f.last_ticks); // what update_ffx does when the update returns
+        assert_eq!(f.cap(), 4.0);
+        f.folded(1, t0, 4.0); // a refused fold (one tick): nothing learned
         f.learn(0.033, f.last_ticks);
-        assert_eq!(f.cap(), 3.0);
+        assert_eq!(f.cap(), 4.0);
+    }
+
+    #[test]
+    fn a_smaller_fold_does_not_talk_the_cap_down() {
+        // `updateFFX` on x-left, Yunalesca ×4: about 7 ms an update plus 9 a tick. The cap settles where the
+        // update's own work fits the budget, not at 2 (the gap between updates, drawing and pacing included, did)
+        let mut f = Fold::new(FoldMode::Auto);
+        let mut cap = MOST_TICKS;
+        for _ in 0..60 {
+            f.learn(0.007 + 0.009 * cap, cap);
+            cap = f.cap();
+        }
+        assert!(cap >= 5.0, "settled at {cap}");
     }
 
     #[test]
