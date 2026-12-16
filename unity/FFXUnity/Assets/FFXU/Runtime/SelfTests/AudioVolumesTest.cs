@@ -11,8 +11,10 @@ using UnityEngine;
 namespace FFXU.Runtime.SelfTests
 {
     /// <summary>
-    /// <c>--selftest-audio-volumes --audio --devsave=N [--audio-volumes-seconds=2] [--audio-volumes-cutscene]</c>.
-    /// Waits for audible music (the field, or with <c>--audio-volumes-cutscene</c> any music without player control),
+    /// <c>--selftest-audio-volumes --audio --devsave=N [--audio-volumes-seconds=2] [--audio-volumes-cutscene]
+    /// [--battle=F,G,N]</c>.
+    /// Waits for audible music (the field, or with <c>--audio-volumes-cutscene</c> any music without player control, or
+    /// with <c>--battle</c> the battle's music: the battle is asked for once the field has control),
     /// then sets Music full / 0 / muted / full through the Audio page's apply path, both with the Esc menu open
     /// (Settings › Audio; the game is held) and in play, and measures the music bus at FFXU's mix output
     /// (<c>AudioBusLevelHeard</c>, after the player's levels) for each. Logs one <c>ffx audio-volumes:</c> line per
@@ -42,6 +44,14 @@ namespace FFXU.Runtime.SelfTests
             }
             float seconds = GameSettings.Float("audio-volumes-seconds", 2f);
             bool cutscene = GameSettings.Flag("audio-volumes-cutscene");
+            string? battleArg = GameSettings.Arg("battle");
+            var battle = ParseBattle(battleArg);
+            if (battleArg != null && battle == null)
+            {
+                Finish(false, $"--battle={battleArg}: use --battle=FIELD,GROUP,FORMATION");
+                yield break;
+            }
+            bool battleAsked = false;
             while (true)
             {
                 double now = Time.realtimeSinceStartupAsDouble;
@@ -56,10 +66,24 @@ namespace FFXU.Runtime.SelfTests
                     yield break;
                 }
                 var host = GameHost.Instance;
+                // B470 review: with --battle the battle is asked for once the field has control (the flag alone starts
+                // nothing), and the check then waits for the battle's music
+                if (battle is { } b && !battleAsked && host != null && host.Started && host.Game is { IsRunning: true } bg
+                    && host.View.Current is { World: { PlayerControl: true, Battle: false, MapChange: false, SceneLoading: false } })
+                {
+                    battleAsked = true;
+                    if (!bg.RequestBattle(b.Field, b.Group, b.Formation))
+                    {
+                        Finish(false, $"the battle {b.Field},{b.Group},{b.Formation} was refused: {bg.LastError}");
+                        yield break;
+                    }
+                    Debug.Log(F("ffx audio-volumes: battle {0},{1},{2} asked for", b.Field, b.Group, b.Formation));
+                }
                 if (host != null && host.Started && host.Game is { IsRunning: true } g && host.AudioFrames > 0
                     && Ui.Instance?.Pause is { Warm: true }
                     && g.State.AudioBusLevelOut is { Length: > 0 } buses && buses[0] > 0.002 // playing, before the player's level
-                    && (cutscene || host.View.Current is { World: { PlayerControl: true } }))
+                    && (battle != null ? host.View.Current is { World: { Battle: true } }
+                        : cutscene || host.View.Current is { World: { PlayerControl: true } }))
                     break;
                 yield return null;
             }
@@ -139,6 +163,18 @@ namespace FFXU.Runtime.SelfTests
                 name, music, mute, n, mean, max, other[1], other[2], other[3], game.MovieState().output_level,
                 AudioPause.Mask, string.Join(",", holds.levels), game.State.Map, sumIn / Math.Max(1, n)));
             result(mean);
+        }
+
+        /// <summary><c>--battle=FIELD,GROUP,FORMATION</c>, or null when absent or not three whole numbers ≥ 0.</summary>
+        internal static (int Field, int Group, int Formation)? ParseBattle(string? arg)
+        {
+            if (arg == null) return null;
+            string[] p = arg.Split(',');
+            if (p.Length != 3) return null;
+            var n = new int[3];
+            for (int i = 0; i < 3; i++)
+                if (!int.TryParse(p[i].Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out n[i])) return null;
+            return (n[0], n[1], n[2]);
         }
 
         private static IEnumerator Wait(double seconds)

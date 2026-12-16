@@ -50,5 +50,18 @@ namespace FFXU.Tests
             Assert.That(changed, Is.GreaterThan(0), "the view checks for a level change");
             Assert.That(gate, Is.GreaterThan(changed), "the level change is applied before the game-update gate");
         }
+
+        /// <summary>B470 review: the live check takes <c>--battle=F,G,N</c> and asks for that battle itself (the flag
+        /// alone starts nothing), so the sliders are checked on battle music too; anything else is refused, not ignored.</summary>
+        [Test]
+        public void TheLiveCheckReadsTheBattleItAsksFor()
+        {
+            Assert.That(FFXU.Runtime.SelfTests.AudioVolumesTest.ParseBattle("34,0,0"), Is.EqualTo((34, 0, 0)));
+            Assert.That(FFXU.Runtime.SelfTests.AudioVolumesTest.ParseBattle(" 8, 0 ,4 "), Is.EqualTo((8, 0, 4)));
+            Assert.That(FFXU.Runtime.SelfTests.AudioVolumesTest.ParseBattle(null), Is.Null);
+            Assert.That(FFXU.Runtime.SelfTests.AudioVolumesTest.ParseBattle("34,0"), Is.Null);
+            Assert.That(FFXU.Runtime.SelfTests.AudioVolumesTest.ParseBattle("a,0,0"), Is.Null);
+            Assert.That(FFXU.Runtime.SelfTests.AudioVolumesTest.ParseBattle("-1,0,0"), Is.Null);
+        }
     }
 }
