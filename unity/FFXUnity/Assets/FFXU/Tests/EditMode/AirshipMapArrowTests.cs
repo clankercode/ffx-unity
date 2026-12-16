@@ -78,6 +78,48 @@ namespace FFXU.Tests
             finally { Object.DestroyImmediate(m); Object.DestroyImmediate(tex); }
         }
 
+        /// <summary>A readable 32×32 texture, every texel at <paramref name="alpha"/>, with the first
+        /// <paramref name="peaks"/> texels at 255.</summary>
+        private static Texture2D Texture32(byte alpha, int peaks)
+        {
+            var t = new Texture2D(32, 32, TextureFormat.RGBA32, false, true);
+            var px = new Color32[32 * 32];
+            for (int i = 0; i < px.Length; i++) px[i] = new Color32(200, 40, 30, i < peaks ? (byte)255 : alpha);
+            t.SetPixels32(px);
+            t.Apply(false, false);
+            return t;
+        }
+
+        [Test]
+        public void ACardWhoseCoreIsATokenFewTexelsKeepsTheGamesPassToo()
+        {
+            // review (B459): w074 has 1 core texel of 9,352 drawn, w092 3 of 35,175, m020 78 of 262,144. Their core pass
+            // draws a speck and the rest of the card (over 99.9 %) is fringe with no depth write, the arrow's fault.
+            // 1 of 1,024 texels (0.1 %) is such a token core.
+            var tex = Texture32(192, 1);
+            var m = ClassicMaterials.Apply(Arrow(), tex, 0, true, false, 0, 1);
+            try
+            {
+                Assert.That(m.GetFloat("_ZWrite"), Is.EqualTo(1f), "a token core must not take the card's depth write away");
+                Assert.That(m.GetShaderPassEnabled(ClassicMaterials.CardCorePassName), Is.False);
+            }
+            finally { Object.DestroyImmediate(m); Object.DestroyImmediate(tex); }
+        }
+
+        [Test]
+        public void ACardWithARealCoreShareKeepsTheTwoPassSplit()
+        {
+            // the smallest real cores in the census: m016/m232/m241 at 2.3 % of drawn texels, f105/f108 at 3.3 %
+            var tex = Texture32(192, 24); // 2.3 %
+            var m = ClassicMaterials.Apply(Arrow(), tex, 0, true, false, 0, 1);
+            try
+            {
+                Assert.That(m.GetFloat("_ZWrite"), Is.EqualTo(0f));
+                Assert.That(m.GetShaderPassEnabled(ClassicMaterials.CardCorePassName), Is.True);
+            }
+            finally { Object.DestroyImmediate(m); Object.DestroyImmediate(tex); }
+        }
+
         [Test]
         public void ACardWithACoreKeepsTheTwoPassSplit()
         {
