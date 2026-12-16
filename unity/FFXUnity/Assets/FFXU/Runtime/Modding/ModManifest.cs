@@ -168,7 +168,7 @@ namespace FFXU.Modding
         {
             string name = raw.Replace('\r', ' ').Replace('\n', ' ').Replace('\t', ' ').Trim();
             if (name.Length == 0 || names.Count >= MaxAuthors) return;
-            if (name.Length > MaxAuthorLength) name = name.Substring(0, MaxAuthorLength).TrimEnd();
+            if (name.Length > MaxAuthorLength) name = name.Substring(0, MaxAuthorLength - 1).TrimEnd() + "…"; // a cut name says so
             if (!names.Contains(name)) names.Add(name);
         }
 

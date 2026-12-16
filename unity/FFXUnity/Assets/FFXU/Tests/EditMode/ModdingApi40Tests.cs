@@ -69,6 +69,9 @@ namespace FFXU.Tests
         {
             var m = Api40Parse("author = \"" + new string('x', 200) + "\"\n", out _);
             Assert.That(m.Authors[0].Length, Is.EqualTo(ModManifest.MaxAuthorLength));
+            Assert.That(m.Authors[0], Does.EndWith("…"), "a cut name is marked, not silently clipped");
+            m = Api40Parse("author = \"" + new string('y', ModManifest.MaxAuthorLength) + "\"\n", out _);
+            Assert.That(m.Authors[0], Is.EqualTo(new string('y', ModManifest.MaxAuthorLength)), "exactly the cap is kept whole");
             var many = new System.Text.StringBuilder("authors = [");
             for (int i = 0; i < 30; i++) many.Append(i == 0 ? "" : ", ").Append('"').Append('n').Append(i).Append('"');
             m = Api40Parse(many.Append("]\n").ToString(), out _);
