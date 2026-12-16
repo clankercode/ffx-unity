@@ -761,8 +761,8 @@ namespace FFXU.Modding
                     // Lane B478: the word over the battle's last fiend plays whole, over the battle's end
                     if (finalLast == null)
                     { Finish(false, $"no CAPTURED word was seen over the battle's last fiend (battler {diedIndex}): {_killLine}"); yield break; }
-                    if (finalLast.LastAge < WordHoldSec - 0.05f)
-                    { Finish(false, $"the word over the battle's last fiend was cut {WordHoldSec - finalLast.LastAge:F2} s before the end of its hold (it lasted {finalLast.LastAge:F2} s; {Secs(finalLast.FirstAt, battleEndAt)} from its start to the battle's end): {_killLine}"); yield break; }
+                    if (finalLast.LastAge < HudFloatWordAnim.TotalSec(0.9f) - 0.1f)
+                    { Finish(false, $"the word over the battle's last fiend was cut {HudFloatWordAnim.TotalSec(0.9f) - finalLast.LastAge:F2} s before the end of its time (the battle's end took it) (it lasted {finalLast.LastAge:F2} s; {Secs(finalLast.FirstAt, battleEndAt)} from its start to the battle's end): {_killLine}"); yield break; }
                     if (finalLast.DrawnSec < LastWordDrawnSec)
                     { Finish(false, $"the word over the battle's last fiend was on screen for only {finalLast.DrawnSec:F2} s: {_killLine}"); yield break; }
                     if (finalLast.MaxAlpha < 0.9f)
