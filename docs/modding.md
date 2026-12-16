@@ -38,7 +38,9 @@ tables, multi-line strings or `[[arrays of tables]]`.
 id = "hello-ffxu"        # required: lowercase letters, digits, - and _ (64 at most), and the folder's name
 name = "Hello FFXU"      # required: shown on the Mods page
 version = "1.0.0"        # required: any text
-api = 1                  # required: the mod API it needs (this FFXU runs 31; a higher number is refused)
+api = 1                  # required: the mod API it needs (this FFXU runs 40; a higher number is refused)
+author = "FFXU"          # optional (API 40): who made it, shown as "by FFXU" on the mod's card
+authors = ["A", "B"]     # optional: several names (a list, as in ffx-rust's mod.toml; a plain string is refused)
 description = "..."      # optional: one-line description shown on the mod's card in Settings › Mods
 entry = "main.lua"       # optional, main.lua by default: a .lua file inside the folder
 enabled = true           # optional, true by default: on until the player switches it
@@ -114,8 +116,9 @@ Everything is in the global table `ffxu`, which is read-only, as are its tables.
 
 | Name | Since | What it does |
 | --- | --- | --- |
-| `ffxu.api` | 1 | the API version this FFXU runs (37) |
+| `ffxu.api` | 1 | the API version this FFXU runs (40) |
 | `ffxu.id`, `ffxu.name`, `ffxu.version` | 1 | the mod's own, from `mod.toml` |
+| `ffxu.authors` | 40 | read-only array of the mod's author names, from `author` / `authors` in `mod.toml` (empty when none) |
 | `ffxu.log(...)` | 1 | a line in the player log, `[mod <id>] text` (arguments joined by tabs) |
 | `ffxu.on(event, fn)` | 1 | calls `fn` on each `event` (below); several handlers run in the order added |
 | `ffxu.off(event, fn)` | 1 | removes `fn`; true if it was there |
@@ -1940,6 +1943,19 @@ and the label of the markers). Two update handlers exist only while they have so
 is over: while the room's script is still being read (one ask an update, 240 updates at most), and while the room
 shows a sphere the save does not hold yet (one count read every 16 updates, so a sphere taken in the room is toasted
 and dims or leaves the map at once). In every other room nothing runs on an update.
+
+## API version 40
+
+`api = 40` in `mod.toml` (lane B487, mod-authors). Everything in API 1 to 37 stays; a mod at `api = 39` or lower sees
+no `ffxu.authors`. (API 38 and 39 are other lanes'.)
+
+| Name | What it does |
+| --- | --- |
+| `ffxu.authors` | read-only array of strings: the names in `authors = [...]` plus `author = "..."` (once each, trimmed, at most 8 names; a name past 60 characters is cut and ends "…"); empty with neither key |
+
+`author` and `authors` are read at any API and shown as "by A, B" after the version on the mod's card in Settings › Mods.
+In a Lua mod's `mod.toml` a wrong type is an error (`authors = "A"` too: write `authors = ["A"]`, the form
+ffx-rust's own parse accepts); a file-only mod ignores a bad value.
 
 ## Live reload
 

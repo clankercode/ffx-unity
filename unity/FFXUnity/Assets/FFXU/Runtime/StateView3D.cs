@@ -1931,6 +1931,10 @@ namespace FFXU.Runtime
             public readonly SkinMirrorCull MirrorCull = new();
             /// <summary>Lane B419: true while base parts are disabled because this slot lives in PhyreScene's off-world cluster (+0x1234).</summary>
             public bool OffWorldHidden;
+            /// <summary>Lane B482: the game element whose shown bone is collapsed on a retargeted holder (-1: none), and
+            /// the bone collapsed last frame (the pose job restores its scale once it is no longer collapsed).</summary>
+            public int CollapseElement = -1;
+            public Transform? Collapsed;
             public ActorNode(GameObject root, ushort id, string gameModel, string visualModel, string poolKey) : base(root)
             { Id = id; GameModel = gameModel; Model = visualModel; PoolKey = poolKey; }
         }
@@ -2026,9 +2030,9 @@ namespace FFXU.Runtime
             bool clipsAllowed = !Looks.LiveLook.Classic || Animation.ClipOverrides.AllowInClassic;
             bool mappedSeam = WantsMappedView();
             bool standIns = Animation.StandInHumanoid.Active;
-            bool highDetail = Looks.ModelDetail.ModelDetailSettings.HighDetailFieldEnabled;
             _socketProps.Clear();
             _directSocketProps.Clear();
+            _collapseHolders.Clear();
             _reserveHolderNodes.Clear();
             _replacementClothCount = 0;
             double reserveTime = _portraitReserveSlots.Count > 0 && view.Current is { } reserveCur
@@ -2118,12 +2122,9 @@ namespace FFXU.Runtime
                 bool shown = ((f.Shown || vfxDrawn) && vfxOpacity > VfxActorDraws.ZeroThreshold)
                     || over is { KeepShown: true } || forced > 0f;
                 if (forced == 0f) shown = false;
-                // Lane B302: hide forearm-replacing FFX claws held by FFX-2 Rikku (x2_c026/x2_c202) so they never overlap her sleeved forearm.
-                bool hiddenByX2Holder = a.Parent >= 0
-                    && _actors.TryGetValue((ushort)a.Parent, out var propHolder)
-                    && Looks.ModelDetail.ModelDetailSettings.ShouldHideHeldProp(propHolder.Model, a.ParentBone);
-                if (hiddenByX2Holder) shown = false;
-                bool portraitOnly = !shown && !hiddenByX2Holder && forced != 0f && !UI.Battle.BattlePortraits.OffscreenFreeze
+                // Lane B482: B302's hide of Rikku's claw on her FFX-2 swaps is gone; the swap's forearm is collapsed instead
+                // (CollapseHiddenParts), as the game hides c007's forearm while the claw replaces it.
+                bool portraitOnly = !shown && forced != 0f && !UI.Battle.BattlePortraits.OffscreenFreeze
                     && n.Instance != null && !HideCharacters
                     && IsPortraitSlot(a.Slot, a.Parent, snapActors, _portraitSlots, battleView)
                     && (GameStateView.CulledByGameCamera(a, magic) || GameStateView.HiddenByBattleCamera(a, magic));
@@ -2232,7 +2233,11 @@ namespace FFXU.Runtime
                 // lane B166: a prop the game holds is re-placed on its holder's socket after the poses (replacements only)
                 // review (B168): and on the stand-in, in either look (it is retargeted in both)
                 // lane B176: and on swapped high-detail field models (posed through the animation layer)
-                if ((mappedSeam || standIns || highDetail || Looks.ModelDetail.ModelDetailSettings.AnyOutfitSwapActive) && a.Parent >= 0 && over == null) _socketProps.Add(n);
+                // lane B482: on every retargeted holder, whatever setting made the swap (HD battle models, outfits);
+                // PlaceOnSockets passes over a holder with neither a retarget nor a mapped view
+                if (a.Parent >= 0 && Animation.HeldGear.PlanFor(
+                        _actors.TryGetValue((ushort)a.Parent, out var heldBy) ? heldBy.Model : null, a.ParentBone,
+                        overrideActive: over != null) == Animation.HeldGear.HeldPlan.Socket) _socketProps.Add(n);
                 // the size the game gives the character in its root matrix (an aeon's: Valefor's is 4;
                 // Sin's right fin carries a negative determinant: snap across handedness flips instead of lerping through zero)
                 var size = RootScale(a.World);
@@ -2245,11 +2250,16 @@ namespace FFXU.Runtime
                 }
                 n.Root.transform.localScale = size;
                 models++;
+                n.CollapseElement = -1;
                 if (!_noHiddenParts)
                 {
-                    ulong mask = Looks.ModelDetail.ModelDetailSettings.RemapHiddenPartsMask(n.GameModel, n.Model, _hidden.Mask(a.Slot));
+                    ulong gameMask = _hidden.Mask(a.Slot);
+                    ulong mask = Looks.ModelDetail.ModelDetailSettings.RemapHiddenPartsMask(n.GameModel, n.Model, gameMask);
                     n.HiddenApplied = _hidden.Apply(n.Instance, mask, n.HiddenApplied);
+                    // lane B482: a swap cannot cut the hidden part away by model id; its bone is collapsed after the poses
+                    if (swapped) n.CollapseElement = Looks.ModelDetail.ModelDetailSettings.HiddenPartElement(n.GameModel, gameMask);
                 }
+                if (n.CollapseElement >= 0 || n.Collapsed != null) _collapseHolders.Add(n);
                 bool offWorld = !DisableMeshMatrices && _meshMatrices.IsOffWorld(a.Slot);
                 if (n.OffWorldHidden != offWorld)
                 {
@@ -2288,6 +2298,7 @@ namespace FFXU.Runtime
             posed += _poseBatch.Execute();
             _posedFrame = Time.frameCount;
             if (_poseBatch.LastRetargeted > 0 && Animation.RetargetReport.On) ReportRetarget();
+            if (_collapseHolders.Count > 0) CollapseHiddenParts(_collapseHolders);
             if (_socketProps.Count > 0) PlaceOnSockets(_socketProps, deferDirect: true);
             PlaceReserveGear();
             // lane B116: procedural eyelid-bone blink on swapped c10x field models (after PoseBatch writes rest poses).
@@ -2570,7 +2581,29 @@ namespace FFXU.Runtime
         internal int SocketPlaced { get; private set; }
         internal float SocketFarthest { get; private set; }
         private readonly List<ActorNode> _socketProps = new(8);
+        private readonly List<ActorNode> _collapseHolders = new(4);
         private readonly List<ActorNode> _directSocketProps = new(4);
+
+        /// <summary>
+        /// Lane B482: a part the game hides by model id (c007's forearm while she holds a claw that replaces it) has no
+        /// model id on an outfit swap, so the shown bone the game element poses is collapsed instead, after the poses
+        /// (the pose job rewrites every bone's scale each frame, so a holder that stops hiding it gets its arm back).
+        /// </summary>
+        private static void CollapseHiddenParts(List<ActorNode> holders)
+        {
+            foreach (var n in holders)
+            {
+                Transform? bone = null;
+                if (n.CollapseElement >= 0 && n.Bones is { Retarget: { } st } bones)
+                {
+                    int b = st.ShownBoneOf(n.CollapseElement);
+                    if (b >= 0 && b < bones.BoneCount) bone = bones.BoneTransform(b);
+                }
+                if (bone != null) bone.localScale = Vector3.one * BoneDriver.HiddenScale;
+                n.Collapsed = bone;
+            }
+            holders.Clear();
+        }
         private readonly HashSet<string> _socketLogged = new(StringComparer.OrdinalIgnoreCase);
         private int _replacementClothCount;
         private double _clothLastGameTime = double.NaN;
@@ -2664,6 +2697,9 @@ namespace FFXU.Runtime
                 var root = prop.Root.transform;
                 Vector3 at;
                 Quaternion turn;
+                // review (B482): the game's weapon frame the grip was carried from, for the off hand's grip
+                Vector3 gameAt = root.position;
+                Quaternion gameTurn = root.rotation;
                 if (retarget != null)
                 {
                     bool blendProp = retarget.LastBlend && retarget.LastAlpha < 1f && prop.FramePrevious != null;
@@ -2682,6 +2718,7 @@ namespace FFXU.Runtime
                         // snap and an interpolated prop root never disagree and detach the weapon.
                         if (!GameBonePose(h, null, 1f, w.ParentBone, out var handAt, out var handTurn)) continue;
                         var wCur = GameStateView.FieldTransform(w.World);
+                        gameAt = wCur.Origin; gameTurn = wCur.Rotation;
                         CarryGrip(handAt, handTurn, sockPos, sockRot, wCur.Origin, wCur.Rotation, out at, out turn);
                     }
                 }
@@ -2693,6 +2730,7 @@ namespace FFXU.Runtime
                 }
                 float moved = (at - root.position).magnitude;
                 root.SetPositionAndRotation(at, turn);
+                if (retarget != null) HoldOnSwap(prop, w, holder, h, retarget, gameAt, gameTurn, at, turn, moved);
                 SocketPlaced++;
                 Animation.RigReadAudit.NoteSocketPlaced();
                 if (moved > SocketFarthest) SocketFarthest = moved;
@@ -2704,6 +2742,99 @@ namespace FFXU.Runtime
                             ? name : "(via nearest)", moved));
             }
             props.Clear();
+        }
+
+        private readonly Dictionary<(string Holder, string Prop), (int GearElement, int HolderElement)[]> _followPairs = new();
+        private readonly List<(int GearElement, int HolderElement)> _followScratch = new(8);
+        private readonly List<(int GearElement, int HolderElement)> _followUse = new(8);
+        private readonly Dictionary<(string Holder, string Prop), HoldCensus> _holdCensus = new();
+        /// <summary>Lane B482: frames a holder and weapon pair is held before its census line is logged.</summary>
+        internal const int HoldCensusFrames = 90;
+        private sealed class HoldCensus
+        {
+            public int Frames, Gripped, Follow, Measured, NoLine, NoArm, Stage;
+            public float MaxMoved, MaxGame, MaxBefore, MaxAfter, MinWeight = 1f;
+            public float MinRatio = float.MaxValue, MaxRatio;
+            public bool Logged;
+        }
+        /// <summary>Lane B482, for the checks: off-hand grips closed this session, and the last grip's numbers.</summary>
+        internal int GripsClosed { get; private set; }
+        internal Animation.HeldGear.GripResult LastGrip { get; private set; }
+
+        /// <summary>
+        /// Lane B482: after a retargeted holder's weapon is on its socket, the weapon's own joints that the game poses on
+        /// the holder's arm (Rikku's claws) bend along the shown arm, and the off hand closes on the weapon where the
+        /// game's off hand holds it (both hands on a staff). One census line per holder and weapon.
+        /// </summary>
+        private void HoldOnSwap(ActorNode prop, Actor w, ActorNode holder, Actor h, Animation.RetargetState st,
+            Vector3 gameAt, Quaternion gameTurn, Vector3 weaponAt, Quaternion weaponTurn, float moved)
+        {
+            var shown = holder.Bones!;
+            int follow = 0;
+            if (prop.Bones is { BoneCount: > 0 } gear)
+            {
+                var key = (holder.Model, prop.Model);
+                if (!_followPairs.TryGetValue(key, out var pairs))
+                {
+                    Animation.HeldGear.MatchFollow(h, w, w.ParentBone, gear, _followScratch);
+                    pairs = _followScratch.ToArray();
+                    _followPairs[key] = pairs;
+                }
+                if (pairs.Length > 0)
+                {
+                    _followUse.Clear();
+                    for (int i = 0; i < pairs.Length; i++) _followUse.Add(pairs[i]);
+                    follow = Animation.HeldGear.PoseFollow(st, shown, h, holder.FramePrevious, holder.FrameAlpha, w, gear, _followUse);
+                }
+            }
+            bool gripped = false, hasLine = false, hasArm = false;
+            Animation.HeldGear.GripResult grip = default;
+            hasLine = WeaponLine(w.Slot, out var part, out var lg, out var lt, out _) && part != null;
+            if (hasLine && Animation.HeldGear.OffArm(st.GameMap, h, w.ParentBone, out var off))
+            {
+                hasArm = true;
+                // review (B482): the game's hand as drawn (blended as the shown arm is), so a grip eases in and out
+                // between updates instead of stepping once an update
+                var handPrev = st.LastBlend && st.LastAlpha < 1f ? holder.FramePrevious : null;
+                gripped = Animation.HeldGear.CloseOffHand(st, shown, h, handPrev, st.LastAlpha, off, gameAt, gameTurn, weaponAt, weaponTurn,
+                    part!.TransformPoint(lg), part!.TransformPoint(lt), out grip);
+                if (gripped) { GripsClosed++; LastGrip = grip; }
+            }
+            var censusKey = (holder.Model, prop.Model);
+            if (!_holdCensus.TryGetValue(censusKey, out var c)) _holdCensus[censusKey] = c = new HoldCensus();
+            if (c.Logged) return;
+            c.Frames++;
+            c.Follow = Math.Max(c.Follow, follow);
+            c.MaxMoved = Mathf.Max(c.MaxMoved, moved);
+            if (!hasLine) c.NoLine++;
+            else if (!hasArm) c.NoArm++;
+            else c.Stage = Math.Max(c.Stage, grip.Stage);
+            if (grip.Stage == 3 && grip.Forearm > 1e-4f)
+            {
+                c.Measured++;
+                float ratio = grip.GameDistance / grip.Forearm;
+                c.MinRatio = Mathf.Min(c.MinRatio, ratio);
+                c.MaxRatio = Mathf.Max(c.MaxRatio, ratio);
+            }
+            if (gripped)
+            {
+                c.Gripped++;
+                c.MaxGame = Mathf.Max(c.MaxGame, grip.GameDistance);
+                c.MaxBefore = Mathf.Max(c.MaxBefore, grip.ShownBefore);
+                c.MaxAfter = Mathf.Max(c.MaxAfter, grip.ShownAfter);
+                c.MinWeight = Mathf.Min(c.MinWeight, grip.Weight);
+            }
+            if (c.Frames < HoldCensusFrames) return;
+            c.Logged = true;
+            Debug.Log(string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                "ffx hold: {0} ({1}) holds {2} on element {3} ({4}) over {5} frames: max {6:F3} from the game's place; " +
+                "follow joints {7}; off hand gripped {8}/{5}, max game {9:F3} shown {10:F3} -> {11:F3}, min weight {12:F2}; " +
+                "measured {13}/{5} (no line {14}, no off arm {15}, stage {16}), game hand to line {17:F2}-{18:F2} forearms",
+                holder.Model, holder.GameModel, prop.Model, w.ParentBone,
+                st.GameMap is { } gm && Animation.RigSeam.NameOn(gm, w.ParentBone) is { Length: > 0 } nm ? nm : "via nearest",
+                c.Frames, c.MaxMoved, c.Follow, c.Gripped, c.MaxGame, c.MaxBefore, c.MaxAfter,
+                c.Gripped > 0 ? c.MinWeight : 0f, c.Measured, c.NoLine, c.NoArm, c.Stage,
+                c.Measured > 0 ? c.MinRatio : -1f, c.Measured > 0 ? c.MaxRatio : -1f));
         }
 
         private readonly List<ushort> _groupSlots = new(8);

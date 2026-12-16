@@ -1,0 +1,175 @@
+# Cloth and chains: how they work and how they have broken
+
+Cloth has been troublesome (the owner, 2026-12-16: "We should maintain docs and/or a guide for fabric stuff since it's
+been troublesome for us in the past"). This page says which code moves which piece, the knobs, the tests and pictures a
+change needs, and what went wrong before. Read it before touching any of the files below.
+
+## Which code moves a piece
+
+A character's cloth is moved by one of four paths. Find the right one first: a fix in the wrong path changes nothing.
+
+| What | Path | File |
+|---|---|---|
+| A game model's cloth surface (skirts, sleeves, coats) the game simulates | the game's own PS2 cloth, read each update and drawn by the shader | `Runtime/Effects/ClothView.cs` (gd-ffx port) |
+| A cloth surface the game does not run this update: a character the game culled for its own camera but an own camera (Third, First, Free) shows, or a `c10x` part with no `c00x` twin | FFXU's position-based cloth, Burst job | `Runtime/Effects/ClothFallback.cs`, `ClothFallbackJob.cs` |
+| A swapped high-detail `c10x` model's cloth | the low-poly `c00x` cloth carried across by barycentric transfer; narrow strips modelled sticking out are pivoted down once | `Runtime/Look/ModelDetail/HighDetailClothRetarget.cs`, `HighDetailClothDrape.cs` |
+| A replacement model's bone chains: FFX-2 outfits, the wedding dress (`c121`/`c043`), pack models, the stand-in's ponytail | the chain driver: game-clock springs on the bones | `Runtime/Animation/ClothChains.cs` (`ClothChainDriver`) |
+
+Skin weights that hang a free cloth vertex from the legs (drawn by its skin when nothing simulates it) are fixed at load
+by `Runtime/Effects/GarmentSkin.cs` (B247): such a vertex follows the pin it hangs from, never a leg joint deeper than
+that pin.
+
+## The chain driver (`ClothChainDriver`)
+
+### Built
+
+- `StateView3D` builds one driver per shown replacement model (`ClothChainDriver.Create`, about line 974 for rig-map
+  models, 1125 for retarget models). Classic models get none: zero cost.
+- `BuildSpecsFromRigMap` reads the model's rig map: each `Cloth.*` and `Hair.*` chain (not eyelids, not a chain that
+  overlaps mapped canonical bones) becomes a `ClothChainSpec`. `SpecFor` sets its kind:
+  - **hair** (`Hair.*`): the party hair spring (`HairSpring`, B442);
+  - **drape** (`Cloth.*` whose authored links hang within `OrnamentAngleDeg` = 50° of straight down): Verlet with
+    gravity (`DrapeWithGravity`), body collision always on;
+  - **ornament** (`Cloth.*` whose links stand out more than 50° from down: feathers, a hood, bows): springs back to its
+    authored shape (`HairSpring` with `OrnamentStiffness`) and collides with the body (`BodyCollision`, B438).
+- A chain stops at a bone the model lacks, at a mapped canonical bone, or at one that does not hang below the one before
+  (B442, `ChainBones`).
+- Sibling strands (B469): when a named chain's root is a branching joint (the wedding dress's waist sprays), the other
+  unbranched strands under it that no chain names are driven too, as `{name}.1`, `{name}.2`, with the same rules. Before
+  B469 only the named strand moved and its twin stayed rigid, so the pair splayed apart.
+- A chain whose joint also carries another strand is not turned at that joint (B438, `CarriesOtherStrand`): turning it
+  would drag the other strand along.
+- Unmapped chains on models without a rig map are found by `Discover` (names such as `Tail_*`, `hair`, `cloth`,
+  `skirt`; not toes, fingers, jaw).
+
+### Stepped
+
+- `Tick` runs once per drawn frame, after `PoseBatch.Execute` (and after ragdolls), from `StateView3D` (about line
+  2607), with **game time**: the drawn frame's game delta, so ×0.25, ×1, ×2 and ×4 all run the same physics per game
+  second. Zero allocations.
+- Drapes: Verlet at `ClothStepHz` = 120 substeps a second, at most `MaxClothSubsteps` = 16 a frame and
+  `MaxStepSeconds` = 0.25 s a frame (B438 review: ×4 at 30 fps is still 1/120 s a substep). The spring is
+  time-independent (B438).
+- Hair and ornaments: a second-order spring on each tip's offset from its moving rest tip, 60 Hz substeps, damped
+  against the rest tip's own velocity; the rest velocity is low-passed over one 30 Hz update (B442 review) so a stop
+  swings the same at every draw rate when the game moves in 30 Hz steps.
+- Every animated piece is smooth between updates: the driver runs per drawn frame on the interpolated pose, never in
+  30 Hz steps.
+- Modes (`--anim-cloth=game|physics|off`): **Game** follows the game's PS2 cloth points when the spec has a PS2 binding
+  (`TryStepGameCloth`), else falls back to Physics; **Physics** is the above; **Off** leaves the chain at rest.
+
+### Collided
+
+`CollideBody` (B438, B469) is **one rule for every chain with a body behind it**, drapes and ornaments alike. Nothing in
+it names an outfit. Per link, after the solve:
+
+1. pass 0 clamps the link to its cone (`MaxAngleDeg`: 75° drapes, 45° hair and ornaments);
+2. `ResolveBodyCapsules` pushes the tip out of capsules fitted to the body's own bones: torso, neck, both arms, and both
+   legs (`PushOutLeg`: thigh, shin, foot-to-toes with `FootRadiusOfShin` = 0.7 of the shin's radius);
+3. `CollidePasses` = 4 passes, then the link keeps its length.
+
+Which side of a bone a link is pushed to is the part that has broken most:
+
+- **thigh**: the side the joint's authored place is on, read in the **thigh's own frame** (`RestInThigh`, B469). The
+  thigh turns about the hip, so a joint carried with it keeps its side however far the leg swings. B438 read it in the
+  hips' frame: with the thigh swung back and the shin kicked up, "behind the leg" in the hips' frame pointed into the
+  knee, so the push went the wrong way.
+- **shin and foot**: the side the link's origin (the joint before it, already placed) is on, when that origin is clear
+  of the bone; else the authored side (`SideOf`, B469). Cloth is one sheet, so a link stays on the side its sheet is on.
+- **torso and arms**: the authored side in the chain root's frame (`RestInRoot`, B438).
+- Within `LegKeepSide` = 1.5 radii of a thigh or shin a link keeps its side even when the bone moves across it.
+- A link whose two joints are both clear of a bone can still cut through it between them. `PushLinkClearOfLimb` (B469,
+  shin and foot) turns such a link about its origin until its nearest point is clear; the thigh has B438's
+  segment-capsule test.
+- Leg tests run only for a link that can reach the part (`CanReach`, review B469): the link's segment within
+  `LegKeepSide` radii of the part's bounding sphere. Every leg test moves a link only when it is that close, so the
+  check changes no joint (`TheLegBroadPhaseChangesNoJoint`); it keeps waist-high ornaments, sleeves and hair from
+  paying for three leg capsules every substep and pass.
+- Hair chains collide with a head sphere and shoulder capsules (B185).
+
+### Reset
+
+`Reset` clears every chain's history so the next tick snaps to rest with no velocity spike. `StateView3D` calls it when
+a node goes back to the pool (about line 3048); a cut (`view.Cut`) makes the next tick snap too.
+
+### The knobs
+
+| Knob | Value | Where |
+|---|---|---|
+| Hair spring | stiffness 40, damping ratio 0.6, gravity 5.5, inertia 0.3 | `HairStiffness`, `HairDampingRatio`, `HairGravity`, `HairInertia` |
+| Ornament cut-off and spring | 50° from down; stiffness 60 | `OrnamentAngleDeg`, `OrnamentStiffness` |
+| Drape | stiffness 5.5, drag 0.25, outward bias 0.12, gravity 98.1 (rig-map models) | `SpecFor`, `StateView3D` |
+| Cones | 75° drapes, 45° hair/ornaments | `SpecFor` |
+| Substeps | 120 Hz drapes, ≤ 16 a frame, ≤ 0.25 s a frame | `ClothStepHz`, `MaxClothSubsteps`, `MaxStepSeconds` |
+| Collision | 4 passes; keep side within 1.5 radii; foot 0.7 of shin | `CollidePasses`, `LegKeepSide`, `FootRadiusOfShin` |
+| Party hair profile per model | `c043`, `c121` (wedding) use Yuna's | `Runtime/Look/Hair/PartyHairProfile.cs` |
+
+Lua: cloth runs inside the per-frame C# pose batch on the main thread with zero allocations; there is no Lua hook, and
+these knobs are constants. A mod that wants to tune a chain needs a new API entry (per-chain stiffness or mode), not a
+per-frame callback.
+
+## FFXU's own cloth surface (`ClothFallback`)
+
+Position-based cloth on the drawn game clock (paused with the game, ×1/×2/×4 alike, substeps ≤ 1/60 s, at most 8 a
+frame). The surface's pinned slots (vertex colour red ≤ 0.3) follow the skin; the rest fall under gravity, keep their
+bind-pose edge lengths, stay within their path length of the nearest pin (a tether), and are pushed out of capsules
+fitted to the body's own vertices (`CollisionMargin` 0.08). Per-part damping, gravity, anchors and compress stiffness come
+from the game's `.chr` cloth-strand data (`(model, piece % 100)`, B208). `StitchSeams` welds UV and normal seam splits.
+The start settle (36 steps) runs in the Burst job. Off with `--no-cloth-fallback`; force for a model with
+`--cloth-fallback-force=c001,c005`.
+
+## Tests and pictures a change needs
+
+EditMode (run the filter for what you touched):
+
+- `ClothSideTests`: chains keep their side over a swinging thigh (`AScarfOverASwingingThighKeepsItsSide`), move the same
+  when frames come unevenly and at ×4, the wedding feathers keep their shape and stay out of the arm, both sprays are
+  driven, the sprays return to rest after runs and stops at ×0.25/×1/×4, a running back-kick stays behind the dress
+  panel at ×1/×4, the wedding models have Yuna's hair profile.
+- `HairMotionTests`: FFX-2 hair keeps its shape at a steady walk, swings on a stop, swings the same at every draw rate.
+- `ClothFallbackTests`, `ClothJobStateTests`, `ClothCullTests`, `ClothGarmentTests`: the surface cloth, its Burst job and
+  memory, the cull, the garment pins.
+- The brief filter for cloth lanes:
+  `tools/unity.sh test EditMode "Cloth|Hair|WeddingOutfit|Retarget|ModelDetail|QuitCodes|SelfTestRetapGuard|FloatSortGuard|AllocationWindowsRuleTests|UiOrderTests"`.
+
+Live, on test-box (`tools/test-box.sh (not published)`), developer saves only:
+
+- **Run/stop clips at ×0.25, ×1 and ×2, 60 fps**, before and after:
+  `--devsave=73 --yuna-outfit=wedding --camera=third --selftest-model-detail --md-actors=c002 --md-clip=DIR
+  --md-clip-frames=N --md-run-stop=U --speed=S --fps-cap=60` (`--md-run-stop=U`: the leader runs U game updates, stands
+  U, runs back; the same starts and stops at every speed). Look at the stops: a chain must settle where it rests
+  standing, not somewhere new each time. Add `--md-clip-view=feet|body|face` to follow the first `--md-actors` actor
+  with that close-up instead of the game camera (the feet and the hem are hard to judge from a room camera).
+- **One battle stance**: `--battle=34,0,0 --md-victory` (or devsave 7 `--battle=8,0,4`).
+- **Close-ups from behind and from the side**: the back of the legs and the panel in front of them.
+- `tools/test-box.sh (not published) sweep 7 15 27`, exact.
+- Cost on test-box `--exclusive`: main-thread work less waits, render thread, GPU, mean and p95, before and after.
+
+## Past failures
+
+- **B194 hd-sleeves**: Yuna's sleeves stuck straight out on a culled character (the game runs no cloth for it). FFXU's
+  own cloth was added for those surfaces.
+- **B208 cloth-drape**: FFXU's cloth hung about 0.5 bind units looser than the game's: one tuning for every part. Fixed
+  by reading each part's own damping, gravity, anchors and compress stiffness from the `.chr`, welding seam splits
+  (auto-pinned parts 40 → 9) and settling in the Burst job (cut and re-entry spikes 250-330 → 4-12 ms). Left: 9 parts
+  pinned at their bone (`c104`, `c107`).
+- **B218 cloth-cull-root**: the Free-camera census failed at random: the cull kept the first drawn frame's root while
+  Free holds the game. Now one off-screen decision a frame, from the root drawn that frame.
+- **B247 garment-pins**: a cloth vertex drawn by its skin followed the legs instead of hanging from where it is sewn
+  on.
+- **B438 costume-cloth**: FFX-2 Rikku's scarf flipped sides of her leg; the wedding feathers cut through Yuna's arm;
+  cloth ran slow at ×4 (a 0.05 s step cap). Fixed with authored-side collision, the ornament rule and game-time
+  substeps. Left: coupled-link scarf ends 0.26 off at ×4.
+- **B469 wedding-dress-cloth** (this page): Yuna's heel came through the back of the wedding dress when running and in
+  battle; the waist feathers turned at rest. Causes: the thigh's side was read in the hips' frame; there was no foot
+  capsule and only joint tips were tested, so a link cut through the shin between its joints; the waist spray's twin
+  strand was never driven. Fixed by the per-thigh frame, origin-side shin and foot, the foot capsule, the
+  segment-through-limb push and sibling strands, for every chain.
+
+Lessons:
+
+- A fix for one outfit is a fix for every chain: test the rule with a scarf, a panel and an ornament.
+- "Which side" must be read in the frame of the bone that moves the link, not the chain root's.
+- Test the segment, not only the tips.
+- Run every check at ×0.25, ×1 and ×4: speed bugs hide at ×1.
+- Look at the model's own bones (a branching joint carries more than one strand) before tuning a spring.

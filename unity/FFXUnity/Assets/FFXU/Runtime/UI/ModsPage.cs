@@ -38,6 +38,8 @@ namespace FFXU.Runtime.UI
             public string Id = "";
             public string Name = "";
             public string Version = "";
+            /// <summary>Lane B487: "by A, B" from mod.toml, or "" for no author.</summary>
+            public string By = "";
             public string Description = "";
             /// <summary>True when the mod's checkbox is checked (enabled).</summary>
             public Func<bool> IsEnabled = () => false;

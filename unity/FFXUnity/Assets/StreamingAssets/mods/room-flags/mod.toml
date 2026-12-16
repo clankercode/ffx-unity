@@ -6,6 +6,7 @@
 id = "room-flags"
 name = "Room Flags"
 version = "1.0.0"
+author = "FFXU"
 api = 34
 enabled = false
 cheats = true
