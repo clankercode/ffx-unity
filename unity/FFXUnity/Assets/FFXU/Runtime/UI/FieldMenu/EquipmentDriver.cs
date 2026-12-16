@@ -199,8 +199,18 @@ namespace FFXU.Runtime.UI.FieldMenu
         /// Computes the next scan code to tap for <paramref name="state"/> (0: wait or finished).
         /// Enforces lane B29: clears and returns 0 whenever the Equipment page is not open, blocked, or player acted.
         /// </summary>
-        public int NextScan(EquipmentState state, bool equipMenuOpen, bool blocked, bool playerActed, double now)
+        /// <summary>The same walk without its quiet flag (lane B476).</summary>
+        public int NextScan(EquipmentState state, bool equipMenuOpen, bool blocked, bool playerActed, double now) =>
+            NextScan(state, equipMenuOpen, blocked, playerActed, now, out _);
+
+        /// <summary>
+        /// Lane B476 (menu-cursor-sound): <paramref name="quiet"/> is true when this tap is an extra one of the walk
+        /// FFXU makes of the game's cursor for the player, to be fed quiet so the game's cursor sound is not started
+        /// for it: the first direction tap the game answers keeps the sound, every later one of the walk is quiet.
+        /// </summary>
+        public int NextScan(EquipmentState state, bool equipMenuOpen, bool blocked, bool playerActed, double now, out bool quiet)
         {
+            quiet = false;
             Observe(state);
             if (_goal == GoalKind.None) return 0;
             if (blocked || playerActed || !equipMenuOpen || state == null || !state.Open

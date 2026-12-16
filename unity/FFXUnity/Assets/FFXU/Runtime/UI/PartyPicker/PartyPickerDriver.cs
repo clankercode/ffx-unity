@@ -149,8 +149,18 @@ namespace FFXU.Runtime.UI.PartyPicker
         /// The next scan code to tap (0: wait or done). Sends nothing and clears while the game's select is not open,
         /// input is blocked, or the player pressed a key or button this frame.
         /// </summary>
-        public int NextScan(PartyPickerState s, bool menuOpen, bool blocked, bool playerActed, double now)
+        /// <summary>The same walk without its quiet flag (lane B476).</summary>
+        public int NextScan(PartyPickerState s, bool menuOpen, bool blocked, bool playerActed, double now) =>
+            NextScan(s, menuOpen, blocked, playerActed, now, out _);
+
+        /// <summary>
+        /// Lane B476 (menu-cursor-sound): <paramref name="quiet"/> is true when this tap is an extra one of the walk
+        /// FFXU makes of the game's cursor for the player, to be fed quiet so the game's cursor sound is not started
+        /// for it: the first direction tap the game answers keeps the sound, every later one of the walk is quiet.
+        /// </summary>
+        public int NextScan(PartyPickerState s, bool menuOpen, bool blocked, bool playerActed, double now, out bool quiet)
         {
+            quiet = false;
             Observe(s);
             if (_goal == Goal.None) return 0;
             if (blocked || playerActed || !menuOpen || s == null || !s.Open || s.Mode != _mode

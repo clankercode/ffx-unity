@@ -198,8 +198,18 @@ namespace FFXU.Runtime.UI.Shop
         /// Enforces B29: returns 0 and clears whenever <paramref name="shopMaskUp"/> or <paramref name="blocked"/>
         /// says the game's shop cannot be driven.
         /// </summary>
-        public int NextScan(ShopState state, bool shopMaskUp, bool blocked, bool playerActed, double now)
+        /// <summary>The same walk without its quiet flag (lane B476).</summary>
+        public int NextScan(ShopState state, bool shopMaskUp, bool blocked, bool playerActed, double now) =>
+            NextScan(state, shopMaskUp, blocked, playerActed, now, out _);
+
+        /// <summary>
+        /// Lane B476 (menu-cursor-sound): <paramref name="quiet"/> is true when this tap is an extra one of the walk
+        /// FFXU makes of the game's cursor for the player, to be fed quiet so the game's cursor sound is not started
+        /// for it: the first direction tap the game answers keeps the sound, every later one of the walk is quiet.
+        /// </summary>
+        public int NextScan(ShopState state, bool shopMaskUp, bool blocked, bool playerActed, double now, out bool quiet)
         {
+            quiet = false;
             if (_goal == GoalKind.None) return 0;
             if (blocked || playerActed || !shopMaskUp || !state.Open || !state.Ready
                 || state.Page == ShopPage.Closed)

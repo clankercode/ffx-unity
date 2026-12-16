@@ -106,8 +106,11 @@ namespace FFXU.Runtime.UI.SphereGrid
             internal readonly int ExpectCursor;
             internal readonly IssuedAction OnIssued;
             internal readonly string Message;
+            /// <summary>Lane B476: an extra tap of a cursor walk, fed quiet (the game's cursor sound is not started for it).</summary>
+            internal readonly bool QuietTap;
 
-            private StepDecision(StepKind kind, int scan1, int scan2, int expectCursor, IssuedAction onIssued, string message)
+            private StepDecision(StepKind kind, int scan1, int scan2, int expectCursor, IssuedAction onIssued, string message,
+                bool quietTap = false)
             {
                 Kind = kind;
                 Scan1 = scan1;
@@ -115,11 +118,16 @@ namespace FFXU.Runtime.UI.SphereGrid
                 ExpectCursor = expectCursor;
                 OnIssued = onIssued;
                 Message = message;
+                QuietTap = quietTap;
             }
 
             internal static StepDecision Wait() => new StepDecision(StepKind.Wait, 0, 0, -1, IssuedAction.None, "");
             internal static StepDecision Tap(int scan1, int scan2 = 0, int expectCursor = -1, IssuedAction onIssued = IssuedAction.None) =>
                 new StepDecision(StepKind.Tap, scan1, scan2, expectCursor, onIssued, "");
+            /// <summary>Lane B476: the same tap, fed quiet: an extra one of a cursor walk.</summary>
+            internal static StepDecision Quiet(int scan1, int scan2, int expectCursor) =>
+                new StepDecision(StepKind.Tap, scan1, scan2, expectCursor, IssuedAction.None, "", quietTap: true);
+
             internal static StepDecision Done(string notice = "") =>
                 new StepDecision(StepKind.Done, 0, 0, -1, IssuedAction.None, notice);
             internal static StepDecision Fail(string reason) =>
@@ -474,7 +482,8 @@ namespace FFXU.Runtime.UI.SphereGrid
         /// When <paramref name="isScanBusy"/> is provided, tap retirement and chord synchronization follow live input state.
         /// </summary>
         internal void Tick(SphereGridBoard board, SphereGridPanel? panel, bool blocked, bool playerActed,
-            double now, Action<int, int> tap, Func<int, bool>? isScanBusy = null)
+            double now, Action<int, int> tap, Func<int, bool>? isScanBusy = null,
+            Action<int, int, bool>? tapQuiet = null)
         {
             if (_goal == GoalKind.None) return;
 
@@ -636,8 +645,14 @@ namespace FFXU.Runtime.UI.SphereGrid
                     if (step.Scan1 != _activeScan1 || step.Scan2 != _activeScan2)
                         _noChangeCount = 0;
 
-                    tap(step.Scan1, HoldUpdates);
-                    if (step.Scan2 != 0) tap(step.Scan2, HoldUpdates);
+                    // Lane B476: an extra tap of a cursor walk goes quiet when the view can feed it so.
+                    if (step.QuietTap && tapQuiet != null) tapQuiet(step.Scan1, HoldUpdates, true);
+                    else tap(step.Scan1, HoldUpdates);
+                    if (step.Scan2 != 0)
+                    {
+                        if (step.QuietTap && tapQuiet != null) tapQuiet(step.Scan2, HoldUpdates, true);
+                        else tap(step.Scan2, HoldUpdates);
+                    }
 
                     ApplyIssued(step.OnIssued);
 

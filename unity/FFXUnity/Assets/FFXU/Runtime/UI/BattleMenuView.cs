@@ -1142,6 +1142,8 @@ namespace FFXU.Runtime.UI
             _reserveIntent.Set(row, confirm);
         }
 
+        private CursorWalk _reserveWalk; // lane B476: the reserve list walk's quiet rule
+
         private void WalkReserve()
         {
             if (!ReserveOpen || _reserveIntent.Target < 0) return;
@@ -1158,7 +1160,7 @@ namespace FFXU.Runtime.UI
             int scan = _reserveIntent.Next(_reserveCursor, false);
             if (scan == 0) return;
             _reserveAttempts++;
-            host.TapUpdates(scan, 2);
+            host.TapUpdates(scan, 2, false);
             _reserveSentAt = state.Update;
             _reserveWaiting = true;
         }
@@ -1663,12 +1665,12 @@ namespace FFXU.Runtime.UI
             int wanted = _aim.Want;
             int key = _aim.Tick(_targeting && s != null && t != null, t?.Character ?? -1, t?.Count ?? 0, t?.Side ?? 0,
                 t?.Mask ?? 0, t?.Switchable ?? false, wanted >= 0 && (_targetIds.Contains(wanted) || _otherIds.Contains(wanted)),
-                BattleData.Shared.View.CursorType, s?.Update ?? 0, Time.realtimeSinceStartupAsDouble);
+                BattleData.Shared.View.CursorType, s?.Update ?? 0, Time.realtimeSinceStartupAsDouble, out bool quiet);
             if (AimTrace && key == 0 && _aim.Want < 0 && wanted >= 0)
                 Debug.Log(t?.Character == wanted ? $"ffx aim: arrived at {wanted}" : $"ffx aim: walk to {wanted} dropped (cursor {t?.Character} side {t?.Side} listed {_targetIds.Contains(wanted) || _otherIds.Contains(wanted)})");
             if (key == 0) return;
             if (AimTrace) Debug.Log($"ffx aim: want {_aim.Want} key 0x{key:x} cursor {t?.Character} side {t?.Side} count {t?.Count} mask 0x{t?.Mask:x} layout {BattleData.Shared.View.CursorType} update {s?.Update}");
-            host.TapUpdates(key, 2);
+            host.TapUpdates(key, 2, quiet);
             if (key == CommandList.Confirm) { AimConfirms++; AimConfirmedMask = t?.Mask ?? 0; }
         }
         /// <summary>For the checks: Confirms sent at the end of an aim walk.</summary>

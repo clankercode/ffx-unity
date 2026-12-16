@@ -564,5 +564,48 @@ namespace FFXU.Tests
             Assert.That(driver.NextScan(s0, true, false, false, 2.25), Is.EqualTo(FormationDriver.ScanDown),
                 "passive Observe() must clear stale commit gate after keyboard-only cancel");
         }
+        [Test]
+        public void DriverCommitGateBlocksBleedAndClearsAfterStateMovesOn_OneCursorSoundPerWalk()
+        {
+        var rule = new CursorSoundWalkRule();
+            var driver = new FormationDriver();
+            var pick0 = MakeState(new byte[] { 0, 1, 4, 3, 5 }, 3, 5, swapFrom: 0, swapTo: -1, ctrlState: 0x0e, update: 100);
+            Assert.That(driver.ClickRow(0, pick0, 1.0), Is.True);
+            Assert.That(rule.Tap(driver.NextScan(pick0, true, false, false, 1.0, out bool q1), q1), Is.EqualTo(FormationDriver.ScanConfirm));
+
+            // Rapid second click while snapshot still shows the pre-commit state (0x0e, 0, -1): held by commit gate!
+            pick0.Update = 106;
+            Assert.That(driver.ClickRow(0, pick0, 1.2), Is.True);
+            Assert.That(rule.Tap(driver.NextScan(pick0, true, false, false, 1.2, out bool q2), q2), Is.EqualTo(0), "commit gate must block bleed on stale pre-commit snapshot");
+
+            // State advances to 0x14 (pick0 accepted), then user cancels via keyboard back to (0x0e, 0, -1) within 1s:
+            var picked = MakeState(new byte[] { 0, 1, 4, 3, 5 }, 3, 5, swapFrom: 0, swapTo: 0, ctrlState: 0x14, update: 112);
+            Assert.That(driver.ClickRow(2, picked, 1.3), Is.True);
+            // Observe 0x14 -> clears _lastWasCommit so a subsequent hybrid cancel->mouse click won't stall.
+            int step = rule.Tap(driver.NextScan(picked, true, false, false, 1.3, out bool q3), q3);
+            Assert.That(step, Is.EqualTo(FormationDriver.ScanDown));
+
+            // Player cancels by keyboard -> back to (0x0e, 0, -1) at t = 1.5s (< CommitHoldSeconds after t=1.0).
+            Assert.That(rule.Tap(driver.NextScan(pick0, true, false, playerActed: true, 1.45, out bool q4), q4), Is.EqualTo(0));
+            pick0.Update = 120;
+            Assert.That(driver.ClickRow(1, pick0, 1.5), Is.True);
+            Assert.That(rule.Tap(driver.NextScan(pick0, true, false, false, 1.5, out bool q5), q5), Is.EqualTo(FormationDriver.ScanDown),
+                "stale commit gate must not block a fresh mouse click after state moved on");
+
+            // Idle Observe() clears _lastWasCommit even when the player cancelled purely via keyboard while driver was idle.
+            driver.Reset();
+            var s0 = MakeState(new byte[] { 0, 1, 4, 3, 5 }, 3, 5, swapFrom: 0, swapTo: -1, ctrlState: 0x0e, update: 200);
+            Assert.That(driver.ClickRow(0, s0, 2.0), Is.True);
+            Assert.That(rule.Tap(driver.NextScan(s0, true, false, false, 2.0, out bool q6), q6), Is.EqualTo(FormationDriver.ScanConfirm));
+            // Driver is now idle; game transitions to 0x14, observed passively while idle, then keyboard cancels back to 0x0e.
+            var s1 = MakeState(new byte[] { 0, 1, 4, 3, 5 }, 3, 5, swapFrom: 0, swapTo: 0, ctrlState: 0x14, update: 203);
+            driver.Observe(s1);
+            s0.Update = 208;
+            Assert.That(driver.ClickRow(2, s0, 2.25), Is.True);
+            Assert.That(rule.Tap(driver.NextScan(s0, true, false, false, 2.25, out bool q7), q7), Is.EqualTo(FormationDriver.ScanDown),
+                "passive Observe() must clear stale commit gate after keyboard-only cancel");
+                rule.AssertOneCursorSoundPerWalk("FormationTests.cs.DriverCommitGateBlocksBleedAndClearsAfterStateMovesOn");
+        }
+
     }
 }
