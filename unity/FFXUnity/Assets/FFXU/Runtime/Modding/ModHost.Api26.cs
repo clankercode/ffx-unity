@@ -471,7 +471,7 @@ namespace FFXU.Modding
                 CopyIfPresent(result, t, "n", DataType.Number);
                 CopyIfPresent(result, t, "known_before", DataType.Boolean);
                 CopyIfPresent(result, t, "known_after", DataType.Boolean);
-                                CopyIfPresent(result, t, "known_count", DataType.Number);
+                CopyIfPresent(result, t, "known_count", DataType.Number);
                 // lane B484 (save-editor-2): attributes
                 CopyIfPresent(result, t, "stat", DataType.String);
                 CopyIfPresent(result, t, "value", DataType.Number);
@@ -598,7 +598,7 @@ namespace FFXU.Modding
                     return RoomFlagSummary(result, compact);
                 case "set_item_count":
                 case "set_key_item":
-                                case "set_primer":
+                case "set_primer":
                     return SaveListsSummary(result); // lane B457
                 case "set_stat": // lane B484 (save-editor-2)
                 case "set_ap":

@@ -240,14 +240,7 @@ namespace FFXU.Modding
         /// <summary>Why a queued cheat is refused: the game thread no longer knows its ticket.</summary>
         public const string DroppedRequest = "the game dropped the request";
 
-        /// <summary>
-        /// The reasons with fixed words that do not fit a toast line after a mod's name, each with what the toast
-        /// says instead: the host's own, and the game thread's, which answers a cheat with them as they come
-        /// (<c>cheats.rs</c>: its gates, then its jobs). A row of the pickup feed shows 380 px as
-        /// <see cref="ToastWidth"/> measures it and the longest bundled cheat mod's name takes 182 of them, so a
-        /// short form is kept to about 170 px. A reason short enough as it is (<c>not in battle</c>,
-        /// <c>not in the party</c>, <c>the game refused</c>) needs no entry and is said as it is.
-        /// </summary>
+
         /// <summary>
         /// The attribute rules' refusals that lead with the same words whatever they name (native
         /// <c>save_editor/stats.rs</c>): how a toast says each, short enough for one row (lane B484).
@@ -269,6 +262,14 @@ namespace FFXU.Modding
             ("the game worked out another ", "old value is back"),
         };
 
+        /// <summary>
+        /// The reasons with fixed words that do not fit a toast line after a mod's name, each with what the toast
+        /// says instead: the host's own, and the game thread's, which answers a cheat with them as they come
+        /// (<c>cheats.rs</c>: its gates, then its jobs). A row of the pickup feed shows 380 px as
+        /// <see cref="ToastWidth"/> measures it and the longest bundled cheat mod's name takes 182 of them, so a
+        /// short form is kept to about 170 px. A reason short enough as it is (<c>not in battle</c>,
+        /// <c>not in the party</c>, <c>the game refused</c>) needs no entry and is said as it is.
+        /// </summary>
         private static readonly Dictionary<string, string> ShortReasons =
             new Dictionary<string, string>(StringComparer.Ordinal)
         {
@@ -498,7 +499,7 @@ namespace FFXU.Modding
                 return refused.Substring(0, refused.Length - " is fixed in that slot".Length) + " is fixed";
             if (refused.EndsWith(" cannot leave during this event", StringComparison.Ordinal))
                 return refused.Substring(0, refused.Length - " cannot leave during this event".Length) + " locked by event";
-                        if (refused.EndsWith(" is not available to join the party", StringComparison.Ordinal))
+            if (refused.EndsWith(" is not available to join the party", StringComparison.Ordinal))
                 return refused.Substring(0, refused.Length - " is not available to join the party".Length) + " not joined";
             // lane B484 (save-editor-2): the attribute rules say who and which. A toast is narrow, so the rule stays
             // and the numbers go.

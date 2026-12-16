@@ -169,7 +169,7 @@ namespace FFXU.Modding
             return ReadOnly(m, tbl, "ffxu.save.abilities");
         }
 
-                private static int SaveInt(JToken token, string name) => (int?)token[name] ?? 0;
+        private static int SaveInt(JToken token, string name) => (int?)token[name] ?? 0;
 
         private static DynValue NumberOrNil(JToken token, string name)
         {
@@ -199,7 +199,7 @@ namespace FFXU.Modding
             return key;
         }
 
-                /// <summary>A character's name for a log line: the game's own when a save is loaded, else the save's name.</summary>
+        /// <summary>A character's name for a log line: the game's own when a save is loaded, else the save's name.</summary>
         private string SaveCharacterName(int chr) =>
             LivePartyName(chr, (uint)chr < (uint)SaveCharacterNames.Length ? SaveCharacterNames[chr] : "");
 
