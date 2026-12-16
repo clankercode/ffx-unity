@@ -976,12 +976,15 @@ namespace FFXU.Tests
             internal readonly uint Update;
             internal readonly int Scan;
             internal readonly int HoldUpdates;
+            /// <summary>Lane B476 review: an extra tap of a cursor walk, which the driver asked to be fed quiet.</summary>
+            internal readonly bool Quiet;
 
-            internal RecordedTap(uint update, int scan, int holdUpdates)
+            internal RecordedTap(uint update, int scan, int holdUpdates, bool quiet = false)
             {
                 Update = update;
                 Scan = scan;
                 HoldUpdates = holdUpdates;
+                Quiet = quiet;
             }
         }
 
@@ -1119,17 +1122,23 @@ namespace FFXU.Tests
                 bool inTween = Board.ItemFrameTween;
                 _frameTaps.Clear();
 
-                driver.Tick(Board, Panel, blocked, playerActed, Now, (scan, hold) =>
-                {
-                    TapLog.Add(new RecordedTap(Board.Update, scan, hold));
-                    _frameTaps.Add(scan);
-                    if (inTween) TapsDuringItemTween++;
-                });
+                driver.Tick(Board, Panel, blocked, playerActed, Now,
+                    (scan, hold) => RecordTap(scan, hold, false, inTween),
+                    isScanBusy: null,
+                    tapQuiet: (scan, hold, quiet) => RecordTap(scan, hold, quiet, inTween));
 
                 if (inTween && _frameTaps.Count == 0)
                     FramesWaitedForItemTween++;
 
                 StepFrame();
+            }
+
+            /// <summary>Lane B476 review: what the driver tapped this frame, with whether it asked for it quiet.</summary>
+            private void RecordTap(int scan, int hold, bool quiet, bool inTween)
+            {
+                TapLog.Add(new RecordedTap(Board.Update, scan, hold, quiet));
+                _frameTaps.Add(scan);
+                if (inTween) TapsDuringItemTween++;
             }
 
             private void LogMode()
@@ -1152,12 +1161,10 @@ namespace FFXU.Tests
                 _frameTaps.Clear();
 
                 Poll();
-                driver.Tick(Board, Panel, blocked, playerActed, Now, (scan, hold) =>
-                {
-                    TapLog.Add(new RecordedTap(Board.Update, scan, hold));
-                    _frameTaps.Add(scan);
-                    if (inTween) TapsDuringItemTween++;
-                }, IsScanBusy);
+                driver.Tick(Board, Panel, blocked, playerActed, Now,
+                    (scan, hold) => RecordTap(scan, hold, false, inTween),
+                    IsScanBusy,
+                    tapQuiet: (scan, hold, quiet) => RecordTap(scan, hold, quiet, inTween));
                 if (inTween && _frameTaps.Count == 0)
                     FramesWaitedForItemTween++;
                 for (int i = 0; i < _frameTaps.Count; i++) _queued.Add(_frameTaps[i]);
@@ -1809,6 +1816,259 @@ namespace FFXU.Tests
                 Assert.That(machine.TapLog[i].Scan, Is.Not.EqualTo(SphereGridDriver.ScanCancel),
                     "Already in ChooseMoveTarget must walk directly without tapping Cancel");
             }
+        }
+
+        // =========================================================================
+        // Lane B476 review: one request of the player's is one cursor walk, whatever it taps
+        // =========================================================================
+
+        private static string DescribeTaps(List<RecordedTap> taps)
+        {
+            var parts = new string[taps.Count];
+            for (int i = 0; i < taps.Count; i++)
+                parts[i] = "0x" + taps[i].Scan.ToString("x") + (taps[i].Quiet ? " quiet" : "");
+            return string.Join(", ", parts);
+        }
+
+        private static List<RecordedTap> DirectionTapsOf(List<RecordedTap> taps)
+        {
+            var directions = new List<RecordedTap>();
+            for (int i = 0; i < taps.Count; i++)
+                if (CursorWalk.MovesCursor(taps[i].Scan)) directions.Add(taps[i]);
+            return directions;
+        }
+
+        /// <summary>Lane B476 review: one sounding direction tap in all of <paramref name="taps"/>, and it is the first.</summary>
+        private static void AssertOneCursorSound(List<RecordedTap> taps, string what)
+        {
+            List<RecordedTap> directions = DirectionTapsOf(taps);
+            Assert.That(directions.Count, Is.GreaterThanOrEqualTo(2),
+                what + ": the request must tap the cursor more than once; taps: " + DescribeTaps(taps));
+            int sounding = 0;
+            foreach (RecordedTap tap in directions) if (!tap.Quiet) sounding++;
+            Assert.That(sounding, Is.EqualTo(1), what + ": one cursor sound for the request, but the taps were " + DescribeTaps(taps));
+            Assert.That(directions[0].Quiet, Is.False, what + ": the first tap is the one that sounds; taps: " + DescribeTaps(taps));
+        }
+
+        /// <summary>An open item list of <paramref name="entries"/> rows in <paramref name="columns"/> columns.</summary>
+        private static SphereGridPanel OpenRows(byte columns, int entries, short cursor)
+        {
+            return new SphereGridPanel
+            {
+                Open = true,
+                Shown = true,
+                Panel = SphereGridPanel.ItemsPanel,
+                Handler = SphereGridBoard.HandlerItems,
+                Columns = columns,
+                Rows = (short)((entries + columns - 1) / columns),
+                Count = (short)entries,
+                EntryCount = entries,
+                Cursor = cursor,
+                Scroll = 0,
+            };
+        }
+
+        /// <summary>
+        /// Lane B476 review: steps a PanelRow goal as the game answers each direction tap one row or one column
+        /// on, two updates after it was sent; the taps, with whether each was sent quiet.
+        /// </summary>
+        private static List<RecordedTap> WalkPanel(SphereGridBoard board, SphereGridPanel panel, SphereGridDriver driver)
+        {
+            var log = new List<RecordedTap>();
+            int cols = panel.Columns > 1 ? panel.Columns : 1;
+            int step = 0; // what the tap in flight does to the cursor
+            double now = 1.0;
+            for (int frame = 0; frame < 100 && driver.Active; frame++)
+            {
+                panel.Cursor = (short)(panel.Cursor + step);
+                step = 0;
+                board.Update += 2;
+                now += 0.04;
+                driver.Tick(board, panel, blocked: false, playerActed: false, now,
+                    (scan, hold) => log.Add(new RecordedTap(board.Update, scan, hold)),
+                    isScanBusy: null,
+                    tapQuiet: (scan, hold, quiet) => log.Add(new RecordedTap(board.Update, scan, hold, quiet)));
+                if (log.Count > 0 && log[log.Count - 1].Update == board.Update)
+                {
+                    int scan = log[log.Count - 1].Scan;
+                    if (scan == SphereGridDriver.ScanDown) step = cols;
+                    else if (scan == SphereGridDriver.ScanUp) step = -cols;
+                    else if (scan == SphereGridDriver.ScanRight) step = 1;
+                    else if (scan == SphereGridDriver.ScanLeft) step = -1;
+                }
+            }
+            return log;
+        }
+
+        private static SphereGridBoard GridForPanelWalks()
+        {
+            var board = new SphereGridBoard();
+            board.ResetSynthetic(gridKind: 0, joinedMask: 0x01);
+            board.Update = 10;
+            board.StateRva = SphereGridBoard.RvaHelp;
+            PopulateStandardKinds(board);
+            return board;
+        }
+
+        [Test]
+        public void PanelRowWalkOfFiveRowsSoundsOnce()
+        {
+            var board = GridForPanelWalks();
+            var panel = OpenRows(1, 8, 0);
+            var driver = new SphereGridDriver();
+            Assert.That(driver.StartPanelRow(SphereGridPanel.ItemsPanel, targetRow: 5, confirm: false), Is.True);
+            List<RecordedTap> taps = WalkPanel(board, panel, driver);
+            Assert.That(driver.Active, Is.False, "the row was reached: " + driver.LastNotice);
+            Assert.That(panel.Cursor, Is.EqualTo(5));
+            Assert.That(taps.Count, Is.EqualTo(5), "five rows down, a tap each: " + DescribeTaps(taps));
+            AssertOneCursorSound(taps, "a clicked row five rows down");
+        }
+
+        [Test]
+        public void PanelRowWalkOfATwoColumnListSoundsOnce()
+        {
+            var board = GridForPanelWalks();
+            var panel = OpenRows(2, 8, 0);
+            var driver = new SphereGridDriver();
+            Assert.That(driver.StartPanelRow(SphereGridPanel.ItemsPanel, targetRow: 5, confirm: false), Is.True);
+            List<RecordedTap> taps = WalkPanel(board, panel, driver);
+            Assert.That(driver.Active, Is.False, "the row was reached: " + driver.LastNotice);
+            Assert.That(panel.Cursor, Is.EqualTo(5));
+            Assert.That(taps.Count, Is.EqualTo(3), "down, down, right: " + DescribeTaps(taps));
+            Assert.That(taps[2].Scan, Is.EqualTo(SphereGridDriver.ScanRight));
+            AssertOneCursorSound(taps, "a clicked row of a two-column list");
+        }
+
+        [Test]
+        public void ARowAlreadyUnderTheCursorIsNoWalkAndSoNoTap()
+        {
+            var board = GridForPanelWalks();
+            var panel = OpenRows(1, 8, 3);
+            var driver = new SphereGridDriver();
+            Assert.That(driver.StartPanelRow(SphereGridPanel.ItemsPanel, targetRow: 3, confirm: false), Is.True);
+            List<RecordedTap> taps = WalkPanel(board, panel, driver);
+            Assert.That(driver.Active, Is.False);
+            Assert.That(taps, Is.Empty, "already on the row: nothing to tap, nothing to sound");
+        }
+
+        [Test]
+        public void EveryWheelNotchIsOneMoveAndSoundsOnce()
+        {
+            var board = GridForPanelWalks();
+            var panel = OpenRows(1, 8, 1);
+            var driver = new SphereGridDriver();
+            // three notches before the list has moved
+            Assert.That(driver.StepPanelWheel(panel, +1), Is.True);
+            Assert.That(driver.StepPanelWheel(panel, +1), Is.True);
+            Assert.That(driver.StepPanelWheel(panel, +1), Is.True);
+            Assert.That(driver.PanelTargetRow, Is.EqualTo(4));
+            List<RecordedTap> taps = WalkPanel(board, panel, driver);
+            Assert.That(driver.Active, Is.False, driver.LastNotice);
+            Assert.That(panel.Cursor, Is.EqualTo(4));
+            Assert.That(taps.Count, Is.EqualTo(3), "a row a notch: " + DescribeTaps(taps));
+            foreach (RecordedTap tap in taps)
+                Assert.That(tap.Quiet, Is.False, "a notch is a move of the player's own, and sounds: " + DescribeTaps(taps));
+
+            // and once the list has stopped, one notch more
+            Assert.That(driver.StepPanelWheel(panel, +1), Is.True);
+            taps = WalkPanel(board, panel, driver);
+            Assert.That(panel.Cursor, Is.EqualTo(5));
+            Assert.That(taps.Count, Is.EqualTo(1));
+            Assert.That(taps[0].Quiet, Is.False);
+        }
+
+        [Test]
+        public void NodeRouteWalkSoundsOnce()
+        {
+            var machine = new FakeSphereGridMachine();
+            machine.Board.ResetSynthetic(gridKind: 0, joinedMask: 0x01);
+            machine.Board.Update = 10;
+            PopulateStandardKinds(machine.Board);
+            machine.Board.AddNode(0, 0, KindEmpty);
+            machine.Board.AddNode(30, 0, KindEmpty);
+            machine.Board.AddNode(60, 0, KindEmpty);
+            machine.Board.AddNode(90, 0, KindEmpty);
+            machine.Board.AddLink(0, 1);
+            machine.Board.AddLink(1, 2);
+            machine.Board.AddLink(2, 3);
+            machine.Board.SetCharacter(0, node: 0, slvAvail: 5);
+            machine.EnterChooseMoveTarget();
+
+            var driver = new SphereGridDriver();
+            Assert.That(driver.StartMove(chr: 0, targetNode: 3, confirm: true), Is.True);
+            machine.Run(driver, maxFrames: 200);
+            Assert.That(driver.Active, Is.False);
+            Assert.That(machine.Board.Characters[0].Node, Is.EqualTo(3));
+            List<RecordedTap> directions = DirectionTapsOf(machine.TapLog);
+            Assert.That(directions.Count, Is.EqualTo(3), DescribeTaps(machine.TapLog));
+            Assert.That(directions[0].Quiet, Is.False, "the first step sounds: " + DescribeTaps(machine.TapLog));
+            Assert.That(directions[1].Quiet, Is.True, DescribeTaps(machine.TapLog));
+            Assert.That(directions[2].Quiet, Is.True, DescribeTaps(machine.TapLog));
+        }
+
+        [Test]
+        public void MoveRequestAnsweredNoOnTheGamesCardSoundsOnce()
+        {
+            // One request: back three nodes, then No on the game's own card (one row down).
+            var machine = new FakeSphereGridMachine();
+            machine.Board.ResetSynthetic(gridKind: 0, joinedMask: 0x01);
+            machine.Board.Update = 10;
+            PopulateStandardKinds(machine.Board);
+            machine.Board.AddNode(0, 0, KindEmpty);
+            machine.Board.AddNode(30, 0, KindEmpty);
+            machine.Board.AddNode(60, 0, KindEmpty);
+            machine.Board.AddNode(90, 0, KindEmpty);
+            machine.Board.AddLink(0, 1);
+            machine.Board.AddLink(1, 2);
+            machine.Board.AddLink(2, 3);
+            machine.Board.SetCharacter(0, node: 3, slvAvail: 5);
+            machine.EnterChooseMoveTarget();
+
+            var driver = new SphereGridDriver();
+            Assert.That(driver.StartMove(chr: 0, targetNode: 0, confirm: false), Is.True);
+            machine.Run(driver, maxFrames: 300);
+            Assert.That(driver.Active, Is.False);
+            Assert.That(driver.LastNoticeIsError, Is.False, driver.LastNotice);
+            Assert.That(machine.Board.Characters[0].Node, Is.EqualTo(3), "no move was made");
+            Assert.That(machine.ModeLog, Has.Member(SphereGridMode.ConfirmMove));
+            List<RecordedTap> directions = DirectionTapsOf(machine.TapLog);
+            Assert.That(directions.Count, Is.EqualTo(4), "three steps, then the card's row: " + DescribeTaps(machine.TapLog));
+            AssertOneCursorSound(machine.TapLog, "a move answered No");
+        }
+
+        [Test]
+        public void UseSphereRequestSoundsOnce()
+        {
+            // One request (use a Power sphere on node 2): the command panel's row, four rows of the item list and
+            // one node step.
+            var machine = new FakeSphereGridMachine();
+            machine.Board.ResetSynthetic(gridKind: 0, joinedMask: 0x01);
+            machine.Board.Update = 10;
+            PopulateStandardKinds(machine.Board);
+            machine.Board.AddSphere(ItemMana, sphereId: 1, count: 3, behaviour: 1, activates: 0x020c);
+            machine.Board.AddSphere(ItemSpeed, sphereId: 2, count: 3, behaviour: 1, activates: 0x0301);
+            machine.Board.AddSphere(ItemAbility, sphereId: 3, count: 3, behaviour: 1, activates: 0x0401);
+            machine.Board.AddSphere(ItemFortune, sphereId: 4, count: 3, behaviour: 1, activates: 0x0501);
+            machine.Board.AddSphere(ItemPower, sphereId: 0, count: 4, behaviour: 1, activates: 0x0103);
+            machine.Board.AddNode(0, 0, KindEmpty);
+            machine.Board.AddNode(30, 0, KindStr4);
+            machine.Board.AddNode(0, 30, KindHp200);
+            machine.Board.AddLink(0, 1);
+            machine.Board.AddLink(0, 2);
+            machine.Board.SetCharacter(0, node: 0, slvAvail: 2);
+            machine.Board.CursorNode = 0;
+
+            var driver = new SphereGridDriver();
+            Assert.That(driver.StartUseSphere(chr: 0, itemId: ItemPower, targetNode: 2), Is.True);
+            machine.Run(driver, maxFrames: 300);
+            Assert.That(driver.Active, Is.False);
+            Assert.That(driver.LastNoticeIsError, Is.False, driver.LastNotice);
+            Assert.That(machine.Board.Nodes[2].IsActivatedBy(0), Is.True, "the sphere was used");
+            Assert.That(machine.ModeLog, Has.Member(SphereGridMode.CommandPanel));
+            Assert.That(machine.ModeLog, Has.Member(SphereGridMode.ItemsPanel));
+            Assert.That(DirectionTapsOf(machine.TapLog).Count, Is.GreaterThanOrEqualTo(6),
+                "the command panel's row, four item rows, a node step: " + DescribeTaps(machine.TapLog));
+            AssertOneCursorSound(machine.TapLog, "a use-sphere request");
         }
 
         [Test]

@@ -292,6 +292,7 @@ end";
         {
             foreach (var m in _mods) Stop(m);
             _mods.Clear();
+            EndBattleTail(); // lane B478: no mod is left that saw the battle's end (its review)
             Version++;
         }
 
@@ -573,6 +574,13 @@ end";
             ffxu.Set("id", DynValue.NewString(m.Id));
             ffxu.Set("name", DynValue.NewString(m.Name));
             ffxu.Set("version", DynValue.NewString(m.Version));
+            // API 40 (lane B487): who made the mod, read-only
+            if (m.Manifest.Api >= 40)
+            {
+                var authors = new Table(script);
+                for (int i = 0; i < m.Manifest.Authors.Length; i++) authors.Set(i + 1, DynValue.NewString(m.Manifest.Authors[i]));
+                ffxu.Set("authors", ReadOnly(m, authors, "ffxu.authors"));
+            }
             ffxu.Set("log", DynValue.NewCallback((c, a) => { ModLog(m, Join(a)); return DynValue.Nil; }, "log"));
             ffxu.Set("on", DynValue.NewCallback((c, a) => On(m, a), "on"));
             ffxu.Set("off", DynValue.NewCallback((c, a) => Off(m, a), "off"));
@@ -970,6 +978,10 @@ end";
         {
             int index = (int)e;
             double budget = e == ModEvent.Frame ? FrameBudgetMs : EventBudgetMs;
+            // Lane B478: the tail opens before any handler runs: a mod words the battle's last capture in battle_end,
+            // when the battle's flag is already down
+            if (e == ModEvent.BattleEnd) BeginBattleTail();
+            else if (e == ModEvent.BattleStart || e == ModEvent.RoomEnter) EndBattleTail();
             string what = EventNames[index];
             for (int i = 0; i < _mods.Count; i++)
             {
@@ -988,6 +1000,7 @@ end";
                 if (m.HandlersDirty) { list.RemoveAll(x => x == null); m.HandlersDirty = false; }
             }
             if (e == ModEvent.BattleEnd) _badges.ClearAll();
+            EventFired?.Invoke(e);
         }
 
         private void Invoke(Mod m, DynValue fn, DynValue[] args, double budgetMs, string what) =>

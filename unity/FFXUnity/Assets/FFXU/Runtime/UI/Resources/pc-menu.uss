@@ -294,6 +294,10 @@ Button.pc-report-btn:active { background-color: #346a72; }
     border-width: 1px; border-color: #3e696d; border-radius: 3px;
     padding: 1px 6px; margin: 0 8px 0 0; flex-shrink: 0; white-space: nowrap;
 }
+.pc-mod-by {
+    font-size: 13px; color: #96c7be; margin: 0 8px 0 0; padding: 0;
+    flex-shrink: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
 .pc-mod-badge {
     font-size: 13px; color: #d6e9e3; background-color: #1c4a55;
     border-width: 1px; border-color: #4c777a; border-radius: 3px;

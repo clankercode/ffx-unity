@@ -189,6 +189,65 @@ namespace FFXU.Tests
         }
 
         /// <summary>
+        /// Lane B478: a float word that outlives its battle is drawn over the battle results' glass, which paints over
+        /// everything under the game's UI tier. For that time the mod HUD layer sits just over the results' backdrop:
+        /// under the game's safe area (the results' own panel and text are in it), the battle windows, name entry, the
+        /// Esc menu, the saves page, toasts and the bug report. It goes back under the game's UI tier when the word has
+        /// ended (the lane's review).
+        /// </summary>
+        [Test]
+        public void AWordLayerOverTheResultsStaysUnderTheGamesOwnScreensAndTheFrontTier()
+        {
+            var root = new VisualElement();
+            var menu = UiOrder.MarkFront(Named("pause-layer"));
+            var toast = UiOrder.MarkFront(Named("save-notice-safe"));
+            var report = UiOrder.MarkFront(Named("pc-report-layer"));
+            root.Add(menu); root.Add(toast); root.Add(report);
+            var hud = UiOrder.AddUnderGameUi(root, Named("mod-hud-root"));
+            Assert.That(UiOrder.PlaceOverResults(hud), Is.False, "no results yet: nothing moves");
+            Assert.That(root.IndexOf(hud), Is.EqualTo(0));
+
+            // What the game has while its results are up: the backdrop right before the safe area, both under the front tier
+            var resultsBackdrop = Named("battle-results-backdrop");
+            var safe = Named(SafeArea.Name);
+            var scan = Named(UiOrder.ScanLayerName);
+            var nameEntry = Named("name-entry-layer");
+            var saves = UiOrder.MarkFront(Named("saves-layer"));
+            root.Insert(root.IndexOf(menu), resultsBackdrop);
+            root.Insert(root.IndexOf(menu), safe);
+            root.Insert(root.IndexOf(menu), scan);
+            root.Insert(root.IndexOf(menu), nameEntry);
+            root.Add(saves); // the saves page is built at its first open, over everything
+
+            Assert.That(UiOrder.PlaceOverResults(hud), Is.True);
+            Assert.That(root.IndexOf(hud), Is.EqualTo(root.IndexOf(resultsBackdrop) + 1), "just over the results' backdrop");
+            Assert.That(root.IndexOf(hud), Is.LessThan(root.IndexOf(safe)), "under the safe area: the results' panel and text are in it");
+            Assert.That(root.IndexOf(hud), Is.LessThan(root.IndexOf(scan)), "under the battle windows");
+            Assert.That(root.IndexOf(hud), Is.LessThan(root.IndexOf(nameEntry)), "under name entry");
+            Assert.That(root.IndexOf(hud), Is.LessThan(root.IndexOf(menu)), "under the Esc menu");
+            Assert.That(root.IndexOf(hud), Is.LessThan(root.IndexOf(toast)), "under the toasts");
+            Assert.That(root.IndexOf(hud), Is.LessThan(root.IndexOf(report)), "under the bug report");
+            Assert.That(root.IndexOf(hud), Is.LessThan(root.IndexOf(saves)), "under the saves page");
+            Assert.That(UiOrder.PlaceOverResults(hud), Is.False, "already over the results: no second move");
+            Assert.That(UiOrder.Settle(menu), Is.EqualTo(0), "the Esc menu's settle moves nothing");
+
+            // The word has ended: the layer goes back under the game's UI tier, and nothing else moved
+            Assert.That(UiOrder.PlaceUnderGameUi(hud), Is.True);
+            Assert.That(root.Children().ToArray(),
+                Is.EqualTo(new[] { hud, resultsBackdrop, safe, scan, nameEntry, menu, toast, report, saves }));
+
+            // Left alone: a layer with no parent, one under a root with no results backdrop, one already past the backdrop
+            Assert.That(UiOrder.PlaceOverResults(Named("loose")), Is.False);
+            var other = new VisualElement();
+            var layer = Named("mod-hud-root"); other.Add(layer);
+            Assert.That(UiOrder.PlaceOverResults(layer), Is.False, "no backdrop in that root: nothing moves");
+            Assert.That(other.IndexOf(layer), Is.EqualTo(0));
+            var latecomer = Named("ui-pop"); root.Add(latecomer);
+            Assert.That(UiOrder.PlaceOverResults(latecomer), Is.False, "a layer already after the backdrop is not pulled back");
+            Assert.That(root.IndexOf(latecomer), Is.EqualTo(root.childCount - 1));
+        }
+
+        /// <summary>
         /// The class of the bug: a big layer moved to the front unconditionally (every frame, or at each open). Every
         /// <c>BringToFront</c>, <c>SendToBack</c>, <c>PlaceInFront</c> or <c>PlaceBehind</c> call in the runtime UI code goes
         /// through <see cref="UiOrder"/> (which moves nothing when the order is right) or names its reason on the line (<c>order:</c>).

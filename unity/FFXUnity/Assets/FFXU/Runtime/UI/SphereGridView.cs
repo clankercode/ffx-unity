@@ -302,6 +302,7 @@ namespace FFXU.Runtime.UI
         private int _startedShortcutFrame = -1;
         private GameHost? _scanBusyHost;
         private Action<int, int>? _tapUpdatesDel;
+        private Action<int, int, bool>? _tapQuietDel; // lane B476
         private Func<int, bool>? _scanBusyDel;
         private SphereGridMode _lastMode;
         private readonly StringBuilder _sb = new StringBuilder(256);
@@ -1156,6 +1157,7 @@ namespace FFXU.Runtime.UI
             {
                 _scanBusyHost = host;
                 _tapUpdatesDel = host.TapUpdates;
+                _tapQuietDel = host.TapUpdates;
                 _scanBusyDel = host.IsScanTapBusy;
             }
 
@@ -1165,7 +1167,7 @@ namespace FFXU.Runtime.UI
             bool playerActed = !triggeredThisFrame
                 && (GameInput.LastPollHadRealKey || GameInput.LastPollHadRealPadButton || GameInput.LastPollHadRealStick);
             bool wasActive = _driver.Active;
-            _driver.Tick(_board, _panel, blocked, playerActed, now, _tapUpdatesDel!, _scanBusyDel);
+            _driver.Tick(_board, _panel, blocked, playerActed, now, _tapUpdatesDel!, _scanBusyDel, _tapQuietDel);
             // Lane B332: FFXU's own taps go on while the window is unfocused. The view holds the host's auto-input from the
             // tick a goal (a sweep, a move, a use, a character switch, a panel row) starts to the tick it ends, is cancelled
             // or gives up, so the game is never left told active with nobody sending input.

@@ -313,6 +313,39 @@ namespace FFXU.Tests
             Assert.That(d.NextScan(s, true, false, false, 2.7), Is.EqualTo(0));
             Assert.That(d.Busy, Is.False);
         }
+        [Test]
+        public void DriverWalksTwoColumnGridAndRespectsGreying_OneCursorSoundPerWalk()
+        {
+        var rule = new CursorSoundWalkRule();
+            var s = MakeUseState();
+            s.ListCursor = 0; // row 0, col 0
+            var d = new ItemsDriver();
+
+            // Click usable item at flat 2 (row 1, col 0): Down then Confirm.
+            Assert.That(d.ClickGridCell(2, s, 1.0), Is.True);
+            Assert.That(rule.Tap(d.NextScan(s, true, false, false, 1.0, out bool q1), q1), Is.EqualTo(ItemsDriver.ScanDown));
+            s.Update += ItemsDriver.SettleUpdates;
+            s.ListCursor = 2;
+            Assert.That(rule.Tap(d.NextScan(s, true, false, false, 1.1, out bool q2), q2), Is.EqualTo(ItemsDriver.ScanConfirm));
+            Assert.That(d.Busy, Is.False);
+
+            // Click greyed Grenade at flat 1 (row 0, col 1): Up -> Right -> stops (no Confirm!).
+            s.Update += ItemsDriver.SettleUpdates;
+            s.CtrlState = 6;
+            s.ListCursor = 2;
+            rule.Begin();
+            Assert.That(d.ClickGridCell(1, s, 2.5), Is.True);
+            Assert.That(rule.Tap(d.NextScan(s, true, false, false, 2.5, out bool q3), q3), Is.EqualTo(ItemsDriver.ScanUp));
+            s.Update += ItemsDriver.SettleUpdates;
+            s.ListCursor = 0;
+            Assert.That(rule.Tap(d.NextScan(s, true, false, false, 2.6, out bool q4), q4), Is.EqualTo(ItemsDriver.ScanRight));
+            s.Update += ItemsDriver.SettleUpdates;
+            s.ListCursor = 1;
+            Assert.That(rule.Tap(d.NextScan(s, true, false, false, 2.7, out bool q5), q5), Is.EqualTo(0));
+            Assert.That(d.Busy, Is.False);
+            rule.AssertOneCursorSoundPerWalk("ItemsPageTests.cs.DriverWalksTwoColumnGridAndRespectsGreying");
+        }
+
 
         [Test]
         public void DriverPopsFromListToBarWhenClickingBarTab()

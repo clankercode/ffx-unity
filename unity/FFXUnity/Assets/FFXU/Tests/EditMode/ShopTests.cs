@@ -463,6 +463,46 @@ namespace FFXU.Tests
             Assert.That(d.NextScan(s, shopMaskUp: true, blocked: false, playerActed: true, now: 2.5), Is.EqualTo(0));
             Assert.That(d.Busy, Is.False);
         }
+        [Test]
+        public void DriverEnforcesB29AndB85ClickSelectThenConfirm_OneCursorSoundPerWalk()
+        {
+        var rule = new CursorSoundWalkRule();
+            var d = new ShopDriver();
+            var s = SampleItemShop(ShopPage.BuyList, activeTab: 0);
+            s.ListCursor = 0;
+            s.Update = 10;
+
+            // First click on row 2 walks Down twice without confirming (B85).
+            rule.Begin(); d.ClickRow(2, allowConfirm: true, s, now: 1.0);
+            Assert.That(rule.Tap(d.NextScan(s, shopMaskUp: true, blocked: false, playerActed: false, now: 1.0, out bool q1), q1), Is.EqualTo(ShopDriver.ScanDown));
+            // Pace guard: < 5 updates waits.
+            s.Update = 13;
+            Assert.That(rule.Tap(d.NextScan(s, shopMaskUp: true, blocked: false, playerActed: false, now: 1.05, out bool q2), q2), Is.EqualTo(0));
+            s.Update = 16;
+            s.ListCursor = 1;
+            Assert.That(rule.Tap(d.NextScan(s, shopMaskUp: true, blocked: false, playerActed: false, now: 1.1, out bool q3), q3), Is.EqualTo(ShopDriver.ScanDown));
+            s.Update = 22;
+            s.ListCursor = 2;
+            Assert.That(rule.Tap(d.NextScan(s, shopMaskUp: true, blocked: false, playerActed: false, now: 1.2, out bool q4), q4), Is.EqualTo(0), "stops on arrival without confirming");
+            Assert.That(d.Busy, Is.False);
+
+            // Second click on already-selected row 2 confirms.
+            rule.Begin(); d.ClickRow(2, allowConfirm: true, s, now: 1.3);
+            Assert.That(rule.Tap(d.NextScan(s, shopMaskUp: true, blocked: false, playerActed: false, now: 1.3, out bool q5), q5), Is.EqualTo(ShopDriver.ScanConfirm));
+            Assert.That(d.Busy, Is.False);
+
+            // B29: closed shop or blocked state immediately cancels and emits 0.
+            rule.Begin(); d.ClickRow(0, allowConfirm: true, s, now: 2.0);
+            Assert.That(rule.Tap(d.NextScan(s, shopMaskUp: false, blocked: false, playerActed: false, now: 2.0, out bool q6), q6), Is.EqualTo(0));
+            Assert.That(d.Busy, Is.False);
+
+            // Player input cancels an in-flight mouse walk immediately.
+            rule.Begin(); d.ClickRow(0, allowConfirm: true, s, now: 2.5);
+            Assert.That(rule.Tap(d.NextScan(s, shopMaskUp: true, blocked: false, playerActed: true, now: 2.5, out bool q7), q7), Is.EqualTo(0));
+            Assert.That(d.Busy, Is.False);
+            rule.AssertOneCursorSoundPerWalk("ShopTests.cs.DriverEnforcesB29AndB85ClickSelectThenConfirm");
+        }
+
 
         [Test]
         public void DriverDoubleClickConfirmsOnce()
