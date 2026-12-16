@@ -313,6 +313,7 @@ namespace FFXU.Tests
             Assert.That(d.Click(2, sel2, 3.05), Is.True);
             Assert.That(d.NextScan(sel2, true, false, false, 3.05), Is.EqualTo(0));
         }
+
             [Test]
         public void TheStripListsTheMembersAPageStepsThroughAndClicksOthers()
         {
@@ -1764,5 +1765,25 @@ namespace FFXU.Tests
             Assert.That(rightScale, Is.EqualTo(1.50f).Within(1e-4f));
             Assert.That(PickerFraming.ScreenOverflow(-0.5f / rightScale, 1.20f / rightScale, -5.0f, 0.55f, 0.25f), Is.LessThan(1e-4f));
         }
+        [Test]
+        public void AClickedFarMemberWalk_OneCursorSoundPerWalk()
+        {
+            // Lane B476: one click is one move of the player's, though the walk down the list needs two taps.
+            var d = new PartyPickerDriver();
+            var rule = new CursorSoundWalkRule();
+            byte[] players = { 0, 1, 2, 3 };
+            var s0 = State(Record(PickerMode.Select, 1, players, 4, 0, option: 4, update: 200));
+            rule.Begin();
+            Assert.That(d.Click(2, s0, 2.0), Is.True);
+            Assert.That(rule.Tap(d.NextScan(s0, true, false, false, 2.0, out bool q1), q1), Is.EqualTo(PartyPickerDriver.ScanDown));
+            // the game's answers: the cursor one member down, then on the member clicked
+            var s1 = State(Record(PickerMode.Select, 1, players, 4, 1, option: 4, update: 206));
+            Assert.That(rule.Tap(d.NextScan(s1, true, false, false, 2.1, out bool q2), q2), Is.EqualTo(PartyPickerDriver.ScanDown));
+            var s2 = State(Record(PickerMode.Select, 1, players, 4, 2, option: 4, update: 212));
+            Assert.That(rule.Tap(d.NextScan(s2, true, false, false, 2.2, out bool q3), q3), Is.EqualTo(PartyPickerDriver.ScanConfirm));
+            Assert.That(d.Busy, Is.False);
+            rule.AssertOneCursorSoundPerWalk("PartyPickerTests.AClickedFarMemberWalk_OneCursorSoundPerWalk");
+        }
+
     }
 }
