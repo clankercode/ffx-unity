@@ -3981,5 +3981,5 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   1 skip). Mod API 32 (ffxu.float_word). Owner check 399. Follow-ups: (a) the UI budget's limit message names every
   budgeted call `ffxu.ui.<name>` (class-wide, older than the lane); (b) the 8 live word slots are shared, so a
   flooding mod can end another mod's live word early (review suggests a per-mod cap); (c) OVERKILL compared by reading
-  and a layout pin only, never side by side on a build; (d) the lane's `capture-float` run folders on x-boss and
-  x-left still to clean.
+  and a layout pin only, never side by side on a build; (d) run folders checked
+  2026-12-16: none left on x-boss or x-left.
