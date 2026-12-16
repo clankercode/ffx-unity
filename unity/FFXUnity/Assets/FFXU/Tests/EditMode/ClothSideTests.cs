@@ -669,6 +669,96 @@ namespace FFXU.Tests.EditMode
             finally { Object.DestroyImmediate(b.Root); }
         }
 
+        /// <summary>Review B469: a short drape at the collar, well above the legs.</summary>
+        private static Body CollarBody(out int[] collar)
+        {
+            var ids = new List<string>();
+            var b = Build(body =>
+            {
+                Transform p = Node(body, "collar0", body.ByName[CanonicalRig.Chest], new Vector3(0.5f, 0.5f, -1.2f));
+                ids.Add("collar0");
+                for (int k = 1; k <= 2; k++)
+                {
+                    p = Node(body, "collar" + k, p, new Vector3(0f, -0.5f, -0.1f));
+                    ids.Add("collar" + k);
+                }
+            });
+            collar = new int[ids.Count];
+            for (int i = 0; i < ids.Count; i++) collar[i] = b.Index(ids[i]);
+            return b;
+        }
+
+        [Test]
+        public void ADrapeFarAboveTheLegsRunsNoLegTests()
+        {
+            // Review B469 (cost): the lane ran the thigh, shin and foot tests (two capsules, two segment tests and the
+            // thigh-frame side per leg) for every colliding link, every 1/120 s substep and every pass, however far from
+            // the legs it was: probe/pose/cloth went 0.55 -> 0.91 ms in battle with wedding Yuna and FFX-2 Rikku. Rule:
+            // a link that cannot reach a leg part costs no test of that part.
+            var b = CollarBody(out var collar);
+            try
+            {
+                var cloth = ClothChainDriver.Create(b.Driver, b.Rig, b.View, new[] { Drape("Cloth.0", collar) })!;
+                Transform ul = b.ByName[CanonicalRig.LeftUpperLeg];
+                const float dt = 1f / 60f;
+                cloth.Tick(null, 0, dt, 1f, cut: true, null, b.Root.transform);
+                cloth.LegPartTests = 0;
+                for (int f = 1; f <= 60; f++)
+                {
+                    ul.localRotation = Quaternion.Euler(32f * Mathf.Sin(f * dt * 9f), 0f, 0f);
+                    b.Root.transform.position = new Vector3(0f, 0f, -8f * f * dt);
+                    cloth.Tick(null, 0, dt, 1f, cut: false, null, b.Root.transform);
+                }
+                Assert.That(cloth.LegPartTests, Is.EqualTo(0), "leg parts tested for a collar drape");
+            }
+            finally { Object.DestroyImmediate(b.Root); }
+        }
+
+        private static List<Vector3> RunPanelKick(bool broadPhase, float speed)
+        {
+            bool was = ClothChainDriver.LegBroadPhase;
+            ClothChainDriver.LegBroadPhase = broadPhase;
+            var b = PanelBody(out var panel);
+            var trace = new List<Vector3>();
+            try
+            {
+                var cloth = ClothChainDriver.Create(b.Driver, b.Rig, b.View, new[] { Drape("Cloth.3", panel) })!;
+                Transform ul = b.ByName[CanonicalRig.LeftUpperLeg], ll = b.ByName[CanonicalRig.LeftLowerLeg];
+                float dt = speed / 60f;
+                cloth.Tick(null, 0, dt, 1f, cut: true, null, b.Root.transform);
+                for (int f = 1; f <= 150; f++)
+                {
+                    float t = f * dt, ph = 2f * Mathf.PI * t / 0.7f;
+                    ul.localRotation = Quaternion.Euler(32f * Mathf.Sin(ph), 0f, 0f);
+                    ll.localRotation = Quaternion.Euler(-(55f + 55f * Mathf.Sin(ph - 1.6f)), 0f, 0f);
+                    b.Root.transform.position = new Vector3(0f, 0f, -8f * t);
+                    // A cut and a hitch partway, as a room load or a slow frame would.
+                    cloth.Tick(null, 0, f == 70 ? 0.25f : dt, 1f, cut: f == 40, null, b.Root.transform);
+                    foreach (int j in panel) trace.Add(b.Bones[j].position);
+                }
+                return trace;
+            }
+            finally
+            {
+                ClothChainDriver.LegBroadPhase = was;
+                Object.DestroyImmediate(b.Root);
+            }
+        }
+
+        [TestCase(1f)]
+        [TestCase(4f)]
+        public void TheLegBroadPhaseChangesNoJoint(float speed)
+        {
+            // Review B469 (cost): skipping a leg part the link cannot reach must leave every joint exactly where the full
+            // tests put it, through a running kick, a cut and a hitch.
+            var full = RunPanelKick(false, speed);
+            var fast = RunPanelKick(true, speed);
+            Assert.That(fast.Count, Is.EqualTo(full.Count));
+            for (int i = 0; i < full.Count; i++)
+                if (full[i] != fast[i])
+                    Assert.Fail($"x{speed}: sample {i} differs: {full[i].ToString("F5")} vs {fast[i].ToString("F5")}");
+        }
+
         [Test]
         public void TheWeddingOutfitHasYunasHairProfile()
         {

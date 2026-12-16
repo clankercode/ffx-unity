@@ -1074,11 +1074,11 @@ namespace FFXU.Runtime.Animation
             }
             // Lane B469: one rule for both legs: thigh, shin and foot (to the toes).
             if (_leftUpperLeg != null && _leftLowerLeg != null)
-                pushed |= PushOutLeg(ref tip, origin, InThigh(st, joint, 0, authoredTip), worldScale, _leftFoot != null,
+                pushed |= PushOutLeg(st, joint, 0, ref tip, origin, authoredTip, worldScale, _leftFoot != null,
                     _pLUpper, _pLLower,
                     _pLFoot, _leftToes != null ? _pLToes : _pLFoot);
             if (_rightUpperLeg != null && _rightLowerLeg != null)
-                pushed |= PushOutLeg(ref tip, origin, InThigh(st, joint, 1, authoredTip), worldScale, _rightFoot != null,
+                pushed |= PushOutLeg(st, joint, 1, ref tip, origin, authoredTip, worldScale, _rightFoot != null,
                     _pRUpper, _pRLower,
                     _pRFoot, _rightToes != null ? _pRToes : _pRFoot);
             // Lane B438: the arms. Upper arm and forearm capsules (no hand: fingers close round weapons and props).
@@ -1099,26 +1099,67 @@ namespace FFXU.Runtime.Animation
             return (side == 0 ? _mLThigh : _mRThigh).MultiplyPoint3x4(local);
         }
 
-        private static bool PushOutLeg(ref Vector3 tip, Vector3 origin, Vector3 authoredTip, float worldScale,
-            bool hasFoot, Vector3 upper, Vector3 lower, Vector3 foot, Vector3 toes)
+        private bool PushOutLeg(ChainState st, int joint, int side, ref Vector3 tip, Vector3 origin, Vector3 authoredTip,
+            float worldScale, bool hasFoot, Vector3 upper, Vector3 lower, Vector3 foot, Vector3 toes)
         {
+            // Review B469 (cost): each part's tests run only when the link can reach the part. Every test here moves a
+            // link only when its tip is within LegKeepSide radii of the bone or its segment within one radius, so a
+            // link whose segment stays clear of a sphere round the part (half the bone plus LegKeepSide radii) is left
+            // exactly as the tests would leave it. The lane ran thigh, shin and foot tests (and the thigh-frame side)
+            // for every colliding link, every substep and pass, waist-high ornaments too (+0.36 ms in battle).
+            bool pushed = false;
             float thighR = Mathf.Clamp(Vector3.Distance(upper, lower) * 0.33f, 0.08f * worldScale, 1.35f * worldScale);
-            bool pushed = PushOutCapsule(ref tip, origin, authoredTip, upper, lower, thighR, thighR * LegKeepSide);
+            if (!LegBroadPhase || CanReach(origin, tip, upper, lower, thighR * LegKeepSide))
+            {
+                LegPartTests++;
+                pushed = PushOutCapsule(ref tip, origin, InThigh(st, joint, side, authoredTip), upper, lower, thighR,
+                    thighR * LegKeepSide);
+            }
             if (!hasFoot) return pushed;
             float shinR = Mathf.Clamp(Vector3.Distance(lower, foot) * 0.20f, 0.05f * worldScale, 0.85f * worldScale);
-            pushed |= PushOutCapsule(ref tip, origin, SideOf(origin, authoredTip, lower, foot, shinR), lower, foot, shinR,
-                shinR * LegKeepSide);
-            pushed |= PushLinkClearOfLimb(ref tip, origin, lower, foot, shinR);
+            if (!LegBroadPhase || CanReach(origin, tip, lower, foot, shinR * LegKeepSide))
+            {
+                LegPartTests++;
+                pushed |= PushOutCapsule(ref tip, origin, SideOf(origin, authoredTip, lower, foot, shinR), lower, foot,
+                    shinR, shinR * LegKeepSide);
+                pushed |= PushLinkClearOfLimb(ref tip, origin, lower, foot, shinR);
+            }
             // Lane B469: the foot, heel to toes (the owner saw the foot come through the back of the dress running).
             if ((toes - foot).sqrMagnitude > 1e-8f)
             {
                 float footR = shinR * FootRadiusOfShin;
-                pushed |= PushOutCapsule(ref tip, origin, SideOf(origin, authoredTip, foot, toes, footR), foot, toes, footR,
-                    footR * LegKeepSide);
-                pushed |= PushLinkClearOfLimb(ref tip, origin, foot, toes, footR);
+                if (!LegBroadPhase || CanReach(origin, tip, foot, toes, footR * LegKeepSide))
+                {
+                    LegPartTests++;
+                    pushed |= PushOutCapsule(ref tip, origin, SideOf(origin, authoredTip, foot, toes, footR), foot, toes,
+                        footR, footR * LegKeepSide);
+                    pushed |= PushLinkClearOfLimb(ref tip, origin, foot, toes, footR);
+                }
             }
             return pushed;
         }
+
+        /// <summary>
+        /// Review B469: whether the link <paramref name="origin"/>-<paramref name="tip"/> comes within
+        /// <paramref name="reach"/> of the bone <paramref name="a"/>-<paramref name="b"/>, by a sphere round the bone
+        /// (never false when it does; a little slack for rounding).
+        /// </summary>
+        private static bool CanReach(Vector3 origin, Vector3 tip, Vector3 a, Vector3 b, float reach)
+        {
+            Vector3 mid = (a + b) * 0.5f;
+            float r = (b - a).magnitude * 0.5f + reach;
+            r = r * 1.001f + 1e-4f;
+            Vector3 ot = tip - origin;
+            float ot2 = ot.sqrMagnitude;
+            float t = ot2 > 1e-12f ? Mathf.Clamp01(Vector3.Dot(mid - origin, ot) / ot2) : 0f;
+            return (origin + ot * t - mid).sqrMagnitude < r * r;
+        }
+
+        /// <summary>Review B469: the leg's broad phase (off only in tests that compare it with the full tests).</summary>
+        internal static bool LegBroadPhase = true;
+
+        /// <summary>Review B469, for tests: leg parts (thigh, shin, foot) whose tests ran since the last reset.</summary>
+        internal int LegPartTests;
 
         /// <summary>
         /// Lane B469: which side of the shin or foot a link's tip belongs on: the side its origin (the joint before,
