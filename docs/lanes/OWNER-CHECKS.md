@@ -2961,6 +2961,13 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      and Sound effects: each changes only its own sounds, at once.
      Result:
 
+425. **Long target names fit their row** (B441 battle-small-4, b0ce424c9). In a battle with a long enemy name
+     (Japanese: the longest your game shows), open the Target list at UI 100%, then 85% and 150%: the name is whole
+     on one line (smaller than the other names if it must be), its HP is under it, its status chips are on the
+     name's line and end inside the list, and no row changes shape by itself. Then KO a fighter beside the command
+     menu: the camera steps back until the body lies clear of the menu without widening the view.
+     Result:
+
 ## Done
 
 291. **Zanarkand cloister skip lands you at Spectral Keeper** (B321 zanarkand-cloister, 0c1f5f322). Enter the Zanarkand
