@@ -454,8 +454,10 @@ namespace FFXU.Runtime.Saves
         public void SetKept(SaveEntry entry, bool kept) => Edit(entry, null, kept, null);
 
         /// <summary>A note as it is stored (lane B473): one line, at most <see cref="MaxNote"/> letters. Line breaks,
-        /// tabs and other blanks each become one space, and runs of them one space; control characters go. A note is
-        /// typed on one line and shown on one (a list row) or wrapped (the details), so it never breaks a layout.</summary>
+        /// tabs and other blanks each become one space, and runs of them one space; control characters go, and so does
+        /// a character outside the Basic Multilingual Plane (an emoji): both of its UTF-16 halves are met one at a time
+        /// here and each is dropped. A note is typed on one line and shown on one (a list row) or wrapped (the
+        /// details), so it never breaks a layout.</summary>
         public static string CleanNote(string? note)
         {
             var text = new System.Text.StringBuilder();
@@ -469,9 +471,8 @@ namespace FFXU.Runtime.Saves
                 text.Append(c);
             }
             if (text.Length <= MaxNote) return text.ToString();
-            // never cut between the two halves of a character outside the Basic Multilingual Plane
-            int cut = char.IsHighSurrogate(text[MaxNote - 1]) ? MaxNote - 1 : MaxNote;
-            return text.ToString(0, cut).TrimEnd();
+            // every character left is one UTF-16 unit (the halves of a pair were dropped above), so the cut is safe
+            return text.ToString(0, MaxNote).TrimEnd(); // the cut may land just after a space
         }
 
         /// <summary>
