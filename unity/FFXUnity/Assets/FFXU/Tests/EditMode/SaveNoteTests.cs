@@ -256,5 +256,180 @@ namespace FFXU.Tests.EditMode
             Assert.That(SaveRules.NoteNotice(Numbered, cleared: false), Is.EqualTo("Save 4: noted."));
             Assert.That(SaveRules.NoteNotice(Numbered, cleared: true), Is.EqualTo("Save 4: note removed."));
         }
+
+        // ---- The page ----
+
+        [Test]
+        public void ThePageStoresANoteTypedInTheBox()
+        {
+            var library = new SaveLibrary(_root);
+            var quick = library.Save(Save(1), "{\"place\":26}", null, SaveLibrary.QuickLabel, false);
+            var page = new AnywhereLoadView();
+            page.Present(new[] { quick }, menu: true, library: library);
+            page.SetPlace("", "", true, "");
+            Assert.That(page.ButtonState(7), Is.EqualTo(("Note", true, true)), "7 is Note");
+            Assert.That(page.ButtonState(2), Is.EqualTo(("Rename", true, true)), "the numbers of the other buttons stay");
+            Assert.That(page.ButtonState(3), Is.EqualTo(("Pin", true, true)));
+            Assert.That(page.ButtonState(4), Is.EqualTo(("Delete", true, true)));
+            Assert.That(page.ButtonState(5), Is.EqualTo(("Quick save", true, true)));
+            Assert.That(page.ButtonState(6), Is.EqualTo(("Load the latest quick save", true, true)));
+
+            page.PressForTest(7);
+            Assert.That(page.Confirming, Is.True);
+            Assert.That(page.ConfirmHeading, Is.EqualTo("A note for Q-1?"));
+            Assert.That(page.ConfirmNote, Is.EqualTo("It is shown under the name, and a save with a note never rotates out."));
+            Assert.That(page.ConfirmVerb, Is.EqualTo("Save note"));
+            Assert.That(page.Renaming, Is.True, "letters are the box's, as for a rename");
+            Assert.That(page.HelpTextForTest, Does.Contain("[Enter] Save note"), page.HelpTextForTest);
+            Assert.That(page.HelpTextForTest, Does.Not.Contain("Rename"), page.HelpTextForTest);
+            page.Navigate(false, false, false, true, false); // the page's own controls wait while the box has the letters
+            Assert.That(page.Confirming, Is.True);
+
+            page.RenameForTest("before Evrae\r\nw/ Yuna in party");
+            page.Accept();
+            page.WaitForWriteForTest();
+            var noted = QuickSave(library, quick.Id);
+            Assert.That(noted.Note, Is.EqualTo("before Evrae w/ Yuna in party"));
+            Assert.That(noted.Pinned, Is.True, "the page's note pins the save");
+            Assert.That(noted.Kept, Is.False, "without touching the player's own pin");
+            Assert.That(noted.Label, Is.EqualTo(SaveLibrary.QuickLabel));
+            Assert.That(page.Confirming || page.Renaming, Is.False, "the box closed with the save");
+            page.Hide(); // no list read after the test's folder is gone
+
+            // Escape leaves everything as it was
+            var other = library.Save(Save(2), "", null, SaveLibrary.QuickLabel, false);
+            page.Present(new[] { other }, menu: true, library: library);
+            page.PressForTest(7);
+            page.RenameForTest("typed, then dropped");
+            page.Cancel();
+            Assert.That(QuickSave(library, other.Id).Note, Is.Empty);
+            Assert.That(QuickSave(library, other.Id).Kept, Is.False);
+            page.Hide();
+
+            // the same for a numbered save: no pin to speak of
+            library.WriteNumbered(false, null, Save(3));
+            var slot = Slot(library, false, 1);
+            page.Present(new[] { slot }, menu: true, library: library);
+            page.PressForTest(7);
+            Assert.That(page.ConfirmHeading, Is.EqualTo("A note for Save 1?"));
+            page.RenameForTest("before the trial");
+            page.Accept();
+            page.WaitForWriteForTest();
+            Assert.That(Slot(library, false, 1).Note, Is.EqualTo("before the trial"));
+            page.Hide();
+        }
+
+        [Test]
+        public void TheNoteShowsUnderTheNameInTheListAndInTheDetails()
+        {
+            using var host = new BattleMenuListFitTests.LayoutHost();
+            var page = new AnywhereLoadView();
+            host.Root.Add(page);
+            var noted = new SaveEntry { id = New, label = SaveLibrary.QuickLabel, sequence = 174, note = "before evrae w/ yuna in party", kept = true,
+                saved = "2026-12-16T14:30:00Z" };
+            var plain = new SaveEntry { id = Old, label = SaveLibrary.QuickLabel, sequence = 173, saved = "2026-12-16T14:23:00Z" };
+            page.Present(new[] { noted, plain }, menu: true);
+            host.LayoutAt(1920, 1080, 1.0f);
+
+            var rows = page.Query<VisualElement>(className: "save-row").ToList();
+            Assert.That(rows.Count, Is.GreaterThanOrEqualTo(2), "the page lists both saves");
+            var heading = rows[0].Q<Label>(className: "save-row-heading")!;
+            var subtitle = rows[0].Q<Label>(className: "save-row-subtitle")!;
+            var memo = rows[0].Q<Label>(className: "save-row-note");
+            Assert.That(memo, Is.Not.Null, "a row has a place for the note");
+            Assert.That(memo!.text, Is.EqualTo("before evrae w/ yuna in party"));
+            Assert.That(memo.resolvedStyle.display, Is.EqualTo(DisplayStyle.Flex));
+            Assert.That(heading.text, Does.StartWith("Q-174"), "the name comes first");
+            Assert.That(memo.worldBound.yMin, Is.GreaterThanOrEqualTo(heading.worldBound.yMax - 0.5f), "under the name");
+            Assert.That(subtitle.worldBound.yMin, Is.GreaterThanOrEqualTo(memo.worldBound.yMax - 0.5f), "over the time line");
+            Assert.That(subtitle.worldBound.yMax, Is.LessThanOrEqualTo(rows[0].worldBound.yMax), "the three lines stay inside the row");
+            Assert.That(memo.worldBound.height, Is.LessThan(20f), "one line");
+
+            var detail = page.Q<Label>(className: "save-detail-memo");
+            Assert.That(detail, Is.Not.Null, "the details pane has a place for the note");
+            Assert.That(detail!.text, Is.EqualTo("before evrae w/ yuna in party"));
+            Assert.That(detail.resolvedStyle.display, Is.EqualTo(DisplayStyle.Flex));
+            var place = page.Q<Label>(className: "save-detail-place")!;
+            Assert.That(detail.worldBound.yMin, Is.GreaterThanOrEqualTo(place.worldBound.yMax - 0.5f), "under the name in the details");
+            Assert.That(detail.enableRichText, Is.False, "a note is plain text");
+
+            // the save without one: no empty line anywhere
+            Assert.That(rows[1].Q<Label>(className: "save-row-note")!.resolvedStyle.display, Is.EqualTo(DisplayStyle.None));
+            Assert.That(rows[1].Q<Label>(className: "save-row-subtitle")!.worldBound.yMin,
+                Is.GreaterThanOrEqualTo(rows[1].Q<Label>(className: "save-row-heading")!.worldBound.yMax - 0.5f));
+            Assert.That(subtitle.text, Does.Contain("Pinned"), "a noted save shows as pinned");
+            page.Navigate(false, true, false, false, false); // the plain save
+            Assert.That(page.Selected, Is.SameAs(plain));
+            host.LayoutAt(1920, 1080, 1.0f);
+            Assert.That(detail.resolvedStyle.display, Is.EqualTo(DisplayStyle.None));
+
+            // a long note stays one line and is cut with an ellipsis, as a long name is
+            var longNote = new SaveEntry { id = New, label = SaveLibrary.QuickLabel, sequence = 175, note = new string('x', 120), kept = true,
+                saved = "2026-12-16T14:40:00Z" };
+            page.Present(new[] { longNote }, menu: true);
+            host.LayoutAt(1920, 1080, 1.0f);
+            var cut = page.Q<Label>(className: "save-row-note")!;
+            Assert.That(cut.worldBound.height, Is.LessThan(20f));
+            Assert.That(cut.resolvedStyle.whiteSpace, Is.EqualTo(WhiteSpace.NoWrap));
+            Assert.That(cut.resolvedStyle.textOverflow, Is.EqualTo(TextOverflow.Ellipsis));
+            Assert.That(cut.worldBound.width, Is.LessThanOrEqualTo(rows[0].Q<VisualElement>(className: "save-row-text")!.worldBound.width + 0.5f),
+                "never wider than its column");
+        }
+
+        [Test]
+        public void TheControlsReachTheNoteActionAndANotedSaveCannotBeUnpinned()
+        {
+            // the file actions need a library behind the page (a fixture without one shows them disabled)
+            var library = new SaveLibrary(_root);
+            var quick = library.Save(Save(1), "", null, SaveLibrary.QuickLabel, false);
+            var saved = library.Save(Save(2), "", null, SaveLibrary.QuickLabel, false);
+            library.SetNote(saved, "before Evrae");
+            SaveEntry[] rows = { QuickSave(library, quick.Id), QuickSave(library, saved.Id) };
+            var page = new AnywhereLoadView();
+            page.Present(rows, menu: true, library: library);
+            page.SetPlace("", "", true, "");
+            page.Navigate(false, false, false, false, true); // Confirm: its actions, Load first
+            Assert.That(page.ZoneName, Is.EqualTo("Actions"));
+            page.Navigate(false, false, false, true, false); // Keep as a save
+            page.Navigate(false, false, false, true, false); // Rename
+            page.Navigate(false, false, false, true, false); // Note
+            var chosen = page.Query<Button>(className: "save-button-selected").ToList().Single();
+            Assert.That(chosen.text, Is.EqualTo("Note"));
+            page.Navigate(false, false, false, false, true); // Confirm: the note box asks
+            Assert.That(page.Confirming, Is.True);
+            Assert.That(page.ConfirmHeading, Is.EqualTo("A note for Q-1?"));
+            page.Cancel();
+
+            page.Navigate(true, false, false, false, false); // Up leaves the actions for the list
+            page.Navigate(false, true, false, false, false); // the noted save
+            Assert.That(page.Selected, Is.SameAs(rows[1]));
+            Assert.That(page.ButtonState(7), Is.EqualTo(("Edit note", true, true)));
+            Assert.That(page.ButtonState(3), Is.EqualTo(("Pinned", true, false)));
+            page.Navigate(false, false, false, false, true); // its actions
+            page.Navigate(false, false, false, true, false); // Keep as a save
+            page.Navigate(false, false, false, true, false); // Rename
+            page.Navigate(false, false, false, true, false); // Note (Pin is skipped: it cannot be pressed)
+            chosen = page.Query<Button>(className: "save-button-selected").ToList().Single();
+            Assert.That(chosen.text, Is.EqualTo("Edit note"));
+            page.Navigate(false, false, false, true, false); // Delete
+            chosen = page.Query<Button>(className: "save-button-selected").ToList().Single();
+            Assert.That(chosen.text, Is.EqualTo("Delete"));
+            page.Hide(); // no list read after the test's folder is gone
+        }
+
+        [Test]
+        public void TheTitleScreenAndTheSaveSphereHaveNoNoteAction()
+        {
+            foreach (bool saving in new[] { false, true })
+            {
+                var page = new AnywhereLoadView();
+                page.Present(new[] { Noted }, menu: false, saving: saving);
+                page.SetPlace("", "", true, "");
+                Assert.That(page.ButtonState(7).Shown, Is.False, "Note is the Esc menu's, as Rename is");
+                Assert.That(page.ButtonState(2).Shown, Is.False, "as Rename");
+                page.PressForTest(7);
+                Assert.That(page.Confirming, Is.False);
+            }
+        }
     }
 }
