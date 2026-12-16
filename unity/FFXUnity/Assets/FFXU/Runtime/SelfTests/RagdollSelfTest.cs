@@ -471,6 +471,11 @@ namespace FFXU.Runtime
         private string? _census;
         private readonly List<int> _censusOrder = new();
         private readonly bool _afloat = GameSettings.Flag("ragdoll-afloat");
+        // B462 review, --ragdoll-closeup: after each census body's rest picture, two close stills of its head (the KO
+        // eyes: lids shut, or the closed-eye frame) from the game camera's side and from above
+        private readonly bool _closeup = GameSettings.Flag("ragdoll-closeup");
+        private double _closeAt;
+        private int _closeShots;
         private double _afloatAt;
         private int _afloatStep;
         private int _censusAt = -1, _censusPhase, _censusShots, _censusVictim = -1, _censusHits, _censusMeasured;
@@ -527,11 +532,28 @@ namespace FFXU.Runtime
                     bool water = rig.Medium.Water;
                     // at rest: barely moving, 3 s of game time in (under water: once its drift has faded, the medium's settle time)
                     double settle = water ? rig.Medium.Settle + 1 : 3;
-                    if (_afloatAt == 0 && (body.Age < settle || body.LastMotion > 3f)) { if (age > settle + 10) Finish(false, $"census: battler {battler} never came to rest ({body.LastMotion:F1} units/s)"); break; }
+                    if (_afloatAt == 0 && _closeAt == 0 && (body.Age < settle || body.LastMotion > 3f)) { if (age > settle + 10) Finish(false, $"census: battler {battler} never came to rest ({body.LastMotion:F1} units/s)"); break; }
+                    if (_closeup && _closeAt >= 0 && _afloatAt == 0)
+                    {
+                        if (_closeAt == 0)
+                        {
+                            CensusLine(world, director, s, body, rig, battler);
+                            Shot($"census-b{battler}-rest", s);
+                            _closeAt = now; _closeShots = 0; _deadline = now + 10;
+                        }
+                        if (CloseUpOnHead(world, rig, _closeShots == 1, now - _closeAt))
+                        {
+                            Shot($"closeup-b{battler}-{(_closeShots == 0 ? "side" : "above")}", s);
+                            if (++_closeShots == 2) { _closeAt = -1; }
+                            else _closeAt = now;
+                        }
+                        if (_closeAt >= 0) break;
+                    }
                     if (_afloatAt == 0)
                     {
-                        CensusLine(world, director, s, body, rig, battler);
-                        Shot($"census-b{battler}-rest", s);
+                        if (_closeAt < 0) world.CloseUp = null;
+                        else { CensusLine(world, director, s, body, rig, battler); Shot($"census-b{battler}-rest", s); }
+                        _closeAt = 0;
                         if (_afloat) { _afloatAt = now; _afloatStep = 0; _deadline = now + 15; _clip?.Start($"afloat-b{battler}", 690); } // the 11 s hold has its own time
                     }
                     // lane B462, --ragdoll-afloat: the body afloat in the current (eyes shut), then game cam -> free cam ->
@@ -972,6 +994,28 @@ namespace FFXU.Runtime
             var sb = new StringBuilder();
             for (int i = 0; 2 * i + 1 < m.BattleIds.Length; i++) sb.Append(i == 0 ? "" : ", ").Append(Text?.Kernel(Id(m, i)));
             return sb.ToString();
+        }
+
+        /// <summary>
+        /// B462 review (<c>--ragdoll-closeup</c>): holds the drawn camera close on a lying body's head (its plan's heaviest
+        /// end body hanging off the trunk), from the game camera's side or from above, following it as it drifts; true
+        /// once it has been held 1 s (the shot's moment: the KO lids have long finished their 0.35 s).
+        /// </summary>
+        private static bool CloseUpOnHead(StateView3D world, RagdollRig rig, bool above, double held)
+        {
+            int head = -1;
+            float most = -1;
+            for (int b = 0; b < rig.Plan.Bodies.Length; b++)
+                if (rig.Plan.Bodies[b].Joint == RagdollJoint.End && rig.Plan.Bodies[b].Share > most) { most = rig.Plan.Bodies[b].Share; head = b; }
+            if (head < 0) head = 0;
+            var at = rig.Parts[head].Body.position;
+            float dist = Mathf.Max(3f, rig.Size * .3f);
+            var from = above ? at + Vector3.up * dist + Vector3.forward * (dist * .05f)
+                : StateView3D.ClassicCamera is { } cam && (cam.transform.position - at).sqrMagnitude > 1e-4f
+                    ? at + (cam.transform.position - at).normalized * dist : at + new Vector3(0, .6f, -.8f) * dist;
+            world.CloseUp = (from, at);
+            world.CloseUpFov = 30f;
+            return held >= 1.0;
         }
 
         // ---- pictures ---------------------------------------------------------------------------------------------------
