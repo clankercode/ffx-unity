@@ -707,6 +707,34 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void AKindAtTenOrMoreIsNeverWordedHoweverItsRowCountMoves()
+        {
+            // The arena keeps ten of a kind (the game counts no capture past that: its own rule, MsMonsterCapture). A
+            // fiend at 10 has no badge and is never tracked, so nothing is said for it whatever its row's count does:
+            // there is no eleventh capture to name, and none is named as one.
+            var host = LoadCaptureHelper();
+            EnterBattle(host, 20, 13, 9);
+            AddFiend(21, 14, 10);
+            AddFiend(22, 15, 11); // a kind an edited arena keeps past its maximum
+            EnemiesChanged(host);
+            EnemiesChanged(host);
+            Assert.That(host.Badges.Find(Helper, 21, "capture"), Is.Null, "a full kind has no badge");
+            Assert.That(host.Badges.Find(Helper, 22, "capture"), Is.Null, "nor has one past its maximum");
+            SetEnemy(0, dead: true, captures: 10);
+            SetEnemy(1, dead: true, captures: 11);
+            SetEnemy(2, dead: true, captures: 12);
+            ArenaCount(13, 10);
+            ArenaCount(14, 11);
+            ArenaCount(15, 12);
+            _state.Update = 2;
+            host.Fire(ModEvent.EnemiesChanged);
+            host.Fire(ModEvent.CapturesChanged);
+            Assert.That(host.HudWords.Count, Is.EqualTo(1), "only the tracked fiend's capture is said");
+            Assert.That((host.HudWords[0].Battler, host.HudWords[0].Text), Is.EqualTo((20, "CAPTURED 10/10")), "the tenth, which fills its row");
+            Assert.That(host.Find(Helper).Running, Is.True, host.Find(Helper).Error);
+        }
+
+        [Test]
         public void TwoOfAKindKilledTogetherFloatAsManyWordsAsTheArenaTook()
         {
             var host = LoadCaptureHelper();
