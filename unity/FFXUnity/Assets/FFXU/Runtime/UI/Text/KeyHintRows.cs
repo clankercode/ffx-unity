@@ -36,7 +36,9 @@ namespace FFXU.Runtime.UI.Text
         /// The key hint in <paramref name="raw"/>, or null: every non-empty line must begin with a button icon FFXU
         /// knows, followed by a separator (<c>:</c>, <c>：</c> or space) and non-empty words (blank lines are skipped),
         /// with no other code (another colour, a pen, a pause): a sentence with a key in it (including Japanese
-        /// sentences where a particle directly follows the button icon) and button-only prompts stay as text.
+        /// sentences where a particle directly follows the button icon) and button-only prompts stay as text. Lane
+        /// B403: a pen space before a line's key (<c>{07:e1}</c>..<c>{07:ef}</c>: the game indents each line of the
+        /// Zanarkand Dome's list by a few units) says nothing for the words either.
         /// Allocates nothing when <paramref name="raw"/> holds no button icon token.
         /// </summary>
         internal static KeyHintRows Parse(string raw)
@@ -56,6 +58,8 @@ namespace FFXU.Runtime.UI.Text
                     int close = raw.IndexOf('}', i + 1);
                     if (close < 0) { bad = true; break; }
                     if (Ignorable(raw, i + 1, close)) { i = close; continue; }
+                    // lane B403: the pen's indent before a line's key
+                    if (!touched && IndentToken(raw, i + 1, close)) { i = close; continue; }
                     keyed = KeyToken(raw, i + 1, close, out code);
                     if (!keyed || touched) bad = true;
                     touched = true;
@@ -120,6 +124,13 @@ namespace FFXU.Runtime.UI.Text
             if (close - from != 5 || raw[from] != '0' || raw[from + 2] != ':') return false;
             int code = Hex(raw[from + 1]), high = Hex(raw[close - 2]), low = Hex(raw[close - 1]);
             return code == 9 || code == 10 && high >= 0 && high != 11 && (low == 0 || low == 1);
+        }
+
+        /// <summary>Lane B403: a pen space (<c>{07:e1}</c>..<c>{07:ef}</c>: the pen moves right 1..15 units.</summary>
+        private static bool IndentToken(string raw, int from, int close)
+        {
+            if (close - from != 5 || raw[from] != '0' || raw[from + 1] != '7' || raw[from + 2] != ':') return false;
+            return Hex(raw[from + 3]) == 14 && Hex(raw[close - 1]) > 0;
         }
 
         private static int Hex(char c) => c >= '0' && c <= '9' ? c - '0'
