@@ -71,6 +71,34 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void ABeamUnderOneBigCeilingDoesNotCast()
+        {
+            // review B474 (bvyt10, djyt01, dome01): indoors under one ceiling part, which PartMax drops; the beams
+            // hung under it must not cast either, so the ceiling still counts towards the room's roof
+            var floor = Floor();
+            var ceiling = Quad(-200, 200, -200, 200, 80);
+            var beam = Quad(-10, 10, -200, 200, 40);
+            var plan = OverheadCasters.Plan(floor, new[] { ceiling, beam });
+            Assert.That(plan.Parts[0]!.Kept, Is.False, "the ceiling is over PartMax");
+            Assert.That(plan.Parts[1]!.Footprint, Is.LessThanOrEqualTo(OverheadCasters.PartMax));
+            Assert.That(plan.RoomShare, Is.GreaterThan(OverheadCasters.RoomMax));
+            Assert.That(plan.Roofed, Is.True);
+            Assert.That(plan.CastTriangles, Is.Zero);
+        }
+
+        [Test]
+        public void ASkyDomeDoesNotRoofTheRoom()
+        {
+            // the sky over an outdoor room is not a roof: the bridge under it still casts
+            var floor = Floor();
+            var sky = Quad(-200, 200, -200, 200, 300, sky: true);
+            var deck = Quad(-20, 20, -100, 100, 30);
+            var plan = OverheadCasters.Plan(floor, new[] { sky, deck });
+            Assert.That(plan.Roofed, Is.False);
+            Assert.That(plan.CastTriangles, Is.EqualTo(2));
+        }
+
+        [Test]
         public void ARoomRoofedByManySmallPartsCastsNothingOverhead()
         {
             // indoors: beams and panels each under PartMax, together over RoomMax of the floor
