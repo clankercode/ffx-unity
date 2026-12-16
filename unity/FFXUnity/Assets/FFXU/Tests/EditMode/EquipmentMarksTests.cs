@@ -77,6 +77,49 @@ namespace FFXU.Tests
             };
         }
 
+        /// <summary>
+        /// Owner report 2026-12-16 18:40 (build 214): Z after favourite must clear the mark. Checks the STORED mark
+        /// after each press, not only the return value, for every mark, by hand and through Cycle (lane
+        /// mark-cycle-fav: auto-sale-marks had kept a favourite entry when it was set to none).
+        /// </summary>
+        [Test]
+        public void EveryMarkSetToNoneIsClearedInTheStore()
+        {
+            string dir = Path.Combine(Path.GetTempPath(), "ffxu-marks-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                var store = new EquipmentMarksStore(dir);
+                store.SetSaveIdentity("classic-ffx_001");
+                var sword = Id(3, 101, 0, false, 2, 0x8001, 0xffff);
+
+                var expected = new[] { EquipmentMark.ForSale, EquipmentMark.Favourite, EquipmentMark.None,
+                                       EquipmentMark.ForSale, EquipmentMark.Favourite, EquipmentMark.None };
+                for (int i = 0; i < expected.Length; i++)
+                {
+                    Assert.That(store.CycleMark(in sword), Is.EqualTo(expected[i]), $"press {i + 1} returns");
+                    Assert.That(store.GetMark(in sword), Is.EqualTo(expected[i]), $"press {i + 1} is stored");
+                }
+
+                foreach (var m in new[] { EquipmentMark.ForSale, EquipmentMark.Favourite })
+                {
+                    store.SetMark(in sword, m);
+                    store.SetMark(in sword, EquipmentMark.None);
+                    Assert.That(store.GetMark(in sword), Is.EqualTo(EquipmentMark.None), $"{m} set to none is cleared");
+                }
+
+                // Reload from disk: nothing comes back.
+                store.SetMark(in sword, EquipmentMark.Favourite);
+                store.SetMark(in sword, EquipmentMark.None);
+                var reloaded = new EquipmentMarksStore(dir);
+                reloaded.SetSaveIdentity("classic-ffx_001");
+                Assert.That(reloaded.GetMark(in sword), Is.EqualTo(EquipmentMark.None), "cleared favourite stays cleared on reload");
+            }
+            finally
+            {
+                if (Directory.Exists(dir)) Directory.Delete(dir, true);
+            }
+        }
+
         [Test]
         public void MarksCyclePersistAcrossReloadAndIsolatePerSave()
         {

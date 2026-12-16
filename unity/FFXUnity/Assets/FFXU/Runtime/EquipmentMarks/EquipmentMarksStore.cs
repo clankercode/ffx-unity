@@ -644,10 +644,9 @@ namespace FFXU.Runtime.EquipmentMarks
                     else if (mark == EquipmentMark.Favourite || wasForSale) Forget(in gear.Fingerprint);
                 }
 
-                if (mark == EquipmentMark.None)
-                {
-                    if (wasForSale) _entries.RemoveAt(existing);
-                }
+                // Any mark set to none leaves the store (a favourite too: Z cycles back to empty). Only the
+                // remembered for-sale list above depends on what the mark was.
+                if (mark == EquipmentMark.None) _entries.RemoveAt(existing);
                 else
                 {
                     var rec = new EquipmentMarkRecord(gear.Slot, mark, gear.Fingerprint);
