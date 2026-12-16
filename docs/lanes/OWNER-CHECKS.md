@@ -2780,6 +2780,12 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      steal the page still shows an empty "AP earned" heading, and at UI 150% eight won items overflow their column.
      Result:
 
+399. **CAPTURED over a captured fiend** (B412 capture-float, de7c73d64). Settings › Mods: turn on "capture-helper".
+     Equip a Capture weapon and capture a fiend that is not at 10 yet: a teal ring closes in over the fiend, CAPTURED
+     settles at its middle, holds, then rises away. A kill without a Capture weapon shows nothing. Settings › Mods ›
+     Capture helper › "Captured effect" swaps the ring for a net.
+     Result:
+
 ## Done
 
 291. **Zanarkand cloister skip lands you at Spectral Keeper** (B321 zanarkand-cloister, 0c1f5f322). Enter the Zanarkand
