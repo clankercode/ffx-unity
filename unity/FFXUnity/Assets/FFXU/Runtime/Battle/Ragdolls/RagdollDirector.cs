@@ -112,7 +112,10 @@ namespace FFXU.Runtime.Battle.Ragdolls
         private readonly float[] _handedWeaponFromGame = new float[RagdollBody.MostWeapons];
         private int _handedWeapons;
         // the checks' cost of a frame: the two hooks' own time and allocation (not the posing between them)
-        private long _frameTicks, _frameBytes, _frameStepTicks, _frameFollowTicks;
+        private long _frameTicks, _frameBytes, _frameStepTicks, _frameFollowTicks, _frameDriftTicks;
+        // lane B462: the floating bodies' current, tether and waves alone, a frame (ms), for its mean and p99
+        private readonly double[] _driftMs = new double[4096], _driftSorted = new double[4096];
+        private int _driftFrames;
         private bool _frameBytesUnknown;
         private int _frameSteps;
         private bool _frameWorked, _frameBuilt;
@@ -296,7 +299,7 @@ namespace FFXU.Runtime.Battle.Ragdolls
         {
             if (!Measure) { Before(world, view); return; }
             long t = System.Diagnostics.Stopwatch.GetTimestamp(), b = AllocCounter.TotalBytes();
-            _frameTicks = _frameBytes = _frameStepTicks = _frameFollowTicks = 0; _frameSteps = 0; _frameWorked = _frameBuilt = false;
+            _frameTicks = _frameBytes = _frameStepTicks = _frameFollowTicks = _frameDriftTicks = 0; _frameSteps = 0; _frameWorked = _frameBuilt = false;
             _frameBytesUnknown = false;
             Before(world, view);
             _frameTicks += System.Diagnostics.Stopwatch.GetTimestamp() - t;
@@ -325,6 +328,7 @@ namespace FFXU.Runtime.Battle.Ragdolls
             HookStepMs += _frameStepTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
             HookFollowMs += _frameFollowTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
             HookSteps += _frameSteps;
+            if (_driftFrames < _driftMs.Length) _driftMs[_driftFrames++] = _frameDriftTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
             // B133 review: a build that cannot count makes the phase's bytes -1 ("not measurable"), never a fake 0
             if (_frameBytesUnknown || HookBytes < 0) HookBytes = HookBytesMost = -1;
             else { HookBytes += _frameBytes; HookBytesMost = Math.Max(HookBytesMost, _frameBytes); }
@@ -492,6 +496,22 @@ namespace FFXU.Runtime.Battle.Ragdolls
 
         /// <summary>The checks' per-frame cost since the last call (a fall's rig is made once and left out), then counted afresh.</summary>
         public (double Ms, double Most, long Frames, long Bytes, long BytesMost) TakeCost() => TakeCost(out _);
+
+        /// <summary>
+        /// Lane B462: the drift's own time a measured frame (the floating bodies' current, tether and waves, part of the
+        /// hooks' time) since the last call: mean and p99 in ms, over how many frames. No allocation.
+        /// </summary>
+        public (double Mean, double P99, int Frames) TakeDrift()
+        {
+            int n = _driftFrames;
+            _driftFrames = 0;
+            if (n == 0) return (0, 0, 0);
+            double sum = 0;
+            for (int i = 0; i < n; i++) sum += _driftMs[i];
+            System.Array.Copy(_driftMs, _driftSorted, n);
+            System.Array.Sort(_driftSorted, 0, n);
+            return (sum / n, _driftSorted[System.Math.Min(n - 1, (int)System.Math.Ceiling(.99 * n) - 1)], n);
+        }
 
         /// <summary>
         /// As <see cref="TakeCost()"/>, with where the time went: <c>Simulate</c>'s own time, the pushers' following and
@@ -785,7 +805,12 @@ namespace FFXU.Runtime.Battle.Ragdolls
                 var medium = rig.Medium;
                 if (!medium.Water && Wake(body, rig, floor, this)) Wakes++;
                 if (hips.y > floor + medium.Ceiling * rig.Size) pull += Vector3.down * Gravity;
-                if (medium.Water) Float(body, rig, medium, hips.y - floor, CurrentClock, _waves, _waveTime);
+                if (medium.Water)
+                {
+                    long tf = Measure ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
+                    Float(body, rig, medium, hips.y - floor, CurrentClock, _waves, _waveTime);
+                    if (Measure) _frameDriftTicks += System.Diagnostics.Stopwatch.GetTimestamp() - tf;
+                }
                 if (pull == Vector3.zero || RagdollGuard.On && !RagdollGuard.Speed(pull, RagdollGuard.MostSpeed)) continue;
                 foreach (var part in rig.Parts)
                 {

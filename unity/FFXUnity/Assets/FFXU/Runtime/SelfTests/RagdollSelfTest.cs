@@ -470,6 +470,9 @@ namespace FFXU.Runtime
 
         private string? _census;
         private readonly List<int> _censusOrder = new();
+        private readonly bool _afloat = GameSettings.Flag("ragdoll-afloat");
+        private double _afloatAt;
+        private int _afloatStep;
         private int _censusAt = -1, _censusPhase, _censusShots, _censusVictim = -1, _censusHits, _censusMeasured;
         private readonly List<int> _censusSkipped = new();
         private double _censusLowAt = -1, _censusFellAt, _censusTargetAt = -1, _censusAimedAt = -10, _censusTapAt;
@@ -524,9 +527,24 @@ namespace FFXU.Runtime
                     bool water = rig.Medium.Water;
                     // at rest: barely moving, 3 s of game time in (under water: once its drift has faded, the medium's settle time)
                     double settle = water ? rig.Medium.Settle + 1 : 3;
-                    if (body.Age < settle || body.LastMotion > 3f) { if (age > settle + 10) Finish(false, $"census: battler {battler} never came to rest ({body.LastMotion:F1} units/s)"); break; }
-                    CensusLine(world, director, s, body, rig, battler);
-                    Shot($"census-b{battler}-rest", s);
+                    if (_afloatAt == 0 && (body.Age < settle || body.LastMotion > 3f)) { if (age > settle + 10) Finish(false, $"census: battler {battler} never came to rest ({body.LastMotion:F1} units/s)"); break; }
+                    if (_afloatAt == 0)
+                    {
+                        CensusLine(world, director, s, body, rig, battler);
+                        Shot($"census-b{battler}-rest", s);
+                        if (_afloat) { _afloatAt = now; _afloatStep = 0; _clip?.Start($"afloat-b{battler}", 690); }
+                    }
+                    // lane B462, --ragdoll-afloat: the body afloat in the current (eyes shut), then game cam -> free cam ->
+                    // game cam, recorded, before the revive
+                    if (_afloatAt > 0)
+                    {
+                        double held = now - _afloatAt;
+                        Progress($"census: battler {battler} afloat, camera step {_afloatStep}");
+                        if (_afloatStep == 0 && held >= 3) { CameraModes.Instance?.Ask(CameraMode.Free); _afloatStep = 1; Debug.Log($"ffx selftest ragdolls: afloat: free cam at {held:F2} s"); }
+                        if (_afloatStep == 1 && held >= 6.5) { CameraModes.Instance?.Ask(CameraMode.Game); _afloatStep = 2; Debug.Log($"ffx selftest ragdolls: afloat: game cam at {held:F2} s"); }
+                        if (held < 11) break;
+                        _afloatAt = 0;
+                    }
                     RagdollDirector.SimulatedKo = 0;
                     _censusPhase = 2; _since = now; _deadline = 0;
                     break;
@@ -752,6 +770,7 @@ namespace FFXU.Runtime
                     Progress($"three bodies falling, at 60 fps ({director.Bodies.Count})");
                     if (now - _since < 1 + _costSeconds * .5) break;
                     (_costHookMs, _costHookMost, _costHookFrames, _costBytes, _costBytesMost) = director.TakeCost(out _costSplit, out _costSlowest);
+                    _costDrift = director.TakeDrift();
                     Verdict(director.Bodies.Count == 3, $"{director.Bodies.Count} bodies lay through the measurement");
                     CostLine("falling and coming to rest, at 60 fps");
                     Debug.Log($"ffx selftest ragdolls: cost: the first KO's first two steps {director.FirstStepMs[0]:F3} and {director.FirstStepMs[1]:F3} ms "
@@ -764,6 +783,7 @@ namespace FFXU.Runtime
                     double fallingMs = _costHookMs;
                     long fallingBytes = _costBytes;
                     (_costHookMs, _costHookMost, _costHookFrames, _costBytes, _costBytesMost) = director.TakeCost(out _costSplit, out _costSlowest);
+                    _costDrift = director.TakeDrift();
                     CostLine("lying, at 60 fps");
                     // The brief's budget was 0.3 ms. The owner accepted the cost as measured on 2026-12-04 (three falling:
                     // 0.316 ms at 8 and 2 solver iterations, 0.344 at the 12 and 4 the fall was reviewed with, which it
@@ -810,11 +830,14 @@ namespace FFXU.Runtime
         /// <summary>60 for the clip and the cost's budget (one physics step a frame); free for the cost's frame time.</summary>
         private int FrameRate => _costFree ? -1 : 60;
 
+        private (double Mean, double P99, int Frames) _costDrift;
+
         private void CostLine(string what) => Debug.Log($"ffx selftest ragdolls: cost {what}, at {Screen.width}x{Screen.height} on {SystemInfo.graphicsDeviceName}: "
             + $"the ragdolls' own time {_costHookMs:F3} ms a frame (most {_costHookMost:F3}, frame {_costSlowest.Frame} of the phase: {_costSlowest.Steps} step(s), "
             + $"Simulate {_costSlowest.StepMs:F3} of it) over {_costHookFrames} frames: Physics.Simulate {_costSplit.StepMs:F3}, "
             + $"the pushers and bounds {_costSplit.FollowMs:F3}, the rest {_costHookMs - _costSplit.StepMs - _costSplit.FollowMs:F3}; {_costSplit.Steps} physics steps "
-            + $"({(double)_costSplit.Steps / Math.Max(1, _costHookFrames):F2} a frame); {(_costBytes < 0 ? FFXU.Runtime.Allocation.AllocCounter.NotMeasurable : $"{_costBytes} bytes allocated (most {_costBytesMost} in a frame)")}");
+            + $"({(double)_costSplit.Steps / Math.Max(1, _costHookFrames):F2} a frame); drift (B462) {_costDrift.Mean:F4} ms a frame, p99 {_costDrift.P99:F4} "
+            + $"over {_costDrift.Frames}; {(_costBytes < 0 ? FFXU.Runtime.Allocation.AllocCounter.NotMeasurable : $"{_costBytes} bytes allocated (most {_costBytesMost} in a frame)")}");
 
         private RagdollBody? Body(RagdollDirector director)
         {
